@@ -1,0 +1,331 @@
+# Human character generation
+
+**Proposed design.** Start with one full-body human family. An artist should
+be able to change a person's proportions, keep the same face, try an outfit
+and see that person walk in a packaged game. The first deliverable is smaller.
+It lets a content author inspect a neutral body and verify its measurements
+without launching the Editor.
+
+The [procedural content architecture](procedural-content-generation.md#characters-and-population)
+owns the shared recipe and assembly rules. This page specifies which human
+inputs produce a valid character, how edits affect its parts and how to test
+the result. The [delivery plan](#delivery-plan) tracks implementation.
+
+## What exists today
+
+| Surface | Available evidence | Next decision |
+| --- | --- | --- |
+| Engine | The [P1 executor](procedural-content-generation.md#p1-staged-scatter-generation) validates stage inputs, caches products and rejects stale candidates. [Animation A0](skeletal-animation.md#a0-skeleton-and-pose-foundation) checks skeletons and mesh bindings. | Use those contracts for a human family. A character cook, shape controls and fit validation remain to be built. |
+| Editor | The [MakeHuman portrait](scene-source-format.md#makehuman-head) has editable skin, hair and eye slots. Its source attribution in `tests/scenes/characters/makehuman-head/art/LICENSE.txt` records the crop and omitted rig. | Keep it as a material comparison. Establish a separate full-body fixture before measuring proportions or deformation. |
+| Game | `tests/sdk_consumer/animation.cpp` prepares a skeleton and samples a clip through the installed API. | Load a generated character in a clean native game and compare it in motion with World and Play. [Animation A5](https://github.com/The-Ludus-Project/Ludus/issues/1181) owns skinned presentation. |
+
+## What a family owns
+
+A family is a set of assets that can share a documented set of shape controls,
+part anchors and rig semantics. Begin with one authored adult neutral body in
+a declared rest pose. Keep its vertex correspondence fixed. A single continuous
+head and body simplifies neck edits. Separate eyes, teeth, hair and clothes
+bind through named anchors or skinned parts. Admit another topology only with
+its own validation and an explicit mapping for any transferred choices.
+
+Keep human measurements, joint names, face regions, age stages and fit rules
+in the proposed `modules/content/procedural/character` domain. The shared
+executor sees typed inputs, stable keys and products. A later mammal, fish,
+bird, insect or fictional creature can supply different anatomy, symmetry,
+attachments and motion tests. For example, a fin needs its own deformation
+landmarks and a swim test. It has no reason to implement a hand socket or
+wear a shirt. Extract a common operation when a second family demonstrates
+the same contract. The first delivery includes no other species or universal
+anatomy schema.
+
+## From recipe to character
+
+| Record | Owner and contents | Lifetime |
+| --- | --- | --- |
+| Family manifest | Content author. Stable family ID and revision, neutral topology, landmarks, targets, control ranges and joint guides, part catalog, pose tests, fit tolerances and asset provenance. | Versioned input shared across people. |
+| Human recipe | Project. Persistent person ID, family reference, seed and address version, style profile, explicit controls, selected parts, locks and per-property reroll counters. | Authored source. Preserve intentional choices across edits. |
+| Resolved choices | Character generator. Canonical control values, part and material IDs, derived measurements, dependency digests and validation report. | Reproducible candidate tied to an input revision. |
+| Cooked definition | Content. Immutable references to mesh levels, skeleton, per-mesh skin bindings, sockets, bounds, collision proxies, materials and fitted parts. | Published together. Multiple people may share products. |
+| Live instance | Game and Animation. World transform, clip time, pose, expression, interaction and game state. | Per instance. A blink never changes someone's saved face. |
+
+Use the existing [identity and randomness rules](procedural-content-generation.md#determinism-and-persistent-identity).
+Key a property draw by stable person, property and occurrence through the
+checked address adapter. Resolve explicit choices first. A lock pins the
+resolved value, including one originally drawn at random. Rerolling an
+unlocked property advances only its counter. Sort eligible choices by stable
+ID before sampling. Reject collisions, exhausted counters and missing locked
+assets with the affected ID and a concrete repair. A seed alone cannot
+reproduce a person after the catalog changes.
+
+### Worked edit
+
+An artist selects person `market.17`, locks the face and changes shoulder
+breadth. The existing jacket fits only up to 0.46 m between the family's
+shoulder landmarks. The candidate measures 0.48 m. These numbers illustrate
+one jacket's metadata, not human limits.
+
+1. The generator evaluates the new surface, joint guides and jacket fit.
+   The face controls, eye materials and hair choice stay fixed.
+2. World keeps the accepted person visible. At the control, show the jacket,
+   the two measurements and the compatible larger size. If the author locked
+   the size, name the lock too.
+3. Offer **Unlock jacket size and fit Large** with **Cancel** selected by
+   default. Confirming applies both edits in one undo step after validation.
+   Cancelling keeps the previous size, lock and body. With no compatible size,
+   offer the last accepted breadth or let the artist choose another jacket.
+4. Save the accepted choices. Reloading the person in a game resolves the
+   larger jacket by ID even if the catalog was reordered. Recolouring it
+   changes the material binding alone.
+
+### Cooking and publication
+
+Build a demand-driven plan with the [shared coordinator](procedural-content-generation.md#p1-staged-scatter-generation).
+Resolve identity and controls, evaluate surfaces, derive anchors and rig
+bindings, fit selected parts, then validate the assembled character. Split
+products at meaningful dependencies so an unchanged output digest stops
+downstream work.
+
+| Change | Recompute or validate | Reuse when inputs are unchanged |
+| --- | --- | --- |
+| Leg length | Body, affected joint guides, skeleton compatibility, skin bindings, foot contacts, fitted trousers, collision and bounds | Face, eye maps and selected hairstyle |
+| Jaw width | Face region, teeth anchors, facial hair, affected weights, neck seam and bounds | Leg shape and trouser fit |
+| Iris colour | Eye material assignment and definition | Eye geometry, skeleton and outfit |
+| Family topology revision | Revalidate correspondence, anchors, weights, seams, fitted parts and level mappings | Explicit choices only through a qualified migration |
+
+Separate selection from placement. A locked hairstyle keeps its ID while
+its roots can move with the scalp. A shared mesh can still need new inverse
+binds. Connect each stage to the actual input products it reads.
+
+Cook topology, targets, fit and weight transfer offline. Keep the runtime
+consumer limited to selecting validated combinations and loading their
+ordinary resources. A game that needs continuous runtime reshaping must
+first bound the permitted space, latency and memory on its target. Use
+[Content](content-resources.md) for resource ownership. Put any new shared
+record layout in a FoundationBase-only format target, with versioned
+little-endian fields, explicit widths and one owner for limits. Validate
+counts, arithmetic, encoded bytes, decoded bytes and peak candidate memory
+before allocation. Runtime code must work without the cooker or Editor.
+
+A save identifies the accepted definition, its dependency revisions and
+resolved choices, plus any game-owned mutations. Keep the prior product
+when available. If a revision is missing, require an explicit migration
+map for changed IDs and controls, revalidate the whole result and report
+unmapped choices. Never silently redraw a person. Preserve the original
+save on failed migration.
+
+## Delivery plan
+
+The numbers group work by subject. H1 and H2 can proceed independently
+after H0. [P3](https://github.com/The-Ludus-Project/Ludus/issues/1205)
+still owns shared assembly and [P4](https://github.com/The-Ludus-Project/Ludus/issues/1206)
+owns garment construction and dynamics. A human fixture can exercise P3
+without waiting for simulated cloth.
+
+| Work | Requires | First useful result |
+| --- | --- | --- |
+| [H0](https://github.com/The-Ludus-Project/Ludus/issues/3509) | Existing procedural core | Inspect a neutral human and its measurements |
+| [H1](https://github.com/The-Ludus-Project/Ludus/issues/3510) | H0 | Compare body proportions on the same topology |
+| [H2](https://github.com/The-Ludus-Project/Ludus/issues/3511) | H0 | Recognize two faces through a change of expression |
+| [H3](https://github.com/The-Ludus-Project/Ludus/issues/3512) | H2 | Edit skin, eyes and teeth on a generated face |
+| [H4](https://github.com/The-Ludus-Project/Ludus/issues/3513) | H2 | Fit hair and facial parts to different heads |
+| [H5](https://github.com/The-Ludus-Project/Ludus/issues/3514) | H1 | Verify joint motion and skin deformation headlessly |
+| [H6](https://github.com/The-Ludus-Project/Ludus/issues/3515) | H5, P3 | Keep outfits and accessories fitted across builds |
+| [H7](https://github.com/The-Ludus-Project/Ludus/issues/3516) | H1, H3 | Reproduce a roster and age a selected person |
+| [H8](https://github.com/The-Ludus-Project/Ludus/issues/3517) | H4, H6, H7, A5 | Edit, play and ship the same animated person |
+
+### H0 Canonical family
+
+Record the source revision, digest, attribution and redistribution terms
+for every mesh, target and map. Reject missing provenance at import. Convert
+once to right-handed, +Y up, metres. Record the forward axis, rest transforms
+and left/right convention from the person's perspective. Fingerprint ordered
+vertices and triangle connectivity separately from UV and material revisions.
+Catalog order can change. Reindexing vertices breaks target correspondence
+unless the importer supplies a verified remap.
+
+Place surface landmarks by stable triangle ID and three finite, nonnegative
+barycentric weights that sum to one within the declared tolerance. Re-evaluate
+on the deformed triangle. Reject missing or degenerate triangles. Store
+internal joint guides separately from surface points. Name the measurement
+method, pose and units. For example, stature is crown height above the sole
+plane, shoulder breadth is the distance between two named shoulder points,
+and limb length follows a chain of joint guides.
+
+Check a small mesh with hand-computed coordinates before inspecting the
+full fixture. Compare independently measured values, repeat with shuffled
+manifest entries and inject a duplicate ID, reversed side and stale target.
+
+### H1 Body shape
+
+Treat controls as authored changes in appearance. Muscularity and soft-tissue
+fullness describe silhouettes. They do not measure strength or health.
+Evaluate each vertex in the neutral mesh's local space in stable target order.
+
+```text
+shaped vertex = neutral vertex
+              + sum(control weight × target displacement)
+              + sum(combination weight × corrective displacement)
+```
+
+A target contains metre offsets from the same neutral reference. A corrective
+stores only the residual after the primary targets. Define the response curve,
+range and interacting controls per target. For a requested physical dimension,
+evaluate the family's calibrated mapping and report the achieved measurement.
+Reject an unreachable request with the supported interval. Check both individual
+limits and combined constraints before publishing. Author weights and body
+proportions separately from live pose corrections.
+
+Use the neutral mesh, two distinct builds, boundary values and a combined
+shape excluded from calibration. Measure silhouette and landmark errors,
+locally inverted or collapsed triangles, seam separation and self-intersection.
+Zero controls must reproduce the baseline. Include a pair that fails only
+in combination.
+
+### H2 Facial identity
+
+Author neutral face targets for eye spacing, cheek volume, nose, lips and
+jaw, with optional left and right residuals. Keep a constrained transition
+band at the neck. Combine body and head changes once in the shared space.
+Reconstruct eyeball centres and radii, eyelid margins, mouth corners and
+dental anchors from the result. Keep the lower teeth attached to the jaw.
+
+Inspect two identities from front, profile and three-quarter views with
+matched cameras. Apply a blink and a jaw opening as test poses. Measure lid
+contact, lip gaps, globe penetration and neck continuity. On returning to
+neutral, compare the saved identity and the original landmarks. Reject a
+crossed lid and identify the interacting controls.
+
+### H3 Surfaces
+
+Bind skin colour, local pigment masks, roughness and normal detail to a
+declared UV revision. Specify colour encoding for colour maps and linear
+sampling for masks. Use the [skin material](scene-source-format.md#skin)
+at real scale. Give each eye its own iris assignment and keep tooth and gum
+slots distinct. Resolve choices independently of face shape and game roles.
+
+Compare fixed-light portraits with a marked asymmetric iris and a detail
+crossing a UV seam. Inspect the saved slot IDs, map digests and orientation.
+Change pigment alone and verify that geometry stays shared. Record the
+render graph and its supported lobes when comparing the portrait fixture.
+
+### H4 Hair and facial parts
+
+Begin with curated meshes and [hair cards](scene-source-format.md#hair-card).
+Store root anchors, local frames, offsets, coverage regions and exclusions.
+Fit scalp hair and eyebrows to the head, lashes to the moving lid and facial
+hair to the affected skin and jaw. Derive root placement from deformed
+landmarks and preserve authored strand directions. Reject degenerate frames.
+
+Test two hairstyles on two heads, with and without facial hair. Check root
+distance, silhouette, clearance and lash contact through the H2 poses.
+Changing dye must reuse fitted geometry. Refit on an affected shape edit
+and report incompatible locked styles. Strand growth and dynamics can wait
+for a demonstrated failure of the curated parts.
+
+### H5 Skeleton and skinning
+
+Derive joint locations from the shaped guides using authored offsets and
+axes. Preserve joint and socket semantics. Start by copying canonical weights
+by vertex correspondence, then apply authored regional corrections. Validate
+finite nonnegative values, influence limits and normalized sums. Recompute
+each mesh's inverse bind transforms and palette map. Check bind reconstruction
+in one declared space before evaluating motion.
+
+A shared joint name does **not** guarantee clip compatibility. The
+[skeleton fingerprint](skeletal-animation.md#a0-skeleton-and-pose-foundation)
+includes rest transforms. If those change, prepare the new skeleton and
+cook a compatible target clip from the same source motion or reject the
+assignment. Never relabel an old clip. Keep animation control in Animation.
+
+Use a scalar skinning comparison on a walk and a held-out reach. Sample at
+matched times on both builds. Measure foot slip during authored contacts,
+hand and socket drift, elbow deformation, bounds containment and the change
+at a mesh level switch. Reject an old binding on the new skeleton.
+
+### H6 Wardrobe
+
+Consume the [wardrobe rules](procedural-content-generation.md#clothing-and-garment-construction).
+Pass the measured surface, anchors, rig revision and coverage regions to
+the fitter. Choose a validated size and layer combination, bind the garment
+and attach an accessory to a named socket. Use the unmasked body to test
+clearance before applying visibility masks.
+
+Fit two outfits on both builds in neutral, reach and seated poses. Record
+penetration depth, seam error and accessory drift. Exercise the
+[failed jacket edit](#worked-edit), undo it and compare saved IDs and
+assignments with a native consumer. A successful static fit makes no claim
+about cloth dynamics.
+
+### H7 Populations and aging
+
+Take persistent roster IDs, an authored style distribution, exact quotas
+where required and locked choices. Reserve locked assignments first.
+Allocate the remaining slots in stable order with addressed draws and a
+bounded search over eligible choices. Distinguish a proven shortfall from
+a search budget exhausted without a solution. Report the affected group,
+requested count and eligible count. Keep the prior roster on failure.
+
+For example, assign four people exactly two coats. One locked coat leaves
+one to assign. Locking three coats makes the quota impossible. Test both
+cases, reorder the input and reload the saved roster. Record the distribution
+and number of distinct resolved appearances. Adding a person may rebalance
+a constrained group. Preserve accepted identities and locks and report any
+changed assignments.
+
+Model adult aging as authored changes to a saved baseline at named stages.
+Re-evaluate from that baseline to avoid accumulating drift. Keep identity
+controls and explicit locks, recheck fit and compare direct and stepped
+evaluation of the same stage. The game supplies elapsed time, roles and
+relationships. Appearance never assigns an occupation, ability or behaviour.
+
+### H8 World and SDK
+
+Use one document history for direct edits, locks, rerolls and repairs.
+Tag each preview request with the document and dependency revisions. Keep
+the last drawable character while a replacement is pending or fails. Show
+the candidate's diagnostics beside the edit and label which revision is
+visible. Discard late completions. Publish only a complete ready replacement.
+Cancel restores the accepted draft. Safe repairs may run automatically.
+Changes to authored choices require confirmation and an undoable transaction.
+
+In World, choose a roster member, change proportions, lock the face, reroll
+hair and switch outfits. Exercise keyboard and controller input, invalid
+edits, cancellation, undo, redo, save and reopen. Play the selected World.
+Package that character and motion in a clean installed native SDK sample
+without source assets or Editor libraries. Compare person and binding IDs,
+visible assignments and posed landmarks at matched ticks on the selected
+camera. Include a missing dependency and an incompatible save. Static
+portraits cannot qualify skinned motion.
+
+## Evidence for each delivery
+
+Pin fixture and tool revisions, seed, numerical profile and reference outputs.
+Declare tolerances before evaluation, in metres for gaps and landmark errors,
+radians for rotations and pixels at a recorded camera and resolution for
+silhouettes. Keep a held-out shape or pose alongside boundary cases. Record
+maximum error and the offending region, plus an artist's comparison of the
+silhouette and face. Averages can conceal a single detached eyelash.
+
+Require identical canonical choices and cooked bytes under repeat runs in
+the same profile, reordered independent inputs and cold or warm caches.
+Compare different numerical profiles with documented tolerances. Include
+malformed inputs, capacity failures and stale work. Record unique mesh and
+texture bytes, peak memory with both generations resident, cold cook time
+and median and p95 edit latency. For GPU results, name the backend, device
+and capability in the [coverage ledger](../development/gpu-coverage-ledger.md).
+Qualify browser support separately when a browser consumer exists.
+
+## Design references
+
+Thanks to Matthew Loper, Naureen Mahmood, Javier Romero, Gerard Pons-Moll
+and Michael J. Black for [SMPL, A Skinned Multi-Person Linear Model](https://smpl.is.tue.mpg.de/)
+(SIGGRAPH Asia 2015, project abstract). The distinction between identity,
+pose correction and shape-dependent joint placement informs H1 and H5.
+Ludus starts with authored displacements and joint guides.
+
+Thanks to Tianye Li, Timo Bolkart, Michael J. Black, Hao Li and Javier Romero
+for [Learning a model of facial shape and expression from 4D scans](https://flame.is.tue.mpg.de/)
+(SIGGRAPH Asia 2017, project abstract and variation examples). Separating
+neutral shape, expression and articulated parts informs H2's return-to-neutral
+test. Neither reference introduces a dependency on model files, scan data
+or training code.

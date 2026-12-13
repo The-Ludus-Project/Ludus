@@ -136,6 +136,7 @@ nav:
       - Planetary terrain: architecture/planetary-terrain.md
       - Terrain and generation: wiki/architecture/terrain.md
       - Procedural content generation: architecture/procedural-content-generation.md
+      - Human character generation: architecture/human-character-generation.md
       - Physics systems proposal: architecture/physics-systems.md
       - Worlds and frame updates: wiki/architecture/world.md
       - Content and audio: wiki/architecture/content.md

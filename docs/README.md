@@ -155,6 +155,7 @@ for content changes. Module/sample/tool READMEs link to these owners.
 - [Geometry content: authoring, cooking and loading](architecture/geometry-content.md)
 - [Graphics debugging architecture and implementation plan](architecture/graphics-debugging.md)
 - [High-resolution time](architecture/high-resolution-time.md)
+- [Human character generation](architecture/human-character-generation.md)
 - [Level data and loading](architecture/level-data.md)
 - [Loading projects and editing games during play](architecture/project-live-reload.md)
 - [Low-level renderer systems architecture](architecture/renderer-systems.md)
