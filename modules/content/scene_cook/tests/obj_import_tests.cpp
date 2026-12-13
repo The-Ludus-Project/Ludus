@@ -73,6 +73,34 @@ bool CancelImmediately(void*) noexcept
 }
 } // namespace
 
+TEST_CASE("OBJ import explains how to replace skipped points and lines with faces", "[scene_cook][obj]")
+{
+    constexpr std::string_view VERTICES = "v 0 0 0\nv 1 0 0\nv 0 1 0\n";
+    const std::string noFaces = std::string(VERTICES) + "p 1\nl 2 3\n";
+    ScratchDirectory scratch;
+    const std::string entry = scratch.GetPath("points.obj");
+    WriteFile(entry, noFaces);
+    BestEffortResult rejected;
+    CookError error;
+    CHECK(ImportObjBestEffort(entry, {}, rejected, error) == false);
+    CHECK(rejected.Bundle.IsEmpty() == true);
+    CHECK(error.Message.View().find("export a mesh with triangle faces") != std::string_view::npos);
+    REQUIRE(rejected.Report.IsEmpty() == false);
+    CHECK(GetReport(rejected).find("create mesh faces") != std::string_view::npos);
+
+    SceneIr mixed;
+    DiagnosticLog log;
+    REQUIRE(ReadWavefront(noFaces + "f 1 2 3\n", mixed, log) == Status::Ok);
+    CHECK(log.CountOccurrences(codes::PRIMITIVE_SKIPPED) == 2);
+    CHECK(mixed.Shapes.GetSize() == 1);
+
+    WriteFile(entry, std::string(VERTICES) + "f 1 2 3\n");
+    BestEffortResult repaired;
+    REQUIRE(ImportObjBestEffort(entry, {}, repaired, error) == true);
+    CHECK(repaired.Bundle.IsEmpty() == false);
+    CHECK(ReportHasCode(repaired, codes::PRIMITIVE_SKIPPED) == false);
+}
+
 TEST_CASE("OBJ fixture reads groups, relative indices and MTL terms into SceneIR", "[scene_cook][obj]")
 {
     // The resolver borrows its root, spelled like a resolved cooker path ('/' separators).

@@ -134,6 +134,13 @@ names only, because JSON values carry no line numbers.
 | Extensions | `KHR_lights_punctual`, `KHR_materials_emissive_strength` and `KHR_mesh_quantization` are implemented. The [scalar anisotropy profile](#gltf-anisotropy) admits an optional subset of `KHR_materials_anisotropy`. The importer rejects other required extensions with `EXTENSION_REQUIRED` and reports ignored optional extensions with `EXTENSION_IGNORED`. It also reports approximated texture transforms with `TEXTURE_APPROXIMATED`. |
 | Not imported (reported) | ambient occlusion textures (`TEXTURE_DROPPED`), skins and animation (`ANIMATION_IGNORED`, undeformed mesh with static node transforms), morph targets, sparse accessors, Draco/meshopt without an uncompressed fallback, `KHR_texture_basisu`/WebP images, `KHR_materials_*` beyond emissive strength and the scalar anisotropy profile |
 
+When `PRIMITIVE_SKIPPED` names points or lines, the importer keeps supported
+triangles and omits those primitives. To keep a point scan, reconstruct a
+surface in the source tool. For a line, give it width and convert it to a
+mesh. Export the resulting faces and check the World preview again. Changing
+the primitive mode alone can join unrelated vertices. If the report names an
+unknown mode, validate the source and re-export it as triangles.
+
 If the asset requires Draco, the CLI and World import preview reject it with
 `EXTENSION_REQUIRED`. Re-export with **Draco mesh compression** disabled. If
 Draco is optional, the importer uses ordinary accessors. It skips a
@@ -337,7 +344,8 @@ handoff exercise. It uses a wider, shallower asymmetric prism and a purple PNG.
 For a missing-buffer check, make a disposable copy of the separate export
 without `scene.bin`. The CLI exits unsuccessfully. Its JSON report includes
 `DEPENDENCY_UNREADABLE` and `cannot read an external buffer`. The top-level CLI
-error says `the glTF scene places no triangle meshes`. For the separate
+error starts with `the glTF scene places no triangle meshes` and asks you to
+check the buffers and exported mesh. For the separate
 missing-texture check, keep the buffer and omit `textures/enamel.png`. The dry
 run still plans the source material. Full cook succeeds with
 `TEXTURE_UNREADABLE` and a 4 × 4 fallback swatch. Restore the PNG and repeat the
@@ -417,7 +425,7 @@ each Blender process, so the first call includes exporter startup.
 | Separate glTF revision | 0.377 s | 31 ms | 284 ms |
 
 With `scene.bin` missing at the same source path, the World preview reports
-`the glTF scene places no triangle meshes`. The already saved World, active
+that the glTF scene places no triangle meshes. The already saved World, active
 catalog and last presented scene remain available. The Albedo capture before
 and after the failed preview was byte-identical. Restore the buffer beside the
 `.gltf` and preview again.
@@ -451,6 +459,11 @@ streamed; every diagnostic carries `file:line`.
 | Not imported (reported) | `l`/`p`, free-form curves and surfaces, display attributes |
 | MTL statements | `newmtl`, `Kd`, `Ks`, `Ke`, `Ns`, `d` (incl. `-halo`), `Tr`, `illum`, `Pr`, `Pm`; `Ka`, `Ni`, `Tf`, sheen/clearcoat keys reported or ignored |
 | MTL maps | `map_Kd`, `map_Ks`, `map_Ns`, `map_d`, `map_Ke`, `map_Pr`, `map_Pm`, `bump`/`map_Bump`/`map_bump` (height), `norm` (tangent space) with `-clamp`, `-bm`, `-imfchan`, `-o/-s/-t` (ignored, reported); `\` path separators are normalised |
+
+If the report skips `p` or `l` records, create mesh faces for the points or
+lines you need in the source tool and re-export the OBJ with `f` records.
+Without faces, the import fails. Preview the corrected file before replacing
+an existing import.
 
 OBJ has no units or handedness declaration; coordinates are read as metres in
 the engine's right-handed, +Y-up convention.
