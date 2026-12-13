@@ -341,6 +341,48 @@ does not upload source files. Service processing/symbol quotas still apply.
 Verify that a real Sentry event shows a caller stack with source lines before
 declaring a distributed build fully qualified.
 
+#### Standalone World demo handoff
+
+For the [Apple silicon SDK package](../examples/world-demo.md#standalone-macos-package),
+retain the installed app and sibling dSYM together under the release ID in
+restricted storage. Give a maintainer who did not build it only the approved
+report reference and this guide. They should identify `world-demo`, read the
+`ludus-world-demo@BUILD_ID` release and app and SDK revisions from the event,
+then retrieve the corresponding package. Match **the report's player image UUID**
+against the executable and the dSYM for arm64. A matching app name or revision
+alone can select a different link of the player.
+
+With the approved raw dump and retained files, run the following offline.
+The script reads the crashing thread's ARM64 frame chain and resolves the
+controlled assertion caller with the specified DWARF file. It needs Xcode
+command-line tools, the two Python symbol scripts and no Editor or build tree.
+
+```bash
+python3 scripts/python/macos_world_symbols.py out/private-world-report/report.dmp \
+    out/capture-package out/capture-package/ludus_world_demo.app.dSYM
+```
+
+For the wrong-build control, use the same dump and executable. Generate the
+second build's symbols on the **builder** with
+`dsymutil out/control-package/ludus_world_demo.app/Contents/MacOS/ludus_world_demo -o out/control-package/ludus_world_demo.app.dSYM`.
+Offer that same-name dSYM as the last argument, then use a missing path.
+Both must report unresolved and identify the required UUID. Retrieve the
+original matching artifact instead of rebuilding. Record the report reference,
+release, package location, UUID, caller file and line, missing and mismatched
+outcomes, and independent reviewer's result privately. Do not post dumps,
+paths or event attachments in a public issue.
+
+The loopback check covers the local macOS arm64 Development package only.
+For live qualification use a fresh qualification build with an approved
+private project DSN and new build ID. Upload its exact debug files to that
+project using the authorized procedure above. Set `LUDUS_WORLD_TEST_PROFILE`
+to a new private absolute directory, leave `LUDUS_WORLD_TEST_PORT` unset and
+run the installed player with `--qualify-world-crash` alone. Confirm one local
+dump and no receipt. After consent, relaunch with `--send-crash-reports`,
+keep the player open and confirm the same crash, caller lines and bounded
+diagnostics in the private project. Reuse the report for the handoff. Local
+verification cannot establish service ingestion or independent review.
+
 #### Prepare a macOS Editor tester package in CI
 
 Run **macOS Editor distribution** manually on `main` after batch promotion. It

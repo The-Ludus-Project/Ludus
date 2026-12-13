@@ -1,0 +1,12 @@
+#pragma once
+
+#cmakedefine01 LUDUS_WORLD_CRASH_QUALIFICATION
+namespace ludus::world_demo
+{
+inline constexpr const char* ENDPOINT = "@endpoint@";
+inline constexpr const char* DESTINATION = "@destination@";
+inline constexpr const char* REVISION = "@revision@";
+inline constexpr const char* BUILD_FLAVOR = "@Ludus_BUILD_FLAVOR@";
+inline constexpr bool IS_SOURCE_MODIFIED = @modified@;
+inline constexpr const char* EVENT = R"json({"release":"ludus-world-demo@@LUDUS_WORLD_BUILD_ID@","environment":"lab","tags":{"component":"world-demo","revision":"@revision@","sdk_revision":"@Ludus_SOURCE_REVISION@","build_flavor":"@Ludus_BUILD_FLAVOR@","source_modified":"@modified@"}})json";
+} // namespace ludus::world_demo

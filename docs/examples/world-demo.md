@@ -107,6 +107,68 @@ launch target. Tests with `world` in their names are separate executables.
 frames through Cocoa/Metal and exits. No installed SDK consumer project is
 needed for this engine application.
 
+### Standalone macOS package
+
+The installed-SDK consumer in `tests/sdk_consumer/world_macos` packages this
+player and its renderer dependencies. It needs the checkout for the sample
+sources and an installed Development SDK with fatal packet and breadcrumb
+support for capture. It builds without Qt or the Editor. From a prepared
+checkout on Apple silicon, use a fresh build and install directory per variant.
+Set `sdk` to your installed prefix if it differs.
+
+```bash
+tools="$PWD/out/host-tools"
+sdk="$PWD/out/install/macos-clang-development"
+export PATH="$tools/venv/bin:$tools/bin:$PATH"
+export CC="$tools/bin/clang" CXX="$tools/bin/clang++" OBJCXX="$tools/bin/clang++"
+export MACOSX_DEPLOYMENT_TARGET=14.0
+export CXXFLAGS="-stdlib=libc++ -nostdinc++ -isystem $tools/libcxx-include"
+export OBJCXXFLAGS="$CXXFLAGS"
+build_player() {
+    variant=$1
+    shift
+    cmake -S tests/sdk_consumer/world_macos -B "out/$variant" -G Ninja \
+        -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_OSX_SYSROOT="$tools/macos-sdk" \
+        -DCMAKE_PREFIX_PATH="$sdk" -DLUDUS_WARNINGS_AS_ERRORS=ON \
+        -DLUDUS_SLANG_COMPILER="$PWD/out/shader-tools/slang/bin/slangc" "$@" &&
+    cmake --build "out/$variant" --target ludus_world_demo &&
+    cmake --install "out/$variant" --prefix "$PWD/out/$variant-package"
+}
+build_player control
+build_player capture -DLUDUS_WORLD_CRASH_CAPTURE=ON \
+    -DLUDUS_WORLD_BUILD_ID=local-2105-a -DLUDUS_WORLD_CRASH_QUALIFICATION=ON
+python3 tests/sdk_consumer/world_macos/qualify.py out/capture-package out/control-package \
+    local-2105-a out/private-world-report
+```
+
+The default control package has no reporting dependency. With capture enabled,
+the player builds its own copy of the pinned Crashpad handler, installs the
+notices and generates a sibling dSYM. Use a unique build ID for each distribution.
+Reconfigure from the intended revision before building. The app records the
+configure-time revision, dirty flag, SDK revision and build flavor.
+
+**Keep qualification builds private.** Only these builds accept
+`--qualify-world-crash` and require an absolute `LUDUS_WORLD_TEST_PROFILE` for
+capture. The local test relocates both apps, runs Metal, crashes a child player
+once, verifies local retention, then submits that same dump and bounded
+diagnostics to a temporary loopback receiver. It rejects a configured remote
+destination. Keep the new evidence directory restricted and follow the
+[standalone symbol handoff](../development/diagnostics.md#standalone-world-demo-handoff).
+
+For ordinary builds omit `LUDUS_WORLD_CRASH_QUALIFICATION`. An empty
+`LUDUS_WORLD_SENTRY_DSN` keeps reports local. To enable submission, configure
+the player's own approved public HTTPS DSN in the form
+`https://PUBLIC_KEY@HOST/PROJECT_NUMBER`. Never embed an upload token.
+Run the installed `ludus_world_demo.app/Contents/MacOS/ludus_world_demo`.
+Launches default to local capture. Passing **`--send-crash-reports` as the
+first argument** authorizes sending pending and new reports for that destination
+on this launch. Omit it on the next launch to pause. An in-flight upload can
+finish. Run one instance per profile. Reports contain selected process memory,
+stacks, OS metadata and the [diagnostics manifest](../development/diagnostics.md#crash-diagnostics-manifest).
+They live in `~/Library/Application Support/Ludus/WorldDemo/CrashReports/<destination-hash>/`.
+Changing the destination selects a separate database. The Editor's preferences
+and team destination never authorize the player.
+
 ### Windows Direct3D 12
 
 Use an x64 Visual Studio 2022 developer shell with MSVC 14.44 and Windows SDK
