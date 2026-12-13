@@ -93,6 +93,7 @@ struct SurfaceInfo final
     ludus::foundation::uint64 RenderedFrames = 0;
     /// Submitted frames handed to the platform's presentation queue or hosted consumer.
     /// Headless surfaces present nothing, so this stays zero. It is not a display time.
+    /// On Metal, GetSurfaceInfo() also announces the hosted frames whose GPU work has completed.
     ludus::foundation::uint64 PresentedFrames = 0;
 };
 
@@ -166,6 +167,8 @@ struct DeviceDescription final
     DeviceProfileRequirements RequiredProfile;
     /// Optional constraints; unmet values do not prevent Ready or elevate backend limits.
     DeviceProfileRequirements PreferredProfile;
+    /// Collect optional display feedback for window submissions. Unsupported surfaces still present normally.
+    bool ShouldCollectPresentationFeedback = false;
 };
 
 /// Result of an explicit device operation; each operation documents output preservation.

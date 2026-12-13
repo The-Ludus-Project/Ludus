@@ -463,7 +463,8 @@ out/replay/restir_replay '[.initial-proposal-benchmark],[.cell-benchmark]'
 ```
 
 The following measurements used a physical Apple M5 on Metal, macOS 26.6
-(25G72), on 2026-12-12. The stock oracle checks each pixel against the two
+(25G72), on 2026-12-12. The Vulkan run of this replay is tracked in
+[#3319](https://github.com/The-Ludus-Project/Ludus/issues/3319). The stock oracle checks each pixel against the two
 triangle-centroid distances per patch. For the authored table, forcing one draw from
 each patch gave weights 4 and 16, count two and multipliers 10 and 10/3.
 With random draws and reuse disabled on the first frame, patch B won

@@ -35,12 +35,34 @@ struct ResultTrace final
     uint32 SaveCount = 0;
     uint32 CancelCount = 0;
     uint64 Score = 0;
+    uint32 Starts = 0;
+    uint32 Stops = 0;
+    uint32 Chimes = 0;
+    uint32 Trims = 0;
+    uint64 Pressure = 0;
 };
 ResultTrace gTrace{};
 
 void Record(const PlayRecord& record) noexcept
 {
     const std::string_view event = record.Name;
+    if (event == "audio-ready")
+    {
+        ++gTrace.Starts;
+    }
+    if (event == "audio-stopped")
+    {
+        ++gTrace.Stops;
+    }
+    if (event == "audio-collect")
+    {
+        ++gTrace.Chimes;
+    }
+    if (event == "memory-trim")
+    {
+        ++gTrace.Trims;
+        gTrace.Pressure = record.Value;
+    }
     if (event == "collected")
     {
         gTrace.CollectCount += record.Detail;
@@ -159,6 +181,13 @@ TEST_CASE("Layout replacement cancels an old release and save failures preserve 
     uint32 score = 42;
     CHECK(storage.LoadScore(score).Code == filesystem::Status::Unsupported);
     CHECK(score == 42);
+    PlaySession protectedGame(Record);
+    REQUIRE(protectedGame.Open(package, roots));
+    protectedGame.SetGeometry(LANDSCAPE);
+    CHECK(protectedGame.GetCaption().starts_with("Save unreadable"));
+    Tap(protectedGame, 1, SAVE_PIXEL);
+    CHECK(storage.LoadScore(score).Code == filesystem::Status::Unsupported);
+    CHECK(score == 42);
 
     filesystem::ProviderHandle empty;
     REQUIRE(filesystem::CreateMemoryProvider({}, empty).Succeeded());
@@ -206,4 +235,112 @@ TEST_CASE("Mobile drag commits the same shared-prefix preview only on a valid re
     Touch(game, 2, TouchPhase::Ended, targetPixel);
     game.Advance(1);
     CHECK(gTrace.CollectCount == 1);
+}
+
+TEST_CASE("Mobile audio follows focus and route without replaying a collect", "[mobile][audio]")
+{
+    ScratchDirectory scratch;
+    filesystem::ProviderHandle package;
+    REQUIRE(filesystem::CreateDirectoryProvider(LUDUS_TEST_PLAY_ASSETS, package).Succeeded());
+    gTrace = {};
+    PlaySession game(Record, {}, ludus::audio::Mode::Offline);
+    game.SetAudioPermission(true);
+    CHECK(gTrace.Starts == 0);
+    REQUIRE(game.Open(package, {scratch.Path.GetView(), {}}));
+    game.SetGeometry(LANDSCAPE);
+    game.SetAudioPermission(true);
+    game.SetAudioPermission(true);
+    REQUIRE(gTrace.Starts == 1);
+    CHECK(game.GetCaption() == "Hold the left arrow to move");
+    Touch(game, 1, TouchPhase::Began, MOVE_PIXEL);
+    game.Advance(WALK_TICKS);
+    CHECK(game.GetCaption() == "Tap the right button to collect");
+    Tap(game, 2, COLLECT_PIXEL);
+    CHECK(game.GetCaption() == "Collected! Tap the middle button to save");
+    REQUIRE(gTrace.Chimes == 1);
+    game.SetAudioPermission(false);
+    game.SetAudioPermission(false, true);
+    CHECK(gTrace.Stops == 1);
+    CHECK(gTrace.Starts == 1);
+    game.Advance(WALK_TICKS);
+    Tap(game, 2, COLLECT_PIXEL);
+    CHECK(gTrace.Score == 2);
+    CHECK(gTrace.Chimes == 1);
+    game.SetAudioPermission(true);
+    game.SetAudioPermission(true, true);
+    CHECK(gTrace.Stops == 2);
+    CHECK(gTrace.Starts == 3);
+    game.Suspend();
+    CHECK(gTrace.Stops == 3);
+    game.SetGeometry(LANDSCAPE);
+    game.SetAudioPermission(true);
+    game.Advance(WALK_TICKS);
+    CHECK(gTrace.Chimes == 1);
+    CHECK(gTrace.Score == 2);
+}
+
+TEST_CASE("Pressure coalesces, releases audio and preserves the live route and save", "[mobile][memory]")
+{
+    ScratchDirectory scratch;
+    filesystem::ProviderHandle package;
+    REQUIRE(filesystem::CreateDirectoryProvider(LUDUS_TEST_PLAY_ASSETS, package).Succeeded());
+    const PlayRoots roots{scratch.Path.GetView(), {}};
+    gTrace = {};
+    PlaySession game(Record, {}, ludus::audio::Mode::Offline);
+    REQUIRE(game.Open(package, roots));
+    game.SetGeometry(LANDSCAPE);
+    game.SetAudioPermission(true);
+    Touch(game, 1, TouchPhase::Began, MOVE_PIXEL);
+    game.Advance(WALK_TICKS);
+    Tap(game, 2, COLLECT_PIXEL);
+    game.RaiseMemoryPressure(MemoryPressure::Critical);
+    game.RaiseMemoryPressure(MemoryPressure::Warning);
+    CHECK(gTrace.Stops == 0);
+    game.Advance(0);
+    game.Advance(0);
+    CHECK(gTrace.Trims == 1);
+    CHECK(gTrace.Pressure == static_cast<uint64>(MemoryPressure::Critical));
+    CHECK(gTrace.Stops == 1);
+    CHECK(gTrace.Starts == 1);
+    CHECK(game.BuildFrame().DrawCount != 0);
+    Tap(game, 2, SAVE_PIXEL);
+    CHECK(game.GetCaption() == "Saved. Hold the left arrow to move");
+    game.Advance(WALK_TICKS);
+    Tap(game, 2, COLLECT_PIXEL);
+    CHECK(gTrace.Starts == 2);
+    CHECK(gTrace.Chimes == 2);
+    CHECK(gTrace.Score == 2);
+    game.Suspend();
+    game.RaiseMemoryPressure(MemoryPressure::Warning);
+    game.SetAudioPermission(true);
+    game.Advance(0);
+    CHECK(gTrace.Starts == 2);
+    CHECK(gTrace.Trims == 2);
+    PlaySession restored(Record);
+    REQUIRE(restored.Open(package, roots));
+    CHECK(gTrace.Score == 1);
+}
+
+TEST_CASE("A trim and collect in the same step keep the action silent", "[mobile][memory]")
+{
+    ScratchDirectory scratch;
+    filesystem::ProviderHandle package;
+    REQUIRE(filesystem::CreateDirectoryProvider(LUDUS_TEST_PLAY_ASSETS, package).Succeeded());
+    gTrace = {};
+    PlaySession game(Record, {}, ludus::audio::Mode::Offline);
+    REQUIRE(game.Open(package, {scratch.Path.GetView(), {}}));
+    game.SetGeometry(LANDSCAPE);
+    game.SetAudioPermission(true);
+    Touch(game, 1, TouchPhase::Began, MOVE_PIXEL);
+    game.Advance(WALK_TICKS);
+    game.RaiseMemoryPressure(MemoryPressure::Warning);
+    Tap(game, 2, COLLECT_PIXEL);
+    CHECK(gTrace.Score == 1);
+    CHECK(gTrace.Chimes == 0);
+    CHECK(gTrace.Starts == 1);
+    CHECK(gTrace.Stops == 1);
+    game.Advance(WALK_TICKS);
+    Tap(game, 2, COLLECT_PIXEL);
+    CHECK(gTrace.Chimes == 1);
+    CHECK(gTrace.Score == 2);
 }

@@ -2,6 +2,7 @@
 // links only these checks and not the reference tracer.
 #include "internal/probe_volume.h"
 
+#include <ludus/content/scene_format/luscn.h>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/vector.hpp>
 
@@ -43,6 +44,31 @@ bool HasGiProbeAtlasExtent(const GiProbeGrid& grid, uint32 width, uint32 height)
 {
     return width == LUDUS_GI_PROBE_ATLAS_WIDTH && grid.Counts[0] != 0 && IsGiProbeGridValid(grid) == true &&
            height == internal::ComputeGiProbeAtlasHeight(grid);
+}
+
+bool StaticGiProbeAtlas::TryGetProbeCounts(StaticGiProbeCounts& outCounts) const noexcept
+{
+    constexpr usize TEXEL_BYTES = content::scene_format::TEXEL_BYTES;
+    if (HasGiProbeAtlasExtent(Grid, Width, Height) == false || Pixels.IsValid() == false ||
+        Pixels.GetSize() != usize{Width} * Height * TEXEL_BYTES)
+    {
+        return false;
+    }
+
+    // ProbeVolumeBake::Encode repeats the same validity flag on all six ambient-cube faces.
+    constexpr usize ALPHA_CHANNEL = TEXEL_BYTES - 1;
+    constexpr usize PROBE_BYTES = LUDUS_GI_PROBE_TEXELS * TEXEL_BYTES;
+    const uint32 total = internal::CountGiProbes(Grid);
+    uint32 rejected = 0;
+    for (uint32 probe = 0; probe < total; ++probe)
+    {
+        if (Pixels[probe * PROBE_BYTES + ALPHA_CHANNEL] == 0)
+        {
+            ++rejected;
+        }
+    }
+    outCounts = { .Rejected = rejected, .Total = total };
+    return true;
 }
 } // namespace ludus::graphics::renderer
 

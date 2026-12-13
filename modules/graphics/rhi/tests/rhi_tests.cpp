@@ -105,9 +105,12 @@ TEST_CASE("Vulkan publishes the last pass marker before teardown and clears it o
     const rhi::WindowInfo window{ .Width = EXTENT, .Height = EXTENT };
     rhi::StartupInfo failure;
     const rhi::DeviceStatus started = rhi::CreateDevice({}, window, {}, device, surface, &failure);
-    if (started != rhi::DeviceStatus::Ready && failure.Error == rhi::StartupError::AdapterUnavailable)
+    // A host without a Vulkan driver fails instance creation (VK_ERROR_INCOMPATIBLE_DRIVER) before any adapter
+    // is enumerated, so both errors mean no device to observe.
+    if (started != rhi::DeviceStatus::Ready && (failure.Error == rhi::StartupError::AdapterUnavailable ||
+                                                failure.Error == rhi::StartupError::InstanceUnavailable))
     {
-        SKIP("No headless Vulkan adapter available");
+        SKIP("[capability-unavailable:gpu-fault-diagnostics] No headless Vulkan adapter available");
     }
     REQUIRE(started == rhi::DeviceStatus::Ready);
     rhi::NativeDeviceLease lease;

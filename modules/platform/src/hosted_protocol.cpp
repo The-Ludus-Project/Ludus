@@ -735,6 +735,16 @@ bool TryEncodePayload(const Message& message, MessageWriter& inoutWriter) noexce
             WriteReserved(RESERVED_REFERENCE_BYTES, inoutWriter);
             inoutWriter.Write<uint64>(message.Sequence);
             return true;
+        case MessageKind::Presented:
+            if (IsValidImageReference(message.Generation, message.Image) == false || message.Sequence == 0)
+            {
+                return false;
+            }
+            inoutWriter.Write<uint32>(message.Generation);
+            inoutWriter.Write<uint8>(static_cast<uint8>(message.Image));
+            WriteReserved(RESERVED_REFERENCE_BYTES, inoutWriter);
+            inoutWriter.Write<uint64>(message.Sequence);
+            return true;
         case MessageKind::Release:
             if (IsValidImageReference(message.Generation, message.Image) == false)
             {
@@ -783,6 +793,8 @@ usize GetPayloadBytes(MessageKind kind) noexcept
             return PRESENT_PAYLOAD_BYTES;
         case MessageKind::Release:
             return RELEASE_PAYLOAD_BYTES;
+        case MessageKind::Presented:
+            return PRESENTED_PAYLOAD_BYTES;
         case MessageKind::ImagesCopied:
             return IMAGES_COPIED_PAYLOAD_BYTES;
         case MessageKind::RecordingRequest:
@@ -801,7 +813,7 @@ usize GetPayloadBytes(MessageKind kind) noexcept
 
 bool IsKnownKind(uint16 value) noexcept
 {
-    return value >= static_cast<uint16>(MessageKind::Hello) && value <= static_cast<uint16>(MessageKind::CaptureReport);
+    return value >= static_cast<uint16>(MessageKind::Hello) && value <= static_cast<uint16>(MessageKind::Presented);
 }
 
 bool TryDecodeHello(MessageReader& inoutReader, usize payloadSize, Message& inoutMessage) noexcept
@@ -929,6 +941,14 @@ bool TryDecodePayload(MessageReader& inoutReader, usize payloadSize, Message& in
         case MessageKind::ImagesCopied:
             inoutMessage.Generation = inoutReader.Read<uint32>();
             return inoutMessage.Generation != 0;
+        case MessageKind::Presented: {
+            inoutMessage.Generation = inoutReader.Read<uint32>();
+            inoutMessage.Image = inoutReader.Read<uint8>();
+            const bool hasZeroReserved = IsReservedZero(RESERVED_REFERENCE_BYTES, inoutReader);
+            inoutMessage.Sequence = inoutReader.Read<uint64>();
+            return hasZeroReserved == true && inoutMessage.Sequence != 0 &&
+                   IsValidImageReference(inoutMessage.Generation, inoutMessage.Image);
+        }
         case MessageKind::Release: {
             inoutMessage.Generation = inoutReader.Read<uint32>();
             inoutMessage.Image = inoutReader.Read<uint8>();

@@ -43,12 +43,10 @@ target_sources(ludus_runtime_game_host
         src/internal/frame_presenter.h
         src/render_frame_pool.cpp
         src/internal/render_frame_pool.h
-        src/host_pacing.cpp
         src/host_services.cpp
         src/identity.cpp
         src/protocol.cpp
         src/protocol_codec.cpp
-        src/internal/host_pacing.h
         src/internal/host_services.h
         src/internal/identity.h
         src/internal/protocol_codec.h
@@ -74,7 +72,8 @@ target_sources(ludus_runtime_game_host PRIVATE
     src/prepared_world.cpp src/internal/prepared_world.h
     src/frame_admission.cpp src/internal/frame_admission.h
     src/world_raster.cpp src/internal/world_raster.h
-    src/world_presentation.cpp src/internal/world_presentation.h)
+    src/world_presentation.cpp src/internal/world_presentation.h
+    src/hosted_frame_tracker.cpp src/internal/hosted_frame_tracker.h)
 # The first path draws through macOS Metal Engine Raster, with the same graph and compositor programs the
 # first-person player compiles. Other builds report RenderingUnavailable for a windowed World session.
 if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
@@ -235,6 +234,7 @@ if(LUDUS_BUILD_TESTS)
     set_tests_properties(ludus_game_host_protocol_tests PROPERTIES TIMEOUT 60 LABELS "unit;runtime;protocol")
 
     add_executable(ludus_game_host_timing_tests tests/timing_tests.cpp)
+    target_include_directories(ludus_game_host_timing_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support")
     target_include_directories(ludus_game_host_timing_tests PRIVATE src)
     target_link_libraries(ludus_game_host_timing_tests PRIVATE
         Ludus::GameHost Ludus::FoundationContainers Ludus::FoundationTime Ludus::PlatformPacing Catch2::Catch2WithMain)
@@ -247,6 +247,7 @@ if(LUDUS_BUILD_TESTS)
         tests/session_tests.cpp
         tests/hosted_timing_replay_tests.cpp
         tests/frame_presenter_tests.cpp
+        tests/hosted_frame_tracker_tests.cpp
         tests/render_frame_pool_tests.cpp)
     target_include_directories(ludus_game_host_session_tests PRIVATE ${game_host_private_includes} "${LUDUS_GAME_HOST_GENERATED_INCLUDE_DIR}")
     target_link_libraries(ludus_game_host_session_tests PRIVATE ${game_host_private_libraries})

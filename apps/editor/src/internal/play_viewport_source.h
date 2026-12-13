@@ -114,6 +114,8 @@ public:
     [[nodiscard]] graphics::rhi::RasterStatus TakeFrameRead(graphics::rhi::NativeDeviceLease device,
                                                             const graphics::rhi::NativeDeviceIdentity& consumer,
                                                             ViewportFrameRead& outRead) noexcept override;
+    /// Tell the game that the compositor showed the read's frame (ADR 0028, last presented frame).
+    void PresentFrameRead(const ViewportFrameRead& read) noexcept override;
     [[nodiscard]] graphics::rhi::RasterStatus EndFrameRead(ViewportFrameRead& inoutRead) noexcept override;
     void DrainFrameRead(ViewportFrameRead& inoutRead) noexcept override;
 

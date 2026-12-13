@@ -1,3 +1,11 @@
+if(APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_library(ludus_player_ambience STATIC player_ambience.cpp)
+    target_include_directories(ludus_player_ambience PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(ludus_player_ambience PUBLIC "$<COMPILE_ONLY:Ludus::GameplayPlayableWorld>" Ludus::AudioContent Ludus::FoundationStrings
+        PRIVATE Ludus::FoundationLogging)
+    ludus_apply_project_defaults(ludus_player_ambience)
+endif()
+
 add_library(ludus_player_earth_sky STATIC player_earth_sky.cpp player_sky_clock.cpp)
 target_include_directories(ludus_player_earth_sky PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(ludus_player_earth_sky PUBLIC Ludus::GameplayPlayableWorld
@@ -25,6 +33,12 @@ target_link_libraries(ludus_player_sequences
     PRIVATE Ludus::SequenceContent Ludus::FoundationLogging)
 ludus_apply_project_defaults(ludus_player_sequences)
 
+add_library(ludus_player_pickups STATIC player_pickup.cpp)
+target_include_directories(ludus_player_pickups PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(ludus_player_pickups PUBLIC Ludus::GameplayPlayableWorld Ludus::GameplayTraversal
+    "$<COMPILE_ONLY:Ludus::GraphicsRenderer>" PRIVATE Ludus::FoundationLogging)
+ludus_apply_project_defaults(ludus_player_pickups)
+
 add_library(ludus_player_switches STATIC player_switch.cpp)
 target_include_directories(ludus_player_switches PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(ludus_player_switches PUBLIC Ludus::GameplayPlayableWorld Ludus::GameplayTraversal Ludus::Input
@@ -33,10 +47,27 @@ ludus_apply_project_defaults(ludus_player_switches)
 
 if(LUDUS_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED CONFIG)
+    if(TARGET ludus_player_ambience)
+        add_executable(ludus_player_ambience_tests tests/player_ambience_tests.cpp)
+        target_include_directories(ludus_player_ambience_tests PRIVATE "${PROJECT_SOURCE_DIR}/modules/audio/tests")
+        target_link_libraries(ludus_player_ambience_tests PRIVATE ludus_player_ambience ludus_test_files
+            Ludus::FoundationThreading Catch2::Catch2WithMain)
+        ludus_apply_project_defaults(ludus_player_ambience_tests)
+        ludus_enable_test_exceptions(ludus_player_ambience_tests)
+        add_test(NAME ludus_player_ambience_tests COMMAND ludus_player_ambience_tests)
+        set_tests_properties(ludus_player_ambience_tests PROPERTIES LABELS "unit;world;audio" TIMEOUT 30)
+    endif()
     ludus_require_python("First-person response trace analysis")
     add_test(NAME ludus_first_person_response_analysis
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_input_response.py")
     set_tests_properties(ludus_first_person_response_analysis PROPERTIES LABELS "unit;world" TIMEOUT 30)
+
+    add_executable(ludus_player_pickup_tests tests/player_pickup_tests.cpp)
+    target_link_libraries(ludus_player_pickup_tests PRIVATE ludus_player_pickups Catch2::Catch2WithMain)
+    ludus_apply_project_defaults(ludus_player_pickup_tests)
+    ludus_enable_test_exceptions(ludus_player_pickup_tests)
+    add_test(NAME ludus_player_pickup_tests COMMAND ludus_player_pickup_tests)
+    set_tests_properties(ludus_player_pickup_tests PROPERTIES LABELS "unit;world" TIMEOUT 30)
 
     add_executable(ludus_player_switch_tests tests/player_switch_tests.cpp)
     target_link_libraries(ludus_player_switch_tests PRIVATE ludus_player_switches Catch2::Catch2WithMain)
@@ -105,9 +136,10 @@ if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
     add_executable(ludus_first_person_player
         main.cpp player_capture.cpp player_scene.cpp player_renderer.cpp player_behavior.cpp player_world.cpp
         player_route.cpp player_prompt.mm input_trial.cpp route_hitch.cpp player_sky_control.cpp)
-    target_sources(ludus_first_person_player PRIVATE player_capture.h player_prompt.h player_route.h player_world.h
+    target_sources(ludus_first_person_player PRIVATE player_capture.h player_prompt.h player_pickup.h player_route.h player_world.h
         route_hitch.h)
     target_link_libraries(ludus_first_person_player PRIVATE Ludus::GameplayTraversal Ludus::GameplayPlayableWorld
+        ludus_player_ambience ludus_player_pickups
         ludus_player_cloud_weather ludus_player_fluid_surface ludus_player_sequences ludus_player_switches ludus_player_earth_sky
         Ludus::GraphicsRenderer Ludus::Platform Ludus::FoundationFilesystem Ludus::FoundationTime
         Ludus::FoundationLogging Ludus::FoundationProfiling Ludus::SceneFormat)
@@ -134,10 +166,23 @@ if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
 
     if(LUDUS_BUILD_TESTS AND LUDUS_COMPILED_LOG_LEVEL LESS_EQUAL 2)
         ludus_require_python("Native World route fixture")
+        target_sources(ludus_first_person_player PRIVATE tests/route_drawable.mm)
+        ludus_configure_cocoa_target(ludus_first_person_player)
+        target_include_directories(ludus_first_person_player PRIVATE "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/src")
+        target_compile_definitions(ludus_first_person_player PRIVATE LUDUS_ROUTE_DRAWABLE_TEST)
+        target_link_libraries(ludus_first_person_player PRIVATE "-framework Metal" "-framework QuartzCore")
+        add_test(NAME ludus_first_person_world_fade
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/route_fixture.py"
+                "$<TARGET_FILE:ludus_first_person_player>" --fade)
+        set_tests_properties(ludus_first_person_world_fade PROPERTIES TIMEOUT 240 LABELS "native;renderer;gpu")
         add_test(NAME ludus_first_person_world_route
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/route_fixture.py"
                 "$<TARGET_FILE:ludus_first_person_player>")
         set_tests_properties(ludus_first_person_world_route PROPERTIES TIMEOUT 240 LABELS "native;renderer")
+        add_test(NAME ludus_first_person_world_pickup
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/route_fixture.py"
+                "$<TARGET_FILE:ludus_first_person_player>" --pickup)
+        set_tests_properties(ludus_first_person_world_pickup PROPERTIES TIMEOUT 240 LABELS "native;renderer;gpu")
         add_test(NAME ludus_first_person_world_switch
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_fixture.py"
                 --switch "$<TARGET_FILE:ludus_first_person_player>")
@@ -197,7 +242,7 @@ if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
         set_tests_properties(ludus_first_person_standalone_capture PROPERTIES TIMEOUT 300
             LABELS "native;renderer;graphics-capture")
     endif()
-    ludus_compile_renderer_shaders(TARGET ludus_first_person_player SHADERS renderer_flat renderer_composite)
+    ludus_compile_renderer_shaders(TARGET ludus_first_person_player SHADERS renderer_flat renderer_composite renderer_overlay)
     get_property(player_graph GLOBAL PROPERTY LUDUS_DEFAULT_RENDER_GRAPH_DIR)
     ludus_compile_render_graph(TARGET ludus_first_person_player NAME player_raster
         MANIFEST "${player_graph}/main.lushader.json")

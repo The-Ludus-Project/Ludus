@@ -107,7 +107,7 @@ void EndpointSession::clearSurfaceState() noexcept
     mEventFirst = 0;
     mEventCount = 0;
     mLastGeneration = 0;
-    mDeferredReleaseCount = 0;
+    mDeferredReplyCount = 0;
 }
 
 bool EndpointSession::TryTakeSurfaceEvent(HostedSurfaceEvent& outEvent) noexcept
@@ -725,7 +725,7 @@ void EndpointSession::flush() noexcept
             mIsResynchronizationPending = false;
             hasQueued = true;
         }
-        hasQueued = flushDeferredReleases() == true || hasQueued == true;
+        hasQueued = flushDeferredReplies() == true || hasQueued == true;
         if (hasQueued == false)
         {
             return;
@@ -733,26 +733,28 @@ void EndpointSession::flush() noexcept
     }
 }
 
-bool EndpointSession::flushDeferredReleases() noexcept
+bool EndpointSession::flushDeferredReplies() noexcept
 {
     usize queued = 0;
-    while (queued < mDeferredReleaseCount)
+    while (queued < mDeferredReplyCount)
     {
+        const DeferredSurfaceReply& reply = mDeferredReplies[queued];
         Message message;
-        message.Kind = MessageKind::Release;
-        message.Generation = mDeferredReleases[queued].Generation;
-        message.Image = mDeferredReleases[queued].Image;
+        message.Kind = reply.Kind;
+        message.Generation = reply.Generation;
+        message.Image = reply.Image;
+        message.Sequence = reply.Sequence;
         if (enqueue(message) == false)
         {
             break;
         }
         ++queued;
     }
-    for (usize i = queued; i < mDeferredReleaseCount; ++i)
+    for (usize i = queued; i < mDeferredReplyCount; ++i)
     {
-        mDeferredReleases[i - queued] = mDeferredReleases[i];
+        mDeferredReplies[i - queued] = mDeferredReplies[i];
     }
-    mDeferredReleaseCount -= queued;
+    mDeferredReplyCount -= queued;
     return queued > 0;
 }
 
@@ -892,31 +894,49 @@ HostedEndpointStatus EndpointSession::SendRelease(uint32 generation, uint32 imag
     {
         return HostedEndpointStatus::InvalidArgument;
     }
+    return sendSurfaceReply({ .Kind = MessageKind::Release, .Generation = generation, .Image = image });
+}
+
+HostedEndpointStatus
+EndpointSession::SendPresented(uint32 generation, uint32 image, foundation::uint64 sequence) noexcept
+{
+    if (generation == 0 || image >= HOSTED_SURFACE_IMAGE_COUNT || sequence == 0)
+    {
+        return HostedEndpointStatus::InvalidArgument;
+    }
+    return sendSurfaceReply(
+        { .Kind = MessageKind::Presented, .Generation = generation, .Image = image, .Sequence = sequence });
+}
+
+HostedEndpointStatus EndpointSession::sendSurfaceReply(const DeferredSurfaceReply& reply) noexcept
+{
     if (mPhase != SessionPhase::Connected)
     {
         return HostedEndpointStatus::NotConnected;
     }
-    // A release is never dropped: the producer could not reuse the image. Releases
-    // that do not fit wait, in order, until the queue drains.
-    if (mIsResynchronizationPending == true || mDeferredReleaseCount > 0)
+    // A reply is never dropped: the producer could not reuse a released image, and a Presented
+    // must reach the window before its image's Release. Replies that do not fit wait, in order,
+    // until the queue drains.
+    if (mIsResynchronizationPending == true || mDeferredReplyCount > 0)
     {
-        if (mDeferredReleaseCount == MAX_DEFERRED_RELEASES)
+        if (mDeferredReplyCount == MAX_DEFERRED_SURFACE_REPLIES)
         {
             return HostedEndpointStatus::Overflow;
         }
-        mDeferredReleases[mDeferredReleaseCount] = { .Generation = generation, .Image = image };
-        ++mDeferredReleaseCount;
+        mDeferredReplies[mDeferredReplyCount] = reply;
+        ++mDeferredReplyCount;
         flush();
         return mPhase == SessionPhase::Connected ? HostedEndpointStatus::Ok : HostedEndpointStatus::NotConnected;
     }
     Message message;
-    message.Kind = MessageKind::Release;
-    message.Generation = generation;
-    message.Image = image;
+    message.Kind = reply.Kind;
+    message.Generation = reply.Generation;
+    message.Image = reply.Image;
+    message.Sequence = reply.Sequence;
     if (enqueue(message) == false)
     {
-        mDeferredReleases[0] = { .Generation = generation, .Image = image };
-        mDeferredReleaseCount = 1;
+        mDeferredReplies[0] = reply;
+        mDeferredReplyCount = 1;
     }
     flush();
     return mPhase == SessionPhase::Connected ? HostedEndpointStatus::Ok : HostedEndpointStatus::NotConnected;

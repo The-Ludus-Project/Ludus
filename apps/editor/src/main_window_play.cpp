@@ -441,10 +441,13 @@ void MainWindow::prepareBuiltInPlay(PlayMode mode, ToolLaunch launch)
         return;
     }
     mIsPlayProgressInViewport = window == PlayWindow::InViewport;
-    if (launch.CaptureNextFrameDirectory.isEmpty() == true &&
-        GetWorldEarthObserver(World_->Document().Draft()).value(WORLD_DAY_NIGHT_CYCLE).toBool() == true)
+    const bool hasSky = launch.CaptureNextFrameDirectory.isEmpty() == true &&
+                        GetWorldEarthObserver(World_->Document().Draft()).value(WORLD_DAY_NIGHT_CYCLE).toBool() == true;
+    const bool hasHostedAmbience =
+        mIsPlayProgressInViewport == true && World_->Document().Draft().contains(QStringLiteral("ambience")) == true;
+    if (hasSky == true || hasHostedAmbience == true)
     {
-        launch.SkyControlDirectory = mPlayProgressOrNull->BeginSkyControls();
+        launch.SkyControlDirectory = mPlayProgressOrNull->BeginSessionControls(hasSky);
     }
     // The job's first stage writes the World snapshot; the notice follows the job from here (renderPlayProgress).
     showPlayStage(PlayProgressStage::PreparingWorld);

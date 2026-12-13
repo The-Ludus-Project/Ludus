@@ -21,7 +21,9 @@ FIRST_SEED = 2542
 OBLIQUE_DIRECTION_X = 1 / sqrt(2)
 INCIDENCES = (("normal", 0.0), ("positive", OBLIQUE_DIRECTION_X), ("negative", -OBLIQUE_DIRECTION_X))
 # Predeclared absolute convergence targets: metres, normalized imbalance, sr⁻¹.
-CONVERGENCE_LIMITS = (0.0005, 0.005, 0.001)
+ODD_MOMENT_LIMITS = (0.0005, 0.005)
+# Walk and walk-minus-hybrid odd moments share limits. Both use one raw return.
+DIRECTIONAL_LIMITS = ODD_MOMENT_LIMITS * 2 + (0.001,)
 APERTURE_VERTICES = tuple(
     (SPOT_RADIUS * cos(tau * side / APERTURE_SIDES), SPOT_RADIUS * sin(tau * side / APERTURE_SIDES))
     for side in range(APERTURE_SIDES)
@@ -208,6 +210,7 @@ def run_directional_batch(seed, photon_count, mean_free_path, alpha, incident_x)
     score_scale = NORMAL_TRANSMISSION * exit_filter(incident_z) / (4 * pi)
     radius_squared = OUTER_RADII_SQUARED[-1]
     energy = moment = half_difference = first_order = 0.0
+    higher_moment = higher_difference = 0.0
     for _ in range(photon_count):
         x, y = sample_aperture(rng)
         z = 0.0
@@ -226,7 +229,11 @@ def run_directional_batch(seed, photon_count, mean_free_path, alpha, incident_x)
             if x * x + y * y < radius_squared:
                 energy += score
                 moment += x * score
-                half_difference += score if x > 0 else -score
+                signed_score = score if x > 0 else -score
+                half_difference += signed_score
+                if not is_first:
+                    higher_moment += x * score
+                    higher_difference += signed_score
             if is_first:
                 first_order += score
                 is_first = False
@@ -236,7 +243,11 @@ def run_directional_batch(seed, photon_count, mean_free_path, alpha, incident_x)
             direction_x = horizontal * cos(azimuth)
             direction_y = horizontal * sin(azimuth)
 
-    return moment / photon_count, half_difference / photon_count, energy / photon_count, first_order / photon_count
+    # The analytic first-order check covers the entire front, including scores
+    # outside the disk. Only in-disk scores enter the order comparison.
+    return tuple(value / photon_count for value in (
+        moment, half_difference, energy, first_order, higher_moment, higher_difference
+    ))
 
 
 def normalize_measurement(numerators, energies):
@@ -265,8 +276,16 @@ def run_directional_condition(job):
         NORMAL_TRANSMISSION * exit_filter(cosine) / (4 * pi) * alpha
         * (1 - exp(-SLAB_THICKNESS * decay)) / (1 + cosine)
     )
-    moment, half_difference, energy, first = zip(*batches)
-    results = (normalize_measurement(moment, energy), normalize_measurement(half_difference, energy), energy)
+    # Thanks to Tianyi Zhang and Eugene d’Eon, "Real-Time Subsurface Scattering
+    # via Hybrid ReSTIR-Path-Tracing and Diffusion", SIGGRAPH 2025 Advances,
+    # slides 44–46 and 71–78.
+    # https://advances.realtimerendering.com/s2025/content/sss-siggraph-2025-advances-published.pdf#page=67
+    # Keep the walk's first scatter and give a symmetric higher-order profile
+    # the exact remaining disk energy. Its odd moments vanish, so the paired
+    # walk-minus-hybrid differences are the higher orders divided by total disk energy.
+    moment, half_difference, energy, first, higher_moment, higher_difference = zip(*batches)
+    numerators = (moment, half_difference, higher_moment, higher_difference)
+    results = tuple(normalize_measurement(values, energy) for values in numerators) + (energy,)
     first_error = stdev(first) / sqrt(len(first))
     if abs(mean(first) - expected_first) > 6 * first_error:
         raise ValueError(f"{name} {label}: first-order estimate {estimate(first)} versus {expected_first}")
@@ -276,11 +295,11 @@ def run_directional_condition(job):
         power = mean(energy[half])
         if power <= 0:
             raise ValueError("No scattered return in one replicate; increase photons per batch")
-        return mean(moment[half]) / power, mean(half_difference[half]) / power, power
+        return tuple(mean(values[half]) / power for values in numerators) + (power,)
 
     initial = summarize_half(slice(BATCH_COUNT))
     repeat = summarize_half(slice(BATCH_COUNT, None))
-    for samples, limit, left, right in zip(results, CONVERGENCE_LIMITS, initial, repeat):
+    for samples, limit, left, right in zip(results, DIRECTIONAL_LIMITS, initial, repeat):
         error = stdev(samples) / sqrt(len(samples))
         # Compare independent halves and require a tight final uncertainty as well.
         drift = abs(left - right)
@@ -295,18 +314,19 @@ def print_directional_study(photon_count):
             for channel in range(len(CHANNELS)) for incidence in range(len(INCIDENCES))]
     print(f"Oblique study: {2 * BATCH_COUNT} independent batches of {photon_count} photons per channel and angle.",
           flush=True)
-    print("RGB incidence       centroid m (SE)          imbalance (SE)       raw sr^-1 (SE)             repeat drift")
+    print("RGB incidence   walk centroid m / imbalance, walk minus hybrid centroid m / "
+          "imbalance, shared raw sr^-1 (all +/- SE), repeat drift in the same order")
     with ProcessPoolExecutor(max_workers=len(jobs)) as pool:
         results = list(pool.map(run_directional_condition, jobs))
     for name, label, metrics, drift in results:
-        print(f"{name}   {label:<8}  " + "   ".join(estimate(metric) for metric in metrics[:3])
+        print(f"{name}   {label:<8}  " + "   ".join(estimate(metric) for metric in metrics)
               + "   " + ", ".join(f"{change:.6g}" for change in drift))
     print("Deterministic diffusion (centroid and imbalance both zero), normal-view raw sr^-1 and relative error:")
     for channel, (name, albedo, distance) in enumerate(CHANNELS):
         offset = channel * len(INCIDENCES)
         normal, positive, negative = (result[2] for result in results[offset:offset + len(INCIDENCES)])
-        for index, limit in enumerate(CONVERGENCE_LIMITS):
-            if index < 2:
+        for index, limit in enumerate(DIRECTIONAL_LIMITS):
+            if index < len(DIRECTIONAL_LIMITS) - 1:
                 disagreement = max(abs(mean(normal[index])), abs(mean(positive[index]) + mean(negative[index])))
             else:
                 disagreement = abs(mean(positive[index]) - mean(negative[index]))
@@ -318,7 +338,7 @@ def print_directional_study(photon_count):
         upper = sum(diffusion_annuli(albedo, distance, SPOT_RADIUS, 0.00025, normal_view=True))
         for (label, incident_x), (_, _, metrics, _) in zip(INCIDENCES, results[offset:offset + len(INCIDENCES)]):
             fresnel = exit_filter(sqrt(1 - incident_x**2))
-            transport = mean(metrics[2])
+            transport = mean(metrics[-1])
             midpoint = (lower + upper) / 2 * fresnel
             print(f"{name} {label:<8} [{lower * fresnel:.8f}, {upper * fresnel:.8f}] "
                   f"error {(midpoint / transport - 1):+.4%}")

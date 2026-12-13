@@ -256,9 +256,23 @@ public:
     /// @param generation Generation of the released image.
     /// @param image Index of the released image in that generation.
     /// @return Ok; NotConnected; InvalidArgument for a zero generation or an index
-    /// outside the generation; InvalidState when stopped; Overflow when twelve
-    /// releases are already waiting.
+    /// outside the generation; InvalidState when stopped; Overflow when twenty-four
+    /// Presented and Release replies are already waiting.
     HostedEndpointStatus SendRelease(foundation::uint32 generation, foundation::uint32 image) noexcept;
+
+    /// @brief Tell the window that the consumer's compositor submitted a frame sampling an image.
+    ///
+    /// Send it at most once for each Present event, after the submission and before the image's
+    /// SendRelease(). An image released without it was never shown. Like a release it is never
+    /// dropped and keeps its order with releases.
+    /// @param generation Generation of the shown image, as the Present event named it.
+    /// @param image Index of the shown image in that generation.
+    /// @param sequence The Present event's sequence number.
+    /// @return Ok; NotConnected; InvalidArgument for a zero generation or sequence or an index
+    /// outside the generation; InvalidState when stopped; Overflow when twenty-four
+    /// Presented and Release replies are already waiting.
+    HostedEndpointStatus
+    SendPresented(foundation::uint32 generation, foundation::uint32 image, foundation::uint64 sequence) noexcept;
 
     /// @brief Ask the window's recorder to start or stop a recording.
     ///

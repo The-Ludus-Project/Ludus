@@ -11,6 +11,7 @@
 #include <ludus/runtime/game_api/services.h>
 #include <ludus/runtime/game_host/host.h>
 
+#include "internal/hosted_frame_tracker.h"
 #include "internal/world_raster.h"
 
 namespace ludus::runtime::game_host
@@ -56,11 +57,24 @@ public:
     /// @param meshes Mesh table of the drawable's leased content generation.
     /// @param drawable Engine Raster inputs of the Ready slot.
     /// @param outSubmission Receives whether the snapshot was submitted, should be retried or failed.
+    /// @param outFrame Receives the nonzero World frame number of a submitted snapshot; TakeWorldNotice names it.
     /// @return Ok unless the device or surface is lost.
     [[nodiscard]] RunResult
     SubmitWorld(ludus::foundation::BorrowedView<const graphics::renderer::RenderGraphMesh> meshes,
                 const WorldDrawable& drawable,
-                WorldSubmission& outSubmission) noexcept;
+                WorldSubmission& outSubmission,
+                ludus::foundation::uint64& outFrame) noexcept;
+    /// @brief Take the oldest notice about a submitted World frame, collecting new ones first.
+    ///
+    /// A hosted window's frames are presented and returned by the Editor's viewport. A window this
+    /// presenter shows itself presents each frame at its submission and returns it when the GPU
+    /// work completes. Never waits.
+    /// @return false when no notice waits.
+    [[nodiscard]] bool TakeWorldNotice(WorldFrameNotice& outNotice) noexcept;
+    /// Whether World frame tracking was lost; frames then end without presentation notices.
+    [[nodiscard]] bool HasWorldTrackingFailed() const noexcept;
+    /// Whether no submitted World frame waits for a notice.
+    [[nodiscard]] bool IsWorldIdle() const noexcept;
     /// Whether the last World submission's GPU work has finished. True when nothing is in flight.
     [[nodiscard]] bool IsWorldProducerIdle() noexcept;
     /// Read one pixel of the last completed World image as 0xRRGGBB. Pending until the producer finishes.
@@ -101,6 +115,8 @@ private:
     [[nodiscard]] RunResult startDevice() noexcept;
     // Whether the owned device finished starting. Pending keeps outResult Ok; failure or loss sets it.
     [[nodiscard]] bool pollDeviceReady(RunResult& outResult) noexcept;
+    // Record a submitted frame with the tracker; frame zero is a clear-path frame.
+    void recordSubmission(ludus::foundation::uint64 frame) noexcept;
 
     ludus::input::InputSystem mInput;
     ludus::foundation::uint64 mInputStep = 0;
@@ -108,6 +124,10 @@ private:
     graphics::rhi::DeviceHandle mDevice;
     graphics::rhi::SurfaceHandle mSurface;
     WorldRaster mWorld;
+    HostedFrameTracker mFrames;
+    ludus::foundation::uint64 mWorldFrames = 0;
+    ludus::foundation::uint64 mSurfacePresentedFrames = 0;
+    bool mIsTrackingFrames = false;
     bool mShouldDrawWorld = false;
     bool mIsWorldStarted = false;
     bool mHasDevice = false;

@@ -163,6 +163,9 @@ void HandleCommand(android_app* application, int32 command) noexcept
             gGraphics.Resize(attachment.Generation);
             return;
 #if LUDUS_MOBILE_PLAYABLE
+        case APP_CMD_LOW_MEMORY:
+            gPlay.RaiseMemoryPressure(mobile::MemoryPressure::Critical);
+            return;
         case APP_CMD_WINDOW_INSETS_CHANGED:
             attachment.ShouldDiscardMotion = true;
 #endif
@@ -251,6 +254,8 @@ extern "C" void android_main(android_app* application)
     {
         (void)mobile::OpenAndroidPlay(*application->activity, gPlay);
     }
+    mobile::AndroidRuntime runtime;
+    runtime.Attach(*application->activity);
 #endif
     gSession.Drain(ReportEvent);
     while (application->destroyRequested == 0)
@@ -314,6 +319,7 @@ extern "C" void android_main(android_app* application)
                     gGraphics.Attach(attachment.WindowOrNull, attachment.Generation, gHostIdentity);
             }
 #if LUDUS_MOBILE_PLAYABLE
+            runtime.Update(*application->activity, gPlay);
             gPlay.Advance(gSession.GetSnapshot().Ticks - previousTick);
             gGraphics.Draw(&gPlay.BuildFrame());
 #else
@@ -323,6 +329,10 @@ extern "C" void android_main(android_app* application)
         gSession.Drain(ReportEvent);
     }
     RetireWindow(attachment);
+#if LUDUS_MOBILE_PLAYABLE
+    gPlay.Suspend();
+    runtime.Detach(*application->activity);
+#endif
     const bool isFinishing = IsFinishing(application->activity);
     if (isFinishing == true)
     {

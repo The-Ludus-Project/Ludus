@@ -1279,6 +1279,8 @@ TEST_CASE("Draw selection shares one Properties and canvas edit with undo and sa
         QComboBox* selectionOrNull = inoutControls.findChild<QComboBox*>(QStringLiteral("renderGraphDrawSelection"));
         REQUIRE(selectionOrNull != nullptr);
         CHECK(selectionOrNull->currentData().toString() == QStringLiteral("Transparent"));
+        CHECK(selectionOrNull->toolTip().contains(QStringLiteral("flat RendererStatic")) == true);
+        CHECK(selectionOrNull->toolTip().contains(QStringLiteral("unlit")) == true);
         selectionOrNull->setCurrentIndex(selectionOrNull->findData(QStringLiteral("Opaque")));
         const QJsonObject edited = FindNode(workspace.GetDocument(), QStringLiteral("panes"));
         const QJsonObject invocation = edited.value(QStringLiteral("invocation")).toObject();

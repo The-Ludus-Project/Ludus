@@ -3,7 +3,6 @@ add_subdirectory("${PROJECT_SOURCE_DIR}/modules/graphics/rhi/src/mobile" "${CMAK
 add_library(ludus_mobile_session STATIC session.cpp)
 target_link_libraries(ludus_mobile_session PUBLIC Ludus::FoundationTime Ludus::FoundationContainers)
 ludus_apply_project_defaults(ludus_mobile_session)
-option(LUDUS_MOBILE_PLAYABLE "Build the M3 playable and persistence fixture" OFF)
 option(LUDUS_MOBILE_PLAY_DRAG "Enable the M3 drag qualification fixture" OFF)
 option(LUDUS_MOBILE_PLAY_DELAY "Delay the M3 study's submitted image by at least 50 ms" OFF)
 option(LUDUS_MOBILE_PLAY_CONTACT_CUES "Show received and accepted contact cues in the M3 study" OFF)
@@ -25,12 +24,15 @@ if(LUDUS_MOBILE_PLAYABLE OR NOT LUDUS_MOBILE_HOST)
     set(scene_source "${CMAKE_CURRENT_SOURCE_DIR}/content/route.json")
     add_custom_command(OUTPUT "${play_pack}"
         COMMAND "${Python3_EXECUTABLE}" "${scene_cooker}" "${scene_source}" "${play_pack}"
-        DEPENDS "${scene_cooker}" "${scene_source}" "${PROJECT_SOURCE_DIR}/scripts/python/pack_builder.py"
+        DEPENDS "${scene_cooker}" "${scene_source}"
+            "${PROJECT_SOURCE_DIR}/scripts/python/localization.py"
+            "${PROJECT_SOURCE_DIR}/scripts/python/pack_builder.py"
         VERBATIM)
     add_custom_target(ludus_mobile_play_pack DEPENDS "${play_pack}")
-    add_library(ludus_mobile_play STATIC play_session.cpp play_storage.cpp)
+    add_library(ludus_mobile_play STATIC play_session.cpp play_storage.cpp play_runtime.cpp)
     target_link_libraries(ludus_mobile_play PUBLIC ludus_mobile_surface_fixture
-        Ludus::FoundationFilesystem Ludus::FoundationTime Ludus::Input PRIVATE Ludus::FoundationMath)
+        Ludus::FoundationFilesystem Ludus::FoundationTime Ludus::Input Ludus::Audio Ludus::Localization
+        PRIVATE Ludus::FoundationMath Ludus::FoundationThreading)
     target_compile_definitions(ludus_mobile_play PRIVATE
         LUDUS_MOBILE_PLAY_DRAG=$<BOOL:${LUDUS_MOBILE_PLAY_DRAG}>
         LUDUS_MOBILE_PLAY_DELAY=$<BOOL:${LUDUS_MOBILE_PLAY_DELAY}>

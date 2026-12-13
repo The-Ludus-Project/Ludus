@@ -2,6 +2,7 @@
 #include "internal/backend.h"
 #include "internal/lifecycle.h"
 #include "internal/owner.h"
+#include "internal/presentation.h"
 #include "internal/resources.h"
 #include "internal/surface.h"
 #include "internal/web_backends.h"
@@ -398,6 +399,7 @@ void SelectSurface(usize slot) noexcept
         webgpu::SelectSurface(slot);
     }
 }
+void PollPresentation(foundation::usize) noexcept {}
 SurfaceCompletion GetSurfaceCompletion(usize slot) noexcept
 {
     return GetWebDispatch().IsBound == true && GetWebDispatch().Active == Backend::WebGPU

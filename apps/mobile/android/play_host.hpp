@@ -6,6 +6,22 @@
 
 namespace ludus::mobile
 {
+// Bound only to the GameActivity loop thread for one Activity lifetime.
+class AndroidRuntime final
+{
+public:
+    void Attach(GameActivity& inoutActivity) noexcept;
+    void Update(GameActivity& inoutActivity, PlaySession& inoutPlay) noexcept;
+    void Detach(GameActivity& inoutActivity) noexcept;
+
+private:
+    JNIEnv* mEnvironmentOrNull = nullptr;
+    jmethodID mTakeEventsOrNull = nullptr;
+    jmethodID mShowCaptionOrNull = nullptr;
+    std::string_view mLastCaption;
+    bool mShouldDetach = false;
+};
+
 [[nodiscard]] bool OpenAndroidPlay(GameActivity& inoutActivity, PlaySession& inoutPlay) noexcept;
 [[nodiscard]] PlayGeometry
 ReadAndroidPlayGeometry(android_app& inoutApplication, ANativeWindow* window, uint64 generation) noexcept;

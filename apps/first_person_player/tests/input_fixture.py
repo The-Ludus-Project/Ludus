@@ -11,6 +11,8 @@ import time
 
 from native_fixture import make_fixture
 
+SOURCES = {"script": "local", "walk": "local", "turn": "participant", "route": "participant",
+           "agent-aim": "agent", "agent-route": "agent"}
 ROOT = Path(__file__).resolve().parents[3]
 START = "Trial sequence started."
 
@@ -78,7 +80,7 @@ def launch(player, world, output, mode, delay, location, path, pause):
 def record(player, output, mode, delay, path, location="upper", pause=False, side="left", setup=None):
     if pause and mode != "script":
         raise ValueError("Use the launcher pause only for scripted fixed turns")
-    if mode in ("turn", "route"):
+    if SOURCES[mode] == "participant":
         required = ("device", "connection", "report_hz", "display", "display_mode", "instrument", "precision_ns")
         if not setup or any(not setup.get(key) for key in required) or setup["precision_ns"] <= 0:
             raise ValueError(f"Record {required} in --setup before participant trials")
@@ -87,12 +89,12 @@ def record(player, output, mode, delay, path, location="upper", pause=False, sid
     output.mkdir(parents=True)
     world = output / "doorway.luplay"
     angle = .5 if side == "left" else -.5
-    if side != "left" and mode != "route":
+    if side != "left" and mode not in ("route", "agent-route"):
         raise ValueError("Use the same left start for all fixed turns and qualification walks")
     make_fixture(world, (0, math.sin(angle / 2), 0, math.cos(angle / 2)),
                  response_route=True, world="response-doorway")
     identity = dict(path=path, player_sha256=digest(player), world_sha256=digest(world),
-                    side=side, setup=setup, source="local" if mode in ("walk", "script") else "participant")
+                    side=side, setup=setup, source=SOURCES[mode])
     pauses = launch(player, world, output, mode, delay, location, path, pause)
     trace = output / "frames.json"
     identity.update(trace_sha256=digest(trace), launcher_pause_ns=pauses)
@@ -104,7 +106,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("player", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("mode", choices=["script", "walk", "turn", "route"])
+    parser.add_argument("mode", choices=tuple(SOURCES))
     parser.add_argument("--path", choices=["native", "supervised"], required=True)
     parser.add_argument("--delay", type=int, default=0, help="whole gameplay ticks, 0 to 30")
     parser.add_argument("--location", choices=["upper", "lower"], default="upper")

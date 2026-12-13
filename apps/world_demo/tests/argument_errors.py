@@ -22,6 +22,8 @@ def main():
         (["--level-pack", "levels.lupak", "../outside.json"],
          "--level-pack needs an entry path inside the pack, such as first-room.world.json, not '../outside.json'."),
         (["--level", room, "--level", room], "--level repeats the level choice. Supply --level or --level-pack once."),
+        (["--headless", "--pacing-trace"], "Run a pacing trace in a native window without --headless."),
+        (["--pacing-report", "--frames", "18446744073709551615"], "Cannot reserve the pacing trace"),
         (["--headless", "--pacing-report"], "--pacing-report needs --frames N to bound the run."),
     ]
     failures = []

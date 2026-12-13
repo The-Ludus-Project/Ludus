@@ -16,7 +16,8 @@ using namespace ludus::foundation;
 namespace
 {
 LUDUS_DEFINE_LOG_CATEGORY(LOG_WORLD, "GameHostWorld");
-/// Surface generation of a presenter's primary window surface. Hosted surface generations replace it.
+/// Surface generation recorded with each submission: the presenter's primary surface. The presenter's
+/// World frame number identifies the hosted image a viewport shows.
 constexpr uint64 PRIMARY_SURFACE_GENERATION = 1;
 /// Longest Stop waits for submitted GPU work before leaving its storage owned until process exit.
 constexpr uint64 STOP_DRAIN_SECONDS = 5;
@@ -160,20 +161,84 @@ WorldExtraction WorldPresentation::Extract(const game_api::GameApiTable& table,
     return WorldExtraction::Accepted;
 }
 
-void WorldPresentation::retireSubmission(FramePresenter* presenterOrNull) noexcept
+void WorldPresentation::applyNotice(const WorldFrameNotice& notice) noexcept
 {
-    if (mHasInFlight == false || (presenterOrNull != nullptr && presenterOrNull->IsWorldProducerIdle() == false))
+    SubmittedFrame* submittedOrNull = nullptr;
+    for (SubmittedFrame& submitted : mSubmitted)
     {
+        submittedOrNull = submitted.Frame == notice.Frame && notice.Frame != 0 ? &submitted : submittedOrNull;
+    }
+    if (submittedOrNull == nullptr)
+    {
+        // A duplicate or late notice for a frame whose slot already left the pool changes nothing.
+        ++mCounters.Late;
         return;
     }
-    // A window has no separate viewport consumer: the presenter's own submission composed the image,
-    // so the consumer is done with it when the producer finishes.
-    if (mPool.CompleteProducer(mInFlight) == RenderFrameNotice::Applied)
+    SubmittedFrame& submitted = *submittedOrNull;
+    const bool isProducerNotice =
+        notice.Kind == WorldFrameNoticeKind::ProducerComplete || notice.Kind == WorldFrameNoticeKind::Discarded;
+    if (isProducerNotice == true && submitted.IsProducerComplete == false)
     {
-        ++mCounters.Completed;
+        submitted.IsProducerComplete = true;
+        if (mPool.CompleteProducer(submitted.Ticket) == RenderFrameNotice::Applied)
+        {
+            ++mCounters.Completed;
+        }
     }
-    static_cast<void>(mPool.ReturnConsumer(mInFlight));
-    mHasInFlight = false;
+    if (notice.Kind == WorldFrameNoticeKind::Presented &&
+        mPool.AcknowledgePresentation(submitted.Ticket) == RenderFrameNotice::Applied)
+    {
+        ++mCounters.Presented;
+    }
+    const bool isConsumerNotice =
+        notice.Kind == WorldFrameNoticeKind::Returned || notice.Kind == WorldFrameNoticeKind::Discarded;
+    if (isConsumerNotice == true && submitted.IsReturned == false)
+    {
+        submitted.IsReturned = true;
+        // A return without an earlier acknowledgement is the image's terminal discard.
+        if (mPool.ReturnConsumer(submitted.Ticket) == RenderFrameNotice::Applied)
+        {
+            ++mCounters.Returned;
+        }
+    }
+    if (notice.Kind == WorldFrameNoticeKind::Discarded)
+    {
+        ++mCounters.Unshown;
+    }
+    if (submitted.IsProducerComplete == true && submitted.IsReturned == true)
+    {
+        submitted = {};
+    }
+}
+
+void WorldPresentation::applyNotices(FramePresenter* presenterOrNull) noexcept
+{
+    if (presenterOrNull == nullptr)
+    {
+        for (const SubmittedFrame& submitted : mSubmitted)
+        {
+            if (submitted.Frame != 0)
+            {
+                applyNotice({ .Kind = WorldFrameNoticeKind::Discarded, .Frame = submitted.Frame });
+            }
+        }
+        return;
+    }
+    WorldFrameNotice notice;
+    while (presenterOrNull->TakeWorldNotice(notice) == true)
+    {
+        applyNotice(notice);
+    }
+}
+
+bool WorldPresentation::hasSubmissions() const noexcept
+{
+    bool hasSubmission = false;
+    for (const SubmittedFrame& submitted : mSubmitted)
+    {
+        hasSubmission = hasSubmission || submitted.Frame != 0;
+    }
+    return hasSubmission;
 }
 
 RunResult WorldPresentation::Present(FramePresenter* presenterOrNull) noexcept
@@ -182,8 +247,14 @@ RunResult WorldPresentation::Present(FramePresenter* presenterOrNull) noexcept
     {
         return RunResult::Ok;
     }
-    retireSubmission(presenterOrNull);
-    if (mPool.CanSubmit() == false || mHasInFlight == true)
+    applyNotices(presenterOrNull);
+    if (presenterOrNull != nullptr && presenterOrNull->HasWorldTrackingFailed() == true)
+    {
+        // Without frame notices GameHost cannot tell which frame the viewport shows.
+        LUDUS_LOG_ERROR(LOG_WORLD, "lost track of the World frames the viewport shows and returns");
+        return RunResult::RenderingUnavailable;
+    }
+    if (mPool.CanSubmit() == false)
     {
         return RunResult::Ok;
     }
@@ -205,7 +276,8 @@ RunResult WorldPresentation::Present(FramePresenter* presenterOrNull) noexcept
         contentOrNull != nullptr ? contentOrNull->Meshes.AsView()
                                  : BorrowedView<const graphics::renderer::RenderGraphMesh>{};
     WorldSubmission submission = WorldSubmission::Waiting;
-    const RunResult result = presenterOrNull->SubmitWorld(meshes, drawable, submission);
+    uint64 worldFrame = 0;
+    const RunResult result = presenterOrNull->SubmitWorld(meshes, drawable, submission, worldFrame);
     if (result != RunResult::Ok)
     {
         return result;
@@ -222,17 +294,22 @@ RunResult WorldPresentation::Present(FramePresenter* presenterOrNull) noexcept
         const RenderFramePresentation presentation
         {
             .SurfaceGeneration = PRIMARY_SURFACE_GENERATION,
-            .FrameSequence = ++mFrameSequence,
+            .FrameSequence = worldFrame,
         };
-        if (mPool.MarkSubmitted(frame.Ticket, presentation) == false)
+        SubmittedFrame* freeOrNull = nullptr;
+        for (SubmittedFrame& submitted : mSubmitted)
+        {
+            freeOrNull = submitted.Frame == 0 ? &submitted : freeOrNull;
+        }
+        // Every submitted snapshot owns a slot, so a slot's entry is always free here.
+        if (freeOrNull == nullptr || mPool.MarkSubmitted(frame.Ticket, presentation) == false)
         {
             return RunResult::Internal;
         }
-        // The window's presentation is the presenter's own submission.
-        static_cast<void>(mPool.AcknowledgePresentation(frame.Ticket));
-        mInFlight = frame.Ticket;
-        mHasInFlight = true;
+        *freeOrNull = { .Ticket = frame.Ticket, .Frame = worldFrame };
         ++mCounters.Submitted;
+        // The presenter may already know the frame's fate, for a window it shows itself.
+        applyNotices(presenterOrNull);
     }
     return RunResult::Ok;
 }
@@ -254,17 +331,22 @@ bool WorldPresentation::Stop(FramePresenter* presenterOrNull) noexcept
     mPool.CloseAdmission();
     time::Deadline deadline;
     const bool isArmed = deadline.Arm(time::Now(), time::Seconds(STOP_DRAIN_SECONDS)) == time::TimeStatus::Ok;
-    retireSubmission(presenterOrNull);
-    while (mHasInFlight == true && isArmed == true && deadline.IsExpired(time::Now()) == false)
+    applyNotices(presenterOrNull);
+    while (hasSubmissions() == true && isArmed == true && deadline.IsExpired(time::Now()) == false)
     {
+        // The window keeps pumping, so the Editor's presentations and returns still arrive.
+        if (presenterOrNull != nullptr)
+        {
+            static_cast<void>(presenterOrNull->Poll());
+        }
         threading::YieldThread();
-        retireSubmission(presenterOrNull);
+        applyNotices(presenterOrNull);
     }
     mIsActive = false;
     if (mPool.IsDrained() == false)
     {
         // Submitted work may still read slot storage and leased content: keep both until process exit.
-        LUDUS_LOG_ERROR(LOG_WORLD, "World submissions did not finish before Stop; their storage stays owned");
+        LUDUS_LOG_ERROR(LOG_WORLD, "World submissions were not returned before Stop; their storage stays owned");
         mIsPinned = true;
         return false;
     }

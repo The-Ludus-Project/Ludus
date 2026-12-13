@@ -5344,9 +5344,14 @@ same test executable and compiled shader.
 The original layout control exists only in test builds; production always partitions.
 `LUDUS_OPACITY_BASELINE=1` selects that control for a standalone `[opacity]` run.
 `LUDUS_OPACITY_SCENE` optionally selects `empty`, `opaque`, `masked` or `mixed`.
-The runner writes a JSON comparison of per-run/pooled timing medians and displayed
-and raw linear differences. It reports differences without treating timing or
-image similarity as independent CPU-oracle acceptance.
+The runner reports GPU medians and p95 side by side. In `comparison.json`, each
+layout has per-run and pooled medians for setup, GPU and wall time. GPU and wall
+time also have nearest-rank p95 in milliseconds. `run_p95_ms` takes the 38th
+smallest of each run’s 40 warm intervals. `p95_ms` ranks all warm intervals from
+that layout and scene together. Setup stays separate. The speedup ratio uses
+medians. Check the per-run spread and the unchanged controls before attributing
+a timing difference to opacity. The displayed and raw linear differences still
+need independent CPU-oracle validation.
 
 The benchmark uses 512×512 pixels, depth two, seed one and 48 accumulated samples
 per scene; it discards the first eight timing samples. Each scene writes its final
@@ -7829,6 +7834,53 @@ The measured profile gap motivates the directional transport comparison in
 ctest --preset macos-clang-profile -R 'Reference skin measures narrow-spot directionality' --verbose
 python3 scripts/python/skin_narrow_spot_transport.py --oblique
 ```
+
+#### Can the first scatter explain the oblique shift?
+
+For [#3146](https://github.com/The-Ludus-Project/Ludus/issues/3146), the
+`--oblique` command above also tests a split suggested by Tianyi Zhang and
+Eugene d’Eon, [*Real-Time Subsurface Scattering via Hybrid ReSTIR-Path-Tracing
+and Diffusion*, SIGGRAPH 2025 Advances, slides 44–46 and 71–78](https://advances.realtimerendering.com/s2025/content/sss-siggraph-2025-advances-published.pdf#page=67).
+They trace zero and one scattering event and remove single scattering from
+the diffusion profile to avoid counting it twice. The zero-event beam exits
+the rear of this index-matched slab and contributes nothing to front reflection.
+
+Give the hybrid the walk's single-scattering profile and the exact disk
+radiance from all higher orders, spread symmetrically about the spot.
+This isolates the effect of losing direction after the first collision.
+It bypasses the talk's semi-infinite, index-1.4 fit and reservoir sampling.
+Refraction would change the incident path and exit weights. Anisotropy
+would change the collision directions. Either needs a new control.
+
+For each in-disk score `w` at order two or higher, accumulate `x w` and
+`sign(x) w`. Divide each sum by the pooled **all-order** disk radiance.
+These are the walk minus hybrid centroid and half-plane imbalance because
+the symmetric term contributes zero to both numerators. The absolute
+imbalance difference bounds the normalized profile L1 error from below.
+A small bound cannot establish profile agreement. The shared raw radiance
+gives zero error by construction against the 3% tolerance.
+
+The same 12 batches of 262,144 photons per channel and angle give the
+following RGB results. The largest standard errors on the paired differences
+were 0.084 mm and 0.057 percentage points. Independent half runs differed
+by at most 0.106 mm and 0.188 percentage points.
+
+| Incidence | Walk minus hybrid centroid (mm) | Walk minus hybrid imbalance (%) | Shared disk radiance (sr⁻¹) |
+| --- | --- | --- | --- |
+| Normal | −0.02 / −0.10 / +0.01 | +0.02 / −0.10 / +0.02 | 0.23851 / 0.17809 / 0.11312 |
+| +45° | +25.00 / +14.66 / +8.54 | +29.45 / +30.65 / +29.64 | 0.23909 / 0.18414 / 0.12160 |
+| −45° | −24.95 / −14.71 / −8.50 | −29.44 / −30.65 / −29.53 | 0.23903 / 0.18419 / 0.12151 |
+
+**Decision.** Reject a centered, symmetric multiple-scattering term for
+this directional target. At +45° the first scatter accounts for only
+3.24 mm of the red channel's 28.24 mm displacement. Both tilts miss the
+1 mm centroid and 10% normalized profile limits in every channel. Even
+lowering total radiance by the allowed 3% while holding the single scatter
+fixed would increase that 3.24 mm by only 0.10 mm. A future candidate needs
+to carry the illumination direction into higher orders. Keep the existing
+paired skin model and its documented limits. This experiment measures
+front reflection on the thick slab and says nothing about the cost or
+quality of raster transmission on the bust.
 
 #### Photon beam diffusion cross-check
 

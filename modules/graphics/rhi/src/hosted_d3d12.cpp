@@ -87,6 +87,11 @@ bool HostedProducer::poll() noexcept
             }
             isPresented = status == platform::HostedSurfaceStatus::Ok;
         }
+        if (isPresented == false)
+        {
+            // GameHost's World presentation learns that this frame will never be shown.
+            mChannelOrNull->DiscardFrame(mRing.GetGeneration(submission.Slot), submission.Image, submission.Sequence);
+        }
         mRing.CompleteSubmission(isPresented);
     }
     usize retired = 0;

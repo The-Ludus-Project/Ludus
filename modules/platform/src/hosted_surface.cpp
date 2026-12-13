@@ -126,4 +126,12 @@ void HostedImageHandle::Reset() noexcept
     mMachPort = 0;
     mFileDescriptor = -1;
 }
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the same frame identity Present() takes.
+void HostedSurfaceChannel::DiscardFrame([[maybe_unused]] foundation::uint32 generation,
+                                        [[maybe_unused]] foundation::uint32 image,
+                                        [[maybe_unused]] foundation::uint64 sequence) noexcept
+{
+    // A channel that keeps no frame notices has nothing to record.
+}
 } // namespace ludus::platform

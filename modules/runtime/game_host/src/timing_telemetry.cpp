@@ -1,6 +1,7 @@
 #include "internal/timing_telemetry.h"
 
 #include <ludus/foundation/base/checked_integer.hpp>
+#include <ludus/platform/frame_pacing.h>
 
 #include <string>
 
@@ -10,6 +11,7 @@ namespace
 {
 using ludus::foundation::uint64;
 using ludus::foundation::usize;
+using platform::PaceCategory;
 using platform::PaceOutcome;
 
 /// Enumerators of platform::PaceOutcome, Disabled through Overflow.
@@ -74,26 +76,22 @@ void AddSaturated(uint64& inoutTotal, uint64 amount) noexcept
 void TimingTelemetry::Record(const foundation::time::FrameSample& sample, const platform::PaceResult& pace) noexcept
 {
     AddSaturated(mTotals.Frames, 1);
-    switch (pace.Outcome)
+    switch (platform::ClassifyPaceOutcome(pace.Outcome))
     {
-        case PaceOutcome::Waited:
+        case PaceCategory::Waited:
             AddSaturated(mTotals.PaceWaited, 1);
             break;
-        case PaceOutcome::Late:
+        case PaceCategory::Late:
             AddSaturated(mTotals.PaceLate, 1);
             break;
-        case PaceOutcome::Rescheduled:
+        case PaceCategory::Rescheduled:
             AddSaturated(mTotals.PaceRescheduled, 1);
             break;
-        case PaceOutcome::WaitFailed:
-        case PaceOutcome::WaitLimit:
+        case PaceCategory::IncompleteWait:
             AddSaturated(mTotals.PaceWaitFailed, 1);
             break;
-        case PaceOutcome::Disabled:
-        case PaceOutcome::InvalidClock:
-        case PaceOutcome::Baseline:
-        case PaceOutcome::ClockRegression:
-        case PaceOutcome::Overflow:
+        case PaceCategory::Disabled:
+        case PaceCategory::Other:
             AddSaturated(mTotals.PaceOther, 1);
             break;
     }

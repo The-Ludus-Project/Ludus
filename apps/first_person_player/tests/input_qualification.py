@@ -88,7 +88,8 @@ def verify_qualification(directory, turn, ticks):
         if local[key] != identity[key]:
             raise ValueError(f"Repeat qualification with the same {key} as calibration")
     for key in ("display", "display_mode"):
-        if not local["setup"] or local["setup"].get(key) != identity["setup"][key]:
+        if (not local["setup"] or not local["setup"].get(key)
+                or local["setup"][key] != identity["setup"].get(key)):
             raise ValueError(f"Record the same {key} for qualification and calibration")
     challenge = runs["delay0"]["identity"]["delay_ticks"]
     if challenge > ticks or challenge * 1_000_000_000 // 60 <= DELIVERY_TOLERANCE:
