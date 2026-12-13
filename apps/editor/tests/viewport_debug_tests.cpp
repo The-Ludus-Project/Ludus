@@ -791,7 +791,7 @@ TEST_CASE("Viewport size presets have unique keys and start with Fill", "[editor
         CHECK(parsed == i);
         const ViewportSize size = GetViewportSizePreset(i);
         CHECK((size.Kind == ViewportSizeKind::Fill) == (i == 0));
-        if (size.Kind != ViewportSizeKind::Fill)
+        if (size.Kind == ViewportSizeKind::Fixed || size.Kind == ViewportSizeKind::Aspect)
         {
             CHECK(size.Width > 0);
             CHECK(size.Height > 0);
@@ -816,6 +816,14 @@ TEST_CASE("Viewport size presets letterbox the frame and choose the drawable", "
     const ViewportSize portrait{ .Kind = ViewportSizeKind::Aspect, .Width = 9, .Height = 16 };
     const ViewportSize fixed{ .Kind = ViewportSizeKind::Fixed, .Width = 1920, .Height = 1080 };
     CHECK(ComputeViewportFrameRectangle(fill, area) == area);
+    const ViewportSize logical{ .Kind = ViewportSizeKind::Logical };
+    CHECK(ComputeViewportFrameRectangle(logical, area) == area);
+    for (const ludus::foundation::float64 ratio : {1.0, 1.5, 2.0})
+    {
+        CHECK(ComputeViewportDrawableSize(logical, QSize(711, 401), ratio) == QSize(711, 401));
+        CHECK(ComputeViewportDrawableSize(logical, QSize(), ratio) == QSize(0, 0));
+        CHECK(ComputeViewportDrawableSize(fixed, QSize(711, 401), ratio) == QSize(1920, 1080));
+    }
     // 16:9 is limited by the height: 400 x 16 / 9 = 711.1 wide, centred horizontally.
     CHECK(ComputeViewportFrameRectangle(wide, area) == QRect(44, 20, 711, 400));
     CHECK(ComputeViewportFrameRectangle(portrait, area) == QRect(287, 20, 225, 400));

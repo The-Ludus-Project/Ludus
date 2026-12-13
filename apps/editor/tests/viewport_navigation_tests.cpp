@@ -1000,6 +1000,18 @@ TEST_CASE("Viewport size menu letterboxes the frame and persists with navigation
     CHECK(menu->currentText() == QStringLiteral("Fill"));
     CHECK(message->width() == viewport.width());
     const QRect filled = message->geometry();
+#if !defined(Q_OS_WASM)
+    usize logical = 0;
+    REQUIRE(TryParseViewportSizeKey(QStringLiteral("logical"), logical) == true);
+    menu->setCurrentIndex(menu->findData(QVariant::fromValue(logical)));
+    QApplication::processEvents();
+    CHECK(message->geometry() == filled);
+    const QJsonObject logicalState = preview.Navigation();
+    CHECK(logicalState.value(QStringLiteral("viewportSize")).toString() == QStringLiteral("logical"));
+    preview.SetViewportSize(0);
+    preview.RestoreNavigation(logicalState);
+    CHECK(menu->currentText() == QStringLiteral("Logical"));
+#endif
 
     usize square = 0;
     REQUIRE(TryParseViewportSizeKey(QStringLiteral("1:1"), square) == true);

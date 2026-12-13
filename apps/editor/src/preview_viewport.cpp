@@ -3996,8 +3996,8 @@ void PreviewViewport::applyViewportSize()
 }
 void PreviewViewport::paintEvent(QPaintEvent*)
 {
-    if (GetViewportSizePreset(mAppliedViewportSize).Kind == ViewportSizeKind::Fill ||
-        mState->FrameLayoutOrNull == nullptr)
+    const ViewportSizeKind kind = GetViewportSizePreset(mAppliedViewportSize).Kind;
+    if (kind == ViewportSizeKind::Fill || kind == ViewportSizeKind::Logical || mState->FrameLayoutOrNull == nullptr)
     {
         return;
     }
