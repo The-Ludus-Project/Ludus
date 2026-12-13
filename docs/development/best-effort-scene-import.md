@@ -788,7 +788,12 @@ Each cooked mesh carries one material, so the planner:
    4096 texels and 16 MiB and all fit the byte budget (`TEXTURE_DOWNSCALED`).
    Geometry and authored lighting bytes are reserved first.
    RGB color and emission are decoded to linear light before box filtering and
-   encoded back to sRGB. Packed normal RG reconstructs positive Z, averages unit
+   encoded back to sRGB. For a masked base texture, the importer weights each
+   color by its final opacity and stores straight RGB with the average coverage.
+   Transparent texels cannot tint a visible neighbor. A fully transparent box
+   retains its ordinary mean color. Opaque materials and emission ignore alpha
+   when averaging RGB.
+   Packed normal RG reconstructs positive Z, averages unit
    directions and renormalizes; roughness, metallic and coverage remain linear
    scalar channels. Untextured slots get a 4×4 sRGB swatch. Halving averages
    coverage too, which slightly erodes thin cut-outs.
