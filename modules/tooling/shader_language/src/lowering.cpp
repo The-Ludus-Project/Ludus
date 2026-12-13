@@ -45,7 +45,8 @@ public:
     {
         mModule = IrModule{};
         findScalarTypes();
-        if (addNode(IrKind::Module, NO_NODE) == NO_IR || collectClearedGroupshared() == false)
+        if (addNode(IrKind::Module, NO_NODE) == NO_IR || collectClearedGroupshared() == false ||
+            collectByteAddressRecords() == false)
         {
             return;
         }
@@ -176,6 +177,123 @@ private:
     [[nodiscard]] bool isUntyped(uint32 type) const noexcept
     {
         return type == TypeTable::UNTYPED_INTEGER_TYPE || type == TypeTable::UNTYPED_FLOAT_TYPE;
+    }
+
+    // ----- Byte-address records ------------------------------------------------------------------
+
+    /// True when EmitOptions::ByteAddressRecords names `name`.
+    [[nodiscard]] bool isByteAddressRecordName(std::string_view name) const noexcept
+    {
+        for (const foundation::BorrowedView<const char>& record : mOptions.ByteAddressRecords)
+        {
+            if (ViewText(record) == name)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// Mark the structs EmitOptions::ByteAddressRecords names in IrModule::IsByteAddressRecord,
+    /// which stays empty when no struct matches.
+    [[nodiscard]] bool collectByteAddressRecords() noexcept
+    {
+        if (mOptions.ByteAddressRecords.IsEmpty() == true)
+        {
+            return true;
+        }
+        const usize typeCount = getModel().Types.GetSize();
+        for (uint32 type = 0; type < typeCount; ++type)
+        {
+            const SemanticType& shape = getType(type);
+            if (shape.Kind != TypeKind::Struct || shape.Symbol >= getModel().Symbols.GetSize())
+            {
+                continue;
+            }
+            const std::string_view name = spell(getSymbol(shape.Symbol).NameToken);
+            if (name.empty() == true || isByteAddressRecordName(name) == false)
+            {
+                continue;
+            }
+            if (mModule.IsByteAddressRecord.IsEmpty() == true &&
+                mModule.IsByteAddressRecord.TryResize(typeCount, 0) == false)
+            {
+                failOutOfMemory();
+                return false;
+            }
+            mModule.IsByteAddressRecord[type] = 1;
+        }
+        return true;
+    }
+
+    /// True for an IR node that is a step of a byte-address record path.
+    [[nodiscard]] bool isRecordPath(uint32 node) const noexcept
+    {
+        return node != NO_IR && (mModule.Nodes[node].Flags & IR_RECORD_PATH) != 0;
+    }
+
+    /// True when the access path of syntax node `node` indexes a buffer of byte-address records.
+    [[nodiscard]] bool isRecordAccess(uint32 node) const noexcept
+    {
+        if (mModule.IsByteAddressRecord.IsEmpty() == true)
+        {
+            return false;
+        }
+        while (getKind(node) == SyntaxKind::ParenthesizedExpression || getKind(node) == SyntaxKind::IndexExpression ||
+               getKind(node) == SyntaxKind::MemberExpression)
+        {
+            const uint32 object = firstChild(node);
+            if (getKind(node) == SyntaxKind::IndexExpression && object != NO_NODE &&
+                IsByteAddressBuffer(getModel(), mModule, typeOf(object)) == true)
+            {
+                return true;
+            }
+            node = object;
+        }
+        return false;
+    }
+
+    /// @brief Reject a write through an index applied to the value of a record path, such as a
+    /// matrix row or an indexed swizzle of a record field.
+    ///
+    /// The pinned Slang (2026.1.2) stops with an internal error on an assignment through a
+    /// subscript of a property, which is how a record path's value is spelled. Fields, array
+    /// elements and vector components are steps of the path itself and stay writable.
+    /// @param target The lowered storage that is written.
+    /// @param origin The syntax node the diagnostic names.
+    void requireRecordTarget(uint32 target, uint32 origin) noexcept
+    {
+        if (mModule.IsByteAddressRecord.IsEmpty() == true)
+        {
+            return;
+        }
+        bool hasIndex = false;
+        uint32 node = target;
+        while (node != NO_IR)
+        {
+            const IrNode step = at(node);
+            if ((step.Flags & IR_RECORD_PATH) != 0)
+            {
+                if (hasIndex == true)
+                {
+                    fail(DiagnosticCode::ByteAddressRecordAccess,
+                         origin,
+                         ComposeMessage("a record stored as bytes (a byte-address record) cannot be written through "
+                                        "an index of a matrix or swizzle; assign the whole matrix or vector, or a "
+                                        "named component"));
+                }
+                return;
+            }
+            if (step.Kind == IrKind::IndexAccess)
+            {
+                hasIndex = true;
+            }
+            else if (step.Kind != IrKind::Member && step.Kind != IrKind::Swizzle)
+            {
+                return;
+            }
+            node = step.FirstChild;
+        }
     }
 
     /// The location a construct starting at `node` maps to: its first token, or the outermost
@@ -1280,7 +1398,7 @@ private:
                 return;
             }
             at(node).Index = index;
-            appendChild(node, lowerValue(target, NO_TYPE));
+            appendChild(node, lowerUpdated(target));
             return;
         }
         const uint32 node = addChild(parent, IrKind::Increment, statement);
@@ -1289,7 +1407,7 @@ private:
             return;
         }
         at(node).Operator = operation;
-        appendChild(node, lowerValue(target, NO_TYPE));
+        appendChild(node, lowerUpdated(target));
     }
 
     /// Lower a switch. A case that ends in `[[fallthrough]]` receives a copy of the next case's
@@ -1448,7 +1566,12 @@ private:
                 at(member).Type = type;
                 at(member).Symbol = isField == true ? field : NO_SYMBOL;
                 at(member).Token = getSyntax(node).Token;
-                appendChild(member, lowerValue(firstChild(node), NO_TYPE));
+                const uint32 object = lowerValue(firstChild(node), NO_TYPE);
+                appendChild(member, object);
+                if (isField == true && isRecordPath(object) == true)
+                {
+                    at(member).Flags |= IR_RECORD_PATH;
+                }
                 return member;
             }
             case SyntaxKind::IndexExpression:
@@ -1489,7 +1612,16 @@ private:
         mTargetNode = node;
         const uint32 target = lowerValue(node, NO_TYPE);
         mTargetNode = saved;
+        requireRecordTarget(target, node);
         return target;
+    }
+
+    /// Lower storage that `++`, `--` or an `out` or `inout` argument reads and writes.
+    [[nodiscard]] uint32 lowerUpdated(uint32 node, uint32 contextType = NO_TYPE) noexcept
+    {
+        const uint32 updated = lowerValue(node, contextType);
+        requireRecordTarget(updated, node);
+        return updated;
     }
 
     [[nodiscard]] uint32 lowerName(uint32 node, uint32 type) noexcept
@@ -1615,6 +1747,11 @@ private:
             appendChild(access, lowerValue(object, NO_TYPE));
             const bool isBuffer = getType(objectType).Resource != ResourceKind::RWTexture2D;
             appendChild(access, lowerValue(index, isBuffer == true ? getScalarType(ScalarKind::Uint32) : NO_TYPE));
+            if (IsByteAddressBuffer(getModel(), mModule, objectType) == true)
+            {
+                // The root of a record path: the fields and elements reached from it extend the path.
+                at(access).Flags |= IR_RECORD_PATH;
+            }
             return access;
         }
         if (mOptions.ShouldCheckBounds == true && isConstant(index) == false)
@@ -1638,8 +1775,16 @@ private:
             at(access).Index = static_cast<uint32>(mModule.BoundsChecks.GetSize());
             at(access).Value = helperIndex;
         }
-        appendChild(access, lowerValue(object, NO_TYPE));
+        const uint32 objectNode = lowerValue(object, NO_TYPE);
+        appendChild(access, objectNode);
         appendChild(access, lowerValue(index, getScalarType(ScalarKind::Uint32)));
+        // An element of a fixed array or a component of a vector has its own byte offset in a record.
+        // A matrix row does not: the record's matrix layout belongs to the code that defines it.
+        if (isRecordPath(objectNode) == true && objectType != NO_TYPE &&
+            (getType(objectType).Kind == TypeKind::Array || getType(objectType).Kind == TypeKind::Vector))
+        {
+            at(access).Flags |= IR_RECORD_PATH;
+        }
         return access;
     }
 
@@ -1928,9 +2073,13 @@ private:
         {
             return NO_IR;
         }
-        at(argument).Direction = getSymbol(parameter).Direction;
+        const ParameterDirection direction = getSymbol(parameter).Direction;
+        const bool isWritten = direction == ParameterDirection::Out || direction == ParameterDirection::Inout;
+        at(argument).Direction = direction;
         at(argument).Type = getSymbol(parameter).Type;
-        appendChild(argument, lowerValue(value, getSymbol(parameter).Type));
+        appendChild(argument,
+                    isWritten == true ? lowerUpdated(value, getSymbol(parameter).Type)
+                                      : lowerValue(value, getSymbol(parameter).Type));
         return argument;
     }
 
@@ -2061,6 +2210,16 @@ private:
         }
         const uint32 destination = firstChild(nextSibling(firstChild(node)));
         const uint32 type = typeOf(destination);
+        if (isRecordAccess(destination) == true)
+        {
+            fail(DiagnosticCode::ByteAddressRecordAccess,
+                 destination,
+                 ComposeMessage("'",
+                                spellNode(firstChild(node)),
+                                "' cannot update a record stored as bytes (a byte-address record), which has no "
+                                "atomic field access; keep the value in an RWStructuredBuffer<uint32> of its own"));
+            return NO_IR;
+        }
         at(result).Type = TypeTable::VOID_TYPE;
         at(result).Symbol = symbolOf(node);
         if (isAtomicElement(destination) == true)

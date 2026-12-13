@@ -350,6 +350,67 @@ TEST_CASE("DXIL PSV validates compute workgroups and structured access", "[rhi][
                                               ludus::foundation::MakeSpan(shape.Threads)) == false);
 }
 
+TEST_CASE("DXIL PSV separates raw byte-address storage from structured storage", "[rhi][dxil]")
+{
+    namespace rhi = ludus::graphics::rhi;
+    // PSVResourceType and PSVResourceKind values of DxilPipelineStateValidation.h.
+    constexpr uint32 RAW_SRV_TYPE = 4;
+    constexpr uint32 STRUCTURED_SRV_TYPE = 5;
+    constexpr uint32 RAW_UAV_TYPE = 7;
+    constexpr uint32 STRUCTURED_UAV_TYPE = 8;
+    constexpr uint32 RAW_BUFFER_KIND = 11;
+    constexpr uint32 STRUCTURED_BUFFER_KIND = 12;
+    // A record above the DXIL structured stride limit, which only a raw view can address.
+    constexpr usize OVERSIZED_RECORD_BYTES = 9232;
+    REQUIRE(OVERSIZED_RECORD_BYTES > rhi::MAX_DXIL_STRUCTURED_STRIDE_BYTES);
+    struct StorageCase final
+    {
+        rhi::RasterBindingKind Kind = rhi::RasterBindingKind::StorageRead;
+        uint32 RawType = 0;
+        uint32 StructuredType = 0;
+    };
+    constexpr usize CASE_COUNT = 2;
+    const ludus::foundation::StaticArray<StorageCase, CASE_COUNT> cases{{
+        {rhi::RasterBindingKind::StorageRead, RAW_SRV_TYPE, STRUCTURED_SRV_TYPE},
+        {rhi::RasterBindingKind::StorageReadWrite, RAW_UAV_TYPE, STRUCTURED_UAV_TYPE},
+    }};
+    for (const StorageCase& storage : cases)
+    {
+        ContainerShape shape;
+        shape.ProgramKind = COMPUTE_KIND;
+        shape.ValidationKind = COMPUTE_KIND;
+        shape.Entry = "ComputeMain";
+        rhi::internal::RasterLayout layout;
+        layout.Count = 1;
+        layout.DescriptorCount = 1;
+        layout.Entries[0] =
+        {
+            .Kind = storage.Kind,
+            .Visibility = rhi::RasterVisibility::Compute,
+            .MinSize = OVERSIZED_RECORD_BYTES,
+            .IsByteAddressed = true,
+        };
+        const auto matches = [&](uint32 type, uint32 kind) {
+            shape.ResourceType = type;
+            shape.ResourceKind = kind;
+            const Array<uint8> bytes = MakeContainer(shape);
+            return rhi::internal::HasDxilBindings(ludus::foundation::MakeSpan(bytes), layout);
+        };
+        CHECK(matches(storage.RawType, RAW_BUFFER_KIND) == true);
+        CHECK(matches(storage.StructuredType, STRUCTURED_BUFFER_KIND) == false);
+        CHECK(matches(storage.RawType, STRUCTURED_BUFFER_KIND) == false);
+        CHECK(matches(storage.StructuredType, RAW_BUFFER_KIND) == false);
+        // A raw view of the other access never satisfies the binding.
+        const uint32 otherRawType = storage.RawType == RAW_SRV_TYPE ? RAW_UAV_TYPE : RAW_SRV_TYPE;
+        CHECK(matches(otherRawType, RAW_BUFFER_KIND) == false);
+
+        layout.Entries[0].IsByteAddressed = false;
+        layout.Entries[0].MinSize = rhi::MAX_DXIL_STRUCTURED_STRIDE_BYTES;
+        CHECK(matches(storage.StructuredType, STRUCTURED_BUFFER_KIND) == true);
+        CHECK(matches(storage.RawType, RAW_BUFFER_KIND) == false);
+    }
+}
+
 TEST_CASE("DXIL vertex input semantics are bounded and preserve failed outputs", "[rhi][dxil]")
 {
     using ludus::graphics::rhi::internal::DxilVertexInput;

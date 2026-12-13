@@ -629,6 +629,32 @@ checks the offline Ludus mixer and rejects a pack missing a label.
   `long` or `short` with that flag to end a 150 ms chime 350 or 50 ms before
   speech, or `overlap` to start it with the label. Keep gain and route fixed.
 
+### Check the Linux package before a session
+
+Run the automated check separately from any player session. From a checkout
+of the revision to test, dispatch the focused Linux job with
+`gh workflow run project-sdk.yml --ref develop -f room_cues=true`.
+The job runs the offline tests, moves the player and pack together outside
+the checkout, then sends synthetic keys to a private Sway display. Only
+the test player's output reaches the private PulseAudio monitor. The check
+uses no microphone and keeps no audio file after it exits.
+
+The right arrow at the initial mark must produce **post east**. **L** at
+the split mark must produce **exit east**, then **post north**. The check
+pairs each active marker with its mixed voice by World, tick, object and
+bearing, verifies ordered start and end frames, and matches the recorded
+output to the expected WAVs in order. It compares 10 ms amplitude envelopes
+at 2 ms offsets to accommodate resampling and startup delay. Each phrase
+must have a cosine similarity of at least 0.93 and beat every other label
+near the same onset. The offline test separately checks exact mixer samples.
+
+Before inviting a player, repeat those two requests on the actual Linux
+setup with their chosen output. Listen for the words in order, stop a
+list with **X**, move and repeat with **C**. Restart with **R** and check
+that **C** stays quiet. If a label is missing or unclear, check the output
+route and rebuild the pack before proceeding. The automated run cannot
+establish physical audibility, intelligibility or display timing.
+
 ### Participant briefing and observation sheet
 
 Run the comparison only with blind or low-vision players who choose to take
@@ -649,6 +675,18 @@ recruitment. Ask what would be collected and shared if they declined recording.
 Revise unclear wording. No capture is required. Leave traces and recording
 tools off and do not save console output for notes-only runs. Keep individual
 sheets private. Use one anonymous sheet per route.
+
+For the rehearsal, try these two choices with the same exit task and one
+untimed recovery. Ask the reader to explain each choice back before the run.
+
+1. **Notes only.** Decline every recording. Use the sheet to reconstruct
+   the first turn, any help, the outcome and the recovery. Confirm that
+   only group findings would appear on the issue.
+2. **Separate permissions.** Rehearse agreeing to one use, such as a screen
+   recording for a private review, while declining voice and input capture.
+   Note the agreed audience and deletion date. Propose a different use, such
+   as sharing the clip publicly. Check that declining it leaves the original
+   limits in place and the route available. A rehearsal needs no actual clip.
 
 | Field | Note |
 | --- | --- |

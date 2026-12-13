@@ -888,13 +888,14 @@ HostedEndpointStatus EndpointSession::SendClose() noexcept
 
 namespace ludus::platform::hosted
 {
-HostedEndpointStatus EndpointSession::SendRelease(uint32 generation, uint32 image) noexcept
+HostedEndpointStatus EndpointSession::SendRelease(uint32 generation, uint32 image, foundation::uint64 sequence) noexcept
 {
-    if (generation == 0 || image >= HOSTED_SURFACE_IMAGE_COUNT)
+    if (generation == 0 || image >= HOSTED_SURFACE_IMAGE_COUNT || sequence == 0)
     {
         return HostedEndpointStatus::InvalidArgument;
     }
-    return sendSurfaceReply({ .Kind = MessageKind::Release, .Generation = generation, .Image = image });
+    return sendSurfaceReply(
+        { .Kind = MessageKind::Release, .Generation = generation, .Image = image, .Sequence = sequence });
 }
 
 HostedEndpointStatus

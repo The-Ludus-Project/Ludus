@@ -23,6 +23,7 @@
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/sort.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/filesystem/persistence.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/foundation/threading/thread.hpp>
@@ -33,6 +34,7 @@
 #include <ludus/graphics/renderer/render_graph_activation.hpp>
 #include <ludus/graphics/renderer/renderer.hpp>
 #include <ludus/graphics/renderer/scene_shader.hpp>
+#include <ludus/graphics/rhi/adapter.h>
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/graphics/rhi/gpu_scope.h>
 
@@ -461,7 +463,7 @@ struct Device final
             rhi::CreateDevice({}, { .Width = WIDTH, .Height = HEIGHT }, description, Handle, Surface, &failure);
         if (started != rhi::DeviceStatus::Ready && failure.Error == rhi::StartupError::AdapterUnavailable)
         {
-            SKIP("No GPU adapter on this host");
+            SKIP("[capability-unavailable:compute-storage] No GPU adapter on this host");
         }
         REQUIRE(started == rhi::DeviceStatus::Ready);
         rhi::RayCapabilities capabilities;
@@ -621,12 +623,47 @@ using StateMask = StaticArray<bool, STATE_COUNT>;
 constexpr StateMask ALL_STATES{{true, true, true, true, true, true}};
 constexpr StateMask CPU_ORACLE_STATES{{false, true, false, false, false, true}};
 
+// The opt-in bias trial exports complete concatenated LUHDR01 records. The comparison reads the actual
+// seeds from those records. No pixel or crop is an independent replicate.
+constexpr usize BIAS_RUNS_PER_PATH = 320;
+constexpr uint64 FIRST_CPU_SEED = 2437000;
+constexpr uint64 FIRST_GPU_SEED = FIRST_CPU_SEED + BIAS_RUNS_PER_PATH;
+constexpr usize HDR_HEADER_BYTES = 256;
+constexpr usize HDR_PIXEL_BYTES = 3 * sizeof(float32) + sizeof(uint32);
+constexpr usize HDR_BYTES = HDR_HEADER_BYTES + WIDTH * HEIGHT * HDR_PIXEL_BYTES;
+
+void ExportDirectLight(const renderer::Renderer& reference,
+                       renderer::ReferenceCapture handle,
+                       const Array<renderer::ReferencePixel>& pixels,
+                       Array<uint8>& inoutRecords)
+{
+    renderer::ReferenceCaptureInfo information;
+    REQUIRE(reference.GetReferenceCaptureInfo(handle, information) == S::Ready);
+    REQUIRE(information.Complete == true);
+    REQUIRE(information.InvalidContributions == 0);
+    // LUHDR stores total radiance. Require exact component isolation before publishing that as direct RGB.
+    for (const renderer::ReferencePixel& pixel : pixels)
+    {
+        if (pixel.Samples != information.TargetSamples || pixel.Emission != math::Vector3{} ||
+            pixel.Indirect != math::Vector3{} || pixel.Radiance != pixel.Direct)
+        {
+            FAIL("Expected only first-surface direct light in every completed receiver pixel");
+        }
+    }
+    const usize offset = inoutRecords.GetSize();
+    REQUIRE(inoutRecords.TryResize(offset + HDR_BYTES) == true);
+    usize written = 0;
+    REQUIRE(reference.EncodeReferenceHdr(handle, inoutRecords.GetData() + offset, HDR_BYTES, written) == S::Ready);
+    REQUIRE(written == HDR_BYTES);
+}
+
 /// RT1 first-surface direct light (CPU oracle or GPU compute) of the selected states, uniform-area emitter sampling.
 void RenderReferenceImages(const Device& device,
                            renderer::ReferenceTraversal traversal,
                            uint32 samples,
                            const StateMask& states,
-                           StaticArray<LinearImage, STATE_COUNT>& outImages)
+                           StaticArray<LinearImage, STATE_COUNT>& outImages,
+                           Array<uint8>* recordsOrNull = nullptr)
 {
     constexpr usize BUDGET_BYTES = usize{64} * 1024 * 1024;
     /// The largest CPU tile, so each Advance does the most work; GPU compute ignores it.
@@ -720,25 +757,41 @@ void RenderReferenceImages(const Device& device,
         items[FAR_BLOCKER_MESH].Transform = GetFarBlockerPlacement(STATES[state]);
         renderer::Snapshot snapshot;
         REQUIRE(reference.CreateSnapshot(items.GetData(), itemCount, snapshot) == S::Ready);
-        renderer::ReferenceCapture handle;
-        status = reference.BeginReferenceCapture(snapshot, capture, handle);
-        REQUIRE((status == S::Ready || status == S::Pending));
-        beginning = time::NowTicks();
-        status = S::Pending;
-        while (status == S::Pending && time::NowTicks() - beginning < TIMEOUT_NANOSECONDS)
+        const usize runs = recordsOrNull == nullptr ? 1 : BIAS_RUNS_PER_PATH;
+        for (usize run = 0; run < runs; ++run)
         {
-            threading::YieldThread();
-            status = reference.AdvanceReferenceCapture(handle, device.Surface);
+            if (recordsOrNull != nullptr)
+            {
+                capture.Seed =
+                    (traversal == renderer::ReferenceTraversal::CpuOracle ? FIRST_CPU_SEED : FIRST_GPU_SEED) + run;
+            }
+            renderer::ReferenceCapture handle;
+            status = reference.BeginReferenceCapture(snapshot, capture, handle);
+            REQUIRE((status == S::Ready || status == S::Pending));
+            beginning = time::NowTicks();
+            status = S::Pending;
+            while (status == S::Pending && time::NowTicks() - beginning < TIMEOUT_NANOSECONDS)
+            {
+                threading::YieldThread();
+                status = reference.AdvanceReferenceCapture(handle, device.Surface);
+            }
+            REQUIRE(status == S::Ready);
+            REQUIRE(reference.CopyReferencePixels(handle, pixels.GetData(), pixels.GetSize()) == S::Ready);
+            if (recordsOrNull != nullptr)
+            {
+                ExportDirectLight(reference, handle, pixels, *recordsOrNull);
+            }
+            else
+            {
+                for (usize pixel = 0; pixel < pixels.GetSize(); ++pixel)
+                {
+                    REQUIRE(pixels[pixel].Samples >= samples);
+                    // Linear RGBA8 clamps the graphs' radiance; clamp the reference the same way.
+                    outImages[state][pixel] = math::Min(pixels[pixel].Direct.X, 1.0F);
+                }
+            }
+            REQUIRE(reference.Release(handle) == S::Ready);
         }
-        REQUIRE(status == S::Ready);
-        REQUIRE(reference.CopyReferencePixels(handle, pixels.GetData(), pixels.GetSize()) == S::Ready);
-        for (usize pixel = 0; pixel < pixels.GetSize(); ++pixel)
-        {
-            REQUIRE(pixels[pixel].Samples >= samples);
-            // Linear RGBA8 clamps the graphs' radiance; clamp the reference the same way.
-            outImages[state][pixel] = math::Min(pixels[pixel].Direct.X, 1.0F);
-        }
-        REQUIRE(reference.Release(handle) == S::Ready);
         static_cast<void>(reference.Release(snapshot));
     }
     for (renderer::MaterialVersion& material : materials)
@@ -866,6 +919,41 @@ TEST_CASE("Area-light backprojection oracle matches an independent visibility qu
     INFO("unoccluded centre radiance " << centerRadiance);
     CHECK(centerRadiance < 1);
     CHECK(centerRadiance > .4);
+}
+
+// Advisory capture producer only. Keep it out of automatic correctness discovery and the ordinary frame budget.
+TEST_CASE("Export RT1 unobstructed receiver ensembles", "[.rt1-bias]")
+{
+    constexpr uint32 SAMPLES_PER_PIXEL = 8;
+    constexpr StateMask UNOBSTRUCTED{{true}};
+    const Device device(false);
+    rhi::DeviceInfo information;
+    REQUIRE(rhi::GetDeviceInfo(device.Handle, information) == rhi::DeviceStatus::Ready);
+    const rhi::AdapterInfo& adapter = information.Adapter;
+    filesystem::WriteDirectory directory;
+    REQUIRE(directory.Open(".").Succeeded() == true);
+    filesystem::WriteOptions options;
+    options.Condition = filesystem::WriteCondition::Missing;
+    const uint8 backend = static_cast<uint8>(information.Startup.SelectedBackend);
+    REQUIRE(directory.Publish("backend", {&backend, 1}, options).Outcome.Succeeded() == true);
+    REQUIRE(directory.Publish("adapter-id", {adapter.Identity.Bytes.GetData(), rhi::ADAPTER_IDENTITY_BYTES}, options)
+                .Outcome.Succeeded() == true);
+    REQUIRE(directory
+                .Publish("adapter-name",
+                         {reinterpret_cast<const uint8*>(adapter.Name.GetData()), adapter.Name.GetSize()},
+                         options)
+                .Outcome.Succeeded() == true);
+    for (const renderer::ReferenceTraversal traversal :
+         {renderer::ReferenceTraversal::CpuOracle, renderer::ReferenceTraversal::GpuCompute})
+    {
+        Array<uint8> records;
+        REQUIRE(records.TryEnsureCapacity(BIAS_RUNS_PER_PATH * HDR_BYTES) == true);
+        StaticArray<LinearImage, STATE_COUNT> images{};
+        RenderReferenceImages(device, traversal, SAMPLES_PER_PIXEL, UNOBSTRUCTED, images, &records);
+        const std::string_view name =
+            traversal == renderer::ReferenceTraversal::CpuOracle ? "cpu.luhdrs" : "gpu.luhdrs";
+        REQUIRE(directory.Publish(name, {records.GetData(), records.GetSize()}, options).Outcome.Succeeded() == true);
+    }
 }
 
 TEST_CASE("RT1 matches the area-light backprojection oracle across overlapping blockers",

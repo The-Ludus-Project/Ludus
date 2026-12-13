@@ -96,6 +96,14 @@ enum class ReferenceOpticalPathSampling : ludus::foundation::uint8
     /// The light segment keeps its optical connection. Power-heuristic weights combine the light-vertex connection
     /// with next-event estimation at the same vertex.
     Bidirectional,
+    /// Camera subpaths plus light subpaths of every admitted length: at every rough camera vertex a light subpath
+    /// scatters from rough vertex to rough vertex, through glass between them, until the path's MaxDepth, and each of
+    /// its rough vertices connects to the camera vertex by a binary visibility segment. A light subpath from an
+    /// emissive triangle may also reach its first rough vertex through glass, as a camera subpath reaches that emitter;
+    /// the light segment then keeps its relayed optical connection. Power-heuristic weights combine every connection
+    /// with next-event estimation and with emission found through glass. Scalar optical transport only:
+    /// ReferenceOpticalPolarization::Polarimetric is rejected as InvalidDescription.
+    BidirectionalLightSubpaths,
 };
 /// Light-point proposal of an optical reference capture's next-event estimation (positive OpticalWavelengthWorld).
 /// Both choices estimate the same declared integral; render-graph-authoring.md declares the wave-aware proposal in
@@ -455,7 +463,8 @@ struct ReferenceCaptureDescription final
     ReferenceOpticalSpectrum OpticalSpectrum = ReferenceOpticalSpectrum::Monochromatic;
     /// Path sampling of the optical transport that a positive OpticalWavelengthWorld enables. The declared integral
     /// does not depend on it, but it is recorded in the integral key: changing it replaces the job and resets
-    /// accumulation. Bidirectional with a zero wavelength, and values outside the enumeration, are rejected as
+    /// accumulation. Bidirectional or BidirectionalLightSubpaths with a zero wavelength, BidirectionalLightSubpaths
+    /// with ReferenceOpticalPolarization::Polarimetric, and values outside the enumeration, are rejected as
     /// InvalidDescription.
     ReferenceOpticalPathSampling OpticalPathSampling = ReferenceOpticalPathSampling::CameraSubpaths;
     /// Next-event light-point proposal of the optical transport that a positive OpticalWavelengthWorld enables. The
@@ -479,8 +488,9 @@ struct ReferenceCaptureDescription final
     /// rejected as InvalidDescription.
     bool HasOpticalLightPolarizer = false;
     /// Boundary condition of the edges that the UTD operators diffract. Recorded in the integral key: changing it
-    /// replaces the job and resets accumulation. Conducting requires a positive OpticalWavelengthWorld and
-    /// UtdEdgeDiffraction or UtdMultipleEdgeDiffraction; otherwise, and for values outside the enumeration, the
+    /// replaces the job and resets accumulation. Conducting requires a positive OpticalWavelengthWorld,
+    /// UtdEdgeDiffraction or UtdMultipleEdgeDiffraction, and an OpticalPathSampling other than
+    /// BidirectionalLightSubpaths; otherwise, and for values outside the enumeration, the
     /// description is rejected as InvalidDescription. Absorbing captures are unchanged bit for bit.
     ReferenceOpticalEdgeBoundary OpticalEdgeBoundary = ReferenceOpticalEdgeBoundary::Absorbing;
     /// The ellipticity angle chi, in radians within [-pi/4, pi/4], of the state that the camera analyzer transmits:

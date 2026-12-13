@@ -656,6 +656,7 @@ extern slang
     bool IsSurfaceCovered(in SceneContext scene, in SurfaceHit hit);
     bool RequireSceneBsdf(in SceneContext scene, in SceneBsdfRequirement requirement, inout RayQueryContext queries);
     float32x3 ValidateSceneRadiance(in float32x3 radiance, inout RayQueryContext inoutQueries);
+    float32 ComputeSceneLinearLuminance(in float32x3 linearRgb);
     float32x3 ResolveGraphRadiance(in float32x3 radiance);
     uint32 GetEmitterCount(in SceneContext scene);
     float32x4 GetEmitter(in SceneContext scene, in uint32 emitterIndex);

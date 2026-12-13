@@ -69,9 +69,11 @@ struct MeshOverlap final
 CastPosedConvex(const TriangleMesh& mesh, const PosedConvexCast& request, ConvexCastResult& outResult) noexcept;
 
 /// Cast a posed shape against a convex target posed at the origin of the same frame. TriangleIndex stays invalid.
+/// For a ray, include its endpoint and use the original direction for contact even when clipping left no travel.
 [[nodiscard]] Status CastPosedConvexAgainstConvex(const PosedConvex& target,
                                                   const PosedConvexCast& request,
-                                                  ConvexCastResult& outResult) noexcept;
+                                                  ConvexCastResult& outResult,
+                                                  const math::Vector3d* rayDirectionMeshOrNull = nullptr) noexcept;
 
 /// Find the triangles a stationary posed shape overlaps, by the same rule as a cast's initial overlap.
 /// Only request.PositionMesh, request.Shape and request.Traversal are read.

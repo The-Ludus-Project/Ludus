@@ -1,3 +1,19 @@
+// Independent primary probes catch swapped coefficients. Signed and HDR inputs guard against
+// applying a sampling floor or a display transform inside the shared operation.
+bool ValidateSceneLinearLuminance()
+{
+    const float RED = 0.2126;
+    const float GREEN = 0.7152;
+    const float BLUE = 0.0722;
+    const float DOT_TOLERANCE = 0.000001;
+    return abs(ComputeSceneLinearLuminance(float3(1, 0, 0)) - RED) <= DOT_TOLERANCE &&
+           abs(ComputeSceneLinearLuminance(float3(0, 1, 0)) - GREEN) <= DOT_TOLERANCE &&
+           abs(ComputeSceneLinearLuminance(float3(0, 0, 1)) - BLUE) <= DOT_TOLERANCE &&
+           abs(ComputeSceneLinearLuminance(float3(0.5)) - 0.5) <= DOT_TOLERANCE &&
+           abs(ComputeSceneLinearLuminance(float3(2)) - 2) <= DOT_TOLERANCE &&
+           abs(ComputeSceneLinearLuminance(float3(-1, 0, 0)) + RED) <= DOT_TOLERANCE;
+}
+
 // Test-only copies exercise failure boundaries without changing the live invocation.
 bool ValidateSceneRandomLimits(SceneContext scene, RayLaunch launch, RayQueryContext queries)
 {
@@ -338,7 +354,7 @@ bool ValidateWorldOriginVisibility(SceneContext scene, RayQueryContext queries)
 float3 GenerateRay(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
 {
     ScenePayload payload = (ScenePayload)0;
-    if (ValidateSceneRandomLimits(scene, launch, queries) == false ||
+    if (ValidateSceneLinearLuminance() == false || ValidateSceneRandomLimits(scene, launch, queries) == false ||
         ValidateSceneIntegerSampling(launch, queries) == false ||
         ValidateSceneWeightedSampling(launch, queries) == false ||
         ValidateAddressedIncidentSampling(scene, launch, queries) == false ||

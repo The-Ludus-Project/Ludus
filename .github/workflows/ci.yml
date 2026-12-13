@@ -1512,6 +1512,9 @@ jobs:
           compiler-cache-writer: ${{ needs.changes.outputs.validation_tier == 'integration' && 'false' || 'true' }}
       - name: Configure the shader worker with verified authoring tools
         run: |
+          # The World Demo closure check reads this CMake File API codemodel reply.
+          mkdir -p out/build/linux-clang-development/.cmake/api/v1/query/client-ludus-world-demo-closure
+          touch out/build/linux-clang-development/.cmake/api/v1/query/client-ludus-world-demo-closure/codemodel-v2
           out/host-tools/venv/bin/cmake --preset linux-clang-development -DLUDUS_EDITOR_RENDER_PREVIEW=ON -DLUDUS_BUILD_SHADER_WORKER=ON -DLUDUS_EDITOR_PRECOMPILED_HEADERS=OFF -DLUDUS_SLANG_COMPILER="$PWD/out/shader-tools/slang/bin/slangc" -DLUDUS_SPIRV_VALIDATOR="$PWD/out/shader-tools/spirv-tools/usr/bin/spirv-val"
       # Compile authoring and live reload once per combined batch, including all
       # default targets previously built separately on every integration PR.
@@ -1523,6 +1526,11 @@ jobs:
         run: out/host-tools/venv/bin/python tools/check_build_graph.py out/build/linux-clang-development --summary "$GITHUB_STEP_SUMMARY" --report out/build-graph/linux-clang-development.json
       - name: Build every default target with the Editor and shader worker
         run: out/host-tools/venv/bin/cmake --build --preset linux-clang-development
+      # The Editor application, GameHost, the World provider and the Renderer build
+      # and link nothing from apps/world_demo (ADR 0028), checked from the File API
+      # codemodel, the compile database and Ninja's inputs and depfiles.
+      - name: Check the World Demo build boundary
+        run: out/host-tools/venv/bin/python tools/check_world_demo_closure.py out/build/linux-clang-development --configure --require-depfiles --summary "$GITHUB_STEP_SUMMARY" --report out/world-demo-closure/linux-clang-development.json
       - name: Compare saved World raster captures on Linux Vulkan
         if: needs.changes.outputs.validation_tier != 'integration'
         uses: ./.github/actions/raster-baseline
@@ -1595,7 +1603,7 @@ jobs:
             apps/editor/tests/content_browser_tests.cpp apps/editor/tests/content_import_gate_tests.cpp \
             apps/editor/src/controller_play.cpp apps/editor/src/script_workspace.cpp \
             apps/editor/tests/script_workspace_tests.cpp \
-            apps/editor/src/world_demo_adapter.cpp \
+            apps/world_demo/editor/world_demo_adapter.cpp \
             apps/editor/src/world_document.cpp apps/editor/src/world_workspace.cpp \
             apps/editor/src/render_scene.cpp apps/editor/src/render_preview.cpp \
             apps/editor/src/editor_camera_controller.cpp apps/editor/src/viewport_navigation.cpp \

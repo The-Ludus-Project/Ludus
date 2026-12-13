@@ -48,6 +48,11 @@
     },
     {
       "kind": "variant",
+      "sources": ["modules/runtime/game_host/tests/world_trace_fixture.cpp"],
+      "reason": "Each supervised World trace module compiles the same source with its own light marker and first-extraction fault."
+    },
+    {
+      "kind": "variant",
       "sources": ["modules/foundation/math/tests/metropolis_tests.cpp"],
       "reason": "The math test suite compiles the Metropolis tests with -ffp-contract=off; ludus_metropolis_tests keeps the default contraction and logging level."
     },

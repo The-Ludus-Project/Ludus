@@ -1002,6 +1002,17 @@ function(ludus_add_render_graph_pixel_fixtures target)
     target_link_libraries(${target} PRIVATE Ludus::FoundationFilesystem)
 endfunction()
 
+# Issue 2222: two ordered scene compute passes share a 9,232-byte native record, which Direct3D 12 holds in
+# byte-address storage. Cook it for the profiles RG2_TEST_PROFILES names in the calling scope.
+function(ludus_add_native_edge_table_fixture target)
+    set(staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/${target}/native_edge_table")
+    ludus_stage_render_graph_fixture("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/native_edge_table" "${staged}")
+    ludus_compile_render_graph(TARGET ${target} NAME rg2_native_edge_table
+        MANIFEST "${staged}/main.lushader.json" RUNTIME_PACKAGE)
+    cmake_path(GET rg2_native_edge_table_RUNTIME_PACKAGE PARENT_PATH directory)
+    target_compile_definitions(${target} PRIVATE LUDUS_RG3_NATIVE_EDGE_TABLE_DIRECTORY="${directory}")
+endfunction()
+
 # Disable every ToneMap node of a staged root graph, so the graph exports clamped linear colour.
 include("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/renderer/linear_graph.cmake")
 
@@ -1186,6 +1197,7 @@ if(LUDUS_BUILD_TESTS AND WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY AND 
         renderer_atmosphere_skin_deferred)
     set(RG2_TEST_PROFILES "[\"dxil\"]")
     ludus_add_render_graph_pixel_fixtures(ludus_render_graph_dxil_tests)
+    ludus_add_native_edge_table_fixture(ludus_render_graph_dxil_tests)
     ludus_add_default_render_graph_fixtures(ludus_render_graph_dxil_tests)
     target_link_libraries(ludus_render_graph_dxil_tests PRIVATE Ludus::ShaderDevelopment Ludus::FoundationTime)
     target_compile_definitions(ludus_render_graph_dxil_tests PRIVATE
@@ -1412,6 +1424,32 @@ if(TARGET ludus_renderer_render_tests)
     cmake_path(GET wave_scene_bidirectional_graph_RUNTIME_PACKAGE PARENT_PATH wave_scene_bidirectional_directory)
     target_compile_definitions(ludus_wave_graph_tests PRIVATE
         LUDUS_WAVE_SCENE_BIDIRECTIONAL_TEMPLATE_DIRECTORY="${wave_scene_bidirectional_directory}")
+    # Scalar cooks (WT_POLARIZATION 0) with camera subpaths (0), light vertices (1) and light subpaths (2), which
+    # estimate scalar transport only, so the graph tests compare WT_BIDIRECTIONAL 2 with both shipped strategies.
+    string(REGEX REPLACE "(\"WT_POLARIZATION\"[^}]*\"value\": )1" "\\10" wave_scene_scalar_manifest
+        "${wave_scene_manifest}")
+    if(wave_scene_scalar_manifest STREQUAL wave_scene_manifest)
+        message(FATAL_ERROR "The wave-tracing template no longer declares WT_POLARIZATION with value 1; "
+            "update the scalar graph variants in ${CMAKE_CURRENT_LIST_FILE}.")
+    endif()
+    foreach(wave_scene_variant IN ITEMS "scalar;0;SCALAR" "scalar_bidirectional;1;SCALAR_BIDIRECTIONAL"
+                                        "light_subpaths;2;LIGHT_SUBPATHS")
+        list(GET wave_scene_variant 0 wave_scene_variant_name)
+        list(GET wave_scene_variant 1 wave_scene_variant_value)
+        list(GET wave_scene_variant 2 wave_scene_variant_macro)
+        set(wave_scene_variant_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/wave_scene_${wave_scene_variant_name}_graph")
+        ludus_stage_render_graph_inputs("${wave_scene_template}" "${wave_scene_variant_staged}")
+        string(REGEX REPLACE "(\"WT_BIDIRECTIONAL\"[^}]*\"value\": )0" "\\1${wave_scene_variant_value}"
+            wave_scene_variant_manifest "${wave_scene_scalar_manifest}")
+        file(CONFIGURE OUTPUT "${wave_scene_variant_staged}/main.lushader.json"
+            CONTENT "${wave_scene_variant_manifest}" @ONLY)
+        ludus_compile_render_graph(TARGET ludus_wave_graph_tests NAME wave_scene_${wave_scene_variant_name}_graph
+            MANIFEST "${wave_scene_variant_staged}/main.lushader.json" RUNTIME_PACKAGE)
+        cmake_path(GET wave_scene_${wave_scene_variant_name}_graph_RUNTIME_PACKAGE PARENT_PATH
+            wave_scene_variant_directory)
+        target_compile_definitions(ludus_wave_graph_tests PRIVATE
+            LUDUS_WAVE_SCENE_${wave_scene_variant_macro}_TEMPLATE_DIRECTORY="${wave_scene_variant_directory}")
+    endforeach()
     # WT_BIDIRECTIONAL 1 with WT_OPTICAL_CONNECTION 3, which fits because the template links one kernel per ray program.
     set(wave_scene_multiple_bidirectional_staged
         "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/wave_scene_utd_multiple_bidirectional_graph")
@@ -2066,6 +2104,7 @@ if(TARGET ludus_renderer_render_tests)
     ludus_compile_render_graph(TARGET ludus_render_graph_ray_tests NAME rg2_compute_mixed
         MANIFEST "${compute_mixed_staged}/main.lushader.json" RUNTIME_PACKAGE)
     cmake_path(GET rg2_compute_mixed_RUNTIME_PACKAGE PARENT_PATH compute_mixed_package_directory)
+    ludus_add_native_edge_table_fixture(ludus_render_graph_ray_tests)
     # Single-pass RayTracingPipeline reference for the compute-ray-tracing template (C4).
     set(direct_lighting_source "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/direct_lighting_reference")
     set(direct_lighting_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/direct_lighting_reference")

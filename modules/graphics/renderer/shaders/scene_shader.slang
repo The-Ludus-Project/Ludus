@@ -146,6 +146,17 @@ float3 ValidateSceneRadiance(float3 radiance, inout RayQueryContext inoutQueries
     return radiance;
 }
 
+// Thanks to Red Queen Graphics, “Metal Shaders: Luminance”, section “Luminance Shader”,
+// https://web.archive.org/web/20180730041031/http://redqueengraphics.com/2018/07/26/metal-shaders-luminance/
+// for sharing the RGB dot product. Keep the scene templates' Rec. 709 coefficients.
+static const float3 SCENE_LINEAR_LUMINANCE_WEIGHTS = float3(0.2126, 0.7152, 0.0722);
+/// Return relative luminance for linear RGB with Rec. 709 primaries. Preserve signed and HDR
+/// values so each sampling technique can apply its own support floor.
+float ComputeSceneLinearLuminance(in float3 linearRgb)
+{
+    return dot(linearRgb, SCENE_LINEAR_LUMINANCE_WEIGHTS);
+}
+
 /// Row-major index of the launch pixel, for graph storage that holds one entry per pixel.
 uint GetRayLaunchPixelIndex(RayLaunch launch)
 {

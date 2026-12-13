@@ -7,7 +7,8 @@
 #include "internal/world_aperture.h"
 #include "internal/world_celestial_light.h"
 #include "internal/world_climate.h"
-#include "internal/world_demo_adapter.h"
+#include "internal/world_demo_support.h"
+#include "internal/world_document.h"
 #include "internal/world_probe_volume.h"
 #include "internal/world_renderable.h"
 #include "internal/world_terrain.h"
@@ -1105,7 +1106,7 @@ RenderSceneSource RenderScene::GetSource(const QString& root, const WorldDocumen
     {
         return RenderSceneSource::None;
     }
-    if (IsWorldDemo(world) == true)
+    if (HasWorldDemoSchema(world) == true)
     {
         return RenderSceneSource::WorldDemo;
     }
@@ -1125,7 +1126,13 @@ bool RenderScene::Load(const QString& root,
     if (GetSource(root, world) == RenderSceneSource::WorldDemo)
     {
         // The game's own extraction, so the World viewport draws exactly what the player draws.
-        return LoadWorldDemoScene(world, outScene, outError);
+        const WorldDemoSupport* supportOrNull = GetWorldDemoSupportOrNull();
+        if (supportOrNull == nullptr)
+        {
+            outError = DescribeWorldDemoUnavailable();
+            return false;
+        }
+        return supportOrNull->LoadScene(world, outScene, outError);
     }
     const auto canonical = QFileInfo(root).canonicalFilePath();
     QByteArray bytes;

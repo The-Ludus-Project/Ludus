@@ -1,0 +1,31 @@
+{
+  "fixture": "RT1 rough_pair_slice, depth 2, scalar scene-linear integral over both square patch areas, both BSDFs and all three geometry factors",
+  "extent": 10,
+  "light": [0.26, -0.18],
+  "width": 0.17,
+  "curvature": 0.85,
+  "half_extent": 0.68,
+  "receiver_axis": [-0.9, 0.9],
+  "methods": ["slice", "bdpt-mis"],
+  "runs": [
+    ["slice-0", 243400], ["bdpt-mis-0", 243401],
+    ["bdpt-mis-1", 243403], ["slice-1", 243402],
+    ["slice-2", 243404], ["bdpt-mis-2", 243405],
+    ["bdpt-mis-3", 243407], ["slice-3", 243406],
+    ["slice-4", 243408], ["bdpt-mis-4", 243409],
+    ["bdpt-mis-5", 243411], ["slice-5", 243410],
+    ["slice-6", 243412], ["bdpt-mis-6", 243413],
+    ["bdpt-mis-7", 243415], ["slice-7", 243414]
+  ],
+  "wall_seconds": 0.25,
+  "batch": 32,
+  "max_overrun_fraction": 0.05,
+  "reference": "independent FP64 patch quadrature at orders 30 and 34, use 34, max difference <= 1e-7",
+  "regions_xyxy_half_open": {"whole": [0, 0, 10, 10], "smooth": [0, 6, 4, 10], "caustic": [4, 2, 8, 6]},
+  "metrics": "Per complete run: signed mean vs reference, RMSE, rectangular mean-removed DFT RMS at 0 < radial frequency <= 0.25 cycles/pixel, linear p99 absolute error. Report means and run SE.",
+  "decision": "Compare RMSE, low-band RMS and p99 by lower mean beyond two combined SE. Flag signed offsets beyond two SE plus maximum quadrature drift. Prefer a method only if it wins all three in both crops without a flag. Otherwise limit claims to resolved metrics and regions. Whole frame is context. No ranking if any missing, failed or over budget. Later choices exploratory.",
+  "hotspots": "Full frame, strict positive residual exceedance, four-neighbor connectivity, no wrapping. Compare per-pixel counts, runs with any and multiple patches, and largest area. Descriptive only.",
+  "thresholds": [0.00005, 0.0001, 0.0002],
+  "primary_threshold": 0.0001,
+  "reader": "Caustic p99 absolute error, first four runs per method and four synthetic runs with a tie. Alternate table/plot order across sets. Keep plot only with fewer largest-run mistakes or equal mistakes and at least 20% lower summed largest-run time. Always retain table."
+}

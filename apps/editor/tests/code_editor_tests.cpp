@@ -16,6 +16,7 @@
 #include <QFontDatabase>
 #include <QFontInfo>
 #include <QHelpEvent>
+#include <QInputDialog>
 #include <QInputMethodEvent>
 #include <QKeySequence>
 #include <QLabel>
@@ -29,6 +30,7 @@
 #include <QTextBlock>
 #include <QTextDocument>
 #include <QTextLayout>
+#include <QTimer>
 #include <QToolTip>
 
 using namespace ludus::editor;
@@ -358,6 +360,62 @@ TEST_CASE("find wraps and replace-all is finite and one undo group", "[editor][t
     findOrNull->setText(QStringLiteral("value"));
     replaceOrNull->click();
     CHECK(editor->toPlainText() == QStringLiteral("value VALUE value"));
+}
+
+TEST_CASE("Go to Line prompts once in a standalone or panel code view", "[editor][text][go-to-line]")
+{
+    const auto exercisePrompt = [](CodeEditor& inoutEditor, bool shouldAccept) {
+        const QString original = QStringLiteral("one\ntwo\nthree");
+        inoutEditor.setPlainText(original);
+        inoutEditor.GoToLine(2);
+        const bool isReadOnly = inoutEditor.isReadOnly();
+        int32 promptCount = 0;
+        bool hasExpectedPrompt = false;
+        // Answer each modal prompt, even if a second handler accidentally opens another one.
+        QTimer responder;
+        QObject::connect(&responder, &QTimer::timeout, &inoutEditor, [&]() {
+            QInputDialog* dialogOrNull = qobject_cast<QInputDialog*>(QApplication::activeModalWidget());
+            if (dialogOrNull == nullptr)
+            {
+                return;
+            }
+            ++promptCount;
+            hasExpectedPrompt = dialogOrNull->parentWidget() == &inoutEditor && dialogOrNull->intValue() == 2 &&
+                                dialogOrNull->intMinimum() == 1 && dialogOrNull->intMaximum() == 3;
+            dialogOrNull->setIntValue(3);
+            if (shouldAccept == true)
+            {
+                dialogOrNull->accept();
+            }
+            else
+            {
+                dialogOrNull->reject();
+            }
+        });
+        responder.start();
+        TriggerAction(inoutEditor, QStringLiteral("Go to Line"));
+        responder.stop();
+        CHECK(promptCount == 1);
+        CHECK(hasExpectedPrompt == true);
+        CHECK(inoutEditor.textCursor().blockNumber() == (shouldAccept == true ? 2 : 1));
+        CHECK(inoutEditor.toPlainText() == original);
+        CHECK(inoutEditor.isReadOnly() == isReadOnly);
+        CHECK(inoutEditor.document()->isUndoAvailable() == false);
+    };
+
+    SECTION("read-only generated text without a panel")
+    {
+        CodeEditor editor;
+        editor.setReadOnly(true);
+        exercisePrompt(editor, false);
+        exercisePrompt(editor, true);
+    }
+    SECTION("editable source in a panel")
+    {
+        CodeEditor* editor = new CodeEditor;
+        CodeEditorPanel panel(editor);
+        exercisePrompt(*editor, true);
+    }
 }
 
 TEST_CASE("go to line clamps and the gutter grows with the line count", "[editor][text]")

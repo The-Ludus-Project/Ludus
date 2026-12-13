@@ -48,12 +48,7 @@ static const float32 FG_PLANE_RADIUS_FRACTION = 0.1;
 static const float32 FG_GUIDING_DISCRETIZATION = 255;
 // Two recorded reservoirs per pixel and at most FG_MAXIMUM_PIXELS pixels keep integer sums below 2^32.
 static const uint32 FG_MAXIMUM_GUIDING_CONTRIBUTION = 255;
-static const float32x3 FG_LUMINANCE = float32x3(0.2126, 0.7152, 0.0722);
 
-float32 ComputeFgLuminance(in float32x3 value)
-{
-    return dot(value, FG_LUMINANCE);
-}
 uint32 GetFgPixel(in RayLaunch launch)
 {
     return launch.PositionPixel.y * launch.ExtentPixel.x + launch.PositionPixel.x;

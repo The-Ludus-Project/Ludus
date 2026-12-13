@@ -141,6 +141,7 @@ Macro expansion follows Dave Prosser's
 | `MAX_DIAGNOSTIC_MESSAGE_BYTES` | 256 | One message; longer ones are clipped |
 | `MAX_IR_NODES` | 4,194,304 | Lowered IR nodes; fallthrough copies make it exceed `MAX_SYNTAX_NODES` |
 | `MAX_GENERATED_HELPERS` | 65,536 | Generated Slang helpers per translation unit |
+| `MAX_BYTE_ADDRESS_RECORDS` | 64 | `EmitOptions::ByteAddressRecords` names; more is an `invalid-request` |
 
 Exceeding a limit is a diagnostic and a failed result, never truncated output.
 The values will be measured against built-in content once shaders are ported in
@@ -266,6 +267,7 @@ the name.
 | LUSL0602 | `bare-bool-operand` | A `bool` used directly as a condition or `&&`/`||` operand (style) |
 | LUSL0701 | `extern-slang-not-found` | The file an `extern slang` block names is not in the snapshot |
 | LUSL0702 | `lowering-limit` | The generated Slang would exceed `shader_compiler::MAX_SOURCE_BYTES`, or lowering exceeds `MAX_IR_NODES` or `MAX_GENERATED_HELPERS` |
+| LUSL0703 | `byte-address-record-access` | An access to a [byte-address record](#byte-address-records) with no byte-address spelling: an `Interlocked` destination, or a write through an index of a matrix or swizzle |
 
 ## Parsing
 
@@ -1115,6 +1117,50 @@ that history. Use that line to check the index and its declared extent in the
 pass's LUSL sources. The mapping follows the original source, including macro
 use sites. Raster callbacks have no invocation failure channel.
 
+### Byte-address records
+
+Direct3D 12 rejects a structured buffer whose element is larger than 2,048
+bytes. `EmitOptions::ByteAddressRecords` (`luslc lower --byte-address-record
+STRUCT`, repeatable) names record structs by their declared name. LUSL sources
+and the checker do not change. For each named struct `T`, the generated module:
+
+- spells `StructuredBuffer<T>` as `ByteAddressBuffer` and
+  `RWStructuredBuffer<T>` as `RWByteAddressBuffer` wherever it writes the type
+  (bindings, parameters, locals, helper parameters);
+- spells each access path into a record as one reference. A path is the
+  buffer's element, then any fields, fixed-array elements and vector
+  components. `records[i].Edges[k].Begin` becomes
+  `_luslRecordReference<float4>(records, address).Value`; a read-only buffer
+  uses `_luslReadOnlyRecordReference`. Swizzles and matrix rows apply to
+  `.Value`;
+- computes `address` as `min(uint(i), T._luslRecordLimit) * T._luslStride`,
+  plus `S._luslOffset_Field` for each field of struct `S` and
+  `uint(k) * E._luslStride` for each element of type `E`. Fixed arrays are named
+  `Array<E, N>`. The clamp keeps a wrapped 32-bit product from reaching valid
+  bytes. [Bounds checks](#development-bounds-checks) still wrap `k`;
+- returns `bytes / T._luslStride` from `GetDimensions()`.
+
+The code that includes the module defines the names it uses:
+
+- an interface `_luslIRecordValue` with `static const uint _luslStride`, and
+  conformances for every type a path names: scalars, vectors, `Array<T, N>` and
+  the record structs;
+- `static const uint _luslOffset_<Field>` for each field of a record struct,
+  and `_luslRecordLimit` on each named struct;
+- `_luslRecordReference<T>` and `_luslReadOnlyRecordReference<T>`, constructed
+  from the buffer and a byte address, with a `Value` property. The writable
+  one has a `[nonmutating] set`.
+
+Buffers of other element types stay structured buffers. A name that matches no
+struct is ignored, and without a match the module is byte-identical. The slot
+table and the build report keep the structured-buffer kinds.
+
+Two uses are `byte-address-record-access` errors (LUSL0703): an `Interlocked`
+call whose destination is in such a record, and a write through an index of a
+matrix or swizzle of a record field (the pinned Slang cannot assign through a
+subscript of a property). Reads of those are accepted. The pinned Slang has no
+Metal `GetDimensions` for byte-address buffers.
+
 ### Line mapping
 
 The generated text carries `#line` directives, so Slang's diagnostics, and
@@ -1207,6 +1253,9 @@ luslc format --root shaders --check main/shade.lusl main/common.luslh
   - `--define NAME=VALUE` passes a configuration value; repeat it for more.
   - `--style strict|warn|off` selects the [style setting](#style-rules).
   - `--bounds-checks` emits [development bounds checks](#development-bounds-checks).
+  - `--byte-address-record STRUCT` makes `lower` spell the structured buffers of
+    that struct as [byte-address records](#byte-address-records); repeat it for
+    more, up to 64. `check` and `format` ignore it.
   - `--max-specializations N` sets the [specialization budget](#concepts-and-specialization),
     from 1 to 256 (the default).
   - `--report FILE` (`lower` only) writes the build report of the lowered module,

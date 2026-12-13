@@ -46,6 +46,32 @@ struct WorldPresentationCounters final
     foundation::uint64 FrameErrors = 0; // Permanent frame errors after admission.
 };
 
+/// Which stage refused the last rejected candidate.
+enum class WorldRejectionSource : foundation::uint8
+{
+    None = 0,
+    Writer = 1,   // The writer discarded the extraction: a limit, a module failure or a malformed record.
+    Admission = 2 // Renderer admission refused the sealed snapshot.
+};
+
+/// The last rejected candidate, kept for the Editor's notice and the acceptance traces.
+struct WorldRejection final
+{
+    WorldRejectionSource Source = WorldRejectionSource::None;
+    RenderFrameIdentity Identity;                             // The candidate's session, generations and sequence.
+    RenderFrameLimitKind Limit = RenderFrameLimitKind::None;  // Writer: the exceeded limit, if any.
+    foundation::uint64 Requested = 0;                         // Writer: requested count, or bytes.
+    foundation::uint64 Allowed = 0;                           // Writer: the profile's limit.
+    FrameRejectionReason Reason = FrameRejectionReason::None; // Admission: why.
+    foundation::uint64 ResourceKey = 0;                       // Admission: the offending logical key, if any.
+    foundation::uint32 ResourceKind = 0;                      // Admission: that key's resource kind.
+};
+
+/// Readable name of a writer limit, as Status reports it.
+[[nodiscard]] const char* GetRenderFrameLimitName(RenderFrameLimitKind limit) noexcept;
+/// Readable name of a deferral, as Status reports it.
+[[nodiscard]] const char* GetRenderFrameDeferralName(RenderFrameDeferral deferral) noexcept;
+
 /// Drives hosted World presentation for one HostSession. Loop-thread only.
 class WorldPresentation final
 {
@@ -80,6 +106,7 @@ public:
     [[nodiscard]] const PreparedWorldCatalog& GetCatalog() const noexcept;
     [[nodiscard]] const FrameAdmissionResult& GetLastAdmission() const noexcept;
     [[nodiscard]] const WorldPresentationCounters& GetCounters() const noexcept;
+    [[nodiscard]] const WorldRejection& GetLastRejection() const noexcept;
 
 private:
     static void releaseLease(void* contextOrNull,
@@ -103,6 +130,7 @@ private:
     RenderFramePool mPool;
     FrameAdmission mAdmission;
     FrameAdmissionResult mLastAdmission;
+    WorldRejection mLastRejection;
     WorldPresentationCounters mCounters;
     foundation::StaticArray<SubmittedFrame, RENDER_FRAME_SLOT_COUNT> mSubmitted{};
     bool mIsActive = false;

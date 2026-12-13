@@ -3,6 +3,7 @@
 #include "internal/editor_identity.h"
 #include "internal/render_items.h"
 #include "internal/world.h"
+#include "internal/world_demo_support.h"
 
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/containers/sort.hpp>
@@ -34,20 +35,16 @@ QString Text(const world_demo::Name& name)
 /// Smallest bounding radius in world units, so an empty room still frames sensibly.
 constexpr foundation::float32 MIN_WORLD_DEMO_RADIUS = 0.001F;
 } // namespace
-bool IsWorldDemo(const WorldDocument& document) noexcept
+bool ProjectWorldDemo(const WorldDocument& document, world_demo::Level& outLevel, QString& outError)
 {
-    return document.Schema().value(QStringLiteral("id")) == QJsonValue(QStringLiteral("ludus.world-demo.v1"));
-}
-bool ProjectWorldDemo(const WorldDocument& document, world_demo::Level& output, QString& error)
-{
-    const auto bytes = document.Encode();
-    const auto result =
-        world_demo::ReadWorldLevel({bytes.constData(), static_cast<foundation::usize>(bytes.size())}, output);
+    const QByteArray bytes = document.Encode();
+    const world_demo::LevelResult result =
+        world_demo::ReadWorldLevel({bytes.constData(), static_cast<foundation::usize>(bytes.size())}, outLevel);
     if (result.Error != world_demo::LevelError::None)
     {
-        error = QStringLiteral("World demo validation failed (code %1). Each actor needs Transform and one role; "
-                               "the World needs one player and one settings entity, valid targets and bounds.")
-                    .arg(static_cast<foundation::uint8>(result.Error));
+        outError = QStringLiteral("World demo validation failed (code %1). Each actor needs Transform and one role; "
+                                  "the World needs one player and one settings entity, valid targets and bounds.")
+                       .arg(static_cast<foundation::uint8>(result.Error));
         return false;
     }
     return true;
@@ -58,9 +55,9 @@ bool ImportWorldDemo(WorldDocument& inoutDocument,
                      QString& outError)
 {
     world_demo::Level level;
-    const auto result =
+    const world_demo::LevelResult result =
         world_demo::ReadLevel({source.constData(), static_cast<foundation::usize>(source.size())}, level);
-    if (IsWorldDemo(inoutDocument) == false || result.Error != world_demo::LevelError::None)
+    if (HasWorldDemoSchema(inoutDocument) == false || result.Error != world_demo::LevelError::None)
     {
         outError = QStringLiteral("Invalid legacy world-demo level; the current World was preserved.");
         return false;
@@ -68,7 +65,7 @@ bool ImportWorldDemo(WorldDocument& inoutDocument,
     QJsonArray entities;
     for (foundation::usize i = 0; i < level.EntityCount; ++i)
     {
-        const auto& recipe = level.Entities[i];
+        const world_demo::Recipe& recipe = level.Entities[i];
         QJsonObject role;
         QString kind;
         if (recipe.Type == world_demo::Kind::Exit)
@@ -96,7 +93,7 @@ bool ImportWorldDemo(WorldDocument& inoutDocument,
     }
     for (foundation::usize i = 0; i < level.CollisionCount; ++i)
     {
-        const auto& box = level.Collision[i];
+        const world_demo::Box& box = level.Collision[i];
         entities.append(QJsonObject{{QStringLiteral("id"), Text(box.Id)},
                                     {QStringLiteral("name"), Text(box.Id)},
                                     {QStringLiteral("components"),
@@ -107,15 +104,15 @@ bool ImportWorldDemo(WorldDocument& inoutDocument,
                                                               {QStringLiteral("half_y"), box.HalfExtent.Y}}}}}});
     }
     QString settingsId = QStringLiteral("level-settings");
-    bool used = true;
-    while (used)
+    bool isUsed = true;
+    while (isUsed == true)
     {
-        used = false;
-        for (const auto value : entities)
+        isUsed = false;
+        for (const QJsonValue value : entities)
         {
-            used = used || value.toObject().value(QStringLiteral("id")) == QJsonValue(settingsId);
+            isUsed = isUsed == true || value.toObject().value(QStringLiteral("id")) == QJsonValue(settingsId);
         }
-        if (used)
+        if (isUsed == true)
         {
             // Keep the legacy `settings-` prefix within the sample's 32-byte name field.
             constexpr qsizetype SETTINGS_UUID_CHARACTERS = 22;
@@ -142,12 +139,11 @@ bool ImportWorldDemo(WorldDocument& inoutDocument,
                                               {QStringLiteral("camera_x"), level.Camera.X},
                                               {QStringLiteral("camera_y"), level.Camera.Y},
                                               {QStringLiteral("vertical_extent"), level.VerticalExtent}}}}}});
-    return inoutDocument.Load(
-        QJsonDocument(QJsonObject{{QStringLiteral("version"), 1},
-                                  {QStringLiteral("schema"), QStringLiteral("ludus.world-demo.v1")},
-                                  {QStringLiteral("entities"), entities}})
-            .toJson(),
-        outError);
+    return inoutDocument.Load(QJsonDocument(QJsonObject{{QStringLiteral("version"), 1},
+                                                        {QStringLiteral("schema"), GetWorldDemoSchemaId()},
+                                                        {QStringLiteral("entities"), entities}})
+                                  .toJson(),
+                              outError);
 }
 bool LoadWorldDemoScene(const WorldDocument& document, RenderScene& outScene, QString& outError)
 {

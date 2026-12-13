@@ -181,6 +181,106 @@ TEST_CASE("Compute layouts and workgroup limits reject unsupported contracts wit
     BindingSetHandle set;
     CHECK(CreateBindingSet(session.Device, kernel.Layout, {&wrong, 1}, set) == RasterStatus::InvalidDescription);
 }
+TEST_CASE("Byte-addressed storage bindings validate their kind, stride and shader agreement", "[rhi][compute]")
+{
+    ComputeSession session;
+    // A record above the Direct3D 12 structured stride limit; other backends bind it unchanged.
+    constexpr usize OVERSIZED_RECORD_BYTES = 9232;
+    constexpr usize UNIFORM_BYTES = 16;
+    RasterBinding write
+    {
+        .Binding = 0,
+        .Kind = RasterBindingKind::StorageReadWrite,
+        .Visibility = RasterVisibility::Compute,
+        .MinSize = OVERSIZED_RECORD_BYTES,
+        .IsByteAddressed = true,
+    };
+    RasterBinding read = write;
+    read.Kind = RasterBindingKind::StorageRead;
+    BindingLayoutHandle writeLayout;
+    BindingLayoutHandle readLayout;
+    REQUIRE(CreateBindingLayout(session.Device, {&write, 1}, writeLayout) == RasterStatus::Ready);
+    REQUIRE(CreateBindingLayout(session.Device, {&read, 1}, readLayout) == RasterStatus::Ready);
+
+    // One buffer holds the record for a writer and a later reader.
+    StaticArray<uint8, OVERSIZED_RECORD_BYTES> bytes{};
+    BufferHandle buffer;
+    REQUIRE(CreateBuffer(session.Device,
+                         {BufferRole::Storage, bytes.GetSize()},
+                         {bytes.GetData(), bytes.GetSize()},
+                         buffer) == RasterStatus::Ready);
+    const RasterBindingResource resource{ .Buffer = buffer, .Size = bytes.GetSize() };
+    BindingSetHandle writeSet;
+    BindingSetHandle readSet;
+    REQUIRE(CreateBindingSet(session.Device, writeLayout, {&resource, 1}, writeSet) == RasterStatus::Ready);
+    REQUIRE(CreateBindingSet(session.Device, readLayout, {&resource, 1}, readSet) == RasterStatus::Ready);
+
+    // The stride stays a whole number of 32-bit words.
+    BindingLayoutHandle rejected;
+    RasterBinding unaligned = write;
+    unaligned.MinSize = OVERSIZED_RECORD_BYTES - 2;
+    CHECK(CreateBindingLayout(session.Device, {&unaligned, 1}, rejected) == RasterStatus::InvalidDescription);
+    unaligned.MinSize = 0;
+    CHECK(CreateBindingLayout(session.Device, {&unaligned, 1}, rejected) == RasterStatus::InvalidDescription);
+
+    // Only storage buffers have a byte-addressed declaration.
+    RasterBinding uniform
+    {
+        .Binding = 0,
+        .Kind = RasterBindingKind::UniformBuffer,
+        .Visibility = RasterVisibility::Compute,
+        .MinSize = UNIFORM_BYTES,
+    };
+    REQUIRE(CreateBindingLayout(session.Device, {&uniform, 1}, rejected) == RasterStatus::Ready);
+    REQUIRE(Destroy(session.Device, rejected) == RasterStatus::Ready);
+    rejected = {};
+    uniform.IsByteAddressed = true;
+    CHECK(CreateBindingLayout(session.Device, {&uniform, 1}, rejected) == RasterStatus::InvalidDescription);
+    const RasterBinding texture
+    {
+        .Binding = 0,
+        .Kind = RasterBindingKind::Texture2D,
+        .Visibility = RasterVisibility::Compute,
+        .IsByteAddressed = true,
+    };
+    CHECK(CreateBindingLayout(session.Device, {&texture, 1}, rejected) == RasterStatus::InvalidDescription);
+    const RasterBinding sampler
+    {
+        .Binding = 0,
+        .Kind = RasterBindingKind::Sampler,
+        .Visibility = RasterVisibility::Fragment,
+        .IsByteAddressed = true,
+    };
+    CHECK(CreateBindingLayout(session.Device, {&sampler, 1}, rejected) == RasterStatus::InvalidDescription);
+    CHECK(GetStatus(session.Device, rejected) == RasterStatus::InvalidHandle);
+
+    // A shader and its layout agree on the declaration, so a structured shader never
+    // receives a raw view or a byte-address shader a structured one.
+    RasterShaderDescription description;
+    description.Artifact.Stage = ShaderStage::Compute;
+    description.Artifact.Wgsl = "reference-only compute metadata";
+    description.Artifact.WgslEntry = "computeMain";
+    description.Bindings = {&write, 1};
+    RasterShaderHandle byteAddressedShader;
+    REQUIRE(CreateRasterShader(session.Device, description, byteAddressedShader) == RasterStatus::Ready);
+    RasterBinding structured = write;
+    structured.IsByteAddressed = false;
+    description.Bindings = {&structured, 1};
+    RasterShaderHandle structuredShader;
+    REQUIRE(CreateRasterShader(session.Device, description, structuredShader) == RasterStatus::Ready);
+    BindingLayoutHandle structuredLayout;
+    REQUIRE(CreateBindingLayout(session.Device, {&structured, 1}, structuredLayout) == RasterStatus::Ready);
+    ComputePipelineHandle pipeline;
+    CHECK(CreateComputePipeline(session.Device, {byteAddressedShader, structuredLayout}, pipeline) ==
+          RasterStatus::InvalidDescription);
+    CHECK(CreateComputePipeline(session.Device, {structuredShader, writeLayout}, pipeline) ==
+          RasterStatus::InvalidDescription);
+    CHECK(GetStatus(session.Device, pipeline) == RasterStatus::InvalidHandle);
+    REQUIRE(CreateComputePipeline(session.Device, {byteAddressedShader, writeLayout}, pipeline) == RasterStatus::Ready);
+    ComputePipelineHandle structuredPipeline;
+    REQUIRE(CreateComputePipeline(session.Device, {structuredShader, structuredLayout}, structuredPipeline) ==
+            RasterStatus::Ready);
+}
 TEST_CASE("Compute buffer versions expose RAW WAR WAW and cull an unobservable reader", "[rhi][compute]")
 {
     ComputeSession session;
