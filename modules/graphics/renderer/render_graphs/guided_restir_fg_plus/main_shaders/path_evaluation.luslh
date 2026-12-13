@@ -151,7 +151,7 @@ void RecordFgGuiding(in FgPhoton photon, in float32x3 contribution)
 {
     if (photon.Triangle == FG_INVALID || photon.Light >= FG_MAXIMUM_LIGHTS || photon.Cell >= FG_DIRECTION_CELLS)
         return;
-    float32 luminance = ComputeFgLuminance(contribution);
+    float32 luminance = ComputeSceneLinearLuminance(contribution);
     if (luminance <= 0 || IsFiniteBits(luminance) == false)
         return;
     uint32 discrete = uint32(clamp(luminance * FG_GUIDING_DISCRETIZATION, 1, float32(FG_MAXIMUM_GUIDING_CONTRIBUTION)));
