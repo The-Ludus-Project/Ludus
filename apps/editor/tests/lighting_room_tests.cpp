@@ -903,6 +903,63 @@ GridQuality MeasureGridQuality(const RenderScene& scene, const WorldProbeAtlas& 
     return quality;
 }
 
+TEST_CASE("World probe warning follows rejected layers through reopen and repair", "[editor][probe-gi]")
+{
+    Fixture fixture;
+    // Put two parallel dividers one metre apart, then place both probe planes 3 mm short of them.
+    QJsonArray entities = fixture.Original.value(QStringLiteral("entities")).toArray();
+    for (qsizetype i = 0; i < entities.size(); ++i)
+    {
+        QJsonObject entity = entities[i].toObject();
+        if (entity.value(QStringLiteral("id")) == QStringLiteral("door-lower"))
+        {
+            QJsonObject components = entity.value(QStringLiteral("components")).toObject();
+            QJsonObject transform = components.value(QStringLiteral("transform")).toObject();
+            transform.insert(QStringLiteral("x"), 1.5);
+            transform.insert(QStringLiteral("y"), 1.75);
+            transform.insert(QStringLiteral("sx"), 2);
+            components.insert(QStringLiteral("transform"), transform);
+            entity.insert(QStringLiteral("components"), components);
+            entities[i] = entity;
+        }
+    }
+    fixture.Original.insert(QStringLiteral("entities"), entities);
+    RenderScene scene = fixture.LoadScene(OBSERVATIONS[0]);
+    scene.ProbeGrid.Counts = {2, 2, 2};
+    scene.ProbeGrid.Spacing = 1;
+    scene.ProbeGrid.OriginWorld = {.497F, 1.25F, -.5F};
+    const QString path = fixture.Directory.filePath(QStringLiteral("probe-clearance.world.json"));
+    const auto bake = [&scene](WorldSurfaceBakeState& inoutState) {
+        inoutState.SetScene(scene);
+        CHECK(inoutState.DescribeRejectedProbes(scene).isEmpty() == true);
+        REQUIRE(QTest::qWaitFor(
+                    [&]() {
+                        inoutState.Poll(scene);
+                        return inoutState.GetProbeStatus(scene) == WorldProbeBakeStatus::Ready;
+                    },
+                    PREPARATION_MS) == true);
+    };
+    WorldSurfaceBakeState writer;
+    writer.SetWorldPath(path);
+    bake(writer);
+    const QString warning = writer.DescribeRejectedProbes(scene);
+    CHECK(warning.contains(QStringLiteral("All 8 probes")) == true);
+    CHECK(warning.contains(QStringLiteral("no baked bounce")) == true);
+    CHECK(warning.contains(QStringLiteral("Move the volume")) == true);
+    REQUIRE(writer.Save() == true);
+
+    WorldSurfaceBakeState reopened;
+    reopened.SetWorldPath(path);
+    reopened.SetScene(scene);
+    REQUIRE(reopened.DescribeRejectedProbes(scene) == warning);
+    scene.ProbeGrid.OriginWorld.X -= 1;
+    bake(reopened);
+    CHECK(reopened.DescribeRejectedProbes(scene).contains(QStringLiteral("4 of 8 probes")) == true);
+    scene.ProbeGrid.OriginWorld.X = 0;
+    bake(reopened);
+    CHECK(reopened.DescribeRejectedProbes(scene).isEmpty() == true);
+}
+
 TEST_CASE("World probe inspector follows the current bake in Default Final output", "[editor][probe-gi][native]")
 {
     if (PreviewViewport::GetPresentation() != ViewportPresentation::SharedDevice)
@@ -991,12 +1048,12 @@ TEST_CASE("World probe inspector follows the current bake in Default Final outpu
     enabledOrNull->setChecked(true);
     REQUIRE(world.Apply() == true);
     CHECK(readBakeStatus().startsWith(QStringLiteral("Queued")) == true);
-    const QString expectedUsage = hasReceiver == true ? QStringLiteral("Probe GI in use on 1 receiver draw.")
+    const QString expectedUsage = hasReceiver == true ? QStringLiteral("Probe atlas bound to 1 receiver draw.")
                                                       : QStringLiteral("0 receiver draws. Add GI Probe Receiver");
     const auto hasCurrentBake = [&]() {
         const WorldLightingFrame shown = viewportOrNull->GetPresentedWorldLightingFrame();
         const QSharedPointer<const WorldSurfaceBake> bake = world.GetRenderPreview().GetSurfaceBake();
-        return readBakeStatus() == QStringLiteral("Ready for the current World.") &&
+        return readBakeStatus().startsWith(QStringLiteral("Ready for the current World.")) == true &&
                readUsage().startsWith(expectedUsage) == true && bake.isNull() == false &&
                shown.BakeKey == bake->LightingKey;
     };
@@ -1027,6 +1084,17 @@ TEST_CASE("World probe inspector follows the current bake in Default Final outpu
     CHECK(viewportOrNull->GetPresentedWorldLightingFrame().BakeKey == original.BakeKey);
     REQUIRE(waitFor(hasCurrentBake) == true);
     CHECK(viewportOrNull->GetPresentedWorldLightingFrame().BakeKey != original.BakeKey);
+    CHECK(readBakeStatus() == QStringLiteral("Ready for the current World."));
+
+    const AuthoredGrid nearWall{{-.503, .5, -.5}, {2, 1, 1}, 1};
+    EnterGrid(world, nearWall);
+    REQUIRE(waitFor(hasCurrentBake) == true);
+    CHECK(readBakeStatus().contains(QStringLiteral("4 of 12 probes")) == true);
+    CHECK(readBakeStatus().contains(QStringLiteral("Move the volume")) == true);
+    world.Undo();
+    CHECK(readBakeStatus().contains(QStringLiteral("4 of 12 probes")) == false);
+    REQUIRE(waitFor(hasCurrentBake) == true);
+    CHECK(readBakeStatus() == QStringLiteral("Ready for the current World."));
 
     world.Undo();
     REQUIRE(waitFor(hasCurrentBake) == true);

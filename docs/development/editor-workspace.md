@@ -4152,6 +4152,12 @@ prerequisite, queued, baking, ready for the current World, or failed. If the
 bake fails, read the cause in Properties and choose **Retry bake** to rerun it
 with the same applied inputs.
 
+When the bake is ready, **Bake status** reports how many probes were too close
+to geometry, including when you reopen a saved bake. If it rejects every probe,
+receivers get no baked bounce. Move the volume or change **Probe spacing** to
+clear the surfaces, then check the next bake. A dark probe can still be valid.
+The count describes the whole grid. Check individual receivers in the viewport.
+
 Attach **GI Probe Receiver** to each moving mesh that should use the volume.
 Both imported and World-created meshes can receive bounced light. Receiver
 geometry is excluded from the bake. Receivers keep realtime direct

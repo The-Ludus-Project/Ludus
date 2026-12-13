@@ -338,6 +338,39 @@ WorldProbeBakeStatus WorldSurfaceBakeState::GetProbeStatus(const RenderScene& sc
     return WorldProbeBakeStatus::Queued;
 }
 
+// Thanks to Francesco Cifariello Ciardi, Lasse Jon Fuglsang Pedersen and John Parsaie,
+// “Probe-based Lighting, Strand-based Hair System, and Physical Hair Shading in Unity’s ‘Enemies’”,
+// SIGGRAPH 2022, slides 33–53, https://advances.realtimerendering.com/s2022/index.html.
+// Surface invalid probes to the author. Moving or filling them automatically can leak light across walls.
+QString WorldSurfaceBakeState::DescribeRejectedProbes(const RenderScene& scene) const
+{
+    if (GetProbeStatus(scene) != WorldProbeBakeStatus::Ready)
+    {
+        return {};
+    }
+    const QSharedPointer<const WorldSurfaceBake> ready = GetReady();
+    const WorldProbeAtlas& atlas = ready->ProbeAtlas;
+    const renderer::StaticGiProbeAtlas view
+    {
+        .Grid = scene.ProbeGrid,
+        .Width = atlas.Width,
+        .Height = atlas.Height,
+        .IrradianceScale = atlas.IrradianceScale,
+        .Pixels = {reinterpret_cast<const uint8*>(atlas.Pixels.constData()), static_cast<usize>(atlas.Pixels.size())},
+    };
+    uint32 rejected = 0;
+    uint32 total = 0;
+    if (view.TryGetProbeCounts(rejected, total) == false || rejected == 0)
+    {
+        return {};
+    }
+    const QString problem =
+        rejected == total
+            ? QStringLiteral("All %1 probes are too close to geometry. Receivers get no baked bounce.").arg(total)
+            : QStringLiteral("%1 of %2 probes are too close to geometry.").arg(rejected).arg(total);
+    return problem + QStringLiteral(" Move the volume or adjust Probe spacing to keep probes clear of surfaces.");
+}
+
 bool WorldSurfaceBakeState::RetryProbeBake(const RenderScene& scene)
 {
     if (GetProbeStatus(scene) != WorldProbeBakeStatus::Failed)

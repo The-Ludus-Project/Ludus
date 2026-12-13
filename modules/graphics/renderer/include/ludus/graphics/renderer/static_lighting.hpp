@@ -131,6 +131,14 @@ struct StaticGiProbeAtlas final
     foundation::float32 IrradianceScale = 0;
     /// Complete tightly packed mip in top-left row order.
     foundation::BorrowedView<const foundation::uint8> Pixels;
+
+    /// Read the baked validity flags independently of irradiance and receiver visibility.
+    /// Keep the atlas bytes alive and immutable for the call. No device or bake job is required.
+    /// @param outRejected Number of grid points rejected for insufficient clearance from geometry.
+    /// @param outTotal Number of grid points, excluding texture padding.
+    /// @return False for a disabled or invalid grid, wrong atlas extent or invalid byte view.
+    /// Both counts are preserved on failure.
+    [[nodiscard]] bool TryGetProbeCounts(foundation::uint32& outRejected, foundation::uint32& outTotal) const noexcept;
 };
 
 /// @brief Input problems the bake tolerated instead of failing, available once preparation completes.
