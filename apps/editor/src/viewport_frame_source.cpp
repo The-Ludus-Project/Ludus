@@ -25,9 +25,11 @@ rhi::RasterStatus ViewportFrameSource::TakeFrameRead(rhi::NativeDeviceLease devi
         ReleaseFrame(candidate.Lease);
         return acquired;
     }
-    outRead = candidate;
+    outRead = foundation::Move(candidate);
     return rhi::RasterStatus::Ready;
 }
+void ViewportFrameSource::PresentFrameRead([[maybe_unused]] const ViewportFrameRead& read) noexcept {}
+
 rhi::RasterStatus ViewportFrameSource::EndFrameRead(ViewportFrameRead& inoutRead) noexcept
 {
     // Queues a completion marker behind Qt's submitted sampling; Ready once it has passed.

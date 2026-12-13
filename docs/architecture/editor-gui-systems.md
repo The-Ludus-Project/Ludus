@@ -889,8 +889,9 @@ endpoint reports Unavailable.
   message with the reason (WrongUser, BadToken, IncompatibleVersion,
   MalformedHello or HandshakeTimeout) and is disconnected. The endpoint keeps
   listening for the real window and counts each refusal.
-- **Protocol.** The protocol is version 7 on Unix and version 8 on Windows.
-  Rebuild both endpoints together. The previous version lacked per-pass raster statistics.
+- **Protocol.** The protocol is version 8 on Unix and version 9 on Windows.
+  Rebuild both endpoints together. The previous version lacked the Presented
+  message, and the one before it per-pass raster statistics.
   Windows version 4 added NT handle values and a duplication acknowledgment.
   Version 1 had no hosted surface, version 2 no consumer adapter in the Welcome,
   version 3 (4 on Windows) no [hosted recording](#hosted-recording), version
@@ -916,6 +917,7 @@ endpoint reports Unavailable.
 | Images | window → endpoint | generation, width and height (1 to 32768), format (RGBA8), handle kind, Vulkan allocation and adapter identity fields or Windows handle values and adapter LUID |
 | ImagesCopied | endpoint → window | generation whose NT handles the editor duplicated, Windows only |
 | Present | window → endpoint | generation, image index, frame sequence |
+| Presented | endpoint → window | generation, image index, frame sequence of a frame the editor's compositor showed; sent before its Release |
 | Release | endpoint → window | generation, image index |
 | RecordingRequest | endpoint → window | Start or Stop, recording identity, request number |
 | RecordingAcknowledgement | window → endpoint | request kind, result, flags (per-pass counters, successful Start only), recording, request, frame, game clock ticks, eight coverage counts, producer name (≤ 63 bytes) |
@@ -975,6 +977,7 @@ a swapchain whose presentation engine is the editor:
 | Configure | Allocates three exportable RGBA8 images at the configured size, tagged with a surface generation | Imports each image onto its own Qt-shared device and records the generation |
 | Acquire | `BeginFrame` takes an image the consumer has released. If none is free it returns `FrameStatus::Skipped` without blocking | — |
 | Present | After `EndFrame`'s submission token is Ready, sends Present with image, generation and sequence | Wraps the image as the pending Qt texture through the existing lease path |
+| Presented | A tracking window records that the frame was shown | After the first Qt frame that samples the image is submitted, sends Presented once |
 | Release | The image becomes acquirable again | After Qt submits the frame, waits for the sampling queue to finish before returning the image |
 | Resize | Allocates a new generation on the next frame. Old images retire once all are released | Keeps the old generation's last image until the first new-generation frame arrives |
 
@@ -1101,12 +1104,24 @@ does not use it until P6.
   - `TakeRelease` takes Release messages out of the receive buffer. Window
     events stay queued, in order, for `HandleEvent`.
   - A full socket returns Busy, and nothing is consumed.
+  - Frame tracking is opt-in. After `TrackFrames`, the window keeps a
+    `HostedFrameNotice` for each frame: Announced when `Present` succeeds,
+    Discarded when the producer calls `DiscardFrame` for a completed frame it
+    will not present, Presented and Released when the editor reports them.
+    Announced and Discarded follow submission order. `TakeFrameNotice` takes
+    them; it reports Unavailable once its bounded queue has overflowed, so a
+    caller never mistakes a lost notice for an unshown frame. A Presented for a
+    frame never announced is a protocol violation. GameHost's
+    [World presentation](../decisions/0028-hosted-world-presentation.md) uses
+    them to advance its last presented frame and reclaim render-frame slots.
 - **Endpoint side.** `HostedWindowEndpoint::TryTakeSurfaceEvent` yields Images
   (with owned handles) and Present events in arrival order.
   - At most eight events wait. While the queue is full the endpoint stops
     reading, so the game sees Busy instead of losing frames.
-  - `SendRelease` is never dropped: up to twelve releases wait in order for a
-    full send queue.
+  - `SendRelease` and `SendPresented` are never dropped: up to twenty-four
+    replies wait in order for a full send queue. `HostedSurfaceConsumer::PresentFrame`
+    sends Presented for a held frame once; the viewport calls it from Qt's
+    `afterFrameEnd` for the frame that just replaced the shown one.
 - **Producer.** The RHI backends share `HostedRing`:
   - It keeps at most three live generations, the current one and two retiring.
   - `BeginFrame` returns Skipped without waiting in four cases: the consumer

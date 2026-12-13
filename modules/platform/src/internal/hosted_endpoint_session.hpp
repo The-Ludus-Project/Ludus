@@ -37,8 +37,24 @@ static_assert(ENDPOINT_RECEIVE_BUFFER_BYTES >= MAX_FRAME_BYTES);
 inline constexpr usize MAX_SURFACE_EVENTS = 8;
 /// Received file descriptors not yet matched to an Images message.
 inline constexpr usize MAX_PENDING_DESCRIPTORS = MAX_RECEIVE_DESCRIPTORS;
-/// Releases held back while the send queue is full; at most every image of four generations.
-inline constexpr usize MAX_DEFERRED_RELEASES = 4 * HOSTED_SURFACE_IMAGE_COUNT;
+/// Reply kinds that can be held back: Presented and Release.
+inline constexpr usize DEFERRED_REPLY_KINDS = 2;
+/// Generations whose replies a full send queue holds back.
+inline constexpr usize DEFERRED_REPLY_GENERATIONS = 4;
+/// Presented and Release replies held back while the send queue is full: one of each for every
+/// image of four generations.
+inline constexpr usize MAX_DEFERRED_SURFACE_REPLIES =
+    DEFERRED_REPLY_KINDS * DEFERRED_REPLY_GENERATIONS * HOSTED_SURFACE_IMAGE_COUNT;
+
+/// A Presented or Release reply waiting, in order, for room in the send queue.
+struct DeferredSurfaceReply final
+{
+    MessageKind Kind = MessageKind::Release;
+    uint32 Generation = 0;
+    uint32 Image = 0;
+    /// Presented only.
+    foundation::uint64 Sequence = 0;
+};
 /// Recording events queued for the editor. Samples beyond the room kept for
 /// acknowledgements are dropped and counted; they never hold back surface events.
 inline constexpr usize MAX_RECORDING_EVENTS = 128;
@@ -164,6 +180,7 @@ public:
     HostedEndpointStatus SendKey(input::Key key, input::KeyTransition transition, bool isRepeat) noexcept;
     HostedEndpointStatus SendClose() noexcept;
     HostedEndpointStatus SendRelease(uint32 generation, uint32 image) noexcept;
+    HostedEndpointStatus SendPresented(uint32 generation, uint32 image, foundation::uint64 sequence) noexcept;
     HostedEndpointStatus SendRecordingRequest(const HostedRecordingRequest& request) noexcept;
     HostedEndpointStatus SendCaptureRequest(const HostedCaptureRequest& request) noexcept;
 
@@ -184,7 +201,8 @@ private:
     [[nodiscard]] Message makeFocusMessage() const noexcept;
     [[nodiscard]] HostedEndpointStatus send(const Message& message, bool shouldResynchronizeOnOverflow = true) noexcept;
     void flush() noexcept;
-    [[nodiscard]] bool flushDeferredReleases() noexcept;
+    [[nodiscard]] bool flushDeferredReplies() noexcept;
+    [[nodiscard]] HostedEndpointStatus sendSurfaceReply(const DeferredSurfaceReply& reply) noexcept;
 
 private:
     Token mToken = {};
@@ -226,8 +244,9 @@ private:
     usize mEventFirst = 0;
     usize mEventCount = 0;
     uint32 mLastGeneration = 0;
-    foundation::StaticArray<HostedImageRelease, MAX_DEFERRED_RELEASES> mDeferredReleases = {};
-    usize mDeferredReleaseCount = 0;
+    // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization): each element keeps its member initializers.
+    foundation::StaticArray<DeferredSurfaceReply, MAX_DEFERRED_SURFACE_REPLIES> mDeferredReplies = {};
+    usize mDeferredReplyCount = 0;
     foundation::uint64 mAdmittedProcessId = 0;
     /// Requests sent and not yet acknowledged, in send order.
     foundation::StaticArray<HostedRecordingRequest, MAX_HOSTED_RECORDING_REQUESTS> mOutstandingRequests = {};

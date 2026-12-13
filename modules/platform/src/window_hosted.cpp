@@ -36,6 +36,16 @@ namespace
 constexpr usize MAX_RECEIVE_ROUNDS = 16;
 constexpr foundation::uint64 NANOSECONDS_PER_MILLISECOND = 1'000'000;
 
+/// A frame announced to the endpoint and not yet released, kept for a window that tracks frames.
+struct AnnouncedFrame final
+{
+    uint32 Generation = 0;
+    uint32 Image = 0;
+    /// Zero for a free entry; announced sequences are nonzero.
+    foundation::uint64 Sequence = 0;
+    bool IsPresented = false;
+};
+
 class WindowHosted final : public WindowBase,
                            public HostedSurfaceChannel,
                            public HostedRecordingChannel,
@@ -237,6 +247,8 @@ private:
                 return true;
             case MessageKind::Release:
                 return queueRelease(message);
+            case MessageKind::Presented:
+                return queuePresented(message);
             case MessageKind::ImagesCopied:
 #if LUDUS_TARGET_OS == LUDUS_OS_WINDOWS
                 return acceptCopiedImages(message.Generation);
@@ -385,7 +397,97 @@ private:
             .Image = message.Image,
         };
         ++mReleaseCount;
+        if (mIsTrackingFrames == true)
+        {
+            AnnouncedFrame* frameOrNull = findAnnouncedOrNull(message.Generation, message.Image);
+            if (frameOrNull != nullptr)
+            {
+                pushFrameNotice(HostedFrameNoticeKind::Released, *frameOrNull);
+                *frameOrNull = {};
+            }
+        }
         return true;
+    }
+
+    /// Record the consumer's compositor submission of an announced frame.
+    [[nodiscard]] bool queuePresented(const Message& message) noexcept
+    {
+        // The endpoint reports only frames this window announced.
+        if (mHasPresented == false || message.Generation > mLastGeneration || message.Sequence > mLastSequence)
+        {
+            return false;
+        }
+        if (mIsTrackingFrames == false)
+        {
+            return true;
+        }
+        AnnouncedFrame* frameOrNull = findAnnouncedOrNull(message.Generation, message.Image);
+        // A Presented for a frame already released or presented, or for an older use of the
+        // image, cannot describe the frame the producer tracks: it is ignored.
+        if (frameOrNull != nullptr && frameOrNull->Sequence == message.Sequence && frameOrNull->IsPresented == false)
+        {
+            frameOrNull->IsPresented = true;
+            pushFrameNotice(HostedFrameNoticeKind::Presented, *frameOrNull);
+        }
+        return true;
+    }
+
+    [[nodiscard]] AnnouncedFrame* findAnnouncedOrNull(uint32 generation, uint32 image) noexcept
+    {
+        for (AnnouncedFrame& frame : mAnnounced)
+        {
+            if (frame.Sequence != 0 && frame.Generation == generation && frame.Image == image)
+            {
+                return &frame;
+            }
+        }
+        return nullptr;
+    }
+
+    void pushFrameNotice(HostedFrameNoticeKind kind, const AnnouncedFrame& frame) noexcept
+    {
+        if (mIsTrackingFrames == false || mAreFrameNoticesLost == true)
+        {
+            return;
+        }
+        if (mFrameNoticeCount == MAX_HOSTED_FRAME_NOTICES)
+        {
+            mAreFrameNoticesLost = true;
+            return;
+        }
+        mFrameNotices[(mFrameNoticeFirst + mFrameNoticeCount) % MAX_HOSTED_FRAME_NOTICES] =
+        {
+            .Kind = kind,
+            .Generation = frame.Generation,
+            .Image = frame.Image,
+            .Sequence = frame.Sequence,
+        };
+        ++mFrameNoticeCount;
+    }
+
+    /// Remember an announced frame until its Release, so the Release can name its sequence.
+    void recordAnnounced(uint32 generation, uint32 image, foundation::uint64 sequence) noexcept
+    {
+        if (mIsTrackingFrames == false)
+        {
+            return;
+        }
+        // An image is announced again only after its Release, but a release the producer took
+        // before tracking started leaves nothing to replace.
+        AnnouncedFrame* slotOrNull = findAnnouncedOrNull(generation, image);
+        for (usize i = 0; slotOrNull == nullptr && i < mAnnounced.GetSize(); ++i)
+        {
+            slotOrNull = mAnnounced[i].Sequence == 0 ? &mAnnounced[i] : nullptr;
+        }
+        const AnnouncedFrame frame{ .Generation = generation, .Image = image, .Sequence = sequence };
+        if (slotOrNull == nullptr)
+        {
+            // More images held than a producer ring can have: tracking can no longer be exact.
+            mAreFrameNoticesLost = true;
+            return;
+        }
+        *slotOrNull = frame;
+        pushFrameNotice(HostedFrameNoticeKind::Announced, frame);
     }
 
     /// @brief Receive what the socket holds and move every Release out of the buffer.
@@ -445,12 +547,14 @@ private:
             {
                 return false;
             }
-            if (message.Kind != MessageKind::Release)
+            if (message.Kind != MessageKind::Release && message.Kind != MessageKind::Presented)
             {
                 offset += consumed;
                 continue;
             }
-            if (queueRelease(message) == false)
+            const bool isQueued =
+                message.Kind == MessageKind::Release ? queueRelease(message) : queuePresented(message);
+            if (isQueued == false)
             {
                 return false;
             }
@@ -714,7 +818,48 @@ public:
         }
         mHasPresented = true;
         mLastSequence = sequence;
-        return flushSend() == true ? HostedSurfaceStatus::Ok : HostedSurfaceStatus::Disconnected;
+        if (flushSend() == false)
+        {
+            return HostedSurfaceStatus::Disconnected;
+        }
+        recordAnnounced(generation, image, sequence);
+        return HostedSurfaceStatus::Ok;
+    }
+
+    bool TrackFrames() noexcept override
+    {
+        mIsTrackingFrames = true;
+        return true;
+    }
+
+    void DiscardFrame(uint32 generation, uint32 image, foundation::uint64 sequence) noexcept override
+    {
+        pushFrameNotice(HostedFrameNoticeKind::Discarded,
+                        { .Generation = generation, .Image = image, .Sequence = sequence });
+    }
+
+    HostedSurfaceStatus TakeFrameNotice(HostedFrameNotice& outNotice) noexcept override
+    {
+        if (mIsTrackingFrames == false || mAreFrameNoticesLost == true)
+        {
+            return HostedSurfaceStatus::Unavailable;
+        }
+        if (mFrameNoticeCount == 0 && isSurfaceUsable() == true)
+        {
+            receiveReleases();
+        }
+        if (mAreFrameNoticesLost == true)
+        {
+            return HostedSurfaceStatus::Unavailable;
+        }
+        if (mFrameNoticeCount > 0)
+        {
+            outNotice = mFrameNotices[mFrameNoticeFirst];
+            mFrameNoticeFirst = (mFrameNoticeFirst + 1) % MAX_HOSTED_FRAME_NOTICES;
+            --mFrameNoticeCount;
+            return HostedSurfaceStatus::Ok;
+        }
+        return isSurfaceUsable() == true ? HostedSurfaceStatus::Busy : HostedSurfaceStatus::Disconnected;
     }
 
     HostedSurfaceStatus TakeRelease(HostedImageRelease& outRelease) noexcept override
@@ -944,6 +1089,14 @@ private:
     foundation::StaticArray<HostedImageRelease, MAX_QUEUED_RELEASES> mReleases = {};
     usize mReleaseFirst = 0;
     usize mReleaseCount = 0;
+    /// Announced, unreleased frames of a window that tracks frames; Sequence zero marks a free entry.
+    foundation::StaticArray<AnnouncedFrame, MAX_QUEUED_RELEASES> mAnnounced = {};
+    // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization): each element keeps its member initializers.
+    foundation::StaticArray<HostedFrameNotice, MAX_HOSTED_FRAME_NOTICES> mFrameNotices = {};
+    usize mFrameNoticeFirst = 0;
+    usize mFrameNoticeCount = 0;
+    bool mIsTrackingFrames = false;
+    bool mAreFrameNoticesLost = false;
     foundation::StaticArray<HostedRecordingRequest, MAX_HOSTED_RECORDING_REQUESTS> mRequests = {};
     usize mRequestFirst = 0;
     usize mRequestCount = 0;
