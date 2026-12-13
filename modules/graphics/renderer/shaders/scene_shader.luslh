@@ -1003,6 +1003,16 @@ extern slang
                                        in float32x3 viewDirectionWorld,
                                        in float32x3 sampledDirectionWorld,
                                        in float32 wavelengthNanometers);
+    enum class WavePhaseModel : uint32
+    {
+        Depolarizing = 0,
+        Rayleigh = 1,
+    };
+    float32 EvaluateWavePhase(in WavePhaseModel model, in float32 cosine);
+    float32x4 MakeWavePhaseMueller(in WavePhaseModel model, in float32 cosine);
+    void ScatterWavePhasePolarization(inout WavePolarization inoutState,
+                                      in float32x3 incidentWorld,
+                                      in WavePhaseModel model);
     void ScatterStandardBsdfSpectralPolarization(inout WavePolarization inoutState,
                                                  in MaterialSample material,
                                                  in float32x3 viewDirectionWorld,

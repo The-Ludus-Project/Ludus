@@ -1,5 +1,7 @@
 #pragma once
+#include "math.slang"
 #include "wave_field.slang"
+#include "wave_polarization_layout.h"
 // Polarimetric wave tracing: the binary32 twin of wave_polarization.cpp, which owns the attribution (Steinberg and
 // Pharr 2026, "Wave Tracing: Generalizing The Path Integral To Wave Optics", Section 3; Steinberg, Sen and Yan 2022,
 // "Towards Practical Physical-Optics Rendering", for the s/p Stokes frames and Eq. (29)'s Fresnel Mueller matrix),
@@ -9,7 +11,9 @@
 // propagation direction, with S1 = I_x - I_y and S2 = I_+45 - I_-45 measured from x toward y: the conventions of the
 // steinberg-physical-optics template. A path traced from the camera carries the adjoint of its measurement, a Stokes
 // covector c with intensity c . S, and the frame in which it is expressed (WavePolarization). A scattering event with
-// the Mueller matrix M maps the covector to M^T c; frame rotations act on covectors as on vectors.
+// the Mueller matrix M maps the covector to M^T c; frame rotations act on covectors as on vectors. Volume (medium and
+// subsurface) events scatter through the phase matrix of a declared WavePhaseModel in the frames of their scattering
+// plane (ScatterWavePhasePolarization).
 //
 // Handedness: S3 = 2 Im(E_x conj(E_y)) for the field E e^{i(kz - wt)} of the Fresnel coefficients below, so S3 > 0 is
 // right-handed light, (1, -i) / sqrt(2) for right-circular: its field turns clockwise as seen by an observer who looks
@@ -328,6 +332,57 @@ void ScatterWavePolarization(inout WavePolarization inoutState,
     inoutState.Covector = polarized * weight + float4(covector.x * (1 - weight), 0, 0, 0);
     inoutState.AxisWorld = normalize(cross(perpendicularWorld, incidentWorld));
     inoutState.PropagationWorld = incidentWorld;
+}
+/// The declared phase model of a volume scattering event, in a medium or along a subsurface path
+/// (render-graph-authoring.md, "Phase matrices of volume events"). The values are LUDUS_WAVE_PHASE_MODEL_* in
+/// wave_polarization_layout.h, which the CPU twin and host parity tests read.
+enum WavePhaseModel : uint
+{
+    Depolarizing = LUDUS_WAVE_PHASE_MODEL_DEPOLARIZING, ///< Isotropic phase function and an ideal depolarizer.
+    Rayleigh = LUDUS_WAVE_PHASE_MODEL_RAYLEIGH,         ///< Rayleigh scattering by small, optically isotropic spheres.
+};
+/// The isotropic phase function: 1 / (4 pi) per steradian.
+static const float WAVE_ISOTROPIC_PHASE = 0.25 * INV_PI;
+/// 3 / (16 pi) per steradian: normalizes Rayleigh's (1 + cos^2 theta) to one over the sphere.
+static const float WAVE_RAYLEIGH_PHASE_SCALE = 0.1875 * INV_PI;
+/// The phase function of `model` per steradian at the cosine of the scattering angle, the angle between the incident
+/// and the scattered propagation: the first element of its phase matrix, normalized to one over the sphere. It is the
+/// unpolarized value that a volume event's scalar throughput carries.
+float EvaluateWavePhase(WavePhaseModel model, float cosine)
+{
+    if (model == WavePhaseModel::Rayleigh)
+        return WAVE_RAYLEIGH_PHASE_SCALE * (1 + cosine * cosine);
+    return WAVE_ISOTROPIC_PHASE;
+}
+/// The normalized Mueller matrix (1, b, c, d) (NormalizeWaveMueller) of `model` at the cosine mu of the scattering
+/// angle, in the s/p frames of the scattering plane. Rayleigh's phase matrix is proportional to [[1 + mu^2, mu^2 - 1,
+/// 0, 0], [mu^2 - 1, 1 + mu^2, 0, 0], [0, 0, 2 mu, 0], [0, 0, 0, 2 mu]] (wave_polarization.cpp owns the attribution),
+/// so b = (mu^2 - 1) / (1 + mu^2), c = 2 mu / (1 + mu^2) and d = 0: unpolarized light scattered at 90 degrees is
+/// polarized across the scattering plane. The depolarizer has no polarizing part, and its matrix is the identity (1, 0,
+/// 1, 0), which ScatterWavePhasePolarization weights by zero.
+float4 MakeWavePhaseMueller(WavePhaseModel model, float cosine)
+{
+    if (model != WavePhaseModel::Rayleigh)
+        return float4(1, 0, 1, 0);
+    float cosineSquared = cosine * cosine;
+    return NormalizeWaveMueller(1 + cosineSquared, cosineSquared - 1, 2 * cosine, 0);
+}
+/// Scatter the measurement backward through a volume event of `model` at which light travelling along incidentWorld
+/// leaves along the state's propagation. The scattering plane holds both propagations: its s axis is
+/// normalize(cross(incidentWorld, propagation)) and its p axes are cross(s, propagation) on each side, as at a surface
+/// event. In exact forward and backward scattering the plane is undefined and the frame's y axis is kept as s; the
+/// Rayleigh matrix there is diag(1, 1, +-1, +-1), the same for every s. Depolarizing leaves (c0, 0, 0, 0), as the
+/// depolarized share of a surface event does. The scalar throughput carries EvaluateWavePhase, which this leaves
+/// unchanged when the covector is (1, 0, 0, 0) and the light is unpolarized.
+void ScatterWavePhasePolarization(inout WavePolarization inoutState, float3 incidentWorld, WavePhaseModel model)
+{
+    float cosine = clamp(dot(incidentWorld, inoutState.PropagationWorld), -1.0, 1.0);
+    float polarizingWeight = model == WavePhaseModel::Rayleigh ? 1.0 : 0.0;
+    ScatterWavePolarization(inoutState,
+                            incidentWorld,
+                            inoutState.PropagationWorld,
+                            MakeWavePhaseMueller(model, cosine),
+                            polarizingWeight);
 }
 /// The measured fraction of unpolarized light of unit intensity arriving along the state's propagation.
 float MeasureWaveUnpolarized(WavePolarization state)

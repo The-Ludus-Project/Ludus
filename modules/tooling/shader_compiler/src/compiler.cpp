@@ -874,9 +874,14 @@ Status Compiler::ReflectDeclarations(const Request& request, DeclarationResult& 
     DeclarationReflector reflector(outResult);
     if (reflector.AddChildren(rootOrNull) == false)
     {
+        constexpr std::string_view CAPACITY_DIAGNOSTIC =
+            "the module has more declarations than MAX_REFLECTED_DECLARATIONS or more parameters and fields "
+            "than MAX_REFLECTED_MEMBERS (ludus/tooling/shader_compiler/compiler.hpp): raise the limit there, "
+            "or free memory if the module is within both\n";
         outResult.Declarations.Clear();
         outResult.Members.Clear();
         outResult.Text.Clear();
+        static_cast<void>(CopyBytes(CAPACITY_DIAGNOSTIC.data(), CAPACITY_DIAGNOSTIC.size(), outResult.Diagnostics));
         outResult.Outcome = Status::InvalidRequest;
         return outResult.Outcome;
     }

@@ -13288,6 +13288,7 @@ helpers.
 | `SampleWavelengthNanometers`, `EvaluateUpliftedSpectrum`, `ConvertSpectralRadiance`, `EvaluateSensorSensitivity` | The [spectral camera](#spectral-optical-connections): a uniform wavelength draw, the spectral value of an authored RGB colour and the RGB estimate of a spectral radiance |
 | `MakeWaveSensorPolarization(propagation, analyzerAxis, hasAnalyzer)` | A camera path's [polarization state](#polarimetric-wave-tracing): the measurement's Stokes covector for light travelling along `propagation`, through an ideal analyzer when `hasAnalyzer` |
 | `ScatterWavePolarization(inout state, incident, normal, mueller, polarizingWeight)` | Scatter the state back through an event: rotate into its s/p frame, apply the normalized Mueller matrix with weight `polarizingWeight` and depolarize the rest |
+| `EvaluateWavePhase`, `MakeWavePhaseMueller`, `ScatterWavePhasePolarization` | The same for a volume event's declared [phase model](#phase-matrices-of-volume-events): its phase function, its normalized matrix in the scattering-plane frames, and the scatter itself |
 | `MakeWaveConductorMueller(cosine, eta)`, `MakeWaveDielectricMueller(cosine, eta, isThin, isViewerInside, isReflected)` | Normalized Mueller matrices of Fresnel reflection by a complex index, and of solid and thin glass events |
 | `ScatterStandardBsdfSpectralPolarization`, `ScatterDielectricPolarization`, `ScatterSmoothConductorPolarization` | The same for a `MaterialSample`'s rough event, glass event or [smooth conductor](#smooth-conductors) mirror, each at the path's wavelength in nanometres (zero for RGB transport). `ScatterStandardBsdfPolarization` is the rough event without a wavelength, kept for templates copied before [spectral conductor indices](#spectral-conductor-indices) |
 | `ComputeConductorSpectrumIndex(spectrum, wavelength)`, `SelectConductorSpectrumIndex(spectrum, wavelength, eta, k)` | A [measured conductor](#spectral-conductor-indices)'s complex index at a wavelength, and the index a rough conductor uses: the measured one at a positive wavelength, otherwise the channel means of `eta` and `k` |
@@ -13695,6 +13696,46 @@ Every event's matrix has the form `[[a, b, 0, 0], [b, a, 0, 0], [0, 0, c, d],
   Ole Gulbrandsen's [artist-friendly metallic Fresnel](https://jcgt.org/published/0003/04/03/)
   with the edge tint equal to the reflectance, as the `steinberg-physical-optics`
   template does. Coated, project-BRDF, diffuse and closure-program events depolarize.
+
+#### Phase matrices of volume events
+
+A volume scattering event, in a medium or along a subsurface path, scatters the
+covector through the phase matrix of a declared `WavePhaseModel`
+(`wave_polarization_layout.h`). The phase function, the matrix's first element, is
+the event's unpolarized value and belongs in the scalar throughput, as a surface
+event's value does.
+
+- **Frames.** The scattering plane holds the incident propagation `i` and the
+  scattered propagation `o`. Its normal is `s = normalize(i × o)`, and the p axes are
+  `s × o` after the event and `s × i` before it, as at a surface event. Exact forward
+  and backward scattering have no plane: the covector's current `y` axis is used as
+  `s`. The Rayleigh matrix is the same for every `s` there.
+- **`Depolarizing`** is the isotropic phase function `1/(4 pi)` and an ideal
+  depolarizer: the covector becomes `(c0, 0, 0, 0)`, the transport's existing
+  treatment of a surface event's depolarized share.
+- **`Rayleigh`** is scattering by small, optically isotropic spheres, after Hansen
+  and Travis, [Light Scattering in Planetary Atmospheres](https://doi.org/10.1007/BF00168069),
+  Space Science Reviews 16 (1974), Section 2. With `mu = cos theta`, the phase
+  function is `3 (1 + mu^2) / (16 pi)`. The normalized matrix has the interface form
+  with `b = (mu^2 - 1)/(1 + mu^2)`, `c = 2 mu/(1 + mu^2)` and `d = 0`. It is the
+  identity forward and a mirror's `diag(1, 1, -1, -1)` backward, and at 90 degrees it
+  polarizes natural light completely across the scattering plane. The degree of
+  polarization of single-scattered natural light is
+  `(1 - mu^2)/(1 + mu^2) = sin^2 theta / (1 + cos^2 theta)`. Molecular anisotropy
+  (a depolarization factor) is not modelled.
+
+| Operation | Meaning |
+| --- | --- |
+| `EvaluateWavePhase(model, cosine)` | The phase function per steradian at the cosine of the scattering angle, normalized over the sphere |
+| `MakeWavePhaseMueller(model, cosine)` | The normalized `(1, b, c, d)` matrix in the scattering-plane frames; the identity for `Depolarizing`, which has no polarizing part |
+| `ScatterWavePhasePolarization(inout state, incident, model)` | Scatter the covector backward through a volume event at which light arriving along `incident` leaves along the state's propagation |
+
+The engine helpers are ready for volume events, but no wave transport has one yet.
+The reference capture's medium absorbs and does not scatter: homogeneous single
+scattering is issue #1395. Skin subsurface scattering is rejected for optical
+captures. Absorption scales both polarizations alike and keeps the covector. Issue
+#2958 tracks wiring the phase models into medium and subsurface events once those
+exist in the CPU oracle and the GPU reference.
 
 #### Smooth conductors
 
@@ -14126,7 +14167,9 @@ and the sweep covers the receiver and light-vertex events around them.
   elliptical (issue #2957). The retarders are the analyzer's ideal quarter-wave
   plate and the birefringent plate.
 - Subsurface scattering does not combine with optical captures; skin materials are
-  rejected as before.
+  rejected as before. No optical capture has a scattering medium. The Rayleigh and
+  depolarizing [phase matrices of volume events](#phase-matrices-of-volume-events)
+  wait for those events.
 
 #### Evidence for polarimetric wave tracing
 
@@ -14153,6 +14196,17 @@ On an Apple M5 with Metal:
   the classical and wave-aware estimates within four standard errors of each other:
   differences of `-5.8e-5 ± 5.0e-4` on the CPU oracle and `8.0e-5 ± 1.8e-4` on the GPU,
   for an image mean of 0.117.
+- The [volume phase matrices](#phase-matrices-of-volume-events) are checked on the CPU
+  (`wave_polarization_tests.cpp`) and the GPU (`wave_polarization_parity_tests.cpp`,
+  `[wave-polarization][parity]`). The checks cover the analytic degree of
+  polarization of Rayleigh single scattering from 0 to 180 degrees. They also compare
+  random three-dimensional geometries, over one and two events, against the radiation
+  of the induced dipole (`wave_rayleigh_reference.h`), which uses no Stokes algebra.
+  The phase functions integrate to one, and the `Depolarizing` model reproduces the
+  depolarized covector bit for bit. On an Apple M5 (Metal), the GPU kernel agrees
+  with its CPU twin and with the dipole to within 1e-5 over 16 geometries, both
+  analyzer settings and both models. The template's kernels do not call these
+  helpers, so their sizes are unchanged.
 - `wave_scene_graph_tests.cpp` cooks the template between crossed polarizers: a
   diffuse receiver measures a quarter of the shipped cook's light at every pixel,
   and a polished metal seen at normal incidence keeps less than a tenth.

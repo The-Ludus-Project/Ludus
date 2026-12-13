@@ -1,11 +1,14 @@
 // Polarimetric wave tracing helpers (src/wave_polarization.cpp) against analytic polarizer and Fresnel references
 // evaluated independently in binary64. render-graph-authoring.md, "Polarimetric wave tracing", declares the
-// representation: a camera path carries the adjoint Stokes covector of its measurement.
+// representation: a camera path carries the adjoint Stokes covector of its measurement. The Rayleigh phase matrix of
+// volume events is checked against the analytic degree of polarization of single scattering and against the induced
+// dipole of wave_rayleigh_reference.h.
 #include "../src/internal/reference_conductor.h"
 #include "../src/internal/reference_polarization.h"
 #include "../src/internal/wave_polarization.h"
 #include "fresnel_reference.h"
 #include "wave_polarization_sweep.h"
+#include "wave_rayleigh_reference.h"
 #include <catch2/catch_test_macros.hpp>
 #include <ludus/content/scene_format/conductor_spectrum.h>
 #include <ludus/content/scene_format/material.h>
@@ -28,6 +31,8 @@ using ludus::renderer_tests::WrapPhase;
 
 constexpr float64 RADIANS_PER_DEGREE = math::kPi / 180;
 constexpr float32 MEASUREMENT_TOLERANCE = 2e-6F;
+/// MEASUREMENT_TOLERANCE for comparisons of binary64 readings with the Rayleigh references.
+constexpr float64 RAYLEIGH_MEASUREMENT_TOLERANCE = 2e-6;
 constexpr float64 FRESNEL_TOLERANCE = 2e-5;
 constexpr float64 PHASE_TOLERANCE_RADIANS = 1e-4;
 constexpr float64 GLASS_INDEX = 1.5;
@@ -554,6 +559,209 @@ TEST_CASE("A zero relative index gives finite Fresnel coefficients", "[renderer]
     CHECK(perpendicular.Y == 0);
     CHECK(parallel.X == -1);
     CHECK(parallel.Y == 0);
+}
+
+namespace
+{
+namespace testing = ludus::graphics::renderer::testing;
+using internal::WavePhaseModel;
+
+/// The camera's readings of one Rayleigh case through the transport: unpolarized or analyzed, of natural or polarized
+/// light.
+testing::RayleighReadings MeasureRayleighTransport(const testing::RayleighCase& rayleighCase)
+{
+    testing::RayleighReadings result;
+    for (const bool hasAnalyzer : {false, true})
+    {
+        internal::WavePolarization state = internal::MakeWaveSensorPolarization(rayleighCase.ScatteredWorld,
+                                                                                rayleighCase.AnalyzerAxisWorld,
+                                                                                hasAnalyzer);
+        internal::ScatterWavePhasePolarization(state, rayleighCase.IncidentWorld, WavePhaseModel::Rayleigh);
+        const float64 unpolarized = Widen(internal::MeasureWaveUnpolarized(state));
+        const float64 polarized = Widen(internal::MeasureWaveLinearPolarizer(state, rayleighCase.LightAxisWorld));
+        if (hasAnalyzer == true)
+        {
+            result.Analyzer = unpolarized;
+            result.Both = polarized;
+        }
+        else
+        {
+            result.Unpolarized = unpolarized;
+            result.LightPolarizer = polarized;
+        }
+    }
+    return result;
+}
+} // namespace
+
+TEST_CASE("Rayleigh single scattering has the analytic degree of polarization", "[renderer][wave-polarization]")
+{
+    // Natural light travels along +z and scatters by theta in the xz plane towards the camera. An analyzer in the
+    // scattering plane reads I_par = cos^2 / (1 + cos^2) and one across it I_perp = 1 / (1 + cos^2), so the degree of
+    // polarization (I_perp - I_par) / (I_perp + I_par) = sin^2 theta / (1 + cos^2 theta), and the scattered light is
+    // polarized across the scattering plane.
+    constexpr int32 STEP_DEGREES = 5;
+    constexpr int32 HALF_TURN_DEGREES = 180;
+    constexpr float64 RAYLEIGH_PHASE_SCALE = 3.0 / (16.0 * math::kPi);
+    const math::Vector3 incidentWorld{0, 0, 1};
+    for (int32 degrees = 0; degrees <= HALF_TURN_DEGREES; degrees += STEP_DEGREES)
+    {
+        CAPTURE(degrees);
+        const float64 theta = degrees * RADIANS_PER_DEGREE;
+        const float64 cosine = math::Cos(theta);
+        const float64 sine = math::Sin(theta);
+        const math::Vector3 scatteredWorld = MakeDirection(sine, 0, cosine);
+        const auto measure = [&](math::Vector3 analyzerWorld, bool hasAnalyzer) {
+            internal::WavePolarization state =
+                internal::MakeWaveSensorPolarization(scatteredWorld, analyzerWorld, hasAnalyzer);
+            internal::ScatterWavePhasePolarization(state, incidentWorld, WavePhaseModel::Rayleigh);
+            CHECK(math::Abs(math::Length(state.AxisWorld) - 1) <= MEASUREMENT_TOLERANCE);
+            CHECK(state.PropagationWorld == incidentWorld);
+            return Widen(internal::MeasureWaveUnpolarized(state));
+        };
+        const float64 parallel = measure(MakeDirection(cosine, 0, -sine), true);
+        const float64 perpendicular = measure({0, 1, 0}, true);
+        const float64 diagonal = measure(MakeDirection(cosine, 1, -sine), true);
+        const float64 cosineSquared = cosine * cosine;
+        CHECK(math::Abs(parallel - cosineSquared / (1 + cosineSquared)) <= RAYLEIGH_MEASUREMENT_TOLERANCE);
+        CHECK(math::Abs(perpendicular - 1 / (1 + cosineSquared)) <= RAYLEIGH_MEASUREMENT_TOLERANCE);
+        // Rayleigh scattering of natural light is linearly polarized along the s or p axis: S2 = 0.
+        CHECK(math::Abs(diagonal - 0.5) <= RAYLEIGH_MEASUREMENT_TOLERANCE);
+        // The unpolarized sensor reads one: the scalar throughput carries the phase function.
+        CHECK(math::Abs(measure({0, 1, 0}, false) - 1) <= RAYLEIGH_MEASUREMENT_TOLERANCE);
+        const float64 degreeOfPolarization = (perpendicular - parallel) / (perpendicular + parallel);
+        CHECK(math::Abs(degreeOfPolarization - sine * sine / (1 + cosineSquared)) <=
+              2 * RAYLEIGH_MEASUREMENT_TOLERANCE);
+        const float32 phase = internal::EvaluateWavePhase(WavePhaseModel::Rayleigh, static_cast<float32>(cosine));
+        CHECK(math::Abs(Widen(phase) - RAYLEIGH_PHASE_SCALE * (1 + cosineSquared)) <=
+              RAYLEIGH_MEASUREMENT_TOLERANCE * RAYLEIGH_PHASE_SCALE);
+    }
+    // At 90 degrees the light is completely polarized.
+    const internal::WavePolarization fullyPolarized = [&] {
+        internal::WavePolarization state = internal::MakeWaveSensorPolarization({1, 0, 0}, {0, 0, 1}, true);
+        internal::ScatterWavePhasePolarization(state, incidentWorld, WavePhaseModel::Rayleigh);
+        return state;
+    }();
+    CHECK(internal::MeasureWaveUnpolarized(fullyPolarized) <= MEASUREMENT_TOLERANCE);
+}
+
+TEST_CASE("Rayleigh scattering matches the induced dipole in any frame", "[renderer][wave-polarization]")
+{
+    const StaticArray<testing::RayleighCase, testing::RAYLEIGH_CASE_COUNT> cases = testing::MakeRayleighCases();
+    for (usize index = 0; index < cases.GetSize(); ++index)
+    {
+        CAPTURE(index);
+        const testing::RayleighReadings expected = testing::MeasureRayleighDipole(cases[index]);
+        const testing::RayleighReadings actual = MeasureRayleighTransport(cases[index]);
+        CHECK(math::Abs(actual.Unpolarized - expected.Unpolarized) <= 2 * RAYLEIGH_MEASUREMENT_TOLERANCE);
+        CHECK(math::Abs(actual.LightPolarizer - expected.LightPolarizer) <= 2 * RAYLEIGH_MEASUREMENT_TOLERANCE);
+        CHECK(math::Abs(actual.Analyzer - expected.Analyzer) <= 2 * RAYLEIGH_MEASUREMENT_TOLERANCE);
+        CHECK(math::Abs(actual.Both - expected.Both) <= 2 * RAYLEIGH_MEASUREMENT_TOLERANCE);
+    }
+}
+
+TEST_CASE("Two Rayleigh events match the induced dipoles' chain", "[renderer][wave-polarization]")
+{
+    // Light polarized along e scatters at a first sphere towards a second and from it towards the camera: each event
+    // projects the field across its scattered propagation, and the analyzer reads (a . f)^2 of the result. Each event
+    // is normalized by (1 + cos^2) / 2. The frames of the two events differ, so this checks the rotation between them.
+    constexpr float64 LARGEST_SCATTERING_COSINE = 0.99;
+    const StaticArray<testing::RayleighCase, testing::RAYLEIGH_CASE_COUNT> cases = testing::MakeRayleighCases();
+    usize checked = 0;
+    for (usize index = 0; index + 1 < testing::RAYLEIGH_RANDOM_CASE_COUNT; ++index)
+    {
+        CAPTURE(index);
+        const testing::RayleighCase& first = cases[index];
+        const math::Vector3 cameraWorld = cases[index + 1].ScatteredWorld;
+        const math::Vector3d incident = testing::WidenRayleighDirection(first.IncidentWorld);
+        const math::Vector3d middle = testing::WidenRayleighDirection(first.ScatteredWorld);
+        const math::Vector3d camera = testing::WidenRayleighDirection(cameraWorld);
+        const float64 secondCosine = math::Dot(middle, camera);
+        if (math::Abs(secondCosine) > LARGEST_SCATTERING_COSINE)
+        {
+            continue;
+        }
+        ++checked;
+        const float64 firstCosine = math::Dot(incident, middle);
+        const float64 normalization = 4 / ((1 + firstCosine * firstCosine) * (1 + secondCosine * secondCosine));
+        const math::Vector3d polarization =
+            testing::ProjectRayleighAxis(testing::WidenRayleighDirection(first.LightAxisWorld), incident);
+        const math::Vector3d analyzer =
+            testing::ProjectRayleighAxis(testing::WidenRayleighDirection(first.AnalyzerAxisWorld), camera);
+        const math::Vector3d afterFirst = polarization - middle * math::Dot(polarization, middle);
+        const math::Vector3d afterSecond = afterFirst - camera * math::Dot(afterFirst, camera);
+        const float64 analyzed = math::Dot(analyzer, afterSecond);
+        const float64 expectedBoth = normalization * 0.5 * analyzed * analyzed;
+        const float64 expectedPolarized = normalization * 0.5 * math::Dot(afterSecond, afterSecond);
+        for (const bool hasAnalyzer : {false, true})
+        {
+            internal::WavePolarization state =
+                internal::MakeWaveSensorPolarization(cameraWorld, first.AnalyzerAxisWorld, hasAnalyzer);
+            internal::ScatterWavePhasePolarization(state, first.ScatteredWorld, WavePhaseModel::Rayleigh);
+            internal::ScatterWavePhasePolarization(state, first.IncidentWorld, WavePhaseModel::Rayleigh);
+            const float64 measured = Widen(internal::MeasureWaveLinearPolarizer(state, first.LightAxisWorld));
+            CHECK(math::Abs(measured - (hasAnalyzer == true ? expectedBoth : expectedPolarized)) <=
+                  4 * RAYLEIGH_MEASUREMENT_TOLERANCE);
+        }
+    }
+    CHECK(checked > testing::RAYLEIGH_RANDOM_CASE_COUNT / 2);
+}
+
+TEST_CASE("Volume phase functions integrate to one over the sphere", "[renderer][wave-polarization]")
+{
+    // Composite Simpson's rule over the cosine: the solid angle of a band is 2 pi d(cos theta).
+    constexpr int32 INTERVALS = 512;
+    constexpr float64 SIMPSON_ODD_WEIGHT = 4;
+    constexpr float64 SIMPSON_THIRD = 1.0 / 3.0;
+    constexpr float64 NORMALIZATION_TOLERANCE = 1e-6;
+    for (const WavePhaseModel model : {WavePhaseModel::Depolarizing, WavePhaseModel::Rayleigh})
+    {
+        CAPTURE(static_cast<uint32>(model));
+        const float64 step = 2.0 / INTERVALS;
+        float64 sum = 0;
+        for (int32 i = 0; i <= INTERVALS; ++i)
+        {
+            const float64 weight = i == 0 || i == INTERVALS ? 1 : i % 2 == 1 ? SIMPSON_ODD_WEIGHT : 2;
+            sum += weight * Widen(internal::EvaluateWavePhase(model, static_cast<float32>(-1 + i * step)));
+        }
+        CHECK(math::Abs(2 * math::kPi * sum * step * SIMPSON_THIRD - 1) <= NORMALIZATION_TOLERANCE);
+    }
+    // Rayleigh's matrix is the identity forward and a mirror's diag(1, 1, -1, -1) backward.
+    CHECK(internal::MakeWavePhaseMueller(WavePhaseModel::Rayleigh, 1) == math::Vector4{1, 0, 1, 0});
+    CHECK(internal::MakeWavePhaseMueller(WavePhaseModel::Rayleigh, -1) == math::Vector4{1, 0, -1, 0});
+    CHECK(internal::MakeWavePhaseMueller(WavePhaseModel::Rayleigh, 0) == math::Vector4{1, -1, 0, 0});
+}
+
+TEST_CASE("The depolarizing phase model keeps the depolarizing results", "[renderer][wave-polarization]")
+{
+    // The depolarizing model is the transport's existing ideal depolarizer, which a surface event applies to its
+    // depolarized share (ScatterWavePolarization with polarizingWeight 0). Selecting it must give those covectors bit
+    // for bit, whatever polarization the path carries.
+    constexpr float32 ISOTROPIC_PHASE = static_cast<float32>(0.25 / math::kPi);
+    const StaticArray<testing::RayleighCase, testing::RAYLEIGH_CASE_COUNT> cases = testing::MakeRayleighCases();
+    for (usize index = 0; index < cases.GetSize(); ++index)
+    {
+        CAPTURE(index);
+        const testing::RayleighCase& rayleighCase = cases[index];
+        // A polarized covector: the analyzer after one Rayleigh event.
+        internal::WavePolarization state =
+            internal::MakeWaveSensorPolarization(rayleighCase.ScatteredWorld, rayleighCase.AnalyzerAxisWorld, true);
+        internal::ScatterWavePhasePolarization(state, rayleighCase.IncidentWorld, WavePhaseModel::Rayleigh);
+        internal::WavePolarization volume = state;
+        internal::WavePolarization surface = state;
+        internal::ScatterWavePhasePolarization(volume, rayleighCase.LightAxisWorld, WavePhaseModel::Depolarizing);
+        internal::ScatterWavePolarization(surface,
+                                          rayleighCase.LightAxisWorld,
+                                          rayleighCase.AnalyzerAxisWorld,
+                                          internal::MakeWaveConductorMueller(.5F, {.2F, 3}),
+                                          0);
+        CHECK(volume.Covector == math::Vector4{state.Covector.X, 0, 0, 0});
+        CHECK(volume.Covector == surface.Covector);
+        CHECK(volume.PropagationWorld == rayleighCase.LightAxisWorld);
+        CHECK(internal::MeasureWaveUnpolarized(volume) == internal::MeasureWaveUnpolarized(state));
+        CHECK(math::Abs(internal::EvaluateWavePhase(WavePhaseModel::Depolarizing, rayleighCase.IncidentWorld.Z) -
+                        ISOTROPIC_PHASE) <= MEASUREMENT_TOLERANCE * ISOTROPIC_PHASE);
+    }
 }
 
 TEST_CASE("Glass transmission reaches its analytic limit at grazing incidence", "[renderer][wave-polarization]")

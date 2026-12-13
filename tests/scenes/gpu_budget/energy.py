@@ -268,7 +268,9 @@ def report_header(plan, idle):
         f"{number(idle_j)} J / {number(idle_s)} s = {number(idle_w)} W. Gross energy throughout.",
         f"Internal and drawable full {SIZES['full']}, half {SIZES['half']}. Output {SIZES['full']}. "
         f"Target {HZ} Hz, GPU p95 ≤ {BUDGET_MS} ms, mean ≤ {plan['power_limit_w']} W.",
-        "Route sums active windows only. Misses count observed gaps over one target period.",
+        "The route verdict covers the aggregate of active windows only. Check each window for budget failures.",
+        f"{HZ} Hz is a pacing target. The pass criteria are GPU p95, mean power and image quality.",
+        "Long gaps exceed one target period using unrounded event times in ns. They cannot establish dropped display frames.",
     ]
     if plan["scope"] == "standalone":
         lines.append("The #1510 hash identifies the reference only. The measured package follows.")
@@ -290,7 +292,7 @@ def report(data, *, stationary_only=False):
                  f"Stationary from {stop['start']} to {stop['end']}, {stop['ticks']} expected ticks, "
                  f"{stop['duration_ns']} ±{stop.get('tolerance_ns', 0)} ns."]
     header = ("Block | Window | Setting | s | J | W | W above idle | Ticks | Frames | Hz | J/frame | "
-              "nJ/output pixel | GPU p95 ms | Gap p95 ms | Gap p99 ms | Misses/gaps | Image | Budget failures or pass")
+              "nJ/output pixel | GPU p95 ms | Gap p95 ms | Gap p99 ms | Long gaps/gaps | Image | Budget failures or pass")
     lines.extend(["", header, " | ".join("---" for _ in header.split("|"))])
     pairs = []
     comparisons = ["Block | Window | Order | Full J / frames / verdict | Half J / frames / verdict | Half − full J/frame",
