@@ -128,11 +128,14 @@ transmission shade the record's legacy metallic/roughness fields.
 domain in both the CPU oracle and GPU reference scene. Coverage multiplies base
 texture alpha by interpolated vertex alpha before the inclusive cutoff test;
 closest-hit and shadow queries use the same test. Raster color, G-buffer and shadow
-passes receive the same mask state. The optional clustered opaque Z prepass has no
-texture bindings; a material table containing masks rejects that profile with
-`Unsupported` before publication, retaining the last drawable view. The default
-deferred graph works without that prepass. The editor reconstructs its retained mip bilinearly;
-the material API still permits an explicit nearest sampler.
+passes receive the same mask state. In the clustered graph's optional
+[depth prepass](../development/render-graph-authoring.md#check-masked-coverage-with-zprepass),
+the opaque depth fragment needs no resource bindings. Masked draws retain the material's
+base texture, sampler and uniforms for the shadow coverage fragment. An
+incompatible coverage interface fails preparation before publication and
+leaves the previous drawable view intact.
+The editor reconstructs its retained mip bilinearly. The material API also
+permits an explicit nearest sampler.
 
 Deferred raster mesh lighting evaluates masked emission with the existing bounded
 four-patch centroid rule for textured emitters, including base-texture and vertex

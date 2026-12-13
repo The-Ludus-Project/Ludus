@@ -116,6 +116,23 @@ bool IsDigestText(JsonValue value) noexcept
            text.find_first_not_of(HEX_DIGITS) == std::string_view::npos;
 }
 
+bool ReadAmbience(JsonValue value, PlayerAmbienceBinding& outBinding) noexcept
+{
+    float64 gain = 0;
+    uint64 fade = 0;
+    if (value.Fields({"cue", "revision", "gain", "fadeMilliseconds"}) == false ||
+        value.Get("cue").String(outBinding.Cue) == false || content::ValidId(outBinding.Cue) == false ||
+        IsDigestText(value.Get("revision")) == false || value.Get("revision").String(outBinding.Revision) == false ||
+        value.Get("gain").Number(gain) == false || gain < 0 || gain > 1 ||
+        value.Get("fadeMilliseconds").Integer(fade) == false || fade > format::MAX_AMBIENCE_FADE_MILLISECONDS)
+    {
+        return false;
+    }
+    outBinding.Gain = static_cast<float32>(gain);
+    outBinding.FadeMilliseconds = static_cast<uint32>(fade);
+    return true;
+}
+
 bool HasValidArtifacts(JsonValue artifacts) noexcept
 {
     if (artifacts.Array() == false || artifacts.Count() > format::MAX_CLOSURE_RESOURCES)
@@ -774,7 +791,8 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
          version != format::PLAYABLE_WORLD_FLUID_SURFACE_VERSION &&
          version != format::PLAYABLE_WORLD_PROCEDURAL_WATER_VERSION &&
          version != format::PLAYABLE_WORLD_BAKED_LIGHTING_VERSION &&
-         version != format::PLAYABLE_WORLD_DAY_NIGHT_VERSION && version != format::PLAYABLE_WORLD_SWITCH_VERSION))
+         version != format::PLAYABLE_WORLD_DAY_NIGHT_VERSION && version != format::PLAYABLE_WORLD_SWITCH_VERSION &&
+         version != format::PLAYABLE_WORLD_AMBIENCE_VERSION))
     {
         return;
     }
@@ -782,22 +800,41 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
     const JsonValue earthObserver = root.Get("earthObserver");
     const JsonValue dayNightEnabled = earthObserver.Get(format::PLAYABLE_DAY_NIGHT_ENABLED);
     bool isDayNightEnabled = false;
-    if (version == format::PLAYABLE_WORLD_SWITCH_VERSION && dayNightEnabled.Valid() == true &&
+    if (version >= format::PLAYABLE_WORLD_SWITCH_VERSION && dayNightEnabled.Valid() == true &&
         dayNightEnabled.Boolean(isDayNightEnabled) == false)
     {
         return;
     }
     const bool hasDayNightFormat = version == format::PLAYABLE_WORLD_DAY_NIGHT_VERSION || isDayNightEnabled == true;
     const JsonValue sceneBytes = root.Get("sceneBytes");
+    const bool hasAmbience = version == format::PLAYABLE_WORLD_AMBIENCE_VERSION;
     const bool hasLightingFormat =
         version == format::PLAYABLE_WORLD_BAKED_LIGHTING_VERSION ||
+        (hasAmbience == true && sceneBytes.Null() == false) ||
         ((version == format::PLAYABLE_WORLD_DAY_NIGHT_VERSION || version == format::PLAYABLE_WORLD_SWITCH_VERSION) &&
          sceneBytes.Valid() == true);
     const JsonValue behaviorPackage = root.Get("behaviorPackage");
-    const bool hasBehaviorPackage = version == format::PLAYABLE_WORLD_BEHAVIOR_VERSION ||
-                                    (hasFlickerFormat == true && behaviorPackage.Valid() == true &&
-                                     (hasLightingFormat == false || behaviorPackage.Null() == false));
-    const bool hasManifestFields = hasLightingFormat == true
+    const bool hasBehaviorPackage =
+        version == format::PLAYABLE_WORLD_BEHAVIOR_VERSION ||
+        (hasFlickerFormat == true && behaviorPackage.Valid() == true &&
+         ((hasLightingFormat == false && hasAmbience == false) || behaviorPackage.Null() == false));
+    const bool hasManifestFields = hasAmbience == true ? root.Fields({"version",
+                                                                      "renderer",
+                                                                      "world",
+                                                                      "source",
+                                                                      "worldSha256",
+                                                                      "sceneSha256",
+                                                                      "entities",
+                                                                      "objects",
+                                                                      "artifacts",
+                                                                      "warnings",
+                                                                      "earthObserver",
+                                                                      "atmosphere",
+                                                                      "climate",
+                                                                      "behaviorPackage",
+                                                                      "sceneBytes",
+                                                                      "ambience"})
+                                   : hasLightingFormat == true
                                        ? root.Fields({"version",
                                                       "renderer",
                                                       "world",
@@ -840,7 +877,8 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
                                                                                     "earthObserver",
                                                                                     "atmosphere",
                                                                                     "climate"}));
-    if (hasManifestFields == false)
+    if (hasManifestFields == false ||
+        (hasAmbience == true && ReadAmbience(root.Get("ambience"), candidate.Ambience) == false))
     {
         return;
     }

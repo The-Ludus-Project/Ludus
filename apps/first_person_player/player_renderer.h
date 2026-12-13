@@ -1,6 +1,7 @@
 #pragma once
 
 #include "player_scene.h"
+#include <ludus/graphics/renderer/overlays.hpp>
 
 namespace ludus::first_person
 {
@@ -22,7 +23,10 @@ public:
                                                      foundation::uint64 geometryRevision,
                                                      bool hasChangedLights = false,
                                                      bool hasChangedInstances = false) noexcept;
-    [[nodiscard]] graphics::rhi::RasterStatus Present(graphics::rhi::SurfaceHandle surface) noexcept;
+    /// Blend black at the supplied [0, 1] opacity after display composition. Zero skips overlay setup.
+    /// NotReady means acquisition was skipped and the caller must retain the current sample.
+    [[nodiscard]] graphics::rhi::RasterStatus Present(graphics::rhi::SurfaceHandle surface,
+                                                      foundation::float32 fadeOpacity = 0) noexcept;
 
     [[nodiscard]] bool
     ReadFixturePixel(foundation::uint32 x, foundation::uint32 y, foundation::uint32& outRgb) noexcept;
@@ -31,6 +35,11 @@ public:
 
 private:
     [[nodiscard]] bool preparePresentation() noexcept;
+    [[nodiscard]] bool prepareFade(foundation::float32 opacity,
+                                   graphics::renderer::PreparedOverlay& outOverlay) noexcept;
+    graphics::renderer::OverlayRenderer mFade;
+    graphics::renderer::OverlayList mFadeList;
+    bool mHasFade = false;
     graphics::rhi::DeviceHandle mDevice;
     graphics::renderer::RenderGraph mGraph;
     graphics::renderer::Renderer mCompositor;

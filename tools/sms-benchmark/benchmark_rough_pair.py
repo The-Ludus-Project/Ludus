@@ -12,7 +12,9 @@ import numpy as np
 import wgpu
 
 from gpu import ROOT, compile_entry
+from layout import CONNECTION_POOL_SIZE
 import rough_pair
+import rough_pair_connections as connections
 
 GROUP_SIZE = 32
 REPLICAS_PER_RECEIVER = 32
@@ -23,7 +25,8 @@ HALF_EXTENT = float(np.float32(0.68))
 SOURCE_OFFSET = np.array([rough_pair.SOURCE_RECEIVER_OFFSET, 0], dtype=np.float32).astype(np.float64)
 PARAMETER_LAYOUT = struct.Struct('<4If3I')
 TRANSPORT_SOURCE = (ROOT / 'modules/graphics/renderer/render_graphs/rough_pair_slice'
-                    / 'main_shaders/rough_pair_transport.slang')
+                    / 'main_shaders/rough_pair_transport.luslh')
+SCENE_HEADER = ROOT / 'modules/graphics/renderer/shaders/scene_shader.luslh'
 MAX_SAMPLES_PER_LANE = 2**24
 ENTRIES = {
     'slice': 'RenderRoughPairSlice',
@@ -32,9 +35,13 @@ ENTRIES = {
     'probe': 'ProbeRoughPair',
     'cached-neighbors': 'RenderRoughPairCache',
     'probe-cache': 'ProbeRoughPairCache',
+    'pool-uniform': 'RenderUniformConnections',
+    'pool-guided': 'RenderGuidedConnections',
+    'probe-connections': 'ProbeConnections',
 }
 DIRECT_METHODS = ('slice', 'bdpt-mis', 'shift-mixture')
-METHODS = (*DIRECT_METHODS, 'cached-neighbors')
+POOL_METHODS = ('pool-uniform', 'pool-guided')
+METHODS = (*DIRECT_METHODS, 'cached-neighbors', *POOL_METHODS)
 
 
 class Compute:
@@ -50,14 +57,21 @@ class Compute:
         self.pipelines = {}
         self.hashes = {}
         self.slots = {}
+        self.setup_seconds = {}
         for method, entry in ENTRIES.items():
-            source = 'rough_pair_cache.lusl' if method in ('cached-neighbors', 'probe-cache') else 'rough_pair.lusl'
+            start = time.perf_counter()
+            source = 'rough_pair.lusl'
+            if method in ('cached-neighbors', 'probe-cache'):
+                source = 'rough_pair_cache.lusl'
+            elif method in (*POOL_METHODS, 'probe-connections'):
+                source = 'rough_pair_connections.lusl'
             code, self.slots[method] = compile_entry(output / method, compiler, luslc, source, entry,
-                                                     includes=(TRANSPORT_SOURCE,))
+                                                     includes=(TRANSPORT_SOURCE, SCENE_HEADER))
             self.hashes[method] = hashlib.sha256(code.encode()).hexdigest()
             module = self.device.create_shader_module(code=code)
             self.pipelines[method] = self.device.create_compute_pipeline(
                 layout='auto', compute=dict(module=module, entry_point=entry))
+            self.setup_seconds[method] = time.perf_counter() - start
         self.query = self.device.create_query_set(type='timestamp', count=2)
         self.timestamps = self.device.create_buffer(size=16, usage=wgpu.BufferUsage.QUERY_RESOLVE |
                                                     wgpu.BufferUsage.COPY_SRC)
@@ -201,7 +215,58 @@ class Compute:
                     max_radiance_error=float(np.max(np.abs(raw[..., 4, 1]-expected['radiance']))),
                     max_jacobian_error=float(np.max(np.abs(raw[..., 3, 3]-expected['jacobian']))))
 
+    def probe_connections(self, seed):
+        rng = np.random.default_rng(seed)
+        count = 4096
+        receivers = rng.uniform(-1.1, 1.1, (count, 2)).astype(np.float32)
+        draws = np.clip(rng.random((count, 8), dtype=np.float32), 2**-23, 1-2**-23)
+        # Reuse each pool across many paths, exactly as in a timed lane.
+        pools = np.clip(rng.random((64, CONNECTION_POOL_SIZE, 2), dtype=np.float32), 2**-23, 1-2**-23)
+        pool_draws = np.repeat(pools, count // len(pools), axis=0)
+        # Exercise every ordered choice with the same eye and ranked pool.
+        pairs = CONNECTION_POOL_SIZE**2
+        # Invert the cosine-slope CDF along +x. The first lobe favors the
+        # vertex our second-lobe proxy ranks last, making it the brightest.
+        receivers[:pairs] = LIGHT - [0.17, 0]
+        draws[:pairs, :2] = [0.32**2 / (1 + 0.32**2), 0]
+        slopes = np.array([0.075, 0.095, 0.115, 0.135])
+        pool_draws[:pairs, :, 0] = slopes**2 / (1 + slopes**2)
+        pool_draws[:pairs, :, 1] = 0
+        draws[:pairs, 4] = 0.125
+        draws[:pairs, 5] = (np.arange(pairs) + 0.5) / pairs
+        output = self.storage(np.zeros((count, 8), dtype=np.float32))
+        report = {}
+        for method in POOL_METHODS:
+            guided = method == 'pool-guided'
+            draws[:, 6] = guided
+            records = np.column_stack((draws, pool_draws.reshape(count, -1)))
+            bindings = self.bind('probe-connections', {'RECEIVERS': self.storage(receivers),
+                                 'PROBE_DRAWS': self.storage(records), 'PROBES': output})
+            self.dispatch('probe-connections', bindings, count, 1, 0, seed)
+            actual = np.frombuffer(self.queue.read_buffer(output), dtype=np.float32).reshape(count, 8)
+            expected = connections.sample(draws.astype(np.float64), pool_draws.astype(np.float64),
+                                          receivers.astype(np.float64), LIGHT.astype(np.float64),
+                                          WIDTH, CURVATURE, HALF_EXTENT, guided)
+            if not np.isfinite(actual).all() or np.any(actual[:, 6] <= 0):
+                raise RuntimeError(f'{method} produced invalid values or lost support.')
+            np.testing.assert_array_equal(actual[:, 6:], expected[:, 6:])
+            np.testing.assert_array_equal(actual[:, 4] > 0, expected[:, 4] > 0)
+            np.testing.assert_allclose(actual[:, :6], expected[:, :6], rtol=0.001, atol=0.000025)
+            slots = actual[:pairs, 7].astype(int)
+            mass = np.bincount(slots, minlength=CONNECTION_POOL_SIZE) / pairs
+            np.testing.assert_array_equal(actual[:pairs, 6], mass[slots])
+            # The diagonal pairs (i,i) select each candidate once in slot order.
+            physical = np.prod(actual[:pairs:CONNECTION_POOL_SIZE+1, 4:6], axis=1)
+            if not (np.all(physical > 0) and np.all(np.diff(physical) > 0)):
+                raise RuntimeError('The connection probe requires increasing physical contributions.')
+            if guided and not np.all(np.diff(mass) < 0):
+                raise RuntimeError('The guided probe must underestimate the brightest connection.')
+            report[method] = dict(draws=count, realized_pmf=mass.tolist(), physical=physical.tolist(),
+                                  max_absolute_error=np.max(abs(actual[:, :6]-expected[:, :6]), axis=0).tolist())
+        return report
+
     def render(self, method, receivers, grid_width, seconds, budget, batch, seed):
+        start = time.perf_counter()
         lane_count = len(receivers) * REPLICAS_PER_RECEIVER
         is_cached = method == 'cached-neighbors'
         dispatch_count = cache_lane_count(grid_width) if is_cached else lane_count
@@ -229,14 +294,22 @@ class Compute:
             raise RuntimeError(f'{method} produced an invalid contribution or unresolved root.')
         raw = raw.reshape(len(receivers), REPLICAS_PER_RECEIVER, 4).sum(axis=1, dtype=np.float64)
         samples *= REPLICAS_PER_RECEIVER
-        mean = raw[:, 0] / samples
-        second = raw[:, 1] / samples
-        round_variance = np.maximum(0, second-mean**2) * samples / (samples-1)
+        pooled = method in POOL_METHODS
+        mean, variance, standard_error = connections.summarize(raw, samples, batch, pooled)
+        if pooled:
+            vertex_bytes = np.dtype((np.float32, 2)).itemsize
+            statistics = dict(independent_pools_per_receiver=samples // batch,
+                              mean_pool_variance=float(variance.mean()),
+                              peak_retained_path_bytes=lane_count * CONNECTION_POOL_SIZE * vertex_bytes)
+        else:
+            statistics = dict(mean_round_variance=float(variance.mean()))
+            if method == 'bdpt-mis':
+                statistics.update(independent_pools_per_receiver=0, peak_retained_path_bytes=0)
         return mean, dict(seed=seed, samples_per_receiver=samples, gpu_seconds=elapsed, wall_seconds=wall_seconds,
                           null_fraction=float(raw[:, 2].sum() / (samples * len(receivers))),
                           shifted_draws_per_round=(grid_width - grid_width % 2) / grid_width if is_cached else 0,
-                          mean_round_variance=float(round_variance.mean()),
-                          standard_error=np.sqrt(round_variance / samples))
+                          total_wall_seconds=time.perf_counter() - start,
+                          standard_error=standard_error, **statistics)
 
 
 def cache_lane_count(grid_width):
@@ -265,9 +338,12 @@ def main():
             or not 2 <= arguments.batch <= MAX_SAMPLES_PER_LANE):
         parser.error('Use positive benchmark parameters and a batch of at least two samples.')
     arguments.output.mkdir(parents=True, exist_ok=False)
+    discrete = connections.check_discrete()
     compute = Compute(arguments.output, arguments.compiler, arguments.luslc)
-    report = dict(adapter=compute.adapter, shader_sha256=compute.hashes, probe=compute.probe(9137))
+    report = dict(discrete=discrete, adapter=compute.adapter, shader_sha256=compute.hashes,
+                  pipeline_setup_seconds=compute.setup_seconds, probe=compute.probe(9137))
     report['probe']['cached-neighbors'] = compute.probe_cache(9137)
+    report['probe'].update(compute.probe_connections(9137))
     print(json.dumps(report), flush=True)
     if not arguments.probe_only:
         receivers = make_receivers(arguments.extent)
@@ -295,8 +371,14 @@ def main():
                 results.append(result)
                 print(json.dumps(result), flush=True)
         report['runs'] = results
-        report['settings'] = dict(extent=arguments.extent, batch=arguments.batch, seconds=arguments.seconds,
-                                  budget=arguments.budget, methods=arguments.methods, width=WIDTH, curvature=CURVATURE, half_extent=HALF_EXTENT, light=LIGHT.tolist())
+        if arguments.runs > 1:
+            report['mean_variance_across_seeds'] = {
+                method: float(np.var([arrays[f'{method}-{trial}'] for trial in range(arguments.runs)],
+                                     axis=0, ddof=1).mean()) for method in arguments.methods}
+        report['settings'] = dict(connection_pool_size=CONNECTION_POOL_SIZE, extent=arguments.extent,
+                                  batch=arguments.batch, seconds=arguments.seconds, budget=arguments.budget,
+                                  methods=arguments.methods, width=WIDTH, curvature=CURVATURE,
+                                  half_extent=HALF_EXTENT, light=LIGHT.tolist())
         np.savez(arguments.output / 'linear.npz', **arrays)
     (arguments.output / 'report.json').write_text(json.dumps(report, indent=2)+'\n')
 

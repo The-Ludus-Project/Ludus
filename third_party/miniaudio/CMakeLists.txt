@@ -40,6 +40,13 @@ endif()
 
 add_library(ludus_miniaudio STATIC "${LUDUS_MINIAUDIO_IMPL}")
 add_library(Ludus::Miniaudio ALIAS ludus_miniaudio)
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    # The pinned Core Audio implementation uses AVAudioSession Objective-C syntax.
+    target_compile_options(ludus_miniaudio PRIVATE -x objective-c)
+    target_link_libraries(ludus_miniaudio PUBLIC "-framework AVFoundation" "-framework AudioToolbox" "-framework CoreAudio")
+elseif(ANDROID)
+    target_link_libraries(ludus_miniaudio PUBLIC ${CMAKE_DL_LIBS} log)
+endif()
 
 target_include_directories(ludus_miniaudio PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>")
 

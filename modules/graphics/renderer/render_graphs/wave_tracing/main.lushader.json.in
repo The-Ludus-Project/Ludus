@@ -216,10 +216,12 @@
     {"id": "WT_BIDIRECTIONAL", "label": "Path sampling: 0 camera subpaths, 1 bidirectional light vertices", "type": "UInt32", "value": 0, "minimum": 0, "maximum": 1},
     {"id": "WT_WAVE_SAMPLING", "label": "Light points: 0 classical, 1 wave-aware rejection", "type": "UInt32", "value": 0, "minimum": 0, "maximum": 1},
     {"id": "WT_POLARIZATION", "label": "Polarization: 0 scalar intensity, 1 polarimetric Stokes transport", "type": "UInt32", "value": 1, "minimum": 0, "maximum": 1},
-    {"id": "WT_CAMERA_POLARIZER", "label": "Camera polarizer: 0 none, 1 ideal linear analyzer", "type": "UInt32", "value": 0, "minimum": 0, "maximum": 1},
+    {"id": "WT_CAMERA_POLARIZER", "label": "Camera polarizer: 0 none, 1 ideal analyzer (linear, elliptical or circular)", "type": "UInt32", "value": 0, "minimum": 0, "maximum": 1},
     {"id": "WT_CAMERA_POLARIZER_DEGREES", "label": "Camera analyzer axis (degrees from image right toward up)", "type": "Float32", "value": 0, "minimum": -360, "maximum": 360},
-    {"id": "WT_LIGHT_POLARIZER", "label": "Light polarizer: 0 none, 1 ideal linear polarizer on every light", "type": "UInt32", "value": 0, "minimum": 0, "maximum": 1},
+    {"id": "WT_CAMERA_POLARIZER_ELLIPTICITY_DEGREES", "label": "Camera analyzer ellipticity (degrees): 0 linear, 45 right-circular, -45 left-circular", "type": "Float32", "value": 0, "minimum": -45, "maximum": 45},
+    {"id": "WT_LIGHT_POLARIZER", "label": "Light polarizer: 0 none, 1 ideal polarizer on every light (linear, elliptical or circular)", "type": "UInt32", "value": 0, "minimum": 0, "maximum": 1},
     {"id": "WT_LIGHT_POLARIZER_DEGREES", "label": "Light polarizer axis (degrees from world +X toward +Y)", "type": "Float32", "value": 0, "minimum": -360, "maximum": 360},
+    {"id": "WT_LIGHT_POLARIZER_ELLIPTICITY_DEGREES", "label": "Light polarizer ellipticity (degrees): 0 linear, 45 right-circular, -45 left-circular", "type": "Float32", "value": 0, "minimum": -45, "maximum": 45},
     {"id": "WT_EDGE_BOUNDARY", "label": "Edge boundary: 0 absorbing, 1 conducting where every face is a conductor (UTD connections)", "type": "UInt32", "value": 0, "minimum": 0, "maximum": 1}
   ]
 }

@@ -409,5 +409,36 @@ class WorldReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ToolingError, "Spawn 'entry' is missing"):
             world_release.verify_start_record(payload, {**record, "snapshotSha256": file_digest(snapshot)}, inventory(payload))
 
+    def test_player_runtime_libraries_are_copied_into_the_app_frameworks(self):
+        prefix = self.root / "sdk"
+        players = prefix / "share/Ludus/players"
+        players.mkdir(parents=True)
+        (prefix / "lib").mkdir()
+        (prefix / "lib/libOpenImageDenoise.2.dylib").write_bytes(b"denoiser")
+        (prefix / "lib/libtbb.12.dylib").write_bytes(b"tbb")
+        calls = []
+
+        def runner(argv, *, cwd, env):
+            calls.append(argv)
+            return 0
+
+        self.assertEqual(world_release.copy_player_frameworks(prefix, self.root / "older", runner, {}), [])
+        record = players / world_release.PLAYER_RUNTIME
+        record.write_text(json.dumps({"schemaVersion": 1,
+                                      "frameworks": ["libOpenImageDenoise.2.dylib", "libtbb.12.dylib"]}))
+        payload = self.root / "payload"
+        names = world_release.copy_player_frameworks(prefix, payload, runner, {})
+        frameworks = payload / world_release.FRAMEWORKS
+        self.assertEqual(names, ["libOpenImageDenoise.2.dylib", "libtbb.12.dylib"])
+        self.assertEqual((frameworks / "libtbb.12.dylib").read_bytes(), b"tbb")
+        self.assertEqual([call[:3] for call in calls], [["/usr/bin/install_name_tool", "-add_rpath", "@loader_path"]] * 2)
+
+        record.write_text(json.dumps({"schemaVersion": 1, "frameworks": ["libmissing.dylib"]}))
+        with self.assertRaisesRegex(ToolingError, "missing libmissing.dylib"):
+            world_release.copy_player_frameworks(prefix, self.root / "missing", runner, {})
+        record.write_text(json.dumps({"schemaVersion": 1, "frameworks": ["../lib/escape.dylib"]}))
+        with self.assertRaisesRegex(ToolingError, "runtime record .* is invalid"):
+            world_release.copy_player_frameworks(prefix, self.root / "escape", runner, {})
+
 
 if __name__ == "__main__": unittest.main()

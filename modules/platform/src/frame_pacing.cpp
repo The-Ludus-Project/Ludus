@@ -1,5 +1,6 @@
 #include <ludus/foundation/base/checked_integer.hpp>
 #include <ludus/foundation/base/config.h>
+#include <ludus/foundation/base/core.h>
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/platform/frame_pacing.h>
@@ -369,5 +370,84 @@ PaceResult FramePacer::Pace(const PacingClock& clock) noexcept
     mNextTarget = {next};
     result.Outcome = PaceOutcome::Late;
     return result;
+}
+
+PaceCategory ClassifyPaceOutcome(PaceOutcome outcome) noexcept
+{
+    switch (outcome)
+    {
+        case PaceOutcome::Disabled:
+            return PaceCategory::Disabled;
+        case PaceOutcome::Waited:
+            return PaceCategory::Waited;
+        case PaceOutcome::Late:
+            return PaceCategory::Late;
+        case PaceOutcome::Rescheduled:
+            return PaceCategory::Rescheduled;
+        case PaceOutcome::WaitFailed:
+        case PaceOutcome::WaitLimit:
+            return PaceCategory::IncompleteWait;
+        case PaceOutcome::InvalidClock:
+        case PaceOutcome::Baseline:
+        case PaceOutcome::ClockRegression:
+        case PaceOutcome::Overflow:
+            return PaceCategory::Other;
+    }
+    return PaceCategory::Other;
+}
+
+LoopPacing::LoopPacing(LoopPacingMode mode) noexcept : mMode(mode)
+{
+    applyRates();
+}
+
+bool LoopPacing::Configure(const LoopPacingRates& rates) noexcept
+{
+    if (rates.Visible == 0 || rates.Visible > MAXIMUM_LOOP_FRAMES_PER_SECOND || rates.Hidden == 0 ||
+        rates.Hidden > MAXIMUM_LOOP_FRAMES_PER_SECOND || rates.Limit > MAXIMUM_LOOP_FRAMES_PER_SECOND)
+    {
+        return false;
+    }
+    mRates = rates;
+    applyRates();
+    return true;
+}
+
+void LoopPacing::SetVisible(bool isVisible) noexcept
+{
+    if (mIsVisible != isVisible)
+    {
+        mIsVisible = isVisible;
+        applyRates();
+    }
+}
+
+void LoopPacing::applyRates() noexcept
+{
+    constexpr uint64 MAXIMUM_LATE_INTERVALS = 4;
+    foundation::uint32 rate = mIsVisible == true ? mRates.Visible : mRates.Hidden;
+    const bool isPresentationRate = mIsVisible == true && mMode == LoopPacingMode::Presentation;
+    if (HasLimit() == true && (isPresentationRate == true || mRates.Limit < rate))
+    {
+        rate = mRates.Limit;
+    }
+    const uint64 interval = (foundation::time::NANOSECONDS_PER_SECOND + rate / 2) / rate;
+    [[maybe_unused]] const PacingStatus status = mPacer.Configure(
+    {
+        .Interval = {interval},
+        .MaximumLateness = {interval * MAXIMUM_LATE_INTERVALS},
+    });
+    LUDUS_ASSERT(status == PacingStatus::Ok, "Validated loop rates must produce a valid pacing interval");
+}
+
+PaceResult LoopPacing::Pace(const PacingClock& clock, bool hasPresented) noexcept
+{
+    if (mMode == LoopPacingMode::Presentation && mIsVisible == true && HasLimit() == false && hasPresented == true)
+    {
+        // Presentation can block. The next idle frame needs a fresh baseline.
+        Reset();
+        return {};
+    }
+    return mPacer.Pace(clock);
 }
 } // namespace ludus::platform

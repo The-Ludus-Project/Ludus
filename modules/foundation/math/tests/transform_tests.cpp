@@ -78,6 +78,61 @@ TEST_CASE("Normal transform stays perpendicular to transformed tangent", "[math]
     REQUIRE(out == keep);
 }
 
+TEST_CASE("Raw normal matrix preserves a nonzero pairing under scale and shear", "[math][transform]")
+{
+    // Thanks to Nathan Reed, "Normals and the Inverse Transpose, Part 2: Dual Spaces", "The Natural Pairing"
+    // (https://www.reedbeta.com/blog/normals-inverse-transpose-part-2/), for the invariant tested here.
+    Affine3 meshToWorld = Affine3::Identity();
+    meshToWorld.Columns[0] = Vector3{2, 0, 0};
+    meshToWorld.Columns[1] = Vector3{1, 1, 0};
+    meshToWorld.Translation = Vector3{1, 2, 0};
+
+    Matrix3 normalMeshToWorld{};
+    REQUIRE(TryNormalMatrix(meshToWorld, InversePolicy{}, normalMeshToWorld) == MathStatus::Success);
+
+    // The plane x = 0 becomes (x - y + 1) / 2 = 0. A cofactor would double the pairing here.
+    const Vector3 normalMesh{1, 0, 0};
+    const Vector3 normalWorld = normalMeshToWorld * normalMesh;
+    CHECK(CloseVec(normalWorld, Vector3{0.5f, -0.5f, 0}) == true);
+    const Vector3 displacementMesh{1, 2, 0};
+    const Vector3 displacementWorld = TransformVector(meshToWorld, displacementMesh);
+    CHECK(Close(Dot(normalWorld, displacementWorld), Dot(normalMesh, displacementMesh)) == true);
+}
+
+TEST_CASE("Normal transform keeps the outward side under a mirroring transform", "[math][transform]")
+{
+    // Mirrored, non-uniformly scaled and rotated: det(L) < 0. The cofactor matrix det(L) * transpose(inverse(L))
+    // would point the result inward; the inverse transpose must keep it on the outward side.
+    TransformTRS s;
+    s.Scale = Vector3{-2, 1, 3};
+    REQUIRE(TryFromAxisAngle(Vector3{0, 0, 1}, kHalfPiF * 0.5f, s.Rotation) == MathStatus::Success);
+    const Affine3 a = ToAffine3(s);
+    REQUIRE(Dot(Cross(a.Columns[0], a.Columns[1]), a.Columns[2]) < 0.0f); // det(L) as a scalar triple product
+
+    Vector3 normal{};
+    REQUIRE(TryNormalize(Vector3{1, 1, 1}, normal) == MathStatus::Success);
+    Vector3 transformed{};
+    REQUIRE(TryTransformNormal(a, normal, transformed) == MathStatus::Success);
+    REQUIRE(std::fabs(Length(transformed) - 1.0f) < 2e-6f);
+
+    // Two tangents spanning the plane stay perpendicular to the transformed normal.
+    const Vector3 tangentU = TransformVector(a, Vector3{1, -1, 0});
+    const Vector3 tangentV = TransformVector(a, Vector3{0, 1, -1});
+    REQUIRE(std::fabs(Dot(transformed, tangentU)) < 1e-5f);
+    REQUIRE(std::fabs(Dot(transformed, tangentV)) < 1e-5f);
+
+    // A point just outside the surface stays on the side the transformed normal faces.
+    const Vector3 outwardOffset = TransformVector(a, normal);
+    REQUIRE(Dot(transformed, outwardOffset) > 0.0f);
+
+    // Pure reflection: an outward +X normal on the face x = 1 becomes -X on the mirrored face x = -1.
+    TransformTRS mirror;
+    mirror.Scale = Vector3{-1, 1, 1};
+    Vector3 mirrored{};
+    REQUIRE(TryTransformNormal(ToAffine3(mirror), Vector3{1, 0, 0}, mirrored) == MathStatus::Success);
+    REQUIRE(CloseVec(mirrored, Vector3{-1, 0, 0}));
+}
+
 TEST_CASE("Singular transform fails inverse and normal, output unchanged", "[math][transform]")
 {
     Affine3 singular = Affine3::Identity();

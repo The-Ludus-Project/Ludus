@@ -44,7 +44,9 @@ exits through ordinary shutdown. `--trace-output <path>` captures the whole run
 with FoundationProfiling and writes a Perfetto trace there; it fails in a
 profiling-disabled Release build and is not available for the browser window.
 [Runtime profiling](../development/runtime-profiling.md) runs these modes on a
-schedule.
+schedule. The player exits before opening a window when an argument is unknown,
+lacks its value, is out of range or repeats the level choice. Its error names the
+option and the values it accepts.
 
 In Perfetto, the trace includes [allocation-domain gauges](../modules/foundation/profiling.md#memory-gauges)
 on the main thread alongside the timing events. Headless runs sample before
@@ -62,9 +64,13 @@ occluded, every frame waits at 10 Hz (or a lower cap) and the simulation pauses;
 showing the window restarts pacing at once. `--frame-rate N`
 caps every native frame at `N` per second (1 to 1000); with `--headless` it paces
 each tick iteration without changing the ticks run or the replay hash.
-`--pacing-report` logs wake lateness, frame-start intervals and EndFrame-return
-intervals at exit; it requires `--frames`. The browser build rejects both
-options, because its presentation callbacks already pace the page.
+Use `--frames 300 --pacing-report` in a Development build to log wake lateness,
+frame starts, CPU EndFrame returns, adjacent display intervals and the reported
+refresh period. A zero sample count means that measurement was unavailable.
+Use `--pacing-trace` for the ordered rows or `--pacing-slowdown` to add
+repeatable delays and recovery. Both trace options require a native window.
+See the [measurement procedure](../architecture/high-resolution-time.md#native-frame-pacing).
+Browser builds use presentation callbacks and reject native pacing options.
 
 To investigate uneven motion, run the native player with `--follow-camera` and
 hold a movement key in an open part of the room. The player should stay centered
@@ -104,6 +110,68 @@ launch target. Tests with `world` in their names are separate executables.
 `--headless` runs the simulation without a window; `--frames 3` renders three
 frames through Cocoa/Metal and exits. No installed SDK consumer project is
 needed for this engine application.
+
+### Standalone macOS package
+
+The installed-SDK consumer in `tests/sdk_consumer/world_macos` packages this
+player and its renderer dependencies. It needs the checkout for the sample
+sources and an installed Development SDK with fatal packet and breadcrumb
+support for capture. It builds without Qt or the Editor. From a prepared
+checkout on Apple silicon, use a fresh build and install directory per variant.
+Set `sdk` to your installed prefix if it differs.
+
+```bash
+tools="$PWD/out/host-tools"
+sdk="$PWD/out/install/macos-clang-development"
+export PATH="$tools/venv/bin:$tools/bin:$PATH"
+export CC="$tools/bin/clang" CXX="$tools/bin/clang++" OBJCXX="$tools/bin/clang++"
+export MACOSX_DEPLOYMENT_TARGET=14.0
+export CXXFLAGS="-stdlib=libc++ -nostdinc++ -isystem $tools/libcxx-include"
+export OBJCXXFLAGS="$CXXFLAGS"
+build_player() {
+    variant=$1
+    shift
+    cmake -S tests/sdk_consumer/world_macos -B "out/$variant" -G Ninja \
+        -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_OSX_SYSROOT="$tools/macos-sdk" \
+        -DCMAKE_PREFIX_PATH="$sdk" -DLUDUS_WARNINGS_AS_ERRORS=ON \
+        -DLUDUS_SLANG_COMPILER="$PWD/out/shader-tools/slang/bin/slangc" "$@" &&
+    cmake --build "out/$variant" --target ludus_world_demo &&
+    cmake --install "out/$variant" --prefix "$PWD/out/$variant-package"
+}
+build_player control
+build_player capture -DLUDUS_WORLD_CRASH_CAPTURE=ON \
+    -DLUDUS_WORLD_BUILD_ID=local-2105-a -DLUDUS_WORLD_CRASH_QUALIFICATION=ON
+python3 tests/sdk_consumer/world_macos/qualify.py out/capture-package out/control-package \
+    local-2105-a out/private-world-report
+```
+
+The default control package has no reporting dependency. With capture enabled,
+the player builds its own copy of the pinned Crashpad handler, installs the
+notices and generates a sibling dSYM. Use a unique build ID for each distribution.
+Reconfigure from the intended revision before building. The app records the
+configure-time revision, dirty flag, SDK revision and build flavor.
+
+**Keep qualification builds private.** Only these builds accept
+`--qualify-world-crash` and require an absolute `LUDUS_WORLD_TEST_PROFILE` for
+capture. The local test relocates both apps, runs Metal, crashes a child player
+once, verifies local retention, then submits that same dump and bounded
+diagnostics to a temporary loopback receiver. It rejects a configured remote
+destination. Keep the new evidence directory restricted and follow the
+[standalone symbol handoff](../development/diagnostics.md#standalone-world-demo-handoff).
+
+For ordinary builds omit `LUDUS_WORLD_CRASH_QUALIFICATION`. An empty
+`LUDUS_WORLD_SENTRY_DSN` keeps reports local. To enable submission, configure
+the player's own approved public HTTPS DSN in the form
+`https://PUBLIC_KEY@HOST/PROJECT_NUMBER`. Never embed an upload token.
+Run the installed `ludus_world_demo.app/Contents/MacOS/ludus_world_demo`.
+Launches default to local capture. Passing **`--send-crash-reports` as the
+first argument** authorizes sending pending and new reports for that destination
+on this launch. Omit it on the next launch to pause. An in-flight upload can
+finish. Run one instance per profile. Reports contain selected process memory,
+stacks, OS metadata and the [diagnostics manifest](../development/diagnostics.md#crash-diagnostics-manifest).
+They live in `~/Library/Application Support/Ludus/WorldDemo/CrashReports/<destination-hash>/`.
+Changing the destination selects a separate database. The Editor's preferences
+and team destination never authorize the player.
 
 ### Windows Direct3D 12
 
@@ -487,6 +555,130 @@ colliders and outstanding request reservations. `GetReplayHash` returns zero
 outside an idle boundary or while commands/completions await the next tick.
 A replay file format and
 cross-platform floating-point determinism are future work.
+
+## Optional room audio pilot
+
+The Linux and macOS players can speak a nearby landmark on request. Ordinary
+play opens no audio device. For the [#1473 trial](https://github.com/The-Ludus-Project/Ludus/issues/1473),
+use the Linux Development player built above and a working native output device.
+The guard-free room, starting marks and ten sounds travel together. The player
+opens the same pack for the World and every clip.
+
+```bash
+build=out/build/linux-clang-development
+cmake --build "$build" --target ludus_world_demo ludus_world_room_cue_tests
+ctest --test-dir "$build" -R '^ludus_world_room_cue_tests$' --output-on-failure
+mkdir -p out/pilot
+cp "$build/apps/world_demo/ludus_world_demo" out/pilot/
+python3 apps/world_demo/package_room_cues.py out/pilot/rooms.lupak
+mv out/pilot out/relocated-pilot
+cd out/relocated-pilot
+./ludus_world_demo --level-pack rooms.lupak room.world.json --room-cues scan
+./ludus_world_demo --level-pack rooms.lupak room.world.json --room-cues list
+```
+
+Before entering, give the player the selected mode and controls in their preferred
+format. The console also prints them on startup. **Scan** uses the arrow keys
+for north, east, south and west. **List** uses **L**. **X** stops, **C** repeats
+the request from the current position, and **R** restarts at the packed mark.
+**WASD** always controls movement. Use `--room-cues both` for the interruption
+exercise only. Hold no keys to stay quiet. If sound fails, the console names
+the device or pack repair and the room stays playable.
+
+### What the cue reports
+
+After simulation, the request samples the last completed tick. The green exit
+(`exit-a`, centre 5, 0) and the small collision box (`post`, centre 4, 3) qualify
+within **10 metres inclusive**, excluding a coincident centre. The larger absolute
+axis gives the bearing, with exact diagonals going east or west. North is +Y.
+Touching any other collision box, even at a corner, blocks the sight line to
+the centre. The list speaks the exit first and then the post when eligible.
+Scan gives just the nearest eligible object in one sector. The exit wins ties.
+The result stays a snapshot until the next request. Leaving the room, restarting
+or losing focus clears playback, the list and repeat memory. The exit leads to
+the normal second room, where there is no post.
+
+| Pack entry | Player position (m) | Expected result at rest |
+| --- | --- | --- |
+| `room.world.json` | −5, 0 | Both east, post nearer, exit exactly at range |
+| `far.world.json` | −6, 0 | Neither within range |
+| `split.world.json` | 2, 0 | Exit east, post north |
+| `tie.world.json` | −3, −1 | Both east at equal distance, scan selects exit |
+| `corner.world.json` | 0, 5.5 | North empty, east blocked, exit south |
+
+Use a different entry in the same launch command to reset to a mark.
+The fixture uses fixed English WAVs generated with eSpeak NG 1.52.0
+(`espeak-ng -v en-us -s 155 -w exit-east.wav "exit, east."` and the other
+object/bearing pairs). The short tones are windowed sine waves. Playback
+requires no speech service. The pack test removes the loose staging tree,
+checks the offline Ludus mixer and rejects a pack missing a label.
+
+- Add `--empty-tone` to hear a 90 ms tone for a deliberately empty or blocked
+  request. Neither case names an object. An empty request during speech leaves
+  speech alone and suppresses the tone.
+- Leave the companion off for audio only. Use `--cue-companion static` for
+  white signs with bearing arrows, `active` to mark the current row in yellow
+  with a bar, or `visual` for the static signs alone. Console text gives the
+  same World, tick, object ID and bearing. In active mode pair the mixer and
+  marker changes by those identifiers and the audio frame. These are owner
+  observations of the mixed voice and requested overlay. Speaker onset and
+  physical display onset are unavailable. A stopped voice may finish its
+  brief device fade. The next item waits for the previous voice to retire.
+- For matched incidental-sound runs, the first label is scheduled 600 ms
+  after the request on the mixer clock. Omit `--cue-sound` for quiet. Use
+  `long` or `short` with that flag to end a 150 ms chime 350 or 50 ms before
+  speech, or `overlap` to start it with the label. Keep gain and route fixed.
+
+### Participant briefing and observation sheet
+
+Run the comparison only with blind or low-vision players who choose to take
+part, after verifying audible output from the relocated Linux package.
+Offer this explanation in the player's preferred format before starting.
+
+> Try finding the exit twice, once with each control. Pick something else
+> you would enjoy trying, such as retracing your path. You can ask for help,
+> pause or stop at any time. You needn't talk while moving. I'll take notes
+> on your setup, choices, turns, retries, time, what helped and what got in
+> your way. We'll share group findings on the project issue. You can take
+> part with notes alone. Screen, voice and input recordings are each optional.
+> We will agree on the purpose, audience and retention of each before starting
+> it and ask again before changing how we use it.
+
+Rehearse notes only and separately agreed capture with a volunteer before
+recruitment. Ask what would be collected and shared if they declined recording.
+Revise unclear wording. No capture is required. Leave traces and recording
+tools off and do not save console output for notes-only runs. Keep individual
+sheets private. Use one anonymous sheet per route.
+
+| Field | Note |
+| --- | --- |
+| Run | Anonymous ID, order, mark, mode, display, sound condition, consent choices |
+| Context | Preferred and actual setup, missing options, familiarity, chosen goal |
+| Expectations | What will Scan report here? What does an empty answer mean? What next? |
+| During route | Request and first turn times, intended object, contacts, corrections, repeats, shortcuts, unintended or dropped input, help |
+| Outcome | Exit reached, post discovered independently, recovery strategy and prompts, sight-only facts, chosen goal, route time |
+| Immediate debrief | At one noted turn, what did you hear, why move that way, what helped or interrupted you? Pace, effort, willingness to reuse, debrief time |
+
+Alternate scan/list order on matched routes. At the close and split marks
+compare standing with crossing on foot. Ask for the object and bearing after
+each run and check against the request tick. Vary quiet, both gaps and overlap.
+At the corner alternate silence and tone, then ask the player to find the exit.
+Note confusion with failed activation and unnecessary retries. Interrupt the
+list, move, scan again, then restart or cross the exit during speech and try
+repeat. Check for a stale voice or marker. Only with players who choose the
+companion, alternate static and active lists and compare visual alone with
+static plus speech. Note missed turns and return to the right item.
+
+After timing, offer an untimed reset for a player-chosen recovery. Mark each
+step independent, helped or described. Ask the player to correct the notes
+and suggest a change in any preferred format, including after an unaided run.
+Read it back, agree on success and retest one feasible suggestion at the same
+mark. Offer follow-up only by agreement. Report aggregates and conflicting
+experiences on the issue. Decide from the player's goal, agency and friction
+alongside time. Distance, advance warnings, extra detail, concurrent cues,
+tutorials and transition sounds remain conditional on the observations in
+[#1473](https://github.com/The-Ludus-Project/Ludus/issues/1473). No participant
+outcomes or default change are established by the automated test.
 
 ### Spawn dust fixture
 

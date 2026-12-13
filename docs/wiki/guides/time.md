@@ -199,8 +199,12 @@ shows these rules with accepted, clamped and excluded totals.
 
 `Ludus::PlatformPacing` waits for the next frame in a native loop. Link it with
 `target_link_libraries(your_game PRIVATE Ludus::PlatformPacing)` and include
-`ludus/platform/frame_pacing.h`. Configure a `FramePacer` once, then call `Pace()`
-after each frame, before the next frame reads its timestamp:
+`ludus/platform/frame_pacing.h`. Choose `LoopPacingMode::FixedInterval` to pace
+frame starts. Choose `LoopPacingMode::Presentation` to pace after each frame
+and pass `hasPresented` as the second argument to `Pace`. Report visibility
+with `SetVisible` after pumping window events. Hidden frames default to 10 Hz.
+
+This example limits a fixed-rate loop to 30 frames per second.
 
 ```cpp
 #include <ludus/platform/frame_pacing.h>
@@ -209,21 +213,22 @@ namespace platform = ludus::platform;
 
 bool RunCappedLoop(bool (*runFrame)()) noexcept
 {
-    platform::FramePacer pacer;
-    // 30 frames per second; a frame more than four intervals late re-anchors the schedule.
-    if (pacer.Configure({ .Interval = {33'333'333}, .MaximumLateness = {133'333'332} }) != platform::PacingStatus::Ok)
+    platform::LoopPacing pacer{platform::LoopPacingMode::FixedInterval};
+    constexpr ludus::foundation::uint32 FRAME_RATE_LIMIT = 30;
+    if (pacer.Configure({ .Limit = FRAME_RATE_LIMIT }) == false)
     {
         return false;
     }
     const platform::PacingClock clock = platform::GetSystemPacingClock();
-    while (runFrame() == true)
+    do
     {
         (void)pacer.Pace(clock);
-    }
+    } while (runFrame() == true);
     return true;
 }
 ```
 
+Use `FramePacer` directly for custom nanosecond intervals or lateness bounds.
 The pacer keeps absolute targets. It rechecks the clock after every early or
 interrupted wake, and advances each target from the previous one, so oversleeping
 does not accumulate. A late frame starts at once; beyond the maximum lateness the

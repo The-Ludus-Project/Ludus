@@ -24,6 +24,7 @@
 #include <ludus/foundation/logging/log_system.hpp>
 #include <ludus/foundation/memory/allocation_domain.hpp>
 #include <ludus/foundation/parsing/json.hpp>
+#include <ludus/gameplay/playable_world/playable_snapshot.h>
 #include <ludus/runtime/configuration/host_options.hpp>
 
 #include <cerrno>
@@ -354,6 +355,8 @@ ludus::runtime::game_host::RunMain(ludus::foundation::int32 argc, const char* co
     std::string modulePath;
     std::string authoredPath;
     AuthoredBytes authored;
+    std::string preparedWorldPath;
+    AuthoredBytes preparedWorld;
     // Parse selected files once, then apply explicit CLI values at Launch rank.
     // Context is cold startup state; Run receives ordinary HostConfig options.
     foundation_config::Context settings;
@@ -454,6 +457,15 @@ ludus::runtime::game_host::RunMain(ludus::foundation::int32 argc, const char* co
                 return static_cast<int>(RunResult::BadArguments);
             }
             authoredPath = value;
+        }
+        else if (arg == "--prepared-world")
+        {
+            std::string_view value;
+            if (nextValue(value) == false || value.empty() || preparedWorldPath.empty() == false)
+            {
+                return static_cast<int>(RunResult::BadArguments);
+            }
+            preparedWorldPath = value;
         }
         else if (arg == "--await-load")
         {
@@ -574,6 +586,17 @@ ludus::runtime::game_host::RunMain(ludus::foundation::int32 argc, const char* co
             return static_cast<int>(RunResult::BadArguments);
         }
         config.AuthoredDocument = {authored.Data, authored.Size};
+    }
+    if (preparedWorldPath.empty() == false)
+    {
+        if (preparedWorld.Read(preparedWorldPath.c_str(), 1, ludus::first_person::MAX_PLAYABLE_SNAPSHOT_BYTES) == false)
+        {
+            LUDUS_LOG_ERROR(kConfigurationLog,
+                            "Cannot read the prepared World {}; prepare the World again",
+                            preparedWorldPath);
+            return static_cast<int>(RunResult::BadArguments);
+        }
+        config.PreparedWorld = {preparedWorld.Data, preparedWorld.Size};
     }
     const RunResult result = entry == nullptr ? Run(config) : RunStatic(config, entry);
     return static_cast<int>(result);

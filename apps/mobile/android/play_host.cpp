@@ -144,6 +144,103 @@ void IngestPointer(const GameActivityMotionEvent& event,
 }
 } // namespace
 
+void AndroidRuntime::Attach(GameActivity& inoutActivity) noexcept
+{
+    JavaVM* machine = inoutActivity.vm;
+    mShouldDetach = machine->GetEnv(reinterpret_cast<void**>(&mEnvironmentOrNull), JNI_VERSION_1_6) == JNI_EDETACHED;
+    if (mShouldDetach == true && machine->AttachCurrentThread(&mEnvironmentOrNull, nullptr) != JNI_OK)
+    {
+        mShouldDetach = false;
+        mEnvironmentOrNull = nullptr;
+    }
+    if (mEnvironmentOrNull != nullptr)
+    {
+        JNIEnv& environment = *mEnvironmentOrNull;
+        jclass typeOrNull = environment.GetObjectClass(inoutActivity.javaGameActivity);
+        if (typeOrNull != nullptr)
+        {
+            mTakeEventsOrNull = environment.GetMethodID(typeOrNull, "takeEvents", "()I");
+            if (mTakeEventsOrNull != nullptr)
+            {
+                mShowCaptionOrNull = environment.GetMethodID(typeOrNull, "showCaption", "([B)V");
+            }
+            environment.DeleteLocalRef(typeOrNull);
+        }
+        if (environment.ExceptionCheck() == JNI_TRUE)
+        {
+            environment.ExceptionClear();
+        }
+    }
+    if (mShowCaptionOrNull == nullptr)
+    {
+        __android_log_write(ANDROID_LOG_ERROR, "LudusM3", "Runtime bridge unavailable. Reinstall the matching APK.");
+    }
+}
+
+void AndroidRuntime::Update(GameActivity& inoutActivity, PlaySession& inoutPlay) noexcept
+{
+    if (mEnvironmentOrNull == nullptr || mTakeEventsOrNull == nullptr || mShowCaptionOrNull == nullptr)
+    {
+        return;
+    }
+    // Mirrors SmokeActivity's per-instance mailbox. Keep loss even when a
+    // subsequent gain arrives before the native loop consumes the flags.
+    constexpr jint HAS_FOCUS = 1;
+    constexpr jint ROUTE_CHANGED = 2;
+    constexpr jint WARNING = 4;
+    constexpr jint CRITICAL = 8;
+    constexpr jint FOCUS_LOST = 16;
+    JNIEnv& environment = *mEnvironmentOrNull;
+    const jint events = environment.CallIntMethod(inoutActivity.javaGameActivity, mTakeEventsOrNull);
+    if (environment.ExceptionCheck() == JNI_TRUE)
+    {
+        environment.ExceptionClear();
+        inoutPlay.SetAudioPermission(false);
+        return;
+    }
+    if ((events & (CRITICAL | WARNING)) != 0)
+    {
+        inoutPlay.RaiseMemoryPressure((events & CRITICAL) != 0 ? MemoryPressure::Critical : MemoryPressure::Warning);
+    }
+    if ((events & FOCUS_LOST) != 0)
+    {
+        inoutPlay.SetAudioPermission(false);
+    }
+    inoutPlay.SetAudioPermission((events & HAS_FOCUS) != 0, (events & ROUTE_CHANGED) != 0);
+    const std::string_view text = inoutPlay.GetCaption();
+    if (text == mLastCaption)
+    {
+        return;
+    }
+    // Catalog text is bounded by the pack entry and uses standard UTF-8, not JNI modified UTF-8.
+    const jsize size = static_cast<jsize>(text.size());
+    jbyteArray bytesOrNull = environment.NewByteArray(size);
+    if (bytesOrNull != nullptr)
+    {
+        environment.SetByteArrayRegion(bytesOrNull, 0, size, reinterpret_cast<const jbyte*>(text.data()));
+        if (environment.ExceptionCheck() == JNI_FALSE)
+        {
+            environment.CallVoidMethod(inoutActivity.javaGameActivity, mShowCaptionOrNull, bytesOrNull);
+        }
+        environment.DeleteLocalRef(bytesOrNull);
+    }
+    if (environment.ExceptionCheck() == JNI_TRUE)
+    {
+        environment.ExceptionClear();
+        return;
+    }
+    mLastCaption = text;
+}
+
+void AndroidRuntime::Detach(GameActivity& inoutActivity) noexcept
+{
+    if (mShouldDetach == true)
+    {
+        inoutActivity.vm->DetachCurrentThread();
+    }
+    *this = {};
+}
+
 bool OpenAndroidPlay(GameActivity& inoutActivity, PlaySession& inoutPlay) noexcept
 {
     filesystem::ProviderHandle package;

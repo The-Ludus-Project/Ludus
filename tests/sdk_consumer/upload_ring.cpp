@@ -311,9 +311,12 @@ int main()
     const rhi::DeviceStatus started = rhi::CreateDevice({}, {}, description, device, surface, &startup);
     if (started != rhi::DeviceStatus::Ready)
     {
-        if (startup.Error == rhi::StartupError::AdapterUnavailable)
+        // A host without a native driver fails instance creation before any adapter is enumerated.
+        if (startup.Error == rhi::StartupError::AdapterUnavailable ||
+            startup.Error == rhi::StartupError::InstanceUnavailable)
         {
-            LUDUS_LOG_INFO(LOG_UPLOAD_RING, "Native adapter unavailable");
+            LUDUS_LOG_INFO(LOG_UPLOAD_RING,
+                           "[capability-unavailable:upload-ring-accounting] Native adapter unavailable");
             return SKIPPED;
         }
         LUDUS_LOG_ERROR(LOG_UPLOAD_RING, "Native device startup failed ({})", static_cast<uint32>(startup.Error));

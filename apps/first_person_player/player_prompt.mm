@@ -19,6 +19,9 @@ void ShowDoorPrompt(const platform::NativeWindowInfo& window, DoorPrompt prompt)
         case DoorPrompt::Interact:
             cocoaWindowOrNull.title = @"Ludus First Person — E: Enter doorway";
             break;
+        case DoorPrompt::Pickup:
+            cocoaWindowOrNull.title = @"Ludus First Person — E: Pick up";
+            break;
         case DoorPrompt::ToggleLight:
             cocoaWindowOrNull.title = @"Ludus First Person — E: Toggle light";
             break;

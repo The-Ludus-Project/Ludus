@@ -29,4 +29,5 @@
 @declare WavePolarization MakeWaveSensorPolarization ScatterWavePolarization MeasureWaveUnpolarized
 @declare MeasureWaveLinearPolarizer MakeWaveConductorMueller MakeWaveDielectricMueller ConvertWaveReflectanceToIndex
 @declare ScatterWaveJonesPolarization
+@declare MakeWaveEllipticalSensorPolarization MeasureWaveEllipticalPolarizer
 @end

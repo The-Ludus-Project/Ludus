@@ -10,10 +10,11 @@
 #include "renderer_deferred_fullscreen.luslh"
 
 #if LUDUS_ATMOSPHERE_SURFACE != 0
-// The atmosphere's cloud and aurora rows of the view, as renderer_cloud_layer.slang and renderer_aurora_layer.slang
-// size them.
+// The atmosphere's cloud, aurora and voxel cloud rows of the view, as renderer_cloud_layer.slang,
+// renderer_aurora_layer.slang and renderer_voxel_cloud.slang size them.
 static const uint32 DEFERRED_VIEW_CLOUD_ROWS = LUDUS_CLOUD_LAYER_UNIFORM_ROWS;
 static const uint32 DEFERRED_VIEW_AURORA_ROWS = LUDUS_AURORA_LAYER_UNIFORM_ROWS;
+static const uint32 DEFERRED_VIEW_VOXEL_CLOUD_ROWS = LUDUS_VOXEL_CLOUD_UNIFORM_ROWS;
 #endif
 
 extern slang "renderer_deferred_lighting_bindings.slang"
@@ -32,6 +33,7 @@ extern slang "renderer_deferred_lighting_bindings.slang"
         float32x4 AtmosphereCameraWorld;
         float32x4 AtmosphereCloudLayer[DEFERRED_VIEW_CLOUD_ROWS];
         float32x4 AtmosphereAuroraLayer[DEFERRED_VIEW_AURORA_ROWS];
+        float32x4 AtmosphereVoxelCloud[DEFERRED_VIEW_VOXEL_CLOUD_ROWS];
 #endif
     };
     Texture2D<float32x4> normalRoughnessTexture;

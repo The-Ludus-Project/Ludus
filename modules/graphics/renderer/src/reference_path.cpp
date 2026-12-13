@@ -1,3 +1,4 @@
+#include "internal/reference_conductor.h"
 #include "internal/reference_data.h"
 #include "internal/reference_dielectric.h"
 #include "internal/reference_polarization.h"
@@ -100,8 +101,15 @@ bool IsPolarimetric(const ReferenceJob& job) noexcept
     return job.Description.OpticalWavelengthWorld > 0 &&
            job.Description.OpticalPolarization == ReferenceOpticalPolarization::Polarimetric;
 }
+/// A smooth conductor (IsReferenceSmoothConductor) in an optical capture, which reflects it as a mirror: the
+/// wave-tracing transport cannot connect a light through its near-delta GGX lobe, because emission that a rough
+/// vertex's continuation finds takes zero weight there. Every other capture keeps the GGX lobe.
+bool IsOpticalSmoothConductor(const ReferenceJob& job, const ReferenceBsdf& bsdf) noexcept
+{
+    return job.Description.OpticalWavelengthWorld > 0 && IsReferenceSmoothConductor(bsdf.Scattering) == true;
+}
 /// The measured fraction of a light's emission arriving along the measurement's propagation: one for scalar
-/// captures, a polarizer's transmission with HasOpticalLightPolarizer.
+/// captures, a (linear, elliptical or circular) polarizer's transmission with HasOpticalLightPolarizer.
 float32 MeasureReferenceEmission(const ReferenceJob& job, const WavePolarization& polarization) noexcept
 {
     if (IsPolarimetric(job) == false)
@@ -109,8 +117,9 @@ float32 MeasureReferenceEmission(const ReferenceJob& job, const WavePolarization
         return 1;
     }
     return job.Description.HasOpticalLightPolarizer == true
-               ? MeasureWaveLinearPolarizer(polarization,
-                                            ReferenceNormalize(job.Description.OpticalLightPolarizerAxisWorld))
+               ? MeasureWaveEllipticalPolarizer(polarization,
+                                                ReferenceNormalize(job.Description.OpticalLightPolarizerAxisWorld),
+                                                job.Description.OpticalLightPolarizerEllipticity)
                : MeasureWaveUnpolarized(polarization);
 }
 /// ReferenceOpticalEdgeBoundary::Conducting of an optical capture (wave_edge_diffraction.cpp, "Conducting edges").
@@ -1962,9 +1971,11 @@ rhi::RasterStatus ConnectLightVertex(const ReferenceJob& job,
     {
         return rhi::RasterStatus::Failed;
     }
-    if (IsReferenceDielectric(material.Bsdf.Scattering.Model) == true)
+    if (IsReferenceDielectric(material.Bsdf.Scattering.Model) == true ||
+        IsOpticalSmoothConductor(job, material.Bsdf) == true)
     {
-        return rhi::RasterStatus::Ready; // Coherent relays through glass stay with the camera strategies.
+        // Coherent relays through glass and smooth conductors stay with the camera strategies.
+        return rhi::RasterStatus::Ready;
     }
     // Next-event estimation's proposal at y1 for the same endpoint or direction.
     const ReferenceIncidentLight incident =
@@ -2125,9 +2136,12 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
     if (path.Depth == 0 && job.Description.OpticalWavelengthWorld > 0)
     {
         BeginWaveRelay(path.OpticalRelay, ReferenceOrigin(path.Ray));
-        path.Polarization = MakeWaveSensorPolarization(-ReferenceDirection(path.Ray),
-                                                       ReferenceNormalize(job.Description.OpticalAnalyzerAxisWorld),
-                                                       job.Description.HasOpticalAnalyzer);
+        const math::Vector3 analyzerAxisWorld = ReferenceNormalize(job.Description.OpticalAnalyzerAxisWorld);
+        path.Polarization = job.Description.HasOpticalAnalyzer == true
+                                ? MakeWaveEllipticalSensorPolarization(-ReferenceDirection(path.Ray),
+                                                                       analyzerAxisWorld,
+                                                                       job.Description.OpticalAnalyzerEllipticity)
+                                : MakeWaveSensorPolarization(-ReferenceDirection(path.Ray), analyzerAxisWorld, false);
         path.WavelengthNanometers =
             job.Description.OpticalSpectrum == ReferenceOpticalSpectrum::Visible
                 ? SampleWavelengthNanometers(ReferenceRandom(job, path, LUDUS_REFERENCE_WAVELENGTH_DIMENSION))
@@ -2331,7 +2345,8 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
     const math::Vector3 vertexScatteringNormal = vertex.ScatteringNormalWorld;
     const math::Vector3 normal = vertex.Material.ShadingNormalWorld;
     const ReferenceBsdf& bsdf = vertex.Material.Bsdf;
-    const bool isSpecular = IsReferenceDielectric(bsdf.Scattering.Model);
+    const bool isSmoothConductor = IsOpticalSmoothConductor(job, bsdf);
+    const bool isSpecular = IsReferenceDielectric(bsdf.Scattering.Model) == true || isSmoothConductor == true;
     // ResampledProjectedSolidAngle keeps the receiver for this vertex's light sample and its continuation's BSDF-hit
     // density; Z-hat is computed once, on first use.
     ReferenceReceiverFrame frame;
@@ -2424,14 +2439,18 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
         return rhi::RasterStatus::Failed;
     }
     ReferenceBsdfSample sample;
-    if (SampleReferenceBsdf(bsdf,
-                            normal,
-                            vertexView,
-                            {ReferenceRandom(job, path, Dimension(job, path, BSDF_LOBE_SLOT)),
-                             ReferenceRandom(job, path, Dimension(job, path, BSDF_FIRST_SLOT)),
-                             ReferenceRandom(job, path, Dimension(job, path, BSDF_SECOND_SLOT))},
-                            sample,
-                            MakeMaterialRandomContext(job, path)) != rhi::RasterStatus::Ready)
+    if (isSmoothConductor == true)
+    {
+        sample = SampleReferenceSmoothConductor(bsdf, normal, vertexView);
+    }
+    else if (SampleReferenceBsdf(bsdf,
+                                 normal,
+                                 vertexView,
+                                 {ReferenceRandom(job, path, Dimension(job, path, BSDF_LOBE_SLOT)),
+                                  ReferenceRandom(job, path, Dimension(job, path, BSDF_FIRST_SLOT)),
+                                  ReferenceRandom(job, path, Dimension(job, path, BSDF_SECOND_SLOT))},
+                                 sample,
+                                 MakeMaterialRandomContext(job, path)) != rhi::RasterStatus::Ready)
     {
         return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidBsdfSample);
     }
@@ -2469,16 +2488,21 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
     {
         if (sample.IsSpecular == true)
         {
-            // The shading normal faces the viewer, as SampleDielectric (reference_dielectric.cpp) requires.
+            // The shading normal faces the viewer, as SampleDielectric (reference_dielectric.cpp) and
+            // SampleReferenceSmoothConductor require. A smooth conductor reflects with the Fresnel matrix of its index.
+            const float32 cosine = math::Dot(normal, vertexView);
             ScatterWavePolarization(
                 path.Polarization,
                 -sample.Direction,
                 normal,
-                MakeWaveDielectricMueller(math::Dot(normal, vertexView),
-                                          GetReferenceDielectricIndex(bsdf),
-                                          bsdf.Scattering.Model == content::scene_format::MaterialModel::ThinDielectric,
-                                          bsdf.IsViewerInside,
-                                          isTransmitted == false),
+                isSmoothConductor == true
+                    ? MakeWaveConductorMueller(cosine, GetReferenceWaveIndex(bsdf))
+                    : MakeWaveDielectricMueller(cosine,
+                                                GetReferenceDielectricIndex(bsdf),
+                                                bsdf.Scattering.Model ==
+                                                    content::scene_format::MaterialModel::ThinDielectric,
+                                                bsdf.IsViewerInside,
+                                                isTransmitted == false),
                 1);
         }
         else
@@ -2518,9 +2542,10 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
     {
         if (sample.IsSpecular == true)
         {
+            // A smooth conductor is a reflecting surface event, like a thin pane's reflection: both legs lie outside.
             AppendWaveRelayEvent(path.OpticalRelay,
                                  bsdf.Scattering.Model == content::scene_format::MaterialModel::Dielectric,
-                                 GetReferenceDielectricIndex(bsdf),
+                                 isSmoothConductor == true ? 1.0F : GetReferenceDielectricIndex(bsdf),
                                  bsdf.IsViewerInside,
                                  isTransmitted == false,
                                  vertexPoint);

@@ -16,6 +16,7 @@
 #include "internal/world_terrain.h"
 #include "internal/world_visibility.h"
 
+#include <ludus/content/content.h>
 #include <ludus/content/identity_records/migration_manifest.h>
 #include <ludus/content/identity_records/world_records.h>
 #include <ludus/content/scene_format/cooked_world_lighting.h>
@@ -1077,6 +1078,7 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                                                      QStringLiteral("entities"),
                                                      QString(WORLD_EARTH_OBSERVER),
                                                      QString(WORLD_CLIMATE),
+                                                     QStringLiteral("ambience"),
                                                      QString(WORLD_SCATTER_GENERATION),
                                                      QString::fromLatin1(content::scene_format::WORLD_COOKED_LIGHTING)}
                                        : QStringList{QStringLiteral("version"),
@@ -1087,6 +1089,7 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                                                      QStringLiteral("shared_coatings"),
                                                      QString(WORLD_EARTH_OBSERVER),
                                                      QString(WORLD_CLIMATE),
+                                                     QStringLiteral("ambience"),
                                                      QString(WORLD_SCATTER_GENERATION),
                                                      QString::fromLatin1(content::scene_format::WORLD_COOKED_LIGHTING)};
     if (HasSchema() == false || (hasScopedIds == false && hasUuidRecords == false) ||
@@ -1095,6 +1098,24 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
         candidate.value(QStringLiteral("entities")).isArray() == false)
     {
         return Fail(error, QStringLiteral("World version/schema does not match this project's authoring contract."));
+    }
+    if (candidate.contains(QStringLiteral("ambience")) == true)
+    {
+        const QJsonObject binding = candidate.value(QStringLiteral("ambience")).toObject();
+        const QByteArray cue = binding.value(QStringLiteral("cue")).toString().toUtf8();
+        const foundation::float64 gain = binding.value(QStringLiteral("gain")).toDouble(-1);
+        const foundation::int64 fade = binding.value(QStringLiteral("fadeMilliseconds")).toInteger(-1);
+        if (HasBuiltInSchema() == false ||
+            Fields(binding, {QStringLiteral("cue"), QStringLiteral("gain"), QStringLiteral("fadeMilliseconds")}) ==
+                false ||
+            content::ValidId({cue.constData(), static_cast<foundation::usize>(cue.size())}) == false || gain < 0 ||
+            gain > 1 || fade < 0 || fade > content::scene_format::MAX_AMBIENCE_FADE_MILLISECONDS)
+        {
+            return Fail(error,
+                        QStringLiteral("Use a built-in World, a valid ambience music ID, gain from 0 to 1 and a whole "
+                                       "fade from 0 to %1 ms.")
+                            .arg(content::scene_format::MAX_AMBIENCE_FADE_MILLISECONDS));
+        }
     }
     const QJsonValue bakedLighting = candidate.value(QLatin1StringView(content::scene_format::WORLD_COOKED_LIGHTING));
     if (bakedLighting.isUndefined() == false && (HasBuiltInSchema() == false || bakedLighting.isBool() == false))

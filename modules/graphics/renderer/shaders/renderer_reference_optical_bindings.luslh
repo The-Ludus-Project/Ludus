@@ -146,4 +146,8 @@ extern slang "renderer_reference_optical_bindings.slang"
     float32 ScatterWaveJonesPolarization(inout WavePolarization inoutState,
                                          in WaveJonesMatrix jones,
                                          in float32x3 axisXWorld);
+    WavePolarization MakeWaveEllipticalSensorPolarization(in float32x3 propagationWorld,
+                                                          in float32x3 analyzerAxisWorld,
+                                                          in float32 ellipticity);
+    float32 MeasureWaveEllipticalPolarizer(in WavePolarization state, in float32x3 axisWorld, in float32 ellipticity);
 };

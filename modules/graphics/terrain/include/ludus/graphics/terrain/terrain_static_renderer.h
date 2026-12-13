@@ -31,8 +31,9 @@ struct TerrainMaterialTexture final
 {
     /// Stable global material ID, as palettes name it; never TERRAIN_MATERIAL_NONE.
     foundation::uint16 MaterialId = content::terrain::TERRAIN_MATERIAL_NONE;
-    /// Sampled D2 color view of the albedo, created on the renderer's device. TrySetView rebuilds the binding sets
-    /// from it, so keep the view alive until the revision is replaced by a successful TryLoadRevision or Destroy.
+    /// Sampled D2 color view of the albedo, created on the renderer's device. Poll builds binding sets from it
+    /// whenever a revision or view is published, so keep the view alive until a later revision replaces this one
+    /// or Destroy. A view that is still Pending delays publication; it is not an error.
     rhi::TextureViewHandle Albedo{};
     /// Metres covered by one texture repeat; positive and finite.
     foundation::float32 RepeatMetres = 1;
@@ -123,54 +124,70 @@ public:
     /// Destroyed resources must already be released; asserts that this renderer is empty.
     TerrainStaticRenderer& operator=(TerrainStaticRenderer&& other) noexcept;
 
-    /// @brief Check the raster profile and create the pipeline, binding layout and sampler.
+    /// @brief Check the raster profile and start creating the shaders, binding layout, sampler and fallback texture.
     ///
     /// Requires a ready device with a portable raster profile, 16-bit indices, four vertex attributes, depth
-    /// attachments and sampled filterable Rgba8Unorm textures. Call between frames.
+    /// attachments and sampled filterable Rgba8Unorm textures. Browser backends finish creation asynchronously:
+    /// Poll creates the pipeline once its shaders are Ready. Call between frames.
     /// @return Success; Unsupported naming no partial state; InvalidArgument when the shaders do not reflect the
     ///         recipe's slot table; NotReady, DeviceFailure or DeviceLost from the device. Failure leaves the
     ///         renderer empty.
     [[nodiscard]] TerrainRenderStatus TryCreate(rhi::DeviceHandle device,
                                                 const TerrainStaticRendererDescription& description) noexcept;
 
-    /// @brief Read, prepare and upload a cooked revision, replacing the loaded one only on success.
+    /// @brief Read, prepare and upload a cooked revision as the pending candidate.
     ///
     /// Decodes every page from its own byte range, prepares its patches and creates one vertex buffer per page,
-    /// one shared index buffer, one palette uniform per distinct palette and, once a view is set, the binding
-    /// sets. A failure destroys the candidate and keeps the previously loaded revision drawable. Call between
-    /// frames after TryCreate.
-    /// @return Success; MalformedPage, InvalidArgument, InvalidStorage, PaletteMismatch, CoordinateOutOfRange or
-    ///         CapacityExceeded for the inputs; AllocationFailed; or a device status.
+    /// one shared index buffer and one palette uniform per distinct palette. Poll publishes the candidate once
+    /// its buffers, the view and its binding sets are Ready; until then Record keeps drawing the published
+    /// revision. A later call replaces a candidate that is still pending. A failure destroys the new candidate
+    /// and keeps both the published revision and any earlier pending candidate. Call between frames after
+    /// TryCreate.
+    /// @return Success when the candidate is accepted; MalformedPage, InvalidArgument, InvalidStorage,
+    ///         PaletteMismatch, CoordinateOutOfRange or CapacityExceeded for the inputs; AllocationFailed; or a
+    ///         device status.
     [[nodiscard]] TerrainRenderStatus TryLoadRevision(rhi::DeviceHandle device,
                                                       const TerrainRevisionInput& input) noexcept;
 
-    /// @brief Publish view constants for the following Record calls.
+    /// @brief Stage view constants for publication by Poll.
     ///
-    /// Creates a new view uniform and binding sets, then releases the previous ones; the RHI retains them through
-    /// submitted GPU work. Call between frames.
+    /// Creates a new view uniform; Poll builds binding sets for it and then releases the previous view, which
+    /// the RHI retains through submitted GPU work. A later call replaces a view that is still pending. Call
+    /// between frames.
     /// @return Success, InvalidArgument for non-finite values, NotReady before TryCreate, or a device status. Failure
-    ///         keeps the previous view.
+    ///         keeps the published view and any pending one.
     [[nodiscard]] TerrainRenderStatus TrySetView(rhi::DeviceHandle device, const TerrainView& view) noexcept;
+
+    /// @brief Advance asynchronous preparation and publish a pending revision or view once it is drawable.
+    ///
+    /// Creates the pipeline and fallback view when their dependencies are Ready, builds binding sets for the
+    /// newest revision and view, and replaces the published state only when every new resource is Ready. Call
+    /// between frames, once per frame before Record; native backends usually finish in the first call.
+    /// @return Success when the published revision and view are drawable and nothing is pending; NotReady while
+    ///         creation, a candidate or a view is pending, or before both a revision and a view exist; or a
+    ///         device status when a resource failed. A failed candidate is destroyed and the published state kept.
+    [[nodiscard]] TerrainRenderStatus Poll(rhi::DeviceHandle device) noexcept;
 
     /// @brief Record one indexed draw per patch, grouped by palette, into the open raster pass.
     ///
-    /// The pass must have a depth attachment and a color format matching the description's Target.
-    /// @return Success; NotReady without a loaded revision or view, or while a resource is pending; DeviceFailure
-    ///         or DeviceLost when the RHI rejects a draw. Earlier accepted draws are not rolled back.
+    /// Draws the published revision with the published view. The pass must have a depth attachment and a color
+    /// format matching the description's Target.
+    /// @return Success; NotReady before Poll has published a revision and a view; DeviceFailure or DeviceLost when
+    ///         the RHI rejects a draw. Earlier accepted draws are not rolled back.
     [[nodiscard]] TerrainRenderStatus Record(rhi::DeviceHandle device) const noexcept;
 
-    /// Release every resource on @p device. Idempotent; call between frames.
+    /// Release every resource on @p device, pending ones included. Idempotent; call between frames.
     void Destroy(rhi::DeviceHandle device) noexcept;
 
     /// True after a successful TryCreate and before Destroy.
     [[nodiscard]] LUDUS_INLINE bool IsCreated() const noexcept
     {
-        return mIsCreated;
+        return mState.IsCreated;
     }
-    /// Costs of the loaded revision; zero before the first successful TryLoadRevision.
+    /// Costs of the published revision; zero before Poll publishes the first one.
     [[nodiscard]] LUDUS_INLINE const TerrainRenderStatistics& GetStatistics() const noexcept
     {
-        return mRevision.Statistics;
+        return mState.Published.Statistics;
     }
 
 private:
@@ -181,7 +198,7 @@ private:
         foundation::StaticArray<foundation::uint32, content::terrain::TERRAIN_PATCH_MATERIAL_CHANNELS> Materials{};
         /// Per-channel inverse repeat lengths.
         rhi::BufferHandle Uniform{};
-        /// View, palette, channel textures and sampler; rebuilt by TrySetView.
+        /// View, palette, channel textures and sampler for the revision's view; rebuilt when a view is published.
         rhi::BindingSetHandle Bindings{};
     };
     /// One patch draw: its page buffer, byte offset and palette.
@@ -211,27 +228,56 @@ private:
         foundation::uint32 IndexCount = 0;
         /// Vertices per patch draw.
         foundation::uint32 VertexCount = 0;
-        /// Bytes of one patch's vertices.
-        foundation::usize VertexBytes = 0;
         /// What GetStatistics reports.
         TerrainRenderStatistics Statistics{};
     };
+    /// Everything the renderer owns; moved as one value.
+    struct State final
+    {
+        /// True between a successful TryCreate and Destroy.
+        bool IsCreated = false;
+        /// Vertex stage of the recipe.
+        rhi::RasterShaderHandle VertexShader{};
+        /// Fragment stage of the recipe.
+        rhi::RasterShaderHandle FragmentShader{};
+        /// Color attachment compatibility, kept until Poll creates the pipeline.
+        rhi::RasterTarget Target = rhi::RasterTarget::Surface;
+        /// Depth comparison, kept until Poll creates the pipeline.
+        rhi::RasterDepthCompare DepthCompare = rhi::RasterDepthCompare::Less;
+        /// Group-zero layout of the recipe's slot table.
+        rhi::BindingLayoutHandle Layout{};
+        /// Created by Poll once both shaders are Ready.
+        rhi::RasterPipelineHandle Pipeline{};
+        /// True once CreateRasterPipeline accepted Pipeline; raster handles have no null comparison.
+        bool HasPipeline = false;
+        /// Repeat-addressed linear material sampler.
+        rhi::SamplerHandle Sampler{};
+        /// White 1x1 texture bound to unused palette channels.
+        rhi::TextureHandle FallbackTexture{};
+        /// Created by Poll once FallbackTexture is Ready.
+        rhi::TextureViewHandle FallbackView{};
+        /// True once CreateTextureView accepted FallbackView.
+        bool HasFallbackView = false;
+        /// The drawable revision; its binding sets use PublishedView.
+        Revision Published;
+        /// The drawable view uniform, or null before the first publication.
+        rhi::BufferHandle PublishedView{};
+        /// The newest accepted revision awaiting publication; empty when none is pending.
+        Revision Candidate;
+        /// The newest view uniform awaiting publication, or null when none is pending.
+        rhi::BufferHandle CandidateView{};
+        /// Binding sets for the revision and view Poll will publish next, one per palette.
+        foundation::Array<rhi::BindingSetHandle> CandidateSets;
+    };
 
+    [[nodiscard]] TerrainRenderStatus pollCreation(rhi::DeviceHandle device) noexcept;
     [[nodiscard]] TerrainRenderStatus
-    buildBindingSets(rhi::DeviceHandle device, rhi::BufferHandle viewUniform, Revision& inoutRevision) const noexcept;
+    buildCandidateSets(rhi::DeviceHandle device, const Revision& revision, rhi::BufferHandle viewUniform) noexcept;
+    void publish(rhi::DeviceHandle device) noexcept;
+    void discardCandidates(rhi::DeviceHandle device) noexcept;
+    static void destroySets(rhi::DeviceHandle device, foundation::Array<rhi::BindingSetHandle>& inoutSets) noexcept;
     static void destroyRevision(rhi::DeviceHandle device, Revision& inoutRevision) noexcept;
-    static void destroyBindingSets(rhi::DeviceHandle device, Revision& inoutRevision) noexcept;
 
-    bool mIsCreated = false;
-    rhi::RasterShaderHandle mVertexShader{};
-    rhi::RasterShaderHandle mFragmentShader{};
-    rhi::BindingLayoutHandle mLayout{};
-    rhi::RasterPipelineHandle mPipeline{};
-    rhi::SamplerHandle mSampler{};
-    rhi::TextureHandle mFallbackTexture{};
-    rhi::TextureViewHandle mFallbackView{};
-    rhi::BufferHandle mViewUniform{};
-    bool mHasView = false;
-    Revision mRevision;
+    State mState;
 };
 } // namespace ludus::graphics::terrain

@@ -2675,7 +2675,7 @@ especially with very dark materials, use an independently calibrated swatch.
 ### Check base colour against PBR authoring ranges
 
 Select a surface whose **Model** is **Metallic-roughness** or **Diffuse**, and
-read **Material → Base colour range**. World samples the cooked base colour (the
+read **Material → Colour range**, which checks the base colour. World samples the cooked base colour (the
 **Reflectance** factor times the decoded base colour map) and metallic (the factor
 times the **Metallic map**) on a grid of at most 128 × 128 texels. It compares
 each sample's brightest channel, as an 8-bit sRGB code, with these ranges:
@@ -4151,6 +4151,12 @@ then select the volume, check **Enable baked GI**, and choose **Apply Changes**.
 prerequisite, queued, baking, ready for the current World, or failed. If the
 bake fails, read the cause in Properties and choose **Retry bake** to rerun it
 with the same applied inputs.
+
+When the bake is ready, **Bake status** reports how many probes were too close
+to geometry, including when you reopen a saved bake. If it rejects every probe,
+receivers get no baked bounce. Move the volume or change **Probe spacing** to
+clear the surfaces, then check the next bake. A dark probe can still be valid.
+The count describes the whole grid. Check individual receivers in the viewport.
 
 Attach **GI Probe Receiver** to each moving mesh that should use the volume.
 Both imported and World-created meshes can receive bounced light. Receiver
@@ -5642,9 +5648,16 @@ damping gradually settles the surface. A zero initial ripple starts at rest.
 Procedural Water uses the native clustered deferred Final view on HDR-capable
 Metal or Vulkan devices. When the edit viewport cannot use the water pass,
 it displays the assigned material and reports the fallback. Atmosphere and
-skin diffusion cannot share the transmission pass. Start with an unrotated
-horizontal rectangle and size the source mesh in metres for physically
-meaningful wave speed. Scaling the entity stretches the rendered result.
+skin diffusion cannot share the transmission pass.
+
+If both **Procedural Water** and **Atmosphere** are enabled, **Play** and
+**Release** stop during preparation and keep the previous snapshot. To keep
+the sky and the simulated waves, clear **Procedural Water** on the named
+**Fluid Surface**, save the World and retry. The player will animate the mesh
+with its assigned material.
+
+Start with an unrotated horizontal rectangle and size the source mesh in metres
+for physically meaningful wave speed. Scaling the entity stretches the result.
 Splash audio and ending logic belong to the gameplay event that handles
 entering the pool. [Shallow-water field contract](../architecture/fluid-field.md)
 
