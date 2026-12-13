@@ -59,6 +59,7 @@ QMC_PARAMETER_SCHEMA = (
 QMC_PARAMETER_CODEC = struct.Struct("<"+"".join("I" if kind == "uint" else "f" for _, kind in QMC_PARAMETER_SCHEMA))
 MAXIMUM_QMC_SAMPLES = 2**22
 
+CONNECTION_POOL_SIZE = 4
 SHADER_LAYOUT_NAME = "layout.luslh"
 # Constants the shaders read, in header order. Python ints become uint32 and floats float32.
 SHADER_CONSTANTS = (
@@ -91,3 +92,5 @@ def write_shader_layout(directory):
         lines.extend(f"    {SHADER_TYPES[kind]} {name};" for name, kind in schema)
         lines.append("};")
     (directory / SHADER_LAYOUT_NAME).write_text("\n".join(lines)+"\n")
+    (directory / "connection_pool.luslh").write_text(
+        f"#pragma once\nstatic const uint32 CONNECTION_POOL_SIZE = {CONNECTION_POOL_SIZE};\n")

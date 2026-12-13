@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../../shaders/renderer_atmosphere_layout.h"
+
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/vector.hpp>
@@ -61,6 +63,52 @@ struct AuroraLayerUniform final
                                       bool isOrthographic,
                                       bool isOrbital,
                                       AuroraLayerUniform& outUniform) noexcept;
+
+/// Rows of VoxelCloudParameters (renderer_voxel_cloud.slang), shared by the sky and deferred resolve uniforms. All
+/// zero omits the voxel cloud.
+struct VoxelCloudUniform final
+{
+    /// Unit frame +X; w is one when the cloud is drawn.
+    foundation::math::Vector4 AxisXWorld{};
+    /// Unit frame +Y, the Atmosphere anchor's up; w is the voxel edge in metres.
+    foundation::math::Vector4 UpWorld{};
+    /// Unit frame +Z; w is the view-march step in metres.
+    foundation::math::Vector4 AxisZWorld{};
+    /// Eye in metres from the box's minimum corner; w is one for the distance-field march.
+    foundation::math::Vector4 CameraLocal{};
+    /// Extinction per metre at unit density, albedo, phase asymmetry and the box centre's height above the eye.
+    foundation::math::Vector4 Medium{};
+};
+
+/// Validate an Atmosphere's voxel cloud (VoxelCloudDescription) and pack it for one camera. A disabled cloud, zero
+/// extinction, an orthographic camera, or an eye below the ground or above the clear-air shell writes the all-zero
+/// uniform, which omits the cloud. The camera's position enters in binary64 relative to the surface anchor.
+/// @return False for invalid voxel cloud fields or anchor, preserving outUniform; the caller rejects the description.
+[[nodiscard]] bool TryPackVoxelCloud(const AtmosphereDescription& atmosphere,
+                                     const ViewDescription& camera,
+                                     VoxelCloudUniform& outUniform) noexcept;
+
+/// Texels of the voxel cloud atlas (LUDUS_VOXEL_CLOUD_ATLAS_SLICES_PER_ROW slices of X by Z per row) and its bytes as
+/// RGBA16F rows.
+inline constexpr foundation::uint32 VOXEL_CLOUD_ATLAS_WIDTH =
+    LUDUS_VOXEL_CLOUD_ATLAS_SLICES_PER_ROW * LUDUS_VOXEL_CLOUD_COUNT_X;
+inline constexpr foundation::uint32 VOXEL_CLOUD_ATLAS_HEIGHT = LUDUS_VOXEL_CLOUD_ATLAS_HEIGHT;
+inline constexpr foundation::usize VOXEL_CLOUD_ATLAS_TEXEL_BYTES = 4 * sizeof(foundation::uint16);
+inline constexpr foundation::usize VOXEL_CLOUD_ATLAS_ROW_BYTES =
+    foundation::usize{VOXEL_CLOUD_ATLAS_WIDTH} * VOXEL_CLOUD_ATLAS_TEXEL_BYTES;
+inline constexpr foundation::usize VOXEL_CLOUD_ATLAS_BYTES = VOXEL_CLOUD_ATLAS_ROW_BYTES * VOXEL_CLOUD_ATLAS_HEIGHT;
+static_assert(LUDUS_VOXEL_CLOUD_COUNT_X == VOXEL_CLOUD_COUNT_X && LUDUS_VOXEL_CLOUD_COUNT_Y == VOXEL_CLOUD_COUNT_Y &&
+              LUDUS_VOXEL_CLOUD_COUNT_Z == VOXEL_CLOUD_COUNT_Z);
+static_assert(LUDUS_VOXEL_CLOUD_COUNT_Y % LUDUS_VOXEL_CLOUD_ATLAS_SLICES_PER_ROW == 0 &&
+              LUDUS_VOXEL_CLOUD_COUNT_Y / LUDUS_VOXEL_CLOUD_ATLAS_SLICES_PER_ROW * LUDUS_VOXEL_CLOUD_COUNT_Z ==
+                  LUDUS_VOXEL_CLOUD_ATLAS_HEIGHT);
+
+/// Encode a fixture's density (red) and distance in voxels (green) as the RGBA16F atlas the voxel cloud copy pass
+/// uploads: voxel (x, y, z) at texel ((y mod slices) * X + x, (y / slices) * Z + z). Blue is zero and alpha one.
+/// @return False for an unknown fixture, a view of another size than VOXEL_CLOUD_ATLAS_BYTES or allocation failure,
+/// with outBytes unchanged.
+[[nodiscard]] bool TryEncodeVoxelCloudAtlas(VoxelCloudFixture fixture,
+                                            foundation::BorrowedView<foundation::uint8> outBytes) noexcept;
 
 struct AtmosphereLightingResources final
 {
@@ -125,6 +173,7 @@ private:
         Surface,
         SkyVisibility,
         CloudShadow,
+        VoxelCloudCopy,
         Count,
     };
     enum class Phase : foundation::uint8
@@ -150,20 +199,30 @@ private:
     [[nodiscard]] rhi::RasterStatus acquireSky(const AtmosphereViewUniform& uniform,
                                                AtmosphereSkyTable*& outTableOrNull) noexcept;
     void releaseSky(AtmosphereSkyTable& inoutTable) noexcept;
+    /// Create the voxel cloud atlas source texture and its view on first use; Ready once both are.
+    [[nodiscard]] rhi::RasterStatus prepareVoxelCloudSource() noexcept;
 
     foundation::StaticArray<PassResources, static_cast<foundation::usize>(Stage::Count)> mPasses{};
     rhi::DeviceHandle mDevice{};
     rhi::RasterShaderHandle mVertex{};
     /// The transmittance table in its first LUDUS_ATMOSPHERE_TRANSMITTANCE_HEIGHT rows, drawn once, then the cloud
     /// shadow map (LUDUS_CLOUD_SHADOW_MAP_SIZE square from LUDUS_CLOUD_SHADOW_MAP_ROW), which each view with a cloud
-    /// layer draws again before its resolve. Every pass that reads the table can read the map without another binding.
+    /// layer draws again before its resolve, then the voxel cloud atlas (LUDUS_VOXEL_CLOUD_ATLAS_ROW), which each view
+    /// with a voxel cloud copies from mVoxelCloudSource. Every pass that reads the table can read the map and the atlas
+    /// without another binding.
     rhi::TextureHandle mTransmittance{};
     rhi::TextureViewHandle mTransmittanceView{};
     rhi::BindingSetHandle mTransmittanceBindings{};
     rhi::TextureHandle mMultiple{};
     rhi::TextureViewHandle mMultipleView{};
     rhi::BindingSetHandle mMultipleBindings{};
+    /// The voxel cloud fixture's atlas, VOXEL_CLOUD_ATLAS_WIDTH by VOXEL_CLOUD_ATLAS_HEIGHT RGBA16F texels uploaded
+    /// once; created when a view first has a voxel cloud.
+    rhi::TextureHandle mVoxelCloudSource{};
+    rhi::TextureViewHandle mVoxelCloudSourceView{};
     AtmosphereSkyTable* mSkyTablesOrNull = nullptr;
+    bool mHasVoxelCloudSource = false;
+    bool mHasVoxelCloudSourceView = false;
     Phase mPhase = Phase::Empty;
     rhi::RasterStatus mStatus = rhi::RasterStatus::NotReady;
 };
@@ -198,9 +257,12 @@ private:
     rhi::BindingSetHandle mSkyBindings{};
     rhi::BindingSetHandle mDisplayBindings{};
     rhi::BindingSetHandle mCloudShadowBindings{};
+    rhi::BindingSetHandle mVoxelCloudCopyBindings{};
     bool mIsOrbital = false;
     bool mHasCloudLayer = false;
     bool mHasCloudShadowBindings = false;
+    bool mHasVoxelCloud = false;
+    bool mHasVoxelCloudCopyBindings = false;
     bool mHasUniform = false;
     bool mHasSkyBindings = false;
     bool mHasDisplayBindings = false;

@@ -3,6 +3,7 @@
 #include "../shaders/renderer_atmosphere_layout.h"
 #include "internal/camera_inverse.h"
 
+#include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/graphics/renderer/lighting_layout.h>
 #include <ludus/graphics/renderer/renderer.hpp>
@@ -17,6 +18,7 @@
 #    include "renderer_atmosphere_sky.h"
 #    include "renderer_atmosphere_sky_visibility.h"
 #    include "renderer_atmosphere_transmittance.h"
+#    include "renderer_atmosphere_voxel_cloud_copy.h"
 #endif
 #include "renderer_atmosphere_display_slots.h"
 
@@ -114,14 +116,19 @@ constexpr usize TABLE_BINDING_COUNT = 3;
 constexpr usize DISPLAY_BINDING_COUNT = 4;
 constexpr usize MULTIPLE_BINDING_COUNT = 1;
 constexpr usize CLOUD_SHADOW_BINDING_COUNT = 1;
+constexpr uint32 VOXEL_CLOUD_SOURCE_SLOT = atmosphere_slots::VOXEL_CLOUD_SOURCE;
 constexpr uint32 CLOUD_SHADOW_SIZE = LUDUS_CLOUD_SHADOW_MAP_SIZE;
 constexpr uint32 CLOUD_SHADOW_ROW = LUDUS_CLOUD_SHADOW_MAP_ROW;
+constexpr uint32 VOXEL_CLOUD_ATLAS_ROW = LUDUS_VOXEL_CLOUD_ATLAS_ROW;
 static_assert(CLOUD_SHADOW_ROW >= LUDUS_ATMOSPHERE_TRANSMITTANCE_HEIGHT);
+static_assert(VOXEL_CLOUD_ATLAS_ROW == CLOUD_SHADOW_ROW + CLOUD_SHADOW_SIZE);
 #if defined(LUDUS_RENDERER_ATMOSPHERE_SHADERS)
-// The transmittance table's texture holds the table, then the cloud shadow map below it (RecordTables).
+// The transmittance table's texture holds the table, then the cloud shadow map below it, then the voxel cloud atlas
+// (RecordTables).
 constexpr uint32 TRANSMITTANCE_TEXTURE_WIDTH =
     LUDUS_ATMOSPHERE_TRANSMITTANCE_WIDTH > CLOUD_SHADOW_SIZE ? LUDUS_ATMOSPHERE_TRANSMITTANCE_WIDTH : CLOUD_SHADOW_SIZE;
-constexpr uint32 TRANSMITTANCE_TEXTURE_HEIGHT = CLOUD_SHADOW_ROW + CLOUD_SHADOW_SIZE;
+constexpr uint32 TRANSMITTANCE_TEXTURE_HEIGHT = VOXEL_CLOUD_ATLAS_ROW + VOXEL_CLOUD_ATLAS_HEIGHT;
+static_assert(VOXEL_CLOUD_ATLAS_WIDTH <= TRANSMITTANCE_TEXTURE_WIDTH);
 #endif
 
 bool IsAccepted(Status status) noexcept
@@ -151,6 +158,7 @@ static_assert(CloudLayerWeather::NOISE_PERIOD_CELLS == LUDUS_CLOUD_WEATHER_NOISE
 // The shaders wrap lattice cells with a mask, so every octave's period is a power of two.
 static_assert((CloudLayerWeather::NOISE_PERIOD_CELLS & (CloudLayerWeather::NOISE_PERIOD_CELLS - 1)) == 0);
 static_assert(sizeof(AuroraLayerUniform) == LUDUS_AURORA_LAYER_UNIFORM_ROWS * sizeof(math::Vector4));
+static_assert(sizeof(VoxelCloudUniform) == LUDUS_VOXEL_CLOUD_UNIFORM_ROWS * sizeof(math::Vector4));
 
 struct AtmosphereViewUniform final
 {
@@ -171,6 +179,7 @@ struct AtmosphereViewUniform final
     StaticArray<math::Vector4, ATMOSPHERE_PLANET_CAPACITY> PlanetIlluminance{};
     CloudLayerUniform CloudLayer{};
     AuroraLayerUniform AuroraLayer{};
+    VoxelCloudUniform VoxelCloud{};
 };
 
 namespace
@@ -486,6 +495,91 @@ bool TryPackCloudLayer(const AtmosphereDescription& atmosphere,
     return true;
 }
 
+bool TryPackVoxelCloud(const AtmosphereDescription& atmosphere,
+                       const ViewDescription& camera,
+                       VoxelCloudUniform& outUniform) noexcept
+{
+    const VoxelCloudDescription& cloud = atmosphere.VoxelCloud;
+    if (cloud.IsEnabled == false)
+    {
+        outUniform = {};
+        return true;
+    }
+    const float32 voxelMetres = cloud.VoxelMetres;
+    const float32 halfHeightMetres = 0.5F * static_cast<float32>(VOXEL_CLOUD_COUNT_Y) * voxelMetres;
+    const bool isValid = cloud.Fixture == VoxelCloudFixture::Cumulus &&
+                         (cloud.March == VoxelCloudMarch::FullStep || cloud.March == VoxelCloudMarch::DistanceField) &&
+                         math::IsFinite(cloud.CenterLocal) == true && math::IsFinite(voxelMetres) == true &&
+                         voxelMetres >= VoxelCloudDescription::MINIMUM_VOXEL_METRES &&
+                         voxelMetres <= VoxelCloudDescription::MAXIMUM_VOXEL_METRES &&
+                         math::IsFinite(cloud.StepMetres) == true &&
+                         cloud.StepMetres >= VoxelCloudDescription::MINIMUM_STEP_VOXELS * voxelMetres &&
+                         math::IsFinite(cloud.ExtinctionPerMetre) == true && cloud.ExtinctionPerMetre >= 0 &&
+                         math::IsFinite(cloud.SingleScatteringAlbedo) == true && cloud.SingleScatteringAlbedo >= 0 &&
+                         cloud.SingleScatteringAlbedo <= 1 && math::IsFinite(cloud.PhaseAsymmetry) == true &&
+                         math::Abs(cloud.PhaseAsymmetry) <= VoxelCloudDescription::MAXIMUM_PHASE_ASYMMETRY &&
+                         cloud.CenterLocal.Y - halfHeightMetres >= 0 &&
+                         static_cast<float64>(cloud.CenterLocal.Y + halfHeightMetres) <= GetAtmosphereTopAltitude();
+    math::Vector3 upWorld;
+    if (isValid == false || math::TryNormalize(atmosphere.SurfaceUpWorld, upWorld) != math::MathStatus::Success)
+    {
+        return false;
+    }
+    math::Vector3 axisXWorld;
+    if (math::TryNormalize(cloud.AxisXWorld - upWorld * math::Dot(cloud.AxisXWorld, upWorld), axisXWorld) !=
+        math::MathStatus::Success)
+    {
+        return false;
+    }
+    float64 altitudeMetres = 0;
+    math::Vector3 radialUpWorld;
+    if (TryResolveObserver(atmosphere, camera.CameraPosition, altitudeMetres, radialUpWorld) == false)
+    {
+        return false;
+    }
+    if (cloud.ExtinctionPerMetre == 0 || camera.OrthographicCamera == true || altitudeMetres < 0 ||
+        altitudeMetres > GetAtmosphereTopAltitude())
+    {
+        outUniform = {};
+        return true;
+    }
+    const math::Vector3 axisZWorld = math::Cross(axisXWorld, upWorld);
+    const auto toDouble = [](math::Vector3 value) noexcept {
+        return math::Vector3d{static_cast<float64>(value.X),
+                              static_cast<float64>(value.Y),
+                              static_cast<float64>(value.Z)};
+    };
+    // The eye in the frame relative to the box's minimum corner, in binary64 until the subtraction.
+    const math::Vector3d offsetWorld = toDouble(camera.CameraPosition) - toDouble(atmosphere.SurfaceAnchorWorld);
+    const math::Vector3d centerLocal = toDouble(cloud.CenterLocal);
+    const math::Vector3d halfSizeLocal = math::Vector3d{static_cast<float64>(VOXEL_CLOUD_COUNT_X),
+                                                        static_cast<float64>(VOXEL_CLOUD_COUNT_Y),
+                                                        static_cast<float64>(VOXEL_CLOUD_COUNT_Z)} *
+                                         (0.5 * static_cast<float64>(voxelMetres));
+    const math::Vector3d eyeLocal{math::Dot(offsetWorld, toDouble(axisXWorld)),
+                                  math::Dot(offsetWorld, toDouble(upWorld)),
+                                  math::Dot(offsetWorld, toDouble(axisZWorld))};
+    const math::Vector3d eyeFromCorner = eyeLocal - (centerLocal - halfSizeLocal);
+    VoxelCloudUniform uniform;
+    uniform.AxisXWorld = {axisXWorld.X, axisXWorld.Y, axisXWorld.Z, 1};
+    uniform.UpWorld = {upWorld.X, upWorld.Y, upWorld.Z, voxelMetres};
+    uniform.AxisZWorld = {axisZWorld.X, axisZWorld.Y, axisZWorld.Z, cloud.StepMetres};
+    uniform.CameraLocal = {static_cast<float32>(eyeFromCorner.X),
+                           static_cast<float32>(eyeFromCorner.Y),
+                           static_cast<float32>(eyeFromCorner.Z),
+                           cloud.March == VoxelCloudMarch::DistanceField ? 1.0F : 0.0F};
+    uniform.Medium = {cloud.ExtinctionPerMetre,
+                      cloud.SingleScatteringAlbedo,
+                      cloud.PhaseAsymmetry,
+                      static_cast<float32>(centerLocal.Y - eyeLocal.Y)};
+    if (math::IsFinite(uniform.CameraLocal) == false || math::IsFinite(uniform.Medium) == false)
+    {
+        return false;
+    }
+    outUniform = uniform;
+    return true;
+}
+
 bool TryPackAuroraLayer(const AtmosphereDescription& atmosphere,
                         bool isOrthographic,
                         bool isOrbital,
@@ -587,6 +681,8 @@ RenderGraphAtmosphereProgram::~RenderGraphAtmosphereProgram() noexcept
         static_cast<void>(rhi::Destroy(mDevice, pass.Layout));
         static_cast<void>(rhi::Destroy(mDevice, pass.Shader));
     }
+    static_cast<void>(rhi::Destroy(mDevice, mVoxelCloudSourceView));
+    static_cast<void>(rhi::Destroy(mDevice, mVoxelCloudSource));
     static_cast<void>(rhi::Destroy(mDevice, mMultipleBindings));
     static_cast<void>(rhi::Destroy(mDevice, mMultipleView));
     static_cast<void>(rhi::Destroy(mDevice, mMultiple));
@@ -609,7 +705,8 @@ Status RenderGraphAtmosphereProgram::Prepare(rhi::DeviceHandle device) noexcept
              shaders::renderer_atmosphere_display::Fragment(),
              shaders::renderer_atmosphere_deferred::Fragment(),
              shaders::renderer_atmosphere_sky_visibility::Fragment(),
-             shaders::renderer_atmosphere_cloud_shadow::Fragment()}};
+             shaders::renderer_atmosphere_cloud_shadow::Fragment(),
+             shaders::renderer_atmosphere_voxel_cloud_copy::Fragment()}};
         rhi::RasterShaderDescription vertex = shaders::renderer_atmosphere_transmittance::Vertex();
 #    if defined(LUDUS_RENDERER_TEST_READBACK)
         if (hasAtmosphereShadersForTesting == true)
@@ -784,6 +881,47 @@ Status RenderGraphAtmosphereProgram::pollDependencies() noexcept
     return status;
 }
 
+Status RenderGraphAtmosphereProgram::prepareVoxelCloudSource() noexcept
+{
+    if (mHasVoxelCloudSource == false)
+    {
+        Array<uint8> bytes;
+        if (bytes.TryResize(VOXEL_CLOUD_ATLAS_BYTES) == false)
+        {
+            return Status::OutOfMemory;
+        }
+        if (TryEncodeVoxelCloudAtlas(VoxelCloudFixture::Cumulus, {bytes.GetData(), bytes.GetSize()}) == false)
+        {
+            return Status::OutOfMemory;
+        }
+        const Status status =
+            rhi::CreateTexture(mDevice,
+                               {VOXEL_CLOUD_ATLAS_WIDTH, VOXEL_CLOUD_ATLAS_HEIGHT, rhi::RasterFormat::Rgba16Float},
+                               {{bytes.GetData(), bytes.GetSize()}, VOXEL_CLOUD_ATLAS_ROW_BYTES},
+                               mVoxelCloudSource);
+        if (IsAccepted(status) == false)
+        {
+            return status;
+        }
+        mHasVoxelCloudSource = true;
+    }
+    if (mHasVoxelCloudSourceView == false)
+    {
+        Status status = rhi::GetStatus(mDevice, mVoxelCloudSource);
+        if (status != Status::Ready)
+        {
+            return status;
+        }
+        status = rhi::CreateTextureView(mDevice, mVoxelCloudSource, {}, mVoxelCloudSourceView);
+        if (IsAccepted(status) == false)
+        {
+            return status;
+        }
+        mHasVoxelCloudSourceView = true;
+    }
+    return rhi::GetStatus(mDevice, mVoxelCloudSourceView);
+}
+
 Status RenderGraphAtmosphereProgram::draw(Stage stage,
                                           rhi::BindingSetHandle bindings,
                                           const rhi::RasterVertexSlice& vertices,
@@ -862,6 +1000,7 @@ RenderGraphAtmosphereView::~RenderGraphAtmosphereView() noexcept
     if (mProgramOrNull != nullptr)
     {
         const rhi::DeviceHandle device = mProgramOrNull->mDevice;
+        static_cast<void>(rhi::Destroy(device, mVoxelCloudCopyBindings));
         static_cast<void>(rhi::Destroy(device, mCloudShadowBindings));
         static_cast<void>(rhi::Destroy(device, mDisplayBindings));
         static_cast<void>(rhi::Destroy(device, mSkyBindings));
@@ -958,7 +1097,8 @@ Status RenderGraphAtmosphereView::Prepare(RenderGraphAtmosphereProgram& inoutPro
         uniform.Lighting.X = atmosphere.ShouldLightScene == true ? 1.0F : 0.0F;
         // Orbital views draw the shell from outside, where the flat slab is not defined.
         if (TryPackCloudLayer(atmosphere, camera, uniform.CloudLayer) == false ||
-            TryPackAuroraLayer(atmosphere, camera.OrthographicCamera, mIsOrbital, uniform.AuroraLayer) == false)
+            TryPackAuroraLayer(atmosphere, camera.OrthographicCamera, mIsOrbital, uniform.AuroraLayer) == false ||
+            TryPackVoxelCloud(atmosphere, camera, uniform.VoxelCloud) == false)
         {
             return Status::InvalidDescription;
         }
@@ -968,6 +1108,7 @@ Status RenderGraphAtmosphereView::Prepare(RenderGraphAtmosphereProgram& inoutPro
                           static_cast<float32>(curve)};
         mProgramOrNull = &inoutProgram;
         mHasCloudLayer = uniform.CloudLayer.AxisXWorld.W > 0;
+        mHasVoxelCloud = uniform.VoxelCloud.AxisXWorld.W > 0;
         Status status = inoutProgram.acquireSky(uniform, mSkyOrNull);
         if (IsAccepted(status) == false)
         {
@@ -1040,6 +1181,29 @@ Status RenderGraphAtmosphereView::Prepare(RenderGraphAtmosphereProgram& inoutPro
         }
         mHasCloudShadowBindings = true;
     }
+    if (mHasVoxelCloud == true && mHasVoxelCloudCopyBindings == false)
+    {
+        status = inoutProgram.prepareVoxelCloudSource();
+        if (status != Status::Ready)
+        {
+            return status;
+        }
+        // The atlas copy reads only the uploaded source.
+        const rhi::RasterBindingResource source
+        {
+            .Binding = VOXEL_CLOUD_SOURCE_SLOT,
+            .Texture = inoutProgram.mVoxelCloudSourceView,
+        };
+        status = rhi::CreateBindingSet(device,
+                                       inoutProgram.mPasses[static_cast<usize>(Stage::VoxelCloudCopy)].Layout,
+                                       {&source, 1},
+                                       mVoxelCloudCopyBindings);
+        if (IsAccepted(status) == false)
+        {
+            return status;
+        }
+        mHasVoxelCloudCopyBindings = true;
+    }
     if (mHasDisplayBindings == false)
     {
         const StaticArray<rhi::RasterBindingResource, DISPLAY_BINDING_COUNT> displayResources{
@@ -1064,6 +1228,10 @@ Status RenderGraphAtmosphereView::Prepare(RenderGraphAtmosphereProgram& inoutPro
     if (status == Status::Ready && mHasCloudShadowBindings == true)
     {
         status = rhi::GetStatus(device, mCloudShadowBindings);
+    }
+    if (status == Status::Ready && mHasVoxelCloudCopyBindings == true)
+    {
+        status = rhi::GetStatus(device, mVoxelCloudCopyBindings);
     }
     return status == Status::Ready ? rhi::GetStatus(device, mDisplayBindings) : status;
 }
@@ -1134,6 +1302,22 @@ Status RenderGraphAtmosphereView::RecordTables(const rhi::RasterVertexSlice& ver
     if (status == Status::Ready && mIsOrbital == false)
     {
         status = drawTable(Stage::Sky, mSkyOrNull->Texture, mSkyBindings);
+    }
+    if (status == Status::Ready && mHasVoxelCloud == true)
+    {
+        // The transmittance table's first draw clears the whole texture, so the atlas is copied again every frame
+        // before the sky and the resolve read it. The copy keeps the other rows.
+        rhi::RasterPassDescription copy;
+        copy.Color = program.mTransmittance;
+        copy.ColorLoad = rhi::RasterLoad::Load;
+        copy.DepthLoad = rhi::RasterLoad::Discard;
+        copy.UseViewport = true;
+        copy.Viewport = {0, VOXEL_CLOUD_ATLAS_ROW, VOXEL_CLOUD_ATLAS_WIDTH, VOXEL_CLOUD_ATLAS_HEIGHT};
+        status = rhi::BeginRasterPass(program.mDevice, copy);
+        if (status == Status::Ready)
+        {
+            status = program.draw(Stage::VoxelCloudCopy, mVoxelCloudCopyBindings, vertices, indices);
+        }
     }
     if (status != Status::Ready || mHasCloudLayer == false)
     {
