@@ -99,4 +99,9 @@ extern slang "renderer_reference_optical_bindings.slang"
                                         in bool isViewerInside,
                                         in bool isReflected);
     float32x2 ConvertWaveReflectanceToIndex(in float32 reflectance);
+    void ApplyWaveBirefringentPlate(inout WavePolarization inoutState,
+                                    in float32x3 normalWorld,
+                                    in float32x3 opticAxisWorld,
+                                    in float32x2 indices,
+                                    in float32 wavenumberThickness);
 };

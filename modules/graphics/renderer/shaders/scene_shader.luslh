@@ -997,6 +997,16 @@ extern slang
                                             in MaterialSample material,
                                             in float32x3 viewDirectionWorld,
                                             in float32x3 sampledDirectionWorld);
+    float32 ComputeWavePlateRetardance(in float32x3 propagationWorld,
+                                       in float32x3 normalWorld,
+                                       in float32x3 opticAxisWorld,
+                                       in float32x2 indices,
+                                       in float32 wavenumberThickness);
+    void ApplyWaveBirefringentPlate(inout WavePolarization inoutState,
+                                    in float32x3 normalWorld,
+                                    in float32x3 opticAxisWorld,
+                                    in float32x2 indices,
+                                    in float32 wavenumberThickness);
     enum class WaveConnectionOperator : uint32
     {
         AngularSpectrum = 0,

@@ -51,6 +51,21 @@ void ScatterWavePolarization(WavePolarization& inoutState,
                              math::Vector3 normalWorld,
                              math::Vector4 mueller,
                              float32 polarizingWeight) noexcept;
+/// The retardance in radians of a uniform uniaxial birefringent plate for light travelling along propagationWorld
+/// through it; see wave_polarization.slang. indices is (ordinary, extraordinary) and wavenumberThickness the vacuum
+/// wavenumber times the plate's thickness.
+[[nodiscard]] float32 ComputeWavePlateRetardance(math::Vector3 propagationWorld,
+                                                 math::Vector3 normalWorld,
+                                                 math::Vector3 opticAxisWorld,
+                                                 math::Vector2 indices,
+                                                 float32 wavenumberThickness) noexcept;
+/// Scatter the measurement backward through a uniform uniaxial birefringent plate in front of the sensor, an ideal
+/// linear retarder; see ApplyWaveBirefringentPlate in wave_polarization.slang.
+void ApplyWaveBirefringentPlate(WavePolarization& inoutState,
+                                math::Vector3 normalWorld,
+                                math::Vector3 opticAxisWorld,
+                                math::Vector2 indices,
+                                float32 wavenumberThickness) noexcept;
 /// The measured fraction of unpolarized unit light arriving along the state's propagation.
 [[nodiscard]] float32 MeasureWaveUnpolarized(const WavePolarization& state) noexcept;
 /// The measured fraction of unpolarized unit light that passed an ideal linear polarizer along axisWorld; for an axis

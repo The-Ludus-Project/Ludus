@@ -287,6 +287,7 @@ static const uint32 PROJECTED_POLYGON_VERTEX_CAPACITY = 8;
 @declare ComputeWaveFresnelCoefficients ConvertWaveReflectanceToIndex MeasureWaveLinearPolarizer
 @declare MeasureWaveUnpolarized RotateWaveStokes ScatterStandardBsdfPolarization ScatterDielectricPolarization
 @declare ScatterSmoothConductorPolarization
+@declare ComputeWavePlateRetardance ApplyWaveBirefringentPlate
 @declare WaveConnectionOperator
     struct WaveRelay
     {

@@ -233,6 +233,16 @@ Status PrepareReferenceCompute(ReferenceJob& inoutJob, usize cpuRemaining, usize
         data[first + LUDUS_REFERENCE_POLARIZATION_LIGHT_WORD] =
             GpuVector(internal::ReferenceNormalize(description.OpticalLightPolarizerAxisWorld),
                       description.HasOpticalLightPolarizer == true ? 1.0F : 0.0F);
+        data[first + LUDUS_REFERENCE_POLARIZATION_PLATE_NORMAL_WORD] =
+            GpuVector(internal::ReferenceNormalize(description.OpticalPlateNormalWorld),
+                      description.HasOpticalPlate == true ? 1.0F : 0.0F);
+        data[first + LUDUS_REFERENCE_POLARIZATION_PLATE_AXIS_WORD] =
+            GpuVector(internal::ReferenceNormalize(description.OpticalPlateAxisWorld),
+                      description.OpticalPlateThicknessWorld);
+        data[first + LUDUS_REFERENCE_POLARIZATION_PLATE_INDEX_WORD] = {description.OpticalPlateOrdinaryIndex,
+                                                                       description.OpticalPlateExtraordinaryIndex,
+                                                                       0,
+                                                                       0};
         uniform.BoundsMaximumWorld.W = GpuBits(static_cast<uint32>(first) + 1);
     }
     uniform.Options.Y = inoutJob.Description.OpticalWavelengthWorld;
@@ -478,6 +488,11 @@ bool SameReferenceIntegral(const ReferenceJob& a,
         d.HasOpticalLightPolarizer != b.HasOpticalLightPolarizer ||
         d.OpticalAnalyzerAxisWorld != b.OpticalAnalyzerAxisWorld ||
         d.OpticalLightPolarizerAxisWorld != b.OpticalLightPolarizerAxisWorld ||
+        d.HasOpticalPlate != b.HasOpticalPlate || d.OpticalPlateNormalWorld != b.OpticalPlateNormalWorld ||
+        d.OpticalPlateAxisWorld != b.OpticalPlateAxisWorld ||
+        d.OpticalPlateOrdinaryIndex != b.OpticalPlateOrdinaryIndex ||
+        d.OpticalPlateExtraordinaryIndex != b.OpticalPlateExtraordinaryIndex ||
+        d.OpticalPlateThicknessWorld != b.OpticalPlateThicknessWorld ||
         d.EnvironmentCoherenceWidthMeters != b.EnvironmentCoherenceWidthMeters || a.Sky.Words != sky.Words ||
         d.LightCount != lights.Count || internal::IsSameReferenceMedium(a.Medium, b.MediumOrNull) == false ||
         IsSameStrandProfile(a, b.StrandsOrNull) == false)
@@ -593,6 +608,16 @@ Status ValidateReferenceDescription(const ReferenceCaptureDescription& d, LightS
         ((d.HasOpticalAnalyzer == true || d.HasOpticalLightPolarizer == true) && isPolarimetric == false) ||
         (d.HasOpticalAnalyzer == true && isPolarizerAxisValid(d.OpticalAnalyzerAxisWorld) == false) ||
         (d.HasOpticalLightPolarizer == true && isPolarizerAxisValid(d.OpticalLightPolarizerAxisWorld) == false))
+    {
+        return Status::InvalidDescription;
+    }
+    const auto isPlateIndexValid = [](float32 index) noexcept { return math::IsFinite(index) == true && index >= 1; };
+    if (d.HasOpticalPlate == true &&
+        (isPolarimetric == false || isPolarizerAxisValid(d.OpticalPlateNormalWorld) == false ||
+         isPolarizerAxisValid(d.OpticalPlateAxisWorld) == false ||
+         isPlateIndexValid(d.OpticalPlateOrdinaryIndex) == false ||
+         isPlateIndexValid(d.OpticalPlateExtraordinaryIndex) == false ||
+         math::IsFinite(d.OpticalPlateThicknessWorld) == false || d.OpticalPlateThicknessWorld < 0))
     {
         return Status::InvalidDescription;
     }

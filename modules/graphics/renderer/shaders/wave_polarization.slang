@@ -301,3 +301,63 @@ float MeasureWaveLinearPolarizer(WavePolarization state, float3 axisWorld)
     float4 stokes = float4(1, (x * x - y * y) / lengthSquared, 2 * x * y / lengthSquared, 0) * 0.5;
     return max(dot(state.Covector, stokes), 0.0);
 }
+/// The retardance in radians of a uniform uniaxial birefringent plate for light travelling along propagationWorld
+/// through it: k d (q_e - q_o), where q_o and q_e are the normal components of the ordinary and extraordinary wave
+/// vectors in units of the vacuum wavenumber k (Steinberg 2019, "Analytic Spectral Integration of Birefringence-Induced
+/// Iridescence", Eq. (2), for a vacuum outside the plate), and wavenumberThickness is k d. normalWorld is the plate's
+/// unit normal (either side), opticAxisWorld its unit optic axis and indices (ordinary, extraordinary) its refractive
+/// indices. Positive when the extraordinary wave lags; zero for equal indices and along the optic axis.
+float ComputeWavePlateRetardance(float3 propagationWorld,
+                                 float3 normalWorld,
+                                 float3 opticAxisWorld,
+                                 float2 indices,
+                                 float wavenumberThickness)
+{
+    float cosine = dot(propagationWorld, normalWorld);
+    float3 forwardWorld = cosine < 0 ? -normalWorld : normalWorld;
+    float3 tangentialWorld = propagationWorld - forwardWorld * dot(propagationWorld, forwardWorld);
+    float tangentialSquared = dot(tangentialWorld, tangentialWorld);
+    float ordinaryPermittivity = indices.x * indices.x;
+    float extraordinaryPermittivity = indices.y * indices.y;
+    float anisotropy = extraordinaryPermittivity - ordinaryPermittivity;
+    float axisNormal = dot(opticAxisWorld, forwardWorld);
+    float axisTangential = dot(opticAxisWorld, tangentialWorld);
+    float ordinary = sqrt(max(ordinaryPermittivity - tangentialSquared, 0.0));
+    float denominator = ordinaryPermittivity + anisotropy * axisNormal * axisNormal;
+    float discriminant = ordinaryPermittivity * ((extraordinaryPermittivity - tangentialSquared) * denominator -
+                                                 anisotropy * axisTangential * axisTangential);
+    float extraordinary = (sqrt(max(discriminant, 0.0)) - anisotropy * axisNormal * axisTangential) / denominator;
+    return wavenumberThickness * (extraordinary - ordinary);
+}
+/// Scatter the measurement backward through a uniform uniaxial birefringent plate in front of the sensor, with the
+/// parameters of ComputeWavePlateRetardance: an ideal linear retarder whose eigenpolarizations, across the state's
+/// propagation, are the ordinary wave's (perpendicular to the optic axis, the frame's new x axis) and the extraordinary
+/// wave's, and whose retardance is ComputeWavePlateRetardance. In that frame its Mueller matrix is the normalized
+/// (1, 0, cos delta, sin delta) of NormalizeWaveMueller, the extraordinary component's phase relative to the
+/// ordinary's. The faces' Fresnel transmission and internal reflections are omitted (render-graph-authoring.md,
+/// "Birefringent plate"); the state's propagation is unchanged.
+void ApplyWaveBirefringentPlate(inout WavePolarization inoutState,
+                                float3 normalWorld,
+                                float3 opticAxisWorld,
+                                float2 indices,
+                                float wavenumberThickness)
+{
+    float retardance = ComputeWavePlateRetardance(inoutState.PropagationWorld,
+                                                  normalWorld,
+                                                  opticAxisWorld,
+                                                  indices,
+                                                  wavenumberThickness);
+    float3 ordinaryWorld =
+        MakeWavePolarizationAxis(inoutState.PropagationWorld, cross(inoutState.PropagationWorld, opticAxisWorld));
+    float3 axisYWorld = cross(inoutState.PropagationWorld, inoutState.AxisWorld);
+    float4 covector =
+        RotateWaveStokesToAxis(inoutState.Covector,
+                               float2(dot(ordinaryWorld, inoutState.AxisWorld), dot(ordinaryWorld, axisYWorld)));
+    float cosine = cos(retardance);
+    float sine = sin(retardance);
+    inoutState.Covector = float4(covector.x,
+                                 covector.y,
+                                 cosine * covector.z - sine * covector.w,
+                                 sine * covector.z + cosine * covector.w);
+    inoutState.AxisWorld = ordinaryWorld;
+}
