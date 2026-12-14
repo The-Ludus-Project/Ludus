@@ -962,9 +962,6 @@ struct PreviewViewport::State final
     /// Anchors the editing group so mode commands such as Edit Terrain sit beside the object tool
     /// rather than at the overflow end of the row.
     QAction* FrameAllActionOrNull = nullptr;
-    /// Separator that opens the display group; the window's Focus Viewport command sits before it, beside
-    /// Frame all, so it is among the last commands to move behind the overflow chevron.
-    QAction* DisplayGroupSeparatorOrNull = nullptr;
     /// The Rendering menu's toolbar command and the separator above Force raster in its menu; a project graph's
     /// display settings and trial features join the menu above that separator (UseProjectGraph).
     QAction* RenderingActionOrNull = nullptr;
@@ -2437,7 +2434,7 @@ PreviewViewport::PreviewViewport(RenderPreview* preview,
     frameAllButton.setToolButtonStyle(Qt::ToolButtonIconOnly);
     mState->FrameAllActionOrNull = frameAll;
     connect(frameAll, &QAction::triggered, preview, &RenderPreview::FrameAll);
-    mState->DisplayGroupSeparatorOrNull = controls->addSeparator();
+    controls->addSeparator();
     // Renderer choices and trial features share one labelled Rendering menu rather than a run of switches on the
     // row, so the row keeps what is used while editing (what the viewport shows, its size and projection, the object
     // tool, framing) and does not compete with the picture. Each switch keeps its own action, tick and tooltip in
@@ -3430,22 +3427,6 @@ bool PreviewViewport::pickRayPathPixel(QPointF globalPosition)
     static_cast<void>(globalPosition);
     return false;
 #endif
-}
-void PreviewViewport::SetFocusViewportAction(QAction& inoutAction)
-{
-    LUDUS_REQUIRE(mState->ControlsOrNull != nullptr && mState->DisplayGroupSeparatorOrNull != nullptr);
-    if (inoutAction.icon().isNull() == true)
-    {
-        inoutAction.setIcon(GetEditorIcon(EditorIcon::Maximize));
-    }
-    // Beside Frame all, before the display group, so it stays on the row until the row is very narrow; the overflow
-    // menu names it with its shortcut when it does move.
-    QToolButton& button = InsertCommand(*mState->ControlsOrNull,
-                                        mState->DisplayGroupSeparatorOrNull,
-                                        inoutAction,
-                                        QStringLiteral("viewportFocus"));
-    button.setToolButtonStyle(Qt::ToolButtonIconOnly);
-    button.setAccessibleName(QStringLiteral("Focus viewport"));
 }
 QAction& PreviewViewport::GetStartViewSaveAction() noexcept
 {

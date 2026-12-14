@@ -160,11 +160,6 @@ public:
     /// start view shows it and handles triggered, describing the view with
     /// RenderPreview::TryDescribeStartView. Owned by this viewport; GUI thread only.
     [[nodiscard]] QAction& GetStartViewSaveAction() noexcept;
-    /// Put the window's Focus Viewport command (@p inoutAction, owned by the window and usually checkable) on the
-    /// viewport controls as an icon beside Frame all, so the viewport can be maximized and restored from its own
-    /// row. Gives the action the Maximize icon when it has none. The action must outlive this viewport's controls
-    /// or remove itself first. Call once; GUI thread only.
-    void SetFocusViewportAction(QAction& inoutAction);
     /// Install World terrain actions in the viewport toolbar and right-click menu. Call once.
     void SetTerrainActions();
     [[nodiscard]] QAction& GetAddTerrainAction() noexcept;

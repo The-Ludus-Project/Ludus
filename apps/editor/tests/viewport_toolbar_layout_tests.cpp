@@ -157,14 +157,10 @@ TEST_CASE("Viewport toolbar keeps every label whole and apart at every width", "
     REQUIRE(project.isValid() == true);
     RendererWorkspace workspace({});
     RenderPreview source;
-    // The window's Focus Viewport command, which outlives the viewport as it does in the editor.
-    QAction focusViewport(QStringLiteral("Focus Viewport"));
-    focusViewport.setCheckable(true);
     PreviewViewport viewport(&source, static_cast<QWidget*>(nullptr), false);
     viewport.ShowObjectTools();
     viewport.SetTerrainActions();
     viewport.UseProjectGraph(workspace);
-    viewport.SetFocusViewportAction(focusViewport);
     workspace.SetPreviewSource(&source);
     workspace.SetProject(project.path(), 1);
     // A selected terrain shows its editing command on the row, as in the default World.
@@ -247,13 +243,12 @@ TEST_CASE("Viewport toolbar keeps every label whole and apart at every width", "
         if (width >= ROOMY_WIDTH)
         {
             // With room to spare, the editing controls are all one click away: what the viewport shows, its size,
-            // projection and view menu, the object tool, framing, maximize and the rendering settings.
+            // projection and view menu, the object tool, framing and the rendering settings.
             for (const char* name : {"worldGraphTargets",
                                      "viewportSize",
                                      "viewportView",
                                      "viewportObjectTool",
                                      "viewportFrameAll",
-                                     "viewportFocus",
                                      "viewportRendering"})
             {
                 INFO(name);
@@ -262,11 +257,6 @@ TEST_CASE("Viewport toolbar keeps every label whole and apart at every width", "
             const QToolButton* chevronOrNull =
                 toolbar->findChild<QToolButton*>(QStringLiteral("qt_toolbar_ext_button"));
             CHECK((chevronOrNull == nullptr || chevronOrNull->isVisible() == false) == true);
-        }
-        if (width >= COMPACT_WIDTH)
-        {
-            // Maximize sits beside Frame all, so it stays on the row after the display group has moved away.
-            CHECK(IsOnRow(*toolbar, "viewportFocus") == true);
         }
         // The choice of what the viewport shows stays on the row longest.
         CHECK(IsOnRow(*toolbar, "worldGraphTargets") == true);
@@ -344,42 +334,6 @@ TEST_CASE("The Rendering menu gathers the renderer settings and trials with thei
     source.SetForceRaster(false);
     CHECK(forceRaster->isChecked() == false);
     CHECK(button->toolTip().contains(QStringLiteral("Force raster.")) == false);
-}
-
-TEST_CASE("The viewport row carries the window's Focus Viewport command beside Frame all",
-          "[editor][viewport][toolbar][layout]")
-{
-    RenderPreview source;
-    QAction focusViewport(QStringLiteral("Focus Viewport"));
-    focusViewport.setCheckable(true);
-    PreviewViewport viewport(&source, static_cast<QWidget*>(nullptr), false);
-    viewport.SetFocusViewportAction(focusViewport);
-    QToolBar* toolbar = viewport.findChild<QToolBar*>(QStringLiteral("viewportControls"));
-    REQUIRE(toolbar != nullptr);
-    QToolButton* button = toolbar->findChild<QToolButton*>(QStringLiteral("viewportFocus"));
-    REQUIRE(button != nullptr);
-    CHECK(button->defaultAction() == &focusViewport);
-    CHECK(button->toolButtonStyle() == Qt::ToolButtonIconOnly);
-    CHECK(focusViewport.icon().isNull() == false);
-    CHECK(button->accessibleName().isEmpty() == false);
-    const QWidget* frameAll = toolbar->findChild<QWidget*>(QStringLiteral("viewportFrameAll"));
-    REQUIRE(frameAll != nullptr);
-    const QList<QAction*> actions = toolbar->actions();
-    qsizetype frameAllIndex = -1;
-    for (qsizetype index = 0; index < actions.size(); ++index)
-    {
-        if (toolbar->widgetForAction(actions[index]) == frameAll)
-        {
-            frameAllIndex = index;
-        }
-    }
-    REQUIRE(frameAllIndex >= 0);
-    CHECK(actions.indexOf(&focusViewport) == frameAllIndex + 1);
-    // Clicking it toggles the window's command, which the window turns into maximize and restore.
-    button->click();
-    CHECK(focusViewport.isChecked() == true);
-    button->click();
-    CHECK(focusViewport.isChecked() == false);
 }
 
 TEST_CASE("The World viewport switches between geometric RGB and single-wavelength wave transport",
