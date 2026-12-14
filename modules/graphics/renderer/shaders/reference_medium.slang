@@ -1,6 +1,6 @@
 // GPU twin of reference_medium.cpp: the RT1 reference kernel's bounded homogeneous absorbing and single-scattering
-// medium. Every
-// function repeats the CPU oracle's float32 arithmetic in the same order; see ReferenceMediumDescription.
+// medium. Every function repeats the CPU oracle's float32 arithmetic in the same order; see
+// ReferenceMediumDescription.
 // Thanks to Julian Fong, Magnus Wrenninge, Christopher Kulla and Ralf Habel, "Production Volume Rendering",
 // SIGGRAPH 2017 course, https://doi.org/10.1145/3084873.3084907, sections 2.3.1, 3.2 and 3.4, for closed-form
 // homogeneous transmittance accumulated over ordered boundary crossings, and to Sven Woop, Carsten Benthin and
@@ -10,6 +10,7 @@
 //
 // The including kernel supplies SceneValue, the Parameters Tile word and ComputeBvhEdgeFunction
 // (ray_bvh_traversal.slang).
+#include "wave_polarization.slang"
 
 bool HasMedium()
 {
@@ -22,6 +23,11 @@ float3 GetMediumAbsorptionPerWorld()
 float3 GetMediumScatteringPerWorld()
 {
     return SceneValue(Tile.y + 1).xyz;
+}
+// The phase model of the medium's scattering events: the second header word's w (ReferenceMediumData::Phase).
+WavePhaseModel GetMediumPhaseModel()
+{
+    return WavePhaseModel(uint(SceneValue(Tile.y + 1).w));
 }
 // IsReferenceMediumScattering in reference_medium.h: any channel of the scattering coefficient is positive.
 bool IsMediumScattering()
