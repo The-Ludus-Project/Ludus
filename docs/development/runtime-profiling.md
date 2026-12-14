@@ -918,30 +918,79 @@ with 590–610 of 1,198 gaps over one target period. Whole-hold return
 rates in block 3 were 58.557 and 59.973/s. These observations cannot
 isolate the effect of instrumentation from changes in background load.
 
-**Foreground stationary play remains unmeasured.** At the authored
-checkpoint the pilot requested a three-second stop from tick 1,020 to
-1,200, allowing 4 ms deviation without rescaling the observed energy.
-All runs resumed and reached tick 4,500 with state `b56b861b3aaf77c4`.
-Blocks 1–3 lacked focus observations. In block 3 full reached only tick
-1,194 by the end of the meter interval. The extra stop trials in blocks 4
-and 5 recorded the game outside the foreground. macOS reported a locked
-screen during those attempts. Block 5 stopped before half. With the Mac
-unlocked, neither order in blocks 6 and 7 kept the game in front during
-the stop. In block 7 half reached tick 1,198 and full reached tick 1,136
-instead of 1,200. Full also lacked one authored GPU sample.
-The report retains the individual counter deltas and idle readings.
-No stationary ratio or ranking follows from these attempts.
+###### Foreground stationary play
 
-Repeat both orders with the screen unlocked. Compile the archived
-`foreground.swift` as for `conditions.swift` and run `out/foreground`
-throughout each block, redirecting its output to a file in the trial
-directory. It samples whether MetalBudget is frontmost every 100 ms. Map
-each run name to that file in the plan's `foreground` object. The reporter
-requires positive observations bracketing and throughout the stop with
-no gap over 250 ms. Append blocks run only for this check to `stop_only`.
-Block 4 used direct execution. Subsequent blocks used Launch Services with the same
-executable and arguments, passing the stream through a named pipe. Block 5
-used `PYTHONPATH=tests/scenes/gpu_budget python3 out/launch.py "$package" out/trial/5-full-replay full replay`.
+**Neither setting has a demonstrated energy advantage at this checkpoint.**
+Two matched pairs on the physical M5 averaged 0.7432 J at full size and
+0.6539 J at half size per three-second stop. Half used 0.1386 J less in
+block 9 and 0.0400 J less in block 10. The mean difference of 0.0893 J
+exceeded the observed within-setting ranges (0.0276 J full, 0.0710 J
+half). Adding the two 0.16 J alignment allowances to the larger range
+gives a 0.3910 J threshold. The result is inconclusive.
+
+| Block | Setting in run order | Stop J | Stop s | Mean W | Accepted submissions | GPU p95 ms | Game closed J / s | Idle W | Stop − idle W |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 9 | Half | 0.61842 | 3.002300 | 0.2060 | 180 | 0.418 | 1.15669 / 5.005374 | 0.2311 | −0.0251 |
+| 9 | Full | 0.75697 | 3.001307 | 0.2522 | 180 | 0.767 | 1.20429 / 5.006182 | 0.2406 | +0.0117 |
+| 10 | Full | 0.72939 | 3.001592 | 0.2430 | 180 | 0.458 | 1.01794 / 5.004642 | 0.2034 | +0.0396 |
+| 10 | Half | 0.68941 | 3.001347 | 0.2297 | 180 | 0.636 | 1.32197 / 5.005551 | 0.2641 | −0.0344 |
+
+All four stops passed the image, power and GPU timing checks. Each
+had 30 or 31 foreground observations including the bracketing samples,
+with at most 106 ms between observations. The nearest counted or adjacent
+event was over 6.5 ms from either edge, beyond the 4 ms uncertainty margin.
+These are accepted Metal submissions. The energy totals include the time
+between them and stay separate from the active route totals.
+
+The text report's “W above idle” column retains the original 1.3135 W
+game-closed reference. The table here also shows the game-closed interval
+immediately before each launch, measured on the same displays with AC
+power and the same thermal class. Idle readings varied between launches.
+The gross counter covers all GPU activity on this M5, including other
+desktop work. Subtracting idle cannot isolate the game's contribution.
+
+For stationary play, MetalBudget advances one tick per frame with no
+player input from local tick 961 through 1,320. In the authored view,
+the meter spans the checkpoint after tick 1,020 through tick 1,200.
+The pilot keeps the actual duration within 4 ms of three seconds and
+never rescales the energy. The script resumes input at tick 1,321.
+All replays reached tick 4,500 with state `b56b861b3aaf77c4`.
+
+The [archive](gpu-budget-evidence/apple-m5-energy.zip) retains all attempts.
+Blocks 1–3 lacked focus observations. In block 3 full reached only tick
+1,194. Blocks 4 and 5 recorded the game outside the foreground while the
+screen was locked. Block 5 stopped before half. Blocks 6 and 7 lost focus
+with the screen unlocked. In block 7 half reached tick 1,198 and full
+reached tick 1,136. Full also lacked one authored GPU sample.
+
+Block 8 had verified focus, matching checkpoints and 180 submissions per
+stop. Full lacked its last GPU timing in the held-out camera, so the
+report excludes the pair from the comparison. The active comparison
+above still uses only blocks 1 and 3.
+
+To repeat the stop trial, leave the Mac unlocked and keep MetalBudget
+in front. Use the same package and condition logger described below.
+After preparing `out/trial` and `record_conditions`, compile the archived
+`out/foreground.swift` with
+`xcrun swiftc out/foreground.swift -o out/foreground`. Start
+`out/foreground > out/trial/focus.txt` in another terminal before the first
+launch and stop it after the last run. It samples whether MetalBudget is
+frontmost about every 100 ms. The reporter requires positive observations
+bracketing and throughout each stop with no gap over 250 ms. In
+`trial.json`, append each ordered pair to `stop_only` and map each run name
+to `focus.txt` under `foreground`. Block 4 used direct execution. Later
+blocks used Launch Services with a named pipe for the event stream.
+
+```sh
+for run in 8-full-replay 8-half-replay 9-half-replay 9-full-replay 10-full-replay 10-half-replay; do
+    pair=${run#*-}
+    record_conditions > "out/trial/$run.conditions"
+    PYTHONPATH=tests/scenes/gpu_budget python3 out/launch.py "$package" "out/trial/$run" "${pair%-*}" replay || exit 1
+    record_conditions >> "out/trial/$run.conditions"
+done
+```
+
+###### Package and reproduction
 
 **Package decision, 13 December 2026.** The maintainer accepted the
 independently qualified standalone package from
