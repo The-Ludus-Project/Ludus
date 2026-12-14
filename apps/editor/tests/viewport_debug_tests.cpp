@@ -6,6 +6,7 @@
 #include "internal/render_preview.h"
 #include "internal/render_scene.h"
 #include "internal/software_viewport.h"
+#include "internal/theme_colour.h"
 #include "internal/viewport_hud_text.h"
 #include "internal/viewport_pass_bars.h"
 #include "internal/viewport_reference_capture.h"
@@ -601,7 +602,7 @@ TEST_CASE("Pass bars paint the slowest row in the warning token and the rest in 
 {
     constexpr int WIDTH = 200;
     constexpr int ROW_HEIGHT = 14;
-    constexpr int OPACITY = 120;
+    constexpr int OPACITY = 200;
     constexpr int OPAQUE = 255;
     constexpr int TOLERANCE = 3;
     QImage image(WIDTH, ROW_HEIGHT * 3, QImage::Format_ARGB32_Premultiplied);
@@ -625,14 +626,22 @@ TEST_CASE("Pass bars paint the slowest row in the warning token and the rest in 
                std::abs(qGreen(actual) - qGreen(token) * OPACITY / OPAQUE) <= TOLERANCE &&
                std::abs(qBlue(actual) - qBlue(token) * OPACITY / OPAQUE) <= TOLERANCE;
     };
-    CHECK(isNear(image.pixel(100, ROW_HEIGHT / 2), warning) == true);
-    CHECK(isNear(image.pixel(185, ROW_HEIGHT / 2), warning) == true);
-    CHECK(isNear(image.pixel(50, ROW_HEIGHT + ROW_HEIGHT / 2), accent) == true);
-    // The second bar is half as long, so the right half of its row stays empty.
-    CHECK(image.pixel(150, ROW_HEIGHT + ROW_HEIGHT / 2) == qRgb(0, 0, 0));
+    // Each strip starts just below the bottom edge of its row, so the row itself, where the pass name is, stays clear.
+    const int firstStrip = ROW_HEIGHT + 2;
+    const int secondStrip = ROW_HEIGHT * 2 + 2;
+    CHECK(isNear(image.pixel(100, firstStrip), warning) == true);
+    CHECK(isNear(image.pixel(185, firstStrip), warning) == true);
+    CHECK(isNear(image.pixel(50, secondStrip), accent) == true);
+    for (int y = 0; y <= ROW_HEIGHT; ++y)
+    {
+        CHECK(image.pixel(100, y) == qRgb(0, 0, 0));
+    }
+    // The second bar is half as long, so the right half of its strip stays empty.
+    CHECK(image.pixel(150, secondStrip) == qRgb(0, 0, 0));
+    // The unbarred "+N more" row below the last strip stays clear.
     CHECK(image.pixel(100, ROW_HEIGHT * 2 + ROW_HEIGHT / 2) == qRgb(0, 0, 0));
     // Padding outside the text area stays clear, and a negative first line draws nothing.
-    CHECK(image.pixel(4, ROW_HEIGHT / 2) == qRgb(0, 0, 0));
+    CHECK(image.pixel(4, firstStrip) == qRgb(0, 0, 0));
     QImage untouched(WIDTH, ROW_HEIGHT, QImage::Format_ARGB32_Premultiplied);
     untouched.fill(qRgb(0, 0, 0));
     {
@@ -642,13 +651,130 @@ TEST_CASE("Pass bars paint the slowest row in the warning token and the rest in 
     CHECK(untouched.pixel(100, ROW_HEIGHT / 2) == qRgb(0, 0, 0));
     // Without a dominant pass, the slowest bar keeps the accent colour.
     bars.IsSlowestWarning = false;
-    QImage even(WIDTH, ROW_HEIGHT, QImage::Format_ARGB32_Premultiplied);
+    QImage even(WIDTH, ROW_HEIGHT * 2, QImage::Format_ARGB32_Premultiplied);
     even.fill(qRgb(0, 0, 0));
     {
         QPainter painter(&even);
         PaintViewportPassBars(painter, QRectF(10, 0, 180, ROW_HEIGHT), ROW_HEIGHT, 0, bars);
     }
-    CHECK(isNear(even.pixel(100, ROW_HEIGHT / 2), accent) == true);
+    CHECK(isNear(even.pixel(100, ROW_HEIGHT + 2), accent) == true);
+}
+
+TEST_CASE("Pass bars are thin strips below their rows, so no pass name or timing sits on a bar",
+          "[editor][viewport][statistics][hud][passes]")
+{
+    const QFont font = GetViewportStatisticsFont();
+    const QFontMetricsF metrics(font);
+    ViewportStatistics statistics;
+    statistics.Width = 1280;
+    statistics.Height = 720;
+    statistics.Draws = 42;
+    statistics.GpuState = ViewportGpuTimeState::Available;
+    statistics.PassState = ViewportPassTimeState::Available;
+    // More passes than rows, so every barred row and the "+N more" line are present.
+    statistics.Passes.AddSample(1, QStringLiteral("Main/raster/draw"), 8.12);
+    statistics.Passes.AddSample(2, QStringLiteral("Deferred/Overlays"), 7.99);
+    statistics.Passes.AddSample(3, QStringLiteral("Deferred/Lighting"), 7.49);
+    statistics.Passes.AddSample(4, QStringLiteral("Deferred/SkyVisibility"), 7.03);
+    statistics.Passes.AddSample(5, QStringLiteral("Deferred/Materials"), 5.38);
+    statistics.Passes.AddSample(6, QStringLiteral("Viewport/Composite"), 5.02);
+    statistics.Passes.AddSample(7, QStringLiteral("Viewport/Grid"), 3.0);
+    statistics.Passes.AddSample(8, QStringLiteral("Viewport/Gizmos"), 2.09);
+    statistics.Passes.CommitBatch();
+    const ViewportPassBars bars = MakeViewportPassBars(statistics);
+    REQUIRE(bars.RowCount == MAX_VIEWPORT_PASS_ROWS);
+    REQUIRE(bars.TrailingLines == 1);
+    SetViewportStatisticsOverlayCollapsed(false);
+    const QString text = MakeStatisticsOverlayText(FormatCompactViewportStatistics(statistics),
+                                                   FormatViewportStatisticsSummary(statistics));
+    const QStringList lines = text.split(QLatin1Char('\n'));
+    const qsizetype firstRow = lines.size() - static_cast<qsizetype>(bars.RowCount + bars.TrailingLines);
+    REQUIRE(firstRow > 0);
+    const qreal lineHeight = metrics.lineSpacing();
+    const qreal padding = VIEWPORT_STATISTICS_PADDING;
+    const QSizeF grid = MeasureViewportHudGrid(text, font);
+    const QRectF content(padding, padding, grid.width(), grid.height());
+    const QRectF barArea = GetViewportHudBarArea(content, text, font, firstRow, static_cast<qsizetype>(bars.RowCount));
+    REQUIRE(barArea.width() > 0);
+    const qreal thickness = design::SPACING_EXTRA_SMALL / 2.0;
+    const qreal gap = design::SPACING_EXTRA_SMALL / 4.0;
+
+    const QSize imageSize(static_cast<int>(std::ceil(grid.width() + 2 * padding)),
+                          static_cast<int>(std::ceil(grid.height() + 2 * padding)));
+    QImage barImage(imageSize, QImage::Format_ARGB32_Premultiplied);
+    barImage.fill(Qt::transparent);
+    {
+        QPainter painter(&barImage);
+        PaintViewportPassBars(painter, barArea, lineHeight, firstRow, bars);
+    }
+    QImage textImage(imageSize, QImage::Format_ARGB32_Premultiplied);
+    textImage.fill(Qt::transparent);
+    {
+        QPainter painter(&textImage);
+        PaintViewportHudGrid(painter,
+                             content,
+                             text,
+                             font,
+                             GetViewportArgb(design::ThemeColour::TextHudQuiet),
+                             GetViewportArgb(design::ThemeColour::TextHud));
+    }
+
+    int barPixels = 0;
+    int textPixels = 0;
+    int overlapPixels = 0;
+    for (int y = 0; y < imageSize.height(); ++y)
+    {
+        for (int x = 0; x < imageSize.width(); ++x)
+        {
+            const bool hasBar = qAlpha(barImage.pixel(x, y)) > 0;
+            const bool hasText = qAlpha(textImage.pixel(x, y)) > 0;
+            barPixels += hasBar == true ? 1 : 0;
+            textPixels += hasText == true ? 1 : 0;
+            overlapPixels += hasBar == true && hasText == true ? 1 : 0;
+        }
+    }
+    CHECK(barPixels > 0);
+    CHECK(textPixels > 0);
+    // No painted text pixel, whether a pass name, a timing or the "+N more" line, lies on a bar.
+    CHECK(overlapPixels == 0);
+
+    const int sampleX = static_cast<int>(barArea.left()) + design::SPACING_EXTRA_SMALL / 2;
+    int stripsWithInk = 0;
+    for (usize row = 0; row < bars.RowCount; ++row)
+    {
+        const qreal rowBottom =
+            content.top() + static_cast<qreal>(firstRow + static_cast<qsizetype>(row) + 1) * lineHeight;
+        // The strip starts one gap below the bottom edge of its row and is one strip thickness tall.
+        bool hasStripInk = false;
+        const int stripTop = static_cast<int>(std::floor(rowBottom + gap));
+        const int stripBottom = static_cast<int>(std::ceil(rowBottom + gap + thickness));
+        for (int y = stripTop; y < stripBottom; ++y)
+        {
+            hasStripInk = hasStripInk == true || qAlpha(barImage.pixel(sampleX, y)) > 0;
+        }
+        stripsWithInk += hasStripInk == true ? 1 : 0;
+        // From the previous strip's end down to this strip's start, the row itself stays clear.
+        const int clearTop = row == 0 ? static_cast<int>(std::ceil(rowBottom - lineHeight))
+                                      : static_cast<int>(std::ceil(rowBottom - lineHeight + gap + thickness));
+        for (int y = clearTop; y < stripTop; ++y)
+        {
+            CHECK(qAlpha(barImage.pixel(sampleX, y)) == 0);
+        }
+    }
+    CHECK(stripsWithInk == static_cast<int>(bars.RowCount));
+
+    // Every bar stops before the value column, and the last strip stays inside the panel.
+    for (int y = 0; y < imageSize.height(); ++y)
+    {
+        for (int x = static_cast<int>(std::ceil(barArea.right())) + 1; x < imageSize.width(); ++x)
+        {
+            CHECK(qAlpha(barImage.pixel(x, y)) == 0);
+        }
+    }
+    const qreal lastStripBottom = content.top() +
+                                  static_cast<qreal>(firstRow + static_cast<qsizetype>(bars.RowCount)) * lineHeight +
+                                  gap + thickness;
+    CHECK(lastStripBottom <= imageSize.height());
 }
 
 TEST_CASE("Pass timing reads n/a when the backend has no per-pass queries", "[editor][viewport][statistics][passes]")
