@@ -8359,9 +8359,12 @@ horizon one at a time as normals varied, which drew stepped bands on vaults and 
 horizontal line across walls near eye height; the fixed directions' weights vary
 continuously with the normal.
 
-With an Atmosphere, the view evaluates the directions at reduced resolution. A
-separate pass, `Deferred/SkyVisibility`, runs between the G-buffer and the resolve
-into a grid `SKY_VISIBILITY_RESOLUTION_DIVISOR` (4) times smaller along each axis.
+With an Atmosphere, `Deferred/SkyVisibility` records two draws between the
+G-buffer and the resolve. The first computes sky radiance for the 64 fixed
+directions in a 64 × 3 table. The second reads that table while evaluating
+receiver visibility on a grid `SKY_VISIBILITY_RESOLUTION_DIVISOR` (4) times
+smaller along each axis. A new draw each frame keeps the table current as the
+observer, sun and clouds move.
 Each texel evaluates the first pixel of its 4 × 4 block exactly as that pixel's
 resolve would, and stores the visible sky irradiance and the reflection lobe's
 visibility. The resolve interpolates the four nearest texels with bilinear weights
@@ -8375,13 +8378,13 @@ visibility: the floor at a roof's edge is one continuous surface in the G-buffer
 but its sky visibility steps there, and interpolating across the step lit the
 covered side. The
 **Sky visibility** lighting view also evaluates every pixel, because the target keeps
-the irradiance rather than the visibility. The pass also stores the atmosphere
-radiance for each direction in three rows below the grid. The target is at least
+the irradiance rather than the visibility. The grid pass copies the direction table
+into three rows below the grid for the resolve. The target is at least
 as wide as the direction count. Each RGB component uses three exactly representable
 integers (11, 11 and 10 bits) to preserve its original float bits. Full-resolution
 evaluations reuse these values and still test visibility at each receiver.
-The target is RGBA16F with private depth,
-12 bytes per texel, reported by
+Both targets use RGBA16F with private depth,
+12 bytes per texel including 2,304 bytes per view for the standalone table, reported by
 `RenderGraphAllocationReport::DeferredSkyVisibilityAttachmentBytes`. Without an
 Atmosphere, the resolve evaluates sky visibility at full resolution when the World
 has environment light or the **Sky visibility** lighting view is selected.

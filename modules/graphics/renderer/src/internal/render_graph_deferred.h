@@ -137,8 +137,8 @@ public:
     /// Logical color plus private depth bytes of the skin targets; zero until PrepareSkin allocates them.
     [[nodiscard]] foundation::uint64 GetSkinAttachmentBytes() const noexcept;
     [[nodiscard]] foundation::uint64 GetClearGlassAttachmentBytes() const noexcept;
-    /// Allocate the reduced-resolution sky lighting target on first use, then poll it: one RGBA16F attachment with
-    /// private depth for the reduced grid and its per-direction radiance rows. The resolve samples both.
+    /// Allocate the reduced-resolution sky lighting target on first use, then poll it: two RGBA16F attachments with
+    /// private depth for the direction table and the reduced grid with its copy of the table. The resolve samples both.
     [[nodiscard]] rhi::RasterStatus PrepareSkyVisibility() noexcept;
     /// Logical color plus private depth bytes of the sky lighting target; zero until PrepareSkyVisibility allocates it.
     [[nodiscard]] foundation::uint64 GetSkyVisibilityAttachmentBytes() const noexcept;
@@ -170,7 +170,9 @@ private:
     foundation::StaticArray<rhi::TextureHandle, SKIN_TARGET_COUNT> mSkinTextures{};
     foundation::StaticArray<rhi::TextureViewHandle, SKIN_TARGET_COUNT> mSkinSampled{};
     foundation::StaticArray<rhi::TextureViewHandle, SKIN_TARGET_COUNT> mSkinAttachments{};
+    rhi::TextureHandle mSkyDirections{};
     rhi::TextureHandle mSkyVisibility{};
+    rhi::TextureViewHandle mSkyDirectionsSampled{};
     rhi::TextureViewHandle mSkyVisibilitySampled{};
     foundation::uint32 mWidth = 0;
     foundation::uint32 mHeight = 0;
@@ -255,7 +257,9 @@ private:
     /// The selected resolve reads the reduced-resolution sky lighting target (LUDUS_DEFERRED_SKY_VISIBILITY_INPUT), so
     /// the view draws the sky visibility pass before it.
     bool mHasSkyVisibility = false;
+    rhi::BindingSetHandle mSkyDirectionsBindings{};
     rhi::BindingSetHandle mSkyVisibilityBindings{};
+    rhi::RasterPipelineHandle mSkyDirectionsPipeline{};
     rhi::RasterPipelineHandle mSkyVisibilityPipeline{};
     /// Bindings of the skin resolve variant, blur and composite, and the selected resolve variant.
     rhi::BindingSetHandle mSkinLightingBindings{};
