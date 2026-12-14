@@ -36,7 +36,9 @@ using namespace ludus::graphics::terrain;
 using namespace ludus::graphics::terrain::testing;
 namespace rhi = ludus::graphics::rhi;
 
-constexpr usize CASE_COUNT = 2;
+constexpr usize STITCH_CASE = 2;
+constexpr usize CASE_COUNT = STITCH_CASE + 1;
+constexpr float32 STITCH_HEIGHT_METRES = 4;
 constexpr usize MAX_MATERIALS = LAGAZUOI_MATERIAL_COUNT;
 
 /// Preparation stages, one or more per frame.
@@ -213,8 +215,10 @@ void Advance() noexcept
 {
     if (gStage == Stage::BuildScene)
     {
-        const bool isBuilt = gCase == 0 ? TryBuildLagazuoiScene(gScene) && TryCastLagazuoiOracle(gScene, gClasses)
-                                        : TryBuildBlendScene(gScene);
+        const bool isBuilt =
+            gCase == STITCH_CASE ? TryBuildStitchScene(STITCH_HEIGHT_METRES, gScene)
+            : gCase == 0 ? TryBuildLagazuoiScene(gScene) == true && TryCastLagazuoiOracle(gScene, gClasses) == true
+                         : TryBuildBlendScene(gScene);
         if (isBuilt == false)
         {
             Stop(Failure::Scene);
@@ -300,6 +304,8 @@ void Advance() noexcept
             .Materials = {gMaterials.GetData(), gMaterialCount},
             .Palettes = gScene.Palettes.AsView(),
             .SampleWeights = gScene.Weights.AsView(),
+            .ShouldSelectDetail = gCase == STITCH_CASE,
+            .Holes = gScene.Holes.AsView(),
         };
         gLastStatus = gRenderer.TryLoadRevision(gDevice, input);
         if (gLastStatus != TerrainRenderStatus::Success)
@@ -313,6 +319,7 @@ void Advance() noexcept
                                                .SunDirectionWorld = {0, 1, 0},
                                                .SunColor = {0, 0, 0},
                                                .AmbientColor = {1, 1, 1},
+                                               .Lod = { .HeightPixels = SCENE_HEIGHT },
                                            });
         if (gLastStatus != TerrainRenderStatus::Success)
         {
@@ -331,6 +338,11 @@ void Advance() noexcept
             return;
         }
         if (gLastStatus != TerrainRenderStatus::Success)
+        {
+            Stop(Failure::Poll);
+            return;
+        }
+        if (gCase == STITCH_CASE && gRenderer.GetStatistics().Triangles != STITCH_TRIANGLES)
         {
             Stop(Failure::Poll);
             return;
@@ -393,8 +405,9 @@ void Advance() noexcept
             Stop(Failure::Readback);
             return;
         }
-        gComparison =
-            gCase == 0 ? CompareLagazuoiImage(pixels.AsView(), gClasses.AsView()) : CompareBlendImage(pixels.AsView());
+        gComparison = gCase == STITCH_CASE ? CompareStitchImage(pixels.AsView())
+                      : gCase == 0         ? CompareLagazuoiImage(pixels.AsView(), gClasses.AsView())
+                                           : CompareBlendImage(pixels.AsView());
         ReportCase(static_cast<int32>(gCase),
                    static_cast<int32>(gComparison.Compared),
                    static_cast<int32>(gComparison.Terrain),
