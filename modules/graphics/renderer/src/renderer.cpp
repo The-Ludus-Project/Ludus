@@ -35,6 +35,7 @@
 #include "internal/render_graph_deferred.h"
 #include "internal/render_graph_ray.h"
 #include "internal/sdr_compositor.h"
+#include "internal/terrain_normals.h"
 #include "internal/uniform_set_table.h"
 #include "internal/visibility_buffer.h"
 
@@ -308,16 +309,7 @@ math::Matrix4 Matrix(const math::Affine3& transform) noexcept
              math::Vector4{transform.Columns[2].X, transform.Columns[2].Y, transform.Columns[2].Z, 0},
              math::Vector4{transform.Translation.X, transform.Translation.Y, transform.Translation.Z, 1}}};
 }
-struct Vertex final
-{
-    math::Vector3 Position;
-    math::Vector2 Uv;
-    math::Vector3 Normal;
-    math::Vector2 BakeUv;
-    math::Vector4 Tangent;
-    math::Vector4 Color;
-    math::Vector2 MaterialUv1;
-};
+using internal::Vertex;
 using internal::VisibilityVertex;
 struct Instance final
 {
@@ -853,7 +845,7 @@ struct Renderer::State final
     void RetireGpuPreviews() noexcept;
     void ClearGpuPreview() noexcept;
     Status PrepareReferenceMesh(const MeshDescription&,
-                                const struct Vertex*,
+                                const internal::Vertex*,
                                 core::UniquePtr<internal::ReferenceMeshData>&) noexcept;
     Status PrepareReferenceSurface(const MaterialDescription&,
                                    const LitMaterialDescription*,
@@ -4115,12 +4107,26 @@ Status Renderer::CreateMesh(const MeshDescription& description, Mesh& output) no
             return status;
         }
     }
+    Array<uint32> repairedIndices;
+    if (hasVisibilityInputs == false && input.Normals != nullptr)
+    {
+        const usize vertexLimit =
+            math::Min(static_cast<usize>(~uint32{0}), static_cast<usize>(caps.MaxBufferSize / sizeof(Vertex)));
+        status =
+            internal::RepairTerrainNormals({input.Indices, input.IndexCount}, vertexLimit, vertices, repairedIndices);
+        if (status != Status::Ready)
+        {
+            return status;
+        }
+    }
     const usize vertexBytes =
-        hasVisibilityInputs == true ? input.IndexCount * sizeof(VisibilityVertex) : input.VertexCount * sizeof(Vertex);
+        hasVisibilityInputs == true ? input.IndexCount * sizeof(VisibilityVertex) : vertices.GetSize() * sizeof(Vertex);
     const usize indexBytes = input.IndexCount * sizeof(uint32);
     const uint8* vertexData = hasVisibilityInputs == true ? reinterpret_cast<const uint8*>(visibilityVertices.GetData())
                                                           : reinterpret_cast<const uint8*>(vertices.GetData());
-    const uint32* indexData = hasVisibilityInputs == true ? visibilityIndices.GetData() : input.Indices;
+    const uint32* indexData = hasVisibilityInputs == true         ? visibilityIndices.GetData()
+                              : repairedIndices.IsEmpty() == true ? input.Indices
+                                                                  : repairedIndices.GetData();
     status = rhi::CreateBuffer(mState->Device,
                                {rhi::BufferRole::Vertex, vertexBytes},
                                {vertexData, vertexBytes},
@@ -4145,7 +4151,7 @@ Status Renderer::CreateMesh(const MeshDescription& description, Mesh& output) no
     mesh.Reference = core::Move(referenceMesh);
     mesh.Used = mesh.Owned = true;
     mesh.References = 0;
-    mesh.VertexCount = static_cast<uint32>(hasVisibilityInputs == true ? input.IndexCount : input.VertexCount);
+    mesh.VertexCount = static_cast<uint32>(hasVisibilityInputs == true ? input.IndexCount : vertices.GetSize());
     mesh.IndexCount = static_cast<uint32>(input.IndexCount);
     mesh.Bounds = bounds;
     mesh.HasNormals = input.Normals != nullptr;

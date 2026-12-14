@@ -132,6 +132,25 @@ def cook(cooker, output, heights, spacing, datum):
     return field, report, elapsed
 
 
+def read_cliff_texture(spec, root):
+    if not isinstance(spec, dict) or any(not isinstance(spec.get(k), str) or not spec[k].strip()
+                                         for k in ("path", "source", "licence", "attribution")):
+        raise ValueError("Supply a local PNG path, source, licence and attribution for cliffTexture")
+    repeat = spec.get("repeatMetres")
+    if type(repeat) not in (int, float) or not 0.1 <= repeat <= 100:
+        raise ValueError("Set cliffTexture repeatMetres between 0.1 and 100 metres")
+    path = (root / spec["path"]).resolve(strict=True)
+    if not path.is_relative_to(root.resolve()) or not path.is_file() or path.stat().st_size > 8 << 20:
+        raise ValueError("Supply a local PNG of at most 8 MiB under the recipe folder")
+    with rasterio.open(path, driver="PNG") as src:
+        if (src.width != src.height or not 2 <= src.width <= 1024 or src.dtypes != ("uint8",)*3):
+            raise ValueError("Use a square RGB8 PNG of 2–1024 pixels per side")
+        tile = np.moveaxis(src.read(), 0, -1)
+    metadata = {key: spec[key] for key in ("source", "licence", "attribution", "repeatMetres")}
+    metadata["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return tile, metadata
+
+
 def import_region(recipe_path, cooker, destination):
     if recipe_path.stat().st_size > MAX_RECIPE_BYTES:
         raise ValueError(f"Reduce the source descriptor to {MAX_RECIPE_BYTES} bytes or fewer")
@@ -150,6 +169,7 @@ def import_region(recipe_path, cooker, destination):
         fine = read_source(recipe.get("fine"), root, True)
         coarse = read_source(recipe.get("surroundings"), root, False)
         aligned = align_surroundings(fine, coarse)
+        texture = read_cliff_texture(recipe["cliffTexture"], root) if "cliffTexture" in recipe else None
     source = dict(version=RECIPE_VERSION, crs=fine.crs.to_string(), datumOffsetMetres=datum,
                   centreEastNorthMetres=fine.center, axes="east, up, south")
     timings = {}
@@ -166,8 +186,12 @@ def import_region(recipe_path, cooker, destination):
         credits = "\n\n".join(
             f"{grid.metadata['attribution']}\n{grid.metadata['licence']}\n{grid.metadata['source']}"
             for grid in (fine, coarse))
+        if texture is not None:
+            source["cliffTexture"] = material = texture[1]
+            credits += f"\n\n{material['attribution']}\n{material['licence']}\n{material['source']}"
         (stage / "LICENSE.txt").write_text(credits + "\n", encoding="utf-8")
-        source["transition"] = write_mesh(stage / "region.glb", fine, coarse, credits)
+        source["transition"] = write_mesh(stage / "region.glb", fine, coarse, credits,
+                                          recipe.get("cliffEdgeRiseMetres"), texture)
         comparison = compare_detail(stage, fine.heights, fine.spacing)
         for name, data in (("terrain.source.json", source), ("comparison.json", comparison)):
             (stage / name).write_text(json.dumps(data, indent=2, allow_nan=False) + "\n", encoding="utf-8")

@@ -7,6 +7,8 @@ import numpy as np
 from rasterio.io import MemoryFile
 from rasterio.transform import from_origin
 
+from cliffs import bake_cliffs, refine_cliffs
+
 
 def grid_vertices(field, spacing):
     side = len(field)
@@ -53,7 +55,7 @@ def bridge(inner, outer):
     return np.asarray(triangles, dtype="<u4")
 
 
-def write_mesh(path, fine, coarse, credits):
+def write_mesh(path, fine, coarse, credits, max_rise=None, texture=None):
     radius = len(fine.heights) // 2 * fine.spacing
     half_hole = math.floor(radius / coarse.spacing) + 1
     centre = len(coarse.heights) // 2
@@ -72,11 +74,29 @@ def write_mesh(path, fine, coarse, credits):
     remap = np.cumsum(keep, dtype="<u4") - 1
     info = dict(outerFirst=first, outerLast=last, stripTriangles=len(strip),
                 radiusMetres=half_hole * coarse.spacing, triangles=len(indices))
-    write_glb(path, positions[keep], normals[keep], remap[indices], credits)
+    positions, normals, indices = positions[keep], normals[keep], remap[indices]
+    if max_rise is not None:
+        fine_count = 2 * (len(inner) - 1)**2
+        vertices, directions, triangles = refine_cliffs(
+            positions[:inner.size], normals[:inner.size], indices[:fine_count], max_rise, radius)
+        # New vertices go after the original two grids so strip and outer indices stay valid.
+        triangles = triangles.copy()
+        triangles[triangles >= inner.size] += len(positions) - inner.size
+        positions = np.concatenate((positions, vertices[inner.size:]))
+        normals = np.concatenate((normals, directions[inner.size:]))
+        indices = np.concatenate((triangles, indices[fine_count:]))
+        info.update(cliffEdgeRiseMetres=max_rise, addedTriangles=len(triangles)-fine_count, triangles=len(indices))
+    uv = atlas = None
+    if texture is not None:
+        tile, metadata = texture
+        positions, normals, indices, uv, atlas = bake_cliffs(
+            positions, normals, indices, tile, metadata["repeatMetres"], radius)
+        info["cliffAtlasSide"] = len(atlas)
+    write_glb(path, positions, normals, indices, credits, uv, atlas)
     return info
 
 
-def write_glb(path, positions, normals, indices, credits):
+def write_glb(path, positions, normals, indices, credits, uv=None, atlas=None):
     # The same indexed surface is available for rendering and physical queries.
     views, accessors = [], []
     size = 0
@@ -92,13 +112,34 @@ def write_glb(path, positions, normals, indices, credits):
                     meshes=[dict(primitives=[primitive])], buffers=[dict(byteLength=size)],
                     materials=[dict(pbrMetallicRoughness=dict(metallicFactor=0.0))],
                     bufferViews=views, accessors=accessors)
+    payload = [positions, normals, indices]
+    if atlas is not None:
+        with MemoryFile() as memory:
+            with memory.open(driver="PNG", width=len(atlas), height=len(atlas), count=3, dtype="uint8",
+                             transform=from_origin(0, len(atlas), 1, 1)) as image:
+                image.write(np.moveaxis(atlas, -1, 0))
+            encoded = memory.read()
+        primitive["attributes"]["TEXCOORD_0"] = len(accessors)
+        accessors.append(dict(bufferView=len(views), componentType=5126, type="VEC2", count=len(uv)))
+        views.append(dict(buffer=0, byteOffset=size, byteLength=uv.nbytes))
+        size += uv.nbytes
+        payload.append(uv)
+        document["images"] = [dict(bufferView=len(views), mimeType="image/png")]
+        document["samplers"] = [dict(magFilter=9729, minFilter=9729)]
+        document["textures"] = [dict(sampler=0, source=0)]
+        document["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"] = dict(index=0)
+        views.append(dict(buffer=0, byteOffset=size, byteLength=len(encoded)))
+        padded = encoded + bytes(-len(encoded) % 4)
+        payload.append(np.frombuffer(padded, dtype=np.uint8))
+        size += len(padded)
+        document["buffers"][0]["byteLength"] = size
     header = json.dumps(document, separators=(",", ":")).encode()
     header += b" " * (-len(header) % 4)
     with path.open("xb") as stream:
         stream.write(struct.pack("<4sIIII", b"glTF", 2, 28+len(header)+size, len(header), 0x4E4F534A))
         stream.write(header)
         stream.write(struct.pack("<I4s", size, b"BIN\0"))
-        for array in (positions, normals, indices):
+        for array in payload:
             array.tofile(stream)
 
 

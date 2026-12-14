@@ -7,6 +7,7 @@
 #include "internal/viewport_object_interaction.h"
 #include "internal/world_celestial_light.h"
 #include "internal/world_terrain.h"
+#include "internal/world_terrain_analysis.h"
 #include "internal/world_terrain_cook.h"
 #include "internal/world_terrain_geography.h"
 #include "internal/world_terrain_sampled_heights.h"
@@ -91,7 +92,7 @@ public:
           Rivers(new QCheckBox(QStringLiteral("Carve rivers"), this)), Sculpt(new QComboBox(this)),
           PaintMaterial(new QComboBox(this)), PickHeight(new QPushButton(QStringLiteral("Pick from surface"), this)),
           BrushRadius(new QDoubleSpinBox(this)), BrushHeight(new QDoubleSpinBox(this)),
-          BrushDelta(new QDoubleSpinBox(this)), BrushStrength(new QDoubleSpinBox(this)),
+          BrushDelta(new QDoubleSpinBox(this)), BrushStrength(new QDoubleSpinBox(this)), Rise(new QDoubleSpinBox(this)),
           ShowSlope(new QCheckBox(QStringLiteral("Show slope at cursor"), this)),
           CookedPages(new QCheckBox(QStringLiteral("Show cooked pages"), this)), CookedInfo(new QLabel(this)),
           mForm(new QFormLayout), mPresetRow(new QWidget(this))
@@ -163,6 +164,7 @@ public:
         Sculpt->addItem(QStringLiteral("Raise / Lower"), static_cast<int32>(TerrainBrush::RaiseLower));
         Sculpt->addItem(QStringLiteral("Smooth"), static_cast<int32>(TerrainBrush::Smooth));
         Sculpt->addItem(QStringLiteral("Paint"), static_cast<int32>(TerrainBrush::Paint));
+        Sculpt->addItem(QStringLiteral("Relax steep slopes"), static_cast<int32>(TerrainBrush::RelaxSlope));
         PaintMaterial->setObjectName(QStringLiteral("worldTerrainPaintMaterial"));
         PaintMaterial->addItem(QStringLiteral("Grass"), terrain_palette::GRASS);
         PaintMaterial->addItem(QStringLiteral("Dirt"), terrain_palette::DIRT);
@@ -196,6 +198,11 @@ public:
         mForm->addRow(PickHeight);
         mForm->addRow(QStringLiteral("Height change (m)"), BrushDelta);
         mForm->addRow(QStringLiteral("Strength"), BrushStrength);
+        Rise->setObjectName(QStringLiteral("worldTerrainRise"));
+        Rise->setDecimals(BRUSH_DECIMAL_PLACES);
+        Rise->setRange(MINIMUM_SMOOTH_STRENGTH, MAX_TERRAIN_RISE);
+        Rise->setValue(1);
+        mForm->addRow(QStringLiteral("Rise threshold (m/m)"), Rise);
         ShowSlope->setObjectName(QStringLiteral("worldTerrainShowSlope"));
         mForm->addRow(ShowSlope);
         Status->setObjectName(QStringLiteral("worldTerrainStatus"));
@@ -354,6 +361,7 @@ public:
         mForm->setRowVisible(BrushDelta, brush == TerrainBrush::RaiseLower);
         mForm->setRowVisible(BrushStrength, brush == TerrainBrush::Smooth || brush == TerrainBrush::Paint);
         mForm->setRowVisible(PaintMaterial, brush == TerrainBrush::Paint);
+        mForm->setRowVisible(Rise, brush == TerrainBrush::RelaxSlope);
         mForm->setRowVisible(ShowSlope, brush != TerrainBrush::Off);
         mForm->setRowVisible(Fields.value(QStringLiteral("snowLine")), PaintSurface->isChecked());
         mForm->setRowVisible(Fields.value(QStringLiteral("riverSource")), Rivers->isChecked());
@@ -523,6 +531,8 @@ public:
                 return static_cast<float32>(BrushHeight->value());
             case TerrainBrush::RaiseLower:
                 return static_cast<float32>(BrushDelta->value());
+            case TerrainBrush::RelaxSlope:
+                return static_cast<float32>(Rise->value());
             case TerrainBrush::Paint:
             case TerrainBrush::Smooth:
                 return static_cast<float32>(BrushStrength->value());
@@ -560,6 +570,7 @@ public:
         BrushRadius->setEnabled(isPending == false);
         BrushHeight->setEnabled(isPending == false);
         BrushDelta->setEnabled(isPending == false);
+        Rise->setEnabled(isPending == false);
         BrushStrength->setEnabled(isPending == false);
         PaintMaterial->setEnabled(isPending == false);
         PickHeight->setEnabled(isPending == false);
@@ -645,6 +656,7 @@ public:
     QDoubleSpinBox* BrushHeight;
     QDoubleSpinBox* BrushDelta;
     QDoubleSpinBox* BrushStrength;
+    QDoubleSpinBox* Rise;
     QCheckBox* ShowSlope;
     QCheckBox* CookedPages;
     QLabel* CookedInfo;
@@ -842,6 +854,11 @@ void WorldWorkspace::initializeTerrainAuthoring()
                 panel->Status->setText(QStringLiteral(
                     "Drag to paint the selected material. Release keeps the stroke without changing height."));
                 break;
+            case TerrainBrush::RelaxSlope:
+                panel->Status->setText(QStringLiteral(
+                    "Drag to redistribute excess rise between adjacent samples. "
+                    "Use a radius that covers both samples. Release keeps one pass. Undo restores the heights."));
+                break;
             case TerrainBrush::Smooth:
                 panel->Status->setText(
                     QStringLiteral("Drag to blend the terrain toward nearby heights. Release keeps the stroke."));
@@ -860,6 +877,7 @@ void WorldWorkspace::initializeTerrainAuthoring()
     connect(panel->PaintMaterial, &QComboBox::currentIndexChanged, this, cancelBrushGesture);
     connect(panel->BrushHeight, &QDoubleSpinBox::valueChanged, this, cancelBrushGesture);
     connect(panel->BrushDelta, &QDoubleSpinBox::valueChanged, this, cancelBrushGesture);
+    connect(panel->Rise, &QDoubleSpinBox::valueChanged, this, cancelBrushGesture);
     connect(panel->BrushStrength, &QDoubleSpinBox::valueChanged, this, cancelBrushGesture);
     connect(panel->Preset, &QComboBox::currentIndexChanged, this, changeSource);
     connect(panel->Randomize, &QPushButton::clicked, this, [panel, changeSource]() {
@@ -935,6 +953,11 @@ void WorldWorkspace::initializeTerrainAuthoring()
     mEntityMenu->addSeparator();
     mEntityMenu->addAction(&Render_->GetViewport().GetAddTerrainAction());
     mEntityMenu->addAction(&Render_->GetViewport().GetEditTerrainAction());
+    QAction* analysis = mEntityMenu->addAction(QStringLiteral("Analyze terrain mesh…"));
+    analysis->setObjectName(QStringLiteral("worldAnalyzeTerrain"));
+    connect(analysis, &QAction::triggered, this, [this]() {
+        ShowTerrainAnalysis(this, Scene_->PreviewScene(), Selected_);
+    });
     connect(Render_, &RenderPanel::Loaded, this, &WorldWorkspace::terrainBoundLoaded);
     connect(&Render_->Preview(), &RenderPreview::FrameReady, this, [this, panel]() {
         if (panel->Stage == WorldTerrainPanel::Request::DrawingWorld &&
