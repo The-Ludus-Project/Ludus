@@ -247,6 +247,7 @@ for content changes. Module/sample/tool READMEs link to these owners.
 - [ADR 0027: Ludus Shading Language as a front end that emits Slang](decisions/0027-ludus-shading-language.md)
 - [ADR 0028: Hosted World presentation with bounded render snapshots](decisions/0028-hosted-world-presentation.md)
 - [ADR 0029: Publish prebuilt SDKs for promoted main commits](decisions/0029-prebuilt-sdks-for-main.md)
+- [ADR 0030: Share atmospheric lighting in the default raster renderer](decisions/0030-atmospheric-lighting.md)
 
 ## Research and reviews
 

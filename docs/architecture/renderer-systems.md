@@ -2832,6 +2832,10 @@ and precomputed transfer.
 
 ## Clear-sky atmosphere design
 
+[ADR 0030](../decisions/0030-atmospheric-lighting.md) proposes sharing filtered
+sky lighting, caching directional visibility and resolving aerial perspective
+from a volume. The implementation below supplies the comparison baseline.
+
 Add an **Atmosphere** entity to the World to render a spherical Earth-like sky
 lit by an authored distant Sun. The first viewport milestone covers a clear
 sky, a resolved solar disk, sunsets and the sunlit portion of twilight for
