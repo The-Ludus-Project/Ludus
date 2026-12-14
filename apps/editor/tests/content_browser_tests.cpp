@@ -1896,8 +1896,8 @@ TEST_CASE("MainWindow reimport exposes saved loop rejection and opens the repair
             }
         }
     }
-    CHECK(audioFields.value(QStringLiteral("Source IDs (comma separated)")) == QStringLiteral("source/hit"));
-    CHECK(audioFields.value(QStringLiteral("Loop begin source frame")) == QStringLiteral("10"));
-    CHECK(audioFields.value(QStringLiteral("Loop end source frame")) == QStringLiteral("400"));
+    CHECK(audioFields.value(QStringLiteral("Source IDs")) == QStringLiteral("source/hit"));
+    CHECK(audioFields.value(QStringLiteral("Loop begin frame")) == QStringLiteral("10"));
+    CHECK(audioFields.value(QStringLiteral("Loop end frame")) == QStringLiteral("400"));
 }
 #endif

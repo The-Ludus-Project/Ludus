@@ -1,6 +1,10 @@
 #include "internal/audio_workspace.h"
+#include "design_tokens.h"
 #include "internal/editor_files.h"
+#include "internal/flow_layout.h"
 #include "internal/item_selection.h"
+#include "internal/settings_page.h"
+#include "internal/state_view.h"
 
 #include <ludus/audio/audio_types.h>
 #include <ludus/audio/content/definitions.h>
@@ -21,9 +25,14 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
+#include <QResizeEvent>
+#include <QScrollArea>
 #include <QSpinBox>
+#include <QSplitter>
+#include <QStackedWidget>
 #include <QVBoxLayout>
 #include <QVariant>
+#include <algorithm>
 #include <initializer_list>
 
 namespace ludus::editor
@@ -31,8 +40,47 @@ namespace ludus::editor
 using namespace foundation;
 namespace
 {
-/// Decimal places the gain field shows; gain is a linear factor in [0, 1].
+/// Decimal places the gain field accepts; gain is a linear factor in [0, 1].
 constexpr int32 GAIN_DECIMALS = 4;
+/// Decimal places the gain field always shows. Further places appear only when the value has them, so 1 reads "1.00"
+/// and 0.8512 keeps its four places.
+constexpr int32 GAIN_DISPLAYED_DECIMALS = 2;
+/// The narrowest the resource list shrinks to beside the form, in average characters of the font.
+constexpr int32 LIST_MINIMUM_CHARACTERS = 20;
+/// How wide the list starts beside the form, in average characters of the font: room for an ID such as
+/// "sound/footstep-grass" without shortening it. The form keeps the rest.
+constexpr int32 LIST_PREFERRED_CHARACTERS = 34;
+/// The most of the splitter's width the list starts with, as a share, so a narrow window still leaves the form room.
+constexpr int32 LIST_MAXIMUM_SHARE = 2;
+constexpr int32 LIST_SHARE_TOTAL = 5;
+/// Shares of the splitter's height the list and the form start with when stacked.
+constexpr int32 STACKED_LIST_SHARE = 2;
+constexpr int32 STACKED_DETAIL_SHARE = 3;
+/// The pages of the detail stack.
+constexpr int32 EMPTY_PAGE = 0;
+constexpr int32 FORM_PAGE = 1;
+/// A gain field that drops trailing zeros beyond GAIN_DISPLAYED_DECIMALS from what it shows. Only the text changes: the
+/// value keeps GAIN_DECIMALS places, and typing any of them is still accepted.
+class GainSpinBox final : public QDoubleSpinBox
+{
+public:
+    using QDoubleSpinBox::QDoubleSpinBox;
+    [[nodiscard]] QString textFromValue(double value) const override
+    {
+        QString text = locale().toString(value, 'f', decimals());
+        const qsizetype pointIndex = text.indexOf(locale().decimalPoint());
+        if (pointIndex < 0)
+        {
+            return text;
+        }
+        const qsizetype shortest = pointIndex + 1 + GAIN_DISPLAYED_DECIMALS;
+        while (text.size() > shortest && text.endsWith(QLatin1Char('0')) == true)
+        {
+            text.chop(1);
+        }
+        return text;
+    }
+};
 /// Largest attenuation distance the spatial fields accept, in world units.
 constexpr float64 MAXIMUM_DISTANCE_INPUT = 1e9;
 class Wave final : public QWidget
@@ -113,12 +161,71 @@ QString Name(std::string_view value)
 AudioWorkspace::AudioWorkspace(QWidget* parent) : QWidget(parent)
 {
     auto* layout = new QVBoxLayout(this);
-    List_ = new QListWidget(this);
+    layout->setContentsMargins(design::SPACING_MEDIUM,
+                               design::SPACING_MEDIUM,
+                               design::SPACING_MEDIUM,
+                               design::SPACING_MEDIUM);
+    layout->setSpacing(design::SPACING_SMALL);
+    // The commands wrap onto a second row in a narrow window instead of widening the whole tab.
+    QWidget* actionRow = new QWidget(this);
+    FlowLayout* actions = new FlowLayout(actionRow, design::SPACING_SMALL);
+    actions->setContentsMargins(0, 0, 0, 0);
+    layout->addWidget(actionRow);
+    // The list takes the tab's height beside the form, so more than a handful of resources show at once; a narrow
+    // window stacks them (see arrangeSplitter).
+    mSplitter = new QSplitter(Qt::Horizontal, this);
+    mSplitter->setObjectName(QStringLiteral("audio-splitter"));
+    mSplitter->setChildrenCollapsible(false);
+    layout->addWidget(mSplitter, 1);
+    List_ = new QListWidget(mSplitter);
     ConfigureItemSelection(*List_);
     List_->setObjectName(QStringLiteral("audio-resources"));
-    layout->addWidget(List_);
-    auto* actions = new QHBoxLayout;
-    layout->addLayout(actions);
+    List_->setMinimumWidth(fontMetrics().averageCharWidth() * LIST_MINIMUM_CHARACTERS);
+    // An ID too long for the list shortens in the middle, keeping its kind and its name, and shows whole in its
+    // tooltip.
+    List_->setTextElideMode(Qt::ElideMiddle);
+    List_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    mDetail = new QStackedWidget(mSplitter);
+    mDetail->setObjectName(QStringLiteral("audio-detail"));
+    mSplitter->addWidget(List_);
+    mSplitter->addWidget(mDetail);
+    // With nothing open the form would be a column of blank fields, so a state view takes its place and says what
+    // to do (the same pattern as the Scripts tab with no script).
+    QWidget* emptyPage = new QWidget(mDetail);
+    emptyPage->setObjectName(QStringLiteral("audio-empty-page"));
+    QVBoxLayout* emptyPageLayout = new QVBoxLayout(emptyPage);
+    emptyPageLayout->setContentsMargins(design::SPACING_SMALL,
+                                        design::SPACING_EXTRA_LARGE,
+                                        design::SPACING_SMALL,
+                                        design::SPACING_SMALL);
+    mEmptyState = new StateView(emptyPage);
+    mEmptyState->setObjectName(QStringLiteral("audio-empty-state"));
+    // In a row, not aligned, so the wrapped text gets the height it needs at the pane's width.
+    QHBoxLayout* emptyStateRow = new QHBoxLayout;
+    emptyStateRow->addStretch();
+    emptyStateRow->addWidget(mEmptyState, 1);
+    emptyStateRow->addStretch();
+    emptyPageLayout->addLayout(emptyStateRow);
+    emptyPageLayout->addStretch();
+    mDetail->insertWidget(EMPTY_PAGE, emptyPage);
+    // The form scrolls on its own, so a short window never pushes the list or the commands out of view.
+    QScrollArea* formScroll = new QScrollArea(mDetail);
+    formScroll->setObjectName(QStringLiteral("audio-form-scroll"));
+    formScroll->setWidgetResizable(true);
+    formScroll->setFrameShape(QFrame::NoFrame);
+    QWidget* formPage = new QWidget(formScroll);
+    QHBoxLayout* formPageLayout = new QHBoxLayout(formPage);
+    formPageLayout->setContentsMargins(design::SPACING_SMALL, 0, design::SPACING_SMALL, design::SPACING_SMALL);
+    // The labels share one column and the fields take the rest of the pane's width, up to a readable maximum.
+    SettingsColumn* column = new SettingsColumn(formPage);
+    column->setObjectName(QStringLiteral("audio-form-column"));
+    formPageLayout->addWidget(column, 1);
+    formPageLayout->addStretch();
+    QVBoxLayout* columnLayout = new QVBoxLayout(column);
+    columnLayout->setContentsMargins(0, 0, 0, 0);
+    columnLayout->setSpacing(design::SPACING_SMALL);
+    formScroll->setWidget(formPage);
+    mDetail->insertWidget(FORM_PAGE, formScroll);
     const auto button = [&](const QString& name, auto action) {
         auto* b = new QPushButton(name, this);
         actions->addWidget(b);
@@ -135,20 +242,22 @@ AudioWorkspace::AudioWorkspace(QWidget* parent) : QWidget(parent)
         }
     });
     auto* form = new QFormLayout;
-    layout->addLayout(form);
+    columnLayout->addLayout(form);
     mId = new QLineEdit(this);
     mId->setReadOnly(true);
     mId->setObjectName(QStringLiteral("audio-id"));
     mBus = new QLineEdit(this);
+    mBus->setObjectName(QStringLiteral("audio-bus"));
     mGroup = new QLineEdit(this);
     mSources = new QLineEdit(this);
+    mSources->setObjectName(QStringLiteral("audio-sources"));
     mLoopBegin = new QLineEdit(this);
     mLoopEnd = new QLineEdit(this);
     mPriority = new QSpinBox(this);
     mPriority->setRange(audio::PRIORITY_MIN, audio::PRIORITY_MAX);
     mCooldown = new QSpinBox(this);
     mCooldown->setRange(0, static_cast<int32>(audio::content::MAX_COOLDOWN_MILLISECONDS));
-    mGain = new QDoubleSpinBox(this);
+    mGain = new GainSpinBox(this);
     mGain->setObjectName(QStringLiteral("audio-gain"));
     mGain->setRange(0, 1);
     mGain->setDecimals(GAIN_DECIMALS);
@@ -164,7 +273,9 @@ AudioWorkspace::AudioWorkspace(QWidget* parent) : QWidget(parent)
     form->addRow(QStringLiteral("Resource ID"), mId);
     form->addRow(QStringLiteral("Bus"), mBus);
     form->addRow(QStringLiteral("Group"), mGroup);
-    form->addRow(QStringLiteral("Source IDs (comma separated)"), mSources);
+    mSources->setPlaceholderText(QStringLiteral("Comma separated, such as source/a, source/b"));
+    mSources->setToolTip(QStringLiteral("Resource IDs of the imported audio sources, separated by commas."));
+    form->addRow(QStringLiteral("Source IDs"), mSources);
     form->addRow(QStringLiteral("Priority"), mPriority);
     form->addRow(QStringLiteral("Gain"), mGain);
     form->addRow(QStringLiteral("Rate"), mRate);
@@ -172,16 +283,19 @@ AudioWorkspace::AudioWorkspace(QWidget* parent) : QWidget(parent)
     form->addRow(QStringLiteral("Minimum distance"), mMinimumDistance);
     form->addRow(QStringLiteral("Maximum distance"), mMaximumDistance);
     form->addRow(QStringLiteral("Loop"), mLoop);
-    form->addRow(QStringLiteral("Loop begin source frame"), mLoopBegin);
-    form->addRow(QStringLiteral("Loop end source frame"), mLoopEnd);
+    mLoopBegin->setToolTip(QStringLiteral("Source frame where the loop begins."));
+    mLoopEnd->setToolTip(QStringLiteral("Source frame where the loop ends."));
+    form->addRow(QStringLiteral("Loop begin frame"), mLoopBegin);
+    form->addRow(QStringLiteral("Loop end frame"), mLoopEnd);
     form->addRow(QStringLiteral("Cooldown ms"), mCooldown);
     form->addRow(QStringLiteral("Suppress while active"), mSuppress);
+    column->ShareLabelColumn(*form);
     Wave_ = new Wave(this);
     static_cast<Wave*>(Wave_)->Begin = mLoopBegin;
     static_cast<Wave*>(Wave_)->End = mLoopEnd;
-    layout->addWidget(Wave_);
+    columnLayout->addWidget(Wave_);
     auto* playback = new QHBoxLayout;
-    layout->addLayout(playback);
+    columnLayout->addLayout(playback);
     auto* play = new QPushButton(QStringLiteral("Play draft"), this);
     auto* stop = new QPushButton(QStringLiteral("Stop"), this);
 #if defined(Q_OS_WASM)
@@ -192,6 +306,8 @@ AudioWorkspace::AudioWorkspace(QWidget* parent) : QWidget(parent)
 #endif
     playback->addWidget(play);
     playback->addWidget(stop);
+    playback->addStretch();
+    columnLayout->addStretch();
     Message_ = new QLabel(QStringLiteral("Open a project to browse its content/catalog.json."), this);
     Message_->setWordWrap(true);
     layout->addWidget(Message_);
@@ -225,6 +341,7 @@ AudioWorkspace::AudioWorkspace(QWidget* parent) : QWidget(parent)
         }
     });
     connect(List_, &QListWidget::itemActivated, this, [this]() { Open(); });
+    connect(List_, &QListWidget::currentItemChanged, this, [this]() { refreshDetail(); });
     connect(play, &QPushButton::clicked, this, [this]() { Play(); });
     connect(stop, &QPushButton::clicked, Preview_, &AudioPreview::Stop);
     for (QLineEdit* edit : {mBus, mGroup, mSources, mLoopBegin, mLoopEnd})
@@ -271,6 +388,7 @@ void AudioWorkspace::Reload()
     if (Root_.isEmpty())
     {
         Message_->setText(QStringLiteral("Open a project to browse audio content."));
+        refreshDetail();
         return;
     }
     ludus::content::Bytes bytes;
@@ -281,11 +399,13 @@ void AudioWorkspace::Reload()
     {
         Message_->setText(
             QStringLiteral("Content catalog missing or invalid. Import creates a new catalog only when none exists."));
+        refreshDetail();
         return;
     }
     for (const auto& item : Catalog_.Entries())
     {
-        List_->addItem(Name(item.Id.View()));
+        QListWidgetItem* row = new QListWidgetItem(Name(item.Id.View()), List_);
+        row->setToolTip(row->text());
     }
     Message_->setText(QStringLiteral("Activate a sound or music resource to edit."));
     if (HasDocument_)
@@ -301,6 +421,8 @@ void AudioWorkspace::Reload()
             }
         }
     }
+    // The form or the empty state that matches what is open and listed, also when the open resource is gone.
+    refreshDetail();
 }
 void AudioWorkspace::RefreshCatalog()
 {
@@ -443,7 +565,76 @@ void AudioWorkspace::Render()
         spin->setProperty("displayedValue", spin->value());
     }
     Rendering_ = false;
+    refreshDetail();
     Q_EMIT DocumentChanged();
+}
+void AudioWorkspace::refreshDetail()
+{
+    const bool hasForm = HasDocument_ == true;
+    mDetail->setCurrentIndex(hasForm == true ? FORM_PAGE : EMPTY_PAGE);
+    // The open resource reads bold in the list, so it is told apart from a row that is only selected or has focus.
+    const QString openId = hasForm == true ? Name(IsMusic_ ? Music_.Id.View() : Sound_.Id.View()) : QString();
+    for (int row = 0; row < List_->count(); ++row)
+    {
+        QListWidgetItem* item = List_->item(row);
+        const bool isOpen = hasForm == true && item->text() == openId;
+        if (item->font().bold() != isOpen)
+        {
+            QFont font = item->font();
+            font.setBold(isOpen);
+            item->setFont(font);
+        }
+    }
+    if (hasForm == true)
+    {
+        return;
+    }
+    StateViewContent content;
+    content.Icon = EditorIcon::Audio;
+    if (Root_.isEmpty() == true)
+    {
+        content.Message = QStringLiteral("No project is open");
+        content.Cause = QStringLiteral("Open a project to browse and edit its sounds and music.");
+    }
+    else if (List_->count() == 0)
+    {
+        content.Message = QStringLiteral("No audio in this project yet");
+        content.Cause = QStringLiteral("Import audio, then create a sound or music resource from it.");
+    }
+    else
+    {
+        content.Message = QStringLiteral("No sound or music selected");
+        content.Cause =
+            QStringLiteral("Select a sound or music resource and press Enter, or double-click it, to edit it here.");
+    }
+    mEmptyState->SetContent(content);
+}
+void AudioWorkspace::arrangeSplitter()
+{
+    const bool isSideBySide = width() >= fontMetrics().averageCharWidth() * AUDIO_SIDE_BY_SIDE_MINIMUM_CHARACTERS;
+    const Qt::Orientation orientation = isSideBySide == true ? Qt::Horizontal : Qt::Vertical;
+    if (mSplitter->orientation() == orientation && mAreSplitterSizesSet == true)
+    {
+        return;
+    }
+    mSplitter->setOrientation(orientation);
+    // The list and the form start in these shares of the splitter's length; dragging the handle replaces them.
+    const int32 extent = isSideBySide == true ? mSplitter->width() : mSplitter->height();
+    if (extent <= 0)
+    {
+        return;
+    }
+    const int32 listExtent = isSideBySide == true
+                                 ? std::min(fontMetrics().averageCharWidth() * LIST_PREFERRED_CHARACTERS,
+                                            extent * LIST_MAXIMUM_SHARE / LIST_SHARE_TOTAL)
+                                 : extent * STACKED_LIST_SHARE / (STACKED_LIST_SHARE + STACKED_DETAIL_SHARE);
+    mSplitter->setSizes({listExtent, extent - listExtent});
+    mAreSplitterSizesSet = true;
+}
+void AudioWorkspace::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    arrangeSplitter();
 }
 void AudioWorkspace::Edit()
 {
