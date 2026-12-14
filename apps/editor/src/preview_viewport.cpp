@@ -54,6 +54,8 @@
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QStandardPaths>
+#include <QStringList>
+#include <QStringView>
 #include <QStyle>
 #include <QTimer>
 #include <QToolBar>
@@ -150,6 +152,36 @@ InsertCommand(QToolBar& inoutControls, QAction* beforeOrNull, QAction& inoutActi
     // Toolbar buttons take no keyboard focus by default; the viewport's commands stay reachable with Tab.
     button->setFocusPolicy(Qt::TabFocus);
     return *button;
+}
+/// What the Rendering menu holds; its tooltip adds which of its switches are on, since they are not on the row.
+constexpr QStringView RENDERING_MENU_TOOLTIP =
+    u"Exposure, Work Light, trial renderer features and Force raster. A tick marks each switch that is on.";
+/// Keeps the Rendering command's tooltip naming the switches in @p menu that are on.
+void RefreshRenderingSummary(QAction& inoutRendering, const QMenu& menu)
+{
+    QStringList enabled;
+    for (const QAction* action : menu.actions())
+    {
+        if (action->isCheckable() == true && action->isChecked() == true && action->isVisible() == true)
+        {
+            enabled.append(action->text());
+        }
+    }
+    const QString summary = RENDERING_MENU_TOOLTIP.toString();
+    inoutRendering.setToolTip(enabled.isEmpty() == true
+                                  ? summary
+                                  : QStringLiteral("%1
+On: %2.").arg(summary, enabled.join(QStringLiteral(", "))));
+}
+/// Adds @p inoutSwitch to the Rendering menu before @p beforeOrNull and keeps the Rendering tooltip's summary in
+/// step with its state.
+void AddRenderingSwitch(QAction& inoutRendering, QMenu& inoutMenu, QAction* beforeOrNull, QAction& inoutSwitch)
+{
+    inoutMenu.insertAction(beforeOrNull, &inoutSwitch);
+    QObject::connect(&inoutSwitch, &QAction::changed, &inoutRendering, [&inoutRendering, &inoutMenu]() {
+        RefreshRenderingSummary(inoutRendering, inoutMenu);
+    });
+    RefreshRenderingSummary(inoutRendering, inoutMenu);
 }
 /// Places every presentation widget (message and grid, render surface, readback canvas, graph
 /// view or browser proxy) on the frame of the current size preset, centred in the layout's area.
@@ -930,8 +962,13 @@ struct PreviewViewport::State final
     /// Anchors the editing group so mode commands such as Edit Terrain sit beside the object tool
     /// rather than at the overflow end of the row.
     QAction* FrameAllActionOrNull = nullptr;
-    /// First command of the display group; a graph's Exposure control joins the group before it.
-    QAction* DisplayGroupActionOrNull = nullptr;
+    /// Separator that opens the display group; the window's Focus Viewport command sits before it, beside
+    /// Frame all, so it is among the last commands to move behind the overflow chevron.
+    QAction* DisplayGroupSeparatorOrNull = nullptr;
+    /// The Rendering menu's toolbar command and the separator above Force raster in its menu; a project graph's
+    /// display settings and trial features join the menu above that separator (UseProjectGraph).
+    QAction* RenderingActionOrNull = nullptr;
+    QAction* RenderingFallbackSeparatorOrNull = nullptr;
     /// View menu action that stores the current view as the start view; created with the controls.
     QAction* StartViewSaveActionOrNull = nullptr;
     QAction* AddTerrainActionOrNull = nullptr;
@@ -2400,18 +2437,31 @@ PreviewViewport::PreviewViewport(RenderPreview* preview,
     frameAllButton.setToolButtonStyle(Qt::ToolButtonIconOnly);
     mState->FrameAllActionOrNull = frameAll;
     connect(frameAll, &QAction::triggered, preview, &RenderPreview::FrameAll);
-    controls->addSeparator();
+    mState->DisplayGroupSeparatorOrNull = controls->addSeparator();
+    // Renderer choices and trial features share one labelled Rendering menu rather than a run of switches on the
+    // row, so the row keeps what is used while editing (what the viewport shows, its size and projection, the object
+    // tool, framing) and does not compete with the picture. Each switch keeps its own action, tick and tooltip in
+    // the menu, and the Rendering tooltip names the switches that are on.
+    QMenu* renderingMenu = new QMenu(this);
+    renderingMenu->setObjectName(QStringLiteral("viewportRenderingMenu"));
+    renderingMenu->setProperty(MENU_STATE_COLUMN_PROPERTY, true);
+    renderingMenu->setToolTipsVisible(true);
+    QAction* rendering = new QAction(QStringLiteral("Rendering"), this);
+    rendering->setObjectName(QStringLiteral("viewportRenderingAction"));
+    rendering->setMenu(renderingMenu);
+    QToolButton& renderingButton = InsertCommand(*controls, nullptr, *rendering, QStringLiteral("viewportRendering"));
+    renderingButton.setPopupMode(QToolButton::InstantPopup);
+    renderingButton.setAccessibleName(QStringLiteral("Rendering settings"));
+    mState->RenderingActionOrNull = rendering;
     QAction* forceRaster = new QAction(QStringLiteral("Force raster"), this);
+    forceRaster->setObjectName(QStringLiteral("viewportForceRasterAction"));
     forceRaster->setCheckable(true);
     forceRaster->setChecked(preview->ShouldForceRaster());
     forceRaster->setToolTip(QStringLiteral("Draw the engine's default raster render graph instead of the selected "
                                            "one. Unchecked draws the selected render graph, using raster only when "
                                            "this GPU and API lack the raytracing it needs."));
-    QToolButton& forceRasterButton =
-        InsertCommand(*controls, nullptr, *forceRaster, QStringLiteral("viewportForceRaster"));
-    forceRasterButton.setProperty("visualRole", QStringLiteral("toggle"));
-    forceRasterButton.setAccessibleName(QStringLiteral("Force raster renderer"));
-    mState->DisplayGroupActionOrNull = forceRaster;
+    mState->RenderingFallbackSeparatorOrNull = renderingMenu->addSeparator();
+    AddRenderingSwitch(*rendering, *renderingMenu, nullptr, *forceRaster);
     connect(forceRaster, &QAction::toggled, preview, &RenderPreview::SetForceRaster);
     connect(preview, &RenderPreview::RendererPreferenceChanged, forceRaster, [forceRaster](bool shouldForceRaster) {
         const QSignalBlocker blocker(forceRaster);
@@ -2779,37 +2829,19 @@ void PreviewViewport::UseProjectGraph(RendererWorkspace& inoutWorkspace)
     });
     const WorldGraphControls graphControls = mState->GraphViewOrNull->TakeControls(this, *Preview_);
     mState->ControlsOrNull->insertWidget(mState->ControlsOrNull->actions().value(0), graphControls.OutputOrNull);
-    // Exposure adjusts the display, so it leads that group and overflows before the output choice.
-    QToolButton& exposureButton = InsertCommand(*mState->ControlsOrNull,
-                                                mState->DisplayGroupActionOrNull,
-                                                *graphControls.ExposureOrNull,
-                                                QStringLiteral("viewportExposure"));
-    exposureButton.setPopupMode(QToolButton::InstantPopup);
-    exposureButton.setAccessibleName(QStringLiteral("Exposure compensation"));
-    QToolButton& workLightButton = InsertCommand(*mState->ControlsOrNull,
-                                                 mState->DisplayGroupActionOrNull,
-                                                 *graphControls.WorkLightOrNull,
-                                                 QStringLiteral("viewportWorkLight"));
-    workLightButton.setProperty("visualRole", QStringLiteral("toggle"));
-    workLightButton.setAccessibleName(QStringLiteral("Work Light"));
-    QToolButton& dynamicGiButton = InsertCommand(*mState->ControlsOrNull,
-                                                 mState->DisplayGroupActionOrNull,
-                                                 *graphControls.DynamicGiOrNull,
-                                                 QStringLiteral("viewportDynamicGi"));
-    dynamicGiButton.setProperty("visualRole", QStringLiteral("toggle"));
-    dynamicGiButton.setAccessibleName(QStringLiteral("DDGI trial"));
-    QToolButton& clearGlassButton = InsertCommand(*mState->ControlsOrNull,
-                                                  mState->DisplayGroupActionOrNull,
-                                                  *graphControls.ClearGlassOrNull,
-                                                  QStringLiteral("viewportClearGlass"));
-    clearGlassButton.setProperty("visualRole", QStringLiteral("toggle"));
-    clearGlassButton.setAccessibleName(QStringLiteral("Glass refraction trial"));
-    QToolButton& screenSpaceGiButton = InsertCommand(*mState->ControlsOrNull,
-                                                     mState->DisplayGroupActionOrNull,
-                                                     *graphControls.ScreenSpaceGiOrNull,
-                                                     QStringLiteral("viewportScreenSpaceGi"));
-    screenSpaceGiButton.setProperty("visualRole", QStringLiteral("toggle"));
-    screenSpaceGiButton.setAccessibleName(QStringLiteral("Screen-space GI trial"));
+    // The graph's display settings lead the Rendering menu: Exposure (a submenu with its modes and compensation)
+    // and the Work Light switch. The trial features follow under their own heading, then Force raster.
+    QAction& rendering = *mState->RenderingActionOrNull;
+    QMenu* renderingMenu = rendering.menu<QMenu*>();
+    LUDUS_REQUIRE(renderingMenu != nullptr);
+    QAction* fallback = mState->RenderingFallbackSeparatorOrNull;
+    renderingMenu->insertAction(fallback, graphControls.ExposureOrNull);
+    AddRenderingSwitch(rendering, *renderingMenu, fallback, *graphControls.WorkLightOrNull);
+    QAction* trials = renderingMenu->insertSection(fallback, QStringLiteral("Trial features"));
+    trials->setObjectName(QStringLiteral("viewportRenderingTrials"));
+    AddRenderingSwitch(rendering, *renderingMenu, fallback, *graphControls.ScreenSpaceGiOrNull);
+    AddRenderingSwitch(rendering, *renderingMenu, fallback, *graphControls.DynamicGiOrNull);
+    AddRenderingSwitch(rendering, *renderingMenu, fallback, *graphControls.ClearGlassOrNull);
     // Tab follows the toolbar left to right: the graph controls take their places in it, though they
     // are created after the rest.
     QWidget* previousInTabOrder = this;
@@ -2821,9 +2853,6 @@ void PreviewViewport::UseProjectGraph(RendererWorkspace& inoutWorkspace)
             previousInTabOrder = control;
         }
     }
-    QWidget::setTabOrder(mState->ControlsOrNull->widgetForAction(mState->FrameAllActionOrNull), &exposureButton);
-    QWidget::setTabOrder(&exposureButton, &workLightButton);
-    QWidget::setTabOrder(&workLightButton, &clearGlassButton);
     SetControlVisible(*mState->ControlsOrNull, findChild<QComboBox*>(QStringLiteral("viewportShading")), false);
     SetControlVisible(*mState->ControlsOrNull, findChild<QToolButton*>(QStringLiteral("viewportLiveShaders")), false);
     QAction* statistics = findChild<QAction*>(QStringLiteral("viewportStatisticsAction"));
@@ -3401,6 +3430,22 @@ bool PreviewViewport::pickRayPathPixel(QPointF globalPosition)
     static_cast<void>(globalPosition);
     return false;
 #endif
+}
+void PreviewViewport::SetFocusViewportAction(QAction& inoutAction)
+{
+    LUDUS_REQUIRE(mState->ControlsOrNull != nullptr && mState->DisplayGroupSeparatorOrNull != nullptr);
+    if (inoutAction.icon().isNull() == true)
+    {
+        inoutAction.setIcon(GetEditorIcon(EditorIcon::Maximize));
+    }
+    // Beside Frame all, before the display group, so it stays on the row until the row is very narrow; the overflow
+    // menu names it with its shortcut when it does move.
+    QToolButton& button = InsertCommand(*mState->ControlsOrNull,
+                                        mState->DisplayGroupSeparatorOrNull,
+                                        inoutAction,
+                                        QStringLiteral("viewportFocus"));
+    button.setToolButtonStyle(Qt::ToolButtonIconOnly);
+    button.setAccessibleName(QStringLiteral("Focus viewport"));
 }
 QAction& PreviewViewport::GetStartViewSaveAction() noexcept
 {

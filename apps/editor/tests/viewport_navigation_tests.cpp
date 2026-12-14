@@ -1598,15 +1598,18 @@ TEST_CASE("Force raster is a saved local viewport preference", "[editor][viewpor
 {
     RenderPreview preview;
     PreviewViewport viewport(&preview);
-    QToolButton* buttonOrNull = viewport.findChild<QToolButton*>(QStringLiteral("viewportForceRaster"));
+    QAction* buttonOrNull = viewport.findChild<QAction*>(QStringLiteral("viewportForceRasterAction"));
     REQUIRE(buttonOrNull != nullptr);
-    // A mode switch, so the style fills it with the accent while it is on (a bare edge was easy to miss).
-    CHECK(buttonOrNull->property("visualRole").toString() == QStringLiteral("toggle"));
+    // A renderer switch in the Rendering menu, whose state column shows its tick.
+    CHECK(buttonOrNull->isCheckable() == true);
+    const QMenu* renderingOrNull = viewport.findChild<QMenu*>(QStringLiteral("viewportRenderingMenu"));
+    REQUIRE(renderingOrNull != nullptr);
+    CHECK(renderingOrNull->actions().contains(buttonOrNull) == true);
     QToolButton* statisticsOrNull = viewport.findChild<QToolButton*>(QStringLiteral("viewportStatistics"));
     REQUIRE(statisticsOrNull != nullptr);
     CHECK(statisticsOrNull->property("visualRole").toString() == QStringLiteral("toggle"));
     CHECK(preview.ShouldForceRaster() == false);
-    buttonOrNull->click();
+    buttonOrNull->trigger();
     CHECK(preview.ShouldForceRaster() == true);
     CHECK(preview.Navigation().value(QStringLiteral("forceRaster")).toBool() == true);
     RenderPreview restored;
@@ -1621,7 +1624,7 @@ TEST_CASE("A slow viewport offers Force raster and changes nothing when declined
 {
     RenderPreview preview;
     PreviewViewport viewport(&preview);
-    QToolButton* forceRasterOrNull = viewport.findChild<QToolButton*>(QStringLiteral("viewportForceRaster"));
+    QAction* forceRasterOrNull = viewport.findChild<QAction*>(QStringLiteral("viewportForceRasterAction"));
     REQUIRE(forceRasterOrNull != nullptr);
     constexpr float64 FRAME_MILLISECONDS = 2894.8;
 

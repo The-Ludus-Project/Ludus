@@ -288,6 +288,9 @@ public:
     /// were in place when the chrome was hidden. Visibility each control derives from the
     /// document (import preview, Play, scene cancellation) is unaffected.
     void SetChromeVisible(bool isVisible);
+    /// Put the window's Focus Viewport command on the controls of both World viewports (rendered and scene view);
+    /// see PreviewViewport::SetFocusViewportAction. Call once; GUI thread only.
+    void SetFocusViewportAction(QAction& inoutAction);
     /// False while SetChromeVisible(false) is in effect.
     [[nodiscard]] bool IsChromeVisible() const noexcept
     {

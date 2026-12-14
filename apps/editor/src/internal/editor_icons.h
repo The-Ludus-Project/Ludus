@@ -81,10 +81,12 @@ enum class EditorIcon : foundation::uint8
     Camera,
     Player,
     Hidden,
+    /// Focus Viewport: maximize the viewport, hiding the panels around it.
+    Maximize,
 };
 
 /// Number of icons in EditorIcon.
-inline constexpr foundation::usize EDITOR_ICON_COUNT = 58;
+inline constexpr foundation::usize EDITOR_ICON_COUNT = 59;
 
 /// Side of the grid every icon is drawn on, in SVG units.
 inline constexpr qreal EDITOR_ICON_GRID = 24.0;

@@ -40,7 +40,10 @@ using namespace ludus::foundation;
 
 constexpr int32 VIEWPORT_HEIGHT = 480;
 constexpr int32 SETTLE_MILLISECONDS = 50;
-/// From a roomy World document down to one squeezed beside docked panels.
+/// From a World document in a 2560x1440 window, through one in a 1920x1080 window, down to one squeezed beside
+/// docked panels.
+constexpr int32 WIDEST_WIDTH = 2400;
+constexpr int32 WIDE_WIDTH = 1800;
 constexpr int32 ROOMY_WIDTH = 1400;
 constexpr int32 MEDIUM_WIDTH = 900;
 constexpr int32 COMPACT_WIDTH = 640;
@@ -53,7 +56,8 @@ constexpr int32 STATE_BOX_INSET = 2;
 constexpr int32 STATE_BOX_SAMPLE_OFFSET = design::SPACING_SMALL + STATE_BOX_EDGE + STATE_BOX_INSET;
 /// Columns at the menu's right edge, and rows at a row's top and bottom, that may hold its frame, not an item.
 constexpr int32 MENU_FRAME_MARGIN = 3;
-constexpr int32 WIDTHS[] = {ROOMY_WIDTH, MEDIUM_WIDTH, COMPACT_WIDTH, NARROW_WIDTH, NARROWEST_WIDTH};
+constexpr int32 WIDTHS[] =
+    {WIDEST_WIDTH, WIDE_WIDTH, ROOMY_WIDTH, MEDIUM_WIDTH, COMPACT_WIDTH, NARROW_WIDTH, NARROWEST_WIDTH};
 
 /// Rectangle of @p control in toolbar coordinates.
 QRect GetToolbarRect(const QToolBar& toolbar, const QWidget& control)
@@ -128,6 +132,23 @@ bool IsOnRow(const QToolBar& toolbar, const char* objectName)
     return controlOrNull != nullptr && controlOrNull->isVisible() == true &&
            toolbar.rect().contains(GetToolbarRect(toolbar, *controlOrNull)) == true;
 }
+
+/// Labels of @p menu in order, with a section heading in brackets and a separator as "|".
+QStringList GetMenuLabels(const QMenu& menu)
+{
+    QStringList labels;
+    for (const QAction* action : menu.actions())
+    {
+        if (action->isSeparator() == true)
+        {
+            labels.append(action->text().isEmpty() == true ? QStringLiteral("|")
+                                                           : QStringLiteral("[%1]").arg(action->text()));
+            continue;
+        }
+        labels.append(action->text());
+    }
+    return labels;
+}
 } // namespace
 
 TEST_CASE("Viewport toolbar keeps every label whole and apart at every width", "[editor][viewport][toolbar][layout]")
@@ -136,9 +157,14 @@ TEST_CASE("Viewport toolbar keeps every label whole and apart at every width", "
     REQUIRE(project.isValid() == true);
     RendererWorkspace workspace({});
     RenderPreview source;
+    // The window's Focus Viewport command, which outlives the viewport as it does in the editor.
+    QAction focusViewport(QStringLiteral("Focus Viewport"));
+    focusViewport.setCheckable(true);
     PreviewViewport viewport(&source, static_cast<QWidget*>(nullptr), false);
+    viewport.ShowObjectTools();
     viewport.SetTerrainActions();
     viewport.UseProjectGraph(workspace);
+    viewport.SetFocusViewportAction(focusViewport);
     workspace.SetPreviewSource(&source);
     workspace.SetProject(project.path(), 1);
     // A selected terrain shows its editing command on the row, as in the default World.
@@ -154,9 +180,14 @@ TEST_CASE("Viewport toolbar keeps every label whole and apart at every width", "
     }
     QAction* exposure = viewport.findChild<QAction*>(QStringLiteral("viewportExposureAction"));
     QAction* workLight = viewport.findChild<QAction*>(QStringLiteral("viewportWorkLightAction"));
+    QAction* rendering = viewport.findChild<QAction*>(QStringLiteral("viewportRenderingAction"));
     REQUIRE(exposure != nullptr);
     REQUIRE(workLight != nullptr);
-    CHECK(toolbar->actions().indexOf(workLight) == toolbar->actions().indexOf(exposure) + 1);
+    REQUIRE(rendering != nullptr);
+    // Exposure and Work Light are rendering settings: they live in the Rendering menu, not on the row.
+    CHECK(toolbar->actions().contains(exposure) == false);
+    CHECK(toolbar->actions().contains(workLight) == false);
+    CHECK(toolbar->actions().contains(rendering) == true);
     CHECK(workLight->isChecked() == false);
     const QString screenshotDirectory = qEnvironmentVariable("LUDUS_VIEWPORT_TOOLBAR_SCREENSHOT_DIRECTORY");
     for (const int32 width : WIDTHS)
@@ -211,8 +242,31 @@ TEST_CASE("Viewport toolbar keeps every label whole and apart at every width", "
                 }
             }
             CHECK(overflowTexts.contains(QStringLiteral("Navigation help")) == true);
-            CHECK(overflowTexts.contains(QStringLiteral("Exposure")) == true);
-            CHECK(overflowTexts.contains(QStringLiteral("Work Light")) == true);
+            CHECK(overflowTexts.contains(QStringLiteral("Rendering")) == true);
+        }
+        if (width >= ROOMY_WIDTH)
+        {
+            // With room to spare, the editing controls are all one click away: what the viewport shows, its size,
+            // projection and view menu, the object tool, framing, maximize and the rendering settings.
+            for (const char* name : {"worldGraphTargets",
+                                     "viewportSize",
+                                     "viewportView",
+                                     "viewportObjectTool",
+                                     "viewportFrameAll",
+                                     "viewportFocus",
+                                     "viewportRendering"})
+            {
+                INFO(name);
+                CHECK(IsOnRow(*toolbar, name) == true);
+            }
+            const QToolButton* chevronOrNull =
+                toolbar->findChild<QToolButton*>(QStringLiteral("qt_toolbar_ext_button"));
+            CHECK((chevronOrNull == nullptr || chevronOrNull->isVisible() == false) == true);
+        }
+        if (width >= COMPACT_WIDTH)
+        {
+            // Maximize sits beside Frame all, so it stays on the row after the display group has moved away.
+            CHECK(IsOnRow(*toolbar, "viewportFocus") == true);
         }
         // The choice of what the viewport shows stays on the row longest.
         CHECK(IsOnRow(*toolbar, "worldGraphTargets") == true);
@@ -228,6 +282,104 @@ TEST_CASE("Viewport toolbar keeps every label whole and apart at every width", "
     REQUIRE(configurations != nullptr);
     CHECK(configurations->isVisibleTo(&viewport) == (configurations->count() > 1));
     CHECK(configurations->toolTip().isEmpty() == false);
+}
+
+TEST_CASE("The Rendering menu gathers the renderer settings and trials with their ticks",
+          "[editor][viewport][toolbar][layout]")
+{
+    RendererWorkspace workspace({});
+    RenderPreview source;
+    PreviewViewport viewport(&source, static_cast<QWidget*>(nullptr), false);
+    QToolButton* button = viewport.findChild<QToolButton*>(QStringLiteral("viewportRendering"));
+    QMenu* menu = viewport.findChild<QMenu*>(QStringLiteral("viewportRenderingMenu"));
+    QAction* forceRaster = viewport.findChild<QAction*>(QStringLiteral("viewportForceRasterAction"));
+    REQUIRE(button != nullptr);
+    REQUIRE(menu != nullptr);
+    REQUIRE(forceRaster != nullptr);
+    // A labelled drop-down: it reads as a menu of settings, not as one switch.
+    CHECK(button->text() == QStringLiteral("Rendering"));
+    CHECK(button->popupMode() == QToolButton::InstantPopup);
+    CHECK(button->menu() == menu);
+    CHECK(menu->property(MENU_STATE_COLUMN_PROPERTY).toBool() == true);
+    CHECK(menu->toolTipsVisible() == true);
+    // Without a project graph the menu holds the renderer fallback alone.
+    CHECK(menu->actions().contains(forceRaster) == true);
+    viewport.UseProjectGraph(workspace);
+    if (viewport.findChild<QAction*>(QStringLiteral("viewportClearGlassAction")) == nullptr)
+    {
+        SKIP("This build has no native project graph preview");
+    }
+    CHECK(GetMenuLabels(*menu) == QStringList{QStringLiteral("Exposure"),
+                                              QStringLiteral("Work Light"),
+                                              QStringLiteral("[Trial features]"),
+                                              QStringLiteral("Screen-space GI (trial)"),
+                                              QStringLiteral("DDGI (trial)"),
+                                              QStringLiteral("Glass refraction (trial)"),
+                                              QStringLiteral("|"),
+                                              QStringLiteral("Force raster")});
+    // Every switch keeps its own tooltip, so a hovered row says what it does as its old button did.
+    for (const QAction* action : menu->actions())
+    {
+        if (action->isSeparator() == false)
+        {
+            INFO(action->text().toStdString());
+            CHECK(action->toolTip().isEmpty() == false);
+            CHECK(action->toolTip() != action->text());
+        }
+    }
+    // The tick follows the preview, and the Rendering tooltip names what is on, since the switches are off the row.
+    CHECK(forceRaster->isChecked() == false);
+    CHECK(button->toolTip().contains(QStringLiteral("On:")) == false);
+    source.SetForceRaster(true);
+    CHECK(forceRaster->isChecked() == true);
+    CHECK(button->toolTip().contains(QStringLiteral("On: Force raster")) == true);
+    QAction* workLight = viewport.findChild<QAction*>(QStringLiteral("viewportWorkLightAction"));
+    REQUIRE(workLight != nullptr);
+    if (workLight->isEnabled() == true)
+    {
+        workLight->trigger();
+        CHECK(workLight->isChecked() == true);
+        CHECK(button->toolTip().contains(QStringLiteral("Work Light")) == true);
+    }
+    source.SetForceRaster(false);
+    CHECK(forceRaster->isChecked() == false);
+    CHECK(button->toolTip().contains(QStringLiteral("Force raster.")) == false);
+}
+
+TEST_CASE("The viewport row carries the window's Focus Viewport command beside Frame all",
+          "[editor][viewport][toolbar][layout]")
+{
+    RenderPreview source;
+    QAction focusViewport(QStringLiteral("Focus Viewport"));
+    focusViewport.setCheckable(true);
+    PreviewViewport viewport(&source, static_cast<QWidget*>(nullptr), false);
+    viewport.SetFocusViewportAction(focusViewport);
+    QToolBar* toolbar = viewport.findChild<QToolBar*>(QStringLiteral("viewportControls"));
+    REQUIRE(toolbar != nullptr);
+    QToolButton* button = toolbar->findChild<QToolButton*>(QStringLiteral("viewportFocus"));
+    REQUIRE(button != nullptr);
+    CHECK(button->defaultAction() == &focusViewport);
+    CHECK(button->toolButtonStyle() == Qt::ToolButtonIconOnly);
+    CHECK(focusViewport.icon().isNull() == false);
+    CHECK(button->accessibleName().isEmpty() == false);
+    const QWidget* frameAll = toolbar->findChild<QWidget*>(QStringLiteral("viewportFrameAll"));
+    REQUIRE(frameAll != nullptr);
+    const QList<QAction*> actions = toolbar->actions();
+    qsizetype frameAllIndex = -1;
+    for (qsizetype index = 0; index < actions.size(); ++index)
+    {
+        if (toolbar->widgetForAction(actions[index]) == frameAll)
+        {
+            frameAllIndex = index;
+        }
+    }
+    REQUIRE(frameAllIndex >= 0);
+    CHECK(actions.indexOf(&focusViewport) == frameAllIndex + 1);
+    // Clicking it toggles the window's command, which the window turns into maximize and restore.
+    button->click();
+    CHECK(focusViewport.isChecked() == true);
+    button->click();
+    CHECK(focusViewport.isChecked() == false);
 }
 
 TEST_CASE("The World viewport switches between geometric RGB and single-wavelength wave transport",

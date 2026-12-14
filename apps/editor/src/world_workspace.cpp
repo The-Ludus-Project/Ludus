@@ -6533,6 +6533,14 @@ QWidget* WorldWorkspace::TakePropertiesPanel(QWidget* newParent)
     mPropertiesPanel->setParent(newParent);
     return mPropertiesPanel;
 }
+void WorldWorkspace::SetFocusViewportAction(QAction& inoutAction)
+{
+    for (PreviewViewport* viewport : {&Render_->GetViewport(), &Scene_->GetViewport()})
+    {
+        viewport->SetFocusViewportAction(inoutAction);
+    }
+}
+
 void WorldWorkspace::SetChromeVisible(bool isVisible)
 {
     if (isVisible == mIsChromeVisible)

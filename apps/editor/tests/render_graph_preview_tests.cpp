@@ -7353,7 +7353,7 @@ TEST_CASE("Viewport exposure adjusts the live frame without editing the graph",
     REQUIRE(waitForRevision(0) == true);
     const QImage authored = graph->GetImage();
     REQUIRE(authored.isNull() == false);
-    QToolButton* button = viewport.findChild<QToolButton*>(QStringLiteral("viewportExposure"));
+    QAction* button = viewport.findChild<QAction*>(QStringLiteral("viewportExposureAction"));
     QDoubleSpinBox* exposure = viewport.findChild<QDoubleSpinBox*>(QStringLiteral("viewportExposureStops"));
     QAction* reset = viewport.findChild<QAction*>(QStringLiteral("viewportResetExposure"));
     QComboBox* targets = viewport.findChild<QComboBox*>(QStringLiteral("worldGraphTargets"));
@@ -7529,14 +7529,14 @@ TEST_CASE("Viewport Work Light follows the live camera without entering the scen
     REQUIRE(waitForRevision(0) == true);
     const QImage dark = graph->GetImage();
     REQUIRE(dark.isNull() == false);
-    QToolButton* workLightButton = viewport.findChild<QToolButton*>(QStringLiteral("viewportWorkLight"));
+    QAction* workLightButton = viewport.findChild<QAction*>(QStringLiteral("viewportWorkLightAction"));
     REQUIRE(workLightButton != nullptr);
     REQUIRE(workLightButton->isEnabled() == true);
     CHECK(workLightButton->isChecked() == false);
     const uint64 generation = graph->GetPresentedGeneration();
     const uint64 darkRevision = graph->GetPresentedRevision();
     const QJsonObject navigation = source.Navigation();
-    workLightButton->click();
+    workLightButton->trigger();
     REQUIRE(waitForRevision(darkRevision) == true);
     CHECK(workLightButton->isChecked() == true);
     CHECK(graph->GetImage() != dark);
@@ -7562,7 +7562,7 @@ TEST_CASE("Viewport Work Light follows the live camera without entering the scen
     REQUIRE(waitForRevision(litRevision) == true);
     const QImage distant = graph->GetImage();
     const uint64 distantRevision = graph->GetPresentedRevision();
-    workLightButton->click();
+    workLightButton->trigger();
     REQUIRE(waitForRevision(distantRevision) == true);
     CHECK(workLightButton->isChecked() == false);
     CHECK(graph->GetImage() == distant);

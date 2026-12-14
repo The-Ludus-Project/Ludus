@@ -958,6 +958,8 @@ void MainWindow::BuildMenus()
     viewMenu->addAction(mCodeViewportAction);
     connect(mCodeViewportAction, &QAction::triggered, this, &MainWindow::showCodeAndViewport);
     viewMenu->addAction(mFocusViewportAction);
+    // The viewport's own row offers the same command as an icon, so maximize sits with the other view controls.
+    World_->SetFocusViewportAction(*mFocusViewportAction);
     connect(mFocusViewportAction, &QAction::toggled, this, &MainWindow::setViewportFocused);
 
     // Visual Studio keeps editor-wide preferences in Tools > Options.

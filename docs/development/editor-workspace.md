@@ -602,8 +602,9 @@ The layout follows Visual Studio, built on Qt Widgets' own docking:
   Reset opens the Error List. Reset never changes drafts, saved files or a Play
   session. The saved layout carries a version; an older one (before the calm
   default) resets once to these defaults.
-- **View → Focus Viewport** (Shift+Alt+Enter; Shift+Option+Return on macOS)
-  hides every tool window, the toolbars and the setup notice. When a render graph
+- **View → Focus Viewport** (Shift+Alt+Enter; Shift+Option+Return on macOS, or
+  the maximize icon beside **Frame all** on the World viewport's toolbar, which
+  stays visible while focused so the same icon restores) hides every tool window, the toolbars and the setup notice. When a render graph
   is active, it focuses that graph and hides its navigation, source tree and
   status strip. Otherwise it focuses the World viewport and hides the World's
   controls (file commands, render controls, hierarchy and status line), switching
@@ -896,21 +897,31 @@ latency; see the [graph viewport measurement definitions](render-graph-authoring
 preview; its input and presentation limits are documented with that workflow.
 
 The viewport toolbar reads left to right in priority order: the configuration
-and output choice, size and view, then editing (object tool, **Edit Terrain…**,
-**Frame all**), display controls (**Exposure**, **Work Light**, **Force raster**, **Stats**,
-**Reference…**) and finally navigation help. The configuration menu appears only
+and output choice, size and view (projection, axis views, field of view and
+screenshot), then editing (object tool, **Edit Terrain…**, **Frame all** and the
+**Focus Viewport** maximize icon), the **Rendering ▾** menu, **Stats**,
+**Reference…** and finally navigation help. The configuration menu appears only
 when the graph defines more than one configuration. When the viewport is too
 narrow, commands from the right end move into the **»** overflow menu whole,
-rather than being squeezed until their text is cut off.
-The overflow menu has one column for state, one for icons and one for text, drawn by the editor itself on every
-platform: each switch (**Work Light**, **Glass refraction (trial)**, **Force raster**, **Stats**, **Live
-shaders**) shows an empty box when off and a filled, ticked box when on, always the same state as its button on the row, and
-every label starts at the same edge whether or not its item has an icon. Hovering an item shows the button's tooltip.
+rather than being squeezed until their text is cut off; Focus Viewport sits
+beside Frame all so it is among the last to move.
+
+**Rendering ▾** gathers the renderer settings that used to be a run of switches
+on the row: **Exposure** (a submenu with the exposure mode, compensation and
+reset) and **Work Light**, then **Trial features** (**Screen-space GI (trial)**,
+**DDGI (trial)**, **Glass refraction (trial)**), then **Force raster**. Each keeps its
+own tick, tooltip and saved state; hovering **Rendering** lists the switches
+that are on. The maximize icon (two diagonal arrows) is View → Focus Viewport,
+the same checkable command as Shift+Alt+Enter; the four corner icon is Frame all.
+The Rendering menu and the overflow menu have one column for state, one for icons and one for text, drawn by the
+editor itself on every platform: each switch (**Work Light**, the trials, **Force raster**, **Stats**, **Live
+shaders**) shows an empty box when off and a filled, ticked box when on, always the same state as the viewport, and
+every label starts at the same edge whether or not its item has an icon. Hovering an item shows its tooltip.
 **Glass refraction (trial)** bends light through smooth clear glass in **Final output**; off draws glass as opaque.
 
-Turn on **Work Light** to illuminate nearby surfaces while navigating or editing in a dark area. Its soft spotlight
+Turn on **Rendering → Work Light** to illuminate nearby surfaces while navigating or editing in a dark area. Its soft spotlight
 follows the editor camera and starts off each editor session. It is available on **Final output** with the default
-raster graph. Use **Force raster** to switch to that graph if a project graph is active. The spotlight has a 12 m range
+raster graph. Use **Rendering → Force raster** to switch to that graph if a project graph is active. The spotlight has a 12 m range
 and casts no shadows. The toggle lives in the viewport session, so it never edits the World or changes lighting
 diagnostics, Play mode or reference renders.
 
@@ -3476,7 +3487,7 @@ warning row to open **Render Preview** at its **World features** list. It is a
 compact two-column list of each feature and its support; select a feature to
 read its scene function and where to call it below the list. Render Preview
 shows a one-line "No preview frame yet" note instead of an empty image until a
-frame arrives. Turn on **Force raster** in the viewport toolbar to see the full
+frame arrives. Turn on **Rendering → Force raster** in the viewport toolbar to see the full
 Atmosphere with the engine's default raster graph, or disable the Atmosphere
 entity to clear the warning.
 
