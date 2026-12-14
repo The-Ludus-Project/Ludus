@@ -34,12 +34,18 @@ TerrainLodPatch MakeFlatPatch()
     return patch;
 }
 
-math::Matrix4 MakeCamera(float32 distance, float32 verticalRadians)
+struct CameraPose final
+{
+    float32 DistanceMetres;
+    float32 VerticalRadians = 1;
+};
+
+math::Matrix4 MakeCamera(CameraPose pose)
 {
     math::Matrix4 view;
     math::Matrix4 projection;
-    REQUIRE(math::TryLookAt({2, 1, 4 + distance}, {2, 1, 2}, {0, 1, 0}, view) == math::MathStatus::Success);
-    REQUIRE(math::TryPerspectiveReverseZ(verticalRadians, 1, 0.1F, 1000, projection) == math::MathStatus::Success);
+    REQUIRE(math::TryLookAt({2, 1, 4 + pose.DistanceMetres}, {2, 1, 2}, {0, 1, 0}, view) == math::MathStatus::Success);
+    REQUIRE(math::TryPerspectiveReverseZ(pose.VerticalRadians, 1, 0.1F, 1000, projection) == math::MathStatus::Success);
     return projection * view;
 }
 
@@ -138,7 +144,7 @@ TEST_CASE("Resident terrain covers every 2:1 edge and corner mask exactly once",
         }
         TerrainLodHierarchy hierarchy;
         REQUIRE(hierarchy.TryBuild(GRID_WIDTH, patches) == TerrainRenderStatus::Success);
-        REQUIRE(hierarchy.TrySelect(MakeCamera(10, 1), { .HeightPixels = 500 }) == TerrainRenderStatus::Success);
+        REQUIRE(hierarchy.TrySelect(MakeCamera({10}), { .HeightPixels = 500 }) == TerrainRenderStatus::Success);
         const TerrainLodDraw centre = FindDraw(hierarchy, CENTRE);
         REQUIRE(centre.Stride == 1);
         REQUIRE(centre.StitchMask == mask);
@@ -199,7 +205,7 @@ TEST_CASE("Terrain stitch error catches an interior edge intersection on a decod
     constexpr usize TWO_PATCHES = 2;
     const StaticArray<TerrainLodPatch, TWO_PATCHES> pair{MakeFlatPatch(), previous};
     REQUIRE(hierarchy.TryBuild(1, pair) == TerrainRenderStatus::Success);
-    REQUIRE(hierarchy.TrySelect(MakeCamera(20, 1), { .HeightPixels = 10, .RefinePixels = 2.5 }) ==
+    REQUIRE(hierarchy.TrySelect(MakeCamera({20}), { .HeightPixels = 10, .RefinePixels = 2.5 }) ==
             TerrainRenderStatus::Success);
     CHECK(FindDraw(hierarchy, 1).StitchMask == TERRAIN_STITCH_NORTH);
     CHECK(hierarchy.GetStatistics().ErrorPixels <= 2.5);
@@ -213,7 +219,7 @@ TEST_CASE("Terrain projected ridge error uses viewport, field of view, depth and
     TerrainLodHierarchy hierarchy;
     REQUIRE(hierarchy.TryBuild(1, {&ridge, 1}) == TerrainRenderStatus::Success);
     const auto select = [&](float32 distance, float32 angle, uint32 pixels) {
-        REQUIRE(hierarchy.TrySelect(MakeCamera(distance, angle), { .HeightPixels = pixels }) ==
+        REQUIRE(hierarchy.TrySelect(MakeCamera({distance, angle}), { .HeightPixels = pixels }) ==
                 TerrainRenderStatus::Success);
         return FindDraw(hierarchy, 0).Stride;
     };
@@ -225,7 +231,7 @@ TEST_CASE("Terrain projected ridge error uses viewport, field of view, depth and
     CHECK(select(100, 0.4F, 100) == 1);
     CHECK(select(100, 1, 100) == 4);
     CHECK(select(10, 1, 100) == 1);
-    const math::Matrix4 nearView = MakeCamera(10, 1);
+    const math::Matrix4 nearView = MakeCamera({10});
     REQUIRE(hierarchy.TrySelect(nearView, { .HeightPixels = 300, .MaximumRefinements = 0 }) ==
             TerrainRenderStatus::Success);
     CHECK(FindDraw(hierarchy, 0).Stride == 4);
@@ -253,7 +259,7 @@ TEST_CASE("Terrain holes pin the finest ring and rejected budgets preserve the c
     holes[OPENING * CELLS * CELLS] = 1;
     TerrainLodHierarchy hierarchy;
     REQUIRE(hierarchy.TryBuild(PATCHES, patches, holes) == TerrainRenderStatus::Success);
-    const math::Matrix4 camera = MakeCamera(100, 1);
+    const math::Matrix4 camera = MakeCamera({100});
     REQUIRE(hierarchy.TrySelect(camera, { .HeightPixels = 100 }) == TerrainRenderStatus::Success);
     const TerrainLodDraw opening = FindDraw(hierarchy, OPENING);
     CHECK(opening.StitchMask == 0);
@@ -288,7 +294,7 @@ TEST_CASE("Terrain view pruning skips offscreen branches before balancing", "[te
     }
     TerrainLodHierarchy hierarchy;
     REQUIRE(hierarchy.TryBuild(PATCHES, patches) == TerrainRenderStatus::Success);
-    REQUIRE(hierarchy.TrySelect(MakeCamera(10, 1), { .HeightPixels = 100 }) == TerrainRenderStatus::Success);
+    REQUIRE(hierarchy.TrySelect(MakeCamera({10}), { .HeightPixels = 100 }) == TerrainRenderStatus::Success);
     CHECK(hierarchy.GetDraws().GetSize() == 1);
     CHECK(hierarchy.GetStatistics().VisitedNodes == 13);
     CHECK(hierarchy.GetStatistics().NeighbourChecks == 1);
@@ -358,7 +364,7 @@ TEST_CASE("Changing interior relief leaves the quantized 2:1 ridge fixed across 
         REQUIRE(hierarchy.TryBuild(PAGES, patches) == TerrainRenderStatus::Success);
         for (const float32 distance : DISTANCES)
         {
-            const math::Matrix4 camera = MakeCamera(distance, 1);
+            const math::Matrix4 camera = MakeCamera({distance});
             REQUIRE(hierarchy.TrySelect(camera, { .HeightPixels = 100, .MaximumErrorMetres = 0.5 }) ==
                     TerrainRenderStatus::Success);
             REQUIRE(FindDraw(hierarchy, 0).StitchMask == TERRAIN_STITCH_EAST);

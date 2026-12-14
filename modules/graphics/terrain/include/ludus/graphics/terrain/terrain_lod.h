@@ -137,30 +137,50 @@ public:
     }
 
 private:
+    /// Cached triangle-list subrange excluding upload padding.
     struct Range final
     {
+        /// Offset in 16-bit elements.
         foundation::usize First = 0;
+        /// Number of indices, zero for a completely open patch.
         foundation::uint32 Count = 0;
     };
+    /// Permanent patch measurements and scratch state for transactional selection.
     struct Patch final
     {
+        /// Bounds and per-stride errors of the loaded patch.
         TerrainLodPatch Surface;
+        /// Finest-cell indices when the patch contains holes.
         Range Opening;
+        /// An authored opening forbids decimation and edge collapse.
         bool HasHoles = false;
+        /// Visible during the current selection attempt.
         bool IsVisible = false;
+        /// Drawn in the previous successful selection.
         bool WasVisible = false;
+        /// The hard error bound or an opening requires full-resolution neighbours.
         bool IsEdgePinRequired = false;
+        /// The projected error target requests full-resolution neighbours.
         bool ShouldPinEdges = false;
+        /// Published log2 stride, retained for hysteresis.
         foundation::uint32 Level = 0;
+        /// Candidate log2 stride while balancing.
         foundation::uint32 Trial = 0;
+        /// Coarsest level satisfying mandatory constraints.
         foundation::uint32 Required = 0;
+        /// Requested level before balancing and budget checks.
         foundation::uint32 Desired = 0;
+        /// Projected vertical scale at the patch's nearest clip depth.
         foundation::float64 PixelsPerMetre = 0;
     };
+    /// One entry in the preorder visibility hierarchy.
     struct Node final
     {
+        /// Union of the descendant bounds in the current anchor frame.
         foundation::math::Aabb3 BoundsAnchor{};
+        /// Row-major patch index for leaves.
         foundation::usize PatchIndex = 0;
+        /// First node past this subtree.
         foundation::usize End = 0;
     };
 
