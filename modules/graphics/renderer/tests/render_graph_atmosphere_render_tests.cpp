@@ -464,6 +464,37 @@ void DrawSunsetReflectionScenes(const PackageLocation& location, Array<uint64>& 
 }
 } // namespace
 
+TEST_CASE("Perspective atmosphere horizon stays aligned through small pitch changes far from the origin",
+          "[render-graph][atmosphere][gpu][horizon]")
+{
+    CloudBackdropScene scene;
+    renderer::ViewDescription& camera = scene.GetCamera();
+    camera.Atmosphere.SolarIlluminance = {1, 1, 1};
+    camera.Atmosphere.ShouldLightScene = false;
+    // Keep the backdrop behind the camera. Moving the anchor and eye together preserves the observer
+    // and the off-axis projection, so every sky pixel must match at each pitch.
+    constexpr float32 WORLD_OFFSET_METRES = 32768;
+    constexpr float32 PITCH_STEP = 0.001F;
+    const auto render = [&](float32 offsetMetres, float32 slope) {
+        camera.Atmosphere.SurfaceAnchorWorld = {0, offsetMetres, 0};
+        camera.CameraPosition = {0, offsetMetres + CLOUD_CAMERA_HEIGHT_METRES, -1};
+        SetCloudCamera(camera, {0, slope, -1}, {0, 1, 0});
+        return scene.Draw({});
+    };
+    const StaticArray<uint8, PIXEL_BYTES> level = render(0, 0);
+    for (const float32 slope : {-PITCH_STEP, 0.0F, PITCH_STEP})
+    {
+        CAPTURE(slope);
+        const StaticArray<uint8, PIXEL_BYTES> local = render(0, slope);
+        if (slope != 0)
+        {
+            CHECK((local != level));
+        }
+        const StaticArray<uint8, PIXEL_BYTES> translated = render(WORLD_OFFSET_METRES, slope);
+        CHECK((translated == local));
+    }
+}
+
 TEST_CASE("Orbital limb single scattering matches independent Earth shell quadrature",
           "[render-graph][atmosphere][gpu][reference-compute][orbital-limb]")
 {
