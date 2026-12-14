@@ -633,24 +633,32 @@ TerrainRenderStatus TerrainStaticRenderer::TryLoadRevision(rhi::DeviceHandle dev
         }
     }
 
-    // One index pattern for every patch.
+    // Fixed detail keeps its single canonical pattern. Adaptive draws cache the
+    // stitch patterns once all patches have been measured from these same vertices.
     Array<uint16> indices;
-    if (indices.TryResize(grid.IndicesPerPatch) == false)
+    Array<TerrainLodPatch> measured;
+    if (input.ShouldSelectDetail == true)
     {
-        return fail(TerrainRenderStatus::AllocationFailed);
+        if (measured.TryResize(patchCount) == false)
+        {
+            return fail(TerrainRenderStatus::AllocationFailed);
+        }
     }
-    const TerrainRenderStatus indexStatus = TryBuildTerrainPatchIndices(input.Mesh.CellsPerPatch, indices.AsView());
-    if (indexStatus != TerrainRenderStatus::Success)
+    else
     {
-        return fail(indexStatus);
-    }
-    Status status = rhi::CreateBuffer(device,
-                                      {rhi::BufferRole::Index16, indices.GetSize() * sizeof(uint16)},
-                                      GetBytes(indices.GetData(), indices.GetSize() * sizeof(uint16)),
-                                      candidate.Indices);
-    if (IsAccepted(status) == false)
-    {
-        return fail(ToTerrainStatus(status));
+        if (input.Holes.IsEmpty() == false)
+        {
+            return fail(TerrainRenderStatus::InvalidArgument);
+        }
+        if (indices.TryResize(grid.IndicesPerPatch) == false)
+        {
+            return fail(TerrainRenderStatus::AllocationFailed);
+        }
+        const TerrainRenderStatus indexStatus = TryBuildTerrainPatchIndices(input.Mesh.CellsPerPatch, indices.AsView());
+        if (indexStatus != TerrainRenderStatus::Success)
+        {
+            return fail(indexStatus);
+        }
     }
 
     // Prepare each page's patches into one vertex buffer.
@@ -735,7 +743,19 @@ TerrainRenderStatus TerrainStaticRenderer::TryLoadRevision(rhi::DeviceHandle dev
                     return fail(prepared);
                 }
                 const uint32 palette = patchPalettes[revisionPatch];
-                candidate.Draws[nextDraw[palette]] =
+                if (input.ShouldSelectDetail == true)
+                {
+                    const TerrainRenderStatus detailStatus = TryMeasureTerrainLodPatch(
+                        input.Mesh.CellsPerPatch,
+                        {vertices.GetData() + localPatch * grid.VerticesPerPatch, grid.VerticesPerPatch},
+                        record.MaximumErrorMetres,
+                        measured[revisionPatch]);
+                    if (detailStatus != TerrainRenderStatus::Success)
+                    {
+                        return fail(detailStatus);
+                    }
+                }
+                candidate.Draws[input.ShouldSelectDetail == true ? revisionPatch : nextDraw[palette]] =
                 {
                     .Page = static_cast<uint32>(pageIndex),
                     .Palette = palette,
@@ -744,14 +764,37 @@ TerrainRenderStatus TerrainStaticRenderer::TryLoadRevision(rhi::DeviceHandle dev
                 ++nextDraw[palette];
             }
         }
-        status = rhi::CreateBuffer(device,
-                                   {rhi::BufferRole::Vertex, pageBytes},
-                                   GetBytes(vertices.GetData(), pageBytes),
-                                   candidate.PageBuffers[pageIndex]);
+        const Status status = rhi::CreateBuffer(device,
+                                                {rhi::BufferRole::Vertex, pageBytes},
+                                                GetBytes(vertices.GetData(), pageBytes),
+                                                candidate.PageBuffers[pageIndex]);
         if (IsAccepted(status) == false)
         {
             return fail(ToTerrainStatus(status));
         }
+    }
+    BorrowedView<const uint16> patterns = indices.AsView();
+    if (input.ShouldSelectDetail == true)
+    {
+        const TerrainRenderStatus built = candidate.Detail.TryBuild(grid.PatchesX, measured.AsView(), input.Holes);
+        if (built != TerrainRenderStatus::Success)
+        {
+            return fail(built);
+        }
+        patterns = candidate.Detail.GetIndices();
+    }
+    usize indexBytes = 0;
+    if (TryMultiply(patterns.GetSize(), sizeof(uint16), indexBytes) == false || indexBytes > capabilities.MaxBufferSize)
+    {
+        return fail(TerrainRenderStatus::CapacityExceeded);
+    }
+    const Status indexStatus = rhi::CreateBuffer(device,
+                                                 {rhi::BufferRole::Index16, indexBytes},
+                                                 GetBytes(patterns.GetDataOrNull(), indexBytes),
+                                                 candidate.Indices);
+    if (IsAccepted(indexStatus) == false)
+    {
+        return fail(ToTerrainStatus(indexStatus));
     }
     candidate.IndexCount = static_cast<uint32>(grid.IndicesPerPatch);
     candidate.VertexCount = static_cast<uint32>(grid.VerticesPerPatch);
@@ -762,7 +805,7 @@ TerrainRenderStatus TerrainStaticRenderer::TryLoadRevision(rhi::DeviceHandle dev
         .Palettes = distinct.GetSize(),
         .Triangles = patchCount * (grid.IndicesPerPatch / INDICES_PER_TRIANGLE),
         .VertexBytes = pageBytes * records.GetSize(),
-        .IndexBytes = indices.GetSize() * sizeof(uint16),
+        .IndexBytes = indexBytes,
         .MaximumHeightErrorMetres = maximumError,
     };
     // The newest candidate wins; sets built for an older candidate no longer match.
@@ -817,6 +860,7 @@ TerrainRenderStatus TerrainStaticRenderer::TrySetView(rhi::DeviceHandle device, 
     destroySets(device, mState.CandidateSets);
     DestroyHandle(device, mState.CandidateView);
     mState.CandidateView = uniform;
+    mState.CandidateCamera = view;
     return TerrainRenderStatus::Success;
 }
 
@@ -840,7 +884,7 @@ TerrainRenderStatus TerrainStaticRenderer::Poll(rhi::DeviceHandle device) noexce
                    ? TerrainRenderStatus::Success
                    : TerrainRenderStatus::NotReady;
     }
-    const Revision& revision = hasCandidateRevision == true ? state.Candidate : state.Published;
+    Revision& revision = hasCandidateRevision == true ? state.Candidate : state.Published;
     const rhi::BufferHandle view = hasCandidateView == true ? state.CandidateView : state.PublishedView;
 
     // Every buffer the next published state reads must be Ready before its binding sets can exist. A failure
@@ -905,6 +949,19 @@ TerrainRenderStatus TerrainStaticRenderer::Poll(rhi::DeviceHandle device) noexce
         }
         return sets;
     }
+    if (revision.Detail.GetIndices().IsEmpty() == false)
+    {
+        const TerrainView& camera = hasCandidateView == true ? state.CandidateCamera : state.PublishedCamera;
+        const TerrainRenderStatus selected = revision.Detail.TrySelect(camera.AnchorToClip, camera.Lod);
+        if (selected != TerrainRenderStatus::Success)
+        {
+            discardCandidates(device);
+            return selected;
+        }
+        revision.Statistics.Lod = revision.Detail.GetStatistics();
+        revision.Statistics.Patches = revision.Detail.GetDraws().GetSize();
+        revision.Statistics.Triangles = revision.Statistics.Lod.Triangles;
+    }
     publish(device);
     return state.Published.Draws.IsEmpty() == false ? TerrainRenderStatus::Success : TerrainRenderStatus::NotReady;
 }
@@ -929,6 +986,7 @@ void TerrainStaticRenderer::publish(rhi::DeviceHandle device) noexcept
     {
         DestroyHandle(device, state.PublishedView);
         state.PublishedView = state.CandidateView;
+        state.PublishedCamera = state.CandidateCamera;
         state.CandidateView = {};
     }
     if (state.CandidateSets.IsEmpty() == false)
@@ -952,8 +1010,11 @@ TerrainRenderStatus TerrainStaticRenderer::Record(rhi::DeviceHandle device) cons
     }
     const Revision& revision = state.Published;
     const usize vertexBytes = static_cast<usize>(revision.VertexCount) * TERRAIN_VERTEX_STRIDE_BYTES;
-    for (const PatchDraw& patch : revision.Draws)
+    const BorrowedView<const TerrainLodDraw> selected = revision.Detail.GetDraws();
+    const bool isAdaptive = revision.Detail.GetIndices().IsEmpty() == false;
+    for (usize i = 0; i < revision.Statistics.Patches; ++i)
     {
+        const PatchDraw& patch = revision.Draws[isAdaptive == true ? selected[i].Patch : i];
         const StaticArray<rhi::RasterVertexSlice, 1> slices{
             {{revision.PageBuffers[patch.Page], patch.VertexOffset, vertexBytes}}};
         rhi::RasterDraw draw;
@@ -961,7 +1022,8 @@ TerrainRenderStatus TerrainStaticRenderer::Record(rhi::DeviceHandle device) cons
         draw.Bindings = revision.Palettes[patch.Palette].Bindings;
         draw.Vertices = {slices.GetData(), slices.GetSize()};
         draw.Indices = revision.Indices;
-        draw.IndexCount = revision.IndexCount;
+        draw.IndexOffset = isAdaptive == true ? selected[i].FirstIndex * sizeof(uint16) : 0;
+        draw.IndexCount = isAdaptive == true ? selected[i].IndexCount : revision.IndexCount;
         draw.VertexCount = revision.VertexCount;
         const Status status = rhi::DrawIndexed(device, draw);
         if (status != Status::Ready)

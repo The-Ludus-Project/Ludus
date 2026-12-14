@@ -3,12 +3,17 @@
 # pattern, and draws them through the portable raster profile with depth and a four-channel ordinary
 # texture palette. The renderer_terrain_static recipe owns the shader; this target binds it by the
 # recipe's generated slot table, and callers compile the recipe for their backend.
-add_library(ludus_graphics_terrain STATIC src/terrain_patch_mesh.cpp src/terrain_static_renderer.cpp)
+add_library(ludus_graphics_terrain STATIC
+    src/terrain_patch_mesh.cpp
+    src/terrain_lod_mesh.cpp
+    src/terrain_lod_selection.cpp
+    src/terrain_static_renderer.cpp)
 add_library(Ludus::GraphicsTerrain ALIAS ludus_graphics_terrain)
 set_target_properties(ludus_graphics_terrain PROPERTIES EXPORT_NAME GraphicsTerrain)
 target_sources(ludus_graphics_terrain PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include
     FILES
         include/ludus/graphics/terrain/terrain_patch_mesh.h
+        include/ludus/graphics/terrain/terrain_lod.h
         include/ludus/graphics/terrain/terrain_static_renderer.h
 )
 target_link_libraries(ludus_graphics_terrain
@@ -29,7 +34,7 @@ if(LUDUS_BUILD_TESTS)
     target_include_directories(ludus_graphics_terrain_test_fixtures PUBLIC tests)
     target_link_libraries(ludus_graphics_terrain_test_fixtures PUBLIC Ludus::GraphicsTerrain)
     ludus_apply_project_defaults(ludus_graphics_terrain_test_fixtures)
-    add_executable(ludus_graphics_terrain_tests tests/terrain_patch_mesh_tests.cpp)
+    add_executable(ludus_graphics_terrain_tests tests/terrain_patch_mesh_tests.cpp tests/terrain_lod_tests.cpp)
     target_link_libraries(ludus_graphics_terrain_tests
         PRIVATE ludus_graphics_terrain_test_fixtures Ludus::GraphicsTerrain Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_graphics_terrain_tests)
