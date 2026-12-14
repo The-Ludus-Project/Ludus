@@ -291,6 +291,145 @@ pages:
 Both layouts meet this bound. The cubic layout's crease at lattice edges is in
 the source heights, so the decoded pages keep it.
 
+## Import a regional elevation survey
+
+The optional native host tool in `tools/terrain-import` takes a fine digital
+terrain model (DTM) and a coarser surrounding survey. It writes two ordinary
+terrain revisions because version 1 has one sample spacing per revision. It
+also exports a static GLB of the joined surface for **World → Import scene…**.
+The tool leaves the editor's embedded heightmap limits unchanged.
+
+Use a configured native build and a private Python environment. These commands
+use the macOS Development preset and Python 3.12. The runtime and SDK do not
+depend on Rasterio.
+
+```sh
+cmake --build --preset macos-clang-development --target ludus_terrain_import
+export LUDUS_TERRAIN_IMPORT="$PWD/out/build/macos-clang-development/tools/terrain-import/ludus_terrain_import"
+python3 -m venv out/import-venv
+out/import-venv/bin/python -m pip install rasterio==1.5.2 numpy==2.5.5
+out/import-venv/bin/python -O tools/terrain-import/test_import_dtm.py -v
+out/import-venv/bin/python tools/terrain-import/import_dtm.py recipe.json "$LUDUS_TERRAIN_IMPORT" out/region
+```
+
+Give each crop its source, licence and attribution. Confirm redistribution rights
+before packaging. Use local files with embedded georeferencing and NoData masks.
+The following example assumes two surveys that share a vertical datum. Paths
+are relative to `recipe.json`. Replace the example credits with the actual terms.
+
+```json
+{
+  "version": 1,
+  "datumOffsetMetres": 1500,
+  "fine": {
+    "path": "summit.tif",
+    "source": "Survey collection and crop identifier",
+    "licence": "Terms for the summit crop",
+    "attribution": "Summit survey provider and version"
+  },
+  "surroundings": {
+    "path": "valley.tif",
+    "source": "Surrounding survey identifier",
+    "licence": "Terms for the surrounding crop",
+    "attribution": "Regional survey provider and version"
+  }
+}
+```
+
+- Use single-band, unscaled Float32 GeoTIFFs with north-up square pixels in
+  projected metres. Each file may occupy up to 128 MiB. Use odd square sides,
+  small blocks and 0.5–1 m fine spacing. The host bounds comparison arrays
+  to 1,201 samples per side and the surrounding mesh to 1,801 samples per
+  side at 10–90 m. The importer rejects holes and nonfinite
+  samples. For a 600 m area use 601 samples at 1 m or 1,201 at 0.5 m.
+  For an 18 km surrounding use 1,801 at 10 m or 601 at 30 m. The comparison
+  needs 10 m knots on fine-grid samples, including both ends. A page edge
+  contains the greatest common divisor of the cell count and 100. The usual
+  [revision limits](#limits-and-status) apply.
+- The fine grid defines the centre and CRS. Only the surrounding field can be
+  reprojected and bilinearly sampled during import. Record prior conversions in
+  each input's optional `preparation` string. Verify vertical alignment upstream.
+  The shared offset translates Y into local metres. It cannot convert datums.
+- Choose a new destination. The command stages both revisions, decodes every
+  cooked page and publishes the directory after mesh and comparison export.
+  It prints page counts, cooked bytes and wall times for each native cook and
+  readback including worker startup. The manifest and page pack live in
+  `fine/` and `surroundings/`. `terrain.source.json` records input hashes,
+  coordinates, spacing, credits, alignment and the transition perimeter.
+- The GLB origin is the fine grid's centre at the supplied vertical offset.
+  X points east, Z south and Y up. The surface keeps every fine sample and
+  removes coarse triangles inside the first coarse ring outside the fine square.
+  Four strips join existing vertex indices on those rings, sharing positions
+  and shading normals. The regression checks winding, edge incidence and area.
+  The full coarse revision still overlaps the fine one. Do not draw both
+  revisions uncut or query the coarse surface under the fine patch.
+- Keep `LICENSE.txt` alongside `region.glb` for the scene importer's licence
+  collection. The GLB contains the same credits. The source descriptor is a
+  companion file. Automatic binding to editable World terrain, runtime collision
+  across the strip, packaged credits and interactive Editor and native Run
+  qualification remain open in [#3068](https://github.com/The-Ludus-Project/Ludus/issues/3068).
+
+### Evaluate detail below 10 m
+
+`comparison.json` reports height RMSE, maximum absolute error and the 10th,
+50th and 90th slope percentiles. Compare `survey.png`, `baseline.png` and
+`candidate.png` under the same orthographic overhead view and north-west light.
+The baseline interpolates a 10 m subsample of the fine survey. The candidate
+adds two crossed waves with slope weighting, bounded by 0.25 m and fading to
+zero at survey knots. It never enters the cooked pages.
+
+A 600 m Corvara control at 0.5 m in EPSG:25832 (centre 720025 E, 5159585 N)
+used the [South Tyrol DTM](https://geonetwork1.civis.bz.it/geonetwork/srv/api/records/p_bz:Elevation:DigitalTerrainModel-0.5m)
+from Provincia Autonoma di Bolzano – Alto Adige (CC0 1.0). Its 18 km
+surroundings used [TINITALY 1.1](https://doi.org/10.13127/tinitaly/1.1),
+Tarquini, Isola, Favalli, Battistini and Dotta, INGV (2023), CC BY 4.0,
+cropped at 10 m and reprojected from EPSG:32632. The two revisions took 144
+and 324 pages, respectively, or 6,131,648 and 13,796,048 bytes.
+
+| Corvara surface | Height RMSE (m) | Slope P10 / P50 / P90 (degrees) |
+| --- | ---: | --- |
+| Survey | 0 | 1.72 / 6.94 / 24.96 |
+| Interpolated | 0.35752 | 1.56 / 6.63 / 20.82 |
+| Added waves | 0.35779 | 1.54 / 6.63 / 20.93 |
+
+Defer the wave method. The small gain in upper slope percentile left the
+terrain smoother than the survey and increased height error.
+
+### Reproduce the reprojected Lagazuoi control
+
+The [MASE geoportal](https://sim.mase.gov.it/pst/) offers **DTM 1x1**,
+*Area Dolomitica*, contract 145. This control used features 8903, 8904,
+9264 and 9265. The tiles are Float32 on a 0.00001° EPSG:4326 lattice. The
+1 m projected grid below is a resampled control. Use the Corvara case above
+to test native fine spacing.
+
+1. Obtain the four `areadolomitica_145_D465{2,3}12{00,01}_0101_DTM.tiff`
+   tiles from MASE. Check that the archive's dataset identifier matches the
+   [national catalogue entry](https://www.dati.gov.it/node/view-dataset/dataset?id=1fcd2d08-995d-44c4-8392-5593f1bea895).
+   The archive lacked an XML metadata file. Verify the terms for your copy
+   before distribution and credit the Ministero dell'Ambiente e della
+   Sicurezza Energetica and the changes you made.
+2. Open the tiles with Rasterio and call `rasterio.merge.merge(tiles, nodata=-9999)`.
+   Pass band 0 of the returned array and its transform to
+   `rasterio.warp.reproject`. Use `src_crs="EPSG:4326"`,
+   `dst_crs="EPSG:32632"`, `src_nodata=dst_nodata=-9999`, bilinear resampling
+   and `rasterio.transform.from_origin(730424.5, 5157385.5, 1, 1)` for
+   the destination. Write a single-band Float32 GeoTIFF of 601 × 601
+   samples with that transform, CRS and NoData value. Check all 361,201
+   samples. This run yielded heights from 2,283.617 to 2,766.327 m.
+3. Request a GeoTIFF from the [TINITALY WCS](https://tinitaly.pi.ingv.it/TINItaly_1_1/wcs)
+   with WCS 2.0.1 `GetCoverage`, coverage ID `TINItaly_1_1__tinitaly_dem`,
+   subsets `E(721720,739730)` and `N(5148080,5166090)`, format `image/tiff`.
+   Check the 1,801 × 1,801 samples at 10 m in EPSG:32632.
+4. Set the recipe offset to 2,282 m and record the mosaic and reprojection
+   in `fine.preparation`. The joined surface is centred at 730725 E, 5157085 N.
+   The fine crop used 36 pages and 1,533,008 bytes. The surrounding revision
+   used 324 pages and 13,796,048 bytes. The wave trial increased height RMSE
+   from 2.90804 m to 2.90844 m.
+
+Recheck all trail elevations and collision before replacing a playable scene.
+The new survey can move the surface by several metres at existing landmarks.
+
 ## Elevation recipe (`terrain_noise.h`)
 
 `ComputeTerrainElevation(shape, key, x, z)` sums `TERRAIN_NOISE_OCTAVES` octaves
@@ -463,7 +602,7 @@ surface before deriving slope, wetness or materials from it.
 
 The tiled codec, queries and mesh export, elevation recipe, slope, drainage,
 wetness, rules and palettes, river networks and carving, and versioned page
-cooking have regression tests in `modules/content/terrain/tests`. File imports,
+cooking have regression tests in `modules/content/terrain/tests`. Editor DTM imports,
 stamps, thermal and hydraulic erosion, material and hole channels, coarse page
 levels and blended material textures remain future pipeline work.
 The World editor uses
