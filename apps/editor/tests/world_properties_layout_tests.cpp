@@ -1187,8 +1187,9 @@ namespace
 {
 /// Tall enough that no entity's Properties needs to scroll.
 constexpr int32 TALL_DOCK_HEIGHT = 1500;
-/// Short enough that a light's Properties needs to scroll while a cube's does not, near the width where the vector
-/// rows switch between one row and stacked axes.
+/// Short enough that a light's Properties needs to scroll near the width where the vector rows switch between one row
+/// and stacked axes. A platform with taller rows may scroll every entity's Properties here; the tall height still
+/// supplies samples that do not scroll.
 constexpr int32 SHORT_DOCK_HEIGHT = 900;
 constexpr int32 SWEEP_FIRST_WIDTH = WORLD_PROPERTIES_MINIMUM_WIDTH;
 constexpr int32 SWEEP_LAST_WIDTH = 420;
@@ -1346,11 +1347,8 @@ TEST_CASE("Transform vector rows keep one layout at a dock width whether or not 
                 }
                 INFO("Sample " << description.toStdString() << ", first sample " << expectedSample.toStdString());
                 CHECK(current.Stacked[0] == expected.value());
-                if (height == SHORT_DOCK_HEIGHT)
-                {
-                    isAnyScrollable = isAnyScrollable || current.IsScrollable == true;
-                    isAnyUnscrollable = isAnyUnscrollable || current.IsScrollable == false;
-                }
+                isAnyScrollable = isAnyScrollable || current.IsScrollable == true;
+                isAnyUnscrollable = isAnyUnscrollable || current.IsScrollable == false;
             }
         }
         REQUIRE(expected.has_value() == true);
@@ -1358,7 +1356,7 @@ TEST_CASE("Transform vector rows keep one layout at a dock width whether or not 
         hasInline = hasInline || expected.value() == false;
         hasScrollingDiffered = hasScrollingDiffered || (isAnyScrollable == true && isAnyUnscrollable == true);
     }
-    // The sweep covers both arrangements and a width where whether Properties scrolls depends on the entity.
+    // The sweep covers both arrangements and a width where Properties scrolls for one sample and not another.
     CHECK(hasStacked == true);
     CHECK(hasInline == true);
     CHECK(hasScrollingDiffered == true);
