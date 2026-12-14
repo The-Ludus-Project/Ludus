@@ -33,7 +33,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextStream>
-#include <QToolBar>
+#include <QToolButton>
 
 using namespace ludus::editor;
 
@@ -710,10 +710,12 @@ TEST_CASE("Debug is visible and optional setup is offered only after a Debug req
     EditorController controller(MakeGameSessionTooling(dir));
     MainWindow window(&controller);
     auto* action = window.findChild<QAction*>(QStringLiteral("buildDebugAction"));
-    auto* toolbar = window.findChild<QToolBar*>(QStringLiteral("gameToolbar"));
+    auto* buildButton = window.findChild<QToolButton*>(QStringLiteral("gameBuildButton"));
     REQUIRE(action != nullptr);
-    REQUIRE(toolbar != nullptr);
-    CHECK(toolbar->actions().contains(action));
+    REQUIRE(buildButton != nullptr);
+    // Debug is one of the ways to build and start the game in the toolbar's Build split button.
+    REQUIRE(buildButton->menu() != nullptr);
+    CHECK(buildButton->menu()->actions().contains(action));
     CHECK_FALSE(action->isEnabled());
     controller.OpenProject(WriteDescriptor(dir, ValidDescriptor()));
     QTest::qWait(10);

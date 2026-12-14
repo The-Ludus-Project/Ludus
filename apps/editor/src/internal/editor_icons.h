@@ -110,6 +110,11 @@ inline constexpr int EDITOR_ICON_SIZE = 20;
 /// disabled. The icon is cached; calling again returns the same engine data.
 [[nodiscard]] QIcon GetEditorIcon(EditorIcon icon);
 
+/// Like GetEditorIcon, but enabled icons draw in the palette's accent (QPalette::Link) instead of ButtonText, so the
+/// primary command of a toolbar (Play) reads first without a filled button. Disabled icons use the disabled
+/// ButtonText as usual. Cached separately from the ordinary icon.
+[[nodiscard]] QIcon GetEditorAccentIcon(EditorIcon icon);
+
 /// Number of rasterised pixmaps currently cached across all icons.
 [[nodiscard]] int GetEditorIconCacheCount() noexcept;
 

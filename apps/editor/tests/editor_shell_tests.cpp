@@ -7,6 +7,7 @@
 #include "internal/content_world_usages.h"
 #include "internal/controller.h"
 #include "internal/document_well.h"
+#include "internal/editor_icons.h"
 #include "internal/error_list.h"
 #include "internal/main_window.h"
 #include "internal/options_dialog.h"
@@ -25,6 +26,7 @@
 #include <QApplication>
 #include <QByteArray>
 #include <QCheckBox>
+#include <QColor>
 #include <QComboBox>
 #include <QContextMenuEvent>
 #include <QDialog>
@@ -34,6 +36,8 @@
 #include <QFileInfo>
 #include <QGraphicsScene>
 #include <QHeaderView>
+#include <QIcon>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -43,6 +47,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPalette>
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
@@ -102,6 +107,8 @@ QStringList GetRetiredRendererButtons()
 constexpr QLatin1StringView PACKAGE_GRAPH{"renderer/main.lurender.json"};
 // Diagnostic rows the default Error List shows without scrolling.
 constexpr int32 MIN_VISIBLE_DIAGNOSTIC_ROWS = 2;
+/// Alpha of an icon pixel inside a stroke, away from its antialiased edge.
+constexpr int32 OPAQUE_ICON_ALPHA = 255;
 // The render-graph canvas keeps room for several nodes beside the source tree, and the
 // tree keeps room for nested node names.
 constexpr int32 MIN_CANVAS_WIDTH_PIXELS = 300;
@@ -1962,21 +1969,31 @@ TEST_CASE("Every toolbar command has an icon, primary ones beside the label, and
 #else
     const QString playLabel = QStringLiteral("Live Play");
 #endif
-    for (const QString& label : {QStringLiteral("Build Game"),
-                                 playLabel,
-                                 QStringLiteral("Launch"),
-                                 QStringLiteral("Debug"),
-                                 QStringLiteral("Stop")})
+    for (const QString& label : {playLabel, QStringLiteral("Stop")})
     {
         checkButton(game, label, Qt::ToolButtonTextBesideIcon);
     }
     checkButton(session, QStringLiteral("Reload Code"), Qt::ToolButtonTextBesideIcon);
+    // Build Game is a split button whose menu lists Build and Launch and Debug, each with its icon.
+    QToolButton* gameBuild = game->findChild<QToolButton*>(QStringLiteral("gameBuildButton"));
+    REQUIRE(gameBuild != nullptr);
+    CHECK(gameBuild->toolButtonStyle() == Qt::ToolButtonTextBesideIcon);
+    REQUIRE(gameBuild->menu() != nullptr);
+    for (const QAction* action : gameBuild->menu()->actions())
+    {
+        INFO(action->iconText().toStdString());
+        CHECK((action->isSeparator() == true || action->icon().isNull() == false) == true);
+    }
     for (const char* label : {"Open", "Save"})
     {
         checkButton(standard, QString::fromLatin1(label), Qt::ToolButtonTextBesideIcon);
     }
     // ...and the peers in a run of symmetric commands are icon-only.
-    for (const char* label : {"Pause", "Step", "Resume", "Fast-forward"})
+    for (const char* label : {"Pause", "Resume"})
+    {
+        checkButton(game, QString::fromLatin1(label), Qt::ToolButtonIconOnly);
+    }
+    for (const char* label : {"Step", "Fast-forward"})
     {
         checkButton(session, QString::fromLatin1(label), Qt::ToolButtonIconOnly);
     }
@@ -2037,31 +2054,77 @@ TEST_CASE("Toolbars keep one stable row: game and graph groups on every tab, ses
                                           QStringLiteral("|"),
                                           QStringLiteral("Undo"),
                                           QStringLiteral("Redo")});
-    // Build Game, then the three ways to start the game and Stop. Every verb is distinct: nothing else in the row
-    // is called Build or Run, and the render graph's build is Compile Shaders.
-    CHECK(labels(game) == QStringList{QStringLiteral("Build Game"),
+    // The Play group comes first: Play, then Pause and Resume (one shows at a time) and Stop. The Build group
+    // follows as one split button whose arrow lists the other ways to build and start the game. Every verb is
+    // distinct: nothing else in the row is called Build or Run, and the render graph's build is Compile Shaders.
+    QToolButton* gameBuild = game->findChild<QToolButton*>(QStringLiteral("gameBuildButton"));
+    REQUIRE(gameBuild != nullptr);
+    CHECK(labels(game) == QStringList{playLabel,
+                                      QStringLiteral("Pause"),
+                                      QStringLiteral("Resume"),
+                                      QStringLiteral("Stop"),
                                       QStringLiteral("|"),
-                                      playLabel,
-                                      QStringLiteral("Launch"),
-                                      QStringLiteral("Debug"),
-                                      QStringLiteral("Stop")});
+                                      QString()});
+    CHECK(game->widgetForAction(game->actions().constLast()) == gameBuild);
+    QAction* buildGame = Action(window, QStringLiteral("buildGameAction"));
+    QAction* launch = Action(window, QStringLiteral("buildLaunchAction"));
+    QAction* debug = Action(window, QStringLiteral("buildDebugAction"));
+    CHECK(gameBuild->defaultAction() == buildGame);
+    CHECK(gameBuild->text() == QStringLiteral("Build Game"));
+    CHECK(gameBuild->popupMode() == QToolButton::MenuButtonPopup);
+    REQUIRE(gameBuild->menu() != nullptr);
+    const QList<QAction*> buildChoices = gameBuild->menu()->actions();
+    CHECK(buildChoices.contains(buildGame) == true);
+    CHECK(buildChoices.contains(launch) == true);
+    CHECK(buildChoices.contains(debug) == true);
+    CHECK(launch->iconText() == QStringLiteral("Launch"));
     CHECK(Action(window, QStringLiteral("renderGraph.build"))->iconText() == QStringLiteral("Compile Shaders"));
+    // Play is the one command drawn in the accent, so it reads first; Stop and the rest keep the button text.
+    const QSize iconSize(EDITOR_ICON_SIZE, EDITOR_ICON_SIZE);
+    const QAction* play = Action(window, QStringLiteral("play.start"));
+    const QColor accent = QApplication::palette().color(QPalette::Active, QPalette::Link);
+    const auto hasColour = [&iconSize](const QAction* action, const QColor& colour) {
+        const QImage image = action->icon().pixmap(iconSize, QIcon::Normal).toImage();
+        for (int y = 0; y < image.height(); ++y)
+        {
+            for (int x = 0; x < image.width(); ++x)
+            {
+                if (qAlpha(image.pixel(x, y)) == OPAQUE_ICON_ALPHA && QColor::fromRgb(image.pixel(x, y)) == colour)
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    CHECK(hasColour(play, accent) == true);
+    CHECK(hasColour(Action(window, QStringLiteral("play.pause")), accent) == false);
     // Each says what it does, so the two ways of playing are told apart before either is tried.
     for (const QAction* action : game->actions())
     {
         INFO(action->iconText().toStdString());
+        CHECK((action->isSeparator() == true || game->widgetForAction(action) == gameBuild ||
+               action->toolTip() != action->iconText()) == true);
+    }
+    for (const QAction* action : buildChoices)
+    {
+        INFO(action->iconText().toStdString());
         CHECK((action->isSeparator() == true || action->toolTip() != action->iconText()) == true);
     }
+    // Outside a session Pause holds the place, disabled, and Resume is hidden; the row does not change when a
+    // session starts or pauses.
+    const QAction* pause = Action(window, QStringLiteral("play.pause"));
+    const QAction* resume = Action(window, QStringLiteral("play.resume"));
+    CHECK(pause->isVisible() == true);
+    CHECK(pause->isEnabled() == false);
+    CHECK(resume->isVisible() == false);
     CHECK(Action(window, QStringLiteral("play.start"))->toolTip().contains(playHint) == true);
     CHECK(Action(window, QStringLiteral("buildLaunchAction"))->toolTip().contains(launchHint) == true);
     // No game is running: the session group, and every command in it, is hidden. It is the last toolbar, so its
     // appearing moves nothing else.
     CHECK(session->isHidden() == true);
-    CHECK(labels(session) == QStringList{QStringLiteral("Pause"),
-                                         QStringLiteral("Step"),
-                                         QStringLiteral("Resume"),
-                                         QStringLiteral("Fast-forward"),
-                                         QStringLiteral("Reload Code")});
+    CHECK(labels(session) ==
+          QStringList{QStringLiteral("Step"), QStringLiteral("Fast-forward"), QStringLiteral("Reload Code")});
     for (const QAction* action : session->actions())
     {
         CHECK(action->isVisible() == false);

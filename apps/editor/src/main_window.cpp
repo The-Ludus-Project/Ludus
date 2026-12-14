@@ -675,7 +675,7 @@ void MainWindow::BuildMenus()
     mStandardToolbar->addSeparator();
     mStandardToolbar->addAction(UndoAction_);
     mStandardToolbar->addAction(RedoAction_);
-    GameToolbar_ = addToolBar(QStringLiteral("Game"));
+    GameToolbar_ = addToolBar(QStringLiteral("Play and Build"));
     GameToolbar_->setObjectName(QStringLiteral("gameToolbar"));
     GameToolbar_->setToolButtonStyle(Qt::ToolButtonTextOnly);
     BuildAction_->setIconText(QStringLiteral("Build Game"));
@@ -728,8 +728,13 @@ void MainWindow::BuildMenus()
         }
     });
     PauseAction_ = playMenu->addAction(QStringLiteral("Pause"));
+    PauseAction_->setObjectName(QStringLiteral("play.pause"));
+    PauseAction_->setToolTip(QStringLiteral("Pause the running Live Play session. Available while Live Play runs."));
     StepAction_ = playMenu->addAction(QStringLiteral("Step"));
+    StepAction_->setToolTip(QStringLiteral("Advance the paused Live Play session by one step."));
     ResumeAction_ = playMenu->addAction(QStringLiteral("Resume"));
+    ResumeAction_->setObjectName(QStringLiteral("play.resume"));
+    ResumeAction_->setToolTip(QStringLiteral("Resume the paused Live Play session."));
     playMenu->addAction(mFastForwardAction);
     mFastForwardAction->setObjectName(QStringLiteral("playFastForward"));
     mFastForwardAction->setIconText(QStringLiteral("Fast-forward"));
@@ -788,15 +793,37 @@ void MainWindow::BuildMenus()
     connect(RefreshPropertiesAction_, &QAction::triggered, Controller_, &EditorController::RefreshProperties);
 
     // The toolbar row never changes with the active document, so nothing moves under the pointer when tabs
-    // change. Global groups come first, in workflow order: File and History, then the game (Build Game, then the
-    // three ways to start it and Stop), then the render graph. The only contextual group is the Live Play
-    // session's, which appears last, after everything else, while a session runs (RenderCapabilities).
-    GameToolbar_->addAction(BuildAction_);
-    GameToolbar_->addSeparator();
+    // change. Global groups come first, in workflow order: File and History, then the game's Play group (Play,
+    // Pause or Resume, Stop) and its Build group, then the render graph's validation and shader tools. The only
+    // contextual group is the Live Play session's, which appears last, after everything else, while a session runs
+    // (RenderCapabilities).
+    //
+    // Play leads its group and is the one toolbar command drawn in the accent: it is how the game is normally
+    // tried. Pause and Resume share one place beside it (RenderCapabilities shows one of them), so the row keeps
+    // its width when a session starts or pauses. Building, launching the game as its own program and debugging it
+    // are less frequent, so they are one split button: it builds, and its arrow lists the ways to build and start.
     GameToolbar_->addAction(PlayAction_);
-    GameToolbar_->addAction(BuildRunAction_);
-    GameToolbar_->addAction(BuildDebugAction_);
+    GameToolbar_->addAction(PauseAction_);
+    GameToolbar_->addAction(ResumeAction_);
     GameToolbar_->addAction(StopAction_);
+    GameToolbar_->addSeparator();
+    QToolButton* gameBuildButton = new QToolButton(GameToolbar_);
+    gameBuildButton->setObjectName(QStringLiteral("gameBuildButton"));
+    gameBuildButton->setDefaultAction(BuildAction_);
+    gameBuildButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    gameBuildButton->setPopupMode(QToolButton::MenuButtonPopup);
+    QMenu* gameBuildMenu = new QMenu(gameBuildButton);
+    gameBuildMenu->setObjectName(QStringLiteral("gameBuildMenu"));
+    gameBuildMenu->setToolTipsVisible(true);
+    gameBuildMenu->addAction(BuildAction_);
+    gameBuildMenu->addSeparator();
+    gameBuildMenu->addAction(BuildRunAction_);
+#if defined(Q_OS_MACOS)
+    gameBuildMenu->addAction(mBuildRunWithoutWindowActionOrNull);
+#endif
+    gameBuildMenu->addAction(BuildDebugAction_);
+    gameBuildButton->setMenu(gameBuildMenu);
+    GameToolbar_->addWidget(gameBuildButton);
 
     // The Render Graph group is global like the game's: its commands act on the project's render graph, which
     // also draws the World viewport, and they work from every tab (menu and shortcuts included).
@@ -825,15 +852,18 @@ void MainWindow::BuildMenus()
     mRenderGraphToolbar->addWidget(buildButton);
     mRenderGraphToolbar->addAction(mLivePreviewGraphAction);
     mRenderGraphToolbar->addAction(mCancelGraphAction);
+    // Cancel is enabled only while a graph job runs, so it is a quiet icon; its tooltip names it and its shortcut.
+    QToolButton* cancelGraphButton =
+        qobject_cast<QToolButton*>(mRenderGraphToolbar->widgetForAction(mCancelGraphAction));
+    LUDUS_REQUIRE(cancelGraphButton != nullptr);
+    cancelGraphButton->setToolButtonStyle(Qt::ToolButtonIconOnly);
 
     // The Live Play session's commands only mean something while a session runs or is paused, so their toolbar
     // shows only then (RenderCapabilities). It sits after every global group, so appearing moves nothing.
     mSessionToolbar->setObjectName(QStringLiteral("sessionToolbar"));
     mSessionToolbar->setToolButtonStyle(Qt::ToolButtonTextOnly);
     addToolBar(mSessionToolbar);
-    mSessionToolbar->addAction(PauseAction_);
     mSessionToolbar->addAction(StepAction_);
-    mSessionToolbar->addAction(ResumeAction_);
     mSessionToolbar->addAction(mFastForwardAction);
     mSessionToolbar->addAction(BuildReloadAction_);
     mSessionToolbar->hide();
@@ -860,14 +890,16 @@ void MainWindow::BuildMenus()
     useIcon(mStandardToolbar, SaveAction_, EditorIcon::Save, labelled);
     useIcon(mStandardToolbar, UndoAction_, EditorIcon::Undo, iconOnly);
     useIcon(mStandardToolbar, RedoAction_, EditorIcon::Redo, iconOnly);
-    useIcon(GameToolbar_, BuildAction_, EditorIcon::Build, labelled);
-    useIcon(GameToolbar_, BuildRunAction_, EditorIcon::Run, labelled);
-    useIcon(GameToolbar_, BuildDebugAction_, EditorIcon::Debug, labelled);
+    // Build Game, Build and Launch and Debug sit in the Build split button; their icons show in its menu.
+    BuildAction_->setIcon(GetEditorIcon(EditorIcon::Build));
+    BuildRunAction_->setIcon(GetEditorIcon(EditorIcon::Run));
+    BuildDebugAction_->setIcon(GetEditorIcon(EditorIcon::Debug));
     useIcon(GameToolbar_, PlayAction_, EditorIcon::Play, labelled);
+    PlayAction_->setIcon(GetEditorAccentIcon(EditorIcon::Play));
+    useIcon(GameToolbar_, PauseAction_, EditorIcon::Pause, iconOnly);
+    useIcon(GameToolbar_, ResumeAction_, EditorIcon::Play, iconOnly);
     useIcon(GameToolbar_, StopAction_, EditorIcon::Stop, labelled);
-    useIcon(mSessionToolbar, PauseAction_, EditorIcon::Pause, iconOnly);
     useIcon(mSessionToolbar, StepAction_, EditorIcon::Step, iconOnly);
-    useIcon(mSessionToolbar, ResumeAction_, EditorIcon::Play, iconOnly);
     useIcon(mSessionToolbar, mFastForwardAction, EditorIcon::Profiling, iconOnly);
     useIcon(mSessionToolbar, BuildReloadAction_, EditorIcon::ReloadCode, labelled);
 
@@ -1886,10 +1918,14 @@ void MainWindow::RenderCapabilities()
         AutoReloadAction_->setChecked(Controller_->AutoReloadEnabled());
     }
     const bool isSessionLive = play == PlayPhase::Running || play == PlayPhase::Paused;
-    for (QAction* action : {PauseAction_, StepAction_, ResumeAction_, BuildReloadAction_})
+    for (QAction* action : {StepAction_, BuildReloadAction_})
     {
         action->setVisible(isSessionLive);
     }
+    // Pause and Resume take turns in one place of the Play group, so the row never moves: Pause shows, disabled
+    // until a Live Play session runs, and Resume takes its place while the session is paused.
+    PauseAction_->setVisible(play != PlayPhase::Paused);
+    ResumeAction_->setVisible(play == PlayPhase::Paused);
     // Focus Viewport hides every toolbar; leaving it restores the session toolbar with the rest.
     if (mIsViewportFocused == false && mSessionToolbar->isHidden() == isSessionLive)
     {

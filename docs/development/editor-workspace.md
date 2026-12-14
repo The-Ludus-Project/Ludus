@@ -641,30 +641,38 @@ The layout follows Visual Studio, built on Qt Widgets' own docking:
   only when its row cannot: multi-line or elided descriptions.
 - **Toolbars** share the menus' commands in one row that stays the same on every
   document tab, so switching tabs never moves a button. Groups, in workflow order:
-  Standard holds File (Open, Save) and History (Undo, Redo). Game holds **Build Game**,
-  then the three ways to start the game and **Stop**. Render Graph holds Validate, a
+  Standard holds File (Open, Save) and History (Undo, Redo). **Play and Build** holds the
+  Play group, then the Build group. The Play group is **Play** (or **Live Play**), the
+  one toolbar command drawn in the accent so it reads first, then **Pause** and
+  **Resume**, which take turns in one place (Pause is shown, disabled, until a Live Play
+  session runs; Resume replaces it while the session is paused), then **Stop**. The Build
+  group is one **Build Game** split button: the button builds, and its arrow lists
+  **Build and Launch** and **Build & Debug in RAD** (plus **Build and Run Without a
+  Window** on macOS). Render Graph holds Validate, a
   **Compile Shaders** split button whose arrow offers Build & Preview, a **Live Preview**
-  toggle that keeps an accent edge while it is on, and Cancel; these act on the current
+  toggle that keeps an accent edge while it is on, and an icon-only Cancel; these act on the current
   graph document from any tab, including the World that previews it. The Live Play
-  Session group (Pause, Step, Resume, Fast-forward, Reload Code) is the only contextual
+  Session group (Step, Fast-forward, Reload Code) is the only contextual
   group: it is shown last, after every other group, and only while a Live Play session is
   running or paused, so its appearing moves nothing. Each command's verb is distinct:
 
   | Button | What it does |
   |---|---|
+  | **Play** | Plays the project's saved Starting World with the built-in first-person player (macOS, projects without a custom game). The first Play asks where the player starts. |
+  | **Live Play** | Shown in Play's place for a custom game: builds the game as a reloadable module and plays it in an editor session: pause, step, inspect values and reload changed code while it runs. |
   | **Build Game** | Compiles the game's code with the saved build profile. Nothing starts. |
-  | **Live Play** | Builds the game as a reloadable module and plays it in an editor session: pause, step, inspect values and reload changed code while it runs. |
-  | **Launch** | Builds the game, then starts it as its own program, the way players run it. |
-  | **Debug** | Builds the game, then starts it in the RAD debugger. |
+  | **Build and Launch** (Build menu, Ctrl+F5) | Builds the game, then starts it as its own program, the way players run it. No editor session. |
+  | **Build & Debug in RAD** (Build menu, F5) | Builds the game, then starts it in the RAD debugger. |
   | **Compile Shaders** | Compiles the render graph's shaders into `out/render-graph`. Game code is not built. |
 
   Toolbar buttons use short labels; tooltips say what each does. The primary
-  commands (Open, Save, Build Game, Live Play, Launch, Debug, Stop) and the Render Graph
-  group also show an icon beside the label; every other button stays text only. Project Explorer
+  commands (Open, Save, Play or Live Play, Stop, Build Game) and the Render Graph
+  group also show an icon beside the label; Undo, Redo, Pause, Resume and Cancel are
+  icon-only; every other button stays text only. Project Explorer
   rows and the Error List severities carry icons too. The icons are Lucide
-  drawings (ISC), drawn in the palette's button text colour; see
+  drawings (ISC), drawn in the palette's button text colour (Play's in the accent); see
   [Editor icons](#editor-icons) for attribution and contribution instructions.
-  **View → Toolbars** hides or shows the Standard and Game toolbars. Explorer rows show
+  **View → Toolbars** hides or shows the Standard and Play and Build toolbars. Explorer rows show
   document names without file extensions, whatever their kind; the tooltip keeps the whole
   file name, and two rows that share a name and a folder name their type. Documents have no
   command rows of their own: **File → New Render Graph...** and **Open Render
@@ -6034,7 +6042,7 @@ folders and plays shipped web sample builds through separate browser adapters.
 
 ## Debug a native game
 
-The Game toolbar (**Debug**) and Build menu offer **Build & Debug in RAD** (F5 in the Editor)
+The toolbar's **Build Game** arrow and the Build menu offer **Build & Debug in RAD** (F5 in the Editor)
 for a clean, saved Debug or Development project. It builds the selected target
 and verifies native symbols before opening RAD. RAD stays optional for all other
 project operations. If it is missing, choose **Set Up RAD**, **Choose Existing
@@ -6061,7 +6069,7 @@ above for current layout roles. It does not establish native interaction or game
 
 The current [workspace layout](#workspace-layout) puts documents in a central
 tabbed well with tool windows around it. Recents appear on the Start Page and in
-the File menu. The Game toolbar exposes the existing build/debug and Play
+the File menu. The Play and Build toolbar exposes the existing build/debug and Play
 controls; toolbar and menu actions share controller capability gating.
 
 Use the **Window** menu or **View** to recover a hidden tool window, and **View →
@@ -6168,7 +6176,9 @@ One set serves every toolbar, so a command looks the same wherever it appears.
 Commands that start something or choose a destination (Open, Save, Build, Run,
 Debug, Play, Stop, Reload Code) draw their icon beside the label. Peers in a
 run of symmetric commands (Undo, Redo, Pause, Step, Resume) are icon-only and
-carry a tooltip that names the command and its shortcut. A toolbar command
+carry a tooltip that names the command and its shortcut. The window's one primary
+command, Play, draws its icon in the accent (`GetEditorAccentIcon`) instead of the
+button text colour; disabled, it greys out like any icon. A toolbar command
 never appears as bare text, and `[style][spacing]` tests fail when a layout
 margin or spacing is typed as a pixel number instead of a `design::SPACING_*`
 token.
