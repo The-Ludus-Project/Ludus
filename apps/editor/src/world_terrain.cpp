@@ -50,6 +50,7 @@ constexpr QLatin1StringView HEIGHTMAP_FIELD("heightmap");
 constexpr QLatin1StringView FLATTEN_STROKES_FIELD("flattenStrokes");
 constexpr QLatin1StringView SCULPT_STROKES_FIELD("sculptStrokes");
 constexpr QLatin1StringView RAISE_LOWER_KIND("RaiseLower");
+constexpr QLatin1StringView RELAX_KIND("RelaxSlope");
 constexpr QLatin1StringView SMOOTH_KIND("Smooth");
 constexpr QLatin1StringView HEIGHTMAP_SHAPE("Heightmap");
 /// Stored content::terrain::TerrainNoiseLayout version. Recipes saved before the field existed omit it and keep
@@ -197,6 +198,11 @@ bool ReadTerrainStroke(const QJsonValue& value,
              math::Abs(strokeValue) <= MAX_TERRAIN_BRUSH_HEIGHT_METRES)
     {
         outStroke.Brush = TerrainBrush::RaiseLower;
+    }
+    else if (canUseSculptKinds == true && kind.toString() == RELAX_KIND && strokeValue > 0 &&
+             strokeValue <= MAX_TERRAIN_RISE && static_cast<float32>(strokeValue) > 0)
+    {
+        outStroke.Brush = TerrainBrush::RelaxSlope;
     }
     else if (canUseSculptKinds == true && kind.toString() == SMOOTH_KIND && strokeValue > 0 && strokeValue <= 1)
     {
@@ -359,6 +365,52 @@ float32 ComputeTerrainStrokeWeight(const TerrainStroke& stroke, math::Vector2 po
 
 namespace
 {
+// Thanks to Musgrave, Kolb and Mace, The Synthesis and Rendering of Eroded Fractal Terrains,
+// SIGGRAPH 1989 §4.2, https://doi.org/10.1145/74333.74337. Use one bounded exchange per
+// undirected edge. Both endpoints must be inside the brush, so the boundary remains closed.
+void RelaxTerrainSlope(const TerrainStroke& stroke, uint32 columns, QList<math::Vector3>& inoutPositions)
+{
+    QList<float32> weights;
+    weights.reserve(inoutPositions.size());
+    for (const math::Vector3 positionMesh : inoutPositions)
+    {
+        weights.append(ComputeTerrainStrokeWeight(stroke, {positionMesh.X, positionMesh.Z}));
+    }
+    QList<float32> change(inoutPositions.size(), 0);
+    const auto exchange = [&](qsizetype first, qsizetype second, float32 distance) {
+        const float32 difference = inoutPositions[first].Y - inoutPositions[second].Y;
+        const float32 excess = math::Abs(difference) - stroke.Value * math::Abs(distance);
+        if (excess > 0)
+        {
+            // Four neighbours may each take up to one quarter of half the excess.
+            constexpr float32 TRANSFER_SHARE = 0.125F;
+            const float32 transfer = TRANSFER_SHARE * math::Min(weights[first], weights[second]) * excess;
+            const float32 signedTransfer = difference > 0 ? transfer : -transfer;
+            change[first] -= signedTransfer;
+            change[second] += signedTransfer;
+        }
+    };
+    for (qsizetype i = 0; i < inoutPositions.size(); ++i)
+    {
+        if (weights[i] == 0)
+        {
+            continue;
+        }
+        if (i % columns != 0)
+        {
+            exchange(i, i - 1, inoutPositions[i].X - inoutPositions[i - 1].X);
+        }
+        if (i >= columns)
+        {
+            exchange(i, i - columns, inoutPositions[i].Z - inoutPositions[i - columns].Z);
+        }
+    }
+    for (qsizetype i = 0; i < inoutPositions.size(); ++i)
+    {
+        inoutPositions[i].Y += change[i];
+    }
+}
+
 void ApplyTerrainStrokes(const QList<TerrainStroke>& strokes,
                          uint32 columns,
                          uint32 rows,
@@ -367,6 +419,11 @@ void ApplyTerrainStrokes(const QList<TerrainStroke>& strokes,
     QList<float32> previousHeights;
     for (const TerrainStroke& stroke : strokes)
     {
+        if (stroke.Brush == TerrainBrush::RelaxSlope)
+        {
+            RelaxTerrainSlope(stroke, columns, inoutPositions);
+            continue;
+        }
         if (stroke.Brush == TerrainBrush::Smooth)
         {
             // Read the same pre-stroke surface at every vertex so traversal order cannot affect smoothing.
@@ -640,6 +697,10 @@ bool AppendTerrainStroke(QJsonObject& inoutRecipe,
                 return false;
             }
             stroke.insert(QStringLiteral("material"), materialId);
+            break;
+        case TerrainBrush::RelaxSlope:
+            stroke.insert(QStringLiteral("kind"), QString(RELAX_KIND));
+            strokesField = SCULPT_STROKES_FIELD;
             break;
         case TerrainBrush::Smooth:
             stroke.insert(QStringLiteral("kind"), QString(SMOOTH_KIND));

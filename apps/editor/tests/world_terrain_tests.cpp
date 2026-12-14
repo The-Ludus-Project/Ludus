@@ -13,6 +13,7 @@
 #include "internal/viewport_object_overlay.h"
 #include "internal/world_document.h"
 #include "internal/world_terrain.h"
+#include "internal/world_terrain_analysis.h"
 #include "internal/world_terrain_stroke.h"
 #include "internal/world_workspace.h"
 #include "scene_fixture.h"
@@ -525,6 +526,68 @@ TEST_CASE("Flatten strokes retain their local target when the procedural base re
     CHECK(AppendTerrainStroke(recipe, QJsonArray{QJsonValue(QJsonArray{100, 0})}, 4, TerrainBrush::Flatten, 2, error) ==
           false);
     CHECK(recipe == unchanged);
+}
+
+TEST_CASE("Terrain analysis distinguishes steep faces, isolated peaks and conflicting normals",
+          "[editor][world][terrain]")
+{
+    RenderScene scene;
+    PreviewMesh mesh;
+    mesh.Positions = {{0, 20, 0}, {-1, 0, -1}, {-1, 0, 1}, {1, 0, 1}, {1, 0, -1}};
+    mesh.Indices = {0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 1};
+    mesh.Normals = {{1, 0.1F, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}};
+    scene.Meshes.append(mesh);
+    PreviewObject object;
+    object.Id = QStringLiteral("peak");
+    scene.Objects.append(object);
+    TerrainAnalysis report;
+    REQUIRE(AnalyzeTerrainMesh(scene, object.Id, report) == true);
+    CHECK(report.Spikes == 1);
+    CHECK(report.Steep == 4);
+    CHECK(report.Conflicts == 1);
+    CHECK(report.Thin == 4);
+    CHECK(report.MaximumRise == 20);
+    CHECK(report.Heatmap.isNull() == false);
+    scene.Meshes[0].Indices[0] = 5;
+    CHECK(AnalyzeTerrainMesh(scene, object.Id, report) == false);
+    CHECK(report.Spikes == 1);
+}
+
+TEST_CASE("Relax steep slopes transfers only excess rise across the physical run", "[editor][world][terrain]")
+{
+    QByteArray schema;
+    QString error;
+    REQUIRE(ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, error) == true);
+    WorldDocument world;
+    REQUIRE(world.LoadSchema(schema, error) == true);
+    REQUIRE(world.New(error) == true);
+    QJsonObject recipe = GetDefaultRecipe(world);
+    recipe.insert(QStringLiteral("shape"), QStringLiteral("Flat"));
+    recipe.insert(QStringLiteral("width"), 8);
+    recipe.insert(QStringLiteral("depth"), 16);
+    recipe.insert(QStringLiteral("samples"), 9);
+    const QJsonArray point{QJsonValue(QJsonArray{0, 0})};
+    REQUIRE(AppendTerrainStroke(recipe, point, 1, TerrainBrush::Flatten, 4, error) == true);
+    const QJsonObject original = recipe;
+    CHECK(AppendTerrainStroke(recipe, point, 4, TerrainBrush::RelaxSlope, 0, error) == false);
+    CHECK(recipe == original);
+    REQUIRE(AppendTerrainStroke(recipe, point, 4, TerrainBrush::RelaxSlope, 2, error) == true);
+    PreviewMesh mesh;
+    REQUIRE(BuildTerrainMesh(recipe, mesh, error) == true);
+    const qsizetype center = mesh.Positions.size() / 2;
+    CHECK(mesh.Positions[center].Y == 3.5F);
+    CHECK(mesh.Positions[center - 1].Y == 0.25F);
+    CHECK(mesh.Positions[center + 1].Y == 0.25F);
+    CHECK(mesh.Positions[center + 9].Y == 0);
+    foundation::float32 total = 0;
+    for (const foundation::math::Vector3 positionMesh : mesh.Positions)
+    {
+        total += positionMesh.Y;
+    }
+    CHECK(total == 4);
+    REQUIRE(AppendTerrainStroke(recipe, point, 1, TerrainBrush::RelaxSlope, 1, error) == true);
+    REQUIRE(BuildTerrainMesh(recipe, mesh, error) == true);
+    CHECK(mesh.Positions[center].Y == 3.5F);
 }
 
 TEST_CASE("Mixed terrain strokes replay in order against the regenerated source", "[editor][world][terrain]")

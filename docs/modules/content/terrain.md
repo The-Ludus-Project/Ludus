@@ -398,6 +398,59 @@ are relative to `recipe.json`. Replace the example credits with the actual terms
   across the strip, packaged credits and interactive Editor and native Run
   qualification remain open in [#3068](https://github.com/The-Ludus-Project/Ludus/issues/3068).
 
+### Inspect and treat steep cliffs
+
+Use **Analyze terrain mesh…** on a selected World entity to inspect the source
+mesh. See [terrain editing](../../architecture/terrain.md) for the map legend and
+the undoable **Relax steep slopes** brush for editable height grids.
+
+The standard indexed raster upload checks meshes with supplied normals when
+every face and normal points into the positive local Y hemisphere. Where a
+corner normal faces into its triangle, the renderer gives that corner a private
+vertex with the geometric face normal and drops its stale tangent. Other
+corners keep their shading. This geometric test can also match other upward
+sheets. Mixed winding, degenerate faces, meshes without source normals,
+visibility geometry and reference transport keep their existing paths. The
+repair leaves the source mesh, positions, texture coordinates and collision
+unchanged. A deep crease can still cast a shadow.
+
+The regional importer accepts two independent, optional recipe fields.
+
+- Set `cliffEdgeRiseMetres` to a positive value such as `4` to bisect steep
+  edges in the fine GLB interior. Both endpoints must be inside the perimeter,
+  and rise must exceed both the threshold and horizontal run. Each incident
+  face shares the midpoint. Survey vertices, the perimeter, transition strip
+  and cooked grids stay fixed. Inspect `transition.addedTriangles` in
+  `terrain.source.json`. A smaller threshold can increase the count of thin
+  triangles. Subdivision preserves the surface and adds no survey detail.
+  Increase the threshold if the export exceeds eight passes or one million
+  additional triangles.
+- Supply `cliffTexture` to bake a repeating local RGB texture onto steep slopes
+  in the fine patch. For example, add the following object alongside `fine`
+  and replace the example credits with the actual terms.
+
+```json
+{
+  "cliffTexture": {
+    "path": "rock.png",
+    "repeatMetres": 4,
+    "source": "Rock texture identifier",
+    "licence": "Redistribution terms",
+    "attribution": "Texture creator"
+  }
+}
+```
+
+Use a square 8-bit RGB PNG, 2–1024 pixels per side, up to 8 MiB, under the
+recipe folder. The repeat distance ranges from 0.1 to 100 m. The bake samples
+three local projections in linear colour and weights them by the fourth power
+of each normal component. Colour fades to white on gentler surfaces and at
+the patch border. The GLB embeds a base-colour atlas and duplicates render
+vertices for UV seams. The budget allows 65,535 affected triangles with
+16 × 16 texels each, including gutters. Large triangles can undersample
+fine detail. Inspect the result at the intended camera distance. This export
+does not supply a normal map or change existing GLB materials.
+
 ### Evaluate detail below 10 m
 
 `comparison.json` reports height RMSE, maximum absolute error and the 10th,

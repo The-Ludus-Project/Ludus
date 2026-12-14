@@ -3,7 +3,7 @@
 Status: the [World editor](../development/editor-workspace.md#s4-scene-authoring)
 generates bounded heightfield meshes for default Worlds. The
 [viewport authoring slices](#delivery-and-review-gates) add docked source
-editing, native grayscale heightmap import, three sculpt brushes and a
+editing, native grayscale heightmap import, four sculpt brushes and a
 separate material paint layer. The Editor can recook affected height pages
 for inspection. Its visible mesh and surface image still rebuild in full.
 [`Ludus::ContentTerrain`](../modules/content/terrain.md) provides the headless
@@ -558,10 +558,27 @@ brush active. **Exit Terrain Edit** returns to ordinary selection.
   replaces the source in one undo step. Canceling a source edit discards the
   candidate. A saved Flat recipe opens in Flat, while Rolling Hills and Ridges
   open in Generate with their stored versions and values.
-- **Sculpt** offers **Flatten**, **Raise / Lower**, and **Smooth**. The cursor
+- **Analyze terrain mesh…** in the World entity menu inspects the selected
+  preview mesh in local metres. It works with imported triangle meshes too.
+  The top-down map marks vertices on faces steeper than 3 m/m in amber and
+  faces with opposing corner normals in pink. Blue marks possible spikes or
+  pits where every indexed neighbour exceeds that threshold in the same
+  direction and at least three faces meet. Read the counts alongside the map.
+  Several vertices can occupy one pixel. Thin triangles have a longest edge
+  over ten times its opposite altitude. The largest edge rise includes diagonals.
+  The report reads source normals before any raster correction.
+- **Sculpt** offers **Flatten**, **Raise / Lower**, **Smooth** and
+  **Relax steep slopes**. The cursor
   follows the authored surface and shows the brush radius in metres.
   Flatten uses an absolute elevation, Raise / Lower uses a signed offset, and
   Smooth blends toward the surrounding heights from the start of the stroke.
+  Relax steep slopes moves one eighth of the rise above the chosen threshold
+  from each higher sample to its lower neighbour, scaled by the smaller brush
+  weight. It uses the physical horizontal spacing on each grid axis and reads
+  all pairs before applying the changes. Cover both endpoints with the brush.
+  One pass reduces abrupt changes and may leave slopes above the threshold.
+  The starting threshold is 1 m/m. Check the preview before changing a surveyed
+  feature. Imported GLBs require editing the source terrain and re-exporting.
   One stroke makes one undo step. **Show slope at cursor** reports the hit
   triangle's angle from World horizontal for route inspection.
 - **Paint** shows the available terrain materials, radius and strength. The

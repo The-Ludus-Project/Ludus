@@ -1070,7 +1070,7 @@ usize Renderer::State::RemainingReferenceRayBytes(Status& status) noexcept
     return budget - stats.ResidentBytes - stats.BuildScratchBytes - query;
 }
 Status Renderer::State::PrepareReferenceMesh(const MeshDescription& input,
-                                             const struct Vertex* vertices,
+                                             const internal::Vertex* vertices,
                                              core::UniquePtr<internal::ReferenceMeshData>& output) noexcept
 {
     for (usize i = 0; i < input.VertexCount; ++i)
