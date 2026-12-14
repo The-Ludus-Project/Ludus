@@ -396,7 +396,7 @@ void PaintPassBars(QPainter& inoutPainter, const QString& text, const QRectF& co
     const QFont font = GetOverlayFont(OverlayKind::Statistics);
     PaintViewportPassBars(inoutPainter,
                           GetViewportHudBarArea(content, text, font, firstRow, static_cast<qsizetype>(bars.RowCount)),
-                          QFontMetricsF(font).lineSpacing(),
+                          GetViewportHudLineHeight(font),
                           firstRow,
                           bars);
 }
