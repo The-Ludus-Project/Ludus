@@ -244,6 +244,7 @@ RenderGraphDeferredProgram::~RenderGraphDeferredProgram() noexcept
     static_cast<void>(rhi::Destroy(mDevice, mDepthLayout));
     static_cast<void>(rhi::Destroy(mDevice, mVertices));
     static_cast<void>(rhi::Destroy(mDevice, mIndices));
+    static_cast<void>(rhi::Destroy(mDevice, mAtmosphereSampler));
     static_cast<void>(rhi::Destroy(mDevice, mLtcTable));
     static_cast<void>(rhi::Destroy(mDevice, mVertex));
     static_cast<void>(rhi::Destroy(mDevice, mLighting));
@@ -334,6 +335,10 @@ Status RenderGraphDeferredProgram::Initialize(rhi::DeviceHandle device,
                                    {reinterpret_cast<const uint8*>(LTC_TABLE.GetData()), sizeof(LTC_TABLE)},
                                    mLtcTable);
     }
+    if (IsAccepted(status) == true)
+    {
+        status = rhi::CreateSampler(device, { .Filter = rhi::RasterFilter::Linear }, mAtmosphereSampler);
+    }
     mStatus = status;
     return IsAccepted(status) == true ? Poll() : status;
 }
@@ -343,7 +348,7 @@ Status RenderGraphDeferredProgram::Poll() noexcept
     {
         return mStatus;
     }
-    constexpr usize DEPENDENCY_COUNT = 8;
+    constexpr usize DEPENDENCY_COUNT = 9;
     const StaticArray<Status, DEPENDENCY_COUNT> dependencies{{rhi::GetStatus(mDevice, mVertex),
                                                               rhi::GetStatus(mDevice, mLighting),
                                                               rhi::GetStatus(mDevice, mDepth),
@@ -351,7 +356,8 @@ Status RenderGraphDeferredProgram::Poll() noexcept
                                                               rhi::GetStatus(mDevice, mDepthLayout),
                                                               rhi::GetStatus(mDevice, mVertices),
                                                               rhi::GetStatus(mDevice, mIndices),
-                                                              rhi::GetStatus(mDevice, mLtcTable)}};
+                                                              rhi::GetStatus(mDevice, mLtcTable),
+                                                              rhi::GetStatus(mDevice, mAtmosphereSampler)}};
     for (const Status status : dependencies)
     {
         if (status != Status::Ready)
@@ -1050,6 +1056,9 @@ Status RenderGraphDeferredPass::Poll() noexcept
         usize bindingCount = bindings.GetSize();
         if (mAtmosphere.TryGetLightingResources(atmosphereResources) == true)
         {
+            // The first material can use nearest filtering or repeat addressing. Tables always need linear clamp.
+            constexpr uint32 SAMPLER_SLOT = LUDUS_ATMOSPHERE_DEFERRED_SAMPLER_SLOT;
+            bindings[SAMPLER_SLOT] = { .Binding = SAMPLER_SLOT, .Sampler = program.mAtmosphereSampler };
             constexpr uint32 MULTIPLE_SLOT = LUDUS_ATMOSPHERE_DEFERRED_MULTIPLE_SLOT;
             constexpr uint32 SKY_SLOT = LUDUS_ATMOSPHERE_DEFERRED_SKY_SLOT;
             constexpr uint32 TRANSMITTANCE_SLOT = LUDUS_ATMOSPHERE_DEFERRED_TRANSMITTANCE_SLOT;
