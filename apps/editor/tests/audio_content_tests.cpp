@@ -3,15 +3,21 @@
 #include "internal/content_browser.h"
 #include "internal/content_import.h"
 #include "internal/main_window.h"
+#include "internal/settings_page.h"
+#include "internal/state_view.h"
 #include "wav_fixture.h"
 #include <QApplication>
 #include <QDir>
 #include <QDoubleSpinBox>
 #include <QFile>
 #include <QFileInfo>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QSplitter>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QThread>
@@ -282,4 +288,265 @@ TEST_CASE("Audio workspace rejects mesh entries even when their bytes resemble a
     CHECK_FALSE(workspace.OpenResource(QStringLiteral("mesh/disguised")));
     CHECK_FALSE(workspace.CanSave());
     CHECK(workspace.OpenResource(QStringLiteral("sound/hit")));
+}
+
+namespace
+{
+using ludus::editor::AudioWorkspace;
+using ludus::editor::StateView;
+/// A fixture project with several sounds, so the list has more rows than a short window shows.
+void ManyFixture(const QString& path, float32 gain = 1.0F)
+{
+    const auto root = path.toUtf8();
+    content::Catalog catalog;
+    for (int index = 0; index < 24; ++index)
+    {
+        const std::string name = "hit" + std::to_string(index);
+        content::Resource source;
+        REQUIRE(source.Id.Set(("source/" + name).c_str()));
+        REQUIRE(source.Path.Set((name + ".wav").c_str()));
+        REQUIRE(catalog.Put(source) == content::Status::Ok);
+        content::Resource definition;
+        REQUIRE(definition.Id.Set(("sound/" + name).c_str()));
+        REQUIRE(definition.Path.Set((name + ".json").c_str()));
+        definition.Type = content::Kind::Sound;
+        REQUIRE(catalog.Put(definition) == content::Status::Ok);
+        audio::content::Sound sound;
+        REQUIRE(sound.Id.Set(("sound/" + name).c_str()));
+        REQUIRE(sound.Bus.Set("sfx"));
+        REQUIRE(sound.Group.Set("default"));
+        REQUIRE(sound.Variations[0].Set(("source/" + name).c_str()));
+        sound.VariationCount = 1;
+        sound.Gain = gain;
+        content::Bytes bytes;
+        REQUIRE(audio::content::WriteSound(sound, bytes) == content::Status::Ok);
+        Save(root.constData(), (name + ".json").c_str(), bytes);
+    }
+    content::Bytes bytes;
+    REQUIRE(catalog.Write(bytes) == content::Status::Ok);
+    Save(root.constData(), "catalog.json", bytes);
+}
+int RowOf(const QListWidget& list, const QString& id)
+{
+    for (int row = 0; row < list.count(); ++row)
+    {
+        if (list.item(row)->text() == id)
+        {
+            return row;
+        }
+    }
+    return -1;
+}
+void ActivateRow(QListWidget& inoutList, int row)
+{
+    inoutList.setCurrentRow(row);
+    Q_EMIT inoutList.itemActivated(inoutList.item(row));
+}
+/// The Audio tab as the main window hosts it: a resizable scroll area around the workspace.
+class AudioHost final
+{
+public:
+    explicit AudioHost(const QString& root) : Workspace(*new AudioWorkspace(&Scroll))
+    {
+        Scroll.setWidgetResizable(true);
+        Scroll.setFrameShape(QFrame::NoFrame);
+        Scroll.setWidget(&Workspace);
+        Workspace.SetRoot(root);
+    }
+    void ShowAt(int width, int height)
+    {
+        Scroll.resize(width, height);
+        Scroll.show();
+        QApplication::processEvents();
+    }
+    [[nodiscard]] QListWidget& List() const
+    {
+        QListWidget* list = Workspace.findChild<QListWidget*>(QStringLiteral("audio-resources"));
+        REQUIRE(list != nullptr);
+        return *list;
+    }
+    template <typename T>
+    [[nodiscard]] T& Find(const char* name) const
+    {
+        T* found = Workspace.findChild<T*>(QString::fromLatin1(name));
+        REQUIRE(found != nullptr);
+        return *found;
+    }
+    QScrollArea Scroll;
+    AudioWorkspace& Workspace;
+};
+QRect RectIn(const QWidget& widget, const QWidget& ancestor)
+{
+    return QRect(widget.mapTo(&ancestor, QPoint(0, 0)), widget.size());
+}
+} // namespace
+TEST_CASE("The Audio tab shows an empty state, not blank fields, until a resource is open", "[editor][audio][layout]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid());
+    ManyFixture(directory.path());
+    AudioHost host(directory.path());
+    host.ShowAt(1200, 800);
+    const StateView& empty = host.Find<StateView>("audio-empty-state");
+    const QScrollArea& form = host.Find<QScrollArea>("audio-form-scroll");
+    QListWidget& list = host.List();
+    CHECK(empty.isVisibleTo(&host.Workspace) == true);
+    CHECK(form.isVisibleTo(&host.Workspace) == false);
+    CHECK(empty.GetContent().Message == QStringLiteral("No sound or music selected"));
+    CHECK(empty.GetContent().Cause.contains(QStringLiteral("edit it")) == true);
+    // Selecting a row only selects it: nothing is open until it is activated.
+    list.setCurrentRow(RowOf(list, QStringLiteral("sound/hit3")));
+    CHECK(empty.isVisibleTo(&host.Workspace) == true);
+    CHECK(form.isVisibleTo(&host.Workspace) == false);
+    ActivateRow(list, RowOf(list, QStringLiteral("sound/hit3")));
+    CHECK(empty.isVisibleTo(&host.Workspace) == false);
+    CHECK(form.isVisibleTo(&host.Workspace) == true);
+    CHECK(host.Find<QLineEdit>("audio-id").text() == QStringLiteral("sound/hit3"));
+    // A project with no audio and a window with no project say so instead.
+    QTemporaryDir emptyDirectory;
+    REQUIRE(emptyDirectory.isValid());
+    content::Catalog catalog;
+    content::Bytes bytes;
+    REQUIRE(catalog.Write(bytes) == content::Status::Ok);
+    const QByteArray emptyRoot = emptyDirectory.path().toUtf8();
+    Save(emptyRoot.constData(), "catalog.json", bytes);
+    AudioHost emptyHost(emptyDirectory.path());
+    emptyHost.ShowAt(800, 600);
+    CHECK(emptyHost.Find<StateView>("audio-empty-state").GetContent().Message ==
+          QStringLiteral("No audio in this project yet"));
+    AudioHost closedHost(QString{});
+    closedHost.ShowAt(800, 600);
+    CHECK(closedHost.Find<StateView>("audio-empty-state").GetContent().Message == QStringLiteral("No project is open"));
+}
+TEST_CASE("The Audio tab marks the open resource apart from the selected one", "[editor][audio][layout]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid());
+    ManyFixture(directory.path());
+    AudioHost host(directory.path());
+    host.ShowAt(1200, 800);
+    QListWidget& list = host.List();
+    const int first = RowOf(list, QStringLiteral("sound/hit1"));
+    const int second = RowOf(list, QStringLiteral("sound/hit2"));
+    REQUIRE(first >= 0);
+    REQUIRE(second >= 0);
+    for (int row = 0; row < list.count(); ++row)
+    {
+        CHECK(list.item(row)->font().bold() == false);
+    }
+    ActivateRow(list, first);
+    CHECK(list.item(first)->font().bold() == true);
+    // Moving the selection leaves the open resource marked and does not mark the selected one.
+    list.setCurrentRow(second);
+    CHECK(list.item(first)->font().bold() == true);
+    CHECK(list.item(second)->font().bold() == false);
+    ActivateRow(list, second);
+    CHECK(list.item(first)->font().bold() == false);
+    CHECK(list.item(second)->font().bold() == true);
+}
+TEST_CASE("The Audio tab puts the list beside a form whose fields fill the pane", "[editor][audio][layout]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid());
+    ManyFixture(directory.path());
+    AudioHost host(directory.path());
+    host.ShowAt(1500, 900);
+    QListWidget& list = host.List();
+    ActivateRow(list, RowOf(list, QStringLiteral("sound/hit0")));
+    QApplication::processEvents();
+    const QSplitter& splitter = host.Find<QSplitter>("audio-splitter");
+    const QWidget& column = host.Find<QWidget>("audio-form-column");
+    const QLineEdit& sources = host.Find<QLineEdit>("audio-sources");
+    CHECK(splitter.orientation() == Qt::Horizontal);
+    const QRect listRect = RectIn(list, host.Scroll);
+    const QRect columnRect = RectIn(column, host.Scroll);
+    // The list sits to the left of the form and runs the height of the tab, not ten rows of it.
+    CHECK(listRect.right() < columnRect.left());
+    CHECK(list.height() >= host.Scroll.height() / 2);
+    CHECK(list.verticalScrollBar()->maximum() >= 0);
+    // The fields take the width left of the label column; the old layout left them about 70 px wide.
+    const QRect sourcesRect = RectIn(sources, column);
+    CHECK(sources.width() >= column.width() / 2);
+    CHECK(sourcesRect.right() >= column.width() - 2);
+    const ludus::editor::SettingsColumn* settingsColumn = qobject_cast<const ludus::editor::SettingsColumn*>(&column);
+    REQUIRE(settingsColumn != nullptr);
+    CHECK(sourcesRect.left() >= settingsColumn->GetLabelWidth());
+    const QLineEdit& bus = host.Find<QLineEdit>("audio-bus");
+    CHECK(bus.x() == sources.x());
+    CHECK(bus.width() == sources.width());
+}
+TEST_CASE("The Audio tab stacks the list above the form in a narrow window and never scrolls sideways",
+          "[editor][audio][layout]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid());
+    ManyFixture(directory.path());
+    for (const int width : {360, 420, 560, 700, 900, 1500})
+    {
+        AudioHost host(directory.path());
+        host.ShowAt(width, 760);
+        QListWidget& list = host.List();
+        ActivateRow(list, RowOf(list, QStringLiteral("sound/hit0")));
+        QApplication::processEvents();
+        INFO("width " << width);
+        const QSplitter& splitter = host.Find<QSplitter>("audio-splitter");
+        const QScrollArea& form = host.Find<QScrollArea>("audio-form-scroll");
+        const bool isSideBySide = width >= host.Workspace.fontMetrics().averageCharWidth() *
+                                               ludus::editor::AUDIO_SIDE_BY_SIDE_MINIMUM_CHARACTERS;
+        CHECK(splitter.orientation() == (isSideBySide == true ? Qt::Horizontal : Qt::Vertical));
+        if (isSideBySide == false)
+        {
+            CHECK(RectIn(list, host.Scroll).bottom() < RectIn(form, host.Scroll).top());
+        }
+        // Nothing needs a horizontal scrollbar, the form's or the tab's, and every command is whole inside the tab.
+        CHECK(form.horizontalScrollBar()->maximum() == 0);
+        CHECK(host.Scroll.horizontalScrollBar()->maximum() == 0);
+        for (const QPushButton* button : host.Workspace.findChildren<QPushButton*>())
+        {
+            if (button->isVisibleTo(&host.Workspace) == true)
+            {
+                const QRect rect = RectIn(*button, host.Workspace);
+                CHECK(rect.left() >= 0);
+                CHECK(rect.right() < host.Workspace.width());
+            }
+        }
+    }
+}
+TEST_CASE("The Audio gain field shortens what it shows and keeps the value", "[editor][audio][layout]")
+{
+    for (const float32 gain : {1.0F, 0.8F, 0.8512F})
+    {
+        QTemporaryDir directory;
+        REQUIRE(directory.isValid());
+        ManyFixture(directory.path(), gain);
+        AudioHost host(directory.path());
+        host.ShowAt(1200, 800);
+        QListWidget& list = host.List();
+        ActivateRow(list, RowOf(list, QStringLiteral("sound/hit0")));
+        QDoubleSpinBox& field = host.Find<QDoubleSpinBox>("audio-gain");
+        INFO("gain " << gain);
+        CHECK(field.decimals() == 4);
+        CHECK(static_cast<float32>(field.value()) == gain);
+        const QString text = field.text();
+        CHECK(text.size() <= 6);
+        CHECK(text.endsWith(QLatin1Char('0')) == (gain == 1.0F || gain == 0.8F));
+        if (gain == 1.0F)
+        {
+            CHECK(text == QStringLiteral("1.00"));
+        }
+        if (gain == 0.8512F)
+        {
+            CHECK(text == QStringLiteral("0.8512"));
+        }
+        // Saving without touching the field writes the stored gain, not the displayed one.
+        ClickSave(host.Workspace);
+        content::Bytes bytes;
+        const QByteArray root = directory.path().toUtf8();
+        REQUIRE(content::ReadFile(root.constData(), "hit0.json", content::MAX_DOCUMENT_BYTES, bytes) ==
+                content::Status::Ok);
+        audio::content::Sound saved;
+        content::Diagnostic diagnostic;
+        REQUIRE(audio::content::ReadSound(bytes.String(), saved, diagnostic) == content::Status::Ok);
+        CHECK(saved.Gain == gain);
+    }
 }
