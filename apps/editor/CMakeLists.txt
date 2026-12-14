@@ -424,6 +424,11 @@ function(ludus_editor_add_builtin_world target)
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/cube.mesh.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/plane.mesh.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/sphere.mesh.json")
+    if(NOT EMSCRIPTEN)
+        qt_add_resources(${target} ludus_terrain_geography
+            PREFIX "/terrain" BASE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/terrain"
+            FILES "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/terrain/copernicus.py")
+    endif()
     # Public-domain tzdb zone.tab: the time zone of a chosen Earth location (world_earth_time_zone.cpp).
     qt_add_resources(${target} ludus_earth_time_zones
         PREFIX "/time-zones" BASE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/time_zones"
@@ -958,6 +963,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_terrain.cpp
     src/world_terrain_sampled_heights.cpp
     src/world_terrain_editing.cpp
+    src/internal/world_terrain_geography.h
+    src/world_terrain_geography.cpp
     src/internal/world_terrain_stroke.h
     src/internal/world_terrain_surface.h
     src/world_terrain_surface.cpp
@@ -1560,6 +1567,11 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         ludus_enable_test_exceptions(ludus_light_transformer_preview_setup_tests)
         add_test(NAME ludus_light_transformer_preview_setup_tests COMMAND ludus_light_transformer_preview_setup_tests)
         set_tests_properties(ludus_light_transformer_preview_setup_tests PROPERTIES LABELS "unit;editor;light-transformer" TIMEOUT 60)
+    endif()
+    if(NOT EMSCRIPTEN)
+        add_test(NAME ludus_editor_copernicus
+            COMMAND "${Python3_EXECUTABLE}" -I -S -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_copernicus.py")
+        set_tests_properties(ludus_editor_copernicus PROPERTIES LABELS "unit;editor;terrain" TIMEOUT 30)
     endif()
     add_executable(ludus_editor_tests
         tests/profiling_tests.cpp

@@ -1363,6 +1363,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     connect(mLightsPanel, &WorldLightsPanel::LightSelected, this, &WorldWorkspace::selectLight);
 
     BoundViewport_ = Render_->TakeViewport(split);
+    mTerrainPython = tooling.PythonPath;
     Scene_ = new LevelWorkspace(tooling, this);
     Scene_->hide();
     Viewport_ = Scene_->TakeViewport(split);

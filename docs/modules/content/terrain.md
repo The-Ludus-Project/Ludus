@@ -291,6 +291,35 @@ pages:
 Both layouts meet this bound. The cubic layout's crease at lattice edges is in
 the source heights, so the decoded pages keep it.
 
+## Import Earth terrain in the native Editor
+
+In a default World choose **Add Terrain → Import → Import Earth terrain…**.
+Check the latitude and longitude, initially taken from the World's Earth
+observer. Choose **Download and preview** to request the area. Check the
+preview and apply the edit to keep it. Cancel leaves the previous draft in
+place. Opening a World makes no terrain download.
+
+The native Editor uses managed Python and the public
+[Copernicus GLO-30 archive](https://registry.opendata.aws/copernicus-dem/).
+The host receives your IP address and requests for a degree tile and nearby
+blocks, which can reveal the approximate location. A request reads up to
+21 MiB over HTTPS with a 45 second deadline. No account or API key is needed.
+A missing tile, an unsupported file layout, or a crop crossing a degree
+boundary stops the import. Move the centre or use **Choose Height Source…**
+with a local grayscale PNG or sampled JSON file. Use the regional workflow
+below for detailed bare-earth surveys.
+
+The 33 × 33 preview covers approximately 1,024 m per side. East is +X and
+north is −Z. A local tangent-plane approximation and bilinear interpolation
+place surface samples 32 m apart. Trees and buildings can affect heights.
+The World scales all axes by eight, so each 4 m local interval spans 32 m
+in the scene. The centre becomes Y = 0. The embedded `copernicus` record
+stores its coordinates, EGM2008 elevation, tile name, SHA-256 of the header
+and compressed blocks in read order, credit and terms. Save the World to
+reuse the samples offline. When distributing the derived terrain, copy the
+credit from the Import panel and follow the
+[Copernicus licence and disclaimer](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM).
+
 ## Import a regional elevation survey
 
 The optional native host tool in `tools/terrain-import` takes a fine digital

@@ -5,8 +5,10 @@
 #include "internal/render_panel.h"
 #include "internal/render_preview.h"
 #include "internal/viewport_object_interaction.h"
+#include "internal/world_celestial_light.h"
 #include "internal/world_terrain.h"
 #include "internal/world_terrain_cook.h"
+#include "internal/world_terrain_geography.h"
 #include "internal/world_terrain_sampled_heights.h"
 #include "internal/world_terrain_stroke.h"
 
@@ -132,6 +134,11 @@ public:
             QStringLiteral("Import terrain height sources in the native editor, then open the saved World here."));
 #endif
         mForm->addRow(Import);
+#if !defined(Q_OS_WASM)
+        Geography = new QPushButton(QStringLiteral("Import Earth terrain…"), this);
+        Geography->setObjectName(QStringLiteral("worldTerrainGeography"));
+        mForm->addRow(Geography);
+#endif
         mForm->addRow(HeightmapInfo);
         mForm->addRow(FlipX);
         mForm->addRow(FlipZ);
@@ -328,6 +335,9 @@ public:
         const bool hasAdvanced = isGenerate == true && Advanced->isChecked() == true;
         mForm->setRowVisible(mPresetRow, isGenerate);
         mForm->setRowVisible(Import, isImport);
+#if !defined(Q_OS_WASM)
+        mForm->setRowVisible(Geography, isImport == true && Target.isEmpty() == true);
+#endif
         mForm->setRowVisible(HeightmapInfo, isImport);
         mForm->setRowVisible(FlipX, isImport == true && hasSampledSource == false);
         mForm->setRowVisible(FlipZ, isImport == true && hasSampledSource == false);
@@ -465,6 +475,19 @@ public:
         const QJsonArray rows = source.value(QStringLiteral("rows")).toArray();
         if (hasSampledSource == true && rows.isEmpty() == false)
         {
+            const QJsonObject geography = source.value(QStringLiteral("copernicus")).toObject();
+            if (geography.isEmpty() == false)
+            {
+                HeightmapInfo->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+                HeightmapInfo->setText(
+                    QStringLiteral("GLO-30 · %1 · centre %2 m above EGM2008. Copy this credit when distributing. "
+                                   "Copernicus providers accept no liability.\n%3\n%4")
+                        .arg(geography.value(QStringLiteral("tile")).toString())
+                        .arg(geography.value(QStringLiteral("datumMetres")).toDouble())
+                        .arg(geography.value(QStringLiteral("notice")).toString(),
+                             geography.value(QStringLiteral("terms")).toString()));
+                return;
+            }
             HeightmapInfo->setText(QStringLiteral("%1 × %2 exact samples, %3 m apart. First sample at local −X, −Z.")
                                        .arg(rows.first().toArray().size())
                                        .arg(rows.size())
@@ -528,6 +551,7 @@ public:
         Advanced->setEnabled(isPending == false);
 #if !defined(Q_OS_WASM)
         Import->setEnabled(isPending == false);
+        Geography->setEnabled(isPending == false);
 #endif
         FlipX->setEnabled(isPending == false);
         FlipZ->setEnabled(isPending == false);
@@ -606,6 +630,9 @@ public:
     QPushButton* Cancel;
     QPushButton* Commit;
     QPushButton* Import;
+#if !defined(Q_OS_WASM)
+    QPushButton* Geography;
+#endif
     QLabel* HeightmapInfo;
     QCheckBox* FlipX;
     QCheckBox* FlipZ;
@@ -751,6 +778,20 @@ void WorldWorkspace::initializeTerrainAuthoring()
     connect(panel->Rivers, &QCheckBox::toggled, this, changePresentation);
     connect(panel->FlipZ, &QCheckBox::toggled, this, changeSource);
 #if !defined(Q_OS_WASM)
+    connect(panel->Geography, &QPushButton::clicked, this, [this, panel, changeSource]() {
+        const uint64 sequence = panel->Sequence;
+        QJsonObject map;
+        if (ChooseGeographicTerrain(*this, mTerrainPython, GetWorldEarthObserver(panel->Base), map) == false ||
+            panel->IsOpen == false || panel->Sequence != sequence || panel->HasConflict == true)
+        {
+            return;
+        }
+        const QSignalBlocker blockRivers(panel->Rivers);
+        panel->Rivers->setChecked(false);
+        panel->SetHeightSource(map, true);
+        panel->UpdateFields();
+        changeSource();
+    });
     connect(panel->Import, &QPushButton::clicked, this, [this, panel, changeSource]() {
         const uint64 sequence = panel->Sequence;
         const QString path = QFileDialog::getOpenFileName(this,
