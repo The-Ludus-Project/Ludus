@@ -4180,6 +4180,18 @@ light. The preferences were mixed across lighting conditions in this review.
 
 #### White furnace sphere scene
 
+Open `tests/scenes/materials/white-furnace/ludus.project.json` in the Editor.
+Choose **World → Open World…** and select `authoring/white-furnace.world.json`.
+Keep the project's `assets/` folder with the World. To use the same setup in
+another project, import `art/white-furnace.pbrt` into an empty version-1 World
+with **Import scene…**.
+
+The saved perspective camera frames one fully rough white metal sphere under
+unit white radiance. Use **Reference…** to inspect the result. Single-scattering
+GGX loses energy, so the sphere can appear darker than the background. The
+unit-radiance target applies to compensated GGX. The automated test below
+uses its own orthographic camera and sweeps roughness.
+
 The paired white furnace scene places one smooth-shaded triangle sphere in a
 constant linear RGB `(1, 1, 1)` environment. It has no other lights or geometry.
 A single orthographic view covers a range of viewing angles across the sphere.
