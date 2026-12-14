@@ -1404,6 +1404,8 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     // The inspector follows the dock's width: rows wrap and stack rather than hide behind a horizontal scroll bar
     // (macOS draws none until scrolling, so the right edge just looked cut off).
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    // A vertical bar beside the content keeps its room, so the same dock width lays every entity's rows out alike.
+    ReserveVerticalScrollBar(*scroll);
     QWidget* inspector = new QWidget(scroll);
     QVBoxLayout* inspectorLayout = new QVBoxLayout(inspector);
     inspectorLayout->setSizeConstraint(QLayout::SetMinimumSize);
