@@ -96,6 +96,7 @@ private:
     rhi::BufferHandle mVertices{};
     rhi::BufferHandle mIndices{};
     rhi::BufferHandle mLtcTable{};
+    rhi::SamplerHandle mAtmosphereSampler{};
     rhi::RasterPipelineHandle mPipeline{};
     rhi::RasterPipelineHandle mDepthPipeline{};
     rhi::RasterStatus mStatus = rhi::RasterStatus::NotReady;
