@@ -7,6 +7,7 @@
 
 #include <ludus/foundation/math/scalar.hpp>
 
+#include <QAbstractScrollArea>
 #include <QApplication>
 #include <QClipboard>
 #include <QColorDialog>
@@ -19,6 +20,7 @@
 #include <QLocale>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QScrollBar>
 #include <QSignalBlocker>
 #include <QStringList>
 #include <QStyle>
@@ -670,7 +672,29 @@ bool WrappingRowLayout::fitsInOneRow(int32 width) const
             ++shown;
         }
     }
-    return needed + std::max(shown - 1, 0) * mSpacingPixels <= width;
+    return needed + std::max(shown - 1, 0) * mSpacingPixels <= width - getReservedScrollBarWidth();
+}
+
+int32 WrappingRowLayout::getReservedScrollBarWidth() const
+{
+    for (const QWidget* currentOrNull = parentWidget(); currentOrNull != nullptr;
+         currentOrNull = currentOrNull->parentWidget())
+    {
+        const QAbstractScrollArea* scrollOrNull = qobject_cast<const QAbstractScrollArea*>(currentOrNull);
+        if (scrollOrNull == nullptr)
+        {
+            continue;
+        }
+        const QScrollBar* barOrNull = scrollOrNull->verticalScrollBar();
+        // A bar that never shows, or that floats over the content, takes no room from the row.
+        if (scrollOrNull->verticalScrollBarPolicy() == Qt::ScrollBarAlwaysOff || barOrNull->isVisible() == true ||
+            scrollOrNull->style()->styleHint(QStyle::SH_ScrollBar_Transient, nullptr, barOrNull) != 0)
+        {
+            return 0;
+        }
+        return scrollOrNull->style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, barOrNull);
+    }
+    return 0;
 }
 
 int32 WrappingRowLayout::arrange(const QRect& area, bool shouldPlace) const

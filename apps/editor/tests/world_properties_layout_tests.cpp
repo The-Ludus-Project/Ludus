@@ -1177,3 +1177,165 @@ TEST_CASE("Properties authors a Fluid Surface and saves its settings", "[editor]
     CHECK(settings.value(QStringLiteral("proceduralWater")).toBool() == true);
     workspace.StopPreview();
 }
+
+namespace
+{
+/// Tall enough that no entity's Properties needs the vertical scroll bar.
+constexpr int32 TALL_DOCK_HEIGHT = 1500;
+/// Short enough that a light's Properties needs the vertical scroll bar while a cube's does not, near the width
+/// where the vector rows switch between one row and stacked axes.
+constexpr int32 SHORT_DOCK_HEIGHT = 900;
+constexpr int32 SWEEP_FIRST_WIDTH = WORLD_PROPERTIES_MINIMUM_WIDTH;
+constexpr int32 SWEEP_LAST_WIDTH = 420;
+constexpr int32 TRANSFORM_VECTOR_COUNT = 3;
+/// Time for the dock to lay out again after a resize or a change of entity, in milliseconds.
+constexpr int32 LAYOUT_SETTLE_MILLISECONDS = 30;
+
+/// Whether each of the selected entity's Transform vectors (Position, Rotation, Scale) stacks its axes, read from
+/// the axes' positions: stacked when the second axis sits below the first.
+QVector<bool> GetTransformStacking(const QWidget& dock)
+{
+    QVector<bool> stacked;
+    const auto isBelow = [&dock](const QString& first, const QString& second, bool& outStacked) {
+        const QLineEdit* firstOrNull = dock.findChild<QLineEdit*>(QStringLiteral("worldField:") + first);
+        const QLineEdit* secondOrNull = dock.findChild<QLineEdit*>(QStringLiteral("worldField:") + second);
+        if (firstOrNull == nullptr || secondOrNull == nullptr)
+        {
+            return false;
+        }
+        outStacked = secondOrNull->mapTo(&dock, QPoint(0, 0)).y() > firstOrNull->mapTo(&dock, QPoint(0, 0)).y();
+        return true;
+    };
+    for (const QString& vector : {QStringLiteral(""), QStringLiteral("r"), QStringLiteral("s")})
+    {
+        bool isStacked = false;
+        if (isBelow(QStringLiteral("transform/") + vector + QStringLiteral("x"),
+                    QStringLiteral("transform/") + vector + QStringLiteral("y"),
+                    isStacked) == true)
+        {
+            stacked.append(isStacked);
+        }
+    }
+    if (stacked.isEmpty() == false)
+    {
+        return stacked;
+    }
+    for (const QString& vector : {QStringLiteral("position"), QStringLiteral("rotation"), QStringLiteral("scale")})
+    {
+        bool isStacked = false;
+        if (isBelow(QStringLiteral("scene/") + vector + QStringLiteral("0"),
+                    QStringLiteral("scene/") + vector + QStringLiteral("1"),
+                    isStacked) == true)
+        {
+            stacked.append(isStacked);
+        }
+    }
+    return stacked;
+}
+} // namespace
+
+TEST_CASE("Transform vector rows keep one layout at a dock width whether or not the scroll bar shows",
+          "[editor][world][inspector][layout]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString projectPath = QDir(directory.path()).filePath(QStringLiteral("project"));
+    REQUIRE(QDir().mkpath(projectPath) == true);
+    const QString root = QFileInfo(projectPath).canonicalFilePath();
+    const QString source = directory.filePath(QStringLiteral("source/textured.pbrt"));
+    WriteTexturedSource(source);
+    const QString path = QDir(root).filePath(QStringLiteral("stable.world.json"));
+    CreateImportedWorld(root, path, source);
+
+    WorldWorkspace workspace(MakeSceneTools(), nullptr);
+    workspace.SetProject(root, 1);
+    QWidget dock;
+    QVBoxLayout* dockLayout = new QVBoxLayout(&dock);
+    dockLayout->setContentsMargins(0, 0, 0, 0);
+    QWidget* panelOrNull = workspace.TakePropertiesPanel(&dock);
+    REQUIRE(panelOrNull != nullptr);
+    dockLayout->addWidget(panelOrNull);
+    ApplyWorkspaceStyle(&dock);
+    REQUIRE(workspace.Open(path) == true);
+    WaitForWorld(workspace);
+    dock.resize(MEDIUM_DOCK_WIDTH, TALL_DOCK_HEIGHT);
+    dock.show();
+    // A sun and a point light show more sections than a cube, so their Properties scroll where the cube's does not.
+    for (const char* preset : {"worldCreateSun", "worldCreatePointLight", "worldCreateCube"})
+    {
+        QAction* createOrNull = workspace.findChild<QAction*>(QString::fromLatin1(preset));
+        REQUIRE(createOrNull != nullptr);
+        REQUIRE(QTest::qWaitFor([&workspace]() { return workspace.CanSave() == true; }, SETTLE_TIMEOUT_MILLISECONDS) ==
+                true);
+        createOrNull->trigger();
+        WaitForWorld(workspace);
+    }
+    const QScrollArea* scrollOrNull = dock.findChild<QScrollArea*>(QStringLiteral("worldInspectorScroll"));
+    REQUIRE(scrollOrNull != nullptr);
+    QStringList entities;
+    for (const QJsonValue value : workspace.Document().Draft().value(QStringLiteral("entities")).toArray())
+    {
+        entities.append(workspace.Document().GetEntityKey(value.toObject()));
+    }
+    REQUIRE(entities.size() >= 4);
+
+    struct Sample
+    {
+        QVector<bool> Stacked;
+        bool HasScrollBar = false;
+    };
+    const auto sample = [&](const QString& entity, int32 width, int32 height) {
+        REQUIRE(workspace.SelectEntity(entity) == true);
+        dock.resize(width, height);
+        QTest::qWait(LAYOUT_SETTLE_MILLISECONDS);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+        QTest::qWait(LAYOUT_SETTLE_MILLISECONDS);
+        Sample result;
+        result.Stacked = GetTransformStacking(dock);
+        result.HasScrollBar = scrollOrNull->verticalScrollBar()->isVisible();
+        REQUIRE(result.Stacked.size() == TRANSFORM_VECTOR_COUNT);
+        // The three vectors of one Transform always agree.
+        CHECK(result.Stacked[1] == result.Stacked[0]);
+        CHECK(result.Stacked[2] == result.Stacked[0]);
+        return result;
+    };
+
+    bool hasScrollBarDiffered = false;
+    bool hasStacked = false;
+    bool hasInline = false;
+    for (int32 width = SWEEP_FIRST_WIDTH; width <= SWEEP_LAST_WIDTH; ++width)
+    {
+        INFO("Dock width " << width);
+        std::optional<bool> expected;
+        bool hasBar = false;
+        bool hasNoBar = false;
+        for (const int32 height : {TALL_DOCK_HEIGHT, SHORT_DOCK_HEIGHT})
+        {
+            for (const QString& entity : entities)
+            {
+                const Sample current = sample(entity, width, height);
+                if (expected.has_value() == false)
+                {
+                    expected = current.Stacked[0];
+                }
+                INFO("Height " << height << " entity " << entity.toStdString() << " scroll bar "
+                               << current.HasScrollBar);
+                CHECK(current.Stacked[0] == expected.value());
+                if (height == SHORT_DOCK_HEIGHT)
+                {
+                    hasBar = hasBar || current.HasScrollBar == true;
+                    hasNoBar = hasNoBar || current.HasScrollBar == false;
+                }
+            }
+        }
+        REQUIRE(expected.has_value() == true);
+        hasStacked = hasStacked || expected.value() == true;
+        hasInline = hasInline || expected.value() == false;
+        hasScrollBarDiffered = hasScrollBarDiffered || (hasBar == true && hasNoBar == true);
+    }
+    // The sweep covers both arrangements and a width where the scroll bar depends on the entity.
+    CHECK(hasStacked == true);
+    CHECK(hasInline == true);
+    CHECK(hasScrollBarDiffered == true);
+    workspace.StopPreview();
+}

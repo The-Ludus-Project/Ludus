@@ -160,7 +160,12 @@ void ConfigureInspectorForm(QFormLayout& inoutForm);
 
 /// Lays its items out in one row while their minimum widths fit, and otherwise stacks them, one per row at the full
 /// width, so a narrow panel grows taller instead of clipping a field. In a row, items without stretch grow to their
-/// size hint first and the rest of the width goes to stretched items. Hidden items take no space. GUI thread only.
+/// size hint first and the rest of the width goes to stretched items. Hidden items take no space.
+///
+/// Inside a scroll area whose vertical scroll bar takes room while shown, the choice always counts that room as
+/// taken, whether or not the bar is shown. Otherwise the bar could narrow the row just past the threshold and stack
+/// it, and the stacked rows, being taller, would keep the bar: the same panel width would then show one row or
+/// stacked rows depending on how tall the rest of the content is. GUI thread only.
 class WrappingRowLayout final : public QLayout
 {
 public:
@@ -191,6 +196,8 @@ public:
 
 private:
     [[nodiscard]] bool fitsInOneRow(foundation::int32 width) const;
+    /// Room a vertical scroll bar around this layout would take if shown while it is not, else 0.
+    [[nodiscard]] foundation::int32 getReservedScrollBarWidth() const;
     /// Places the items in area (when shouldPlace) and returns the height they need.
     [[nodiscard]] foundation::int32 arrange(const QRect& area, bool shouldPlace) const;
 
