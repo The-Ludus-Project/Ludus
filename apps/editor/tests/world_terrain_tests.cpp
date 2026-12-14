@@ -13,6 +13,7 @@
 #include "internal/viewport_object_overlay.h"
 #include "internal/world_document.h"
 #include "internal/world_terrain.h"
+#include "internal/world_terrain_stroke.h"
 #include "internal/world_workspace.h"
 #include "scene_fixture.h"
 
@@ -597,6 +598,77 @@ TEST_CASE("Mixed terrain strokes replay in order against the regenerated source"
     CHECK(cropped.value(QStringLiteral("sculptStrokes")).toArray().size() == 3);
 }
 
+TEST_CASE("Material paint spans page edges and persists above regenerated heights",
+          "[editor][world][terrain][terrain-layers]")
+{
+    QByteArray schema;
+    QString error;
+    REQUIRE(ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, error) == true);
+    WorldDocument world;
+    REQUIRE(world.LoadSchema(schema, error) == true);
+    REQUIRE(world.New(error) == true);
+    QJsonObject recipe = GetDefaultRecipe(world);
+    recipe.insert(QStringLiteral("shape"), QStringLiteral("Flat"));
+    recipe.insert(QStringLiteral("rivers"), false);
+    const QJsonArray points{QJsonArray{-3, 0}, QJsonArray{3, 0}};
+    REQUIRE(AppendTerrainStroke(recipe, points, 2, TerrainBrush::RaiseLower, 1, error) == true);
+    TerrainBuild original;
+    REQUIRE(BuildTerrain(recipe, original, error) == true);
+    QString key;
+    REQUIRE(EditWorldTerrain(world, tests::MakeFixedEntropySource(), {}, recipe, key, error) == true);
+    const QJsonObject sculpted = recipe;
+    REQUIRE(AppendTerrainStroke(recipe, points, 3, TerrainBrush::Paint, 1, error, terrain_palette::SNOW) == true);
+    CHECK(recipe.value(QStringLiteral("version")) == 5);
+    CHECK(recipe.value(QStringLiteral("sculptStrokes")) == sculpted.value(QStringLiteral("sculptStrokes")));
+    REQUIRE(EditWorldTerrain(world, tests::MakeFixedEntropySource(), key, recipe, key, error) == true);
+    TerrainBuild painted;
+    REQUIRE(BuildTerrain(recipe, painted, error) == true);
+    CHECK(painted.Mesh.Positions == original.Mesh.Positions);
+    CHECK(painted.Mesh.Normals == original.Mesh.Normals);
+    CHECK(painted.Mesh.Indices == original.Mesh.Indices);
+    REQUIRE(painted.BaseColor.isNull() == false);
+    const foundation::int32 center = painted.BaseColor.width() / 2;
+    for (const foundation::int32 x : {center - 1, center})
+    {
+        CHECK(painted.BaseColor.pixelColor(x, center).blue() > original.BaseColor.pixelColor(x, center).blue());
+    }
+    CHECK(painted.BaseColor.pixel(0, 0) == original.BaseColor.pixel(0, 0));
+    REQUIRE(world.Undo() == true);
+    CHECK(GetTerrainRecipe(world, key) == sculpted);
+    REQUIRE(world.Redo() == true);
+    CHECK(GetTerrainRecipe(world, key) == recipe);
+    WorldDocument reopened;
+    REQUIRE(reopened.LoadSchema(schema, error) == true);
+    REQUIRE(reopened.Load(world.Encode(), error) == true);
+    TerrainBuild restored;
+    REQUIRE(BuildTerrain(GetTerrainRecipe(reopened, key), restored, error) == true);
+    CHECK(restored.BaseColor == painted.BaseColor);
+    CHECK(restored.Mesh.Positions == painted.Mesh.Positions);
+
+    const QJsonObject accepted = recipe;
+    CHECK(AppendTerrainStroke(recipe, points, 3, TerrainBrush::Paint, 1, error, 0) == false);
+    CHECK(AppendTerrainStroke(recipe, points, 3, TerrainBrush::Paint, 2, error, terrain_palette::ROCK) == false);
+    CHECK(recipe == accepted);
+    recipe.insert(QStringLiteral("surface"), QStringLiteral("Plain"));
+    CHECK(AppendTerrainStroke(recipe, points, 3, TerrainBrush::Paint, 1, error, terrain_palette::ROCK) == false);
+    REQUIRE(BuildTerrain(recipe, restored, error) == true);
+    CHECK(restored.BaseColor.isNull() == true);
+    recipe.insert(QStringLiteral("surface"), QStringLiteral("Generated"));
+    recipe.insert(QStringLiteral("minimumElevation"), 2);
+    REQUIRE(BuildTerrain(recipe, restored, error) == true);
+    CHECK(restored.Mesh.Positions.first().Y == 2);
+    CHECK(restored.BaseColor.pixel(center, center) == painted.BaseColor.pixel(center, center));
+    REQUIRE(AppendTerrainStroke(recipe, points, 3, TerrainBrush::Paint, 0.5F, error, terrain_palette::DIRT) == true);
+    REQUIRE(BuildTerrain(recipe, restored, error) == true);
+    CHECK(restored.BaseColor.pixelColor(center, center).blue() < painted.BaseColor.pixelColor(center, center).blue());
+    QJsonObject cropped = recipe;
+    cropped.insert(QStringLiteral("width"), 10);
+    CHECK(RemoveClippedTerrainStrokes(recipe, cropped) == 2);
+    CHECK(cropped.contains(QStringLiteral("paintStrokes")) == false);
+    CHECK(cropped.value(QStringLiteral("sculptStrokes")) == sculpted.value(QStringLiteral("sculptStrokes")));
+    CHECK(cropped.value(QStringLiteral("version")) == 3);
+}
+
 TEST_CASE("Terrain dock adds and edits the exact ready recipe with Properties hidden", "[editor][world][terrain]")
 {
 #if defined(Q_OS_WIN)
@@ -920,6 +992,32 @@ TEST_CASE("Terrain dock adds and edits the exact ready recipe with Properties hi
     REQUIRE(waitForStrokeCount(3) == true);
     const QJsonObject smoothed = workspace.Document().Draft();
 
+    brushOrNull->setCurrentIndex(brushOrNull->findData(static_cast<foundation::int32>(TerrainBrush::Paint)));
+    QComboBox* materialOrNull = panelOrNull->findChild<QComboBox*>(QStringLiteral("worldTerrainPaintMaterial"));
+    REQUIRE(materialOrNull != nullptr);
+    REQUIRE(materialOrNull->isVisible() == true);
+    materialOrNull->setCurrentIndex(materialOrNull->findData(terrain_palette::SNOW));
+    const RenderScene beforePaint = renderOrNull->Preview().Scene();
+    REQUIRE(interaction.Press(framePixel.center(), framePixel) == true);
+    REQUIRE(interaction.Move(framePixel.center() + QPointF(40, 0), false) == true);
+    REQUIRE(QTest::qWaitFor(
+        [renderOrNull, &beforePaint]() { return renderOrNull->Preview().Scene().Identity != beforePaint.Identity; },
+        TERRAIN_WAIT_MILLISECONDS));
+    CHECK(renderOrNull->Preview().Scene().Meshes[terrainMesh].Positions == beforePaint.Meshes[terrainMesh].Positions);
+    CHECK(workspace.Document().Draft() == smoothed);
+    interaction.Cancel();
+    CHECK(renderOrNull->Preview().Scene().Identity == beforePaint.Identity);
+    CHECK(workspace.Document().Draft() == smoothed);
+    REQUIRE(interaction.Press(framePixel.center(), framePixel) == true);
+    REQUIRE(interaction.Release() == true);
+    REQUIRE(QTest::qWaitFor(
+        [&workspace, &previewKey]() {
+            return GetTerrainRecipe(workspace.Document(), previewKey).contains(QStringLiteral("paintStrokes"));
+        },
+        TERRAIN_WAIT_MILLISECONDS));
+    const QJsonObject painted = workspace.Document().Draft();
+    workspace.Undo();
+    CHECK(workspace.Document().Draft() == smoothed);
     workspace.Undo();
     CHECK(workspace.Document().Draft() == lowered);
     workspace.Undo();
@@ -930,9 +1028,11 @@ TEST_CASE("Terrain dock adds and edits the exact ready recipe with Properties hi
     workspace.Redo();
     workspace.Redo();
     CHECK(workspace.Document().Draft() == smoothed);
+    workspace.Redo();
+    CHECK(workspace.Document().Draft() == painted);
     REQUIRE(workspace.Save() == true);
     REQUIRE(workspace.Open(path) == true);
-    CHECK(workspace.Document().Draft() == smoothed);
+    CHECK(workspace.Document().Draft() == painted);
 }
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
 TEST_CASE("Terrain draft publication keeps the delegated World view during a renderer refusal",

@@ -16,6 +16,7 @@
 #include "internal/world_terrain.h"
 #include "internal/world_terrain_cook.h"
 #include "internal/world_terrain_sampled_heights.h"
+#include "internal/world_terrain_stroke.h"
 #include "internal/world_workspace.h"
 #include "terrain_drainage_fixtures.h"
 #include "terrain_readback_corpus.h"
@@ -369,6 +370,68 @@ TEST_CASE("Sampled terrain import rejects fields it cannot represent", "[editor]
     INFO(error.toStdString());
     CHECK(error.contains(expected) == true);
     CHECK(source == previous);
+}
+
+TEST_CASE("A seam-crossing raise recooks only the affected height pages and their halos",
+          "[editor][world][terrain][terrain-layers]")
+{
+    WorldDocument world = MakeWorld();
+    QJsonObject recipe = MakeCorpusRecipe(world, terrain::TerrainNoiseLayout::QuinticFade);
+    recipe.insert(QStringLiteral("shape"), QStringLiteral("Flat"));
+    recipe.insert(QStringLiteral("width"), 32);
+    recipe.insert(QStringLiteral("depth"), 32);
+    recipe.insert(QStringLiteral("samples"), 33);
+    recipe.insert(QStringLiteral("surface"), QStringLiteral("Generated"));
+    TerrainCookedInspection inspection;
+    QString error;
+    REQUIRE(RefreshTerrainCookedInspection(recipe, inspection, error) == true);
+    CHECK(inspection.Summary.RecookedPages == 16);
+    const QJsonObject original = recipe;
+    // X crosses the central seam. The sample row at Z=-1 is inside row 1's core and row 2's halo.
+    const QJsonArray points{QJsonArray{-2, -1}, QJsonArray{2, -1}};
+    REQUIRE(AppendTerrainStroke(recipe, points, 1, TerrainBrush::RaiseLower, 2, error) == true);
+    REQUIRE(RefreshTerrainCookedInspection(recipe, inspection, error) == true);
+    REQUIRE(inspection.Summary.RecookedPages == 4);
+    CHECK(inspection.Summary.ReusedPages == 12);
+    CHECK(inspection.Layout.Revision == 2);
+
+    TerrainCookedInspection full;
+    REQUIRE(CookTerrainForInspection(recipe, full, error) == true);
+    CHECK(inspection.HeightsMetres == full.HeightsMetres);
+    CHECK(inspection.SourceHeightsMetres == full.SourceHeightsMetres);
+    CHECK(inspection.BorderLinesMesh == full.BorderLinesMesh);
+    terrain::TerrainManifest partialManifest;
+    terrain::TerrainManifest fullManifest;
+    REQUIRE(terrain::TryReadTerrainManifest(inspection.Revision.GetManifestBytes(), partialManifest) ==
+            terrain::TerrainCookStatus::Success);
+    REQUIRE(terrain::TryReadTerrainManifest(full.Revision.GetManifestBytes(), fullManifest) ==
+            terrain::TerrainCookStatus::Success);
+    REQUIRE(partialManifest.GetPageRecords().GetSize() == 16);
+    for (usize page = 0; page < partialManifest.GetPageRecords().GetSize(); ++page)
+    {
+        const terrain::TerrainPageRecord& record = partialManifest.GetPageRecords()[page];
+        const bool isDirty = page == 5 || page == 6 || page == 9 || page == 10;
+        CHECK(record.ContentRevision == (isDirty == true ? 2U : 1U));
+        // Payload includes the one-sample halo used for seam normals.
+        CHECK(record.PayloadDigest == fullManifest.GetPageRecords()[page].PayloadDigest);
+    }
+    const foundation::Fingerprint128 sculpted = GetManifestDigest(inspection.Revision);
+    REQUIRE(AppendTerrainStroke(recipe, points, 2, TerrainBrush::Paint, 1, error, terrain_palette::ROCK) == true);
+    REQUIRE(RefreshTerrainCookedInspection(recipe, inspection, error) == true);
+    CHECK(inspection.Summary.RecookedPages == 0);
+    CHECK(inspection.Summary.ReusedPages == 16);
+    CHECK(GetManifestDigest(inspection.Revision) == sculpted);
+
+    QJsonObject invalid = recipe;
+    invalid.insert(QStringLiteral("depth"), 16);
+    CHECK(RefreshTerrainCookedInspection(invalid, inspection, error) == false);
+    CHECK(GetManifestDigest(inspection.Revision) == sculpted);
+    REQUIRE(RefreshTerrainCookedInspection(original, inspection, error) == true);
+    CHECK(inspection.Summary.RecookedPages == 4);
+    CHECK(inspection.Layout.Revision == 3);
+    REQUIRE(CookTerrainForInspection(original, full, error) == true);
+    CHECK(inspection.SourceHeightsMetres == full.SourceHeightsMetres);
+    CHECK(inspection.HeightsMetres == full.HeightsMetres);
 }
 
 TEST_CASE("Terrain inspection names the square-cell repair for rectangular cells", "[editor][world][terrain]")
