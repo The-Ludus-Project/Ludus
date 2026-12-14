@@ -4095,14 +4095,16 @@ bool TraceMediumLight(inout PathSample inoutPath,
 }
 // Draw the single-scattering event of the traced segment `ray` over [0, lengthWorld] and trace its light samples
 // (QueueMediumScattering in reference_path.cpp), before the segment's transmittance multiplies `throughput`. False
-// reports a failure, already marked.
-bool TraceMediumScattering(inout PathSample inoutPath,
-                           Ray ray,
-                           float lengthWorld,
-                           float3 throughput,
-                           uint pixel,
-                           uint sample,
-                           uint depth)
+// reports a failure, already marked. Kept out of TracePath: inlined, its light samples' second traversal and light
+// evaluations quadrupled the Metal pipeline compile and took the compiler service near its 500 MB jetsam limit (see
+// "Metal compute compile memory" in docs/architecture/renderer-systems.md).
+[noinline] bool TraceMediumScattering(inout PathSample inoutPath,
+                                      Ray ray,
+                                      float lengthWorld,
+                                      float3 throughput,
+                                      uint pixel,
+                                      uint sample,
+                                      uint depth)
 {
     float spanStartWorld = 0;
     float spanEndWorld = 0;

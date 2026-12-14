@@ -4472,6 +4472,19 @@ Measure a large new compute kernel's compile peak, for example by sampling the
 compiler service's resident memory during a cold pipeline creation, before
 relying on the margin.
 
+Inlining a new path stage can take the geometric kernel there too. Homogeneous
+single scattering ([#1395](https://github.com/The-Ludus-Project/Ludus/issues/1395))
+inlined `TraceMediumScattering` into `TracePath`, with its own shadow traversal
+and light evaluations. On an Apple M5, the editor's LUSL kernel then compiled
+in 40-59 s at the size level and peaked at 422-482 MB in the compiler service,
+against 14-15 s and 250-291 MB before. The macOS ASan job, which runs the editor's
+reference capture cases under more memory pressure, lost pipelines in four of
+them (batch 49342031061). Keeping `TraceMediumScattering` out of line, with
+`[noinline]` in both the Slang and LUSL kernels, brought the compile back to
+9-14 s and 318-345 MB. To measure a kernel cold, add a random never-taken branch
+to its entry point, so neither cache serves it, and record the peak of the
+compiler-service process that compiles it, not of every one on the machine.
+
 ### Traversal capability and backend boundary
 
 Start with opaque triangle acceleration structures and shader ray queries on
