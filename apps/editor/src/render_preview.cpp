@@ -2065,7 +2065,7 @@ bool RenderPreview::TryGetSceneBounds(math::Aabb3& outBoundsWorld) const noexcep
 namespace
 {
 rr::WorldGridDescription
-MakeViewportGrid(const rr::ViewDescription& view, float32 focusDistance, uint32 width, uint32 height) noexcept
+MakeViewportGrid(const rr::ViewDescription& view, float32 focusDistance, const PreviewViewOptions& options) noexcept
 {
     // Perspective looks onto XZ. Estimate the visible ground depth from the eye, even when the
     // orbit pivot is on a small elevated object. Limit the reach near the horizon.
@@ -2077,17 +2077,18 @@ MakeViewportGrid(const rr::ViewDescription& view, float32 focusDistance, uint32 
         view.OrthographicCamera == true
             ? focusDistance
             : math::Clamp(groundDepth, MINIMUM_GRID_DEPTH_METRES, rr::WorldGridDescription::MAXIMUM_FOCUS_DISTANCE);
-    return { .IsVisible = true, .FocusDistance = distance, .Width = width, .Height = height };
+    return { .IsVisible = true, .FocusDistance = distance, .Width = options.Width, .Height = options.Height };
 }
 } // namespace
 bool RenderPreview::DescribeView(uint32 width, uint32 height, rr::ViewDescription& outView, QString& outError) const
 {
     rr::ViewDescription view;
-    if (Scene_.View(makeViewOptions(width, height), view, outError) == false)
+    const PreviewViewOptions options = makeViewOptions(width, height);
+    if (Scene_.View(options, view, outError) == false)
     {
         return false;
     }
-    view.WorldGrid = MakeViewportGrid(view, GetFocusDistance(), width, height);
+    view.WorldGrid = MakeViewportGrid(view, GetFocusDistance(), options);
     outView = view;
     return true;
 }
@@ -2119,7 +2120,7 @@ bool RenderPreview::describeFiniteView(uint32 width,
     {
         return false;
     }
-    view.WorldGrid = MakeViewportGrid(view, GetFocusDistance(), width, height);
+    view.WorldGrid = MakeViewportGrid(view, GetFocusDistance(), options);
     view.Atmosphere = Scene_.GetAtmosphereForView();
     outView = view;
     return true;
