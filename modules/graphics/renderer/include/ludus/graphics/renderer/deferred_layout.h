@@ -122,6 +122,8 @@ static const LightingLayoutValue SKY_VISIBILITY_LOCAL_RADIUS_METRES = 8;
 /// evaluates the sky directions once for every such block into a reduced-resolution target, and the resolve
 /// interpolates it between samples on the same surface (render-graph-authoring.md, "Sky visibility").
 static const LightingLayoutValue SKY_VISIBILITY_RESOLUTION_DIVISOR = 4;
+/// Rows after the sky visibility grid storing the low, middle and high bits of each direction's RGB radiance.
+static const LightingLayoutValue SKY_VISIBILITY_RADIANCE_ROWS = 3;
 /// Sky visibility slots along each side of their reserved atlas square.
 static const LightingLayoutValue SKY_VISIBILITY_SLOTS_PER_SIDE = 8;
 /// Light index a sky visibility region stores in place of a light's: above every admitted light index, so a light's

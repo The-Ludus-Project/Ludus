@@ -8361,7 +8361,7 @@ continuously with the normal.
 
 With an Atmosphere, the view evaluates the directions at reduced resolution. A
 separate pass, `Deferred/SkyVisibility`, runs between the G-buffer and the resolve
-into a target `SKY_VISIBILITY_RESOLUTION_DIVISOR` (4) times smaller along each axis.
+into a grid `SKY_VISIBILITY_RESOLUTION_DIVISOR` (4) times smaller along each axis.
 Each texel evaluates the first pixel of its 4 × 4 block exactly as that pixel's
 resolve would, and stores the visible sky irradiance and the reflection lobe's
 visibility. The resolve interpolates the four nearest texels with bilinear weights
@@ -8375,7 +8375,12 @@ visibility: the floor at a roof's edge is one continuous surface in the G-buffer
 but its sky visibility steps there, and interpolating across the step lit the
 covered side. The
 **Sky visibility** lighting view also evaluates every pixel, because the target keeps
-the irradiance rather than the visibility. The target is RGBA16F with private depth,
+the irradiance rather than the visibility. The pass also stores the atmosphere
+radiance for each direction in three rows below the grid. The target is at least
+as wide as the direction count. Each RGB component uses three exactly representable
+integers (11, 11 and 10 bits) to preserve its original float bits. Full-resolution
+evaluations reuse these values and still test visibility at each receiver.
+The target is RGBA16F with private depth,
 12 bytes per texel, reported by
 `RenderGraphAllocationReport::DeferredSkyVisibilityAttachmentBytes`. Without an
 Atmosphere, the resolve evaluates sky visibility at full resolution when the World

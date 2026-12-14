@@ -853,6 +853,26 @@ float32x3 GetSkyVisibilityDirection(int32 region)
 {
     return -NormalizeOrZero(material.ShadowData[region * int32(SHADOW_REGION_WORDS) + 2].xyz);
 }
+#    if LUDUS_ATMOSPHERE_SURFACE != 0
+// The direction and sky are constant across receivers. Store each RGB float's bits in three exact
+// integer chunks (11, 11, 10 bits) in the half-float target, preserving very dim and bright skies.
+static const uint32 SKY_RADIANCE_CHUNK_BITS = 11;
+int32x2 GetSkyVisibilityGridSize()
+{
+    int32 divisor = int32(SKY_VISIBILITY_RESOLUTION_DIVISOR);
+    return (int32x2(deferredView.TargetSizePixel.xy) + divisor - 1) / divisor;
+}
+#        if LUDUS_DEFERRED_SKY_VISIBILITY_INPUT != 0
+float32x3 LoadSkyDirectionRadiance(int32 direction)
+{
+    int32 row = GetSkyVisibilityGridSize().y;
+    uint32x3 low = uint32x3(skyVisibilityTexture.Load(int32x3(direction, row, 0)).rgb);
+    uint32x3 middle = uint32x3(skyVisibilityTexture.Load(int32x3(direction, row + 1, 0)).rgb);
+    uint32x3 high = uint32x3(skyVisibilityTexture.Load(int32x3(direction, row + 2, 0)).rgb);
+    return asfloat(low | (middle << SKY_RADIANCE_CHUNK_BITS) | (high << (2 * SKY_RADIANCE_CHUNK_BITS)));
+}
+#        endif
+#    endif
 // Fraction of positionWorld's neighbourhood that sees past the scene along a sky visibility region's direction,
 // bilinearly filtered over the four nearest texels' caster planes. Positions outside the map see the sky. Unlike a
 // light's lookup it allows no depth-buffer uncertainty: the normal offset already exceeds it.
@@ -1387,7 +1407,11 @@ SkyVisibility EvaluateSkyVisibility(in float32x3 normalWorld, in float32x3 refle
         visibleCosine += visible * cosine;
         totalCosine += cosine;
 #    if LUDUS_ATMOSPHERE_SURFACE != 0
+#        if LUDUS_DEFERRED_SKY_VISIBILITY_INPUT != 0
+        float32x3 skyRadiance = LoadSkyDirectionRadiance(direction);
+#        else
         float32x3 skyRadiance = SampleAtmosphereEnvironment(skyWorld);
+#        endif
         sky.Radiance += skyRadiance * (visible * cosine);
         // Weight the reflection lobe by the sky's own brightness, so a blocked bright direction removes its share:
         // under an arcade the glowing sunset horizon is hidden while the dim sky overhead is open, and an

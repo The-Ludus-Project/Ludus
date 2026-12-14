@@ -374,9 +374,24 @@ struct DeferredSkyVisibilityOutput
 [stage(fragment)]
 DeferredSkyVisibilityOutput DeferredSkyVisibilityMain(in DeferredVarying value)
 {
-    int32x2 targetPixels = int32x2(deferredView.TargetSizePixel.xy);
-    int32x2 positionPixel =
-        min(int32x2(value.PositionClip.xy) * int32(SKY_VISIBILITY_RESOLUTION_DIVISOR), targetPixels - int32x2(1));
+    int32x2 texel = int32x2(value.PositionClip.xy);
+    int32x2 grid = GetSkyVisibilityGridSize();
+    // Write the direction table independently of G-buffer coverage, even when a whole block sees only sky.
+    if (texel.y >= grid.y)
+    {
+        int32 first = GetSkyVisibilityFirstRegion();
+        if (first < 0 || texel.x >= int32(SKY_VISIBILITY_DIRECTION_COUNT))
+            discard;
+        float32x3 skyWorld = GetSkyVisibilityDirection(first + texel.x);
+        uint32x3 bits = asuint(SampleAtmosphereEnvironment(skyWorld));
+        uint32 shift = uint32(texel.y - grid.y) * SKY_RADIANCE_CHUNK_BITS;
+        static const uint32 CHUNK_MASK = (uint32(1) << SKY_RADIANCE_CHUNK_BITS) - uint32(1);
+        DeferredSkyVisibilityOutput entry = { .Lighting = float32x4(float32x3((bits >> shift) & CHUNK_MASK), 0) };
+        return entry;
+    }
+    if (texel.x >= grid.x)
+        discard;
+    int32x2 positionPixel = texel * int32(SKY_VISIBILITY_RESOLUTION_DIVISOR);
     if (emissionCoverageTexture.Load(int32x3(positionPixel, 0)).w == 0)
     {
         discard;

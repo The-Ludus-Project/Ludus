@@ -190,6 +190,15 @@ uint32 GetSkyVisibilityExtent(uint32 pixels) noexcept
 {
     return (pixels + SKY_VISIBILITY_RESOLUTION_DIVISOR - 1) / SKY_VISIBILITY_RESOLUTION_DIVISOR;
 }
+/// Share the target dimensions between allocation and reporting. Even a narrow view needs every direction.
+rhi::TextureDescription MakeSkyVisibilityTarget(uint32 width, uint32 height) noexcept
+{
+    const uint32 columns = GetSkyVisibilityExtent(width);
+    return {columns < SKY_VISIBILITY_DIRECTION_COUNT ? SKY_VISIBILITY_DIRECTION_COUNT : columns,
+            GetSkyVisibilityExtent(height) + SKY_VISIBILITY_RADIANCE_ROWS,
+            rhi::RasterFormat::Rgba16Float,
+            true};
+}
 /// Pick, in a shader's reflected binding order, the resources it declares from a table indexed by slot.
 Status SelectBindings(BorrowedView<const rhi::RasterBinding> declared,
                       BorrowedView<const rhi::RasterBindingResource> bySlot,
@@ -711,10 +720,7 @@ Status RenderGraphDeferredTargets::PrepareSkyVisibility() noexcept
     if (mHasSkyVisibilityTexture == false)
     {
         mHasSkyVisibilityTexture = true;
-        const rhi::TextureDescription description{GetSkyVisibilityExtent(mWidth),
-                                                  GetSkyVisibilityExtent(mHeight),
-                                                  rhi::RasterFormat::Rgba16Float,
-                                                  true};
+        const rhi::TextureDescription description = MakeSkyVisibilityTarget(mWidth, mHeight);
         mSkyVisibilityStatus = rhi::CreateTexture(device, description, {}, mSkyVisibility);
     }
     if (IsAccepted(mSkyVisibilityStatus) == false)
@@ -739,9 +745,8 @@ Status RenderGraphDeferredTargets::PrepareSkyVisibility() noexcept
 }
 uint64 RenderGraphDeferredTargets::GetSkyVisibilityAttachmentBytes() const noexcept
 {
-    return mHasSkyVisibilityTexture == true
-               ? uint64{GetSkyVisibilityExtent(mWidth)} * GetSkyVisibilityExtent(mHeight) * ATTACHMENT_BYTES_PER_PIXEL
-               : 0;
+    const rhi::TextureDescription target = MakeSkyVisibilityTarget(mWidth, mHeight);
+    return mHasSkyVisibilityTexture == true ? uint64{target.Width} * target.Height * ATTACHMENT_BYTES_PER_PIXEL : 0;
 }
 
 uint64 RenderGraphDeferredTargets::GetClearGlassAttachmentBytes() const noexcept
