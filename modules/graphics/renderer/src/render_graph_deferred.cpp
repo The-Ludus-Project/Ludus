@@ -772,7 +772,7 @@ Status RenderGraphDeferredTargets::PrepareSkyVisibility() noexcept
 uint64 RenderGraphDeferredTargets::GetSkyVisibilityAttachmentBytes() const noexcept
 {
     const rhi::TextureDescription target = MakeSkyVisibilityTarget(mWidth, mHeight);
-    constexpr uint64 DIRECTION_TEXELS = SKY_VISIBILITY_DIRECTION_COUNT * SKY_VISIBILITY_RADIANCE_ROWS;
+    constexpr uint64 DIRECTION_TEXELS = uint64{SKY_VISIBILITY_DIRECTION_COUNT} * SKY_VISIBILITY_RADIANCE_ROWS;
     return mHasSkyVisibilityTexture == true
                ? (uint64{target.Width} * target.Height + DIRECTION_TEXELS) * ATTACHMENT_BYTES_PER_PIXEL
                : 0;

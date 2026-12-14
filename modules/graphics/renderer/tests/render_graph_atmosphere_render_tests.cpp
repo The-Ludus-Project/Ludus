@@ -461,7 +461,7 @@ void DrawSunsetReflectionScenes(const PackageLocation& location, Array<uint64>& 
         GRID_WIDTH < renderer::SKY_VISIBILITY_DIRECTION_COUNT ? renderer::SKY_VISIBILITY_DIRECTION_COUNT : GRID_WIDTH;
     constexpr uint64 ROWS = (HEIGHT + DIVISOR - 1) / DIVISOR + renderer::SKY_VISIBILITY_RADIANCE_ROWS;
     constexpr uint64 DIRECTION_TEXELS =
-        renderer::SKY_VISIBILITY_DIRECTION_COUNT * renderer::SKY_VISIBILITY_RADIANCE_ROWS;
+        uint64{renderer::SKY_VISIBILITY_DIRECTION_COUNT} * renderer::SKY_VISIBILITY_RADIANCE_ROWS;
     CHECK(allocation.DeferredSkyVisibilityAttachmentBytes ==
           (COLUMNS * ROWS + DIRECTION_TEXELS) * SKY_VISIBILITY_TEXEL_BYTES);
 }
