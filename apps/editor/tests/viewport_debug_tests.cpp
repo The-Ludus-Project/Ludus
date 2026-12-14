@@ -626,13 +626,14 @@ TEST_CASE("Pass bars paint the slowest row in the warning token and the rest in 
                std::abs(qGreen(actual) - qGreen(token) * OPACITY / OPAQUE) <= TOLERANCE &&
                std::abs(qBlue(actual) - qBlue(token) * OPACITY / OPAQUE) <= TOLERANCE;
     };
-    // Each strip starts just below the bottom edge of its row, so the row itself, where the pass name is, stays clear.
-    const int firstStrip = ROW_HEIGHT + 2;
-    const int secondStrip = ROW_HEIGHT * 2 + 2;
+    // Each strip is centred on the bottom edge of its row, so the row itself, where the pass name is, stays clear.
+    const int stripHalf = static_cast<int>(std::ceil(VIEWPORT_PASS_BAR_THICKNESS / 2));
+    const int firstStrip = ROW_HEIGHT;
+    const int secondStrip = ROW_HEIGHT * 2;
     CHECK(isNear(image.pixel(100, firstStrip), warning) == true);
     CHECK(isNear(image.pixel(185, firstStrip), warning) == true);
     CHECK(isNear(image.pixel(50, secondStrip), accent) == true);
-    for (int y = 0; y <= ROW_HEIGHT; ++y)
+    for (int y = 0; y < ROW_HEIGHT - stripHalf; ++y)
     {
         CHECK(image.pixel(100, y) == qRgb(0, 0, 0));
     }
@@ -657,7 +658,7 @@ TEST_CASE("Pass bars paint the slowest row in the warning token and the rest in 
         QPainter painter(&even);
         PaintViewportPassBars(painter, QRectF(10, 0, 180, ROW_HEIGHT), ROW_HEIGHT, 0, bars);
     }
-    CHECK(isNear(even.pixel(100, ROW_HEIGHT + 2), accent) == true);
+    CHECK(isNear(even.pixel(100, ROW_HEIGHT), accent) == true);
 }
 
 TEST_CASE("Pass bars are thin strips below their rows, so no pass name or timing sits on a bar",
@@ -690,14 +691,16 @@ TEST_CASE("Pass bars are thin strips below their rows, so no pass name or timing
     const QStringList lines = text.split(QLatin1Char('\n'));
     const qsizetype firstRow = lines.size() - static_cast<qsizetype>(bars.RowCount + bars.TrailingLines);
     REQUIRE(firstRow > 0);
-    const qreal lineHeight = metrics.lineSpacing();
+    const qreal lineHeight = GetViewportHudLineHeight(font);
+    // Rows leave room for a strip beyond the text box whatever the font's leading.
+    CHECK(lineHeight >= std::ceil(metrics.ascent() + metrics.descent()) + VIEWPORT_PASS_BAR_THICKNESS +
+                            2 * VIEWPORT_PASS_BAR_CLEARANCE);
     const qreal padding = VIEWPORT_STATISTICS_PADDING;
     const QSizeF grid = MeasureViewportHudGrid(text, font);
     const QRectF content(padding, padding, grid.width(), grid.height());
     const QRectF barArea = GetViewportHudBarArea(content, text, font, firstRow, static_cast<qsizetype>(bars.RowCount));
     REQUIRE(barArea.width() > 0);
-    const qreal thickness = design::SPACING_EXTRA_SMALL / 2.0;
-    const qreal gap = design::SPACING_EXTRA_SMALL / 4.0;
+    const qreal thickness = VIEWPORT_PASS_BAR_THICKNESS;
 
     const QSize imageSize(static_cast<int>(std::ceil(grid.width() + 2 * padding)),
                           static_cast<int>(std::ceil(grid.height() + 2 * padding)));
@@ -744,10 +747,10 @@ TEST_CASE("Pass bars are thin strips below their rows, so no pass name or timing
     {
         const qreal rowBottom =
             content.top() + static_cast<qreal>(firstRow + static_cast<qsizetype>(row) + 1) * lineHeight;
-        // The strip starts one gap below the bottom edge of its row and is one strip thickness tall.
+        // The strip is centred on the bottom edge of its row and is one strip thickness tall.
         bool hasStripInk = false;
-        const int stripTop = static_cast<int>(std::floor(rowBottom + gap));
-        const int stripBottom = static_cast<int>(std::ceil(rowBottom + gap + thickness));
+        const int stripTop = static_cast<int>(std::floor(rowBottom - thickness / 2));
+        const int stripBottom = static_cast<int>(std::ceil(rowBottom + thickness / 2));
         for (int y = stripTop; y < stripBottom; ++y)
         {
             hasStripInk = hasStripInk == true || qAlpha(barImage.pixel(sampleX, y)) > 0;
@@ -755,7 +758,7 @@ TEST_CASE("Pass bars are thin strips below their rows, so no pass name or timing
         stripsWithInk += hasStripInk == true ? 1 : 0;
         // From the previous strip's end down to this strip's start, the row itself stays clear.
         const int clearTop = row == 0 ? static_cast<int>(std::ceil(rowBottom - lineHeight))
-                                      : static_cast<int>(std::ceil(rowBottom - lineHeight + gap + thickness));
+                                      : static_cast<int>(std::ceil(rowBottom - lineHeight + thickness / 2));
         for (int y = clearTop; y < stripTop; ++y)
         {
             CHECK(qAlpha(barImage.pixel(sampleX, y)) == 0);
@@ -773,7 +776,7 @@ TEST_CASE("Pass bars are thin strips below their rows, so no pass name or timing
     }
     const qreal lastStripBottom = content.top() +
                                   static_cast<qreal>(firstRow + static_cast<qsizetype>(bars.RowCount)) * lineHeight +
-                                  gap + thickness;
+                                  thickness / 2;
     CHECK(lastStripBottom <= imageSize.height());
 }
 
@@ -1093,8 +1096,9 @@ TEST_CASE("Viewport HUD text lays label: value lines out as a two-column grid", 
     CHECK(MeasureViewportHudGrid(QString(), font).isEmpty() == true);
     const QString text = QStringLiteral("GPU: 1.00 ms\nEditor CPU per frame: 2.00 ms\nA line without a value");
     const QSizeF grid = MeasureViewportHudGrid(text, font);
-    // Every row is one line spacing tall, so pass bars line up with rows by index.
-    CHECK(grid.height() == Catch::Approx(metrics.lineSpacing() * 3));
+    // Every row is one HUD line tall, so pass bars line up with rows by index.
+    CHECK(GetViewportHudLineHeight(font) >= metrics.lineSpacing());
+    CHECK(grid.height() == Catch::Approx(GetViewportHudLineHeight(font) * 3));
     const qreal columns = metrics.horizontalAdvance(QStringLiteral("Editor CPU per frame")) +
                           GetViewportHudColumnGap() + metrics.horizontalAdvance(QStringLiteral("2.00 ms"));
     const qreal spanning = metrics.horizontalAdvance(QStringLiteral("A line without a value"));
@@ -1104,7 +1108,7 @@ TEST_CASE("Viewport HUD text lays label: value lines out as a two-column grid", 
     constexpr int WIDTH = 400;
     const QRgb label = qRgb(255, 0, 0);
     const QRgb value = qRgb(0, 0, 255);
-    const int height = static_cast<int>(std::ceil(metrics.lineSpacing()));
+    const int height = static_cast<int>(std::ceil(GetViewportHudLineHeight(font)));
     QImage image(WIDTH, height, QImage::Format_ARGB32_Premultiplied);
     image.fill(qRgb(0, 0, 0));
     {
@@ -1144,7 +1148,7 @@ TEST_CASE("Pass bars end before the value column so every timing keeps a plain b
     constexpr qsizetype FIRST_BARRED_LINE = 2;
     constexpr qsizetype BARRED_LINES = 2;
     const qreal valueWidth = metrics.horizontalAdvance(QStringLiteral("8.12 ms"));
-    const qreal lineHeight = metrics.lineSpacing();
+    const qreal lineHeight = GetViewportHudLineHeight(font);
     const int height = static_cast<int>(std::ceil(lineHeight * 4));
 
     // The widest value of the barred rows decides the edge, not the wider value of an unbarred row above.

@@ -654,7 +654,6 @@ int WrappingRowLayout::heightForWidth(int width) const
 
 void WrappingRowLayout::setGeometry(const QRect& rectangle)
 {
-    watchScrollBar();
     QLayout::setGeometry(rectangle);
     const QRect area = rectangle.marginsRemoved(contentsMargins());
     mIsStacked = fitsInOneRow(area.width()) == false;
@@ -673,70 +672,7 @@ bool WrappingRowLayout::fitsInOneRow(int32 width) const
             ++shown;
         }
     }
-    return needed + std::max(shown - 1, 0) * mSpacingPixels <= width - getReservedScrollBarWidth();
-}
-
-bool WrappingRowLayout::eventFilter(QObject* watched, QEvent* event)
-{
-    // Qt resizes the scroll area's content before it shows or hides the bar, so a content width that does not change
-    // with the bar would otherwise keep the choice made while the bar was in its previous state.
-    if (watched == mWatchedScrollBarOrNull.data() && (event->type() == QEvent::Show || event->type() == QEvent::Hide))
-    {
-        invalidate();
-    }
-    return QLayout::eventFilter(watched, event);
-}
-
-QAbstractScrollArea* WrappingRowLayout::findScrollArea() const
-{
-    for (QWidget* currentOrNull = parentWidget(); currentOrNull != nullptr;
-         currentOrNull = currentOrNull->parentWidget())
-    {
-        QAbstractScrollArea* scrollOrNull = qobject_cast<QAbstractScrollArea*>(currentOrNull);
-        if (scrollOrNull != nullptr)
-        {
-            return scrollOrNull;
-        }
-    }
-    return nullptr;
-}
-
-void WrappingRowLayout::watchScrollBar()
-{
-    const QAbstractScrollArea* scrollOrNull = findScrollArea();
-    QWidget* barOrNull = scrollOrNull == nullptr ? nullptr : scrollOrNull->verticalScrollBar();
-    if (barOrNull == mWatchedScrollBarOrNull.data())
-    {
-        return;
-    }
-    if (mWatchedScrollBarOrNull.isNull() == false)
-    {
-        mWatchedScrollBarOrNull->removeEventFilter(this);
-    }
-    mWatchedScrollBarOrNull = barOrNull;
-    if (barOrNull != nullptr)
-    {
-        barOrNull->installEventFilter(this);
-    }
-}
-
-int32 WrappingRowLayout::getReservedScrollBarWidth() const
-{
-    const QAbstractScrollArea* scrollOrNull = findScrollArea();
-    if (scrollOrNull == nullptr)
-    {
-        return 0;
-    }
-    const QScrollBar* bar = scrollOrNull->verticalScrollBar();
-    // A bar that never shows, or that floats over the content, takes no room from the row.
-    if (scrollOrNull->verticalScrollBarPolicy() == Qt::ScrollBarAlwaysOff || bar->isVisible() == true ||
-        scrollOrNull->style()->styleHint(QStyle::SH_ScrollBar_Transient, nullptr, bar) != 0)
-    {
-        return 0;
-    }
-    // QAbstractScrollArea gives a shown bar the width of its size hint, which a style may make wider than
-    // PM_ScrollBarExtent.
-    return bar->sizeHint().width();
+    return needed + std::max(shown - 1, 0) * mSpacingPixels <= width;
 }
 
 int32 WrappingRowLayout::arrange(const QRect& area, bool shouldPlace) const
@@ -819,6 +755,51 @@ int32 WrappingRowLayout::arrange(const QRect& area, bool shouldPlace) const
         }
     }
     return rowHeight;
+}
+
+namespace
+{
+/// Sets a scroll area's vertical scroll bar policy from its style, and again whenever the style of the scroll area or
+/// of its bar changes (the macOS style tells its scroll bars when the "Show scroll bars" setting changes).
+class VerticalScrollBarReservation final : public QObject
+{
+public:
+    explicit VerticalScrollBarReservation(QAbstractScrollArea& inoutScrollArea)
+        : QObject(&inoutScrollArea), mScrollArea(inoutScrollArea)
+    {
+        inoutScrollArea.installEventFilter(this);
+        inoutScrollArea.verticalScrollBar()->installEventFilter(this);
+        apply();
+    }
+
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (event->type() == QEvent::StyleChange)
+        {
+            apply();
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    void apply()
+    {
+        const QScrollBar* bar = mScrollArea.verticalScrollBar();
+        const bool isTransient = bar->style()->styleHint(QStyle::SH_ScrollBar_Transient, nullptr, bar) != 0;
+        const Qt::ScrollBarPolicy policy = isTransient == true ? Qt::ScrollBarAsNeeded : Qt::ScrollBarAlwaysOn;
+        if (mScrollArea.verticalScrollBarPolicy() != policy)
+        {
+            mScrollArea.setVerticalScrollBarPolicy(policy);
+        }
+    }
+
+    QAbstractScrollArea& mScrollArea;
+};
+} // namespace
+
+void ReserveVerticalScrollBar(QAbstractScrollArea& inoutScrollArea)
+{
+    static_cast<void>(new VerticalScrollBarReservation(inoutScrollArea));
 }
 
 ElidedLabel::ElidedLabel(const QString& text, QWidget* parentOrNull) : QLabel(text, parentOrNull)

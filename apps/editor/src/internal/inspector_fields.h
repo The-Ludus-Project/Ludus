@@ -5,7 +5,6 @@
 #include <QColor>
 #include <QLabel>
 #include <QLayout>
-#include <QPointer>
 #include <QPushButton>
 #include <QSlider>
 #include <QString>
@@ -164,12 +163,8 @@ void ConfigureInspectorForm(QFormLayout& inoutForm);
 /// width, so a narrow panel grows taller instead of clipping a field. In a row, items without stretch grow to their
 /// size hint first and the rest of the width goes to stretched items. Hidden items take no space.
 ///
-/// Inside a scroll area whose vertical scroll bar takes room while shown, the choice always counts that room as
-/// taken, whether or not the bar is shown. Otherwise the bar could narrow the row just past the threshold and stack
-/// it, and the stacked rows, being taller, would keep the bar: the same panel width would then show one row or
-/// stacked rows depending on how tall the rest of the content is. The layout chooses again whenever the bar shows or
-/// hides, because Qt resizes the content before it changes the bar, and content whose width the bar does not change
-/// would otherwise keep the choice made for the bar's previous state. GUI thread only.
+/// The choice follows the width the layout gets. Inside a scroll area, call ReserveVerticalScrollBar so that width
+/// does not depend on how tall the rest of the content is. GUI thread only.
 class WrappingRowLayout final : public QLayout
 {
 public:
@@ -197,17 +192,9 @@ public:
     [[nodiscard]] bool hasHeightForWidth() const override;
     [[nodiscard]] int heightForWidth(int width) const override;
     void setGeometry(const QRect& rectangle) override;
-    /// Lays the row out again when the enclosing scroll area's vertical bar shows or hides.
-    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     [[nodiscard]] bool fitsInOneRow(foundation::int32 width) const;
-    /// The nearest scroll area around this layout's widget, or null.
-    [[nodiscard]] QAbstractScrollArea* findScrollArea() const;
-    /// Filters the events of the enclosing scroll area's vertical bar, following the layout when it moves.
-    void watchScrollBar();
-    /// Room a vertical scroll bar around this layout would take if shown while it is not, else 0.
-    [[nodiscard]] foundation::int32 getReservedScrollBarWidth() const;
     /// Places the items in area (when shouldPlace) and returns the height they need.
     [[nodiscard]] foundation::int32 arrange(const QRect& area, bool shouldPlace) const;
 
@@ -215,8 +202,16 @@ private:
     QVector<foundation::int32> mStretches;
     foundation::int32 mSpacingPixels = 0;
     bool mIsStacked = false;
-    QPointer<QWidget> mWatchedScrollBarOrNull;
 };
+
+/// Keeps scrollArea's vertical scroll bar shown while the style lays it beside the content, and shows it only when
+/// needed while it floats over the content (transient scroll bars). Content laid out by width, such as
+/// WrappingRowLayout rows, then gets one width at one panel width however tall it is. An as-needed bar beside the
+/// content narrows it only while shown, and QScrollArea also narrows resizable content by up to the bar's width to
+/// avoid showing the bar, so the same panel width could otherwise stack one entity's rows and not another's.
+/// Follows later style changes, such as the macOS "Show scroll bars" setting. GUI thread only.
+/// @param inoutScrollArea The scroll area; the policy follows it for the scroll area's lifetime.
+void ReserveVerticalScrollBar(QAbstractScrollArea& inoutScrollArea);
 
 /// A single-line label that shortens its text in the middle with an ellipsis when its width is too small, so a long
 /// reference keeps its start and end visible. text() stays the whole text; the owner sets the tooltip to it.
