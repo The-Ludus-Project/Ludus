@@ -1,3 +1,4 @@
+#include "../src/internal/reference_data.h"
 #include "../src/internal/wave_connection.h"
 #include "../src/internal/wave_edge_diffraction.h"
 #include "wave_diffraction_reference.h"
@@ -1010,4 +1011,255 @@ TEST_CASE("A UTD wedge lit on both faces from both ends omits its smooth inciden
     CAPTURE(largestOmitted);
     CHECK(largestOmitted < OMITTED_MAXIMUM);
     CHECK(largestOmitted > OMITTED_MINIMUM);
+}
+
+// Conducting edges ("Conducting edges" in render-graph-authoring.md): with UtdEdge::IsConducting, an edge carries
+// Kouyoumjian and Pathak's reflection shadow-boundary terms as ReflectionField, so its soft (Dirichlet) field is
+// Field - ReflectionField and its hard (Neumann) field Field + ReflectionField. The operator carries no reflected
+// geometric-optics wave (path tracing reflects off the conducting faces), so the references below add that wave back,
+// and the terms taper to zero over a window about the reflection boundary where the reflected wave appears.
+namespace
+{
+/// Radians about the edge either side of a reflection boundary where the taper changes the reflection terms by more
+/// than the identity tolerance: its factor exp(-X) is below 1e-12 outside, as X grows with k L times the squared
+/// angle.
+constexpr float64 REFLECTION_TAPER_WINDOW_RADIANS = 0.4;
+
+struct PolarizedEdgeFields final
+{
+    WaveField Soft{};
+    WaveField Hard{};
+};
+/// Soft and hard fields of a conducting edge's diffracted contribution plus the ballistic field.
+PolarizedEdgeFields MakePolarizedEdgeFields(const internal::UtdEdgeField& diffracted, float64 ballistic)
+{
+    return
+    {
+        .Soft = {ballistic + diffracted.Field.Real - diffracted.ReflectionField.Real,
+                 diffracted.Field.Imaginary - diffracted.ReflectionField.Imaginary},
+        .Hard = {ballistic + diffracted.Field.Real + diffracted.ReflectionField.Real,
+                 diffracted.Field.Imaginary + diffracted.ReflectionField.Imaginary},
+    };
+}
+/// The reference fields without the reflected geometric-optics waves that the observation says exist.
+ConductingFields RemoveReflectedWaves(ConductingFields fields, const ConductingWedgeObservation& observation)
+{
+    const float64 sum = observation.ReceiverAngle + observation.SourceAngle;
+    const auto removeReflection = [&fields](WaveField reflection) {
+        fields.Soft = {fields.Soft.Real + reflection.Real, fields.Soft.Imaginary + reflection.Imaginary};
+        fields.Hard = {fields.Hard.Real - reflection.Real, fields.Hard.Imaginary - reflection.Imaginary};
+    };
+    if (sum < math::kPi)
+    {
+        removeReflection(observation.FirstFaceReflection);
+    }
+    if (sum > (2 * observation.WedgeIndex - 1) * math::kPi)
+    {
+        removeReflection(observation.SecondFaceReflection);
+    }
+    return fields;
+}
+} // namespace
+
+TEST_CASE("A conducting UTD right-angle wedge diffracts Kouyoumjian and Pathak's soft and hard fields",
+          "[renderer][wave-utd][wave-analytic][wave-conducting]")
+{
+    // The right-angle-wedge fixture's point source and receivers on an arc of 0.5 m, as in the absorbing comparison
+    // above. Outside the taper window each polarization is Kouyoumjian and Pathak's field without its reflected wave;
+    // the mean of the two is the absorbing operator bit for bit.
+    internal::UtdEdge edge = MakeRightAngleWedge();
+    static constexpr math::Vector3d SOURCE_WORLD{-0.5, 0, 0.5};
+    constexpr float64 RHO_WORLD = 0.5;
+    const float64 reflectionBoundary = math::kPi - WEDGE_SOURCE_ANGLE;
+    const auto evaluate = [&edge](float64 angle, bool isConducting) {
+        edge.IsConducting = isConducting;
+        const internal::UtdEdgeField diffracted =
+            internal::EvaluateUtdEdgeField(edge,
+                                           SOURCE_WORLD,
+                                           MakeEdgeArcDirection(angle) * RHO_WORLD,
+                                           DESIGN_WAVELENGTH_WORLD);
+        REQUIRE(diffracted.IsDiffracting == true);
+        return diffracted;
+    };
+    constexpr usize RECEIVER_COUNT = 40;
+    usize comparedCount = 0;
+    for (usize index = 0; index < RECEIVER_COUNT; ++index)
+    {
+        const float64 angle =
+            (static_cast<float64>(index) + 0.5) * RIGHT_ANGLE_WEDGE_INDEX * math::kPi / RECEIVER_COUNT;
+        const internal::UtdEdgeField absorbing = evaluate(angle, false);
+        const internal::UtdEdgeField conducting = evaluate(angle, true);
+        CAPTURE(angle);
+        CHECK(absorbing.ReflectionField.Real == 0);
+        CHECK(absorbing.ReflectionField.Imaginary == 0);
+        CHECK(conducting.Field.Real == absorbing.Field.Real);
+        CHECK(conducting.Field.Imaginary == absorbing.Field.Imaginary);
+        if (math::Abs(angle - reflectionBoundary) < REFLECTION_TAPER_WINDOW_RADIANS)
+        {
+            continue;
+        }
+        const ConductingWedgeObservation observation = MakePointSourceWedgeObservation(SOURCE_WORLD, RHO_WORLD, angle);
+        const ConductingFields expected =
+            RemoveReflectedWaves(wave_test::EvaluateKouyoumjianPathakWedge(observation), observation);
+        const PolarizedEdgeFields actual =
+            MakePolarizedEdgeFields(conducting, MeasureIncidentBallistic(WEDGE_SOURCE_ANGLE, angle));
+        CAPTURE(actual.Soft.Real, actual.Soft.Imaginary, actual.Hard.Real, actual.Hard.Imaginary);
+        CHECK(MeasureFieldDistance(actual.Soft, expected.Soft) < IDENTITY_TOLERANCE);
+        CHECK(MeasureFieldDistance(actual.Hard, expected.Hard) < IDENTITY_TOLERANCE);
+        // The polarizations differ: the comparison would pass for the absorbing edge otherwise.
+        CHECK(MeasureFieldDistance(actual.Soft, actual.Hard) > TRANSITION_TOLERANCE_FIELD);
+        ++comparedCount;
+    }
+    CHECK(comparedCount > RECEIVER_COUNT / 2);
+    // On the reflection boundary the reference's reflection terms supply half the reflected wave, which jumps with it.
+    // The tapered terms instead vanish there, so each polarization is continuous and meets the absorbing field.
+    constexpr float64 BOUNDARY_REFLECTION_MAXIMUM = 1e-5;
+    const internal::UtdEdgeField before = evaluate(reflectionBoundary - TRANSITION_OFFSET_RADIANS, true);
+    const internal::UtdEdgeField after = evaluate(reflectionBoundary + TRANSITION_OFFSET_RADIANS, true);
+    const PolarizedEdgeFields fieldsBefore = MakePolarizedEdgeFields(before, 1);
+    const PolarizedEdgeFields fieldsAfter = MakePolarizedEdgeFields(after, 1);
+    CHECK(MeasureFieldDistance(fieldsBefore.Soft, fieldsAfter.Soft) < TRANSITION_TOLERANCE_FIELD);
+    CHECK(MeasureFieldDistance(fieldsBefore.Hard, fieldsAfter.Hard) < TRANSITION_TOLERANCE_FIELD);
+    CHECK(MeasurePower(before.ReflectionField) < BOUNDARY_REFLECTION_MAXIMUM);
+    CHECK(MeasurePower(after.ReflectionField) < BOUNDARY_REFLECTION_MAXIMUM);
+}
+
+TEST_CASE("A conducting UTD half-plane equals Sommerfeld's soft and hard solutions",
+          "[renderer][wave-utd][wave-analytic][wave-conducting]")
+{
+    // Plane waves on the knife edge's half-plane, as in the absorbing comparison, with receivers at 100 wavelengths so
+    // that the taper window stays narrow. For n = 2 the reflection terms are Sommerfeld's reflected-wave term exactly,
+    // so outside the window each polarization equals the exact solution without its reflected wave.
+    internal::UtdEdge edge = MakeScreenEdge(0, {-1, 0, 0});
+    edge.IsConducting = true;
+    constexpr float64 RHO_WORLD = 100 * DESIGN_WAVELENGTH_WORLD;
+    constexpr usize RECEIVER_COUNT = 48;
+    struct Incidence final
+    {
+        float64 SourceAngle = 0;
+        float64 EdgeAngle = 0;
+    };
+    constexpr usize INCIDENCE_COUNT = 3;
+    const StaticArray<Incidence, INCIDENCE_COUNT> incidences{{
+        { .SourceAngle = math::kPi / 2, .EdgeAngle = math::kPi / 2 },
+        { .SourceAngle = math::kPi / 3, .EdgeAngle = math::kPi / 2 },
+        { .SourceAngle = math::kPi / 2, .EdgeAngle = math::kPi / 3 },
+    }};
+    for (const Incidence& incidence : incidences)
+    {
+        const math::Vector3d towardSourceWorld =
+            MakeEdgeArcDirection(incidence.SourceAngle) * math::Sin(incidence.EdgeAngle) +
+            math::Vector3d{0, -math::Cos(incidence.EdgeAngle), 0};
+        const float64 distanceWavenumber = GetDesignWavenumber() * RHO_WORLD * math::Sin(incidence.EdgeAngle);
+        const float64 reflectionBoundary = math::kPi - incidence.SourceAngle;
+        for (usize index = 0; index < RECEIVER_COUNT; ++index)
+        {
+            const float64 angle = (static_cast<float64>(index) + 0.5) * 2 * math::kPi / RECEIVER_COUNT;
+            if (math::Abs(angle - reflectionBoundary) < REFLECTION_TAPER_WINDOW_RADIANS)
+            {
+                continue;
+            }
+            const internal::UtdEdgeField diffracted =
+                internal::EvaluateUtdPlaneWaveEdgeField(edge,
+                                                        { .PropagationWorld = towardSourceWorld * -1.0 },
+                                                        MakeEdgeArcDirection(angle) * RHO_WORLD,
+                                                        DESIGN_WAVELENGTH_WORLD);
+            const PolarizedEdgeFields actual =
+                MakePolarizedEdgeFields(diffracted, MeasureIncidentBallistic(incidence.SourceAngle, angle));
+            const ConductingFields expected = RemoveReflectedWaves(
+                wave_test::EvaluateSommerfeldHalfPlane(incidence.SourceAngle, angle, distanceWavenumber),
+                wave_test::MakePlaneWaveWedgeObservation(HALF_PLANE_INDEX,
+                                                         incidence.SourceAngle,
+                                                         angle,
+                                                         distanceWavenumber));
+            CAPTURE(incidence.SourceAngle, incidence.EdgeAngle, angle);
+            CHECK(MeasureFieldDistance(actual.Soft, expected.Soft) < IDENTITY_TOLERANCE);
+            CHECK(MeasureFieldDistance(actual.Hard, expected.Hard) < IDENTITY_TOLERANCE);
+        }
+    }
+}
+
+TEST_CASE("A conducting knife-edge scene diffracts each polarization like Sommerfeld's half-plane",
+          "[renderer][wave-utd][wave-analytic][wave-distant][wave-conducting]")
+{
+    // The knife-edge fixture under a unit plane wave along -z, with conductor and diffuse screens. Receivers lie behind
+    // the screen, where no reflected wave exists, so the conducting connection's Jones matrix takes Sommerfeld's soft
+    // field for light polarized along the edge (+y) and the hard field across it; the diffuse screen keeps the
+    // absorbing operator's field bit for bit, with no anisotropy.
+    for (const bool isConductor : StaticArray<bool, 2>{{true, false}})
+    {
+        internal::ReferenceSurfaceData surface;
+        surface.Bsdf.Scattering.Model = isConductor == true ? ludus::content::scene_format::MaterialModel::Conductor
+                                                            : ludus::content::scene_format::MaterialModel::Diffuse;
+        internal::ReferenceSceneData scene;
+        AddScreenRectangle(scene, -2, 0);
+        REQUIRE(scene.Instances.TryResize(1) == true);
+        scene.InstanceCount = 1;
+        scene.Instances[0].Surface = &surface;
+        scene.Instances[0].TriangleCount = scene.Triangles.GetSize();
+        REQUIRE(internal::BuildReferenceBvh(scene) == rhi::RasterStatus::Ready);
+        constexpr float64 HALF_WIDTH_WORLD = 0.1;
+        constexpr int32 HALF_STEPS = 10;
+        for (int32 step = -HALF_STEPS; step <= HALF_STEPS; ++step)
+        {
+            if (step == 0)
+            {
+                continue;
+            }
+            const float64 receiverX = HALF_WIDTH_WORLD * static_cast<float64>(step) / HALF_STEPS;
+            const math::Vector3d receiverWorld{receiverX, 0, RECEIVER_PLANE_WORLD};
+            internal::WaveConnectionChain chain;
+            REQUIRE(internal::TryMakeDistantWaveConnectionChain(scene,
+                                                                receiverWorld,
+                                                                {0, 0, 1},
+                                                                DESIGN_WAVELENGTH_WORLD,
+                                                                chain) == true);
+            WaveField scalar;
+            REQUIRE(internal::EvaluateUtdChainConnection(scene, chain, DESIGN_WAVELENGTH_WORLD, scalar) ==
+                    rhi::RasterStatus::Ready);
+            internal::WavePolarizedField polarized;
+            REQUIRE(internal::EvaluateUtdConductingChainConnection(scene,
+                                                                   chain,
+                                                                   DESIGN_WAVELENGTH_WORLD,
+                                                                   false,
+                                                                   polarized) == rhi::RasterStatus::Ready);
+            CAPTURE(isConductor, receiverX);
+            CHECK(polarized.Field.Real == scalar.Real);
+            CHECK(polarized.Field.Imaginary == scalar.Imaginary);
+            if (isConductor == false)
+            {
+                CHECK(internal::IsWaveJonesIsotropic(polarized.Anisotropy) == true);
+                continue;
+            }
+            // The edge tangent's angle theta in the first leg's frame: a polarization at theta sees the diagonal entry
+            // Field + Linear cos(2 theta) + Diagonal sin(2 theta), and the perpendicular one the opposite sign.
+            const math::Vector3d axisYWorld = math::Cross(polarized.DirectionWorld, polarized.AxisXWorld);
+            const math::Vector3d tangentWorld{0, 1, 0};
+            const float64 cosine = math::Dot(tangentWorld, polarized.AxisXWorld);
+            const float64 sine = math::Dot(tangentWorld, axisYWorld);
+            const float64 cosineDouble = cosine * cosine - sine * sine;
+            const float64 sineDouble = 2 * sine * cosine;
+            const internal::WaveJonesAnisotropy& anisotropy = polarized.Anisotropy;
+            const WaveField orientation{anisotropy.Linear.Real * cosineDouble + anisotropy.Diagonal.Real * sineDouble,
+                                        anisotropy.Linear.Imaginary * cosineDouble +
+                                            anisotropy.Diagonal.Imaginary * sineDouble};
+            const WaveField alongEdge = AddFields(polarized.Field, orientation);
+            const WaveField acrossEdge{polarized.Field.Real - orientation.Real,
+                                       polarized.Field.Imaginary - orientation.Imaginary};
+            const float64 rho = math::Sqrt(math::Dot(receiverWorld, receiverWorld));
+            float64 angle = math::Atan2(RECEIVER_PLANE_WORLD, -receiverX);
+            angle = angle < 0 ? angle + 2 * math::kPi : angle;
+            const ConductingFields expected =
+                wave_test::EvaluateSommerfeldHalfPlane(math::kPi / 2, angle, GetDesignWavenumber() * rho);
+            CAPTURE(alongEdge.Real, alongEdge.Imaginary, acrossEdge.Real, acrossEdge.Imaginary);
+            CHECK(MeasureFieldDistance(alongEdge, expected.Soft) < IDENTITY_TOLERANCE);
+            CHECK(MeasureFieldDistance(acrossEdge, expected.Hard) < IDENTITY_TOLERANCE);
+            // An edge-fixed frame: the off-diagonal entries vanish in it, and the matrix keeps no rotation.
+            const WaveField offDiagonal{anisotropy.Diagonal.Real * cosineDouble - anisotropy.Linear.Real * sineDouble,
+                                        anisotropy.Diagonal.Imaginary * cosineDouble -
+                                            anisotropy.Linear.Imaginary * sineDouble};
+            CHECK(MeasurePower(offDiagonal) < IDENTITY_TOLERANCE * IDENTITY_TOLERANCE);
+            CHECK(MeasurePower(anisotropy.Rotation) == 0);
+        }
+    }
 }

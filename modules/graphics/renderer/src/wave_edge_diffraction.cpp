@@ -25,6 +25,20 @@
 // from the unfolded geometry, so float32 GPU evaluation keeps its phase near the boundaries.
 // G is evaluated with its Taylor series for small arguments and Laplace's continued fraction for the
 // complementary error function otherwise; this implementation is original.
+//
+// Conducting edges (render-graph-authoring.md, "Conducting edges"): with the conducting edge model, an edge whose
+// covered faces are all conductors (IsWaveTriangleConducting) also takes Kouyoumjian and Pathak's reflection
+// shadow-boundary terms, the same form in phi + phi', subtracted for the soft (Dirichlet) coefficient, which applies to
+// the field component along the edge-fixed unit vector beta0 (parallel to the edge, across the ray), and added for the
+// hard (Neumann) coefficient, which applies to the phi component (their Eq. 25 and Section IV). A connection carries
+// no coherent reflected wave, so each reflection term is weighted by 1 - exp(-X /
+// LUDUS_WAVE_UTD_REFLECTION_TAPER_ARGUMENT) with X its transition-function argument: it fades to the absorbing edge on
+// its own reflection boundary, where the geometrical-optics reflection it would complete is rendered by the faces'
+// BSDF, and matches the soft and hard coefficients a few units away. Paraxially, every edge of a connection leg
+// resolves its two coefficients along the projection of its tangent on the leg's transverse frame, giving a Jones
+// matrix F I - R (cos 2 psi Z + sin 2 psi X) for the absorbing field F, the tapered reflection field R and the
+// projection's angle psi; chains multiply these matrices and legs add them in their carried frames
+// (EvaluateUtdConductingChainConnection). The taper and the Jones algebra are original.
 namespace ludus::graphics::renderer::internal
 {
 namespace
@@ -70,6 +84,110 @@ WaveField DivideFields(WaveField numerator, WaveField denominator) noexcept
 WaveField MakePhase(float64 phase) noexcept
 {
     return {math::Cos(phase), math::Sin(phase)};
+}
+WaveField SubtractFields(WaveField first, WaveField second) noexcept
+{
+    return {first.Real - second.Real, first.Imaginary - second.Imaginary};
+}
+/// A Jones matrix a I + l Z + d X + r Y in the Pauli-like basis Z = diag(1, -1), X = [[0, 1], [1, 0]] and
+/// Y = [[0, 1], [-1, 0]]: [[a + l, d + r], [d - r, a - l]].
+struct WaveJones final
+{
+    WaveField Isotropic{};
+    WaveField Linear{};
+    WaveField Diagonal{};
+    WaveField Rotation{};
+};
+/// first * second, from Z^2 = X^2 = I, Y^2 = -I, ZX = Y, XY = -Z and YZ = -X.
+WaveJones MultiplyJones(const WaveJones& first, const WaveJones& second) noexcept
+{
+    const auto product = [](WaveField left, WaveField right) noexcept { return MultiplyFields(left, right); };
+    return
+    {
+        .Isotropic = SubtractFields(
+            AddFields(AddFields(product(first.Isotropic, second.Isotropic), product(first.Linear, second.Linear)),
+                      product(first.Diagonal, second.Diagonal)),
+            product(first.Rotation, second.Rotation)),
+        .Linear = AddFields(
+            SubtractFields(AddFields(product(first.Isotropic, second.Linear), product(first.Linear, second.Isotropic)),
+                           product(first.Diagonal, second.Rotation)),
+            product(first.Rotation, second.Diagonal)),
+        .Diagonal = SubtractFields(
+            AddFields(AddFields(product(first.Isotropic, second.Diagonal), product(first.Diagonal, second.Isotropic)),
+                      product(first.Linear, second.Rotation)),
+            product(first.Rotation, second.Linear)),
+        .Rotation = SubtractFields(
+            AddFields(AddFields(product(first.Isotropic, second.Rotation), product(first.Rotation, second.Isotropic)),
+                      product(first.Linear, second.Diagonal)),
+            product(first.Diagonal, second.Linear)),
+    };
+}
+WaveJones AddJones(const WaveJones& first, const WaveJones& second) noexcept
+{
+    return
+    {
+        .Isotropic = AddFields(first.Isotropic, second.Isotropic),
+        .Linear = AddFields(first.Linear, second.Linear),
+        .Diagonal = AddFields(first.Diagonal, second.Diagonal),
+        .Rotation = AddFields(first.Rotation, second.Rotation),
+    };
+}
+WaveJones MultiplyJonesByField(const WaveJones& matrix, WaveField field) noexcept
+{
+    return
+    {
+        .Isotropic = MultiplyFields(matrix.Isotropic, field),
+        .Linear = MultiplyFields(matrix.Linear, field),
+        .Diagonal = MultiplyFields(matrix.Diagonal, field),
+        .Rotation = MultiplyFields(matrix.Rotation, field),
+    };
+}
+bool IsWaveFieldFinite(WaveField field) noexcept
+{
+    return math::IsFinite(field.Real) == true && math::IsFinite(field.Imaginary) == true;
+}
+bool IsWaveJonesAnisotropyFinite(const WaveJonesAnisotropy& anisotropy) noexcept
+{
+    return IsWaveFieldFinite(anisotropy.Linear) == true && IsWaveFieldFinite(anisotropy.Diagonal) == true &&
+           IsWaveFieldFinite(anisotropy.Rotation) == true;
+}
+/// A transverse polarization frame: unit propagation, first axis and second axis.
+struct WaveTransverseAxes final
+{
+    math::Vector3d DirectionWorld{};
+    math::Vector3d AxisXWorld{};
+    math::Vector3d AxisYWorld{};
+};
+/// cos 2 psi and sin 2 psi of the angle psi from the frame's first axis to the transverse projection of the unit
+/// `tangent`: the soft (Dirichlet) axis of a paraxial edge. An edge along the propagation has no transverse direction
+/// and returns zeros (it does not diffract the connection anyway).
+struct WaveEdgeOrientation final
+{
+    float64 DoubleCosine = 0;
+    float64 DoubleSine = 0;
+};
+WaveEdgeOrientation MeasureWaveEdgeOrientation(const WaveTransverseAxes& axes, math::Vector3d tangent) noexcept
+{
+    const float64 x = math::Dot(tangent, axes.AxisXWorld);
+    const float64 y = math::Dot(tangent, axes.AxisYWorld);
+    const float64 lengthSquared = x * x + y * y;
+    if (lengthSquared <= 0 || math::IsFinite(lengthSquared) == false)
+    {
+        return {};
+    }
+    return { .DoubleCosine = (x * x - y * y) / lengthSquared, .DoubleSine = 2 * x * y / lengthSquared };
+}
+/// The polarizing part -R (cos 2 psi Z + sin 2 psi X) of a conducting edge's Jones matrix F I - R (.): soft F - R along
+/// the edge's projection, hard F + R across it.
+WaveJones MakeWaveEdgeJones(WaveField field, WaveField reflection, WaveEdgeOrientation orientation) noexcept
+{
+    return
+    {
+        .Isotropic = field,
+        .Linear = ScaleField(reflection, -orientation.DoubleCosine),
+        .Diagonal = ScaleField(reflection, -orientation.DoubleSine),
+        .Rotation = {},
+    };
 }
 float64 EvaluateSinc(float64 value) noexcept
 {
@@ -142,6 +260,26 @@ WaveField EvaluateIncidentTerm(float64 epsilon, const UtdTermScale& scale, WaveF
         *outSlopeOrNull = ScaleField(AddFields(ScaleField(ratio, sign * shapeSlope), rotated), math::Sqrt(2.0));
     }
     return ScaleField(ratio, factor);
+}
+/// One reflection shadow-boundary term of a conducting edge: the incident form at epsilon, the distance from its
+/// reflection boundary, weighted by the taper w = 1 - exp(-X / X0) with X = 2 kL sin^2(epsilon / 2), and with
+/// outSlopeOrNull its derivative with respect to epsilon, term' w + term exp(-X / X0) kL sin(epsilon) / X0.
+WaveField EvaluateReflectionTerm(float64 epsilon, const UtdTermScale& scale, WaveField* outSlopeOrNull) noexcept
+{
+    WaveField termSlope{};
+    const WaveField term = EvaluateIncidentTerm(epsilon, scale, outSlopeOrNull != nullptr ? &termSlope : nullptr);
+    const float64 sine = math::Sin(epsilon * 0.5);
+    const float64 fade =
+        math::Exp(-scale.DistanceWavenumber * 2 * sine * sine / LUDUS_WAVE_UTD_REFLECTION_TAPER_ARGUMENT);
+    const float64 weight = 1 - fade;
+    if (outSlopeOrNull != nullptr)
+    {
+        *outSlopeOrNull = AddFields(ScaleField(termSlope, weight),
+                                    ScaleField(term,
+                                               fade * scale.DistanceWavenumber * math::Sin(epsilon) /
+                                                   LUDUS_WAVE_UTD_REFLECTION_TAPER_ARGUMENT));
+    }
+    return ScaleField(term, weight);
 }
 /// The UTD field of `edge` for the connection's source: a point source, or a distant source's plane wave.
 UtdEdgeField EvaluateConnectionEdgeField(const UtdEdge& edge, const WaveEdgeConnection& connection) noexcept
@@ -368,15 +506,39 @@ rhi::RasterStatus AddChainCandidate(const WaveEdgeConnection& connection,
     };
     return rhi::RasterStatus::Ready;
 }
+/// The connection's transverse polarization frame: its axis, AxisXWorld and the carried frame's second axis.
+WaveTransverseAxes MakeConnectionAxes(const WaveEdgeConnection& connection) noexcept
+{
+    return
+    {
+        .DirectionWorld = connection.DirectionWorld,
+        .AxisXWorld = connection.AxisXWorld,
+        .AxisYWorld = math::Cross(connection.DirectionWorld, connection.AxisXWorld) * connection.FrameHandedness,
+    };
+}
+/// Add the polarizing part of a conducting edge with unit `tangent` and reflection field `reflection` to the
+/// connection's anisotropy (MakeWaveEdgeJones).
+void AddWaveEdgeAnisotropy(const WaveEdgeConnection& connection,
+                           math::Vector3d tangent,
+                           WaveField reflection,
+                           WaveJonesAnisotropy& inoutAnisotropy) noexcept
+{
+    const WaveJones edge =
+        MakeWaveEdgeJones({}, reflection, MeasureWaveEdgeOrientation(MakeConnectionAxes(connection), tangent));
+    inoutAnisotropy.Linear = AddFields(inoutAnisotropy.Linear, edge.Linear);
+    inoutAnisotropy.Diagonal = AddFields(inoutAnisotropy.Diagonal, edge.Diagonal);
+}
 /// Add the diffracted fields of the edges in `region` whose diffraction points lie in its axial slab and
 /// inside the connection envelope, and record its chain candidates when candidatesOrNull is set. Each edge is visited
-/// from the lowest region slot among its faces.
+/// from the lowest region slot among its faces. With anisotropyOrNull, edges whose covered faces all conduct
+/// (IsWaveTriangleConducting) add their reflection terms there; inoutField is the same either way.
 rhi::RasterStatus AddRegionEdgeFieldsAndCandidates(const ReferenceSceneData& scene,
                                                    const WaveEdgeConnection& connection,
                                                    const WaveInteractionRegion& region,
                                                    UtdChainCandidates* candidatesOrNull,
                                                    WaveSamplingTerms* termsOrNull,
-                                                   WaveField& inoutField) noexcept
+                                                   WaveField& inoutField,
+                                                   WaveJonesAnisotropy* anisotropyOrNull = nullptr) noexcept
 {
     for (uint32 slot = 0; slot < region.TriangleCount; ++slot)
     {
@@ -484,6 +646,8 @@ rhi::RasterStatus AddRegionEdgeFieldsAndCandidates(const ReferenceSceneData& sce
             const float64 edgeCoordinate = math::Dot(diffracted.PointWorld - beginWorld, tangent) / lengthWorld;
             UtdEdge covered = edge;
             covered.FaceCount = 0;
+            // The conducting model diffracts an edge as conducting when every face that bounds it there conducts.
+            covered.IsConducting = anisotropyOrNull != nullptr;
             WaveExcludedTriangles excluded;
             for (uint32 face = 0; face < faceCount; ++face)
             {
@@ -491,16 +655,19 @@ rhi::RasterStatus AddRegionEdgeFieldsAndCandidates(const ReferenceSceneData& sce
                 StaticArray<float64, TRIANGLE_CORNERS> weights{};
                 weights[faces[face].BeginCorner] = 1 - edgeCoordinate;
                 weights[faces[face].EndCorner] = edgeCoordinate;
-                if (IsWaveTriangleCovered(scene, scene.Triangles[faces[face].TriangleIndex], weights) == true)
+                const ReferenceTriangle& faceTriangle = scene.Triangles[faces[face].TriangleIndex];
+                if (IsWaveTriangleCovered(scene, faceTriangle, weights) == true)
                 {
                     covered.FaceDirectionsWorld[covered.FaceCount++] = edge.FaceDirectionsWorld[face];
+                    covered.IsConducting =
+                        covered.IsConducting == true && IsWaveTriangleConducting(scene, faceTriangle) == true;
                 }
             }
             if (covered.FaceCount == 0)
             {
                 continue;
             }
-            if (covered.FaceCount != edge.FaceCount)
+            if (covered.FaceCount != edge.FaceCount || covered.IsConducting == true)
             {
                 diffracted = EvaluateConnectionEdgeField(covered, rays);
                 if (diffracted.IsDiffracting == false)
@@ -562,6 +729,10 @@ rhi::RasterStatus AddRegionEdgeFieldsAndCandidates(const ReferenceSceneData& sce
             if (isDiffractedClear == true)
             {
                 inoutField = AddFields(inoutField, diffracted.Field);
+                if (covered.IsConducting == true && anisotropyOrNull != nullptr)
+                {
+                    AddWaveEdgeAnisotropy(connection, tangent, diffracted.ReflectionField, *anisotropyOrNull);
+                }
                 if (termsOrNull != nullptr)
                 {
                     AddWaveSamplingTerm(*termsOrNull, diffracted.Field, diffracted.PointWorld);
@@ -713,6 +884,17 @@ bool IsWaveTriangleCovered(const ReferenceSceneData& scene,
                             InterpolateReferenceUv(triangle, narrowU, narrowV),
                             InterpolateReferenceColor(triangle, narrowU, narrowV).W);
 }
+bool IsWaveTriangleConducting(const ReferenceSceneData& scene, const ReferenceTriangle& triangle) noexcept
+{
+    if (triangle.Instance >= scene.Instances.GetSize() || scene.Instances[triangle.Instance].Surface == nullptr)
+    {
+        return false;
+    }
+    const content::scene_format::MaterialModel model =
+        scene.Instances[triangle.Instance].Surface->Bsdf.Scattering.Model;
+    return model == content::scene_format::MaterialModel::Conductor ||
+           model == content::scene_format::MaterialModel::AnisotropicMetal;
+}
 uint32 FindWaveTriangleCorner(const ReferenceTriangle& triangle, math::Vector3 position) noexcept
 {
     for (uint32 corner = 0; corner < TRIANGLE_CORNERS; ++corner)
@@ -847,13 +1029,20 @@ bool TryMakeUtdEdgeFrame(const UtdEdge& edge,
     outFrame = frame;
     return true;
 }
+/// An edge coefficient's derivatives: the incident terms' with respect to the angle difference and a conducting
+/// edge's reflection terms' with respect to the angle sum (zero for an absorbing edge).
+struct UtdEdgeSlopes
+{
+    WaveField Angle{};
+    WaveField Reflection{};
+};
 /// The diffracted field of `edge` for an incidence whose point lies inside the edge: Kouyoumjian and Pathak's
 /// incident shadow-boundary terms, measured from face 0 across the exterior that holds the source.
 UtdEdgeField ComposeUtdEdgeField(const UtdEdge& edge,
                                  const UtdEdgeFrame& frame,
                                  const UtdIncidence& incidence,
                                  float64 wavelengthWorld,
-                                 WaveField* outAngleSlopeOrNull = nullptr) noexcept
+                                 UtdEdgeSlopes* outSlopesOrNull = nullptr) noexcept
 {
     UtdEdgeField result;
     const math::Vector3d tangent = frame.Tangent;
@@ -900,7 +1089,7 @@ UtdEdgeField ComposeUtdEdgeField(const UtdEdge& edge,
     const UtdTermScale termScale{ .WedgeIndex = wedgeIndex, .DistanceWavenumber = distanceWavenumber };
     WaveField plusSlope{};
     WaveField minusSlope{};
-    const bool isSlopeWanted = outAngleSlopeOrNull != nullptr;
+    const bool isSlopeWanted = outSlopesOrNull != nullptr;
     const WaveField terms = AddFields(EvaluateIncidentTerm(math::kPi + angleDifference - period * plusIndex,
                                                            termScale,
                                                            isSlopeWanted == true ? &plusSlope : nullptr),
@@ -917,13 +1106,45 @@ UtdEdgeField ComposeUtdEdgeField(const UtdEdge& edge,
     {
         // The plus term's epsilon grows with the angle difference and the minus term's falls.
         const WaveField termsSlope{plusSlope.Real - minusSlope.Real, plusSlope.Imaginary - minusSlope.Imaginary};
-        *outAngleSlopeOrNull = MultiplyFields(MultiplyFields(leading, termsSlope), delay);
+        outSlopesOrNull->Angle = MultiplyFields(MultiplyFields(leading, termsSlope), delay);
+    }
+    if (edge.IsConducting == true)
+    {
+        // The reflection terms take the angle sum: N+- most nearly satisfy 2 pi n N+- - (phi + phi') = +-pi. Their
+        // slope is with respect to that sum, which both angles raise.
+        const float64 angleSum = receiverAngle + sourceAngle;
+        const float64 reflectionPlusIndex = math::Floor((angleSum + math::kPi) / period + 0.5);
+        const float64 reflectionMinusIndex = math::Floor((angleSum - math::kPi) / period + 0.5);
+        WaveField reflectionPlusSlope{};
+        WaveField reflectionMinusSlope{};
+        const bool isReflectionSlopeWanted = isSlopeWanted;
+        const WaveField reflectionTerms =
+            AddFields(EvaluateReflectionTerm(math::kPi + angleSum - period * reflectionPlusIndex,
+                                             termScale,
+                                             isReflectionSlopeWanted == true ? &reflectionPlusSlope : nullptr),
+                      EvaluateReflectionTerm(math::kPi - angleSum + period * reflectionMinusIndex,
+                                             termScale,
+                                             isReflectionSlopeWanted == true ? &reflectionMinusSlope : nullptr));
+        result.ReflectionField = MultiplyFields(MultiplyFields(leading, reflectionTerms), delay);
+        if (isReflectionSlopeWanted == true)
+        {
+            outSlopesOrNull->Reflection =
+                MultiplyFields(MultiplyFields(leading, SubtractFields(reflectionPlusSlope, reflectionMinusSlope)),
+                               delay);
+        }
+    }
+    else if (isSlopeWanted == true)
+    {
+        outSlopesOrNull->Reflection = {};
     }
     result.PointWorld = edge.BeginWorld + tangent * incidence.PointAlongWorld;
-    result.IsDiffracting = math::IsFinite(result.Field.Real) == true && math::IsFinite(result.Field.Imaginary) == true;
+    result.IsDiffracting =
+        math::IsFinite(result.Field.Real) == true && math::IsFinite(result.Field.Imaginary) == true &&
+        math::IsFinite(result.ReflectionField.Real) == true && math::IsFinite(result.ReflectionField.Imaginary) == true;
     if (result.IsDiffracting == false)
     {
         result.Field = {};
+        result.ReflectionField = {};
     }
     return result;
 }
@@ -1350,12 +1571,14 @@ struct ChainIncidentWave final
     float64 SecondCurvature = 0;
     float64 EdgePlaneCurvature = 0;
 };
-/// The field that `sequence` diffracts at the points outAlongWorld locates, before visibility.
+/// The field that `sequence` diffracts at the points outAlongWorld locates, before visibility. Conducting edges make
+/// the result a Jones matrix whose anisotropy is in the frame `axes`.
 UtdEdgeChainField ComposeUtdChainField(const UtdEdgeSequence& sequence,
                                        const StaticArray<float64, UTD_MAX_CHAIN_EDGES>& alongWorld,
                                        const UtdChainSource& source,
                                        math::Vector3d receiverWorld,
-                                       float64 wavelengthWorld) noexcept
+                                       float64 wavelengthWorld,
+                                       const WaveTransverseAxes& axes) noexcept
 {
     UtdEdgeChainField result;
     const uint32 count = sequence.Count;
@@ -1384,6 +1607,10 @@ UtdEdgeChainField ComposeUtdChainField(const UtdEdgeSequence& sequence,
     // terms that couple each edge to the next.
     StaticArray<WaveField, UTD_MAX_CHAIN_EDGES> coefficients{};
     StaticArray<WaveField, UTD_MAX_CHAIN_EDGES> slopes{};
+    // A conducting edge's reflection field and its derivative with respect to the angle sum.
+    StaticArray<WaveField, UTD_MAX_CHAIN_EDGES> reflections{};
+    StaticArray<WaveField, UTD_MAX_CHAIN_EDGES> reflectionSlopes{};
+    bool isConducting = false;
     StaticArray<math::Vector3d, UTD_MAX_CHAIN_EDGES> tangents{};
     StaticArray<math::Vector3d, UTD_MAX_CHAIN_EDGES> sourceDirections{};
     StaticArray<math::Vector3d, UTD_MAX_CHAIN_EDGES> receiverDirections{};
@@ -1463,11 +1690,16 @@ UtdEdgeChainField ComposeUtdChainField(const UtdEdgeSequence& sequence,
         incidence.PathDifferenceWorld = 0;
         incidence.Spreading = 1;
         const UtdEdgeFrame frame{ .Tangent = tangent };
-        const UtdEdgeField coefficient = ComposeUtdEdgeField(edge, frame, incidence, wavelengthWorld, &slopes[index]);
+        UtdEdgeSlopes edgeSlopes{};
+        const UtdEdgeField coefficient = ComposeUtdEdgeField(edge, frame, incidence, wavelengthWorld, &edgeSlopes);
         if (coefficient.IsDiffracting == false)
         {
             return {};
         }
+        slopes[index] = edgeSlopes.Angle;
+        reflectionSlopes[index] = edgeSlopes.Reflection;
+        reflections[index] = coefficient.ReflectionField;
+        isConducting = isConducting == true || edge.IsConducting == true;
         // D sqrt(rho / (s (rho + s))) with rho = 1 / kappa_e: the sin(beta0) and sqrt(L) of D cancel with it, leaving
         // the coefficient over the incident wave's spreading.
         coefficients[index] = coefficient.Field;
@@ -1497,6 +1729,24 @@ UtdEdgeChainField ComposeUtdChainField(const UtdEdgeSequence& sequence,
     {
         chainCoefficient = MultiplyFields(chainCoefficient, coefficients[index]);
     }
+    // With conducting edges, each edge is the Jones matrix F I - R K with K = cos 2 psi Z + sin 2 psi X, the chain is
+    // their product M_m ... M_1 from the source, and a slope pair replaces M_{j+1} M_j by the derivatives of edge
+    // j's matrix with respect to its receiver angle (slope I - reflectionSlope K) and of edge j + 1's with respect to
+    // its source angle (-(slope I + reflectionSlope K)): the angle difference falls with the source angle, while the
+    // angle sum rises with both.
+    StaticArray<WaveJones, UTD_MAX_CHAIN_EDGES> matrices{};
+    StaticArray<WaveJones, UTD_MAX_CHAIN_EDGES> kernels{};
+    WaveJones chainMatrix{ .Isotropic = {1, 0} };
+    if (isConducting == true)
+    {
+        for (uint32 index = 0; index < count; ++index)
+        {
+            const WaveEdgeOrientation orientation = MeasureWaveEdgeOrientation(axes, tangents[index]);
+            matrices[index] = MakeWaveEdgeJones(coefficients[index], reflections[index], orientation);
+            kernels[index] = { .Linear = {orientation.DoubleCosine, 0}, .Diagonal = {orientation.DoubleSine, 0} };
+            chainMatrix = MultiplyJones(matrices[index], chainMatrix);
+        }
+    }
     const float64 wavenumber = 2 * math::kPi / wavelengthWorld;
     for (uint32 index = 0; index + 1 < count; ++index)
     {
@@ -1516,6 +1766,31 @@ UtdEdgeChainField ComposeUtdChainField(const UtdEdgeSequence& sequence,
             math::Dot(math::Cross(tangents[index], receiverDirections[index]), normal) / receiverRadiiWorld[index];
         const float64 sourceTurn = -math::Dot(math::Cross(tangents[index + 1], sourceDirections[index + 1]), normal) /
                                    sourceRadiiWorld[index + 1];
+        if (isConducting == true)
+        {
+            const WaveJones receiverSlope =
+                AddJones({ .Isotropic = slopes[index] },
+                         MultiplyJonesByField(kernels[index], ScaleField(reflectionSlopes[index], -1)));
+            const WaveJones sourceSlope =
+                AddJones({ .Isotropic = slopes[index + 1] },
+                         MultiplyJonesByField(kernels[index + 1], reflectionSlopes[index + 1]));
+            // M_m ... M_{j+2} P M_{j-1} ... M_1.
+            WaveJones sourceSide{ .Isotropic = {1, 0} };
+            for (uint32 other = 0; other < index; ++other)
+            {
+                sourceSide = MultiplyJones(matrices[other], sourceSide);
+            }
+            WaveJones pairMatrix =
+                MultiplyJones(MultiplyJonesByField(MultiplyJones(sourceSlope, receiverSlope),
+                                                   {0, -rayLengthWorld * receiverTurn * sourceTurn / wavenumber}),
+                              sourceSide);
+            for (uint32 other = index + 2; other < count; ++other)
+            {
+                pairMatrix = MultiplyJones(matrices[other], pairMatrix);
+            }
+            chainMatrix = AddJones(chainMatrix, pairMatrix);
+            continue;
+        }
         WaveField pair = MultiplyFields(slopes[index], slopes[index + 1]);
         // -(s / ik) (slope_j receiverTurn) (-slope_{j+1} sourceTurn) = -i s receiverTurn sourceTurn slope_j slope_{j+1}
         // / k.
@@ -1530,12 +1805,24 @@ UtdEdgeChainField ComposeUtdChainField(const UtdEdgeSequence& sequence,
         chainCoefficient = AddFields(chainCoefficient, pair);
     }
     const float64 cycles = pathDifferenceWorld / wavelengthWorld;
-    result.Field = MultiplyFields(ScaleField(chainCoefficient, amplitude),
-                                  MakePhase(-2 * math::kPi * (cycles - math::Floor(cycles))));
-    result.IsDiffracting = math::IsFinite(result.Field.Real) == true && math::IsFinite(result.Field.Imaginary) == true;
+    const WaveField delay = MakePhase(-2 * math::kPi * (cycles - math::Floor(cycles)));
+    if (isConducting == true)
+    {
+        const WaveJones scaled = MultiplyJonesByField(chainMatrix, ScaleField(delay, amplitude));
+        result.Field = scaled.Isotropic;
+        result.Anisotropy = { .Linear = scaled.Linear, .Diagonal = scaled.Diagonal, .Rotation = scaled.Rotation };
+    }
+    else
+    {
+        result.Field = MultiplyFields(ScaleField(chainCoefficient, amplitude), delay);
+    }
+    result.IsDiffracting = math::IsFinite(result.Field.Real) == true &&
+                           math::IsFinite(result.Field.Imaginary) == true &&
+                           (isConducting == false || IsWaveJonesAnisotropyFinite(result.Anisotropy) == true);
     if (result.IsDiffracting == false)
     {
         result.Field = {};
+        result.Anisotropy = {};
     }
     return result;
 }
@@ -1569,7 +1856,21 @@ UtdEdgeChainField EvaluateUtdChainField(const UtdEdgeSequence& sequence,
     {
         return {};
     }
-    return ComposeUtdChainField(sequence, along, source, receiverWorld, wavelengthWorld);
+    // Conducting edges report their anisotropy in the default frame about the axis from the source to the receiver.
+    math::Vector3d axisWorld = source.PropagationWorld;
+    if (source.IsPlaneWave == false)
+    {
+        axisWorld = receiverWorld - source.PositionWorld;
+    }
+    axisWorld = axisWorld * (1 / math::Sqrt(math::Dot(axisWorld, axisWorld)));
+    const math::Vector3d axisXWorld = MakeWaveFrameAxis(axisWorld);
+    const WaveTransverseAxes axes
+    {
+        .DirectionWorld = axisWorld,
+        .AxisXWorld = axisXWorld,
+        .AxisYWorld = math::Cross(axisWorld, axisXWorld),
+    };
+    return ComposeUtdChainField(sequence, along, source, receiverWorld, wavelengthWorld, axes);
 }
 /// Add the field of the candidates `chosen` (in increasing region order) diffracting in a row along `connection`,
 /// when every point lies in the envelope at increasing depth, every face it needs is covered there, and every
@@ -1579,7 +1880,8 @@ rhi::RasterStatus AddUtdChainSequenceField(const ReferenceSceneData& scene,
                                            const UtdChainCandidates& candidates,
                                            const StaticArray<uint32, UTD_MAX_CHAIN_EDGES>& chosen,
                                            uint32 count,
-                                           WaveField& inoutField) noexcept
+                                           WaveField& inoutField,
+                                           WaveJonesAnisotropy* anisotropyOrNull) noexcept
 {
     UtdEdgeSequence sequence;
     sequence.Count = count;
@@ -1631,14 +1933,18 @@ rhi::RasterStatus AddUtdChainSequenceField(const ReferenceSceneData& scene,
         const float64 edgeCoordinate = along[index] / lengthWorld;
         UtdEdge covered = edge;
         covered.FaceCount = 0;
+        covered.IsConducting = anisotropyOrNull != nullptr;
         for (uint32 face = 0; face < edge.FaceCount; ++face)
         {
             StaticArray<float64, TRIANGLE_CORNERS> weights{};
             weights[candidate.Faces[face].BeginCorner] = 1 - edgeCoordinate;
             weights[candidate.Faces[face].EndCorner] = edgeCoordinate;
-            if (IsWaveTriangleCovered(scene, scene.Triangles[candidate.Faces[face].TriangleIndex], weights) == true)
+            const ReferenceTriangle& faceTriangle = scene.Triangles[candidate.Faces[face].TriangleIndex];
+            if (IsWaveTriangleCovered(scene, faceTriangle, weights) == true)
             {
                 covered.FaceDirectionsWorld[covered.FaceCount++] = edge.FaceDirectionsWorld[face];
+                covered.IsConducting =
+                    covered.IsConducting == true && IsWaveTriangleConducting(scene, faceTriangle) == true;
             }
         }
         if (covered.FaceCount == 0)
@@ -1647,8 +1953,12 @@ rhi::RasterStatus AddUtdChainSequenceField(const ReferenceSceneData& scene,
         }
         sequence.Edges[index] = covered;
     }
-    const UtdEdgeChainField chainField =
-        ComposeUtdChainField(sequence, along, source, rays.ReceiverWorld, connection.WavelengthWorld);
+    const UtdEdgeChainField chainField = ComposeUtdChainField(sequence,
+                                                              along,
+                                                              source,
+                                                              rays.ReceiverWorld,
+                                                              connection.WavelengthWorld,
+                                                              MakeConnectionAxes(connection));
     if (chainField.IsDiffracting == false)
     {
         return rhi::RasterStatus::Ready;
@@ -1723,13 +2033,20 @@ rhi::RasterStatus AddUtdChainSequenceField(const ReferenceSceneData& scene,
         }
     }
     inoutField = AddFields(inoutField, chainField.Field);
+    if (anisotropyOrNull != nullptr)
+    {
+        anisotropyOrNull->Linear = AddFields(anisotropyOrNull->Linear, chainField.Anisotropy.Linear);
+        anisotropyOrNull->Diagonal = AddFields(anisotropyOrNull->Diagonal, chainField.Anisotropy.Diagonal);
+        anisotropyOrNull->Rotation = AddFields(anisotropyOrNull->Rotation, chainField.Anisotropy.Rotation);
+    }
     return rhi::RasterStatus::Ready;
 }
 /// Add the fields of every chain of two to UTD_MAX_CHAIN_EDGES candidates in strictly increasing region order.
 rhi::RasterStatus AddUtdChainFields(const ReferenceSceneData& scene,
                                     const WaveEdgeConnection& connection,
                                     const UtdChainCandidates& candidates,
-                                    WaveField& inoutField) noexcept
+                                    WaveField& inoutField,
+                                    WaveJonesAnisotropy* anisotropyOrNull) noexcept
 {
     const uint32 longest = math::Min(static_cast<uint32>(UTD_MAX_CHAIN_EDGES), candidates.Count);
     for (uint32 count = 2; count <= longest; ++count)
@@ -1751,8 +2068,13 @@ rhi::RasterStatus AddUtdChainFields(const ReferenceSceneData& scene,
             }
             if (isOrdered == true)
             {
-                const rhi::RasterStatus status =
-                    AddUtdChainSequenceField(scene, connection, candidates, chosen, count, inoutField);
+                const rhi::RasterStatus status = AddUtdChainSequenceField(scene,
+                                                                          connection,
+                                                                          candidates,
+                                                                          chosen,
+                                                                          count,
+                                                                          inoutField,
+                                                                          anisotropyOrNull);
                 if (status != rhi::RasterStatus::Ready)
                 {
                     return status;
@@ -1783,7 +2105,8 @@ rhi::RasterStatus EvaluateWaveEdgeChainOperator(const ReferenceSceneData& scene,
                                                 AddWaveEdgeRegionFields addRegionFields,
                                                 bool isMultipleEdge,
                                                 WaveSamplingTerms* termsOrNull,
-                                                WaveField& outField) noexcept;
+                                                WaveField& outField,
+                                                WaveJonesAnisotropy* outAnisotropyOrNull = nullptr) noexcept;
 } // namespace
 
 UtdEdgeChainField EvaluateUtdEdgeChainField(const UtdEdgeSequence& sequence,
@@ -1829,13 +2152,16 @@ namespace
 /// EvaluateWaveEdgeChain; isMultipleEdge also chains the candidate edges of each leg (multiple-edge UTD, whose region
 /// operator is AddRegionEdgeFields). A one-leg chain with termsOrNull records its single-edge UTD terms there, its
 /// ballistic term at the receiver and each diffracted edge at its diffraction point, and then uses the UTD operator.
+/// outAnisotropyOrNull selects the UTD operator with conducting edges and receives the Jones anisotropy in the first
+/// leg's frame; each leg adds its own in its carried frame, which maps to the first leg's coordinates.
 rhi::RasterStatus EvaluateWaveEdgeChainOperator(const ReferenceSceneData& scene,
                                                 const WaveConnectionChain& chain,
                                                 float64 wavelengthWorld,
                                                 AddWaveEdgeRegionFields addRegionFields,
                                                 bool isMultipleEdge,
                                                 WaveSamplingTerms* termsOrNull,
-                                                WaveField& outField) noexcept
+                                                WaveField& outField,
+                                                WaveJonesAnisotropy* outAnisotropyOrNull) noexcept
 {
     if (chain.LegCount == 0 || chain.LegCount > WAVE_MAX_CONNECTION_LEGS || math::IsFinite(wavelengthWorld) == false ||
         wavelengthWorld < MIN_WAVELENGTH_WORLD || addRegionFields == nullptr)
@@ -1897,6 +2223,7 @@ rhi::RasterStatus EvaluateWaveEdgeChainOperator(const ReferenceSceneData& scene,
     // other legs ballistic. Products of the legs' ballistic terms accumulate as the legs are visited.
     float64 ballisticProduct = 1;
     WaveField diffracted{};
+    WaveJonesAnisotropy anisotropy{};
     float64 legStartReducedWorld = 0;
     uint32 interaction = 0;
     for (uint32 index = 0; index < chain.LegCount; ++index)
@@ -1940,6 +2267,8 @@ rhi::RasterStatus EvaluateWaveEdgeChainOperator(const ReferenceSceneData& scene,
         const float64 legBallistic = isBlocked == true ? 0.0 : 1.0;
         // A one-leg connection adds its edge fields to its ballistic field directly, as it always has.
         WaveField legField{chain.LegCount == 1 ? legBallistic : 0.0, 0};
+        WaveJonesAnisotropy legAnisotropy{};
+        WaveJonesAnisotropy* legAnisotropyOrNull = outAnisotropyOrNull != nullptr ? &legAnisotropy : nullptr;
         if (termsOrNull != nullptr && chain.LegCount == 1)
         {
             AddWaveSamplingTerm(*termsOrNull, legField, leg.EndWorld);
@@ -1958,6 +2287,7 @@ rhi::RasterStatus EvaluateWaveEdgeChainOperator(const ReferenceSceneData& scene,
             .ReceiverWorld = leg.EndWorld + leg.DirectionWorld * remainingWorld,
             .DirectionWorld = leg.DirectionWorld,
             .AxisXWorld = frames.AxisXWorld[index],
+            .FrameHandedness = frames.Handedness[index],
             .DistanceWorld = refractiveIndex * distanceWorld,
             .WavelengthWorld = wavelengthWorld / refractiveIndex,
             .SigmaWorldSquared = sigmaWorldSquared,
@@ -2042,15 +2372,19 @@ rhi::RasterStatus EvaluateWaveEdgeChainOperator(const ReferenceSceneData& scene,
                                                               termsOrNull,
                                                               legField);
                 }
+                else if (isMultipleEdge == true || legAnisotropyOrNull != nullptr)
+                {
+                    status = AddRegionEdgeFieldsAndCandidates(scene,
+                                                              connection,
+                                                              virtualRegion,
+                                                              isMultipleEdge == true ? &candidates : nullptr,
+                                                              nullptr,
+                                                              legField,
+                                                              legAnisotropyOrNull);
+                }
                 else
                 {
-                    status = isMultipleEdge == true ? AddRegionEdgeFieldsAndCandidates(scene,
-                                                                                       connection,
-                                                                                       virtualRegion,
-                                                                                       &candidates,
-                                                                                       nullptr,
-                                                                                       legField)
-                                                    : addRegionFields(scene, connection, virtualRegion, legField);
+                    status = addRegionFields(scene, connection, virtualRegion, legField);
                 }
                 if (status != rhi::RasterStatus::Ready)
                 {
@@ -2084,7 +2418,7 @@ rhi::RasterStatus EvaluateWaveEdgeChainOperator(const ReferenceSceneData& scene,
             ++interaction;
             if (isMultipleEdge == true)
             {
-                status = AddUtdChainFields(scene, connection, candidates, legField);
+                status = AddUtdChainFields(scene, connection, candidates, legField, legAnisotropyOrNull);
                 if (status != rhi::RasterStatus::Ready)
                 {
                     return status;
@@ -2094,13 +2428,31 @@ rhi::RasterStatus EvaluateWaveEdgeChainOperator(const ReferenceSceneData& scene,
         if (chain.LegCount == 1)
         {
             outField = legField;
+            if (outAnisotropyOrNull != nullptr)
+            {
+                *outAnisotropyOrNull = legAnisotropy;
+            }
             return rhi::RasterStatus::Ready;
         }
         diffracted = {diffracted.Real * legBallistic + legField.Real * ballisticProduct,
                       diffracted.Imaginary * legBallistic + legField.Imaginary * ballisticProduct};
+        // The carried frames share the first leg's coordinates, so the legs' anisotropies combine as their fields do.
+        anisotropy =
+        {
+            .Linear = AddFields(ScaleField(anisotropy.Linear, legBallistic),
+                                ScaleField(legAnisotropy.Linear, ballisticProduct)),
+            .Diagonal = AddFields(ScaleField(anisotropy.Diagonal, legBallistic),
+                                  ScaleField(legAnisotropy.Diagonal, ballisticProduct)),
+            .Rotation = AddFields(ScaleField(anisotropy.Rotation, legBallistic),
+                                  ScaleField(legAnisotropy.Rotation, ballisticProduct)),
+        };
         ballisticProduct *= legBallistic;
     }
     outField = {ballisticProduct + diffracted.Real, diffracted.Imaginary};
+    if (outAnisotropyOrNull != nullptr)
+    {
+        *outAnisotropyOrNull = anisotropy;
+    }
     return rhi::RasterStatus::Ready;
 }
 } // namespace
@@ -2188,5 +2540,55 @@ rhi::RasterStatus CollectWaveSamplingTerms(const ReferenceSceneData& scene,
         outTerms = terms;
     }
     return status;
+}
+rhi::RasterStatus EvaluateUtdConductingChainConnection(const ReferenceSceneData& scene,
+                                                       const WaveConnectionChain& chain,
+                                                       float64 wavelengthWorld,
+                                                       bool isMultipleEdge,
+                                                       WavePolarizedField& outField) noexcept
+{
+    WaveField field{};
+    WaveJonesAnisotropy anisotropy{};
+    const rhi::RasterStatus status = EvaluateWaveEdgeChainOperator(scene,
+                                                                   chain,
+                                                                   wavelengthWorld,
+                                                                   AddRegionEdgeFields,
+                                                                   isMultipleEdge,
+                                                                   nullptr,
+                                                                   field,
+                                                                   &anisotropy);
+    if (status != rhi::RasterStatus::Ready)
+    {
+        return status;
+    }
+    // The operator accepted the chain, so its first leg has a unit direction and a frame.
+    outField =
+    {
+        .Field = field,
+        .Anisotropy = anisotropy,
+        .AxisXWorld = MakeWaveFrameAxis(chain.Legs[0].DirectionWorld),
+        .DirectionWorld = chain.Legs[0].DirectionWorld,
+    };
+    return rhi::RasterStatus::Ready;
+}
+bool IsWaveJonesIsotropic(const WaveJonesAnisotropy& anisotropy) noexcept
+{
+    return anisotropy.Linear.Real == 0 && anisotropy.Linear.Imaginary == 0 && anisotropy.Diagonal.Real == 0 &&
+           anisotropy.Diagonal.Imaginary == 0 && anisotropy.Rotation.Real == 0 && anisotropy.Rotation.Imaginary == 0;
+}
+float64 GetWaveJonesPower(WaveField field, const WaveJonesAnisotropy& anisotropy) noexcept
+{
+    const auto power = [](WaveField value) noexcept {
+        return value.Real * value.Real + value.Imaginary * value.Imaginary;
+    };
+    return power(field) + power(anisotropy.Linear) + power(anisotropy.Diagonal) + power(anisotropy.Rotation);
+}
+math::Vector3d MakeWaveFrameAxis(math::Vector3d directionWorld) noexcept
+{
+    // TryMakeWaveConnectionFrames's first-leg axis.
+    const math::Vector3d helperWorld =
+        math::Abs(directionWorld.Y) < FRAME_HELPER_COSINE ? math::Vector3d{0, 1, 0} : math::Vector3d{1, 0, 0};
+    const math::Vector3d crossWorld = math::Cross(helperWorld, directionWorld);
+    return crossWorld * (1 / math::Sqrt(math::Dot(crossWorld, crossWorld)));
 }
 } // namespace ludus::graphics::renderer::internal

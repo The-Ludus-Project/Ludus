@@ -608,6 +608,33 @@ The controller handoff used scripted controls.
 On 2026-12-12 the Sandbox built against an SDK from develop fda578dcc, which
 includes the AppKit focus fix, and all five Sandbox CTests passed again.
 
+On 2026-12-13, macOS 26.6 (25G72) ran the live keyboard and host IME journeys
+on the installed-SDK Sandbox with a Canadian keyboard and the Korean 2-Set
+input method. Keys were posted to the native window.
+
+| Journey | Actions | Outcome and focus |
+| --- | --- | --- |
+| Open and cancel | Return, Tab, Return | Draft discarded; focus on Open crew message |
+| Open and confirm | Return, Tab, Tab, Return | Sending, then Message sent; focus on Open crew message |
+| Shortcut cancel | Return, Escape | Draft discarded; focus on Open crew message |
+| Shortcut confirm from Message | Return, Return | Sending, then Message sent; focus on Open crew message |
+| Opener removed | Return, F3, Tab, Return | Draft discarded; focus on Return to game |
+| Korean 2-Set composition | Return, Control-Option-Space, ㅎㅏㄴㄱㅡㄹ, Return | Submitted once as `café by the dock; café near הנמל한글` |
+| Edit the second occurrence | Return, Command-Left, Option-Right ×5, Option-Delete, `cove`, Return | First café intact; Message sent |
+| Switch apps while open | Return, `x`, activate another app and return, `y` | Both characters reach Message |
+
+No step required a pointer. Korean 2-Set composed each syllable through
+replacement `insertText` calls and never set marked text, so Return submitted
+immediately. The marked-candidate branch remains covered by the scripted
+AppKit test; no live input method on this host produced marked text.
+
+The run found two defects. The Message actions group label was drawn under
+Keep editing; the Sandbox now places the group's buttons below the label.
+When another application took key focus while the modal was open, `FocusLost`
+cleared focus, so typing and Return did nothing after the window returned.
+`FocusLost` now keeps the focused control and only ends held input and pointer
+capture; the app-switch row above was rerun with that fix.
+
 Live qualification records OS and input profile, focus sequence, outcome and
 action count for the keyboard and host IME paths, together with pointer and
 timing dependencies. Screen-reader sessions are not required; the in-process

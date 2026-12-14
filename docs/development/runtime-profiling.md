@@ -1689,6 +1689,127 @@ summary and 90-day artifacts. Timing changes remain report-only on shared hosts;
 coverage failures (including lost frames, missing GPU timings and malformed
 traces) fail the workflow. Device runners opt in with the `editor` capability.
 
+### World viewport density
+
+For [#1497](https://github.com/The-Ludus-Project/Ludus/issues/1497), use
+[Logical](editor-workspace.md#world-viewport-navigation) when navigating a
+pixel-bound World on a dense desktop display. It tracks panel resizes, keeps
+the panel's aspect ratio and leaves the project's render graph alone. A fixed
+preset can letterbox the image. A saved render scale also affects other uses
+of that graph. Keep **Fill** as the default. One Mac and one graph cannot
+establish the quality tradeoff for other preview profiles.
+
+#### Reproduce the comparison
+
+Run the hidden `[.viewport-density]` case of `ludus_editor_tests` with a visible
+native shared-device viewport and GPU timing enabled on the device. For each
+run, set `LUDUS_DENSITY_PROJECT` to the project root, `LUDUS_DENSITY_WORLD` to
+the World path relative to its assets directory and `LUDUS_DENSITY_OUTPUT` to
+a fresh capture directory. The test reads the start camera unless
+`LUDUS_DENSITY_CAMERA` names a saved viewport navigation JSON file. Keep it
+unchanged between runs. Use a separate process per scale. On a 2× Mac use
+`QT_SCALE_FACTOR` values of 0.5, 0.75 and 1 and check the ratio in `DEVICE`.
+Keep the window uncovered throughout. Discard an occluded replay.
+
+The test loads the World into a temporary workspace with the engine default
+raster graph. It alternates one-step orbits around the same pose, discards
+four warm frames and records 12 GPU samples per target. Bistro used
+`LUDUS_DENSITY_SHORT=1` for two warm frames and four samples because a
+single frame could take several seconds. Each `FRAME` line
+gives mode, sample, width, height, GPU duration and elapsed time in nanoseconds.
+The 50% control uses the graph resource resolver with a 1/2 scale and feeds
+that extent to the same raster graph. Both targets follow RenderSize and
+this graph has no upscale pass. This isolates the sizing effect without
+saving a graph edit. See [output and render resolution](render-graph-authoring.md#output-and-render-resolution).
+
+| Display | Fill | 50% | Logical | 720p |
+| --- | --- | --- | --- | --- |
+| 1× | 960 × 540 · 3.96 | 480 × 270 · 0.99 | 960 × 540 · 3.96 | 1280 × 720 · 7.03 |
+| 1.5× | 1440 × 810 · 8.90 | 720 × 405 · 2.22 | 960 × 540 · 3.96 | 1280 × 720 · 7.03 |
+| 2× | 1920 × 1080 · 15.82 | 960 × 540 · 3.96 | 960 × 540 · 3.96 | 1280 × 720 · 7.03 |
+
+Each cell gives pixels and nominal MiB for one RGBA8 color and Depth32Float
+pair at eight bytes per pixel. This excludes alignment, internal deferred
+attachments, scene resources, retained frames and the display surface.
+
+#### Apple M5 measurements
+
+On 2026-12-13 a MacBook Air with an eight-core M5 GPU, Metal, macOS 26.6
+and Qt 6.12 rendered a 960 × 540 logical panel. Dolomites Survival used
+the saved mountain view, Sample's Sponza used the saved close-up view
+and Sample's Bistro used the authored street view. The results below give
+median and nearest-rank p95 GPU milliseconds. These short runs share the
+machine with other work. Treat them as diagnostic observations. Even equal
+extents can differ between runs.
+
+| World | Display | Fill | 50% | Logical | 720p |
+| --- | --- | --- | --- | --- | --- |
+| Dolomites | 1× | 9.2/13.1 | 3.7/3.9 | 12.6/14.2 | 20.4/24.0 |
+| Dolomites | 1.5× | 25.8/32.5 | 5.3/8.1 | 13.3/15.0 | 21.1/27.2 |
+| Dolomites | 2× | 51.8/71.4 | 8.8/13.6 | 18.0/21.1 | 21.2/23.0 |
+| Sponza | 1× | 12.2/14.4 | 6.7/7.8 | 14.2/16.6 | 27.1/30.7 |
+| Sponza | 1.5× | 35.1/40.2 | 11.2/14.0 | 14.5/18.1 | 27.0/31.3 |
+| Sponza | 2× | 60.3/73.8 | 17.5/23.1 | 16.4/23.1 | 23.7/33.0 |
+| Bistro | 1× | 1155.1/1186.9 | 388.7/447.7 | 1186.9/1239.3 | 2160.0/2233.2 |
+| Bistro | 1.5× | 3124.3/3233.1 | 675.0/786.2 | 1399.2/1433.1 | 2259.3/2446.2 |
+| Bistro | 2× | 5207.9/5358.5 | 1324.5/1392.8 | 1355.3/1403.3 | 2395.4/2424.1 |
+
+Bistro had two authored lights and 13 emissive surfaces. Setting
+`LUDUS_DENSITY_DISPLAY_ONLY=1` marked the emitters display-only in memory,
+keeping the same camera and geometry. At 2× this yielded 76.8 ms median
+for Fill and 23.8 ms for Logical. This points to the cost of mesh lighting
+in that view. It changes illumination, so it is a diagnostic only.
+
+The display captures retained the full physical dimensions and sharp
+orientation labels. The Qt toolbar retains its usual display density.
+Fine features such as Bistro's balcony rails and shop lettering lose detail
+when enlarged. Switching to Logical leaves the scene's lighting and the
+cloud streaks in the mountain view unresolved. Scene-rendered effects still
+follow the target resolution. The render-only PNGs followed the target,
+including exactly 1280 × 720 at all three display densities.
+
+The nine pick probes matched across sizes in Sponza and Bistro. In the saved
+mountain view every probe missed, even at native density. Matrix inversion
+reported `IllConditioned` at every size. The Dolomites start camera gave
+positive hits at 2×. Treat the saved-camera problem separately. The
+`[viewport-size]` interaction test also picked a known object and committed
+the same placement through World undo at all six extents with a single
+camera revision.
+
+#### Drag and release
+
+At 2× replay 60 one-step orbit inputs 16 ms apart, pause for 300 ms,
+reverse for 60 steps and restore the camera on release. Each arm starts
+and ends at its requested size. The temporary arm starts at Fill, requests
+Logical after two consecutive gaps over 33 ms and requires eight consecutive
+gaps under 24.75 ms to return to Fill during input. Restart clears the
+counters. This adapts the detail experiment in Tang and Linton's
+[Pacers, §§3–5](https://sites.cc.gatech.edu/classes/AY2002/cs4470_fall/p35-tang.pdf#page=3).
+Set `LUDUS_DENSITY_SKIP_DRAG=1` to omit the replay, as for Bistro, where even
+one Logical frame took longer than a leg of the gesture.
+
+The table counts observed changes in the Qt frame serial before release.
+Gaps are median/p95 milliseconds, measured from the last observation or
+the start of a leg. Switches count size requests. Release measures the first
+newly presented revision at the starting extent after release, including
+any pending work before it can appear. See `PRESENT`, `SWITCH` and `RELEASE`
+in the log for nanoseconds.
+
+| World | Arm | Frames | Gap (ms) | Switches | Release (ms) |
+| --- | --- | --- | --- | --- | --- |
+| Dolomites | Fill | 23 | 83.2/166.6 | 0 | 15.3 |
+| Dolomites | Logical | 61 | 31.1/95.3 | 0 | 16.2 |
+| Dolomites | Temporary | 45 | 33.3/101.7 | 2 | 342.9 |
+| Sponza | Fill | 22 | 98.5/128.8 | 0 | 32.7 |
+| Sponza | Logical | 60 | 33.4/43.1 | 0 | 16.4 |
+| Sponza | Temporary | 40 | 33.3/83.4 | 2 | 659.8 |
+
+Prefer the explicit setting. A fixed lower target improves navigation
+without switching. The temporary arm adds a visible wait for full detail
+after release. Leave automatic switching out until a cheaper transition
+can be demonstrated. This replay covers camera navigation. Changing a
+size preset still cancels an active object manipulation.
+
 ### Add a scenario
 
 Add an entry with every field:

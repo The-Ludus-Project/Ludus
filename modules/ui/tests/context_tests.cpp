@@ -146,7 +146,7 @@ TEST_CASE("UI clipped and inherited hidden elements cannot receive focus", "[ui]
     CHECK(ui.Route({EventKind::Activate}).Activated == 3);
 }
 
-TEST_CASE("UI focus order survives document reorder and cancels on focus loss", "[ui]")
+TEST_CASE("UI focus order survives document reorder and keeps focus across focus loss", "[ui]")
 {
     Context ui;
     REQUIRE(ui.TryInitialize(3) == Status::Ok);
@@ -164,7 +164,11 @@ TEST_CASE("UI focus order survives document reorder and cancels on focus loss", 
     const Element reordered[] = {elements[2], elements[0]};
     REQUIRE(ui.TrySetDocument(reordered, kViewport) == Status::Ok);
     CHECK(ui.Route({EventKind::Activate}).Activated == 30);
-    CHECK(ui.Route({EventKind::FocusLost}).Focused == 0);
+    CHECK(ui.Route({EventKind::FocusLost}).Focused == 30);
+    CHECK(ui.GetFocused() == 30);
+    CHECK(ui.Route({EventKind::Activate}).Activated == 30);
+    ui.CancelInput();
+    CHECK(ui.GetFocused() == 0);
     CHECK(ui.Route({EventKind::Activate}).Activated == 0);
 }
 

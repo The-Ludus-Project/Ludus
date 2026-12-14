@@ -1583,7 +1583,6 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
                     program['ray_wrapper'] = buffers.define_record_views(
                         program, record_layouts, sys.modules[__name__], lusl_record_layouts=snapshot.buffer_record_layouts)
                 if program.get('native_graph_records'):
-                    program['ray_wrapper'] = buffers.define_record_storage(program, record_layouts, sys.modules[__name__])
                     program['native_graph_layouts'] = {
                         buffers.FIRST_SLOT + slot: (record_layouts[(source, kind)], is_writable)
                         for slot, (source, kind, is_writable) in program['native_graph_records'].items()}
@@ -1606,19 +1605,25 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
             for program_set in target_record_programs.values():
                 if program_set:
                     program_set.update((ray.IMAGE_VERTEX_ID, ray.IMAGE_FRAGMENT_ID))
-            for pid, program in sorted(programs.items()):
+            for pid, linked_program in sorted(programs.items()):
                 if shader_debug:
                     # The program descriptor contributes to every stage cache key.
-                    program = {**program, 'shader_debug': True}
+                    linked_program = {**linked_program, 'shader_debug': True}
                 closure = closures[pid]
                 configuration_reads = language.configuration_reads(snapshot, closure)
                 for target in sorted(value['profiles']):
+                    program = linked_program
                     if (program.get('native_ray_pipeline') or pid in metal_record_programs) and target != 'metal':
                         continue
                     if program.get('native_ray_profile') and target not in ('metal', 'spirv') and (
                             pid not in target_record_programs.get(target, ())):
                         continue
                     checkpoint(cancel)
+                    # Only a stage actually cooked for this target needs its record restrictions. Keep the
+                    # linked wrapper intact for other targets and the stage jobs queued below.
+                    if program.get('native_graph_records'):
+                        wrapper = buffers.define_record_storage(program, record_layouts, sys.modules[__name__], target)
+                        program = {**program, 'ray_wrapper': wrapper}
                     used = {program['input'], *(b['schema'] for b in program['bindings'])}
                     if program['stage'] == 'vertex':
                         used.add(program['output'])

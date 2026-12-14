@@ -24,6 +24,14 @@ struct ViewportSizeDescription final
 // cover the common 16:9 game output resolutions.
 constexpr StaticArray<ViewportSizeDescription, VIEWPORT_SIZE_PRESET_COUNT> SIZE_DESCRIPTIONS{{
     {{ViewportSizeKind::Fill, 0, 0}, "fill", "Fill", "Use the whole viewport at its pixel density", false},
+#if !defined(Q_OS_WASM)
+    {{ViewportSizeKind::Logical, 0, 0},
+     "logical",
+     "Logical",
+     "Fill the viewport with one scene pixel per logical pixel. Can improve speed on dense displays at the cost of "
+     "detail.",
+     false},
+#endif
     {{ViewportSizeKind::Aspect, 16, 9}, "16:9", "16:9", "16:9 widescreen at the viewport's pixel density", true},
     {{ViewportSizeKind::Aspect, 16, 10}, "16:10", "16:10", "16:10 at the viewport's pixel density", false},
     {{ViewportSizeKind::Aspect, 21, 9}, "21:9", "21:9", "21:9 ultrawide at the viewport's pixel density", false},
@@ -78,7 +86,8 @@ bool IsViewportSizeGroupStart(usize index) noexcept
 }
 QRect ComputeViewportFrameRectangle(ViewportSize size, const QRect& areaLogical) noexcept
 {
-    if (size.Kind == ViewportSizeKind::Fill || size.Width == 0 || size.Height == 0 || areaLogical.isEmpty() == true)
+    if (size.Kind == ViewportSizeKind::Fill || size.Kind == ViewportSizeKind::Logical || size.Width == 0 ||
+        size.Height == 0 || areaLogical.isEmpty() == true)
     {
         return areaLogical;
     }
@@ -98,6 +107,13 @@ QSize ComputeViewportDrawableSize(ViewportSize size, const QSize& frameLogical, 
     if (size.Kind == ViewportSizeKind::Fixed && size.Width != 0 && size.Height != 0)
     {
         return {static_cast<int32>(size.Width), static_cast<int32>(size.Height)};
+    }
+    // Thanks to Tobias Persson, "DPI-aware IMGUI", Our Machinery, "Viewports".
+    // Keep editor UI at display density and let the author choose a logical scene target.
+    // https://ruby0x1.github.io/machinery_blog_archive/post/dpi-aware-imgui/index.html#viewports
+    if (size.Kind == ViewportSizeKind::Logical)
+    {
+        return frameLogical.expandedTo(QSize(0, 0));
     }
     return {math::Max(0, qRound(static_cast<float64>(frameLogical.width()) * pixelRatio)),
             math::Max(0, qRound(static_cast<float64>(frameLogical.height()) * pixelRatio))};

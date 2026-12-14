@@ -422,6 +422,32 @@ void DrawSunsetReflectionScenes(const PackageLocation& location, Array<uint64>& 
     // horizon kept a quarter (65 to 16).
     constexpr float32 BLOCKED_FRACTION_LIMIT = .15F;
     CHECK(blocked < open * BLOCKED_FRACTION_LIMIT);
+    // Sponza's opaque dirt decal is metal at roughness one. The broad lobe should see the same sky
+    // colours as a cosine receiver, even with the dim overhead sky open and the bright horizon hidden.
+    // Raise the fixture illuminance for both broad responses so their difference spans several RGBA8 codes.
+    constexpr float32 BROAD_SKY_ILLUMINANCE = 64;
+    camera.Atmosphere.SolarIlluminance = {BROAD_SKY_ILLUMINANCE, BROAD_SKY_ILLUMINANCE, BROAD_SKY_ILLUMINANCE};
+    material.Roughness = 1;
+    REQUIRE(update(1) == rhi::RasterStatus::Ready);
+    const float32 roughOpen = readRed();
+    REQUIRE(update(SCENE_COUNT) == rhi::RasterStatus::Ready);
+    const float32 roughBlocked = readRed();
+
+    // At normal incidence the fitted split sum for white metal is 0.45 at roughness one. Match that
+    // response with a dielectric's diffuse albedo, compensating for its four percent Fresnel loss.
+    constexpr float32 MATCHED_ALBEDO = .45F / .96F;
+    material.Metallic = 0;
+    material.BaseColor = {MATCHED_ALBEDO, MATCHED_ALBEDO, MATCHED_ALBEDO};
+    camera.LightingView = renderer::DeferredLightingView::SkyDiffuse;
+    REQUIRE(update(SCENE_COUNT) == rhi::RasterStatus::Ready);
+    const float32 diffuseBlocked = readRed();
+    REQUIRE(update(1) == rhi::RasterStatus::Ready);
+    const float32 diffuseOpen = readRed();
+    CAPTURE(roughOpen, roughBlocked, diffuseOpen, diffuseBlocked);
+    constexpr float32 QUANTIZATION_CODES = 2;
+    CHECK(roughOpen > roughBlocked + QUANTIZATION_CODES);
+    CHECK(math::Abs(roughBlocked - diffuseBlocked) <= QUANTIZATION_CODES);
+    CHECK(math::Abs(roughOpen - diffuseOpen) <= QUANTIZATION_CODES);
     // The Atmosphere-lit resolve reads its sky lighting from one reduced-resolution RGBA16F target with private
     // float32 depth, rounded up along each axis.
     constexpr uint64 SKY_VISIBILITY_TEXEL_BYTES = 4 * sizeof(uint16) + sizeof(float32);

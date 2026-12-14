@@ -145,21 +145,13 @@ extern slang "renderer_atmosphere_surface.slang"
                                        in float32 cosineView,
                                        out float32x3 outIrradiance,
                                        out float32x3 outSpecular);
-    void EvaluateVisibleAtmosphereEnvironment(in float32x3 normalWorld,
-                                              in float32x3 viewDirectionWorld,
-                                              in float32 roughness,
-                                              in float32x3 f0,
-                                              in float32 cosineView,
-                                              in float32x3 visibleRadiance,
-                                              in float32 ground,
-                                              in float32 specularVisibility,
-                                              out float32x3 outIrradiance,
-                                              out float32x3 outSpecular);
-    float32x3 EvaluateAtmosphereSpecular(in float32x3 normalWorld,
-                                         in float32x3 viewDirectionWorld,
-                                         in float32 roughness,
-                                         in float32x3 f0,
-                                         in float32 cosineView);
+    float32x3 EvaluateVisibleAtmosphereSpecular(in float32x3 normalWorld,
+                                                in float32x3 viewDirectionWorld,
+                                                in float32 roughness,
+                                                in float32x3 f0,
+                                                in float32 cosineView,
+                                                in float32x3 visibleIrradiance,
+                                                in float32 specularVisibility);
     // The reduced-resolution sky lighting of an Atmosphere-lit view: the visible sky irradiance its pass stores,
     // divided by GetSkyVisibilityIrradianceScale, and the resolve's interpolation of it.
     static const float32 SKY_VISIBILITY_COVERED_ALPHA;
@@ -1538,28 +1530,21 @@ float32x4 ShadeMaterialTerms(in SurfaceSample surface,
     float32x3 specularEnvironment = 0;
     if (nv > 0 && sky.IsAvailable == true)
     {
+        float32 specularVisibility = sky.Specular;
 #    if LUDUS_DEFERRED_SKY_VISIBILITY_INPUT != 0
         if (isSkyVisibilityView == false)
         {
             float32x4 skyLighting = LoadSkyVisibilityLighting(normalWorld, viewDirectionWorld, roughness, input);
             irradiance = skyLighting.rgb;
-            specularEnvironment =
-                EvaluateAtmosphereSpecular(normalWorld, viewDirectionWorld, roughness, f0, nv) * skyLighting.a;
+            specularVisibility = skyLighting.a;
         }
         else
 #    endif
         {
-            EvaluateVisibleAtmosphereEnvironment(normalWorld,
-                                                 viewDirectionWorld,
-                                                 roughness,
-                                                 f0,
-                                                 nv,
-                                                 sky.Radiance,
-                                                 sky.Ground,
-                                                 sky.Specular,
-                                                 out irradiance,
-                                                 out specularEnvironment);
+            irradiance = ComposeVisibleAtmosphereIrradiance(normalWorld, sky.Radiance, sky.Ground);
         }
+        specularEnvironment = EvaluateVisibleAtmosphereSpecular(
+            normalWorld, viewDirectionWorld, roughness, f0, nv, irradiance, specularVisibility);
     }
     else if (nv > 0)
     {

@@ -102,6 +102,23 @@ float2 EvaluateUtdIncidentTerm(float epsilon,
     }
     return ratio * factor;
 }
+/// One reflection shadow-boundary term of a conducting edge, tapered by 1 - exp(-X / X0) on its reflection boundary,
+/// and with isSlopeWanted its derivative with respect to epsilon (EvaluateReflectionTerm in the CPU oracle).
+float2 EvaluateUtdReflectionTerm(float epsilon,
+                                 float wedgeIndex,
+                                 float distanceWavenumber,
+                                 bool isSlopeWanted,
+                                 out float2 outSlope)
+{
+    float2 termSlope;
+    float2 term = EvaluateUtdIncidentTerm(epsilon, wedgeIndex, distanceWavenumber, isSlopeWanted, termSlope);
+    float sine = sin(epsilon * 0.5);
+    float fade = exp(-distanceWavenumber * 2 * sine * sine / LUDUS_WAVE_UTD_REFLECTION_TAPER_ARGUMENT);
+    float weight = 1 - fade;
+    outSlope = termSlope * weight +
+               term * (fade * distanceWavenumber * sin(epsilon) / LUDUS_WAVE_UTD_REFLECTION_TAPER_ARGUMENT);
+    return term * weight;
+}
 /// A straight edge segment and the unit in-face directions, perpendicular to it, of the faces meeting along it. Build
 /// one from mesh triangles with TryMakeUtdEdge.
 struct UtdEdge
@@ -119,6 +136,10 @@ struct UtdEdgeField
     /// direct path, delayed by the extra length s + s' - |R - S| of the path through PointWorld, and the direct
     /// (geometric-optics) field in the same normalization is one or zero (WaveConnectionField).
     float2 Field;
+    /// A conducting edge's tapered reflection shadow-boundary terms in the same normalization: its soft (Dirichlet)
+    /// field is Field - ReflectionField and its hard (Neumann) field Field + ReflectionField. Zero for an absorbing
+    /// edge (UtdEdgeField::ReflectionField in the CPU oracle).
+    float2 ReflectionField;
     /// Diffraction point on the edge, where the incident and diffracted rays make equal angles with it (Keller's cone).
     float3 PointWorld;
     /// The edge diffracts this pair: the point lies inside the segment, source and receiver share the exterior, and
@@ -127,7 +148,8 @@ struct UtdEdgeField
 };
 /// The diffracted field of `edge` for an incidence whose point lies inside the edge, from its unit radial directions
 /// towards the source and the receiver (ComposeUtdEdgeField in the CPU oracle). With isSlopeWanted, outAngleSlope is
-/// its derivative with respect to the receiver angle minus the source angle.
+/// its derivative with respect to the receiver angle minus the source angle. With isConducting, ReflectionField holds
+/// the edge's tapered reflection terms and outReflectionSlope their derivative with respect to the angle sum.
 UtdEdgeField ComposeUtdEdgeField(UtdEdge edge,
                                  float3 tangent,
                                  float3 sourceDirection,
@@ -138,10 +160,13 @@ UtdEdgeField ComposeUtdEdgeField(UtdEdge edge,
                                  float spreading,
                                  float wavelengthWorld,
                                  bool isSlopeWanted,
-                                 out float2 outAngleSlope)
+                                 bool isConducting,
+                                 out float2 outAngleSlope,
+                                 out float2 outReflectionSlope)
 {
     UtdEdgeField result = (UtdEdgeField)0;
     outAngleSlope = float2(0);
+    outReflectionSlope = float2(0);
     float3 firstFace = edge.FaceDirectionsWorld[0];
     float exteriorAngle = 2 * PI;
     if (edge.FaceCount == WAVE_UTD_MAX_EDGE_FACES)
@@ -192,22 +217,51 @@ UtdEdgeField ComposeUtdEdgeField(UtdEdge edge,
     result.Field = MultiplyWaveField(MultiplyWaveField(leading, terms), delay);
     // The plus term's epsilon grows with the angle difference and the minus term's falls.
     outAngleSlope = MultiplyWaveField(MultiplyWaveField(leading, plusSlope - minusSlope), delay);
+    if (isConducting == true)
+    {
+        // The reflection terms take the angle sum, which both angles raise.
+        float angleSum = receiverAngle + sourceAngle;
+        float reflectionPlusIndex = floor((angleSum + PI) / period + 0.5);
+        float reflectionMinusIndex = floor((angleSum - PI) / period + 0.5);
+        float2 reflectionPlusSlope;
+        float2 reflectionMinusSlope;
+        float2 reflectionTerms = EvaluateUtdReflectionTerm(PI + angleSum - period * reflectionPlusIndex,
+                                                           wedgeIndex,
+                                                           distanceWavenumber,
+                                                           isSlopeWanted,
+                                                           reflectionPlusSlope) +
+                                 EvaluateUtdReflectionTerm(PI - angleSum + period * reflectionMinusIndex,
+                                                           wedgeIndex,
+                                                           distanceWavenumber,
+                                                           isSlopeWanted,
+                                                           reflectionMinusSlope);
+        result.ReflectionField = MultiplyWaveField(MultiplyWaveField(leading, reflectionTerms), delay);
+        outReflectionSlope =
+            MultiplyWaveField(MultiplyWaveField(leading, reflectionPlusSlope - reflectionMinusSlope), delay);
+    }
     result.PointWorld = edge.BeginWorld + tangent * pointAlongWorld;
-    result.IsDiffracting = IsFiniteBits(result.Field.x) == true && IsFiniteBits(result.Field.y) == true;
+    result.IsDiffracting = IsFiniteBits(result.Field.x) == true && IsFiniteBits(result.Field.y) == true &&
+                           IsFiniteBits(result.ReflectionField.x) == true &&
+                           IsFiniteBits(result.ReflectionField.y) == true;
     if (result.IsDiffracting == false)
+    {
         result.Field = float2(0);
+        result.ReflectionField = float2(0);
+    }
     return result;
 }
 /// Diffracted field of `edge` relative to the unobstructed field at receiverWorld (Kouyoumjian and Pathak's
 /// coefficient; wave_edge_diffraction.cpp cites the source): for a point source at sourceWorld, or with isPlaneWave for
 /// a unit plane wave along the unit propagationWorld. Matches EvaluateUtdEdgeField and EvaluateUtdPlaneWaveEdgeField in
-/// the CPU oracle; the plane wave is the point source's limit as it recedes.
-UtdEdgeField EvaluateUtdIncidentEdgeField(UtdEdge edge,
-                                          float3 sourceWorld,
-                                          float3 propagationWorld,
-                                          bool isPlaneWave,
-                                          float3 receiverWorld,
-                                          float wavelengthWorld)
+/// the CPU oracle; the plane wave is the point source's limit as it recedes. With isConducting, ReflectionField holds
+/// the conducting edge's tapered reflection terms.
+UtdEdgeField EvaluateUtdIncidentEdgeBoundaryField(UtdEdge edge,
+                                                  float3 sourceWorld,
+                                                  float3 propagationWorld,
+                                                  bool isPlaneWave,
+                                                  float3 receiverWorld,
+                                                  float wavelengthWorld,
+                                                  bool isConducting)
 {
     UtdEdgeField result = (UtdEdgeField)0;
     if (edge.FaceCount == 0 || edge.FaceCount > WAVE_UTD_MAX_EDGE_FACES || wavelengthWorld <= 0)
@@ -271,6 +325,7 @@ UtdEdgeField EvaluateUtdIncidentEdgeField(UtdEdge edge,
     float3 receiverDirection = receiverRadialWorld / receiverRadiusWorld;
     float3 directionSum = sourceDirection + receiverDirection;
     float2 unusedSlope;
+    float2 unusedReflectionSlope;
     return ComposeUtdEdgeField(edge,
                                tangent,
                                sourceDirection,
@@ -281,7 +336,25 @@ UtdEdgeField EvaluateUtdIncidentEdgeField(UtdEdge edge,
                                spreading,
                                wavelengthWorld,
                                false,
-                               unusedSlope);
+                               isConducting,
+                               unusedSlope,
+                               unusedReflectionSlope);
+}
+/// The absorbing edge's EvaluateUtdIncidentEdgeBoundaryField.
+UtdEdgeField EvaluateUtdIncidentEdgeField(UtdEdge edge,
+                                          float3 sourceWorld,
+                                          float3 propagationWorld,
+                                          bool isPlaneWave,
+                                          float3 receiverWorld,
+                                          float wavelengthWorld)
+{
+    return EvaluateUtdIncidentEdgeBoundaryField(edge,
+                                                sourceWorld,
+                                                propagationWorld,
+                                                isPlaneWave,
+                                                receiverWorld,
+                                                wavelengthWorld,
+                                                false);
 }
 /// Diffracted field of `edge` for a point source and receiver, in metres and at wavelengthWorld metres; matches
 /// EvaluateUtdEdgeField in the CPU oracle. The field keeps the incident shadow-boundary terms of Kouyoumjian and

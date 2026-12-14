@@ -655,8 +655,18 @@ InputResult Context::Route(Event event) noexcept
     }
     if (event.Kind == EventKind::FocusLost)
     {
-        CancelInput();
-        return {};
+        // The host window stopped receiving input. Its held controls and pointer capture end without
+        // release edges, but logical focus stays so input resumes at the same control when focus returns.
+        mState->Capture = 0;
+        mState->IsPointerOwned = false;
+        mState->HasControlOverflow = false;
+        for (uint64& control : mState->Controls)
+        {
+            control = 0;
+        }
+        InputResult result;
+        result.Focused = mState->Focus;
+        return result;
     }
     if (event.Phase == ControlPhase::Pulse)
     {

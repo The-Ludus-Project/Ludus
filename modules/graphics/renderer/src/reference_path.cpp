@@ -122,6 +122,38 @@ float32 MeasureReferenceEmission(const ReferenceJob& job, const WavePolarization
                                                 job.Description.OpticalLightPolarizerEllipticity)
                : MeasureWaveUnpolarized(polarization);
 }
+/// ReferenceOpticalEdgeBoundary::Conducting of an optical capture (wave_edge_diffraction.cpp, "Conducting edges").
+bool IsConductingEdge(const ReferenceJob& job) noexcept
+{
+    return job.Description.OpticalWavelengthWorld > 0 &&
+           job.Description.OpticalEdgeBoundary == ReferenceOpticalEdgeBoundary::Conducting;
+}
+/// A resolved optical connection: its unpolarized power and, when conducting edges polarize it, its Jones matrix in
+/// the transverse frame about its first leg, whose source end is the light's.
+struct ReferenceOpticalTransmission final
+{
+    float32 Power = 0;
+    bool IsPolarizing = false;
+    WaveJonesMatrix Jones{};
+    math::Vector3 AxisXWorld{};
+};
+/// MeasureReferenceEmission of the measurement carried back through `transmission` to the light: the state itself
+/// unless the connection polarizes a polarimetric capture. The scalar throughput keeps transmission.Power.
+float32 MeasureReferenceConnectedEmission(const ReferenceJob& job,
+                                          const WavePolarization& polarization,
+                                          const ReferenceOpticalTransmission& transmission) noexcept
+{
+    if (transmission.IsPolarizing == false || IsPolarimetric(job) == false)
+    {
+        return MeasureReferenceEmission(job, polarization);
+    }
+    WavePolarization connected = polarization;
+    if (ScatterWaveJonesPolarization(connected, transmission.Jones, transmission.AxisXWorld) <= 0)
+    {
+        return 0;
+    }
+    return MeasureReferenceEmission(job, connected);
+}
 /// Scatter the measurement through a rough event of `bsdf` with value `value` for unit view and light directions: the
 /// single-scattering GGX lobe's fraction of the value has the half vector's Fresnel Mueller matrix, and the rest
 /// depolarizes.
@@ -615,13 +647,15 @@ struct ReferenceLightSegment final
     /// The distant source's declared coherence width in metres (ReferenceIncidentLight::CoherenceWidthWorld).
     float32 CoherenceWidthWorld = 0;
 };
-// The power of a connection's `field` once its operator returned `status`; a failed operator records its cause.
+// The power of a connection's `field` once its operator returned `status`, with its Jones matrix when it polarizes; a
+// failed operator records its cause.
 rhi::RasterStatus ResolveOpticalTransmission(ReferenceCaptureInfo& inoutInfo,
                                              const ReferencePath& path,
                                              rhi::RasterStatus status,
-                                             WaveField field,
-                                             float32& outTransmission) noexcept
+                                             const WavePolarizedField& polarized,
+                                             ReferenceOpticalTransmission& outTransmission) noexcept
 {
+    const WaveField field = polarized.Field;
     if (status != rhi::RasterStatus::Ready)
     {
         return FailReferencePath(inoutInfo,
@@ -632,12 +666,33 @@ rhi::RasterStatus ResolveOpticalTransmission(ReferenceCaptureInfo& inoutInfo,
                                             ? ReferenceFailure::OpticalRegionCapacity
                                             : ReferenceFailure::InvalidShadowSegment));
     }
-    const float32 transmission = static_cast<float32>(field.Real * field.Real + field.Imaginary * field.Imaginary);
+    const bool isPolarizing = IsWaveJonesIsotropic(polarized.Anisotropy) == false;
+    const float32 transmission =
+        isPolarizing == true ? static_cast<float32>(GetWaveJonesPower(field, polarized.Anisotropy))
+                             : static_cast<float32>(field.Real * field.Real + field.Imaginary * field.Imaginary);
     if (math::IsFinite(transmission) == false || transmission < 0)
     {
         return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidDirectContribution);
     }
-    outTransmission = transmission;
+    ReferenceOpticalTransmission result{ .Power = transmission };
+    if (isPolarizing == true)
+    {
+        const auto narrow = [](WaveField value) noexcept {
+            return math::Vector2{static_cast<float32>(value.Real), static_cast<float32>(value.Imaginary)};
+        };
+        result.IsPolarizing = true;
+        result.Jones =
+        {
+            .Isotropic = narrow(field),
+            .Linear = narrow(polarized.Anisotropy.Linear),
+            .Diagonal = narrow(polarized.Anisotropy.Diagonal),
+            .Rotation = narrow(polarized.Anisotropy.Rotation),
+        };
+        result.AxisXWorld = {static_cast<float32>(polarized.AxisXWorld.X),
+                             static_cast<float32>(polarized.AxisXWorld.Y),
+                             static_cast<float32>(polarized.AxisXWorld.Z)};
+    }
+    outTransmission = result;
     return rhi::RasterStatus::Ready;
 }
 // Power of the finite light's optical connection over `segment`, from the light's offset endpoint to the receiver's
@@ -646,7 +701,7 @@ rhi::RasterStatus EvaluateOpticalLightConnection(const ReferenceJob& job,
                                                  ReferenceCaptureInfo& inoutInfo,
                                                  const ReferencePath& path,
                                                  const ReferenceLightSegment& segment,
-                                                 float32& outTransmission) noexcept
+                                                 ReferenceOpticalTransmission& outTransmission) noexcept
 {
     const math::Vector3 start = segment.StartWorld;
     const math::Vector3 endWorld = segment.EndWorld;
@@ -667,6 +722,21 @@ rhi::RasterStatus EvaluateOpticalLightConnection(const ReferenceJob& job,
     const ReferenceOpticalConnection connection = job.Description.OpticalConnection;
     const float64 opticalWavelengthWorld = GetOpticalWavelengthWorld(job, path);
     rhi::RasterStatus opticalStatus = rhi::RasterStatus::Ready;
+    WavePolarizedField polarized;
+    if (IsConductingEdge(job) == true)
+    {
+        // Validation admits the conducting model with the UTD operators only.
+        opticalStatus =
+            EvaluateUtdConductingChainConnection(job.Scene,
+                                                 MakeStraightWaveConnectionChain(opticalSourceWorld,
+                                                                                 opticalReceiverWorld,
+                                                                                 opticalDirectionWorld,
+                                                                                 static_cast<float64>(distance)),
+                                                 opticalWavelengthWorld,
+                                                 connection == ReferenceOpticalConnection::UtdMultipleEdgeDiffraction,
+                                                 polarized);
+        return ResolveOpticalTransmission(inoutInfo, path, opticalStatus, polarized, outTransmission);
+    }
     if (connection == ReferenceOpticalConnection::UtdEdgeDiffraction)
     {
         opticalStatus = EvaluateUtdConnectionToReceiver(job.Scene,
@@ -707,13 +777,14 @@ rhi::RasterStatus EvaluateOpticalLightConnection(const ReferenceJob& job,
                                                          opticalWavelengthWorld,
                                                          field);
     }
-    return ResolveOpticalTransmission(inoutInfo, path, opticalStatus, field, outTransmission);
+    polarized.Field = field;
+    return ResolveOpticalTransmission(inoutInfo, path, opticalStatus, polarized, outTransmission);
 }
 // The connection of the job's operator along `chain`.
-rhi::RasterStatus EvaluateOpticalChain(const ReferenceJob& job,
-                                       const ReferencePath& path,
-                                       const WaveConnectionChain& chain,
-                                       WaveField& outField) noexcept
+rhi::RasterStatus EvaluateScalarOpticalChain(const ReferenceJob& job,
+                                             const ReferencePath& path,
+                                             const WaveConnectionChain& chain,
+                                             WaveField& outField) noexcept
 {
     const float64 wavelengthWorld = GetOpticalWavelengthWorld(job, path);
     switch (job.Description.OpticalConnection)
@@ -728,6 +799,29 @@ rhi::RasterStatus EvaluateOpticalChain(const ReferenceJob& job,
             break;
     }
     return EvaluateWaveChainConnection(job.Scene, chain, wavelengthWorld, outField);
+}
+// The connection of the job's operator along `chain`, with its Jones matrix under the conducting edge model.
+rhi::RasterStatus EvaluateOpticalChain(const ReferenceJob& job,
+                                       const ReferencePath& path,
+                                       const WaveConnectionChain& chain,
+                                       WavePolarizedField& outField) noexcept
+{
+    if (IsConductingEdge(job) == true)
+    {
+        return EvaluateUtdConductingChainConnection(job.Scene,
+                                                    chain,
+                                                    GetOpticalWavelengthWorld(job, path),
+                                                    job.Description.OpticalConnection ==
+                                                        ReferenceOpticalConnection::UtdMultipleEdgeDiffraction,
+                                                    outField);
+    }
+    WaveField field;
+    const rhi::RasterStatus status = EvaluateScalarOpticalChain(job, path, chain, field);
+    if (status == rhi::RasterStatus::Ready)
+    {
+        outField = { .Field = field };
+    }
+    return status;
 }
 math::Vector3d WidenReferenceVector(math::Vector3 value) noexcept
 {
@@ -783,7 +877,7 @@ rhi::RasterStatus EvaluateOpticalDistantConnection(const ReferenceJob& job,
                                                    const ReferencePath& path,
                                                    const ReferenceLightSegment& segment,
                                                    ReferenceCoherenceSlot coherenceSlot,
-                                                   float32& outTransmission) noexcept
+                                                   ReferenceOpticalTransmission& outTransmission) noexcept
 {
     const math::Vector3d towardWorld = WidenReferenceVector(segment.DirectionWorld);
     const float64 lengthWorld = math::Sqrt(math::Dot(towardWorld, towardWorld));
@@ -802,7 +896,7 @@ rhi::RasterStatus EvaluateOpticalDistantConnection(const ReferenceJob& job,
     {
         return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidShadowSegment);
     }
-    WaveField field;
+    WavePolarizedField field;
     const rhi::RasterStatus status = EvaluateOpticalChain(job, path, chain, field);
     return ResolveOpticalTransmission(inoutInfo, path, status, field, outTransmission);
 }
@@ -842,14 +936,16 @@ rhi::RasterStatus ResolveLightSegment(ReferenceCaptureInfo& inoutInfo,
     outSegment = segment;
     return rhi::RasterStatus::Ready;
 }
-// Queue the visibility segment of one light contribution from `point` on `triangle`.
+// Queue the visibility segment of one light contribution from `point` on `triangle`. With litOrNull, the contribution
+// is not yet measured: the measurement `lit` carries back through the optical connection to the light first.
 rhi::RasterStatus QueueShadow(const ReferenceJob& job,
                               ReferenceCaptureInfo& inoutInfo,
                               ReferencePath& inoutPath,
                               const ReferenceTriangle& triangle,
                               math::Vector3 point,
                               const ReferenceIncidentLight& proposal,
-                              math::Vector3 contribution) noexcept
+                              math::Vector3 contribution,
+                              const WavePolarization* litOrNull = nullptr) noexcept
 {
     ReferencePath& path = inoutPath;
     ReferenceLightSegment segment;
@@ -862,7 +958,7 @@ rhi::RasterStatus QueueShadow(const ReferenceJob& job,
     const float32 distance = segment.Distance;
     if (job.Description.OpticalWavelengthWorld > 0)
     {
-        float32 transmission = 0;
+        ReferenceOpticalTransmission transmission;
         const rhi::RasterStatus status =
             proposal.HasFiniteEndpoint == true
                 ? EvaluateOpticalLightConnection(job, inoutInfo, path, segment, transmission)
@@ -876,6 +972,10 @@ rhi::RasterStatus QueueShadow(const ReferenceJob& job,
         {
             return rhi::RasterStatus::Failed;
         }
+        if (litOrNull != nullptr)
+        {
+            contribution = contribution * MeasureReferenceConnectedEmission(job, *litOrNull, transmission);
+        }
         // A medium attenuates the connection along its straight segment.
         uint32 inside = path.MediumInside;
         math::Vector3 transmittance{1, 1, 1};
@@ -885,7 +985,7 @@ rhi::RasterStatus QueueShadow(const ReferenceJob& job,
         {
             return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidMediumCrossing);
         }
-        AddTransport(path, math::Hadamard(contribution, transmittance) * transmission, path.Depth, false);
+        AddTransport(path, math::Hadamard(contribution, transmittance) * transmission.Power, path.Depth, false);
         ++inoutInfo.VisibilityQueries;
         return rhi::RasterStatus::Ready;
     }
@@ -1510,16 +1610,21 @@ rhi::RasterStatus QueueDirectContribution(const ReferenceJob& job,
                        math::Hadamard(ProjectReferenceSpectrum(inoutPath, evaluation.Value),
                                       ProjectReferenceSpectrum(inoutPath, proposal.Radiance))) *
         (cosine * weight / lightProbability);
+    // The conducting edge model's connection may polarize: its measurement waits for the connection (QueueShadow).
+    WavePolarization lit = inoutPath.Polarization;
+    const bool isMeasuredAfterConnection = IsPolarimetric(job) == true && IsConductingEdge(job) == true;
     if (IsPolarimetric(job) == true)
     {
-        WavePolarization lit = inoutPath.Polarization;
         ScatterReferenceBsdfPolarization(lit,
                                          bsdf,
                                          receiver.ShadingNormalWorld,
                                          receiver.ViewDirectionWorld,
                                          proposal.DirectionWorld,
                                          evaluation.Value);
-        contribution = contribution * MeasureReferenceEmission(job, lit);
+        if (isMeasuredAfterConnection == false)
+        {
+            contribution = contribution * MeasureReferenceEmission(job, lit);
+        }
     }
     if (ValidContribution(contribution) == false)
     {
@@ -1558,9 +1663,15 @@ rhi::RasterStatus QueueDirectContribution(const ReferenceJob& job,
         }
         contribution = contribution * nextEventWeight;
     }
-    return Positive(contribution) == true
-               ? QueueShadow(job, inoutInfo, inoutPath, triangle, receiver.PositionWorld, proposal, contribution)
-               : rhi::RasterStatus::Ready;
+    return Positive(contribution) == true ? QueueShadow(job,
+                                                        inoutInfo,
+                                                        inoutPath,
+                                                        triangle,
+                                                        receiver.PositionWorld,
+                                                        proposal,
+                                                        contribution,
+                                                        isMeasuredAfterConnection == true ? &lit : nullptr)
+                                          : rhi::RasterStatus::Ready;
 }
 // Thanks to Matt Pharr, Wenzel Jakob and Greg Humphreys, Physically Based Rendering, 4th ed.,
 // §§12.3 and 12.6, https://pbr-book.org/4ed/Light_Sources/Distant_Lights and
@@ -1682,7 +1793,7 @@ rhi::RasterStatus EvaluateOpticalRelay(const ReferenceJob& job,
                                        const ReferenceOpticalRelay& relay,
                                        math::Vector3 sourceWorld,
                                        bool& outIsAdmitted,
-                                       WaveField& outField) noexcept
+                                       WavePolarizedField& outField) noexcept
 {
     outIsAdmitted = false;
     if (relay.HasConflict == true || relay.SegmentCount < 2 || relay.SegmentCount > LUDUS_WAVE_CONNECTION_LEGS)
@@ -1705,7 +1816,7 @@ rhi::RasterStatus EvaluateDistantOpticalRelay(const ReferenceJob& job,
                                               const ReferenceOpticalRelay& relay,
                                               math::Vector3 towardLightWorld,
                                               bool& outIsAdmitted,
-                                              WaveField& outField) noexcept
+                                              WavePolarizedField& outField) noexcept
 {
     outIsAdmitted = false;
     if (relay.HasConflict == true || relay.SegmentCount < 2 || relay.SegmentCount > LUDUS_WAVE_CONNECTION_LEGS)
@@ -1738,8 +1849,8 @@ rhi::RasterStatus ResolveOpticalRelayTransmission(ReferenceCaptureInfo& inoutInf
                                                   const ReferencePath& path,
                                                   rhi::RasterStatus status,
                                                   bool isAdmitted,
-                                                  WaveField field,
-                                                  float32& outTransmission) noexcept
+                                                  const WavePolarizedField& field,
+                                                  ReferenceOpticalTransmission& outTransmission) noexcept
 {
     if (status == rhi::RasterStatus::Ready && isAdmitted == false)
     {
@@ -1816,7 +1927,7 @@ rhi::RasterStatus QueueMediumShadow(const ReferenceJob& job,
             .Distance = distance,
             .CoherenceWidthWorld = proposal.CoherenceWidthWorld,
         };
-        float32 transmission = 0;
+        ReferenceOpticalTransmission transmission;
         const rhi::RasterStatus status =
             proposal.HasFiniteEndpoint == true
                 ? EvaluateOpticalLightConnection(job, inoutInfo, path, segment, transmission)
@@ -1830,7 +1941,7 @@ rhi::RasterStatus QueueMediumShadow(const ReferenceJob& job,
         {
             return rhi::RasterStatus::Failed;
         }
-        AddTransport(path, math::Hadamard(contribution, transmittance) * transmission, path.Depth, false);
+        AddTransport(path, math::Hadamard(contribution, transmittance) * transmission.Power, path.Depth, false);
         ++inoutInfo.VisibilityQueries;
         return rhi::RasterStatus::Ready;
     }
@@ -2441,6 +2552,7 @@ rhi::RasterStatus ConnectLightVertex(const ReferenceJob& job,
     float32 scale = receiverCosine * math::Abs(math::Dot(scatteringNormal, connectionWorld)) /
                     (connectionDistance * connectionDistance) * vertexCosine / lightProbability / densities.Light *
                     ReferencePowerWeight(densities.Light, densities.Camera);
+    WavePolarization lightVertexLit;
     if (IsPolarimetric(job) == true)
     {
         // The light reaches y1 along the light direction's reverse and the receiver along the connection's.
@@ -2457,7 +2569,15 @@ rhi::RasterStatus ConnectLightVertex(const ReferenceJob& job,
                                          vertexViewWorld,
                                          incident.DirectionWorld,
                                          vertexEvaluation.Value);
-        scale *= MeasureReferenceEmission(job, lit);
+        if (IsConductingEdge(job) == true)
+        {
+            // The light segment's connection may polarize: measure after it (below).
+            lightVertexLit = lit;
+        }
+        else
+        {
+            scale *= MeasureReferenceEmission(job, lit);
+        }
     }
     const math::Vector3 contribution =
         math::Hadamard(math::Hadamard(path.Throughput, ProjectReferenceSpectrum(path, receiverEvaluation.Value)),
@@ -2497,7 +2617,7 @@ rhi::RasterStatus ConnectLightVertex(const ReferenceJob& job,
     }
     // The light segment's optical connection, evaluated as next-event estimation at y1 evaluates it.
     ReferenceLightSegment segment;
-    float32 transmission = 0;
+    ReferenceOpticalTransmission transmission;
     if (ResolveLightSegment(inoutInfo, path, triangle, vertexWorld, incident, segment) != rhi::RasterStatus::Ready ||
         (incident.HasFiniteEndpoint == true
              ? EvaluateOpticalLightConnection(job, inoutInfo, path, segment, transmission)
@@ -2511,7 +2631,16 @@ rhi::RasterStatus ConnectLightVertex(const ReferenceJob& job,
         return rhi::RasterStatus::Failed;
     }
     ++inoutInfo.VisibilityQueries;
-    AddTransport(path, contribution * transmission, path.Depth + 1, false);
+    if (IsPolarimetric(job) == true && IsConductingEdge(job) == true)
+    {
+        AddTransport(path,
+                     contribution *
+                         (MeasureReferenceConnectedEmission(job, lightVertexLit, transmission) * transmission.Power),
+                     path.Depth + 1,
+                     false);
+        return rhi::RasterStatus::Ready;
+    }
+    AddTransport(path, contribution * transmission.Power, path.Depth + 1, false);
     return rhi::RasterStatus::Ready;
 }
 // Dimension `slot` of the scattering at surface vertex `vertex` of the light subpath that the camera vertex at the
@@ -3028,8 +3157,9 @@ rhi::RasterStatus ConnectLightSubpath(const ReferenceJob& job,
     {
         return rhi::RasterStatus::Ready;
     }
-    // The light segment's optical connection, shared by every vertex of the subpath.
-    float32 transmission = 0;
+    // The light segment's optical connection, shared by every vertex of the subpath. Light subpaths keep scalar
+    // transport with absorbing edges, so only the connection's power applies.
+    ReferenceOpticalTransmission transmission;
     const ReferenceTriangle& first = job.Scene.Triangles[firstTriangle];
     if (glassCount == 0 && hasGlassOverflow == false)
     {
@@ -3065,7 +3195,7 @@ rhi::RasterStatus ConnectLightSubpath(const ReferenceJob& job,
         }
         relay.HasConflict = relay.HasConflict == true || hasGlassOverflow == true;
         bool isAdmitted = false;
-        WaveField field;
+        WavePolarizedField field;
         const rhi::RasterStatus status = EvaluateOpticalRelay(job,
                                                               path,
                                                               relay,
@@ -3079,7 +3209,7 @@ rhi::RasterStatus ConnectLightSubpath(const ReferenceJob& job,
         }
     }
     ++inoutInfo.VisibilityQueries;
-    AddTransport(path, sum * transmission, path.Depth + 1, false);
+    AddTransport(path, sum * transmission.Power, path.Depth + 1, false);
     return rhi::RasterStatus::Ready;
 }
 // Weight of emission that the camera found through glass after rough vertex r_n against the light strategies whose
@@ -3177,6 +3307,7 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
         {
             radiance = radiance + EvaluateReferenceSky(job.Sky, directionWorld);
         }
+        ReferenceOpticalTransmission relayTransmission;
         if (path.Depth > 0 && path.IsPreviousSpecular == true && job.Description.OpticalWavelengthWorld > 0 &&
             Positive(radiance) == true)
         {
@@ -3185,18 +3316,17 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
             // adds nothing and needs no connection.
             ++inoutInfo.VisibilityQueries;
             bool isAdmitted = false;
-            WaveField field;
+            WavePolarizedField field;
             const rhi::RasterStatus status =
                 EvaluateDistantOpticalRelay(job, path, path.OpticalRelay, directionWorld, isAdmitted, field);
-            float32 transmission = 0;
-            if (ResolveOpticalRelayTransmission(inoutInfo, path, status, isAdmitted, field, transmission) !=
+            if (ResolveOpticalRelayTransmission(inoutInfo, path, status, isAdmitted, field, relayTransmission) !=
                 rhi::RasterStatus::Ready)
             {
                 return rhi::RasterStatus::Failed;
             }
-            weight *= transmission;
+            weight *= relayTransmission.Power;
         }
-        weight *= MeasureReferenceEmission(job, path.Polarization);
+        weight *= MeasureReferenceConnectedEmission(job, path.Polarization, relayTransmission);
         AddTransport(path,
                      math::Hadamard(path.Throughput, ProjectReferenceSpectrum(path, radiance)) * weight,
                      path.Depth,
@@ -3265,27 +3395,27 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
             path.Depth == 0 || path.IsPreviousSpecular == true
                 ? 1
                 : (job.Description.OpticalWavelengthWorld > 0 ? 0 : ReferencePowerWeight(path.PreviousPdf, pdf));
+        ReferenceOpticalTransmission relayTransmission;
         if (path.Depth > 0 && path.IsPreviousSpecular == true && job.Description.OpticalWavelengthWorld > 0)
         {
             // Relay the emitter's connection back through the glass events to the vertex that ended coherence.
             ++inoutInfo.VisibilityQueries;
             bool isAdmitted = false;
-            WaveField field;
+            WavePolarizedField field;
             const rhi::RasterStatus status =
                 EvaluateOpticalRelay(job, path, path.OpticalRelay, Offset(point, triangle, view), isAdmitted, field);
-            float32 transmission = 0;
-            if (ResolveOpticalRelayTransmission(inoutInfo, path, status, isAdmitted, field, transmission) !=
+            if (ResolveOpticalRelayTransmission(inoutInfo, path, status, isAdmitted, field, relayTransmission) !=
                 rhi::RasterStatus::Ready)
             {
                 return rhi::RasterStatus::Failed;
             }
-            weight *= transmission;
+            weight *= relayTransmission.Power;
             if (HasLightSubpaths(job) == true)
             {
                 weight *= ComputeRelayedEmissionWeight(job, path, triangleIndex, geometricNormal, view, lights);
             }
         }
-        weight *= MeasureReferenceEmission(job, path.Polarization);
+        weight *= MeasureReferenceConnectedEmission(job, path.Polarization, relayTransmission);
         AddTransport(
             path,
             math::Hadamard(

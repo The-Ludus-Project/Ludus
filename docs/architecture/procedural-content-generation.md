@@ -556,6 +556,11 @@ after meshes have been merged.
 
 ## Characters and population
 
+The [human character design](human-character-generation.md) takes the first
+family from a measured neutral mesh through body and face edits, wardrobe
+fit and playback in a packaged game. Its [delivery plan](human-character-generation.md#delivery-plan)
+separates the human work from shared P3 assembly and P4 garment dynamics.
+
 Separate a character's persistent gameplay definition, body/rig compatibility
 family, appearance recipe and live animation state. Population plans assign
 roles and meaningful trait correlations before choosing appearance. Games own

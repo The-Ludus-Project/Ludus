@@ -51,6 +51,7 @@ static const uint32 BIDIRECTIONAL_FLAG = LUDUS_REFERENCE_BIDIRECTIONAL_FLAG;
 static const uint32 LIGHT_SUBPATHS_FLAG = LUDUS_REFERENCE_LIGHT_SUBPATHS_FLAG;
 static const uint32 WAVE_LIGHT_SAMPLING_FLAG = LUDUS_REFERENCE_WAVE_LIGHT_SAMPLING_FLAG;
 static const uint32 POLARIZATION_FLAG = LUDUS_REFERENCE_POLARIZATION_FLAG;
+static const uint32 CONDUCTING_EDGE_FLAG = LUDUS_REFERENCE_CONDUCTING_EDGE_FLAG;
 static const uint32 LINEAR_FILTER_FLAG = 1;
 static const uint32 REPEAT_U_FLAG = 2;
 static const uint32 REPEAT_V_FLAG = 4;
@@ -1110,6 +1111,22 @@ struct PathSample
     WavePolarization Polarization;
 #endif
 };
+// A polarimetric measurement that waits for its light connection: under the conducting edge model the connection's
+// Jones matrix acts on the measurement before the light measures it (QueueShadow's litOrNull in reference_path.cpp).
+// The vectors are a WavePolarization's, which geometric kernels do not declare; IsPending is false there.
+struct ReferencePendingMeasurement
+{
+    bool IsPending;
+    float32x4 Covector;
+    float32x3 AxisWorld;
+    float32x3 PropagationWorld;
+};
+ReferencePendingMeasurement MakeNoPendingMeasurement()
+{
+    ReferencePendingMeasurement pending = 0;
+    pending.IsPending = false;
+    return pending;
+}
 // SelectReferenceLight in reference_path.cpp owns the same category and CDF draws.
 enum class ReferenceLightChoiceKind : uint32
 {
@@ -1208,11 +1225,46 @@ WaveConnectionOperator GetWaveConnectionOperator()
 }
 // The power of a relayed connection's field, or false after marking the path: an operator failure records its cause
 // and a relay whose media disagree records OpticalInterface (ResolveOpticalRelayTransmission in reference_path.cpp).
+// ReferenceOpticalEdgeBoundary::Conducting (reference_path.cpp's IsConductingEdge).
+bool IsConductingEdge()
+{
+    return HasOpticalConnections() == true && (Sampling.z & CONDUCTING_EDGE_FLAG) != 0;
+}
+// A resolved optical connection's Jones matrix in the transverse frame of AxisXWorld about its light end
+// (ReferenceOpticalTransmission in reference_path.cpp); IsPolarizing is false for a scalar connection.
+struct ReferenceOpticalJones
+{
+    bool IsPolarizing;
+    WaveJonesMatrix Jones;
+    float32x3 AxisXWorld;
+};
+// The Jones matrix of a connection's isotropic `field` and `anisotropy` in the frame of axisXWorld.
+ReferenceOpticalJones MakeReferenceOpticalJones(float32x2 field, WaveJonesAnisotropy anisotropy, float32x3 axisXWorld)
+{
+    ReferenceOpticalJones result = 0;
+    result.IsPolarizing = dot(anisotropy.Linear, anisotropy.Linear) > 0 ||
+        dot(anisotropy.Diagonal, anisotropy.Diagonal) > 0 || dot(anisotropy.Rotation, anisotropy.Rotation) > 0;
+    result.Jones.Isotropic = field;
+    result.Jones.Linear = anisotropy.Linear;
+    result.Jones.Diagonal = anisotropy.Diagonal;
+    result.Jones.Rotation = anisotropy.Rotation;
+    result.AxisXWorld = axisXWorld;
+    return result;
+}
+// The unpolarized power of a connection: |field|^2 for a scalar one, else its Jones matrix's power.
+float32 GetReferenceOpticalPower(ReferenceOpticalJones jones)
+{
+    float32 power = dot(jones.Jones.Isotropic, jones.Jones.Isotropic);
+    if (jones.IsPolarizing == true)
+        power += dot(jones.Jones.Linear, jones.Jones.Linear) + dot(jones.Jones.Diagonal, jones.Jones.Diagonal) +
+        dot(jones.Jones.Rotation, jones.Jones.Rotation);
+    return power;
+}
 bool TryResolveRelayTransmission(inout PathSample inoutPath,
                                  uint32 depth,
                                  WaveQuery status,
                                  bool isAdmitted,
-                                 float32x2 field,
+                                 ReferenceOpticalJones jones,
                                  out float32 outTransmission)
 {
     outTransmission = 0;
@@ -1233,7 +1285,7 @@ bool TryResolveRelayTransmission(inout PathSample inoutPath,
         MarkInvalid(inout inoutPath, depth, LUDUS_REFERENCE_FAILURE_OPTICAL_INTERFACE);
         return false;
     }
-    float32 transmission = dot(field, field);
+    float32 transmission = GetReferenceOpticalPower(jones);
     if (IsFiniteBits(transmission) == false || transmission < 0)
     {
         MarkInvalid(inout inoutPath, depth, LUDUS_REFERENCE_FAILURE_INVALID_DIRECT_CONTRIBUTION);
@@ -1261,6 +1313,27 @@ float32 MeasureReferenceEmission(WavePolarization polarization)
     float32 ellipticity = GetPolarizerWord(LUDUS_REFERENCE_POLARIZATION_ELLIPTICITY_WORD).y;
     return polarizer.w > 0 ? MeasureWaveEllipticalPolarizer(polarization, polarizer.xyz, ellipticity)
         : MeasureWaveUnpolarized(polarization);
+}
+// MeasureReferenceConnectedEmission: the measurement carried back through the connection's Jones matrix to the light;
+// the state itself unless the connection polarizes a polarimetric capture.
+float32 MeasureReferenceConnectedEmission(WavePolarization polarization, ReferenceOpticalJones jones)
+{
+    if (jones.IsPolarizing == false || IsPolarimetric() == false)
+        return MeasureReferenceEmission(polarization);
+    WavePolarization connected = polarization;
+    if (ScatterWaveJonesPolarization(inout connected, jones.Jones, jones.AxisXWorld) <= 0)
+        return 0;
+    return MeasureReferenceEmission(connected);
+}
+// Wait with the measurement `lit` for the light connection when the conducting edge model may polarize it.
+ReferencePendingMeasurement MakePendingMeasurement(WavePolarization lit)
+{
+    ReferencePendingMeasurement pending = 0;
+    pending.IsPending = true;
+    pending.Covector = lit.Covector;
+    pending.AxisWorld = lit.AxisWorld;
+    pending.PropagationWorld = lit.PropagationWorld;
+    return pending;
 }
 // GetReferenceWaveIndex (reference_bsdf.cpp): the complex index of the GGX lobe's Fresnel term; a rough conductor
 // lobe's measured IndexSpectrum at a spectral path's wavelength, otherwise the RGB fallback.
@@ -1714,6 +1787,7 @@ bool TraceProposal(inout PathSample inoutPath,
                    uint32 sample,
                    uint32 depth,
                    uint32 coherenceDimension,
+                   ReferencePendingMeasurement pending,
                    out float32x3 outTransmission)
 {
     outTransmission = 0;
@@ -1763,14 +1837,19 @@ bool TraceProposal(inout PathSample inoutPath,
             towardLightWorld = SampleReferenceCoherenceDirection(
                 pixel, sample, towardLightWorld, proposal.CoherenceWidthWorld, coherenceDimension);
         float32x2 field = void;
-        WaveQuery status = EvaluateReferenceWaveConnection(proposal.HasFiniteEndpoint,
-                                                           endWorld,
-                                                           shadow.OriginWorld,
-                                                           towardLightWorld,
-                                                           shadow.MaximumDistanceWorld,
-                                                           GetOpticalWavelengthWorld(inoutPath),
-                                                           GetWaveConnectionOperator(),
-                                                           out field);
+        WaveJonesAnisotropy anisotropy = void;
+        float32x3 axisXWorld = void;
+        WaveQuery status = EvaluateReferenceWaveBoundaryConnection(proposal.HasFiniteEndpoint,
+                                                                   endWorld,
+                                                                   shadow.OriginWorld,
+                                                                   towardLightWorld,
+                                                                   shadow.MaximumDistanceWorld,
+                                                                   GetOpticalWavelengthWorld(inoutPath),
+                                                                   GetWaveConnectionOperator(),
+                                                                   IsConductingEdge(),
+                                                                   out field,
+                                                                   out anisotropy,
+                                                                   out axisXWorld);
         if (status != WaveQuery::Ready)
         {
             if (status != WaveQuery::Invalid)
@@ -1784,6 +1863,20 @@ bool TraceProposal(inout PathSample inoutPath,
             return false;
         }
         float32 waveTransmission = dot(field, field);
+        if (IsConductingEdge() == true)
+        {
+            ReferenceOpticalJones jones = MakeReferenceOpticalJones(field, anisotropy, axisXWorld);
+            waveTransmission = GetReferenceOpticalPower(jones);
+            if (pending.IsPending == true && IsFiniteBits(waveTransmission) == true && waveTransmission >= 0)
+            {
+                WavePolarization lit = void;
+                lit.Covector = pending.Covector;
+                lit.AxisWorld = pending.AxisWorld;
+                lit.PropagationWorld = pending.PropagationWorld;
+                outTransmission = mediumTransmittance * (waveTransmission * MeasureReferenceConnectedEmission(lit, jones));
+                return true;
+            }
+        }
         // A medium attenuates the connection along its straight segment.
         outTransmission = mediumTransmittance * waveTransmission;
         return IsFiniteBits(waveTransmission) == true && waveTransmission >= 0;
@@ -1809,9 +1902,11 @@ bool EvaluateDirectProposal(inout PathSample inoutPath,
                             uint32 pixel,
                             uint32 sample,
                             uint32 depth,
+                            out ReferencePendingMeasurement outPending,
                             out float32x3 outContribution)
 {
     outContribution = 0;
+    outPending = MakeNoPendingMeasurement();
     float32 cosine = dot(normalWorld, proposal.DirectionWorld);
     if ((proposal.Pdf > 0 && HasPositiveComponent(proposal.Radiance) == true && cosine > 0 &&
          dot(scatteringNormalWorld, proposal.DirectionWorld) > 0) == false)
@@ -1844,7 +1939,11 @@ bool EvaluateDirectProposal(inout PathSample inoutPath,
         WavePolarization lit = inoutPath.Polarization;
         ScatterReferenceBsdfPolarization(
             inout lit, bsdf, viewWorld, proposal.DirectionWorld, evaluation.xyz, specularValue, inoutPath.WavelengthNanometers);
-        outContribution *= MeasureReferenceEmission(lit);
+        // The conducting edge model's connection may polarize: its measurement waits for the connection.
+        if (IsConductingEdge() == true)
+            outPending = MakePendingMeasurement(lit);
+        else
+            outContribution *= MeasureReferenceEmission(lit);
     }
 #endif
     if (IsValidContribution(outContribution) == false)
@@ -1893,6 +1992,7 @@ bool EvaluateDirectProposal(inout PathSample inoutPath,
     proposal.IsDelta = true;
     proposal.Pdf = 1 / float32(Tile.x);
     float32x3 contribution;
+    ReferencePendingMeasurement pending;
     if (EvaluateDirectProposal(inout inoutPath,
                                proposal,
                                bsdf,
@@ -1903,6 +2003,7 @@ bool EvaluateDirectProposal(inout PathSample inoutPath,
                                pixel,
                                sample,
                                depth,
+                               out pending,
                                out contribution) == false)
         return false;
     if (HasPositiveComponent(contribution) == false)
@@ -1916,6 +2017,7 @@ bool EvaluateDirectProposal(inout PathSample inoutPath,
                       sample,
                       depth,
                       GetCoherenceDimension(depth, LUDUS_REFERENCE_COHERENCE_NEXT_EVENT_SLOT),
+                      pending,
                       out transmission) == false)
     {
         MarkInvalid(inout inoutPath,
@@ -2359,6 +2461,7 @@ struct ResampledLightSample
                           sample,
                           depth,
                           GetCoherenceDimension(depth, LUDUS_REFERENCE_COHERENCE_NEXT_EVENT_SLOT),
+                          MakeNoPendingMeasurement(),
                           out transmission) == false)
         {
             MarkInvalid(inout inoutPath,
@@ -2897,6 +3000,7 @@ bool ConnectLightVertex(inout PathSample inoutPath,
     float32 scale = receiverCosine * abs(dot(vertexScatteringNormalWorld, connectionWorld)) /
         (connectionDistance * connectionDistance) * vertexCosine / proposal.Pdf / densities.Light *
         PowerWeight(densities.Light, densities.Camera);
+    ReferencePendingMeasurement lightVertexPending = MakeNoPendingMeasurement();
     if (IsPolarimetric() == true)
     {
         // The light reaches y1 along the proposal direction's reverse and the receiver along the connection's.
@@ -2909,7 +3013,11 @@ bool ConnectLightVertex(inout PathSample inoutPath,
                                          proposal.DirectionWorld,
                                          vertexEvaluation.xyz,
                                          vertexSpecularValue, inoutPath.WavelengthNanometers);
-        scale *= MeasureReferenceEmission(lit);
+        // The light segment's connection may polarize: measure after it (TraceProposal).
+        if (IsConductingEdge() == true)
+            lightVertexPending = MakePendingMeasurement(lit);
+        else
+            scale *= MeasureReferenceEmission(lit);
     }
     float32x3 contribution = throughput * ProjectSpectrum(inoutPath, receiverEvaluation.xyz) *
         (ProjectSpectrum(inoutPath, vertexEvaluation.xyz) *
@@ -2957,6 +3065,7 @@ bool ConnectLightVertex(inout PathSample inoutPath,
                       sample,
                       depth,
                       GetCoherenceDimension(depth, LUDUS_REFERENCE_COHERENCE_LIGHT_VERTEX_SLOT),
+                      lightVertexPending,
                       out transmission) == false)
     {
         MarkInvalid(inout inoutPath,
@@ -3701,6 +3810,7 @@ bool ConnectLightSubpath(inout PathSample inoutPath,
                           sample,
                           depth,
                           GetCoherenceDimension(depth, LUDUS_REFERENCE_COHERENCE_LIGHT_VERTEX_SLOT),
+                          MakeNoPendingMeasurement(),
                           out transmission) == false)
         {
             MarkInvalid(inout inoutPath,
@@ -3746,7 +3856,13 @@ bool ConnectLightSubpath(inout PathSample inoutPath,
                                              out isAdmitted,
                                              inout field);
         float32 relayed;
-        if (TryResolveRelayTransmission(inout inoutPath, depth, status, isAdmitted, field, out relayed) == false)
+        WaveJonesAnisotropy noAnisotropy = 0;
+        if (TryResolveRelayTransmission(inout inoutPath,
+                                        depth,
+                                        status,
+                                        isAdmitted,
+                                        MakeReferenceOpticalJones(field, noAnisotropy, float32x3(0)),
+                                        out relayed) == false)
             return false;
         transmission = float32x3(relayed);
     }
@@ -4216,6 +4332,7 @@ PathSample TracePath(uint32 pixel, uint32 sample)
                 ? 1
                 : (HasOpticalConnections() == true ? 0 : PowerWeight(previousPdf, lightPdf));
 #    if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
+            ReferenceOpticalJones relayJones = 0;
             if (depth > 0 && isPreviousSpecular == true && HasOpticalConnections() == true &&
                 HasPositiveComponent(environment.xyz) == true)
             {
@@ -4224,26 +4341,33 @@ PathSample TracePath(uint32 pixel, uint32 sample)
                 // environment adds nothing and needs no connection.
                 CountQuery(inout path, true);
                 float32x2 field = float32x2(0);
+                WaveJonesAnisotropy anisotropy = 0;
+                float32x3 axisXWorld = void;
                 bool isAdmitted;
                 SceneContext noScene = 0;
-                WaveQuery status = EvaluateDistantWaveRelay(noScene,
-                                                            relay,
-                                                            SampleReferenceCoherenceDirection(
-                                                                pixel,
-                                                                sample,
-                                                                ray.DirectionWorld,
-                                                                SceneValue(SurfaceLayout.y + Counts.w * LUDUS_GPU_PREVIEW_LIGHT_WORDS).y,
-                                                                GetCoherenceDimension(depth - 1, LUDUS_REFERENCE_COHERENCE_RELAY_SLOT)),
-                                                            GetOpticalWavelengthWorld(path),
-                                                            GetWaveConnectionOperator(),
-                                                            out isAdmitted,
-                                                            inout field);
+                WaveQuery status = EvaluateDistantWaveBoundaryRelay(noScene,
+                                                                    relay,
+                                                                    SampleReferenceCoherenceDirection(
+                                                                        pixel,
+                                                                        sample,
+                                                                        ray.DirectionWorld,
+                                                                        SceneValue(SurfaceLayout.y + Counts.w * LUDUS_GPU_PREVIEW_LIGHT_WORDS).y,
+                                                                        GetCoherenceDimension(depth - 1, LUDUS_REFERENCE_COHERENCE_RELAY_SLOT)),
+                                                                    GetOpticalWavelengthWorld(path),
+                                                                    GetWaveConnectionOperator(),
+                                                                    IsConductingEdge(),
+                                                                    out isAdmitted,
+                                                                    inout anisotropy,
+                                                                    out axisXWorld,
+                                                                    inout field);
+                relayJones = MakeReferenceOpticalJones(field, anisotropy, axisXWorld);
                 float32 transmission;
-                if (TryResolveRelayTransmission(inout path, depth, status, isAdmitted, field, out transmission) == false)
+                if (TryResolveRelayTransmission(inout path, depth, status, isAdmitted, relayJones, out transmission) ==
+                    false)
                     return path;
                 weight *= transmission;
             }
-            weight *= MeasureReferenceEmission(path.Polarization);
+            weight *= MeasureReferenceConnectedEmission(path.Polarization, relayJones);
 #    endif
             AddTransport(inout path, throughput * ProjectSpectrum(path, environment.xyz) * weight, depth, true);
             if (HasValidTransport(path) == false)
@@ -4293,28 +4417,36 @@ PathSample TracePath(uint32 pixel, uint32 sample)
                 ? 1
                 : (HasOpticalConnections() == true ? 0 : PowerWeight(previousPdf, pdf));
 #    if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
+            ReferenceOpticalJones relayJones = 0;
             if (depth > 0 && isPreviousSpecular == true && HasOpticalConnections() == true)
             {
                 // Relay the emitter's connection back through the glass events to the vertex that ended coherence.
                 CountQuery(inout path, true);
                 float32x2 field = float32x2(0);
+                WaveJonesAnisotropy anisotropy = 0;
+                float32x3 axisXWorld = void;
                 bool isAdmitted;
                 SceneContext noScene = 0;
-                WaveQuery status = EvaluateWaveRelay(noScene,
-                                                     relay,
-                                                     OffsetOrigin(positionWorld, triangle, viewWorld),
-                                                     GetOpticalWavelengthWorld(path),
-                                                     GetWaveConnectionOperator(),
-                                                     out isAdmitted,
-                                                     inout field);
+                WaveQuery status = EvaluateWaveBoundaryRelay(noScene,
+                                                             relay,
+                                                             OffsetOrigin(positionWorld, triangle, viewWorld),
+                                                             GetOpticalWavelengthWorld(path),
+                                                             GetWaveConnectionOperator(),
+                                                             IsConductingEdge(),
+                                                             out isAdmitted,
+                                                             inout anisotropy,
+                                                             out axisXWorld,
+                                                             inout field);
+                relayJones = MakeReferenceOpticalJones(field, anisotropy, axisXWorld);
                 float32 transmission;
-                if (TryResolveRelayTransmission(inout path, depth, status, isAdmitted, field, out transmission) == false)
+                if (TryResolveRelayTransmission(inout path, depth, status, isAdmitted, relayJones, out transmission) ==
+                    false)
                     return path;
                 weight *= transmission;
                 if (HasLightSubpaths() == true)
                     weight *= ComputeRelayedEmissionWeight(weights, lights, triangle, geometricNormalWorld, viewWorld);
             }
-            weight *= MeasureReferenceEmission(path.Polarization);
+            weight *= MeasureReferenceConnectedEmission(path.Polarization, relayJones);
 #    endif
             AddTransport(inout path, throughput * ProjectSpectrum(path, SampleEmission(instance, uv)) * weight, depth, true);
         }
@@ -4462,6 +4594,7 @@ PathSample TracePath(uint32 pixel, uint32 sample)
                                                                           inout targetTotal) == false)
             return path;
         float32x3 pendingDirect;
+        ReferencePendingMeasurement pendingMeasurement;
         uint32 directDepth = depth;
         if (EvaluateDirectProposal(inout path,
                                    proposal,
@@ -4473,6 +4606,7 @@ PathSample TracePath(uint32 pixel, uint32 sample)
                                    pixel,
                                    sample,
                                    depth,
+                                   out pendingMeasurement,
                                    out pendingDirect) == false)
             return path;
         bool hasShadow = HasPositiveComponent(pendingDirect);
@@ -4781,6 +4915,7 @@ PathSample TracePath(uint32 pixel, uint32 sample)
                               sample,
                               depth,
                               proposalCoherenceDimension,
+                              pendingMeasurement,
                               out transmission) == false)
             {
                 MarkInvalid(inout path,

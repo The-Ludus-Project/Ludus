@@ -1352,28 +1352,26 @@ float4 ShadeMaterialTerms(in SurfaceSample surface,
     float3 specularEnvironment = 0;
     if (nv > 0 && sky.IsAvailable == true)
     {
+        float specularVisibility = sky.Specular;
 #    ifdef LUDUS_DEFERRED_SKY_VISIBILITY_INPUT
         if (isSkyVisibilityView == false)
         {
             float4 skyLighting = LoadSkyVisibilityLighting(normalWorld, viewDirectionWorld, roughness, input);
             irradiance = skyLighting.rgb;
-            specularEnvironment =
-                EvaluateAtmosphereSpecular(normalWorld, viewDirectionWorld, roughness, f0, nv) * skyLighting.a;
+            specularVisibility = skyLighting.a;
         }
         else
 #    endif
         {
-            EvaluateVisibleAtmosphereEnvironment(normalWorld,
-                                                 viewDirectionWorld,
-                                                 roughness,
-                                                 f0,
-                                                 nv,
-                                                 sky.Radiance,
-                                                 sky.Ground,
-                                                 sky.Specular,
-                                                 irradiance,
-                                                 specularEnvironment);
+            irradiance = ComposeVisibleAtmosphereIrradiance(normalWorld, sky.Radiance, sky.Ground);
         }
+        specularEnvironment = EvaluateVisibleAtmosphereSpecular(normalWorld,
+                                                                viewDirectionWorld,
+                                                                roughness,
+                                                                f0,
+                                                                nv,
+                                                                irradiance,
+                                                                specularVisibility);
     }
     else if (nv > 0)
     {

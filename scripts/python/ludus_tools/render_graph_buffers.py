@@ -263,13 +263,12 @@ def collect_native_records(contracts, build):
     return records
 
 
-def byte_address_condition(stride):
-    """The preprocessor condition under which a native record of `stride` bytes uses byte-address storage.
-
-    None when every target keeps the record as a structured buffer element.
-    """
-    macros = [macro for macro, limit in STRUCTURED_STRIDE_LIMITS.values() if stride > limit]
-    return ' || '.join(f'defined({macro})' for macro in sorted(macros)) or None
+def byte_address_condition(stride, target):
+    """Guard byte-address storage only for a stage whose target cannot hold the structured element."""
+    if target not in STRUCTURED_STRIDE_LIMITS:
+        return None
+    macro, limit = STRUCTURED_STRIDE_LIMITS[target]
+    return f'defined({macro})' if stride > limit else None
 
 
 def native_record_declaration(type_name, is_writable, name, suffix=''):
@@ -399,7 +398,7 @@ def byte_address_record_definitions(type_name, stride, shape, build):
     return text
 
 
-def define_record_storage(program, layouts, build):
+def define_record_storage(program, layouts, build, target):
     """Select byte-address storage for each native record that a target cannot hold as a structured element."""
     wrapper = program['ray_wrapper']
     build.require(wrapper.count(RECORD_STORAGE_MARKER) == 1, 'ShaderInterface', program['id'],
@@ -408,7 +407,7 @@ def define_record_storage(program, layouts, build):
     records = {}
     for (source, type_name, _) in program['native_graph_records'].values():
         records[type_name] = layouts[(source, type_name)]
-    conditions = {byte_address_condition(stride) for stride, _ in records.values()} - {None}
+    conditions = {byte_address_condition(stride, target) for stride, _ in records.values()} - {None}
     if conditions:
         build.require(len(records) == 1 and len(conditions) == 1, 'Capability', program['id'],
                       'byte-address storage holds one native record type per linked shader')

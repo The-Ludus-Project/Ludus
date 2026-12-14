@@ -63,6 +63,10 @@ bool IsWaveTriangleCovered(SceneContext scene, uint triangleIndex, float2 baryce
 {
     return true;
 }
+bool IsWaveTriangleConducting(SceneContext scene, uint triangleIndex)
+{
+    return false;
+}
 #include "wave_connection.slang"
 void EvaluateWaveSceneQueryFixture(uint index)
 {

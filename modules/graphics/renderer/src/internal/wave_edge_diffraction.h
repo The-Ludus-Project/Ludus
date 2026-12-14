@@ -23,6 +23,9 @@ struct WaveEdgeConnection final
     math::Vector3d DirectionWorld{};
     /// Unit transverse axis of the connection frame; the other is Cross(DirectionWorld, AxisXWorld).
     math::Vector3d AxisXWorld{};
+    /// +1 or -1: the carried frame's handedness (WaveConnectionFrames::Handedness), whose second polarization axis is
+    /// FrameHandedness * Cross(DirectionWorld, AxisXWorld). Only the polarization of conducting edges reads it.
+    float64 FrameHandedness = 1;
     float64 DistanceWorld = 0;
     float64 WavelengthWorld = 0;
     /// Sigma^2 = distance / wavenumber of the connection's Gaussian beam, in square metres.
@@ -77,6 +80,19 @@ struct WaveEdgeConnection final
     return pointWorld -
            connection.DirectionWorld * math::Dot(pointWorld - connection.SourceWorld, connection.DirectionWorld);
 }
+/// The anisotropic part of a connection's coherent Jones matrix, relative to its unobstructed field, in the transverse
+/// frame (x, y) of its first leg: with the isotropic field I that a scalar operator returns, the matrix is
+/// [[I + Linear, Diagonal + Rotation], [Diagonal - Rotation, I - Linear]]. Fields keep the operators' exp(-i k r)
+/// convention. Zero for every operator but conducting UTD edges (wave_edge_diffraction.cpp, "Conducting edges"), so a
+/// zero anisotropy leaves polarization unchanged.
+struct WaveJonesAnisotropy final
+{
+    WaveField Linear{};
+    WaveField Diagonal{};
+    WaveField Rotation{};
+};
+/// Whether every component of `anisotropy` is zero.
+[[nodiscard]] bool IsWaveJonesIsotropic(const WaveJonesAnisotropy& anisotropy) noexcept;
 /// Adds one operator's diffracted fields for the edges of `region` to inoutField; failure may leave it partial.
 using AddWaveEdgeRegionFields = rhi::RasterStatus (*)(const ReferenceSceneData& scene,
                                                       const WaveEdgeConnection& connection,
@@ -124,6 +140,10 @@ using AddWaveEdgeRegionFields = rhi::RasterStatus (*)(const ReferenceSceneData& 
 [[nodiscard]] bool IsWaveTriangleCovered(const ReferenceSceneData& scene,
                                          const ReferenceTriangle& triangle,
                                          const StaticArray<float64, WAVE_TRIANGLE_CORNERS>& weights) noexcept;
+/// Whether `triangle`'s material is a conductor (Conductor or AnisotropicMetal), whose edges the conducting edge model
+/// treats as perfectly conducting. Geometry-only scenes without instances conduct nowhere.
+[[nodiscard]] bool IsWaveTriangleConducting(const ReferenceSceneData& scene,
+                                            const ReferenceTriangle& triangle) noexcept;
 /// Most faces that meet at a diffracting edge: one for a half-plane, two for a wedge.
 inline constexpr usize UTD_MAX_EDGE_FACES = LUDUS_WAVE_UTD_MAX_EDGE_FACES;
 /// A straight edge segment and the faces that meet along it.
@@ -135,6 +155,9 @@ struct UtdEdge final
     StaticArray<math::Vector3d, UTD_MAX_EDGE_FACES> FaceDirectionsWorld{};
     /// One face is a thin half-plane; two faces bound a wedge.
     uint32 FaceCount = 0;
+    /// The faces are perfect conductors: the field adds Kouyoumjian and Pathak's reflection shadow-boundary terms,
+    /// tapered at their boundaries, as UtdEdgeField::ReflectionField. False is the absorbing edge.
+    bool IsConducting = false;
 };
 /// The stigmatic connection whose UTD diffraction by an edge matches, paraxially, the astigmatic leg's
 /// (render-graph-authoring.md, "Astigmatic relays"). For a single edge (isSingleEdge) with transverse direction e,
@@ -152,8 +175,13 @@ struct UtdEdge final
 /// One edge's diffracted contribution to a source/receiver connection.
 struct UtdEdgeField final
 {
-    /// Diffracted field divided by the unobstructed free-space field at the receiver.
+    /// Diffracted field divided by the unobstructed free-space field at the receiver: the absorbing edge's, which is
+    /// the mean of the soft and hard fields of a conducting edge.
     WaveField Field{};
+    /// A conducting edge's tapered reflection shadow-boundary terms in the same normalization: its soft (Dirichlet)
+    /// field is Field - ReflectionField and its hard (Neumann) field Field + ReflectionField. Zero for an absorbing
+    /// edge.
+    WaveField ReflectionField{};
     /// Diffraction point on the edge, where incident and diffracted rays make equal angles with the edge.
     math::Vector3d PointWorld{};
     /// The edge diffracts this connection: the point lies inside the segment, source and receiver share the
@@ -279,8 +307,13 @@ struct UtdEdgeSequence final
 /// The field that a sequence of edges diffracts in a row.
 struct UtdEdgeChainField final
 {
-    /// Diffracted field divided by the unobstructed free-space field at the receiver.
+    /// Diffracted field divided by the unobstructed free-space field at the receiver; with conducting edges, the
+    /// isotropic part of the chain's Jones matrix.
     WaveField Field{};
+    /// With conducting edges (UtdEdge::IsConducting), the anisotropic part of the chain's Jones matrix in the frame
+    /// (MakeWaveFrameAxis(axis), Cross(axis, MakeWaveFrameAxis(axis))) about the unit axis from the source to the
+    /// receiver (a plane wave's propagation). Zero when no edge of the sequence conducts.
+    WaveJonesAnisotropy Anisotropy{};
     /// Diffraction points: the stationary point of the path length from the source over every edge to the receiver,
     /// where each edge's incident and diffracted rays make equal angles with it (Keller's law).
     StaticArray<math::Vector3d, UTD_MAX_CHAIN_EDGES> PointsWorld{};
@@ -322,4 +355,33 @@ struct UtdEdgeChainField final
                                                                        const WaveConnectionChain& chain,
                                                                        float64 wavelengthWorld,
                                                                        WaveField& outField) noexcept;
+
+/// A connection's coherent Jones matrix relative to its unobstructed field (WaveJonesAnisotropy): the isotropic Field
+/// that the scalar operator returns, and the anisotropy of its conducting edges in the transverse frame (AxisXWorld,
+/// Cross(DirectionWorld, AxisXWorld)) of the chain's first leg, whose DirectionWorld runs from the source. Later legs
+/// add their anisotropy in their carried frames (WaveConnectionFrames).
+struct WavePolarizedField final
+{
+    WaveField Field{};
+    WaveJonesAnisotropy Anisotropy{};
+    math::Vector3d AxisXWorld{};
+    math::Vector3d DirectionWorld{};
+};
+/// The UTD connection along `chain` with the conducting edge model: EvaluateUtdChainConnection, or with isMultipleEdge
+/// EvaluateUtdMultipleEdgeChainConnection, whose edges diffract each polarization separately where every face is a
+/// conductor (IsWaveTriangleConducting). Without such edges the result is the scalar operator's field, bit for bit,
+/// with zero anisotropy; a single conducting edge leaves Field unchanged too (its coefficients' mean is the absorbing
+/// one), while chains of conducting edges also change the isotropic part. Accepts, rejects and fails as the scalar
+/// operator does; failure preserves outField.
+[[nodiscard]] rhi::RasterStatus EvaluateUtdConductingChainConnection(const ReferenceSceneData& scene,
+                                                                     const WaveConnectionChain& chain,
+                                                                     float64 wavelengthWorld,
+                                                                     bool isMultipleEdge,
+                                                                     WavePolarizedField& outField) noexcept;
+/// Power of unpolarized light through the Jones matrix of `field` and `anisotropy`, relative to the unobstructed
+/// power: |Field|^2 + |Linear|^2 + |Diagonal|^2 + |Rotation|^2, which is |Field|^2 for an isotropic matrix.
+[[nodiscard]] float64 GetWaveJonesPower(WaveField field, const WaveJonesAnisotropy& anisotropy) noexcept;
+/// The frame axis that a polarized connection along unit directionWorld uses when no chain supplies one: the first
+/// leg's axis of TryMakeWaveConnectionFrames.
+[[nodiscard]] math::Vector3d MakeWaveFrameAxis(math::Vector3d directionWorld) noexcept;
 } // namespace ludus::graphics::renderer::internal
