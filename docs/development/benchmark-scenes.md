@@ -2239,10 +2239,10 @@ with tests, the pinned Slang compiler and SPIR-V validator, run
 
 ```bash
 build=out/build/linux-clang-development
-cmake --build "$build" --target ludus_transparency_trial
+cmake --build "$build" --target ludus_transparency_trial_tests
 python3 scripts/python/test_benchmark_transparency.py
 python3 scripts/python/benchmark_transparency.py \
-  "$build/modules/graphics/renderer/ludus_transparency_trial" out/transparency.json
+  "$build/modules/graphics/renderer/ludus_transparency_trial_tests" out/transparency.json
 ```
 
 The driver requires a physical adapter with [R12b fragment storage](fullscreen-rendering.md#raster-stage-storage-buffers-and-textures-r12b),
