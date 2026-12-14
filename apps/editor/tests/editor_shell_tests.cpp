@@ -109,6 +109,15 @@ constexpr QLatin1StringView PACKAGE_GRAPH{"renderer/main.lurender.json"};
 constexpr int32 MIN_VISIBLE_DIAGNOSTIC_ROWS = 2;
 /// Alpha of an icon pixel inside a stroke, away from its antialiased edge.
 constexpr int32 OPAQUE_ICON_ALPHA = 255;
+/// Logical window sizes the toolbars must fit: HD, WXGA+, Full HD and QHD.
+constexpr int32 WINDOW_WIDTH_HD = 1280;
+constexpr int32 WINDOW_HEIGHT_HD = 720;
+constexpr int32 WINDOW_WIDTH_WXGA_PLUS = 1440;
+constexpr int32 WINDOW_HEIGHT_WXGA_PLUS = 900;
+constexpr int32 WINDOW_WIDTH_FULL_HD = 1920;
+constexpr int32 WINDOW_HEIGHT_FULL_HD = 1080;
+constexpr int32 WINDOW_WIDTH_QHD = 2560;
+constexpr int32 WINDOW_HEIGHT_QHD = 1440;
 // The render-graph canvas keeps room for several nodes beside the source tree, and the
 // tree keeps room for nested node names.
 constexpr int32 MIN_CANVAS_WIDTH_PIXELS = 300;
@@ -2200,6 +2209,73 @@ TEST_CASE("Toolbars keep one stable row: game and graph groups on every tab, ses
                 }
             }
         }
+    }
+}
+
+TEST_CASE("The global toolbars keep every command whole and apart from 1280x720 to 2560x1440",
+          "[editor][layout][shell][toolbars]")
+{
+    QTemporaryDir directory;
+    QTemporaryDir settings;
+    EditorController controller(ToolingPaths{}, nullptr, QDir(settings.path()).filePath(QStringLiteral("recent.json")));
+    MainWindow window(&controller, nullptr, QDir(settings.path()).filePath(QStringLiteral("workspace.json")));
+    window.show();
+    controller.OpenProject(WriteProject(directory));
+    Settle();
+    WorldWorkspace* world = window.findChild<WorldWorkspace*>();
+    REQUIRE(world != nullptr);
+    REQUIRE(Well(window).OpenDocument(world) == true);
+    const QString screenshotDirectory = qEnvironmentVariable("LUDUS_SHELL_TOOLBAR_SCREENSHOT_DIRECTORY");
+    for (const QSize& size : {QSize(WINDOW_WIDTH_HD, WINDOW_HEIGHT_HD),
+                              QSize(WINDOW_WIDTH_WXGA_PLUS, WINDOW_HEIGHT_WXGA_PLUS),
+                              QSize(WINDOW_WIDTH_FULL_HD, WINDOW_HEIGHT_FULL_HD),
+                              QSize(WINDOW_WIDTH_QHD, WINDOW_HEIGHT_QHD)})
+    {
+        INFO("window " << size.width() << "x" << size.height());
+        window.resize(size);
+        Settle();
+        if (screenshotDirectory.isEmpty() == false)
+        {
+            REQUIRE(QDir().mkpath(screenshotDirectory) == true);
+            const QRect band(0, 0, window.width(), window.centralWidget()->geometry().top());
+            CHECK(window.grab(band).save(
+                      QDir(screenshotDirectory)
+                          .filePath(QStringLiteral("shell-toolbars-%1x%2.png").arg(size.width()).arg(size.height()))) ==
+                  true);
+        }
+        QList<QRect> placed;
+        for (const char* name : {"standardToolbar", "gameToolbar", "renderGraphToolbar", "sessionToolbar"})
+        {
+            QToolBar* toolbar = window.findChild<QToolBar*>(QString::fromLatin1(name));
+            REQUIRE(toolbar != nullptr);
+            if (toolbar->isVisible() == false)
+            {
+                continue;
+            }
+            INFO(toolbar->objectName().toStdString());
+            // Every command fits: none waits behind the toolbar's overflow chevron.
+            const QToolButton* chevronOrNull =
+                toolbar->findChild<QToolButton*>(QStringLiteral("qt_toolbar_ext_button"));
+            CHECK((chevronOrNull == nullptr || chevronOrNull->isVisible() == false) == true);
+            for (QAction* action : toolbar->actions())
+            {
+                QWidget* widgetOrNull = action->isSeparator() == true ? nullptr : toolbar->widgetForAction(action);
+                if (widgetOrNull == nullptr || widgetOrNull->isVisible() == false)
+                {
+                    continue;
+                }
+                INFO(action->iconText().toStdString());
+                const QRect rect(widgetOrNull->mapTo(&window, QPoint()), widgetOrNull->size());
+                CHECK(window.rect().contains(rect) == true);
+                CHECK(widgetOrNull->width() >= widgetOrNull->sizeHint().width());
+                for (const QRect& other : placed)
+                {
+                    CHECK(rect.intersects(other) == false);
+                }
+                placed.append(rect);
+            }
+        }
+        CHECK(placed.isEmpty() == false);
     }
 }
 
