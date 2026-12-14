@@ -15,8 +15,8 @@
 // - LUDUS_DEFERRED_MESH_LIGHTS: the deferred resolve: mesh lights, the near directional cascades and sky visibility,
 //   shading a G-buffer sample. Its includer declares `deferredView` (renderer_deferred_lighting.lusl).
 // - LUDUS_ATMOSPHERE_SURFACE: the deferred resolve with an Atmosphere sky (renderer_atmosphere_surface.slang).
-// - LUDUS_DEFERRED_SKY_VISIBILITY_INPUT: set by the Atmosphere configurations only. 1: the resolve reads its sky
-//   lighting from the view's reduced-resolution target; 0: the sky visibility pass that writes it.
+// - LUDUS_DEFERRED_SKY_VISIBILITY_INPUT: set by the Atmosphere configurations only. 1 reads the direction table or
+//   the grid with its appended direction rows. 0 builds the direction table.
 #pragma once
 
 #include "lighting_layout.luslh"
@@ -863,9 +863,8 @@ int32x2 GetSkyVisibilityGridSize()
     return (int32x2(deferredView.TargetSizePixel.xy) + divisor - 1) / divisor;
 }
 #        if LUDUS_DEFERRED_SKY_VISIBILITY_INPUT != 0
-float32x3 LoadSkyDirectionRadiance(int32 direction)
+float32x3 LoadSkyDirectionRadiance(int32 direction, int32 row)
 {
-    int32 row = GetSkyVisibilityGridSize().y;
     uint32x3 low = uint32x3(skyVisibilityTexture.Load(int32x3(direction, row, 0)).rgb);
     uint32x3 middle = uint32x3(skyVisibilityTexture.Load(int32x3(direction, row + 1, 0)).rgb);
     uint32x3 high = uint32x3(skyVisibilityTexture.Load(int32x3(direction, row + 2, 0)).rgb);
@@ -1346,7 +1345,7 @@ struct SkyVisibility
     float32x3 Radiance;
 #    endif
 };
-SkyVisibility EvaluateSkyVisibility(in float32x3 normalWorld, in float32x3 reflectionWorld, float32 roughness, Varying input)
+SkyVisibility EvaluateSkyVisibility(in float32x3 normalWorld, in float32x3 reflectionWorld, float32 roughness, Varying input, int32 radianceRow)
 {
     SkyVisibility sky = void;
     sky.IsAvailable = false;
@@ -1419,7 +1418,7 @@ SkyVisibility EvaluateSkyVisibility(in float32x3 normalWorld, in float32x3 refle
         totalCosine += cosine;
 #    if LUDUS_ATMOSPHERE_SURFACE != 0
 #        if LUDUS_DEFERRED_SKY_VISIBILITY_INPUT != 0
-        float32x3 skyRadiance = LoadSkyDirectionRadiance(direction);
+        float32x3 skyRadiance = LoadSkyDirectionRadiance(direction, radianceRow);
 #        else
         float32x3 skyRadiance = SampleAtmosphereEnvironment(skyWorld);
 #        endif
@@ -1464,7 +1463,7 @@ float32x4 LoadSkyVisibilityLighting(in float32x3 normalWorld, in float32x3 viewD
     float32x4 lighting = UpsampleSkyVisibility(int32x2(input.PositionClip.xy), input.PositionWorld, normalWorld, out weight);
     if (weight > 0)
         return lighting;
-    SkyVisibility sky = EvaluateSkyVisibility(normalWorld, reflect(-viewDirectionWorld, normalWorld), roughness, input);
+    SkyVisibility sky = EvaluateSkyVisibility(normalWorld, reflect(-viewDirectionWorld, normalWorld), roughness, input, GetSkyVisibilityGridSize().y);
     return float32x4(ComposeVisibleAtmosphereIrradiance(normalWorld, sky.Radiance, sky.Ground), sky.Specular);
 }
 #        endif
@@ -1545,9 +1544,9 @@ float32x4 ShadeMaterialTerms(in SurfaceSample surface,
         int32(deferredView.LightingView.x + 0.5) == int32(DEFERRED_LIGHTING_VIEW_SKY_VISIBILITY);
     SkyVisibility sky = GetSkyVisibilityAvailability(input);
     if (isSkyVisibilityView == true)
-        sky = EvaluateSkyVisibility(normalWorld, reflect(-viewDirectionWorld, normalWorld), roughness, input);
+        sky = EvaluateSkyVisibility(normalWorld, reflect(-viewDirectionWorld, normalWorld), roughness, input, GetSkyVisibilityGridSize().y);
 #        else
-    SkyVisibility sky = EvaluateSkyVisibility(normalWorld, reflect(-viewDirectionWorld, normalWorld), roughness, input);
+    SkyVisibility sky = EvaluateSkyVisibility(normalWorld, reflect(-viewDirectionWorld, normalWorld), roughness, input, 0);
 #        endif
 #    else
     // Without environment lighting, only the visibility diagnostic needs the sky maps.
@@ -1556,7 +1555,7 @@ float32x4 ShadeMaterialTerms(in SurfaceSample surface,
         any(material.EnvironmentRadiance.rgb > float32x3(0)) == true || material.Authored.z > 0.5 ||
         int32(deferredView.LightingView.x + 0.5) == int32(DEFERRED_LIGHTING_VIEW_SKY_VISIBILITY))
     {
-        sky = EvaluateSkyVisibility(normalWorld, reflect(-viewDirectionWorld, normalWorld), roughness, input);
+        sky = EvaluateSkyVisibility(normalWorld, reflect(-viewDirectionWorld, normalWorld), roughness, input, 0);
     }
 #    endif
 #endif

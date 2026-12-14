@@ -83,7 +83,7 @@ if(LUDUS_SLANG_COMPILER)
     ludus_compile_renderer_shaders(TARGET ludus_graphics_renderer SHADERS
         renderer_atmosphere_transmittance renderer_atmosphere_multiple renderer_atmosphere_sky
         renderer_atmosphere_display renderer_atmosphere_cloud_shadow renderer_atmosphere_voxel_cloud_copy
-        renderer_atmosphere_deferred renderer_atmosphere_sky_visibility renderer_skin_deferred renderer_atmosphere_skin_deferred renderer_skin_blur
+        renderer_atmosphere_deferred renderer_atmosphere_sky_directions renderer_atmosphere_sky_visibility renderer_skin_deferred renderer_atmosphere_skin_deferred renderer_skin_blur
         renderer_skin_composite renderer_sdr_composite renderer_clear_glass renderer_clear_glass_background)
     target_compile_definitions(ludus_graphics_renderer PRIVATE LUDUS_RENDERER_ATMOSPHERE_SHADERS=1
         LUDUS_RENDERER_SKIN_SHADERS=1 LUDUS_RENDERER_SDR_COMPOSITE=1 LUDUS_RENDERER_CLEAR_GLASS_SHADERS=1)

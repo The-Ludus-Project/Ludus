@@ -360,7 +360,6 @@ DeferredSkinLightingOutput DeferredSkinLightingMain(in DeferredVarying value)
 }
 #endif
 #if LUDUS_ATMOSPHERE_SURFACE != 0
-#    if LUDUS_DEFERRED_SKY_VISIBILITY_INPUT == 0
 // The reduced-resolution sky lighting pass of an Atmosphere-lit view (renderer_atmosphere_sky_visibility,
 // render-graph-authoring.md, "Sky visibility"). Each target texel evaluates the sky visibility of the first pixel of
 // its SKY_VISIBILITY_RESOLUTION_DIVISOR-square block, as that pixel's resolve would, and stores the visible sky
@@ -371,22 +370,34 @@ struct DeferredSkyVisibilityOutput
 {
     float32x4 Lighting;
 };
+#    if LUDUS_DEFERRED_SKY_VISIBILITY_INPUT == 0
+// The atmosphere depends on the view and direction, independently of the receiver.
+[stage(fragment)]
+DeferredSkyVisibilityOutput DeferredSkyDirectionsMain(in DeferredVarying value)
+{
+    int32x2 texel = int32x2(value.PositionClip.xy);
+    int32 first = GetSkyVisibilityFirstRegion();
+    if (first < 0 || texel.x >= int32(SKY_VISIBILITY_DIRECTION_COUNT))
+        discard;
+    float32x3 skyWorld = GetSkyVisibilityDirection(first + texel.x);
+    uint32x3 bits = asuint(SampleAtmosphereEnvironment(skyWorld));
+    uint32 shift = uint32(texel.y) * SKY_RADIANCE_CHUNK_BITS;
+    static const uint32 CHUNK_MASK = (uint32(1) << SKY_RADIANCE_CHUNK_BITS) - uint32(1);
+    DeferredSkyVisibilityOutput entry = { .Lighting = float32x4(float32x3((bits >> shift) & CHUNK_MASK), 0) };
+    return entry;
+}
+#    else
 [stage(fragment)]
 DeferredSkyVisibilityOutput DeferredSkyVisibilityMain(in DeferredVarying value)
 {
     int32x2 texel = int32x2(value.PositionClip.xy);
     int32x2 grid = GetSkyVisibilityGridSize();
-    // Write the direction table independently of G-buffer coverage, even when a whole block sees only sky.
+    // Forward the exact chunks to the resolve without adding another sampled slot to it.
     if (texel.y >= grid.y)
     {
-        int32 first = GetSkyVisibilityFirstRegion();
-        if (first < 0 || texel.x >= int32(SKY_VISIBILITY_DIRECTION_COUNT))
+        if (texel.x >= int32(SKY_VISIBILITY_DIRECTION_COUNT))
             discard;
-        float32x3 skyWorld = GetSkyVisibilityDirection(first + texel.x);
-        uint32x3 bits = asuint(SampleAtmosphereEnvironment(skyWorld));
-        uint32 shift = uint32(texel.y - grid.y) * SKY_RADIANCE_CHUNK_BITS;
-        static const uint32 CHUNK_MASK = (uint32(1) << SKY_RADIANCE_CHUNK_BITS) - uint32(1);
-        DeferredSkyVisibilityOutput entry = { .Lighting = float32x4(float32x3((bits >> shift) & CHUNK_MASK), 0) };
+        DeferredSkyVisibilityOutput entry = { .Lighting = skyVisibilityTexture.Load(int32x3(texel.x, texel.y - grid.y, 0)) };
         return entry;
     }
     if (texel.x >= grid.x)
@@ -413,7 +424,7 @@ DeferredSkyVisibilityOutput DeferredSkyVisibilityMain(in DeferredVarying value)
     float32x3 viewDirectionWorld = isOrthographic == true ? NormalizeOrZero(input.EyeWorld.xyz)
         : NormalizeOrZero(input.EyeWorld.xyz - input.PositionWorld);
     SkyVisibility sky =
-        EvaluateSkyVisibility(normalWorld, reflect(-viewDirectionWorld, normalWorld), normalRoughness.w, input);
+        EvaluateSkyVisibility(normalWorld, reflect(-viewDirectionWorld, normalWorld), normalRoughness.w, input, 0);
     float32x3 irradiance = ComposeVisibleAtmosphereIrradiance(normalWorld, sky.Radiance, sky.Ground);
     DeferredSkyVisibilityOutput output =
     {

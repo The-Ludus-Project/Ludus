@@ -542,7 +542,9 @@ RenderGraphDeferredTargets::~RenderGraphDeferredTargets() noexcept
     static_cast<void>(rhi::Destroy(device, mDepthBindings));
     static_cast<void>(rhi::Destroy(device, mDepth));
     static_cast<void>(rhi::Destroy(device, mOutputDepth));
+    static_cast<void>(rhi::Destroy(device, mSkyDirectionsSampled));
     static_cast<void>(rhi::Destroy(device, mSkyVisibilitySampled));
+    static_cast<void>(rhi::Destroy(device, mSkyDirections));
     static_cast<void>(rhi::Destroy(device, mSkyVisibility));
     for (usize index = 0; index < SKIN_TARGET_COUNT; ++index)
     {
@@ -727,11 +729,24 @@ Status RenderGraphDeferredTargets::PrepareSkyVisibility() noexcept
     {
         mHasSkyVisibilityTexture = true;
         const rhi::TextureDescription description = MakeSkyVisibilityTarget(mWidth, mHeight);
-        mSkyVisibilityStatus = rhi::CreateTexture(device, description, {}, mSkyVisibility);
+        const rhi::TextureDescription directions{SKY_VISIBILITY_DIRECTION_COUNT,
+                                                 SKY_VISIBILITY_RADIANCE_ROWS,
+                                                 rhi::RasterFormat::Rgba16Float,
+                                                 true};
+        mSkyVisibilityStatus = rhi::CreateTexture(device, directions, {}, mSkyDirections);
+        if (IsAccepted(mSkyVisibilityStatus) == true)
+        {
+            mSkyVisibilityStatus = rhi::CreateTexture(device, description, {}, mSkyVisibility);
+        }
     }
     if (IsAccepted(mSkyVisibilityStatus) == false)
     {
         return mSkyVisibilityStatus;
+    }
+    const Status directions = rhi::GetStatus(device, mSkyDirections);
+    if (directions != Status::Ready)
+    {
+        return mSkyVisibilityStatus = directions;
     }
     const Status texture = rhi::GetStatus(device, mSkyVisibility);
     if (texture != Status::Ready)
@@ -740,19 +755,27 @@ Status RenderGraphDeferredTargets::PrepareSkyVisibility() noexcept
     }
     if (mHasSkyVisibilityView == false)
     {
-        const Status status = rhi::CreateTextureView(device, mSkyVisibility, mSkyVisibilitySampled);
+        Status status = rhi::CreateTextureView(device, mSkyDirections, mSkyDirectionsSampled);
+        if (IsAccepted(status) == true)
+        {
+            status = rhi::CreateTextureView(device, mSkyVisibility, mSkyVisibilitySampled);
+        }
         if (IsAccepted(status) == false)
         {
             return mSkyVisibilityStatus = status;
         }
         mHasSkyVisibilityView = true;
     }
-    return mSkyVisibilityStatus = rhi::GetStatus(device, mSkyVisibilitySampled);
+    const Status sampled = rhi::GetStatus(device, mSkyDirectionsSampled);
+    return mSkyVisibilityStatus = sampled == Status::Ready ? rhi::GetStatus(device, mSkyVisibilitySampled) : sampled;
 }
 uint64 RenderGraphDeferredTargets::GetSkyVisibilityAttachmentBytes() const noexcept
 {
     const rhi::TextureDescription target = MakeSkyVisibilityTarget(mWidth, mHeight);
-    return mHasSkyVisibilityTexture == true ? uint64{target.Width} * target.Height * ATTACHMENT_BYTES_PER_PIXEL : 0;
+    constexpr uint64 DIRECTION_TEXELS = uint64{SKY_VISIBILITY_DIRECTION_COUNT} * SKY_VISIBILITY_RADIANCE_ROWS;
+    return mHasSkyVisibilityTexture == true
+               ? (uint64{target.Width} * target.Height + DIRECTION_TEXELS) * ATTACHMENT_BYTES_PER_PIXEL
+               : 0;
 }
 
 uint64 RenderGraphDeferredTargets::GetClearGlassAttachmentBytes() const noexcept
@@ -773,6 +796,7 @@ RenderGraphDeferredPass::~RenderGraphDeferredPass() noexcept
         static_cast<void>(rhi::Destroy(device, mClearGlassBindings));
         static_cast<void>(rhi::Destroy(device, mClearGlassParameters));
         static_cast<void>(rhi::Destroy(device, mBindings));
+        static_cast<void>(rhi::Destroy(device, mSkyDirectionsBindings));
         static_cast<void>(rhi::Destroy(device, mSkyVisibilityBindings));
         static_cast<void>(rhi::Destroy(device, mSkinLightingBindings));
         static_cast<void>(rhi::Destroy(device, mSkinBlurBindings));
@@ -1111,20 +1135,38 @@ Status RenderGraphDeferredPass::Poll() noexcept
         Status status = rhi::CreateBindingSet(program.mDevice, layout, {bindings.GetData(), bindingCount}, mBindings);
         if (IsAccepted(status) == true && mHasSkyVisibility == true)
         {
-            // The sky visibility pass declares the resolve's slots without the target it writes.
+            // Keep the resolve's resources intact for skin. Only the grid samples the standalone table.
             StaticArray<rhi::RasterBindingResource, DEFERRED_BINDING_COUNT> selected{};
             usize count = 0;
-            status = SelectBindings(atmosphereResources.SkyVisibilityBindings,
+            status = SelectBindings(atmosphereResources.SkyDirectionsBindings,
                                     {mResolveResources.GetData(), mResolveResources.GetSize()},
                                     selected,
                                     count);
             if (status == Status::Ready)
             {
                 status = rhi::CreateBindingSet(program.mDevice,
-                                               atmosphereResources.SkyVisibilityLayout,
+                                               atmosphereResources.SkyDirectionsLayout,
                                                {selected.GetData(), count},
-                                               mSkyVisibilityBindings);
+                                               mSkyDirectionsBindings);
             }
+            if (IsAccepted(status) == true)
+            {
+                bindings = mResolveResources;
+                bindings[LUDUS_ATMOSPHERE_DEFERRED_SKY_VISIBILITY_SLOT].Texture = mTargetsOrNull->mSkyDirectionsSampled;
+                count = 0;
+                status = SelectBindings(atmosphereResources.SkyVisibilityBindings,
+                                        {bindings.GetData(), bindings.GetSize()},
+                                        selected,
+                                        count);
+                if (status == Status::Ready)
+                {
+                    status = rhi::CreateBindingSet(program.mDevice,
+                                                   atmosphereResources.SkyVisibilityLayout,
+                                                   {selected.GetData(), count},
+                                                   mSkyVisibilityBindings);
+                }
+            }
+            mSkyDirectionsPipeline = atmosphereResources.SkyDirectionsPipeline;
             mSkyVisibilityPipeline = atmosphereResources.SkyVisibilityPipeline;
         }
         if (IsAccepted(status) == false)
@@ -1136,7 +1178,11 @@ Status RenderGraphDeferredPass::Poll() noexcept
     Status bindings = rhi::GetStatus(program.mDevice, mBindings);
     if (bindings == Status::Ready && mHasSkyVisibility == true)
     {
-        bindings = rhi::GetStatus(program.mDevice, mSkyVisibilityBindings);
+        bindings = rhi::GetStatus(program.mDevice, mSkyDirectionsBindings);
+        if (bindings == Status::Ready)
+        {
+            bindings = rhi::GetStatus(program.mDevice, mSkyVisibilityBindings);
+        }
     }
     if (bindings != Status::Ready)
     {
@@ -1441,6 +1487,25 @@ Status RenderGraphDeferredPass::Draw(Renderer& inoutRenderer,
     {
         return tables;
     }
+    // The direction table has no G-buffer dependency. Schedule it with the atmosphere tables so the
+    // material pass can run between its production and the visibility grid's first read.
+    const bool shouldDrawSkyVisibility = mHasSkyVisibility == true && mMaterial.HasMaterial == true;
+    if (shouldDrawSkyVisibility == true)
+    {
+        const rhi::GpuScope scope(program.mDevice, program.mSkyVisibilityScope);
+        rhi::RasterPassDescription directions;
+        directions.Color = targets.mSkyDirections;
+        directions.DepthLoad = rhi::RasterLoad::Discard;
+        Status status = rhi::BeginRasterPass(program.mDevice, directions);
+        if (status == Status::Ready)
+        {
+            status = program.draw(mSkyDirectionsPipeline, mSkyDirectionsBindings);
+        }
+        if (status != Status::Ready)
+        {
+            return status;
+        }
+    }
     if (description.DepthLoad == rhi::RasterLoad::Load)
     {
         const rhi::GpuScope scope(program.mDevice, program.mDepthScope);
@@ -1478,7 +1543,7 @@ Status RenderGraphDeferredPass::Draw(Renderer& inoutRenderer,
                                         mHasClearGlass == true ? Renderer::DrawMode::GBufferWithoutGlass
                                                                : Renderer::DrawMode::GBuffer);
     }
-    if (status == Status::Ready && mHasSkyVisibility == true && mMaterial.HasMaterial == true)
+    if (status == Status::Ready && shouldDrawSkyVisibility == true)
     {
         status = drawSkyVisibility();
     }

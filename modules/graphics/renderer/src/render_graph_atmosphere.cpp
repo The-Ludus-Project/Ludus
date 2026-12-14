@@ -16,6 +16,7 @@
 #    include "renderer_atmosphere_display.h"
 #    include "renderer_atmosphere_multiple.h"
 #    include "renderer_atmosphere_sky.h"
+#    include "renderer_atmosphere_sky_directions.h"
 #    include "renderer_atmosphere_sky_visibility.h"
 #    include "renderer_atmosphere_transmittance.h"
 #    include "renderer_atmosphere_voxel_cloud_copy.h"
@@ -705,6 +706,7 @@ Status RenderGraphAtmosphereProgram::Prepare(rhi::DeviceHandle device) noexcept
              shaders::renderer_atmosphere_sky::Fragment(),
              shaders::renderer_atmosphere_display::Fragment(),
              shaders::renderer_atmosphere_deferred::Fragment(),
+             shaders::renderer_atmosphere_sky_directions::Fragment(),
              shaders::renderer_atmosphere_sky_visibility::Fragment(),
              shaders::renderer_atmosphere_cloud_shadow::Fragment(),
              shaders::renderer_atmosphere_voxel_cloud_copy::Fragment()}};
@@ -1247,6 +1249,8 @@ bool RenderGraphAtmosphereView::TryGetLightingResources(AtmosphereLightingResour
     }
     const RenderGraphAtmosphereProgram& program = *mProgramOrNull;
     const RenderGraphAtmosphereProgram::PassResources& pass = program.mPasses[static_cast<usize>(Stage::Surface)];
+    const RenderGraphAtmosphereProgram::PassResources& skyDirections =
+        program.mPasses[static_cast<usize>(Stage::SkyDirections)];
     const RenderGraphAtmosphereProgram::PassResources& skyVisibility =
         program.mPasses[static_cast<usize>(Stage::SkyVisibility)];
     outResources =
@@ -1254,6 +1258,9 @@ bool RenderGraphAtmosphereView::TryGetLightingResources(AtmosphereLightingResour
         .Layout = pass.Layout,
         .Pipeline = pass.Pipeline,
         .Bindings = pass.Bindings,
+        .SkyDirectionsLayout = skyDirections.Layout,
+        .SkyDirectionsPipeline = skyDirections.Pipeline,
+        .SkyDirectionsBindings = {skyDirections.Bindings.data(), skyDirections.Bindings.size()},
         .SkyVisibilityLayout = skyVisibility.Layout,
         .SkyVisibilityPipeline = skyVisibility.Pipeline,
         .SkyVisibilityBindings = {skyVisibility.Bindings.data(), skyVisibility.Bindings.size()},

@@ -450,17 +450,20 @@ void DrawSunsetReflectionScenes(const PackageLocation& location, Array<uint64>& 
     CHECK(roughOpen > roughBlocked + QUANTIZATION_CODES);
     CHECK(math::Abs(roughBlocked - diffuseBlocked) <= QUANTIZATION_CODES);
     CHECK(math::Abs(roughOpen - diffuseOpen) <= QUANTIZATION_CODES);
-    // The Atmosphere-lit resolve reads its sky lighting from one reduced-resolution RGBA16F target with private
+    // The Atmosphere-lit resolve reads its sky lighting from a direction table and reduced RGBA16F target with private
     // float32 depth. The direction rows need all columns even when the view is narrower than the sky table.
     constexpr uint64 SKY_VISIBILITY_TEXEL_BYTES = 4 * sizeof(uint16) + sizeof(float32);
     constexpr uint64 DIVISOR = renderer::SKY_VISIBILITY_RESOLUTION_DIVISOR;
     const renderer::RenderGraphAllocationReport allocation = fixture.Graph.GetAllocationReport();
-    CHECK(allocation.DeferredSkyVisibilityAllocations == 1);
+    CHECK(allocation.DeferredSkyVisibilityAllocations == 2);
     constexpr uint64 GRID_WIDTH = (WIDTH + DIVISOR - 1) / DIVISOR;
     constexpr uint64 COLUMNS =
         GRID_WIDTH < renderer::SKY_VISIBILITY_DIRECTION_COUNT ? renderer::SKY_VISIBILITY_DIRECTION_COUNT : GRID_WIDTH;
     constexpr uint64 ROWS = (HEIGHT + DIVISOR - 1) / DIVISOR + renderer::SKY_VISIBILITY_RADIANCE_ROWS;
-    CHECK(allocation.DeferredSkyVisibilityAttachmentBytes == COLUMNS * ROWS * SKY_VISIBILITY_TEXEL_BYTES);
+    constexpr uint64 DIRECTION_TEXELS =
+        uint64{renderer::SKY_VISIBILITY_DIRECTION_COUNT} * renderer::SKY_VISIBILITY_RADIANCE_ROWS;
+    CHECK(allocation.DeferredSkyVisibilityAttachmentBytes ==
+          (COLUMNS * ROWS + DIRECTION_TEXELS) * SKY_VISIBILITY_TEXEL_BYTES);
 }
 } // namespace
 
