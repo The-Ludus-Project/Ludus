@@ -1372,10 +1372,12 @@ class ByteAddressRecordSelectionTests(unittest.TestCase):
         limit = ray.buffers.STRUCTURED_STRIDE_LIMITS['dxil'][1]
         self.assertEqual(2048, limit)
         # An ordinary record keeps its structured element on every target, Direct3D 12 included.
-        self.assertIsNone(ray.buffers.byte_address_condition(32))
-        self.assertIsNone(ray.buffers.byte_address_condition(limit))
-        self.assertEqual('defined(LUDUS_DXIL)', ray.buffers.byte_address_condition(limit + 4))
-        self.assertEqual('defined(LUDUS_DXIL)', ray.buffers.byte_address_condition(9232))
+        self.assertIsNone(ray.buffers.byte_address_condition(32, 'dxil'))
+        self.assertIsNone(ray.buffers.byte_address_condition(limit, 'dxil'))
+        self.assertEqual('defined(LUDUS_DXIL)', ray.buffers.byte_address_condition(limit + 4, 'dxil'))
+        self.assertEqual('defined(LUDUS_DXIL)', ray.buffers.byte_address_condition(9232, 'dxil'))
+        for target in ('metal', 'spirv', 'wgsl'):
+            self.assertIsNone(ray.buffers.byte_address_condition(9232, target))
         declaration = ray.buffers.native_record_declaration('EdgesData', False, 'GraphBuffer1', ' : register(t7)')
         self.assertIn('#if defined(LUDUS_GRAPH_BYTE_ADDRESS_RECORDS)\nByteAddressBuffer GraphBuffer1 : register(t7);',
                       declaration)
@@ -1495,7 +1497,8 @@ class NativeEdgeTableTests(unittest.TestCase):
 
     def force_byte_address_records(self):
         """Lower the native record to byte-address storage on every target slangc compiles, as on DXIL."""
-        return mock.patch.dict(ray.buffers.STRUCTURED_STRIDE_LIMITS, {'dxil': ('__SLANG__', 2048)})
+        return mock.patch.dict(ray.buffers.STRUCTURED_STRIDE_LIMITS,
+                               {target: ('__SLANG__', 2048) for target in ('spirv', 'wgsl')})
 
     def test_native_records_stay_structured_where_the_target_holds_them(self):
         for target, profiles in (('metal', ['metal']), ('spirv', ['spirv']), ('wgsl', ['wgsl'])):
@@ -1521,7 +1524,7 @@ class NativeEdgeTableTests(unittest.TestCase):
                 # Byte-address storage changes shader code only: the runtime package keeps the structured cook's
                 # version, stride and reader mask.
                 with tempfile.TemporaryDirectory() as structured_temporary, \
-                        mock.patch.dict(ray.buffers.STRUCTURED_STRIDE_LIMITS, STRUCTURED_STRIDE_LIMITS):
+                        mock.patch.dict(ray.buffers.STRUCTURED_STRIDE_LIMITS, STRUCTURED_STRIDE_LIMITS, clear=True):
                     structured = self.cook(Path(structured_temporary), profiles)
                     self.check_record_interface(structured, target, is_byte_addressed=False)
                     structured_runtime = Path(structured_temporary) / 'native-edges.lurgrt'
@@ -1529,7 +1532,7 @@ class NativeEdgeTableTests(unittest.TestCase):
                     self.assertEqual(version, int.from_bytes(structured_runtime.read_bytes()[4:8], 'little'))
                 self.assertEqual(1 << contents['passes'][1]['RayProgram'], contents['record_reader_mask'])
 
-    def test_slang_callbacks_cannot_address_a_byte_address_record(self):
+    def test_slang_callbacks_require_structured_storage_only_on_their_own_targets(self):
         def to_slang(source):
             shaders = source / 'main_shaders'
             (shaders / 'edges.slang').write_text(EDGE_TABLE_SLANG)
@@ -1548,6 +1551,10 @@ class NativeEdgeTableTests(unittest.TestCase):
                 '{\n    return resources.Hits[0].Edges[0].Begin.xyz;\n}\n')
             manifest = source / 'main.lushader.json.in'
             manifest.write_text(manifest.read_text().replace('.lusl"', '.slang"'))
+        with tempfile.TemporaryDirectory() as temporary:
+            built = self.cook(Path(temporary), ['metal', 'wgsl'], edit=to_slang)
+            for target in ('metal', 'wgsl'):
+                self.check_record_interface(built, target, is_byte_addressed=False)
         with tempfile.TemporaryDirectory() as temporary, self.force_byte_address_records():
             with self.assertRaisesRegex(ToolingError, 'only LUSL callbacks can address') as failure:
                 self.cook(Path(temporary), ['wgsl'], edit=to_slang)
