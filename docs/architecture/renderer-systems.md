@@ -9396,12 +9396,16 @@ Wireframe draws edges only when the program was prewarmed with
 `PrewarmLitProgram(..., rhi::RasterFillMode::Lines)`, which applies line fill to
 its colour and depth-prepass pipelines while its shadow pipeline keeps filling
 triangles; a solid program fills triangles in the wireframe colour.
+Opaque Wireframe uses solid fill. The editor expands indexed meshes and stores
+two barycentric weights per corner in the unused bake coordinates. Screen-space
+gradients mark a one-pixel band inside each edge. Black interiors write depth,
+so only the nearest surface contributes at each pixel.
 Only the debug recipes honour it: `renderer_lit_debug` and
 `renderer_clustered_authored_debug`, with matching shadow recipes. They compile
 the production sources with `LUDUS_DEBUG_VIEW`, keep the production binding and
 parameter layout, and read the mode from the reserved `Options.w`; the
 production recipes are unchanged and ignore it (it stays zero). Creation rejects
-values above `MaterialDebugView::Wireframe`.
+values above `MaterialDebugView::OpaqueWireframe`.
 
 `ViewDescription::DebugDepthRange` supplies the linear-depth `{near, far}` in
 world units: radial distance from the camera for perspective views and distance

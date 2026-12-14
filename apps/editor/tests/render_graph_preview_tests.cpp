@@ -4982,6 +4982,7 @@ TEST_CASE("Graph output menu offers built-in debug views drawn by the World prev
     CHECK(debugItems.contains(QStringLiteral("Debug: Albedo")) == true);
     CHECK(debugItems.contains(QStringLiteral("Debug: Normal")) == true);
     CHECK(debugItems.contains(QStringLiteral("Debug: Wireframe")) == true);
+    CHECK(debugItems.contains(QStringLiteral("Debug: Opaque Wireframe")) == true);
     const int32 baselineIndex = targets->findText(QStringLiteral("Raster: Lit"));
     const int32 trialIndex = targets->findText(QStringLiteral("Raster: Clear coat (experimental)"));
     REQUIRE(baselineIndex >= 0);
@@ -5048,6 +5049,12 @@ TEST_CASE("Graph output menu offers built-in debug views drawn by the World prev
                        preview.Status().contains(QStringLiteral("line rasterization")) == true;
             }) == true);
     saveShot(PreviewShading::Wireframe);
+    selectDebugView(PreviewShading::OpaqueWireframe);
+    REQUIRE(graphView->TryGetDebugView(chosen) == true);
+    CHECK(chosen == PreviewShading::OpaqueWireframe);
+    CHECK(preview.GetShading() == chosen);
+    REQUIRE(waitFor([&]() { return preview.Status().contains(GetPreviewShadingStatus(chosen)) == true; }) == true);
+    saveShot(chosen);
     // The graph's final output returns frame production to the graph and restores the earlier shading.
     targets->setCurrentIndex(0);
     CHECK(preview.Navigation().value(QStringLiteral("shading")).toString() == GetPreviewShadingKey(original));

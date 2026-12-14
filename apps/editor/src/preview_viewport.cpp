@@ -2117,12 +2117,13 @@ PreviewViewport::PreviewViewport(RenderPreview* preview,
     {
         shading->addItem(GetPreviewShadingLabel(static_cast<PreviewShading>(i)));
     }
-    shading->setToolTip(QStringLiteral(
-        "Solid uses an editor-only neutral material and preview light; Albedo shows "
-        "base colours without illumination. Lit shows authored lights, emitting surfaces "
-        "as shadowed area lights. Static authored lights can opt into always-on baking in Properties.\n"
-        "Debug views (Normal, Depth, Roughness, Metallic, UV, Light count, Wireframe) replace shading with "
-        "one material, geometry or lighting quantity per pixel so it can be inspected directly."));
+    shading->setToolTip(
+        QStringLiteral("Solid uses an editor-only neutral material and preview light; Albedo shows "
+                       "base colours without illumination. Lit shows authored lights, emitting surfaces "
+                       "as shadowed area lights. Static authored lights can opt into always-on baking in Properties.\n"
+                       "Debug views (Normal, Depth, Roughness, Metallic, UV, Light count, Wireframe, Opaque Wireframe) "
+                       "replace shading with "
+                       "one material, geometry or lighting quantity per pixel so it can be inspected directly."));
     shading->setCurrentIndex(static_cast<foundation::int32>(preview->GetShading()));
     // A toolbar rather than a plain row: controls that do not fit move behind its overflow chevron instead of
     // being squeezed until their text is cut off.

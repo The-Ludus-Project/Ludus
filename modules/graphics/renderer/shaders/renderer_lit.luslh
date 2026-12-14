@@ -1126,6 +1126,12 @@ float32x3 ComputeDebugColour(int32 mode,
                              int32 lightCount,
                              float32x3 shaded)
 {
+    // Undo perspective interpolation with reciprocal clip W. Each weight divided by
+    // its screen gradient length is the distance to the opposite edge in pixels.
+    float32x3 weights = float32x3(input.BakeUv, 1 - input.BakeUv.x - input.BakeUv.y) * input.PositionClip.w;
+    float32x3 gradientX = ddx(weights);
+    float32x3 gradientY = ddy(weights);
+    float32x3 pixelWidth = sqrt(gradientX * gradientX + gradientY * gradientY);
     if (mode == int32(MATERIAL_DEBUG_VIEW_NORMAL_WORLD))
         return normalWorld * 0.5 + 0.5;
     if (mode == int32(MATERIAL_DEBUG_VIEW_LINEAR_DEPTH))
@@ -1145,8 +1151,13 @@ float32x3 ComputeDebugColour(int32 mode,
         return float32x3(frac(input.TexcoordUv), 0);
     if (mode == int32(MATERIAL_DEBUG_VIEW_LIGHT_COUNT))
         return ComputeRampColour(float32(lightCount) / float32(MATERIAL_DEBUG_LIGHT_COUNT_SATURATION));
-    if (mode == int32(MATERIAL_DEBUG_VIEW_WIREFRAME))
+    if (mode == int32(MATERIAL_DEBUG_VIEW_WIREFRAME) || mode == int32(MATERIAL_DEBUG_VIEW_OPAQUE_WIREFRAME))
     {
+        if (mode == int32(MATERIAL_DEBUG_VIEW_OPAQUE_WIREFRAME))
+        {
+            if (all(weights > pixelWidth) == true)
+                return float32x3(0);
+        }
         // Edges of surfaces seen edge-on dim, so overlapping wire layers keep a sense of shape.
         float32x3 viewDirectionWorld = (GetEyeFlags(input) & 2) != 0
             ? NormalizeOrZero(input.EyeWorld.xyz)
