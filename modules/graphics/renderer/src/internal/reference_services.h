@@ -134,11 +134,13 @@ constexpr uint32 HDR_GPU_COMPUTE_FLAG = 64;
 /// ResampledFormFactor (sampler version 3), which the sampler field distinguishes.
 constexpr uint32 HDR_RESAMPLED_LIGHT_FLAG = 128;
 constexpr uint32 HDR_OPTICAL_FLAG = 256;
-/// LUHDR01 flags bit identifying a capture through a bounded absorbing medium.
+/// LUHDR01 flags bit identifying a capture through a bounded absorbing and single-scattering medium.
 constexpr uint32 HDR_MEDIUM_FLAG = 512;
-/// Medium absorption RGB (three float32) and boundary triangle count (uint32) in the LUHDR01 header.
+/// Medium absorption RGB (three float32), boundary triangle count (uint32) and scattering RGB (three float32) in
+/// the LUHDR01 header. Files written before single scattering hold zeros at the scattering offset.
 constexpr usize HDR_MEDIUM_ABSORPTION_OFFSET = 184;
 constexpr usize HDR_MEDIUM_TRIANGLES_OFFSET = 196;
+constexpr usize HDR_MEDIUM_SCATTERING_OFFSET = 200;
 /// LUHDR01 flags bit identifying ReferenceMaterialProfile::MultipleScatteringGgx.
 constexpr uint32 HDR_MULTIPLE_SCATTERING_FLAG = 1024;
 /// LUHDR01 flags bit identifying ReferenceOpticalConnection::UtdEdgeDiffraction; always set with HDR_OPTICAL_FLAG.
@@ -279,6 +281,7 @@ Status PrepareReferenceCompute(ReferenceJob& inoutJob, usize cpuRemaining, usize
             return Status::OutOfMemory;
         }
         data[first] = {medium.AbsorptionPerWorld.X, medium.AbsorptionPerWorld.Y, medium.AbsorptionPerWorld.Z, 0};
+        data[first + 1] = {medium.ScatteringPerWorld.X, medium.ScatteringPerWorld.Y, medium.ScatteringPerWorld.Z, 0};
         for (usize corner = 0; corner < medium.CornersWorld.GetSize(); ++corner)
         {
             const math::Vector3 cornerWorld = medium.CornersWorld[corner];
@@ -698,10 +701,19 @@ void PutFloat(uint8* output, float32 value) noexcept
     std::memcpy(&bits, &value, sizeof(bits));
     Put32(output, bits);
 }
-/// Fingerprint bytes of a medium with `corners` boundary corners: count, absorption and corners; zero for vacuum.
-constexpr usize GetMediumFingerprintBytes(usize corners) noexcept
+/// Largest fingerprint bytes of a medium with `corners` boundary corners: count, absorption, scattering and corners;
+/// zero for vacuum.
+constexpr usize GetMediumFingerprintBoundBytes(usize corners) noexcept
 {
-    return corners == 0 ? 0 : sizeof(uint32) + (corners + 1) * FINGERPRINT_VECTOR_BYTES;
+    return corners == 0 ? 0 : sizeof(uint32) + (corners + 2) * FINGERPRINT_VECTOR_BYTES;
+}
+/// Fingerprint bytes of `medium`: count, absorption, the scattering of a scattering medium, and corners; zero for
+/// vacuum.
+usize GetMediumFingerprintBytes(const internal::ReferenceMediumData& medium) noexcept
+{
+    const usize corners = medium.CornersWorld.GetSize();
+    const usize coefficients = internal::IsReferenceMediumScattering(medium) == true ? 2 : 1;
+    return corners == 0 ? 0 : sizeof(uint32) + (corners + coefficients) * FINGERPRINT_VECTOR_BYTES;
 }
 constexpr usize GetReferenceSkyFingerprintBytes(const internal::ReferenceSky& sky) noexcept
 {
@@ -722,8 +734,7 @@ bool ReferenceFingerprint(ReferenceJob& inoutJob, usize budget, SceneShaderDiagn
         (inoutJob.LuminaireCount != 0 ? sizeof(uint32) + inoutJob.LuminaireCount * FINGERPRINT_LUMINAIRE_BYTES : 0) +
         FINGERPRINT_ENVIRONMENT_BYTES +
         (inoutJob.EnvironmentOrNull != nullptr ? 2 * sizeof(uint64) + 2 * sizeof(uint32) : 0) +
-        GetMediumFingerprintBytes(inoutJob.Medium.CornersWorld.GetSize()) +
-        GetReferenceSkyFingerprintBytes(inoutJob.Sky);
+        GetMediumFingerprintBytes(inoutJob.Medium) + GetReferenceSkyFingerprintBytes(inoutJob.Sky);
     for (usize i = 0; i < inoutJob.Scene.InstanceCount; ++i)
     {
         if (inoutJob.Scene.Instances[i].Surface->Bsdf.Scattering.Model !=
@@ -957,6 +968,11 @@ bool ReferenceFingerprint(ReferenceJob& inoutJob, usize budget, SceneShaderDiagn
     {
         word(static_cast<uint32>(inoutJob.Medium.CornersWorld.GetSize()));
         vector(inoutJob.Medium.AbsorptionPerWorld);
+        // An absorbing medium keeps its earlier fingerprint; scattering extends it.
+        if (internal::IsReferenceMediumScattering(inoutJob.Medium) == true)
+        {
+            vector(inoutJob.Medium.ScatteringPerWorld);
+        }
         for (const math::Vector3 corner : inoutJob.Medium.CornersWorld)
         {
             vector(corner);
@@ -1572,7 +1588,11 @@ Status Renderer::State::BuildReferenceJob(usize snapshotSlot,
     const bool isGpuCompute = gpuSetup == false && Reference->Options.Traversal == ReferenceTraversal::GpuCompute;
     const usize pixels = gpuSetup ? 0 : usize(description.Width) * description.Height;
     const usize tile = gpuSetup || isGpuCompute ? 0 : Reference->Options.TilePixels;
-    const usize raysPerPath = internal::GetReferenceRaysPerPath(description.LightSampling);
+    const bool isMediumScattering =
+        description.MediumOrNull != nullptr &&
+        (description.MediumOrNull->ScatteringPerWorld.X > 0 || description.MediumOrNull->ScatteringPerWorld.Y > 0 ||
+         description.MediumOrNull->ScatteringPerWorld.Z > 0);
+    const usize raysPerPath = internal::GetReferenceRaysPerPath(description.LightSampling, isMediumScattering);
     const bool isOracle = gpuSetup || Reference->Options.Traversal != ReferenceTraversal::NativeQueries;
     if (isOracle == false && raysPerPath > 2)
     {
@@ -1606,7 +1626,7 @@ Status Renderer::State::BuildReferenceJob(usize snapshotSlot,
         GetLightCoherenceFingerprintBytes(lights.Lights, lights.Count) +
         GetEnvironmentCoherenceFingerprintBytes(description.EnvironmentCoherenceWidthMeters) +
         FINGERPRINT_ENVIRONMENT_BYTES + (environmentOrNull != nullptr ? 2 * sizeof(uint64) + 2 * sizeof(uint32) : 0) +
-        GetMediumFingerprintBytes(mediumTriangles * REFERENCE_MEDIUM_TRIANGLE_CORNERS) +
+        GetMediumFingerprintBoundBytes(mediumTriangles * REFERENCE_MEDIUM_TRIANGLE_CORNERS) +
         GetReferenceSkyFingerprintBytes(sky);
     const uint64 nativeSetup =
         isOracle ? 0
@@ -2705,6 +2725,9 @@ Renderer::EncodeReferenceHdr(ReferenceCapture handle, uint8* output, usize capac
         PutFloat(output + HDR_MEDIUM_ABSORPTION_OFFSET + 2 * sizeof(float32), job.Medium.AbsorptionPerWorld.Z);
         Put32(output + HDR_MEDIUM_TRIANGLES_OFFSET,
               static_cast<uint32>(job.Medium.CornersWorld.GetSize() / REFERENCE_MEDIUM_TRIANGLE_CORNERS));
+        PutFloat(output + HDR_MEDIUM_SCATTERING_OFFSET, job.Medium.ScatteringPerWorld.X);
+        PutFloat(output + HDR_MEDIUM_SCATTERING_OFFSET + sizeof(float32), job.Medium.ScatteringPerWorld.Y);
+        PutFloat(output + HDR_MEDIUM_SCATTERING_OFFSET + 2 * sizeof(float32), job.Medium.ScatteringPerWorld.Z);
     }
     for (usize i = 0; i < job.Pixels.GetSize(); ++i)
     {

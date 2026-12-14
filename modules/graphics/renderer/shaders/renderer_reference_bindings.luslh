@@ -178,6 +178,16 @@ extern slang "renderer_reference_bindings.slang"
                                 inout uint32 inoutInside,
                                 out float32x3 outTransmittance);
     float32x3 ComputeConductorFresnelRgb(in float32 cosine, in float32x3 eta, in float32x3 extinction);
+    bool FindMediumSpan(in float32x3 originWorld,
+                        in float32x3 directionWorld,
+                        in float32 lengthWorld,
+                        in bool shouldDeriveStart,
+                        in uint32 startInside,
+                        inout float32 inoutSpanStartWorld,
+                        inout float32 inoutSpanEndWorld,
+                        inout uint32 inoutSpanStartInside);
+    float32x3 GetMediumScatteringPerWorld();
+    bool IsMediumScattering();
     float32 ComputeDielectricIndex(in float32 indexD, in float32 abbeNumber, in float32 wavelengthNanometers);
     float32x3 ComputeDirectionalGgxWorld(in float32x2 widths,
                                          in float32x3 normalWorld,

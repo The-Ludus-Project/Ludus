@@ -272,6 +272,9 @@ struct ReferenceLightChoiceDimensions final
 {
     uint16 Selection = 0;
     uint16 Emitter = 0;
+    /// False draws the emissive triangle from the power CDF even under a resampled ReferenceLightSampling mode, whose
+    /// resampling needs a surface receiver.
+    bool CanResample = true;
 };
 // Draw a light and, for the emissive category, an emissive triangle at `dimensions`.
 ReferenceLightChoice SelectReferenceLightAt(const ReferenceJob& job,
@@ -301,7 +304,7 @@ ReferenceLightChoice SelectReferenceLightAt(const ReferenceJob& job,
     {
         return {ReferenceLightChoiceKind::Environment, 0, uniformPmf};
     }
-    if (IsResampled(job) == true)
+    if (IsResampled(job) == true && dimensions.CanResample == true)
     {
         return {ReferenceLightChoiceKind::ResampledTriangles, 0, ComputeEmissiveCategoryProbability(job, lightCount)};
     }
@@ -409,10 +412,30 @@ ReferenceIncidentLight EvaluateDirectionalIncidentLight(const ReferenceJob& job,
     }
     return result;
 }
-ReferenceIncidentLight EvaluateAnalyticIncidentLight(const ReferenceJob& job,
-                                                     const ReferencePath& path,
-                                                     const DirectLight& light,
-                                                     math::Vector3 receiverWorld) noexcept
+// The random dimensions of one incident proposal: an emissive triangle's or the environment's two draws, and the first
+// of a directional disk's two.
+struct ReferenceIncidentDimensions final
+{
+    uint16 First = 0;
+    uint16 Second = 0;
+    uint32 DiskFirst = 0;
+};
+// The incident dimensions of next-event estimation at the path's current vertex.
+ReferenceIncidentDimensions GetVertexIncidentDimensions(const ReferenceJob& job, const ReferencePath& path) noexcept
+{
+    return
+    {
+        .First = Dimension(job, path, LUDUS_PATH_RANDOM_INCIDENT_FIRST_SLOT),
+        .Second = Dimension(job, path, LUDUS_PATH_RANDOM_INCIDENT_SECOND_SLOT),
+        .DiskFirst = LUDUS_REFERENCE_DIRECTIONAL_DISK_FIRST_DIMENSION +
+                     LUDUS_REFERENCE_DIRECTIONAL_DISK_DIMENSIONS * static_cast<uint32>(path.Depth),
+    };
+}
+ReferenceIncidentLight EvaluateAnalyticIncidentLightAt(const ReferenceJob& job,
+                                                       const ReferencePath& path,
+                                                       const DirectLight& light,
+                                                       math::Vector3 receiverWorld,
+                                                       uint32 diskFirstDimension) noexcept
 {
     ReferenceIncidentLight result;
     // A disk is still estimated only by light sampling: no BSDF-sampled path reaches it, so it takes no MIS weight.
@@ -420,12 +443,7 @@ ReferenceIncidentLight EvaluateAnalyticIncidentLight(const ReferenceJob& job,
     result.Radiance = light.Color * light.Intensity;
     if (light.Kind == LightKind::Directional)
     {
-        result = EvaluateDirectionalIncidentLight(job,
-                                                  path,
-                                                  light,
-                                                  LUDUS_REFERENCE_DIRECTIONAL_DISK_FIRST_DIMENSION +
-                                                      LUDUS_REFERENCE_DIRECTIONAL_DISK_DIMENSIONS *
-                                                          static_cast<uint32>(path.Depth));
+        result = EvaluateDirectionalIncidentLight(job, path, light, diskFirstDimension);
     }
     else
     {
@@ -463,6 +481,17 @@ ReferenceIncidentLight EvaluateAnalyticIncidentLight(const ReferenceJob& job,
                           (window * window * angular / math::Max(distanceSquared, NEAR_LIGHT_SQUARED_DISTANCE_FLOOR));
     }
     return result;
+}
+ReferenceIncidentLight EvaluateAnalyticIncidentLight(const ReferenceJob& job,
+                                                     const ReferencePath& path,
+                                                     const DirectLight& light,
+                                                     math::Vector3 receiverWorld) noexcept
+{
+    return EvaluateAnalyticIncidentLightAt(job,
+                                           path,
+                                           light,
+                                           receiverWorld,
+                                           GetVertexIncidentDimensions(job, path).DiskFirst);
 }
 // Barycentric (u, v) of the area-uniform point that the two unit draws select on a triangle.
 math::Vector2 SampleTriangleBarycentric(float32 first, float32 second) noexcept
@@ -505,15 +534,14 @@ ReferenceIncidentLight EvaluateTriangleIncidentLight(const ReferenceJob& job,
 ReferenceIncidentLight SampleTriangleIncidentLight(const ReferenceJob& job,
                                                    const ReferencePath& path,
                                                    usize emitter,
-                                                   math::Vector3 receiverWorld) noexcept
+                                                   math::Vector3 receiverWorld,
+                                                   ReferenceIncidentDimensions dimensions) noexcept
 {
-    return EvaluateTriangleIncidentLight(
-        job,
-        emitter,
-        SampleTriangleBarycentric(
-            ReferenceRandom(job, path, Dimension(job, path, LUDUS_PATH_RANDOM_INCIDENT_FIRST_SLOT)),
-            ReferenceRandom(job, path, Dimension(job, path, LUDUS_PATH_RANDOM_INCIDENT_SECOND_SLOT))),
-        receiverWorld);
+    return EvaluateTriangleIncidentLight(job,
+                                         emitter,
+                                         SampleTriangleBarycentric(ReferenceRandom(job, path, dimensions.First),
+                                                                   ReferenceRandom(job, path, dimensions.Second)),
+                                         receiverWorld);
 }
 // The environment's incident proposal for the unit draws `first` and `second`. It does not depend on the receiver.
 ReferenceIncidentLight SampleEnvironmentIncidentLightAt(const ReferenceJob& job, float32 first, float32 second) noexcept
@@ -539,29 +567,42 @@ ReferenceIncidentLight SampleEnvironmentIncidentLightAt(const ReferenceJob& job,
     result.EnvironmentPdfSolidAngle = 1 / (SPHERE_SOLID_ANGLE_FACTOR * math::kPiF);
     return result;
 }
-ReferenceIncidentLight SampleEnvironmentIncidentLight(const ReferenceJob& job, const ReferencePath& path) noexcept
+ReferenceIncidentLight SampleEnvironmentIncidentLight(const ReferenceJob& job,
+                                                      const ReferencePath& path,
+                                                      ReferenceIncidentDimensions dimensions) noexcept
 {
-    return SampleEnvironmentIncidentLightAt(
-        job,
-        ReferenceRandom(job, path, Dimension(job, path, LUDUS_PATH_RANDOM_INCIDENT_FIRST_SLOT)),
-        ReferenceRandom(job, path, Dimension(job, path, LUDUS_PATH_RANDOM_INCIDENT_SECOND_SLOT)));
+    return SampleEnvironmentIncidentLightAt(job,
+                                            ReferenceRandom(job, path, dimensions.First),
+                                            ReferenceRandom(job, path, dimensions.Second));
+}
+ReferenceIncidentLight SampleReferenceIncidentLightAt(const ReferenceJob& job,
+                                                      const ReferencePath& path,
+                                                      const ReferenceLightChoice& choice,
+                                                      math::Vector3 receiverWorld,
+                                                      ReferenceIncidentDimensions dimensions) noexcept
+{
+    switch (choice.Kind)
+    {
+        case ReferenceLightChoiceKind::Analytic:
+            return EvaluateAnalyticIncidentLightAt(job,
+                                                   path,
+                                                   GetOrderedReferenceLight(job, choice.Index),
+                                                   receiverWorld,
+                                                   dimensions.DiskFirst);
+        case ReferenceLightChoiceKind::Triangle:
+            return SampleTriangleIncidentLight(job, path, choice.Index, receiverWorld, dimensions);
+        case ReferenceLightChoiceKind::Environment:
+            return SampleEnvironmentIncidentLight(job, path, dimensions);
+        default:
+            return {};
+    }
 }
 ReferenceIncidentLight SampleReferenceIncidentLight(const ReferenceJob& job,
                                                     const ReferencePath& path,
                                                     const ReferenceLightChoice& choice,
                                                     math::Vector3 receiverWorld) noexcept
 {
-    switch (choice.Kind)
-    {
-        case ReferenceLightChoiceKind::Analytic:
-            return EvaluateAnalyticIncidentLight(job, path, GetOrderedReferenceLight(job, choice.Index), receiverWorld);
-        case ReferenceLightChoiceKind::Triangle:
-            return SampleTriangleIncidentLight(job, path, choice.Index, receiverWorld);
-        case ReferenceLightChoiceKind::Environment:
-            return SampleEnvironmentIncidentLight(job, path);
-        default:
-            return {};
-    }
+    return SampleReferenceIncidentLightAt(job, path, choice, receiverWorld, GetVertexIncidentDimensions(job, path));
 }
 float32 ComputeEnvironmentLightPdf(float32 conditionalPdf, usize lightCount) noexcept
 {
@@ -1627,10 +1668,11 @@ rhi::RasterStatus QueueDirectContribution(const ReferenceJob& job,
 // §§12.3 and 12.6, https://pbr-book.org/4ed/Light_Sources/Distant_Lights and
 // https://pbr-book.org/4ed/Light_Sources/Light_Sampling. Connect to a distant light along its
 // fixed incident direction. Estimate directional and remaining sources as disjoint sums.
-ReferenceLightChoice SelectDirectionalLight(const ReferenceJob& job, const ReferencePath& path) noexcept
+// Draw one of the directional lights that ReferenceLightSampling::SeparateDirectional samples apart, at `dimension`.
+ReferenceLightChoice
+SelectDirectionalLightAt(const ReferenceJob& job, const ReferencePath& path, uint16 dimension) noexcept
 {
     uint32 selected = 0;
-    const uint16 dimension = static_cast<uint16>(LUDUS_REFERENCE_DIRECTIONAL_FIRST_DIMENSION + path.Depth);
     if (job.DirectionalLightCount > 1 &&
         math::TrySampleBounded(job.Key, {path.Pixel, path.Sample, dimension}, job.DirectionalLightCount, selected) !=
             math::MathStatus::Success)
@@ -1638,6 +1680,12 @@ ReferenceLightChoice SelectDirectionalLight(const ReferenceJob& job, const Refer
         return {ReferenceLightChoiceKind::Invalid};
     }
     return {ReferenceLightChoiceKind::Analytic, selected, 1 / static_cast<float32>(job.DirectionalLightCount)};
+}
+ReferenceLightChoice SelectDirectionalLight(const ReferenceJob& job, const ReferencePath& path) noexcept
+{
+    return SelectDirectionalLightAt(job,
+                                    path,
+                                    static_cast<uint16>(LUDUS_REFERENCE_DIRECTIONAL_FIRST_DIMENSION + path.Depth));
 }
 // ResampledProjectedSolidAngle: the emissive branch of the light draw at `point`. Each technique's sample that the
 // BSDF and the receiver's geometric side admit queues one shadow ray.
@@ -1801,6 +1849,199 @@ rhi::RasterStatus ResolveOpticalRelayTransmission(ReferenceCaptureInfo& inoutInf
     }
     return ResolveOpticalTransmission(inoutInfo, path, status, field, outTransmission);
 }
+// --- Single scattering in a homogeneous medium -------------------------------------------------------------------
+// Thanks to Julian Fong, Magnus Wrenninge, Christopher Kulla and Ralf Habel, "Production Volume Rendering", SIGGRAPH
+// 2017 course, section 3.6, https://doi.org/10.1145/3084873.3084907, for the single-scattering estimator: one
+// distance-sampled scattering event on a camera segment, attenuated toward the camera and toward the light, with
+// next-event estimation of the in-scattered light and the phase function. Here every camera and continuation segment
+// through the medium draws one event, uniformly in distance over the span between its first and last boundary crossing,
+// and paths never continue from it: the estimate is the declared single-scattering integral of renderer-systems.md
+// ("Homogeneous single-scattering medium reference"). renderer_reference.slang and renderer_reference_transport.luslh
+// repeat it. The normalized isotropic phase function, 1 / (4 pi) per steradian.
+constexpr float32 ISOTROPIC_PHASE = 1 / (SPHERE_SOLID_ANGLE_FACTOR * math::kPiF);
+// Dimension `slot` of the medium scattering event on the segment that ends at the path's current vertex.
+uint16 MediumDimension(const ReferencePath& path, uint32 slot) noexcept
+{
+    return static_cast<uint16>(LUDUS_REFERENCE_MEDIUM_FIRST_DIMENSION +
+                               LUDUS_REFERENCE_MEDIUM_DIMENSIONS * static_cast<uint32>(path.Depth) + slot);
+}
+// Queue the visibility segment of one light contribution scattered at pointWorld inside the medium. The segment starts
+// at the event itself, which lies on no surface, and is attenuated by the medium up to the light.
+rhi::RasterStatus QueueMediumShadow(const ReferenceJob& job,
+                                    ReferenceCaptureInfo& inoutInfo,
+                                    ReferencePath& inoutPath,
+                                    math::Vector3 pointWorld,
+                                    const ReferenceIncidentLight& proposal,
+                                    math::Vector3 contribution) noexcept
+{
+    ReferencePath& path = inoutPath;
+    math::Vector3 direction = proposal.DirectionWorld;
+    float32 distance = proposal.Distance;
+    if (proposal.HasFiniteEndpoint == true)
+    {
+        math::Vector3 endWorld = proposal.PositionWorld;
+        if (proposal.IsDelta == false &&
+            math::TryOffsetRayOrigin({proposal.PositionWorld, proposal.ErrorWorld, proposal.NormalWorld, -direction},
+                                     endWorld) != math::MathStatus::Success)
+        {
+            return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidShadowSegment);
+        }
+        const math::Vector3 delta = endWorld - pointWorld;
+        distance = math::Length(delta);
+        if (distance <= 0 || math::IsFinite(distance) == false)
+        {
+            return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidShadowSegment);
+        }
+        direction = delta / distance;
+        // The target endpoint is excluded by one representable step, as for a surface receiver.
+        distance = math::NextFloatDown(distance);
+    }
+    // The event's inside count follows from every crossing of the light ray, so rounding of the event point near the
+    // boundary cannot leave the count outside {0, 1}.
+    uint32 inside = 0;
+    math::Vector3 transmittance{1, 1, 1};
+    if (AttenuateReferenceMediumSegment(job.Medium, {pointWorld, direction}, distance, true, inside, transmittance) ==
+        false)
+    {
+        return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidMediumCrossing);
+    }
+    LUDUS_ASSERT(path.ShadowCount < REFERENCE_MAX_SHADOWS_PER_VERTEX);
+    rhi::RayInput& shadow = path.Shadows[path.ShadowCount];
+    shadow = ReferenceRay(pointWorld, direction, distance);
+    shadow.VisibilityOnly = 1;
+    path.PendingDirects[path.ShadowCount] = ResolveReferenceSpectrum(path, math::Hadamard(contribution, transmittance));
+    ++path.ShadowCount;
+    path.DirectDepth = path.Depth;
+    return rhi::RasterStatus::Ready;
+}
+// One medium scattering event: its position, and the weight of its light samples, which holds the path's throughput,
+// the transmittance to the event, the scattering coefficient, the phase function and the inverse distance density.
+struct ReferenceMediumEvent final
+{
+    math::Vector3 PointWorld;
+    math::Vector3 Weight;
+};
+// Estimate the light that one light proposal scatters at the event toward the path. A proposal without radiance or
+// probability queues nothing.
+rhi::RasterStatus QueueMediumLight(const ReferenceJob& job,
+                                   ReferenceCaptureInfo& inoutInfo,
+                                   ReferencePath& inoutPath,
+                                   const ReferenceMediumEvent& event,
+                                   const ReferenceIncidentLight& proposal,
+                                   float32 lightProbability) noexcept
+{
+    if (proposal.HasFailed == true || math::IsFinite(lightProbability) == false || lightProbability < 0 ||
+        ValidContribution(proposal.Radiance) == false)
+    {
+        return FailReferencePath(inoutInfo, inoutPath, ReferenceFailure::InvalidLightSample);
+    }
+    if (lightProbability <= 0 || Positive(proposal.Radiance) == false)
+    {
+        return rhi::RasterStatus::Ready;
+    }
+    const math::Vector3 contribution = math::Hadamard(event.Weight, proposal.Radiance) / lightProbability;
+    if (ValidContribution(contribution) == false)
+    {
+        return FailReferencePath(inoutInfo, inoutPath, ReferenceFailure::InvalidDirectContribution);
+    }
+    return QueueMediumShadow(job, inoutInfo, inoutPath, event.PointWorld, proposal, contribution);
+}
+// Draw the single-scattering event of the path's traced segment over [0, lengthWorld] and queue its light samples.
+// Runs before the segment's transmittance multiplies the throughput.
+rhi::RasterStatus QueueMediumScattering(const ReferenceJob& job,
+                                        ReferenceCaptureInfo& inoutInfo,
+                                        ReferencePath& inoutPath,
+                                        float32 lengthWorld) noexcept
+{
+    ReferencePath& path = inoutPath;
+    const ReferenceMediumRay ray{ReferenceOrigin(path.Ray), ReferenceDirection(path.Ray)};
+    ReferenceMediumSpan span;
+    if (FindReferenceMediumSpan(job.Medium, ray, lengthWorld, path.Depth == 0, path.MediumInside, span) == false)
+    {
+        return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidMediumCrossing);
+    }
+    const float32 spanWorld = span.EndWorld - span.StartWorld;
+    if (spanWorld <= 0)
+    {
+        return rhi::RasterStatus::Ready;
+    }
+    const float32 eventWorld =
+        span.StartWorld +
+        ReferenceRandom(job, path, MediumDimension(path, LUDUS_REFERENCE_MEDIUM_DISTANCE_SLOT)) * spanWorld;
+    uint32 inside = span.StartInside;
+    math::Vector3 transmittance{1, 1, 1};
+    if (AttenuateReferenceMediumSegment(job.Medium, ray, eventWorld, false, inside, transmittance) == false)
+    {
+        return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidMediumCrossing);
+    }
+    if (inside == 0)
+    {
+        return rhi::RasterStatus::Ready; // The event fell between two pieces of the medium.
+    }
+    const math::Vector3 pointWorld = ray.OriginWorld + ray.DirectionWorld * eventWorld;
+    // The uniform distance density is 1 / spanWorld.
+    const ReferenceMediumEvent event
+    {
+        .PointWorld = pointWorld,
+        .Weight = math::Hadamard(math::Hadamard(path.Throughput, transmittance), job.Medium.ScatteringPerWorld) *
+                  (ISOTROPIC_PHASE * spanWorld),
+    };
+    if (job.DirectionalLightCount != 0)
+    {
+        const ReferenceLightChoice directionalChoice =
+            SelectDirectionalLightAt(job, path, MediumDimension(path, LUDUS_REFERENCE_MEDIUM_DIRECTIONAL_SLOT));
+        if (directionalChoice.Kind == ReferenceLightChoiceKind::Invalid)
+        {
+            return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidLightSample);
+        }
+        const ReferenceIncidentLight directional =
+            EvaluateAnalyticIncidentLightAt(job,
+                                            path,
+                                            GetOrderedReferenceLight(job, directionalChoice.Index),
+                                            pointWorld,
+                                            MediumDimension(path, LUDUS_REFERENCE_MEDIUM_DISK_FIRST_SLOT));
+        const rhi::RasterStatus queued =
+            QueueMediumLight(job, inoutInfo, path, event, directional, directionalChoice.SelectionPmf);
+        if (queued != rhi::RasterStatus::Ready)
+        {
+            return queued;
+        }
+    }
+    const usize lights = GetReferenceLightCount(job);
+    const ReferenceLightChoice choice =
+        SelectReferenceLightAt(job,
+                               path,
+                               lights,
+                               {
+                                   .Selection = MediumDimension(path, LUDUS_REFERENCE_MEDIUM_SELECTION_SLOT),
+                                   .Emitter = MediumDimension(path, LUDUS_REFERENCE_MEDIUM_EMITTER_SLOT),
+                                   .CanResample = false,
+                               });
+    if (choice.Kind == ReferenceLightChoiceKind::Invalid)
+    {
+        return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidLightSample);
+    }
+    if (choice.Kind == ReferenceLightChoiceKind::None)
+    {
+        return rhi::RasterStatus::Ready;
+    }
+    const ReferenceIncidentLight proposal =
+        SampleReferenceIncidentLightAt(job,
+                                       path,
+                                       choice,
+                                       pointWorld,
+                                       {
+                                           .First = MediumDimension(path, LUDUS_REFERENCE_MEDIUM_INCIDENT_FIRST_SLOT),
+                                           .Second = MediumDimension(path, LUDUS_REFERENCE_MEDIUM_INCIDENT_SECOND_SLOT),
+                                           .DiskFirst = MediumDimension(path, LUDUS_REFERENCE_MEDIUM_DISK_FIRST_SLOT),
+                                       });
+    return QueueMediumLight(job,
+                            inoutInfo,
+                            path,
+                            event,
+                            proposal,
+                            EvaluateSampledLightProbability(job, choice, proposal, pointWorld, lights));
+}
 rhi::RasterStatus AttenuateTracedSegment(const ReferenceJob& job,
                                          ReferenceCaptureInfo& inoutInfo,
                                          ReferencePath& inoutPath,
@@ -1809,6 +2050,11 @@ rhi::RasterStatus AttenuateTracedSegment(const ReferenceJob& job,
     if (HasReferenceMedium(job.Medium) == false)
     {
         return rhi::RasterStatus::Ready;
+    }
+    if (IsReferenceMediumScattering(job.Medium) == true &&
+        QueueMediumScattering(job, inoutInfo, inoutPath, lengthWorld) != rhi::RasterStatus::Ready)
+    {
+        return rhi::RasterStatus::Failed;
     }
     math::Vector3 transmittance{1, 1, 1};
     if (AttenuateReferenceMediumSegment(job.Medium,
