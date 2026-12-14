@@ -1307,6 +1307,7 @@ TEST_CASE("Transform vector rows keep one layout at a dock width whether or not 
     {
         INFO("Dock width " << width);
         std::optional<bool> expected;
+        QString expectedSample;
         bool hasBar = false;
         bool hasNoBar = false;
         for (const int32 height : {TALL_DOCK_HEIGHT, SHORT_DOCK_HEIGHT})
@@ -1314,12 +1315,16 @@ TEST_CASE("Transform vector rows keep one layout at a dock width whether or not 
             for (const QString& entity : entities)
             {
                 const Sample current = sample(entity, width, height);
+                const QString description = QStringLiteral("height %1 entity %2 scroll bar %3")
+                                                .arg(height)
+                                                .arg(entity)
+                                                .arg(current.HasScrollBar == true ? 1 : 0);
                 if (expected.has_value() == false)
                 {
                     expected = current.Stacked[0];
+                    expectedSample = description;
                 }
-                INFO("Height " << height << " entity " << entity.toStdString() << " scroll bar "
-                               << current.HasScrollBar);
+                INFO("Sample " << description.toStdString() << ", first sample " << expectedSample.toStdString());
                 CHECK(current.Stacked[0] == expected.value());
                 if (height == SHORT_DOCK_HEIGHT)
                 {
