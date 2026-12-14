@@ -62,7 +62,7 @@ uses complete stitched patches; neither source specifies the full system below.
 | Cave entrances and local overhangs | Heightfield holes plus independently cooked cave/cliff meshes | Entrance geometry, collision and material joins need validation |
 | Extensive destruction or digging | Separate sparse density bricks and a validated isosurface/transition mesher | 3D storage, topology ambiguity, LOD transitions, collision and persistence |
 | Flight over a continuous heightfield | Benchmark geometry clipmaps against the patch renderer | Per-view moving caches, holes, edits and multiple views complicate ownership |
-| Planet surface | Separate cube-face/geospatial domain adapter | Face seams, curvature, coordinate precision and gravity are different contracts |
+| Planet surface | [Optional reference surface and local frames](planetary-terrain.md) | Require measured need before adding curvature, local gravity or multiple surface charts |
 
 Do not begin with ROAM triangle split/merge queues, a universal terrain base
 class, a procedural shader as the collision database, hardware tessellation,
@@ -150,7 +150,8 @@ on query/infrastructure paths are `noexcept`.
 
 ## Coordinates and canonical surface
 
-Terrain distances and heights are metres. Horizontal axes are X and Z; positive
+The default domain is planar. Terrain distances and heights are metres.
+Horizontal axes are X and Z, and positive
 Y is elevation. Initial terrain instances support translation and a common
 positive horizontal spacing, without rotation or nonuniform scale. General mesh
 attachments retain their ordinary transform contracts.

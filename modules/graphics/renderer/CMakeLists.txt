@@ -421,6 +421,7 @@ if(LUDUS_BUILD_TESTS)
         tests/wave_edge_diffraction_tests.cpp
         tests/wave_sampling_tests.cpp
         tests/wave_polarization_tests.cpp
+        tests/wave_birefringent_plate_tests.cpp
         tests/wave_elliptical_polarization_tests.cpp
         tests/wave_fraunhofer_diffraction_tests.cpp
         tests/wave_relay_tests.cpp
@@ -1531,6 +1532,28 @@ if(TARGET ludus_renderer_render_tests)
     cmake_path(GET wave_scene_crossed_polarizers_graph_RUNTIME_PACKAGE PARENT_PATH wave_scene_polarizers_directory)
     target_compile_definitions(ludus_wave_graph_tests PRIVATE
         LUDUS_WAVE_SCENE_CROSSED_POLARIZERS_TEMPLATE_DIRECTORY="${wave_scene_polarizers_directory}")
+    # The crossed-polarizer variant with a 1 mm quartz plate at 45 degrees in front of the analyzer
+    # (render-graph-authoring.md, "Birefringent plate"): its retardance changes by many turns across the spectrum.
+    set(wave_scene_plate_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/wave_scene_birefringent_plate_graph")
+    ludus_stage_render_graph_inputs("${wave_scene_template}" "${wave_scene_plate_staged}")
+    string(REGEX REPLACE "(\"WT_PLATE\"[^}]*\"value\": )0" "\\11" wave_scene_plate_manifest
+        "${wave_scene_polarizers_manifest}")
+    string(REGEX REPLACE "(\"WT_PLATE_THICKNESS_MICROMETERS\"[^}]*\"value\": )30" "\\11000"
+        wave_scene_plate_manifest "${wave_scene_plate_manifest}")
+    if(NOT wave_scene_plate_manifest MATCHES "\"WT_PLATE\"[^}]*\"value\": 1"
+       OR NOT wave_scene_plate_manifest MATCHES "\"WT_PLATE_THICKNESS_MICROMETERS\"[^}]*\"value\": 1000"
+       OR NOT wave_scene_plate_manifest MATCHES "\"WT_PLATE_AXIS_DEGREES\"[^}]*\"value\": 45"
+       OR NOT wave_scene_plate_manifest MATCHES "\"WT_SPECTRUM\"[^}]*\"value\": 1")
+        message(FATAL_ERROR "The wave-tracing template no longer declares WT_PLATE 0, a 30 um plate at 45 degrees and "
+            "WT_SPECTRUM 1; update the birefringent-plate graph variant in ${CMAKE_CURRENT_LIST_FILE}.")
+    endif()
+    file(CONFIGURE OUTPUT "${wave_scene_plate_staged}/main.lushader.json"
+        CONTENT "${wave_scene_plate_manifest}" @ONLY)
+    ludus_compile_render_graph(TARGET ludus_wave_graph_tests NAME wave_scene_birefringent_plate_graph
+        MANIFEST "${wave_scene_plate_staged}/main.lushader.json" RUNTIME_PACKAGE)
+    cmake_path(GET wave_scene_birefringent_plate_graph_RUNTIME_PACKAGE PARENT_PATH wave_scene_plate_directory)
+    target_compile_definitions(ludus_wave_graph_tests PRIVATE
+        LUDUS_WAVE_SCENE_BIREFRINGENT_PLATE_TEMPLATE_DIRECTORY="${wave_scene_plate_directory}")
     # The shipped template between right-circular polarizers (issue #2957): a right-circular polarizer on every light
     # and a right-circular camera analyzer, so the graph tests check that a mirror at normal incidence flips the
     # handedness that the analyzer then extinguishes.

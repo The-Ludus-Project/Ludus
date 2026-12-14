@@ -87,6 +87,8 @@ enum class WaveConnection : uint8
     UtdSlitWaveSampling,
     /// The shipped template with WT_LIGHT_POLARIZER 1 at 0 degrees and WT_CAMERA_POLARIZER 1 at 90 degrees.
     CrossedPolarizers,
+    /// CrossedPolarizers with WT_PLATE 1: a 1 mm quartz plate with its optic axis at 45 degrees.
+    BirefringentPlate,
     /// The shipped template with right-circular light polarizers and a right-circular camera analyzer (WT_*_POLARIZER
     /// 1, WT_*_POLARIZER_ELLIPTICITY_DEGREES 45).
     CircularPolarizers,
@@ -150,6 +152,11 @@ void LoadPackage(WaveConnection connection, renderer::RenderGraphPackage& outPac
     {
         directoryPath = LUDUS_WAVE_SCENE_CROSSED_POLARIZERS_TEMPLATE_DIRECTORY;
         packageName = "wave_scene_crossed_polarizers_graph.lurgrt";
+    }
+    else if (connection == WaveConnection::BirefringentPlate)
+    {
+        directoryPath = LUDUS_WAVE_SCENE_BIREFRINGENT_PLATE_TEMPLATE_DIRECTORY;
+        packageName = "wave_scene_birefringent_plate_graph.lurgrt";
     }
     else if (connection == WaveConnection::CircularPolarizers)
     {
@@ -682,6 +689,65 @@ TEST_CASE("Scene wave graph flips circular handedness at a polished receiver",
     // polished conductor seen at normal incidence reflects right-circular light as left-circular, which the
     // right-circular analyzer extinguishes.
     CheckPolarizedReceivers(WaveConnection::CircularPolarizers);
+}
+
+TEST_CASE("Scene wave graph turns polarized light through a birefringent plate between crossed polarizers",
+          "[renderer][gpu][wave-tracing][graph][wave-polarization][birefringent-plate]")
+{
+    // render-graph-authoring.md, "Birefringent plate". The crossed-polarizer scene with a 1 mm quartz plate at 45
+    // degrees in front of the analyzer. Light that a diffuse receiver depolarized stays unpolarized through the plate:
+    // still a quarter of the shipped cook at every pixel. The polished conductor's reflection keeps the lamp's
+    // polarization, which the plate retards by delta = 2 pi Gamma / lambda with Gamma about 9 um: the crossed analyzer
+    // passes sin^2(delta / 2) of it, which averages to one half over the sampled wavelengths, so the plate lets
+    // through several times what crossed polarizers alone keep.
+    constexpr float64 DIFFUSE_RATIO = 0.25;
+    constexpr float64 RATIO_TOLERANCE = 1e-4;
+    constexpr float64 MINIMUM_POLISHED_GAIN = 2;
+    renderer::SceneShaderMaterial diffuse;
+    diffuse.BaseColor = {0.8F, 0.7F, 0.6F};
+    diffuse.Scattering.Model = MaterialModel::Diffuse;
+    renderer::SceneShaderMaterial polished;
+    polished.BaseColor = {0.9F, 0.9F, 0.9F};
+    polished.Metallic = 1;
+    polished.Roughness = 0.2F;
+    polished.Scattering.Model = MaterialModel::MetallicRoughness;
+    Array<math::Vector3> unpolarizedDiffuse;
+    {
+        WaveDevice device;
+        CreateWaveDevice(device);
+        CaptureSceneWavePass(device, 0, &diffuse, WAVE_PASS, unpolarizedDiffuse);
+    }
+    Array<math::Vector3> crossedPolished;
+    {
+        WaveDevice device;
+        CreateWaveDevice(device, WaveConnection::CrossedPolarizers);
+        CaptureSceneWavePass(device, 0, &polished, WAVE_PASS, crossedPolished);
+    }
+    Array<math::Vector3> plateDiffuse;
+    Array<math::Vector3> platePolished;
+    {
+        WaveDevice device;
+        CreateWaveDevice(device, WaveConnection::BirefringentPlate);
+        CaptureSceneWavePass(device, 0, &diffuse, WAVE_PASS, plateDiffuse);
+        CaptureSceneWavePass(device, 0, &polished, WAVE_PASS, platePolished);
+    }
+    REQUIRE(plateDiffuse.GetSize() == unpolarizedDiffuse.GetSize());
+    REQUIRE(platePolished.GetSize() == crossedPolished.GetSize());
+    float64 crossedPolishedSum = 0;
+    float64 platePolishedSum = 0;
+    for (usize index = 0; index < unpolarizedDiffuse.GetSize(); ++index)
+    {
+        const float64 unpolarized = static_cast<float64>(SumChannels(unpolarizedDiffuse[index]));
+        const float64 plate = static_cast<float64>(SumChannels(plateDiffuse[index]));
+        CAPTURE(index, unpolarized, plate);
+        REQUIRE(unpolarized > 0);
+        CHECK(math::Abs(plate - DIFFUSE_RATIO * unpolarized) <= RATIO_TOLERANCE * unpolarized);
+        crossedPolishedSum += static_cast<float64>(SumChannels(crossedPolished[index]));
+        platePolishedSum += static_cast<float64>(SumChannels(platePolished[index]));
+    }
+    CAPTURE(crossedPolishedSum, platePolishedSum);
+    REQUIRE(crossedPolishedSum > 0);
+    CHECK(platePolishedSum > MINIMUM_POLISHED_GAIN * crossedPolishedSum);
 }
 
 TEST_CASE("Scene wave graph blocks an opaque screen from the current World", "[renderer][gpu][wave-tracing][graph]")

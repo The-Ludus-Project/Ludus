@@ -4067,6 +4067,18 @@ PathSample TracePath(uint pixel, uint sample)
                                                      GetPolarizerWord(LUDUS_REFERENCE_POLARIZATION_ELLIPTICITY_WORD).x);
         else
             path.Polarization = MakeWaveSensorPolarization(-ray.DirectionWorld, analyzer.xyz, false);
+        // The birefringent plate between the scene and the analyzer (reference_path.cpp).
+        float4 plateNormal = GetPolarizerWord(LUDUS_REFERENCE_POLARIZATION_PLATE_NORMAL_WORD);
+        if (plateNormal.w > 0)
+        {
+            float4 plateAxis = GetPolarizerWord(LUDUS_REFERENCE_POLARIZATION_PLATE_AXIS_WORD);
+            float4 plateIndices = GetPolarizerWord(LUDUS_REFERENCE_POLARIZATION_PLATE_INDEX_WORD);
+            ApplyWaveBirefringentPlate(path.Polarization,
+                                       plateNormal.xyz,
+                                       plateAxis.xyz,
+                                       plateIndices.xy,
+                                       2 * PI * plateAxis.w / GetOpticalWavelengthWorld(path));
+        }
     }
 #endif
     uint lights = GetLightCount();

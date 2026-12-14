@@ -1636,7 +1636,18 @@ Status GltfReader::loadPrimitive(JsonValue primitive) noexcept
     }
     if (mode != MODE_TRIANGLES && mode != MODE_TRIANGLE_STRIP && mode != MODE_TRIANGLE_FAN)
     {
-        warn(codes::PRIMITIVE_SKIPPED, "point and line primitives skipped");
+        if (mode < MODE_TRIANGLES)
+        {
+            warn(codes::PRIMITIVE_SKIPPED,
+                 "glTF point or line primitive skipped. To keep its shape, create mesh faces in the source tool "
+                 "and re-export the mesh.");
+        }
+        else
+        {
+            warn(codes::PRIMITIVE_SKIPPED,
+                 "Skipped glTF geometry with an unknown primitive mode. Validate the file and re-export the "
+                 "mesh as triangles.");
+        }
         return Status::Ok;
     }
     if (primitive.Get("targets").Valid() == true)
@@ -2432,7 +2443,8 @@ Status ReadScene(std::span<const uint8> entryBytes,
                            codes::LIMIT_EXCEEDED,
                            entryName,
                            0,
-                           "the glTF scene places no triangle meshes");
+                           "the glTF scene places no triangle meshes. Check the buffer files and export a mesh with "
+                           "triangle faces in the active scene.");
     }
     if (status == Status::Ok && inoutLog.HasErrors() == true)
     {

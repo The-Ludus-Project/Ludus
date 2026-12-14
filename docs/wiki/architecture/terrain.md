@@ -11,6 +11,10 @@ provides a reading path.
 
 | Your task | Read |
 | --- | --- |
+| Connect a landscape to settlements, wildlife and a playable route | [World-building workflow](../../architecture/world-building.md) |
+| Plan a playable landscape from an empty project | [Outdoor World creation and qualification](../../architecture/open-world.md) |
+| Generate biomes, water and dressing while protecting artist edits | [Environment generation](../../architecture/environment-generation.md) |
+| Coordinate loading, collision and distant representations | [World partition](../../architecture/world-partition.md) |
 | Cook tiles from height fields, query the surface or export meshes | [Canonical tiled terrain](../../modules/content/terrain.md#canonical-tiled-terrain) |
 | Draw a cooked terrain revision with palette materials | [Static terrain rendering](../../modules/graphics/terrain.md) |
 | Choose the terrain representation and integration boundaries | [Terrain systems architecture](../../architecture/terrain.md) |
@@ -20,6 +24,7 @@ provides a reading path.
 | Plan foliage placement, rendering and World authoring | [Terrain foliage architecture](../../architecture/foliage.md) |
 | Assess which Gems articles changed the design and which were deferred | [Gems and research review](../../architecture/terrain-gems-review.md) |
 | Plan research after the baseline is implemented and validated | [Post-baseline research queue](../../architecture/terrain-gems-review.md#post-baseline-research-queue) |
+| Decide whether a massive World needs curved terrain | [Planetary accuracy and qualification](../../architecture/planetary-terrain.md) |
 | Plan delivery and performance acceptance | [Terrain delivery gates](../../architecture/terrain.md#performance-and-delivery-gates) and [generation validation](../../architecture/terrain-generation.md#validation-and-delivery) |
 
 For existing engine integration, continue with [platform and rendering](rendering.md),

@@ -13609,11 +13609,16 @@ that recompile the graph.
 | `WT_LIGHT_POLARIZER` | `HasOpticalLightPolarizer` | Put an ideal polarizer in front of every light |
 | `WT_LIGHT_POLARIZER_DEGREES` | `OpticalLightPolarizerAxisWorld` | Light polarizer axis: degrees from world +X towards +Y, or a world axis |
 | `WT_LIGHT_POLARIZER_ELLIPTICITY_DEGREES` | `OpticalLightPolarizerEllipticity` (radians) | `0` linear, `45` right-circular, `-45` left-circular light |
+| `WT_PLATE` | `HasOpticalPlate` | Put a [birefringent plate](#birefringent-plate) between the scene and the camera's analyzer |
+| `WT_PLATE_ORDINARY_INDEX`, `WT_PLATE_EXTRAORDINARY_INDEX` | `OpticalPlateOrdinaryIndex`, `OpticalPlateExtraordinaryIndex` | The plate's ordinary and extraordinary refractive indices |
+| `WT_PLATE_THICKNESS_MICROMETERS` | `OpticalPlateThicknessWorld` | Plate thickness, on the scale of the optical wavelength |
+| `WT_PLATE_AXIS_DEGREES`, `WT_PLATE_AXIS_TILT_DEGREES` | `OpticalPlateAxisWorld` | Optic axis: degrees from the image's right towards its up and tilt towards the view axis, or a world axis |
 
-A reference capture rejects a polarizer without `Polarimetric`, `Polarimetric`
-without an optical wavelength, an axis that is zero or not finite, and an
-ellipticity outside `[-pi/4, pi/4]` or not finite. The ellipticity settings
-default to `0`, the linear polarizers of issue #2282; see
+A reference capture rejects a polarizer or plate without `Polarimetric`,
+`Polarimetric` without an optical wavelength, an axis or plate normal that is
+zero or not finite, an ellipticity outside `[-pi/4, pi/4]` or not finite, a
+plate index below one and a negative or nonfinite thickness. The ellipticity
+settings default to `0`, the linear polarizers of issue #2282; see
 [Circular and elliptical polarization](#circular-and-elliptical-polarization).
 
 #### Representation
@@ -13909,6 +13914,115 @@ The sources remain fully polarized behind ideal polarizers. Partially polarized
 emission and a sensor with a polarization-dependent response are still not
 available.
 
+#### Birefringent plate
+
+`WT_PLATE` `1` (or a reference capture's `HasOpticalPlate`) puts a uniform plate of
+a uniaxial crystal between the scene and the camera's analyzer, as in Shlomi
+Steinberg's
+[Analytic Spectral Integration of Birefringence-Induced Iridescence](https://ssteinberg.xyz/analytic_spectral_integration_of_birefringence_induced_iridescence.pdf),
+Computer Graphics Forum 38(4) (EGSR 2019). Between crossed polarizers it shows the
+interference colours of a polariscope. Every camera ray crosses the plate at its own
+incidence, so a perspective camera sees the plate's conoscopic figure. In the
+template the plate's normal is the view axis and its optic axis is set in degrees
+from the image's right towards its up, tilted towards the view axis; a reference
+capture gives the normal and the optic axis as world vectors.
+
+The plate is an ideal linear retarder. Light travelling along `P` through a plate of
+normal `N`, optic axis `A`, ordinary index `n_o`, extraordinary index `n_e` and
+thickness `d` splits into its two normal modes. The ordinary eigenpolarization is
+across `P` and `A`, `e_o = normalize(P × A)`, and the extraordinary one is
+`P × e_o`. The tangential part `t = P - (P·N')N'` of the direction (with `N'` the
+normal facing along `P`) is conserved, and the modes' normal wave-vector components,
+in units of the vacuum wavenumber `k`, are
+
+- `q_o = sqrt(n_o^2 - |t|^2)`;
+- `q_e = (sqrt(n_o^2 [(n_e^2 - |t|^2)(n_o^2 + Δ a^2) - Δ s^2]) - Δ a s) / (n_o^2 + Δ a^2)`,
+  with `Δ = n_e^2 - n_o^2`, `a = A·N'` and `s = A·t`. This is the positive root of
+  the uniaxial dispersion relation; the paper's Eq. (2) is its special case of an
+  axis in the plane of incidence.
+
+The retardance is the phase difference of the two order-0 paths at a common exit
+point, `δ = k d (q_e - q_o)`, the optical path difference of the paper's Eq. (24).
+In the eigenframe the plate's normalized Mueller matrix is `(1, 0, cos δ, sin δ)`,
+and the camera path's covector rotates into it and back like any event. The helpers
+are `ComputeWavePlateRetardance` and `ApplyWaveBirefringentPlate` in
+`wave_polarization.slang`, with binary32 twins in `wave_polarization.cpp`.
+
+The plate is evaluated at each path's own wavelength, so `WT_SPECTRUM` `1` (or
+`ReferenceOpticalSpectrum::Visible`) integrates its interference colour by sampling
+wavelengths. Its thickness is on the scale of the optical wavelength: micrometres
+of light whose 550 nm wavelength is `WT_WAVELENGTH_NANOMETERS`, or world metres of
+a reference capture's `OpticalWavelengthWorld`.
+
+The model keeps the following approximations, as the paper's control does or
+beyond it:
+
+- Only the two order-0 paths interfere. Internal reflections inside the plate, the
+  higher orders of the paper's Eq. (26), are omitted.
+- The faces transmit fully: there is no Fresnel loss or polarization at the faces.
+- The eigenpolarizations are those of the outside direction `P`, not of the
+  refracted ordinary and extraordinary rays.
+- The indices do not disperse. The paper makes the same assumption.
+- The plate's lateral walk-off is omitted: both modes leave at the same point.
+
+**Analytic control.** The paper integrates a band's response to the plate in
+closed form instead of sampling wavelengths. `birefringent_plate_reference.h`
+evaluates that integral analytically for detector functions that are sums of
+piecewise Gaussian lobes: the CIE 1931 functions of the spectral camera (Wyman,
+Sloan and Shirley's fit) and single Gaussian bands. Unpolarized white light passes a
+polarizer at 0 degrees, the plate and an analyzer at `θ`. The Jones intensity is
+`C + S cos(2π Γ / λ)`, where `Γ = d (q_e - q_o)` is the optical path difference. On
+each half lobe of a band, the phase `2π Γ / λ` is expanded to fourth order about the
+lobe's mean. The quadratic part is integrated exactly with the Faddeeva function, and
+the cubic and quartic parts with half-line Gaussian moments.
+`wave_birefringent_plate_tests.cpp` compares the result with dense Simpson
+quadrature of the Jones intensity itself (0.1 nm steps, 250 to 1050 nm). The
+comparison covers six plates (equal indices, then quartz from 2 µm to 1 mm,
+`Γ` up to about 9 µm), optic axes at 0, 22.5, 45 and 67.5 degrees tilted by 15
+degrees, oblique light, and parallel, crossed and 30-degree analyzers:
+
+| Detector | Largest difference, relative to the band's unpolarized integral |
+| --- | --- |
+| CIE x | `2.8e-6` |
+| CIE y | `7.1e-6` |
+| CIE z | `3.2e-5` |
+| Gaussian, 450 nm, deviation 10 nm | `2.2e-7` |
+| Gaussian, 550 nm, deviation 40 nm | `1.0e-5` |
+| Gaussian, 650 nm, deviation 25 nm | `1.4e-6` |
+
+The test fails above `5e-4`. Equal indices give zero optical path difference, where
+the analytic integral is the band's total. On an Apple M5, a band integral costs
+about 8 µs analytically and 3.5 ms by the dense quadrature, in a debug build. The
+paper ignores dispersion as these references do, so both integrate the same
+spectrum.
+
+**Evidence for the birefringent plate.** On an Apple M5 with Metal:
+
+- `wave_birefringent_plate_tests.cpp` (`[birefringent-plate]`, CPU) checks the
+  retardance against the bisected normal modes of quartz, calcite and equal indices
+  over oblique directions and tilted axes (within `2e-6` of `q_e - q_o`), the binary32
+  polariscope against Jones vectors over axes, parallel, crossed and rotated
+  analyzers and half-wave plates (within `2e-5`), the measurement's independence
+  of the covector's frame, and the analytic control above.
+- `reference_compute_tests.cpp` renders the plate in reference captures on the CPU
+  oracle and the GPU. Monochromatic captures keep the Jones fraction of the scalar
+  capture within `5e-5` per pixel for a calcite half-wave plate between crossed
+  polarizers, the same plate without an analyzer, equal indices, and tilted quartz
+  plates with tilted axes and a 60-degree analyzer. A Visible capture of a 20 µm
+  quartz plate between crossed polarizers matches between CPU and GPU within
+  `1e-4` per pixel, and both images converge to the sensor-weighted spectral
+  integral of the polariscope within four standard errors.
+- `wave_scene_graph_tests.cpp` cooks the template between crossed polarizers with a
+  1 mm quartz plate at 45 degrees. A diffuse receiver still measures a quarter of the
+  shipped cook at every pixel, and a polished metal passes more than twice what the
+  crossed polarizers alone pass.
+- With `WT_PLATE` `1`, the largest per-program SPIR-V kernel, multiple-edge UTD with
+  bidirectional connections and wave-aware light points between both polarizers,
+  grows from 1,736,720 to 1,744,968 bytes, within the 2 MiB limit.
+  `WT_PLATE` `0` compiles the plate away. The plate adds no out-of-line helper, and
+  "Scene wave graph repeats its wave and closure-program exports bit for bit"
+  passed 60 of 60 runs on Metal with it.
+
 #### Connection operators and polarization
 
 The polarization factor multiplies a connection's scalar transmission. Each operator
@@ -14045,12 +14159,13 @@ and the sweep covers the receiver and light-vertex events around them.
   optical captures relay poorly ([Smooth conductors](#smooth-conductors)). Other
   smooth reflectors, such as a coated or metallic-roughness material at its
   roughness floor, stay GGX lobes.
-- Birefringent media, such as the retarder plate of Steinberg's EGSR 2019 control,
-  are not modelled; every medium is isotropic.
+- Scene media are isotropic. The only anisotropic dielectric is the
+  [birefringent plate](#birefringent-plate) in front of the camera; a birefringent
+  scene material is not available.
 - Partially polarized or coherent sources and a sensor with a polarization-dependent
   response are not available. Polarizers and analyzers are ideal, linear or
-  elliptical (issue #2957), and the only retarder is the analyzer's ideal
-  quarter-wave plate.
+  elliptical (issue #2957). The retarders are the analyzer's ideal quarter-wave
+  plate and the birefringent plate.
 - Subsurface scattering does not combine with optical captures; skin materials are
   rejected as before. No optical capture has a scattering medium. The Rayleigh and
   depolarizing [phase matrices of volume events](#phase-matrices-of-volume-events)
