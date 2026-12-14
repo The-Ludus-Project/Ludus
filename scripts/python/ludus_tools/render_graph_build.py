@@ -1021,6 +1021,47 @@ def stage_shader_sources(source, closure, snapshot, overrides, where):
     return compiled
 
 
+# Staged sources described after a compiler failure; the first few named in its output are enough to
+# tell which copy of a file the compiler read.
+MAX_STAGED_SOURCE_REPORTS = 4
+# Hexadecimal digits of each SHA-256 shown in a staged source report.
+STAGED_SOURCE_HASH_DIGITS = 16
+
+
+def describe_staged_sources(output, compiled, source, snapshot):
+    """Describe the staged sources a failed compiler output names, for diagnosing nondeterministic failures.
+
+    Each line compares three copies of one file by size and SHA-256 prefix: the bytes this build captured
+    in its snapshot, the staged copy the compiler was given (read back after the failure) and the file
+    the snapshot was captured from (an engine helper or an authored source). A copy that differs from the
+    snapshot shows where the compiler's input diverged from the sources (issue 3548). Lines carry only
+    package-relative paths. Reading a copy never raises; an unreadable copy is reported as such.
+    """
+    def summary(data):
+        return f'{len(data)} bytes, sha256 {hashlib.sha256(data).hexdigest()[:STAGED_SOURCE_HASH_DIGITS]}'
+
+    def compare(read_copy, expected):
+        try:
+            data = read_copy()
+        except (OSError, ToolingError):
+            return 'unreadable'
+        return 'same' if data == expected else 'differs: ' + summary(data)
+
+    named = sorted((output.find(relative), relative) for relative in compiled if relative in output)
+    lines = []
+    for _, relative in named[:MAX_STAGED_SOURCE_REPORTS]:
+        expected = compiled[relative]
+        if relative in snapshot.generated:
+            origin = 'generated'
+        elif relative in snapshot.external:
+            origin = compare(snapshot.external[relative].read_bytes, expected)
+        else:
+            origin = compare(lambda: snapshot.path(relative).read_bytes(), expected)
+        lines.append(f'staged {relative}: snapshot {summary(expected)}; '
+                     f'compiler copy {compare((source / relative).read_bytes, expected)}; origin {origin}')
+    return lines
+
+
 def compile_program(program, schemas, closure, snapshot, work, helper, tools, target, cancel, worker_socket=None, worker_identity=None,
                     line_map=False):
     """Compile only captured sources; reject any untracked compiler dependency.
@@ -1069,6 +1110,7 @@ def compile_program(program, schemas, closure, snapshot, work, helper, tools, ta
         if error.code == 'RenderGraphBuildShader':
             output = error.message.removeprefix('shader helper: ')
             error.diagnostics = map_shader_diagnostics(output, program, target, closure, compiled)
+            error.staged_sources = describe_staged_sources(output, compiled, source, snapshot)
             reflection = work / 'artifact' / 'reflection.json'
             duplicate = sampled_resources.DUPLICATE_BINDING.search(output)
             if (duplicate is not None and target == 'spirv' and program.get('sampled_texture_count') and
