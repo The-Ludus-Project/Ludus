@@ -53,6 +53,19 @@ bool HasCode(const DiagnosticLog& log, std::string_view code)
     return log.CountOccurrences(code) != 0;
 }
 
+bool HasSkippedPrimitiveMessage(const DiagnosticLog& log, std::string_view text)
+{
+    for (const Diagnostic& diagnostic : log.GetEntries())
+    {
+        if (diagnostic.Code.GetView() == codes::PRIMITIVE_SKIPPED &&
+            diagnostic.Message.GetView().find(text) != std::string_view::npos)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 /// A minimal valid asset: one triangle from a base64 buffer, with optional extra
 /// top-level members and replacement mesh/accessor JSON.
 std::string
@@ -78,6 +91,48 @@ float64 GetDeterminant(const ludus::foundation::math::Matrix4d& matrix)
     return ComputeLinearDeterminant(matrix);
 }
 } // namespace
+
+TEST_CASE("glTF import explains skipped points and lines without changing triangle geometry", "[scene_cook][gltf]")
+{
+    constexpr std::string_view REPAIR = "create mesh faces";
+    ScratchDirectory scratch;
+    const std::string entry = scratch.GetPath("points.gltf");
+    WriteFile(entry, MakeTriangle({}, {}, R"(,"mode":0)"));
+    for (const bool isDryRun : {true, false})
+    {
+        CAPTURE(isDryRun);
+        BestEffortOptions options;
+        options.IsDryRun = isDryRun;
+        BestEffortResult result;
+        CookError error;
+        REQUIRE(ImportGltfBestEffort(entry, options, result, error) == false);
+        CHECK(error.Message.View().find("export a mesh with triangle faces") != std::string_view::npos);
+        CHECK(result.Bundle.IsEmpty() == true);
+        REQUIRE(result.Report.IsEmpty() == false);
+        const std::string_view report(reinterpret_cast<const char*>(result.Report.GetData()), result.Report.GetSize());
+        CHECK(report.find(codes::PRIMITIVE_SKIPPED) != std::string_view::npos);
+        CHECK(report.find(REPAIR) != std::string_view::npos);
+    }
+
+    SceneIr mixed;
+    DiagnosticLog log;
+    REQUIRE(ReadGltf(MakeTriangle({}, {}, R"(},{"attributes":{"POSITION":0},"mode":3)"), mixed, log) == Status::Ok);
+    CHECK(mixed.Shapes.GetSize() == 1);
+    REQUIRE(log.CountOccurrences(codes::PRIMITIVE_SKIPPED) == 1);
+    CHECK(HasSkippedPrimitiveMessage(log, REPAIR) == true);
+
+    SceneIr unknown;
+    DiagnosticLog unknownLog;
+    CHECK(ReadGltf(MakeTriangle({}, {}, R"(,"mode":7)"), unknown, unknownLog) == Status::Invalid);
+    REQUIRE(unknownLog.CountOccurrences(codes::PRIMITIVE_SKIPPED) == 1);
+    CHECK(HasSkippedPrimitiveMessage(unknownLog, "unknown primitive mode") == true);
+
+    WriteFile(entry, MakeTriangle());
+    BestEffortResult repaired;
+    CookError repairError;
+    REQUIRE(ImportGltfBestEffort(entry, {}, repaired, repairError) == true);
+    CHECK(repaired.Bundle.IsEmpty() == false);
+}
 
 TEST_CASE("Explicit glTF environment retains latitude longitude HDR energy and provenance",
           "[scene_cook][gltf][environment]")

@@ -1301,10 +1301,10 @@ class BuildBudgetRunnerSpeedTests(unittest.TestCase):
         self.assertRegex(result, r"\[OK\] total frontend parsing: 490\.5 s, 23\d\.\d s normalized")
 
     def test_growth_at_baseline_speed_still_fails(self):
-        result = self.check(370.0, (111, 40, 25, 26))
+        result = self.check(430.0, (111, 40, 25, 26))
         self.assertTrue(result.startswith("FAILED"), result)
-        self.assertIn("[OVER] total frontend parsing: 370.0 s", result)
-        self.assertIn("measured) exceeds budget 360 s", result)
+        self.assertIn("[OVER] total frontend parsing: 430.0 s", result)
+        self.assertIn("measured) exceeds budget 415 s", result)
 
     def test_a_heavy_header_fails_after_normalization(self):
         result = self.check(240.0, (111, 40, 25, 26), header_ms=2400)

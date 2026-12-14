@@ -310,6 +310,9 @@ if(LUDUS_BUILD_TESTS)
             LUDUS_WORLD_FIXTURE_DIRECTORY="${game_host_world_fixture}")
         add_test(NAME ludus_game_host_world_tests COMMAND ludus_game_host_world_tests)
         set_tests_properties(ludus_game_host_world_tests PROPERTIES TIMEOUT 300 LABELS "unit;runtime;session;renderer")
+        # Jobs that build an explicit target list and then select tests by the session label (macOS ASan and
+        # UBSan) name ludus_game_host_session_tests; building it builds every session-labelled executable.
+        add_dependencies(ludus_game_host_session_tests ludus_game_host_world_tests)
 
         # ADR 0028 supervised Play traces: the game host process presents a reloadable World module
         # into a hosted window the test consumes like the Editor viewport. A draws white light (A),
@@ -363,6 +366,7 @@ if(LUDUS_BUILD_TESTS)
             add_test(NAME ludus_game_host_world_trace_tests COMMAND ludus_game_host_world_trace_tests)
             set_tests_properties(ludus_game_host_world_trace_tests PROPERTIES
                 TIMEOUT 300 RUN_SERIAL TRUE LABELS "runtime;session;reload;renderer;gpu;macos")
+            add_dependencies(ludus_game_host_session_tests ludus_game_host_world_trace_tests)
         endif()
     endif()
 

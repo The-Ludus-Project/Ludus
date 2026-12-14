@@ -38,6 +38,13 @@ preparation can still finish.
 
 ## Authored climate and resolved weather
 
+The proposed [landscape generator](environment-generation.md#order-of-evaluation)
+can supply initial presets and regional schedules. Store the accepted result
+as ordinary climate data so an author can refine it in the Environment tool.
+Feed long-term regional conditions into biome decisions. Runtime precipitation
+and wind affect presentation and simulation without invalidating the cooked
+placement set.
+
 **Climate** describes persistent regional conditions. A climate asset binds
 an ordered weather schedule, seasonal schedule selection and optional
 long-term temperature and moisture fields. Start with a default climate
@@ -92,6 +99,11 @@ addresses for replay and deduplication.
 
 ## Clocks, positions and wind
 
+The [seasonal comparison workflow](world-building.md#history-and-living-systems)
+uses a disposable preview clock and compatible accumulation state.
+Scrubbing a comparison must leave session time, authored historical events
+and the saved starting weather unchanged.
+
 Reuse the session's fixed ticks as the sole time authority for weather,
 wind accumulation and gameplay. Pause freezes progression and Step advances
 one tick. The same sample records the corresponding celestial instant. The
@@ -114,10 +126,12 @@ history cannot affect simulation outcomes.
 
 Use the World convention +X east, +Y up and −Z north for the Earth anchor.
 Atmosphere retains planet-relative radial height and binary64 intersections.
-A weather region declares a local frame and altitude reference. Cloud layers
-start as finite horizontal slabs in that frame, with explicit XZ bounds,
-base and top in metres, and a smooth footprint fade. A curved shell or
-orbital clouds require their own geometry and horizon acceptance. Evaluate
+A weather region declares a local frame and altitude reference. The control
+layer uses a bounded slab. The [weather deck](#weather-driven-cloud-layer)
+approximates curvature in its local frame. Neither changes terrain geometry.
+For a [planetary World](planetary-terrain.md#streaming-and-the-sky),
+check the approximation against the selected body and visible domain.
+Orbital clouds require their own geometry and horizon acceptance. Evaluate
 field addresses from stable World coordinates and use camera-relative
 positions for rendering. Preserve phase across origin rebases, motion and
 long sessions.

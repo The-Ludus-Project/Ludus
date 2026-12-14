@@ -49,6 +49,12 @@ A **First Person** template can make new projects playable on creation. It
 supplies a simple room, valid spawn and defaults through the same project setup.
 Offer it on each target as its editor-to-export workflow qualifies.
 
+For an outdoor starter, the proposed
+[landscape creation flow](open-world.md#creation-and-content) supplies
+the World and checks a safe spawn before handing control to this same
+player. It reuses the project's Starting World, controller and export
+settings.
+
 ## Editor interaction design
 
 ### First Play from an existing project

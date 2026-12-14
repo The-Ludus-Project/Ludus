@@ -2,9 +2,9 @@
 
 Status: proposed Ludus architecture, October 13, 2026. The initial draft used
 `ab49fe8`; integration boundaries were reconciled with `a8e041d`.
-The procedural modules and tools described here require implementation, except
-the headless scatter kernel of [P0](#p0-room-scoped-scatter) and its room-scoped
-integration in `apps/world_demo`. The
+See [P0 room scatter](#p0-room-scoped-scatter) and
+[P1 staged generation](#p1-staged-scatter-generation) for the implemented
+scope. Outdoor coordination remains proposed. The
 [Gems and research review](procedural-content-generation-gems-review.md) records
 consulted sources and the [research queue](procedural-content-generation-gems-review.md#conference-and-journal-research-plan)
 maps further reading to owners, delivery slices and acceptance evidence.
@@ -444,6 +444,11 @@ requirements. Validate cheap semantic failures before generating expensive meshe
 
 ## Environment terrain and ecology
 
+The [editable environment design](environment-generation.md) specifies
+the inputs and invalidation rules for this consumer. Its preset dialog,
+viewport tools, optional graph and headless build all use the recipe and
+override contracts above.
+
 ### Terrain and natural structures
 
 Consume the canonical surface and derived products defined by
@@ -460,6 +465,11 @@ settlement and vegetation consumers. Terrain edits can alter final drainage;
 downstream ecological decisions must depend on the final validated products,
 not an earlier intermediate field. Regional dependencies retain the terrain
 owner's boundary conditions and invalidation rules.
+
+The [regional authoring workflow](world-building.md#routes-and-settlements)
+connects routes to access points before resolving individual lots. Validate
+final entrances and crossings after terrain edits. Keep an unresolved
+connection visible even when the proposed centerline looks continuous.
 
 Road and settlement plans supply stable centerlines, junction ports, protected
 footprints and grading constraints to authored terrain layers. Regenerating or

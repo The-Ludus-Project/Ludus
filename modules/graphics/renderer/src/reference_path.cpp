@@ -3137,6 +3137,17 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
             job.Description.OpticalSpectrum == ReferenceOpticalSpectrum::Visible
                 ? SampleWavelengthNanometers(ReferenceRandom(job, path, LUDUS_REFERENCE_WAVELENGTH_DIMENSION))
                 : 0;
+        if (job.Description.HasOpticalPlate == true)
+        {
+            // The plate between the scene and the analyzer retards the light before the analyzer measures it.
+            ApplyWaveBirefringentPlate(
+                path.Polarization,
+                ReferenceNormalize(job.Description.OpticalPlateNormalWorld),
+                ReferenceNormalize(job.Description.OpticalPlateAxisWorld),
+                {job.Description.OpticalPlateOrdinaryIndex, job.Description.OpticalPlateExtraordinaryIndex},
+                static_cast<float32>(math::kTau * static_cast<float64>(job.Description.OpticalPlateThicknessWorld) /
+                                     GetOpticalWavelengthWorld(job, path)));
+        }
     }
     const usize lights = GetReferenceLightCount(job);
     if (hit.Hit == 0)

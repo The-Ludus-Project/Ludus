@@ -106,4 +106,9 @@ extern slang "renderer_reference_optical_bindings.slang"
     void ScatterWavePhasePolarization(inout WavePolarization inoutState,
                                       in float32x3 incidentWorld,
                                       in WavePhaseModel model);
+    void ApplyWaveBirefringentPlate(inout WavePolarization inoutState,
+                                    in float32x3 normalWorld,
+                                    in float32x3 opticAxisWorld,
+                                    in float32x2 indices,
+                                    in float32 wavenumberThickness);
 };

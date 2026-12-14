@@ -29,6 +29,14 @@
 //   lies along the propagation measures the average over its orientations; render-graph-authoring.md, "Frame and
 //   grazing singularities", records the sweep behind both (issue #2954).
 // The implementation is original; it uses neither paper's code.
+//
+// Thanks to Shlomi Steinberg, "Analytic Spectral Integration of Birefringence-Induced Iridescence", Computer Graphics
+// Forum 38(4) (EGSR 2019), Section 3, Eq. (2), and Section 4, Eq. (24),
+// https://ssteinberg.xyz/analytic_spectral_integration_of_birefringence_induced_iridescence.pdf : the normal modes of
+// the ordinary and extraordinary waves in a uniaxial plate, whose order-0 paths interfere with the phase difference of
+// their normal components (the paper's H_0, its most significant interference term). ApplyWaveBirefringentPlate keeps
+// only those order-0 paths and unit face transmission, as an ideal retarder; render-graph-authoring.md, "Birefringent
+// plate", declares the omitted internal reflections and Fresnel coefficients. It does not use the paper's code.
 namespace ludus::graphics::renderer::internal
 {
 namespace
@@ -332,6 +340,58 @@ void ScatterWavePolarization(WavePolarization& inoutState,
                            (mueller.W * covector.Z + mueller.Z * covector.W) * weight};
     inoutState.AxisWorld = NormalizeVector(math::Cross(perpendicularWorld, incidentWorld));
     inoutState.PropagationWorld = incidentWorld;
+}
+
+// NOLINTBEGIN(bugprone-easily-swappable-parameters): the direction, normal and axis mirror the Slang signature.
+float32 ComputeWavePlateRetardance(math::Vector3 propagationWorld,
+                                   math::Vector3 normalWorld,
+                                   math::Vector3 opticAxisWorld,
+                                   math::Vector2 indices,
+                                   float32 wavenumberThickness) noexcept
+// NOLINTEND(bugprone-easily-swappable-parameters)
+{
+    const float32 cosine = math::Dot(propagationWorld, normalWorld);
+    const math::Vector3 forwardWorld = cosine < 0 ? -normalWorld : normalWorld;
+    const math::Vector3 tangentialWorld = propagationWorld - forwardWorld * math::Dot(propagationWorld, forwardWorld);
+    const float32 tangentialSquared = math::Dot(tangentialWorld, tangentialWorld);
+    const float32 ordinaryPermittivity = indices.X * indices.X;
+    const float32 extraordinaryPermittivity = indices.Y * indices.Y;
+    const float32 anisotropy = extraordinaryPermittivity - ordinaryPermittivity;
+    const float32 axisNormal = math::Dot(opticAxisWorld, forwardWorld);
+    const float32 axisTangential = math::Dot(opticAxisWorld, tangentialWorld);
+    const float32 ordinary = math::Sqrt(math::Max(ordinaryPermittivity - tangentialSquared, 0.0f));
+    const float32 denominator = ordinaryPermittivity + anisotropy * axisNormal * axisNormal;
+    const float32 discriminant = ordinaryPermittivity * ((extraordinaryPermittivity - tangentialSquared) * denominator -
+                                                         anisotropy * axisTangential * axisTangential);
+    const float32 extraordinary =
+        (math::Sqrt(math::Max(discriminant, 0.0f)) - anisotropy * axisNormal * axisTangential) / denominator;
+    return wavenumberThickness * (extraordinary - ordinary);
+}
+
+void ApplyWaveBirefringentPlate(WavePolarization& inoutState,
+                                math::Vector3 normalWorld,
+                                math::Vector3 opticAxisWorld,
+                                math::Vector2 indices,
+                                float32 wavenumberThickness) noexcept
+{
+    const float32 retardance = ComputeWavePlateRetardance(inoutState.PropagationWorld,
+                                                          normalWorld,
+                                                          opticAxisWorld,
+                                                          indices,
+                                                          wavenumberThickness);
+    const math::Vector3 ordinaryWorld =
+        MakeWavePolarizationAxis(inoutState.PropagationWorld, math::Cross(inoutState.PropagationWorld, opticAxisWorld));
+    const math::Vector3 axisYWorld = math::Cross(inoutState.PropagationWorld, inoutState.AxisWorld);
+    const math::Vector4 covector =
+        RotateWaveStokesToAxis(inoutState.Covector,
+                               {math::Dot(ordinaryWorld, inoutState.AxisWorld), math::Dot(ordinaryWorld, axisYWorld)});
+    const float32 cosineRetardance = math::Cos(retardance);
+    const float32 sineRetardance = math::Sin(retardance);
+    inoutState.Covector = {covector.X,
+                           covector.Y,
+                           cosineRetardance * covector.Z - sineRetardance * covector.W,
+                           sineRetardance * covector.Z + cosineRetardance * covector.W};
+    inoutState.AxisWorld = ordinaryWorld;
 }
 
 float32 EvaluateWavePhase(WavePhaseModel model, float32 cosine) noexcept

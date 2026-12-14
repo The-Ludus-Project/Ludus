@@ -469,6 +469,11 @@ with tests. Do not promise arbitrary planet-scale physics. The serial
 [rigid world](physics-rigid.md#precision-and-units) keeps body motion state in
 `float64` until a narrower solver representation is measured.
 
+For the conditional [curved terrain profile](planetary-terrain.md#the-canonical-surface),
+Y-up applies within a bounded local frame. Transfer contact and motion
+state at a fixed tick boundary when that frame changes. This extension
+leaves planar gravity and ordinary terrain integration unchanged.
+
 One world has a fixed tick duration, initially 1/60 s as a tuning starting point.
 `Step` advances one tick, not a frame delta. The game owns accumulation, input
 sampling, catch-up limits, pause and interpolation. Local games may explicitly
