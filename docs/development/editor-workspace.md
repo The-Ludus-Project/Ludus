@@ -4335,7 +4335,7 @@ The following records the built-in preview implementation and its platform quali
 Native World documents now delegate to the [project graph workflow](render-graph-authoring.md#start-customizing-the-renderer),
 which states its static input profile and asynchronous readback limits. They do not expose
 the separate engine shading and reload controls below. Instead, the graph's output selector
-offers this producer's Albedo and debug views (Normal through Wireframe) after the graph's
+offers this producer's Albedo and debug views (including Opaque Wireframe) after the graph's
 own outputs; see
 [the World viewport output selector](render-graph-authoring.md#world-viewport-output-selector).
 Browser preview and standalone renderer tests retain that built-in producer.
@@ -4395,6 +4395,11 @@ per pixel so you can inspect it directly:
   always provide and Vulkan provides with the `fillModeNonSolid` feature.
   WebGPU has none, so the browser editor's GPU viewport reports that Wireframe
   is unavailable; its software viewport draws the same edges on the CPU.
+- **Opaque Wireframe — visible triangle edges only** draws light edges on black
+  faces. A nearer face hides the edges behind it, including edges of the same
+  mesh. Use this to inspect the visible triangulation of overlapping meshes.
+  The GPU uses filled triangles and a separate vertex per triangle corner, so
+  this view can use more memory than Wireframe on meshes with shared vertices.
 
 Scenes with authored lights use the same surface maps as Lit. Light count also
 uses Lit's clusters and shadows, so it is bounded by the same budget: 128 lights,

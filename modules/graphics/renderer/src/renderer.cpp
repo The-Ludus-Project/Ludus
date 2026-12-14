@@ -236,6 +236,7 @@ bool IsDebugDepthRangeValid(math::Vector2 range) noexcept
 }
 static_assert(static_cast<uint32>(MaterialDebugView::LightCount) == MATERIAL_DEBUG_VIEW_LIGHT_COUNT);
 static_assert(static_cast<uint32>(MaterialDebugView::Wireframe) == MATERIAL_DEBUG_VIEW_WIREFRAME);
+static_assert(static_cast<uint32>(MaterialDebugView::OpaqueWireframe) == MATERIAL_DEBUG_VIEW_OPAQUE_WIREFRAME);
 bool ValidColor(math::Vector4 color) noexcept
 {
     return math::IsFinite(color) && color.X >= 0 && color.X <= 1 && color.Y >= 0 && color.Y <= 1 && color.Z >= 0 &&
@@ -5383,7 +5384,7 @@ Status Renderer::createLitMaterial(MaterialProgram program,
     {
         return Status::InvalidDescription;
     }
-    if (static_cast<uint8>(description.DebugView) > static_cast<uint8>(MaterialDebugView::Wireframe))
+    if (static_cast<uint8>(description.DebugView) > static_cast<uint8>(MaterialDebugView::OpaqueWireframe))
     {
         return Status::InvalidDescription;
     }

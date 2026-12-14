@@ -7318,8 +7318,8 @@ at capture start. Use the saved linear `LUHDR01` for scene-radiance measurements
 See [Reference capture of the viewport](editor-workspace.md#reference-capture-of-the-viewport).
 
 After the graph's own outputs, the selector offers the editor's built-in debug views:
-**Debug: Albedo**, **Normal**, **Depth**, **Roughness**, **Metallic**, **UV**, **Light count**
-and **Wireframe**. These work with every graph, including ones that write no G-buffer, because
+**Debug: Albedo**, **Normal**, **Depth**, **Roughness**, **Metallic**, **UV**, **Light count**,
+**Wireframe** and **Opaque Wireframe**. These work with every graph, including ones that write no G-buffer, because
 they do not read graph attachments. Choosing one makes the viewport present its built-in raster
 renderer's frames of the same World extraction and live camera in that quantity, as ray path
 inspection does; selection and navigation keep working. They show the authored inputs as the

@@ -273,6 +273,9 @@ enum class MaterialDebugView : ludus::foundation::uint8
     /// Light grey brightening as the surface faces the camera. Draws triangle edges only when the material's
     /// program was prewarmed with rhi::RasterFillMode::Lines; a solid program fills triangles in that colour.
     Wireframe = MATERIAL_DEBUG_VIEW_WIREFRAME,
+    /// Draw light edges over dark, depth-writing faces. Use solid fill and supply (0,0), (1,0), (0,1)
+    /// per triangle in MeshDescription::BakeTexcoords in place of a lighting chart.
+    OpaqueWireframe = MATERIAL_DEBUG_VIEW_OPAQUE_WIREFRAME,
 };
 /// Immutable unlit base schema plus the L4 metallic/roughness lighting terms.
 struct LitMaterialDescription final

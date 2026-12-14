@@ -221,6 +221,8 @@ TEST_CASE("Viewport shading modes have unique keys, self-explaining labels and r
     CHECK(GetMaterialDebugView(PreviewShading::Wireframe) == renderer::MaterialDebugView::Wireframe);
     CHECK(GetPreviewShadingLabel(PreviewShading::Wireframe).contains(QStringLiteral("edges")) == true);
     CHECK(GetPreviewShadingName(PreviewShading::LightCount) == QStringLiteral("Light count"));
+    CHECK(GetMaterialDebugView(PreviewShading::OpaqueWireframe) == renderer::MaterialDebugView::OpaqueWireframe);
+    CHECK(GetPreviewShadingName(PreviewShading::OpaqueWireframe) == QStringLiteral("Opaque Wireframe"));
     CHECK(GetPreviewShadingName(PreviewShading::Wireframe) == QStringLiteral("Wireframe"));
     for (usize i = 0; i < PREVIEW_SHADING_COUNT; ++i)
     {
@@ -1029,6 +1031,11 @@ TEST_CASE("Wireframe draws only triangle edges in the shared colour on the GPU",
     const QImage albedo = CaptureShading(preview, PreviewShading::Albedo);
     INFO(preview.Status().toStdString());
     REQUIRE(albedo.isNull() == false);
+    const QImage opaque = CaptureShading(preview, PreviewShading::OpaqueWireframe);
+    REQUIRE(opaque.isNull() == false);
+    CHECK(CountLightPixels(opaque) > 0);
+    CHECK(CountLightPixels(opaque) * 3 < CountLightPixels(albedo));
+    CheckWireframeHue(FindBrightestPixel(opaque));
     if (capabilities.HasLineFill == false)
     {
         preview.SetShading(PreviewShading::Wireframe);
@@ -1045,6 +1052,7 @@ TEST_CASE("Wireframe draws only triangle edges in the shared colour on the GPU",
     if (shotDirectory.isEmpty() == false)
     {
         CHECK(albedo.save(QStringLiteral("%1/wireframe-albedo.png").arg(shotDirectory)) == true);
+        CHECK(opaque.save(QStringLiteral("%1/opaque-wireframe.png").arg(shotDirectory)) == true);
         CHECK(wireframe.save(QStringLiteral("%1/wireframe.png").arg(shotDirectory)) == true);
     }
     // The white triangle covers its interior; its wireframe only the three one-pixel edges. The world grid and
@@ -1059,6 +1067,38 @@ TEST_CASE("Wireframe draws only triangle edges in the shared colour on the GPU",
 #else
     SKIP("The GPU wireframe needs the native preview");
 #endif
+}
+
+TEST_CASE("Opaque Wireframe hides rear edges in either draw order and keeps shared edges",
+          "[editor][viewport][shading]")
+{
+    RenderScene scene = MakeTriangleScene();
+    renderer::ViewDescription view;
+    view.OrthographicCamera = true;
+    view.CameraForward = {0, 0, -1};
+    view.WorldToClip = math::Matrix4::Identity();
+    constexpr uint32 SIDE = WIREFRAME_FRAME_PIXELS;
+    const auto render = [&](PreviewShading mode) { return RenderSoftwareView(scene, view, SIDE, SIDE, mode); };
+    PreviewMesh& front = scene.Meshes[0];
+    front.Positions = {{-.8F, -.8F, .75F}, {.8F, -.8F, .75F}, {.8F, .8F, .75F}, {-.8F, .8F, .75F}};
+    front.Indices = {0, 1, 2, 0, 2, 3};
+    const QImage visible = render(PreviewShading::OpaqueWireframe);
+    REQUIRE(visible.isNull() == false);
+    CHECK(IsLightPixel(visible.pixel(SIDE / 2, SIDE / 2)) == true);
+    CHECK(IsLightPixel(visible.pixel(SIDE / 2, SIDE / 4)) == false);
+    PreviewMesh rear;
+    rear.Positions = {{-.5F, -.5F, .25F}, {.5F, -.5F, .25F}, {0, .5F, .25F}};
+    rear.Indices = {0, 1, 2};
+    scene.Meshes.append(rear);
+    PreviewObject object;
+    object.Mesh = 1;
+    scene.Objects.append(object);
+    CHECK(render(PreviewShading::OpaqueWireframe) == visible);
+    scene.Objects.swapItemsAt(0, 1);
+    CHECK(render(PreviewShading::OpaqueWireframe) == visible);
+    CHECK(IsLightPixel(render(PreviewShading::Wireframe).pixel(SIDE / 2, SIDE / 4)) == true);
+    scene.Objects[0].Transform.Translation.X = .5F;
+    CHECK(CountLightPixels(render(PreviewShading::OpaqueWireframe)) > CountLightPixels(visible));
 }
 
 TEST_CASE("Software wireframe draws only triangle edges in the shared colour", "[editor][viewport][shading]")
