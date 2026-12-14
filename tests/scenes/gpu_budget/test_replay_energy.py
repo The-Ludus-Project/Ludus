@@ -89,6 +89,37 @@ class CaptureTests(unittest.TestCase):
             self.assertAlmostEqual(float(row[-1]), costs["half"] - costs["full"], places=9)
         return len(rows)
 
+    def check_stationary_pairs(self, root, config, result):
+        blocks = config["order"] + config["stop_only"]
+        rows = [line.split(" | ") for line in result.splitlines()
+                if " | stationary | " in line and " then " in line]
+        self.assertEqual({row[2] for row in rows}, {"full then half", "half then full"})
+        costs = {"full": [], "half": []}
+        for row in rows:
+            block = blocks[int(row[0]) - 1]
+            for name in block:
+                with gzip.open(root / name / "capture.json.gz", "rt") as stream:
+                    raw = json.load(stream)
+                idle = interval(raw["idle"], config["plan"]["uncertainty_ns"])
+                self.assertLess(idle["range_ns"][1], raw["events"][0][0])
+                start, end = raw["readings"]["stationary"]
+                seconds = (sum(end[:2]) - sum(start[:2])) / 2e9
+                self.assertAlmostEqual(seconds, 3, delta=.004)
+                counted = [event[1] for event in raw["events"]
+                           if sum(start[:2]) <= 2 * event[0] < sum(end[:2])]
+                self.assertEqual(counted, list(range(1021, 1201)))
+                costs[raw["setting"]].append((end[2] - start[2]) / 1e9)
+            delta = costs["half"][-1] - costs["full"][-1]
+            self.assertAlmostEqual(float(row[-1]), delta / 180, places=9)
+        means = [sum(samples) / len(rows) for samples in costs.values()]
+        spread = max(max(samples) - min(samples) for samples in costs.values())
+        threshold = spread + 2 * config["plan"]["error_j"]
+        summary = next(line for line in result.splitlines() if line.startswith("stationary full / half J/stop"))
+        self.assertIn(f"{means[0]:.7g} / {means[1]:.7g}", summary)
+        self.assertIn(f"threshold {threshold:.7g}", summary)
+        self.assertLessEqual(abs(means[1] - means[0]), threshold)
+        self.assertIn("Inconclusive", summary)
+
     def test_archived_reports_reproduce_from_raw_inputs(self):
         archive = EVIDENCE.with_name("apple-m5-energy.zip")
         with tempfile.TemporaryDirectory() as cache, ZipFile(archive) as evidence:
@@ -111,7 +142,8 @@ class CaptureTests(unittest.TestCase):
                     self.assertIn("6 | excluded | full then half", result)
                     self.assertIn("7 | excluded | half then full", result)
                     self.assertIn("authored has 1199/1200 GPU samples", result)
-                    self.assertNotIn("stationary full / half J/stop", result)
+                    self.assertIn("8 | excluded | full then half", result)
+                    self.check_stationary_pairs(root, config, result)
                 for block in config["order"] + config.get("stop_only", []):
                     for name in block:
                         with gzip.open(root / name / "capture.json.gz", "rt") as stream:
