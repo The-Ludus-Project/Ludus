@@ -13725,12 +13725,12 @@ event's value does.
 | `MakeWavePhaseMueller(model, cosine)` | The normalized `(1, b, c, d)` matrix in the scattering-plane frames; the identity for `Depolarizing`, which has no polarizing part |
 | `ScatterWavePhasePolarization(inout state, incident, model)` | Scatter the covector backward through a volume event at which light arriving along `incident` leaves along the state's propagation |
 
-The engine helpers are ready for volume events, but no wave transport has one yet.
-The reference capture's medium absorbs and does not scatter: homogeneous single
-scattering is issue #1395. Skin subsurface scattering is rejected for optical
-captures. Absorption scales both polarizations alike and keeps the covector. Issue
-#2958 tracks wiring the phase models into medium and subsurface events once those
-exist in the CPU oracle and the GPU reference.
+Reference captures apply these matrices at the single-scattering events of their
+homogeneous medium: see
+[Polarized medium scattering in optical captures](../architecture/renderer-systems.md#polarized-medium-scattering-in-optical-captures).
+The `wave-tracing` template has no volume events, and skin subsurface scattering is
+rejected for optical captures (issue #3525). Absorption scales both polarizations
+alike and keeps the covector.
 
 #### Smooth conductors
 
@@ -14052,9 +14052,9 @@ and the sweep covers the receiver and light-vertex events around them.
   elliptical (issue #2957), and the only retarder is the analyzer's ideal
   quarter-wave plate.
 - Subsurface scattering does not combine with optical captures; skin materials are
-  rejected as before. No optical capture has a scattering medium. The Rayleigh and
+  rejected as before (issue #3525). Reference captures apply the Rayleigh and
   depolarizing [phase matrices of volume events](#phase-matrices-of-volume-events)
-  wait for those events.
+  at medium events; the `wave-tracing` template has none.
 
 #### Evidence for polarimetric wave tracing
 

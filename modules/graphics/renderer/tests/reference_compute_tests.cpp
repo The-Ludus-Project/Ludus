@@ -8474,14 +8474,14 @@ struct MediumDevice final
     Session Gpu;
     bool HasGpu = false;
 };
-/// Start one device with a CPU-oracle session and, where compute storage exists, a GPU-compute session.
-bool StartMediumDevice(MediumDevice& outDevice)
+/// Start one device with a CPU-oracle session and, where compute storage exists, a GPU-compute session with `kernels`.
+bool StartMediumDevice(MediumDevice& outDevice, TraceKernels kernels = TraceKernels::Geometric)
 {
     if (StartComputeDevice(outDevice.Device, outDevice.Surface) == false)
     {
         return false;
     }
-    const S enabled = Prepare(outDevice.Device, rr::ReferenceTraversal::GpuCompute, outDevice.Gpu);
+    const S enabled = Prepare(outDevice.Device, rr::ReferenceTraversal::GpuCompute, outDevice.Gpu, false, kernels);
     REQUIRE((enabled == S::Ready || enabled == S::Unsupported));
     outDevice.HasGpu = enabled == S::Ready;
     if (outDevice.HasGpu == false)
@@ -8861,10 +8861,28 @@ TEST_CASE("Reference captures admit only closed bounded media on the supported t
         AppendMediumBox({-.5F, -.5F, -.5F}, {.5F, .5F, .5F}, many);
     }
     CHECK(begin(MakeMedium(many, {1, 1, 1})) == S::InvalidDescription);
-    // Wave connections have no medium transport and report it rather than ignoring the medium.
+    // Optical captures carry a medium for monochromatic camera subpaths with classical light sampling through the
+    // angular-spectrum operator; every other optical combination reports Unsupported rather than ignoring the medium.
     capture.OpticalWavelengthWorld = 5e-7F;
+    const S optical = begin(MakeMedium(box, {1, 1, 1}));
+    CHECK((optical == S::Ready || optical == S::Pending));
+    capture.OpticalConnection = rr::ReferenceOpticalConnection::UtdEdgeDiffraction;
     CHECK(begin(MakeMedium(box, {1, 1, 1})) == S::Unsupported);
+    capture.OpticalConnection = rr::ReferenceOpticalConnection::AngularSpectrum;
+    capture.OpticalSpectrum = rr::ReferenceOpticalSpectrum::Visible;
+    CHECK(begin(MakeMedium(box, {1, 1, 1})) == S::Unsupported);
+    capture.OpticalSpectrum = rr::ReferenceOpticalSpectrum::Monochromatic;
+    capture.OpticalPathSampling = rr::ReferenceOpticalPathSampling::Bidirectional;
+    CHECK(begin(MakeMedium(box, {1, 1, 1})) == S::Unsupported);
+    capture.OpticalPathSampling = rr::ReferenceOpticalPathSampling::CameraSubpaths;
+    capture.OpticalLightSampling = rr::ReferenceOpticalLightSampling::WaveTerms;
+    CHECK(begin(MakeMedium(box, {1, 1, 1})) == S::Unsupported);
+    capture.OpticalLightSampling = rr::ReferenceOpticalLightSampling::Classical;
     capture.OpticalWavelengthWorld = 0;
+    // A phase outside ReferenceMediumPhase is rejected.
+    rr::ReferenceMediumDescription unknownPhase = MakeMedium(box, {1, 1, 1});
+    unknownPhase.Phase = static_cast<rr::ReferenceMediumPhase>(2);
+    CHECK(begin(unknownPhase) == S::InvalidDescription);
     // Edge diffraction operators are optical connection operators: without a wavelength they are rejected, not
     // ignored.
     capture.OpticalConnection = rr::ReferenceOpticalConnection::UtdEdgeDiffraction;
@@ -11366,5 +11384,227 @@ TEST_CASE("Single-scattering error per GPU second baseline", "[.medium-baseline]
         WARN("samples " << samples << ": RMS relative error " << rmsRelative << ", " << seconds << " s, efficiency "
                         << 1 / (rmsRelative * rmsRelative * seconds));
         CHECK(rmsRelative > 0);
+    }
+}
+
+namespace
+{
+// --- Polarized medium scattering in optical captures (renderer-systems.md) ------------------------------------------
+constexpr float32 POLARIZED_MEDIUM_WAVELENGTH_WORLD = 5e-7F;
+/// 3 / (16 pi): Rayleigh's phase function per steradian is this times (1 + mu^2).
+constexpr float64 RAYLEIGH_PHASE_SCALE = 3 / (16 * math::kPi);
+/// Light from the camera side, `angle` from the slab normal in x, lights a slab event at depth z after z / cos(angle)
+/// inside; the camera ray leaves it after z. The light's propagation (sin, 0, cos) and the camera's (0, 0, -1) span the
+/// x-z scattering plane, at the cosine mu = -cos(angle) of the scattering angle.
+float64 IntegrateObliqueSlab(float64 angle, usize channel)
+{
+    const float64 rate = GetExtinction(channel) * (1 + 1 / math::Cos(angle));
+    return (1 - math::Exp(-rate * Widen(SCATTERING_SLAB_WORLD))) / rate;
+}
+/// The slab of the closed-form cases, with the given phase function.
+rr::ReferenceMediumDescription MakePolarizedSlab(const Array<math::Vector3>& corners, rr::ReferenceMediumPhase phase)
+{
+    rr::ReferenceMediumDescription medium = MakeScatteringMedium(corners, SCATTERING_COEFFICIENT);
+    medium.Phase = phase;
+    return medium;
+}
+void AppendScatteringSlab(Array<math::Vector3>& outCorners)
+{
+    AppendMediumBox({-SCATTERING_SLAB_HALF_EXTENT_WORLD, -SCATTERING_SLAB_HALF_EXTENT_WORLD, 0},
+                    {SCATTERING_SLAB_HALF_EXTENT_WORLD, SCATTERING_SLAB_HALF_EXTENT_WORLD, SCATTERING_SLAB_WORLD},
+                    outCorners);
+}
+} // namespace
+
+TEST_CASE("Rayleigh medium scattering matches its analytic phase function in RGB captures on CPU and GPU",
+          "[renderer][gpu][reference-compute][medium]")
+{
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    MediumDevice devices;
+    if (StartMediumDevice(devices) == false)
+    {
+        SKIP("No Metal adapter");
+    }
+    const QuadItem quad = MakeOutOfTheWayQuad();
+    BuildMediumScene(devices, &quad, 1);
+    Array<math::Vector3> corners;
+    AppendScatteringSlab(corners);
+    const rr::ReferenceMediumDescription medium = MakePolarizedSlab(corners, rr::ReferenceMediumPhase::Rayleigh);
+    rr::ReferenceCaptureDescription capture = MakeMediumCapture();
+    capture.MediumOrNull = &medium;
+    for (const float64 angle : {math::kPi / 6, math::kPi / 3})
+    {
+        CAPTURE(angle);
+        const rr::DirectLight light =
+            MakeScatteringLight({static_cast<float32>(math::Sin(angle)), 0, static_cast<float32>(math::Cos(angle))});
+        capture.Lights = &light;
+        capture.LightCount = 1;
+        const float64 mu = -math::Cos(angle);
+        CheckSingleScattering(devices, capture, [&](float64, float64, usize channel) {
+            return Widen(SCATTERING_LIGHT_INTENSITY) * GetChannel(SCATTERING_COEFFICIENT, channel) *
+                   RAYLEIGH_PHASE_SCALE * (1 + mu * mu) * IntegrateObliqueSlab(angle, channel);
+        });
+    }
+    // The phase is part of the declared integral.
+    rr::ReferenceCaptureInfo rayleighInfo;
+    Array<rr::ReferencePixel> pixels;
+    Capture(devices.Cpu, capture, devices.Surface, pixels, rayleighInfo);
+    const rr::ReferenceMediumDescription isotropic = MakePolarizedSlab(corners, rr::ReferenceMediumPhase::Isotropic);
+    capture.MediumOrNull = &isotropic;
+    rr::ReferenceCaptureInfo isotropicInfo;
+    Capture(devices.Cpu, capture, devices.Surface, pixels, isotropicInfo);
+    CHECK(rayleighInfo.SceneFingerprintLow != isotropicInfo.SceneFingerprintLow);
+}
+
+TEST_CASE("Rayleigh medium events polarize optical captures to the analytic degree of polarization on CPU and GPU",
+          "[renderer][gpu][reference-compute][medium][wave-polarization]")
+{
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    MediumDevice devices;
+    if (StartMediumDevice(devices, TraceKernels::WithOptical) == false)
+    {
+        SKIP("No Metal adapter");
+    }
+    // Thanks to Lord Rayleigh (J. W. Strutt), "On the light from the sky, its polarization and colour",
+    // Philosophical Magazine 41 (1871), pp. 107-120 and 274-279, and to Subrahmanyan Chandrasekhar, "Radiative
+    // Transfer" (1950), section 17, for the single-scattering intensities: unpolarized light scattered at angle theta
+    // leaves (3 / (16 pi)) across the scattering plane and (3 / (16 pi)) cos^2 theta within it, so its degree of
+    // polarization is sin^2 theta / (1 + cos^2 theta).
+    const QuadItem quad = MakeOutOfTheWayQuad();
+    BuildMediumScene(devices, &quad, 1);
+    Array<math::Vector3> corners;
+    AppendScatteringSlab(corners);
+    const rr::ReferenceMediumDescription medium = MakePolarizedSlab(corners, rr::ReferenceMediumPhase::Rayleigh);
+    rr::ReferenceCaptureDescription capture = MakeMediumCapture();
+    capture.MediumOrNull = &medium;
+    capture.OpticalWavelengthWorld = POLARIZED_MEDIUM_WAVELENGTH_WORLD;
+    capture.OpticalPolarization = rr::ReferenceOpticalPolarization::Polarimetric;
+    capture.HasOpticalAnalyzer = true;
+    // Both light paths enter the slab through its top face: z tan(angle) + 1 stays inside its half extent.
+    for (const float64 angle : {math::kPi / 6, math::kPi / 3})
+    {
+        CAPTURE(angle);
+        const rr::DirectLight light =
+            MakeScatteringLight({static_cast<float32>(math::Sin(angle)), 0, static_cast<float32>(math::Cos(angle))});
+        capture.Lights = &light;
+        capture.LightCount = 1;
+        const float64 mu = -math::Cos(angle);
+        // An analyzer across the x-z scattering plane passes the perpendicular share, one along x the parallel share.
+        for (const bool isAcross : {true, false})
+        {
+            CAPTURE(isAcross);
+            capture.OpticalAnalyzerAxisWorld = isAcross == true ? math::Vector3{0, 1, 0} : math::Vector3{1, 0, 0};
+            const float64 share = isAcross == true ? 1 : mu * mu;
+            CheckSingleScattering(devices, capture, [&](float64, float64, usize channel) {
+                return Widen(SCATTERING_LIGHT_INTENSITY) * GetChannel(SCATTERING_COEFFICIENT, channel) *
+                       RAYLEIGH_PHASE_SCALE * share * IntegrateObliqueSlab(angle, channel);
+            });
+        }
+        // The degree of polarization of each pixel's matched captures: both analyzers use the same samples, and every
+        // sample of a pixel scatters at the same angle, so the ratio is exact up to float32 rounding.
+        {
+            StaticArray<Array<rr::ReferencePixel>, 2> across;
+            StaticArray<Array<rr::ReferencePixel>, 2> along;
+            capture.TargetSamples = SCATTERING_SAMPLES;
+            capture.Seed = 1395;
+            capture.OpticalAnalyzerAxisWorld = {0, 1, 0};
+            CaptureMediumPair(devices, capture, across[0], across[1]);
+            capture.OpticalAnalyzerAxisWorld = {1, 0, 0};
+            CaptureMediumPair(devices, capture, along[0], along[1]);
+            const float64 expected = (1 - mu * mu) / (1 + mu * mu);
+            for (usize implementation = 0; implementation < (devices.HasGpu == true ? 2 : 1); ++implementation)
+            {
+                for (usize pixel = 0; pixel < across[implementation].GetSize(); ++pixel)
+                {
+                    const float64 perpendicular = GetChannel(across[implementation][pixel].Direct, 0);
+                    const float64 parallel = GetChannel(along[implementation][pixel].Direct, 0);
+                    constexpr float64 DEGREE_TOLERANCE = 1e-4;
+                    CAPTURE(implementation, pixel, perpendicular, parallel, expected);
+                    REQUIRE(perpendicular + parallel > 0);
+                    CHECK(math::Abs((perpendicular - parallel) / (perpendicular + parallel) - expected) <=
+                          DEGREE_TOLERANCE);
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("Depolarizing medium events leave polarimetric captures equal to scalar optical captures on CPU and GPU",
+          "[renderer][gpu][reference-compute][medium][wave-polarization]")
+{
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    MediumDevice devices;
+    if (StartMediumDevice(devices, TraceKernels::WithOptical) == false)
+    {
+        SKIP("No Metal adapter");
+    }
+    const QuadItem quad = MakeOutOfTheWayQuad();
+    BuildMediumScene(devices, &quad, 1);
+    Array<math::Vector3> corners;
+    AppendScatteringSlab(corners);
+    const rr::ReferenceMediumDescription medium = MakePolarizedSlab(corners, rr::ReferenceMediumPhase::Isotropic);
+    const float64 angle = math::kPi / 3;
+    const rr::DirectLight light =
+        MakeScatteringLight({static_cast<float32>(math::Sin(angle)), 0, static_cast<float32>(math::Cos(angle))});
+    rr::ReferenceCaptureDescription capture = MakeMediumCapture();
+    capture.MediumOrNull = &medium;
+    capture.Lights = &light;
+    capture.LightCount = 1;
+    capture.OpticalWavelengthWorld = POLARIZED_MEDIUM_WAVELENGTH_WORLD;
+    capture.TargetSamples = SCATTERING_SAMPLES;
+    // The scalar optical capture estimates the isotropic closed form.
+    CheckSingleScattering(devices, capture, [&](float64, float64, usize channel) {
+        return GetScatteredSource(channel) * IntegrateObliqueSlab(angle, channel);
+    });
+    Array<rr::ReferencePixel> scalarCpu;
+    Array<rr::ReferencePixel> scalarGpu;
+    CaptureMediumPair(devices, capture, scalarCpu, scalarGpu);
+    // A depolarizing event leaves the unpolarized measurement, so the polarimetric capture reproduces the scalar one
+    // bit for bit, and any analyzer passes exactly half of it.
+    capture.OpticalPolarization = rr::ReferenceOpticalPolarization::Polarimetric;
+    for (const bool hasAnalyzer : {false, true})
+    {
+        for (const math::Vector3 axis : {math::Vector3{1, 0, 0}, math::Vector3{0, 1, 0}})
+        {
+            CAPTURE(hasAnalyzer, axis.X);
+            capture.HasOpticalAnalyzer = hasAnalyzer;
+            capture.OpticalAnalyzerAxisWorld = axis;
+            Array<rr::ReferencePixel> cpu;
+            Array<rr::ReferencePixel> gpu;
+            CaptureMediumPair(devices, capture, cpu, gpu);
+            const float32 scale = hasAnalyzer == true ? .5F : 1;
+            const StaticArray<const Array<rr::ReferencePixel>*, 2> polarimetric{{&cpu, &gpu}};
+            const StaticArray<const Array<rr::ReferencePixel>*, 2> scalar{{&scalarCpu, &scalarGpu}};
+            for (usize implementation = 0; implementation < (devices.HasGpu == true ? 2 : 1); ++implementation)
+            {
+                for (usize pixel = 0; pixel < polarimetric[implementation]->GetSize(); ++pixel)
+                {
+                    CAPTURE(implementation, pixel);
+                    CHECK((*polarimetric[implementation])[pixel].Direct ==
+                          (*scalar[implementation])[pixel].Direct * scale);
+                }
+            }
+        }
     }
 }

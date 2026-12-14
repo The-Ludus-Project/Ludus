@@ -1777,6 +1777,19 @@ bool TraceProposal(inout PathSample inoutPath,
     if (IsWithinWorld(shadow.OriginWorld) == false)
         return false;
     CountQuery(inoutPath, true);
+    // The light endpoint's medium follows from the receiver's and the crossings between them.
+    uint inside = inoutPath.MediumInside;
+    float3 mediumTransmittance;
+    if (AttenuateMediumSegment(shadow.OriginWorld,
+                               shadow.DirectionWorld,
+                               shadow.MaximumDistanceWorld,
+                               false,
+                               inside,
+                               mediumTransmittance) == false)
+    {
+        MarkInvalid(inoutPath, depth, LUDUS_REFERENCE_FAILURE_INVALID_MEDIUM_CROSSING);
+        return false;
+    }
 #if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
     if (HasOpticalConnections() == true)
     {
@@ -1809,23 +1822,11 @@ bool TraceProposal(inout PathSample inoutPath,
             return false;
         }
         float waveTransmission = dot(field, field);
-        outTransmission = waveTransmission;
+        // A medium attenuates the connection along its straight segment.
+        outTransmission = mediumTransmittance * waveTransmission;
         return isfinite(waveTransmission) == true && waveTransmission >= 0;
     }
 #endif
-    // The light endpoint's medium follows from the receiver's and the crossings between them.
-    uint inside = inoutPath.MediumInside;
-    float3 mediumTransmittance;
-    if (AttenuateMediumSegment(shadow.OriginWorld,
-                               shadow.DirectionWorld,
-                               shadow.MaximumDistanceWorld,
-                               false,
-                               inside,
-                               mediumTransmittance) == false)
-    {
-        MarkInvalid(inoutPath, depth, LUDUS_REFERENCE_FAILURE_INVALID_MEDIUM_CROSSING);
-        return false;
-    }
     Hit blocker = TraceScene(shadow, true);
     if (blocker.HasExceededStack == true)
     {
@@ -3829,8 +3830,9 @@ float ComputeRelayedEmissionWeight(SubpathWeights weights,
 // --- Single scattering in a homogeneous medium -----------------------------------------------------------------
 // QueueMediumScattering in reference_path.cpp owns the declared estimator, its attribution and the same operation
 // order: one event per traced segment through the medium, uniform in distance over the span between its first and last
-// boundary crossing, an isotropic phase function and one light sample per light technique, never continued.
-static const float MEDIUM_ISOTROPIC_PHASE = 1 / (4 * PI);
+// boundary crossing, the medium's phase function (and, in a polarimetric capture, its Mueller matrix) and one light
+// sample per light technique, never continued.
+
 // Dimension `slot` of the medium scattering event on the segment that ends at the vertex of `depth`.
 uint GetMediumDimension(uint depth, uint slot)
 {
@@ -3840,6 +3842,9 @@ uint GetMediumDimension(uint depth, uint slot)
 // reference_path.cpp); false reports a failure, already marked.
 bool TraceMediumLight(inout PathSample inoutPath,
                       float3 positionWorld,
+                      float3 pathDirectionWorld,
+                      uint pixel,
+                      uint sample,
                       float3 weight,
                       ReferenceIncidentLight incident,
                       float lightProbability,
@@ -3853,7 +3858,18 @@ bool TraceMediumLight(inout PathSample inoutPath,
     }
     if (lightProbability <= 0 || HasPositiveComponent(incident.Radiance) == false)
         return true;
-    float3 contribution = weight * incident.Radiance / lightProbability;
+    // The light propagates along -DirectionWorld and leaves toward the camera along -pathDirectionWorld.
+    WavePhaseModel phaseModel = GetMediumPhaseModel();
+    float phase = EvaluateWavePhase(phaseModel, clamp(dot(incident.DirectionWorld, pathDirectionWorld), -1.0, 1.0));
+    float3 contribution = weight * incident.Radiance * (phase / lightProbability);
+#if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
+    if (IsPolarimetric() == true)
+    {
+        WavePolarization lit = inoutPath.Polarization;
+        ScatterWavePhasePolarization(lit, -incident.DirectionWorld, phaseModel);
+        contribution *= MeasureReferenceEmission(lit);
+    }
+#endif
     if (IsValidContribution(contribution) == false)
     {
         MarkInvalid(inoutPath, depth, LUDUS_REFERENCE_FAILURE_INVALID_DIRECT_CONTRIBUTION);
@@ -3901,6 +3917,53 @@ bool TraceMediumLight(inout PathSample inoutPath,
         return false;
     }
     CountQuery(inoutPath, true);
+#if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
+    if (HasOpticalConnections() == true)
+    {
+        // A volume event ends coherence as a rough vertex does: the light connects to the event optically, and the
+        // medium attenuates the connection along its straight segment (QueueMediumShadow).
+        float3 towardLightWorld = shadow.DirectionWorld;
+        if (incident.HasFiniteEndpoint == false)
+            towardLightWorld = SampleReferenceCoherenceDirection(
+                pixel,
+                sample,
+                towardLightWorld,
+                incident.CoherenceWidthWorld,
+                GetCoherenceDimension(depth, LUDUS_REFERENCE_COHERENCE_NEXT_EVENT_SLOT));
+        float2 field;
+        WaveQuery status =
+            EvaluateReferenceWaveConnection(incident.HasFiniteEndpoint,
+                                            shadow.OriginWorld + shadow.DirectionWorld * shadow.MaximumDistanceWorld,
+                                            shadow.OriginWorld,
+                                            towardLightWorld,
+                                            shadow.MaximumDistanceWorld,
+                                            GetOpticalWavelengthWorld(inoutPath),
+                                            GetWaveConnectionOperator(),
+                                            field);
+        if (status != WaveQuery::Ready)
+        {
+            if (status == WaveQuery::Invalid)
+                MarkInvalid(inoutPath, depth, LUDUS_REFERENCE_FAILURE_INVALID_SHADOW_SEGMENT);
+            else
+            {
+                inoutPath.Status |= LUDUS_REFERENCE_CAPACITY_FLAG;
+                MarkInvalid(inoutPath,
+                            depth,
+                            status == WaveQuery::Capacity ? LUDUS_REFERENCE_FAILURE_OPTICAL_REGION_CAPACITY
+                                                          : LUDUS_REFERENCE_FAILURE_OPTICAL_PROPAGATION_CAPACITY);
+            }
+            return false;
+        }
+        float waveTransmission = dot(field, field);
+        if (IsFiniteBits(waveTransmission) == false || waveTransmission < 0)
+        {
+            MarkInvalid(inoutPath, depth, LUDUS_REFERENCE_FAILURE_INVALID_DIRECT_CONTRIBUTION);
+            return false;
+        }
+        AddTransport(inoutPath, contribution * mediumTransmittance * waveTransmission, depth, false);
+        return true;
+    }
+#endif
     Hit blocker = TraceScene(shadow, true);
     if (blocker.HasExceededStack == true)
     {
@@ -3955,7 +4018,7 @@ bool TraceMediumScattering(inout PathSample inoutPath,
         return true; // The event fell between two pieces of the medium.
     float3 positionWorld = ray.OriginWorld + ray.DirectionWorld * eventWorld;
     // The uniform distance density is 1 / spanWorld.
-    float3 weight = throughput * transmittance * GetMediumScatteringPerWorld() * (MEDIUM_ISOTROPIC_PHASE * spanWorld);
+    float3 weight = throughput * transmittance * GetMediumScatteringPerWorld() * spanWorld;
     if (Tile.x != 0)
     {
         uint selected = 0;
@@ -3975,7 +4038,15 @@ bool TraceMediumScattering(inout PathSample inoutPath,
                                             GetMediumDimension(depth, LUDUS_REFERENCE_MEDIUM_DISK_FIRST_SLOT),
                                             selected,
                                             positionWorld);
-        if (TraceMediumLight(inoutPath, positionWorld, weight, directional, 1 / float(Tile.x), depth) == false)
+        if (TraceMediumLight(inoutPath,
+                             positionWorld,
+                             ray.DirectionWorld,
+                             pixel,
+                             sample,
+                             weight,
+                             directional,
+                             1 / float(Tile.x),
+                             depth) == false)
             return false;
     }
     uint lightCount = GetLightCount();
@@ -4008,6 +4079,9 @@ bool TraceMediumScattering(inout PathSample inoutPath,
         incident = SampleEnvironmentIncidentLightAt(first, second);
     return TraceMediumLight(inoutPath,
                             positionWorld,
+                            ray.DirectionWorld,
+                            pixel,
+                            sample,
                             weight,
                             incident,
                             EvaluateSampledLightProbability(choice, incident, positionWorld, lightCount),
