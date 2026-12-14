@@ -1,0 +1,22 @@
+Stanford Bunny, Dragon and Happy Buddha
+Stanford Computer Graphics Laboratory, The Stanford 3D Scanning Repository
+https://graphics.stanford.edu/data/3Dscanrep/
+
+These models are outside the Ludus MIT licence. Stanford allows research use
+and free redistribution with credit. Commercial use or inclusion in products
+for sale requires Stanford's permission. See the repository above for full
+terms, including publication, attribution and respectful use of the models.
+Keep this notice with the geometry.
+
+Source archives under https://graphics.stanford.edu/pub/3Dscanrep/
+and SHA-256 digests
+
+bunny.tar.gz (bunny/reconstruction/bun_zipper.ply)
+a5720bd96d158df403d153381b8411a727a1d73cff2f33dc9b212d6f75455b84
+dragon/dragon_recon.tar.gz (dragon_recon/dragon_vrip_res3.ply)
+74ac1d90989c9b1732edee82d57e9ce71452144cf4355f108d8c9c616d28d02f
+happy/happy_recon.tar.gz (happy_recon/happy_vrip_res3.ply)
+409cd294efbfd8244e15a382b95a9423f153b7776e736c9b09f19ec9d3c10ed0
+
+Ludus centred the reconstructed meshes, merged duplicate vertices, filtered
+duplicate and degenerate faces, and added materials, cameras and lights.

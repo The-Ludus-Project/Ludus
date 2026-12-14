@@ -183,6 +183,27 @@ JsonValue JsonValue::At(usize index) const noexcept
 {
     return {yyjson_arr_get(Val(*this), index)};
 }
+JsonArrayReader::JsonArrayReader(JsonValue array) noexcept
+    : mCurrent{yyjson_arr_get_first(Val(array))}, mRemaining(array.Count())
+{
+}
+
+JsonValue JsonArrayReader::ReadNext() noexcept
+{
+    if (mRemaining == 0)
+    {
+        return {};
+    }
+    const JsonValue current = mCurrent;
+    --mRemaining;
+    // As in yyjson_arr_foreach, advance only within the validated array.
+    if (mRemaining != 0)
+    {
+        mCurrent = {unsafe_yyjson_get_next(Val(current))};
+    }
+    return current;
+}
+
 usize JsonValue::Count() const noexcept
 {
     return yyjson_arr_size(Val(*this));
