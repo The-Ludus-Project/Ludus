@@ -252,9 +252,11 @@ TEST_CASE("Clear-sky resolve matches scene-linear quadrature for sky and opaque 
         const StaticArray<uint8, PIXEL_BYTES> nearPixels = fixture.Pixels;
         CHECK(nearPixels[covered] == original[covered]);
 
-        constexpr float32 DISTANCE_METRES = 5000;
+        // Exercise both the short daylight segment and the full quadrature against independent extinction.
+        const float32 distanceMetres = GENERATE(3000.0F, 5000.0F);
+        CAPTURE(distanceMetres);
         constexpr float32 FAR_PLANE_METRES = 10000;
-        camera.CameraPosition.Z = DISTANCE_METRES + fixture.Positions[0].Z;
+        camera.CameraPosition.Z = distanceMetres + fixture.Positions[0].Z;
         camera.WorldToClip.Columns[2].Z = -1 / FAR_PLANE_METRES;
         camera.WorldToClip.Columns[3].Z = camera.CameraPosition.Z / FAR_PLANE_METRES;
         REQUIRE(update() == rhi::RasterStatus::Ready);
@@ -264,14 +266,14 @@ TEST_CASE("Clear-sky resolve matches scene-linear quadrature for sky and opaque 
         {
             constexpr usize STEPS = 1024;
             constexpr float64 GROUND = 6360;
-            constexpr float64 STEP = static_cast<float64>(DISTANCE_METRES) / (1000 * STEPS);
+            const float64 stepKilometres = static_cast<float64>(distanceMetres) / (1000 * STEPS);
             float64 depth = 0;
             for (usize sample = 0; sample < STEPS; ++sample)
             {
-                const float64 distance = (static_cast<float64>(sample) + 0.5) * STEP;
+                const float64 distance = (static_cast<float64>(sample) + 0.5) * stepKilometres;
                 constexpr float64 RADIUS = GROUND + static_cast<float64>(CAMERA_HEIGHT_METRES) / 1000;
                 const float64 height = std::sqrt(RADIUS * RADIUS + distance * distance) - GROUND;
-                depth += ComputeEarthExtinction(height, channel) * STEP;
+                depth += ComputeEarthExtinction(height, channel) * stepKilometres;
             }
             CHECK(farPixels[covered + channel] < nearPixels[covered + channel]);
             CHECK(math::Abs(farPixels[covered + channel] - nearPixels[covered + channel] * std::exp(-depth)) <= 1.5);

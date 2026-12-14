@@ -2971,15 +2971,22 @@ locally averaged fraction of scattered radiance, using a black ground boundary.
 The sky-view integral adds this source to single scattering. Opaque materials
 use cosine quadrature for diffuse sky irradiance and a roughness-dependent GGX
 filter for specular sky radiance, both sampled from the observer's sky view.
-This replaces the authored environment contribution while the atmosphere is
+The GGX samples advance in order of decreasing projected cosine. The filter
+stops once that cosine reaches zero because all remaining weights are zero.
+The sky replaces the authored environment contribution while the atmosphere is
 active. The sky lighting table omits the solar disk, which is already represented
 by the linked direct light.
 
 The deferred resolve integrates extinction and in-scattering over the finite
-camera-to-surface segment, clipped to the shell or ground. It applies that
-result to lit surface radiance before exposure and tone mapping. The
-renderer-owned resolve reuses texture slots after the G-buffer pass and keeps
-the graph package interface intact. Transparent surfaces and other renderer
+camera-to-surface segment, clipped to the shell or ground. A short daylight
+ray can use fewer than the usual 16 midpoint samples. For segments up to
+4 km with solar zenith cosine at least 0.1 and no cloud shade, the shader
+bounds the change in altitude using radial travel and planetary curvature.
+It uses two samples within a quarter of the aerosol scale height and four
+within one scale height. Longer or steeper paths, low Sun and cloud shade
+retain 16 samples. The resolve applies the result to lit surface radiance
+before exposure and tone mapping. It reuses texture slots after the G-buffer
+pass and keeps the graph package interface intact. Transparent surfaces and other renderer
 profiles remain outside this integration. If the
 camera leaves the atmosphere shell, surfaces use the ordinary raster lighting.
 

@@ -153,6 +153,12 @@ float3 EvaluateAtmosphereSpecular(in float3 normalWorld,
     for (uint sampleIndex = 0; sampleIndex < ATMOSPHERE_ENVIRONMENT_SAMPLES; ++sampleIndex)
     {
         float quantile = (float(sampleIndex) + 0.5) / ATMOSPHERE_ENVIRONMENT_SAMPLES;
+        // The reflected cosine is 2 * halfCosine squared minus one. Once nonpositive, this
+        // and every later quantile have zero projected weight regardless of azimuth.
+        if (quantile * (1 + alphaSquared) >= 1)
+        {
+            break;
+        }
         float azimuth = float(sampleIndex) * ATMOSPHERE_ENVIRONMENT_GOLDEN_ANGLE;
         float halfCosine = sqrt((1 - quantile) / (1 + (alphaSquared - 1) * quantile));
         float3 halfWorld = OrientAtmosphereSample(reflectionWorld, halfCosine, azimuth);
@@ -344,6 +350,27 @@ float4 UpsampleSkyVisibility(int2 positionPixel, in float3 positionWorld, in flo
 }
 #endif
 
+// In daylight a short ray through nearly level clear air sees slowly varying density and sunlight.
+// Bound the altitude excursion by the radial displacement plus the curvature of a grazing ray.
+// Retain the full quadrature near the solar terminator, across cloud shade and for long or steep rays.
+uint GetAerialStepCount(float distanceKilometres, float zenithCosine, float solarZenithCosine, float cloudCover)
+{
+    const uint FULL_STEPS = 16;
+    const uint LOCAL_STEPS = 4;
+    const float MINIMUM_DAYLIGHT_COSINE = 0.1;
+    const float LOCAL_RANGE_KILOMETRES = 4;
+    if (cloudCover > 0 || solarZenithCosine < MINIMUM_DAYLIGHT_COSINE || distanceKilometres > LOCAL_RANGE_KILOMETRES)
+    {
+        return FULL_STEPS;
+    }
+    float excursion = distanceKilometres * (abs(zenithCosine) + distanceKilometres / (2 * GROUND_RADIUS));
+    if (excursion > AEROSOL_SCALE_HEIGHT)
+    {
+        return FULL_STEPS;
+    }
+    return excursion <= AEROSOL_SCALE_HEIGHT / LOCAL_STEPS ? 2 : LOCAL_STEPS;
+}
+
 // The clear-air view segment from the camera to positionWorld: its transmittance and the radiance it scatters toward
 // the camera. Outside the shell the segment is empty (transmittance one, nothing scattered).
 void IntegrateClearAtmosphereViewSegment(in float3 positionWorld,
@@ -352,7 +379,6 @@ void IntegrateClearAtmosphereViewSegment(in float3 positionWorld,
 {
     outTransmittance = float3(1);
     outInscattered = float3(0);
-    const uint AERIAL_STEPS = 16;
     float3 originWorld = deferredView.AtmosphereCameraWorld.xyz;
     float3 offsetWorld = positionWorld - originWorld;
     float distanceMetres = length(offsetWorld);
@@ -380,6 +406,7 @@ void IntegrateClearAtmosphereViewSegment(in float3 positionWorld,
     AtmosphereCloudShade shade = PrepareAtmosphereCloudShade(UnpackCloudLayer(deferredView.AtmosphereCloudLayer),
                                                              atmosphereTransmittanceTexture,
                                                              sunWorld);
+    uint stepCount = GetAerialStepCount(distance, zenithCosine, solarZenithCosine, shade.Cover);
     AtmosphereSegment segment = IntegrateShadedAtmosphere(atmosphereTransmittanceTexture,
                                                           atmosphereMultipleTexture,
                                                           frame.Height,
@@ -387,7 +414,7 @@ void IntegrateClearAtmosphereViewSegment(in float3 positionWorld,
                                                           solarZenithCosine,
                                                           scatteringCosine,
                                                           distance,
-                                                          AERIAL_STEPS,
+                                                          stepCount,
                                                           true,
                                                           shade);
     outTransmittance = segment.Transmittance;
