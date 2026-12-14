@@ -43,6 +43,8 @@
 #include <ludus/foundation/logging/category.hpp>
 #include <ludus/foundation/logging/log.hpp>
 
+#include <initializer_list>
+
 #include <QAbstractItemView>
 #include <QAction>
 #include <QByteArray>
@@ -1319,8 +1321,11 @@ void MainWindow::setViewportFocused(bool isFocused)
         {
             dock->hide();
         }
-        for (QToolBar* toolbar :
-             {mStandardToolbar, GameToolbar_, mRenderGraphToolbar, mSessionToolbar, mSetupNoticeOrNull})
+        for (QToolBar* toolbar : std::initializer_list<QToolBar*>{mStandardToolbar,
+                                                                  GameToolbar_,
+                                                                  mRenderGraphToolbar,
+                                                                  mSessionToolbar,
+                                                                  mSetupNoticeOrNull})
         {
             toolbar->hide();
         }
