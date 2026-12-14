@@ -37,6 +37,8 @@
 #include "internal/render_preview.h"
 #include "internal/state_view.h"
 #include "internal/world_absorbing_medium.h"
+#include "internal/world_ambience.h"
+#include "internal/world_ambience_dialog.h"
 #include "internal/world_climate.h"
 #include "internal/world_demo_support.h"
 #include "internal/world_environment_panel.h"
@@ -2756,62 +2758,18 @@ void WorldWorkspace::editAmbience()
 {
     const QJsonObject original = Document_.Draft();
     const QJsonObject binding = original.value(QStringLiteral("ambience")).toObject();
-    QDialog dialog(this);
-    dialog.setWindowTitle(QStringLiteral("World Ambience"));
-    QFormLayout layout(&dialog);
-    QLabel help(
-        QStringLiteral("Choose a looping stereo music ID saved in Audio content. Leave the ID empty for silence."));
-    help.setWordWrap(true);
-    layout.addRow(&help);
-    QLineEdit cue(binding.value(QStringLiteral("cue")).toString());
-    cue.setPlaceholderText(QStringLiteral("music/…"));
-    layout.addRow(QStringLiteral("Music ID"), &cue);
-    QDoubleSpinBox gain;
-    gain.setRange(0, 1);
-    constexpr int GAIN_DECIMALS = 4;
-    constexpr foundation::float64 GAIN_STEP = 0.05;
-    gain.setDecimals(GAIN_DECIMALS);
-    gain.setSingleStep(GAIN_STEP);
-    gain.setValue(binding.value(QStringLiteral("gain")).toDouble(1));
-    const foundation::float64 initialGain = gain.value();
-    layout.addRow(QStringLiteral("Gain multiplier"), &gain);
-    QSpinBox fade;
-    fade.setRange(0, content::scene_format::MAX_AMBIENCE_FADE_MILLISECONDS);
-    fade.setValue(binding.value(QStringLiteral("fadeMilliseconds")).toInt());
-    fade.setSuffix(QStringLiteral(" ms"));
-    layout.addRow(QStringLiteral("Fade in"), &fade);
-    QLabel problem;
-    problem.setWordWrap(true);
-    problem.setTextFormat(Qt::PlainText);
-    layout.addRow(&problem);
-    QDialogButtonBox buttons(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    layout.addRow(&buttons);
-    connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    connect(&buttons, &QDialogButtonBox::accepted, &dialog, [&]() {
+    WorldAmbienceDialog dialog(binding, ListWorldAmbienceMusicIds(Root_), this);
+    QDialogButtonBox* buttonsOrNull = dialog.findChild<QDialogButtonBox*>(QStringLiteral("worldAmbienceButtons"));
+    connect(buttonsOrNull, &QDialogButtonBox::accepted, &dialog, [&]() {
         if (SceneBusy() == true || Pending_ == true || original != Document_.Draft())
         {
-            problem.setText(QStringLiteral("Cancel, finish pending World edits and reopen World Ambience."));
+            dialog.ShowProblem(QStringLiteral("Cancel, finish pending World edits and reopen World Ambience."));
             return;
         }
-        QJsonObject candidate = original;
-        if (cue.text().isEmpty() == true)
-        {
-            candidate.remove(QStringLiteral("ambience"));
-        }
-        else
-        {
-            candidate.insert(
-                QStringLiteral("ambience"),
-                QJsonObject{
-                    {QStringLiteral("cue"), cue.text()},
-                    {QStringLiteral("gain"),
-                     gain.value() == initialGain ? binding.value(QStringLiteral("gain")).toDouble(1) : gain.value()},
-                    {QStringLiteral("fadeMilliseconds"), fade.value()}});
-        }
         QString error;
-        if (Document_.Restore(candidate, error, "Edit Ambience") == false)
+        if (Document_.Restore(dialog.ApplyTo(original), error, "Edit Ambience") == false)
         {
-            problem.setText(error);
+            dialog.ShowProblem(error);
             return;
         }
         dialog.accept();

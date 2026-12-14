@@ -133,4 +133,31 @@ bool StageWorldAmbience(const QString& root, const QString& destination, QJsonOb
     inoutBinding.insert("revision"_L1, revision);
     return true;
 }
+QStringList ListWorldAmbienceMusicIds(const QString& projectRoot)
+{
+    QStringList ids;
+    if (projectRoot.isEmpty() == true)
+    {
+        return ids;
+    }
+    const QByteArray directory = QDir(projectRoot).filePath(QStringLiteral("content")).toUtf8();
+    const std::string_view path = ViewBytes(directory);
+    content::Catalog catalog;
+    content::Bytes bytes;
+    content::Diagnostic diagnostic;
+    if (QFileInfo(QString::fromUtf8(directory)).isSymLink() == true ||
+        content::ReadFile(path, "catalog.json", content::MAX_DOCUMENT_BYTES, bytes) != content::Status::Ok ||
+        catalog.Read(bytes.String(), diagnostic) != content::Status::Ok)
+    {
+        return ids;
+    }
+    for (const content::Resource& resource : catalog.Entries())
+    {
+        if (resource.Type == content::Kind::Music)
+        {
+            ids.append(QString::fromUtf8(resource.Id.View()));
+        }
+    }
+    return ids;
+}
 } // namespace ludus::editor
