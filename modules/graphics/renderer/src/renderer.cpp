@@ -3969,10 +3969,11 @@ Status Renderer::CreateMesh(const MeshDescription& description, Mesh& output) no
     {
         return status;
     }
+    constexpr usize MAX_MESH_ELEMENT_COUNT = ~uint32{0};
+    const usize vertexLimit = math::Min(MAX_MESH_ELEMENT_COUNT, caps.MaxBufferSize / sizeof(Vertex));
     if (input.Positions == nullptr || input.Indices == nullptr || input.VertexCount == 0 || input.IndexCount == 0 ||
-        input.IndexCount % 3 != 0 || input.VertexCount > ~uint32{0} || input.IndexCount > ~uint32{0} ||
-        input.VertexCount > caps.MaxBufferSize / sizeof(Vertex) ||
-        input.IndexCount > caps.MaxBufferSize / sizeof(uint32))
+        input.IndexCount % TRIANGLE_INDEX_COUNT != 0 || input.VertexCount > vertexLimit ||
+        input.IndexCount > MAX_MESH_ELEMENT_COUNT || input.IndexCount > caps.MaxBufferSize / sizeof(uint32))
     {
         return Status::InvalidDescription;
     }
@@ -4110,8 +4111,6 @@ Status Renderer::CreateMesh(const MeshDescription& description, Mesh& output) no
     Array<uint32> repairedIndices;
     if (hasVisibilityInputs == false && input.Normals != nullptr)
     {
-        const usize vertexLimit =
-            math::Min(static_cast<usize>(~uint32{0}), static_cast<usize>(caps.MaxBufferSize / sizeof(Vertex)));
         status =
             internal::RepairTerrainNormals({input.Indices, input.IndexCount}, vertexLimit, vertices, repairedIndices);
         if (status != Status::Ready)

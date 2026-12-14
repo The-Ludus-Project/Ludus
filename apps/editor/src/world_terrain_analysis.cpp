@@ -198,14 +198,14 @@ void ShowTerrainAnalysis(QWidget* parent, const RenderScene& scene, const QStrin
                                   "%7 thin triangles (aspect above %8)\n"
                                   "Local X runs right and Z runs down. Review steep areas before sculpting.")
                        .arg(report.Triangles)
-                       .arg(report.MaximumRise, 0, 'f', 2)
+                       .arg(static_cast<float64>(report.MaximumRise), 0, 'f', 2)
                        .arg(report.Steep)
-                       .arg(STEEP_RISE_PER_METRE)
+                       .arg(static_cast<float64>(STEEP_RISE_PER_METRE))
                        .arg(report.Spikes)
                        .arg(report.HasNormals == true ? QString::number(report.Conflicts)
                                                       : QStringLiteral("No source normals to check for"))
                        .arg(report.Thin)
-                       .arg(THIN_RATIO),
+                       .arg(static_cast<float64>(THIN_RATIO)),
                    &dialog);
     summary->setWordWrap(true);
     summary->setTextInteractionFlags(Qt::TextSelectableByMouse);
