@@ -1803,14 +1803,19 @@ rhi::RasterStatus QueueMediumShadow(const ReferenceJob& job,
     path.DirectDepth = path.Depth;
     return rhi::RasterStatus::Ready;
 }
-// Estimate the light that one light proposal scatters at pointWorld toward the path, with `weight` holding the
-// path's throughput, the transmittance to the event, the scattering coefficient, the phase function and the inverse
-// distance density. A proposal without radiance or probability queues nothing.
+// One medium scattering event: its position, and the weight of its light samples, which holds the path's throughput,
+// the transmittance to the event, the scattering coefficient, the phase function and the inverse distance density.
+struct ReferenceMediumEvent final
+{
+    math::Vector3 PointWorld;
+    math::Vector3 Weight;
+};
+// Estimate the light that one light proposal scatters at the event toward the path. A proposal without radiance or
+// probability queues nothing.
 rhi::RasterStatus QueueMediumLight(const ReferenceJob& job,
                                    ReferenceCaptureInfo& inoutInfo,
                                    ReferencePath& inoutPath,
-                                   math::Vector3 pointWorld,
-                                   math::Vector3 weight,
+                                   const ReferenceMediumEvent& event,
                                    const ReferenceIncidentLight& proposal,
                                    float32 lightProbability) noexcept
 {
@@ -1823,12 +1828,12 @@ rhi::RasterStatus QueueMediumLight(const ReferenceJob& job,
     {
         return rhi::RasterStatus::Ready;
     }
-    const math::Vector3 contribution = math::Hadamard(weight, proposal.Radiance) / lightProbability;
+    const math::Vector3 contribution = math::Hadamard(event.Weight, proposal.Radiance) / lightProbability;
     if (ValidContribution(contribution) == false)
     {
         return FailReferencePath(inoutInfo, inoutPath, ReferenceFailure::InvalidDirectContribution);
     }
-    return QueueMediumShadow(job, inoutInfo, inoutPath, pointWorld, proposal, contribution);
+    return QueueMediumShadow(job, inoutInfo, inoutPath, event.PointWorld, proposal, contribution);
 }
 // Draw the single-scattering event of the path's traced segment over [0, lengthWorld] and queue its light samples.
 // Runs before the segment's transmittance multiplies the throughput.
@@ -1864,9 +1869,12 @@ rhi::RasterStatus QueueMediumScattering(const ReferenceJob& job,
     }
     const math::Vector3 pointWorld = ray.OriginWorld + ray.DirectionWorld * eventWorld;
     // The uniform distance density is 1 / spanWorld.
-    const math::Vector3 weight =
-        math::Hadamard(math::Hadamard(path.Throughput, transmittance), job.Medium.ScatteringPerWorld) *
-        (ISOTROPIC_PHASE * spanWorld);
+    const ReferenceMediumEvent event
+    {
+        .PointWorld = pointWorld,
+        .Weight = math::Hadamard(math::Hadamard(path.Throughput, transmittance), job.Medium.ScatteringPerWorld) *
+                  (ISOTROPIC_PHASE * spanWorld),
+    };
     if (job.DirectionalLightCount != 0)
     {
         const ReferenceLightChoice directionalChoice =
@@ -1882,7 +1890,7 @@ rhi::RasterStatus QueueMediumScattering(const ReferenceJob& job,
                                             pointWorld,
                                             MediumDimension(path, LUDUS_REFERENCE_MEDIUM_DISK_FIRST_SLOT));
         const rhi::RasterStatus queued =
-            QueueMediumLight(job, inoutInfo, path, pointWorld, weight, directional, directionalChoice.SelectionPmf);
+            QueueMediumLight(job, inoutInfo, path, event, directional, directionalChoice.SelectionPmf);
         if (queued != rhi::RasterStatus::Ready)
         {
             return queued;
@@ -1919,8 +1927,7 @@ rhi::RasterStatus QueueMediumScattering(const ReferenceJob& job,
     return QueueMediumLight(job,
                             inoutInfo,
                             path,
-                            pointWorld,
-                            weight,
+                            event,
                             proposal,
                             EvaluateSampledLightProbability(job, choice, proposal, pointWorld, lights));
 }
