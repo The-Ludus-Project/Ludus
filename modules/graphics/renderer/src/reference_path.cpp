@@ -1843,16 +1843,22 @@ rhi::RasterStatus QueueMediumShadow(const ReferenceJob& job,
     path.DirectDepth = path.Depth;
     return rhi::RasterStatus::Ready;
 }
-// Estimate the light that one light proposal scatters at pointWorld toward the path, with `weight` holding the
-// path's throughput, the transmittance to the event, the scattering coefficient and the inverse distance density; the
-// phase function and a polarimetric capture's measurement follow from the light's direction and the path's,
-// pathDirectionWorld. A proposal without radiance or probability queues nothing.
+// One medium scattering event: its position, the direction of the path segment that holds it, and the weight of its
+// light samples, which holds the path's throughput, the transmittance to the event, the scattering coefficient and the
+// inverse distance density.
+struct ReferenceMediumEvent final
+{
+    math::Vector3 PointWorld;
+    math::Vector3 PathDirectionWorld;
+    math::Vector3 Weight;
+};
+// Estimate the light that one light proposal scatters at the event toward the path; the phase function and a
+// polarimetric capture's measurement follow from the light's direction and the path's. A proposal without radiance
+// or probability queues nothing.
 rhi::RasterStatus QueueMediumLight(const ReferenceJob& job,
                                    ReferenceCaptureInfo& inoutInfo,
                                    ReferencePath& inoutPath,
-                                   math::Vector3 pointWorld,
-                                   math::Vector3 pathDirectionWorld,
-                                   math::Vector3 weight,
+                                   const ReferenceMediumEvent& event,
                                    const ReferenceIncidentLight& proposal,
                                    float32 lightProbability) noexcept
 {
@@ -1869,8 +1875,8 @@ rhi::RasterStatus QueueMediumLight(const ReferenceJob& job,
     // cosine of the scattering angle is their dot product.
     const float32 phase =
         EvaluateWavePhase(job.Medium.Phase,
-                          math::Clamp(math::Dot(proposal.DirectionWorld, pathDirectionWorld), -1.F, 1.F));
-    math::Vector3 contribution = math::Hadamard(weight, proposal.Radiance) * (phase / lightProbability);
+                          math::Clamp(math::Dot(proposal.DirectionWorld, event.PathDirectionWorld), -1.F, 1.F));
+    math::Vector3 contribution = math::Hadamard(event.Weight, proposal.Radiance) * (phase / lightProbability);
     if (IsPolarimetric(job) == true)
     {
         WavePolarization lit = inoutPath.Polarization;
@@ -1881,7 +1887,7 @@ rhi::RasterStatus QueueMediumLight(const ReferenceJob& job,
     {
         return FailReferencePath(inoutInfo, inoutPath, ReferenceFailure::InvalidDirectContribution);
     }
-    return QueueMediumShadow(job, inoutInfo, inoutPath, pointWorld, proposal, contribution);
+    return QueueMediumShadow(job, inoutInfo, inoutPath, event.PointWorld, proposal, contribution);
 }
 // Draw the single-scattering event of the path's traced segment over [0, lengthWorld] and queue its light samples.
 // Runs before the segment's transmittance multiplies the throughput.
@@ -1917,8 +1923,13 @@ rhi::RasterStatus QueueMediumScattering(const ReferenceJob& job,
     }
     const math::Vector3 pointWorld = ray.OriginWorld + ray.DirectionWorld * eventWorld;
     // The uniform distance density is 1 / spanWorld.
-    const math::Vector3 weight =
-        math::Hadamard(math::Hadamard(path.Throughput, transmittance), job.Medium.ScatteringPerWorld) * spanWorld;
+    const ReferenceMediumEvent event
+    {
+        .PointWorld = pointWorld,
+        .PathDirectionWorld = ray.DirectionWorld,
+        .Weight =
+            math::Hadamard(math::Hadamard(path.Throughput, transmittance), job.Medium.ScatteringPerWorld) * spanWorld,
+    };
     if (job.DirectionalLightCount != 0)
     {
         const ReferenceLightChoice directionalChoice =
@@ -1933,14 +1944,8 @@ rhi::RasterStatus QueueMediumScattering(const ReferenceJob& job,
                                             GetOrderedReferenceLight(job, directionalChoice.Index),
                                             pointWorld,
                                             MediumDimension(path, LUDUS_REFERENCE_MEDIUM_DISK_FIRST_SLOT));
-        const rhi::RasterStatus queued = QueueMediumLight(job,
-                                                          inoutInfo,
-                                                          path,
-                                                          pointWorld,
-                                                          ray.DirectionWorld,
-                                                          weight,
-                                                          directional,
-                                                          directionalChoice.SelectionPmf);
+        const rhi::RasterStatus queued =
+            QueueMediumLight(job, inoutInfo, path, event, directional, directionalChoice.SelectionPmf);
         if (queued != rhi::RasterStatus::Ready)
         {
             return queued;
@@ -1977,9 +1982,7 @@ rhi::RasterStatus QueueMediumScattering(const ReferenceJob& job,
     return QueueMediumLight(job,
                             inoutInfo,
                             path,
-                            pointWorld,
-                            ray.DirectionWorld,
-                            weight,
+                            event,
                             proposal,
                             EvaluateSampledLightProbability(job, choice, proposal, pointWorld, lights));
 }
