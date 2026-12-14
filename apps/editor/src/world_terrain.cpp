@@ -921,6 +921,18 @@ bool EditWorldTerrain(WorldDocument& inoutWorld,
                              draftTransform.contains(id) == true ? draftTransform.value(id)
                                                                  : property.value(QStringLiteral("default")));
         }
+        if (recipe.value(SAMPLED_TERRAIN_FIELD).toObject().contains(QStringLiteral("copernicus")) == true)
+        {
+            // The crop uses 4 local metres per 32 m sample. Preserve subsequent authored placement edits.
+            constexpr int32 WORLD_SCALE = 8;
+            for (const QString& axis : {QStringLiteral("sx"), QStringLiteral("sy"), QStringLiteral("sz")})
+            {
+                if (draftTransform.contains(axis) == false)
+                {
+                    transform.insert(axis, WORLD_SCALE);
+                }
+            }
+        }
         return inoutWorld.CreateEntity(entropy,
                                        outError,
                                        QStringLiteral("Terrain"),

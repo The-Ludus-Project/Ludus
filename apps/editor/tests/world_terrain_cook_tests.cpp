@@ -15,6 +15,7 @@
 #include "internal/world_document.h"
 #include "internal/world_terrain.h"
 #include "internal/world_terrain_cook.h"
+#include "internal/world_terrain_geography.h"
 #include "internal/world_terrain_sampled_heights.h"
 #include "internal/world_terrain_stroke.h"
 #include "internal/world_workspace.h"
@@ -27,7 +28,9 @@
 #include <ludus/foundation/hash/hash.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 
+#include <QApplication>
 #include <QCheckBox>
+#include <QDialog>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -38,6 +41,7 @@
 #include <QRectF>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 #include <catch2/catch_test_macros.hpp>
 
 namespace ludus::editor
@@ -209,6 +213,82 @@ TEST_CASE("World terrain cooks to the SDK readback corpus and the preview agrees
             CHECK(interiorColumn[row].Y == static_cast<foundation::float32>(inspection.HeightsMetres[index]));
         }
     }
+}
+
+#if !defined(Q_OS_WASM)
+TEST_CASE("Earth terrain can be cancelled without tooling or a network request", "[editor][world][terrain][geography]")
+{
+    REQUIRE(QFile::exists(QStringLiteral(":/terrain/copernicus.py")) == true);
+    QWidget parent;
+    QJsonObject source{{QStringLiteral("existing"), true}};
+    bool hasDisabledDownload = false;
+    QTimer::singleShot(0, &parent, [&]() {
+        QDialog* dialogOrNull = parent.findChild<QDialog*>();
+        if (dialogOrNull != nullptr)
+        {
+            const QPushButton* buttonOrNull =
+                dialogOrNull->findChild<QPushButton*>(QStringLiteral("terrainGeographicDownload"));
+            hasDisabledDownload = buttonOrNull != nullptr && buttonOrNull->isEnabled() == false;
+            dialogOrNull->reject();
+        }
+    });
+    CHECK(ChooseGeographicTerrain(parent, {}, {}, source) == false);
+    CHECK(hasDisabledDownload == true);
+    CHECK(source.value(QStringLiteral("existing")).toBool() == true);
+}
+#endif
+
+TEST_CASE("An Earth crop keeps the source, world scale and cooked samples offline",
+          "[editor][world][terrain][geography]")
+{
+    WorldDocument world = MakeWorld();
+    QJsonArray rows;
+    for (uint32 z = 0; z < 33; ++z)
+    {
+        QJsonArray row;
+        for (uint32 x = 0; x < 33; ++x)
+        {
+            row.append(static_cast<foundation::int32>(x) - 16);
+        }
+        rows.append(row);
+    }
+    QJsonObject geography{{QStringLiteral("latitude"), 46.5},
+                          {QStringLiteral("longitude"), 12.5},
+                          {QStringLiteral("datumMetres"), 2000},
+                          {QStringLiteral("notice"), QStringLiteral("Sample credit")},
+                          {QStringLiteral("tile"), QStringLiteral("Copernicus_DSM_COG_10_N46_00_E012_00_DEM")},
+                          {QStringLiteral("terms"), QStringLiteral("https://dataspace.copernicus.eu/")},
+                          {QStringLiteral("sourceDigest"), QString(64, QLatin1Char('a'))}};
+    QJsonObject source{{QStringLiteral("rows"), rows},
+                       {QStringLiteral("cellsPerPage"), 8},
+                       {QStringLiteral("spacingMetres"), 4},
+                       {QStringLiteral("quantumMetres"), 1.0 / 1024},
+                       {QStringLiteral("copernicus"), geography}};
+    QJsonObject recipe = MakeCorpusRecipe(world, terrain::TerrainNoiseLayout::QuinticFade);
+    SetSampledTerrainSource(source, recipe);
+    QString key;
+    QString error;
+    INFO(error.toStdString());
+    REQUIRE(EditWorldTerrain(world, tests::MakeFixedEntropySource(), {}, recipe, key, error) == true);
+    WorldDocument reopened = MakeWorld();
+    REQUIRE(reopened.Load(QJsonDocument(world.Draft()).toJson(), error) == true);
+    const QJsonObject components = reopened.Entity(key).value(QStringLiteral("components")).toObject();
+    const QJsonObject saved = components.value(GetTerrainComponentId()).toObject();
+    CHECK(saved.value(SAMPLED_TERRAIN_FIELD).toObject() == source);
+    for (const QString& axis : {QStringLiteral("sx"), QStringLiteral("sy"), QStringLiteral("sz")})
+    {
+        CHECK(components.value(QStringLiteral("transform")).toObject().value(axis).toDouble() == 8);
+    }
+    TerrainCookedInspection inspection;
+    REQUIRE(CookTerrainForInspection(saved, inspection, error) == true);
+    CHECK(inspection.HeightsMetres.size() == 1089);
+    CHECK(inspection.HeightsMetres.first() == -16);
+    CHECK(world.Undo() == true);
+    CHECK(world.Entity(key).isEmpty() == true);
+    geography.remove(QStringLiteral("notice"));
+    source.insert(QStringLiteral("copernicus"), geography);
+    SampledTerrainHeights heights;
+    CHECK(ReadSampledTerrainHeights(source, heights, error) == false);
 }
 
 TEST_CASE("Sampled World terrain reproduces the SDK drainage revisions", "[editor][world][terrain]")
