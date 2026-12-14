@@ -1187,6 +1187,9 @@ constexpr int32 TALL_DOCK_HEIGHT = 1500;
 constexpr int32 SHORT_DOCK_HEIGHT = 900;
 constexpr int32 SWEEP_FIRST_WIDTH = WORLD_PROPERTIES_MINIMUM_WIDTH;
 constexpr int32 SWEEP_LAST_WIDTH = 420;
+/// Dock widths between samples. Each sample selects an entity and waits for layout, so every width would cost minutes
+/// under ASan; a band of inconsistent widths as narrow as the scroll bar still contains several samples.
+constexpr int32 SWEEP_STEP_WIDTH = 3;
 constexpr int32 TRANSFORM_VECTOR_COUNT = 3;
 /// Time for the dock to lay out again after a resize or a change of entity, in milliseconds.
 constexpr int32 LAYOUT_SETTLE_MILLISECONDS = 30;
@@ -1303,7 +1306,7 @@ TEST_CASE("Transform vector rows keep one layout at a dock width whether or not 
     bool hasScrollBarDiffered = false;
     bool hasStacked = false;
     bool hasInline = false;
-    for (int32 width = SWEEP_FIRST_WIDTH; width <= SWEEP_LAST_WIDTH; ++width)
+    for (int32 width = SWEEP_FIRST_WIDTH; width <= SWEEP_LAST_WIDTH; width += SWEEP_STEP_WIDTH)
     {
         INFO("Dock width " << width);
         std::optional<bool> expected;

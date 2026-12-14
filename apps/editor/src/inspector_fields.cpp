@@ -20,7 +20,6 @@
 #include <QLocale>
 #include <QMouseEvent>
 #include <QPainter>
-#include <QScrollArea>
 #include <QScrollBar>
 #include <QSignalBlocker>
 #include <QStringList>
@@ -737,15 +736,7 @@ int32 WrappingRowLayout::getReservedScrollBarWidth() const
     }
     // QAbstractScrollArea gives a shown bar the width of its size hint, which a style may make wider than
     // PM_ScrollBarExtent.
-    int32 room = bar->sizeHint().width();
-    const QScrollArea* areaOrNull = qobject_cast<const QScrollArea*>(scrollOrNull);
-    if (areaOrNull != nullptr && areaOrNull->widgetResizable() == true && areaOrNull->widget() != nullptr)
-    {
-        // Content already at its minimum width keeps that width when the bar shows and only loses the room above it.
-        const QWidget& content = *areaOrNull->widget();
-        room = std::clamp(content.width() - content.minimumWidth(), 0, room);
-    }
-    return room;
+    return bar->sizeHint().width();
 }
 
 int32 WrappingRowLayout::arrange(const QRect& area, bool shouldPlace) const
