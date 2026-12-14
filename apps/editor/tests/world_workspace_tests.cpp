@@ -2476,6 +2476,50 @@ TEST_CASE("Viewport transform drags preview a highlighted silhouette and commit 
     CHECK(document.Draft() != before);
     CHECK(interaction.Release() == false);
 }
+TEST_CASE("World picking and accepted placements agree across scene pixel densities",
+          "[editor][world][object-interaction][viewport-size]")
+{
+    WorldDocument document = UnboundDocument();
+    QString error;
+    REQUIRE(document.ImportScene(ImportedLevel(), error) == true);
+    const RenderScene scene = MakeInteractionScene();
+    const QString id = scene.Objects[0].Id;
+    RenderPreview preview;
+    ConfigureInteractionPreview(preview, scene);
+    const ludus::foundation::uint64 revision = preview.GetCameraRevision();
+    ViewportObjectInteraction interaction(preview, nullptr);
+    const QRectF frame(15, 40, 960, 540);
+    QJsonObject expected;
+    QObject::connect(&interaction,
+                     &ViewportObjectInteraction::PlacementCommitted,
+                     &interaction,
+                     [&document, &error](const QString& entityId, const QJsonObject& placement) {
+                         const QJsonObject entity = document.Entity(entityId);
+                         REQUIRE(document.Edit(entityId,
+                                               entity.value(QStringLiteral("components")).toObject(),
+                                               entity.value(QStringLiteral("name")).toString(),
+                                               error,
+                                               &placement) == true);
+                     });
+    for (const QSize& size :
+         {QSize(960, 540), QSize(1440, 810), QSize(1920, 1080), QSize(480, 270), QSize(720, 405), QSize(1280, 720)})
+    {
+        interaction.SetImageSize(size);
+        interaction.SetWorld(document, id, true);
+        REQUIRE(interaction.Pick(frame.center(), frame) == id);
+        REQUIRE(interaction.Press(frame.center() + QPointF(70, 0), frame) == true);
+        REQUIRE(interaction.Move(frame.center() + QPointF(110, 0), false) == true);
+        REQUIRE(interaction.Release() == true);
+        REQUIRE(preview.GetCameraRevision() == revision);
+        const QJsonObject accepted = document.ScenePlacement(document.Entity(id));
+        if (expected.isEmpty() == true)
+        {
+            expected = accepted;
+        }
+        CHECK(accepted == expected);
+        REQUIRE(document.Undo() == true);
+    }
+}
 TEST_CASE("Viewport gestures cancel without a document edit and readonly objects keep their selection highlight",
           "[editor][world][object-interaction]")
 {

@@ -2181,6 +2181,12 @@ The viewport toolbar’s size menu, beside the shading selector, sets the shape 
 resolution of the rendered image without resizing the panel:
 
 - **Fill** (default) uses the whole viewport at its physical pixel density.
+- **Logical** (desktop) fills the panel with one scene pixel per logical pixel.
+  On a 2× display a 960 × 540 panel requests 960 × 540 instead of 1920 × 1080.
+  This can make navigation smoother at the cost of fine detail. The toolbar and
+  orientation widget keep their display density. Return to **Fill** to inspect
+  fine edges, or choose a fixed size for an exact screenshot with the default
+  graph. See [World viewport density](runtime-profiling.md#world-viewport-density).
 - **16:9**, **16:10**, **21:9**, **4:3**, **1:1** and **9:16** (portrait) show the
   largest centred frame of that shape at the viewport's own pixel density.
 - **720p**, **1080p**, **1440p** and **2160p** render exactly 1280 × 720,
