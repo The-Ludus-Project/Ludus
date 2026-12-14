@@ -19,6 +19,7 @@
 #include "internal/error_list.h"
 #include "internal/item_selection.h"
 #include "internal/main_window.h"
+#include "internal/notice_banner.h"
 #include "internal/play_progress.h"
 #include "internal/project_explorer.h"
 #include "internal/project_rendering_settings.h"
@@ -31,6 +32,7 @@
 #include "internal/search_tool_window.h"
 #include "internal/settings_page.h"
 #include "internal/state_view.h"
+#include "internal/status_readiness.h"
 #include "internal/target_platforms.h"
 #include "internal/theme_fonts.h"
 #include "internal/timing_panel.h"
@@ -128,9 +130,7 @@ constexpr foundation::int32 MAX_BOTTOM_DOCK_PIXELS = 300;
 constexpr foundation::int32 PROPERTIES_HINT_MARGIN_PIXELS = design::SPACING_SMALL;
 constexpr foundation::int64 MAX_SETTINGS_BYTES = foundation::int64{64} * 1024;
 constexpr foundation::int32 MAX_STATE_BYTES = 32 * 1024;
-/// Width of the setup notice's progress bar, and how long its "ready" confirmation stays.
-constexpr foundation::int32 NOTICE_PROGRESS_WIDTH = 160;
-constexpr foundation::int32 NOTICE_PROGRESS_HEIGHT = design::SPACING_SMALL;
+/// How long the setup notice's "ready" confirmation stays.
 constexpr foundation::int32 NOTICE_READY_MILLISECONDS = 6000;
 /// Fewest characters of a build profile name the profile field keeps when the page is narrow.
 constexpr foundation::int32 MIN_PROFILE_CHARACTERS = 20;
@@ -168,60 +168,20 @@ protected:
 
 void MainWindow::BuildUi()
 {
-    mSetupNoticeOrNull = new QToolBar(QStringLiteral("Project setup needs attention"), this);
-    mSetupNoticeOrNull->setObjectName(QStringLiteral("projectSetupNotice"));
-    mSetupNoticeOrNull->setMovable(false);
-    mSetupNoticeOrNull->setFloatable(false);
-    QWidget* notice = new QWidget(mSetupNoticeOrNull);
-    notice->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     // One compact line that walks a repair through its states: what is wrong and one primary action
-    // (Repair project), then progress while it runs, then a short confirmation. The full explanation is the
-    // text's tooltip; the status bar keeps reporting setup state. Nothing here names an internal result code.
-    QHBoxLayout* noticeLayout = new QHBoxLayout(notice);
-    noticeLayout->setContentsMargins(0, 0, 0, 0);
-    noticeLayout->setSpacing(design::SPACING_SMALL);
-    mSetupNoticeIconOrNull = new QLabel(notice);
-    mSetupNoticeIconOrNull->setObjectName(QStringLiteral("projectSetupNoticeIcon"));
-    mSetupNoticeIconOrNull->setFixedSize(EDITOR_ICON_SIZE, EDITOR_ICON_SIZE);
-    noticeLayout->addWidget(mSetupNoticeIconOrNull);
-    mSetupNoticeTextOrNull = new QLabel(notice);
-    mSetupNoticeTextOrNull->setObjectName(QStringLiteral("projectSetupNoticeText"));
-    mSetupNoticeTextOrNull->setTextFormat(Qt::PlainText);
-    mSetupNoticeTextOrNull->setWordWrap(false);
-    QFont headlineFont = mSetupNoticeTextOrNull->font();
-    headlineFont.setBold(true);
-    mSetupNoticeTextOrNull->setFont(headlineFont);
-    mSetupNoticeTextOrNull->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Preferred);
-    noticeLayout->addWidget(mSetupNoticeTextOrNull);
-    mSetupNoticeDetailOrNull = new QLabel(notice);
-    mSetupNoticeDetailOrNull->setObjectName(QStringLiteral("projectSetupNoticeDetail"));
-    mSetupNoticeDetailOrNull->setTextFormat(Qt::PlainText);
-    mSetupNoticeDetailOrNull->setWordWrap(false);
-    mSetupNoticeDetailOrNull->setProperty("visualRole", QStringLiteral("secondary"));
-    mSetupNoticeDetailOrNull->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    noticeLayout->addWidget(mSetupNoticeDetailOrNull, 1);
-    mSetupNoticeProgressOrNull = new QProgressBar(notice);
-    mSetupNoticeProgressOrNull->setObjectName(QStringLiteral("projectSetupNoticeProgress"));
-    mSetupNoticeProgressOrNull->setTextVisible(false);
-    mSetupNoticeProgressOrNull->setFixedSize(NOTICE_PROGRESS_WIDTH, NOTICE_PROGRESS_HEIGHT);
-    mSetupNoticeProgressOrNull->hide();
-    noticeLayout->addWidget(mSetupNoticeProgressOrNull);
-    mSetupNoticeRepairOrNull = new QPushButton(QStringLiteral("Repair project"), notice);
-    mSetupNoticeRepairOrNull->setObjectName(QStringLiteral("projectSetupNoticeRepair"));
-    mSetupNoticeRepairOrNull->setProperty("visualRole", QStringLiteral("primary"));
-    noticeLayout->addWidget(mSetupNoticeRepairOrNull);
-    mSetupNoticeCheckOrNull = new QPushButton(QStringLiteral("Check again"), notice);
-    mSetupNoticeCheckOrNull->setObjectName(QStringLiteral("projectSetupNoticeCheck"));
-    noticeLayout->addWidget(mSetupNoticeCheckOrNull);
-    mSetupNoticeDismissOrNull = new QToolButton(notice);
-    QToolButton* dismiss = mSetupNoticeDismissOrNull;
-    dismiss->setObjectName(QStringLiteral("projectSetupNoticeDismiss"));
-    dismiss->setText(QStringLiteral("✕"));
-    dismiss->setAutoRaise(true);
-    dismiss->setAccessibleName(QStringLiteral("Dismiss setup notice"));
-    dismiss->setToolTip(QStringLiteral("Hide this notice until the setup problem changes. Project > Repair Project "
-                                       "Setup… stays available."));
-    noticeLayout->addWidget(dismiss);
+    // (Repair project), then progress while it runs, then a short confirmation. The technical explanation sits
+    // behind Details; the status bar's readiness item keeps reporting setup state. Nothing here names an internal
+    // result code.
+    mSetupNoticeOrNull =
+        new NoticeBanner(QStringLiteral("projectSetupNotice"), QStringLiteral("Project setup needs attention"), this);
+    mSetupNoticeRepairOrNull =
+        mSetupNoticeOrNull->AddAction(QStringLiteral("projectSetupNoticeRepair"), QStringLiteral("Repair project"));
+    mSetupNoticeCheckOrNull =
+        mSetupNoticeOrNull->AddAction(QStringLiteral("projectSetupNoticeCheck"), QStringLiteral("Check again"));
+    QToolButton* dismiss = mSetupNoticeOrNull->GetDismiss();
+    dismiss->setToolTip(QStringLiteral("Hide this notice until the setup problem changes. The status bar keeps "
+                                       "showing the setup state, and Project > Repair Project Setup… stays "
+                                       "available."));
     mSetupReadyTimerOrNull = new QTimer(this);
     mSetupReadyTimerOrNull->setSingleShot(true);
     mSetupReadyTimerOrNull->setInterval(NOTICE_READY_MILLISECONDS);
@@ -229,7 +189,6 @@ void MainWindow::BuildUi()
         mSetupNoticeStage = SetupNoticeStage::Hidden;
         RenderStatus();
     });
-    mSetupNoticeOrNull->addWidget(notice);
     addToolBar(mSetupNoticeOrNull);
     addToolBarBreak();
     mSetupNoticeOrNull->hide();
@@ -918,6 +877,12 @@ void MainWindow::BuildUi()
         host->SetProfileLineEnding(ending == QStringLiteral("crlf") ? CodeLineEnding::CrLf : CodeLineEnding::Lf);
         mCodeStatusBarOrNull->Refresh();
     });
+    // Project readiness sits apart from the activity line: "Ready" says the Editor is idle, this says whether the
+    // project can build and run, and selecting it opens the repair guidance.
+    mReadinessOrNull = new StatusReadinessIndicator(this);
+    mReadinessOrNull->hide();
+    statusBar()->addPermanentWidget(mReadinessOrNull);
+    connect(mReadinessOrNull, &QToolButton::clicked, this, &MainWindow::showSetupGuidance);
     // Right side: the running job and the problem counts, which open the Error List.
     mActivityBarOrNull = new StatusActivityBar(this);
     statusBar()->addPermanentWidget(mActivityBarOrNull);

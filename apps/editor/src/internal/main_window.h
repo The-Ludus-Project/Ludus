@@ -68,6 +68,8 @@ class WorldReferenceService;
 class DocumentWell;
 class ErrorList;
 class StatusActivityBar;
+class StatusReadinessIndicator;
+class NoticeBanner;
 class ProjectExplorer;
 struct ErrorListEntry;
 enum class ProjectItemKind : foundation::uint8;
@@ -319,6 +321,12 @@ private:
     void RenderStatus();
     /// The setup notice for the current stage: what is wrong, progress while repairing, then confirmation.
     void renderSetupNotice(bool hasSetupProblem);
+    /// The status bar's project readiness item: whether the project can build and run, apart from what the Editor is
+    /// doing. setupPhrase is the phrase for a setup state that is neither a problem nor a check result.
+    void renderReadiness(bool hasSetupProblem, const QString& setupPhrase);
+    /// Open the repair guidance from the readiness item: bring a dismissed setup notice back with its details open,
+    /// or, when nothing is wrong, check the setup again.
+    void showSetupGuidance();
     /// Explain a project that failed to open on the Start Page.
     void renderWelcomeProblem();
     void RenderProperties();
@@ -461,14 +469,11 @@ private:
         Working,
         Ready,
     };
-    QToolBar* mSetupNoticeOrNull = nullptr;
-    QLabel* mSetupNoticeIconOrNull = nullptr;
-    QLabel* mSetupNoticeTextOrNull = nullptr;
-    QLabel* mSetupNoticeDetailOrNull = nullptr;
-    QProgressBar* mSetupNoticeProgressOrNull = nullptr;
+    NoticeBanner* mSetupNoticeOrNull = nullptr;
     QPushButton* mSetupNoticeRepairOrNull = nullptr;
     QPushButton* mSetupNoticeCheckOrNull = nullptr;
-    QToolButton* mSetupNoticeDismissOrNull = nullptr;
+    /// Whether the project can build and run, in the status bar beside the Editor's activity.
+    StatusReadinessIndicator* mReadinessOrNull = nullptr;
     SetupNoticeStage mSetupNoticeStage = SetupNoticeStage::Hidden;
     /// Hides the "ready" confirmation a few seconds after a repair succeeds.
     QTimer* mSetupReadyTimerOrNull = nullptr;

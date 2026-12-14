@@ -3,8 +3,10 @@
 
 #include "internal/controller.h"
 #include "internal/main_window.h"
+#include "internal/notice_banner.h"
 #include "internal/setup_guidance.h"
 #include "internal/state_view.h"
+#include "internal/status_readiness.h"
 #include "internal/theme_colour.h"
 #include "internal/workspace.h"
 
@@ -12,10 +14,14 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
+
 #include <QAbstractButton>
+#include <QColor>
 #include <QDir>
 #include <QFile>
 #include <QLabel>
+#include <QList>
 #include <QPalette>
 #include <QProgressBar>
 #include <QPushButton>
@@ -171,8 +177,13 @@ TEST_CASE("The setup notice guides a repair from problem to progress to ready", 
         SETUP_TIMEOUT_MILLISECONDS));
     REQUIRE(noticeOrNull->isVisible() == true);
     CHECK(headlineOrNull->text() == QStringLiteral("Build tools need to be prepared."));
-    CHECK(detailOrNull->text().startsWith(QStringLiteral("slangc was not found")) == true);
-    CHECK(detailOrNull->text().contains(QStringLiteral("Repair project refreshes")) == true);
+    // One sentence on what to do; the tool's own words wait behind Details, so nothing runs into anything else.
+    CHECK(detailOrNull->text() ==
+          QStringLiteral("Repair the project to prepare its build tools, then build and run it."));
+    CHECK(detailOrNull->text().contains(QStringLiteral("slangc")) == false);
+    CHECK(window.findChild<QLabel*>(QStringLiteral("projectSetupNoticeDetails"))
+              ->text()
+              .contains(QStringLiteral("slangc was not found")) == true);
     CHECK(repairOrNull->isEnabled() == true);
     CHECK(repairOrNull->text() == QStringLiteral("Repair project"));
     CHECK(repairOrNull->isVisible() == true);
@@ -241,6 +252,7 @@ TEST_CASE("Changed SDK or tool inputs offer a repair, not the settings file", "[
     REQUIRE(headlineOrNull != nullptr);
     CHECK(headlineOrNull->text() == QStringLiteral("This project's build setup is out of date."));
     CHECK(primaryOrNull->text() == QStringLiteral("Update setup"));
+    CHECK(window.findChild<NoticeBanner*>(QStringLiteral("projectSetupNotice"))->GetSeverity() == NoticeSeverity::Info);
     CHECK(primaryOrNull->property("opensSettings").toBool() == false);
     // Update setup is the fix, so it is enabled, primary, and says what pressing it does.
     CHECK(primaryOrNull->isEnabled() == true);
@@ -249,12 +261,16 @@ TEST_CASE("Changed SDK or tool inputs offer a repair, not the settings file", "[
     QToolBar* noticeOrNull = window.findChild<QToolBar*>(QStringLiteral("projectSetupNotice"));
     REQUIRE(noticeOrNull != nullptr);
     CHECK(noticeOrNull->autoFillBackground() == true);
-    CHECK(noticeOrNull->palette().color(QPalette::Window) ==
-          GetThemeQColour(design::ThemeColour::StatusWarningSurface));
+    // A routine update is information, not a warning: the raised surface, not the warning one.
+    CHECK(noticeOrNull->palette().color(QPalette::Window) == GetThemeQColour(design::ThemeColour::SurfaceRaised));
     QLabel* statusOrNull = window.findChild<QLabel*>(QStringLiteral("workspaceStatus"));
+    QToolButton* readinessOrNull = window.findChild<QToolButton*>(QStringLiteral("projectReadiness"));
     REQUIRE(statusOrNull != nullptr);
-    CHECK(statusOrNull->text().contains(QStringLiteral("Setup is out of date")) == true);
-    CHECK(statusOrNull->text().contains(QStringLiteral("Setup needs repair")) == false);
+    REQUIRE(readinessOrNull != nullptr);
+    // The status line says what the Editor is doing; project readiness is its own item.
+    CHECK(statusOrNull->text().contains(QStringLiteral("Setup")) == false);
+    CHECK(readinessOrNull->text() == QStringLiteral("Setup is out of date"));
+    CHECK(readinessOrNull->isVisible() == true);
 }
 
 TEST_CASE("A settings problem offers Project Settings, not a repair that cannot help", "[editor][setup][guidance]")
@@ -326,8 +342,12 @@ TEST_CASE("The setup banner says what Repair will do, and why it can't start whe
     const SetupNoticeContent ready = DescribeSetupNotice(stale, QString());
     CHECK(ready.Headline == QStringLiteral("This project's build setup is out of date."));
     CHECK(ready.Detail ==
-          QStringLiteral("Ludus or its build tools changed since this project was set up. Update setup refreshes "
-                         "its build settings and caches, then builds and tests the project."));
+          QStringLiteral("Update the build settings to build and run this project with the current Ludus."));
+    CHECK(ready.Severity == NoticeSeverity::Info);
+    // The cause and the tools' own message sit in the details, each once, without a code name.
+    CHECK(ready.Details.contains(QStringLiteral("Ludus or its build tools changed since this project was set up.")) ==
+          true);
+    CHECK(ready.Details.contains(QStringLiteral("From the setup check: SDK or tool inputs changed")) == true);
     CHECK(ready.ActionLabel == QStringLiteral("Update setup"));
     CHECK(ready.IsOutOfDate == true);
     CHECK(ready.StatusPhrase == QStringLiteral("Setup is out of date"));
@@ -348,7 +368,7 @@ TEST_CASE("The setup banner says what Repair will do, and why it can't start whe
     CHECK(blocked.IsActionEnabled == false);
     CHECK(blocked.ActionLabel == QStringLiteral("Update setup"));
     CHECK(blocked.ActionTooltip == blocker);
-    CHECK(blocked.Detail.endsWith(blocker) == true);
+    CHECK(blocked.Detail == blocker);
     CHECK(blocked.Tooltip.contains(blocker) == true);
 
     // A problem repair cannot fix offers Project Settings, which is always available.
@@ -357,6 +377,10 @@ TEST_CASE("The setup banner says what Repair will do, and why it can't start whe
     CHECK(settings.ActionLabel == QStringLiteral("Open Project Settings"));
     CHECK(settings.IsActionEnabled == true);
     CHECK(settings.IsOpeningSettings == true);
+    CHECK(settings.Severity == NoticeSeverity::Error);
+    // The tool's message ("'preset' must be ...") is not glued in front of the instruction.
+    CHECK(settings.Detail == QStringLiteral("Open Project Settings to correct the file, then check again."));
+    CHECK(settings.Details.contains(QStringLiteral("'preset' must be linux-clang-debug")) == true);
 }
 
 TEST_CASE("Every reason Repair can't start has words, and none when it can", "[editor][setup][notice][guidance]")
@@ -427,7 +451,7 @@ TEST_CASE("The banner's Repair button is enabled whenever repair can start, and 
     REQUIRE(detailOrNull != nullptr);
     REQUIRE(controller.Caps().CanProjectSetup == true);
     CHECK(repairOrNull->isEnabled() == true);
-    CHECK(detailOrNull->text().contains(QStringLiteral("Update setup refreshes")) == true);
+    CHECK(detailOrNull->text().contains(QStringLiteral("Update the build settings")) == true);
 
     ProjectDescriptor draft = controller.State().Draft;
     draft.Name = QStringLiteral("Changed project settings");
@@ -441,4 +465,186 @@ TEST_CASE("The banner's Repair button is enabled whenever repair can start, and 
     QCoreApplication::processEvents();
     CHECK(repairOrNull->isEnabled() == true);
     CHECK(repairOrNull->toolTip().contains(QStringLiteral("Save project settings")) == false);
+}
+
+TEST_CASE("Setup copy is composed as whole sentences and never says an instruction twice",
+          "[editor][setup][notice][guidance]")
+{
+    // The setup check's own message for a project with no recorded setup. It used to run into the next sentence with
+    // no full stop and repeat the menu path the banner's button already offers.
+    const QString missing =
+        QStringLiteral("MissingTools: Project setup is missing; use Project > Repair Project Setup");
+    const SetupNoticeContent notice = DescribeSetupNotice(missing, QString());
+    CHECK(notice.Headline == QStringLiteral("Project setup is incomplete."));
+    CHECK(notice.Detail == QStringLiteral("Repair the build settings to build and run this project."));
+    CHECK(notice.ActionLabel == QStringLiteral("Repair project"));
+    CHECK(notice.IsActionEnabled == true);
+    CHECK(notice.Severity == NoticeSeverity::Warning);
+    CHECK(notice.IsOutOfDate == false);
+    // The visible lines carry neither the tool's wording nor its menu path; the details keep both.
+    CHECK(notice.Headline.contains(QStringLiteral("Repair Project Setup")) == false);
+    CHECK(notice.Detail.contains(QStringLiteral("Repair Project Setup")) == false);
+    CHECK(notice.Detail.contains(QStringLiteral("refreshes")) == false);
+    CHECK(notice.Details.contains(QStringLiteral("From the setup check: Project setup is missing; use Project > "
+                                                 "Repair Project Setup")) == true);
+    CHECK(notice.Details.contains(QStringLiteral("Building, launching and debugging the game need a working setup; "
+                                                 "editing worlds and content does not.")) == true);
+    CHECK(notice.Tooltip.startsWith(notice.Headline) == true);
+    CHECK(ContainsResultCodeName(notice.Details) == false);
+    CHECK(DescribeSetupProblem(missing).StatusPhrase == QStringLiteral("Setup needs repair"));
+    // A tool that is not found is still about tools.
+    CHECK(DescribeSetupNotice(QStringLiteral("MissingTools: slangc was not found"), QString()).Headline ==
+          QStringLiteral("Build tools need to be prepared."));
+
+    // A message that already reads well: its first sentence is the headline and the rest is detail, so the banner
+    // does not put a second instruction beside its own button.
+    const SetupNoticeContent plain = DescribeSetupNotice(
+        QStringLiteral("Rendering tools need preparation. Choose Project > Repair Project Setup to prepare them "
+                       "automatically."),
+        QString());
+    CHECK(plain.Headline == QStringLiteral("Rendering tools need preparation."));
+    CHECK(plain.Detail.contains(QStringLiteral("Choose")) == false);
+    CHECK(plain.Details.contains(QStringLiteral("Choose Project > Repair Project Setup to prepare them "
+                                                "automatically.")) == true);
+
+    // A fragment with no punctuation becomes a sentence; one that is a sentence is left alone.
+    CHECK(DescribeSetupProblem(QStringLiteral("sdk or tool inputs changed; run repair")).Headline ==
+          QStringLiteral("Sdk or tool inputs changed; run repair."));
+    CHECK(MakeSentence(QStringLiteral("  it changed ")) == QStringLiteral("It changed."));
+    CHECK(MakeSentence(QStringLiteral("Done!")) == QStringLiteral("Done!"));
+    CHECK(MakeSentence(QStringLiteral("Working…")) == QStringLiteral("Working…"));
+    CHECK(MakeSentence(QString()).isEmpty() == true);
+    CHECK(JoinSentences(QStringLiteral("the tools changed"), QStringLiteral("Repair them")) ==
+          QStringLiteral("The tools changed. Repair them."));
+    CHECK(JoinSentences(QString(), QStringLiteral("Repair them.")) == QStringLiteral("Repair them."));
+    CHECK(JoinSentences(QStringLiteral("Repair them."), QString()) == QStringLiteral("Repair them."));
+}
+
+TEST_CASE("The setup banner is a reusable notice with severity, ordered actions and expandable details",
+          "[editor][setup][notice][layout]")
+{
+    NoticeBanner banner(QStringLiteral("testNotice"), QStringLiteral("Test notice"));
+    QPushButton* primaryOrNull = banner.AddAction(QStringLiteral("testNoticePrimary"), QStringLiteral("Fix it"));
+    QPushButton* secondaryOrNull = banner.AddAction(QStringLiteral("testNoticeSecondary"), QStringLiteral("Check"));
+    REQUIRE(primaryOrNull != nullptr);
+    REQUIRE(secondaryOrNull != nullptr);
+    CHECK(primaryOrNull->property("visualRole").toString() == QStringLiteral("primary"));
+    CHECK(secondaryOrNull->property("visualRole").isValid() == false);
+
+    // Every banner puts its actions in the same place: primary, secondary, then Details, then dismiss.
+    const QList<QWidget*> order = banner.GetActionOrder();
+    REQUIRE(order.size() == 4);
+    CHECK(order.at(0) == primaryOrNull);
+    CHECK(order.at(1) == secondaryOrNull);
+    CHECK(order.at(2) == banner.GetDetailsToggle());
+    CHECK(order.at(3) == banner.GetDismiss());
+
+    // Each severity has its own surface and icon, drawn from the theme tokens.
+    constexpr std::array<NoticeSeverity, 4> severities = {NoticeSeverity::Info,
+                                                          NoticeSeverity::Success,
+                                                          NoticeSeverity::Warning,
+                                                          NoticeSeverity::Error};
+    QList<QColor> surfaces;
+    for (const NoticeSeverity severity : severities)
+    {
+        banner.SetSeverity(severity);
+        CHECK(banner.GetSeverity() == severity);
+        CHECK(banner.autoFillBackground() == true);
+        CHECK(banner.palette().color(QPalette::Window) == GetNoticeColours(severity).Surface);
+        CHECK(surfaces.contains(GetNoticeColours(severity).Surface) == false);
+        surfaces.append(GetNoticeColours(severity).Surface);
+    }
+    CHECK(GetNoticeColours(NoticeSeverity::Warning).Surface ==
+          GetThemeQColour(design::ThemeColour::StatusWarningSurface));
+    CHECK(GetNoticeColours(NoticeSeverity::Error).Surface == GetThemeQColour(design::ThemeColour::StatusDangerSurface));
+    CHECK(GetNoticeIcon(NoticeSeverity::Info) == EditorIcon::Information);
+    CHECK(GetNoticeIcon(NoticeSeverity::Success) == EditorIcon::Validate);
+    CHECK(GetNoticeIcon(NoticeSeverity::Warning) == EditorIcon::Warning);
+    CHECK(GetNoticeIcon(NoticeSeverity::Error) == EditorIcon::Error);
+
+    // Details stay out of the way until asked for, and the toggle says which way it will go.
+    banner.SetHeadline(QStringLiteral("Something is wrong."));
+    banner.SetDetail(QStringLiteral("Fix it to continue."));
+    banner.show();
+    CHECK(banner.GetDetailsToggle()->isVisible() == false);
+    banner.SetDetails(QStringLiteral("The technical reason."));
+    CHECK(banner.GetDetailsToggle()->isVisible() == true);
+    CHECK(banner.GetDetailsLabel()->isVisible() == false);
+    CHECK(banner.IsDetailsExpanded() == false);
+    banner.GetDetailsToggle()->click();
+    CHECK(banner.IsDetailsExpanded() == true);
+    CHECK(banner.GetDetailsLabel()->isVisible() == true);
+    CHECK(banner.GetDetailsLabel()->text() == QStringLiteral("The technical reason."));
+    banner.GetDetailsToggle()->click();
+    CHECK(banner.GetDetailsLabel()->isVisible() == false);
+    banner.SetDetails(QString());
+    CHECK(banner.GetDetailsToggle()->isVisible() == false);
+
+    // A narrow banner shortens the detail with an ellipsis and keeps its full text.
+    banner.SetDetail(QStringLiteral("A long sentence that cannot fit in a very narrow notification bar at all."));
+    banner.resize(QSize(360, banner.sizeHint().height()));
+    QCoreApplication::processEvents();
+    CHECK(banner.GetDetail()->text() ==
+          QStringLiteral("A long sentence that cannot fit in a very narrow notification bar at all."));
+    CHECK(primaryOrNull->geometry().right() <= banner.GetDismiss()->geometry().left());
+}
+
+TEST_CASE("A missing project setup reads as one warning with Repair, Check again and Dismiss, at several widths",
+          "[editor][setup][notice][layout]")
+{
+    QTemporaryDir directory;
+    QFile fixture(QStringLiteral(LUDUS_EDITOR_SOURCE_DIR) + QStringLiteral("/tests/fixtures/valid_v2_cmake.json"));
+    REQUIRE(fixture.open(QIODevice::ReadOnly));
+    const QString descriptor = directory.filePath(QStringLiteral("ludus.project.json"));
+    WriteFile(descriptor, fixture.readAll());
+    EditorController controller(ToolingPaths{});
+    MainWindow window(&controller);
+    window.show();
+    controller.OpenProject(descriptor);
+    QCoreApplication::processEvents();
+    controller.ReportProjectSetupProblem(
+        QStringLiteral("MissingTools: Project setup is missing; use Project > Repair Project Setup"));
+    QCoreApplication::processEvents();
+    NoticeBanner* noticeOrNull = window.findChild<NoticeBanner*>(QStringLiteral("projectSetupNotice"));
+    QPushButton* repairOrNull = window.findChild<QPushButton*>(QStringLiteral("projectSetupNoticeRepair"));
+    QPushButton* checkOrNull = window.findChild<QPushButton*>(QStringLiteral("projectSetupNoticeCheck"));
+    QToolButton* dismissOrNull = window.findChild<QToolButton*>(QStringLiteral("projectSetupNoticeDismiss"));
+    QLabel* headlineOrNull = window.findChild<QLabel*>(QStringLiteral("projectSetupNoticeText"));
+    QLabel* detailOrNull = window.findChild<QLabel*>(QStringLiteral("projectSetupNoticeDetail"));
+    QToolButton* readinessOrNull = window.findChild<QToolButton*>(QStringLiteral("projectReadiness"));
+    REQUIRE(noticeOrNull != nullptr);
+    REQUIRE(repairOrNull != nullptr);
+    REQUIRE(checkOrNull != nullptr);
+    REQUIRE(dismissOrNull != nullptr);
+    REQUIRE(headlineOrNull != nullptr);
+    REQUIRE(detailOrNull != nullptr);
+    REQUIRE(readinessOrNull != nullptr);
+    CHECK(noticeOrNull->GetSeverity() == NoticeSeverity::Warning);
+    CHECK(headlineOrNull->text() == QStringLiteral("Project setup is incomplete."));
+    CHECK(detailOrNull->text() == QStringLiteral("Repair the build settings to build and run this project."));
+    CHECK(repairOrNull->text() == QStringLiteral("Repair project"));
+    CHECK(checkOrNull->text() == QStringLiteral("Check again"));
+    CHECK(readinessOrNull->text() == QStringLiteral("Setup needs repair"));
+    CHECK(window.findChild<QLabel*>(QStringLiteral("workspaceStatus"))->text().contains(QStringLiteral("Setup")) ==
+          false);
+    CHECK(noticeOrNull->palette().color(QPalette::Window) ==
+          GetThemeQColour(design::ThemeColour::StatusWarningSurface));
+    for (const QSize size : {QSize(1280, 720), QSize(1024, 640), QSize(800, 600)})
+    {
+        window.resize(size);
+        QCoreApplication::processEvents();
+        INFO(size.width());
+        // Every control is whole inside the banner and in the same order, whatever the window's width.
+        CHECK(noticeOrNull->isVisible() == true);
+        for (const QWidget* widget : {static_cast<const QWidget*>(repairOrNull),
+                                      static_cast<const QWidget*>(checkOrNull),
+                                      static_cast<const QWidget*>(dismissOrNull)})
+        {
+            const QRect inWindow(widget->mapTo(&window, QPoint(0, 0)), widget->size());
+            CHECK(window.rect().contains(inWindow) == true);
+        }
+        CHECK(repairOrNull->geometry().right() < checkOrNull->geometry().left());
+        CHECK(checkOrNull->geometry().right() < dismissOrNull->geometry().left());
+        CHECK(headlineOrNull->geometry().right() <= repairOrNull->geometry().left());
+    }
 }

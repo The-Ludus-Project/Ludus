@@ -1040,6 +1040,11 @@ ludus_editor_add_objects(ludus_editor_application
     src/settings_page.cpp
     src/internal/activity_chip.h
     src/activity_chip.cpp
+    src/internal/notice_severity.h
+    src/internal/notice_banner.h
+    src/notice_banner.cpp
+    src/internal/status_readiness.h
+    src/status_readiness.cpp
     src/internal/window_size.h
     src/window_size.cpp
     src/internal/application_icon.h
