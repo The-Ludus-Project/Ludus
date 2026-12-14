@@ -137,8 +137,7 @@ public:
     [[nodiscard]] foundation::uint64 GetSkinAttachmentBytes() const noexcept;
     [[nodiscard]] foundation::uint64 GetClearGlassAttachmentBytes() const noexcept;
     /// Allocate the reduced-resolution sky lighting target on first use, then poll it: one RGBA16F attachment with
-    /// private depth, SKY_VISIBILITY_RESOLUTION_DIVISOR times smaller than the G-buffer along each axis (rounded up),
-    /// which an Atmosphere-lit view's sky visibility pass writes and its resolve samples.
+    /// private depth for the reduced grid and its per-direction radiance rows. The resolve samples both.
     [[nodiscard]] rhi::RasterStatus PrepareSkyVisibility() noexcept;
     /// Logical color plus private depth bytes of the sky lighting target; zero until PrepareSkyVisibility allocates it.
     [[nodiscard]] foundation::uint64 GetSkyVisibilityAttachmentBytes() const noexcept;
