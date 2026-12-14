@@ -10278,6 +10278,16 @@ accepts that prefix; later compiler lines arrive unprefixed. The installed CLI
 consumer and the editor tests assert the location from the pinned compiler's real
 output.
 
+After a compiler failure, the CMake build step (`cmake/render_graph/build.py`) also
+prints one `staged <source>: ...` line for each of the first four captured sources
+the compiler output names. Each line gives the size and SHA-256 prefix of the bytes
+the build captured, then compares the copy handed to the compiler and the file it
+was captured from (an engine helper or an authored source) with them: `same`,
+`differs` with that copy's size and hash, `unreadable`, or `generated` for sources
+lowered from LUSL during the build. A failure that does not reproduce from the same
+sources shows there whether the compiler's input differed
+([issue 3548](https://github.com/The-Ludus-Project/Ludus/issues/3548)).
+
 ### Runtime generations and activation
 
 ```bash
