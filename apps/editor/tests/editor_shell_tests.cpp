@@ -2109,7 +2109,7 @@ TEST_CASE("Toolbars keep one stable row: game and graph groups on every tab, ses
     CHECK(hasColour(play, accent) == true);
     CHECK(hasColour(Action(window, QStringLiteral("play.pause")), accent) == false);
     // Each says what it does, so the two ways of playing are told apart before either is tried.
-    for (const QAction* action : game->actions())
+    for (QAction* action : game->actions())
     {
         INFO(action->iconText().toStdString());
         CHECK((action->isSeparator() == true || game->widgetForAction(action) == gameBuild ||
