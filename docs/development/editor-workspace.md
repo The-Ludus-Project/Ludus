@@ -2181,8 +2181,10 @@ for orientation, provenance, reimport and raster visibility limits.
 Before a scene is created or imported, the viewport shows a navigable coordinate
 grid using the editor camera, without starting a GPU session or adding World
 objects. Perspective views show the XZ ground plane and red X, green Y and blue Z
-axes. Orthographic views use the closest XY, XZ or YZ plane. Grid spacing adapts
-to navigation distance; the caption reports that spacing in world units. The
+axes. Orthographic views use the closest XY, XZ or YZ plane and scale the grid
+with the visible span. Perspective grid spacing follows the camera height and
+viewing angle above or below the ground. Changing selection alone keeps the grid
+and axes steady. The caption reports the spacing in world units. The
 empty view supports the same orbit, pan, look, fly and dolly gestures below.
 The grid stays visible after a scene is loaded. It draws in the same raster pass,
 tests against scene depth, and leaves the depth buffer unchanged. Geometry in
@@ -2237,8 +2239,9 @@ look and Alt/Option orbit, from **0.1×** to **4×** (default **1×**). Lower it
 finer aiming. It is saved with viewport navigation; changing it preserves the
 current camera pose and does not change pan, dolly or keyboard movement speed.
 
-The **Fly** multiplier, below **Look**, is the keyboard flight speed relative to
-half the focus distance per second, from **0.01×** to **100×** (default **1×**).
+The **Fly** multiplier, below **Look**, ranges from **0.01×** to **100×**.
+At the default **1×**, keyboard flight moves at **3 m/s**. Selecting or framing
+an entity leaves this speed unchanged.
 While the right mouse button is held, each wheel notch forward multiplies it by
 1.25 and each notch back divides it by 1.25, so a notch back undoes a notch
 forward exactly; a high-resolution trackpad scrolls through the same scale in

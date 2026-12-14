@@ -2262,9 +2262,10 @@ PreviewViewport::PreviewViewport(RenderPreview* preview,
     flySpeed->setSingleStep(FLY_SPEED_STEP);
     flySpeed->setDecimals(FLY_SPEED_DECIMALS);
     flySpeed->setValue(static_cast<float64>(preview->GetFlySpeed()));
-    flySpeed->setToolTip(QStringLiteral("Speed of WASD/QE flight while the right mouse button is held, relative to "
-                                        "half the focus distance per second. Scroll the wheel while flying to speed "
-                                        "up or slow down by 1.25× per notch; Shift quadruples it. 1× is the default."));
+    flySpeed->setToolTip(QStringLiteral("WASD/QE flight while holding the right mouse button. 1× moves at %1 m/s "
+                                        "regardless of selection. Scroll to adjust by 1.25× per notch. "
+                                        "Hold Shift for four times the speed.")
+                             .arg(RenderPreview::FLY_METRES_PER_SECOND));
     QWidgetAction* flySpeedAction = new QWidgetAction(viewMenu);
     flySpeedAction->setDefaultWidget(flySpeed);
     viewMenu->addAction(flySpeedAction);

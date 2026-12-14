@@ -28,6 +28,7 @@
 #include <ludus/graphics/renderer/lighting.hpp>
 #include <ludus/graphics/renderer/overlays.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
+#include <ludus/graphics/renderer/world_grid.hpp>
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/graphics/rhi/graph.h>
 #include <ludus/graphics/rhi/graphics_capture.h>
@@ -1600,27 +1601,12 @@ float32 RenderPreview::GetFocusDistance() const noexcept
     }
     if (Camera_ >= 0 && Camera_ < Scene_.Cameras.size())
     {
-        const gameplay::camera::CameraSample& sample = Scene_.Cameras[Camera_].Sample;
-        math::Aabb3 boundsWorld;
-        if (mSelectedId.isEmpty() == false && Scene_.TryGetBounds(mSelectedId, boundsWorld) == true)
-        {
-            const math::Vector3 centerWorld = (boundsWorld.Min + boundsWorld.Max) * 0.5F;
-            const math::Vector3d offsetWorld = math::Vector3d{static_cast<float64>(centerWorld.X),
-                                                              static_cast<float64>(centerWorld.Y),
-                                                              static_cast<float64>(centerWorld.Z)} -
-                                               sample.Pose.Position;
-            const math::Vector3 forwardWorld = math::Rotate(sample.Pose.Orientation, {0, 0, -1});
-            const float64 distance = math::Dot(offsetWorld,
-                                               math::Vector3d{static_cast<float64>(forwardWorld.X),
-                                                              static_cast<float64>(forwardWorld.Y),
-                                                              static_cast<float64>(forwardWorld.Z)});
-            if (distance > 0.000001 && distance <= 10000000)
-            {
-                return static_cast<float32>(distance);
-            }
-        }
-        // A distant room or floor must not make the first fly step leap across the scene.
-        return math::Clamp(mCameraController.GetDistance(), 0.01F, 10.0F);
+        // Selection never retargets an authored view. Only explicit framing adopts object bounds.
+        constexpr float32 MINIMUM_DETACH_DISTANCE_METRES = 0.01F;
+        constexpr float32 MAXIMUM_DETACH_DISTANCE_METRES = 10;
+        return math::Clamp(mCameraController.GetDistance(),
+                           MINIMUM_DETACH_DISTANCE_METRES,
+                           MAXIMUM_DETACH_DISTANCE_METRES);
     }
     return mCameraController.GetDistance();
 }
@@ -2076,6 +2062,24 @@ bool RenderPreview::TryGetSceneBounds(math::Aabb3& outBoundsWorld) const noexcep
     outBoundsWorld = mSceneBoundsWorld;
     return true;
 }
+namespace
+{
+rr::WorldGridDescription
+MakeViewportGrid(const rr::ViewDescription& view, float32 focusDistance, uint32 width, uint32 height) noexcept
+{
+    // Perspective looks onto XZ. Estimate the visible ground depth from the eye, even when the
+    // orbit pivot is on a small elevated object. Limit the reach near the horizon.
+    constexpr float32 MINIMUM_VERTICAL_COMPONENT = 0.25F;
+    constexpr float32 MINIMUM_GRID_DEPTH_METRES = 1;
+    const float32 groundDepth =
+        math::Abs(view.CameraPosition.Y) / math::Max(math::Abs(view.CameraForward.Y), MINIMUM_VERTICAL_COMPONENT);
+    const float32 distance =
+        view.OrthographicCamera == true
+            ? focusDistance
+            : math::Clamp(groundDepth, MINIMUM_GRID_DEPTH_METRES, rr::WorldGridDescription::MAXIMUM_FOCUS_DISTANCE);
+    return { .IsVisible = true, .FocusDistance = distance, .Width = width, .Height = height };
+}
+} // namespace
 bool RenderPreview::DescribeView(uint32 width, uint32 height, rr::ViewDescription& outView, QString& outError) const
 {
     rr::ViewDescription view;
@@ -2083,7 +2087,7 @@ bool RenderPreview::DescribeView(uint32 width, uint32 height, rr::ViewDescriptio
     {
         return false;
     }
-    view.WorldGrid = { .IsVisible = true, .FocusDistance = GetFocusDistance(), .Width = width, .Height = height };
+    view.WorldGrid = MakeViewportGrid(view, GetFocusDistance(), width, height);
     outView = view;
     return true;
 }
@@ -2115,7 +2119,7 @@ bool RenderPreview::describeFiniteView(uint32 width,
     {
         return false;
     }
-    view.WorldGrid = { .IsVisible = true, .FocusDistance = GetFocusDistance(), .Width = width, .Height = height };
+    view.WorldGrid = MakeViewportGrid(view, GetFocusDistance(), width, height);
     view.Atmosphere = Scene_.GetAtmosphereForView();
     outView = view;
     return true;
