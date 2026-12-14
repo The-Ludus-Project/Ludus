@@ -958,6 +958,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_terrain.cpp
     src/world_terrain_sampled_heights.cpp
     src/world_terrain_editing.cpp
+    src/internal/world_terrain_stroke.h
     src/internal/world_terrain_surface.h
     src/world_terrain_surface.cpp
     src/internal/world_terrain_cook.h

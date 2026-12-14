@@ -4,6 +4,7 @@
 
 #include "internal/render_scene.h"
 #include "internal/world_document.h"
+#include "internal/world_terrain_stroke.h"
 #include "internal/world_terrain_surface.h"
 
 #include <ludus/content/terrain/terrain_fields.h>
@@ -31,6 +32,8 @@ namespace math = foundation::math;
 constexpr int32 PROCEDURAL_TERRAIN_VERSION = 1;
 constexpr int32 AUTHORED_TERRAIN_VERSION = 2;
 constexpr int32 SCULPT_TERRAIN_VERSION = 3;
+constexpr int32 PAINTED_TERRAIN_VERSION = 5;
+constexpr QLatin1StringView PAINT_STROKES_FIELD("paintStrokes");
 constexpr qsizetype MAX_TERRAIN_STROKES = 16;
 constexpr int64 MAX_TERRAIN_HEIGHTMAP_FILE_BYTES = int64{64} * 1024;
 constexpr uint32 HEIGHTMAP_SAMPLE_MAXIMUM = 65535;
@@ -67,19 +70,13 @@ constexpr float64 DEFAULT_RIVER_SOURCE_SHARE = 0.03;
 /// Suffix of generated water object identifiers; entity keys cannot contain '#'.
 constexpr QLatin1StringView WATER_OBJECT_SUFFIX("#water");
 constexpr uint32 INDICES_PER_CELL = 6;
-struct TerrainStroke final
-{
-    QList<math::Vector2> PointsMesh;
-    float32 Radius = 0;
-    TerrainBrush Brush = TerrainBrush::Flatten;
-    float32 Value = 0;
-};
 
 struct TerrainPayload final
 {
     QList<uint16> Heights;
     SampledTerrainHeights SampledHeights;
     QList<TerrainStroke> Strokes;
+    QList<TerrainStroke> Paint;
     uint32 Columns = 0;
     uint32 Rows = 0;
     bool ShouldFlipX = false;
@@ -139,6 +136,10 @@ QLatin1StringView GetTerrainStrokeField(const QJsonObject& recipe)
 
 int32 GetTerrainRecipeVersion(const QJsonObject& recipe)
 {
+    if (recipe.contains(PAINT_STROKES_FIELD) == true)
+    {
+        return PAINTED_TERRAIN_VERSION;
+    }
     if (recipe.contains(SAMPLED_TERRAIN_FIELD) == true)
     {
         return SAMPLED_TERRAIN_RECIPE_VERSION;
@@ -154,7 +155,7 @@ int32 GetTerrainRecipeVersion(const QJsonObject& recipe)
 
 bool ReadTerrainStroke(const QJsonValue& value,
                        math::Vector2 halfExtentMesh,
-                       bool canUseSculptKinds,
+                       QLatin1StringView strokesField,
                        TerrainStroke& outStroke)
 {
     const QJsonObject stroke = value.toObject();
@@ -167,7 +168,9 @@ bool ReadTerrainStroke(const QJsonValue& value,
         return false;
     }
     outStroke.Radius = static_cast<float32>(radius);
-    const bool isFlatten = kind.isUndefined();
+    const bool isPaint = strokesField == PAINT_STROKES_FIELD;
+    const bool canUseSculptKinds = strokesField == SCULPT_STROKES_FIELD;
+    const bool isFlatten = isPaint == false && kind.isUndefined() == true;
     const QJsonValue amount = stroke.value(isFlatten == true ? QStringLiteral("height") : QStringLiteral("amount"));
     const qsizetype fieldCount = isFlatten == true ? FLATTEN_STROKE_FIELDS : SCULPT_STROKE_FIELDS;
     if (stroke.size() != fieldCount || amount.isDouble() == false || math::IsFinite(amount.toDouble()) == false)
@@ -175,7 +178,18 @@ bool ReadTerrainStroke(const QJsonValue& value,
         return false;
     }
     const float64 strokeValue = amount.toDouble();
-    if (isFlatten == true && math::Abs(strokeValue) <= MAX_TERRAIN_BRUSH_HEIGHT_METRES)
+    if (isPaint == true)
+    {
+        const int32 materialId = stroke.value(QStringLiteral("material")).toInt();
+        if (materialId < terrain_palette::GRASS || materialId > terrain_palette::SNOW || strokeValue <= 0 ||
+            strokeValue > 1 || static_cast<float32>(strokeValue) == 0)
+        {
+            return false;
+        }
+        outStroke.Brush = TerrainBrush::Paint;
+        outStroke.MaterialId = static_cast<uint16>(materialId);
+    }
+    else if (isFlatten == true && math::Abs(strokeValue) <= MAX_TERRAIN_BRUSH_HEIGHT_METRES)
     {
         outStroke.Brush = TerrainBrush::Flatten;
     }
@@ -238,7 +252,6 @@ bool ReadTerrainPayload(const QJsonObject& recipe, TerrainPayload& inoutPayload,
 {
     const bool hasHeightmap = recipe.contains(HEIGHTMAP_FIELD);
     const bool hasSculptStrokes = recipe.contains(SCULPT_STROKES_FIELD);
-    const QLatin1StringView strokesField = GetTerrainStrokeField(recipe);
     if (recipe.value(QStringLiteral("version")).toInt() != GetTerrainRecipeVersion(recipe) ||
         (hasSculptStrokes == true && recipe.contains(FLATTEN_STROKES_FIELD) == true))
     {
@@ -279,12 +292,18 @@ bool ReadTerrainPayload(const QJsonObject& recipe, TerrainPayload& inoutPayload,
             return false;
         }
     }
-    if (recipe.contains(strokesField) == true)
+    for (const QLatin1StringView strokesField : {GetTerrainStrokeField(recipe), PAINT_STROKES_FIELD})
     {
+        if (recipe.contains(strokesField) == false)
+        {
+            continue;
+        }
+        const bool isPaint = strokesField == PAINT_STROKES_FIELD;
         const QJsonArray strokes = recipe.value(strokesField).toArray();
         if (strokes.isEmpty() == true || strokes.size() > MAX_TERRAIN_STROKES)
         {
-            outError = QStringLiteral("A terrain supports up to %1 sculpt strokes. Undo a stroke to free space.")
+            outError = (isPaint == true ? QStringLiteral("Keep 1 to %1 paint strokes. Undo a stroke to free space.")
+                                        : QStringLiteral("Keep 1 to %1 sculpt strokes. Undo a stroke to free space."))
                            .arg(MAX_TERRAIN_STROKES);
             return false;
         }
@@ -294,17 +313,24 @@ bool ReadTerrainPayload(const QJsonObject& recipe, TerrainPayload& inoutPayload,
         for (const QJsonValue value : strokes)
         {
             TerrainStroke stroke;
-            if (ReadTerrainStroke(value, halfExtentMesh, hasSculptStrokes, stroke) == false)
+            if (ReadTerrainStroke(value, halfExtentMesh, strokesField, stroke) == false)
             {
-                outError = QStringLiteral(
-                    "Keep stroke centres inside the terrain and choose a valid radius, height, or strength.");
+                outError =
+                    isPaint == true
+                        ? QStringLiteral(
+                              "Choose a terrain material, strength above zero through one and a valid radius. "
+                              "Keep paint centres inside the terrain.")
+                        : QStringLiteral(
+                              "Keep stroke centres inside the terrain and choose a valid radius, height, or strength.");
                 return false;
             }
-            inoutPayload.Strokes.append(Move(stroke));
+            (isPaint == true ? inoutPayload.Paint : inoutPayload.Strokes).append(Move(stroke));
         }
     }
     return true;
 }
+
+} // namespace
 
 float32 ComputeTerrainStrokeWeight(const TerrainStroke& stroke, math::Vector2 positionMesh)
 {
@@ -331,6 +357,8 @@ float32 ComputeTerrainStrokeWeight(const TerrainStroke& stroke, math::Vector2 po
     return 1 - math::SmoothStep01(math::Clamp(2 * distance - 1, 0.0F, 1.0F));
 }
 
+namespace
+{
 void ApplyTerrainStrokes(const QList<TerrainStroke>& strokes,
                          uint32 columns,
                          uint32 rows,
@@ -428,7 +456,8 @@ qsizetype CountTerrainPayloadFields(const QJsonObject& recipe)
     return static_cast<qsizetype>(recipe.contains(HEIGHTMAP_FIELD)) +
            static_cast<qsizetype>(recipe.contains(SAMPLED_TERRAIN_FIELD)) +
            static_cast<qsizetype>(recipe.contains(FLATTEN_STROKES_FIELD)) +
-           static_cast<qsizetype>(recipe.contains(SCULPT_STROKES_FIELD));
+           static_cast<qsizetype>(recipe.contains(SCULPT_STROKES_FIELD)) +
+           static_cast<qsizetype>(recipe.contains(PAINT_STROKES_FIELD));
 }
 
 void SetTerrainRecipeVersion(QJsonObject& inoutRecipe)
@@ -525,44 +554,51 @@ qsizetype RemoveClippedTerrainStrokes(const QJsonObject& previous, QJsonObject& 
     {
         return 0;
     }
-    const QLatin1StringView strokesField = GetTerrainStrokeField(inoutRecipe);
-    const QJsonArray strokes = inoutRecipe.value(strokesField).toArray();
-    QJsonArray retained;
-    for (const QJsonValue value : strokes)
+    qsizetype totalRemoved = 0;
+    for (const QLatin1StringView strokesField : {GetTerrainStrokeField(inoutRecipe), PAINT_STROKES_FIELD})
     {
-        const QJsonObject stroke = value.toObject();
-        const float64 radius = stroke.value(QStringLiteral("radius")).toDouble();
-        const QJsonArray points = stroke.value(QStringLiteral("points")).toArray();
-        bool isClipped = false;
-        for (const QJsonValue point : points)
+        const QJsonArray strokes = inoutRecipe.value(strokesField).toArray();
+        QJsonArray retained;
+        for (const QJsonValue value : strokes)
         {
-            const QJsonArray pair = point.toArray();
-            if ((isWidthShrinking == true && math::Abs(pair[0].toDouble()) + radius > halfWidth) ||
-                (isDepthShrinking == true && math::Abs(pair[1].toDouble()) + radius > halfDepth))
+            const QJsonObject stroke = value.toObject();
+            const float64 radius = stroke.value(QStringLiteral("radius")).toDouble();
+            const QJsonArray points = stroke.value(QStringLiteral("points")).toArray();
+            bool isClipped = false;
+            for (const QJsonValue point : points)
             {
-                isClipped = true;
-                break;
+                const QJsonArray pair = point.toArray();
+                if ((isWidthShrinking == true && math::Abs(pair[0].toDouble()) + radius > halfWidth) ||
+                    (isDepthShrinking == true && math::Abs(pair[1].toDouble()) + radius > halfDepth))
+                {
+                    isClipped = true;
+                    break;
+                }
+            }
+            if (isClipped == false)
+            {
+                retained.append(value);
             }
         }
-        if (isClipped == false)
+        const qsizetype removed = strokes.size() - retained.size();
+        if (removed != 0)
         {
-            retained.append(value);
+            if (retained.isEmpty() == true)
+            {
+                inoutRecipe.remove(strokesField);
+            }
+            else
+            {
+                inoutRecipe.insert(strokesField, retained);
+            }
+            totalRemoved += removed;
         }
     }
-    const qsizetype removed = strokes.size() - retained.size();
-    if (removed != 0)
+    if (totalRemoved != 0)
     {
-        if (retained.isEmpty() == true)
-        {
-            inoutRecipe.remove(strokesField);
-        }
-        else
-        {
-            inoutRecipe.insert(strokesField, retained);
-        }
         SetTerrainRecipeVersion(inoutRecipe);
     }
-    return removed;
+    return totalRemoved;
 }
 
 bool AppendTerrainStroke(QJsonObject& inoutRecipe,
@@ -570,10 +606,12 @@ bool AppendTerrainStroke(QJsonObject& inoutRecipe,
                          float32 radius,
                          TerrainBrush brush,
                          float32 value,
-                         QString& outError)
+                         QString& outError,
+                         uint16 materialId)
 {
     QJsonObject recipe = inoutRecipe;
-    const QLatin1StringView previousField = GetTerrainStrokeField(recipe);
+    const QLatin1StringView previousField =
+        brush == TerrainBrush::Paint ? PAINT_STROKES_FIELD : GetTerrainStrokeField(recipe);
     QJsonArray strokes = recipe.value(previousField).toArray();
     QJsonObject stroke{{QStringLiteral("radius"), static_cast<float64>(radius)}, {QStringLiteral("points"), points}};
     QLatin1StringView strokesField = previousField;
@@ -593,6 +631,15 @@ bool AppendTerrainStroke(QJsonObject& inoutRecipe,
             }
             stroke.insert(QStringLiteral("kind"), QString(RAISE_LOWER_KIND));
             strokesField = SCULPT_STROKES_FIELD;
+            break;
+        case TerrainBrush::Paint:
+            if (recipe.value(SURFACE_FIELD).toString() == PLAIN_SURFACE)
+            {
+                outError =
+                    QStringLiteral("Enable Paint surface materials and apply the source change before painting.");
+                return false;
+            }
+            stroke.insert(QStringLiteral("material"), materialId);
             break;
         case TerrainBrush::Smooth:
             stroke.insert(QStringLiteral("kind"), QString(SMOOTH_KIND));
@@ -778,6 +825,7 @@ bool BuildTerrainParts(const QJsonObject& recipe,
                                static_cast<float32>(recipe.value(SNOW_LINE_FIELD).toDouble(DEFAULT_SNOW_LINE_METRES)),
                                variationKey,
                                layout,
+                               payload.Paint,
                                build.BaseColor,
                                build.BaseColorMean,
                                outError) == false)

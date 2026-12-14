@@ -3,7 +3,9 @@
 Status: the [World editor](../development/editor-workspace.md#s4-scene-authoring)
 generates bounded heightfield meshes for default Worlds. The
 [viewport authoring slices](#delivery-and-review-gates) add docked source
-editing, native grayscale heightmap import, and three sculpt brushes.
+editing, native grayscale heightmap import, three sculpt brushes and a
+separate material paint layer. The Editor can recook affected height pages
+for inspection. Its visible mesh and surface image still rebuild in full.
 [`Ludus::ContentTerrain`](../modules/content/terrain.md) provides the headless
 canonical tiled codec, CPU queries and mesh export alongside slope, drainage,
 wetness and material-rule kernels.

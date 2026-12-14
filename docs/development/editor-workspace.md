@@ -823,6 +823,13 @@ strength in the inner half of the radius and fades to zero at the edge.
 - **Smooth** blends heights toward neighboring samples from the surface before
   the stroke. **Strength** controls how much to blend on each pass. The
   smoothing distance depends on how far apart the terrain samples are.
+- **Paint** blends the chosen **Material** into the generated surface. Enable
+  **Paint surface materials** and apply that change first. Choose Grass, Dirt,
+  Rock, Mud or Snow, then set **Strength**. A value of 1 replaces the generated
+  mix in the centre of the brush. The weights follow the original terrain
+  samples across page edges. Use a radius large enough to reach a sample,
+  especially on widely spaced imports. Paint leaves heights, normals and
+  collision geometry unchanged.
 
 While a brush is chosen, clicks in the viewport belong to the brush: they do not
 select entities or show transform handles. Clicks made while the previous
@@ -831,7 +838,11 @@ committed** pause sculpting, start no stroke; the Terrain panel says what to
 finish first. Choose **Off** to return to ordinary viewport editing. Press Escape or move
 focus away during a drag to cancel it and restore the surface. Turn on **Show slope at cursor** while
 using a brush to measure the surface angle in degrees from World horizontal.
-A terrain can keep up to 16 strokes.
+A terrain can keep up to 16 sculpt strokes and 16 paint strokes. The first
+paint stroke saves recipe version 5. The World stores paint in a separate
+ordered layer above the generated material weights, so the same marks reappear
+after a compatible source or sculpt edit. Clearing **Paint surface materials**
+hides the paint without discarding it.
 **Save World** keeps the strokes and replays them in order after a compatible
 source change. If shrinking the footprint would clip a stroke, the
 confirmation names how many strokes the edit removes. Replacing an embedded
@@ -861,8 +872,11 @@ moves the channels. The fields, routing and carving are described in
 the ready view's final heights, after rivers and sculpt strokes, into a
 versioned revision of height pages. It then reads every page back from its own
 bytes and draws the page borders over the terrain at the decoded heights. The
-panel names the revision, the page grid, the height step and the largest
-difference from the source heights. A terrain with up to 64 samples per side
+panel names the revision, page grid, height step, largest difference from the
+source heights and number of height pages rebuilt and reused. On the same grid
+and codec, the Editor recooks the rectangle containing the changed samples
+and all pages whose halos touch it. Paint alone reuses the entire height
+revision. The viewport still prepares the full mesh and baked colour image. A terrain with up to 64 samples per side
 uses at most four pages per axis. The revision is for inspection only; the World
 keeps its recipe. The cooked format needs square cells. When **Width** and
 **Depth** divide into cells of different sizes, the panel names the **Depth**
@@ -875,7 +889,7 @@ shading and authored lights. In an unlit World, the default raster graph
 shows the terrain's surface colour without adding mesh lights.
 [Explore as Player](#explore-from-a-first-person-player) uses the applied terrain
 mesh for walking collision when the Terrain entity has **Static Collider**.
-Hand-painted materials, tiling material textures, erosion and streaming are
+Tiling material textures, erosion and streaming are
 future work. See the
 [viewport authoring design](../architecture/terrain.md#terrain-authoring-in-the-world-viewport)
 for delivery boundaries.
