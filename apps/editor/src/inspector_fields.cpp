@@ -20,6 +20,7 @@
 #include <QLocale>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QScrollArea>
 #include <QScrollBar>
 #include <QSignalBlocker>
 #include <QStringList>
@@ -654,6 +655,7 @@ int WrappingRowLayout::heightForWidth(int width) const
 
 void WrappingRowLayout::setGeometry(const QRect& rectangle)
 {
+    watchScrollBar();
     QLayout::setGeometry(rectangle);
     const QRect area = rectangle.marginsRemoved(contentsMargins());
     mIsStacked = fitsInOneRow(area.width()) == false;
@@ -675,26 +677,75 @@ bool WrappingRowLayout::fitsInOneRow(int32 width) const
     return needed + std::max(shown - 1, 0) * mSpacingPixels <= width - getReservedScrollBarWidth();
 }
 
-int32 WrappingRowLayout::getReservedScrollBarWidth() const
+bool WrappingRowLayout::eventFilter(QObject* watched, QEvent* event)
 {
-    for (const QWidget* currentOrNull = parentWidget(); currentOrNull != nullptr;
+    // Qt resizes the scroll area's content before it shows or hides the bar, so a content width that does not change
+    // with the bar would otherwise keep the choice made while the bar was in its previous state.
+    if (watched == mWatchedScrollBarOrNull.data() && (event->type() == QEvent::Show || event->type() == QEvent::Hide))
+    {
+        invalidate();
+    }
+    return QLayout::eventFilter(watched, event);
+}
+
+QAbstractScrollArea* WrappingRowLayout::findScrollArea() const
+{
+    for (QWidget* currentOrNull = parentWidget(); currentOrNull != nullptr;
          currentOrNull = currentOrNull->parentWidget())
     {
-        const QAbstractScrollArea* scrollOrNull = qobject_cast<const QAbstractScrollArea*>(currentOrNull);
-        if (scrollOrNull == nullptr)
+        QAbstractScrollArea* scrollOrNull = qobject_cast<QAbstractScrollArea*>(currentOrNull);
+        if (scrollOrNull != nullptr)
         {
-            continue;
+            return scrollOrNull;
         }
-        const QScrollBar* barOrNull = scrollOrNull->verticalScrollBar();
-        // A bar that never shows, or that floats over the content, takes no room from the row.
-        if (scrollOrNull->verticalScrollBarPolicy() == Qt::ScrollBarAlwaysOff || barOrNull->isVisible() == true ||
-            scrollOrNull->style()->styleHint(QStyle::SH_ScrollBar_Transient, nullptr, barOrNull) != 0)
-        {
-            return 0;
-        }
-        return scrollOrNull->style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, barOrNull);
     }
-    return 0;
+    return nullptr;
+}
+
+void WrappingRowLayout::watchScrollBar()
+{
+    const QAbstractScrollArea* scrollOrNull = findScrollArea();
+    QWidget* barOrNull = scrollOrNull == nullptr ? nullptr : scrollOrNull->verticalScrollBar();
+    if (barOrNull == mWatchedScrollBarOrNull.data())
+    {
+        return;
+    }
+    if (mWatchedScrollBarOrNull.isNull() == false)
+    {
+        mWatchedScrollBarOrNull->removeEventFilter(this);
+    }
+    mWatchedScrollBarOrNull = barOrNull;
+    if (barOrNull != nullptr)
+    {
+        barOrNull->installEventFilter(this);
+    }
+}
+
+int32 WrappingRowLayout::getReservedScrollBarWidth() const
+{
+    const QAbstractScrollArea* scrollOrNull = findScrollArea();
+    if (scrollOrNull == nullptr)
+    {
+        return 0;
+    }
+    const QScrollBar* bar = scrollOrNull->verticalScrollBar();
+    // A bar that never shows, or that floats over the content, takes no room from the row.
+    if (scrollOrNull->verticalScrollBarPolicy() == Qt::ScrollBarAlwaysOff || bar->isVisible() == true ||
+        scrollOrNull->style()->styleHint(QStyle::SH_ScrollBar_Transient, nullptr, bar) != 0)
+    {
+        return 0;
+    }
+    // QAbstractScrollArea gives a shown bar the width of its size hint, which a style may make wider than
+    // PM_ScrollBarExtent.
+    int32 room = bar->sizeHint().width();
+    const QScrollArea* areaOrNull = qobject_cast<const QScrollArea*>(scrollOrNull);
+    if (areaOrNull != nullptr && areaOrNull->widgetResizable() == true && areaOrNull->widget() != nullptr)
+    {
+        // Content already at its minimum width keeps that width when the bar shows and only loses the room above it.
+        const QWidget& content = *areaOrNull->widget();
+        room = std::clamp(content.width() - content.minimumWidth(), 0, room);
+    }
+    return room;
 }
 
 int32 WrappingRowLayout::arrange(const QRect& area, bool shouldPlace) const

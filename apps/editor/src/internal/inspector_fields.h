@@ -5,6 +5,7 @@
 #include <QColor>
 #include <QLabel>
 #include <QLayout>
+#include <QPointer>
 #include <QPushButton>
 #include <QSlider>
 #include <QString>
@@ -14,6 +15,7 @@
 #include <functional>
 
 QT_BEGIN_NAMESPACE
+class QAbstractScrollArea;
 class QFontMetrics;
 class QFormLayout;
 class QLineEdit;
@@ -165,7 +167,9 @@ void ConfigureInspectorForm(QFormLayout& inoutForm);
 /// Inside a scroll area whose vertical scroll bar takes room while shown, the choice always counts that room as
 /// taken, whether or not the bar is shown. Otherwise the bar could narrow the row just past the threshold and stack
 /// it, and the stacked rows, being taller, would keep the bar: the same panel width would then show one row or
-/// stacked rows depending on how tall the rest of the content is. GUI thread only.
+/// stacked rows depending on how tall the rest of the content is. The layout chooses again whenever the bar shows or
+/// hides, because Qt resizes the content before it changes the bar, and content whose width the bar does not change
+/// would otherwise keep the choice made for the bar's previous state. GUI thread only.
 class WrappingRowLayout final : public QLayout
 {
 public:
@@ -193,9 +197,15 @@ public:
     [[nodiscard]] bool hasHeightForWidth() const override;
     [[nodiscard]] int heightForWidth(int width) const override;
     void setGeometry(const QRect& rectangle) override;
+    /// Lays the row out again when the enclosing scroll area's vertical bar shows or hides.
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     [[nodiscard]] bool fitsInOneRow(foundation::int32 width) const;
+    /// The nearest scroll area around this layout's widget, or null.
+    [[nodiscard]] QAbstractScrollArea* findScrollArea() const;
+    /// Filters the events of the enclosing scroll area's vertical bar, following the layout when it moves.
+    void watchScrollBar();
     /// Room a vertical scroll bar around this layout would take if shown while it is not, else 0.
     [[nodiscard]] foundation::int32 getReservedScrollBarWidth() const;
     /// Places the items in area (when shouldPlace) and returns the height they need.
@@ -205,6 +215,7 @@ private:
     QVector<foundation::int32> mStretches;
     foundation::int32 mSpacingPixels = 0;
     bool mIsStacked = false;
+    QPointer<QWidget> mWatchedScrollBarOrNull;
 };
 
 /// A single-line label that shortens its text in the middle with an ellipsis when its width is too small, so a long
