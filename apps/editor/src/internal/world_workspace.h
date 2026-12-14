@@ -159,7 +159,7 @@ public:
     /// A scene that waits for the viewport's first frame keeps its candidate across the pause, as when Play opened
     /// the World moments before.
     void PausePreview() noexcept;
-    /// The Play mode chosen next to Play saved World. Read from the editor's preferences at
+    /// The Play mode chosen next to Play This World. Read from the editor's preferences at
     /// construction; InViewport when none was saved.
     [[nodiscard]] PlayMode GetPlayMode() const noexcept;
     /// Choose where the next Play opens the game and save the choice in the editor's preferences
@@ -306,7 +306,7 @@ Q_SIGNALS:
     void BehaviorResultRequested(const QString& entity);
     void MaterialPropertiesRequested();
     void PreviewStarting();
-    /// Play saved World was chosen, or the separate-window offer after a refusal.
+    /// Play This World was chosen, or the separate-window offer after a refusal.
     /// @param mode Where the game should open.
     void PlayActionRequested(ludus::editor::PlayMode mode);
     /// The World finished saving for its configured game.

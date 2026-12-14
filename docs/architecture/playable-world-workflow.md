@@ -559,7 +559,7 @@ forwards that line to Output and reports it to the Editor as `runtime_ready`.
 ## Play a saved World on macOS
 
 Add a **First Person Player** and mark the floor and walls that should block
-movement with **Static Collider**. Choose **Play saved World** to play from the
+movement with **Static Collider**. Choose **Play This World** to play from the
 selected First Person Player or the World's sole spawn. With several spawns and
 none selected, choose one in **Choose a Player Spawn** and click **Play**. The
 choice applies to this run. If the World has unsaved edits, confirm **Save and

@@ -279,6 +279,7 @@ void WorldWorkspace::initializeRotationTimeline(QLayout& inoutFiles, QVBoxLayout
     mRotationTimelineOrNull = new WorldRotationTimeline(this);
     mSequencerToggleOrNull = new QPushButton(tr("Sequencer"), this);
     mSequencerToggleOrNull->setCheckable(true);
+    mSequencerToggleOrNull->setProperty("density", QStringLiteral("compact"));
     mSequencerToggleOrNull->setObjectName(QStringLiteral("worldSequencerToggle"));
     inoutFiles.addWidget(mSequencerToggleOrNull);
     inoutHeader.addWidget(mRotationTimelineOrNull);

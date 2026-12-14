@@ -958,8 +958,11 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     intro->setToolTip(GetWorldIntroduction());
     header->addWidget(intro);
 #endif
-    // One row: the open document's path, then its commands. Rarely available commands
-    // (Restore Recovery, Cancel scene operation, Play) appear only while they apply.
+    // One row: the open document's path, its World and Viewport menus, then the commands that apply now. Creating,
+    // opening and importing are occasional, so they share the World menu instead of three buttons that competed with
+    // the viewport below; the buttons stay as hidden widgets the menu presses, so automation and tests that name them
+    // keep working. Rarely available commands (Restore Recovery, Cancel scene operation, Play This World) appear only
+    // while they apply.
     // A narrow row shortens the breadcrumb's folders first and keeps the name at its end, and the label keeps a
     // readable minimum. The commands then keep their whole labels and wrap onto a second row instead of shrinking
     // until a label is clipped; the row only grows taller.
@@ -975,6 +978,19 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     PathLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     files->addWidget(PathLabel_);
     files->SetFlexibleWidget(PathLabel_);
+    QToolButton* worldMenuButton = new QToolButton(this);
+    worldMenuButton->setObjectName(QStringLiteral("worldFileMenu"));
+    worldMenuButton->setText(QStringLiteral("World"));
+    worldMenuButton->setAccessibleName(QStringLiteral("World file commands"));
+    worldMenuButton->setToolTip(QStringLiteral("Create, open or import a World. Save is in the File menu (Ctrl+S)."));
+    worldMenuButton->setPopupMode(QToolButton::InstantPopup);
+    worldMenuButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    worldMenuButton->setAutoRaise(true);
+    QMenu* worldMenu = new QMenu(worldMenuButton);
+    worldMenu->setObjectName(QStringLiteral("worldFileMenuItems"));
+    worldMenu->setToolTipsVisible(true);
+    worldMenuButton->setMenu(worldMenu);
+    files->addWidget(worldMenuButton);
     const auto compact = [](QPushButton* button) {
         button->setProperty("density", QStringLiteral("compact"));
         return button;
@@ -987,12 +1003,44 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     Recovery_->setObjectName(QStringLiteral("worldRecover"));
     Recovery_->setToolTip(QStringLiteral("Replace the open World with the unsaved edits recovered after the editor "
                                          "stopped unexpectedly. Undo restores the saved World."));
-    files->addWidget(create);
-    files->addWidget(open);
+    create->setToolTip(QStringLiteral("Create an empty World file in this project and open it."));
+    open->setToolTip(QStringLiteral("Open another World file from this project."));
     files->addWidget(Recovery_);
     Import_ = compact(new QPushButton(QStringLiteral("Import scene…"), this));
     Import_->setObjectName(QStringLiteral("worldImportScene"));
-    files->addWidget(Import_);
+    Import_->setToolTip(QStringLiteral("Preview a PBRT, glTF, OBJ or Ludus scene, then import it into this World."));
+    // The menu presses the hidden buttons, so each command keeps its one implementation and its enabled state.
+    for (QPushButton* button : {create, open, Import_})
+    {
+        button->hide();
+        QAction* action = worldMenu->addAction(button->text());
+        action->setObjectName(button->objectName() + QStringLiteral("Action"));
+        action->setToolTip(button->toolTip());
+        if (button == Import_)
+        {
+            worldMenu->insertSeparator(action);
+        }
+#if defined(Q_OS_WASM)
+        // The browser's import button holds a menu of sources; the World menu shows it as a submenu instead.
+        if (button == Import_)
+        {
+            continue;
+        }
+#endif
+        connect(action, &QAction::triggered, button, &QPushButton::click);
+    }
+    connect(worldMenu, &QMenu::aboutToShow, this, [worldMenu, create, open, this]() {
+        for (QAction* action : worldMenu->actions())
+        {
+            for (const QPushButton* button : {create, open, Import_})
+            {
+                if (action->objectName() == button->objectName() + QStringLiteral("Action"))
+                {
+                    action->setEnabled(button->isEnabled());
+                }
+            }
+        }
+    });
     CancelScene_ = compact(new QPushButton(QStringLiteral("Cancel scene operation"), this));
     CancelScene_->setObjectName(QStringLiteral("worldCancelScene"));
     // It shows for the length of every scene operation. Keeping its room in the row's height means a row that wraps
@@ -1022,6 +1070,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
             this,
             [importBrowserScene]() { importBrowserScene(false); });
     Import_->setMenu(importChoices);
+    worldMenu->findChild<QAction*>(QStringLiteral("worldImportSceneAction"))->setMenu(importChoices);
 #else
     connect(Import_, &QPushButton::clicked, this, [this]() {
         const QString source =
@@ -1037,14 +1086,23 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
         }
     });
 #endif
-    PlayButton_ = compact(new QPushButton(QStringLiteral("Play saved World"), this));
+    // Named for what it plays: this open World, from its saved file. The main toolbar's Play plays the project's
+    // Starting World instead, and Build and Launch runs the built game outside the editor.
+    PlayButton_ = compact(new QPushButton(QStringLiteral("Play This World"), this));
     PlayButton_->setObjectName(QStringLiteral("worldPlay"));
+    PlayButton_->setIcon(GetEditorIcon(EditorIcon::Play));
+    PlayButton_->setToolTip(QStringLiteral("Play this World from its saved file, asking to save unsaved edits first, "
+                                           "in the viewport or a separate window as chosen beside it. Play on the "
+                                           "main toolbar plays the project's Starting World; Build and Launch runs "
+                                           "the built game outside the editor."));
     files->addWidget(PlayButton_);
     connect(PlayButton_, &QPushButton::clicked, this, [this]() { Q_EMIT PlayActionRequested(GetPlayMode()); });
     mPlayModeBox = new QComboBox(this);
     mPlayModeBox->setObjectName(QStringLiteral("worldPlayMode"));
     mPlayModeBox->setAccessibleName(QStringLiteral("Play mode"));
-    mPlayModeBox->setToolTip(QStringLiteral("Where Play saved World opens the game. The choice is an editor "
+    // Belongs to Play This World, so it reads as a quiet option of that button rather than a command of its own.
+    mPlayModeBox->setProperty("visualRole", QStringLiteral("ghost"));
+    mPlayModeBox->setToolTip(QStringLiteral("Where Play This World opens the game. The choice is an editor "
                                             "preference and applies to the next Play."));
     mPlayModeBox->addItem(QStringLiteral("In viewport"), static_cast<int>(PlayMode::InViewport));
     mPlayModeBox->addItem(QStringLiteral("In separate window"), static_cast<int>(PlayMode::SeparateWindow));
@@ -1150,9 +1208,9 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     });
     Render_ = new RenderPanel(this);
     header->addWidget(Render_);
-    // The viewport's command menu reads after the World's breadcrumb, on the row that already holds its commands.
-    files->InsertWidget(files->IndexOfWidget(PathLabel_) + 1, &Render_->GetViewportMenuButton());
-    files->InsertWidget(files->IndexOfWidget(PathLabel_) + 2, mExploreFirstPersonButton);
+    // The viewport's command menu reads after the World menu, on the row that already holds its commands.
+    files->InsertWidget(files->IndexOfWidget(worldMenuButton) + 1, &Render_->GetViewportMenuButton());
+    files->InsertWidget(files->IndexOfWidget(worldMenuButton) + 2, mExploreFirstPersonButton);
     connect(Render_, &RenderPanel::Starting, this, [this]() {
         updateShownRenderPreview(false);
         Q_EMIT PreviewStarting();
@@ -2580,7 +2638,7 @@ void WorldWorkspace::Render()
     canPlayBuiltIn = Document_.Loaded() == true && Document_.HasBuiltInSchema() == true;
 #endif
     PlayButton_->setVisible(isPlayable == true || canPlayBuiltIn == true);
-    // The box only configures Play saved World; without the button it would be an unexplained control.
+    // The box only configures Play This World; without the button it would be an unexplained control.
     mPlayModeBox->setVisible(isPlayable == true || canPlayBuiltIn == true);
     updateShownRenderPreview(scene);
     updateHierarchySectionSizes();

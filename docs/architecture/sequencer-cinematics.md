@@ -619,7 +619,7 @@ to match that saved revision.
 [Editor rebinding for legacy clips](https://github.com/The-Ludus-Project/Ludus/issues/3062)
 tracks bringing this step into Sequencer.
 
-Choose **Play saved World** with Raster. A fresh **Interact** press in reach
+Choose **Play This World** with Raster. A fresh **Interact** press in reach
 plays one enabled rotation track on the Play clock. The mesh pivots around
 its authored origin and its children follow. The clip plays once per
 session and holds the final pose. Play prepares and embeds the clip, so it
