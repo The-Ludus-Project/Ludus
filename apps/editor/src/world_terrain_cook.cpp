@@ -153,7 +153,58 @@ uint32 ChooseTerrainInspectionPageCells(uint32 cellsX, uint32 cellsZ) noexcept
     return common;
 }
 
+namespace
+{
+/// The inspection always starts at (0,0) and uses signed heights around zero. Only the extent, spacing,
+/// page size and quantum vary. An incompatible source starts a new inspection.
+[[nodiscard]] bool CanReusePages(const terrain::TerrainRevisionLayout& layout, const TerrainCookedInspection& previous)
+{
+    return previous.Revision.IsEmpty() == false && previous.Layout.PagesX == layout.PagesX &&
+           previous.Layout.PagesZ == layout.PagesZ && previous.Layout.CellsPerPage == layout.CellsPerPage &&
+           previous.Layout.SpacingMetres == layout.SpacingMetres &&
+           previous.Layout.Codec.QuantumMetres == layout.Codec.QuantumMetres;
+}
+
+/// Compute the inclusive edited rectangle from the actual finest samples after all layers, including rivers
+/// and smoothing. The cooker expands it by the halo, so a stroke near a page edge updates both normals.
+[[nodiscard]] terrain::TerrainSampleRegion
+FindChangedSamples(const terrain::TerrainFieldGrid& grid, const QList<float32>& previous, const QList<float32>& next)
+{
+    LUDUS_REQUIRE(previous.size() == next.size());
+    terrain::TerrainSampleRegion region;
+    region.Minimum = {grid.Columns, grid.Rows};
+    for (uint32 row = 0; row < grid.Rows; ++row)
+    {
+        for (uint32 column = 0; column < grid.Columns; ++column)
+        {
+            const qsizetype sample = GetSampleIndex(grid, column, row);
+            if (previous[sample] != next[sample])
+            {
+                region.Minimum.X = math::Min(region.Minimum.X, static_cast<int64>(column));
+                region.Minimum.Z = math::Min(region.Minimum.Z, static_cast<int64>(row));
+                region.Maximum.X = math::Max(region.Maximum.X, static_cast<int64>(column));
+                region.Maximum.Z = math::Max(region.Maximum.Z, static_cast<int64>(row));
+            }
+        }
+    }
+    return region;
+}
+} // namespace
+
 bool CookTerrainForInspection(const QJsonObject& recipe, TerrainCookedInspection& outInspection, QString& outError)
+{
+    TerrainCookedInspection inspection;
+    if (RefreshTerrainCookedInspection(recipe, inspection, outError) == false)
+    {
+        return false;
+    }
+    outInspection = Move(inspection);
+    return true;
+}
+
+bool RefreshTerrainCookedInspection(const QJsonObject& recipe,
+                                    TerrainCookedInspection& inoutInspection,
+                                    QString& outError)
 {
     PreviewMesh mesh;
     terrain::TerrainFieldGrid grid;
@@ -212,8 +263,41 @@ bool CookTerrainForInspection(const QJsonObject& recipe, TerrainCookedInspection
         outError = QStringLiteral("Could not identify the terrain field. Refresh the draft and try again.");
         return false;
     }
-    const terrain::TerrainCookStatus cookStatus =
-        terrain::TryCookTerrainRevision(layout, grid, elevationView, inspection.Revision);
+    terrain::TerrainCookStatus cookStatus = terrain::TerrainCookStatus::Success;
+    const usize pageCount = static_cast<usize>(layout.PagesX) * layout.PagesZ;
+    if (CanReusePages(layout, inoutInspection) == true)
+    {
+        const terrain::TerrainSampleRegion region =
+            FindChangedSamples(grid, inoutInspection.SourceHeightsMetres, elevations);
+        if (region.Minimum.X > region.Maximum.X && layout.RecipeVersion == inoutInspection.Layout.RecipeVersion &&
+            layout.SourceDigest == inoutInspection.Layout.SourceDigest)
+        {
+            inoutInspection.Summary = {0, pageCount};
+            return true;
+        }
+        if (region.Minimum.X <= region.Maximum.X)
+        {
+            layout.Revision = inoutInspection.Layout.Revision + 1;
+            terrain::TerrainManifest base;
+            cookStatus = terrain::TryReadTerrainManifest(inoutInspection.Revision.GetManifestBytes(), base);
+            if (cookStatus == terrain::TerrainCookStatus::Success)
+            {
+                cookStatus = terrain::TryRecookTerrainRevision(base,
+                                                               inoutInspection.Revision.GetPagePackBytes(),
+                                                               layout,
+                                                               grid,
+                                                               elevationView,
+                                                               region,
+                                                               inspection.Revision,
+                                                               inspection.Summary);
+            }
+        }
+    }
+    if (cookStatus == terrain::TerrainCookStatus::Success && inspection.Revision.IsEmpty() == true)
+    {
+        cookStatus = terrain::TryCookTerrainRevision(layout, grid, elevationView, inspection.Revision);
+        inspection.Summary = {pageCount, 0};
+    }
     if (hasSampledSource == true && cookStatus == terrain::TerrainCookStatus::HeightOutOfRange)
     {
         outError =
@@ -236,8 +320,9 @@ bool CookTerrainForInspection(const QJsonObject& recipe, TerrainCookedInspection
     }
     inspection.Layout = manifest.GetLayout();
     inspection.Grid = grid;
+    inspection.SourceHeightsMetres = Move(elevations);
     inspection.BorderLinesMesh = BuildBorderLines(inspection.Layout, grid, mesh, inspection.HeightsMetres);
-    outInspection = Move(inspection);
+    inoutInspection = Move(inspection);
     return true;
 }
 
@@ -245,7 +330,7 @@ QString DescribeTerrainCookedInspection(const TerrainCookedInspection& inspectio
 {
     const terrain::TerrainRevisionLayout& layout = inspection.Layout;
     return QStringLiteral("Cooked revision %1: %2 × %3 pages of %4 cells, each read back from its own bytes. "
-                          "Height step %5 mm; largest error %6 mm. %7")
+                          "Height step %5 mm; largest error %6 mm. %7 Rebuilt %8 pages, reused %9.")
         .arg(layout.Revision)
         .arg(layout.PagesX)
         .arg(layout.PagesZ)
@@ -254,6 +339,8 @@ QString DescribeTerrainCookedInspection(const TerrainCookedInspection& inspectio
         .arg(static_cast<float64>(inspection.LargestErrorMetres) * MILLIMETRES_PER_METRE, 0, 'f', MILLIMETRE_DECIMALS)
         .arg(layout.RecipeVersion == SAMPLED_TERRAIN_RECIPE_VERSION
                  ? QStringLiteral("Sampled heights.")
-                 : QStringLiteral("Noise layout %1.").arg(layout.RecipeVersion));
+                 : QStringLiteral("Noise layout %1.").arg(layout.RecipeVersion))
+        .arg(inspection.Summary.RecookedPages)
+        .arg(inspection.Summary.ReusedPages);
 }
 } // namespace ludus::editor

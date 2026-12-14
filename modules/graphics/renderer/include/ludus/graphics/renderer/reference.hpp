@@ -347,6 +347,16 @@ inline constexpr ludus::foundation::float32 MAX_REFERENCE_MEDIUM_COORDINATE_WORL
 /// Largest admitted scattering coefficient, per world metre, of each channel of
 /// ReferenceMediumDescription::ScatteringPerWorld.
 inline constexpr ludus::foundation::float32 MAX_REFERENCE_MEDIUM_SCATTERING_PER_WORLD = 10000;
+/// The phase function of a ReferenceMediumDescription's single-scattering events.
+enum class ReferenceMediumPhase : ludus::foundation::uint8
+{
+    /// The isotropic phase function 1 / (4 pi). Polarimetric optical captures depolarize at its events.
+    Isotropic,
+    /// Rayleigh scattering by small, optically isotropic spheres: (3 / (16 pi)) (1 + cos^2 theta) for the scattering
+    /// angle theta. Polarimetric optical captures apply its Mueller matrix in the scattering plane's frames, so
+    /// unpolarized light scattered at 90 degrees leaves polarized across that plane.
+    Rayleigh,
+};
 /// One bounded homogeneous absorbing and single-scattering medium for CpuOracle and GpuCompute reference captures.
 ///
 /// The boundary is an invisible, index-matched interface (pbrt-v4's `interface` material): it
@@ -368,13 +378,19 @@ inline constexpr ludus::foundation::float32 MAX_REFERENCE_MEDIUM_SCATTERING_PER_
 ///
 /// A positive ScatteringPerWorld adds single scattering: every camera and continuation segment that
 /// crosses the medium draws one scattering event, uniformly in distance over the span between its
-/// first and last boundary crossing, and estimates the light it scatters toward the path with an
-/// isotropic phase function 1 / (4 pi) and one next-event light sample per light technique
+/// first and last boundary crossing, and estimates the light it scatters toward the path with the
+/// phase function of Phase and one next-event light sample per light technique
 /// (renderer-systems.md, "Homogeneous single-scattering medium reference"). The event's light
 /// visibility includes surface occlusion and the medium's transmittance to the light. Paths never
 /// continue from a medium event, so light that scatters more than once in the medium is outside the
 /// estimated integral. A zero ScatteringPerWorld draws nothing and leaves an absorbing capture bit for
 /// bit.
+///
+/// Optical captures (ReferenceCaptureDescription::OpticalWavelengthWorld > 0) accept a medium only with
+/// the AngularSpectrum connection, the Monochromatic spectrum, CameraSubpaths and Classical light
+/// sampling; other optical combinations report Unsupported. Their light connections are attenuated by
+/// the medium, and polarimetric captures scatter the measurement through Phase's Mueller matrix
+/// (renderer-systems.md, "Polarized medium scattering in optical captures").
 ///
 /// Thanks to Julian Fong, Magnus Wrenninge, Christopher Kulla and Ralf Habel, "Production
 /// Volume Rendering", SIGGRAPH 2017 course, sections 2.3.1, 3.2 and 3.4,
@@ -392,6 +408,9 @@ struct ReferenceMediumDescription final
     /// Linear RGB scattering coefficient sigma_s of the enclosed medium, per world metre. Each channel is
     /// finite and in [0, MAX_REFERENCE_MEDIUM_SCATTERING_PER_WORLD]; zero is a purely absorbing medium.
     ludus::foundation::math::Vector3 ScatteringPerWorld{};
+    /// Phase function of the scattering events; ignored while ScatteringPerWorld is zero. A value outside
+    /// ReferenceMediumPhase rejects the capture with InvalidDescription.
+    ReferenceMediumPhase Phase = ReferenceMediumPhase::Isotropic;
 };
 /// A fixed world-space sensor ray for measuring directional scene radiance with RT1.
 struct ReferenceProbeRay final
@@ -576,11 +595,11 @@ struct ReferenceCaptureDescription final
     foundation::float32 OpticalWavelengthWorld = 0;
     /// Optional borrowed bounded absorbing medium, validated and copied during Begin/Update; null is
     /// vacuum and keeps every existing capture bit for bit. The medium joins the integral key:
-    /// changing its corners or absorption replaces the job. CpuOracle and GpuCompute only:
-    /// NativeQueries, GPU preview and positive OpticalWavelengthWorld report Unsupported, so an
-    /// application selects one of the two supported traversals explicitly. Invalid boundaries and
-    /// coefficients report InvalidDescription. A snapshot with a positive-distance Skin material
-    /// reports Unsupported with a medium, a positive OpticalWavelengthWorld or NativeQueries.
+    /// changing its corners, coefficients or phase replaces the job. CpuOracle and GpuCompute only:
+    /// NativeQueries, GPU preview and the optical combinations that ReferenceMediumDescription excludes
+    /// report Unsupported, so an application selects one of the two supported traversals explicitly. Invalid boundaries
+    /// and coefficients report InvalidDescription. A snapshot with a positive-distance Skin material reports
+    /// Unsupported with a medium, a positive OpticalWavelengthWorld or NativeQueries.
     const ReferenceMediumDescription* MediumOrNull = nullptr;
     /// Optional World atmosphere for camera rays that miss geometry. Begin/Update resolve and copy
     /// its celestial boundary at CameraPosition when the observer is inside the atmosphere shell.

@@ -11,10 +11,10 @@ textures. It depends on `Ludus::ContentTerrain`, `Ludus::GraphicsRhi`,
 FoundationContainers and FoundationMath, builds for native and browser targets,
 and is installed in the SDK.
 
-T2 draws an all-resident revision with one fixed footprint. Visibility, detail
-cuts, stitching and holes belong to T3. Layered and painted materials belong
-to T4, and streamed pages to T5. The adapter uses only public RHI entry points
-and no probe-only API.
+T2 draws an all-resident revision with one fixed footprint. The opt-in T3
+path selects visible patches, changes the index stride and stitches 2:1
+edges. It also accepts finest-cell openings. Layered and painted materials
+belong to T4 and streamed pages to T5. The adapter uses public RHI entry points.
 
 ## Prepare patches
 
@@ -136,6 +136,59 @@ which runs inside the raster pass. Use reverse-Z projections from
 `foundation/math/projection.hpp` with `Greater` and a zero depth clear, or a
 conventional projection with `Less`.
 
+### Select detail per view
+
+For an all-resident revision, set `TerrainRevisionInput::ShouldSelectDetail`
+to true and use an **even** patch size. The default 32-cell patch supports
+strides 1, 2, 4, 8, 16 and 32. A 20-cell patch supports 1, 2 and 4. Each
+stride divides the edge exactly. No vertex buffer changes during selection.
+The default fixed-detail path still accepts odd patch sizes.
+
+In the SDK terrain consumer's frame preparation, before recording the raster
+pass, set `TerrainView::Lod.HeightPixels` to the physical viewport height and
+supply the same anchor-to-clip matrix used for drawing. Update the view after
+camera or viewport changes. For an infinite reverse-Z projection set
+`Lod.Mode` to `FrustumMode::InfiniteReverseZPerspective`. Selection depends
+on the current projection and previous published cut and needs no time delta.
+`Poll` selects when the view and revision are ready. An invalid projection
+or impossible mandatory budget rejects the candidate and keeps the previous
+view and index ranges drawable.
+
+The renderer measures each decoded patch at load. It compares candidate
+triangles with the finest canonical triangles in sample coordinates, including
+interior edge intersections, and includes the owning page's vertical
+quantization error and a rounding allowance. It keeps the largest error over
+all legal edge masks and finer levels. These bounds are rebuilt from the
+decoded pages after reload. They do not change the page format.
+
+The resident hierarchy skips whole offscreen subtrees. For each visible
+patch, the vertical error estimate in pixels uses the projection's vertical
+scale and nearest clip W. This estimate is a heuristic near grazing angles.
+`RefinePixels` defaults to 2 and `MergePixels` to 1. Set
+`MaximumErrorMetres` to enforce a hard vertical bound over visible patches
+and `MaximumRefinements` to limit the sum of stride halvings from coarsest
+detail. If an optional level exceeds the budget, selection retries with
+coarser detail while keeping required refinements. If required refinements
+alone exceed the budget, `Poll` returns `CapacityExceeded`. Increase the
+budget or revise the physical tolerance. Check `GetStatistics().Lod` for
+the achieved error estimates, refinement count, budget flag, visited nodes
+and separate neighbour work.
+
+The finer patch omits alternate edge vertices when its neighbour is one
+level coarser. A shared index buffer contains all 16 patterns for each
+stitchable stride. For an opening, pass `TerrainRevisionInput::Holes` as
+one byte per finest cell in patch-major order, then row-major within the
+patch. A 1 removes both triangles, a 0 keeps them. Opening patches and their
+visible edge neighbours remain at finest detail. This input only affects
+the raster surface. Callers must keep any collision representation in sync.
+
+The current path retains one draw per visible nonempty patch. It does not
+stream pages, morph between levels or change the World editor's heightmap
+importer. To inspect the CPU result independently, call
+`TryMeasureTerrainLodPatch` on each prepared T2 vertex block, then
+`TerrainLodHierarchy::TryBuild` and `TrySelect`. Each draw's `FirstIndex`
+uses 16-bit elements. Use `IndexCount` to exclude alignment padding.
+
 ### Materials and palettes
 
 Each `TerrainMaterialTexture` names a stable material ID, a sampled 2D albedo
@@ -190,8 +243,9 @@ motion-precision comparison is still open on
 ### Browser acceptance
 
 `tests/sdk_consumer/terrain_static.cpp` builds against the installed SDK. It
-draws both scenes through one renderer, so the second revision replaces the
-first through `Poll`. It runs one preparation stage per animation frame. In a
+draws the crop, the palette ramp and a grazing stitched cut with an opening
+through one renderer. Each revision replaces the previous one through
+`Poll`. It runs one preparation stage per animation frame. In a
 browser build its page is part of the raster consumer artifact.
 `terrain-static-browser-test.mjs` in the `raster` suite of
 `tests/sdk_consumer/browser-suites.json` runs it in Chromium with forced

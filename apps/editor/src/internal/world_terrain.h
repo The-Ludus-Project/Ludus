@@ -1,6 +1,7 @@
 #pragma once
 
 #include "internal/render_scene.h"
+#include "internal/world_terrain_stroke.h"
 
 #include <ludus/content/terrain/terrain_fields.h>
 #include <ludus/foundation/base/types.h>
@@ -45,21 +46,15 @@ inline constexpr foundation::float64 MAX_TERRAIN_BRUSH_HEIGHT_METRES = 128;
 /// Remove strokes whose support would be cut by a smaller footprint. Returns the count for commit confirmation.
 [[nodiscard]] qsizetype RemoveClippedTerrainStrokes(const QJsonObject& previous, QJsonObject& inoutRecipe);
 
-enum class TerrainBrush : foundation::uint8
-{
-    Off,
-    Flatten,
-    RaiseLower,
-    Smooth,
-};
-
-/// Append an ordered stroke. Value is local metres for Flatten and Raise/Lower, or a blend weight for Smooth.
+/// Append a validated edit to the height or visual material layer. Value is local metres for Flatten and
+/// Raise/Lower, or a blend weight for Smooth and Paint. Only Paint reads materialId. Failure preserves the recipe.
 [[nodiscard]] bool AppendTerrainStroke(QJsonObject& inoutRecipe,
                                        const QJsonArray& points,
                                        foundation::float32 radius,
                                        TerrainBrush brush,
                                        foundation::float32 value,
-                                       QString& outError);
+                                       QString& outError,
+                                       foundation::uint16 materialId = 0);
 
 /// Check the relationships between the schema-validated recipe fields.
 [[nodiscard]] bool ValidateTerrainRecipe(const QJsonObject& recipe, QString& outError);

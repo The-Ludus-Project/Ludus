@@ -8,6 +8,7 @@
 #include "internal/world_terrain.h"
 #include "internal/world_terrain_cook.h"
 #include "internal/world_terrain_sampled_heights.h"
+#include "internal/world_terrain_stroke.h"
 
 #include <ludus/foundation/base/core.h>
 
@@ -86,9 +87,9 @@ public:
           FlipX(new QCheckBox(QStringLiteral("Flip X"), this)), FlipZ(new QCheckBox(QStringLiteral("Flip Z"), this)),
           PaintSurface(new QCheckBox(QStringLiteral("Paint surface materials"), this)),
           Rivers(new QCheckBox(QStringLiteral("Carve rivers"), this)), Sculpt(new QComboBox(this)),
-          PickHeight(new QPushButton(QStringLiteral("Pick from surface"), this)), BrushRadius(new QDoubleSpinBox(this)),
-          BrushHeight(new QDoubleSpinBox(this)), BrushDelta(new QDoubleSpinBox(this)),
-          BrushStrength(new QDoubleSpinBox(this)),
+          PaintMaterial(new QComboBox(this)), PickHeight(new QPushButton(QStringLiteral("Pick from surface"), this)),
+          BrushRadius(new QDoubleSpinBox(this)), BrushHeight(new QDoubleSpinBox(this)),
+          BrushDelta(new QDoubleSpinBox(this)), BrushStrength(new QDoubleSpinBox(this)),
           ShowSlope(new QCheckBox(QStringLiteral("Show slope at cursor"), this)),
           CookedPages(new QCheckBox(QStringLiteral("Show cooked pages"), this)), CookedInfo(new QLabel(this)),
           mForm(new QFormLayout), mPresetRow(new QWidget(this))
@@ -154,6 +155,13 @@ public:
         Sculpt->addItem(QStringLiteral("Flatten"), static_cast<int32>(TerrainBrush::Flatten));
         Sculpt->addItem(QStringLiteral("Raise / Lower"), static_cast<int32>(TerrainBrush::RaiseLower));
         Sculpt->addItem(QStringLiteral("Smooth"), static_cast<int32>(TerrainBrush::Smooth));
+        Sculpt->addItem(QStringLiteral("Paint"), static_cast<int32>(TerrainBrush::Paint));
+        PaintMaterial->setObjectName(QStringLiteral("worldTerrainPaintMaterial"));
+        PaintMaterial->addItem(QStringLiteral("Grass"), terrain_palette::GRASS);
+        PaintMaterial->addItem(QStringLiteral("Dirt"), terrain_palette::DIRT);
+        PaintMaterial->addItem(QStringLiteral("Rock"), terrain_palette::ROCK);
+        PaintMaterial->addItem(QStringLiteral("Mud"), terrain_palette::MUD);
+        PaintMaterial->addItem(QStringLiteral("Snow"), terrain_palette::SNOW);
         PickHeight->setObjectName(QStringLiteral("worldTerrainPickHeight"));
         PickHeight->setCheckable(true);
         BrushRadius->setObjectName(QStringLiteral("worldTerrainBrushRadius"));
@@ -175,6 +183,7 @@ public:
         BrushStrength->setSingleStep(SMOOTH_STRENGTH_STEP);
         BrushStrength->setValue(0.5);
         mForm->addRow(QStringLiteral("Sculpt brush"), Sculpt);
+        mForm->addRow(QStringLiteral("Material"), PaintMaterial);
         mForm->addRow(QStringLiteral("Radius (m)"), BrushRadius);
         mForm->addRow(QStringLiteral("Target height (m)"), BrushHeight);
         mForm->addRow(PickHeight);
@@ -333,7 +342,8 @@ public:
         mForm->setRowVisible(BrushHeight, brush == TerrainBrush::Flatten);
         mForm->setRowVisible(PickHeight, brush == TerrainBrush::Flatten);
         mForm->setRowVisible(BrushDelta, brush == TerrainBrush::RaiseLower);
-        mForm->setRowVisible(BrushStrength, brush == TerrainBrush::Smooth);
+        mForm->setRowVisible(BrushStrength, brush == TerrainBrush::Smooth || brush == TerrainBrush::Paint);
+        mForm->setRowVisible(PaintMaterial, brush == TerrainBrush::Paint);
         mForm->setRowVisible(ShowSlope, brush != TerrainBrush::Off);
         mForm->setRowVisible(Fields.value(QStringLiteral("snowLine")), PaintSurface->isChecked());
         mForm->setRowVisible(Fields.value(QStringLiteral("riverSource")), Rivers->isChecked());
@@ -490,12 +500,24 @@ public:
                 return static_cast<float32>(BrushHeight->value());
             case TerrainBrush::RaiseLower:
                 return static_cast<float32>(BrushDelta->value());
+            case TerrainBrush::Paint:
             case TerrainBrush::Smooth:
                 return static_cast<float32>(BrushStrength->value());
             case TerrainBrush::Off:
                 return 0;
         }
         return 0;
+    }
+
+    [[nodiscard]] bool AppendStroke(QJsonObject& inoutRecipe, const QJsonArray& points, QString& outError) const
+    {
+        return AppendTerrainStroke(inoutRecipe,
+                                   points,
+                                   static_cast<float32>(BrushRadius->value()),
+                                   GetBrush(),
+                                   GetBrushValue(),
+                                   outError,
+                                   static_cast<uint16>(PaintMaterial->currentData().toUInt()));
     }
 
     void SetStrokePending(bool isPending)
@@ -515,6 +537,7 @@ public:
         BrushHeight->setEnabled(isPending == false);
         BrushDelta->setEnabled(isPending == false);
         BrushStrength->setEnabled(isPending == false);
+        PaintMaterial->setEnabled(isPending == false);
         PickHeight->setEnabled(isPending == false);
         for (QLineEdit* field : Fields)
         {
@@ -589,6 +612,7 @@ public:
     QCheckBox* PaintSurface;
     QCheckBox* Rivers;
     QComboBox* Sculpt;
+    QComboBox* PaintMaterial;
     QPushButton* PickHeight;
     QDoubleSpinBox* BrushRadius;
     QDoubleSpinBox* BrushHeight;
@@ -773,6 +797,10 @@ void WorldWorkspace::initializeTerrainAuthoring()
                 panel->Status->setText(QStringLiteral("Enter a positive amount to raise terrain or a negative amount "
                                                       "to lower it. Drag to sculpt, and release to keep the stroke."));
                 break;
+            case TerrainBrush::Paint:
+                panel->Status->setText(QStringLiteral(
+                    "Drag to paint the selected material. Release keeps the stroke without changing height."));
+                break;
             case TerrainBrush::Smooth:
                 panel->Status->setText(
                     QStringLiteral("Drag to blend the terrain toward nearby heights. Release keeps the stroke."));
@@ -788,6 +816,7 @@ void WorldWorkspace::initializeTerrainAuthoring()
     });
     connect(panel->BrushRadius, &QDoubleSpinBox::valueChanged, this, [this]() { applyTerrainInteraction(); });
     connect(panel->ShowSlope, &QCheckBox::toggled, this, [this]() { applyTerrainInteraction(); });
+    connect(panel->PaintMaterial, &QComboBox::currentIndexChanged, this, cancelBrushGesture);
     connect(panel->BrushHeight, &QDoubleSpinBox::valueChanged, this, cancelBrushGesture);
     connect(panel->BrushDelta, &QDoubleSpinBox::valueChanged, this, cancelBrushGesture);
     connect(panel->BrushStrength, &QDoubleSpinBox::valueChanged, this, cancelBrushGesture);
@@ -1373,12 +1402,7 @@ void WorldWorkspace::previewTerrainStroke(const QJsonArray& points)
     }
     QJsonObject recipe = panel.ReadyRecipe;
     QString error;
-    if (AppendTerrainStroke(recipe,
-                            points,
-                            static_cast<float32>(panel.BrushRadius->value()),
-                            panel.GetBrush(),
-                            panel.GetBrushValue(),
-                            error) == false)
+    if (panel.AppendStroke(recipe, points, error) == false)
     {
         // Release reports the same problem; the surface keeps the last previewed points until then.
         panel.Status->setText(error);
@@ -1392,7 +1416,9 @@ void WorldWorkspace::previewTerrainStroke(const QJsonArray& points)
             panel.StrokeBaseScene = Render_->Preview().Scene();
         }
         panel.SetStrokePending(true);
-        panel.Status->setText(QStringLiteral("Sculpting… Release keeps the stroke."));
+        panel.Status->setText(panel.GetBrush() == TerrainBrush::Paint
+                                  ? QStringLiteral("Painting… Release keeps the stroke.")
+                                  : QStringLiteral("Sculpting… Release keeps the stroke."));
     }
     panel.StrokeRecipe = Move(recipe);
     ++panel.LiveSequence;
@@ -1433,12 +1459,7 @@ void WorldWorkspace::queueTerrainStroke(const QJsonArray& points)
         // The surface already shows the stroke. Prepare it once more as the edit to commit.
         QJsonObject recipe = panel.ReadyRecipe;
         QString error;
-        if (AppendTerrainStroke(recipe,
-                                points,
-                                static_cast<float32>(panel.BrushRadius->value()),
-                                panel.GetBrush(),
-                                panel.GetBrushValue(),
-                                error) == false)
+        if (panel.AppendStroke(recipe, points, error) == false)
         {
             abandonTerrainStroke();
             panel.Status->setText(error);
@@ -1467,12 +1488,7 @@ void WorldWorkspace::queueTerrainStroke(const QJsonArray& points)
     }
     QJsonObject recipe = panel.ReadyRecipe;
     QString error;
-    if (AppendTerrainStroke(recipe,
-                            points,
-                            static_cast<float32>(panel.BrushRadius->value()),
-                            panel.GetBrush(),
-                            panel.GetBrushValue(),
-                            error) == false)
+    if (panel.AppendStroke(recipe, points, error) == false)
     {
         panel.Status->setText(error);
         return;
@@ -1514,8 +1530,10 @@ void WorldWorkspace::commitTerrainDraft()
         QString message;
         if (panel.RemovedStrokes != 0)
         {
-            message = QStringLiteral("The smaller footprint cuts %1 sculpt strokes. Applying removes those strokes.")
-                          .arg(panel.RemovedStrokes);
+            message =
+                QStringLiteral(
+                    "The smaller footprint cuts %1 terrain strokes. Applying removes those sculpt or paint strokes.")
+                    .arg(panel.RemovedStrokes);
         }
         if (shouldReplaceHeightmap == true)
         {
@@ -1564,6 +1582,7 @@ void WorldWorkspace::commitTerrainDraft()
         panel.HasDraftView = false;
         panel.Sculpt->setEnabled(true);
         panel.Compare->setEnabled(true);
+        updateTerrainCookedPages();
         panel.Status->setText(QStringLiteral("Stroke applied. Undo restores the previous surface."));
     }
     else
@@ -1650,18 +1669,17 @@ void WorldWorkspace::updateTerrainCookedPages()
     }
     if (panel.CookedRecipe != panel.ReadyRecipe)
     {
-        TerrainCookedInspection inspection;
         QString error;
-        panel.CookedRecipe = panel.ReadyRecipe;
-        if (CookTerrainForInspection(panel.ReadyRecipe, inspection, error) == true)
+        if (RefreshTerrainCookedInspection(panel.ReadyRecipe, panel.Cooked, error) == true)
         {
-            panel.CookedInfo->setText(DescribeTerrainCookedInspection(inspection));
-            panel.Cooked = Move(inspection);
+            panel.CookedRecipe = panel.ReadyRecipe;
+            panel.CookedInfo->setText(DescribeTerrainCookedInspection(panel.Cooked));
         }
         else
         {
+            // Retain the last successful revision for reuse. Never draw its lines over a different source.
+            panel.CookedRecipe = {};
             panel.CookedInfo->setText(error);
-            panel.Cooked = {};
         }
     }
     applyTerrainInteraction();

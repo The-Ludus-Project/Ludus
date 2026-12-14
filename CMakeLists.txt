@@ -532,6 +532,9 @@ add_subdirectory(modules/content/procedural/storage)
 add_subdirectory(modules/content/terrain_format)
 # Headless terrain fields, drainage, wetness and material rules (T1); Foundation-only, native and web.
 add_subdirectory(modules/content/terrain)
+if(NOT CMAKE_CROSSCOMPILING AND NOT EMSCRIPTEN)
+    add_subdirectory(tools/terrain-import EXCLUDE_FROM_ALL)
+endif()
 # Bounded terrain foliage placement cook producing LUFOL page sets (foliage F0); native and web.
 add_subdirectory(modules/content/foliage_cook)
 # LUWTH climate contract, its headless cooker and the deterministic fixed-tick weather runtime;

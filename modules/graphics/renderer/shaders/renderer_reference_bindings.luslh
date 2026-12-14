@@ -178,6 +178,11 @@ extern slang "renderer_reference_bindings.slang"
                                 inout uint32 inoutInside,
                                 out float32x3 outTransmittance);
     float32x3 ComputeConductorFresnelRgb(in float32 cosine, in float32x3 eta, in float32x3 extinction);
+    enum class WavePhaseModel : uint32
+    {
+        Depolarizing = 0,
+        Rayleigh = 1,
+    };
     bool FindMediumSpan(in float32x3 originWorld,
                         in float32x3 directionWorld,
                         in float32 lengthWorld,
@@ -188,6 +193,8 @@ extern slang "renderer_reference_bindings.slang"
                         inout uint32 inoutSpanStartInside);
     float32x3 GetMediumScatteringPerWorld();
     bool IsMediumScattering();
+    WavePhaseModel GetMediumPhaseModel();
+    float32 EvaluateWavePhase(in WavePhaseModel model, in float32 cosine);
     float32 ComputeDielectricIndex(in float32 indexD, in float32 abbeNumber, in float32 wavelengthNanometers);
     float32x3 ComputeDirectionalGgxWorld(in float32x2 widths,
                                          in float32x3 normalWorld,

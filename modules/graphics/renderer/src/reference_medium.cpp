@@ -123,7 +123,8 @@ Status ValidateReferenceMedium(const ReferenceMediumDescription& medium) noexcep
     if (medium.BoundaryCornersWorld.IsValid() == false ||
         medium.BoundaryCornersWorld.GetSize() % TRIANGLE_CORNERS != 0 || triangles == 0 ||
         triangles > MAX_REFERENCE_MEDIUM_TRIANGLES || math::IsFinite(medium.AbsorptionPerWorld) == false ||
-        math::IsFinite(medium.ScatteringPerWorld) == false)
+        math::IsFinite(medium.ScatteringPerWorld) == false ||
+        (medium.Phase != ReferenceMediumPhase::Isotropic && medium.Phase != ReferenceMediumPhase::Rayleigh))
     {
         return Status::InvalidDescription;
     }
@@ -205,6 +206,8 @@ Status CopyReferenceMedium(const ReferenceMediumDescription& medium, ReferenceMe
     }
     copy.AbsorptionPerWorld = medium.AbsorptionPerWorld;
     copy.ScatteringPerWorld = medium.ScatteringPerWorld;
+    copy.Phase =
+        medium.Phase == ReferenceMediumPhase::Rayleigh ? WavePhaseModel::Rayleigh : WavePhaseModel::Depolarizing;
     outMedium = Move(copy);
     return Status::Ready;
 }
@@ -216,7 +219,8 @@ bool IsSameReferenceMedium(const ReferenceMediumData& retained, const ReferenceM
     }
     if (retained.CornersWorld.GetSize() != mediumOrNull->BoundaryCornersWorld.GetSize() ||
         retained.AbsorptionPerWorld != mediumOrNull->AbsorptionPerWorld ||
-        retained.ScatteringPerWorld != mediumOrNull->ScatteringPerWorld)
+        retained.ScatteringPerWorld != mediumOrNull->ScatteringPerWorld ||
+        (retained.Phase == WavePhaseModel::Rayleigh) != (mediumOrNull->Phase == ReferenceMediumPhase::Rayleigh))
     {
         return false;
     }
