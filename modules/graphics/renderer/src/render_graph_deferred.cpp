@@ -1434,22 +1434,13 @@ Status RenderGraphDeferredPass::drawSkyVisibility() noexcept
     const rhi::GpuScope scope(program.mDevice, program.mSkyVisibilityScope);
     // A zero clear marks every texel uncovered until the pass writes it (renderer_atmosphere_surface.slang).
     rhi::RasterPassDescription pass;
-    pass.Color = targets.mSkyDirections;
+    pass.Color = targets.mSkyVisibility;
     for (float32& channel : pass.Clear)
     {
         channel = 0;
     }
     pass.DepthLoad = rhi::RasterLoad::Discard;
-    Status status = rhi::BeginRasterPass(program.mDevice, pass);
-    if (status == Status::Ready)
-    {
-        status = program.draw(mSkyDirectionsPipeline, mSkyDirectionsBindings);
-    }
-    if (status == Status::Ready)
-    {
-        pass.Color = targets.mSkyVisibility;
-        status = rhi::BeginRasterPass(program.mDevice, pass);
-    }
+    const Status status = rhi::BeginRasterPass(program.mDevice, pass);
     return status == Status::Ready ? program.draw(mSkyVisibilityPipeline, mSkyVisibilityBindings) : status;
 }
 bool RenderGraphDeferredPass::ShouldDrawScreenSpaceGi() const noexcept
@@ -1496,6 +1487,25 @@ Status RenderGraphDeferredPass::Draw(Renderer& inoutRenderer,
     {
         return tables;
     }
+    // The direction table has no G-buffer dependency. Schedule it with the atmosphere tables so the
+    // material pass can run between its production and the visibility grid's first read.
+    const bool shouldDrawSkyVisibility = mHasSkyVisibility == true && mMaterial.HasMaterial == true;
+    if (shouldDrawSkyVisibility == true)
+    {
+        const rhi::GpuScope scope(program.mDevice, program.mSkyVisibilityScope);
+        rhi::RasterPassDescription directions;
+        directions.Color = targets.mSkyDirections;
+        directions.DepthLoad = rhi::RasterLoad::Discard;
+        Status status = rhi::BeginRasterPass(program.mDevice, directions);
+        if (status == Status::Ready)
+        {
+            status = program.draw(mSkyDirectionsPipeline, mSkyDirectionsBindings);
+        }
+        if (status != Status::Ready)
+        {
+            return status;
+        }
+    }
     if (description.DepthLoad == rhi::RasterLoad::Load)
     {
         const rhi::GpuScope scope(program.mDevice, program.mDepthScope);
@@ -1533,7 +1543,7 @@ Status RenderGraphDeferredPass::Draw(Renderer& inoutRenderer,
                                         mHasClearGlass == true ? Renderer::DrawMode::GBufferWithoutGlass
                                                                : Renderer::DrawMode::GBuffer);
     }
-    if (status == Status::Ready && mHasSkyVisibility == true && mMaterial.HasMaterial == true)
+    if (status == Status::Ready && shouldDrawSkyVisibility == true)
     {
         status = drawSkyVisibility();
     }

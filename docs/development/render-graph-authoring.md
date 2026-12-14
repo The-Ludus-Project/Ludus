@@ -8359,9 +8359,9 @@ horizon one at a time as normals varied, which drew stepped bands on vaults and 
 horizontal line across walls near eye height; the fixed directions' weights vary
 continuously with the normal.
 
-With an Atmosphere, `Deferred/SkyVisibility` records two draws between the
-G-buffer and the resolve. The first computes sky radiance for the 64 fixed
-directions in a 64 × 3 table. The second reads that table while evaluating
+With an Atmosphere, `Deferred/SkyVisibility` records two draws. Before the
+G-buffer pass, the first computes sky radiance for the 64 fixed directions in a
+64 × 3 table. After the G-buffer pass, the second reads that table while evaluating
 receiver visibility on a grid `SKY_VISIBILITY_RESOLUTION_DIVISOR` (4) times
 smaller along each axis. A new draw each frame keeps the table current as the
 observer, sun and clouds move.
