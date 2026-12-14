@@ -62,20 +62,37 @@ bool IsWaveTriangleCovered(SceneContext scene, uint triangleIndex, float2 baryce
 {
     return IsBvhCandidateAccepted(triangleIndex, barycentric);
 }
+bool IsWaveTriangleConducting(SceneContext scene, uint triangleIndex)
+{
+    if (triangleIndex >= Counts.x)
+        return false;
+    // The triangle's first word names its instance's surface record (GetInstance in the reference kernels).
+    uint instance = asuint(SceneValue(triangleIndex * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS).w);
+    MaterialModel model = MaterialModel(
+        asuint(SceneValue(Offsets.w + instance * SurfaceLayout.x + LUDUS_GPU_PREVIEW_SCATTERING_ETA_WORD).w));
+    return model == MaterialModel::Conductor || model == MaterialModel::AnisotropicMetal;
+}
 #include "wave_connection.slang"
 
 // Keep one optical dispatch per kernel to limit Metal compiler memory. A separate output lets Slang retain
-// this call boundary; the wave queries' inout field would force inlining.
-[noinline] WaveQuery EvaluateReferenceWaveConnection(bool hasFiniteEndpoint,
-                                                     float3 sourceWorld,
-                                                     float3 receiverWorld,
-                                                     float3 towardLightWorld,
-                                                     float distanceWorld,
-                                                     float wavelengthWorld,
-                                                     WaveConnectionOperator distantOperator,
-                                                     out float2 outField)
+// this call boundary; the wave queries' inout field would force inlining. With isConducting, a UTD connection's
+// conducting edges set outAnisotropy in the frame of outAxisXWorld across the connection's light end
+// (ReferenceOpticalEdgeBoundary::Conducting).
+[noinline] WaveQuery EvaluateReferenceWaveBoundaryConnection(bool hasFiniteEndpoint,
+                                                             float3 sourceWorld,
+                                                             float3 receiverWorld,
+                                                             float3 towardLightWorld,
+                                                             float distanceWorld,
+                                                             float wavelengthWorld,
+                                                             WaveConnectionOperator distantOperator,
+                                                             bool isConducting,
+                                                             out float2 outField,
+                                                             out WaveJonesAnisotropy outAnisotropy,
+                                                             out float3 outAxisXWorld)
 {
     outField = float2(0);
+    outAnisotropy = (WaveJonesAnisotropy)0;
+    outAxisXWorld = MakeWaveConnectionAxis(-towardLightWorld);
     SceneContext scene = (SceneContext)0;
     WaveConnectionChain chain;
     WaveConnectionOperator connectionOperator = distantOperator;
@@ -93,6 +110,36 @@ bool IsWaveTriangleCovered(SceneContext scene, uint triangleIndex, float2 baryce
     }
     else if (TryMakeDistantWaveConnection(scene, receiverWorld, towardLightWorld, wavelengthWorld, chain) == false)
         return WaveQuery::Invalid;
-
-    return EvaluateWaveChain(scene, chain, wavelengthWorld, connectionOperator, outField);
+    outAxisXWorld = MakeWaveConnectionAxis(chain.DirectionWorld[0]);
+    return EvaluateWaveBoundaryChain(scene,
+                                     chain,
+                                     wavelengthWorld,
+                                     connectionOperator,
+                                     isConducting,
+                                     outAnisotropy,
+                                     outField);
+}
+/// The absorbing EvaluateReferenceWaveBoundaryConnection, whose connection is scalar.
+WaveQuery EvaluateReferenceWaveConnection(bool hasFiniteEndpoint,
+                                          float3 sourceWorld,
+                                          float3 receiverWorld,
+                                          float3 towardLightWorld,
+                                          float distanceWorld,
+                                          float wavelengthWorld,
+                                          WaveConnectionOperator distantOperator,
+                                          out float2 outField)
+{
+    WaveJonesAnisotropy ignoredAnisotropy;
+    float3 ignoredAxisXWorld;
+    return EvaluateReferenceWaveBoundaryConnection(hasFiniteEndpoint,
+                                                   sourceWorld,
+                                                   receiverWorld,
+                                                   towardLightWorld,
+                                                   distanceWorld,
+                                                   wavelengthWorld,
+                                                   distantOperator,
+                                                   false,
+                                                   outField,
+                                                   ignoredAnisotropy,
+                                                   ignoredAxisXWorld);
 }

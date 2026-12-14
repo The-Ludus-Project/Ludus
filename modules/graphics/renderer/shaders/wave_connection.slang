@@ -13,6 +13,9 @@ struct WaveConnectionGrid
 };
 /// Adapter uses the same fixed-mip endpoint coverage as ordinary scene visibility.
 bool IsWaveTriangleCovered(SceneContext scene, uint triangleIndex, float2 barycentric);
+/// Whether the triangle's material is a conductor (Conductor or AnisotropicMetal): the material class whose edges
+/// diffract as conducting wedges under the conducting edge model (IsWaveTriangleConducting in the CPU oracle).
+bool IsWaveTriangleConducting(SceneContext scene, uint triangleIndex);
 #include "wave_field.slang"
 #include "wave_polarization.slang"
 /// The principal square root, with a nonnegative real part.

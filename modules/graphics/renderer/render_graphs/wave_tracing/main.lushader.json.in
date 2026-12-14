@@ -222,6 +222,7 @@
     {"id": "WT_LIGHT_POLARIZER", "label": "Light polarizer: 0 none, 1 ideal polarizer on every light (linear, elliptical or circular)", "type": "UInt32", "value": 0, "minimum": 0, "maximum": 1},
     {"id": "WT_LIGHT_POLARIZER_DEGREES", "label": "Light polarizer axis (degrees from world +X toward +Y)", "type": "Float32", "value": 0, "minimum": -360, "maximum": 360},
     {"id": "WT_LIGHT_POLARIZER_ELLIPTICITY_DEGREES", "label": "Light polarizer ellipticity (degrees): 0 linear, 45 right-circular, -45 left-circular", "type": "Float32", "value": 0, "minimum": -45, "maximum": 45},
+    {"id": "WT_EDGE_BOUNDARY", "label": "Edge boundary: 0 absorbing, 1 conducting where every face is a conductor (UTD connections)", "type": "UInt32", "value": 0, "minimum": 0, "maximum": 1},
     {"id": "WT_PLATE", "label": "Birefringent plate: 0 none, 1 uniaxial plate between the scene and the camera analyzer", "type": "UInt32", "value": 0, "minimum": 0, "maximum": 1},
     {"id": "WT_PLATE_ORDINARY_INDEX", "label": "Plate ordinary refractive index", "type": "Float32", "value": 1.544, "minimum": 1, "maximum": 4},
     {"id": "WT_PLATE_EXTRAORDINARY_INDEX", "label": "Plate extraordinary refractive index", "type": "Float32", "value": 1.553, "minimum": 1, "maximum": 4},

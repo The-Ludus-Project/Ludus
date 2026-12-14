@@ -12,6 +12,9 @@ struct WaveEdgeConnection
     float3 DirectionWorld;
     /// Unit transverse axis of the connection frame; the other is cross(DirectionWorld, AxisXWorld).
     float3 AxisXWorld;
+    /// +1 or -1: the carried frame's handedness, whose second polarization axis is FrameHandedness *
+    /// cross(DirectionWorld, AxisXWorld). Only the polarization of conducting edges reads it.
+    float FrameHandedness;
     float DistanceWorld;
     float WavelengthWorld;
     float SigmaWorldSquared;
@@ -37,6 +40,45 @@ struct WaveEdgeConnection
     float EnvelopeMinorToMajor;
     float3 EnvelopeAxisXWorld;
 };
+/// The anisotropic part of a connection's coherent Jones matrix [[I + Linear, Diagonal + Rotation], [Diagonal -
+/// Rotation, I - Linear]] in the first leg's transverse frame, with the isotropic field I that the scalar operator
+/// returns (WaveJonesAnisotropy in the CPU oracle). Zero unless conducting edges diffract the connection.
+struct WaveJonesAnisotropy
+{
+    float2 Linear;
+    float2 Diagonal;
+    float2 Rotation;
+};
+/// first * second (MultiplyJones in the CPU oracle).
+WaveJonesMatrix MultiplyWaveJones(WaveJonesMatrix first, WaveJonesMatrix second)
+{
+    WaveJonesMatrix result;
+    result.Isotropic =
+        MultiplyWaveField(first.Isotropic, second.Isotropic) + MultiplyWaveField(first.Linear, second.Linear) +
+        MultiplyWaveField(first.Diagonal, second.Diagonal) - MultiplyWaveField(first.Rotation, second.Rotation);
+    result.Linear =
+        MultiplyWaveField(first.Isotropic, second.Linear) + MultiplyWaveField(first.Linear, second.Isotropic) -
+        MultiplyWaveField(first.Diagonal, second.Rotation) + MultiplyWaveField(first.Rotation, second.Diagonal);
+    result.Diagonal =
+        MultiplyWaveField(first.Isotropic, second.Diagonal) + MultiplyWaveField(first.Diagonal, second.Isotropic) +
+        MultiplyWaveField(first.Linear, second.Rotation) - MultiplyWaveField(first.Rotation, second.Linear);
+    result.Rotation =
+        MultiplyWaveField(first.Isotropic, second.Rotation) + MultiplyWaveField(first.Rotation, second.Isotropic) +
+        MultiplyWaveField(first.Linear, second.Diagonal) - MultiplyWaveField(first.Diagonal, second.Linear);
+    return result;
+}
+/// (cos 2 psi, sin 2 psi) of the transverse projection of the unit `tangent` on the connection's carried frame: the
+/// soft axis of a paraxial edge (MeasureWaveEdgeOrientation in the CPU oracle); zero for an edge along the axis.
+float2 MeasureWaveEdgeOrientation(WaveEdgeConnection connection, float3 tangent)
+{
+    float3 axisYWorld = cross(connection.DirectionWorld, connection.AxisXWorld) * connection.FrameHandedness;
+    float x = dot(tangent, connection.AxisXWorld);
+    float y = dot(tangent, axisYWorld);
+    float lengthSquared = x * x + y * y;
+    if (lengthSquared <= 0 || IsFiniteBits(lengthSquared) == false)
+        return float2(0);
+    return float2(x * x - y * y, 2 * x * y) / lengthSquared;
+}
 /// radialWorld in the envelope's whitened coordinates, where its cross-section is a circle of its major radius.
 float3 WhitenWaveEnvelopeRadial(WaveEdgeConnection connection, float3 radialWorld)
 {
@@ -353,7 +395,8 @@ WaveQuery AddUtdChainCandidate(SceneContext scene,
     return WaveQuery::Ready;
 }
 /// Add the diffracted fields of the edges in `region` whose diffraction points lie in its slab and envelope, and with
-/// isCollecting record its chain candidates.
+/// isCollecting record its chain candidates. With isConducting, edges whose covered faces all conduct
+/// (IsWaveTriangleConducting) add their reflection terms to inoutAnisotropy.
 WaveQuery AddUtdRegionEdgeFields(SceneContext scene,
                                  WaveEdgeConnection connection,
                                  WaveInteractionRegion region,
@@ -361,7 +404,9 @@ WaveQuery AddUtdRegionEdgeFields(SceneContext scene,
                                  inout UtdChainCandidates inoutCandidates,
                                  bool isRecordingTerms,
                                  inout WaveSamplingTerms inoutTerms,
-                                 inout float2 inoutField)
+                                 inout float2 inoutField,
+                                 bool isConducting,
+                                 inout WaveJonesAnisotropy inoutAnisotropy)
 {
     for (uint slot = 0; slot < region.TriangleCount; ++slot)
     {
@@ -459,6 +504,8 @@ WaveQuery AddUtdRegionEdgeFields(SceneContext scene,
             float edgeCoordinate = dot(diffracted.PointWorld - beginWorld, tangent) / lengthWorld;
             UtdEdge covered = edge;
             covered.FaceCount = 0;
+            // The conducting model diffracts an edge as conducting when every face that bounds it there conducts.
+            bool isEdgeConducting = isConducting;
             for (uint face = 0; face < faceCount; ++face)
             {
                 float3 weights = float3(0);
@@ -468,18 +515,21 @@ WaveQuery AddUtdRegionEdgeFields(SceneContext scene,
                 {
                     covered.FaceDirectionsWorld[covered.FaceCount] = edge.FaceDirectionsWorld[face];
                     ++covered.FaceCount;
+                    isEdgeConducting =
+                        isEdgeConducting == true && IsWaveTriangleConducting(scene, faceTriangles[face]) == true;
                 }
             }
             if (covered.FaceCount == 0)
                 continue;
-            if (covered.FaceCount != edge.FaceCount)
+            if (covered.FaceCount != edge.FaceCount || isEdgeConducting == true)
             {
-                diffracted = EvaluateUtdIncidentEdgeField(covered,
-                                                          rays.SourceWorld,
-                                                          rays.DirectionWorld,
-                                                          rays.IsDistantSource,
-                                                          rays.ReceiverWorld,
-                                                          rays.WavelengthWorld);
+                diffracted = EvaluateUtdIncidentEdgeBoundaryField(covered,
+                                                                  rays.SourceWorld,
+                                                                  rays.DirectionWorld,
+                                                                  rays.IsDistantSource,
+                                                                  rays.ReceiverWorld,
+                                                                  rays.WavelengthWorld,
+                                                                  isEdgeConducting);
                 if (diffracted.IsDiffracting == false)
                     continue;
             }
@@ -528,6 +578,13 @@ WaveQuery AddUtdRegionEdgeFields(SceneContext scene,
             if (isDiffractedClear == true)
             {
                 inoutField += diffracted.Field;
+                if (isEdgeConducting == true)
+                {
+                    // -R (cos 2 psi Z + sin 2 psi X): soft F - R along the edge's projection, hard F + R across it.
+                    float2 orientation = MeasureWaveEdgeOrientation(connection, tangent);
+                    inoutAnisotropy.Linear -= diffracted.ReflectionField * orientation.x;
+                    inoutAnisotropy.Diagonal -= diffracted.ReflectionField * orientation.y;
+                }
                 if (isRecordingTerms == true)
                     AddWaveSamplingTerm(inoutTerms, diffracted.Field, diffracted.PointWorld);
             }
@@ -544,7 +601,9 @@ WaveQuery AddUtdChainSequenceField(SceneContext scene,
                                    UtdChainCandidates candidates,
                                    uint3 chosen,
                                    uint count,
-                                   inout float2 inoutField)
+                                   inout float2 inoutField,
+                                   bool isConducting,
+                                   inout WaveJonesAnisotropy inoutAnisotropy)
 {
     UtdEdge edges[WAVE_UTD_MAX_CHAIN_EDGES];
     float3 tangents[WAVE_UTD_MAX_CHAIN_EDGES];
@@ -654,6 +713,8 @@ WaveQuery AddUtdChainSequenceField(SceneContext scene,
         return WaveQuery::Ready;
     // Points inside their edges and the envelope at increasing depth; faces transparent at a point do not bound it.
     float3 points[WAVE_UTD_MAX_CHAIN_EDGES];
+    bool isEdgeConducting[WAVE_UTD_MAX_CHAIN_EDGES] = {false, false, false};
+    bool isAnyConducting = false;
     float previousDepthWorld = 0;
     for (uint index = 0; index < count; ++index)
     {
@@ -672,6 +733,8 @@ WaveQuery AddUtdChainSequenceField(SceneContext scene,
         uint corners = candidates.Corners[chosen[index]];
         uint faceCount = edges[index].FaceCount;
         edges[index].FaceCount = 0;
+        // The conducting model diffracts an edge as conducting when every face that bounds it there conducts.
+        isEdgeConducting[index] = isConducting;
         for (uint face = 0; face < faceCount; ++face)
         {
             float3 weights = float3(0);
@@ -682,10 +745,13 @@ WaveQuery AddUtdChainSequenceField(SceneContext scene,
             {
                 edges[index].FaceDirectionsWorld[edges[index].FaceCount] = edges[index].FaceDirectionsWorld[face];
                 ++edges[index].FaceCount;
+                isEdgeConducting[index] =
+                    isEdgeConducting[index] == true && IsWaveTriangleConducting(scene, triangle) == true;
             }
         }
         if (edges[index].FaceCount == 0)
             return WaveQuery::Ready;
+        isAnyConducting = isAnyConducting == true || isEdgeConducting[index] == true;
     }
     // The cascade (ComposeUtdChainField in the CPU oracle): each edge's coefficient over the spreading of its incident
     // wave, whose curvatures each edge's diffraction carries to the next, and the slope terms of adjacent edges.
@@ -695,6 +761,9 @@ WaveQuery AddUtdChainSequenceField(SceneContext scene,
     float pathDifferenceWorld = 0;
     float2 coefficients[WAVE_UTD_MAX_CHAIN_EDGES];
     float2 slopes[WAVE_UTD_MAX_CHAIN_EDGES];
+    // A conducting edge's reflection field and its derivative with respect to the angle sum.
+    float2 reflections[WAVE_UTD_MAX_CHAIN_EDGES];
+    float2 reflectionSlopes[WAVE_UTD_MAX_CHAIN_EDGES];
     float3 sourceDirections[WAVE_UTD_MAX_CHAIN_EDGES];
     float3 receiverDirections[WAVE_UTD_MAX_CHAIN_EDGES];
     float sourceRadii[WAVE_UTD_MAX_CHAIN_EDGES] = {0, 0, 0};
@@ -763,10 +832,13 @@ WaveQuery AddUtdChainSequenceField(SceneContext scene,
                                                        1,
                                                        connection.WavelengthWorld,
                                                        true,
-                                                       slopes[index]);
+                                                       isEdgeConducting[index],
+                                                       slopes[index],
+                                                       reflectionSlopes[index]);
         if (coefficient.IsDiffracting == false)
             return WaveQuery::Ready;
         coefficients[index] = coefficient.Field;
+        reflections[index] = coefficient.ReflectionField;
         receiverRadii[index] = diffractedLengthWorld * receiverSine;
         if (index > 0)
             sourceRadii[index] = previousDistanceWorld * sineIncidence;
@@ -780,6 +852,25 @@ WaveQuery AddUtdChainSequenceField(SceneContext scene,
     float2 chainCoefficient = float2(1, 0);
     for (uint index = 0; index < count; ++index)
         chainCoefficient = MultiplyWaveField(chainCoefficient, coefficients[index]);
+    // Conducting edges: each edge is F I - R K with K = cos 2 psi Z + sin 2 psi X, the chain is the product from the
+    // source, and a slope pair replaces M_{j+1} M_j by (slope_{j+1} I + reflectionSlope_{j+1} K_{j+1}) (slope_j I -
+    // reflectionSlope_j K_j) (ComposeUtdChainField in the CPU oracle).
+    WaveJonesMatrix matrices[WAVE_UTD_MAX_CHAIN_EDGES];
+    float2 orientations[WAVE_UTD_MAX_CHAIN_EDGES];
+    WaveJonesMatrix chainMatrix = (WaveJonesMatrix)0;
+    chainMatrix.Isotropic = float2(1, 0);
+    if (isAnyConducting == true)
+    {
+        for (uint index = 0; index < count; ++index)
+        {
+            orientations[index] = MeasureWaveEdgeOrientation(connection, tangents[index]);
+            matrices[index].Isotropic = coefficients[index];
+            matrices[index].Linear = -reflections[index] * orientations[index].x;
+            matrices[index].Diagonal = -reflections[index] * orientations[index].y;
+            matrices[index].Rotation = float2(0);
+            chainMatrix = MultiplyWaveJones(matrices[index], chainMatrix);
+        }
+    }
     float wavenumber = 2 * PI / connection.WavelengthWorld;
     for (uint index = 0; index + 1 < count; ++index)
     {
@@ -793,6 +884,36 @@ WaveQuery AddUtdChainSequenceField(SceneContext scene,
         float receiverTurn = dot(cross(tangents[index], receiverDirections[index]), normal) / receiverRadii[index];
         float sourceTurn =
             -dot(cross(tangents[index + 1], sourceDirections[index + 1]), normal) / sourceRadii[index + 1];
+        if (isAnyConducting == true)
+        {
+            WaveJonesMatrix receiverSlope;
+            receiverSlope.Isotropic = slopes[index];
+            receiverSlope.Linear = -reflectionSlopes[index] * orientations[index].x;
+            receiverSlope.Diagonal = -reflectionSlopes[index] * orientations[index].y;
+            receiverSlope.Rotation = float2(0);
+            WaveJonesMatrix sourceSlope;
+            sourceSlope.Isotropic = slopes[index + 1];
+            sourceSlope.Linear = reflectionSlopes[index + 1] * orientations[index + 1].x;
+            sourceSlope.Diagonal = reflectionSlopes[index + 1] * orientations[index + 1].y;
+            sourceSlope.Rotation = float2(0);
+            WaveJonesMatrix pairMatrix = MultiplyWaveJones(sourceSlope, receiverSlope);
+            // -i s receiverTurn sourceTurn / k.
+            float pairScale = rayLengthWorld * receiverTurn * sourceTurn / wavenumber;
+            pairMatrix.Isotropic = float2(pairMatrix.Isotropic.y, -pairMatrix.Isotropic.x) * pairScale;
+            pairMatrix.Linear = float2(pairMatrix.Linear.y, -pairMatrix.Linear.x) * pairScale;
+            pairMatrix.Diagonal = float2(pairMatrix.Diagonal.y, -pairMatrix.Diagonal.x) * pairScale;
+            pairMatrix.Rotation = float2(pairMatrix.Rotation.y, -pairMatrix.Rotation.x) * pairScale;
+            // M_m ... M_{j+2} P M_{j-1} ... M_1.
+            for (uint other = 0; other < index; ++other)
+                pairMatrix = MultiplyWaveJones(pairMatrix, matrices[index - 1 - other]);
+            for (uint other = index + 2; other < count; ++other)
+                pairMatrix = MultiplyWaveJones(matrices[other], pairMatrix);
+            chainMatrix.Isotropic += pairMatrix.Isotropic;
+            chainMatrix.Linear += pairMatrix.Linear;
+            chainMatrix.Diagonal += pairMatrix.Diagonal;
+            chainMatrix.Rotation += pairMatrix.Rotation;
+            continue;
+        }
         float2 pair = MultiplyWaveField(slopes[index], slopes[index + 1]);
         // -(s / ik) (slope_j receiverTurn) (-slope_{j+1} sourceTurn).
         pair = float2(pair.y, -pair.x) * (rayLengthWorld * receiverTurn * sourceTurn / wavenumber);
@@ -804,7 +925,20 @@ WaveQuery AddUtdChainSequenceField(SceneContext scene,
         chainCoefficient += pair;
     }
     float cycles = pathDifferenceWorld / connection.WavelengthWorld;
-    float2 field = MultiplyWaveField(chainCoefficient * amplitude, MakeWavePhase(-2 * PI * (cycles - floor(cycles))));
+    float2 delay = MakeWavePhase(-2 * PI * (cycles - floor(cycles)));
+    float2 field = MultiplyWaveField(chainCoefficient * amplitude, delay);
+    WaveJonesAnisotropy anisotropy = (WaveJonesAnisotropy)0;
+    if (isAnyConducting == true)
+    {
+        field = MultiplyWaveField(chainMatrix.Isotropic * amplitude, delay);
+        anisotropy.Linear = MultiplyWaveField(chainMatrix.Linear * amplitude, delay);
+        anisotropy.Diagonal = MultiplyWaveField(chainMatrix.Diagonal * amplitude, delay);
+        anisotropy.Rotation = MultiplyWaveField(chainMatrix.Rotation * amplitude, delay);
+        if (IsFiniteBits(anisotropy.Linear.x) == false || IsFiniteBits(anisotropy.Linear.y) == false ||
+            IsFiniteBits(anisotropy.Diagonal.x) == false || IsFiniteBits(anisotropy.Diagonal.y) == false ||
+            IsFiniteBits(anisotropy.Rotation.x) == false || IsFiniteBits(anisotropy.Rotation.y) == false)
+            return WaveQuery::Ready;
+    }
     if (IsFiniteBits(field.x) == false || IsFiniteBits(field.y) == false)
         return WaveQuery::Ready;
     // Segments: the incident ray to the first point, each pair of points split at the middle so that each half
@@ -857,6 +991,9 @@ WaveQuery AddUtdChainSequenceField(SceneContext scene,
             return WaveQuery::Ready;
     }
     inoutField += field;
+    inoutAnisotropy.Linear += anisotropy.Linear;
+    inoutAnisotropy.Diagonal += anisotropy.Diagonal;
+    inoutAnisotropy.Rotation += anisotropy.Rotation;
     return WaveQuery::Ready;
 }
 /// Add the fields of every chain of two to LUDUS_WAVE_UTD_MAX_CHAIN_EDGES candidates in strictly increasing region
@@ -864,7 +1001,9 @@ WaveQuery AddUtdChainSequenceField(SceneContext scene,
 WaveQuery AddUtdChainFields(SceneContext scene,
                             WaveEdgeConnection connection,
                             UtdChainCandidates candidates,
-                            inout float2 inoutField)
+                            inout float2 inoutField,
+                            bool isConducting,
+                            inout WaveJonesAnisotropy inoutAnisotropy)
 {
     uint longest = min(WAVE_UTD_MAX_CHAIN_EDGES, candidates.Count);
     for (uint count = 2; count <= longest; ++count)
@@ -879,7 +1018,14 @@ WaveQuery AddUtdChainFields(SceneContext scene,
                                                      (candidates.Corners[chosen[index - 1]] >> WAVE_UTD_REGION_SHIFT);
             if (isOrdered == true)
             {
-                WaveQuery status = AddUtdChainSequenceField(scene, connection, candidates, chosen, count, inoutField);
+                WaveQuery status = AddUtdChainSequenceField(scene,
+                                                            connection,
+                                                            candidates,
+                                                            chosen,
+                                                            count,
+                                                            inoutField,
+                                                            isConducting,
+                                                            inoutAnisotropy);
                 if (status != WaveQuery::Ready)
                     return status;
             }

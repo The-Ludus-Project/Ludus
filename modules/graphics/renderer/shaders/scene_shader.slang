@@ -2384,6 +2384,15 @@ bool IsWaveTriangleCovered(SceneContext scene, uint triangleIndex, float2 baryce
 {
     return IsSurfaceCovered(scene, GetSurfaceHit(scene, triangleIndex, barycentric));
 }
+bool IsWaveTriangleConducting(SceneContext scene, uint triangleIndex)
+{
+    if (scene.Version != SCENE_INTERFACE_VERSION || triangleIndex >= Counts.x)
+        return false;
+    MaterialSample material =
+        GetMaterial(scene, asuint(SceneValue(triangleIndex * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS).w));
+    return material.IsValid == true &&
+           (material.Model == MaterialModel::Conductor || material.Model == MaterialModel::AnisotropicMetal);
+}
 #include "wave_connection.slang"
 // Polarimetric wave tracing (wave_polarization.slang; render-graph-authoring.md, "Polarimetric wave tracing") of the
 // standard BSDF's events.

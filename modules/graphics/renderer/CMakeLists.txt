@@ -1532,6 +1532,26 @@ if(TARGET ludus_renderer_render_tests)
     cmake_path(GET wave_scene_crossed_polarizers_graph_RUNTIME_PACKAGE PARENT_PATH wave_scene_polarizers_directory)
     target_compile_definitions(ludus_wave_graph_tests PRIVATE
         LUDUS_WAVE_SCENE_CROSSED_POLARIZERS_TEMPLATE_DIRECTORY="${wave_scene_polarizers_directory}")
+    # UTD edges (WT_OPTICAL_CONNECTION 1) with WT_EDGE_BOUNDARY 1, so the graph tests compare conducting edges with the
+    # absorbing UTD cook (issue #2956).
+    set(wave_scene_conducting_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/wave_scene_utd_conducting_graph")
+    ludus_stage_render_graph_inputs("${wave_scene_template}" "${wave_scene_conducting_staged}")
+    string(REGEX REPLACE "(\"WT_OPTICAL_CONNECTION\"[^}]*\"value\": )0" "\\11" wave_scene_conducting_manifest
+        "${wave_scene_manifest}")
+    string(REGEX REPLACE "(\"WT_EDGE_BOUNDARY\"[^}]*\"value\": )0" "\\11" wave_scene_conducting_manifest
+        "${wave_scene_conducting_manifest}")
+    if(NOT wave_scene_conducting_manifest MATCHES "\"WT_OPTICAL_CONNECTION\"[^}]*\"value\": 1"
+       OR NOT wave_scene_conducting_manifest MATCHES "\"WT_EDGE_BOUNDARY\"[^}]*\"value\": 1")
+        message(FATAL_ERROR "The wave-tracing template no longer declares WT_OPTICAL_CONNECTION 0 and "
+            "WT_EDGE_BOUNDARY 0; update the conducting graph variant in ${CMAKE_CURRENT_LIST_FILE}.")
+    endif()
+    file(CONFIGURE OUTPUT "${wave_scene_conducting_staged}/main.lushader.json"
+        CONTENT "${wave_scene_conducting_manifest}" @ONLY)
+    ludus_compile_render_graph(TARGET ludus_wave_graph_tests NAME wave_scene_utd_conducting_graph
+        MANIFEST "${wave_scene_conducting_staged}/main.lushader.json" RUNTIME_PACKAGE)
+    cmake_path(GET wave_scene_utd_conducting_graph_RUNTIME_PACKAGE PARENT_PATH wave_scene_conducting_directory)
+    target_compile_definitions(ludus_wave_graph_tests PRIVATE
+        LUDUS_WAVE_SCENE_UTD_CONDUCTING_TEMPLATE_DIRECTORY="${wave_scene_conducting_directory}")
     # The crossed-polarizer variant with a 1 mm quartz plate at 45 degrees in front of the analyzer
     # (render-graph-authoring.md, "Birefringent plate"): its retardance changes by many turns across the spectrum.
     set(wave_scene_plate_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/wave_scene_birefringent_plate_graph")

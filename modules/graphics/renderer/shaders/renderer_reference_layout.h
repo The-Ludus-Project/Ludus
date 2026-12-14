@@ -56,6 +56,8 @@
 #define LUDUS_REFERENCE_STRAND_FLAG 65536
 // Parameters Sampling.z flag selecting ReferenceOpticalPathSampling::BidirectionalLightSubpaths for optical captures.
 #define LUDUS_REFERENCE_LIGHT_SUBPATHS_FLAG 131072
+// Parameters Sampling.z flag selecting ReferenceOpticalEdgeBoundary::Conducting for the UTD connection operators.
+#define LUDUS_REFERENCE_CONDUCTING_EDGE_FLAG 262144
 #define LUDUS_REFERENCE_POLARIZATION_WORDS 6
 #define LUDUS_REFERENCE_POLARIZATION_ANALYZER_WORD 0
 #define LUDUS_REFERENCE_POLARIZATION_LIGHT_WORD 1

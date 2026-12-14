@@ -87,6 +87,8 @@ enum class WaveConnection : uint8
     UtdSlitWaveSampling,
     /// The shipped template with WT_LIGHT_POLARIZER 1 at 0 degrees and WT_CAMERA_POLARIZER 1 at 90 degrees.
     CrossedPolarizers,
+    /// The same template cooked with WT_OPTICAL_CONNECTION 1 and WT_EDGE_BOUNDARY 1.
+    UtdConducting,
     /// CrossedPolarizers with WT_PLATE 1: a 1 mm quartz plate with its optic axis at 45 degrees.
     BirefringentPlate,
     /// The shipped template with right-circular light polarizers and a right-circular camera analyzer (WT_*_POLARIZER
@@ -152,6 +154,11 @@ void LoadPackage(WaveConnection connection, renderer::RenderGraphPackage& outPac
     {
         directoryPath = LUDUS_WAVE_SCENE_CROSSED_POLARIZERS_TEMPLATE_DIRECTORY;
         packageName = "wave_scene_crossed_polarizers_graph.lurgrt";
+    }
+    else if (connection == WaveConnection::UtdConducting)
+    {
+        directoryPath = LUDUS_WAVE_SCENE_UTD_CONDUCTING_TEMPLATE_DIRECTORY;
+        packageName = "wave_scene_utd_conducting_graph.lurgrt";
     }
     else if (connection == WaveConnection::BirefringentPlate)
     {
@@ -342,7 +349,8 @@ void CaptureSceneWavePass(const WaveDevice& device,
                           uint32 width = EXTENT,
                           uint32 height = EXTENT,
                           WaveSceneLight light = WaveSceneLight::Point,
-                          const PartialCoherenceCapture& coherence = {})
+                          const PartialCoherenceCapture& coherence = {},
+                          const renderer::SceneShaderMaterial* screenMaterialOrNull = nullptr)
 {
     const StaticArray<math::Vector3, QUAD_VERTICES> receiverWorld{{{-1, -1, 1}, {1, -1, 1}, {-1, 1, 1}, {1, 1, 1}}};
     const float32 screenRightWorld = screen == 1 ? 1.0F : 0.0F;
@@ -384,10 +392,19 @@ void CaptureSceneWavePass(const WaveDevice& device,
     renderer::SceneShaderInputs inputs;
     inputs.Lights = {&source, 1};
     const uint32 materialIndex = 0;
+    const uint32 screenMaterialIndex = 1;
+    StaticArray<renderer::SceneShaderMaterial, TABLE_COUNT> materials;
     if (materialOrNull != nullptr)
     {
-        inputs.Materials = {materialOrNull, 1};
+        materials[0] = *materialOrNull;
+        inputs.Materials = {materials.GetData(), 1};
         items[0].MaterialOverrides = {&materialIndex, 1};
+    }
+    if (screenMaterialOrNull != nullptr)
+    {
+        materials[1] = *screenMaterialOrNull;
+        inputs.Materials = {materials.GetData(), TABLE_COUNT};
+        items[1].MaterialOverrides = {&screenMaterialIndex, 1};
     }
     const usize itemCount = screen == 0 ? 1 : TABLE_COUNT;
     RunSceneWaveCapture(device,
@@ -834,6 +851,57 @@ TEST_CASE("Scene wave graph with UTD edge diffraction lights, blocks and diffrac
           "[renderer][gpu][wave-tracing][wave-utd][graph]")
 {
     CheckEdgeConnectionGraph(WaveConnection::UtdEdgeDiffraction);
+}
+
+TEST_CASE("Scene wave graph with conducting UTD edges keeps absorbing screens and adds reflection power at conductors",
+          "[renderer][gpu][wave-tracing][wave-utd][wave-conducting][graph]")
+{
+    // render-graph-authoring.md, "Conducting edges". The half screen of CheckEdgeConnectionGraph, cooked with
+    // WT_EDGE_BOUNDARY 1. A screen with the default material keeps the absorbing UTD cook's transmission bit for bit.
+    // A conductor screen's edge adds its reflection terms: unpolarized light transmits |F|^2 + |R|^2, never less than
+    // the absorbing |F|^2. Every receiver lies within 0.14 Fresnel units of the shadow boundary, where Kouyoumjian and
+    // Pathak's soft and hard fields agree: |R| / |F| is of order sqrt(wavelength / distance), about 1e-3 here, so the
+    // added power stays below RELATIVE_REFLECTION_POWER of the transmission.
+    constexpr uint32 HALF_SCREEN = 2;
+    constexpr uint32 TRANSMISSION_PASS = 3;
+    constexpr float32 POWER_TOLERANCE = 1e-6F;
+    constexpr float32 RELATIVE_REFLECTION_POWER = 1e-5F;
+    renderer::SceneShaderMaterial conductor;
+    conductor.BaseColor = {0.9F, 0.9F, 0.9F};
+    conductor.Scattering.Model = MaterialModel::Conductor;
+    Array<math::Vector3> absorbing;
+    {
+        WaveDevice device;
+        CreateWaveDevice(device, WaveConnection::UtdEdgeDiffraction);
+        CaptureSceneWavePass(device, HALF_SCREEN, nullptr, TRANSMISSION_PASS, absorbing);
+    }
+    Array<math::Vector3> neutral;
+    Array<math::Vector3> conducting;
+    {
+        WaveDevice device;
+        CreateWaveDevice(device, WaveConnection::UtdConducting);
+        CaptureSceneWavePass(device, HALF_SCREEN, nullptr, TRANSMISSION_PASS, neutral);
+        CaptureSceneWavePass(device,
+                             HALF_SCREEN,
+                             nullptr,
+                             TRANSMISSION_PASS,
+                             conducting,
+                             EXTENT,
+                             EXTENT,
+                             WaveSceneLight::Point,
+                             {},
+                             &conductor);
+    }
+    REQUIRE(neutral.GetSize() == absorbing.GetSize());
+    REQUIRE(conducting.GetSize() == absorbing.GetSize());
+    for (usize index = 0; index < absorbing.GetSize(); ++index)
+    {
+        CAPTURE(index, absorbing[index].X, neutral[index].X, conducting[index].X);
+        CHECK(neutral[index].X == absorbing[index].X);
+        CHECK(math::IsFinite(conducting[index]) == true);
+        CHECK(conducting[index].X >= absorbing[index].X - POWER_TOLERANCE);
+        CHECK(conducting[index].X <= absorbing[index].X * (1 + RELATIVE_REFLECTION_POWER) + POWER_TOLERANCE);
+    }
 }
 
 TEST_CASE("Scene wave graph with Fraunhofer edge diffraction lights, blocks and diffracts from the current World",

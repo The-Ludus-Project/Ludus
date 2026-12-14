@@ -69,6 +69,24 @@ void ScatterWavePolarization(WavePolarization& inoutState,
                              math::Vector3 normalWorld,
                              math::Vector4 mueller,
                              float32 polarizingWeight) noexcept;
+/// A connection's coherent Jones matrix [[Isotropic + Linear, Diagonal + Rotation], [Diagonal - Rotation, Isotropic -
+/// Linear]] relative to its unobstructed field, with complex entries (X real, Y imaginary) in the edge operators'
+/// exp(-i k r) convention (WaveJonesAnisotropy in wave_edge_diffraction.h).
+struct WaveJonesMatrix final
+{
+    math::Vector2 Isotropic{};
+    math::Vector2 Linear{};
+    math::Vector2 Diagonal{};
+    math::Vector2 Rotation{};
+};
+/// Carry the measurement backward through a connection whose Jones matrix `jones` acts in the transverse frame
+/// (axisXWorld, Cross(PropagationWorld, axisXWorld)) about the state's propagation, which the connection keeps.
+/// Returns the matrix's unpolarized transmission |Isotropic|^2 + |Linear|^2 + |Diagonal|^2 + |Rotation|^2 and leaves
+/// the covector divided by it, so that the scalar throughput keeps that transmission as it keeps a scalar
+/// connection's power. A zero or non-finite transmission returns zero and leaves the state unchanged.
+[[nodiscard]] float32 ScatterWaveJonesPolarization(WavePolarization& inoutState,
+                                                   const WaveJonesMatrix& jones,
+                                                   math::Vector3 axisXWorld) noexcept;
 /// The retardance in radians of a uniform uniaxial birefringent plate for light travelling along propagationWorld
 /// through it; see wave_polarization.slang. indices is (ordinary, extraordinary) and wavenumberThickness the vacuum
 /// wavenumber times the plate's thickness.

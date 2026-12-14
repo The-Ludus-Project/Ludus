@@ -135,6 +135,20 @@ enum class ReferenceOpticalPolarization : ludus::foundation::uint8
     /// those of Scalar; multiple scattering changes physically.
     Polarimetric,
 };
+/// Boundary condition of the edges that the UTD connection operators diffract (render-graph-authoring.md, "Conducting
+/// edges"). The CPU oracle and GPU compute traversals implement both.
+enum class ReferenceOpticalEdgeBoundary : ludus::foundation::uint8
+{
+    /// The default: every edge is absorbing (Kirchhoff), diffracting both polarizations alike, as every earlier
+    /// optical capture does.
+    Absorbing,
+    /// Edges whose faces are all conductors (Conductor and AnisotropicMetal materials) diffract the field component
+    /// along the edge with Kouyoumjian and Pathak's soft (Dirichlet) coefficient and the component across it with their
+    /// hard (Neumann) one, each reflection term tapered to zero on its reflection boundary. Other edges stay absorbing.
+    /// Scalar captures take the unpolarized power of the resulting Jones matrix; Polarimetric captures apply the matrix
+    /// to the Stokes covector.
+    Conducting,
+};
 /// RT1 RGB reflection input. Scattering selects legacy metallic/roughness,
 /// Lambertian diffuse, a tangent-frame rough conductor with complex-IOR Fresnel, or an imported anisotropic
 /// metal with base-color Schlick Fresnel. Unequal widths use TangentWorld and single scattering.
@@ -475,6 +489,12 @@ struct ReferenceCaptureDescription final
     /// the axis is blocked. It halves the emitted power. Recorded in the integral key. True with Scalar polarization is
     /// rejected as InvalidDescription.
     bool HasOpticalLightPolarizer = false;
+    /// Boundary condition of the edges that the UTD operators diffract. Recorded in the integral key: changing it
+    /// replaces the job and resets accumulation. Conducting requires a positive OpticalWavelengthWorld,
+    /// UtdEdgeDiffraction or UtdMultipleEdgeDiffraction, and an OpticalPathSampling other than
+    /// BidirectionalLightSubpaths; otherwise, and for values outside the enumeration, the
+    /// description is rejected as InvalidDescription. Absorbing captures are unchanged bit for bit.
+    ReferenceOpticalEdgeBoundary OpticalEdgeBoundary = ReferenceOpticalEdgeBoundary::Absorbing;
     /// Polarimetric only: a uniform uniaxial birefringent plate in front of the camera, between the scene and the
     /// analyzer, that every camera ray crosses at its own incidence. It is an ideal linear retarder whose
     /// eigenpolarizations are the ordinary and extraordinary waves' and whose retardance at a path's optical wavelength

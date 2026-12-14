@@ -561,6 +561,63 @@ TEST_CASE("A zero relative index gives finite Fresnel coefficients", "[renderer]
     CHECK(parallel.Y == 0);
 }
 
+TEST_CASE("Jones connections scatter the measurement like ideal polarizers and rotators",
+          "[renderer][wave-polarization][wave-conducting]")
+{
+    // A connection's Jones matrix [[I + L, D + R], [D - R, I - L]] in the frame (x, y) about +z. Light from a polarizer
+    // at phi crosses the connection and meets an analyzer at theta; the measurement times the returned transmission is
+    // the physical fraction.
+    const math::Vector3 propagationWorld{0, 0, 1};
+    const math::Vector3 axisXWorld{1, 0, 0};
+    constexpr int32 STEP_DEGREES = 30;
+    constexpr int32 HALF_TURN_DEGREES = 180;
+    // An isotropic connection with field u transmits |u|^2 and keeps the polarization.
+    const internal::WaveJonesMatrix isotropic{ .Isotropic = {0.6F, -0.3F} };
+    // An ideal linear polarizer along x: [[1, 0], [0, 0]].
+    const internal::WaveJonesMatrix polarizer{ .Isotropic = {0.5F, 0}, .Linear = {0.5F, 0} };
+    // A quarter-turn rotator: [[0, 1], [-1, 0]].
+    const internal::WaveJonesMatrix rotator{ .Rotation = {1, 0} };
+    for (int32 analyzerDegrees = 0; analyzerDegrees <= HALF_TURN_DEGREES; analyzerDegrees += STEP_DEGREES)
+    {
+        for (int32 lightDegrees = 0; lightDegrees <= HALF_TURN_DEGREES; lightDegrees += STEP_DEGREES)
+        {
+            const float64 theta = analyzerDegrees * RADIANS_PER_DEGREE;
+            const float64 phi = lightDegrees * RADIANS_PER_DEGREE;
+            CAPTURE(analyzerDegrees, lightDegrees);
+            const math::Vector3 lightAxisWorld = MakeDirection(math::Cos(phi), math::Sin(phi), 0);
+            const internal::WavePolarization analyzer =
+                internal::MakeWaveSensorPolarization(propagationWorld,
+                                                     MakeDirection(math::Cos(theta), math::Sin(theta), 0),
+                                                     true);
+            const auto measure = [&](const internal::WaveJonesMatrix& jones) {
+                internal::WavePolarization state = analyzer;
+                const float32 transmission = internal::ScatterWaveJonesPolarization(state, jones, axisXWorld);
+                return Widen(transmission) * Widen(internal::MeasureWaveLinearPolarizer(state, lightAxisWorld));
+            };
+            const float64 cosineTheta = math::Cos(theta);
+            const float64 sineTheta = math::Sin(theta);
+            const float64 cosinePhi = math::Cos(phi);
+            const float64 sinePhi = math::Sin(phi);
+            const float64 malus = math::Cos(theta - phi) * math::Cos(theta - phi);
+            const float64 fieldPower = 0.6 * 0.6 + 0.3 * 0.3;
+            CHECK(math::Abs(measure(isotropic) - 0.5 * fieldPower * malus) <= Widen(MEASUREMENT_TOLERANCE));
+            CHECK(math::Abs(measure(polarizer) - 0.5 * cosineTheta * cosineTheta * cosinePhi * cosinePhi) <=
+                  Widen(MEASUREMENT_TOLERANCE));
+            // The rotator turns light by a quarter turn, so the analyzer sees the light's perpendicular component.
+            const float64 crossed = cosineTheta * sinePhi - sineTheta * cosinePhi;
+            CHECK(math::Abs(measure(rotator) - 0.5 * crossed * crossed) <= Widen(MEASUREMENT_TOLERANCE));
+        }
+    }
+    // A connection that transmits nothing returns zero and leaves the measurement unchanged.
+    internal::WavePolarization state = internal::MakeWaveSensorPolarization(propagationWorld, axisXWorld, true);
+    const internal::WavePolarization original = state;
+    CHECK(internal::ScatterWaveJonesPolarization(state, internal::WaveJonesMatrix{}, axisXWorld) == 0);
+    CHECK(state.Covector.X == original.Covector.X);
+    CHECK(state.Covector.Y == original.Covector.Y);
+    CHECK(state.Covector.Z == original.Covector.Z);
+    CHECK(state.Covector.W == original.Covector.W);
+}
+
 namespace
 {
 namespace testing = ludus::graphics::renderer::testing;

@@ -116,7 +116,7 @@ bool AreSceneCapturesEqual(const ReferenceCaptureDescription& left, const Refere
            left.OpticalLightPolarizerAxisWorld == right.OpticalLightPolarizerAxisWorld &&
            left.OpticalAnalyzerEllipticity == right.OpticalAnalyzerEllipticity &&
            left.OpticalLightPolarizerEllipticity == right.OpticalLightPolarizerEllipticity &&
-           left.HasOpticalPlate == right.HasOpticalPlate &&
+           left.OpticalEdgeBoundary == right.OpticalEdgeBoundary && left.HasOpticalPlate == right.HasOpticalPlate &&
            left.OpticalPlateNormalWorld == right.OpticalPlateNormalWorld &&
            left.OpticalPlateAxisWorld == right.OpticalPlateAxisWorld &&
            left.OpticalPlateOrdinaryIndex == right.OpticalPlateOrdinaryIndex &&
