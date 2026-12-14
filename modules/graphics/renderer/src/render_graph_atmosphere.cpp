@@ -184,10 +184,11 @@ struct AtmosphereViewUniform final
 
 namespace
 {
-bool TryMakeOrbitalRayTransform(const ViewDescription& camera, math::Matrix4& outClipToEye) noexcept
+bool TryMakePerspectiveRayTransform(const ViewDescription& camera, math::Matrix4& outClipToEye) noexcept
 {
-    // Perspective direction only depends on the linear clip X, Y and W rows.
-    // Replace the depth row and translation so a small near plane survives a large camera position.
+    // Only the linear clip X, Y and W rows determine perspective sky rays, including off-axis shifts.
+    // Rebasing a rounded translation leaves a residual that changes with pitch and moves the horizon
+    // when divided by a small near distance. Replace translation and depth before inversion at any altitude.
     math::Matrix4 directionToClip = camera.WorldToClip;
     for (usize column = 0; column < CLIP_ROWS; ++column)
     {
@@ -1059,8 +1060,9 @@ Status RenderGraphAtmosphereView::Prepare(RenderGraphAtmosphereProgram& inoutPro
             return prepared;
         }
         math::Matrix4 clipToEye;
-        const bool hasRayTransform = mIsOrbital == true ? TryMakeOrbitalRayTransform(camera, clipToEye)
-                                                        : TryMakeCameraClipToEye(camera, clipToEye);
+        const bool hasRayTransform = camera.OrthographicCamera == true
+                                         ? TryMakeCameraClipToEye(camera, clipToEye)
+                                         : TryMakePerspectiveRayTransform(camera, clipToEye);
         if (hasRayTransform == false)
         {
             return Status::InvalidDescription;
