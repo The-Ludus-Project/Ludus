@@ -1,3 +1,4 @@
+#include "graph_resources.luslh"
 #include "scene_shader.luslh"
 #include "graph_settings.luslh"
 #include "hit_record.luslh"
@@ -1399,7 +1400,7 @@ float32 MeasureWaveJonesConnection(in WaveConnectionChain chain,
     }
     return power;
 }
-float32x3 TraceOpticalSurfacePath(in SceneContext scene,
+float32x3 TraceOpticalSurfacePath(in RWStructuredBuffer<uint32x4> inputWords, in SceneContext scene,
                                   in RayLaunch launch,
                                   inout RayQueryContext inoutQueries,
                                   in WaveSurfaceOutput output,
@@ -1408,7 +1409,7 @@ float32x3 TraceOpticalSurfacePath(in SceneContext scene,
     if (RequireSceneBsdf(scene, SceneBsdfRequirement::Transport, inout inoutQueries) == false)
         return float32x3(0);
     SurfaceHit hit = 0;
-    SceneQuery recordStatus = LoadPrimaryHitSurface(GraphBuffer0, scene, launch, inout inoutQueries, out hit);
+    SceneQuery recordStatus = LoadPrimaryHitSurface(inputWords, scene, launch, inout inoutQueries, out hit);
     if (recordStatus == SceneQuery::Failure)
         return float32x3(0);
     Ray ray = hit.IncomingRay;
@@ -1847,25 +1848,25 @@ float32x3 TraceOpticalSurfacePath(in SceneContext scene,
     }
     return radiance;
 }
-float32x3 ShadeWave(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 ShadeWave(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeWaveResources resources)
 {
-    return TraceOpticalSurfacePath(scene,
+    return TraceOpticalSurfacePath(resources.Hits.Words, scene,
                                    launch,
                                    inout inoutQueries,
                                    WaveSurfaceOutput::Optical,
                                    SampleWaveWavelengthNanometers(launch));
 }
-float32x3 ShadeGeometric(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 ShadeGeometric(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeGeometricResources resources)
 {
-    return TraceOpticalSurfacePath(scene,
+    return TraceOpticalSurfacePath(resources.Hits.Words, scene,
                                    launch,
                                    inout inoutQueries,
                                    WaveSurfaceOutput::Geometric,
                                    SampleWaveWavelengthNanometers(launch));
 }
-float32x3 MeasureTransmission(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 MeasureTransmission(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in MeasureTransmissionResources resources)
 {
-    return TraceOpticalSurfacePath(scene,
+    return TraceOpticalSurfacePath(resources.Hits.Words, scene,
                                    launch,
                                    inout inoutQueries,
                                    WaveSurfaceOutput::Transmission,
@@ -1873,12 +1874,12 @@ float32x3 MeasureTransmission(in SceneContext scene, in RayLaunch launch, inout 
 }
 
 /// RGB control using the same camera, geometry, light sampling and surface evaluation as the single-wavelength path.
-float32x3 ShadeGeometricRgb(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 ShadeGeometricRgb(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeGeometricRgbResources resources)
 {
-    return TraceOpticalSurfacePath(scene, launch, inout inoutQueries, WaveSurfaceOutput::Geometric, 0);
+    return TraceOpticalSurfacePath(resources.Hits.Words, scene, launch, inout inoutQueries, WaveSurfaceOutput::Geometric, 0);
 }
 /// Uses the authored comparison wavelength for coherent connections and resolves their power into the RGB image.
-float32x3 ShadeSingleWavelengthWave(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 ShadeSingleWavelengthWave(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeSingleWavelengthWaveResources resources)
 {
-    return TraceOpticalSurfacePath(scene, launch, inout inoutQueries, WaveSurfaceOutput::Optical, 0);
+    return TraceOpticalSurfacePath(resources.Hits.Words, scene, launch, inout inoutQueries, WaveSurfaceOutput::Optical, 0);
 }

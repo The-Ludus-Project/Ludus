@@ -19,7 +19,7 @@
 @prelude #define LUDUS_RENDER_GRAPH_RAY_PIPELINE 1
 @prelude #define LUDUS_SCENE_RAY_INTERFACE 1
 @prelude #include "renderer_gpu_preview.slang"
-@prelude RWStructuredBuffer<uint4> GraphBuffer0;
+@prelude RWStructuredBuffer<uint4> LudusPrivateGraphBuffer0;
 @prelude #include "renderer_light_transformer_query.slang"
 @prelude #define LUDUS_LTC_TABLE_BINDING LUDUS_GRAPH_LTC_TABLE_BINDING
 @prelude #include "projected_solid_angle.slang"
@@ -355,9 +355,10 @@ static const uint32 PROJECTED_POLYGON_VERTEX_CAPACITY = 8;
 /// Per-pixel primary hit records (primary_hit_record.slang) and persistent render-graph buffers.
 @declare PRIMARY_HIT_RECORD_WORDS PRIMARY_HIT_RECORD_WORD_BYTES PRIMARY_HIT_RECORD_BYTES PRIMARY_HIT_RANDOM_DIMENSION_COUNT
 @declare PrimaryHitRecord GetPrimaryHitRecordBase PrimaryShadingPoint
-    /// Persistent render-graph Buffer bindings declared by the persistent ray wrapper.
-    RWStructuredBuffer<uint32x4> GraphBuffer0;
-    RWStructuredBuffer<uint32x4> GraphBuffer1;
+    void CompareExchangeGraphWord(in RWStructuredBuffer<uint32x4> words, in uint32 index, in uint32 component,
+                                  in uint32 expected, in uint32 value, out uint32 outPrevious);
+    void AddGraphWord(in RWStructuredBuffer<uint32x4> words, in uint32 index, in uint32 component,
+                      in uint32 value, out uint32 outPrevious);
     uint32 GetGraphPassIndex();
     bool HasPrimaryHitRecordCapacity(in RWStructuredBuffer<uint32x4> hits, in RayLaunch launch);
     void StorePrimaryHitRecord(in RWStructuredBuffer<uint32x4> hits, in RayLaunch launch, in PrimaryHitRecord record);

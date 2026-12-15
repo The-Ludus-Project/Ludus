@@ -9,7 +9,7 @@
 // Approach to Deferred Shading", JCGT 2(2), 2013, https://jcgt.org/published/0002/02/04/ :
 // the record stores hit identity (triangle and barycentrics), not shaded attributes.
 //
-// Two uint4 words per pixel in GraphBuffer0 (the 32-byte-per-pixel `hits` Buffer):
+// Two uint4 words per pixel in the 32-byte-per-pixel `hits` Buffer:
 //   word 0: packed triangle + 1 (0 = miss or never written), asuint(DistanceWorld),
 //           asuint(Barycentric.x), asuint(Barycentric.y)
 //   word 1: asuint(jitterPixel.x), asuint(jitterPixel.y), primary SampleIndex, flags
@@ -59,12 +59,12 @@ struct HitRecord
     bool HasFailed;
 };
 
-/// True when GraphBuffer0 holds a record for every pixel of the launch.
-bool HasHitRecordCapacity(RayLaunch launch)
+/// True when the connected buffer holds a record for every pixel of the launch.
+bool HasHitRecordCapacity(RWStructuredBuffer<uint4> inputWords, RayLaunch launch)
 {
     uint wordCount;
     uint stride;
-    GraphBuffer0.GetDimensions(wordCount, stride);
+    inputWords.GetDimensions(wordCount, stride);
     uint capacity = wordCount / HIT_RECORD_WORDS;
     return launch.ExtentPixel.x > 0 && launch.ExtentPixel.y > 0 &&
            launch.ExtentPixel.x <= capacity / launch.ExtentPixel.y;
@@ -75,28 +75,31 @@ uint GetHitRecordBase(RayLaunch launch)
     return (launch.PositionPixel.y * launch.ExtentPixel.x + launch.PositionPixel.x) * HIT_RECORD_WORDS;
 }
 
-void StoreHitRecord(RayLaunch launch, HitRecord record)
+void StoreHitRecord(RWStructuredBuffer<uint4> inputWords, RayLaunch launch, HitRecord record)
 {
     uint base = GetHitRecordBase(launch);
-    GraphBuffer0[base] = uint4(record.IsHit == true ? record.TriangleIndex + 1 : 0,
-                               asuint(record.DistanceWorld),
-                               asuint(record.Barycentric.x),
-                               asuint(record.Barycentric.y));
-    GraphBuffer0[base + 1] = uint4(asuint(record.JitterPixel.x),
-                                   asuint(record.JitterPixel.y),
-                                   record.SampleIndex,
-                                   (record.IsFrontFace == true ? HIT_RECORD_FLAG_FRONT_FACE : 0) |
-                                       (record.HasFailed == true ? HIT_RECORD_FLAG_FAILED : 0));
+    inputWords[base] = uint4(record.IsHit == true ? record.TriangleIndex + 1 : 0,
+                             asuint(record.DistanceWorld),
+                             asuint(record.Barycentric.x),
+                             asuint(record.Barycentric.y));
+    inputWords[base + 1] = uint4(asuint(record.JitterPixel.x),
+                                 asuint(record.JitterPixel.y),
+                                 record.SampleIndex,
+                                 (record.IsFrontFace == true ? HIT_RECORD_FLAG_FRONT_FACE : 0) |
+                                     (record.HasFailed == true ? HIT_RECORD_FLAG_FAILED : 0));
 }
 
 /// Decode this pixel's record. Returns false for a failed primary query, a record that this
 /// frame's primary pass did not write (another sample) or out-of-range fields; a miss is valid.
-bool TryLoadHitRecord(SceneContext scene, RayLaunch launch, out HitRecord outRecord)
+bool TryLoadHitRecord(RWStructuredBuffer<uint4> inputWords,
+                      SceneContext scene,
+                      RayLaunch launch,
+                      out HitRecord outRecord)
 {
     outRecord = (HitRecord)0;
     uint base = GetHitRecordBase(launch);
-    uint4 surfaceWord = GraphBuffer0[base];
-    uint4 sampleWord = GraphBuffer0[base + 1];
+    uint4 surfaceWord = inputWords[base];
+    uint4 sampleWord = inputWords[base + 1];
     outRecord.IsHit = surfaceWord.x != 0;
     outRecord.TriangleIndex = outRecord.IsHit == true ? surfaceWord.x - 1 : SCENE_INVALID_INDEX;
     outRecord.DistanceWorld = asfloat(surfaceWord.y);

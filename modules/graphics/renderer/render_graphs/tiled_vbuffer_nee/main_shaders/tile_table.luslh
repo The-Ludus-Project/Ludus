@@ -6,7 +6,7 @@
 // Ray Tracing Gems II, 2021, for amortizing light importance over a cell of receivers.
 // Adapted here to one exact, normalized emitter CDF per 16 x 16 pixel tile.
 //
-// Every tile owns TILED_NEE_TILE_WORDS uint32x4 words of GraphBuffer0:
+// Every tile owns TILED_NEE_TILE_WORDS uint32x4 words of the connected buffer:
 //   word 0: bin count, emitter count, total weight, layout tag (0 when invalid)
 //   word 1: scene generation
 //   words 2..: four binary32 bins per word, inclusive prefix sums after the prefix pass
@@ -109,9 +109,9 @@ TileLocation GetTileLocation(in RayLaunch launch)
 
 /// True when the bound buffer holds this tile's complete record. Small images that cannot
 /// hold every tile use uniform selection for the tiles that do not fit.
-bool HasTileCapacity(in uint32 tileIndex)
+bool HasTileCapacity(in RWStructuredBuffer<uint32x4> inputWords, in uint32 tileIndex)
 {
-    uint32 wordCount = GraphBuffer0.GetDimensions();
+    uint32 wordCount = inputWords.GetDimensions();
     return tileIndex < wordCount / TILED_NEE_TILE_WORDS;
 }
 
@@ -132,9 +132,9 @@ uint32 GetScoredBinCount(in uint32 emitterCount)
     return emitterCount > binCount ? binCount - 1 : binCount;
 }
 
-float32 LoadTileBin(in uint32 tileIndex, in uint32 bin)
+float32 LoadTileBin(in RWStructuredBuffer<uint32x4> inputWords, in uint32 tileIndex, in uint32 bin)
 {
-    uint32x4 word = GraphBuffer0[GetTileWord(tileIndex, TILED_NEE_HEADER_WORDS + bin / TILED_NEE_BINS_PER_WORD)];
+    uint32x4 word = inputWords[GetTileWord(tileIndex, TILED_NEE_HEADER_WORDS + bin / TILED_NEE_BINS_PER_WORD)];
     return asfloat(GetWordComponent(word, bin % TILED_NEE_BINS_PER_WORD));
 }
 
@@ -230,7 +230,7 @@ float32 ScoreTileEmitter(in SceneContext scene,
 }
 
 /// True when this frame's prefix pass published a usable table for the current scene.
-bool TryLoadTileTable(in SceneContext scene,
+bool TryLoadTileTable(in RWStructuredBuffer<uint32x4> inputWords, in SceneContext scene,
                       in uint32 tileIndex,
                       out uint32 outBinCount,
                       out float32 outTotalWeight)
@@ -238,12 +238,12 @@ bool TryLoadTileTable(in SceneContext scene,
     outBinCount = 0;
     outTotalWeight = 0.0;
     uint32 emitterCount = GetEmitterCount(scene);
-    if (emitterCount == 0 || HasTileCapacity(tileIndex) == false)
+    if (emitterCount == 0 || HasTileCapacity(inputWords, tileIndex) == false)
     {
         return false;
     }
-    uint32x4 header = GraphBuffer0[GetTileWord(tileIndex, 0)];
-    uint32x4 identity = GraphBuffer0[GetTileWord(tileIndex, 1)];
+    uint32x4 header = inputWords[GetTileWord(tileIndex, 0)];
+    uint32x4 identity = inputWords[GetTileWord(tileIndex, 1)];
     outBinCount = header.x;
     outTotalWeight = asfloat(header.z);
     return header.w == TILED_NEE_LAYOUT_TAG && header.y == emitterCount &&
@@ -251,10 +251,10 @@ bool TryLoadTileTable(in SceneContext scene,
         IsFiniteBits(outTotalWeight) == true && outTotalWeight > 0.0;
 }
 
-float32 GetTileBinPmf(in uint32 tileIndex, in uint32 bin, in float32 totalWeight)
+float32 GetTileBinPmf(in RWStructuredBuffer<uint32x4> inputWords, in uint32 tileIndex, in uint32 bin, in float32 totalWeight)
 {
-    float32 previous = bin > 0 ? LoadTileBin(tileIndex, bin - 1) : 0.0;
-    return max(LoadTileBin(tileIndex, bin) - previous, 0.0) / totalWeight;
+    float32 previous = bin > 0 ? LoadTileBin(inputWords, tileIndex, bin - 1) : 0.0;
+    return max(LoadTileBin(inputWords, tileIndex, bin) - previous, 0.0) / totalWeight;
 }
 
 /// Number of emitters sharing a bin: one, or every remaining emitter for the overflow bin.
@@ -264,7 +264,7 @@ uint32 GetTileBinEmitterCount(in uint32 bin, in uint32 binCount, in uint32 emitt
 }
 
 /// Choose an emitter from this tile's CDF, consuming one or two stream dimensions.
-TileEmitterSelection SelectTileEmitter(in SceneContext scene, in uint32 tileIndex, inout RayQueryContext inoutQueries)
+TileEmitterSelection SelectTileEmitter(in RWStructuredBuffer<uint32x4> inputWords, in SceneContext scene, in uint32 tileIndex, inout RayQueryContext inoutQueries)
 {
     TileEmitterSelection result = 0;
     uint32 emitterCount = GetEmitterCount(scene);
@@ -274,7 +274,7 @@ TileEmitterSelection SelectTileEmitter(in SceneContext scene, in uint32 tileInde
     }
     uint32 binCount = 0;
     float32 totalWeight = 0.0;
-    if (TryLoadTileTable(scene, tileIndex, out binCount, out totalWeight) == false)
+    if (TryLoadTileTable(inputWords, scene, tileIndex, out binCount, out totalWeight) == false)
     {
         result.EmitterIndex = SampleUniformUInt(inout inoutQueries, 0, emitterCount);
         result.SelectionPmf = 1.0 / float32(emitterCount);
@@ -290,7 +290,7 @@ TileEmitterSelection SelectTileEmitter(in SceneContext scene, in uint32 tileInde
     while (first < last)
     {
         uint32 middle = (first + last) / 2;
-        if (LoadTileBin(tileIndex, middle) > target)
+        if (LoadTileBin(inputWords, tileIndex, middle) > target)
         {
             last = middle;
         }
@@ -300,11 +300,11 @@ TileEmitterSelection SelectTileEmitter(in SceneContext scene, in uint32 tileInde
         }
     }
     // A target rounded onto the total lands on the last bin; step back to a positive bin.
-    float32 binPmf = GetTileBinPmf(tileIndex, first, totalWeight);
+    float32 binPmf = GetTileBinPmf(inputWords, tileIndex, first, totalWeight);
     while (binPmf <= 0.0 && first > 0)
     {
         --first;
-        binPmf = GetTileBinPmf(tileIndex, first, totalWeight);
+        binPmf = GetTileBinPmf(inputWords, tileIndex, first, totalWeight);
     }
     uint32 sharedCount = GetTileBinEmitterCount(first, binCount, emitterCount);
     result.EmitterIndex = sharedCount > 1 ? first + SampleUniformUInt(inout inoutQueries, 0, sharedCount) : first;
@@ -314,7 +314,7 @@ TileEmitterSelection SelectTileEmitter(in SceneContext scene, in uint32 tileInde
 }
 
 /// The probability SelectTileEmitter assigns to emitterIndex, read from the same table in O(1).
-float32 EvaluateTileEmitterPmf(in SceneContext scene, in uint32 tileIndex, in uint32 emitterIndex)
+float32 EvaluateTileEmitterPmf(in RWStructuredBuffer<uint32x4> inputWords, in SceneContext scene, in uint32 tileIndex, in uint32 emitterIndex)
 {
     uint32 emitterCount = GetEmitterCount(scene);
     if (emitterIndex >= emitterCount)
@@ -323,10 +323,10 @@ float32 EvaluateTileEmitterPmf(in SceneContext scene, in uint32 tileIndex, in ui
     }
     uint32 binCount = 0;
     float32 totalWeight = 0.0;
-    if (TryLoadTileTable(scene, tileIndex, out binCount, out totalWeight) == false)
+    if (TryLoadTileTable(inputWords, scene, tileIndex, out binCount, out totalWeight) == false)
     {
         return 1.0 / float32(emitterCount);
     }
     uint32 bin = min(emitterIndex, binCount - 1);
-    return GetTileBinPmf(tileIndex, bin, totalWeight) / float32(GetTileBinEmitterCount(bin, binCount, emitterCount));
+    return GetTileBinPmf(inputWords, tileIndex, bin, totalWeight) / float32(GetTileBinEmitterCount(bin, binCount, emitterCount));
 }

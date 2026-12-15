@@ -2,7 +2,9 @@
 
 // Streaming RIS of the photons inside a density estimate, preserving one full photon
 // and its original emission random key, UV cell and flux scale (paper section 4.3).
-void GatherFgPhotons(SceneContext scene,
+void GatherFgPhotons(RWStructuredBuffer<uint4> inputWords,
+                     RWStructuredBuffer<uint4> outputWords,
+                     SceneContext scene,
                      RayLaunch launch,
                      FgPoint receiver,
                      FgPoint gather,
@@ -21,7 +23,7 @@ void GatherFgPhotons(SceneContext scene,
             {
                 int3 cellWorld = centerWorld + int3(x, y, z);
                 uint bucket = ComputeFgBucket(cellWorld, GetFgPixelCount(launch));
-                uint index = GraphBuffer0[FG_HEAD_OFFSET + bucket].x;
+                uint index = inputWords[FG_HEAD_OFFSET + bucket].x;
                 uint visits = 0;
                 while (index != FG_INVALID)
                 {
@@ -31,7 +33,8 @@ void GatherFgPhotons(SceneContext scene,
                         return;
                     }
                     uint photonIndex = index;
-                    FgPhoton photon = LoadFgPhoton(false, FG_PHOTON_OFFSET + index * FG_PHOTON_WORDS);
+                    FgPhoton photon =
+                        LoadFgPhoton(inputWords, outputWords, false, FG_PHOTON_OFFSET + index * FG_PHOTON_WORDS);
                     index = photon.NextGrid;
                     SurfaceHit hit = GetSurfaceHit(scene, photon.Triangle, photon.Barycentric);
                     // Distinct queried cells may hash to the same bucket. Test the original
@@ -65,26 +68,29 @@ void GatherFgPhotons(SceneContext scene,
                 }
             }
 }
-float3 GeneratePathSamples(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+float3 GeneratePathSamples(SceneContext scene,
+                           RayLaunch launch,
+                           inout RayQueryContext queries,
+                           GeneratePathSamplesResources resources)
 {
     FgPathReservoir result = MakeFgPath(scene, launch);
     uint count;
     uint stride;
-    GraphBuffer1.GetDimensions(count, stride);
+    resources.InitialPaths.Words.GetDimensions(count, stride);
     if (GetFgPixelCount(launch) > count / FG_PATH_WORDS)
     {
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_STORAGE_CAPACITY);
         return float3(0);
     }
-    if (HasCurrentFgPool(scene, launch, queries) == false)
+    if (HasCurrentFgPool(resources.Pool.Words, scene, launch, queries) == false)
     {
-        FinishFgPath(true, scene, launch, result, queries);
+        FinishFgPath(resources.Pool.Words, resources.InitialPaths.Words, true, scene, launch, result, queries);
         return float3(0);
     }
     if (launch.IsOrthographic == true)
     {
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_PHOTON_CAMERA);
-        FinishFgPath(true, scene, launch, result, queries);
+        FinishFgPath(resources.Pool.Words, resources.InitialPaths.Words, true, scene, launch, result, queries);
         return float3(0);
     }
     float3 emission;
@@ -117,7 +123,9 @@ float3 GeneratePathSamples(SceneContext scene, RayLaunch launch, inout RayQueryC
                 FgPoint gather;
                 if (TryMakeFgPoint(scene, hit, -directionWorld, queries, gather) == true &&
                     IsFgDiffuse(gather.Material) == true)
-                    GatherFgPhotons(scene,
+                    GatherFgPhotons(resources.Pool.Words,
+                                    resources.InitialPaths.Words,
+                                    scene,
                                     launch,
                                     receiver,
                                     gather,
@@ -132,10 +140,21 @@ float3 GeneratePathSamples(SceneContext scene, RayLaunch launch, inout RayQueryC
         // A caustic behind a glossy camera prefix cannot project directly to the lens.
         // Its density estimate competes with the final gather in the path reservoir.
         if (receiver.Depth > 0)
-            GatherFgPhotons(scene, launch, receiver, receiver, true, 1, queries, result, weightSum, coin);
+            GatherFgPhotons(resources.Pool.Words,
+                            resources.InitialPaths.Words,
+                            scene,
+                            launch,
+                            receiver,
+                            receiver,
+                            true,
+                            1,
+                            queries,
+                            result,
+                            weightSum,
+                            coin);
         float target = ComputeFgLuminance(EvaluateFgPath(scene, result, receiver, false, queries));
         result.Weight = target > 0 ? weightSum / target : 0;
     }
-    FinishFgPath(true, scene, launch, result, queries);
+    FinishFgPath(resources.Pool.Words, resources.InitialPaths.Words, true, scene, launch, result, queries);
     return float3(0);
 }

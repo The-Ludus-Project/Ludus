@@ -26,7 +26,8 @@ struct ShadingPoint
 /// light (FollowSpecularChain, up to SCENE_SPECULAR_CHAIN_EVENTS surface queries). Returns false when the
 /// pixel needs no strategy: a miss (outIsMiss is set; outPoint.Radiance holds what the camera path
 /// reached) or a failure (queries.HasFailed is set).
-bool TryLoadShadingPoint(SceneContext scene,
+bool TryLoadShadingPoint(RWStructuredBuffer<uint4> inputWords,
+                         SceneContext scene,
                          RayLaunch launch,
                          inout RayQueryContext queries,
                          out ShadingPoint outPoint,
@@ -34,7 +35,7 @@ bool TryLoadShadingPoint(SceneContext scene,
 {
     outPoint = (ShadingPoint)0;
     outIsMiss = false;
-    const SceneQuery recordStatus = LoadPrimaryHitSurface(GraphBuffer0, scene, launch, queries, outPoint.Hit);
+    const SceneQuery recordStatus = LoadPrimaryHitSurface(inputWords, scene, launch, queries, outPoint.Hit);
     if (recordStatus == SceneQuery::Failure)
         return false;
     // The primary pass traced this exact ray: same launch, camera and stored jitter.
@@ -69,11 +70,14 @@ bool TryLoadShadingPoint(SceneContext scene,
 }
 
 /// Emission plus one line sample in direction U.
-float3 ShadeLineSampling(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+float3 ShadeLineSampling(SceneContext scene,
+                         RayLaunch launch,
+                         inout RayQueryContext queries,
+                         ShadeLineSamplingResources resources)
 {
     ShadingPoint shadingPoint;
     bool isMiss;
-    if (TryLoadShadingPoint(scene, launch, queries, shadingPoint, isMiss) == false)
+    if (TryLoadShadingPoint(resources.Hits.Words, scene, launch, queries, shadingPoint, isMiss) == false)
         return isMiss == true ? shadingPoint.Radiance : float3(0);
     float3 radiance = EvaluateEmission(scene, shadingPoint.Hit, shadingPoint.ViewDirectionWorld);
     EmitterLineProposal proposal;
@@ -98,11 +102,14 @@ float3 ShadeLineSampling(SceneContext scene, RayLaunch launch, inout RayQueryCon
 }
 
 /// The visible fraction L_visible / c of the U chord that ShadeLineSampling builds, as gray.
-float3 ShadeVisibleFraction(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+float3 ShadeVisibleFraction(SceneContext scene,
+                            RayLaunch launch,
+                            inout RayQueryContext queries,
+                            ShadeVisibleFractionResources resources)
 {
     ShadingPoint shadingPoint;
     bool isMiss;
-    if (TryLoadShadingPoint(scene, launch, queries, shadingPoint, isMiss) == false)
+    if (TryLoadShadingPoint(resources.Hits.Words, scene, launch, queries, shadingPoint, isMiss) == false)
         return float3(0);
     EmitterLineProposal proposal;
     ProposeLineU(scene,

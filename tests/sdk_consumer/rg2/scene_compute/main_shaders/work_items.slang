@@ -6,12 +6,11 @@ static const float3 RAY_DIRECTION_WORLD = float3(0, 0, 1);
 static const uint TEST_SOURCE_ID = 1;
 static const uint EXPECTED_WORK_ITEMS = 7001;
 
-float3 TraceWorkItems(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+float3
+TraceWorkItems(SceneContext scene, RayLaunch launch, inout RayQueryContext queries, TraceWorkItemsResources resources)
 {
     uint index = launch.WorkItemIndex;
-    uint capacity;
-    uint stride;
-    GraphBuffer0.GetDimensions(capacity, stride);
+    uint capacity = resources.Hits.GetCount();
     if (index >= capacity)
         return float3(0);
 
@@ -24,28 +23,30 @@ float3 TraceWorkItems(SceneContext scene, RayLaunch launch, inout RayQueryContex
     SceneQuery result = TraceClosest(scene, queries, ray, hit);
     WorkItemRecord record;
     record.Fields = uint4(index + 1, uint(result), launch.WorkItemCount, hit.SourceId.x);
-    GraphBuffer0[index] = record.Fields;
+    resources.Hits.Store(index, record);
     return float3(0);
 }
 
-float3 ResolveWorkItems(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+float3 ResolveWorkItems(SceneContext scene,
+                        RayLaunch launch,
+                        inout RayQueryContext queries,
+                        ResolveWorkItemsResources resources)
 {
-    uint count = GraphBuffer0[0].z;
+    uint count = resources.Hits.Load(0).Fields.z;
     uint pixelCount = launch.ExtentPixel.x * launch.ExtentPixel.y;
     uint pixel = launch.PositionPixel.y * launch.ExtentPixel.x + launch.PositionPixel.x;
-    uint capacity;
-    uint stride;
-    GraphBuffer0.GetDimensions(capacity, stride);
+    uint capacity = resources.Hits.GetCount();
     if (count != EXPECTED_WORK_ITEMS || count >= capacity || count <= pixelCount)
         return float3(1, 0, 0);
 
-    bool isValid = all(GraphBuffer0[count] == uint4(0));
+    bool isValid = all(resources.Hits.Load(count).Fields == uint4(0));
     for (uint index = pixel; index < count; index += pixelCount)
     {
         bool shouldHit = index % 2 == 0;
         SceneQuery expected = shouldHit == true ? SceneQuery::Surface : SceneQuery::Miss;
         uint source = shouldHit == true ? TEST_SOURCE_ID : 0;
-        isValid = isValid == true && all(GraphBuffer0[index] == uint4(index + 1, uint(expected), count, source));
+        isValid = isValid == true &&
+                  all(resources.Hits.Load(index).Fields == uint4(index + 1, uint(expected), count, source));
     }
     return isValid == true ? float3(0, 1, 0) : float3(1, 0, 0);
 }

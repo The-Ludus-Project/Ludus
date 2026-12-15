@@ -5,7 +5,7 @@
 #include "stochastic_pairwise_mis.slang"
 
 LUDUS_SHADER_BINDING(0) RWStructuredBuffer<uint4> Results;
-LUDUS_SHADER_BINDING(1) RWStructuredBuffer<uint4> GraphBuffer0;
+LUDUS_SHADER_BINDING(1) RWStructuredBuffer<uint4> PairwiseCells;
 static const uint RESERVOIR_WORD_COUNT = 4;
 static const uint INVOCATION_COUNT = 6912;
 static const uint ITERATION_COUNT = 128;
@@ -89,16 +89,19 @@ uint GetSample(uint source, uint scenario)
         uint source = GetSource(slot, canonical);
         float target = source < MODE_COUNT ? GetTarget(source, GetSample(source, scenario)) : 0;
         prefix += GetConfidence(source) * target * INVERSE_PROPOSAL_PDF;
-        StorePairwiseCell(launch, GetPairwisePixel(launch, slot), uint4(asuint(prefix), asuint(target), 10, 0));
+        StorePairwiseCell(PairwiseCells,
+                          launch,
+                          GetPairwisePixel(launch, slot),
+                          uint4(asuint(prefix), asuint(target), 10, 0));
     }
     [loop] for (uint slot = 0; slot < PAIRWISE_TILE_WIDTH; ++slot)
     {
         uint pixel = GetPairwisePixel(launch, slot);
-        uint4 record = LoadPairwiseCell(launch, pixel);
+        uint4 record = LoadPairwiseCell(PairwiseCells, launch, pixel);
         record.w = asuint(prefix);
-        StorePairwiseCell(launch, pixel, record);
+        StorePairwiseCell(PairwiseCells, launch, pixel, record);
     }
-    float totalMass = prefix - GetPairwiseMass(launch, canonical);
+    float totalMass = prefix - GetPairwiseMass(PairwiseCells, launch, canonical);
     float3 estimates = float3(0);
     RayQueryContext queries = (RayQueryContext)0;
     [loop] for (uint mode = 0; mode < MODE_COUNT; ++mode)
@@ -131,7 +134,8 @@ uint GetSample(uint source, uint scenario)
                 const uint RANDOM_BASE = 64;
                 const uint RANDOM_STRIDE = 4;
                 float probability;
-                slot = SamplePairwiseNeighbor(launch,
+                slot = SamplePairwiseNeighbor(PairwiseCells,
+                                              launch,
                                               RANDOM_BASE + draw * RANDOM_STRIDE,
                                               canonical,
                                               totalMass,
@@ -154,7 +158,7 @@ uint GetSample(uint source, uint scenario)
     // A zero total mass must select uniformly, still excluding the canonical pixel.
     launch.SampleIndex = 0;
     float probability;
-    uint uniformSlot = SamplePairwiseNeighbor(launch, 0, canonical, 0, probability, queries);
+    uint uniformSlot = SamplePairwiseNeighbor(PairwiseCells, launch, 0, canonical, 0, probability, queries);
     if (uniformSlot == canonical || abs(probability - 1.0f / float(PAIRWISE_TILE_WIDTH - 1)) > 0.000001f)
         queries.HasFailed = true;
     // The bottom-right pixel of a 9x9 image is a singleton tile, with no neighbors.

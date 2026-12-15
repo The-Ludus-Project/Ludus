@@ -8,7 +8,7 @@
 
 #include "initial_candidate_proposal.luslh"
 
-void GenerateInitialReservoir(in SceneContext scene, in SurfaceHit hit, in RayLaunch launch, inout RayQueryContext inoutQueries)
+void GenerateInitialReservoir(in RWStructuredBuffer<uint32x4> inputWords, in RWStructuredBuffer<uint32x4> outputWords, in SceneContext scene, in SurfaceHit hit, in RayLaunch launch, inout RayQueryContext inoutQueries)
 {
     Reservoir result = MakeReceiverReservoir(scene, launch, hit);
     float32 weightSum = 0;
@@ -56,6 +56,6 @@ void GenerateInitialReservoir(in SceneContext scene, in SurfaceHit hit, in RayLa
     }
     if (inoutQueries.HasFailed == false)
     {
-        StoreReservoir(inoutQueries.RandomPixel, false, result);
+        StoreReservoir(inputWords, outputWords, inoutQueries.RandomPixel, false, result);
     }
 }

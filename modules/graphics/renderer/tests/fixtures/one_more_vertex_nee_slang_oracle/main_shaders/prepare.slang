@@ -3,13 +3,16 @@
 // One invocation builds the cached bottom-up statistics. The ordered graph edge publishes the
 // complete buffer to shading; the header is written last. No cross-workgroup synchronization.
 // Subsequent samples reuse the cache. Scene generation changes invalidate it, independently of camera/seed.
-float3 PrepareGeometrySampling(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+float3 PrepareGeometrySampling(SceneContext scene,
+                               RayLaunch launch,
+                               inout RayQueryContext queries,
+                               PrepareGeometrySamplingResources resources)
 {
     if (any(launch.PositionPixel != 0) == true)
         return float3(0);
     uint wordCount;
     uint stride;
-    GraphBuffer0.GetDimensions(wordCount, stride);
+    resources.Hierarchy.Words.GetDimensions(wordCount, stride);
     uint count = GetGeometryHierarchyNodeCount(scene);
     if (wordCount < OMV_HEADER_WORDS || count > (wordCount - OMV_HEADER_WORDS) / OMV_STATISTIC_WORDS ||
         GetSceneInfo(scene).TriangleCount > wordCount - OMV_HEADER_WORDS - count * OMV_STATISTIC_WORDS)
@@ -17,9 +20,9 @@ float3 PrepareGeometrySampling(SceneContext scene, RayLaunch launch, inout RayQu
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_GEOMETRY_STATISTICS_CAPACITY);
         return float3(0);
     }
-    if (HasGeometryStatistics(scene) == true)
+    if (HasGeometryStatistics(resources.Hierarchy.Words, scene) == true)
         return float3(0);
-    GraphBuffer0[0] = uint4(0);
+    resources.Hierarchy.Words[0] = uint4(0);
     GeometryHierarchyNode root = GetGeometryHierarchyNode(scene, 0);
     float3 originWorld = (root.MinimumWorld + root.MaximumWorld) * 0.5;
     [loop] for (uint remaining = count; remaining > 0; --remaining)
@@ -35,7 +38,7 @@ float3 PrepareGeometrySampling(SceneContext scene, RayLaunch launch, inout RayQu
                 statistics =
                     AddGeometryStatistics(statistics, GetTriangleStatistics(scene, triangleIndex, originWorld));
                 uint mapBase = OMV_HEADER_WORDS + count * OMV_STATISTIC_WORDS;
-                GraphBuffer0[mapBase + triangleIndex] = uint4(index, 0, 0, 0);
+                resources.Hierarchy.Words[mapBase + triangleIndex] = uint4(index, 0, 0, 0);
             }
         }
         else
@@ -45,7 +48,8 @@ float3 PrepareGeometrySampling(SceneContext scene, RayLaunch launch, inout RayQu
                 FailSceneQuery(queries, LUDUS_SCENE_FAILURE_SCENE_DATA);
                 return float3(0);
             }
-            statistics = AddGeometryStatistics(LoadGeometryStatistics(node.Left), LoadGeometryStatistics(node.Right));
+            statistics = AddGeometryStatistics(LoadGeometryStatistics(resources.Hierarchy.Words, node.Left),
+                                               LoadGeometryStatistics(resources.Hierarchy.Words, node.Right));
         }
         if (statistics.AreaWorld <= 0 || isfinite(statistics.AreaWorld) == false)
         {
@@ -63,8 +67,8 @@ float3 PrepareGeometrySampling(SceneContext scene, RayLaunch launch, inout RayQu
             statistics.AxesWorld.Axis1 = float3(0, sqrt(max(diagonalWorld.y, 0)), 0);
             statistics.AxesWorld.Axis2 = float3(0, 0, sqrt(max(diagonalWorld.z, 0)));
         }
-        StoreGeometryStatistics(index, statistics);
+        StoreGeometryStatistics(resources.Hierarchy.Words, index, statistics);
     }
-    GraphBuffer0[0] = uint4(scene.Generation, count, OMV_STATISTIC_VERSION);
+    resources.Hierarchy.Words[0] = uint4(scene.Generation, count, OMV_STATISTIC_VERSION);
     return float3(0);
 }

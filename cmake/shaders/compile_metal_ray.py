@@ -76,7 +76,7 @@ def legalize(code, document, layout, storage_bindings=None):
     _require(abi['LUDUS_METAL_RAY_INTERSECTION_INDEX'] == 0 and abi['LUDUS_METAL_RAY_INTERSECTION_COUNT'] == 1,
              'triangle geometry must use the single intersection record at offset zero')
     slots = {'Parameters': 0, 'sceneWords': 1, 'accumulation': 2, 'colors': 3, 'textureWords': 4,
-             'rayScene': 5, 'GraphBuffer0': 6, 'GraphBuffer1': 7,
+             'rayScene': 5, 'LudusPrivateGraphBuffer0': 6, 'LudusPrivateGraphBuffer1': 7,
              'GraphVisibility': 8, 'GraphVisibilityDepth': 9, 'rayPathCapture': 10, 'graphFailures': 14,
              'GraphColorInput': 12, 'GraphSampledTexture1': 16, 'GraphSampledTexture2': 17,
              'NativeRayFunctions': abi['LUDUS_METAL_RAY_FUNCTION_TABLE_BINDING'],
