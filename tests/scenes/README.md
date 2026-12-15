@@ -8,5 +8,5 @@ and [eyeball comparison](../../docs/architecture/scene-source-format.md#eyeball-
 include ready-to-open Worlds. See
 [Ludus scene source format and test scenes](../../docs/architecture/scene-source-format.md).
 
-Prepare the [PureLight Rough Flower and SMS Figure 18 PBRT scenes](../../docs/development/benchmark-scenes.md#import-rough-flower-and-the-double-refractive-slab)
-before importing them. Their external meshes and textures are pinned in `specular_transport/assets.json`.
+Import the [PureLight Rough Flower and SMS Figure 18 PBRT scenes](../../docs/development/benchmark-scenes.md#import-rough-flower-and-the-double-refractive-slab)
+directly from `specular_transport/`. Select `scene-v4.pbrt` in either folder. Keep the adjacent files together.
