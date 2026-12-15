@@ -1,0 +1,160 @@
+{
+  "schema": 1,
+  "family": "ludus/neutral-adult",
+  "revision": 1,
+  "source": "ludus/neutral-human/mesh",
+  "sourceRevision": 1,
+  "attribution": "Original Ludus mannequin, Copyright (c) 2026 Alegruz",
+  "license": "MIT (retain copyright and permission notice from LICENSE)",
+  "space": "right-handed +Y up +Z forward +X person-left",
+  "units": "m",
+  "rest": "A-pose, mesh to family identity, joint translations in family space, identity rotations",
+  "material": "untextured-v1",
+  "sourceSha256": "cfc2ac55404742c2a68a0328b012cf5a2be24dbffa14aa44a6eafd8f00fbe798",
+  "positionsSha256": "242b75c27a13052d726323443205b6e642c2b8606f8426da191cea3df0f6d1d1",
+  "trianglesSha256": "7bb82c27a63f39ba1672f3c0a0150767627862f8f6d379613043700b39cbd813",
+  "uvSha256": "671e0d300caa0e468269c5e8ae519ad3fd496a95953aa7c1f27721b62724d33e",
+  "jointOrder": [
+    "pelvis",
+    "spine",
+    "chest",
+    "neck",
+    "head",
+    "left-shoulder",
+    "left-elbow",
+    "left-wrist",
+    "left-hand",
+    "left-hip",
+    "left-knee",
+    "left-ankle",
+    "left-foot",
+    "right-shoulder",
+    "right-elbow",
+    "right-wrist",
+    "right-hand",
+    "right-hip",
+    "right-knee",
+    "right-ankle",
+    "right-foot"
+  ],
+  "guides": {
+    "pelvis": {
+      "parent": "",
+      "position": [0, 0.93, 0]
+    },
+    "spine": {
+      "parent": "pelvis",
+      "position": [0, 1.15, 0]
+    },
+    "chest": {
+      "parent": "spine",
+      "position": [0, 1.38, 0]
+    },
+    "neck": {
+      "parent": "chest",
+      "position": [0, 1.5, 0]
+    },
+    "head": {
+      "parent": "neck",
+      "position": [0, 1.61, 0.01]
+    },
+    "left-shoulder": {
+      "parent": "chest",
+      "position": [0.18, 1.41, 0]
+    },
+    "left-elbow": {
+      "parent": "left-shoulder",
+      "position": [0.319, 1.131, -0.008]
+    },
+    "left-wrist": {
+      "parent": "left-elbow",
+      "position": [0.399, 0.912, 0.024]
+    },
+    "left-hand": {
+      "parent": "left-wrist",
+      "position": [0.431, 0.815, 0.04]
+    },
+    "left-hip": {
+      "parent": "pelvis",
+      "position": [0.085, 0.91, 0]
+    },
+    "left-knee": {
+      "parent": "left-hip",
+      "position": [0.11, 0.48, 0.012]
+    },
+    "left-ankle": {
+      "parent": "left-knee",
+      "position": [0.126, 0.103, 0]
+    },
+    "left-foot": {
+      "parent": "left-ankle",
+      "position": [0.127, 0.038, 0.12]
+    },
+    "right-shoulder": {
+      "parent": "chest",
+      "position": [-0.18, 1.41, 0]
+    },
+    "right-elbow": {
+      "parent": "right-shoulder",
+      "position": [-0.319, 1.131, -0.008]
+    },
+    "right-wrist": {
+      "parent": "right-elbow",
+      "position": [-0.399, 0.912, 0.024]
+    },
+    "right-hand": {
+      "parent": "right-wrist",
+      "position": [-0.431, 0.815, 0.04]
+    },
+    "right-hip": {
+      "parent": "pelvis",
+      "position": [-0.085, 0.91, 0]
+    },
+    "right-knee": {
+      "parent": "right-hip",
+      "position": [-0.11, 0.48, 0.012]
+    },
+    "right-ankle": {
+      "parent": "right-knee",
+      "position": [-0.126, 0.103, 0]
+    },
+    "right-foot": {
+      "parent": "right-ankle",
+      "position": [-0.127, 0.038, 0.12]
+    }
+  },
+  "landmarks": {
+    "crown": {
+      "triangle": 344,
+      "weights": [0, 0, 1]
+    },
+    "sole": {
+      "triangle": 516,
+      "weights": [0, 0, 1]
+    },
+    "left-shoulder": {
+      "triangle": 156,
+      "weights": [0, 1, 0]
+    },
+    "left-eye": {
+      "triangle": 249,
+      "weights": [0.25, 0, 0.75]
+    },
+    "right-shoulder": {
+      "triangle": 168,
+      "weights": [0, 1, 0]
+    },
+    "right-eye": {
+      "triangle": 271,
+      "weights": [0.75, 0, 0.25]
+    }
+  },
+  "seams": {
+    "neck": [106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117]
+  },
+  "anchors": {
+    "scalp": "crown",
+    "left-eye": "left-eye",
+    "right-eye": "right-eye"
+  }
+}

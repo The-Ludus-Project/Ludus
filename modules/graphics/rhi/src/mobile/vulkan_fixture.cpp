@@ -18,6 +18,8 @@ constexpr uint64 GEOMETRY_CHECK_INTERVAL_MILLISECONDS = 50;
 constexpr time::Duration GEOMETRY_CHECK_INTERVAL = time::Milliseconds(GEOMETRY_CHECK_INTERVAL_MILLISECONDS);
 constexpr uint32 NO_FIXED_EXTENT = ~uint32{0};
 constexpr uint32 TRIANGLE_VERTICES = 3;
+constexpr uint32 TIMESTAMP_COUNT = 2;
+constexpr uint32 TIMESTAMP_WIDTH = 64;
 constexpr uint32 FORMAT_CAPACITY = 64;
 constexpr uint32 DESIRED_IMAGES = LUDUS_MOBILE_FIFO_TWO_IMAGES == 1 ? FIFO_CONTROL_IMAGES : FIFO_BASELINE_IMAGES;
 constexpr VkClearValue CLEAR_COLOR{{{0.04F, 0.13F, 0.23F, 1.0F}}};
@@ -292,8 +294,8 @@ bool VulkanFixture::createSwapchain(Surface& inoutSurface) noexcept
     {
         return false;
     }
-    const uint32 requested =
-        SelectFifoImageCount(DESIRED_IMAGES, {capabilities.minImageCount, capabilities.maxImageCount});
+    const uint32 desired = mShouldRequestTwoImages == true ? FIFO_CONTROL_IMAGES : DESIRED_IMAGES;
+    const uint32 requested = SelectFifoImageCount(desired, {capabilities.minImageCount, capabilities.maxImageCount});
     const VkSurfaceFormatKHR format = GetColorFormat(mContext.Physical, inoutSurface.Native);
     const VkCompositeAlphaFlagBitsKHR alpha = SelectAlpha(capabilities.supportedCompositeAlpha);
     if (requested > IMAGE_CAPACITY || format.format == VK_FORMAT_UNDEFINED ||
@@ -358,7 +360,21 @@ bool VulkanFixture::createSwapchain(Surface& inoutSurface) noexcept
              inoutSurface.Extent.width,
              inoutSurface.Extent.height,
              capabilities.currentTransform,
-             DESIRED_IMAGES});
+             desired});
+    if (mIsMeasuring == true && mContext.TimestampBits != 0)
+    {
+        const VkQueryPoolCreateInfo queries
+        {
+            .sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
+            .queryType = VK_QUERY_TYPE_TIMESTAMP,
+            .queryCount = TIMESTAMP_COUNT,
+        };
+        if (vkCreateQueryPool(mContext.Device, &queries, nullptr, &inoutSurface.Timestamps) != VK_SUCCESS)
+        {
+            inoutSurface.Timestamps = VK_NULL_HANDLE;
+            report(inoutSurface, "timing-unavailable", "GPU timestamps. Capture with a device profiler.");
+        }
+    }
     if (actual == 0 || actual > IMAGE_CAPACITY || createTargets(inoutSurface, format.format, actual) == false ||
         createCommands(inoutSurface) == false)
     {
@@ -514,12 +530,44 @@ bool VulkanFixture::collectFlight(Surface& inoutSurface, uint64 timeout) noexcep
     {
         return mHasDeviceLost;
     }
+    // Each surface has one command buffer. Collect only after its render fence
+    // and before reusing that buffer, including the final retiring submission.
+    if (inoutSurface.Pending != Flight::Acquiring && inoutSurface.Timestamps != VK_NULL_HANDLE)
+    {
+        StaticArray<uint64, TIMESTAMP_COUNT> stamps{};
+        if (vkGetQueryPoolResults(mContext.Device,
+                                  inoutSurface.Timestamps,
+                                  0,
+                                  TIMESTAMP_COUNT,
+                                  sizeof(uint64) * TIMESTAMP_COUNT,
+                                  stamps.GetData(),
+                                  sizeof(uint64),
+                                  VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
+        {
+            const uint64 mask = ~uint64{0} >> (TIMESTAMP_WIDTH - mContext.TimestampBits);
+            const uint64 ticks = (stamps[1] - stamps[0]) & mask;
+            const uint64 elapsed = static_cast<uint64>(static_cast<foundation::float64>(ticks) *
+                                                       static_cast<foundation::float64>(mContext.TimestampPeriod));
+            mReport({"gpu",
+                     inoutSurface.Generation,
+                     inoutSurface.SwapchainGeneration,
+                     "Vulkan",
+                     inoutSurface.SubmittedFrame,
+                     elapsed});
+        }
+    }
     inoutSurface.Pending = Flight::Idle;
     return true;
 }
 
 void VulkanFixture::submit(Surface& inoutSurface, const PlayFrame* frameOrNull) noexcept
 {
+    const uint64 recordStart = mIsMeasuring == true ? time::Now().Nanoseconds : 0;
+    if (mIsMeasuring == true)
+    {
+        mAcquireWait += recordStart - mDrawStart;
+        mDrawStart = 0;
+    }
     const bool shouldDrawPlay =
         frameOrNull != nullptr && frameOrNull->DrawCount != 0 && inoutSurface.PipelineLayout != VK_NULL_HANDLE;
     if (shouldDrawPlay == true && inoutSurface.PlayPipeline == VK_NULL_HANDLE &&
@@ -557,6 +605,11 @@ void VulkanFixture::submit(Surface& inoutSurface, const PlayFrame* frameOrNull) 
     };
     const bool shouldDrawTriangle =
         shouldDrawPlay == false && inoutSurface.Pipeline != VK_NULL_HANDLE && inoutSurface.HasPresentedClear == true;
+    if (inoutSurface.Timestamps != VK_NULL_HANDLE)
+    {
+        vkCmdResetQueryPool(command, inoutSurface.Timestamps, 0, TIMESTAMP_COUNT);
+        vkCmdWriteTimestamp(command, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, inoutSurface.Timestamps, 0);
+    }
     vkCmdBeginRenderPass(command, &pass, VK_SUBPASS_CONTENTS_INLINE);
     if (shouldDrawPlay == true)
     {
@@ -579,6 +632,10 @@ void VulkanFixture::submit(Surface& inoutSurface, const PlayFrame* frameOrNull) 
         vkCmdDraw(command, TRIANGLE_VERTICES, 1, 0, 0);
     }
     vkCmdEndRenderPass(command);
+    if (inoutSurface.Timestamps != VK_NULL_HANDLE)
+    {
+        vkCmdWriteTimestamp(command, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, inoutSurface.Timestamps, 1);
+    }
     const VkSubmitInfo submitInfo
     {
         .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
@@ -593,14 +650,41 @@ void VulkanFixture::submit(Surface& inoutSurface, const PlayFrame* frameOrNull) 
                       "reset render fence") == false ||
         observeResult(inoutSurface,
                       vkResetFences(mContext.Device, 1, &inoutSurface.PresentFence),
-                      "reset present fence") == false ||
-        observeResult(inoutSurface,
+                      "reset present fence") == false)
+    {
+        return;
+    }
+    const uint64 submitStart = mIsMeasuring == true ? time::Now().Nanoseconds : 0;
+    if (observeResult(inoutSurface,
                       vkQueueSubmit(mContext.Queue, 1, &submitInfo, inoutSurface.RenderFence),
                       "vkQueueSubmit") == false)
     {
         return;
     }
     inoutSurface.Pending = Flight::Rendering;
+    if (mIsMeasuring == true)
+    {
+        const uint64 submitted = time::Now().Nanoseconds;
+        inoutSurface.SubmittedFrame = ++mFrame;
+        mReport({"cpu",
+                 inoutSurface.Generation,
+                 inoutSurface.SwapchainGeneration,
+                 "Vulkan",
+                 mFrame,
+                 mPreparation,
+                 submitStart - recordStart,
+                 submitted - submitStart});
+        mReport({"work",
+                 inoutSurface.Generation,
+                 inoutSurface.SwapchainGeneration,
+                 "Vulkan",
+                 mFrame,
+                 mAcquireWait,
+                 shouldDrawPlay == true ? frameOrNull->DrawCount : (shouldDrawTriangle == true ? 1 : 0),
+                 submitted});
+        mPreparation = 0;
+        mAcquireWait = 0;
+    }
     if (shouldDrawPlay == true && frameOrNull->Revision > mLastPlayRevision)
     {
         mLastPlayRevision = frameOrNull->Revision;
@@ -692,6 +776,21 @@ void VulkanFixture::drawSurface(Surface& inoutSurface, const PlayFrame* frameOrN
     }
 }
 
+void VulkanFixture::Measure(const PlayFrame& frame, uint64 preparationNanoseconds, bool shouldRequestTwoImages) noexcept
+{
+    mIsMeasuring = true;
+    mShouldRequestTwoImages = shouldRequestTwoImages;
+    mPreparation += preparationNanoseconds;
+    mDrawStart = time::Now().Nanoseconds;
+    Draw(&frame);
+    if (mDrawStart != 0)
+    {
+        mAcquireWait += time::Now().Nanoseconds - mDrawStart;
+    }
+    mIsMeasuring = false;
+    mShouldRequestTwoImages = false;
+}
+
 void VulkanFixture::Draw(const PlayFrame* frameOrNull) noexcept
 {
     const usize slot = mRetirement.GetActive();
@@ -722,6 +821,7 @@ void VulkanFixture::releaseSwapchain(Surface& inoutSurface) const noexcept
     {
         return;
     }
+    vkDestroyQueryPool(mContext.Device, inoutSurface.Timestamps, nullptr);
     vkDestroyCommandPool(mContext.Device, inoutSurface.CommandPool, nullptr);
     vkDestroyFence(mContext.Device, inoutSurface.AcquireFence, nullptr);
     vkDestroyFence(mContext.Device, inoutSurface.RenderFence, nullptr);

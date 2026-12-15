@@ -1,0 +1,65 @@
+name: Mobile Release
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'apps/mobile/**'
+      - 'modules/graphics/rhi/src/mobile/**'
+      - 'config/android_toolchain.json'
+      - 'config/cmake/mobile-presets.json'
+      - 'config/cmake/android.cmake'
+      - 'cmake/*Mobile*.cmake*'
+      - 'scripts/python/mobile_*.py'
+      - 'scripts/ci/mobile_release.py'
+      - 'tests/mobile_sdk/**'
+      - '.github/workflows/mobile-release.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/native-setup
+        with:
+          preset: linux-clang-development
+          prerequisites-only: 'true'
+      - name: Prepare pinned compiler and Android packages
+        id: tools
+        run: |
+          mkdir -p out/host-tools/bin
+          for tool in clang clang++ ld.lld; do
+            ln -s "/usr/lib/llvm-23/bin/$tool" "out/host-tools/bin/$tool"
+          done
+          python3 -m venv out/host-tools/venv
+          mapfile -t pins < <(jq -r '.managed | "cmake==\(.cmake)", "ninja==\(.ninja)"' config/tool_versions.json)
+          out/host-tools/venv/bin/pip install "${pins[@]}"
+          echo "$PWD/out/host-tools/venv/bin" >> "$GITHUB_PATH"
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          echo "gradle=$(jq -r .gradle config/android_toolchain.json)" >> "$GITHUB_OUTPUT"
+          mapfile -t packages < <(jq -r '"platforms;\(.platform)", "build-tools;\(.buildTools)", "ndk;\(.ndk)"' config/android_toolchain.json)
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "${packages[@]}"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$(jq -r .ndk config/android_toolchain.json)" >> "$GITHUB_ENV"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: ${{ steps.tools.outputs.gradle }}
+          cache-disabled: true
+      - name: Test portable checks and build the Release fixture
+        run: |
+          python3 -m unittest discover -s scripts/python -p 'test_mobile*.py'
+          python3 scripts/ci/mobile_release.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mobile-release
+          path: out/mobile-release/
+          if-no-files-found: error

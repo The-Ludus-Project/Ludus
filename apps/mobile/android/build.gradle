@@ -21,6 +21,11 @@ android {
         versionName '1.0'
         ndk { abiFilters 'arm64-v8a' }
     }
+    // Sign only the standalone M5 fixture. Distribution signing belongs to M6.
+    if (providers.gradleProperty('qualification').getOrElse('false') == 'true') {
+        buildTypes.release.signingConfig = signingConfigs.debug
+        packaging.jniLibs.keepDebugSymbols += ['**/libludus_mobile.so']
+    }
     sourceSets.main.jniLibs.srcDirs = [providers.gradleProperty('nativeLibs').get()]
     if (providers.gradleProperty('playAssets').isPresent()) {
         sourceSets.main.assets.srcDirs = [providers.gradleProperty('playAssets').get()]
@@ -43,5 +48,24 @@ tasks.named('preBuild').configure {
         if (!nativeHost.isFile()) {
             throw new GradleException("Build ludus_mobile with the Android preset before packaging: ${nativeHost}")
         }
+    }
+}
+
+// Track the actual Release resolution independently of the requested coordinate.
+tasks.register('recordGameActivity') {
+    dependsOn 'assembleRelease'
+    doLast {
+        def artifacts = configurations.releaseRuntimeClasspath.resolvedConfiguration.resolvedArtifacts.findAll {
+            it.moduleVersion.id.group == 'androidx.games' && it.name == 'games-activity' && it.extension == 'aar'
+        }
+        if (artifacts.size() != 1) {
+            throw new GradleException('Expected one GameActivity AAR. Check releaseRuntimeClasspath dependencies.')
+        }
+        def artifact = artifacts.first()
+        def output = layout.buildDirectory.file('outputs/apk/release/game-activity.json').get().asFile
+        output.text = groovy.json.JsonOutput.toJson([
+            version: artifact.moduleVersion.id.version,
+            sha256: java.security.MessageDigest.getInstance('SHA-256').digest(artifact.file.bytes).encodeHex().toString()
+        ])
     }
 }

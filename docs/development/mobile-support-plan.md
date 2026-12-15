@@ -619,6 +619,110 @@ and unfold preserve live progress if the process survives.
 
 ## M5 and M6: qualification and distribution
 
+### Reproduce the Release checks
+
+Use the managed CMake and Ninja on PATH. Select the same Gradle, JDK and
+Android SDK as the [playable build](#build-the-playable-fixture). Run
+`python3 scripts/ci/mobile_release.py` to build the playable Android Release
+app, install and consume the static SDK and check the signed test APK. The
+[Mobile Release workflow](https://github.com/The-Ludus-Project/Ludus/actions/workflows/mobile-release.yml) runs this plan.
+Its temporary development key is for device testing only. Keep the installed
+fixture and its save data separate from distribution builds.
+
+Download the complete `mobile-release` artifact from one run. Compare the same
+bytes offline without rebuilding or signing them again.
+
+```bash
+python3 scripts/ci/mobile_release.py --replay out/mobile-release
+./scripts/check-mobile-apk --apk out/mobile-release/LudusMobileSmoke-release.apk --abi arm64-v8a
+```
+
+Replay compares the success report and the failure reasons and repairs for a
+wrong ABI and a wrong GameActivity pin. Keep the adjacent provenance JSON. The
+producer uses `--build out/build/android-clang-release` with the Gradle
+`recordGameActivity` task's resolved AAR digest and version, the native
+prefab archive, link map and SDK manifest. The APK retains the linked game
+library bytes for comparison. DEX class definitions establish managed inclusion.
+The native library's dynamic table and the APK inventory distinguish the NDK
+runtime from Android system libraries. Both ELF LOAD alignment and ZIP alignment
+must pass. Confirm the installed base APK digest before device capture. Check
+`getconf PAGE_SIZE` separately on a 16 KiB target.
+
+### Check the installed mobile SDK
+
+Build the full preset and install to a separate prefix for each target and
+flavor. The mobile SDK contains the selected static modules. The native app
+adapters and the private graphics fixture stay in the source tree. The consumer
+uses no offline shaders. Setup tracks the NDK shader compiler or the Xcode
+Metal tools so moving or replacing them invalidates the setup stamp.
+
+```bash
+preset=android-clang-release
+cmake --preset "$preset" -DLUDUS_MOBILE_PLAYABLE=ON
+cmake --build --preset "$preset"
+cmake --install "out/build/$preset"
+./scripts/mobile-sdk "$preset" --repair
+./scripts/mobile-sdk "$preset"
+LUDUS_MOBILE_DEVICE="$device" ./scripts/mobile-sdk "$preset" --device
+```
+
+Repeat for Debug, Development and Release on Android and iOS. Explicit repair
+stages the consumer in `out/mobile-consumer`. Pass `--sdk` for a moved install
+and `--source` for a separate copy of the consumer. Setup shares the CLI and
+Editor preset owner and CMake checks. It preserves custom presets and unrelated
+IDE settings. A plain check reads the setup without configuring or downloading.
+Repair refreshes the selected cache and builds. Only `--device` runs CTest.
+Physical iOS requires a signed app. Use the simulator preset for bare executables.
+This fixture does not enable mobile export for arbitrary Editor projects.
+
+### Record the sustained workload
+
+For Android, cold-launch the qualification package with
+`adb -d shell am start -W -n org.ludus.mobile.smoke.m5.ci/org.ludus.mobile.SmokeActivity --ez ludusMeasure true`.
+Add `--ez ludusTwoImages true` for the second FIFO request. Record
+`LudusM2` events for one process. In `cpu`, the four values are submission ID,
+draw-list preparation, command recording including pool and fence resets, and
+queue submission. In `work`, they are submission ID, pre-record processing
+including acquisition and fence polling, emitted draws, and monotonic submission
+time. Preparation and pre-record processing accumulate across polling attempts.
+The latter includes geometry and setup work and excludes the looper sleep.
+The `gpu` record pairs submission ID with elapsed time from top to bottom of
+the graphics command buffer after its fence completes. Durations are nanoseconds.
+No timestamp support yields missing samples. Measure actual presentation with
+SurfaceFlinger on the matching SurfaceView, retaining the refresh period and
+deduplicating overlapping snapshots by actual presentation timestamp.
+
+On Apple, launch the signed app with `-LudusQualify YES` and optionally
+`-LudusHalfExtent YES` to halve drawable dimensions and input scale together.
+Pull `Documents/ludus-m3.log` before relaunch. Compact `M5` rows contain event,
+surface generation, drawable generation and four integers. The first two
+`display` values are submission ID and actual presentation timestamp. For
+`gpu` they are submission ID and GPU elapsed time, followed by draw count.
+Zero GPU time indicates a missing measurement. The simulator lacks Metal
+presentation timestamps and reports `display-unavailable`. Collect display
+intervals on a physical device. The `cpu` values give frame
+start, host update and draw duration, thermal state and simulation ticks.
+All times are nanoseconds. Keep the active app visible for the run.
+
+Once a second, the Apple fixture also records native screen bounds, brightness
+in thousandths and Low Power Mode in the `screen` event. The `memory` event
+records resident bytes, peak resident bytes, physical footprint and current
+Metal allocation. The last two are sampled and can overlap. Do not sum them
+or infer transient traffic or energy. For a bounded diagnostic run, pass
+`-LudusQualifySeconds 30` to end the session after 30 seconds. Keep short
+diagnostics separate from sustained evidence.
+
+Use one uninterrupted surface per report. For Android, prefix each row of
+the three SurfaceFlinger columns with its refresh period in nanoseconds.
+Keep all samples, including long gaps when polling loses history. Compare
+the submission count during capture with the number of observed presentations
+before attributing those gaps to rendering.
+
+```bash
+python3 scripts/python/mobile_timing.py events.txt --display display.txt --fps 30
+python3 scripts/python/mobile_timing.py ludus-m3.log --fps 30
+```
+
 Choose measurable frame-time, peak-memory, startup and package-size budgets at
 M0/M3; record resolution, scene, refresh setting and build flavor. At M5 run
 repeatable sustained workloads (initial protocol: at least 20 minutes per
@@ -839,8 +943,12 @@ Device/tool versions and logs belong in evidence, not speculative completion dat
 | M2 | not started | not started | not started | not started |
 | M3 | In progress · [playable fixture](#m3-make-the-same-game-playable) | Physical qualification pending | Physical qualification pending | Physical qualification pending |
 | M4 | [Packaged runtime](#run-the-packaged-runtime) in progress | Physical qualification pending | Startup observed, interruption and route checks pending | Physical qualification pending |
-| M5 | not started | not started | not started | not started |
+| M5 | [SDK and Release checks](#reproduce-the-release-checks) | Sustained route measured | Two drawable sizes measured | Sustained route measured, cadence bound missed |
 | M6 | not started | not started | not started | not started |
+
+The [M5 physical runs](https://github.com/The-Ludus-Project/Ludus/pull/3594)
+cover these packaged fixtures. Runtime admission is pending. See
+[the remaining qualification work](https://github.com/The-Ludus-Project/Ludus/issues/1234).
 
 ### Apple M0 evidence
 

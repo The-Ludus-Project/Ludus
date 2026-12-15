@@ -143,7 +143,7 @@ targets exist:
 | `modules/content/procedural/spatial`, `Ludus::ProceduralSpatial` | Reusable sampled fields, spatial indices, candidates and socket assembly; Core and Math |
 | `modules/content/procedural/environment` | Terrain provider adapters, biome plans, ecology, scatter and regional road products; terrain keeps its own generation/cooking contract |
 | `modules/content/procedural/architecture`, `Ludus::ProceduralArchitecture` | Parcels, building/interior plans and module assembly |
-| `modules/content/procedural/character` | Body/rig families, appearance and wardrobe selection |
+| `modules/content/procedural/character`, `Ludus::ProceduralCharacter` | [Neutral human inspection](human-character-generation.md#inspect-the-neutral-adult), then appearance and wardrobe selection |
 | `modules/content/procedural/garment` | Pattern assets, fitting and cooked garment bindings |
 | `modules/content/procedural/vehicle` | Chassis families, sockets, assembly and physical descriptors |
 | Shared procedural format | Header-only INTERFACE schema target depending only on FoundationBase; fixed-width field layouts, limits and versions shared by tools and runtime |
@@ -952,8 +952,12 @@ the parts no domain owns: canonical little-endian byte encoding
 a bounded stage trace and the demand-driven `GenerationCoordinator`
 (`generation_executor.h`). It depends on Foundation and Content only and builds
 for native and browser targets. `Ludus::ProceduralEnvironment` adds
-`scatter_generation.h`. Its `ScatterGenerationCoordinator` wraps the shared
-coordinator with a typed scatter manifest and author locks.
+`scatter_generation.h` and `environment_fields.h`. Its `ScatterGenerationCoordinator` wraps the shared
+coordinator with a typed scatter manifest and author locks, and `environment_fields.h`
+([EG0](environment-generation.md#shared-field-contract-eg0-implemented)) binds
+`Ludus::ContentTerrain` fields and optional static `Ludus::WeatherFormat` climate
+normals into a versioned spatial sampling contract with static cache keys and
+incremental invalidation.
 `Ludus::ProceduralArchitecture` (`modular_assembly.h`) adds the module catalog
 and span assembly stages. `Ludus::ProceduralStorage`
 (`file_generation_cache.h`) adds the persistent cache store on Content's file

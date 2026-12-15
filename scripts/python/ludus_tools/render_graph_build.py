@@ -1337,6 +1337,19 @@ def inspect_buffer_stride(manifest, source, type_name, *, root, helper, compiler
     return stride
 
 
+def select_graph_programs(plans, techniques):
+    """Return the callback variants and program IDs needed by the plans and all manifest techniques."""
+    variants = sorted({ray.program_tuple(operation['pipeline']) for plan in plans
+                       for operation in plan['passes'] if operation['kind'] == 'RayTracing'})
+    selected_programs = {technique[stage] for technique in techniques.values()
+                         for stage in (ray.STAGES if technique['id'] == ray.TECHNIQUE else ('vertex', 'fragment'))
+                         if stage in technique}
+    selected_programs.update(identity for variant in variants for identity in ray.callback_programs(variant))
+    if any(forward.is_deferred(technique) for technique in techniques.values()):
+        selected_programs.add('DeferredLighting')
+    return variants, selected_programs
+
+
 def prepare_sources(manifest, helper, *, root=None, ray_path_capture=False, capture_profile=False, luslc=None,
                     lusl_style='strict', bounds_checks=False, compiler=None, cancel=None, allow_resource_upgrades=False,
                     inline_layout_source=None, saved_buffer_layouts=()):
@@ -1427,8 +1440,7 @@ def prepare_sources(manifest, helper, *, root=None, ray_path_capture=False, capt
             require(any(all((ray.resolve_state(recipe) if node['kind'] == 'RayTracingPipeline' else recipe)[key] == value
                             for key, value in state.items()) for recipe in technique['recipes']), 'Capability', operation['id'],
                     'no authored recipe matches the complete node-owned pipeline state')
-    variants = sorted({ray.program_tuple(operation['pipeline']) for plan in plans
-                       for operation in plan['passes'] if operation['kind'] == 'RayTracing'})
+    variants, selected_programs = select_graph_programs(plans, techniques)
     require(len(variants) <= ray.MAX_RAY_PROGRAMS, 'Capacity', 'ray programs',
             f'{len(variants)} distinct ray callback sets exceed the package limit {ray.MAX_RAY_PROGRAMS}; '
             'reuse existing callback sets or move configurations into another graph package')
@@ -1442,12 +1454,6 @@ def prepare_sources(manifest, helper, *, root=None, ray_path_capture=False, capt
         for stage, program_identity in zip(ray.STAGES, variant):
             require(program_identity in programs and programs[program_identity]['stage'] == stage, 'ShaderInterface', program_identity,
                     'unknown or wrong node-owned ray stage program')
-    selected_programs = {technique[stage] for technique in techniques.values()
-                         for stage in (ray.STAGES if technique['id'] == ray.TECHNIQUE else ('vertex', 'fragment'))
-                         if stage in technique}
-    selected_programs.update(identity for variant in variants for identity in ray.callback_programs(variant))
-    if any(forward.is_deferred(technique) for technique in techniques.values()):
-        selected_programs.add('DeferredLighting')
     # One module may also define callbacks selected only by other graph configurations.
     snapshot.word_callbacks = {identity: program for identity, program in programs.items()
                                if identity in snapshot.declared_word_ports and

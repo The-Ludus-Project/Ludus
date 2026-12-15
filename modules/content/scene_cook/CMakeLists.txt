@@ -47,6 +47,12 @@ ludus_apply_project_defaults(ludus_cook)
 
 if(LUDUS_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED CONFIG)
+    find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME ludus_scene_bundle_tests
+        COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/tests/scenes/specular_transport/prepare.py"
+            --cook "$<TARGET_FILE:ludus_cook>")
+    set_tests_properties(ludus_scene_bundle_tests PROPERTIES LABELS "unit;content")
+
     add_executable(ludus_scene_cook_tests tests/scene_cook_tests.cpp)
     target_include_directories(ludus_scene_cook_tests PRIVATE src)
     target_compile_definitions(ludus_scene_cook_tests PRIVATE
