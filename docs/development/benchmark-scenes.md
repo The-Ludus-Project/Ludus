@@ -1051,6 +1051,27 @@ LUDUS_CHANDELIER_OUTPUT="$B/cpu" "$B/apps/editor/ludus_editor_tests" '[.glass-ch
 LUDUS_CHANDELIER_OUTPUT="$B/gpu" LUDUS_CHANDELIER_GPU=1 "$B/apps/editor/ludus_editor_tests" '[.glass-chandelier]'
 ```
 
+### Chandelier capture checks
+
+On 15 December 2026, a clean Apple M5 build at `a8965e618` produced these
+full-frame linear RGB means. Each row uses the same imported view. The test
+also checks for red and green light on the respective walls so a bright
+fixture in a dark room cannot pass by itself.
+
+| Variant | CPU, 64 spp | Metal, 64 spp | Metal, 1,024 spp | Mitsuba, 1,024 spp |
+| --- | --- | --- | --- | --- |
+| Direct | 0.6685, 0.5683, 0.4432 | 0.6682, 0.5680, 0.4430 | 0.6451, 0.5511, 0.4297 | 0.6123, 0.5288, 0.4113 |
+| Glass | 0.2983, 0.2608, 0.2092 | 0.2983, 0.2608, 0.2092 | 0.3056, 0.2649, 0.2134 | 0.3264, 0.2887, 0.2338 |
+
+The independent check used Mitsuba 3.9.1 scalar RGB path tracing, depth 8,
+128 × 96, a box filter, the source camera and original serialized and OBJ
+meshes with the same RGB wall approximations. The control omitted the
+glass in both renderers. Mitsuba used its Au conductor and default rough
+distributions. Ludus used RGB gold and GGX. Channel means at 1,024 spp
+differ by up to 8.8% relative to Mitsuba. The glass image remains noisy.
+Use these results to check scene setup. A sampling benchmark needs a
+converged target with matching materials.
+
 ## Import Rough Flower and the double-refractive slab
 
 In **World → Import scene…**, select a file below under
