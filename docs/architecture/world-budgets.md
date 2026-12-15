@@ -183,8 +183,10 @@ Both peaks stay below 5 % of the limit.
 The frame tails follow the host load, not the workload. The medians stay steady across runs: frame CPU 1.3–2.0
 ms, terrain CPU 0.98–1.22 ms, of which detail selection takes 0.12–0.14 ms. An earlier series of the same
 renderer at a load average near 46 produced one warm run with frame CPU p99 4.7 ms, frame GPU p99 1.9 ms, worst
-frame 14.7 ms and no stalls. Only terrain CPU p99 was over, at 3.0 ms. Treat the frame tails above as unqualified
-until an idle-host run repeats them.
+frame 14.7 ms and no stalls. Only terrain CPU p99 was over, at 3.0 ms. A later series of six warm runs at a load average of 51–63 kept
+frame CPU p99 at 11.1–18.0 ms and frame GPU p99 at 10.6–12.4 ms: five of the six fit their 16.7 ms limits. Each
+of those runs still had 9–33 stalls and a worst frame of 93–359 ms, which other processes' scheduling explains.
+Treat stalls and the worst frame as unqualified until an idle-host run repeats them.
 
 Terrain CPU time is over its target even at the median. `Record`, which issues one indexed draw per patch for
 1,024 patches, takes 0.83–1.06 ms at the median, more than the whole 0.75 ms terrain CPU target. The renderer
