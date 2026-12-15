@@ -3699,7 +3699,12 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
     {
         const auto survival =
             math::Clamp(math::Max(math::Max(path.Throughput.X, path.Throughput.Y), path.Throughput.Z), 0.05F, 0.95F);
-        if (ReferenceRandom(job, path, Dimension(job, path, ROULETTE_SLOT)) >= survival)
+        // Roulette uses the post-scatter depth. Preserve existing addresses and use the otherwise
+        // unused depth-zero roulette slot for the last legal bounce.
+        const uint32 rouletteDepth = path.Depth == LUDUS_REFERENCE_MAX_DEPTH ? 0 : path.Depth;
+        const uint16 rouletteDimension =
+            ReferenceBounceDimension(job.Description.LightSampling, rouletteDepth, ROULETTE_SLOT);
+        if (ReferenceRandom(job, path, rouletteDimension) >= survival)
         {
             ++inoutInfo.RouletteTerminations;
             return rhi::RasterStatus::Ready;

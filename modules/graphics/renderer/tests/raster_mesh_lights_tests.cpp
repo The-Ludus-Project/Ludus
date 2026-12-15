@@ -202,13 +202,37 @@ TEST_CASE("textured raster emitters use decoded fixed-mip patch radiance and bou
                                                                         0,
                                                                         1);
     CHECK(math::Length(patchSum - wholeResult) < 1e-5F);
-    // Admission counts records, not words; a full set is rejected with both outputs preserved.
+    // A full record set is rejected with both outputs preserved.
     uint32 recordCount = renderer::MAX_RASTER_MESH_LIGHT_POLYGONS;
     const usize wordCount = words.GetSize();
     CHECK(internal::AppendRasterMeshLights(MakeMesh(), {}, material, words, recordCount) ==
           rhi::RasterStatus::CapacityExceeded);
     CHECK(words.GetSize() == wordCount);
     CHECK(recordCount == renderer::MAX_RASTER_MESH_LIGHT_POLYGONS);
+}
+TEST_CASE("Dense mesh lights admit compact records and preserve both outputs at the word ceiling",
+          "[renderer][mesh-light]")
+{
+    renderer::SceneShaderMaterial material;
+    material.Emission = {1, 1, 1};
+    Array<math::Vector4> words;
+    // The bundled PureLight filament has 43,205 polygons after convex partitioning.
+    constexpr uint32 FLOWER_POLYGONS = 43205;
+    uint32 records = FLOWER_POLYGONS - 1;
+    REQUIRE(words.TryResize(records * TRIANGLE_RECORD_WORDS) == true);
+    REQUIRE(internal::AppendRasterMeshLights(MakeMesh(), {}, material, words, records) == rhi::RasterStatus::Ready);
+    CHECK(records == FLOWER_POLYGONS);
+    CHECK(words.GetSize() == FLOWER_POLYGONS * TRIANGLE_RECORD_WORDS);
+    // Simulate earlier, larger polygons using all but one triangle's worth of space.
+    constexpr usize WORD_LIMIT = renderer::MAX_RASTER_MESH_LIGHT_RECORD_WORDS;
+    REQUIRE(words.TryResize(WORD_LIMIT - TRIANGLE_RECORD_WORDS) == true);
+    REQUIRE(internal::AppendRasterMeshLights(MakeMesh(), {}, material, words, records) == rhi::RasterStatus::Ready);
+    CHECK(records == FLOWER_POLYGONS + 1);
+    REQUIRE(words.GetSize() == WORD_LIMIT);
+    CHECK(internal::AppendRasterMeshLights(MakeMesh(), {}, material, words, records) ==
+          rhi::RasterStatus::CapacityExceeded);
+    CHECK(records == FLOWER_POLYGONS + 1);
+    CHECK(words.GetSize() == WORD_LIMIT);
 }
 namespace
 {

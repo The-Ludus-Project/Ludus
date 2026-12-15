@@ -53,12 +53,12 @@ static const LightingLayoutValue MESH_LIGHT_POLYGON_BOUND_WORD = 2;
 /// bounds its contribution for culling; the other corners' w are zero.
 static const LightingLayoutValue MAX_MESH_LIGHT_POLYGON_WORDS =
     MESH_LIGHT_POLYGON_HEADER_WORDS + MAX_MESH_LIGHT_POLYGON_CORNERS;
-/// Maximum retained emitter polygon records: merged convex polygons, unmerged triangles and four subtriangles per
-/// textured source triangle. Exceeding this admission limit rejects the candidate without truncating lights. The
-/// culling grid bounds per-pixel cost by the records near each pixel, so the limit bounds the upload: at most 67 words
-/// per record keeps records and grid under 40 MB and every word offset exact in float32. The Sample project's Bistro
-/// needs 17,571 records.
-static const LightingLayoutValue MAX_RASTER_MESH_LIGHT_POLYGONS = 32768;
+/// Bound per-record preparation work independently of the upload. Curved emitters such as the PureLight
+/// filament can exceed 32,768 records even though each triangle only needs six words.
+static const LightingLayoutValue MAX_RASTER_MESH_LIGHT_POLYGONS = 65536;
+/// Preserve the original storage ceiling of 32,768 maximum-size polygons. Charge each record its header
+/// and actual corners. With the grid, this keeps the upload under 40 MB and word offsets exact in float32.
+static const LightingLayoutValue MAX_RASTER_MESH_LIGHT_RECORD_WORDS = 32768 * MAX_MESH_LIGHT_POLYGON_WORDS;
 /// Mesh-light culling grid, appended after the polygon records of the same storage buffer when the scene has
 /// emitters (render-graph-authoring.md, "Mesh-light culling"). Its first word is
 /// passed to the resolve; zero means no grid, and every record is evaluated. The grid holds three header words,
