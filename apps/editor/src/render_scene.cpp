@@ -2386,6 +2386,9 @@ bool RenderScene::View(const PreviewViewOptions& options, rr::ViewDescription& o
     view.CameraForward = forward;
     view.OrthographicCamera = projection.Kind == rr::ProjectionKind::Orthographic;
     view.Reference = isReference;
+    view.EnableLod = isReference == false;
+    view.LodWidth = width;
+    view.LodHeight = height;
     outView = view;
     outError.clear();
     return true;

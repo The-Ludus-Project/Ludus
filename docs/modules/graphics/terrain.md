@@ -267,3 +267,24 @@ consumer project.
   size (Version 1.1)*. Istituto Nazionale di Geofisica e Vulcanologia (INGV).
   <https://doi.org/10.13127/tinitaly/1.1>, CC BY 4.0. Source of the Lagazuoi
   test crop.
+
+## Regular terrain grids in scene meshes
+
+The Editor enables distance LOD for perspective raster views. Games opt in with
+`ViewDescription::EnableLod` and the physical viewport width and height.
+An authored `LodGeometry` takes precedence. Reference and shadow views retain
+the original triangles.
+
+For independent selection, export one mesh per square tile with normals,
+equal positive X and Z spacing, and row-major positions. Each side needs at
+least 32 cells and a multiple of four. With row stride `n` and first corner
+`i`, emit each cell as `(i, i+n, i+1)` and `(i+1, i+n, i+n+1)`.
+The renderer checks the entire layout at upload. Irregular tiles and meshes
+without room for additional indices retain full detail.
+
+Each tile shares its vertices across three index ranges. As the distance from
+the eye to the nearest point of its world bounds exceeds one quarter and one
+half of the viewport height times the grid spacing, its interior steps by two
+and four samples respectively. All ranges keep every outer edge segment.
+Adjacent tiles must supply matching border positions and normals. Camera
+motion selects ranges without rebuilding meshes or changing collision data.

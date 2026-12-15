@@ -1583,6 +1583,71 @@ TEST_CASE("L5 conservative clusters preserve lights, boundaries and overflow", "
     CHECK(clusters.Assignments == 8); // Cone pruning must not miss transparent recipients.
 }
 
+TEST_CASE("Terrain LOD follows camera motion on a retained snapshot", "[renderer][terrain]")
+{
+    Session session;
+    constexpr uint32 EDGE = 33;
+    constexpr float32 SPACING = 1.0F / 64;
+    Array<math::Vector3> positions;
+    Array<math::Vector3> normals;
+    Array<uint32> indices;
+    REQUIRE(positions.TryResize(EDGE * EDGE) == true);
+    REQUIRE(normals.TryResize(EDGE * EDGE) == true);
+    for (uint32 z = 0; z < EDGE; ++z)
+    {
+        for (uint32 x = 0; x < EDGE; ++x)
+        {
+            const uint32 first = z * EDGE + x;
+            positions[first] = {static_cast<float32>(x) * SPACING, 0, static_cast<float32>(z) * SPACING};
+            normals[first] = {0, 1, 0};
+            if (z + 1 < EDGE && x + 1 < EDGE)
+            {
+                const uint32 cell[]{first, first + EDGE, first + 1, first + 1, first + EDGE, first + EDGE + 1};
+                REQUIRE(indices.TryAddRange(cell) == true);
+            }
+        }
+    }
+    rr::SceneItem item;
+    item.SourceId = 1;
+    const rr::MeshDescription grid{positions.GetData(),
+                                   positions.GetSize(),
+                                   indices.GetData(),
+                                   indices.GetSize(),
+                                   nullptr,
+                                   normals.GetData()};
+    REQUIRE(session.Renderer.CreateMesh(grid, item.Geometry) == rhi::RasterStatus::Ready);
+    rr::Snapshot snapshot;
+    REQUIRE(session.Renderer.CreateSnapshot(&item, 1, snapshot) == rhi::RasterStatus::Ready);
+    REQUIRE(session.Renderer.Release(item.Geometry) == rhi::RasterStatus::Ready);
+    rr::ViewDescription description;
+    description.EnableLod = true;
+    description.LodWidth = 1080;
+    description.LodHeight = 1080;
+    const auto checkView = [&](float32 height, uint32 expected) {
+        description.CameraPosition.Y = height;
+        rr::PreparedView view;
+        rr::ViewReport report;
+        REQUIRE(session.Renderer.PrepareView(snapshot, description, view, report) == rhi::RasterStatus::Ready);
+        CHECK(report.Visible == 1);
+        CHECK(report.LodObjects == expected);
+        rhi::SubmissionToken completion;
+        REQUIRE(session.Renderer.Submit(view, session.Surface, completion) == rhi::RasterStatus::Ready);
+        REQUIRE(session.Renderer.Release(view) == rhi::RasterStatus::Ready);
+        rhi::reference::Completed = rhi::reference::Submitted;
+        REQUIRE(rhi::PollLifetime(session.Device) == rhi::RasterStatus::Ready);
+    };
+    checkView(1, 0);
+    checkView(6, 1);
+    checkView(12, 1);
+    checkView(1, 0);
+    description.ShadowCasters = true;
+    checkView(12, 0);
+    description.ShadowCasters = false;
+    description.EnableLod = false;
+    checkView(12, 0);
+    REQUIRE(session.Renderer.Release(snapshot) == rhi::RasterStatus::Ready);
+}
+
 TEST_CASE("L5 groups reject complete ranges and LOD preserves retained incarnations", "[renderer][l5]")
 {
     Session session;
