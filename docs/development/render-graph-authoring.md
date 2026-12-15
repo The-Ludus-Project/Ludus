@@ -5511,11 +5511,12 @@ so `RequireSceneBsdf` admits a version-1 program under both requirements.
 
 Glass materials report `MaterialModel::Dielectric` (a solid) or
 `MaterialModel::ThinDielectric` (a thin slab) with their index of
-refraction in `Eta.x`; `IsDielectricMaterial` tests for either. Both are smooth
-interfaces that scatter on either side of the surface: the helpers orient the
-shading normal toward the viewer and treat a viewer behind it as inside a solid,
-so keep the material's own normal rather than flipping it. Glass scatters only
-in delta directions (`IsSpecularMaterial`): `ComputeStandardBsdfCosine` returns
+refraction in `Eta.x`. `IsDielectricMaterial` tests for either. Keep the material's
+own normal. The helpers orient it toward the viewer and treat a viewer behind
+it as inside a solid. `IsSpecularMaterial` selects smooth interfaces only.
+For [rough solid glass](../architecture/renderer-systems.md#rough-solid-glass)
+supply three independent draws to `SampleDielectricTransport` for the Fresnel
+branch and GGX normal. For either interface, `ComputeStandardBsdfCosine` returns
 zero, so light sampling contributes nothing, and `SampleStandardBsdfTransport`
 returns an `IsSpecular` sample whose `Weight` is the complete throughput and
 whose `Pdf` is one. Give emission reached after a specular sample the full MIS
@@ -5524,7 +5525,7 @@ marks a sample that left through the other side. `EvaluateStandardBsdf` and the
 direction-only `SampleStandardBsdf` keep shading glass through the record's
 legacy opaque fields, for graphs without transmission.
 
-`FollowSpecularChain` walks a camera path through glass to the first
+`FollowSpecularChain` walks a camera path through smooth glass to the first
 surface an estimator can shade. It chooses reflection or refraction by Fresnel
 probability, collects the glass's emission and the environment of a miss in
 `Radiance`, and returns the final `Hit`, its `ViewDirectionWorld` and the chain

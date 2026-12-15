@@ -1016,6 +1016,37 @@ in both directions, and the colored control's median reduction exceeded
 both black-coated layouts. This run leaves the shortcut's GPU speedup
 unresolved on this target.
 
+## Import Rough Flower and the double-refractive slab
+
+Use Python 3.10 or newer. The first command downloads the pinned mesh, texture
+and license files, checks their SHA-256 digests and converts OBJ triangles to
+PLY. The second runs offline and checks all three imports with your built
+`ludus-cook`. Choose fresh output directories and reuse the cache.
+
+```bash
+python3 tests/scenes/specular_transport/prepare.py --download --cache out/scene-cache --output out/scenes
+python3 tests/scenes/specular_transport/prepare.py --cache out/scene-cache --output out/verified-scenes --cook /path/to/ludus-cook
+```
+
+In **World → Import scene…**, select a file under `out/scenes`. Keep its
+companion files together. Use the imported camera and Reference Capture
+with a black environment. Raster preview uses an opaque approximation.
+
+| File | What to measure | Linear scale correction |
+| --- | --- | --- |
+| `PureLight-Flower/scene-v4.pbrt` | The [PureLight](https://github.com/pedrovfigueiredo/purelight) filament through nested shells and petals | ×64 |
+| `PureLight-Flower/with-receivers.pbrt` | Illumination on an added matte floor and wall | ×64 |
+| `SMS-Figure18/scene-v4.pbrt` | [SMS Figure 18](https://github.com/tizian/specular-manifold-sampling) floor caustic through two glass interfaces | ×16 |
+
+The fixed scale fits each emitter under the 10,000-nit limit. Apply it only
+when undoing that reduction. The prepared folders include source credits
+and conversion details in `NOTES.txt`. The Flower uses single-scattering
+GGX with the six source roughness values and omits interface tint. Five of
+those interfaces leave their distribution unspecified in the source.
+The mesh fixture needs a transport integrator. The analytic panel graph
+cannot sample it directly. Compare methods with identical converted inputs,
+depth and filtering. The SMS paper's path filter is separate from its scene.
+
 ## SMS Figure 17 rough reflector
 
 `tools/sms-benchmark` reproduces Figure 17 of Tizian Zeltner, Iliyan Georgiev and

@@ -1,0 +1,163 @@
+{
+  "PureLight-Flower": {
+    "repository": "pedrovfigueiredo/purelight",
+    "revision": "d0969834eef28f1453056508ba39eaef0471a5a2",
+    "directory": "assets/luminaires/rough_flower",
+    "files": {
+      "LICENSE": {
+        "sha256": "aa27b20a5e57c7e3f55697c074c6b8327fcc78ac15df877ad945b41a20b41801",
+        "output": "LICENSE.txt",
+        "output_sha256": "aa27b20a5e57c7e3f55697c074c6b8327fcc78ac15df877ad945b41a20b41801"
+      },
+      "obj_export/ComplexBulb/filament.obj": {
+        "sha256": "359d80c7770097e2d75e4ce4c3940c5b762c52e6b1da8637eb1416bc0c5cfc3b",
+        "output": "ComplexBulb-filament.ply",
+        "output_sha256": "a55cb5801935a2b8ff82481bb2e209bd98c128205adc596c7cdac3c960ad0ffc"
+      },
+      "obj_export/ComplexBulb/inner_shell_1.obj": {
+        "sha256": "d0074f7699dddf82863f71be01ddc9961b9871bdbdd50b4fa4cf383d0ede3cec",
+        "output": "ComplexBulb-inner_shell_1.ply",
+        "output_sha256": "303d1469d66f8b5ede50ac3c683bce7c4aee1a7b0d6bfa20c6cf7eec23ee1fa9"
+      },
+      "obj_export/ComplexBulb/inner_shell_2.obj": {
+        "sha256": "a27f8dcd26ef3043a99f22c2bf5981c3959a51734d96a08624193a8a78eadd59",
+        "output": "ComplexBulb-inner_shell_2.ply",
+        "output_sha256": "9696f4469837d32622c9d53daf8d5d1297c85584c5c25f3c0ff994aac40c7cd7"
+      },
+      "obj_export/ComplexBulb/inner_shell_3.obj": {
+        "sha256": "84f14187ef8508380b38a740bb9a4d696ee9a12235beaae162833b6b97f58b88",
+        "output": "ComplexBulb-inner_shell_3.ply",
+        "output_sha256": "7a421d35d75d67e096904030866cc2ee9a2505d4ed005f890457ba805f5c9fb4"
+      },
+      "obj_export/ComplexBulb/outer_shell.obj": {
+        "sha256": "dbc4fed890fca1aaa4592ac716d0eed4859645779fd6ca14b96c034eb5cae1cc",
+        "output": "ComplexBulb-outer_shell.ply",
+        "output_sha256": "eac32a36e97b677914e4ebccfdba0682d0c40b2ebde6fe251020e3b360864eca"
+      },
+      "obj_export/Petals_inner/inner.obj": {
+        "sha256": "cf5795cfc5d730d12f43698f5b11c320a63f882191c5cf53e692df39137a517b",
+        "output": "Petals_inner-inner.ply",
+        "output_sha256": "599282c294912d649b27c13f9ce681a3369b2511c40d69f79968161f1377ff8c"
+      },
+      "obj_export/Petals_inner/metalpart.obj": {
+        "sha256": "0aa5331b06affc1897cedbd21b50abf00f329ad359cf88a6563b08790fb76d66",
+        "output": "Petals_inner-metalpart.ply",
+        "output_sha256": "e4f27b5bb3901224d6dd324319f424c6f10c53a0f483bded77989334f5988c68"
+      },
+      "obj_export/Petals_inner/outer.obj": {
+        "sha256": "d4d88bfbace76ce8bd3279c8f154caf69439e7fa8312a13a9d915eaad4244680",
+        "output": "Petals_inner-outer.ply",
+        "output_sha256": "b34c5b3f8c9f7b1d5fa37e821ddb2bc68437eaa64f40c6ff3e571ffc3cca35b0"
+      },
+      "obj_export/Petals_middle/inner.obj": {
+        "sha256": "9b7d2f0b76a854e8c70e8c6cea8dd9cb654115efdf9485d813c7e3574146219a",
+        "reverse": true,
+        "output": "Petals_middle-inner.ply",
+        "output_sha256": "48e8f2bdaad70ca8557b3232ead6d836e3a66a8ad09b16756a20596ce3d648ce"
+      },
+      "obj_export/Petals_middle/metalpart.obj": {
+        "sha256": "3a86a575de24f673f50c8fdaf5cceadbb9cdeec14915c1e3a3caf45b57e91d7b",
+        "output": "Petals_middle-metalpart.ply",
+        "output_sha256": "1e9e8bde108b29596d8a55f5ea3de469bc838596a652cbdb71f141a135d8f4cf"
+      },
+      "obj_export/Petals_middle/middle.obj": {
+        "sha256": "9019eb87cd51744fbbf0b260a7992b30371f4a7d8fe44f3f2271f676ad6efd6a",
+        "output": "Petals_middle-middle.ply",
+        "output_sha256": "a1b8ebdf67ffed62f44aa8f0bc28ccdacd07e1dc8d1d23ebbc1bca583c0d4bac"
+      },
+      "obj_export/Petals_middle/outer.obj": {
+        "sha256": "b922ccb2c1507925a7c17ce41f645528d3206460a639a2e46110134d328ab54c",
+        "output": "Petals_middle-outer.ply",
+        "output_sha256": "d9909e09e930b9c11609fd4698ce381ac29d5f996430eeb1e1df0bff08510d8f"
+      },
+      "obj_export/Petals_outer/inner.obj": {
+        "sha256": "9eaaa0877454d677d72b425af441a03645afef43334230e5a00f9a48133d3145",
+        "reverse": true,
+        "output": "Petals_outer-inner.ply",
+        "output_sha256": "318632e76aa26aad9b97846d987ae5cc0c93d50d94fc681d4768b63c095be547"
+      },
+      "obj_export/Petals_outer/metalpart.obj": {
+        "sha256": "7d38e2d0c78fec0c5db54eaf6f06842240ff25f0a39bd435708be4f853de7278",
+        "output": "Petals_outer-metalpart.ply",
+        "output_sha256": "463278fddac5fa54006234f0f41689b2dffb20cd4f8aeea83a7a6ce699023e2c"
+      },
+      "obj_export/Petals_outer/middle.obj": {
+        "sha256": "7ba0812faced8234c178cff57fbf0e3be964e9f43fff209cce542ee6c546ed30",
+        "output": "Petals_outer-middle.ply",
+        "output_sha256": "164a695e4e2a1b6127d78459e32c6806b2f8e0c7e90bdd4847dff64e4092dc1f"
+      },
+      "obj_export/Petals_outer/outer.obj": {
+        "sha256": "4a2d04277314e7b20e729af810ecef24395a237586f3ea0a78fa26723f142080",
+        "output": "Petals_outer-outer.ply",
+        "output_sha256": "3f434afa4114f6c88e1efd12291150f4ef48d49c35578a4a088f6aace592b80b"
+      },
+      "obj_export/glass_inner.obj": {
+        "sha256": "12735dfcc66553aceb60c24d3aa73e93d073258668a6a7677a974aa9f93ebf7e",
+        "scale": 0.8,
+        "reverse": true,
+        "output": "glass_inner.ply",
+        "output_sha256": "bc082fb7ca4c27424a7b86188ff96cda1ca823a8eadd7af24be737a50ec5c410"
+      },
+      "obj_export/glass_middle.obj": {
+        "sha256": "59b503769812a57214bc26cc33b31285af8646892e3e93e3cecf9fc2d65abc19",
+        "scale": 0.8,
+        "output": "glass_middle.ply",
+        "output_sha256": "078505412cc8d28e75f6cc0a15362a77ec03a927eca828fca777c7228de3d182"
+      },
+      "obj_export/glass_outer.obj": {
+        "sha256": "fc28e95cf99c10e5e429833ef344addb3f971cca9b4f30ca74a2b64deec3b1f4",
+        "scale": 0.8,
+        "output": "glass_outer.ply",
+        "output_sha256": "4a17005b145c5314bfcbf694652a628a2281ad03f0c5feb7f3b5109e82ee8682"
+      }
+    }
+  },
+  "SMS-Figure18": {
+    "repository": "tizian/specular-manifold-sampling",
+    "revision": "1f0e40342a8760450d5aa6202ea096feaa70256a",
+    "directory": "results/Figure_18_DoubleRefraction",
+    "files": {
+      "LICENSE": {
+        "sha256": "8f9d91002eabbe1667a2394b51e28b38162ff5889aca3245179d0e8aa153fa2c",
+        "output": "LICENSE.txt",
+        "output_sha256": "8f9d91002eabbe1667a2394b51e28b38162ff5889aca3245179d0e8aa153fa2c"
+      },
+      "meshes/floor.obj": {
+        "sha256": "5a37355d1a953914e2bb1cc5cdb40e14f19da460a43ada60521fee4cea929f8e",
+        "uv_scale": 3,
+        "output": "floor.ply",
+        "output_sha256": "275e76be3f941742863211ca87cffbf516a1e5297bf23d4537513d40547042cc"
+      },
+      "meshes/light.obj": {
+        "sha256": "84946056ec6cdae529ebdb5dcdf9ee42d2a871c20e45e24e56dcf82120d8dd16",
+        "output": "light.ply",
+        "output_sha256": "e639f707e67caa4526a6db80e04b064f989d69db4ed540fdbf97819e1d436c58"
+      },
+      "meshes/plane_1.obj": {
+        "sha256": "f8ddbdc46511ec81cf5de4a1902eade7d11ea15e2f6baaf7379442fc04506cdd",
+        "output": "plane_1.ply",
+        "output_sha256": "ecf06ecde0a6c41fd4d1f67b6b1f79ef94430584fb6d33c31244e6fbd6d5f501"
+      },
+      "meshes/plane_2.obj": {
+        "sha256": "3ed86dfbf5149554b92a0a21f31b19bd66764f7d69e6d6283470b3432ee94ea9",
+        "output": "plane_2.ply",
+        "output_sha256": "164802bf775076520d59414ca4f9ad850c88c3cb1635c33f65b2526043188027"
+      },
+      "meshes/planes_border.obj": {
+        "sha256": "adde760a7bd2edd015fc03691fa48432ce89ec51fe75e10f1d5ebe3c271e162b",
+        "output": "planes_border.ply",
+        "output_sha256": "617480fd6e749cc42c15696a0797f877ed877877acc2a0c59c4a83a96878677b"
+      },
+      "textures/README.md": {
+        "sha256": "250f52bef54c987590c56bfa37e35c21d4e6300c4ac37532d82342d5623dceb8",
+        "output": "wood-credit.md",
+        "output_sha256": "250f52bef54c987590c56bfa37e35c21d4e6300c4ac37532d82342d5623dceb8"
+      },
+      "textures/[2K]Wood30/Wood030_2K_Color.jpg": {
+        "sha256": "64f11bd04a4c7b69a9e8d8be6da777ec17ed9c89a42a84775277b03f7bfbce2c",
+        "output": "wood.jpg",
+        "output_sha256": "64f11bd04a4c7b69a9e8d8be6da777ec17ed9c89a42a84775277b03f7bfbce2c"
+      }
+    }
+  }
+}
