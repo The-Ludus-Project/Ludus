@@ -17,7 +17,7 @@ TEST_CASE("Camera distance selects complete terrain cuts without removing a shar
     constexpr usize LIMIT = 400000;
     Array<math::Vector3> positions;
     Array<uint32> indices;
-    REQUIRE(positions.TryResize(EDGE * EDGE) == true);
+    REQUIRE(positions.TryResize(static_cast<usize>(EDGE) * EDGE) == true);
     for (uint32 z = 0; z < EDGE; ++z)
     {
         for (uint32 x = 0; x < EDGE; ++x)

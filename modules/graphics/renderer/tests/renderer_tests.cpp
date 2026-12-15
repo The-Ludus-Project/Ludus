@@ -1591,8 +1591,8 @@ TEST_CASE("Terrain LOD follows camera motion on a retained snapshot", "[renderer
     Array<math::Vector3> positions;
     Array<math::Vector3> normals;
     Array<uint32> indices;
-    REQUIRE(positions.TryResize(EDGE * EDGE) == true);
-    REQUIRE(normals.TryResize(EDGE * EDGE) == true);
+    REQUIRE(positions.TryResize(static_cast<usize>(EDGE) * EDGE) == true);
+    REQUIRE(normals.TryResize(static_cast<usize>(EDGE) * EDGE) == true);
     for (uint32 z = 0; z < EDGE; ++z)
     {
         for (uint32 x = 0; x < EDGE; ++x)
