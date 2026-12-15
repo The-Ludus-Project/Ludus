@@ -210,6 +210,32 @@ names a material without a texture, return `PaletteMismatch`.
 T4 layers and paint, and rule-derived material weights, feed the same
 palettes and weights.
 
+### Trial cliff projection on scene meshes
+
+For steep mesh faces with stretched UVs, the authored raster profile can
+project a repeating colour and packed surface map along three world axes.
+This [trial](https://github.com/The-Ludus-Project/Ludus/issues/1775) uses
+`LitMaterialDescription` or the raster graph's `SceneShaderMaterial`.
+The static patch palettes above still blend albedo only.
+
+1. Use an opaque metallic-roughness material with repeat addressing on
+   both axes and a linear packed surface map. Leave the emission map empty.
+2. Set `CliffRepeatMetres` to the physical width of one texture tile.
+   Zero keeps the ordinary UV path. Positive values replace both the UV
+   set and its transform for colour and surface sampling.
+3. Give adjacent pages the same World frame. When subtracting a displacement
+   from render coordinates, add it to `CliffOriginWorld`. Reduce the accumulated
+   displacement modulo the repeat in high precision before uploading it.
+
+The shader weights projections by the fourth powers of the unperturbed
+shading normal components. It blends colour, roughness and metallic with
+those weights and combines the three Whiteout normals in World space.
+This costs six texture samples in place of two. It leaves geometry,
+collision and mesh LOD unchanged. A reference scene requesting these
+materials returns `Unsupported`. Set the repeat to zero to use mesh UVs
+on both paths. World authoring and saved material assets do not yet expose
+this trial.
+
 ## Limits and status
 
 | Limit | Value |

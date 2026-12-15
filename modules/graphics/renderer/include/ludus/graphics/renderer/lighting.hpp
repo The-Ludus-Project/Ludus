@@ -360,6 +360,13 @@ struct LitMaterialDescription final
     /// Select the water optical interface in a clustered deferred view with ShouldRenderRasterWater enabled.
     /// The raster pass consumes mesh normals and the current scene color and depth, with no material textures.
     bool IsRasterWater = false;
+    /// Opt-in authored raster cliff projection. Zero uses mesh UVs. A positive repeat in world metres
+    /// requires opaque metallic-roughness, repeat addressing and a packed surface map. The projection
+    /// replaces UV selection and transform for colour and surface. Emission maps are unsupported.
+    ludus::foundation::float32 CliffRepeatMetres = 0;
+    /// Persistent coordinate of the current World origin in metres. Update on rebase to anchor the
+    /// projected texture. Keep this offset small by reducing it modulo CliffRepeatMetres.
+    ludus::foundation::math::Vector3 CliffOriginWorld{};
 };
 /// Decoded linear surface-map parameters, with a unit positive-hemisphere tangent normal.
 struct SurfaceParameters final
