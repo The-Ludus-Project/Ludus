@@ -34,6 +34,9 @@ constexpr usize SEARCH_DIRECTION_COUNT = 16;
 /// The farthest a repaired spawn may drop to its floor, in metres, so it stays beside the authored place.
 constexpr float64 MAX_REPAIR_DROP_METRES = 4;
 
+/// Clearance above the highest visible surface from which FindWalkStart drops the player, in metres.
+constexpr float64 WALK_START_CLEARANCE_METRES = 1;
+
 /// The visible object straight below eyeWorld, when it is not already a Static Collider; empty otherwise.
 QString FindFloorObject(const RenderScene& scene, math::Vector3d eyeWorld)
 {
@@ -159,6 +162,59 @@ SpawnFooting CheckSpawnFooting(const RenderScene& scene, math::Vector3d eyeWorld
             return footing;
     }
     footing.HasClearEye = FindClearEye(walk, eyeWorld, footing.ClearEyeWorld, footing.ClearEyeDistanceMetres);
+    return footing;
+}
+SpawnFooting FindWalkStart(const RenderScene& scene, float64 xWorld, float64 zWorld)
+{
+    SpawnFooting footing;
+    gameplay::traversal::WalkingController walk;
+    footing.Collision = CookWorldWalk(scene, walk);
+    if (footing.Collision == StartStatus::NoGeometry)
+    {
+        footing.Problem = SpawnFootingProblem::NoColliders;
+        return footing;
+    }
+    if (footing.Collision != StartStatus::Ready)
+    {
+        footing.Problem = SpawnFootingProblem::CollisionUnavailable;
+        return footing;
+    }
+    math::Aabb3 boundsWorld;
+    if (scene.TryGetBounds({}, boundsWorld) == false || math::IsFinite(xWorld) == false ||
+        math::IsFinite(zWorld) == false)
+    {
+        footing.Problem = SpawnFootingProblem::NoFloor;
+        return footing;
+    }
+    // Above everything, the box is clear; the fall finds the highest walkable surface under the position.
+    const math::Vector3d aboveWorld{xWorld,
+                                    static_cast<float64>(boundsWorld.Max.Y) + WALK_START_CLEARANCE_METRES +
+                                        gameplay::traversal::WalkingBodyDimensions::DEFAULT_EYE_HEIGHT_METRES,
+                                    zWorld};
+    footing.Collision = walk.Place(aboveWorld);
+    if (footing.Collision != StartStatus::Ready)
+    {
+        footing.Problem = footing.Collision == StartStatus::SpawnObstructed ? SpawnFootingProblem::Obstructed
+                                                                            : SpawnFootingProblem::CollisionUnavailable;
+        return footing;
+    }
+    float64 drop = 0;
+    if (walk.FindFloorBelow(drop) == false)
+    {
+        footing.Problem = SpawnFootingProblem::NoFloor;
+        return footing;
+    }
+    const math::Vector3d landingWorld{aboveWorld.X, aboveWorld.Y - drop, aboveWorld.Z};
+    footing.Collision = walk.Place(landingWorld);
+    if (footing.Collision == StartStatus::Ready)
+    {
+        footing.HasClearEye = true;
+        footing.ClearEyeWorld = landingWorld;
+        return footing;
+    }
+    footing.HasClearEye = FindClearEye(walk, landingWorld, footing.ClearEyeWorld, footing.ClearEyeDistanceMetres);
+    footing.Problem = footing.HasClearEye == true ? SpawnFootingProblem::None : SpawnFootingProblem::Obstructed;
+    footing.Collision = footing.HasClearEye == true ? StartStatus::Ready : footing.Collision;
     return footing;
 }
 } // namespace ludus::editor

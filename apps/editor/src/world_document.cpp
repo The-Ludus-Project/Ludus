@@ -10,6 +10,7 @@
 #include "internal/world_coverage.h"
 #include "internal/world_demo_support.h"
 #include "internal/world_light_flicker.h"
+#include "internal/world_map.h"
 #include "internal/world_material_creation.h"
 #include "internal/world_probe_volume.h"
 #include "internal/world_renderable.h"
@@ -1078,6 +1079,7 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                                                      QStringLiteral("entities"),
                                                      QString(WORLD_EARTH_OBSERVER),
                                                      QString(WORLD_CLIMATE),
+                                                     QString(WORLD_MAP_AREAS),
                                                      QStringLiteral("ambience"),
                                                      QString(WORLD_SCATTER_GENERATION),
                                                      QString::fromLatin1(content::scene_format::WORLD_COOKED_LIGHTING)}
@@ -1089,6 +1091,7 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                                                      QStringLiteral("shared_coatings"),
                                                      QString(WORLD_EARTH_OBSERVER),
                                                      QString(WORLD_CLIMATE),
+                                                     QString(WORLD_MAP_AREAS),
                                                      QStringLiteral("ambience"),
                                                      QString(WORLD_SCATTER_GENERATION),
                                                      QString::fromLatin1(content::scene_format::WORLD_COOKED_LIGHTING)};
@@ -1166,6 +1169,23 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
             return Fail(error,
                         QStringLiteral("The World's saved scatter generation is invalid. Publish the room's scatter "
                                        "again from the Scatter tab to replace it."));
+        }
+    }
+    const QJsonValue mapAreas = candidate.value(WORLD_MAP_AREAS);
+    if (mapAreas.isUndefined() == false)
+    {
+        QList<WorldMapArea> areas;
+        QString areasError;
+        if (mIsBuiltInSchema == false)
+        {
+            return Fail(
+                error,
+                QStringLiteral("Map areas need the built-in World schema. Remove the mapAreas member or use the "
+                               "default World authoring contract."));
+        }
+        if (ReadWorldMapAreas(mapAreas, areas, areasError) == false)
+        {
+            return Fail(error, areasError);
         }
     }
     const QJsonValue climate = candidate.value(WORLD_CLIMATE);
@@ -2605,6 +2625,19 @@ bool WorldDocument::SetScatterGeneration(const QJsonValue& member, QString& outE
         candidate.insert(WORLD_SCATTER_GENERATION, member);
     }
     return commit(candidate, outError, "Edit Scatter");
+}
+bool WorldDocument::SetMapAreas(const QJsonValue& member, QString& outError, const char* commandName)
+{
+    QJsonObject candidate = Draft_;
+    if (member.isUndefined() == true)
+    {
+        candidate.remove(WORLD_MAP_AREAS);
+    }
+    else
+    {
+        candidate.insert(WORLD_MAP_AREAS, member);
+    }
+    return commit(candidate, outError, commandName);
 }
 bool WorldDocument::SetClimate(const QJsonValue& climate, QString& outError)
 {

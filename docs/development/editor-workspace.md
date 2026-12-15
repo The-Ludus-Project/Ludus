@@ -1764,7 +1764,9 @@ project schema; it is not automatically populated from Content Browser and does
 not prove that an asset exists or is loadable at runtime. A game's importer/binder
 must verify that separately. Asset kinds prevent choosing a sound for a mesh field.
 
-The world root has `schema` (the schema's stable ID) and `entities`. An entity has
+The world root has `schema` (the schema's stable ID) and `entities`. A default
+World may also have `mapAreas`, the named areas of
+[the World Map](#plan-a-world-on-the-map). An entity has
 `id`, `name` and `components`, an object keyed by component ID; each value is an
 object keyed by property ID. Every attached component supplies every declared
 property. Required components are present on every entity. An imported mesh may
@@ -2433,6 +2435,109 @@ both directions, and record for each run: task completion, turnarounds,
 reframing actions, unintended mode switches, and which controls the author
 found from the **Navigation help** hint. Test an explicit mode or pivot cue only
 if those runs show a recurring failure. These runs have not yet been recorded.
+
+### Plan a World on the map
+
+**Map**, in the World header beside the viewport menu, shows a scaled top-down
+plan of the open World beside the 3D viewport. The map is another view of the
+same World document, not a copy:
+
+- Selection is shared. Click a feature on the map to select it in the hierarchy,
+  the 3D viewport and Properties. Selecting in either of those highlights it on
+  the map.
+- Edits go through the World's one history. Undo and Redo work from either view.
+  **Save** writes map edits with the rest of the World.
+- The map keeps its own extent. Walking, framing in 3D and returning do not
+  change the map's centre, scale or selection.
+
+The plan is drawn with north (−Z) up and east (+X) to the right, in metres.
+World X and Z are used without a flip, so negative coordinates lie left of and
+above the origin. A compass, a scale bar of a round metric length, and a legend
+of layers and ground heights stay in the corners. The caption names the centre,
+the metres per pixel and the state of the ground summary.
+
+| Gesture | Action |
+| --- | --- |
+| Click | Select the feature or area under the pointer. When more than one lies there, a menu lists each by layer and name; choose one. Clicking empty ground clears the selection. |
+| Drag the selected feature | Move it across the plan as one **Move Entity on Map** edit. Its height and rotation stay unchanged. |
+| Drag elsewhere, or middle drag | Pan. |
+| Wheel, `+` / `-` | Zoom around the pointer or the centre, from 1 cm to 1 km per pixel. |
+| Arrow keys | Pan by a quarter of the view. |
+| `Home`, **Frame All** | Fit every feature and area. |
+| `F` | Fit the selection. |
+| `Escape` | Cancel a drag, then leave **Outline Area**, then clear the selection. |
+| Right-click | **Walk Here**, **Show in 3D**, **Frame All**, and **Rename Area…** or **Delete Area** on an area. |
+
+**Layers** turns the Ground, Terrain, Objects, Lights, Players, Other and Areas
+layers on and off. Hidden layers are skipped by picking as well as drawing.
+The Areas layer also hides area outlines in the 3D viewport. The other layers
+change only the map: the 3D viewport keeps drawing what Hide and Show leave in
+the World. Entities hidden with **Hide** stay on the map, dashed and translucent,
+so they can still be picked.
+
+**Outline Area** drags a named rectangle on the plan. Each area is an undoable
+**Add Map Area** edit with a stable UUID, saved in the World's root `mapAreas`
+array as `{"id", "name", "minimumX", "minimumZ", "maximumX", "maximumZ"}` in
+metres. A World
+holds at most 256 areas, each name 1–128 UTF-8 bytes, each edge finite within
+±1,000 km and each side at least 10 cm. Opening a World with an invalid area
+names the record and what to change. Rename and Delete are their own undoable
+edits. Areas need a default World; a project-schema World refuses them and
+explains why. Areas are outlined in the 3D viewport too. **Show in 3D** on the
+map toolbar frames the visible plan extent in the 3D viewport; on an area's
+right-click menu it frames that area. The scene's height range sets the vertical
+framing.
+
+The Ground layer samples built-in Terrain heights over the visible extent only,
+on a worker thread, at most 256 × 256 samples, one per 3 map pixels. Its work
+therefore follows the map's size, not the World's extent or resolution. A pan,
+zoom, resize or edit cancels a running summary. A result that finishes after a
+newer request is discarded. The last summary stays drawn at its own extent until
+its replacement is ready:
+
+- Places without terrain are hatched and listed as **No terrain** in the legend.
+  A surface at height 0 is coloured as a height, not hatched.
+- A summary made before the latest edit has a dashed warning border and the
+  caption reads stale until the new one arrives.
+- The browser editor has no worker threads and computes the summary on the GUI
+  thread, with the same bounds.
+
+The summary shows terrain heights only; it does not certify that a place is
+walkable.
+
+**Walk Here** starts **Explore as Player** at the chosen plan point with the
+World's First Person Player's camera and speed. The player stands on the highest
+Static Collider surface below the point, found by dropping the player's collision
+box from above the scene. If the point is blocked, the walk starts at the nearest
+clear standing place within a few metres. The spawn is not edited: Play still
+starts at the authored First Person Player. **Escape** returns the 3D viewport to
+its editor camera. Walk Here explains each refusal in the map's status line and
+names the repair:
+
+- the World has no First Person Player;
+- the viewport is paused or has not yet published Static Collider changes;
+- nothing has Static Collider;
+- nothing walkable lies below the point;
+- no clear standing place lies nearby.
+
+Map actions that are refused report the reason in the map's status line, as
+well as in the editor status bar. Refusals include applying or resetting pending
+Properties edits, waiting for preparation, or selecting a single object. The
+map needs Properties for none of its operations.
+
+Limits of this version:
+
+- Imported meshes placed in a parent's frame move only with the 3D viewport's
+  Move tool, which applies the parent's rotation. The map names that tool when
+  it refuses.
+- Footprints of imported meshes come from the presented viewport scene, so they
+  follow an edit once the viewport publishes it.
+- Streaming cells and their residency are not shown. The cell inspector
+  ([#3457](https://github.com/The-Ludus-Project/Ludus/issues/3457)) owns them.
+  Per-mode editing tools belong to
+  [#3473](https://github.com/The-Ludus-Project/Ludus/issues/3473).
+
+The design is [Map and landforms](../architecture/world-building.md#map-and-landforms).
 
 ### Audience tasks and acceptance cases
 

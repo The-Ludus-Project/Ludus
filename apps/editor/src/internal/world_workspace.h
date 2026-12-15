@@ -13,11 +13,14 @@
 #include "internal/world_coverage.h"
 #include "internal/world_document.h"
 #include "internal/world_lighting_coverage.h"
+#include "internal/world_map.h"
 
 #include <QHash>
 #include <QJsonArray>
 #include <QMap>
+#include <QPointF>
 #include <QPointer>
+#include <QRectF>
 #include <QStringList>
 #include <QTimer>
 #include <QWidget>
@@ -70,6 +73,8 @@ class WorldMaterialsPanel;
 class WorldEnvironmentPanel;
 class WorldDemoScatterTab;
 class WorldTerrainPanel;
+class WorldMapPanel;
+class FlowLayout;
 struct WorldLightChange;
 struct WorldLightRow;
 enum class PlacementValidationResult : foundation::uint8;
@@ -293,6 +298,43 @@ public:
     {
         return mIsChromeVisible;
     }
+    /// The World Map panel (WB01, internal/world_map_view.h); it lives as long as this workspace.
+    [[nodiscard]] WorldMapPanel& GetMapPanel() noexcept;
+    /// Show or hide the World Map beside the viewport. The map keeps its extent, layers and tool while hidden; the
+    /// 3D viewport keeps its camera.
+    void SetMapVisible(bool isVisible);
+    [[nodiscard]] bool IsMapVisible() const noexcept;
+    /// ID of the selected named map area of the open World; empty when none is selected.
+    [[nodiscard]] LUDUS_INLINE const QString& GetSelectedMapArea() const noexcept
+    {
+        return mSelectedMapArea;
+    }
+    /// Select a named map area, as a map click does; the entity selection is kept. False for an unknown ID.
+    [[nodiscard]] bool SelectMapArea(const QString& id);
+    /// @brief Move a selected entity across the plan as one undoable "Move Entity on Map" edit, keeping its height,
+    ///        rotation and scale.
+    /// @param key Entity key; it must be the single selection and placed in World space (no scene parent).
+    /// @param deltaPlan Metres along World X and World Z.
+    /// @return False, with the reason in the map's status line, when the edit is refused; the World is then unchanged.
+    [[nodiscard]] bool MoveEntityOnMap(const QString& key, QPointF deltaPlan);
+    /// @brief Add a named area with these plan bounds (metres; x is World X, y is World Z) as one undoable
+    ///        "Add Map Area" edit, and select it.
+    /// @param outId The new area's ID; set only on success.
+    /// @return False, with the reason in the map's status line, when the edit is refused; the World is then unchanged.
+    [[nodiscard]] bool AddMapArea(const QRectF& boundsPlan, QString& outId);
+    /// Rename a named area as one undoable "Rename Map Area" edit; false leaves the World unchanged.
+    [[nodiscard]] bool RenameMapArea(const QString& id, const QString& name);
+    /// Delete a named area as one undoable "Delete Map Area" edit; false leaves the World unchanged.
+    [[nodiscard]] bool DeleteMapArea(const QString& id);
+    /// @brief Explore as Player from the walkable place nearest a plan point, for a ground-level inspection.
+    ///
+    /// Uses the selected First Person Player, or the World's first one, for speed and heading, placed temporarily
+    /// on the highest walkable Static Collider surface at the point (FindWalkStart). No spawn or other World data
+    /// changes; Escape returns to the 3D view's previous camera and the map keeps its extent and selection.
+    /// @return False, with the reason and its repair in the map's status line, when the walk cannot start.
+    [[nodiscard]] bool WalkFromMap(QPointF positionPlan);
+    /// Frame a plan extent in the 3D viewport's editor camera, over the presented scene's heights.
+    void ShowPlanIn3D(const QRectF& boundsPlan);
     /// Replace the entropy source that mints World, entity and scene-level IDs,
     /// including the embedded 3D level workspace's. Production keeps
     /// platform::GetSystemEntropySource(); tests inject a controlled or failing source.
@@ -402,6 +444,14 @@ private:
     void updateTerrainCookedPages();
     QString mTerrainPython;
     WorldTerrainPanel* mTerrainPanelOrNull = nullptr;
+    /// The World Map beside the viewport and its header toggle; created by initializeWorldMap.
+    WorldMapPanel* mMapPanelOrNull = nullptr;
+    QToolButton* mMapToggleOrNull = nullptr;
+    QString mSelectedMapArea;
+    /// CollectWorldMapSceneFootprints of the presented scene, refreshed when that scene's storage changes.
+    QHash<QString, QRectF> mMapSceneFootprints;
+    const void* mMapSceneStorageOrNull = nullptr;
+    qsizetype mMapSceneObjectCount = -1;
     /// Refresh the light list from the World and the presented scene.
     void renderLights();
     /// Show the Scatter tab for a World-demo World and give it the open room and its sibling rooms.
@@ -513,6 +563,9 @@ private:
     void commitViewportPlacement(const QString& id, const QJsonObject& placement);
     /// Undo history name for a viewport placement, from the active gizmo tool ("Move Entity", ...).
     [[nodiscard]] const char* getPlacementEditName() const;
+    /// Undo name of the placement commitViewportPlacement is applying for another surface, such as the World Map;
+    /// null names it after the viewport's gizmo tool.
+    const char* mPlacementEditNameOrNull = nullptr;
     [[nodiscard]] QJsonObject findEditableProbeVolume(const QString& id) const;
     void commitProbeVolumeEdit(const QJsonObject& entity, const QJsonObject& components);
     void commitProbeSpacing(const QString& id, foundation::float64 spacingMetres);
@@ -537,6 +590,22 @@ private:
     /// Store the scene viewport's current perspective view as the level start view (one undo step).
     void saveStartView();
     void Changed(const QString& message = {});
+    /// Build the World Map panel in the splitter and its toggle in the header row.
+    void initializeWorldMap(QSplitter& inoutSplitter, FlowLayout& inoutHeader);
+    /// The map's visibility, extent, hidden layers and selected area for the editor session.
+    [[nodiscard]] QJsonObject getMapSession() const;
+    /// Restore getMapSession's state; unknown layers, invalid extents and areas no longer in the World are ignored.
+    void restoreMapSession(const QJsonObject& state);
+    /// Give the map the current features, areas, revision, selection and edit permission, and the 3D viewports the
+    /// area outlines.
+    void updateWorldMap();
+    /// Show a map action's outcome in the map's status line and the window's status bar.
+    void reportMapAction(const QString& message, bool isFailure);
+    /// Whether the map may request edits now; outError says why not.
+    [[nodiscard]] bool canEditFromMap(QString& outError) const;
+    /// Commit a new map area list as one undoable edit; false reports the reason.
+    [[nodiscard]] bool
+    commitMapAreas(const QList<WorldMapArea>& areas, const char* commandName, const QString& message);
     void markInspectorPending(bool shouldPreview = true);
     void PreviewDraft();
     [[nodiscard]] bool readDraft(WorldDocument& inoutDocument,
