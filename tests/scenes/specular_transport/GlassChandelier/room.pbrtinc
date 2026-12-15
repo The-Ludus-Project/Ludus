@@ -1,0 +1,30 @@
+AttributeBegin
+Material "conductor" "rgb reflectance" [1 0.766 0.336] "float roughness" [0.1] "bool remaproughness" [false]
+Shape "plymesh" "string filename" ["metal_part.ply"]
+Shape "plymesh" "string filename" ["external_metal_part.ply"]
+AttributeEnd
+AttributeBegin
+Material "diffuse" "rgb reflectance" [0.5 0.5 0.5]
+AreaLightSource "diffuse" "rgb L" [382.5 370.5 345] "bool twosided" [false]
+Shape "plymesh" "string filename" ["emitters.ply"]
+AttributeEnd
+AttributeBegin
+Material "diffuse" "rgb reflectance" [0.74 0.74 0.74]
+Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.28117164 -0.38608476 0.39980548 0.27605078 -0.38608476 0.39980548 0.27605078 -0.38608476 -0.16386809 -0.27794598 -0.38608476 -0.16386809]
+AttributeEnd
+AttributeBegin
+Material "diffuse" "rgb reflectance" [0.74 0.74 0.74]
+Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.28439729 0.16710562 0.39980548 -0.28439729 0.16710562 -0.16386809 0.27605078 0.16710562 -0.16386809 0.27605078 0.16710562 0.39980548]
+AttributeEnd
+AttributeBegin
+Material "diffuse" "rgb reflectance" [0.74 0.74 0.74]
+Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.27794598 -0.38608476 -0.16386809 0.27605078 -0.38608476 -0.16386809 0.27605078 0.16710562 -0.16386809 -0.28439729 0.16710562 -0.16386809]
+AttributeEnd
+AttributeBegin
+Material "diffuse" "rgb reflectance" [0.63 0.065 0.05]
+Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-0.28117164 -0.38608476 0.39980548 -0.27794598 -0.38608476 -0.16386809 -0.28439729 0.16710562 -0.16386809 -0.28439729 0.16710562 0.39980548]
+AttributeEnd
+AttributeBegin
+Material "diffuse" "rgb reflectance" [0.14 0.45 0.09]
+Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [0.27605078 -0.38608476 -0.16386809 0.27605078 -0.38608476 0.39980548 0.27605078 0.16710562 0.39980548 0.27605078 0.16710562 -0.16386809]
+AttributeEnd

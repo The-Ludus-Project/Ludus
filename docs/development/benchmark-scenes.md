@@ -1016,6 +1016,41 @@ in both directions, and the colored control's median reduction exceeded
 both black-coated layouts. This run leaves the shortcut's GPU speedup
 unresolved on this target.
 
+## Glass Chandelier in a Cornell box
+
+In the World tab choose **Import scene…** and open a file under
+`tests/scenes/specular_transport/GlassChandelier/`. Both versions ship with
+the checkout. Keep the PLY files and `room.pbrtinc` beside the entry files.
+
+| File | What to measure |
+| --- | --- |
+| `direct.pbrt` | Start here for direct lighting. Twelve exposed bulbs share one mesh. The gold frame occludes parts of it. |
+| `scene-v4.pbrt` | The same fixture with the original rough glass. Paths through glass add substantial variance. |
+
+The adapted [Glass Chandelier scene from Yaoyi Bai](https://github.com/VElysianP/mitsuba_scenes/tree/6665a094e38eb2ba46765ee7b0bde8e39ab728cd/glassChandelier_livingroom)
+uses the Cornell-box setup from the collection for [Zhu et al., *Neural Complex Luminaires*](https://doi.org/10.1145/3450626.3459798).
+The exposed-bulb version is a Ludus control. See `NOTES.txt` in that folder for
+source terms, the camera conversion and material approximations.
+
+Expect a red wall on the left, green on the right and a hanging fixture above
+the centre. One enabled mesh light covers 6,528 triangles. The opaque raster
+viewport shows dark glass. Use **Reference** with a 4:3 frame to see transmitted
+light. Keep exposure fixed and compare linear captures within each version.
+The analytic panel sampler in `SliceSamplingLuminaire` cannot target a mesh directly.
+
+To reproduce the Editor checks, set `B` to the native build directory.
+The test imports both versions in fresh projects, checks presentation and
+resize, and checks the walls and frame mean at 128 × 96, depth 8, seed 1.
+It writes viewport PNGs, reference PNGs and linear LUHDR files when given
+an output prefix. Set `LUDUS_CHANDELIER_LONG=1` for 1,024 samples per pixel
+instead of 64.
+
+```bash
+export QT_QPA_PLATFORM=offscreen
+LUDUS_CHANDELIER_OUTPUT="$B/cpu" "$B/apps/editor/ludus_editor_tests" '[.glass-chandelier]'
+LUDUS_CHANDELIER_OUTPUT="$B/gpu" LUDUS_CHANDELIER_GPU=1 "$B/apps/editor/ludus_editor_tests" '[.glass-chandelier]'
+```
+
 ## Import Rough Flower and the double-refractive slab
 
 In **World → Import scene…**, select a file below under
@@ -1039,7 +1074,7 @@ The mesh fixture needs a transport integrator. The analytic panel graph
 cannot sample it directly. Compare methods with identical converted inputs,
 depth and filtering. The SMS paper's path filter is separate from its scene.
 
-To verify the checked-in files and all three imports offline, use Python 3.10+
+To verify the checked-in files and all five imports offline, use Python 3.10+
 and a built `ludus-cook`. The optional second command recreates the assets from
 pinned upstream sources in a new output directory and checks their SHA-256
 digests. Omit `--download` to reuse a populated cache offline.

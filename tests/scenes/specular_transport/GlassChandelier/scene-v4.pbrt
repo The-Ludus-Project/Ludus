@@ -1,0 +1,12 @@
+# Adapted from Yaoyi Bai's Glass Chandelier. See NOTES.txt.
+LookAt 0 0.27608476 1.02  0 0.27608476 0  0 1 0
+Camera "perspective" "float fov" [46.8264489]
+Film "rgb" "integer xresolution" [1280] "integer yresolution" [960]
+WorldBegin
+Translate 0 0.38608476 0
+Include "room.pbrtinc"
+AttributeBegin
+Material "dielectric" "float eta" [1.35] "float roughness" [0.3] "bool remaproughness" [false]
+Shape "plymesh" "string filename" ["glass_part.ply"]
+AttributeEnd
+WorldEnd
