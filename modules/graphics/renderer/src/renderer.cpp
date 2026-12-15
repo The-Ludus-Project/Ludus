@@ -5436,6 +5436,26 @@ Status Renderer::createLitMaterial(MaterialProgram program,
     {
         return Status::InvalidDescription;
     }
+    if (math::IsFinite(description.CliffRepeatMetres) == false || description.CliffRepeatMetres < 0 ||
+        math::IsFinite(description.CliffOriginWorld) == false)
+    {
+        return Status::InvalidDescription;
+    }
+    if (description.CliffRepeatMetres > 0)
+    {
+        if (math::IsFinite(1 / description.CliffRepeatMetres) == false || rhi::IsNull(description.SurfaceMap) == true ||
+            description.Surface.Sampler.U != rhi::RasterAddress::Repeat ||
+            description.Surface.Sampler.V != rhi::RasterAddress::Repeat)
+        {
+            return Status::InvalidDescription;
+        }
+        if (p->HasAuthoredProfile == false || description.Surface.Alpha != MaterialAlpha::Opaque ||
+            description.Scattering.Model != content::scene_format::MaterialModel::MetallicRoughness ||
+            description.IsRasterWater == true || rhi::IsNull(description.EmissionMap) == false)
+        {
+            return Status::Unsupported;
+        }
+    }
     if (description.MaterialUvSet > 1 ||
         (description.MaterialUvSet != 0 && description.AreAuthoredInputsEnabled == false) ||
         (description.AreAuthoredInputsEnabled == true && p->HasAuthoredProfile == false) ||
@@ -5703,6 +5723,12 @@ Status Renderer::createLitMaterial(MaterialProgram program,
         // changing the authored parameter ABI of existing packages (positive X selects a hair card).
         parameters.HairStrand = {-eye.CorneaIndex, eye.IrisRadius, eye.LimbusRadius, eye.IrisDepth};
         parameters.HairHighlights.X = eye.Wetness;
+    }
+    else if (description.CliffRepeatMetres > 0)
+    {
+        // This authored payload is mutually exclusive with hair and eye shading. W is zero for both.
+        const math::Vector3 originWorld = description.CliffOriginWorld;
+        parameters.HairHighlights = {originWorld.X, originWorld.Y, originWorld.Z, 1 / description.CliffRepeatMetres};
     }
     if (description.Scattering.Model == content::scene_format::MaterialModel::CoatedDiffuse &&
         description.Surface.Alpha == MaterialAlpha::Opaque)

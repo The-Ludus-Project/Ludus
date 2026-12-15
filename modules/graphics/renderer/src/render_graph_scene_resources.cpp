@@ -1666,6 +1666,8 @@ Status ForwardSceneResources::Prepare(const RenderGraphSceneDescription& scene,
             description.Roughness = material.Roughness;
             description.Scattering = material.Scattering;
             description.IsRasterWater = material.IsRasterWater;
+            description.CliffRepeatMetres = material.CliffRepeatMetres;
+            description.CliffOriginWorld = material.CliffOriginWorld;
             description.Program = material.Program;
             description.NormalScale = material.NormalScale;
             description.Emission = material.Emission;
