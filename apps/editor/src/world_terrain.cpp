@@ -390,19 +390,21 @@ void RelaxTerrainSlope(const TerrainStroke& stroke, uint32 columns, QList<math::
             change[second] += signedTransfer;
         }
     };
+    // qsizetype is 32-bit on WebAssembly, where comparing it with uint32 is a sign-compare error.
+    const qsizetype columnCount = static_cast<qsizetype>(columns);
     for (qsizetype i = 0; i < inoutPositions.size(); ++i)
     {
         if (weights[i] == 0)
         {
             continue;
         }
-        if (i % columns != 0)
+        if (i % columnCount != 0)
         {
             exchange(i, i - 1, inoutPositions[i].X - inoutPositions[i - 1].X);
         }
-        if (i >= columns)
+        if (i >= columnCount)
         {
-            exchange(i, i - columns, inoutPositions[i].Z - inoutPositions[i - columns].Z);
+            exchange(i, i - columnCount, inoutPositions[i].Z - inoutPositions[i - columnCount].Z);
         }
     }
     for (qsizetype i = 0; i < inoutPositions.size(); ++i)
