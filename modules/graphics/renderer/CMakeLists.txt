@@ -409,6 +409,7 @@ if(LUDUS_BUILD_TESTS)
         tests/reference_light_sampling_tests.cpp
         tests/raster_mesh_lights_tests.cpp
         tests/terrain_normals_tests.cpp
+        tests/mesh_ranges_tests.cpp
         tests/raster_mesh_light_grid_tests.cpp
         tests/raster_mesh_light_shadows_tests.cpp
         tests/reference_bvh_tests.cpp
