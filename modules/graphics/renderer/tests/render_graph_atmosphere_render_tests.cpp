@@ -498,6 +498,21 @@ TEST_CASE("Perspective atmosphere horizon stays aligned through small pitch chan
     }
 }
 
+TEST_CASE("Atmosphere and clouds accept a perspective-flagged view with an affine WorldToClip",
+          "[render-graph][atmosphere][gpu][horizon]")
+{
+    // The default ViewDescription has an identity WorldToClip without OrthographicCamera. Its clip W does not
+    // depend on position, so the sky rays come from the full clip-to-eye inverse (installed-SDK consumer).
+    CloudBackdropScene scene;
+    renderer::ViewDescription& camera = scene.GetCamera();
+    camera.WorldToClip = math::Matrix4::Identity();
+    camera.OrthographicCamera = false;
+    renderer::CloudLayerDescription clouds;
+    clouds.IsEnabled = true;
+    scene.Prepare(clouds);
+    scene.Prepare({});
+}
+
 TEST_CASE("Orbital limb single scattering matches independent Earth shell quadrature",
           "[render-graph][atmosphere][gpu][reference-compute][orbital-limb]")
 {
