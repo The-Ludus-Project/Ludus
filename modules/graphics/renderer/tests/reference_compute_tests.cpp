@@ -11800,13 +11800,15 @@ TEST_CASE("Rayleigh medium scattering matches its analytic phase function in RGB
     const rr::ReferenceMediumDescription medium = MakePolarizedSlab(corners, rr::ReferenceMediumPhase::Rayleigh);
     rr::ReferenceCaptureDescription capture = MakeMediumCapture();
     capture.MediumOrNull = &medium;
+    // The captures after the loop reuse the last light, so it outlives the loop.
+    rr::DirectLight light;
+    capture.Lights = &light;
+    capture.LightCount = 1;
     for (const float64 angle : {math::kPi / 6, math::kPi / 3})
     {
         CAPTURE(angle);
-        const rr::DirectLight light =
+        light =
             MakeScatteringLight({static_cast<float32>(math::Sin(angle)), 0, static_cast<float32>(math::Cos(angle))});
-        capture.Lights = &light;
-        capture.LightCount = 1;
         const float64 mu = -math::Cos(angle);
         CheckSingleScattering(devices, capture, [&](float64, float64, usize channel) {
             return Widen(SCATTERING_LIGHT_INTENSITY) * GetChannel(SCATTERING_COEFFICIENT, channel) *
