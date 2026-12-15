@@ -29,6 +29,7 @@
 #include "internal/environment_data.h"
 #include "internal/gpu_preview_data.h"
 #include "internal/ltc_table_data.h"
+#include "internal/mesh_ranges.h"
 #include "internal/probe_volume.h"
 #include "internal/raster_mesh_light_shadows.h"
 #include "internal/reference_data.h"
@@ -98,7 +99,7 @@ using internal::Access;
 constexpr usize NO_MATERIAL = ~usize{0}, NO_SHADOW = ~usize{0};
 /// Most shadow faces, each a raster pass, drawn in one frame.
 constexpr uint32 MAX_MESH_LIGHT_SHADOW_FACES_PER_FRAME = 64;
-constexpr uint64 TRIANGLE_INDEX_COUNT = 3;
+constexpr uint64 TRIANGLE_INDEX_COUNT = internal::CORNERS_PER_TRIANGLE;
 /// Rows of an instance's mesh-to-clip transform, and of its mesh-to-world affine rows.
 constexpr usize CLIP_ROW_COUNT = 4;
 constexpr usize WORLD_ROW_COUNT = 3;
@@ -629,6 +630,7 @@ struct Renderer::State final
         rhi::BufferHandle Vertices{}, Indices{};
         uint32 VertexCount = 0, IndexCount = 0, References = 0;
         bool HasNormals = false;
+        Array<math::Aabb3> Blocks;
         internal::TerrainLevels Levels;
         math::Aabb3 Bounds;
     };
@@ -669,6 +671,8 @@ struct Renderer::State final
         bool ShouldRenderWater = false;
         bool ShouldRenderGlass = false;
         Array<Packet> Packets;
+        internal::VisibleRanges VisibleBlocks;
+        usize RangePacket = 0;
     };
     struct PresentationRecord final : SlotIdentity
     {
@@ -1163,6 +1167,8 @@ struct Renderer::State final
                 Reference->CpuBytes -= mesh.Reference->CpuBytes;
             }
             mesh.Reference.Reset();
+            HostBytes -= mesh.Blocks.GetCapacity() * sizeof(math::Aabb3);
+            mesh.Blocks = {};
             Retire(mesh);
         }
     }
@@ -2395,6 +2401,27 @@ Status Renderer::drawView(PreparedView handle, const rhi::RasterPassDescription&
                                    : program.GBufferPipelines[depthPipeline];
                 }
                 bindings = material.Bindings;
+            }
+            if (isGBuffer == true && i == view.RangePacket && view.VisibleBlocks.Count != 0)
+            {
+                for (usize range = 0; range < view.VisibleBlocks.Count; ++range)
+                {
+                    const internal::IndexRange span = view.VisibleBlocks.Ranges[range];
+                    status = rhi::DrawIndexed(s.Device,
+                                              {pipeline,
+                                               bindings,
+                                               slices,
+                                               mesh.Indices,
+                                               span.First * sizeof(uint32),
+                                               span.End - span.First,
+                                               mesh.VertexCount,
+                                               packet.Count});
+                    if (status != Status::Ready)
+                    {
+                        return status;
+                    }
+                }
+                continue;
             }
             status = rhi::DrawIndexed(s.Device,
                                       {pipeline,
@@ -4177,6 +4204,15 @@ Status Renderer::CreateMesh(const MeshDescription& description, Mesh& output) no
     mesh.References = 0;
     mesh.VertexCount = static_cast<uint32>(hasVisibilityInputs == true ? input.IndexCount : vertices.GetSize());
     mesh.IndexCount = static_cast<uint32>(input.IndexCount);
+    if (hasVisibilityInputs == false && input.Normals != nullptr)
+    {
+        internal::BuildBlockBounds(input.Positions,
+                                   input.Indices,
+                                   input.IndexCount,
+                                   { .AvailableBytes = mState->Capacities.HostBytes - mState->HostBytes },
+                                   mesh.Blocks);
+        mState->HostBytes += mesh.Blocks.GetCapacity() * sizeof(math::Aabb3);
+    }
     mesh.Levels = levels;
     mesh.Bounds = bounds;
     mesh.HasNormals = input.Normals != nullptr;
@@ -4903,6 +4939,46 @@ Status Renderer::PrepareView(Snapshot handle,
         {
             view.Packets[view.DrawCount++] =
                 {candidate.MeshSlot, i, 1, item.Pass, candidate.MaterialSlot, candidate.UniformSlot, candidate.Terrain};
+        }
+    }
+    // Limit per-view work to the largest individually drawn opaque mesh. A
+    // shared instance packet has multiple transforms. Block bounds describe
+    // only the original indices, so preserve camera-selected terrain cuts.
+    view.VisibleBlocks.Count = 0;
+    if (description.Reference == false && description.ShadowCasters == false)
+    {
+        usize largest = 0;
+        for (usize i = 0; i < view.DrawCount; ++i)
+        {
+            const State::Packet& packet = view.Packets[i];
+            const State::MeshRecord& mesh = mState->MeshRecords[packet.MeshSlot];
+            if (packet.Count == 1 && packet.Terrain.Count == 0 && packet.Pass == Layer::Opaque &&
+                packet.MaterialSlot != NO_MATERIAL && mState->Materials[packet.MaterialSlot].Clustered == true &&
+                mState->Materials[packet.MaterialSlot].Alpha == MaterialAlpha::Opaque &&
+                mesh.Blocks.GetSize() > largest)
+            {
+                largest = mesh.Blocks.GetSize();
+                view.RangePacket = i;
+            }
+        }
+        if (largest > 0)
+        {
+            const State::Packet& packet = view.Packets[view.RangePacket];
+            const State::MeshRecord& mesh = mState->MeshRecords[packet.MeshSlot];
+            const SceneItem& item = snapshot->Items[candidates[packet.First].Item].Input;
+            // Only spend packets saved by object culling and instancing. Keep
+            // the original packet for shadows, reference and non-G-buffer draws.
+            internal::FindVisibleRanges(mesh.Blocks,
+                                        mesh.IndexCount,
+                                        item.Transform,
+                                        frustum,
+                                        description.CullMargin,
+                                        { .MaximumDraws = snapshot->Count - view.DrawCount + 1 },
+                                        view.VisibleBlocks);
+            if (internal::ShouldSplitDraw(view.VisibleBlocks, mesh.IndexCount) == false)
+            {
+                view.VisibleBlocks.Count = 0;
+            }
         }
     }
     status = Status::Ready;
