@@ -46,9 +46,9 @@ float32x3 BuildPairwiseGiCells(in SceneContext scene, in RayLaunch launch, inout
         uint32 pixel = GetReuseCellPixel(launch, slot);
         uint32x4 record = LoadGiPairwiseCell(resources.SpatialReservoirs.Words, launch, pixel);
         StoreGiPairwiseCell(resources.SpatialReservoirs.Words,
-            launch,
-            pixel,
-            uint32x4(record.xy, confidenceSum, inoutQueries.HasFailed == true ? asuint(-1.0) : asuint(prefix)));
+                            launch,
+                            pixel,
+                            uint32x4(record.xy, confidenceSum, inoutQueries.HasFailed == true ? asuint(-1.0) : asuint(prefix)));
     }
     return float32x3(0);
 }

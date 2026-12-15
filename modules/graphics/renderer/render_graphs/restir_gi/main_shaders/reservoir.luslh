@@ -202,8 +202,8 @@ void StoreSampleRecord(in RWStructuredBuffer<uint32x4> inputWords, in uint32 pix
         inputWords[address] = uint32x4(SCENE_INVALID_INDEX, record.FailureReason, 0, SAMPLE_FAILED_WORD);
     else
         inputWords[address] = uint32x4(hasSample == true ? record.Sample.TriangleIndex : SCENE_INVALID_INDEX,
-                                         asuint(record.Sample.Barycentric),
-                                         hasSample == true ? asuint(record.SourcePdf) : 0);
+                                       asuint(record.Sample.Barycentric),
+                                       hasSample == true ? asuint(record.SourcePdf) : 0);
     inputWords[address + 1] = uint32x4(asuint(record.Sample.RadianceOut), record.SampleIndex);
 }
 
