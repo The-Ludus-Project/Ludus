@@ -90,6 +90,18 @@ class PresentationTiming(unittest.TestCase):
         self.assertEqual(report["gpu"], {"samples": 0})
         self.assertEqual(report["drawCounts"], {17: 1})
 
+    def test_metal_memory_and_display_are_independent_of_render_extent(self):
+        events = ["M5 display 1 1 1 1000000 0 0", "M5 display 1 1 2 11000000 0 0", "M5 gpu 1 1 1 500 17 0"]
+        self.assertNotIn("memoryBytes", summarize(events, 30))
+        events += ["LudusM2 event=screen window=1 swapchain=0 first=2420 second=1668 third=200 fourth=1",
+                   "LudusM2 event=memory window=1 swapchain=0 first=100 second=120 third=40 fourth=20",
+                   "LudusM2 event=memory window=1 swapchain=0 first=90 second=130 third=50 fourth=15"]
+        report = summarize(events, 30)
+        self.assertEqual(report["memoryBytes"], {"samples": 2, "initialResident": 100, "finalResident": 90,
+                                               "peakResident": 130, "maxFootprint": 50, "maxMetalAllocated": 20})
+        self.assertEqual(report["screens"][0]["nativeWidth"], 2420)
+        self.assertTrue(report["screens"][0]["lowPower"])
+
     def test_metal_missing_samples_and_new_generation(self):
         events = ["M5 display 1 1 1 1000000 0 0", "M5 display 1 1 2 11000000 0 0",
                   "M5 gpu 1 1 1 0 3 0", "M5 gpu 1 1 2 500000 3 0", "M5 cpu 1 0 0 2000 2 4"]

@@ -11,6 +11,7 @@ from ludus_tools import project_setup as setup
 from ludus_tools.cmake_setup import inspect_project_setup
 from ludus_tools.errors import ToolingError
 from ludus_tools.identity import load_prefix_manifest
+from mobile_probe import ndk_prebuilt
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -35,6 +36,10 @@ def profile_inputs(root, profile, sdk, configured):
             raise ValueError("Missing Android SDK. Run ./init.sh --cli --android-only.")
         ndk = android / "ndk" / pins["ndk"]
         variables["LUDUS_ANDROID_NDK"] = str(ndk)
+        prebuilt = ndk_prebuilt(ndk)
+        if prebuilt is None:
+            raise ValueError(f"Missing NDK tools under {ndk}. Run ./init.sh --cli --android-only.")
+        configured["glslc"] = setup.executable(ndk / "shader-tools" / prebuilt.name / "glslc")
         configured["ndk"] = ndk / "source.properties"
         configured["linker"] = setup.executable(tools / "bin/ld.lld")
     else:
@@ -42,6 +47,13 @@ def profile_inputs(root, profile, sdk, configured):
         sdk_path = subprocess.check_output(["xcrun", "--sdk", variables["LUDUS_IOS_SDK"], "--show-sdk-path"],
                                            text=True).strip()
         configured["sdk"] = Path(sdk_path) / "SDKSettings.json"
+        for name in ("metal", "metallib"):
+            try:
+                path = subprocess.check_output(["xcrun", "--sdk", variables["LUDUS_IOS_SDK"], "--find", name],
+                                               text=True).strip()
+            except subprocess.CalledProcessError as error:
+                raise ValueError(f"Missing {name}. Install the Metal Toolchain in Xcode Settings > Components.") from error
+            configured[name] = setup.executable(Path(path))
     return {profile: {"toolchainFile": str(toolchain), "generator": "Ninja", "cacheVariables": variables}}
 
 

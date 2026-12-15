@@ -7,6 +7,8 @@
 #if LUDUS_MOBILE_PLAYABLE
 #    include "../play_session.hpp"
 #    import <AVFoundation/AVFoundation.h>
+#    import <Metal/Metal.h>
+#    include <mach/mach.h>
 #    include <string_view>
 #endif
 
@@ -83,6 +85,40 @@ void ReportGraphics(const ludus::graphics::rhi::mobile::GraphicsEvent& event) no
 #endif
     ludus::mobile::WriteGraphicsRecord(event, gHostIdentity);
 }
+#if LUDUS_MOBILE_PLAYABLE
+void SampleAppleProfile(UIView* view, uint64 generation) noexcept
+{
+    const UIScreen* screen = view.window.windowScene.screen;
+    const CGSize pixels = screen.nativeBounds.size;
+    constexpr CGFloat BRIGHTNESS_PARTS_PER_THOUSAND = 1000;
+    ReportGraphics({"screen",
+                    generation,
+                    0,
+                    "Native bounds, brightness per thousand, low power",
+                    static_cast<uint64>(pixels.width),
+                    static_cast<uint64>(pixels.height),
+                    static_cast<uint64>(screen.brightness * BRIGHTNESS_PARTS_PER_THOUSAND),
+                    NSProcessInfo.processInfo.lowPowerModeEnabled == YES ? 1ULL : 0ULL});
+
+    task_vm_info_data_t memory{};
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&memory), &count) != KERN_SUCCESS ||
+        count < TASK_VM_INFO_REV1_COUNT)
+    {
+        ReportGraphics({"memory-unavailable", generation, 0, "Capture the app footprint with Instruments."});
+        return;
+    }
+    const CAMetalLayer* layer = (CAMetalLayer*)view.layer;
+    ReportGraphics({"memory",
+                    generation,
+                    0,
+                    "Resident, peak resident, footprint, Metal allocated bytes",
+                    memory.resident_size,
+                    memory.resident_size_peak,
+                    memory.phys_footprint,
+                    layer.device.currentAllocatedSize});
+}
+#endif
 } // namespace
 
 @interface LudusDrawableView : UIView
@@ -194,6 +230,8 @@ void ReportGraphics(const ludus::graphics::rhi::mobile::GraphicsEvent& event) no
     LudusDrawableView* _drawableView;
     UILabel* _instruction;
     std::string_view _caption;
+    uint64 _profileStart;
+    uint64 _lastProfileSample;
     bool mHasAudioSession;
     bool mIsInterrupted;
 #endif
@@ -312,6 +350,21 @@ void ReportGraphics(const ludus::graphics::rhi::mobile::GraphicsEvent& event) no
                             ludus::foundation::time::Now().Nanoseconds - beginFrame,
                             static_cast<uint64>(process.thermalState),
                             _session.GetSnapshot().Ticks});
+            if (_profileStart == 0)
+            {
+                _profileStart = beginFrame;
+            }
+            constexpr uint64 SECOND = ludus::foundation::time::NANOSECONDS_PER_SECOND;
+            if (_lastProfileSample == 0 || beginFrame - _lastProfileSample >= SECOND)
+            {
+                _lastProfileSample = beginFrame;
+                SampleAppleProfile(_drawableView, _generation);
+                const NSInteger limit = [NSUserDefaults.standardUserDefaults integerForKey:@"LudusQualifySeconds"];
+                if (limit > 0 && (beginFrame - _profileStart) / SECOND >= static_cast<uint64>(limit))
+                {
+                    [self endSession];
+                }
+            }
         }
 #else
         [_graphics draw:nullptr];
@@ -449,6 +502,10 @@ void ReportGraphics(const ludus::graphics::rhi::mobile::GraphicsEvent& event) no
 }
 - (void)endSession
 {
+    if (_displayLink == nil)
+    {
+        return;
+    }
 #if LUDUS_MOBILE_PLAYABLE
     [NSNotificationCenter.defaultCenter removeObserver:self];
 #endif

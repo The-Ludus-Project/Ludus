@@ -28,10 +28,9 @@ def summarize(events, fps, display=None):
     frames = set()
     surfaces = set()
     submissions = []
+    memory, screens = [], set()
     for line in events:
-        if display is None:
-            if not line.startswith("M5 "):
-                continue
+        if display is None and line.startswith("M5 "):
             _, event, *fields = line.split()
             window, chain, first, second, third, fourth = map(int, fields)
         else:
@@ -39,13 +38,17 @@ def summarize(events, fps, display=None):
                 continue
             data = dict(re.findall(r"(\w+)=(\S+)", line))
             event = data.get("event")
-            if event not in ("cpu", "work", "gpu"):
+            if event not in (("screen", "memory") if display is None else ("cpu", "work", "gpu")):
                 continue
             window, chain, first, second, third, fourth = (int(data[key]) for key in
                 ("window", "swapchain", "first", "second", "third", "fourth"))
         if chain:
             surfaces.add((window, chain))
-        if event == "display" and second:
+        if event == "memory":
+            memory.append((first, second, third, fourth))
+        elif event == "screen":
+            screens.add((first, second, third, fourth))
+        elif event == "display" and second:
             times.append(second)
         elif event == "gpu":
             if second:
@@ -74,7 +77,16 @@ def summarize(events, fps, display=None):
     # A bounded SurfaceFlinger history may roll over between polls. Keep long
     # intervals in the distribution and report coverage rather than imputing them.
     window = sum(times[0] <= stamp <= times[-1] for stamp in submissions)
-    return {"maxIntervalMs": max(intervals) / 1e6,
+    profile = {}
+    if memory:
+        profile["memoryBytes"] = {"samples": len(memory), "initialResident": memory[0][0],
+                                  "finalResident": memory[-1][0], "peakResident": max(row[1] for row in memory),
+                                  "maxFootprint": max(row[2] for row in memory),
+                                  "maxMetalAllocated": max(row[3] for row in memory)}
+    if screens:
+        profile["screens"] = [{"nativeWidth": width, "nativeHeight": height, "brightnessPermille": brightness,
+                               "lowPower": bool(low_power)} for width, height, brightness, low_power in sorted(screens)]
+    return {**profile, "maxIntervalMs": max(intervals) / 1e6,
             "submissionsDuringDisplayCapture": window if submissions else None,
             "durationSeconds": (times[-1] - times[0]) / 1e9, "presented": len(times),
             "targetFps": fps, "overTarget": sum(value * fps > 1e9 for value in intervals),

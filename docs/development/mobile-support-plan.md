@@ -653,8 +653,8 @@ must pass. Confirm the installed base APK digest before device capture. Check
 Build the full preset and install to a separate prefix for each target and
 flavor. The mobile SDK contains the selected static modules. The native app
 adapters and the private graphics fixture stay in the source tree. The consumer
-uses no offline shaders. The playable app build checks the NDK shader compiler
-or the Xcode Metal component.
+uses no offline shaders. Setup tracks the NDK shader compiler or the Xcode
+Metal tools so moving or replacing them invalidates the setup stamp.
 
 ```bash
 preset=android-clang-release
@@ -701,6 +701,14 @@ surface generation, drawable generation and four integers. The first two
 Zero GPU time indicates a missing measurement. The `cpu` values give frame
 start, host update and draw duration, thermal state and simulation ticks.
 All times are nanoseconds. Keep the active app visible for the run.
+
+Once a second, the Apple fixture also records native screen bounds, brightness
+in thousandths and Low Power Mode in the `screen` event. The `memory` event
+records resident bytes, peak resident bytes, physical footprint and current
+Metal allocation. The last two are sampled and can overlap. Do not sum them
+or infer transient traffic or energy. For a bounded diagnostic run, pass
+`-LudusQualifySeconds 30` to end the session after 30 seconds. Keep short
+diagnostics separate from sustained evidence.
 
 Use one uninterrupted surface per report. For Android, prefix each row of
 the three SurfaceFlinger columns with its refresh period in nanoseconds.
