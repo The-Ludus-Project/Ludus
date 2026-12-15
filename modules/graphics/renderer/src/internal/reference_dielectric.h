@@ -4,10 +4,10 @@
 
 namespace ludus::graphics::renderer::internal
 {
-/// True for the perfectly specular dielectric models, whose lobes are directional deltas.
+/// True for the dielectric models that use continuation-only sampling.
 [[nodiscard]] bool IsReferenceDielectric(content::scene_format::MaterialModel model) noexcept;
 /// Other models pass; dielectrics need one declared real index (equal Eta channels, a valid Abbe number or zero in
-/// K[0], zero K[1..2]) and a smooth interface.
+/// K[0], zero K[1..2]) and a smooth interface or a solid isotropic GGX interface.
 [[nodiscard]] bool IsReferenceDielectricSupported(const content::scene_format::MaterialScattering& scattering) noexcept;
 /// The dielectric's index at bsdf.WavelengthNanometers: n_d for RGB transport or a nondispersive index.
 [[nodiscard]] foundation::float32 GetReferenceDielectricIndex(const ReferenceBsdf& bsdf) noexcept;

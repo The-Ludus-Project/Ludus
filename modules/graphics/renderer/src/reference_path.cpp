@@ -3491,7 +3491,7 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
     {
         frame = MakeReferenceReceiverFrame(vertexPoint, normal, vertexView, bsdf);
     }
-    // A delta lobe is zero in every light proposal's direction, so specular vertices skip next-event estimation.
+    // Dielectric continuations (including rough glass) and delta mirrors have no competing light proposal.
     const ReferenceLightChoice lightChoice =
         isSpecular == true ? ReferenceLightChoice{} : SelectReferenceLight(job, path, lights);
     ReferenceIncidentLight proposal = SampleReferenceIncidentLight(job, path, lightChoice, vertexPoint);

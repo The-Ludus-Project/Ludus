@@ -3245,12 +3245,13 @@ bool TrySampleScattering(inout PathSample inoutPath,
     float3 outgoingWorld;
     if (result.IsSpecular == true)
     {
-        specular = SampleDielectric(bsdf.Model,
-                                    ComputeDielectricIndex(bsdf.Eta.x, bsdf.K.x, inoutPath.WavelengthNanometers),
-                                    bsdf.IsViewerInside,
-                                    normalWorld,
-                                    viewWorld,
-                                    samples.x);
+        specular = SampleGlassInterface(bsdf.Model,
+                                        ComputeDielectricIndex(bsdf.Eta.x, bsdf.K.x, inoutPath.WavelengthNanometers),
+                                        bsdf.IsViewerInside,
+                                        normalWorld,
+                                        viewWorld,
+                                        bsdf.Alpha,
+                                        samples);
         outgoingWorld = specular.HasSample == true ? specular.DirectionWorld : float3(0);
     }
     else if (hasCoating == true)
@@ -4714,12 +4715,13 @@ PathSample TracePath(uint pixel, uint sample)
         }
         else if (isSpecular == true)
         {
-            specular = SampleDielectric(bsdf.Model,
-                                        ComputeDielectricIndex(bsdf.Eta.x, bsdf.K.x, path.WavelengthNanometers),
-                                        bsdf.IsViewerInside,
-                                        normalWorld,
-                                        viewWorld,
-                                        samples.x);
+            specular = SampleGlassInterface(bsdf.Model,
+                                            ComputeDielectricIndex(bsdf.Eta.x, bsdf.K.x, path.WavelengthNanometers),
+                                            bsdf.IsViewerInside,
+                                            normalWorld,
+                                            viewWorld,
+                                            bsdf.Alpha,
+                                            samples);
             outgoingWorld = specular.HasSample == true ? specular.DirectionWorld : float3(0);
         }
         else if (hasCoating == true)

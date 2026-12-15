@@ -597,6 +597,31 @@ math::Vector3 EvaluateCoatingValue(const CoatingLayer& layer,
     return result;
 }
 } // namespace
+
+// Use the coating's single GGX boundary without the substrate. With no competing light proposal,
+// retain the complete radiance weight and treat invalid microfacet sides as null events.
+ReferenceBsdfSample SampleRoughDielectric(float32 alpha,
+                                          float32 relativeEta,
+                                          math::Vector3 normalWorld,
+                                          math::Vector3 viewWorld,
+                                          math::Vector3 samples) noexcept
+{
+    ReferenceBsdfSample result;
+    const CoatingFrame frame = MakeCoatingFrame(normalWorld);
+    const math::Vector3 viewTangent = TransformCoatingToTangent(frame, viewWorld);
+    const CoatingInterfaceSample sampled =
+        SampleCoatingInterface(alpha, relativeEta, viewTangent, samples, true, COATING_ALL);
+    if (sampled.HasSample == false)
+    {
+        return result;
+    }
+    const float32 weight = sampled.Value * math::Abs(sampled.DirectionTangent.Z) / sampled.Pdf;
+    result.Weight = {weight, weight, weight};
+    result.Direction = TransformCoatingToWorld(frame, sampled.DirectionTangent);
+    result.IsSpecular = true;
+    result.Accepted = true;
+    return result;
+}
 bool IsReferenceCoatingSupported(const content::scene_format::MaterialScattering& scattering) noexcept
 {
     namespace format = content::scene_format;

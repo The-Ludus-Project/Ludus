@@ -283,12 +283,13 @@ extern slang "renderer_reference_bindings.slang"
                                 in float32x3 viewWorld,
                                 in float32x3 samples,
                                 in CoatingRandomContext random);
-    DielectricSample SampleDielectric(in MaterialModel model,
-                                      in float32 eta,
-                                      in bool isViewerInside,
-                                      in float32x3 normalWorld,
-                                      in float32x3 viewWorld,
-                                      in float32 lobeSample);
+    DielectricSample SampleGlassInterface(in MaterialModel model,
+                                          in float32 eta,
+                                          in bool isViewerInside,
+                                          in float32x3 normalWorld,
+                                          in float32x3 viewWorld,
+                                          in float32 alpha,
+                                          in float32x3 samples);
     float32x3 SampleMaterialProgramDirection(in uint32 offset,
                                              in MaterialProgramInputs inputs,
                                              in float32x3 normalWorld,

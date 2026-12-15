@@ -1794,7 +1794,7 @@ uint SampleSceneWeightedIndex(inout RayQueryContext queries, in float4 weights)
 {
     return SampleSceneWeightedIndex(queries, float[4](weights.x, weights.y, weights.z, weights.w));
 }
-/// True for dielectric (glass) materials, solid or thin. Both are smooth, delta interfaces that scatter on either side
+/// True for dielectric (glass) materials, solid or thin. Both can scatter on either side
 /// of their surface. SampleStandardBsdfTransport returns IsSpecular samples for them and ComputeStandardBsdfCosine
 /// returns zero, so no light sample reaches them; EvaluateStandardBsdf and the direction-only SampleStandardBsdf keep
 /// the record's legacy opaque fields for graphs without transmission.
@@ -1802,10 +1802,10 @@ bool IsDielectricMaterial(MaterialSample material)
 {
     return IsDielectricModel(material.Model);
 }
-/// Glass scatters only in delta directions; kept as its own question for callers that branch on delta events.
+/// The one-dimensional specular chain must stop before a rough boundary needs two more random dimensions.
 bool IsSpecularMaterial(MaterialSample material)
 {
-    return IsDielectricMaterial(material);
+    return IsDielectricMaterial(material) == true && material.AlphaU < LUDUS_SMOOTH_INTERFACE_ALPHA;
 }
 /// Shading normal on the viewer's side. Without a hit, the shading normal also decides whether the viewer is inside
 /// a solid dielectric; FollowSpecularChain decides it from the geometric back face, as the reference tracers do.
@@ -2003,7 +2003,7 @@ struct StandardBsdfTransportSample
     float3 Weight;
     float Pdf;
     bool HasSample;
-    bool IsSpecular;     ///< Delta event; never combine Pdf with a light density.
+    bool IsSpecular;     ///< Continuation only. Never combine Pdf with a light density.
     bool IsTransmission; ///< Refracted to the other side of the surface.
 };
 /// Index of refraction of a dielectric (glass) material at a vacuum wavelength in nanometres: its declared index n_d
@@ -2013,8 +2013,8 @@ float GetDielectricIndex(MaterialSample material, float wavelengthNanometers)
 {
     return ComputeDielectricIndex(material.Eta.x, material.K.x, wavelengthNanometers);
 }
-/// Glass continuation (dielectric.slang): samples.x chooses reflection with the Fresnel probability, so each weight is
-/// one, or 1/eta^2 when refracted into a solid dielectric. isViewerInside selects the inverse index of a solid. A
+/// Glass continuation uses samples.x for Fresnel selection and samples.yz for the visible GGX normal on rough glass.
+/// Weight includes masking and radiance scaling. isViewerInside selects the inverse index of a solid. A
 /// spectral path passes its vacuum wavelength in nanometres and refracts at that wavelength's index; zero uses n_d.
 StandardBsdfTransportSample SampleDielectricTransport(MaterialSample material,
                                                       float3 viewDirectionWorld,
@@ -2024,12 +2024,13 @@ StandardBsdfTransportSample SampleDielectricTransport(MaterialSample material,
 {
     StandardBsdfTransportSample result = (StandardBsdfTransportSample)0;
     float3 normalWorld = OrientDielectricNormal(material, viewDirectionWorld);
-    DielectricSample sampled = SampleDielectric(material.Model,
-                                                GetDielectricIndex(material, wavelengthNanometers),
-                                                isViewerInside,
-                                                normalWorld,
-                                                viewDirectionWorld,
-                                                samples.x);
+    DielectricSample sampled = SampleGlassInterface(material.Model,
+                                                    GetDielectricIndex(material, wavelengthNanometers),
+                                                    isViewerInside,
+                                                    normalWorld,
+                                                    viewDirectionWorld,
+                                                    material.AlphaU,
+                                                    samples);
     result.HasSample = sampled.HasSample;
     if (result.HasSample == false)
         return result;

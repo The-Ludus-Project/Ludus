@@ -2399,7 +2399,8 @@ struct QuadItem final
     ludus::content::scene_format::MaterialModel Model = ludus::content::scene_format::MaterialModel::MetallicRoughness;
     float32 Metallic = 0;
     float32 Roughness = 1;
-    /// Real index n_d of a smooth Dielectric or ThinDielectric model.
+    float32 DielectricAlpha = ludus::content::scene_format::MIN_MATERIAL_ALPHA;
+    /// Real index n_d of a Dielectric or ThinDielectric model.
     float32 Eta = ludus::content::scene_format::DEFAULT_DIELECTRIC_ETA;
     /// Abbe number of a dispersive Dielectric or ThinDielectric model; zero for a nondispersive index.
     float32 AbbeNumber = 0;
@@ -2444,6 +2445,8 @@ void CreateQuadMaterial(rr::Renderer& inoutRenderer,
                                                                                          .IndexD = quad.Eta,
                                                                                          .AbbeNumber = quad.AbbeNumber,
                                                                                      });
+        material.Scattering.AlphaU = quad.DielectricAlpha;
+        material.Scattering.AlphaV = quad.DielectricAlpha;
     }
     if (quad.Model == ludus::content::scene_format::MaterialModel::Conductor)
     {
@@ -8606,7 +8609,7 @@ TEST_CASE("RT1 multiple-scattering GGX matches between CPU and GPU on a rough-me
     CHECK(profileMeans[1].Y > profileMeans[0].Y);
 }
 
-TEST_CASE("An emitter seen through smooth glass keeps the Fresnel-transmitted radiance",
+TEST_CASE("Glass transmission agrees with Fresnel for smooth slabs and the CPU oracle for rough slabs",
           "[renderer][gpu][reference-compute][dielectric]")
 {
     namespace format = ludus::content::scene_format;
@@ -8702,6 +8705,43 @@ TEST_CASE("An emitter seen through smooth glass keeps the Fresnel-transmitted ra
             // Specular vertices skip next-event estimation; the emitter is reached only through the glass.
             CHECK(info.VisibilityQueries == 0);
             CHECK(math::Abs(mean - expected) <= tolerance);
+        }
+    }
+    // The same emitter now loses energy to masking, total internal reflection and escapes.
+    // Compare matched raw pixels to catch a smooth fallback on either path.
+    front.DielectricAlpha = 0.3F;
+    back.DielectricAlpha = 0.6F;
+    const QuadItem roughQuads[]{emitter, front, back};
+    Array<rr::ReferencePixel> oracle;
+    for (Session* session : {&cpu, &gpu})
+    {
+        REQUIRE(session->Renderer.Release(session->Snapshot) == S::Ready);
+        REQUIRE(BuildQuadSnapshot(session->Renderer, session->Program, roughQuads, 3, session->Snapshot) == S::Ready);
+        Array<rr::ReferencePixel> pixels;
+        rr::ReferenceCaptureInfo info;
+        Capture(*session, capture, surface, pixels, info);
+        REQUIRE(info.InvalidContributions == 0);
+        REQUIRE(pixels.GetSize() == IMAGE_EXTENT * IMAGE_EXTENT);
+        float64 mean = 0;
+        float64 error = 0;
+        for (usize i = 0; i < pixels.GetSize(); ++i)
+        {
+            mean += pixels[i].Radiance.X;
+            if (session == &gpu)
+            {
+                error += math::Abs(pixels[i].Radiance.X - oracle[i].Radiance.X);
+            }
+        }
+        mean /= static_cast<float64>(pixels.GetSize());
+        error /= static_cast<float64>(pixels.GetSize());
+        CAPTURE(mean, error);
+        CHECK(mean > 0);
+        CHECK(mean < slab - 0.05);
+        // Allow rare branch differences near critical angles, below one path per pixel on average.
+        CHECK(error < 0.01);
+        if (session == &cpu)
+        {
+            oracle = Move(pixels);
         }
     }
 }

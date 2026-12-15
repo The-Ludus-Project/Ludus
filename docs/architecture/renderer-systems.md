@@ -3499,7 +3499,7 @@ alpha stays linear. The capture mip overrides per-material LOD/mip filtering
 and LOD clamps. Transmission is limited to the
 [smooth dielectric reference](#smooth-dielectric-reference), and participating
 media to the [homogeneous absorbing medium reference](#homogeneous-absorbing-medium-reference);
-there is no rough transmission, scattering medium, spectral transport, coat or
+solid glass includes [rough transmission](#rough-solid-glass). This profile omits scattering media, spectral transport, coats and
 shading-normal energy correction. Multiple-scattering energy compensation is the
 opt-in [multiple-scattering GGX profile](#multiple-scattering-ggx-profile).
 
@@ -4598,7 +4598,7 @@ transmission with Fresnel, inside/outside index tracking and total internal
 reflection ([smooth dielectric reference](#smooth-dielectric-reference)). One
 bounded homogeneous absorber attenuates every segment
 ([homogeneous absorbing medium reference](#homogeneous-absorbing-medium-reference));
-rough transmission, scattering media, subsurface scattering, hair and spectral
+[rough transmission](#rough-solid-glass), scattering media, subsurface scattering, hair and spectral
 transport are further features.
 Raster alpha blending is not a physically specified transmission model. Unsupported
 materials make a capture incomplete or fail its requested reference profile;
@@ -6745,10 +6745,11 @@ bounds the medium, and its oriented front side faces the outside. `ThinDielectri
 is an infinitesimally thin slab of that index. Reference admission accepts equal RGB
 indices, an admitted Abbe number or zero, zero extinction and GGX alpha below
 `LUDUS_SMOOTH_INTERFACE_ALPHA` (pbrt-v4's `EffectivelySmooth` threshold, 0.001).
-Channel-wise indices, absorption inside the medium and rough transmission are
-rejected.
+Solid glass also accepts equal GGX widths from that threshold through 1.
+Channel-wise indices, absorption inside the medium, rough thin slabs and anisotropic
+rough transmission remain unsupported.
 
-Both lobes are directional deltas. Sampling reflects with probability equal to the
+For smooth glass both lobes are directional deltas. Sampling reflects with probability equal to the
 unpolarized Fresnel reflectance and otherwise refracts by Snell's law; total
 internal reflection reflects every sample. Selecting a lobe with its own Fresnel
 probability cancels that factor, so a reflected sample carries weight one and a
@@ -6777,10 +6778,28 @@ colour, metallic and roughness keep the previous opaque approximation, a smooth
 dark reflector with base colour `DIELECTRIC_FALLBACK_REFLECTANCE` (0.04). Raster
 shading defaults to these legacy fields. The [clear-glass raster trial](#clear-glass-raster-trial)
 is an opt-in exception for clustered deferred views. The typed `pbrt-reference-materials-v2`
-cooker admits scalar `eta` and smooth roughness, and rejects rough dielectrics. The
-best-effort importer stores the typed model and imports a rough dielectric as a
-smooth one with `ROUGH_TRANSMISSION_APPROXIMATED`. `LIGHTING_PROFILE_VERSION` 8
+cooker and best-effort importer preserve isotropic roughness on solid glass.
+Only the best-effort path can replace unsupported widths with smooth glass,
+reporting `ROUGH_TRANSMISSION_APPROXIMATED`. `LIGHTING_PROFILE_VERSION` 8
 separates these captures from the opaque approximation.
+
+#### Rough solid glass
+
+RT1 samples the visible GGX normal with the same two random dimensions as
+the [coating](#non-scattering-coated-diffuse-reference) interface and uses the
+remaining draw to choose the Fresnel branch. The relative index inverts on exit.
+The single-boundary weight is the radiance BSDF times the absolute outgoing
+cosine divided by its directional density, including the transmission Jacobian.
+An equal-index boundary passes straight through. Rejected microfacet directions
+and geometric-side failures contribute zero without a retry.
+
+Both sides use continuation only. No shadow ray connects through the boundary.
+The public evaluation and MIS density are zero for this strategy, and
+`IsSpecular` signals that an emitter or environment hit receives full weight.
+This flag does not imply a delta distribution for rough glass. The render graph
+helper `FollowSpecularChain` stops before a rough boundary because it reserves
+only one random draw per event. Use `SampleDielectricTransport` with three draws
+there. Optical wave relay and polarimetric captures require smooth glass.
 
 #### Adjoint scattering conventions
 

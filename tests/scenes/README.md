@@ -7,3 +7,6 @@ Import one into a project's World with **Import scene…**. See the [six subsurf
 and [eyeball comparison](../../docs/architecture/scene-source-format.md#eyeball-comparison)
 include ready-to-open Worlds. See
 [Ludus scene source format and test scenes](../../docs/architecture/scene-source-format.md).
+
+Prepare the [PureLight Rough Flower and SMS Figure 18 PBRT scenes](../../docs/development/benchmark-scenes.md#import-rough-flower-and-the-double-refractive-slab)
+before importing them. Their external meshes and textures are pinned in `specular_transport/assets.json`.
