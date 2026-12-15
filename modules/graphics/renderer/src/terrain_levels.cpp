@@ -9,7 +9,7 @@ using namespace foundation;
 namespace
 {
 constexpr uint32 INDICES_PER_CELL = 6;
-constexpr uint32 MIN_CELLS = 32;
+constexpr usize MIN_CELLS = 32;
 constexpr uint32 FAR_STEP = 4;
 constexpr uint32 MIDDLE_STEP = 2;
 
@@ -21,13 +21,14 @@ uint32 GetGridSize(BorrowedView<const math::Vector3> positions, BorrowedView<con
     }
     const uint32 edge = indices[1];
     // Indices have already been range checked. Bound the products before computing them.
-    if (edge <= MIN_CELLS || edge > positions.GetSize() / edge || edge * edge != positions.GetSize())
+    if (edge <= MIN_CELLS || edge > positions.GetSize() / edge ||
+        static_cast<usize>(edge) * edge != positions.GetSize())
     {
         return 0;
     }
     const uint32 cells = edge - 1;
     if (cells % FAR_STEP != 0 || indices.GetSize() % INDICES_PER_CELL != 0 ||
-        indices.GetSize() / INDICES_PER_CELL != cells * cells)
+        indices.GetSize() / INDICES_PER_CELL != static_cast<usize>(cells) * cells)
     {
         return 0;
     }
