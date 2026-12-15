@@ -8726,10 +8726,10 @@ TEST_CASE("Glass transmission agrees with Fresnel for smooth slabs and the CPU o
         float64 error = 0;
         for (usize i = 0; i < pixels.GetSize(); ++i)
         {
-            mean += pixels[i].Radiance.X;
+            mean += static_cast<float64>(pixels[i].Radiance.X);
             if (session == &gpu)
             {
-                error += math::Abs(pixels[i].Radiance.X - oracle[i].Radiance.X);
+                error += static_cast<float64>(math::Abs(pixels[i].Radiance.X - oracle[i].Radiance.X));
             }
         }
         mean /= static_cast<float64>(pixels.GetSize());
