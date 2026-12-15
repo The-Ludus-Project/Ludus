@@ -1,4 +1,4 @@
-"""Prepare the two pinned PBRT fixtures in a new directory. Only --download uses the network."""
+"""Check bundled PBRT scenes or regenerate them from pinned sources. Only --download uses the network."""
 import argparse
 import concurrent.futures
 import hashlib
@@ -103,32 +103,47 @@ def check_import(cooker, entry, work):
     print(f"{entry.parent.name}/{entry.name} passed with {triangles} triangles and no warnings")
 
 
+def check_entries(cooker, directory, work):
+    work.mkdir()
+    check_import(cooker, directory / "scene-v4.pbrt", work)
+    if directory.name == "PureLight-Flower":
+        check_import(cooker, directory / "with-receivers.pbrt", work)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cache", type=Path, required=True)
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--cache", type=Path)
+    parser.add_argument("--output", type=Path)
     parser.add_argument("--download", action="store_true")
     parser.add_argument("--cook", type=Path, help="Verify all imports with this ludus-cook executable")
     args = parser.parse_args()
+    manifest = json.loads((ROOT / "assets.json").read_text())
+    if args.output is None and args.cache is None and not args.download and args.cook:
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as temporary:
+            for name, scene in manifest.items():
+                for spec in scene["files"].values():
+                    path = ROOT / name / spec["output"]
+                    verify(path.read_bytes(), spec["output_sha256"], path)
+                check_entries(args.cook.resolve(), ROOT / name, Path(temporary) / name)
+        return
+    if args.cache is None or args.output is None:
+        parser.error("Use --cook to check bundled scenes or supply both --cache and --output to regenerate them.")
     if args.output.exists():
         parser.error("Choose a new output directory to preserve previous runs.")
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    manifest = json.loads((ROOT / "assets.json").read_text())
     with tempfile.TemporaryDirectory(dir=args.output.parent) as temporary:
         root = Path(temporary) / "scenes"
         for name, scene in manifest.items():
             destination = root / name
-            shutil.copytree(ROOT / name, destination)
+            generated = {spec["output"] for spec in scene["files"].values()}
+            shutil.copytree(ROOT / name, destination, ignore=lambda directory, names: generated)
             with concurrent.futures.ThreadPoolExecutor(4) as pool:
                 jobs = [pool.submit(prepare_asset, scene, path, spec, args.cache / name, destination, args.download)
                         for path, spec in scene["files"].items()]
                 for job in jobs:
                     job.result()
             if args.cook:
-                work = Path(temporary) / name
-                work.mkdir()
-                for entry in sorted(destination.glob("*.pbrt")):
-                    check_import(args.cook.resolve(), entry, work)
+                check_entries(args.cook.resolve(), destination, Path(temporary) / name)
         root.rename(args.output)
 
 

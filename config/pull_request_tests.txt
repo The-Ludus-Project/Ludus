@@ -97,6 +97,7 @@ ludus_player_pickup_tests
 ludus_player_sequence_tests
 ludus_player_switch_tests
 ludus_procedural_architecture_tests
+ludus_procedural_character_tests
 ludus_procedural_core_tests
 ludus_procedural_environment_tests
 ludus_procedural_storage_tests
@@ -108,6 +109,7 @@ ludus_resources_audio_tests
 ludus_resources_tests
 ludus_runtime_game_api_tests
 ludus_runtime_sequence_capture_tests
+ludus_scene_bundle_tests
 ludus_scene_cook_tests
 ludus_scene_format_tests
 ludus_scene_source_tests

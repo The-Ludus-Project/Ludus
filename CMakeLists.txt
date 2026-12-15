@@ -524,14 +524,6 @@ add_subdirectory(modules/content/sequence_format)
 add_subdirectory(modules/content/sequence_content)
 # Stage-4 two-pass World restore; bridges ContentIdentity and GameplayWorld.
 add_subdirectory(modules/content/world_restore)
-# Procedural generation digests, validated stage cache and traces (P1); Foundation-only, native and web.
-add_subdirectory(modules/content/procedural/core)
-# Headless procedural scatter kernel (P0) and its staged generation coordinator (P1).
-add_subdirectory(modules/content/procedural/environment)
-# Modular assembly stages on the procedural executor (P1); Foundation-only, native and web.
-add_subdirectory(modules/content/procedural/architecture)
-# Persistent procedural generation cache store on Content's file adapter (P1).
-add_subdirectory(modules/content/procedural/storage)
 # LUTRN cooked terrain revision format contract shared by ContentTerrain's cooker and reader.
 add_subdirectory(modules/content/terrain_format)
 # Headless terrain fields, drainage, wetness and material rules (T1); Foundation-only, native and web.
@@ -546,6 +538,15 @@ add_subdirectory(modules/content/foliage_cook)
 add_subdirectory(modules/content/weather_format)
 add_subdirectory(modules/content/weather)
 add_subdirectory(modules/gameplay/weather)
+# Procedural generation digests, validated stage cache and traces (P1); Foundation-only, native and web.
+add_subdirectory(modules/content/procedural/core)
+# Headless procedural scatter kernel (P0), staged coordinator (P1) and EG0 shared environment fields.
+add_subdirectory(modules/content/procedural/environment)
+# Modular assembly stages on the procedural executor (P1); Foundation-only, native and web.
+add_subdirectory(modules/content/procedural/architecture)
+add_subdirectory(modules/content/procedural/character)
+# Persistent procedural generation cache store on Content's file adapter (P1).
+add_subdirectory(modules/content/procedural/storage)
 # Scene cooker (pbrt-reference-v1). The library builds for every target; its
 # file I/O reports Unsupported where Ludus::Content has no native file access,
 # and the ludus-cook CLI plus golden tests are native-host only (Linux, macOS, Windows).
@@ -751,7 +752,7 @@ write_basic_package_version_file(
 # Public exported components (one per installed Ludus:: module target).
 foreach(_component
     FoundationBase FoundationMemory FoundationHash FoundationIdentity FoundationStrings FoundationContainers FoundationThreading FoundationFilesystem FoundationParsing FoundationParsingJson FoundationMath FoundationGeometry FoundationTime FoundationLogging ShaderCompilerClient ShaderLanguage
-    FoundationProfiling FoundationThreadingProfiling FoundationReflection FoundationSerialization FoundationConfig FoundationConfigJson RuntimeConfiguration GamePropertyBinding NetworkCore NetworkReplication Input Audio Content ContentIdentity WorldRestore ProceduralCore ProceduralEnvironment ProceduralArchitecture ProceduralStorage SceneFormat GeometryFormat GeometryContent RenderGraphFormat SceneSource SequenceFormat StringDictionaryFormat StringDictionary StringDictionaryWriter FoliageFormat FoliagePages TerrainFormat ContentTerrain WeatherFormat ContentWeather GameplayWeather AudioContent Resources GameplayWorld GameplayCamera GameplayTraversal GameplaySequencer Animation AnimationFormat AnimationCook GameApi PhysicsFluid PhysicsCollision PhysicsRigid GameplayCameraPhysics Ui Localization LocalizationContent)
+    FoundationProfiling FoundationThreadingProfiling FoundationReflection FoundationSerialization FoundationConfig FoundationConfigJson RuntimeConfiguration GamePropertyBinding NetworkCore NetworkReplication Input Audio Content ContentIdentity WorldRestore ProceduralCore ProceduralEnvironment ProceduralArchitecture ProceduralCharacter ProceduralStorage SceneFormat GeometryFormat GeometryContent RenderGraphFormat SceneSource SequenceFormat StringDictionaryFormat StringDictionary StringDictionaryWriter FoliageFormat FoliagePages TerrainFormat ContentTerrain WeatherFormat ContentWeather GameplayWeather AudioContent Resources GameplayWorld GameplayCamera GameplayTraversal GameplaySequencer Animation AnimationFormat AnimationCook GameApi PhysicsFluid PhysicsCollision PhysicsRigid GameplayCameraPhysics Ui Localization LocalizationContent)
     ludus_sdk_register_component(${_component})
     ludus_sdk_register_feature(${_component})
 endforeach()

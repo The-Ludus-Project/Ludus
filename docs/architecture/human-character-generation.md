@@ -1,6 +1,6 @@
 # Human character generation
 
-**Proposed design.** Start with one full-body human family. An artist should
+**H0 implemented, H1–H8 proposed.** Start with one full-body human family. An artist should
 be able to change a person's proportions, keep the same face, try an outfit
 and see that person walk in a packaged game. The first deliverable is smaller.
 It lets a content author inspect a neutral body and verify its measurements
@@ -15,8 +15,8 @@ the result. The [delivery plan](#delivery-plan) tracks implementation.
 
 | Surface | Available evidence | Next decision |
 | --- | --- | --- |
-| Engine | The [P1 executor](procedural-content-generation.md#p1-staged-scatter-generation) validates stage inputs, caches products and rejects stale candidates. [Animation A0](skeletal-animation.md#a0-skeleton-and-pose-foundation) checks skeletons and mesh bindings. | Use those contracts for a human family. A character cook, shape controls and fit validation remain to be built. |
-| Editor | The [MakeHuman portrait](scene-source-format.md#makehuman-head) has editable skin, hair and eye slots. Its source attribution in `tests/scenes/characters/makehuman-head/art/LICENSE.txt` records the crop and omitted rig. | Keep it as a material comparison. Establish a separate full-body fixture before measuring proportions or deformation. |
+| Engine | The [P1 executor](procedural-content-generation.md#p1-staged-scatter-generation) validates stage inputs, caches products and rejects stale candidates. [Animation A0](skeletal-animation.md#a0-skeleton-and-pose-foundation) checks skeletons and mesh bindings. | [Inspect the neutral adult](#inspect-the-neutral-adult) with the H0 cook. Shape controls and fit validation remain to be built. |
+| Editor | The [MakeHuman portrait](scene-source-format.md#makehuman-head) has editable skin, hair and eye slots. Its source attribution in `tests/scenes/characters/makehuman-head/art/LICENSE.txt` records the crop and omitted rig. | Keep it as a material comparison. Use the separate H0 fixture for proportions. |
 | Game | `tests/sdk_consumer/animation.cpp` prepares a skeleton and samples a clip through the installed API. | Load a generated character in a clean native game and compare it in motion with World and Play. [Animation A5](https://github.com/The-Ludus-Project/Ludus/issues/1181) owns skinned presentation. |
 
 ## What a family owns
@@ -29,7 +29,7 @@ bind through named anchors or skinned parts. Admit another topology only with
 its own validation and an explicit mapping for any transferred choices.
 
 Keep human measurements, joint names, face regions, age stages and fit rules
-in the proposed `modules/content/procedural/character` domain. The shared
+in the `modules/content/procedural/character` domain. The shared
 executor sees typed inputs, stable keys and products. A later mammal, fish,
 bird, insect or fictional creature can supply different anatomy, symmetry,
 attachments and motion tests. For example, a fin needs its own deformation
@@ -154,6 +154,67 @@ and limb length follows a chain of joint guides.
 Check a small mesh with hand-computed coordinates before inspecting the
 full fixture. Compare independently measured values, repeat with shuffled
 manifest entries and inject a duplicate ID, reversed side and stale target.
+
+#### Inspect the neutral adult
+
+Build the native inspector in a configured checkout. For example, on Linux run
+
+```bash
+cmake --build --preset linux-clang-development --target ludus_inspect_human
+out/build/linux-clang-development/modules/content/procedural/character/ludus_inspect_human tests/scenes/characters/neutral-human
+```
+
+The directory supplies `family.json` and `mesh.json`. The inspector prints
+all six points in metres and exits with zero on success. The original Ludus
+mannequin (`ludus/neutral-adult`, family and source revision 1) ships under the
+repository MIT license. Retain the copyright and permission notice from
+`LICENSE` when redistributing it. The continuous mesh has 468 positions and
+932 triangles. Its projected UVs overlap. It is an untextured proportions
+fixture with 21 internal joint guides, a neck loop and scalp and eye anchors.
+Skin weights, animation and shape targets are later deliveries.
+
+| A-pose measurement | Independent construction | Expected metres |
+| --- | --- | ---: |
+| Stature | Crown Y minus contact plane Y | 1.760 |
+| Shoulder breadth | Distance between X = ±0.200 at Y = 1.455 | 0.400 |
+| Eye separation | Each eye lies three quarters of the way from the midline to X = ±0.044 at Y = 1.650 | 0.066 |
+
+The fixture test allows 10⁻⁹ m absolute error. To inspect another revision,
+keep the version-one fields and conventions shown in the fixture.
+
+- Supply family and source IDs, positive revisions, attribution, license and
+  a material revision ID. The A-pose uses right-handed metres, +Y up, +Z
+  forward and +X to the person's left. Mesh and family frames coincide.
+  Joint rotations are identity and guide positions are absolute family
+  coordinates. List each guide exactly once in `jointOrder`, root first
+  with an empty parent, then children after their parents.
+- `sourceSha256` covers the exact mesh file bytes, including line endings.
+  The other lowercase SHA-256 fields cover the flattened arrays in order,
+  without counts or padding. Encode positions and UVs as little-endian
+  binary64 and triangle indices as little-endian uint32. Each position has
+  one UV pair in [0, 1]. Keep each coordinate within ±10 m. Twice the area
+  of every triangle must exceed 10⁻¹² m².
+- A landmark's triangle ID is its zero-based row in `triangles` for this
+  revision. The three weights follow the stored corner order and must be
+  finite, nonnegative and sum to one within 10⁻⁹. The neck seam is a
+  closed edge loop of 3–64 distinct vertex indices, without a repeated
+  endpoint. Keep the six named landmarks and the three anchor bindings.
+- Limit the manifest to 16 KiB, the mesh to 256 KiB, the surface to 2,048
+  vertices and 4,096 triangles and the guide tree to 64 joints. The two
+  JSON reads share a peak limit of 4 MiB of parser workspace by releasing
+  the manifest before decoding the mesh. Each input allows depth 8, 64
+  members per object, 4,096 elements per array, 32,768 values and 255
+  bytes per string.
+
+`Ludus::ProceduralCharacter` exposes `TryCookHumanFamily` for in-memory
+use. Keep a dedicated generation coordinator across edits. Named entries
+are encoded in schema or joint order before cache lookup. The connected
+mesh is immutable during the request. The inspection product holds the
+SHA-256 of the canonical parameters and six binary64 XYZ triples in crown,
+sole, left shoulder, right shoulder, left eye, right eye order. Failed edits
+preserve the accepted product and measurements. Restore the matching mesh
+and manifest after a correspondence failure. A new vertex order requires
+a separately qualified family revision with new bindings.
 
 ### H1 Body shape
 
