@@ -952,8 +952,12 @@ the parts no domain owns: canonical little-endian byte encoding
 a bounded stage trace and the demand-driven `GenerationCoordinator`
 (`generation_executor.h`). It depends on Foundation and Content only and builds
 for native and browser targets. `Ludus::ProceduralEnvironment` adds
-`scatter_generation.h`. Its `ScatterGenerationCoordinator` wraps the shared
-coordinator with a typed scatter manifest and author locks.
+`scatter_generation.h` and `environment_fields.h`. Its `ScatterGenerationCoordinator` wraps the shared
+coordinator with a typed scatter manifest and author locks, and `environment_fields.h`
+([EG0](environment-generation.md#shared-field-contract-eg0-implemented)) binds
+`Ludus::ContentTerrain` fields and optional static `Ludus::WeatherFormat` climate
+normals into a versioned spatial sampling contract with static cache keys and
+incremental invalidation.
 `Ludus::ProceduralArchitecture` (`modular_assembly.h`) adds the module catalog
 and span assembly stages. `Ludus::ProceduralStorage`
 (`file_generation_cache.h`) adds the persistent cache store on Content's file

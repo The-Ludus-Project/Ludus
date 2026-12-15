@@ -32,6 +32,46 @@ convention and test a known ramp in each horizontal direction. Exposure
 computed for a reference season is a recipe input. A moving cloud shadow
 is a presentation or simulation input.
 
+### Shared field contract (EG0, implemented)
+
+`Ludus::ProceduralEnvironment` (`ludus/content/procedural/environment/environment_fields.h`)
+implements the EG0 spatial sampling contract (`ENVIRONMENT_FIELDS_CONTRACT_VERSION = 1`)
+on top of [`Ludus::ContentTerrain`](../modules/content/terrain.md#derived-fields-terrain_fieldsh)
+and [`Ludus::WeatherFormat`](../modules/gameplay/weather.md):
+
+- **Channel descriptors (`EnvironmentFieldDescriptor`).** Every terrain and
+  optional climate channel declares its contract version, physical units,
+  coordinate space (`+X` East, `+Y` Up, `-Z` North), lattice and World metre
+  extent, source revision and SHA-256 digest, sample spacing, interpolation
+  (`PiecewisePlanarSurface`, `Bilinear`, `CircularBilinearWithFlatGuard`,
+  `NearestCategorical` or `ClimateRegionSmoothstep`), neighborhood support
+  (`Point`, `LocalStencil` halo, `WholeDrainageDomain` or `RegionalBounds`) and
+  missing-input policy (`Required` or `OptionalNeutral` with neutral value).
+- **Joint terrain attributes.** Slope, drainage and wetness reuse
+  `ContentTerrain` directly. Aspect (clockwise from North `-Z` in `[0, 2*pi)`,
+  with `IsDefined == false` on flat ground), convex-positive mean/profile/tangential
+  curvature (m⁻¹), disk local relief (m) and static reference-season exposure
+  (`[0, 1]`) are shared with `#3067` in `terrain_fields.h`.
+- **Static climate normals and cache keys.** `TryBuildEnvironmentClimateNormalsFromBlob`
+  extracts tick-independent cycle averages from a validated `LUWTH` climate blob
+  without reading simulation ticks, event ordinals or live gameplay overrides.
+  `EnvironmentFieldSet::GetStaticCacheKey()` hashes only static descriptors,
+  parameters, terrain channel digests and static climate normals.
+- **Tile seams and incremental invalidation.** `TryBuildEnvironmentTileFieldSet`
+  evaluates local derivative channels over haloed source windows and slices
+  whole-domain drainage/wetness so adjacent tiles agree bit-for-bit along shared
+  seams. `TryUpdateEnvironmentFieldSet` recomputes only dirty local halos and
+  whole-domain drainage, matches a clean build bit-for-bit, and returns an
+  `EnvironmentInvalidationReport` distinguishing `LocalEdit`, `WatershedChange`,
+  `ParameterChanged`, `SourceChanged` and `BindingChanged`.
+- **Missing required sources.** `ValidateEnvironmentFieldRequirements` and
+  `TrySampleScalarForRule` report every missing required channel with its
+  canonical field name, recipe rule name and expected source name.
+
+Biome assets (EG1), automatic classification (EG2), coordinated dressing (EG3),
+river/shore editing (EG4), seasonal schedule generation (EG5), override-preserving
+regeneration (EG6–EG9) and geographic evidence (EG10) remain proposed below.
+
 ## Geographic evidence
 
 A creator can start from elevation alone, add evidence to an Earth project
