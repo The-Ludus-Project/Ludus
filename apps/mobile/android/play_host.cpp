@@ -200,6 +200,8 @@ void AndroidRuntime::Update(GameActivity& inoutActivity, PlaySession& inoutPlay)
     }
     constexpr jint MEASURE = 32;
     constexpr jint TWO_IMAGES = 64;
+    constexpr jint DISPLAY_PACING = 128;
+    ShouldPaceWithDisplay = (events & DISPLAY_PACING) != 0;
     IsMeasuring = (events & MEASURE) != 0;
     ShouldRequestTwoImages = (events & TWO_IMAGES) != 0;
     if ((events & (CRITICAL | WARNING)) != 0)

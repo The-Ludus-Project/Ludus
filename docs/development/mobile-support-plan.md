@@ -547,7 +547,10 @@ The two hosts share the following runtime contracts.
   frames. A successful collect requests one short WAV clip from the pack.
   Losing focus stops playback. Output changes rebuild the device and clip
   only while permitted. A device error leaves touch, rendering and saves
-  usable. Reconnect the output or foreground the app to retry.
+  usable. If the device disconnects during startup, the active host allows
+  one frame before retrying once. Losing focus cancels the retry. Memory
+  pressure defers it to the next permitted collect. If the retry fails,
+  reconnect the output or foreground the app to try again.
 - The next frame consumes the strongest pending [memory pressure](../architecture/mobile-application-lifecycle.md#memory-pressure).
   It drops delayed frame history, retains the live scene, catalog and score,
   then releases the audio device and decoded clip. The next permitted collect
@@ -679,7 +682,13 @@ This fixture does not enable mobile export for arbitrary Editor projects.
 
 For Android, cold-launch the qualification package with
 `adb -d shell am start -W -n org.ludus.mobile.smoke.m5.ci/org.ludus.mobile.SmokeActivity --ez ludusMeasure true`.
-Add `--ez ludusTwoImages true` for the second FIFO request. Record
+Add `--ez ludusTwoImages true` for the second FIFO request. For a separate
+cadence trial use `--ez ludusDisplayPacing true` with measurement enabled.
+The control polls for up to 16 ms after frame work. The trial requests a
+single native Choreographer wake per active frame. Check for `pacing` with
+`detail=display`. A missing callback source or a 100 ms display timeout
+returns to polling and emits `poll` or `timeout-poll`. Keep the Vulkan FIFO,
+presentation fences, content and display settings fixed across trials. Record
 `LudusM2` events for one process. In `cpu`, the four values are submission ID,
 draw-list preparation, command recording including pool and fence resets, and
 queue submission. In `work`, they are submission ID, pre-record processing
@@ -722,6 +731,34 @@ before attributing those gaps to rendering.
 python3 scripts/python/mobile_timing.py events.txt --display display.txt --fps 30
 python3 scripts/python/mobile_timing.py ludus-m3.log --fps 30
 ```
+
+### Compare the route with a native Editor capture
+
+On an Apple silicon Mac with the Metal tools and Qt installed, configure the
+native Editor with tests and the opt-in route preview. The test calls the same
+preview entry point as the Editor. It checks the loaded score, draw count,
+known track color, missing pack and refusal to overwrite a capture.
+
+```bash
+build=out/build/macos-clang-development
+cmake --preset macos-clang-development -DLUDUS_USE_INIT_OPTIONS=OFF \
+  -DLUDUS_BUILD_EDITOR=ON -DLUDUS_BUILD_TESTS=ON -DLUDUS_EDITOR_MOBILE_PREVIEW=ON
+cmake --build --preset macos-clang-development --target ludus_mobile_preview_check
+"$build/apps/editor/ludus_mobile_preview_check" out/editor-route.png
+```
+
+With the same configuration, build `ludus_editor` and pass
+`--preview-mobile-route "$build/apps/mobile/assets"` to the Editor executable
+for the scrollable image. Append a new PNG path to capture it instead.
+Use the build tree containing the compiled Metal library. The preview opens
+the supplied pack using an isolated temporary save at score 2. It uses the
+same route geometry, draw encoder and Metal shader as the iPad at 2420 × 1668,
+scale 2. Check the PNG title and pack SHA-256 metadata before comparing.
+The reference covers the initial route, including the player outline and arrow.
+It omits device insets and the UIKit caption. Check legibility on the tablet.
+Only the mobile app supplies frame timing evidence.
+
+### Evaluate a device profile
 
 Choose measurable frame-time, peak-memory, startup and package-size budgets at
 M0/M3; record resolution, scene, refresh setting and build flavor. At M5 run
@@ -943,7 +980,7 @@ Device/tool versions and logs belong in evidence, not speculative completion dat
 | M2 | not started | not started | not started | not started |
 | M3 | In progress · [playable fixture](#m3-make-the-same-game-playable) | Physical qualification pending | Physical qualification pending | Physical qualification pending |
 | M4 | [Packaged runtime](#run-the-packaged-runtime) in progress | Physical qualification pending | Startup observed, interruption and route checks pending | Physical qualification pending |
-| M5 | [SDK and Release checks](#reproduce-the-release-checks) | Sustained route measured | Two drawable sizes measured | Sustained route measured, cadence bound missed |
+| M5 | [SDK and Release checks](#reproduce-the-release-checks) | Sustained route measured | Two drawable sizes measured | Polling missed the bound, display pacing under test |
 | M6 | not started | not started | not started | not started |
 
 The [M5 physical runs](https://github.com/The-Ludus-Project/Ludus/pull/3594)

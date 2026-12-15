@@ -89,9 +89,17 @@ PlayStudy GetBuildStudy() noexcept
 }
 
 PlaySession::PlaySession(ReportPlay report, PlayStudy study, audio::Mode mode) noexcept
-    : mReport(report), mStudy(study), mAudio(mode)
+    : PlaySession(report, study, mode, [](PlayAudio& inoutAudio, const PlayStorage& storage) noexcept {
+          return inoutAudio.Start(storage);
+      })
+{
+}
+
+PlaySession::PlaySession(ReportPlay report, PlayStudy study, audio::Mode mode, StartPlayAudio start) noexcept
+    : mReport(report), mStudy(study), mAudio(mode), mStartAudio(start)
 {
     LUDUS_ASSERT(report != nullptr);
+    LUDUS_ASSERT(start != nullptr);
 }
 
 bool PlaySession::Open(const filesystem::ProviderHandle& package, PlayRoots roots) noexcept
@@ -156,10 +164,10 @@ std::string_view PlaySession::GetCaption() const noexcept
     return mCaptions.GetText(mHasSaveAcknowledgment == true ? Caption::Saved : Caption::Move);
 }
 
-void PlaySession::startAudio() noexcept
+void PlaySession::startAudio(AudioRecovery onDeviceError) noexcept
 {
-    mShouldRestoreAudio = false;
-    const audio::Status result = mAudio.Start(mStorage);
+    const audio::Status result = mStartAudio(mAudio, mStorage);
+    mRecovery = result == audio::Status::DeviceError ? onDeviceError : AudioRecovery::None;
     mReport({result == audio::Status::Ok ? "audio-ready" : "audio-error",
              mGeneration,
              mStep,
@@ -193,10 +201,12 @@ void PlaySession::SetAudioPermission(bool canPlay, bool hasRouteChange) noexcept
     }
     stopAudio();
     mCanPlayAudio = canPlay;
-    mShouldRestoreAudio = canPlay;
+    mRecovery = canPlay == true ? AudioRecovery::OnCollect : AudioRecovery::None;
     if (canPlay == true && mPendingPressure == MemoryPressure::None)
     {
-        startAudio();
+        // AAudio can disconnect between opening and starting a new stream.
+        // Give the route a frame to settle before a single fresh attempt.
+        startAudio(AudioRecovery::AfterFirstFrame);
     }
 }
 
@@ -390,9 +400,9 @@ void PlaySession::collect(uint32 count) noexcept
 {
     (void)foundation::TryAdd(mScore, count, mScore);
     mHasCollected = true;
-    if (mShouldRestoreAudio == true && mPendingPressure == MemoryPressure::None)
+    if (mRecovery == AudioRecovery::OnCollect && mPendingPressure == MemoryPressure::None)
     {
-        startAudio();
+        startAudio(AudioRecovery::None);
     }
     if (mAudio.IsReady() == true)
     {
@@ -505,14 +515,22 @@ void PlaySession::Advance(uint64 steps) noexcept
         mDelayedCount = 0;
         mDisplayed = {};
         stopAudio();
-        mShouldRestoreAudio = mCanPlayAudio;
+        mRecovery = mCanPlayAudio == true ? AudioRecovery::OnCollect : AudioRecovery::None;
         mReport({"memory-trim", mGeneration, mStep, 0, static_cast<uint64>(mPendingPressure), GetTime()});
+    }
+    else if (mRecovery == AudioRecovery::AfterFirstFrame)
+    {
+        mRecovery = AudioRecovery::NextFrame;
+    }
+    else if (mRecovery == AudioRecovery::NextFrame)
+    {
+        startAudio(AudioRecovery::None);
     }
     if (mAudio.IsReady() == true && mAudio.Service() != audio::Status::Ok)
     {
         mReport({"audio-lost", mGeneration, mStep, 0, 0, GetTime()});
         stopAudio();
-        mShouldRestoreAudio = mCanPlayAudio;
+        mRecovery = mCanPlayAudio == true ? AudioRecovery::OnCollect : AudioRecovery::None;
     }
     // Never reopen a device during the frame that trimmed it, even if
     // the same input batch contains a confirmed collect.

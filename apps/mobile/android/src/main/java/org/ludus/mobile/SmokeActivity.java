@@ -33,6 +33,7 @@ public final class SmokeActivity extends GameActivity {
     private static final int FOCUS_LOST = 16;
     private static final int MEASURE = 32;
     private static final int TWO_IMAGES = 64;
+    private static final int DISPLAY_PACING = 128;
     private int events;
     private AudioManager audio;
     private AudioFocusRequest request;
@@ -64,7 +65,7 @@ public final class SmokeActivity extends GameActivity {
     }
     private synchronized int takeEvents() {
         int result = events;
-        events &= HAS_FOCUS | MEASURE | TWO_IMAGES;
+        events &= HAS_FOCUS | MEASURE | TWO_IMAGES | DISPLAY_PACING;
         return result;
     }
 
@@ -118,6 +119,7 @@ public final class SmokeActivity extends GameActivity {
     @Override protected void onCreate(Bundle state) {
         if (getIntent().getBooleanExtra("ludusMeasure", false)) {
             report(MEASURE | (getIntent().getBooleanExtra("ludusTwoImages", false) ? TWO_IMAGES : 0));
+            if (getIntent().getBooleanExtra("ludusDisplayPacing", false)) report(DISPLAY_PACING);
             getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         }
         super.onCreate(state);

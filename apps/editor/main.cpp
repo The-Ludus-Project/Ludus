@@ -10,6 +10,9 @@
 #include "internal/controller.h"
 #include "internal/editor_files.h"
 #include "internal/main_window.h"
+#if defined(LUDUS_EDITOR_MOBILE_PREVIEW)
+#    include "internal/mobile_preview.h"
+#endif
 #include "internal/playable_world.h"
 
 #include <QCoreApplication>
@@ -93,6 +96,13 @@ int main(int argc, char** argv)
 #if defined(LUDUS_EDITOR_WORLD_DEMO)
     // The optional World Demo sample library: its Worlds open, preview and save only when it is registered.
     ludus::editor::RegisterWorldDemoSupport();
+#endif
+#if defined(LUDUS_EDITOR_MOBILE_PREVIEW)
+    if (argc > 1 && std::string_view(argv[1]) == "--preview-mobile-route")
+    {
+        QApplication application(argc, argv);
+        return ludus::editor::RunMobilePreview(application.arguments().mid(2));
+    }
 #endif
     if (argc > 1 && std::string_view(argv[1]) == "--prepare-world")
     {
