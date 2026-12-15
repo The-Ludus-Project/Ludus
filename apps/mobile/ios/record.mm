@@ -21,7 +21,7 @@ namespace
 // exhausts the bound can still be inspected in Console. Never append across runs.
 int gRecordFile = -1;
 #if LUDUS_MOBILE_PLAYABLE
-constexpr NSUInteger MAX_RECORD_BYTES = 64 * 1024 * 1024;
+constexpr NSUInteger MAX_RECORD_BYTES = 64UL * 1024 * 1024;
 NSString* const RECORD_NAME = @"ludus-m3.log";
 #else
 constexpr NSUInteger MAX_RECORD_BYTES = 65536;
