@@ -3,6 +3,7 @@
 #include <ludus/foundation/time/time.hpp>
 
 #import <Metal/Metal.h>
+#import <TargetConditionals.h>
 
 namespace
 {
@@ -45,6 +46,12 @@ constexpr ludus::foundation::float64 CLEAR_BLUE = 0.23;
     mIsMeasuring = [NSUserDefaults.standardUserDefaults boolForKey:@"LudusQualify"] == YES;
     _report = report;
     _generation = generation;
+#if TARGET_OS_SIMULATOR
+    if (mIsMeasuring == true)
+    {
+        _report({"display-unavailable", generation, 0, "Use a physical device to capture Metal presentation times."});
+    }
+#endif
     _layer.device = MTLCreateSystemDefaultDevice();
     _layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
     _layer.framebufferOnly = YES;
@@ -243,12 +250,14 @@ constexpr ludus::foundation::float64 CLEAR_BLUE = 0.23;
             const ReportGraphics report = _report;
             const uint64 draws =
                 shouldDrawPlay == true ? frameOrNull->DrawCount : (mShouldDrawTriangle == true ? 1 : 0);
+#if TARGET_OS_SIMULATOR == 0
             [drawable addPresentedHandler:^(id<MTLDrawable> presented) {
               const uint64 presentation =
                   static_cast<uint64>(presented.presentedTime * ludus::foundation::time::NANOSECONDS_PER_SECOND);
               dispatch_async(dispatch_get_main_queue(),
                              ^{ report({"display", generation, swapchain, "Metal", submission, presentation}); });
             }];
+#endif
             [command addCompletedHandler:^(id<MTLCommandBuffer> completed) {
               const uint64 elapsed =
                   completed.status == MTLCommandBufferStatusCompleted && completed.GPUEndTime > completed.GPUStartTime

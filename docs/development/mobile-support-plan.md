@@ -698,7 +698,9 @@ Pull `Documents/ludus-m3.log` before relaunch. Compact `M5` rows contain event,
 surface generation, drawable generation and four integers. The first two
 `display` values are submission ID and actual presentation timestamp. For
 `gpu` they are submission ID and GPU elapsed time, followed by draw count.
-Zero GPU time indicates a missing measurement. The `cpu` values give frame
+Zero GPU time indicates a missing measurement. The simulator lacks Metal
+presentation timestamps and reports `display-unavailable`. Collect display
+intervals on a physical device. The `cpu` values give frame
 start, host update and draw duration, thermal state and simulation ticks.
 All times are nanoseconds. Keep the active app visible for the run.
 
