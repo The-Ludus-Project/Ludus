@@ -1062,9 +1062,11 @@ Status RenderGraphAtmosphereView::Prepare(RenderGraphAtmosphereProgram& inoutPro
             return prepared;
         }
         math::Matrix4 clipToEye;
-        const bool hasRayTransform = camera.OrthographicCamera == true
-                                         ? TryMakeCameraClipToEye(camera, clipToEye)
-                                         : TryMakePerspectiveRayTransform(camera, clipToEye);
+        // A perspective-flagged view whose WorldToClip has no perspective divide, such as the default identity,
+        // leaves no invertible direction rows. Its rays are parallel, so it uses the full clip-to-eye inverse.
+        const bool hasRayTransform =
+            (camera.OrthographicCamera == false && TryMakePerspectiveRayTransform(camera, clipToEye) == true) ||
+            TryMakeCameraClipToEye(camera, clipToEye) == true;
         if (hasRayTransform == false)
         {
             return Status::InvalidDescription;
