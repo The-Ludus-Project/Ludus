@@ -439,6 +439,51 @@ soil continuity and water leakage. Disable underlying terrain cells only when
 the replacement geometry/collision is admitted together. A visual blend or
 decal does not close a physical hole.
 
+### Layered materials in World
+
+The [World raster integration](https://github.com/The-Ludus-Project/Ludus/issues/3581)
+is proposed. The [static adapter](../modules/graphics/terrain.md) demonstrates
+repeating colour and patch weights. A cooked cliff atlas also remains a
+valid imported asset. Neither demonstrates layered shading in a navigable World.
+
+Resolve the same accepted patch palette, painted weights and material revision
+in Editor, Play and the installed player. Each layer binds a physical repeat
+length, base colour, tangent normal, roughness, optional occlusion and a
+projection policy. Validate the texture set, colour spaces and positive repeat
+length at cook time. Report a missing binding with the material and patch.
+Keep ordinary mesh UV materials compatible.
+
+| Scale | Shading input | Cost control |
+| --- | --- | --- |
+| Region | Filtered coarse tint and [generated weights](environment-generation.md#biome-rules) with artist corrections | Page by visible footprint. Share the material library across regions. |
+| Surface | Repeating layer textures in persistent metres | Use the active patch palette and the selected planar or cliff profile. |
+| Fine detail | Fractures, gravel and snow grain in normals and roughness | Fade by projected footprint into filtered layer values before detail aliases. |
+
+Filter colour in linear space. Blend scalar roughness in the renderer's
+declared perceptual convention, renormalize normals in a common frame and
+apply macro tint once. Keep directional light out of base colour and avoid
+applying baked and runtime occlusion twice. Use one material evaluation
+contract for forward shading, deferred material outputs and inspection
+views. Shadow and depth passes retain the same geometry and coverage.
+Changing geometry stride must preserve texture phase and painted boundaries.
+
+Use the [projection trial](https://github.com/The-Ludus-Project/Ludus/issues/1775)
+to decide whether each target can afford cliff projection. Derive the blend
+from the unperturbed surface normal and authored slope range. Use consistent
+texture gradients through wraps and transitions. Keep the planar path on
+gentle slopes. Declare a sample ceiling per profile, counting each axis,
+layer and map. If a profile cannot support a requested combination, show its
+cost and offer a compatible preview. Never discard paint or silently drop
+a layer. Retain the last drawable revision during replacement or failure.
+
+Test single layers and known mixes, neutral and asymmetric normals, all
+signed projections, grazing angles and a four-way painted seam during
+navigation and rebasing. Inspect matching material channels in supported
+paths. At fixed visible footprint, increase total area and report separately
+the shared texture bytes, resident control pages, pending uploads and
+retired resources. Bound the working set by the selected profile. Use the
+[terrain detail trial](open-world.md#terrain-detail-trial) for acceptance.
+
 ## Streaming and publication
 
 A world-owned terrain instance retains a terrain asset revision, a bounded
