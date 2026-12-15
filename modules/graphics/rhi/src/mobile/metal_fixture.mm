@@ -6,6 +6,13 @@
 #import <Metal/Metal.h>
 #import <TargetConditionals.h>
 
+#if defined(LUDUS_MOBILE_DRIVER_CHECKS)
+namespace ludus::graphics::rhi::mobile::qualification
+{
+void CheckMetalDriver(id<MTLDevice> device, ReportGraphics report) noexcept;
+}
+#endif
+
 namespace
 {
 using namespace ludus::graphics::rhi::mobile;
@@ -61,6 +68,12 @@ constexpr NSUInteger TRIANGLE_VERTICES = 3;
         _report({"unsupported", _generation, 0, "Metal device or command queue"});
         mHasFailed = true;
     }
+#if defined(LUDUS_MOBILE_DRIVER_CHECKS)
+    if (mHasFailed == false)
+    {
+        qualification::CheckMetalDriver(_layer.device, _report);
+    }
+#endif
     if constexpr (LUDUS_MOBILE_CLEAR_ONLY == 0)
     {
         if (mHasFailed == false)
