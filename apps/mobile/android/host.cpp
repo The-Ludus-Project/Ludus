@@ -321,7 +321,16 @@ extern "C" void android_main(android_app* application)
 #if LUDUS_MOBILE_PLAYABLE
             runtime.Update(*application->activity, gPlay);
             gPlay.Advance(gSession.GetSnapshot().Ticks - previousTick);
-            gGraphics.Draw(&gPlay.BuildFrame());
+            if (runtime.IsMeasuring == true)
+            {
+                const uint64 start = foundation::time::Now().Nanoseconds;
+                const graphics::rhi::mobile::PlayFrame& frame = gPlay.BuildFrame();
+                gGraphics.Measure(frame, foundation::time::Now().Nanoseconds - start, runtime.ShouldRequestTwoImages);
+            }
+            else
+            {
+                gGraphics.Draw(&gPlay.BuildFrame());
+            }
 #else
             gGraphics.Draw();
 #endif

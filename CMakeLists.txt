@@ -248,6 +248,9 @@ if(LUDUS_MOBILE_HOST)
         message(FATAL_ERROR "Select an ios-* or android-* preset for LUDUS_MOBILE_HOST.")
     endif()
     set(LUDUS_BUILD_TESTS OFF)
+    string(APPEND LUDUS_SDK_VARIANT "-${CMAKE_CXX_COMPILER_TARGET}-playable-${LUDUS_MOBILE_PLAYABLE}")
+    configure_file(cmake/CheckSdkVariant.cmake.in "${PROJECT_BINARY_DIR}/cmake/CheckSdkVariant.cmake" @ONLY)
+    install(SCRIPT "${PROJECT_BINARY_DIR}/cmake/CheckSdkVariant.cmake" ALL_COMPONENTS)
     set(CMAKE_POSITION_INDEPENDENT_CODE ON)
     add_subdirectory(modules/foundation/base)
     add_subdirectory(modules/foundation/time)
@@ -268,6 +271,7 @@ if(LUDUS_MOBILE_HOST)
     endif()
     add_subdirectory(tools/mobile-probe)
     add_subdirectory(apps/mobile)
+    include(InstallMobileSdk)
     return()
 elseif(CMAKE_SYSTEM_NAME MATCHES "^(Android|iOS)$")
     message(FATAL_ERROR "Select a mobile host preset. Mobile targets require a native lifecycle adapter.")
@@ -871,34 +875,7 @@ if(NOT EMSCRIPTEN AND NOT WIN32)
     ludus_sdk_register_system_prerequisite("Host shader compiler (pinned Slang) and spirv-val for ludus_compile_shader at build time")
 endif()
 
-# Normalize the ON/OFF sanitizer options to JSON integers (0/1) for the manifest
-# template; the assertion-policy fields are already 0/1 from EngineBuildFlavor.
-foreach(_san ASAN UBSAN TSAN)
-    if(LUDUS_ENABLE_${_san})
-        set(LUDUS_ENABLE_${_san}_JSON 1)
-    else()
-        set(LUDUS_ENABLE_${_san}_JSON 0)
-    endif()
-endforeach()
-
-ludus_sdk_finalize_identity()
-
-configure_file(
-    "${PROJECT_SOURCE_DIR}/cmake/LudusSdkManifest.json.in"
-    "${PROJECT_BINARY_DIR}/cmake/LudusSdkManifest.json"
-    @ONLY
-    NEWLINE_STYLE UNIX
-)
-
-install(
-    FILES
-        "${PROJECT_BINARY_DIR}/cmake/LudusConfig.cmake"
-        "${PROJECT_BINARY_DIR}/cmake/LudusConfigVersion.cmake"
-    DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/${LUDUS_ENGINE_PACKAGE_NAME}"
-)
-
-install(FILES "${PROJECT_SOURCE_DIR}/LICENSE" DESTINATION "${CMAKE_INSTALL_DATADIR}/${LUDUS_ENGINE_PACKAGE_NAME}/licenses")
-install(FILES "${PROJECT_BINARY_DIR}/cmake/LudusSdkManifest.json" DESTINATION "${CMAKE_INSTALL_DATADIR}/${LUDUS_ENGINE_PACKAGE_NAME}")
+include(InstallSdkMetadata)
 
 # Redistributable dependency notices (P02). Bundle the third-party license
 # notices alongside the engine LICENSE so a relocated SDK carries its obligations.

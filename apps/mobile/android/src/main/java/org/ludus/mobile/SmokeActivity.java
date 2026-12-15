@@ -31,6 +31,8 @@ public final class SmokeActivity extends GameActivity {
     private static final int WARNING = 4;
     private static final int CRITICAL = 8;
     private static final int FOCUS_LOST = 16;
+    private static final int MEASURE = 32;
+    private static final int TWO_IMAGES = 64;
     private int events;
     private AudioManager audio;
     private AudioFocusRequest request;
@@ -62,7 +64,7 @@ public final class SmokeActivity extends GameActivity {
     }
     private synchronized int takeEvents() {
         int result = events;
-        events &= HAS_FOCUS;
+        events &= HAS_FOCUS | MEASURE | TWO_IMAGES;
         return result;
     }
 
@@ -114,6 +116,10 @@ public final class SmokeActivity extends GameActivity {
     }
 
     @Override protected void onCreate(Bundle state) {
+        if (getIntent().getBooleanExtra("ludusMeasure", false)) {
+            report(MEASURE | (getIntent().getBooleanExtra("ludusTwoImages", false) ? TWO_IMAGES : 0));
+            getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
         super.onCreate(state);
         Button stop = new Button(this);
         stop.setText("Ludus M1 · End session");
