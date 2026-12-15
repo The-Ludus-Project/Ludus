@@ -15,6 +15,7 @@ provides a reading path.
 | Plan a playable landscape from an empty project | [Outdoor World creation and qualification](../../architecture/open-world.md) |
 | Generate biomes, water and dressing while protecting artist edits | [Environment generation](../../architecture/environment-generation.md) |
 | Coordinate loading, collision and distant representations | [World partition](../../architecture/world-partition.md) |
+| Check a landscape against its memory, I/O and frame budgets | [Landscape budgets](../../architecture/world-budgets.md) |
 | Cook tiles from height fields, query the surface or export meshes | [Canonical tiled terrain](../../modules/content/terrain.md#canonical-tiled-terrain) |
 | Draw a cooked terrain revision with palette materials | [Static terrain rendering](../../modules/graphics/terrain.md) |
 | Choose the terrain representation and integration boundaries | [Terrain systems architecture](../../architecture/terrain.md) |

@@ -270,6 +270,11 @@ TEST_CASE("Static terrain draws the cooked Lagazuoi crop like a CPU ray cast", "
     broken.SampleWeights = {scene.Weights.GetData(), scene.Weights.GetSize() - 1};
     CHECK(renderer.TryLoadRevision(owner.Device, broken) == TerrainRenderStatus::PaletteMismatch);
     CHECK(renderer.GetStatistics().Patches == statistics.Patches);
+    // Runtime admission: a World budget one byte short of the candidate rejects it and keeps the published one.
+    TerrainRevisionInput budgeted = input;
+    budgeted.MaximumGpuBytes = statistics.VertexBytes + statistics.IndexBytes - 1;
+    CHECK(renderer.TryLoadRevision(owner.Device, budgeted) == TerrainRenderStatus::CapacityExceeded);
+    CHECK(renderer.GetStatistics().Patches == statistics.Patches);
 
     REQUIRE(renderer.TrySetView(owner.Device,
                                 {
@@ -290,8 +295,10 @@ TEST_CASE("Static terrain draws the cooked Lagazuoi crop like a CPU ray cast", "
     CHECK(comparison.Terrain > usize{WIDTH} * HEIGHT / 3);
     CHECK(comparison.Sky > usize{WIDTH} * HEIGHT / 20);
 
-    // A second load stays pending behind the published revision until Poll publishes it.
-    REQUIRE(renderer.TryLoadRevision(owner.Device, input) == TerrainRenderStatus::Success);
+    // A second load stays pending behind the published revision until Poll publishes it. A budget equal to the
+    // candidate's bytes admits it.
+    budgeted.MaximumGpuBytes = statistics.VertexBytes + statistics.IndexBytes;
+    REQUIRE(renderer.TryLoadRevision(owner.Device, budgeted) == TerrainRenderStatus::Success);
     PollUntilReady(owner.Device, renderer);
     CHECK(renderer.GetStatistics().Patches == statistics.Patches);
     const Array<uint8> republished = RenderAndRead(owner, renderer);

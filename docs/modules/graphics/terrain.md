@@ -127,6 +127,13 @@ drawing the last published state, and `Poll` returns `NotReady`. A later
 Native backends usually publish in the first `Poll`. `Poll` returns `Success`
 once a revision and a view are drawable and nothing is pending.
 
+Set `TerrainRevisionInput::MaximumGpuBytes` to the vertex and index bytes the
+World's [landscape budget](../../architecture/world-budgets.md) allots to one
+candidate. A larger candidate returns `CapacityExceeded` before any page is
+prepared or uploaded, and the published revision stays drawable. With detail
+selection, the index patterns are checked once they are built. Zero, the
+default, admits any size the device accepts.
+
 `Record` issues one indexed draw per patch, grouped by palette. `GetStatistics`
 reports the pages, patches, palettes, triangles and buffer bytes of the
 published revision.
