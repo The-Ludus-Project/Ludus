@@ -1,5 +1,7 @@
 #include "metal_fixture.h"
 
+#include <ludus/foundation/time/time.hpp>
+
 #import <Metal/Metal.h>
 
 namespace
@@ -22,6 +24,8 @@ constexpr ludus::foundation::float64 CLEAR_BLUE = 0.23;
     CGSize _extent;
     uint64 _generation;
     uint64 _drawableGeneration;
+    bool mIsMeasuring;
+    uint64 _submission;
     bool mHasPresentedClear;
     bool mHasPresentedTriangle;
     bool mShouldDrawTriangle;
@@ -38,6 +42,7 @@ constexpr ludus::foundation::float64 CLEAR_BLUE = 0.23;
         return nil;
     }
     _layer = layer;
+    mIsMeasuring = [NSUserDefaults.standardUserDefaults boolForKey:@"LudusQualify"] == YES;
     _report = report;
     _generation = generation;
     _layer.device = MTLCreateSystemDefaultDevice();
@@ -229,6 +234,31 @@ constexpr ludus::foundation::float64 CLEAR_BLUE = 0.23;
             [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:TRIANGLE_VERTICES];
         }
         [encoder endEncoding];
+        if (mIsMeasuring == true)
+        {
+            // Command completion alone does not establish display cadence.
+            const uint64 submission = ++_submission;
+            const uint64 generation = _generation;
+            const uint64 swapchain = _drawableGeneration;
+            const ReportGraphics report = _report;
+            const uint64 draws =
+                shouldDrawPlay == true ? frameOrNull->DrawCount : (mShouldDrawTriangle == true ? 1 : 0);
+            [drawable addPresentedHandler:^(id<MTLDrawable> presented) {
+              const uint64 presentation =
+                  static_cast<uint64>(presented.presentedTime * ludus::foundation::time::NANOSECONDS_PER_SECOND);
+              dispatch_async(dispatch_get_main_queue(),
+                             ^{ report({"display", generation, swapchain, "Metal", submission, presentation}); });
+            }];
+            [command addCompletedHandler:^(id<MTLCommandBuffer> completed) {
+              const uint64 elapsed =
+                  completed.status == MTLCommandBufferStatusCompleted && completed.GPUEndTime > completed.GPUStartTime
+                      ? static_cast<uint64>((completed.GPUEndTime - completed.GPUStartTime) *
+                                            ludus::foundation::time::NANOSECONDS_PER_SECOND)
+                      : 0;
+              dispatch_async(dispatch_get_main_queue(),
+                             ^{ report({"gpu", generation, swapchain, "Metal", submission, elapsed, draws}); });
+            }];
+        }
         [command presentDrawable:drawable];
         _pending = command;
         [command commit];

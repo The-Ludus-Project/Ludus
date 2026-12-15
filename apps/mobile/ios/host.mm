@@ -101,7 +101,8 @@ void ReportGraphics(const ludus::graphics::rhi::mobile::GraphicsEvent& event) no
 {
     [super layoutSubviews];
     CAMetalLayer* layer = (CAMetalLayer*)self.layer;
-    const CGFloat scale = self.traitCollection.displayScale;
+    const CGFloat scale = self.traitCollection.displayScale *
+                          ([NSUserDefaults.standardUserDefaults boolForKey:@"LudusHalfExtent"] == YES ? 0.5 : 1);
     const CGSize size = self.bounds.size;
     layer.contentsScale = scale;
     layer.drawableSize = CGSizeMake(size.width * scale, size.height * scale);
@@ -288,6 +289,7 @@ void ReportGraphics(const ludus::graphics::rhi::mobile::GraphicsEvent& event) no
     if (_session.CanTick() == true)
     {
 #if LUDUS_MOBILE_PLAYABLE
+        const uint64 beginFrame = ludus::foundation::time::Now().Nanoseconds;
         UpdateApplePlayGeometry(_drawableView, _generation);
         gPlay.Advance(_session.GetSnapshot().Ticks - previousTick);
         const std::string_view caption = gPlay.GetCaption();
@@ -299,6 +301,18 @@ void ReportGraphics(const ludus::graphics::rhi::mobile::GraphicsEvent& event) no
                                                        encoding:NSUTF8StringEncoding];
         }
         [_graphics draw:&gPlay.BuildFrame()];
+        if ([NSUserDefaults.standardUserDefaults boolForKey:@"LudusQualify"] == YES)
+        {
+            const NSProcessInfo* process = NSProcessInfo.processInfo;
+            ReportGraphics({"cpu",
+                            _generation,
+                            0,
+                            "UIKit",
+                            beginFrame,
+                            ludus::foundation::time::Now().Nanoseconds - beginFrame,
+                            static_cast<uint64>(process.thermalState),
+                            _session.GetSnapshot().Ticks});
+        }
 #else
         [_graphics draw:nullptr];
 #endif
@@ -407,6 +421,10 @@ void ReportGraphics(const ludus::graphics::rhi::mobile::GraphicsEvent& event) no
 #endif
     _session.Drain(ReportEvent);
     _displayLink.paused = _session.CanTick() == false;
+    if ([NSUserDefaults.standardUserDefaults boolForKey:@"LudusQualify"] == YES)
+    {
+        UIApplication.sharedApplication.idleTimerDisabled = _session.CanTick();
+    }
 }
 - (void)sceneWillEnterForeground:(UIScene*)scene
 {

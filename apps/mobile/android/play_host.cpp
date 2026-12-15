@@ -198,6 +198,10 @@ void AndroidRuntime::Update(GameActivity& inoutActivity, PlaySession& inoutPlay)
         inoutPlay.SetAudioPermission(false);
         return;
     }
+    constexpr jint MEASURE = 32;
+    constexpr jint TWO_IMAGES = 64;
+    IsMeasuring = (events & MEASURE) != 0;
+    ShouldRequestTwoImages = (events & TWO_IMAGES) != 0;
     if ((events & (CRITICAL | WARNING)) != 0)
     {
         inoutPlay.RaiseMemoryPressure((events & CRITICAL) != 0 ? MemoryPressure::Critical : MemoryPressure::Warning);

@@ -10,6 +10,7 @@
 #import <Foundation/Foundation.h>
 #include <fcntl.h>
 #include <os/log.h>
+#include <string_view>
 #include <unistd.h>
 
 namespace ludus::mobile
@@ -20,7 +21,7 @@ namespace
 // exhausts the bound can still be inspected in Console. Never append across runs.
 int gRecordFile = -1;
 #if LUDUS_MOBILE_PLAYABLE
-constexpr NSUInteger MAX_RECORD_BYTES = 8 * 1024 * 1024;
+constexpr NSUInteger MAX_RECORD_BYTES = 64 * 1024 * 1024;
 NSString* const RECORD_NAME = @"ludus-m3.log";
 #else
 constexpr NSUInteger MAX_RECORD_BYTES = 65536;
@@ -68,6 +69,19 @@ void ReportEvent(const Event& event) noexcept
 
 void WriteGraphicsRecord(const graphics::rhi::mobile::GraphicsEvent& event, uint64 host) noexcept
 {
+    const std::string_view name{event.Name};
+    if (name == "gpu" || name == "cpu" || name == "display")
+    {
+        WriteRecord([NSString stringWithFormat:@"M5 %s %llu %llu %llu %llu %llu %llu\n",
+                                               event.Name,
+                                               event.Window,
+                                               event.Swapchain,
+                                               event.First,
+                                               event.Second,
+                                               event.Third,
+                                               event.Fourth]);
+        return;
+    }
     WriteRecord(
         [NSString stringWithFormat:@"LudusM2 event=%s pid=%d ms=%llu host=%llu window=%llu swapchain=%llu first=%llu "
                                    @"second=%llu third=%llu fourth=%llu status=%d build=%s detail=%s\n",

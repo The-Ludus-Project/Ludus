@@ -12,6 +12,8 @@ class AndroidRuntime final
 public:
     void Attach(GameActivity& inoutActivity) noexcept;
     void Update(GameActivity& inoutActivity, PlaySession& inoutPlay) noexcept;
+    bool IsMeasuring = false;
+    bool ShouldRequestTwoImages = false;
     void Detach(GameActivity& inoutActivity) noexcept;
 
 private:
