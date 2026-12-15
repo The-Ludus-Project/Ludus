@@ -111,7 +111,7 @@ the device, signing and toolchain results.
 | iOS device (required) | `arm64-apple-ios17.0` | Xcode `iphoneos` SDK | Upstream Clang 23 and Xcode `ld` | Physical device through `devicectl` | M0 compile, link, signing and inventory passed |
 | iOS Simulator (optional) | `arm64-apple-ios17.0-simulator` | Xcode `iphonesimulator` SDK | Same as device | Simulator | M0 compile and link passed |
 | Android device (required) | `aarch64-linux-android29` | NDK sysroot | Upstream Clang and LLD 23 | Physical device through `adb` | M0 compile, link, signing and USB test passed |
-| Android emulator (optional) | `aarch64-linux-android29` | NDK sysroot | Same as device | ARM64 emulator image | 16 KiB runtime check pending for M5 |
+| Android emulator (optional) | `aarch64-linux-android29` | NDK sysroot | Same as device | ARM64 emulator image | [16 KiB API 36 fixture passed](https://github.com/The-Ludus-Project/Ludus/pull/3594) |
 
 - **Preset names** follow `<platform>-clang-<flavor>`: `ios-clang-debug`,
   `ios-clang-development`, `ios-clang-release`, `ios-simulator-clang-development`,
@@ -758,6 +758,42 @@ The reference covers the initial route, including the player outline and arrow.
 It omits device insets and the UIKit caption. Check legibility on the tablet.
 Only the mobile app supplies frame timing evidence.
 
+### Check the packaged driver on cold launch
+
+Use an independent Release build for this diagnostic. It waits for readback
+before normal presentation. Exclude its startup and memory figures from timing
+runs. Build the native `luslc` target and use the host Slang and SPIRV-Cross
+tools from shader setup. The Android example assumes the macOS development
+host tree.
+
+```bash
+preset=android-clang-release
+cmake --preset "$preset" -DLUDUS_MOBILE_PLAYABLE=ON -DLUDUS_MOBILE_DRIVER_CHECKS=ON \
+  -DLUDUS_LUSLC="$PWD/out/build/macos-clang-development/tools/luslc/luslc" \
+  -DLUDUS_SLANG_COMPILER="$PWD/out/shader-tools/slang/bin/slangc"
+cmake --build --preset "$preset" --target ludus_mobile
+```
+
+For `ios-clang-release`, also pass
+`-DLUDUS_SPIRV_CROSS="$PWD/out/shader-tools/spirv-cross/bin/spirv-cross"`.
+Use the [playable packaging instructions](#build-the-playable-fixture) with
+the Release outputs. Record the installed package digest. Collect one process
+log per cold launch, preserving the driver, OS build and device identity.
+Run `python3 scripts/python/mobile_driver.py cold-1.log cold-2.log cold-3.log`.
+Repeat with `-DLUDUS_MOBILE_DRIVER_CHECKS=OFF` before timing the game.
+
+The host compiler stages the original and variant material callbacks from
+the renderer pixel suite with a minimal material binding. Each draws a
+full-screen triangle to a 4 × 4 RGBA8 target. The third case writes 16
+unsigned words with wrapping arithmetic and bounded shifts. Each device
+compares all 64 bytes of each result to host-generated values. A mismatch
+retains all words in row-major order, with index, actual and expected word
+in the first three fields of `driver-word`. A pass requires all three matches
+and the first playable presentation. Preserve incomplete logs and check
+platform crash reports before attributing a missing result to a driver crash.
+These checks cover the private fixture pipelines. General-purpose renderer
+and Luau profiles still require their own runtime evidence.
+
 ### Evaluate a device profile
 
 Choose measurable frame-time, peak-memory, startup and package-size budgets at
@@ -980,12 +1016,14 @@ Device/tool versions and logs belong in evidence, not speculative completion dat
 | M2 | not started | not started | not started | not started |
 | M3 | In progress · [playable fixture](#m3-make-the-same-game-playable) | Physical qualification pending | Physical qualification pending | Physical qualification pending |
 | M4 | [Packaged runtime](#run-the-packaged-runtime) in progress | Physical qualification pending | Startup observed, interruption and route checks pending | Physical qualification pending |
-| M5 | [SDK and Release checks](#reproduce-the-release-checks) | Sustained route measured | Two drawable sizes measured | Polling missed the bound, display pacing under test |
+| M5 | [SDK and Release checks](#reproduce-the-release-checks) | Sustained route measured | Two drawable sizes measured | Polling missed the bound, [display pacing comparison](https://github.com/The-Ludus-Project/Ludus/issues/1234) |
 | M6 | not started | not started | not started | not started |
 
 The [M5 physical runs](https://github.com/The-Ludus-Project/Ludus/pull/3594)
-cover these packaged fixtures. Runtime admission is pending. See
-[the remaining qualification work](https://github.com/The-Ludus-Project/Ludus/issues/1234).
+cover the static route on these specific OS and device combinations. The
+[qualification record](https://github.com/The-Ludus-Project/Ludus/issues/1234)
+tracks package identities and the display pacing and shader checks. This
+evidence does not establish minimum OS support or general runtime admission.
 
 ### Apple M0 evidence
 
