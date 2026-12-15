@@ -1,10 +1,11 @@
+#include "graph_resources.luslh"
 #include "scene_shader.luslh"
 #include "graph_settings.luslh"
 #include "pairwise_common.luslh"
 
-float32x3 BuildPairwiseGiCells(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 BuildPairwiseGiCells(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in BuildPairwiseGiCellsResources resources)
 {
-    if (HasGiPairwiseCapacity(launch) == false)
+    if (HasGiPairwiseCapacity(resources.InitialReservoirs.Words, resources.SpatialReservoirs.Words, launch) == false)
     {
         FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
         return float32x3(0);
@@ -18,7 +19,7 @@ float32x3 BuildPairwiseGiCells(in SceneContext scene, in RayLaunch launch, inout
     for (uint32 slot = 0; slot < count; ++slot)
     {
         uint32 pixel = GetReuseCellPixel(launch, slot);
-        Reservoir source = LoadReservoir(FIRST_BUFFER, pixel);
+        Reservoir source = LoadReservoir(resources.InitialReservoirs.Words, resources.SpatialReservoirs.Words, FIRST_BUFFER, pixel);
         float32 target = 0;
         if (IsWrittenThisFrame(source, scene, launch, 1) == false)
             FailFromStoredRecord(launch, source.SampleIndex, source.HasFailed, source.FailureReason, inout inoutQueries);
@@ -38,13 +39,13 @@ float32x3 BuildPairwiseGiCells(in SceneContext scene, in RayLaunch launch, inout
         }
         if (IsPairwiseFinite(prefix) == false || prefix < 0)
             FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
-        StoreGiPairwiseCell(launch, pixel, uint32x4(asuint(prefix), asuint(target), 0, 0));
+        StoreGiPairwiseCell(resources.SpatialReservoirs.Words, launch, pixel, uint32x4(asuint(prefix), asuint(target), 0, 0));
     }
     for (uint32 slot = 0; slot < count; ++slot)
     {
         uint32 pixel = GetReuseCellPixel(launch, slot);
-        uint32x4 record = LoadGiPairwiseCell(launch, pixel);
-        StoreGiPairwiseCell(
+        uint32x4 record = LoadGiPairwiseCell(resources.SpatialReservoirs.Words, launch, pixel);
+        StoreGiPairwiseCell(resources.SpatialReservoirs.Words,
             launch,
             pixel,
             uint32x4(record.xy, confidenceSum, inoutQueries.HasFailed == true ? asuint(-1.0) : asuint(prefix)));

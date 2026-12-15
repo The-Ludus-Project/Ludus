@@ -152,9 +152,32 @@ def document(data, where):
         fail('Schema', where, str(error))
 
 
+# Capture is the shared boundary for direct sources, included files and editor drafts.
+# Ignore quoted paths and comments, retaining byte offsets for the editor diagnostic.
+_BUFFER_TOKEN = re.compile(rb'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\b((?:LudusPrivate)?GraphBuffer[01])\b', re.S)
+
+
+def validate_buffer_access(relative, data, ports):
+    for match in _BUFFER_TOKEN.finditer(data):
+        if not match[1]:
+            continue
+        slot = int(match[1][-1:])
+        member = ports.get(slot)
+        target = f'resources.{member}' if member else 'the named Buffer field on the callback Resources parameter'
+        line = data.count(b'\n', 0, match.start()) + 1
+        column = match.start() - data.rfind(b'\n', 0, match.start())
+        fail('ShaderInterface', relative,
+             f'{line}:{column}: {match[1].decode()} is private to the renderer. Use {target} instead. '
+             'Pass the named field to helpers. Use Shader API → Add Resource Access if the parameter is missing.',
+             location={'source': relative, 'line': line, 'column': column})
+
+
 class Snapshot:
     """Package-contained, bounded source closure captured once before compilation."""
     def __init__(self, root):
+        self.buffer_ports = {}
+        self.declared_word_ports = {}
+        self.word_callbacks = {}
         self.root = Path(root).resolve()
         self.files = {}
         self.external = {}
@@ -208,6 +231,8 @@ class Snapshot:
         require(total <= MAX_BYTES, 'Capacity', relative,
                 f'source byte limit exceeded: the build reads {total} bytes of manifest and shader sources, '
                 f'more than one build snapshot holds ({MAX_BYTES}). {SOURCE_LIMIT_REPAIR}')
+        if external is None and not generated and not relative.endswith('.json'):
+            validate_buffer_access(relative, data, self.buffer_ports.get(relative, {}))
         self.files[relative] = data
         self.total = total
         if external is not None:
@@ -1246,6 +1271,14 @@ def capture_graph_shader_inputs(manifest, *, helper, root=None, compiler=None, c
         require(snapshot.load(label) == data, 'Stale', label, 'graph changed while capturing sources')
     plans = [graph.compile_graph(graph_path, root=snapshot.root, configuration=c['id'])
              for c in library.assets[graph_path]['configurations']]
+    declared = buffers.declared_word_ports(library.assets.values())
+    snapshot.declared_word_ports = declared
+    for identity, fields in declared.items():
+        if identity in programs:
+            ports = snapshot.buffer_ports.setdefault(programs[identity]['source'], {})
+            for field in fields:
+                if ports.setdefault(field['slot'], field['field']) != field['field']:
+                    ports[field['slot']] = None
     layout_sources = {resource['shader_struct']['source'] for plan in plans for resource in plan['resources'].values()
                       if 'shader_struct' in resource}
     snapshot.inline_buffer_sources = layout_sources & {program['source'] for program in programs.values()}
@@ -1255,8 +1288,15 @@ def capture_graph_shader_inputs(manifest, *, helper, root=None, compiler=None, c
     pending = snapshot.pending_resource_programs if allow_resource_upgrades else None
     named_resources = buffers.link_persistent_structs(plans, programs, snapshot, sys.modules[__name__],
                                                      pending_resources=pending)
-    language.prepare_resource_headers(snapshot, programs, named_resources, compiler, cancel, sys.modules[__name__])
-    snapshot.named_resource_programs = {variant[0]: fields for variant, fields in named_resources.items()}
+    # A ray node's hit and miss callbacks see the same ports as its generator.
+    contexts = dict(named_resources)
+    for variant, fields in named_resources.items():
+        for identity in ray.callback_programs(variant)[1:]:
+            if identity in programs and buffers.requests_named_resources(programs[identity], snapshot):
+                require(contexts.setdefault((identity,), fields) == fields, 'ShaderInterface', identity,
+                        'use matching resource ports for a shared ray callback or select a different callback')
+    language.prepare_resource_headers(snapshot, programs, contexts, compiler, cancel, sys.modules[__name__])
+    snapshot.named_resource_programs = {variant[0]: fields for variant, fields in contexts.items()}
     return snapshot, value, schemas, programs, techniques, counts, plans, library, graph_path, named_resources
 
 
@@ -1408,6 +1448,10 @@ def prepare_sources(manifest, helper, *, root=None, ray_path_capture=False, capt
     selected_programs.update(identity for variant in variants for identity in ray.callback_programs(variant))
     if any(forward.is_deferred(technique) for technique in techniques.values()):
         selected_programs.add('DeferredLighting')
+    # One module may also define callbacks selected only by other graph configurations.
+    snapshot.word_callbacks = {identity: program for identity, program in programs.items()
+                               if identity in snapshot.declared_word_ports and
+                               buffers.requests_named_resources(program, snapshot)}
     programs = {identity: program for identity, program in programs.items() if identity in selected_programs}
     # The Editor selects authored LUSL programs. Linking replaces ray callbacks with compute kernels.
     snapshot.executable_language_programs = {identity: program for identity, program in programs.items()

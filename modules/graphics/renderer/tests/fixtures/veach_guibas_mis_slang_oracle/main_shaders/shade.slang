@@ -116,11 +116,14 @@ float3 SampleBsdfStrategy(SceneContext scene,
 }
 
 /// Emission plus both strategies, MIS-weighted. Complementary MIS estimates are summed, not averaged.
-float3 ShadeMultipleImportance(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+float3 ShadeMultipleImportance(SceneContext scene,
+                               RayLaunch launch,
+                               inout RayQueryContext queries,
+                               ShadeMultipleImportanceResources resources)
 {
     PrimaryShadingPoint shadingPoint;
     float3 radiance;
-    if (TryLoadPrimaryShadingPoint(GraphBuffer0,
+    if (TryLoadPrimaryShadingPoint(resources.Hits.Words,
                                    scene,
                                    launch,
                                    SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST,
@@ -134,11 +137,14 @@ float3 ShadeMultipleImportance(SceneContext scene, RayLaunch launch, inout RayQu
 }
 
 /// Emission plus the light strategy alone.
-float3 ShadeLightSampling(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+float3 ShadeLightSampling(SceneContext scene,
+                          RayLaunch launch,
+                          inout RayQueryContext queries,
+                          ShadeLightSamplingResources resources)
 {
     PrimaryShadingPoint shadingPoint;
     float3 radiance;
-    if (TryLoadPrimaryShadingPoint(GraphBuffer0,
+    if (TryLoadPrimaryShadingPoint(resources.Hits.Words,
                                    scene,
                                    launch,
                                    SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST,
@@ -151,11 +157,14 @@ float3 ShadeLightSampling(SceneContext scene, RayLaunch launch, inout RayQueryCo
 }
 
 /// Emission plus the BSDF strategy alone.
-float3 ShadeBsdfSampling(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+float3 ShadeBsdfSampling(SceneContext scene,
+                         RayLaunch launch,
+                         inout RayQueryContext queries,
+                         ShadeBsdfSamplingResources resources)
 {
     PrimaryShadingPoint shadingPoint;
     float3 radiance;
-    if (TryLoadPrimaryShadingPoint(GraphBuffer0,
+    if (TryLoadPrimaryShadingPoint(resources.Hits.Words,
                                    scene,
                                    launch,
                                    SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST,

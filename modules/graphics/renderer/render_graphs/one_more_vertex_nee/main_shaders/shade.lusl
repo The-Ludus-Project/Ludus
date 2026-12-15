@@ -1,3 +1,4 @@
+#include "graph_resources.luslh"
 #include "scene_shader.luslh"
 #include "graph_settings.luslh"
 #include "geometry_sampling.luslh"
@@ -161,13 +162,13 @@ struct OmvTransport
     float32x3 IndirectGeometry;
     float32x3 IndirectBsdf;
 };
-OmvTransport EvaluateOmvTransport(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+OmvTransport EvaluateOmvTransport(in RWStructuredBuffer<uint32x4> inputWords, in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
 {
     OmvTransport result = 0;
-    if (HasGeometryStatistics(scene) == false || GetLightCount(scene) != GetEmitterCount(scene))
+    if (HasGeometryStatistics(inputWords, scene) == false || GetLightCount(scene) != GetEmitterCount(scene))
     {
         FailSceneQuery(inout inoutQueries,
-                       HasGeometryStatistics(scene) == false ? SCENE_FAILURE_GEOMETRY_STATISTICS_CAPACITY
+                       HasGeometryStatistics(inputWords, scene) == false ? SCENE_FAILURE_GEOMETRY_STATISTICS_CAPACITY
                        : SCENE_FAILURE_GEOMETRY_SAMPLING_LIGHTS);
         return result;
     }
@@ -188,7 +189,7 @@ OmvTransport EvaluateOmvTransport(in SceneContext scene, in RayLaunch launch, in
     if (TrySampleOmvEmitter(scene, launch, out context.Emitter, out emitterPdfArea) == false)
         return result;
     result.Direct = EvaluateOmvDirect(scene, context, inout inoutQueries) / emitterPdfArea;
-    GeometrySample geometry = SampleGeometry(scene, context, SampleOmvRandom3(launch, OMV_GEOMETRY_DIMENSION));
+    GeometrySample geometry = SampleGeometry(inputWords, scene, context, SampleOmvRandom3(launch, OMV_GEOMETRY_DIMENSION));
     if (geometry.HasSample == false)
     {
         FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
@@ -209,7 +210,7 @@ OmvTransport EvaluateOmvTransport(in SceneContext scene, in RayLaunch launch, in
             contribution = EvaluateOmvConnection(scene, context, middle, false, inout inoutQueries, out bsdfPdfArea);
             if (bsdfPdfArea > 0)
             {
-                float32 geometryPdfArea = EvaluateGeometryPdfArea(scene, context, middle.TriangleIndex);
+                float32 geometryPdfArea = EvaluateGeometryPdfArea(inputWords, scene, context, middle.TriangleIndex);
                 result.IndirectMis += contribution / (bsdfPdfArea + geometryPdfArea) / emitterPdfArea;
                 result.IndirectBsdf = contribution / bsdfPdfArea / emitterPdfArea;
             }
@@ -219,28 +220,28 @@ OmvTransport EvaluateOmvTransport(in SceneContext scene, in RayLaunch launch, in
 }
 
 #include "comparison.luslh"
-float32x3 ShadeOneMoreVertex(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 ShadeOneMoreVertex(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeOneMoreVertexResources resources)
 {
-    if (HasOmvComparisonCapacity(launch) == false)
+    if (HasOmvComparisonCapacity(resources.Comparisons.Words, launch) == false)
     {
         FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
         return float32x3(0);
     }
-    OmvTransport transport = EvaluateOmvTransport(scene, launch, inout inoutQueries);
+    OmvTransport transport = EvaluateOmvTransport(resources.Hierarchy.Words, scene, launch, inout inoutQueries);
     float32x3 radiance = SelectOmvComponent(transport.Emission, transport.Direct, transport.IndirectMis);
     float32x3 geometry = SelectOmvComponent(transport.Emission, transport.Direct, transport.IndirectGeometry);
     float32x3 bsdf = SelectOmvComponent(transport.Emission, transport.Direct, transport.IndirectBsdf);
     if (IsFiniteBits(radiance) == false || any(radiance < float32x3(0.0)) == true || IsFiniteBits(geometry) == false ||
         any(geometry < float32x3(0.0)) == true || IsFiniteBits(bsdf) == false || any(bsdf < float32x3(0.0)) == true)
         FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
-    StoreOmvComparisons(scene, launch, geometry, bsdf, inoutQueries);
+    StoreOmvComparisons(resources.Comparisons.Words, scene, launch, geometry, bsdf, inoutQueries);
     return radiance;
 }
-float32x3 ShadeGeometryOnly(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 ShadeGeometryOnly(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeGeometryOnlyResources resources)
 {
-    return LoadOmvComparison(scene, launch, true, inout inoutQueries);
+    return LoadOmvComparison(resources.Comparisons.Words, scene, launch, true, inout inoutQueries);
 }
-float32x3 ShadeBsdfOnly(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 ShadeBsdfOnly(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeBsdfOnlyResources resources)
 {
-    return LoadOmvComparison(scene, launch, false, inout inoutQueries);
+    return LoadOmvComparison(resources.Comparisons.Words, scene, launch, false, inout inoutQueries);
 }

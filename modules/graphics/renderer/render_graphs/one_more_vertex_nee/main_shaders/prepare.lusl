@@ -1,3 +1,4 @@
+#include "graph_resources.luslh"
 #include "scene_shader.luslh"
 #include "graph_settings.luslh"
 #include "statistics.luslh"
@@ -5,11 +6,11 @@
 // One invocation builds the cached bottom-up statistics. The ordered graph edge publishes the
 // complete buffer to shading; the header is written last. No cross-workgroup synchronization.
 // Subsequent samples reuse the cache. Scene generation changes invalidate it, independently of camera/seed.
-float32x3 PrepareGeometrySampling(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 PrepareGeometrySampling(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in PrepareGeometrySamplingResources resources)
 {
     if (any(launch.PositionPixel != uint32x2(0)) == true)
         return float32x3(0.0);
-    uint32 wordCount = GraphBuffer0.GetDimensions();
+    uint32 wordCount = resources.Hierarchy.Words.GetDimensions();
     uint32 count = GetGeometryHierarchyNodeCount(scene);
     if (wordCount < OMV_HEADER_WORDS || count > (wordCount - OMV_HEADER_WORDS) / OMV_STATISTIC_WORDS ||
         GetSceneInfo(scene).TriangleCount > wordCount - OMV_HEADER_WORDS - count * OMV_STATISTIC_WORDS)
@@ -17,9 +18,9 @@ float32x3 PrepareGeometrySampling(in SceneContext scene, in RayLaunch launch, in
         FailSceneQuery(inout inoutQueries, SCENE_FAILURE_GEOMETRY_STATISTICS_CAPACITY);
         return float32x3(0);
     }
-    if (HasGeometryStatistics(scene) == true)
+    if (HasGeometryStatistics(resources.Hierarchy.Words, scene) == true)
         return float32x3(0);
-    GraphBuffer0[0] = uint32x4(0);
+    resources.Hierarchy.Words[0] = uint32x4(0);
     GeometryHierarchyNode root = GetGeometryHierarchyNode(scene, 0);
     float32x3 originWorld = (root.MinimumWorld + root.MaximumWorld) * 0.5;
     for (uint32 remaining = count; remaining > 0; --remaining)
@@ -35,7 +36,7 @@ float32x3 PrepareGeometrySampling(in SceneContext scene, in RayLaunch launch, in
                 statistics =
                     AddGeometryStatistics(statistics, GetTriangleStatistics(scene, triangleIndex, originWorld));
                 uint32 mapBase = OMV_HEADER_WORDS + count * OMV_STATISTIC_WORDS;
-                GraphBuffer0[mapBase + triangleIndex] = uint32x4(index, 0, 0, 0);
+                resources.Hierarchy.Words[mapBase + triangleIndex] = uint32x4(index, 0, 0, 0);
             }
         }
         else
@@ -45,7 +46,7 @@ float32x3 PrepareGeometrySampling(in SceneContext scene, in RayLaunch launch, in
                 FailSceneQuery(inout inoutQueries, SCENE_FAILURE_SCENE_DATA);
                 return float32x3(0);
             }
-            statistics = AddGeometryStatistics(LoadGeometryStatistics(node.Left), LoadGeometryStatistics(node.Right));
+            statistics = AddGeometryStatistics(LoadGeometryStatistics(resources.Hierarchy.Words, node.Left), LoadGeometryStatistics(resources.Hierarchy.Words, node.Right));
         }
         if (statistics.AreaWorld <= 0 || IsFiniteBits(statistics.AreaWorld) == false)
         {
@@ -63,8 +64,8 @@ float32x3 PrepareGeometrySampling(in SceneContext scene, in RayLaunch launch, in
             statistics.AxesWorld.Axis1 = float32x3(0, sqrt(max(diagonalWorld.y, 0)), 0);
             statistics.AxesWorld.Axis2 = float32x3(0, 0, sqrt(max(diagonalWorld.z, 0)));
         }
-        StoreGeometryStatistics(index, statistics);
+        StoreGeometryStatistics(resources.Hierarchy.Words, index, statistics);
     }
-    GraphBuffer0[0] = uint32x4(scene.Generation, count, OMV_STATISTIC_VERSION);
+    resources.Hierarchy.Words[0] = uint32x4(scene.Generation, count, OMV_STATISTIC_VERSION);
     return float32x3(0);
 }

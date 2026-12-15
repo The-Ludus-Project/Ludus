@@ -117,7 +117,7 @@ float32x3 EvaluateFgPath(in SceneContext scene,
     return value;
 }
 
-void FinishFgPath(in bool isSecond,
+void FinishFgPath(in RWStructuredBuffer<uint32x4> inputWords, in RWStructuredBuffer<uint32x4> outputWords, in bool isSecond,
                   in SceneContext scene,
                   in RayLaunch launch,
                   in FgPathReservoir reservoir,
@@ -131,7 +131,7 @@ void FinishFgPath(in bool isSecond,
         reservoir.Flags = (inoutQueries.FailureReason + 1) << FG_FAILURE_SHIFT;
     }
     reservoir.Identity = MakeFgIdentity(scene, launch);
-    StoreFgPath(isSecond, GetFgPixel(launch), reservoir);
+    StoreFgPath(inputWords, outputWords, isSecond, GetFgPixel(launch), reservoir);
 }
 bool IsCurrentFgPath(in FgPathReservoir reservoir, in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
 {
@@ -147,7 +147,7 @@ bool IsCurrentFgPath(in FgPathReservoir reservoir, in SceneContext scene, in Ray
     }
     return true;
 }
-void RecordFgGuiding(in FgPhoton photon, in float32x3 contribution)
+void RecordFgGuiding(in RWStructuredBuffer<uint32x4> inputWords, in FgPhoton photon, in float32x3 contribution)
 {
     if (photon.Triangle == FG_INVALID || photon.Light >= FG_MAXIMUM_LIGHTS || photon.Cell >= FG_DIRECTION_CELLS)
         return;
@@ -156,5 +156,5 @@ void RecordFgGuiding(in FgPhoton photon, in float32x3 contribution)
         return;
     uint32 discrete = uint32(clamp(luminance * FG_GUIDING_DISCRETIZATION, 1, float32(FG_MAXIMUM_GUIDING_CONTRIBUTION)));
     uint32 previous = 0;
-    InterlockedAdd(GraphBuffer0[GetFgLightAddress(photon.Light) + 1 + photon.Cell].y, discrete, out previous);
+    AddGraphWord(inputWords, GetFgLightAddress(photon.Light) + 1 + photon.Cell, 1, discrete, out previous);
 }

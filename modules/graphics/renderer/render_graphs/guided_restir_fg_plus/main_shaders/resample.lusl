@@ -1,3 +1,4 @@
+#include "graph_resources.luslh"
 #include "scene_shader.luslh"
 #include "graph_settings.luslh"
 #include "path_evaluation.luslh"
@@ -111,18 +112,18 @@ FgPathReservoir MergeFgPaths(in SceneContext scene,
     return result;
 }
 
-float32x3 ResamplePathTemporal(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 ResamplePathTemporal(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ResamplePathTemporalResources resources)
 {
-    if (HasFgPathCapacity(launch) == false)
+    if (HasFgPathCapacity(resources.InitialPaths.Words, resources.TemporalPaths.Words, launch) == false)
     {
         FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
         return float32x3(0);
     }
     uint32 pixel = GetFgPixel(launch);
-    FgPathReservoir result = LoadFgPath(false, pixel);
+    FgPathReservoir result = LoadFgPath(resources.InitialPaths.Words, resources.TemporalPaths.Words, false, pixel);
     if (IsCurrentFgPath(result, scene, launch, inout inoutQueries) == true && IS_FG_TEMPORAL_ENABLED == true)
     {
-        FgPathReservoir history = LoadFgPath(true, pixel);
+        FgPathReservoir history = LoadFgPath(resources.InitialPaths.Words, resources.TemporalPaths.Words, true, pixel);
         if (HasFgIdentity(history.Identity, scene, launch, true) == true && (history.Flags >> FG_FAILURE_SHIFT) == 0)
             result = MergeFgPaths(scene,
                                   launch,
@@ -131,18 +132,18 @@ float32x3 ResamplePathTemporal(in SceneContext scene, in RayLaunch launch, inout
                                   SampleFgRandom(launch, FG_RESAMPLE_FIRST_DIMENSION),
                                   inout inoutQueries);
     }
-    FinishFgPath(true, scene, launch, result, inout inoutQueries);
+    FinishFgPath(resources.InitialPaths.Words, resources.TemporalPaths.Words, true, scene, launch, result, inout inoutQueries);
     return float32x3(0);
 }
-float32x3 ResamplePathSpatial(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 ResamplePathSpatial(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ResamplePathSpatialResources resources)
 {
-    if (HasFgPathCapacity(launch) == false)
+    if (HasFgPathCapacity(resources.TemporalPaths.Words, resources.SpatialPaths.Words, launch) == false)
     {
         FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
         return float32x3(0);
     }
     uint32 pixel = GetFgPixel(launch);
-    FgPathReservoir result = LoadFgPath(false, pixel);
+    FgPathReservoir result = LoadFgPath(resources.TemporalPaths.Words, resources.SpatialPaths.Words, false, pixel);
     if (IsCurrentFgPath(result, scene, launch, inout inoutQueries) == true && IS_FG_SPATIAL_ENABLED == true)
     {
         float32 neighborRadiusPixel = 8;
@@ -153,7 +154,7 @@ float32x3 ResamplePathSpatial(in SceneContext scene, in RayLaunch launch, inout 
             all(neighborPixel < int32x2(launch.ExtentPixel)) == true)
         {
             uint32 neighbor = uint32(neighborPixel.y) * launch.ExtentPixel.x + uint32(neighborPixel.x);
-            FgPathReservoir candidate = LoadFgPath(false, neighbor);
+            FgPathReservoir candidate = LoadFgPath(resources.TemporalPaths.Words, resources.SpatialPaths.Words, false, neighbor);
             if (IsCurrentFgPath(candidate, scene, launch, inout inoutQueries) == true)
                 result = MergeFgPaths(scene,
                                       launch,
@@ -163,6 +164,6 @@ float32x3 ResamplePathSpatial(in SceneContext scene, in RayLaunch launch, inout 
                                       inout inoutQueries);
         }
     }
-    FinishFgPath(true, scene, launch, result, inout inoutQueries);
+    FinishFgPath(resources.TemporalPaths.Words, resources.SpatialPaths.Words, true, scene, launch, result, inout inoutQueries);
     return float32x3(0);
 }

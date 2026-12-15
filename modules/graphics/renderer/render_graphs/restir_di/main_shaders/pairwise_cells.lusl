@@ -1,3 +1,4 @@
+#include "graph_resources.luslh"
 #include "scene_shader.luslh"
 #include "graph_settings.luslh"
 #include "pairwise_common.luslh"
@@ -5,9 +6,9 @@
 // One invocation owns each tile. All other invocations return without barriers,
 // including partial edge tiles. O(pixels) cached target work precedes all reuse.
 // Record: inclusive selection CDF, source target, total confidence, total CDF.
-float32x3 BuildPairwiseCells(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 BuildPairwiseCells(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in BuildPairwiseCellsResources resources)
 {
-    if (HasReservoirCapacity(launch) == false || HasPairwiseCellCapacity(launch) == false)
+    if (HasReservoirCapacity(resources.History.Words, resources.Reservoir.Words, launch) == false || HasPairwiseCellCapacity(resources.History.Words, launch) == false)
     {
         FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
         return float32x3(0);
@@ -21,7 +22,7 @@ float32x3 BuildPairwiseCells(in SceneContext scene, in RayLaunch launch, inout R
     for (uint32 slot = 0; slot < count; ++slot)
     {
         uint32 pixel = GetPairwisePixel(launch, slot);
-        Reservoir source = LoadReservoir(pixel, false);
+        Reservoir source = LoadReservoir(resources.History.Words, resources.Reservoir.Words, pixel, false);
         float32 target = 0;
         if (HasMatchingIdentity(source, scene, launch) == true && source.CandidateCount > 0 &&
             source.TriangleIndex != SCENE_INVALID_INDEX)
@@ -41,13 +42,13 @@ float32x3 BuildPairwiseCells(in SceneContext scene, in RayLaunch launch, inout R
             FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
             return float32x3(0);
         }
-        StorePairwiseCell(launch, pixel, uint32x4(asuint(prefix), asuint(target), 0, 0));
+        StorePairwiseCell(resources.History.Words, launch, pixel, uint32x4(asuint(prefix), asuint(target), 0, 0));
     }
     for (uint32 slot = 0; slot < count; ++slot)
     {
         uint32 pixel = GetPairwisePixel(launch, slot);
-        uint32x4 record = LoadPairwiseCell(launch, pixel);
-        StorePairwiseCell(launch, pixel, uint32x4(record.xy, confidenceSum, asuint(prefix)));
+        uint32x4 record = LoadPairwiseCell(resources.History.Words, launch, pixel);
+        StorePairwiseCell(resources.History.Words, launch, pixel, uint32x4(record.xy, confidenceSum, asuint(prefix)));
     }
     return float32x3(0);
 }
