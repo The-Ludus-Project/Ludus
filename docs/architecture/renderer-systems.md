@@ -6801,6 +6801,15 @@ helper `FollowSpecularChain` stops before a rough boundary because it reserves
 only one random draw per event. Use `SampleDielectricTransport` with three draws
 there. Optical wave relay and polarimetric captures require smooth glass.
 
+The `[reference-compute][dielectric]` slab test compares the two paths with
+a white emitter behind solid glass, front and back GGX widths 0.3 and 0.6,
+index 1.5, 16 × 16 orthographic pixels, 64 samples per pixel, seed 23 and
+maximum depth six. On Apple M5 Metal, mean linear red radiance was
+0.5910894074 versus the CPU oracle’s 0.5910894631. Mean absolute pixel
+error was 6.98 × 10⁻⁸ against a tolerance of 0.01, with zero invalid
+contributions. This checks transport parity on the slab. The Flower
+import checks cover geometry, emission and material widths separately.
+
 #### Adjoint scattering conventions
 
 Write both directions pointing **away** from the surface. The direction toward

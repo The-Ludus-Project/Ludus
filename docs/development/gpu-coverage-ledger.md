@@ -147,6 +147,7 @@ missing evidence.
 
 | Backend | Capability | Status | Adapter | Device | Driver | OS | Source | Commit | Date | Evidence | Follow-up |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Metal | `compute-storage` | Passed | physical | Apple M5, RT1 rough glass slab | Metal (25G72) | macOS 26.6 | manual | `704da5dcf` | 2026-12-14 | [Raw CPU and Metal slab comparison](../architecture/renderer-systems.md#rough-solid-glass) | [#1952](https://github.com/The-Ludus-Project/Ludus/issues/1952) |
 | Metal | `timestamp-queries` | Passed | physical | Apple M5, first-room energy replay | Metal (25G72) | macOS 26.6 | manual | `9def10d46` SDK, package `76affcd8b` | 2026-12-13 | [Three complete timing holds per accepted run](runtime-profiling.md#live-first-room-replay-on-apple-m5) | |
 | Metal | `presentation-feedback` | Passed | physical | Apple M5, fixed 60 Hz | Metal (25G72) | macOS 26.6 | manual | `bda4c7075` | 2026-12-12 | [Display timestamps, refresh and GPU load](high-resolution-time-evidence.md#display-observations) | |
 | Vulkan | `presentation-feedback` | Gap | physical | EXT and GOOGLE timing | — | — | manual | — | 2026-12-11 | [#3016](https://github.com/The-Ludus-Project/Ludus/issues/3016) | [#3196](https://github.com/The-Ludus-Project/Ludus/issues/3196) |
