@@ -791,11 +791,14 @@ rhi::RasterStatus SampleReferenceBsdf(const ReferenceBsdf& b,
         const float32 eta = internal::GetReferenceDielectricIndex(b);
         if (b.Scattering.AlphaU >= format::LUDUS_SMOOTH_INTERFACE_ALPHA && eta != 1)
         {
-            result = internal::SampleRoughDielectric(b.Scattering.AlphaU,
-                                                     b.IsViewerInside == true ? 1 / eta : eta,
-                                                     normal,
-                                                     view,
-                                                     sample);
+            result = internal::SampleRoughDielectric(
+            {
+                .Alpha = b.Scattering.AlphaU,
+                .RelativeEta = b.IsViewerInside == true ? 1 / eta : eta,
+                .NormalWorld = normal,
+                .ViewWorld = view,
+                .Samples = sample,
+            });
         }
         else
         {

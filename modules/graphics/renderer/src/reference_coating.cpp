@@ -600,17 +600,13 @@ math::Vector3 EvaluateCoatingValue(const CoatingLayer& layer,
 
 // Use the coating's single GGX boundary without the substrate. With no competing light proposal,
 // retain the complete radiance weight and treat invalid microfacet sides as null events.
-ReferenceBsdfSample SampleRoughDielectric(float32 alpha,
-                                          float32 relativeEta,
-                                          math::Vector3 normalWorld,
-                                          math::Vector3 viewWorld,
-                                          math::Vector3 samples) noexcept
+ReferenceBsdfSample SampleRoughDielectric(const RoughDielectricSampleInput& input) noexcept
 {
     ReferenceBsdfSample result;
-    const CoatingFrame frame = MakeCoatingFrame(normalWorld);
-    const math::Vector3 viewTangent = TransformCoatingToTangent(frame, viewWorld);
+    const CoatingFrame frame = MakeCoatingFrame(input.NormalWorld);
+    const math::Vector3 viewTangent = TransformCoatingToTangent(frame, input.ViewWorld);
     const CoatingInterfaceSample sampled =
-        SampleCoatingInterface(alpha, relativeEta, viewTangent, samples, true, COATING_ALL);
+        SampleCoatingInterface(input.Alpha, input.RelativeEta, viewTangent, input.Samples, true, COATING_ALL);
     if (sampled.HasSample == false)
     {
         return result;
