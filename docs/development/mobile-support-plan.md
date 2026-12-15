@@ -943,8 +943,12 @@ Device/tool versions and logs belong in evidence, not speculative completion dat
 | M2 | not started | not started | not started | not started |
 | M3 | In progress · [playable fixture](#m3-make-the-same-game-playable) | Physical qualification pending | Physical qualification pending | Physical qualification pending |
 | M4 | [Packaged runtime](#run-the-packaged-runtime) in progress | Physical qualification pending | Startup observed, interruption and route checks pending | Physical qualification pending |
-| M5 | [SDK and Release checks](#reproduce-the-release-checks) | Qualification pending | Qualification pending | Qualification pending |
+| M5 | [SDK and Release checks](#reproduce-the-release-checks) | Sustained route measured | Two drawable sizes measured | Sustained route measured, cadence bound missed |
 | M6 | not started | not started | not started | not started |
+
+The [M5 physical runs](https://github.com/The-Ludus-Project/Ludus/pull/3594)
+cover these packaged fixtures. Runtime admission is pending. See
+[the remaining qualification work](https://github.com/The-Ludus-Project/Ludus/issues/1234).
 
 ### Apple M0 evidence
 
