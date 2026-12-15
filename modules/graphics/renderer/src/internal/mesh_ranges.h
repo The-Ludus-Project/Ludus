@@ -32,12 +32,22 @@ struct VisibleRanges final
     usize Count = 0;
 };
 
+struct BlockBudget final
+{
+    usize AvailableBytes;
+};
+
+struct RangeBudget final
+{
+    usize MaximumDraws;
+};
+
 // Called once on validated mesh upload. Optional metadata must fit the remaining
 // host budget. An empty table leaves the ordinary indexed draw intact.
 inline void BuildBlockBounds(const math::Vector3* positions,
                              const uint32* indices,
                              usize indexCount,
-                             usize availableBytes,
+                             BlockBudget budget,
                              Array<math::Aabb3>& outBlocks) noexcept
 {
     if (indexCount == 0 || positions == nullptr || indices == nullptr)
@@ -45,7 +55,7 @@ inline void BuildBlockBounds(const math::Vector3* positions,
         return;
     }
     const usize count = (indexCount - 1) / INDICES_PER_BLOCK + 1;
-    if (count < MINIMUM_BLOCKS || count > MAXIMUM_BLOCKS || count > availableBytes / sizeof(math::Aabb3) ||
+    if (count < MINIMUM_BLOCKS || count > MAXIMUM_BLOCKS || count > budget.AvailableBytes / sizeof(math::Aabb3) ||
         outBlocks.TryResize(count) == false)
     {
         return;
@@ -89,11 +99,11 @@ inline void FindVisibleRanges(const Array<math::Aabb3>& blocks,
                               const math::Affine3& transform,
                               const math::Frustum& frustum,
                               float32 margin,
-                              usize capacity,
+                              RangeBudget budget,
                               VisibleRanges& outResult) noexcept
 {
     outResult.Count = 0;
-    const usize limit = math::Min(capacity, MAXIMUM_RANGES);
+    const usize limit = math::Min(budget.MaximumDraws, MAXIMUM_RANGES);
     if (limit == 0)
     {
         return;

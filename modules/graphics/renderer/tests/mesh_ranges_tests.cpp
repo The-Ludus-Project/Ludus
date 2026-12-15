@@ -18,9 +18,9 @@ TEST_CASE("Mesh range bounds include every indexed corner and respect the availa
     indices[ranges::INDICES_PER_BLOCK - 1] = 1;
     indices[INDICES - 1] = 1;
     Array<math::Aabb3> blocks;
-    ranges::BuildBlockBounds(positions, indices.GetData(), INDICES, BYTES - 1, blocks);
+    ranges::BuildBlockBounds(positions, indices.GetData(), INDICES, { .AvailableBytes = BYTES - 1 }, blocks);
     REQUIRE(blocks.IsEmpty() == true);
-    ranges::BuildBlockBounds(positions, indices.GetData(), INDICES, BYTES, blocks);
+    ranges::BuildBlockBounds(positions, indices.GetData(), INDICES, { .AvailableBytes = BYTES }, blocks);
     REQUIRE(blocks.GetSize() == COUNT);
     CHECK(blocks[0].Max.X == 2);
     CHECK(blocks[1].Max.X == -1);
@@ -44,25 +44,25 @@ TEST_CASE("Visible mesh ranges preserve order, boundary contact and partial tail
     frustum.ActiveMask = 1;
     frustum.Planes[0] = {{1, 0, 0}, 0};
     ranges::VisibleRanges visible;
-    ranges::FindVisibleRanges(blocks, INDICES, {}, frustum, 0, 2, visible);
+    ranges::FindVisibleRanges(blocks, INDICES, {}, frustum, 0, { .MaximumDraws = 2 }, visible);
     REQUIRE(visible.Count == 2);
     CHECK(visible.Ranges[0].First == STEP);
     CHECK(visible.Ranges[0].End == 4 * STEP);
     CHECK(visible.Ranges[1].First == 6 * STEP);
     CHECK(visible.Ranges[1].End == INDICES);
-    ranges::FindVisibleRanges(blocks, INDICES, {}, frustum, 0, 1, visible);
+    ranges::FindVisibleRanges(blocks, INDICES, {}, frustum, 0, { .MaximumDraws = 1 }, visible);
     REQUIRE(visible.Count == 1);
     CHECK(visible.Ranges[0].First == STEP);
     CHECK(visible.Ranges[0].End == INDICES);
-    ranges::FindVisibleRanges(blocks, INDICES, {}, frustum, 1, 2, visible);
+    ranges::FindVisibleRanges(blocks, INDICES, {}, frustum, 1, { .MaximumDraws = 2 }, visible);
     REQUIRE(visible.Count == 1);
     CHECK(visible.Ranges[0].First == 0);
     CHECK(visible.Ranges[0].End == INDICES);
     math::Affine3 transform;
     transform.Translation.X = -2;
-    ranges::FindVisibleRanges(blocks, INDICES, transform, frustum, 0, 2, visible);
+    ranges::FindVisibleRanges(blocks, INDICES, transform, frustum, 0, { .MaximumDraws = 2 }, visible);
     CHECK(visible.Count == 0);
-    ranges::FindVisibleRanges(blocks, INDICES, {}, frustum, 0, 0, visible);
+    ranges::FindVisibleRanges(blocks, INDICES, {}, frustum, 0, { .MaximumDraws = 0 }, visible);
     CHECK(visible.Count == 0);
 }
 

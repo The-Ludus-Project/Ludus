@@ -4185,7 +4185,7 @@ Status Renderer::CreateMesh(const MeshDescription& description, Mesh& output) no
         internal::BuildBlockBounds(input.Positions,
                                    input.Indices,
                                    input.IndexCount,
-                                   mState->Capacities.HostBytes - mState->HostBytes,
+                                   { .AvailableBytes = mState->Capacities.HostBytes - mState->HostBytes },
                                    mesh.Blocks);
         mState->HostBytes += mesh.Blocks.GetCapacity() * sizeof(math::Aabb3);
     }
@@ -4935,7 +4935,7 @@ Status Renderer::PrepareView(Snapshot handle,
                                         item.Transform,
                                         frustum,
                                         description.CullMargin,
-                                        snapshot->Count - view.DrawCount + 1,
+                                        { .MaximumDraws = snapshot->Count - view.DrawCount + 1 },
                                         view.VisibleBlocks);
             if (internal::ShouldSplitDraw(view.VisibleBlocks, mesh.IndexCount) == false)
             {
