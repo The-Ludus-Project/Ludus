@@ -148,6 +148,20 @@ and [foliage streaming](https://github.com/The-Ludus-Project/Ludus/issues/1701)
 can supply the same committed region. A large static background cannot
 substitute for that traversal.
 
+[Landscape detail](https://github.com/The-Ludus-Project/Ludus/issues/3579)
+extends this sequence along three paths. Each uses accepted terrain data
+and preserves the artist's corrections.
+
+| Path | Delivery and decision |
+| --- | --- |
+| Optional Earth guidance | Register [imagery and land cover](environment-generation.md#geographic-evidence) against the regional terrain and shared fields. [Inference](environment-generation.md#using-evidence-in-biome-rules) refines the first generated composition. Procedural Worlds run without either step. |
+| Geological detail | After EG3, fit [connected cliffs](environment-generation.md#cliffs-and-strata), then use their ledges to [distribute debris](environment-generation.md#talus-and-ground-detail). Keep a coarse height source usable throughout. |
+| World rendering | Combine painted layers and the projection trial in the [layered raster path](terrain.md#layered-materials-in-world). Test materials independently of placement. |
+
+The [terrain detail trial](#terrain-detail-trial) combines the last two paths
+with OV5. Evaluate imagery separately so an unavailable source never blocks
+the unassisted trial.
+
 ## Qualification
 
 Use fixed project revisions, pack digests, seeds, device and backend records,
@@ -169,3 +183,48 @@ A playable foreground surrounded by a static vista qualifies only its
 walkable area. Record the generated, visible and traversable extents
 separately. Publish the usable profile only after measuring the complete
 route and verifying the exported game.
+
+### Terrain detail trial
+
+[OV6](https://github.com/The-Ludus-Project/Ludus/issues/3585) extends OV5 with
+a proposed visual acceptance test. Use Lagazuoi and the unrelated OV5 crop.
+For each, pin a surveyed height revision, route, season, pack, seed and
+licensed reference views. Record what the survey resolves and label added
+geology as interpretation. Assess geographic agreement separately from
+the plausibility of individual rocks.
+
+Capture the baked baseline, layered materials alone, then connected formations
+and finally debris. Hold the survey, camera, sun, exposure, viewport resolution
+and render profile fixed. Repeat the final pass with optional geographic
+guidance enabled when available. Retain the imagery-free result and report
+untested variants. Compare one artist correction before and after a terrain
+edit, undo, save and reopen.
+
+| Camera path and suggested subject distance | Inspect | Reject the run for |
+| --- | --- | --- |
+| Trail walk, 1–5 m | Ground contact, grain scale, protected paths and painted edges | Floating stones, repeated visible tile seams, lost corrections or blocked passage |
+| Traverse the cliff foot, 20–100 m | Bedding, fracture orientation, scree below ledges and silhouette | Broken beds across a patch, stretched cliff detail or debris above its source |
+| Ridge approach, 0.5–2 km | Outcrop handoff, shadow continuity and vegetation density | Double draws, missing clusters or visible jumps on approach or reversal |
+| Panorama, 5 km and beyond where available | Skyline landmarks and regional colour transitions | Unapproved skyline drift, abrupt source boundaries or obvious repeated bands |
+
+These ranges choose views, never LOD switches. Include a tile crossing and
+a continuous approach and retreat through actual transitions. Record the
+live World viewport, Play and a clean installed player. Save matched stills,
+motion and albedo, normal, roughness and depth probes. Use the same authored
+lighting and disable editor overlays for comparison. Check route clearance
+against collision independently of the rendered mesh.
+
+Before capture, publish per-fixture contact and phase tolerances, allowed
+skyline error in pixels at marked landmarks, transition tolerances, hardware
+and frame and memory budgets. For appearance, have an artist review shuffled
+pairs against the reference for rock scale, repetition and geological fit.
+Record pass or failure and annotate defects by pose and region. Require all
+mandatory views to pass individually. Reject a failed clearance, lost edit
+or budget overrun even if the panorama improves.
+
+Report cold and warm CPU and GPU p95, peak resident and upload bytes, visible
+instances and draws by stage and view. Separate preparation cost from steady
+rendering. Follow the [GPU coverage ledger](../development/gpu-coverage-ledger.md)
+per backend and capability. Link failures and gaps to follow-ups. Keep
+[game adoption](https://github.com/The-Ludus-Project/Dolomites-Survival/issues/32)
+separate from the engine trial.

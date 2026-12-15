@@ -32,6 +32,41 @@ convention and test a known ramp in each horizontal direction. Exposure
 computed for a reference season is a recipe input. A moving cloud shadow
 is a presentation or simulation input.
 
+## Geographic evidence
+
+A creator can start from elevation alone, add evidence to an Earth project
+or paint equivalent fields in a fictional World. The terrain source owns
+height and contact. The optional [imagery importer](https://github.com/The-Ludus-Project/Ludus/issues/3580)
+produces guidance for the offline cook. It never replaces heights or sends a
+photograph to the player as ground colour.
+
+1. Register each satellite image, orthophoto, land-cover map or geology map
+   against the [geographic setup](open-world.md#creation-and-content).
+   Record the source digest, acquisition season, resolution, coordinate
+   system, axis order, pixel centres, transform, band or class definitions,
+   processing version, attribution and permissions for each derived output.
+   Check known landmarks across the crop. Show residuals in metres and reject
+   a mismatch beyond the recipe tolerance with the offending controls and a
+   way to correct the transform.
+2. Sample a shared grid including the filter footprint across tile borders.
+   Average continuous signals over valid area when reducing resolution. For
+   classes, accumulate area per class and retain unknown coverage separately.
+   Never interpolate class numbers. Honour quality masks for clouds, cast
+   shadows, saturation, gaps and seasonal snow obscuring permanent cover.
+   Track the valid fraction separately from confidence in the classification.
+3. Store versioned, sparse fields of class probabilities and confidence with
+   their native support. Finer output spacing adds no observed detail.
+   Preview coverage, date and uncertainty. Missing optional evidence has zero
+   influence. A required layer with an invalid transform or unclear export
+   rights identifies the layer and offers to rebind it or explicitly omit it
+   and regenerate. Check derived products and credits before packaging.
+   Keep raw imagery, credentials and local paths out of runtime assets.
+
+Test a rotated crop with a masked strip across a tile boundary and a known
+class split inside one sample. Reimporting a changed strip invalidates its
+old and new footprints plus filter and rule support. Compare a clean cook
+with the incremental result, including the surrounding unchanged pages.
+
 ## Biome rules
 
 A biome asset names a stable ID and schema version, parameter ranges and
@@ -68,6 +103,92 @@ The [world-building workflow](world-building.md#map-and-landforms) turns
 a stand profile into these placement inputs. It keeps the age of an
 authored forest separate from elapsed simulation time.
 
+### Using evidence in biome rules
+
+[Geographic inference](https://github.com/The-Ludus-Project/Ludus/issues/3583)
+maps source classes to the selected pack's biome and surface IDs. For example,
+two equally high, moist slopes can favour different amounts of woodland
+and meadow. A dark pixel alone establishes neither a forest nor a rock type.
+
+Use a versioned classifier or a supplied class raster. Freeze the classifier,
+class table, inputs and resulting probabilities for replay. For each eligible
+biome let `s` be its terrain and climate score and `a` its agreement with
+the observed class mixture. Compute agreement as the sum of each known
+class probability times its authored compatibility with that biome. Normalize
+probabilities over known classes and bound compatibility between zero and
+one. Treat an empty observation as missing. Use a recipe strength
+times valid fraction times confidence for `c`, clamped to the same range.
+Multiply `s` by `(1 - c) + c * a` before the common normalization. If
+all evidence conflicts with eligible candidates, explain the conflict and
+use the original scores. Zero confidence takes the original path exactly.
+
+Use the same rule for surface choices within the resulting biome mix.
+Avoid counting an observation twice by assigning each evidence channel to
+one decision per rule chain. Apply hard constraints throughout and keep
+artist paint above generated weights. Picking the ground shows the original
+scores, observations, confidence, adjusted weights and overriding strokes.
+Test against held-out labelled areas with class confusion counts, coverage
+and a terrain-only control. Include a seasonal mismatch and an unknown class.
+
+## Cliffs and strata
+
+[Connected formations](https://github.com/The-Ludus-Project/Ludus/issues/3582)
+start with the final terrain, geological unit boundaries or an authored
+default, and a pack of ledges, faces and outcrops. Each variant declares
+its scale range, bedding direction, contact points, compatible neighbours,
+embed depth, bounds, collision policy and distant representation. Label
+inferred units and designer choices separately from surveyed geology.
+
+Find connected steep faces from slope, changes of slope and relief over
+declared distances in metres. Trace crests and feet across patch boundaries
+before dividing the work into cells. Store the connected region and its
+revision when a local edit can split or merge it. The artist can mark a
+fault, change a rock family or protect a climbing route.
+
+For a planar bed, the unit owns an anchor, a unit normal to the strata and
+a positive bed spacing. The dot product of the offset from the anchor with
+that normal, divided by spacing, gives a continuous layer coordinate.
+Evaluate it in the same persistent frame on both sides of a tile edge.
+Fit compatible modules to the exposed face while matching bedding phase at
+their contacts. Vary fractures and scale within the allowed fit. Only an
+explicit unit boundary or fault may reset phase.
+
+Reject fits outside the contact, angle, phase or clearance tolerances in
+the recipe. Show the failed constraint and let the artist adjust the
+anchor or variant. Keep the underlying ground intact. An overhang needs
+a separate mesh. A solid ledge needs a matching collision proxy and
+navigation clearance in the same accepted revision. Decorative pieces
+must stay outside playable clearance. A render LOD change cannot move a
+walkable surface.
+
+## Talus and ground detail
+
+[Rockfall dressing](https://github.com/The-Ludus-Project/Ludus/issues/3584)
+extends the [first scatter pass](https://github.com/The-Ludus-Project/Ludus/issues/3461).
+Use accepted ledges as sources. Follow downhill directions on the canonical
+surface, spreading into a fan with bounded width, drop and travel distance.
+Stop at barriers, unsuitable slopes or the runout limit. Declare how paths,
+water and other protected areas clip the fan. An equally steep slope without
+a source receives no rockfall contribution.
+
+Combine overlapping sources in stable ID order under a density cap. A recipe
+maps distance, fall height, local slope and shelter to size and density
+curves. Resolve the footprint before applying ground paint. Place supported
+boulders first, fill eligible gaps with stones and use the remaining fine
+fraction for scree material. Let accepted footprints constrain roots and
+snow masks. Avoid representing the same debris twice when distant clusters
+replace instances. Keep contact, occupancy and physical soil independent of
+camera distance.
+
+Key proposals by source, stable sampling cell, size band and candidate slot.
+Assign one owner at seams and query neighbours over the full interaction
+radius. A changed source dirties both its old and new fans and affected
+neighbours. Preserve pinned transforms, replacements and suppressions across
+regeneration. If a supporting ledge disappears, flag the orphan and offer
+an explicit reattachment or removal with undo. Keep the accepted revision
+until the artist resolves the conflict. Test a pinned boulder, erased patch,
+stream and hut across a four-way seam with shuffled jobs and a clean rebuild.
+
 ## Order of evaluation
 
 1. Resolve the preset and project bindings. Validate the target profile and
@@ -78,13 +199,15 @@ authored forest separate from elapsed simulation time.
    recompute the full affected drainage domain and validate outlets against
    protected stamps. Bound the solve and report an uphill or disconnected
    reach instead of repeatedly modifying the terrain.
-3. Sample the final terrain fields. Use the selected climate profile and
-   regional normals to classify biomes. Derive initial editable climate
-   schedules from the same inputs. Runtime weather never feeds back into
-   classification. Keep explicit regional schedules above generated defaults.
-4. Apply ground rules and paint. Reserve authored footprints and locked
-   placements before competition. Place large obstacles, trees, understory
-   and small dressing in order, with separate root and canopy constraints.
+3. Sample the final terrain fields. Classify biomes using the selected
+   climate profile, regional normals and any accepted geographic evidence.
+   Derive editable climate schedules from the same inputs. Runtime weather
+   never feeds back into classification. Keep explicit regional schedules
+   above generated defaults.
+4. Reserve authored footprints and locked placements. Fit cliff modules
+   and compute debris footprints where enabled. Apply ground rules and
+   paint. Place large obstacles, trees, understory and small dressing in
+   order, with separate root and canopy constraints.
    Reuse [candidate identities](foliage.md#authored-inputs-and-deterministic-placement)
    across workers and cell loading orders.
 5. Validate references, surface continuity, contact, clearance, required
