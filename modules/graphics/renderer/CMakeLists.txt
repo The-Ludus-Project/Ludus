@@ -2418,6 +2418,10 @@ if(TARGET ludus_renderer_render_tests)
         configure_file("${CMAKE_CURRENT_SOURCE_DIR}/tests/render_graph_query_count.luslh"
             "${benchmark_staged}/main_shaders/query_count.luslh" COPYONLY)
         file(READ "${benchmark_source}/main_shaders/shade.lusl" benchmark_shade)
+        # The whole module is type-checked. The replaced BSDF callback is no longer a manifest entry,
+        # so its unused body must accept the replacement callback's view of the same hits port.
+        string(REPLACE "ShadeBsdfSamplingResources" "CountMultipleImportanceQueriesResources"
+            benchmark_shade "${benchmark_shade}")
         file(WRITE "${benchmark_staged}.shade.lusl" "${benchmark_shade}\n#include \"query_count.luslh\"\n")
         file(COPY_FILE "${benchmark_staged}.shade.lusl" "${benchmark_staged}/main_shaders/shade.lusl"
             ONLY_IF_DIFFERENT)
@@ -2432,6 +2436,9 @@ if(TARGET ludus_renderer_render_tests)
                     programs ${program_index} source "\"main_shaders/shade.lusl\"")
                 string(JSON benchmark_manifest SET "${benchmark_manifest}"
                     programs ${program_index} function "\"CountMultipleImportanceQueries\"")
+                # The callback signature lives in the test include, outside entry-file signature discovery.
+                string(JSON benchmark_manifest SET "${benchmark_manifest}"
+                    programs ${program_index} graph_resources true)
                 set(benchmark_program_found ON)
             endif()
         endforeach()
