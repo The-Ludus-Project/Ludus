@@ -693,6 +693,138 @@ runtime from Android system libraries. Both ELF LOAD alignment and ZIP alignment
 must pass. Confirm the installed base APK digest before device capture. Check
 `getconf PAGE_SIZE` separately on a 16 KiB target.
 
+### Stage signed releases (M6)
+
+Use a clean checkout and the [playable build prerequisites](#build-the-playable-fixture).
+Select `ios-clang-release` on a Mac or `android-clang-release` on a Mac or Linux.
+For Android use the pinned Gradle and put the JDK's `bin` on PATH. Configure
+and build again whenever the revision changes. Keep the producing checkout
+until symbol extraction finishes.
+
+```bash
+cmake --preset "$preset" -DLUDUS_MOBILE_PLAYABLE=ON -DLUDUS_WARNINGS_AS_ERRORS=ON
+cmake --build --preset "$preset" --target ludus_mobile
+```
+
+Choose a new private output directory for each release. Keep `release.json`,
+packages and symbols together. The record contains the source revision,
+application ID, version, build, SHA-256 digests and a checked entry-point
+source location. Retain them for crash analysis for as long as that build
+is in use. Keep profiles, archives, signing identities, passwords and device
+identifiers out of version control and public logs. Neither command uploads.
+
+#### Archive the iOS app
+
+Use the bundle identifier authorized by the selected profile. The signing
+certificate and private key must be installed in the local Keychain.
+
+```bash
+python3 scripts/python/mobile_distribution.py ios --identifier "$bundle_id" \
+    --channel development --profile "$profile" --version 1.0.1 --number 101 \
+    --output out/ios-101
+app=out/ios-101/Ludus.xcarchive/Products/Applications/ludus_mobile.app
+xcrun devicectl device install app --device "$device" "$app"
+xcrun devicectl device process launch --device "$device" "$bundle_id"
+```
+
+The command signs a copy, verifies its signature, matches the arm64 UUID to
+the archive dSYM, resolves `main` with `atos` and packages the app in
+`Ludus.ipa`. Use `--channel ad-hoc` with a distribution profile covering the
+test devices. For TestFlight and App Store validation use `--channel app-store`,
+an explicit App Store distribution profile and `--icons path/to/Assets.xcassets`
+containing the approved AppIcon set. A development profile cannot qualify
+either distribution channel.
+
+On each physical device, choose an unused test ID and check absence with
+`xcrun devicectl device info apps --device "$device" --bundle-id "$bundle_id"`.
+Install the first build and check its version and build number with the same
+command. Play, collect and save, then [copy the trace](#qualify-on-physical-devices)
+before relaunching. Keep the same ID and team, increment the version and build
+and install over the old app. Check the installed version and verify a cold
+launch loads the acknowledged score. With development access also compare
+`Library/Application Support/mobile-play.save` byte for byte. Preserve any
+needed data first. Uninstall only the disposable fixture with
+`xcrun devicectl device uninstall app --device "$device" "$bundle_id"`, confirm
+absence and verify a fresh install starts a new game.
+
+#### Sign the Android APK and app bundle
+
+For the rehearsal, use two disposable PKCS12 keystores with the same alias
+and a password supplied privately through `LUDUS_KEYSTORE_PASSWORD`. Use the
+same password for the key and its store. The following example creates both
+outside the release directories. Use a fresh private directory and test
+identities only.
+
+```bash
+umask 077
+keys=$(mktemp -d)
+export LUDUS_KEYSTORE_PASSWORD=$(openssl rand -hex 24)
+for signer in original unrelated; do
+    keytool -genkeypair -keystore "$keys/$signer.p12" -alias fixture -keyalg RSA \
+        -storepass:env LUDUS_KEYSTORE_PASSWORD -dname "CN=Ludus M6 $signer"
+done
+stage_fixture() {
+    python3 scripts/python/mobile_distribution.py android \
+        --identifier org.ludus.mobile.smoke.m6 --alias fixture --keystore "$keys/$1.p12" \
+        --version "$2" --number "$3" --output "out/$1-$3"
+}
+stage_fixture original 1.0.1 101
+stage_fixture unrelated 1.0.2 102
+stage_fixture original 1.0.2 102
+unset LUDUS_KEYSTORE_PASSWORD
+```
+
+The pinned plugin reads the bundle's base manifest. The packager verifies the
+APK signature, version, target SDK, alignment and GameActivity closure and
+checks the AAB signature against the chosen key. It compares both packaged
+libraries to the pinned NDK's strip output, matches the AAB debug files to
+`native-debug-symbols.zip` and resolves `android_main` with the matching ELF
+build ID. The Mobile Release job runs this path with a one-use key and discards
+the signed outputs. M5 replay continues to use its own artifact.
+
+#### Rehearse a rejected Android upgrade
+
+Use the inventoried Galaxy with USB debugging authorized. The checker requires
+an explicit ADB serial, refuses an existing fixture and **uninstalls the test
+package and its data on success**. Keep the device unlocked. At the prompt,
+hold the left arrow to the pad, collect once and tap Save. Allow the checker
+to relaunch without further input.
+
+```bash
+python3 scripts/python/mobile_upgrade.py --device "$serial" --output out/upgrade.json \
+    out/original-101/Ludus.apk out/unrelated-102/Ludus.apk out/original-102/Ludus.apk
+```
+
+Both updates must have the same payload. The unrelated key has no rotation
+lineage. Only `INSTALL_FAILED_UPDATE_INCOMPATIBLE` counts as the expected
+[signer rejection](https://developer.android.com/google/play/app-updates).
+After each attempt the checker verifies the installed version and base APK
+digest and checks a cold process reads the saved score. Retain the JSON with
+the three release records, including both fixture certificate fingerprints.
+Inspect failures before removing an installation. Discard the disposable keys
+after testing. An emulator run exercises the procedure separately.
+
+#### Record store decisions separately
+
+Before each submission recheck [Apple's minimum requirements](https://developer.apple.com/support/upcoming-requirements/),
+[Google Play's target SDK](https://developer.android.com/google/play/requirements/target-sdk)
+and [16 KB page compatibility](https://developer.android.com/guide/practices/page-sizes).
+The December 2026 check covers Xcode and iOS SDK 26 or later, deployment
+target 17 and Android target API 36. Review icons, privacy declarations,
+required-reason APIs, licenses, content rating and export compliance for the
+actual app. Keep disposable IDs and keys out of store submissions.
+
+Only with explicit authorization, validate the distribution archive in
+Xcode Organizer and submit to App Store Connect for TestFlight processing
+and review. For Play, stage a separate AAB with the registered upload key,
+check the Play App Signing certificate and test the Play-delivered update
+on an internal track. Record the store, track, application ID, version,
+build, submitted digest, decision date, console evidence link and accepted
+or rejected result on [#1235](https://github.com/The-Ludus-Project/Ludus/issues/1235).
+Record beta processing and store review separately. Keep store acceptance
+pending until each store explicitly accepts that build. Publication requires
+separate approval.
+
 ### Check the installed mobile SDK
 
 Build the full preset and install to a separate prefix for each target and
@@ -1059,7 +1191,7 @@ Device/tool versions and logs belong in evidence, not speculative completion dat
 | M3 | In progress · [playable fixture](#m3-make-the-same-game-playable) | Physical qualification pending | Physical qualification pending | Physical qualification pending |
 | M4 | [Packaged runtime](#run-the-packaged-runtime) in progress | Physical qualification pending | Startup observed, interruption and route checks pending | Physical qualification pending |
 | M5 | [SDK and Release checks](#reproduce-the-release-checks) | Sustained route measured | Two drawable sizes measured | Polling missed the bound, [display pacing comparison](https://github.com/The-Ludus-Project/Ludus/issues/1234) |
-| M6 | not started | not started | not started | not started |
+| M6 | [Signed packages and symbols](#stage-signed-releases-m6), store decisions pending | Pending | Development-signed Release upgrade, uninstall and clean install passed | Physical rehearsal pending, API 36 emulator passed |
 
 The [M5 physical runs](https://github.com/The-Ludus-Project/Ludus/pull/3594)
 cover the static route on these specific OS and device combinations. The

@@ -4,6 +4,12 @@ buildscript {
 }
 apply plugin: 'com.android.application'
 
+def distribution = providers.gradleProperty('distributionVersionCode').isPresent()
+def qualification = providers.gradleProperty('qualification').getOrElse('false') == 'true'
+if (distribution && qualification) {
+    throw new GradleException('Remove -Pqualification. Distribution packages require a separate signing key.')
+}
+
 android {
     namespace 'org.ludus.mobile'
     compileSdk gradle.mobilePins.platform.split('-').last().toInteger()
@@ -14,15 +20,20 @@ android {
     }
     defaultConfig {
         applicationId providers.gradleProperty('smokeApplicationId').getOrElse('org.ludus.mobile.smoke')
+        manifestPlaceholders = [fixtureLabel: distribution ? 'Ludus M6' : 'Ludus M1']
         testInstrumentationRunner 'org.ludus.mobile.RecreationCheck'
         minSdk 29
         targetSdk gradle.mobilePins.platform.split('-').last().toInteger()
-        versionCode 1
-        versionName '1.0'
+        versionCode distribution ? providers.gradleProperty('distributionVersionCode').get().toInteger() : 1
+        versionName distribution ? providers.gradleProperty('distributionVersionName').get() : '1.0'
         ndk { abiFilters 'arm64-v8a' }
     }
-    // Sign only the standalone M5 fixture. Distribution signing belongs to M6.
-    if (providers.gradleProperty('qualification').getOrElse('false') == 'true') {
+    // M6 signs the finished artifacts outside Gradle. Keep M5 independently replayable.
+    if (distribution) {
+        ndkVersion gradle.mobilePins.ndk
+        buildTypes.release.ndk.debugSymbolLevel = 'FULL'
+    }
+    if (qualification) {
         buildTypes.release.signingConfig = signingConfigs.debug
         packaging.jniLibs.keepDebugSymbols += ['**/libludus_mobile.so']
     }
@@ -67,5 +78,22 @@ tasks.register('recordGameActivity') {
             version: artifact.moduleVersion.id.version,
             sha256: java.security.MessageDigest.getInstance('SHA-256').digest(artifact.file.bytes).encodeHex().toString()
         ])
+    }
+}
+
+// Read the actual base manifest with the pinned Android plugin's bundletool.
+tasks.register('checkDistributionBundle') {
+    dependsOn 'bundleRelease'
+    doLast {
+        def bundle = layout.buildDirectory.file('outputs/bundle/release/LudusMobileSmoke-release.aab').get().asFile
+        new java.util.zip.ZipFile(bundle).withCloseable { archive ->
+            def manifest = com.android.tools.build.bundletool.model.AppBundle.buildFromZip(archive)
+                    .baseModule.androidManifest
+            if (!distribution || manifest.packageName != providers.gradleProperty('smokeApplicationId').get() ||
+                    manifest.versionCode.get() != providers.gradleProperty('distributionVersionCode').get().toInteger() ||
+                    manifest.versionName.get() != providers.gradleProperty('distributionVersionName').get()) {
+                throw new GradleException('Unexpected bundle identity. Rebuild the APK and bundle together.')
+            }
+        }
     }
 }
