@@ -156,6 +156,7 @@ for content changes. Module/sample/tool READMEs link to these owners.
 - [Graphics debugging architecture and implementation plan](architecture/graphics-debugging.md)
 - [High-resolution time](architecture/high-resolution-time.md)
 - [Human character generation](architecture/human-character-generation.md)
+- [Landscape budgets and their measurement](architecture/world-budgets.md)
 - [Level data and loading](architecture/level-data.md)
 - [Loading projects and editing games during play](architecture/project-live-reload.md)
 - [Low-level renderer systems architecture](architecture/renderer-systems.md)

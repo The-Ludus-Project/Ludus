@@ -1105,6 +1105,30 @@ python3 tests/scenes/specular_transport/prepare.py --cook /path/to/ludus-cook
 python3 tests/scenes/specular_transport/prepare.py --download --cache out/scene-cache --output out/scenes
 ```
 
+### Check the Flower viewport and filament path
+
+Run the opt-in Editor test from the repository root with a GPU-backed build.
+Set `B` to your build directory. The output prefix is optional.
+
+```bash
+export QT_QPA_PLATFORM=offscreen
+LUDUS_FLOWER_OUTPUT="$B/flower-cpu" "$B/apps/editor/ludus_editor_tests" '[.purelight-flower]'
+LUDUS_FLOWER_OUTPUT="$B/flower-gpu" LUDUS_FLOWER_GPU=1 "$B/apps/editor/ludus_editor_tests" '[.purelight-flower]'
+```
+
+The test imports the bundled files into a fresh project, waits for a project
+frame, checks the viewport response to Work Light and exposure, restores both
+settings and resizes the view. Inspect `-inspection.png` for the petals.
+The opaque raster pass can hide the enclosed filament in `-viewport.png`.
+The inspection light never enters the reference capture.
+
+The linear `.luhdr` capture uses the imported camera at 64 × 64, 64 samples
+per pixel and depth 64. Seed 118453 was selected to exercise a rare filament
+path at zero-based pixel (31, 33). Check that pixel for indirect radiance.
+Do not use this seed to estimate brightness or compare sampling efficiency.
+A separate seed 1 run at 32,768 samples per pixel returned zero throughout.
+A converged image for the converted scene remains unavailable.
+
 ## SMS Figure 17 rough reflector
 
 `tools/sms-benchmark` reproduces Figure 17 of Tizian Zeltner, Iliyan Georgiev and

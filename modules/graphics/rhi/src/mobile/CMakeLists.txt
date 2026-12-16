@@ -21,7 +21,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
         OBJCXX_STANDARD 23 OBJCXX_STANDARD_REQUIRED ON OBJCXX_EXTENSIONS OFF)
     target_sources(ludus_mobile_surface_fixture PRIVATE metal_fixture.mm)
     target_compile_options(ludus_mobile_surface_fixture PRIVATE "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc;-fno-objc-exceptions>")
-    target_link_libraries(ludus_mobile_surface_fixture PRIVATE "-framework Metal" "-framework QuartzCore")
+    target_link_libraries(ludus_mobile_surface_fixture PRIVATE Ludus::FoundationTime "-framework Metal" "-framework QuartzCore")
 elseif(ANDROID)
     find_program(LUDUS_MOBILE_GLSLC NAMES glslc REQUIRED NO_CMAKE_FIND_ROOT_PATH NO_DEFAULT_PATH
         PATHS "${CMAKE_ANDROID_NDK}/shader-tools/${ludus_ndk_host}")

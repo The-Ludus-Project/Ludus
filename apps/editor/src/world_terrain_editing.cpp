@@ -1737,7 +1737,8 @@ void WorldWorkspace::updateTerrainCookedPages()
         if (RefreshTerrainCookedInspection(panel.ReadyRecipe, panel.Cooked, error) == true)
         {
             panel.CookedRecipe = panel.ReadyRecipe;
-            panel.CookedInfo->setText(DescribeTerrainCookedInspection(panel.Cooked));
+            panel.CookedInfo->setText(QStringLiteral("%1 %2").arg(DescribeTerrainCookedInspection(panel.Cooked),
+                                                                  DescribeTerrainBudget(panel.Cooked)));
         }
         else
         {

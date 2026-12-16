@@ -55,4 +55,18 @@ struct SpawnFooting final
 /// @param scene The World's published viewport extraction; it is only read.
 /// @return The problem and its repairs; Problem None when the player can start there.
 [[nodiscard]] SpawnFooting CheckSpawnFooting(const RenderScene& scene, foundation::math::Vector3d eyeWorld);
+
+/// @brief Find where a player could start walking at a plan position, for inspection from the World Map.
+///
+/// The player is lifted above every visible object at (xWorld, zWorld) and dropped onto the highest walkable Static
+/// Collider surface below, with the built-in player's collision box and slope rule. A blocked landing searches nearby
+/// as CheckSpawnFooting does. Nothing is written: the World's spawns stay where they are.
+/// @param scene The World's published viewport extraction; it is only read.
+/// @param xWorld World X of the plan position, in metres.
+/// @param zWorld World Z of the plan position, in metres.
+/// @return Problem None with HasClearEye and ClearEyeWorld set to a standing eye on success. Otherwise NoColliders,
+/// CollisionUnavailable (with Collision saying why), NoFloor when nothing walkable lies below, or Obstructed when no
+/// clear place lies nearby.
+[[nodiscard]] SpawnFooting
+FindWalkStart(const RenderScene& scene, foundation::float64 xWorld, foundation::float64 zWorld);
 } // namespace ludus::editor

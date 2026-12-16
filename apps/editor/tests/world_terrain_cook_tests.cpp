@@ -161,6 +161,9 @@ TEST_CASE("World terrain cooks to the SDK readback corpus and the preview agrees
         CHECK(inspection.Layout.PagesZ == corpus::READBACK_PAGES_PER_AXIS);
         CHECK(inspection.LargestErrorMetres <= 0.5F * TERRAIN_INSPECTION_QUANTUM_METRES);
         CHECK(DescribeTerrainCookedInspection(inspection).contains(QStringLiteral("3 × 3 pages of 21 cells")) == true);
+        // The Terrain panel states the cost against the landscape budget table; editor terrain fits it.
+        CHECK(DescribeTerrainBudget(inspection).contains(QStringLiteral("Within the native desktop resident budget")) ==
+              true);
 
         corpus::TerrainReadback readback;
         REQUIRE(corpus::TryReadTerrainReadback(corpus::GetRevisionBytes(inspection.Revision), readback) == true);
