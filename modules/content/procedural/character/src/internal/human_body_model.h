@@ -152,6 +152,92 @@ struct BodyFailure final
     float64 Limit = 0;
 };
 
+/// Shift of the first triangle in an intersecting pair encoded by TryFindIntersections.
+inline constexpr uint64 PAIR_SHIFT = 32;
+/// Mask of the second triangle in an intersecting pair.
+inline constexpr uint64 PAIR_MASK = 0xFFFFFFFFU;
+
+// Shape-document helpers shared by the H1 body and H2 face parsers (human_body_model.cpp).
+
+/// Read a valid resource ID string.
+bool TryReadId(JsonValue value, std::string_view& outId) noexcept;
+/// Read a finite number.
+bool TryReadFinite(JsonValue value, float64& outValue) noexcept;
+/// Whether the value is a string with visible text and no NUL.
+bool IsReadableText(JsonValue value) noexcept;
+/// Read a piecewise-linear response spanning the control's range through (0, 0) into the target's knots.
+bool TryReadResponse(JsonValue knots, const BodyControl& control, BodyShape& inoutTarget) noexcept;
+/// Write offsets[begin, end) as a count followed by index and vector pairs.
+void WriteOffsets(const foundation::Array<ShapeOffset>& offsets,
+                  usize begin,
+                  usize end,
+                  GenerationByteWriter& inoutWriter) noexcept;
+/// Append WriteOffsets entries to inoutOffsets with indices below indexLimit and return their range.
+// Begin precedes end, as in the half-open range it reads.
+// NOLINTBEGIN(bugprone-easily-swappable-parameters)
+bool TryReadOffsetRange(GenerationByteReader& inoutReader,
+                        usize indexLimit,
+                        foundation::Array<ShapeOffset>& inoutOffsets,
+                        usize& outBegin,
+                        usize& outEnd) noexcept;
+/// Read a count of at most countLimit followed by that many indices below indexLimit.
+bool TryReadIndices(GenerationByteReader& inoutReader,
+                    usize countLimit,
+                    usize indexLimit,
+                    foundation::Array<uint32>& outIndices) noexcept;
+// NOLINTEND(bugprone-easily-swappable-parameters)
+
+/// The index of the record with the given ID, or NO_INDEX.
+template <typename Record>
+uint32 FindId(const foundation::Array<Record>& records, std::string_view id) noexcept
+{
+    for (usize i = 0; i < records.GetSize(); ++i)
+    {
+        if (records[i].Id.View() == id)
+        {
+            return static_cast<uint32>(i);
+        }
+    }
+    return NO_INDEX;
+}
+
+/// Read an order array and its keyed object: every ID valid, unique and present exactly once.
+template <typename Record>
+bool TryReadOrder(JsonValue order, JsonValue records, usize capacity, foundation::Array<Record>& outRecords) noexcept
+{
+    if (order.Count() > capacity || records.Object() == false || records.MemberCount() != order.Count() ||
+        outRecords.TryResize(order.Count()) == false)
+    {
+        return false;
+    }
+    for (usize i = 0; i < order.Count(); ++i)
+    {
+        std::string_view id;
+        if (TryReadId(order.At(i), id) == false || FindId(outRecords, id) != NO_INDEX ||
+            records.Get(id).Valid() == false || outRecords[i].Id.Set(id) == false)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Evaluation helpers shared by the H1 body and H2 face (human_body_evaluation.cpp).
+
+/// Add weight times offsets[begin, end) to the indexed positions.
+void ApplyOffsets(const foundation::Array<ShapeOffset>& offsets,
+                  usize begin,
+                  usize end,
+                  float64 weight,
+                  foundation::Array<Vector3d>& inoutPositions) noexcept;
+/// The unnormalized normal of a triangle; its length is twice the area.
+Vector3d ComputeNormal(const foundation::Array<Vector3d>& points, const Triangle& face) noexcept;
+/// Intersecting pairs of triangles without a shared vertex, encoded as (first << PAIR_SHIFT) | second with
+/// first < second. False on allocation failure.
+bool TryFindIntersections(const foundation::Array<Vector3d>& points,
+                          const foundation::Array<Triangle>& faces,
+                          foundation::Array<uint64>& outPairs) noexcept;
+
 /// The calibration and report name of a measurement.
 std::string_view GetMeasurementName(usize measurement) noexcept;
 /// A measurement by HumanBodyMeasurements field order.

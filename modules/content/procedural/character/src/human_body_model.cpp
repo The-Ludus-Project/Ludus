@@ -62,69 +62,6 @@ RejectDocument(HumanBodyDocument document, GenerationStatus status, HumanBodyRep
     return Reject(document, issue, status, outReport);
 }
 
-bool TryReadId(JsonValue value, std::string_view& outId) noexcept
-{
-    std::string_view text;
-    if (value.String(text) == false || ValidId(text) == false)
-    {
-        return false;
-    }
-    outId = text;
-    return true;
-}
-
-bool TryReadFinite(JsonValue value, float64& outValue) noexcept
-{
-    float64 number = 0;
-    if (value.Number(number) == false || IsFinite(number) == false)
-    {
-        return false;
-    }
-    outValue = number;
-    return true;
-}
-
-bool IsReadableText(JsonValue value) noexcept
-{
-    std::string_view text;
-    return value.String(text) == true && text.find_first_not_of(" \t\r\n") != std::string_view::npos &&
-           text.find('\0') == std::string_view::npos;
-}
-
-template <typename Record>
-uint32 FindId(const Array<Record>& records, std::string_view id) noexcept
-{
-    for (usize i = 0; i < records.GetSize(); ++i)
-    {
-        if (records[i].Id.View() == id)
-        {
-            return static_cast<uint32>(i);
-        }
-    }
-    return NO_INDEX;
-}
-
-// Read an order array and its keyed object: every ID valid, unique and present exactly once.
-template <typename Record>
-bool TryReadOrder(JsonValue order, JsonValue records, usize capacity, Array<Record>& outRecords) noexcept
-{
-    if (order.Count() > capacity || records.Object() == false || records.MemberCount() != order.Count() ||
-        outRecords.TryResize(order.Count()) == false)
-    {
-        return false;
-    }
-    for (usize i = 0; i < order.Count(); ++i)
-    {
-        std::string_view id;
-        if (TryReadId(order.At(i), id) == false || FindId(outRecords, id) != NO_INDEX ||
-            records.Get(id).Valid() == false || outRecords[i].Id.Set(id) == false)
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
 bool TryReadControls(JsonValue root, BodyModel& inoutModel) noexcept
 {
     const JsonValue records = root.Get("controls");
@@ -145,31 +82,6 @@ bool TryReadControls(JsonValue root, BodyModel& inoutModel) noexcept
         }
     }
     return true;
-}
-
-bool TryReadResponse(JsonValue knots, const BodyControl& control, BodyShape& inoutTarget) noexcept
-{
-    if (knots.Count() < 2 || knots.Count() > MAX_HUMAN_RESPONSE_KNOTS)
-    {
-        return false;
-    }
-    bool hasNeutral = false;
-    inoutTarget.KnotCount = knots.Count();
-    for (usize i = 0; i < knots.Count(); ++i)
-    {
-        const JsonValue knot = knots.At(i);
-        ResponseKnot& entry = inoutTarget.Knots[i];
-        if (knot.Count() != RESPONSE_KNOT_FIELDS || TryReadFinite(knot.At(0), entry.Control) == false ||
-            TryReadFinite(knot.At(1), entry.Weight) == false || Abs(entry.Weight) > 1 ||
-            (i > 0 && entry.Control <= inoutTarget.Knots[i - 1].Control))
-        {
-            return false;
-        }
-        hasNeutral = hasNeutral == true || (entry.Control == 0 && entry.Weight == 0);
-    }
-    // Zero controls must reproduce the neutral mesh exactly, so the curve passes through (0, 0) at a knot.
-    return hasNeutral == true && inoutTarget.Knots[0].Control == control.Minimum &&
-           inoutTarget.Knots[inoutTarget.KnotCount - 1].Control == control.Maximum;
 }
 
 bool TryReadTargets(JsonValue root, BodyModel& inoutModel) noexcept
@@ -512,6 +424,62 @@ bool TryFindLimbGuides(const FamilyModel& family, BodyModel& inoutModel) noexcep
     return true;
 }
 
+} // namespace
+
+bool TryReadId(JsonValue value, std::string_view& outId) noexcept
+{
+    std::string_view text;
+    if (value.String(text) == false || ValidId(text) == false)
+    {
+        return false;
+    }
+    outId = text;
+    return true;
+}
+
+bool TryReadFinite(JsonValue value, float64& outValue) noexcept
+{
+    float64 number = 0;
+    if (value.Number(number) == false || IsFinite(number) == false)
+    {
+        return false;
+    }
+    outValue = number;
+    return true;
+}
+
+bool IsReadableText(JsonValue value) noexcept
+{
+    std::string_view text;
+    return value.String(text) == true && text.find_first_not_of(" \t\r\n") != std::string_view::npos &&
+           text.find('\0') == std::string_view::npos;
+}
+
+bool TryReadResponse(JsonValue knots, const BodyControl& control, BodyShape& inoutTarget) noexcept
+{
+    if (knots.Count() < 2 || knots.Count() > MAX_HUMAN_RESPONSE_KNOTS)
+    {
+        return false;
+    }
+    bool hasNeutral = false;
+    inoutTarget.KnotCount = knots.Count();
+    for (usize i = 0; i < knots.Count(); ++i)
+    {
+        const JsonValue knot = knots.At(i);
+        ResponseKnot& entry = inoutTarget.Knots[i];
+        if (knot.Count() != RESPONSE_KNOT_FIELDS || TryReadFinite(knot.At(0), entry.Control) == false ||
+            TryReadFinite(knot.At(1), entry.Weight) == false || Abs(entry.Weight) > 1 ||
+            (i > 0 && entry.Control <= inoutTarget.Knots[i - 1].Control))
+        {
+            return false;
+        }
+        hasNeutral = hasNeutral == true || (entry.Control == 0 && entry.Weight == 0);
+    }
+    // Zero controls must reproduce the neutral mesh exactly, so the curve passes through (0, 0) at a knot.
+    return hasNeutral == true && inoutTarget.Knots[0].Control == control.Minimum &&
+           inoutTarget.Knots[inoutTarget.KnotCount - 1].Control == control.Maximum;
+}
+
 void WriteOffsets(const Array<ShapeOffset>& offsets, usize begin, usize end, GenerationByteWriter& inoutWriter) noexcept
 {
     inoutWriter.WriteUInt32(static_cast<uint32>(end - begin));
@@ -574,8 +542,6 @@ bool TryReadIndices(GenerationByteReader& inoutReader,
     }
     return inoutReader.HasFailed() == false;
 }
-} // namespace
-
 std::string_view GetMeasurementName(usize measurement) noexcept
 {
     return measurement < MEASUREMENT_COUNT ? MEASUREMENT_NAMES[measurement] : std::string_view{};

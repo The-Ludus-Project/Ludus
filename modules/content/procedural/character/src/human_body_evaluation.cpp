@@ -19,8 +19,6 @@ namespace
 using foundation::Array;
 using namespace foundation::math;
 
-constexpr uint64 PAIR_SHIFT = 32;
-constexpr uint64 PAIR_MASK = 0xFFFFFFFFU;
 /// Below this |det| in cubic metres an edge is treated as parallel to the triangle.
 constexpr float64 MIN_DETERMINANT_CUBIC_METRES = 1e-15;
 constexpr usize MAX_ELEMENT_VERTICES = 6;
@@ -34,23 +32,6 @@ struct Box final
 };
 
 using ElementVertices = StaticArray<uint32, MAX_ELEMENT_VERTICES>;
-
-void ApplyOffsets(const Array<ShapeOffset>& offsets,
-                  usize begin,
-                  usize end,
-                  float64 weight,
-                  Array<Vector3d>& inoutPositions) noexcept
-{
-    for (usize i = begin; i < end; ++i)
-    {
-        inoutPositions[offsets[i].Index] = inoutPositions[offsets[i].Index] + (offsets[i].Offset * weight);
-    }
-}
-
-Vector3d ComputeNormal(const Array<Vector3d>& points, const Triangle& face) noexcept
-{
-    return Cross(points[face[1]] - points[face[0]], points[face[2]] - points[face[0]]);
-}
 
 struct Segment final
 {
@@ -129,6 +110,113 @@ bool DoFacesShareVertex(const Triangle& first, const Triangle& second) noexcept
 usize FindBin(float64 y, float64 minimum, float64 scale) noexcept
 {
     return Min(static_cast<usize>(Max((y - minimum) * scale, 0.0)), INTERSECTION_BINS - 1);
+}
+
+// The nearest neutral vertices to a guide, by squared distance and then vertex index.
+StaticArray<uint32, GUIDE_ANCHOR_VERTICES> FindGuideAnchors(const BodyModel& model, usize guide) noexcept
+{
+    StaticArray<uint32, GUIDE_ANCHOR_VERTICES> anchors{};
+    StaticArray<float64, GUIDE_ANCHOR_VERTICES> distances{};
+    usize count = 0;
+    for (usize v = 0; v < model.Points.GetSize(); ++v)
+    {
+        const Vector3d delta = model.Points[v] - model.Guides[guide];
+        const float64 distance = Dot(delta, delta);
+        usize slot = count;
+        while (slot > 0 && distances[slot - 1] > distance)
+        {
+            --slot;
+        }
+        if (slot >= GUIDE_ANCHOR_VERTICES)
+        {
+            continue;
+        }
+        for (usize k = Min(count, GUIDE_ANCHOR_VERTICES - 1); k > slot; --k)
+        {
+            anchors[k] = anchors[k - 1];
+            distances[k] = distances[k - 1];
+        }
+        anchors[slot] = static_cast<uint32>(v);
+        distances[slot] = distance;
+        count = Min(count + 1, GUIDE_ANCHOR_VERTICES);
+    }
+    return anchors;
+}
+
+Vector3d ComputeCentroid(const Array<Vector3d>& points,
+                         const StaticArray<uint32, GUIDE_ANCHOR_VERTICES>& anchors) noexcept
+{
+    Vector3d sum{};
+    for (uint32 vertex : anchors)
+    {
+        sum = sum + points[vertex];
+    }
+    return sum * (1.0 / static_cast<float64>(GUIDE_ANCHOR_VERTICES));
+}
+
+float64 ComputeChain(const BodyModel& model, const BodySurface& surface, usize chain) noexcept
+{
+    float64 length = 0;
+    for (usize i = 1; i < LIMB_CHAIN_GUIDES; ++i)
+    {
+        const usize joint = (chain * LIMB_CHAIN_GUIDES) + i;
+        length += Distance(surface.Guides[model.LimbGuides[joint]], surface.Guides[model.LimbGuides[joint - 1]]);
+    }
+    return length;
+}
+
+float64 ComputePerimeter(const Array<Vector3d>& points, const Array<uint32>& loop) noexcept
+{
+    float64 perimeter = 0;
+    for (usize i = 0; i < loop.GetSize(); ++i)
+    {
+        perimeter += Distance(points[loop[i]], points[loop[(i + 1) % loop.GetSize()]]);
+    }
+    return perimeter;
+}
+
+bool Contains(BorrowedView<const uint32> elements, uint32 index) noexcept
+{
+    for (uint32 element : elements)
+    {
+        if (element == index)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+float64
+SumOffsets(const Array<ShapeOffset>& offsets, usize begin, usize end, BorrowedView<const uint32> elements) noexcept
+{
+    float64 sum = 0;
+    for (usize i = begin; i < end; ++i)
+    {
+        if (Contains(elements, offsets[i].Index) == true)
+        {
+            sum += Length(offsets[i].Offset);
+        }
+    }
+    return sum;
+}
+} // namespace
+
+void ApplyOffsets(const Array<ShapeOffset>& offsets,
+                  usize begin,
+                  usize end,
+                  float64 weight,
+                  Array<Vector3d>& inoutPositions) noexcept
+{
+    for (usize i = begin; i < end; ++i)
+    {
+        inoutPositions[offsets[i].Index] = inoutPositions[offsets[i].Index] + (offsets[i].Offset * weight);
+    }
+}
+
+Vector3d ComputeNormal(const Array<Vector3d>& points, const Triangle& face) noexcept
+{
+    return Cross(points[face[1]] - points[face[0]], points[face[2]] - points[face[0]]);
 }
 
 // Intersecting pairs of triangles without a shared vertex, each encoded as (first << 32) | second with first <
@@ -224,96 +312,6 @@ bool TryFindIntersections(const Array<Vector3d>& points, const Array<Triangle>& 
     }
     return true;
 }
-
-// The nearest neutral vertices to a guide, by squared distance and then vertex index.
-StaticArray<uint32, GUIDE_ANCHOR_VERTICES> FindGuideAnchors(const BodyModel& model, usize guide) noexcept
-{
-    StaticArray<uint32, GUIDE_ANCHOR_VERTICES> anchors{};
-    StaticArray<float64, GUIDE_ANCHOR_VERTICES> distances{};
-    usize count = 0;
-    for (usize v = 0; v < model.Points.GetSize(); ++v)
-    {
-        const Vector3d delta = model.Points[v] - model.Guides[guide];
-        const float64 distance = Dot(delta, delta);
-        usize slot = count;
-        while (slot > 0 && distances[slot - 1] > distance)
-        {
-            --slot;
-        }
-        if (slot >= GUIDE_ANCHOR_VERTICES)
-        {
-            continue;
-        }
-        for (usize k = Min(count, GUIDE_ANCHOR_VERTICES - 1); k > slot; --k)
-        {
-            anchors[k] = anchors[k - 1];
-            distances[k] = distances[k - 1];
-        }
-        anchors[slot] = static_cast<uint32>(v);
-        distances[slot] = distance;
-        count = Min(count + 1, GUIDE_ANCHOR_VERTICES);
-    }
-    return anchors;
-}
-
-Vector3d ComputeCentroid(const Array<Vector3d>& points,
-                         const StaticArray<uint32, GUIDE_ANCHOR_VERTICES>& anchors) noexcept
-{
-    Vector3d sum{};
-    for (uint32 vertex : anchors)
-    {
-        sum = sum + points[vertex];
-    }
-    return sum * (1.0 / static_cast<float64>(GUIDE_ANCHOR_VERTICES));
-}
-
-float64 ComputeChain(const BodyModel& model, const BodySurface& surface, usize chain) noexcept
-{
-    float64 length = 0;
-    for (usize i = 1; i < LIMB_CHAIN_GUIDES; ++i)
-    {
-        const usize joint = (chain * LIMB_CHAIN_GUIDES) + i;
-        length += Distance(surface.Guides[model.LimbGuides[joint]], surface.Guides[model.LimbGuides[joint - 1]]);
-    }
-    return length;
-}
-
-float64 ComputePerimeter(const Array<Vector3d>& points, const Array<uint32>& loop) noexcept
-{
-    float64 perimeter = 0;
-    for (usize i = 0; i < loop.GetSize(); ++i)
-    {
-        perimeter += Distance(points[loop[i]], points[loop[(i + 1) % loop.GetSize()]]);
-    }
-    return perimeter;
-}
-
-bool Contains(BorrowedView<const uint32> elements, uint32 index) noexcept
-{
-    for (uint32 element : elements)
-    {
-        if (element == index)
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
-float64
-SumOffsets(const Array<ShapeOffset>& offsets, usize begin, usize end, BorrowedView<const uint32> elements) noexcept
-{
-    float64 sum = 0;
-    for (usize i = begin; i < end; ++i)
-    {
-        if (Contains(elements, offsets[i].Index) == true)
-        {
-            sum += Length(offsets[i].Offset);
-        }
-    }
-    return sum;
-}
-} // namespace
 
 float64 EvaluateResponse(const BodyShape& target, float64 control) noexcept
 {
