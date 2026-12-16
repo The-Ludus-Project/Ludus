@@ -540,12 +540,12 @@ TEST_CASE("The setup banner is a reusable notice with severity, ordered actions 
     CHECK(order.at(3) == banner.GetDismiss());
 
     // Each severity has its own surface and icon, drawn from the theme tokens.
-    constexpr std::array<NoticeSeverity, 4> severities = {NoticeSeverity::Info,
+    constexpr std::array<NoticeSeverity, 4> SEVERITIES = {NoticeSeverity::Info,
                                                           NoticeSeverity::Success,
                                                           NoticeSeverity::Warning,
                                                           NoticeSeverity::Error};
     QList<QColor> surfaces;
-    for (const NoticeSeverity severity : severities)
+    for (const NoticeSeverity severity : SEVERITIES)
     {
         banner.SetSeverity(severity);
         CHECK(banner.GetSeverity() == severity);
