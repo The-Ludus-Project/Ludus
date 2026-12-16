@@ -2679,7 +2679,8 @@ foundation::int32 WorldWorkspace::worldListsPreferredHeight() const
 
 void WorldWorkspace::updateHierarchySectionSizes()
 {
-    if (mHierarchySectionsOrNull == nullptr || mHasUserMovedHierarchySections == true)
+    if (mHierarchySectionsOrNull == nullptr || mHasUserMovedHierarchySections == true ||
+        mWorldLists->parentWidget() != mHierarchySectionsOrNull)
     {
         return;
     }
@@ -4672,6 +4673,7 @@ void WorldWorkspace::addImportedRenderableRows(InspectorSection& inoutSection,
     connect(showMaterial, &QToolButton::clicked, this, [this, material]() {
         mWorldLists->setCurrentWidget(mMaterialsPanel);
         mMaterialsPanel->RevealResource(material);
+        Q_EMIT WorldListsRequested();
     });
     materialRowLayout->addWidget(showMaterial);
     AddInspectorRow(inoutRows, QStringLiteral("Material resource"), *materialRow);
@@ -6575,6 +6577,15 @@ void WorldWorkspace::PreviewDraft()
             DraftPreview_ = false;
         }
     }
+}
+QWidget* WorldWorkspace::TakeWorldLists(QWidget* newParent)
+{
+    LUDUS_REQUIRE(newParent != nullptr && mHierarchySectionsOrNull != nullptr &&
+                  mWorldLists->parentWidget() == mHierarchySectionsOrNull);
+    mWorldLists->setParent(newParent);
+    // The hierarchy column now holds the entity list alone, so the section divider has nothing left to divide.
+    mHierarchySectionsOrNull->setHandleWidth(0);
+    return mWorldLists;
 }
 QWidget* WorldWorkspace::TakePropertiesPanel(QWidget* newParent)
 {

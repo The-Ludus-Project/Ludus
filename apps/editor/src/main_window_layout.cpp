@@ -121,6 +121,8 @@ constexpr foundation::int32 MAX_BOTTOM_DOCK_PIXELS = 300;
 constexpr foundation::int32 RESOURCES_DOCK_PERCENT = 19;
 constexpr foundation::int32 MIN_RESOURCES_DOCK_PIXELS = 150;
 constexpr foundation::int32 MAX_RESOURCES_DOCK_PIXELS = 240;
+// The World lists under Properties: the tab bar, a list of several rows and the tab's buttons.
+constexpr foundation::int32 WORLD_LISTS_DOCK_PERCENT = 32;
 // From this window height the default opens the resources group, because the viewport still keeps about half of the
 // window beside it (2560 x 1440: about 53%). A shorter window starts with the bottom group collapsed, so the viewport
 // keeps its height (1920 x 1080: about 57% instead of 45%); View > Bottom Panel (Ctrl+J), the status bar's panel
@@ -672,6 +674,14 @@ void MainWindow::BuildUi()
     // The inspector wraps and stacks its rows down to this width; narrower, it would have to clip them.
     mProperties->setMinimumWidth(WORLD_PROPERTIES_MINIMUM_WIDTH);
     mPropertiesDock->setWidget(mProperties);
+    // The World's Lights, Materials and Environment tabs leave the entity hierarchy column, which they shared with the
+    // entity list, for a tool window of their own under Properties, so the hierarchy keeps the whole column.
+    mWorldListsDock->setObjectName(QStringLiteral("worldListsDock"));
+    mWorldListsDock->setWindowIcon(GetEditorIcon(EditorIcon::Lighting));
+    QWidget* worldLists = World_->TakeWorldLists(mWorldListsDock);
+    worldLists->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
+    mWorldListsDock->setWidget(worldLists);
+    connect(World_, &WorldWorkspace::WorldListsRequested, this, &MainWindow::showWorldLists);
     // The render-graph preview shows the World viewport through the open graph.
     mRenderPreviewDock->setObjectName(QStringLiteral("renderPreviewDock"));
     mRenderPreviewDock->setWindowIcon(GetEditorIcon(EditorIcon::RenderGraph));
@@ -1282,6 +1292,8 @@ void MainWindow::arrangeDefaultDocks()
     addDockWidget(Qt::RightDockWidgetArea, mPropertiesDock);
     tabifyDockWidget(mPropertiesDock, InspectorDock_);
     tabifyDockWidget(mPropertiesDock, mHistoryDockOrNull);
+    // splitDockWidget tabs the lists onto a Properties group that already has tabs, so add them under the right area.
+    addDockWidget(Qt::RightDockWidgetArea, mWorldListsDock, Qt::Vertical);
     addDockWidget(Qt::BottomDockWidgetArea, mProjectExplorerDock);
     for (QDockWidget* dock : getBottomToolWindows())
     {
@@ -1324,6 +1336,7 @@ QList<QDockWidget*> MainWindow::getToolWindows() const
         mRenderPreviewDock,
         mPropertiesDock,
         InspectorDock_,
+        mWorldListsDock,
         mHistoryDockOrNull,
         mErrorListDock,
         mSearchDockOrNull,
@@ -1481,6 +1494,11 @@ void MainWindow::applyDefaultDockSizes()
         resizeDocks({mProjectExplorerDock}, {getDefaultResourcesDockHeight()}, Qt::Vertical);
     }
     resizeDocks({mPropertiesDock}, {properties}, Qt::Horizontal);
+    // The World lists take about a third of the right column's height under Properties.
+    resizeDocks(
+        {mPropertiesDock, mWorldListsDock},
+        {height() - height() * WORLD_LISTS_DOCK_PERCENT / PERCENT, height() * WORLD_LISTS_DOCK_PERCENT / PERCENT},
+        Qt::Vertical);
     // resizeDocks only records the sizes and posts a layout request; apply them now, so the default arrangement
     // is the one shown and saved rather than appearing an event-loop pass later.
     layout()->activate();
@@ -1575,6 +1593,11 @@ void MainWindow::syncBottomPanelAction()
     mBottomPanelAction->setChecked(isBottomPanelVisible());
 }
 
+void MainWindow::showWorldLists()
+{
+    showToolWindow(mWorldListsDock);
+}
+
 void MainWindow::ResetWorkspaceLayout()
 {
     setViewportFocused(false);
@@ -1666,6 +1689,7 @@ void MainWindow::buildWindowMenu(QMenu* menu)
                               mContentDock,
                               mRenderPreviewDock,
                               InspectorDock_,
+                              mWorldListsDock,
                               mHistoryDockOrNull,
                               TimingDock_,
                               mProfilingDock})

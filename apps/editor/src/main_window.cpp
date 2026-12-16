@@ -121,6 +121,7 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
       mProjectExplorerDock(new QDockWidget(QStringLiteral("Project Explorer"), this)),
       mProjectExplorer(new ProjectExplorer(mProjectExplorerDock)),
       mPropertiesDock(new QDockWidget(QStringLiteral("Properties"), this)),
+      mWorldListsDock(new QDockWidget(QStringLiteral("World Lists"), this)),
       mProperties(new QStackedWidget(mPropertiesDock)), mNoProperties(new StateView(mProperties)),
       mErrorListDock(new QDockWidget(QStringLiteral("Error List"), this)), mErrorList(new ErrorList(mErrorListDock)),
       mContentDock(new QDockWidget(QStringLiteral("Content"), this)),

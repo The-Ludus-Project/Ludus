@@ -585,7 +585,9 @@ The layout follows Visual Studio, built on Qt Widgets' own docking:
   documents, and so the World viewport, as large as the window allows: nothing
   docks on the left, where the World keeps its own entity hierarchy; Properties
   (tabbed with Live Inspector, and Ray Paths when a capture starts) runs the full
-  height on the right; and one **bottom panel** under the documents holds the
+  height on the right, with the **World Lists** tool window (the World's Lights,
+  Materials and Environment tabs, and Scatter in a World-demo World) under it, so
+  the World's entity hierarchy keeps its whole column; and one **bottom panel** under the documents holds the
   project resources (Project Explorer, Content and Render Preview) with the
   diagnostics (Error List, Search, References, Output, Timing and Profiling).
   The diagnostics start **closed** and each opens when there is something to
@@ -2749,7 +2751,7 @@ clears the message and its row.
 
 ### Browse a World's material resources
 
-Open **Materials** beside **Lights** in the World sidebar to see the imported
+Open **Materials** beside **Lights** in the **World Lists** tool window to see the imported
 material resources used by the current World. Expand a material to see its
 renderables. Double-click a renderable or press Enter on its row to select it in
 the entity hierarchy and viewport. Select a material or one of its renderables
@@ -2782,7 +2784,7 @@ textures and reimport.
 
 ### Author a World's regional climate
 
-Open **Environment** in the World sidebar to author the World's climate presets,
+Open **Environment** in the **World Lists** tool window to author the World's climate presets,
 schedules and feathered regions, preview them at a time and position, and apply
 them as one undoable edit. See
 [Edit a climate in the Environment tool](../modules/gameplay/weather.md#edit-a-climate-in-the-environment-tool).
@@ -4396,7 +4398,7 @@ the pilot samples.
 
 ### Switching lights
 
-The **Lights** list under the World entity list switches individual lights off
+The **Lights** list, in the **World Lists** tool window under Properties, switches individual lights off
 and on without editing or re-importing the source scene. Authored lights that
 opt into [always-on baking](#baking-always-on-lights) stay enabled. Use the list to compare a
 render against another renderer's image of the same scene when the source file

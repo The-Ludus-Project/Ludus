@@ -2527,3 +2527,66 @@ TEST_CASE("View Bottom Panel collapses the bottom tool windows and brings back t
     Settle();
     CHECK(toggle->isChecked() == false);
 }
+
+TEST_CASE("The World lists sit in their own tool window under Properties and leave the hierarchy to the entities",
+          "[editor][layout][shell][world]")
+{
+    HostedShell shell;
+    MainWindow& window = shell.Window;
+    window.setParent(&shell.Host, Qt::Widget);
+    shell.Host.show();
+    window.resize(1920, 1080);
+    window.show();
+    shell.Controller.OpenProject(WriteProject(shell.Directory));
+    Settle();
+    Action(window, QStringLiteral("resetWorkspaceLayout"))->trigger();
+    Settle();
+    WorldWorkspace* world = window.findChild<WorldWorkspace*>();
+    REQUIRE(world != nullptr);
+    const QString root = QFileInfo(shell.Directory.path()).canonicalFilePath();
+    REQUIRE(world->Create(root + QStringLiteral("/lists.world.json")) == true);
+    REQUIRE(Well(window).OpenDocument(world) == true);
+    Settle();
+    QDockWidget* lists = Dock(window, QStringLiteral("worldListsDock"));
+    QDockWidget* properties = Dock(window, QStringLiteral("propertiesDock"));
+    QTabWidget* tabs = window.findChild<QTabWidget*>(QStringLiteral("worldSidebarLists"));
+    REQUIRE(tabs != nullptr);
+    CHECK(lists->isAncestorOf(tabs) == true);
+    CHECK(lists->isHidden() == false);
+    CHECK(lists->isFloating() == false);
+    CHECK(window.dockWidgetArea(lists) == Qt::RightDockWidgetArea);
+    CHECK(window.tabifiedDockWidgets(properties).contains(lists) == false);
+    // Under Properties, sharing the right column's width.
+    CHECK(lists->geometry().top() >= properties->geometry().bottom());
+    CHECK(qAbs(lists->width() - properties->width()) <= RESTORED_WIDTH_TOLERANCE);
+    // The hierarchy column holds the entity list alone, for its whole height.
+    QWidget* hierarchy = world->findChild<QWidget*>(QStringLiteral("worldHierarchy"));
+    QTreeWidget* entities = world->findChild<QTreeWidget*>(QStringLiteral("worldEntities"));
+    REQUIRE(hierarchy != nullptr);
+    REQUIRE(entities != nullptr);
+    CHECK(hierarchy->isAncestorOf(tabs) == false);
+    const QRect entitiesInHierarchy(entities->mapTo(hierarchy, QPoint(0, 0)), entities->size());
+    INFO("entities bottom " << entitiesInHierarchy.bottom() << ", hierarchy height " << hierarchy->height());
+    CHECK(hierarchy->height() - entitiesInHierarchy.bottom() <= design::SPACING_LARGE * 2);
+    // The Window menu lists the tool window, and Reset Window Layout brings it back under Properties.
+    QMenu* menu = window.findChild<QMenu*>(QStringLiteral("windowMenu"));
+    REQUIRE(menu != nullptr);
+    CHECK(menu->actions().contains(lists->toggleViewAction()) == true);
+    lists->setFloating(true);
+    Settle();
+    Action(window, QStringLiteral("resetWorkspaceLayout"))->trigger();
+    Settle();
+    CHECK(lists->isFloating() == false);
+    CHECK(window.dockWidgetArea(lists) == Qt::RightDockWidgetArea);
+    CHECK(lists->geometry().top() >= properties->geometry().bottom());
+    // "Show in Materials" brings the lists forward when they were closed.
+    lists->hide();
+    Settle();
+    QToolButton* reveal = world->findChild<QToolButton*>(QStringLiteral("worldRevealMaterial"));
+    if (reveal != nullptr && reveal->isVisible() == true)
+    {
+        reveal->click();
+        Settle();
+        CHECK(lists->isHidden() == false);
+    }
+}

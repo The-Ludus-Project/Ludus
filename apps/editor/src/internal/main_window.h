@@ -206,6 +206,8 @@ private:
     void InitializeWorkspace();
     void ResetWorkspaceLayout();
     void arrangeDefaultDocks();
+    /// Open the World lists tool window and bring its tabs forward.
+    void showWorldLists();
     /// Apply the active keymap profile's resolved shortcuts to every shell and
     /// code-editor action (CE07/CE17). Called after BuildUi creates the actions
     /// and whenever the profile or an override changes.
@@ -395,6 +397,8 @@ private:
     QStackedWidget* mProjectExplorerPagesOrNull = nullptr;
     StateView* mNoProjectExplorerOrNull = nullptr;
     QDockWidget* mPropertiesDock;
+    /// The World's Lights / Materials / Environment tabs, under Properties on the right.
+    QDockWidget* mWorldListsDock;
     QStackedWidget* mProperties;
     /// Properties with nothing to edit: says why, for the Start page and for a document without a selection.
     StateView* mNoProperties;
