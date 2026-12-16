@@ -23,7 +23,7 @@ that it has run on a device.
 | --- | --- | --- |
 | Linux x86_64 / arm64, Clang 23 | Qualification builds | Native production-provider suite, ASan/UBSan, relocated SDK and extracted player; CI currently exercises x86_64 |
 | macOS x86_64 / arm64, upstream Clang 23 | Qualification builds, one architecture per SDK | Native production-provider suite, ASan/UBSan, relocated SDK and extracted Mach-O player; macOS CI records its actual CPU |
-| Web wasm32, pinned Emscripten LLVM 22 | Qualification builds | Development/Release Node and headless Chromium execution of the same hashed Wasm; physical browsers/devices and additional browser engines pending |
+| Web wasm32, pinned Emscripten LLVM 22 | Qualification builds | Development/Release Node and headless Chromium execution of the same hashed Wasm; physical Safari 26.6 (WebKit) and Edge 159 (Chromium) on an Apple M5 Mac, [recorded below](#recorded-physical-browser-runs); physical mobile browsers and Firefox (Gecko) pending |
 | Windows x86_64, MSVC 19.44 (toolset 14.44) | Qualification builds | MSVC Ninja lane: production-provider suite, allocation sweeps, allocator contract, acceptance consumer and paired cooker on the Windows host. Installed SDK/player, debugger acceptance and physical hardware pending; MSVC has no ASan/UBSan profile here |
 | Windows arm64 | Rejected: engine backend pending | Native engine profile, SDK/player and device execution pending |
 | Android arm64 | Rejected: engine backend pending | NDK/native engine profile, physical device execution and packaging pending |
@@ -218,6 +218,25 @@ The tool applies the native/Node inspection. Allocation counts and every isolati
 binding and injection outcome must equal the Node record of the same artifact. The
 record names the browser, OS, device, CI artifact, scenario and result. A browser
 that cannot reach the host, or a report missing the selected denial, fails.
+
+### Recorded physical browser runs
+
+Both runs executed a local `web-emscripten-release` build of commit 7dc7bb655,
+`ludus_behavior_safety.js` SHA-256 `34ae254b…0b7294` and `.wasm` SHA-256
+`4de1d7a3…f9bbbf`, recorded on 2026-12-15. Node ran the same artifact first and
+recorded 51 invoke, 38 debug and 35 replacement allocation points. Each browser
+passed all sixteen cases with the same counts. Every isolation, binding and injection
+outcome matched the Node record. In both browsers the selected denial ran at point
+8 of 16: `AllocationFailure` with the published outcome unchanged, then a
+`Completed` fresh load.
+
+| Browser | Engine | OS | Device | Result |
+| --- | --- | --- | --- | --- |
+| Safari 26.6 | WebKit | macOS 26.6 (25G72) | Mac17,3, Apple M5 | Passed |
+| Microsoft Edge 159.0.4402.55 | Chromium | macOS 26.6 (25G72) | Mac17,3, Apple M5 | Passed |
+
+Safari on an iPad Pro 11-inch (M4) running iPadOS 27.2.1 did not request the page
+from this host, so it has no evidence. Firefox was not installed.
 
 ## Nonlocal-jump and resource audit
 
