@@ -4501,6 +4501,20 @@ kernel compiles in 12-14 s, against 9-11 s before #3420. Peak resident memory sa
 this way varies by about 50 MB between runs of the same source, so compare compile
 times as well, alternating the kernels in one session.
 
+That was not enough on the hosted runner, whose macOS 15 compiler service has less
+headroom than the macOS 26 one that measured it. The same 29 cases still failed,
+including the geometric repeated-closest diagnostic, whose `TraceMain` had barely
+grown, so the limit follows the whole module, every out-of-line function with its
+inlined callees, rather than the entry point alone. Medium scattering, triangle
+lights and the light subpaths had added call sites for texture reads and BSDF
+evaluation, and each copied `ReadTexel`, with its sRGB decode, or
+`EvaluateBsdfAndSpecularLobe` (37 KB of MSL) inline. With those two out of line as well, every reference kernel's inlined code is
+below the last candidate that passed (7178b0665): 567 KB against 710 KB for the
+geometric Slang kernels and 2400 KB against 2425 KB for the optical LUSL kernel. In
+alternating cold compiles, each kernel's peak was 20-80 MB below that candidate's.
+Compare candidates with this whole-module measure: count each function's MSL once per
+inlined copy, from every `[[kernel]]` and `noinline` root.
+
 ### Traversal capability and backend boundary
 
 Start with opaque triangle acceleration structures and shader ray queries on
