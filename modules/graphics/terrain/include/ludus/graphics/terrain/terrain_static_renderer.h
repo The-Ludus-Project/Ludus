@@ -76,6 +76,10 @@ struct TerrainRevisionInput final
     bool ShouldSelectDetail = false;
     /// Optional patch-major finest-cell masks as in TerrainLodHierarchy::TryBuild. Requires detail selection.
     foundation::BorrowedView<const foundation::uint8> Holes{nullptr, 0};
+    /// Runtime admission: most bytes the candidate's vertex and index buffers may occupy, as the caller's World
+    /// budget allots (docs/architecture/world-budgets.md). Zero admits any size the device accepts. A larger
+    /// candidate returns CapacityExceeded; the fixed-detail check runs before any page is prepared or uploaded.
+    foundation::usize MaximumGpuBytes = 0;
 };
 
 /// Per-view constants.

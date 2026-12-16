@@ -1070,7 +1070,7 @@ usize Renderer::State::RemainingReferenceRayBytes(Status& status) noexcept
     return budget - stats.ResidentBytes - stats.BuildScratchBytes - query;
 }
 Status Renderer::State::PrepareReferenceMesh(const MeshDescription& input,
-                                             const struct Vertex* vertices,
+                                             const internal::Vertex* vertices,
                                              core::UniquePtr<internal::ReferenceMeshData>& output) noexcept
 {
     for (usize i = 0; i < input.VertexCount; ++i)
@@ -1570,7 +1570,15 @@ Status Renderer::State::BuildReferenceJob(usize snapshotSlot,
                 alphaScalars += uint64(texture.Width) * texture.Height;
             }
         }
-        if (material.Reference->Bsdf.Scattering.Model != content::scene_format::MaterialModel::MetallicRoughness)
+        const content::scene_format::MaterialScattering& scattering = material.Reference->Bsdf.Scattering;
+        // Wave relay and Mueller propagation assume a smooth deterministic interface.
+        if (gpuSetup == false && description.OpticalWavelengthWorld > 0 &&
+            scattering.Model == content::scene_format::MaterialModel::Dielectric &&
+            scattering.AlphaU >= content::scene_format::LUDUS_SMOOTH_INTERFACE_ALPHA)
+        {
+            return Status::Unsupported;
+        }
+        if (scattering.Model != content::scene_format::MaterialModel::MetallicRoughness)
         {
             ++typedMaterials;
         }

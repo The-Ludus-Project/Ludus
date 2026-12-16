@@ -291,6 +291,35 @@ pages:
 Both layouts meet this bound. The cubic layout's crease at lattice edges is in
 the source heights, so the decoded pages keep it.
 
+## Import Earth terrain in the native Editor
+
+In a default World choose **Add Terrain → Import → Import Earth terrain…**.
+Check the latitude and longitude, initially taken from the World's Earth
+observer. Choose **Download and preview** to request the area. Check the
+preview and apply the edit to keep it. Cancel leaves the previous draft in
+place. Opening a World makes no terrain download.
+
+The native Editor uses managed Python and the public
+[Copernicus GLO-30 archive](https://registry.opendata.aws/copernicus-dem/).
+The host receives your IP address and requests for a degree tile and nearby
+blocks, which can reveal the approximate location. A request reads up to
+21 MiB over HTTPS with a 45 second deadline. No account or API key is needed.
+A missing tile, an unsupported file layout, or a crop crossing a degree
+boundary stops the import. Move the centre or use **Choose Height Source…**
+with a local grayscale PNG or sampled JSON file. Use the regional workflow
+below for detailed bare-earth surveys.
+
+The 33 × 33 preview covers approximately 1,024 m per side. East is +X and
+north is −Z. A local tangent-plane approximation and bilinear interpolation
+place surface samples 32 m apart. Trees and buildings can affect heights.
+The World scales all axes by eight, so each 4 m local interval spans 32 m
+in the scene. The centre becomes Y = 0. The embedded `copernicus` record
+stores its coordinates, EGM2008 elevation, tile name, SHA-256 of the header
+and compressed blocks in read order, credit and terms. Save the World to
+reuse the samples offline. When distributing the derived terrain, copy the
+credit from the Import panel and follow the
+[Copernicus licence and disclaimer](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM).
+
 ## Import a regional elevation survey
 
 The optional native host tool in `tools/terrain-import` takes a fine digital
@@ -368,6 +397,59 @@ are relative to `recipe.json`. Replace the example credits with the actual terms
   companion file. Automatic binding to editable World terrain, runtime collision
   across the strip, packaged credits and interactive Editor and native Run
   qualification remain open in [#3068](https://github.com/The-Ludus-Project/Ludus/issues/3068).
+
+### Inspect and treat steep cliffs
+
+Use **Analyze terrain mesh…** on a selected World entity to inspect the source
+mesh. See [terrain editing](../../architecture/terrain.md) for the map legend and
+the undoable **Relax steep slopes** brush for editable height grids.
+
+The standard indexed raster upload checks meshes with supplied normals when
+every face and normal points into the positive local Y hemisphere. Where a
+corner normal faces into its triangle, the renderer gives that corner a private
+vertex with the geometric face normal and drops its stale tangent. Other
+corners keep their shading. This geometric test can also match other upward
+sheets. Mixed winding, degenerate faces, meshes without source normals,
+visibility geometry and reference transport keep their existing paths. The
+repair leaves the source mesh, positions, texture coordinates and collision
+unchanged. A deep crease can still cast a shadow.
+
+The regional importer accepts two independent, optional recipe fields.
+
+- Set `cliffEdgeRiseMetres` to a positive value such as `4` to bisect steep
+  edges in the fine GLB interior. Both endpoints must be inside the perimeter,
+  and rise must exceed both the threshold and horizontal run. Each incident
+  face shares the midpoint. Survey vertices, the perimeter, transition strip
+  and cooked grids stay fixed. Inspect `transition.addedTriangles` in
+  `terrain.source.json`. A smaller threshold can increase the count of thin
+  triangles. Subdivision preserves the surface and adds no survey detail.
+  Increase the threshold if the export exceeds eight passes or one million
+  additional triangles.
+- Supply `cliffTexture` to bake a repeating local RGB texture onto steep slopes
+  in the fine patch. For example, add the following object alongside `fine`
+  and replace the example credits with the actual terms.
+
+```json
+{
+  "cliffTexture": {
+    "path": "rock.png",
+    "repeatMetres": 4,
+    "source": "Rock texture identifier",
+    "licence": "Redistribution terms",
+    "attribution": "Texture creator"
+  }
+}
+```
+
+Use a square 8-bit RGB PNG, 2–1024 pixels per side, up to 8 MiB, under the
+recipe folder. The repeat distance ranges from 0.1 to 100 m. The bake samples
+three local projections in linear colour and weights them by the fourth power
+of each normal component. Colour fades to white on gentler surfaces and at
+the patch border. The GLB embeds a base-colour atlas and duplicates render
+vertices for UV seams. The budget allows 65,535 affected triangles with
+16 × 16 texels each, including gutters. Large triangles can undersample
+fine detail. Inspect the result at the intended camera distance. This export
+does not supply a normal map or change existing GLB materials.
 
 ### Evaluate detail below 10 m
 
@@ -500,11 +582,20 @@ leaves every output unchanged and returns a `TerrainFieldStatus`.
 | Operation | Output | Notes |
 | --- | --- | --- |
 | `TryComputeTerrainSlope` | Rise over run per sample | Central differences, one-sided at the border |
+| `TryComputeTerrainAspect` | `TerrainAspectSample` (radians clockwise from North `-Z` in `[0, 2*pi)` plus `IsDefined`) | Physical-spacing central differences; `IsDefined == false` when slope is at or below `MinimumSlope` so consumers take an explicit flat-ground branch |
+| `TryComputeTerrainCurvature` | `TerrainCurvatureSample` (`MeanPerMetre`, `ProfilePerMetre`, `TangentialPerMetre` in m⁻¹) | Convex-positive (ridges/crests > 0, gullies/cliff feet < 0, planes = 0); central 3×3 differences indoors, one-sided second differences at domain borders |
+| `TryComputeTerrainLocalRelief` | `TerrainLocalReliefSample` (`RelativeElevationMetres` and `ElevationSpanMetres` in metres) | Distinguishes local prominence from absolute elevation over a physical disk of `RadiusMetres` |
+| `TryComputeTerrainExposure` | Reference-season exposure in `[0, 1]` | Smooth shading normal dot reference direction (same compass azimuth convention as aspect) with optional static terrain horizon shadowing; excludes live weather and moving clouds |
 | `TryComputeTerrainDrainage` | Filled elevation, `TerrainFlowDirection`, accumulation and a `TerrainDrainageSummary` | Whole-domain Priority-Flood depression filling, then D8 steepest descent on the filled surface |
-| `TryComputeTerrainWetness` | Wetness in [0, 1] | Topographic wetness index `ln(a / tan b)` remapped by `TerrainWetnessParameters`; `a` is the upslope area over one sample's contour width |
+| `TryComputeTerrainWetness` | Wetness in `[0, 1]` | Topographic wetness index `ln(a / tan b)` remapped by `TerrainWetnessParameters`; `a` is the upslope area over one sample's contour width |
 
-Derived field version 2 computes slope differences, D8 drops and cell widths
-in binary64. Regenerate stored derived fields from the source heights when
+Derived field version 2 (`TERRAIN_FIELDS_LAYOUT_VERSION`) computes slope differences, D8 drops and cell widths
+in binary64. Attribute version 1 (`TERRAIN_ATTRIBUTES_LAYOUT_VERSION`) pins the aspect, curvature, local relief and
+static reference exposure conventions jointly for terrain material rules ([#3067](https://github.com/The-Ludus-Project/Ludus/issues/3067))
+and environment generation recipes (`Ludus::ProceduralEnvironment`, `environment_fields.h`, [#3458](https://github.com/The-Ludus-Project/Ludus/issues/3458)).
+World axes are `+X` East, `+Y` Up and `-Z` North (`+Z` South): aspect azimuth `0` faces North (`-Z`), `pi/2` faces
+East (`+X`), `pi` faces South (`+Z`) and `3*pi/2` faces West (`-X`). `ComputeTerrainCompassDirectionWorld` maps an
+azimuth to `(sin(a), 0, -cos(a))`. Regenerate stored derived fields from the source heights when
 upgrading. A near tie that rounded to equal drops in version 1 can now select
 a different neighbour. The cooked height format is unchanged.
 
@@ -599,8 +690,11 @@ surface before deriving slope, wetness or materials from it.
 | Cells per cooked revision axis | 4096 |
 | Pages per cooked revision | 4096 |
 | Halo samples per cooked page | 1 |
+| Local relief radius per axis | At most 32 samples (`MAX_TERRAIN_LOCAL_RELIEF_RADIUS_SAMPLES`) |
+| Reference exposure horizon search | At most 64 samples (`MAX_TERRAIN_EXPOSURE_HORIZON_SAMPLES`) |
 
-The tiled codec, queries and mesh export, elevation recipe, slope, drainage,
+The tiled codec, queries and mesh export, elevation recipe, slope, aspect,
+curvature, local relief, reference exposure, drainage,
 wetness, rules and palettes, river networks and carving, and versioned page
 cooking have regression tests in `modules/content/terrain/tests`. Editor DTM imports,
 stamps, thermal and hydraulic erosion, material and hole channels, coarse page
@@ -648,3 +742,19 @@ these kernels to carve rivers and bake its terrain surface; see
   quintic replacement adopted as noise layout 2.
 - Ferenc Pintér, *Large-Scale Terrain Rendering for Outdoor Games*, GPU Pro 2,
   chapter II.3. Procedural soil maps combined with artist paint.
+- Lyle W. Zevenbergen and Colin R. Thorne, *Quantitative Analysis of Land
+  Surface Topography*, Earth Surface Processes and Landforms 12(1), pp. 47–56,
+  1987 ([doi:10.1002/esp.3290120107](https://doi.org/10.1002/esp.3290120107)),
+  and Igor V. Florinsky, *Accuracy of Local Topographic Variables Derived from
+  Digital Elevation Models*, International Journal of Geographical Information
+  Science 12(1), pp. 47–61, 1998
+  ([doi:10.1080/136588198242003](https://doi.org/10.1080/136588198242003)).
+  Surface derivatives and mean/profile/tangential curvature.
+- Andrew D. Weiss, *Topographic Position and Landforms Analysis*, ESRI User
+  Conference, 2001. Neighborhood topographic position (local relief relative to
+  surrounding mean elevation).
+- Jeff Dozier and James Frew, *Rapid Calculation of Terrain Parameters for
+  Radiation Modeling from Digital Elevation Data*, IEEE Transactions on
+  Geoscience and Remote Sensing 28(5), pp. 963–969, 1990
+  ([doi:10.1109/36.58986](https://doi.org/10.1109/36.58986)). Static directional
+  incidence and terrain horizon shadowing.

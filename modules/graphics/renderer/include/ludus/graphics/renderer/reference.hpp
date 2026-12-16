@@ -159,12 +159,12 @@ enum class ReferenceOpticalEdgeBoundary : ludus::foundation::uint8
 /// the layer divides by CoatingEta. Both interfaces are single-scattering GGX under
 /// every Profile. Both typed rough models use Scattering alpha directly. Coatings
 /// require isotropy, coat alpha >= LUDUS_COATING_MIN_ALPHA, and IOR >= 1. Their
-/// internal depth is LUDUS_COATING_MAX_DEPTH; it does not consume scene bounces. Dielectric and ThinDielectric are
-/// smooth nonabsorbing interfaces with one declared real index (equal Eta channels, an Abbe number in K[0] or zero,
-/// zero K[1..2], alpha below LUDUS_SMOOTH_INTERFACE_ALPHA): their reflection and
-/// transmission are directional deltas, sampled only. They refract at the index of
+/// internal depth is LUDUS_COATING_MAX_DEPTH; it does not consume scene bounces. Dielectric and ThinDielectric use
+/// one real index (equal Eta channels, an Abbe number in K[0] or zero, zero K[1..2]). Solid interfaces with equal
+/// widths at or above LUDUS_SMOOTH_INTERFACE_ALPHA use single-scattering GGX. Thin slabs require smooth interfaces.
+/// Both use continuation sampling without a competing direct-light proposal. They refract at the index of
 /// WavelengthNanometers (content::scene_format::ComputeDielectricIndex), which is n_d for
-/// RGB transport. Rough transmission, scattering media and absorption inside dielectrics
+/// RGB transport. Scattering media and absorption inside dielectrics
 /// are absent. Optical captures (positive OpticalWavelengthWorld) treat a Conductor whose AlphaU and AlphaV both lie
 /// below LUDUS_SMOOTH_INTERFACE_ALPHA as a delta mirror with its unpolarized Fresnel reflectance
 /// (render-graph-authoring.md, "Smooth conductors"); every other capture keeps its GGX lobe.
@@ -226,10 +226,9 @@ struct ReferenceBsdfSample final
     /// True when Evaluation is a proportional path representation: its f*cos/pdf
     /// ratio remains valid, but Evaluation.Pdf must not be used for external MIS.
     bool HasProportionalPdf = false;
-    /// True for a directional delta lobe (dielectric reflection or transmission, or an optical capture's smooth
-    /// conductor mirror). Evaluation
+    /// True for continuation-only transport (including rough glass) or a directional delta. Evaluation
     /// and MisPdf are zero, Weight is the complete throughput multiplier, Direction may lie
-    /// below the surface (transmission), and no light sample can reach this lobe, so emission
+    /// below the surface (transmission), and no light sample competes at this vertex, so emission
     /// found along Direction takes full weight instead of a MIS weight.
     bool IsSpecular = false;
 };

@@ -1,16 +1,17 @@
+#include "graph_resources.luslh"
 #include "scene_shader.luslh"
 #include "graph_settings.luslh"
 #include "graph_payload.luslh"
 #include "reservoir.luslh"
 
-void ShadeClosest(in SceneContext scene, in SurfaceHit hit, inout RayQueryContext inoutQueries, inout ScenePayload inoutPayload)
+void ShadeClosest(in SceneContext scene, in SurfaceHit hit, inout RayQueryContext inoutQueries, inout ScenePayload inoutPayload, in ShadeClosestResources resources)
 {
     SpecularChain chain = FollowReceiverGlass(scene, inoutPayload.Launch, inout inoutQueries, hit);
     if (chain.IsSurface == false)
         return;
     SurfaceHit receiver = chain.Hit;
-    Reservoir current = LoadReservoir(inoutQueries.RandomPixel, false);
-    Reservoir history = LoadReservoir(inoutQueries.RandomPixel, true);
+    Reservoir current = LoadReservoir(resources.History.Words, resources.Reservoir.Words, inoutQueries.RandomPixel, false);
+    Reservoir history = LoadReservoir(resources.History.Words, resources.Reservoir.Words, inoutQueries.RandomPixel, true);
     Reservoir result = MakeReceiverReservoir(scene, inoutPayload.Launch, receiver);
     if (HasMatchingIdentity(current, scene, inoutPayload.Launch) == false ||
         HasMatchingTemporalReceiver(current, result) == false)
@@ -29,6 +30,6 @@ void ShadeClosest(in SceneContext scene, in SurfaceHit hit, inout RayQueryContex
     if (inoutQueries.HasFailed == false)
     {
         // Each invocation updates only its own scratch record. History stays immutable.
-        StoreReservoir(inoutQueries.RandomPixel, false, result);
+        StoreReservoir(resources.History.Words, resources.Reservoir.Words, inoutQueries.RandomPixel, false, result);
     }
 }

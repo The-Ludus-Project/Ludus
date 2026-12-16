@@ -262,7 +262,9 @@ public:
     {
         return mLookSensitivity;
     }
-    /// Lowest admitted keyboard fly speed multiplier, relative to the viewport's focus-distance speed.
+    /// Keyboard flight rate at 1×, independent of selection and orbit radius.
+    static constexpr foundation::float32 FLY_METRES_PER_SECOND = 3;
+    /// Lowest admitted keyboard fly speed multiplier.
     static constexpr foundation::float32 MINIMUM_FLY_SPEED = 0.01F;
     /// Highest admitted keyboard fly speed multiplier.
     static constexpr foundation::float32 MAXIMUM_FLY_SPEED = 100;
@@ -270,7 +272,7 @@ public:
     /// the speed, and a notch back undoes a notch forward.
     static constexpr foundation::float32 FLY_SPEED_NOTCH_FACTOR = 1.25F;
     /// Set the multiplier for WASD/QE flight while the right mouse button is held, relative to the
-    /// viewport's focus-distance speed. Nonfinite or out-of-range values preserve it. Persisted by
+    /// base flight rate. Nonfinite or out-of-range values preserve it. Persisted by
     /// Navigation; GUI thread only; changing it preserves the camera pose and selected camera.
     void SetFlySpeed(foundation::float32 multiplier);
     /// Scale the fly speed by FLY_SPEED_NOTCH_FACTOR raised to notches (negative notches slow down),
@@ -281,6 +283,11 @@ public:
     [[nodiscard]] LUDUS_INLINE foundation::float32 GetFlySpeed() const noexcept
     {
         return mFlySpeed;
+    }
+    /// Keyboard speed in metres per second before the temporary Shift boost.
+    [[nodiscard]] LUDUS_INLINE foundation::float32 GetFlyMetresPerSecond() const noexcept
+    {
+        return FLY_METRES_PER_SECOND * mFlySpeed;
     }
     /// Adjust the native viewport's tone-mapped raster output, in stops. The value belongs to this view session.
     /// Invalid values preserve it. Zero resets the preview to the graph's authored exposure.

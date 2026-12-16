@@ -160,7 +160,12 @@ bool RunParityKernel(const Array<uint32>& caseWords, Array<uint32>& outResults, 
         executed = rhi::ExecuteOrderedGraph(device, surface, graph, completion);
     }
     REQUIRE(executed == RasterStatus::Ready);
+    // Report the cold submission time so software-adapter runs show their headroom against the budget.
+    const uint64 submitted = time::NowTicks();
     WaitReady(device, completion, "wave parity first submission", COLD_GPU_TIMEOUT_NANOSECONDS);
+    WARN("wave parity first submission took "
+         << static_cast<float64>(time::NowTicks() - submitted) / static_cast<float64>(time::NANOSECONDS_PER_SECOND)
+         << " s of " << COLD_GPU_TIMEOUT_NANOSECONDS / time::NANOSECONDS_PER_SECOND << " s");
     rhi::ReadbackTicket ticket;
     RasterStatus status = rhi::RequestBufferReadback(device, results, 0, resultBytes, ticket);
     const uint64 start = time::NowTicks();

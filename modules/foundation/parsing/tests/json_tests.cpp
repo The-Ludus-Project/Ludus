@@ -50,6 +50,22 @@ struct TrackedPool final
 };
 } // namespace
 
+TEST_CASE("JSON array traversal skips nested values and stays exhausted", "[parsing][json]")
+{
+    JsonDocument document;
+    ParseError error;
+    REQUIRE(document.Read(R"([[1,2],{"key":[]},null,[]])", error) == ParseStatus::Ok);
+    JsonArrayReader reader(document.Root());
+    CHECK(reader.ReadNext().Count() == 2);
+    CHECK(reader.ReadNext().Get("key").Array() == true);
+    const JsonValue nullValue = reader.ReadNext();
+    CHECK(nullValue.Null() == true);
+    CHECK(JsonArrayReader(nullValue).ReadNext().Valid() == false);
+    CHECK(JsonArrayReader(reader.ReadNext()).ReadNext().Valid() == false);
+    CHECK(reader.ReadNext().Valid() == false);
+    CHECK(reader.ReadNext().Valid() == false);
+}
+
 TEST_CASE("JSON is strict and never exposes a failed document", "[parsing][json]")
 {
     JsonDocument document;

@@ -1165,7 +1165,7 @@ paths with crafted packets. `generate_lusl_layouts.py` also writes `light_transf
 and `light_transformer_encoder_layout.luslh`, including the function-like
 `LUDUS_LIGHT_TRANSFORMER_AFFINE_SIZE`. `renderer_light_transformer_query.slang` stays Slang.
 It is not a recipe: `render_graph_ray.py` splices it into the Slang wrapper of packages that
-request `scene_interface.light_transformer`, where it reads the graph's `GraphBuffer0`. It
+request `scene_interface.light_transformer`, where it reads the embedding buffer. It
 migrates with the render-graph scene interface.
 
 The four atmosphere recipes share `renderer_atmosphere.lusl`, the port of `renderer_atmosphere.slang`, whose
@@ -1305,7 +1305,7 @@ originals are deleted and the directory is in `config/lusl_migration.json`'s `mi
 stays only as a test-only differential oracle (`modules/graphics/renderer/tests/fixtures/compute_ray_tracing_slang_oracle`).
 `scene_shader.luslh.in` adds the failure-code macros, reflection-generated declarations for `CoatingRandomContext`,
 standard BSDF evaluation, specular-chain traversal and primary hit records, and hand-written `extern slang` declarations
-for `GraphBuffer0`, `GraphBuffer1` and the primary-hit-record helpers (because `lusl-declarations` does not yet reflect
+for the atomic and primary-hit-record helpers (because `lusl-declarations` does not yet reflect
 `RWStructuredBuffer<T>` parameters). Template closure scanning in both the build tool (`render_graph_language.py`,
 `render_graph_build.py`) and Editor template instantiation (`render_graph_shader_includes.cpp`,
 `render_graph_compute_template.cpp`) skips SDK-provided `.luslh` headers while still copying local template headers such

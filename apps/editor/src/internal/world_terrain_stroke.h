@@ -14,6 +14,7 @@ enum class TerrainBrush : foundation::uint8
     RaiseLower,
     Smooth,
     Paint,
+    RelaxSlope,
 };
 
 /// Stable visual IDs shared by generated rules, saved paint strokes and the material picker.

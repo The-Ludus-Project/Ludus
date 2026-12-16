@@ -670,6 +670,17 @@ TerrainRenderStatus TerrainStaticRenderer::TryLoadRevision(rhi::DeviceHandle dev
     {
         return fail(TerrainRenderStatus::CapacityExceeded);
     }
+    // Admit the candidate against the caller's World budget before preparing or uploading any page.
+    usize vertexBytes = 0;
+    usize fixedIndexBytes = 0;
+    usize admittedBytes = 0;
+    if (TryMultiply(pageBytes, records.GetSize(), vertexBytes) == false ||
+        TryMultiply(grid.IndicesPerPatch, sizeof(uint16), fixedIndexBytes) == false ||
+        TryAdd(vertexBytes, input.ShouldSelectDetail == true ? usize{0} : fixedIndexBytes, admittedBytes) == false ||
+        (input.MaximumGpuBytes != 0 && admittedBytes > input.MaximumGpuBytes))
+    {
+        return fail(TerrainRenderStatus::CapacityExceeded);
+    }
     if (candidate.PageBuffers.TryResize(records.GetSize()) == false || candidate.Draws.TryResize(patchCount) == false)
     {
         return fail(TerrainRenderStatus::AllocationFailed);
@@ -784,7 +795,9 @@ TerrainRenderStatus TerrainStaticRenderer::TryLoadRevision(rhi::DeviceHandle dev
         patterns = candidate.Detail.GetIndices();
     }
     usize indexBytes = 0;
-    if (TryMultiply(patterns.GetSize(), sizeof(uint16), indexBytes) == false || indexBytes > capabilities.MaxBufferSize)
+    if (TryMultiply(patterns.GetSize(), sizeof(uint16), indexBytes) == false ||
+        indexBytes > capabilities.MaxBufferSize ||
+        (input.MaximumGpuBytes != 0 && indexBytes > input.MaximumGpuBytes - vertexBytes))
     {
         return fail(TerrainRenderStatus::CapacityExceeded);
     }
@@ -804,7 +817,7 @@ TerrainRenderStatus TerrainStaticRenderer::TryLoadRevision(rhi::DeviceHandle dev
         .Patches = patchCount,
         .Palettes = distinct.GetSize(),
         .Triangles = patchCount * (grid.IndicesPerPatch / INDICES_PER_TRIANGLE),
-        .VertexBytes = pageBytes * records.GetSize(),
+        .VertexBytes = vertexBytes,
         .IndexBytes = indexBytes,
         .MaximumHeightErrorMetres = maximumError,
     };

@@ -3245,12 +3245,13 @@ bool TrySampleScattering(inout PathSample inoutPath,
     float3 outgoingWorld;
     if (result.IsSpecular == true)
     {
-        specular = SampleDielectric(bsdf.Model,
-                                    ComputeDielectricIndex(bsdf.Eta.x, bsdf.K.x, inoutPath.WavelengthNanometers),
-                                    bsdf.IsViewerInside,
-                                    normalWorld,
-                                    viewWorld,
-                                    samples.x);
+        specular = SampleGlassInterface(bsdf.Model,
+                                        ComputeDielectricIndex(bsdf.Eta.x, bsdf.K.x, inoutPath.WavelengthNanometers),
+                                        bsdf.IsViewerInside,
+                                        normalWorld,
+                                        viewWorld,
+                                        bsdf.Alpha,
+                                        samples);
         outgoingWorld = specular.HasSample == true ? specular.DirectionWorld : float3(0);
     }
     else if (hasCoating == true)
@@ -4095,14 +4096,16 @@ bool TraceMediumLight(inout PathSample inoutPath,
 }
 // Draw the single-scattering event of the traced segment `ray` over [0, lengthWorld] and trace its light samples
 // (QueueMediumScattering in reference_path.cpp), before the segment's transmittance multiplies `throughput`. False
-// reports a failure, already marked.
-bool TraceMediumScattering(inout PathSample inoutPath,
-                           Ray ray,
-                           float lengthWorld,
-                           float3 throughput,
-                           uint pixel,
-                           uint sample,
-                           uint depth)
+// reports a failure, already marked. Kept out of TracePath: inlined, its light samples' second traversal and light
+// evaluations quadrupled the Metal pipeline compile and took the compiler service near its 500 MB jetsam limit (see
+// "Metal compute compile memory" in docs/architecture/renderer-systems.md).
+[noinline] bool TraceMediumScattering(inout PathSample inoutPath,
+                                      Ray ray,
+                                      float lengthWorld,
+                                      float3 throughput,
+                                      uint pixel,
+                                      uint sample,
+                                      uint depth)
 {
     float spanStartWorld = 0;
     float spanEndWorld = 0;
@@ -4712,12 +4715,13 @@ PathSample TracePath(uint pixel, uint sample)
         }
         else if (isSpecular == true)
         {
-            specular = SampleDielectric(bsdf.Model,
-                                        ComputeDielectricIndex(bsdf.Eta.x, bsdf.K.x, path.WavelengthNanometers),
-                                        bsdf.IsViewerInside,
-                                        normalWorld,
-                                        viewWorld,
-                                        samples.x);
+            specular = SampleGlassInterface(bsdf.Model,
+                                            ComputeDielectricIndex(bsdf.Eta.x, bsdf.K.x, path.WavelengthNanometers),
+                                            bsdf.IsViewerInside,
+                                            normalWorld,
+                                            viewWorld,
+                                            bsdf.Alpha,
+                                            samples);
             outgoingWorld = specular.HasSample == true ? specular.DirectionWorld : float3(0);
         }
         else if (hasCoating == true)
@@ -4855,7 +4859,9 @@ PathSample TracePath(uint pixel, uint sample)
                     float survival = clamp(max(max(throughput.x, throughput.y), throughput.z),
                                            ROULETTE_MINIMUM_SURVIVAL,
                                            ROULETTE_MAXIMUM_SURVIVAL);
-                    if (RandomValue(pixel, sample, GetBounceDimension(depth, ROULETTE_SLOT)) >= survival)
+                    // Post-scatter roulette starts at one. The final bounce owns the unused zero slot.
+                    uint rouletteDepth = depth == LUDUS_REFERENCE_MAX_DEPTH ? 0 : depth;
+                    if (RandomValue(pixel, sample, GetBounceDimension(rouletteDepth, ROULETTE_SLOT)) >= survival)
                     {
                         path.Status |= LUDUS_REFERENCE_ROULETTE_FLAG;
                         hasNext = false;

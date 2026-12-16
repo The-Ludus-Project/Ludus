@@ -2832,6 +2832,10 @@ and precomputed transfer.
 
 ## Clear-sky atmosphere design
 
+[ADR 0030](../decisions/0030-atmospheric-lighting.md) proposes sharing filtered
+sky lighting, caching directional visibility and resolving aerial perspective
+from a volume. The implementation below supplies the comparison baseline.
+
 Add an **Atmosphere** entity to the World to render a spherical Earth-like sky
 lit by an authored distant Sun. The first viewport milestone covers a clear
 sky, a resolved solar disk, sunsets and the sunlit portion of twilight for
@@ -2971,15 +2975,22 @@ locally averaged fraction of scattered radiance, using a black ground boundary.
 The sky-view integral adds this source to single scattering. Opaque materials
 use cosine quadrature for diffuse sky irradiance and a roughness-dependent GGX
 filter for specular sky radiance, both sampled from the observer's sky view.
-This replaces the authored environment contribution while the atmosphere is
+The GGX samples advance in order of decreasing projected cosine. The filter
+stops once that cosine reaches zero because all remaining weights are zero.
+The sky replaces the authored environment contribution while the atmosphere is
 active. The sky lighting table omits the solar disk, which is already represented
 by the linked direct light.
 
 The deferred resolve integrates extinction and in-scattering over the finite
-camera-to-surface segment, clipped to the shell or ground. It applies that
-result to lit surface radiance before exposure and tone mapping. The
-renderer-owned resolve reuses texture slots after the G-buffer pass and keeps
-the graph package interface intact. Transparent surfaces and other renderer
+camera-to-surface segment, clipped to the shell or ground. A short daylight
+ray can use fewer than the usual 16 midpoint samples. For segments up to
+4 km with solar zenith cosine at least 0.1 and no cloud shade, the shader
+bounds the change in altitude using radial travel and planetary curvature.
+It uses two samples within a quarter of the aerosol scale height and four
+within one scale height. Longer or steeper paths, low Sun and cloud shade
+retain 16 samples. The resolve applies the result to lit surface radiance
+before exposure and tone mapping. It reuses texture slots after the G-buffer
+pass and keeps the graph package interface intact. Transparent surfaces and other renderer
 profiles remain outside this integration. If the
 camera leaves the atmosphere shell, surfaces use the ordinary raster lighting.
 
@@ -3488,7 +3499,7 @@ alpha stays linear. The capture mip overrides per-material LOD/mip filtering
 and LOD clamps. Transmission is limited to the
 [smooth dielectric reference](#smooth-dielectric-reference), and participating
 media to the [homogeneous absorbing medium reference](#homogeneous-absorbing-medium-reference);
-there is no rough transmission, scattering medium, spectral transport, coat or
+solid glass includes [rough transmission](#rough-solid-glass). This profile omits scattering media, spectral transport, coats and
 shading-normal energy correction. Multiple-scattering energy compensation is the
 opt-in [multiple-scattering GGX profile](#multiple-scattering-ggx-profile).
 
@@ -4465,6 +4476,19 @@ Measure a large new compute kernel's compile peak, for example by sampling the
 compiler service's resident memory during a cold pipeline creation, before
 relying on the margin.
 
+Inlining a new path stage can take the geometric kernel there too. Homogeneous
+single scattering ([#1395](https://github.com/The-Ludus-Project/Ludus/issues/1395))
+inlined `TraceMediumScattering` into `TracePath`, with its own shadow traversal
+and light evaluations. On an Apple M5, the editor's LUSL kernel then compiled
+in 40-59 s at the size level and peaked at 422-482 MB in the compiler service,
+against 14-15 s and 250-291 MB before. The macOS ASan job, which runs the editor's
+reference capture cases under more memory pressure, lost pipelines in four of
+them (batch 49342031061). Keeping `TraceMediumScattering` out of line, with
+`[noinline]` in both the Slang and LUSL kernels, brought the compile back to
+9-14 s and 318-345 MB. To measure a kernel cold, add a random never-taken branch
+to its entry point, so neither cache serves it, and record the peak of the
+compiler-service process that compiles it, not of every one on the machine.
+
 ### Traversal capability and backend boundary
 
 Start with opaque triangle acceleration structures and shader ray queries on
@@ -4574,7 +4598,7 @@ transmission with Fresnel, inside/outside index tracking and total internal
 reflection ([smooth dielectric reference](#smooth-dielectric-reference)). One
 bounded homogeneous absorber attenuates every segment
 ([homogeneous absorbing medium reference](#homogeneous-absorbing-medium-reference));
-rough transmission, scattering media, subsurface scattering, hair and spectral
+[rough transmission](#rough-solid-glass), scattering media, subsurface scattering, hair and spectral
 transport are further features.
 Raster alpha blending is not a physically specified transmission model. Unsupported
 materials make a capture incomplete or fail its requested reference profile;
@@ -6721,10 +6745,11 @@ bounds the medium, and its oriented front side faces the outside. `ThinDielectri
 is an infinitesimally thin slab of that index. Reference admission accepts equal RGB
 indices, an admitted Abbe number or zero, zero extinction and GGX alpha below
 `LUDUS_SMOOTH_INTERFACE_ALPHA` (pbrt-v4's `EffectivelySmooth` threshold, 0.001).
-Channel-wise indices, absorption inside the medium and rough transmission are
-rejected.
+Solid glass also accepts equal GGX widths from that threshold through 1.
+Channel-wise indices, absorption inside the medium, rough thin slabs and anisotropic
+rough transmission remain unsupported.
 
-Both lobes are directional deltas. Sampling reflects with probability equal to the
+For smooth glass both lobes are directional deltas. Sampling reflects with probability equal to the
 unpolarized Fresnel reflectance and otherwise refracts by Snell's law; total
 internal reflection reflects every sample. Selecting a lobe with its own Fresnel
 probability cancels that factor, so a reflected sample carries weight one and a
@@ -6753,10 +6778,37 @@ colour, metallic and roughness keep the previous opaque approximation, a smooth
 dark reflector with base colour `DIELECTRIC_FALLBACK_REFLECTANCE` (0.04). Raster
 shading defaults to these legacy fields. The [clear-glass raster trial](#clear-glass-raster-trial)
 is an opt-in exception for clustered deferred views. The typed `pbrt-reference-materials-v2`
-cooker admits scalar `eta` and smooth roughness, and rejects rough dielectrics. The
-best-effort importer stores the typed model and imports a rough dielectric as a
-smooth one with `ROUGH_TRANSMISSION_APPROXIMATED`. `LIGHTING_PROFILE_VERSION` 8
+cooker and best-effort importer preserve isotropic roughness on solid glass.
+Only the best-effort path can replace unsupported widths with smooth glass,
+reporting `ROUGH_TRANSMISSION_APPROXIMATED`. `LIGHTING_PROFILE_VERSION` 8
 separates these captures from the opaque approximation.
+
+#### Rough solid glass
+
+RT1 samples the visible GGX normal with the same two random dimensions as
+the [coating](#non-scattering-coated-diffuse-reference) interface and uses the
+remaining draw to choose the Fresnel branch. The relative index inverts on exit.
+The single-boundary weight is the radiance BSDF times the absolute outgoing
+cosine divided by its directional density, including the transmission Jacobian.
+An equal-index boundary passes straight through. Rejected microfacet directions
+and geometric-side failures contribute zero without a retry.
+
+Both sides use continuation only. No shadow ray connects through the boundary.
+The public evaluation and MIS density are zero for this strategy, and
+`IsSpecular` signals that an emitter or environment hit receives full weight.
+This flag does not imply a delta distribution for rough glass. The render graph
+helper `FollowSpecularChain` stops before a rough boundary because it reserves
+only one random draw per event. Use `SampleDielectricTransport` with three draws
+there. Optical wave relay and polarimetric captures require smooth glass.
+
+The `[reference-compute][dielectric]` slab test compares the two paths with
+a white emitter behind solid glass, front and back GGX widths 0.3 and 0.6,
+index 1.5, 16 × 16 orthographic pixels, 64 samples per pixel, seed 23 and
+maximum depth six. On Apple M5 Metal, mean linear red radiance was
+0.5910894074 versus the CPU oracle’s 0.5910894631. Mean absolute pixel
+error was 6.98 × 10⁻⁸ against a tolerance of 0.01, with zero invalid
+contributions. This checks transport parity on the slab. The Flower
+import checks cover geometry, emission and material widths separately.
 
 #### Adjoint scattering conventions
 
@@ -9376,12 +9428,16 @@ Wireframe draws edges only when the program was prewarmed with
 `PrewarmLitProgram(..., rhi::RasterFillMode::Lines)`, which applies line fill to
 its colour and depth-prepass pipelines while its shadow pipeline keeps filling
 triangles; a solid program fills triangles in the wireframe colour.
+Opaque Wireframe uses solid fill. The editor expands indexed meshes and stores
+two barycentric weights per corner in the unused bake coordinates. Screen-space
+gradients mark a one-pixel band inside each edge. Black interiors write depth,
+so only the nearest surface contributes at each pixel.
 Only the debug recipes honour it: `renderer_lit_debug` and
 `renderer_clustered_authored_debug`, with matching shadow recipes. They compile
 the production sources with `LUDUS_DEBUG_VIEW`, keep the production binding and
 parameter layout, and read the mode from the reserved `Options.w`; the
 production recipes are unchanged and ignore it (it stays zero). Creation rejects
-values above `MaterialDebugView::Wireframe`.
+values above `MaterialDebugView::OpaqueWireframe`.
 
 `ViewDescription::DebugDepthRange` supplies the linear-depth `{near, far}` in
 world units: radial distance from the camera for perspective views and distance

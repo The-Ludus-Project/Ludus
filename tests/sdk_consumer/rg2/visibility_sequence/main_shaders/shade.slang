@@ -1,10 +1,11 @@
-float3 GenerateRay(SceneContext scene, RayLaunch launch, inout RayQueryContext inoutQueries)
+float3
+GenerateRay(SceneContext scene, RayLaunch launch, inout RayQueryContext inoutQueries, GenerateRayResources resources)
 {
     SurfaceHit hit;
     SceneQuery status = LoadVisibilitySurface(scene, launch, inoutQueries, hit);
     uint pixel = launch.PositionPixel.y * launch.ExtentPixel.x + launch.PositionPixel.x;
-    uint4 initial = GraphBuffer0[pixel];
-    bool isSameHit = GraphBuffer1[pixel].x == 1 && initial.x == status &&
+    uint4 initial = resources.History.Words[pixel];
+    bool isSameHit = resources.Reservoir.Words[pixel].x == 1 && initial.x == status &&
                      (status != SceneQuery::Surface || initial.y == hit.TriangleIndex);
     // Magenta marks a pass that saw a different raster image than the others.
     if (isSameHit == false)

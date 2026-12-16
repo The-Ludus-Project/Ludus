@@ -28,7 +28,9 @@ inline constexpr const char* LIST_POPUP_PROPERTY = "listPopup";
 [[nodiscard]] QPalette MakeEditorPalette(const QPalette& platform, bool isDark, bool isHighContrast);
 
 /// Control geometry and state painting for every widget, over the platform style: flat controls with a one pixel
-/// edge, the accent for focus, hover and the primary action, and an accent underline on the selected tab. It replaces
+/// edge, fields on the input surface, the hover and pressed surfaces for pointer feedback, the accent for focus,
+/// selection and the primary action, and an accent underline on the selected tab. Icon sizes, control, row and
+/// header heights come from the size tokens (config/design-tokens.json). It replaces
 /// the window-wide style sheet; colours come from the palette and the tokens, widths from the contrast preference.
 ///
 /// A widget opts into a variant with the "visualRole" dynamic property: "primary" (the accent action), "secondary"
@@ -96,6 +98,9 @@ public:
     [[nodiscard]] int GetEdgeWidth() const noexcept;
     /// Width of the focus ring in logical pixels; high contrast thickens it.
     [[nodiscard]] int GetFocusRingWidth() const noexcept;
+    /// Fill of a text field, spin box or combo box drawn with palette: the input surface token, unless the owner gave
+    /// the field a base colour of its own.
+    [[nodiscard]] QColor GetFieldFill(const QPalette& palette) const;
 
 private:
     /// The size and the painting of one item of a menu with MENU_STATE_COLUMN_PROPERTY.
@@ -107,6 +112,11 @@ private:
         QColor Workspace;
         QColor Panel;
         QColor Raised;
+        QColor Input;
+        QColor Hover;
+        QColor Pressed;
+        QColor ScrollThumb;
+        QColor ScrollThumbActive;
         QColor Text;
         QColor Secondary;
         QColor Border;

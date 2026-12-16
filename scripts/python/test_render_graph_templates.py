@@ -1909,7 +1909,7 @@ class PolygonalLightSamplingTemplateTests(unittest.TestCase):
         # One pass per estimator, in output order.
         for estimator in ('CLAMPED_OPTIMAL_MIS_ESTIMATOR', 'BALANCE_HEURISTIC_ESTIMATOR',
                           'PROJECTED_SOLID_ANGLE_ESTIMATOR', 'LTC_ESTIMATOR'):
-            self.assertIn(f'ShadeEstimator(scene, launch, {estimator}, inout inoutQueries)', shade)
+            self.assertIn(f'ShadeEstimator(resources.Hits.Words, scene, launch, {estimator}, inout inoutQueries)', shade)
 
     def test_random_dimensions_follow_the_documented_table(self):
         import re
@@ -2072,7 +2072,7 @@ class SliceSamplingLuminaireTemplateTests(unittest.TestCase):
             self.assertIn(citation, luminaire)
         # One pass per estimator, in output order.
         for estimator in ('DefensiveSlice', 'Slice', 'UniformArea'):
-            self.assertIn(f'ShadeEstimator(scene, launch, SliceSamplingEstimator::{estimator}, inout inoutQueries)', shade)
+            self.assertIn(f'ShadeEstimator(resources.Hits.Words, scene, launch, SliceSamplingEstimator::{estimator}, inout inoutQueries)', shade)
 
     def test_random_dimensions_follow_the_documented_table(self):
         import re

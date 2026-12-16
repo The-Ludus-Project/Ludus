@@ -3,7 +3,7 @@
 Status: the [World editor](../development/editor-workspace.md#s4-scene-authoring)
 generates bounded heightfield meshes for default Worlds. The
 [viewport authoring slices](#delivery-and-review-gates) add docked source
-editing, native grayscale heightmap import, three sculpt brushes and a
+editing, native grayscale heightmap import, four sculpt brushes and a
 separate material paint layer. The Editor can recook affected height pages
 for inspection. Its visible mesh and surface image still rebuild in full.
 [`Ludus::ContentTerrain`](../modules/content/terrain.md) provides the headless
@@ -439,6 +439,51 @@ soil continuity and water leakage. Disable underlying terrain cells only when
 the replacement geometry/collision is admitted together. A visual blend or
 decal does not close a physical hole.
 
+### Layered materials in World
+
+The [World raster integration](https://github.com/The-Ludus-Project/Ludus/issues/3581)
+is proposed. The [static adapter](../modules/graphics/terrain.md) demonstrates
+repeating colour and patch weights. A cooked cliff atlas also remains a
+valid imported asset. Neither demonstrates layered shading in a navigable World.
+
+Resolve the same accepted patch palette, painted weights and material revision
+in Editor, Play and the installed player. Each layer binds a physical repeat
+length, base colour, tangent normal, roughness, optional occlusion and a
+projection policy. Validate the texture set, colour spaces and positive repeat
+length at cook time. Report a missing binding with the material and patch.
+Keep ordinary mesh UV materials compatible.
+
+| Scale | Shading input | Cost control |
+| --- | --- | --- |
+| Region | Filtered coarse tint and [generated weights](environment-generation.md#biome-rules) with artist corrections | Page by visible footprint. Share the material library across regions. |
+| Surface | Repeating layer textures in persistent metres | Use the active patch palette and the selected planar or cliff profile. |
+| Fine detail | Fractures, gravel and snow grain in normals and roughness | Fade by projected footprint into filtered layer values before detail aliases. |
+
+Filter colour in linear space. Blend scalar roughness in the renderer's
+declared perceptual convention, renormalize normals in a common frame and
+apply macro tint once. Keep directional light out of base colour and avoid
+applying baked and runtime occlusion twice. Use one material evaluation
+contract for forward shading, deferred material outputs and inspection
+views. Shadow and depth passes retain the same geometry and coverage.
+Changing geometry stride must preserve texture phase and painted boundaries.
+
+Use the [projection trial](https://github.com/The-Ludus-Project/Ludus/issues/1775)
+to decide whether each target can afford cliff projection. Derive the blend
+from the unperturbed surface normal and authored slope range. Use consistent
+texture gradients through wraps and transitions. Keep the planar path on
+gentle slopes. Declare a sample ceiling per profile, counting each axis,
+layer and map. If a profile cannot support a requested combination, show its
+cost and offer a compatible preview. Never discard paint or silently drop
+a layer. Retain the last drawable revision during replacement or failure.
+
+Test single layers and known mixes, neutral and asymmetric normals, all
+signed projections, grazing angles and a four-way painted seam during
+navigation and rebasing. Inspect matching material channels in supported
+paths. At fixed visible footprint, increase total area and report separately
+the shared texture bytes, resident control pages, pending uploads and
+retired resources. Bound the working set by the selected profile. Use the
+[terrain detail trial](open-world.md#terrain-detail-trial) for acceptance.
+
 ## Streaming and publication
 
 A world-owned terrain instance retains a terrain asset revision, a bounded
@@ -558,10 +603,27 @@ brush active. **Exit Terrain Edit** returns to ordinary selection.
   replaces the source in one undo step. Canceling a source edit discards the
   candidate. A saved Flat recipe opens in Flat, while Rolling Hills and Ridges
   open in Generate with their stored versions and values.
-- **Sculpt** offers **Flatten**, **Raise / Lower**, and **Smooth**. The cursor
+- **Analyze terrain mesh…** in the World entity menu inspects the selected
+  preview mesh in local metres. It works with imported triangle meshes too.
+  The top-down map marks vertices on faces steeper than 3 m/m in amber and
+  faces with opposing corner normals in pink. Blue marks possible spikes or
+  pits where every indexed neighbour exceeds that threshold in the same
+  direction and at least three faces meet. Read the counts alongside the map.
+  Several vertices can occupy one pixel. Thin triangles have a longest edge
+  over ten times its opposite altitude. The largest edge rise includes diagonals.
+  The report reads source normals before any raster correction.
+- **Sculpt** offers **Flatten**, **Raise / Lower**, **Smooth** and
+  **Relax steep slopes**. The cursor
   follows the authored surface and shows the brush radius in metres.
   Flatten uses an absolute elevation, Raise / Lower uses a signed offset, and
   Smooth blends toward the surrounding heights from the start of the stroke.
+  Relax steep slopes moves one eighth of the rise above the chosen threshold
+  from each higher sample to its lower neighbour, scaled by the smaller brush
+  weight. It uses the physical horizontal spacing on each grid axis and reads
+  all pairs before applying the changes. Cover both endpoints with the brush.
+  One pass reduces abrupt changes and may leave slopes above the threshold.
+  The starting threshold is 1 m/m. Check the preview before changing a surveyed
+  feature. Imported GLBs require editing the source terrain and re-exporting.
   One stroke makes one undo step. **Show slope at cursor** reports the hit
   triangle's angle from World horizontal for route inspection.
 - **Paint** shows the available terrain materials, radius and strength. The

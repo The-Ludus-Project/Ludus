@@ -6,9 +6,15 @@
 
 #include <ludus/content/terrain/terrain_noise.h>
 #include <ludus/content/terrain/terrain_tile.h>
+#include <ludus/content/world_budget/world_budget.h>
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/math/scalar.hpp>
+
+#include <QLocale>
+#include <QString>
+
+#include <string_view>
 
 namespace ludus::editor
 {
@@ -342,5 +348,109 @@ QString DescribeTerrainCookedInspection(const TerrainCookedInspection& inspectio
                  : QStringLiteral("Noise layout %1.").arg(layout.RecipeVersion))
         .arg(inspection.Summary.RecookedPages)
         .arg(inspection.Summary.ReusedPages);
+}
+
+namespace
+{
+namespace world_budget = content::world_budget;
+
+/// Significant digits of budget times, a proposed sample spacing and a proposed extent.
+constexpr int SECONDS_DIGITS = 3;
+constexpr int SAMPLE_STEP_DIGITS = 4;
+constexpr int EXTENT_DIGITS = 6;
+
+QString FormatBytes(float64 bytes)
+{
+    return QLocale().formattedDataSize(static_cast<qint64>(bytes), 1, QLocale::DataSizeTraditionalFormat);
+}
+
+QString GetMetricLabel(world_budget::WorldMetric metric)
+{
+    const std::string_view name = world_budget::GetWorldMetricName(metric);
+    return QString::fromLatin1(name.data(), static_cast<qsizetype>(name.size()))
+        .replace(QLatin1Char('_'), QLatin1Char(' '));
+}
+
+QString FormatMetric(world_budget::WorldMetric metric, float64 value)
+{
+    switch (world_budget::GetWorldMetricUnit(metric))
+    {
+        case world_budget::WorldMetricUnit::Bytes:
+            return FormatBytes(value);
+        case world_budget::WorldMetricUnit::BytesPerMetre:
+            return QStringLiteral("%1/m").arg(FormatBytes(value));
+        case world_budget::WorldMetricUnit::Frames:
+            return QString::number(value);
+        case world_budget::WorldMetricUnit::Seconds:
+            return QStringLiteral("%1 s").arg(value, 0, 'g', SECONDS_DIGITS);
+    }
+    return QString::number(value);
+}
+
+QString DescribeReduction(const world_budget::WorldBudgetReduction& reduction)
+{
+    switch (reduction.Kind)
+    {
+        case world_budget::WorldReductionKind::CoarserSampleSpacing:
+            return QStringLiteral("A sample spacing of %1 m fits.")
+                .arg(reduction.ProposedValue, 0, 'g', SAMPLE_STEP_DIGITS);
+        case world_budget::WorldReductionKind::SmallerExtent:
+            return QStringLiteral("An extent of %1 m along the longer side fits.")
+                .arg(reduction.ProposedValue, 0, 'g', EXTENT_DIGITS);
+        case world_budget::WorldReductionKind::LowerFoliageDensity:
+        case world_budget::WorldReductionKind::SmallerResidentRadius:
+            break;
+    }
+    return QStringLiteral("Reduce the extent or the sample count.");
+}
+} // namespace
+
+QString DescribeTerrainBudget(const TerrainCookedInspection& inspection)
+{
+    const terrain::TerrainRevisionLayout& layout = inspection.Layout;
+    const world_budget::WorldBudget& row =
+        world_budget::GetNativeDesktopWorldBudget(world_budget::WorldScale::Resident);
+    world_budget::WorldWorkload workload = world_budget::GetReferenceWorldWorkload(world_budget::WorldScale::Resident);
+    const float64 spacing = static_cast<float64>(layout.SpacingMetres);
+    workload.ExtentXMetres = static_cast<float64>(layout.PagesX) * layout.CellsPerPage * spacing;
+    workload.ExtentZMetres = static_cast<float64>(layout.PagesZ) * layout.CellsPerPage * spacing;
+    workload.SampleSpacingMetres = spacing;
+    workload.CellsPerPage = layout.CellsPerPage;
+    workload.CellsPerPatch = layout.CellsPerPage;
+    workload.Encoding = layout.Codec.Encoding == terrain::TerrainHeightEncoding::Signed32
+                            ? content::terrain_format::HeightEncodingTag::Signed32
+                            : content::terrain_format::HeightEncodingTag::Unsigned16;
+    // World terrain carries no cooked foliage yet.
+    workload.FoliagePlacementsPerSquareMetre = 0;
+    world_budget::WorldValues values{};
+    world_budget::WorldBudgetReport report;
+    if (world_budget::CheckWorldBudget(workload, row, values, report) != world_budget::WorldBudgetStatus::Success)
+    {
+        return QStringLiteral("The landscape budget cannot estimate this revision's layout.");
+    }
+    const auto valueOf = [&values](world_budget::WorldMetric metric) {
+        return values[static_cast<usize>(metric)].Value;
+    };
+    const QString costs = QStringLiteral("Estimated cost: reads %1, peak CPU %2, peak GPU %3.")
+                              .arg(FormatBytes(valueOf(world_budget::WorldMetric::ReadBytesBeforeControl)))
+                              .arg(FormatBytes(valueOf(world_budget::WorldMetric::PeakCpuBytes)))
+                              .arg(FormatBytes(valueOf(world_budget::WorldMetric::PeakGpuBytes)));
+    if (report.OverCount == 0)
+    {
+        return QStringLiteral("%1 Within the native desktop resident budget; frame times need a measured run.")
+            .arg(costs);
+    }
+    const world_budget::WorldMetricResult& limiting = report.Metrics[static_cast<usize>(report.LimitingMetric)];
+    QString text = QStringLiteral("%1 Over the native desktop resident budget: %2 is %3 of %4.")
+                       .arg(costs)
+                       .arg(GetMetricLabel(report.LimitingMetric))
+                       .arg(FormatMetric(report.LimitingMetric, limiting.Value.Value))
+                       .arg(FormatMetric(report.LimitingMetric, limiting.Limit));
+    world_budget::WorldBudgetReduction reduction;
+    if (world_budget::TryFindWorldBudgetReduction(workload, row, reduction) == world_budget::WorldBudgetStatus::Success)
+    {
+        return QStringLiteral("%1 %2").arg(text, DescribeReduction(reduction));
+    }
+    return QStringLiteral("%1 Reduce the extent or the sample count.").arg(text);
 }
 } // namespace ludus::editor

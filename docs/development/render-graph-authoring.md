@@ -825,9 +825,7 @@ Hit TraceWorld(float3 originWorld, float3 directionWorld,
 Select it with
 `"invocation": {"type": "Compute", "dimensions": "ColorTarget", "traversal": "Custom", "traversal_source": "queries/custom.slang"}`.
 The example delegates to the engine default; replace its body with the desired
-query algorithm. Custom sources can access the selected World's packed geometry
-and the existing `GraphBuffer0`/`GraphBuffer1` persistent storage slots, so preceding
-compute passes can build an acceleration structure in authored Buffer resources.
+query algorithm. Custom traversal can access the selected World's packed geometry.
 The custom source must return a packed World triangle index, distance in world
 meters and barycentrics through `Hit`. Return `LUDUS_GPU_PREVIEW_INVALID_TRIANGLE`
 for a miss or `LUDUS_GPU_PREVIEW_FAILED_TRIANGLE` for failure. Closest queries
@@ -1232,18 +1230,25 @@ within-frame cycles, and binding the same allocation in both slots of one pass a
 errors. Unconnected optional Buffer inputs are not an executable binding: remove
 an unused declaration. Missing slots receive private dummy storage.
 
-The first Buffer input in a node's input list binds `GraphBuffer0`; the second
-binds `GraphBuffer1`. Both are `RWStructuredBuffer<uint4>`, with sixteen-byte words.
-The compiler generates and checks their resource slots; author shaders do not
-write descriptor annotations. Pack a reservoir into as many words as its schema
-needs, using `asuint`/`asfloat` for floating values. Query `GetDimensions` and bound
-all indices against the allocation's word count. A simple storage access is:
+Use the Buffer input names from the node. A port named `history` becomes
+`resources.History` on the callback's final `<FunctionName>Resources resources`
+parameter. In LUSL include `graph_resources.luslh`. The compiler owns the
+descriptor bindings. Direct references to `GraphBuffer0` and `GraphBuffer1` fail
+in authored shaders and their includes, even when a callback accepts Resources.
+
+For raw storage each record is a sixteen-byte word. Check `GetCount()` before
+indexing. For example, copy a pixel between two named ports after checking capacity.
 
 ```slang
 uint pixel = launch.PositionPixel.y * launch.ExtentPixel.x + launch.PositionPixel.x;
-uint4 previous = GraphBuffer0[pixel];
-GraphBuffer1[pixel] = previous;
+uint4 previous = resources.History.Load(pixel);
+resources.Reservoir.Store(pixel, previous);
 ```
+
+Pass a writable raw port's `.Words` to helpers taking an
+`RWStructuredBuffer<uint4>`. Read-only views omit that handle and `Store`.
+Hit and miss callbacks can declare their own final Resources parameter to
+access the same named ports as their ray generator.
 
 For spatial reuse, read neighbours from one allocation and write the other, then
 swap their input order in the next pass. Separate passes establish GPU visibility;
@@ -1505,11 +1510,9 @@ void StoreEdgeRecord(RWStructuredBuffer<uint4> words, uint edgeIndex, EdgeRecord
 }
 ```
 
-This layout allocates 8,208 bytes. The ordered buffer slots expose
-`RWStructuredBuffer<uint4>` on native Metal and Vulkan. Keep pack and unpack
-helpers beside the declaration so both passes share the same field order.
-For this layout, `GraphBufferN[0]` is the header. Check the populated count in
-the header before reading an edge, and bound all writes by `MAX_EDGE_COUNT`.
+This layout allocates 8,208 bytes. Read the table with `resources.Edges.Load(0)`.
+Check the populated count in the header before reading an edge, and bound all
+writes by `MAX_EDGE_COUNT`.
 Wire the Buffer into the
 producer and the producer's updated output into the consumer, with the same
 paired **Load**/**Store** resource as for a fixed-byte Buffer.
@@ -1557,8 +1560,8 @@ parameter and the generated include for LUSL as one undoable draft edit.
 Shader API lists compatible connected Buffer fields while the upgrade is
 pending. If a read-only Buffer needs this upgrade, activate the build error to
 open the affected callback with Shader API visible. **Save** publishes the edit.
-Existing positional writable bindings still work, so adopt the named interface
-when you need it and change the shader body to use `Load` or `Store` as needed.
+Replace positional accesses in the body with the named field's `Load` or `Store`.
+Pass the field or its writable word handle to any shared helpers.
 
 You can also add the final Resources parameter yourself. In a LUSL callback,
 add `#include "graph_resources.luslh"` alongside the scene include and declare
@@ -1573,8 +1576,7 @@ Choose **Native structured buffer** in Buffer sizing for an ordered scene
 compute writer and a read-only consumer. The same graph allocation is bound
 as `RWStructuredBuffer<EdgesData>` in the writer and
 `StructuredBuffer<EdgesData>` in the reader. Use a shared declaration and
-named Buffer access in both shaders. One legacy positional Buffer can keep
-the first binding in the same configuration.
+named Buffer access in both shaders. A second named port can use raw word storage.
 
 Use **Compute** invocation for the ray-generation reader on Metal, Vulkan,
 and WebGPU. Include the shader profiles your project targets (`metal`, `spirv`,
@@ -1789,7 +1791,7 @@ Scene compute and ray passes can be mixed in one sequence. The limits do not
 change: at most four consecutive passes per configuration, and the existing
 hazard tracking for color and Buffer versions. Every sequence that contains a scene compute pass compiles
 to the persistent ray wrapper, even a single pass, because only that wrapper
-declares `GraphBuffer0/1` and `GetGraphPassIndex()`. The cooked plan and runtime
+provides persistent storage and `GetGraphPassIndex()`. The cooked plan and runtime
 package formats do not change: a scene compute pass is an ordinary numeric
 `RayTracing` pass record, so runtimes that read the current package version run it
 unchanged. The readable plan summary names the source with a
@@ -2029,7 +2031,7 @@ the [visibility template ports](#raster-first-hits-and-secondary-rays).
 The library holds the visibility raster producer, one `table` **Buffer**
 (`bytes_per_pixel: 32`, `extent: "RenderSize"`) and three visibility-driven ray
 passes. The table chains `table.buffer → tiles.table → prefix.table → shade.table`
-and binds `GraphBuffer0` in each pass:
+and provides `resources.Table` in each pass:
 
 | Pipeline node | Ray-generation source | Work |
 | --- | --- | --- |
@@ -2336,8 +2338,8 @@ emission; misses return black, matching the supplied direct-light estimator's
 registered-mesh-emitter scope. Analytic lights, environment lighting, indirect
 bounces and the old separate BSDF-light sampler are not included.
 
-Use **Buffer** nodes for this ordered profile. Its fixed shader resources are
-`RWStructuredBuffer<uint4> GraphBuffer0` and `GraphBuffer1`; this is distinct from
+Use **Buffer** nodes for this ordered profile. Its named shader resources are
+`resources.History` and `resources.Reservoir`; this is distinct from
 the single-job **StructuredBuffer** schema profile. `reservoir.luslh` defines a
 named logical `Reservoir` and explicitly encodes it into four sixteen-byte words
 per pixel, preserving full binary32 barycentrics and weights:
@@ -2350,7 +2352,7 @@ per pixel, preserving full binary32 barycentrics and weights:
 | 3 | Scene generation and image extent |
 
 The graph always connects **history first** and **scratch second**, binding them
-to `GraphBuffer0` and `GraphBuffer1` respectively. Its exact buffer-version wires
+to `resources.History` and `resources.Reservoir` respectively. Its exact buffer-version wires
 are `history.buffer → initial.history → temporal.history → shade.history` and
 `reservoir.buffer → initial.reservoir → temporal.reservoir → shade.reservoir`.
 The library color chain ends at its `color` output, connected by the parent to
@@ -3025,7 +3027,7 @@ traces its pixel's camera ray to the same visible point. Three **Buffer** nodes,
 sized from the color target through a texture-derived **RenderSize**, hold the
 paper's three image-sized buffers:
 
-| Pipeline node | Function | Buffers (`GraphBuffer0`, `GraphBuffer1`) | Work |
+| Pipeline node | Function | Buffer ports | Work |
 | --- | --- | --- | --- |
 | `initial` | `GenerateInitialSample` in `initial.slang` | `samples` | Algorithm 2: sample a direction, trace the sample point, estimate its outgoing radiance |
 | `temporal` | `ResampleTemporal` in `temporal.slang` | `samples`, `temporalReservoirs` | Algorithm 3: merge the initial sample into the pixel's temporal reservoir |
@@ -3409,7 +3411,7 @@ Automatic selection stages without native ray capabilities.
 
 The library holds one `hits` **Buffer** (`bytes_per_pixel: 32`, `extent: "RenderSize"`,
 sized from the color input) and two ComputePipeline nodes. The buffer chains
-`hits.buffer → primary.hits → shade.hits` and binds `GraphBuffer0` in both passes.
+`hits.buffer → primary.hits → shade.hits` and provides `resources.Hits` in both passes.
 The main graph ends in **Accumulate → ToneMap → Export**; both fuse into the shade
 pass.
 
@@ -5509,11 +5511,12 @@ so `RequireSceneBsdf` admits a version-1 program under both requirements.
 
 Glass materials report `MaterialModel::Dielectric` (a solid) or
 `MaterialModel::ThinDielectric` (a thin slab) with their index of
-refraction in `Eta.x`; `IsDielectricMaterial` tests for either. Both are smooth
-interfaces that scatter on either side of the surface: the helpers orient the
-shading normal toward the viewer and treat a viewer behind it as inside a solid,
-so keep the material's own normal rather than flipping it. Glass scatters only
-in delta directions (`IsSpecularMaterial`): `ComputeStandardBsdfCosine` returns
+refraction in `Eta.x`. `IsDielectricMaterial` tests for either. Keep the material's
+own normal. The helpers orient it toward the viewer and treat a viewer behind
+it as inside a solid. `IsSpecularMaterial` selects smooth interfaces only.
+For [rough solid glass](../architecture/renderer-systems.md#rough-solid-glass)
+supply three independent draws to `SampleDielectricTransport` for the Fresnel
+branch and GGX normal. For either interface, `ComputeStandardBsdfCosine` returns
 zero, so light sampling contributes nothing, and `SampleStandardBsdfTransport`
 returns an `IsSpecular` sample whose `Weight` is the complete throughput and
 whose `Pdf` is one. Give emission reached after a specular sample the full MIS
@@ -5522,7 +5525,7 @@ marks a sample that left through the other side. `EvaluateStandardBsdf` and the
 direction-only `SampleStandardBsdf` keep shading glass through the record's
 legacy opaque fields, for graphs without transmission.
 
-`FollowSpecularChain` walks a camera path through glass to the first
+`FollowSpecularChain` walks a camera path through smooth glass to the first
 surface an estimator can shade. It chooses reflection or refraction by Fresnel
 probability, collects the glass's emission and the environment of a miss in
 `Radiance`, and returns the final `Hit`, its `ViewDirectionWorld` and the chain
@@ -5647,19 +5650,20 @@ A graph that traces camera rays in one scene compute pass and shades the hits in
 later passes stores one record per pixel in a render-graph `Buffer` of
 `PRIMARY_HIT_RECORD_BYTES` (32) bytes per pixel. The scene interface supplies the
 codec in `primary_hit_record.slang`; pass the bound buffer, for example
-`GraphBuffer0`:
+`resources.Hits.Words`:
 
 ```slang
 // Pass 1: trace and record. Jitter uses dimensions [first, first + PRIMARY_HIT_RANDOM_DIMENSION_COUNT).
-float3 TracePrimaryHit(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+float3 TracePrimaryHit(SceneContext scene, RayLaunch launch, inout RayQueryContext queries,
+                       TracePrimaryHitResources resources)
 {
-    TraceAndStorePrimaryHit(GraphBuffer0, scene, launch, queries, 0);
+    TraceAndStorePrimaryHit(resources.Hits.Words, scene, launch, queries, 0);
     return float3(0);
 }
 
 // Later passes: rebuild the same surface without a ray.
 SurfaceHit hit;
-SceneQuery status = LoadPrimaryHitSurface(GraphBuffer0, scene, launch, queries, hit);
+SceneQuery status = LoadPrimaryHitSurface(resources.Hits.Words, scene, launch, queries, hit);
 if (status == SceneQuery::Miss)
     return EvaluateEnvironment(scene, hit.IncomingRay.DirectionWorld);
 if (status != SceneQuery::Surface)
@@ -5691,7 +5695,7 @@ the same dimension draws the same chain, and evaluates the material:
 ```slang
 PrimaryShadingPoint shadingPoint;
 float3 radiance;
-if (TryLoadPrimaryShadingPoint(GraphBuffer0, scene, launch, SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST,
+if (TryLoadPrimaryShadingPoint(resources.Hits.Words, scene, launch, SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST,
                                queries, shadingPoint, radiance) == false)
     return radiance; // the environment on a miss, 0 on a failure
 // radiance holds the emission seen at shadingPoint.Hit, weighted by shadingPoint.Throughput.
@@ -7318,8 +7322,8 @@ at capture start. Use the saved linear `LUHDR01` for scene-radiance measurements
 See [Reference capture of the viewport](editor-workspace.md#reference-capture-of-the-viewport).
 
 After the graph's own outputs, the selector offers the editor's built-in debug views:
-**Debug: Albedo**, **Normal**, **Depth**, **Roughness**, **Metallic**, **UV**, **Light count**
-and **Wireframe**. These work with every graph, including ones that write no G-buffer, because
+**Debug: Albedo**, **Normal**, **Depth**, **Roughness**, **Metallic**, **UV**, **Light count**,
+**Wireframe** and **Opaque Wireframe**. These work with every graph, including ones that write no G-buffer, because
 they do not read graph attachments. Choosing one makes the viewport present its built-in raster
 renderer's frames of the same World extraction and live camera in that quantity, as ray path
 inspection does; selection and navigation keep working. They show the authored inputs as the
@@ -7681,12 +7685,12 @@ A scene whose lists would exceed 1,048,576 entries uploads no grid and evaluates
 every record as before.
 
 Records are shadowed by cached cube shadow maps of their caster; see
-[Mesh-light shadows](#mesh-light-shadows). At most 32,768 nonzero-emission
-polygon records are admitted per scene; excess geometry rejects preparation and
-retains the last drawable generation. Because the culling grid bounds the per-pixel
-cost by the records near each pixel, this limit bounds the upload instead: at most 67
-words per record keeps the records and a full grid under 40 MB, and every word offset
-exact in float32. The former limit of 8,192 rejected Bistro. The immutable scene upload stores each record
+[Mesh-light shadows](#mesh-light-shadows). The renderer admits up to 65,536 nonzero-emission
+polygons and 2,195,456 Float4 words of polygon data per scene. Each record costs
+three header words plus one word per corner. The PureLight filament fits because
+triangles need only six words each. The separate storage limit keeps the records
+and full grid under 40 MB and all word offsets exact in float32. Exceeding either
+limit rejects preparation and retains the last drawable generation. The immutable scene upload stores each record
 as three Float4 header words (normal and sidedness, emission and corner count, and
 the corners' centroid with the largest corner distance from it) followed by its corners, plus a zero header for an empty light set, then the
 culling grid: three header words, a cell table of (first entry, count) pairs and the
@@ -8359,9 +8363,12 @@ horizon one at a time as normals varied, which drew stepped bands on vaults and 
 horizontal line across walls near eye height; the fixed directions' weights vary
 continuously with the normal.
 
-With an Atmosphere, the view evaluates the directions at reduced resolution. A
-separate pass, `Deferred/SkyVisibility`, runs between the G-buffer and the resolve
-into a target `SKY_VISIBILITY_RESOLUTION_DIVISOR` (4) times smaller along each axis.
+With an Atmosphere, `Deferred/SkyVisibility` records two draws. Before the
+G-buffer pass, the first computes sky radiance for the 64 fixed directions in a
+64 × 3 table. After the G-buffer pass, the second reads that table while evaluating
+receiver visibility on a grid `SKY_VISIBILITY_RESOLUTION_DIVISOR` (4) times
+smaller along each axis. A new draw each frame keeps the table current as the
+observer, sun and clouds move.
 Each texel evaluates the first pixel of its 4 × 4 block exactly as that pixel's
 resolve would, and stores the visible sky irradiance and the reflection lobe's
 visibility. The resolve interpolates the four nearest texels with bilinear weights
@@ -8375,8 +8382,13 @@ visibility: the floor at a roof's edge is one continuous surface in the G-buffer
 but its sky visibility steps there, and interpolating across the step lit the
 covered side. The
 **Sky visibility** lighting view also evaluates every pixel, because the target keeps
-the irradiance rather than the visibility. The target is RGBA16F with private depth,
-12 bytes per texel, reported by
+the irradiance rather than the visibility. The grid pass copies the direction table
+into three rows below the grid for the resolve. The target is at least
+as wide as the direction count. Each RGB component uses three exactly representable
+integers (11, 11 and 10 bits) to preserve its original float bits. Full-resolution
+evaluations reuse these values and still test visibility at each receiver.
+Both targets use RGBA16F with private depth,
+12 bytes per texel including 2,304 bytes per view for the standalone table, reported by
 `RenderGraphAllocationReport::DeferredSkyVisibilityAttachmentBytes`. Without an
 Atmosphere, the resolve evaluates sky visibility at full resolution when the World
 has environment light or the **Sky visibility** lighting view is selected.
@@ -10277,6 +10289,16 @@ line prefixed `Ludus shader build: `, so the compiler's first diagnostic arrives
 accepts that prefix; later compiler lines arrive unprefixed. The installed CLI
 consumer and the editor tests assert the location from the pinned compiler's real
 output.
+
+After a compiler failure, the CMake build step (`cmake/render_graph/build.py`) also
+prints one `staged <source>: ...` line for each of the first four captured sources
+the compiler output names. Each line gives the size and SHA-256 prefix of the bytes
+the build captured, then compares the copy handed to the compiler and the file it
+was captured from (an engine helper or an authored source) with them: `same`,
+`differs` with that copy's size and hash, `unreadable`, or `generated` for sources
+lowered from LUSL during the build. A failure that does not reproduce from the same
+sources shows there whether the compiler's input differed
+([issue 3548](https://github.com/The-Ludus-Project/Ludus/issues/3548)).
 
 ### Runtime generations and activation
 
@@ -16109,6 +16131,10 @@ numerical checks; an aperture-only result does not establish scene capability.
 
 ### Check a diffraction render's power budget
 
+For a lossless PEC screen, use [Wave power](editor-workspace.md#measure-wave-power-around-a-pec-screen)
+to integrate coherent flux on every side of the screen. A wall capture
+alone cannot establish conservation when waves reflect or escape sideways.
+
 Render an absorbing mask and an unobstructed control with the same source,
 camera and uniform Lambertian receiver on a world XY plane. Use a finite beam
 and frame a receiver large enough to capture it and the diffracted lobes. The
@@ -16376,7 +16402,7 @@ or upstream weights are bundled.
 `RenderGraph::GetPersistentBuffer` borrows a stable graph-owned Buffer allocation
 and capacity for prepared compute producers/consumers. Use it as a workload
 buffer's `External` input, keeping the graph alive. A wired authored scene-compute
-pass can consume GPU-produced data through `GraphBuffer0/1`. Calls during pending
+pass can consume GPU-produced data through named Buffer ports. Calls during pending
 scene/attachment replacement, open recording or unfinished graph production return
 `NotReady`. Reacquire and rebuild external bindings after pixel-buffer resize or
 graph replacement. Submit external work through the RHI and build the consuming

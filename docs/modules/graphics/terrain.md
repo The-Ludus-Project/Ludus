@@ -127,6 +127,13 @@ drawing the last published state, and `Poll` returns `NotReady`. A later
 Native backends usually publish in the first `Poll`. `Poll` returns `Success`
 once a revision and a view are drawable and nothing is pending.
 
+Set `TerrainRevisionInput::MaximumGpuBytes` to the vertex and index bytes the
+World's [landscape budget](../../architecture/world-budgets.md) allots to one
+candidate. A larger candidate returns `CapacityExceeded` before any page is
+prepared or uploaded, and the published revision stays drawable. With detail
+selection, the index patterns are checked once they are built. Zero, the
+default, admits any size the device accepts.
+
 `Record` issues one indexed draw per patch, grouped by palette. `GetStatistics`
 reports the pages, patches, palettes, triangles and buffer bytes of the
 published revision.
@@ -210,6 +217,113 @@ names a material without a texture, return `PaletteMismatch`.
 T4 layers and paint, and rule-derived material weights, feed the same
 palettes and weights.
 
+### Trial cliff projection on scene meshes
+
+For steep mesh faces with stretched UVs, the authored raster profile can
+project a repeating colour and packed surface map along three world axes.
+This [trial](https://github.com/The-Ludus-Project/Ludus/issues/1775) uses
+`LitMaterialDescription` or the raster graph's `SceneShaderMaterial`.
+The static patch palettes above still blend albedo only.
+
+1. Use an opaque metallic-roughness material with repeat addressing on
+   both axes and a linear packed surface map. Leave the emission map empty.
+2. Set `CliffRepeatMetres` to the physical width of one texture tile.
+   Zero keeps the ordinary UV path. Positive values replace both the UV
+   set and its transform for colour and surface sampling. In World, select
+   an imported mesh and enter **Cliff repeat (m)** under **Material**.
+   Apply and save. Each slot stores its own `cliff_repeat_metres` value.
+   Use the same width on all pages. Enter zero to restore UVs.
+3. Give adjacent pages the same World frame. When subtracting a displacement
+   from render coordinates, add it to `CliffOriginWorld`. Reduce the accumulated
+   displacement modulo the repeat in high precision before uploading it.
+
+The shader weights projections by the fourth powers of the unperturbed
+shading normal components. It blends colour, roughness and metallic with
+those weights and combines the three Whiteout normals in World space.
+This costs six texture samples in place of two. It leaves geometry,
+collision and mesh LOD unchanged. A reference scene requesting these
+materials returns `Unsupported`. Set the repeat to zero to use mesh UVs
+on both paths. The setting travels with the saved World and the cooked
+[LUSCN v20 material](../../architecture/content-resources.md#typed-source-materials-luscn-v7).
+
+#### Repeat the Metal comparison
+
+Use an Apple silicon Mac with the pinned native and shader tools, the
+Development Editor tests and player, and a Release SDK built with
+`LUDUS_SLANG_COMPILER` set to the pinned `slangc` executable. The SDK
+needs that compiler at build time to include SDR presentation. The standalone
+consumer builds the player scene and raster renderer against the installed
+SDK. It also cooks the Lagazuoi heightfield and exports T2 vertices, normals
+and indices as four 30-cell pages and as one 60-cell page.
+
+From a prepared checkout, with the pinned CMake and Ninja on PATH, run
+
+```bash
+sdk="$PWD/out/install/macos-clang-release"
+dev=out/build/macos-clang-development
+cmake -S tests/sdk_consumer/cliff_world -B out/cliff-build -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PWD/out/cliff-package" \
+  -DCMAKE_PREFIX_PATH="$sdk;$PWD/out/conan/macos-clang-release" \
+  -DCMAKE_CXX_COMPILER="$PWD/out/host-tools/bin/clang++" \
+  -DCMAKE_OSX_SYSROOT="$PWD/out/host-tools/macos-sdk" -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
+  -DCMAKE_CXX_FLAGS="-stdlib=libc++ -nostdinc++ -isystem $PWD/out/host-tools/libcxx-include" \
+  -DLUDUS_SLANG_COMPILER="$PWD/out/shader-tools/slang/bin/slangc" \
+  -DLUDUS_SPIRV_CROSS="$PWD/out/shader-tools/spirv-cross/bin/spirv-cross"
+cmake --build out/cliff-build --target install
+python3 tests/sdk_consumer/cliff_world/verify.py \
+  "$dev/apps/editor/ludus_editor_tests" \
+  "$dev/apps/editor/ludus_editor.app/Contents/MacOS/ludus_first_person_player" \
+  out/cliff-package out/cliff-run
+```
+
+Choose a new output directory for each run. Keep the windows visible on
+one display. The Editor test saves and reopens each World, then prepares
+the Play snapshot. The player replays its first view with `--raster-trial`
+and writes the graph's sRGB output and GPU timings. The Release app reads
+a packaged copy of the snapshot. Compare the red left edge and blue top
+edge of the 8 m grid on the south face. The maps are 256 × 256 in both
+modes. Look for less vertical stretch, consistent directional relief and
+no new seams or abrupt changes as the view recedes. The automated checks
+allow one code per channel across page layouts and between builds.
+
+After ten warmup frames the driver records 100 frame durations and the
+individual raster operations, including presentation. It reports p95 for
+the entire GPU frame and for the per-frame sum of raster intervals. The
+60 Hz trial allows 16.67 ms per frame and at most 1 ms additional raster
+time. A budget miss keeps the projection experimental. Compare the saved
+images even when timing passes.
+
+#### Lagazuoi results
+
+**Keep Whiteout opt-in.** On an Apple M5 running macOS 26.6 (25G72)
+with Metal at 1280 × 960, the projected material reduced stretch on the
+7,200-triangle cliff. The grid cell containing (700, 480) measured 110 × 870
+pixels with XZ UVs and 110 × 110 with Whiteout. The directional bumps
+remained visible against the zero-strength control. The grazing views
+at 24, 48, 96 and 192 m of camera Z offset showed progressively finer
+detail without an obvious mip discontinuity. Repetition remained visible.
+There was no visible loss of relief to trigger the RNM comparison.
+
+Both modes matched their packaged Release captures exactly in all three
+runs. The maximum difference between four pages and one was one code.
+The [earlier Metal checks](https://github.com/The-Ludus-Project/Ludus/pull/3589)
+cover all six signed axes, the three-way blend, zero strength and a
+fractional origin rebase. This World trial keeps the origin fixed within
+each pair. Whiteout uses six material lookups per fragment versus two for UVs.
+
+Release GPU p95 times in milliseconds follow. The raster intervals can
+overlap on Metal, so their sum can exceed elapsed frame time.
+
+| Run | UV frame | Whiteout frame | UV raster sum | Whiteout raster sum | Added raster |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 4.372 | 4.625 | 5.157 | 5.402 | 0.245 |
+| 2 | 4.127 | 5.168 | 4.562 | 5.916 | 1.354 |
+| 3 | 4.320 | 4.960 | 4.950 | 5.780 | 0.830 |
+
+Every frame p95 met the 60 Hz target. Run 2 exceeded the additional
+raster allowance. Retain UVs by default and remeasure on the intended
+scene and device before enabling this on large surfaces.
+
 ## Limits and status
 
 | Limit | Value |
@@ -267,3 +381,24 @@ consumer project.
   size (Version 1.1)*. Istituto Nazionale di Geofisica e Vulcanologia (INGV).
   <https://doi.org/10.13127/tinitaly/1.1>, CC BY 4.0. Source of the Lagazuoi
   test crop.
+
+## Regular terrain grids in scene meshes
+
+The Editor enables distance LOD for perspective raster views. Games opt in with
+`ViewDescription::EnableLod` and the physical viewport width and height.
+An authored `LodGeometry` takes precedence. Reference and shadow views retain
+the original triangles.
+
+For independent selection, export one mesh per square tile with normals,
+equal positive X and Z spacing, and row-major positions. Each side needs at
+least 32 cells and a multiple of four. With row stride `n` and first corner
+`i`, emit each cell as `(i, i+n, i+1)` and `(i+1, i+n, i+n+1)`.
+The renderer checks the entire layout at upload. Irregular tiles and meshes
+without room for additional indices retain full detail.
+
+Each tile shares its vertices across three index ranges. As the distance from
+the eye to the nearest point of its world bounds exceeds one quarter and one
+half of the viewport height times the grid spacing, its interior steps by two
+and four samples respectively. All ranges keep every outer edge segment.
+Adjacent tiles must supply matching border positions and normals. Camera
+motion selects ranges without rebuilding meshes or changing collision data.

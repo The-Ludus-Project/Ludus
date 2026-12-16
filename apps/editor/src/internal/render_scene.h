@@ -93,6 +93,7 @@ struct PreviewSurface final
     foundation::int32 EmissionTexture = -1;
     /// Tangent-normal strength of SurfaceTexture; zero without a normal map.
     foundation::float32 NormalScale = 0;
+    foundation::float32 CliffRepeatMetres = 0;
     /// Linear mean RGB of EmissionTexture (one without a map): scales the area-light proxy
     /// of a texture-modulated emitter, which emits that mean on average.
     foundation::math::Vector3 EmissionMapMean{1, 1, 1};

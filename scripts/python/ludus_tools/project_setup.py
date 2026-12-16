@@ -479,6 +479,45 @@ def select_repair_sdk(path: Path, *, tooling_root: Path, prepare=None) -> Path:
     return select_creation_sdk(tooling_root, profile=descriptor.preset, prepare=prepare)
 
 
+def prepare_local_presets(source, configured, records, build_type, *, keep_web, standalone=False):
+    """Merge only tool-owned profiles, preserving custom settings for both native and mobile consumers."""
+    local = read_object(source / "CMakeUserPresets.json")
+    ide = read_object(source / ".vscode/settings.json")
+    # CMake validates included roots/inheritance/conditions with real list calls.
+    roots = preset_names(source / "CMakePresets.json")
+    for key in ("configurePresets", "buildPresets", "testPresets"):
+        items = local.get(key, [])
+        if not isinstance(items, list) or any(not isinstance(p, dict) for p in items):
+            raise ToolingError(INVALID_PROJECT, f"Invalid {key}; fix JSON before repair")
+        local[key] = [p for p in items
+                      if p.get("vendor", {}).get(OWNER) not in records
+                      and (keep_web
+                           or not str(p.get("vendor", {}).get(OWNER, "")).startswith("web-"))]
+        if any(p.get("name") == "ludus-local-" + profile for p in local[key] for profile in records):
+            raise ToolingError(INVALID_PROJECT, "Custom preset occupies a managed name; rename it before repair")
+    local["version"] = max(local.get("version", 6), 6)
+    for profile, fields in records.items():
+        if "ludus-local-" + profile in roots:
+            raise ToolingError(INVALID_PROJECT, "Custom root preset occupies a managed name")
+        inherited = profile + "-base" if profile + "-base" in roots else profile
+        if inherited in roots:
+            fields = dict(fields, inherits=inherited)
+        elif not standalone and not profile.startswith("windows-msvc-"):
+            raise ToolingError(INVALID_PROJECT, f"Missing supported base preset: {profile}")
+        name = "ludus-local-" + profile
+        marker = {OWNER: profile}
+        local["configurePresets"].append(dict(fields, name=name, hidden=False,
+            binaryDir="${sourceDir}/out/build/" + profile, cmakeExecutable=str(configured["cmake"]), vendor=marker))
+        build = dict(name=name, configurePreset=name, vendor=marker)
+        if is_visual_studio_profile(profile):
+            build["configuration"] = build_type
+        local["buildPresets"].append(build)
+        if not profile.startswith("web-"):
+            local["testPresets"].append(dict(build, output={"outputOnFailure": True},
+                                            execution={"noTestsAction": "error"}))
+    return local, ide
+
+
 def repair_project(path: Path, *, tooling_root: Path, sdk: Path | None = None,
                    web_sdk: Path | None = None, disable_web: bool = False, profile: str | None = None,
                    runner=run_command, cancel_check=lambda: None):
@@ -517,40 +556,8 @@ def _repair_project(path, paths, descriptor, source, tooling_root, sdk, web_sdk,
                                          project=paths.project_dir)
     # The library contents a verified repair builds against; they must not move while it runs.
     library_stamps = {prefix: compute_stamp(Path(prefix)) for prefix in stamps}
-    local = read_object(source / "CMakeUserPresets.json")
-    ide = read_object(source / ".vscode/settings.json")
-    # CMake validates included roots/inheritance/conditions with real list calls.
-    roots = preset_names(source / "CMakePresets.json")
-    for key in ("configurePresets", "buildPresets", "testPresets"):
-        items = local.get(key, [])
-        if not isinstance(items, list) or any(not isinstance(p, dict) for p in items):
-            raise ToolingError(INVALID_PROJECT, f"Invalid {key}; fix JSON before repair")
-        local[key] = [p for p in items
-                      if p.get("vendor", {}).get(OWNER) not in records
-                      and (identity.target_triple == WINDOWS_TARGET
-                           or not str(p.get("vendor", {}).get(OWNER, "")).startswith("web-"))]
-        if any(p.get("name") == "ludus-local-" + profile for p in local[key] for profile in records):
-            raise ToolingError(INVALID_PROJECT, "Custom preset occupies a managed name; rename it before repair")
-    local["version"] = max(local.get("version", 6), 6)
-    for profile, fields in records.items():
-        if "ludus-local-" + profile in roots:
-            raise ToolingError(INVALID_PROJECT, "Custom root preset occupies a managed name")
-        inherited = profile + "-base" if profile + "-base" in roots else profile
-        if inherited in roots:
-            fields = dict(fields, inherits=inherited)
-        elif not profile.startswith("windows-msvc-"):
-            raise ToolingError(INVALID_PROJECT, f"Missing supported base preset: {profile}")
-        name = "ludus-local-" + profile
-        marker = {OWNER: profile}
-        local["configurePresets"].append(dict(fields, name=name, hidden=False,
-            binaryDir="${sourceDir}/out/build/" + profile, cmakeExecutable=str(configured["cmake"]), vendor=marker))
-        build = dict(name=name, configurePreset=name, vendor=marker)
-        if is_visual_studio_profile(profile):
-            build["configuration"] = resolved.build_type
-        local["buildPresets"].append(build)
-        if not profile.startswith("web-"):
-            local["testPresets"].append(dict(build, output={"outputOnFailure": True},
-                                            execution={"noTestsAction": "error"}))
+    local, ide = prepare_local_presets(source, configured, records, resolved.build_type,
+                                       keep_web=identity.target_triple == WINDOWS_TARGET)
     local_settings = parse_local_settings_file(paths.local_settings_path)
     local_settings.set_override(target=identity.target_triple, flavor=identity.flavor, prefix=str(sdk))
     env = environment(tooling_root)

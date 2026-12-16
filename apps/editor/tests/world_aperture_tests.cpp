@@ -9,8 +9,12 @@
 
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW) && !defined(Q_OS_WIN)
 #    include "internal/reference_capture_window.h"
+#    include "internal/render_preview.h"
+#    include "internal/wave_power.h"
 #    include "internal/world_power_budget.h"
+#    include <QComboBox>
 #    include <QLabel>
+#    include <QPlainTextEdit>
 #    include <QPushButton>
 #    include <QTabWidget>
 #    include <catch2/catch_approx.hpp>
@@ -378,6 +382,59 @@ TEST_CASE("Importing the single slit makes its opening editable in the World", "
 }
 
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW) && !defined(Q_OS_WIN)
+TEST_CASE("Wave power measures point-lit finite screens without starting a renderer", "[editor][wave-power][aperture]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    ToolingPaths tooling;
+    tooling.ToolingRoot = QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT);
+    WorldWorkspace workspace(tooling, nullptr);
+    QByteArray source;
+    int32 boundaryCount = 0;
+    SECTION("Generated slit")
+    {
+        source = ReadSingleSlit();
+        boundaryCount = 8;
+    }
+    SECTION("Knife edge")
+    {
+        source = ReadFile(QDir(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT))
+                              .filePath(QStringLiteral("tests/scenes/diffraction/knife-edge.luscene.json")));
+        boundaryCount = 4;
+    }
+    SECTION("Double slit")
+    {
+        source = ReadFile(QDir(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT))
+                              .filePath(QStringLiteral("tests/scenes/diffraction/double-slit.luscene.json")));
+        boundaryCount = 12;
+    }
+    LevelWorkspace& level = ImportSingleSlitWorld(workspace, QFileInfo(directory.path()).canonicalFilePath(), source);
+    wave_power::Screen screen;
+    const QString error = wave_power::ExtractScreen(level.PreviewScene(), screen);
+    INFO(error.toStdString());
+    REQUIRE(error.isEmpty() == true);
+    CHECK(screen.Edges.size() == boundaryCount);
+    CHECK(screen.SourceHeight == 0.5);
+    CHECK(screen.WallDistance == 1);
+    RenderPreview preview;
+    REQUIRE(preview.SetScene(level.PreviewScene()) == true);
+    ReferenceCaptureWindow window(&preview);
+    QComboBox* gridOrNull = window.findChild<QComboBox*>(QStringLiteral("wavePowerGrid"));
+    QPushButton* runOrNull = window.findChild<QPushButton*>(QStringLiteral("measureWavePower"));
+    QPlainTextEdit* reportOrNull = window.findChild<QPlainTextEdit*>(QStringLiteral("wavePowerReport"));
+    REQUIRE(gridOrNull != nullptr);
+    REQUIRE(runOrNull != nullptr);
+    REQUIRE(reportOrNull != nullptr);
+    gridOrNull->setCurrentIndex(0);
+    runOrNull->click();
+    REQUIRE(QTest::qWaitFor([runOrNull]() { return runOrNull->isEnabled(); }, SCENE_TIMEOUT_MILLISECONDS) == true);
+    const QString report = reportOrNull->toPlainText();
+    INFO(report.toStdString());
+    CHECK(report.contains(QStringLiteral("Scalar soft PEC")) == true);
+    CHECK(report.contains(QStringLiteral("Grid change")) == true);
+    workspace.StopPreview();
+}
+
 TEST_CASE("World power measures the imported single slit with both reference tracers",
           "[editor][world-power][aperture][gpu][reference-compute]")
 {

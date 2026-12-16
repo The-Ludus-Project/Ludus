@@ -43,11 +43,15 @@ inline constexpr foundation::float64 MIN_TERRAIN_BRUSH_RADIUS_METRES = 0.1;
 inline constexpr foundation::float64 MAX_TERRAIN_BRUSH_RADIUS_METRES = 32;
 inline constexpr foundation::float64 MAX_TERRAIN_BRUSH_HEIGHT_METRES = 128;
 
+/// Maximum authored rise in metres per horizontal metre for the relaxation brush.
+inline constexpr foundation::float64 MAX_TERRAIN_RISE = 100;
+
 /// Remove strokes whose support would be cut by a smaller footprint. Returns the count for commit confirmation.
 [[nodiscard]] qsizetype RemoveClippedTerrainStrokes(const QJsonObject& previous, QJsonObject& inoutRecipe);
 
 /// Append a validated edit to the height or visual material layer. Value is local metres for Flatten and
-/// Raise/Lower, or a blend weight for Smooth and Paint. Only Paint reads materialId. Failure preserves the recipe.
+/// Raise/Lower, a rise/run threshold for RelaxSlope, or a blend weight for Smooth and Paint. Only Paint reads
+/// materialId. Failure preserves the recipe.
 [[nodiscard]] bool AppendTerrainStroke(QJsonObject& inoutRecipe,
                                        const QJsonArray& points,
                                        foundation::float32 radius,

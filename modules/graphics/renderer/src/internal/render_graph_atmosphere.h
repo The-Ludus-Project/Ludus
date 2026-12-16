@@ -115,9 +115,11 @@ struct AtmosphereLightingResources final
     rhi::BindingLayoutHandle Layout{};
     rhi::RasterPipelineHandle Pipeline{};
     std::span<const rhi::RasterBinding> Bindings;
-    /// The reduced-resolution sky lighting pass the resolve reads at LUDUS_ATMOSPHERE_DEFERRED_SKY_VISIBILITY_SLOT
-    /// (renderer_atmosphere_sky_visibility): its layout, its RGBA16F pipeline without depth, and its bindings, which
-    /// are the resolve's slots without that one.
+    /// The per-view direction table is independent of receiver position and surface orientation.
+    rhi::BindingLayoutHandle SkyDirectionsLayout{};
+    rhi::RasterPipelineHandle SkyDirectionsPipeline{};
+    foundation::BorrowedView<const rhi::RasterBinding> SkyDirectionsBindings;
+    /// The grid reads the direction table in the same slot the resolve uses to read the grid.
     rhi::BindingLayoutHandle SkyVisibilityLayout{};
     rhi::RasterPipelineHandle SkyVisibilityPipeline{};
     foundation::BorrowedView<const rhi::RasterBinding> SkyVisibilityBindings;
@@ -171,6 +173,7 @@ private:
         Sky,
         Display,
         Surface,
+        SkyDirections,
         SkyVisibility,
         CloudShadow,
         VoxelCloudCopy,

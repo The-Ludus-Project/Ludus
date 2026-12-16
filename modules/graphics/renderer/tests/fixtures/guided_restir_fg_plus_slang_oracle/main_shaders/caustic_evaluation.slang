@@ -16,26 +16,32 @@ uint GetFgCausticAddress(RayLaunch launch, bool isHistory)
     uint bank = (launch.SampleIndex + (isHistory == true ? 1 : 0)) % 2;
     return (GetFgPixel(launch) * 2 + bank) * FG_CAUSTIC_WORDS;
 }
-FgCausticReservoir LoadFgCaustic(RayLaunch launch, bool isHistory)
+FgCausticReservoir LoadFgCaustic(RWStructuredBuffer<uint4> inputWords,
+                                 RWStructuredBuffer<uint4> outputWords,
+                                 RayLaunch launch,
+                                 bool isHistory)
 {
     uint address = GetFgCausticAddress(launch, isHistory);
     FgCausticReservoir result;
-    result.Photon = LoadFgPhoton(true, address);
-    uint4 header = GraphBuffer1[address + FG_PHOTON_WORDS];
+    result.Photon = LoadFgPhoton(inputWords, outputWords, true, address);
+    uint4 header = outputWords[address + FG_PHOTON_WORDS];
     result.Weight = asfloat(header.x);
     result.Confidence = header.y;
     result.SampleIndex = header.z;
     result.Version = header.w;
-    result.Identity = GraphBuffer1[address + FG_PHOTON_WORDS + 1];
+    result.Identity = outputWords[address + FG_PHOTON_WORDS + 1];
     return result;
 }
-void StoreFgCaustic(RayLaunch launch, FgCausticReservoir reservoir)
+void StoreFgCaustic(RWStructuredBuffer<uint4> inputWords,
+                    RWStructuredBuffer<uint4> outputWords,
+                    RayLaunch launch,
+                    FgCausticReservoir reservoir)
 {
     uint address = GetFgCausticAddress(launch, false);
-    StoreFgPhoton(true, address, reservoir.Photon);
-    GraphBuffer1[address + FG_PHOTON_WORDS] =
+    StoreFgPhoton(inputWords, outputWords, true, address, reservoir.Photon);
+    outputWords[address + FG_PHOTON_WORDS] =
         uint4(asuint(reservoir.Weight), reservoir.Confidence, reservoir.SampleIndex, reservoir.Version);
-    GraphBuffer1[address + FG_PHOTON_WORDS + 1] = reservoir.Identity;
+    outputWords[address + FG_PHOTON_WORDS + 1] = reservoir.Identity;
 }
 [noinline] float3
 EvaluateFgCaustic(SceneContext scene, RayLaunch launch, FgPhoton photon, inout RayQueryContext queries)
@@ -56,10 +62,10 @@ EvaluateFgCaustic(SceneContext scene, RayLaunch launch, FgPhoton photon, inout R
     // reset the generation; a static temporal sample retains that visibility result.
     return EvaluateFgBsdf(point, photon.IncomingWorld) * photon.Flux * jacobian;
 }
-bool HasFgCausticCapacity(RayLaunch launch)
+bool HasFgCausticCapacity(RWStructuredBuffer<uint4> outputWords, RayLaunch launch)
 {
     uint count;
     uint stride;
-    GraphBuffer1.GetDimensions(count, stride);
+    outputWords.GetDimensions(count, stride);
     return GetFgPixelCount(launch) <= count / FG_CAUSTIC_WORDS / 2;
 }

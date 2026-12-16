@@ -5,8 +5,11 @@
 #include "internal/render_panel.h"
 #include "internal/render_preview.h"
 #include "internal/viewport_object_interaction.h"
+#include "internal/world_celestial_light.h"
 #include "internal/world_terrain.h"
+#include "internal/world_terrain_analysis.h"
 #include "internal/world_terrain_cook.h"
+#include "internal/world_terrain_geography.h"
 #include "internal/world_terrain_sampled_heights.h"
 #include "internal/world_terrain_stroke.h"
 
@@ -89,7 +92,7 @@ public:
           Rivers(new QCheckBox(QStringLiteral("Carve rivers"), this)), Sculpt(new QComboBox(this)),
           PaintMaterial(new QComboBox(this)), PickHeight(new QPushButton(QStringLiteral("Pick from surface"), this)),
           BrushRadius(new QDoubleSpinBox(this)), BrushHeight(new QDoubleSpinBox(this)),
-          BrushDelta(new QDoubleSpinBox(this)), BrushStrength(new QDoubleSpinBox(this)),
+          BrushDelta(new QDoubleSpinBox(this)), BrushStrength(new QDoubleSpinBox(this)), Rise(new QDoubleSpinBox(this)),
           ShowSlope(new QCheckBox(QStringLiteral("Show slope at cursor"), this)),
           CookedPages(new QCheckBox(QStringLiteral("Show cooked pages"), this)), CookedInfo(new QLabel(this)),
           mForm(new QFormLayout), mPresetRow(new QWidget(this))
@@ -132,6 +135,11 @@ public:
             QStringLiteral("Import terrain height sources in the native editor, then open the saved World here."));
 #endif
         mForm->addRow(Import);
+#if !defined(Q_OS_WASM)
+        Geography = new QPushButton(QStringLiteral("Import Earth terrain…"), this);
+        Geography->setObjectName(QStringLiteral("worldTerrainGeography"));
+        mForm->addRow(Geography);
+#endif
         mForm->addRow(HeightmapInfo);
         mForm->addRow(FlipX);
         mForm->addRow(FlipZ);
@@ -156,6 +164,7 @@ public:
         Sculpt->addItem(QStringLiteral("Raise / Lower"), static_cast<int32>(TerrainBrush::RaiseLower));
         Sculpt->addItem(QStringLiteral("Smooth"), static_cast<int32>(TerrainBrush::Smooth));
         Sculpt->addItem(QStringLiteral("Paint"), static_cast<int32>(TerrainBrush::Paint));
+        Sculpt->addItem(QStringLiteral("Relax steep slopes"), static_cast<int32>(TerrainBrush::RelaxSlope));
         PaintMaterial->setObjectName(QStringLiteral("worldTerrainPaintMaterial"));
         PaintMaterial->addItem(QStringLiteral("Grass"), terrain_palette::GRASS);
         PaintMaterial->addItem(QStringLiteral("Dirt"), terrain_palette::DIRT);
@@ -189,6 +198,11 @@ public:
         mForm->addRow(PickHeight);
         mForm->addRow(QStringLiteral("Height change (m)"), BrushDelta);
         mForm->addRow(QStringLiteral("Strength"), BrushStrength);
+        Rise->setObjectName(QStringLiteral("worldTerrainRise"));
+        Rise->setDecimals(BRUSH_DECIMAL_PLACES);
+        Rise->setRange(MINIMUM_SMOOTH_STRENGTH, MAX_TERRAIN_RISE);
+        Rise->setValue(1);
+        mForm->addRow(QStringLiteral("Rise threshold (m/m)"), Rise);
         ShowSlope->setObjectName(QStringLiteral("worldTerrainShowSlope"));
         mForm->addRow(ShowSlope);
         Status->setObjectName(QStringLiteral("worldTerrainStatus"));
@@ -328,6 +342,9 @@ public:
         const bool hasAdvanced = isGenerate == true && Advanced->isChecked() == true;
         mForm->setRowVisible(mPresetRow, isGenerate);
         mForm->setRowVisible(Import, isImport);
+#if !defined(Q_OS_WASM)
+        mForm->setRowVisible(Geography, isImport == true && Target.isEmpty() == true);
+#endif
         mForm->setRowVisible(HeightmapInfo, isImport);
         mForm->setRowVisible(FlipX, isImport == true && hasSampledSource == false);
         mForm->setRowVisible(FlipZ, isImport == true && hasSampledSource == false);
@@ -344,6 +361,7 @@ public:
         mForm->setRowVisible(BrushDelta, brush == TerrainBrush::RaiseLower);
         mForm->setRowVisible(BrushStrength, brush == TerrainBrush::Smooth || brush == TerrainBrush::Paint);
         mForm->setRowVisible(PaintMaterial, brush == TerrainBrush::Paint);
+        mForm->setRowVisible(Rise, brush == TerrainBrush::RelaxSlope);
         mForm->setRowVisible(ShowSlope, brush != TerrainBrush::Off);
         mForm->setRowVisible(Fields.value(QStringLiteral("snowLine")), PaintSurface->isChecked());
         mForm->setRowVisible(Fields.value(QStringLiteral("riverSource")), Rivers->isChecked());
@@ -465,6 +483,19 @@ public:
         const QJsonArray rows = source.value(QStringLiteral("rows")).toArray();
         if (hasSampledSource == true && rows.isEmpty() == false)
         {
+            const QJsonObject geography = source.value(QStringLiteral("copernicus")).toObject();
+            if (geography.isEmpty() == false)
+            {
+                HeightmapInfo->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+                HeightmapInfo->setText(
+                    QStringLiteral("GLO-30 · %1 · centre %2 m above EGM2008. Copy this credit when distributing. "
+                                   "Copernicus providers accept no liability.\n%3\n%4")
+                        .arg(geography.value(QStringLiteral("tile")).toString())
+                        .arg(geography.value(QStringLiteral("datumMetres")).toDouble())
+                        .arg(geography.value(QStringLiteral("notice")).toString(),
+                             geography.value(QStringLiteral("terms")).toString()));
+                return;
+            }
             HeightmapInfo->setText(QStringLiteral("%1 × %2 exact samples, %3 m apart. First sample at local −X, −Z.")
                                        .arg(rows.first().toArray().size())
                                        .arg(rows.size())
@@ -500,6 +531,8 @@ public:
                 return static_cast<float32>(BrushHeight->value());
             case TerrainBrush::RaiseLower:
                 return static_cast<float32>(BrushDelta->value());
+            case TerrainBrush::RelaxSlope:
+                return static_cast<float32>(Rise->value());
             case TerrainBrush::Paint:
             case TerrainBrush::Smooth:
                 return static_cast<float32>(BrushStrength->value());
@@ -528,6 +561,7 @@ public:
         Advanced->setEnabled(isPending == false);
 #if !defined(Q_OS_WASM)
         Import->setEnabled(isPending == false);
+        Geography->setEnabled(isPending == false);
 #endif
         FlipX->setEnabled(isPending == false);
         FlipZ->setEnabled(isPending == false);
@@ -536,6 +570,7 @@ public:
         BrushRadius->setEnabled(isPending == false);
         BrushHeight->setEnabled(isPending == false);
         BrushDelta->setEnabled(isPending == false);
+        Rise->setEnabled(isPending == false);
         BrushStrength->setEnabled(isPending == false);
         PaintMaterial->setEnabled(isPending == false);
         PickHeight->setEnabled(isPending == false);
@@ -606,6 +641,9 @@ public:
     QPushButton* Cancel;
     QPushButton* Commit;
     QPushButton* Import;
+#if !defined(Q_OS_WASM)
+    QPushButton* Geography;
+#endif
     QLabel* HeightmapInfo;
     QCheckBox* FlipX;
     QCheckBox* FlipZ;
@@ -618,6 +656,7 @@ public:
     QDoubleSpinBox* BrushHeight;
     QDoubleSpinBox* BrushDelta;
     QDoubleSpinBox* BrushStrength;
+    QDoubleSpinBox* Rise;
     QCheckBox* ShowSlope;
     QCheckBox* CookedPages;
     QLabel* CookedInfo;
@@ -751,6 +790,20 @@ void WorldWorkspace::initializeTerrainAuthoring()
     connect(panel->Rivers, &QCheckBox::toggled, this, changePresentation);
     connect(panel->FlipZ, &QCheckBox::toggled, this, changeSource);
 #if !defined(Q_OS_WASM)
+    connect(panel->Geography, &QPushButton::clicked, this, [this, panel, changeSource]() {
+        const uint64 sequence = panel->Sequence;
+        QJsonObject map;
+        if (ChooseGeographicTerrain(*this, mTerrainPython, GetWorldEarthObserver(panel->Base), map) == false ||
+            panel->IsOpen == false || panel->Sequence != sequence || panel->HasConflict == true)
+        {
+            return;
+        }
+        const QSignalBlocker blockRivers(panel->Rivers);
+        panel->Rivers->setChecked(false);
+        panel->SetHeightSource(map, true);
+        panel->UpdateFields();
+        changeSource();
+    });
     connect(panel->Import, &QPushButton::clicked, this, [this, panel, changeSource]() {
         const uint64 sequence = panel->Sequence;
         const QString path = QFileDialog::getOpenFileName(this,
@@ -801,6 +854,11 @@ void WorldWorkspace::initializeTerrainAuthoring()
                 panel->Status->setText(QStringLiteral(
                     "Drag to paint the selected material. Release keeps the stroke without changing height."));
                 break;
+            case TerrainBrush::RelaxSlope:
+                panel->Status->setText(QStringLiteral(
+                    "Drag to redistribute excess rise between adjacent samples. "
+                    "Use a radius that covers both samples. Release keeps one pass. Undo restores the heights."));
+                break;
             case TerrainBrush::Smooth:
                 panel->Status->setText(
                     QStringLiteral("Drag to blend the terrain toward nearby heights. Release keeps the stroke."));
@@ -819,6 +877,7 @@ void WorldWorkspace::initializeTerrainAuthoring()
     connect(panel->PaintMaterial, &QComboBox::currentIndexChanged, this, cancelBrushGesture);
     connect(panel->BrushHeight, &QDoubleSpinBox::valueChanged, this, cancelBrushGesture);
     connect(panel->BrushDelta, &QDoubleSpinBox::valueChanged, this, cancelBrushGesture);
+    connect(panel->Rise, &QDoubleSpinBox::valueChanged, this, cancelBrushGesture);
     connect(panel->BrushStrength, &QDoubleSpinBox::valueChanged, this, cancelBrushGesture);
     connect(panel->Preset, &QComboBox::currentIndexChanged, this, changeSource);
     connect(panel->Randomize, &QPushButton::clicked, this, [panel, changeSource]() {
@@ -894,6 +953,11 @@ void WorldWorkspace::initializeTerrainAuthoring()
     mEntityMenu->addSeparator();
     mEntityMenu->addAction(&Render_->GetViewport().GetAddTerrainAction());
     mEntityMenu->addAction(&Render_->GetViewport().GetEditTerrainAction());
+    QAction* analysis = mEntityMenu->addAction(QStringLiteral("Analyze terrain mesh…"));
+    analysis->setObjectName(QStringLiteral("worldAnalyzeTerrain"));
+    connect(analysis, &QAction::triggered, this, [this]() {
+        ShowTerrainAnalysis(this, Scene_->PreviewScene(), Selected_);
+    });
     connect(Render_, &RenderPanel::Loaded, this, &WorldWorkspace::terrainBoundLoaded);
     connect(&Render_->Preview(), &RenderPreview::FrameReady, this, [this, panel]() {
         if (panel->Stage == WorldTerrainPanel::Request::DrawingWorld &&
@@ -1673,7 +1737,8 @@ void WorldWorkspace::updateTerrainCookedPages()
         if (RefreshTerrainCookedInspection(panel.ReadyRecipe, panel.Cooked, error) == true)
         {
             panel.CookedRecipe = panel.ReadyRecipe;
-            panel.CookedInfo->setText(DescribeTerrainCookedInspection(panel.Cooked));
+            panel.CookedInfo->setText(QStringLiteral("%1 %2").arg(DescribeTerrainCookedInspection(panel.Cooked),
+                                                                  DescribeTerrainBudget(panel.Cooked)));
         }
         else
         {

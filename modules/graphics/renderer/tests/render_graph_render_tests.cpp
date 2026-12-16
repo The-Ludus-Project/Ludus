@@ -155,21 +155,27 @@ TEST_CASE("RG2 exported offscreen color matches the same direct raster graph", "
     const core::UniquePtr<GraphGpuFixture> fixtureStorage(allocationOrNull);
     REQUIRE(fixtureStorage.Get() != nullptr);
     GraphGpuFixture& fixture = *fixtureStorage;
+    // Each RenderGraphPrograms is tens of KiB: build each package's programs once, in owned storage, so MSVC ASan's
+    // instrumented frames, WARP's pipeline compilation and the 1 MiB Windows main-thread stack keep their margin.
+    renderer::RenderGraphPrograms* surfaceAllocationOrNull = new (std::nothrow)
+        renderer::RenderGraphPrograms(packages::rg2_surface::MakePrograms(shaders::renderer_composite::Vertex(),
+                                                                          shaders::renderer_composite::Fragment()));
+    const core::UniquePtr<renderer::RenderGraphPrograms> surfacePrograms(surfaceAllocationOrNull);
+    REQUIRE(surfacePrograms.Get() != nullptr);
+    renderer::RenderGraphPrograms* offscreenAllocationOrNull = new (std::nothrow)
+        renderer::RenderGraphPrograms(packages::rg2_offscreen::MakePrograms(shaders::renderer_composite::Vertex(),
+                                                                            shaders::renderer_composite::Fragment()));
+    const core::UniquePtr<renderer::RenderGraphPrograms> offscreenPrograms(offscreenAllocationOrNull);
+    REQUIRE(offscreenPrograms.Get() != nullptr);
     fixture.Items[0].Material.Color = {.25F, .5F, .75F, 1};
-    REQUIRE(fixture.Graph.Initialize(fixture.Device,
-                                     packages::rg2_surface::MakePlan(),
-                                     packages::rg2_surface::MakePrograms(shaders::renderer_composite::Vertex(),
-                                                                         shaders::renderer_composite::Fragment())) ==
+    REQUIRE(fixture.Graph.Initialize(fixture.Device, packages::rg2_surface::MakePlan(), *surfacePrograms) ==
             rhi::RasterStatus::Ready);
     fixture.Update(1);
     fixture.Render();
     Array<uint8> direct;
     REQUIRE(direct.TryAddRange({fixture.Pixels.GetData(), fixture.Pixels.GetSize()}) == true);
     fixture.Graph.Reset();
-    REQUIRE(fixture.Graph.Initialize(fixture.Device,
-                                     packages::rg2_offscreen::MakePlan(),
-                                     packages::rg2_offscreen::MakePrograms(shaders::renderer_composite::Vertex(),
-                                                                           shaders::renderer_composite::Fragment())) ==
+    REQUIRE(fixture.Graph.Initialize(fixture.Device, packages::rg2_offscreen::MakePlan(), *offscreenPrograms) ==
             rhi::RasterStatus::Ready);
     fixture.Update(2);
     rhi::TextureHandle texture;
@@ -177,13 +183,8 @@ TEST_CASE("RG2 exported offscreen color matches the same direct raster graph", "
     REQUIRE(fixture.Graph.GetExportAllocation(0, texture, aspect) == rhi::RasterStatus::Ready);
     REQUIRE(aspect == rhi::TextureAspect::Color);
     renderer::Renderer compositor;
-    REQUIRE(compositor.Initialize(fixture.Device,
-                                  packages::rg2_offscreen::MakePrograms(shaders::renderer_composite::Vertex(),
-                                                                        shaders::renderer_composite::Fragment())
-                                      .ColorVertex,
-                                  packages::rg2_offscreen::MakePrograms(shaders::renderer_composite::Vertex(),
-                                                                        shaders::renderer_composite::Fragment())
-                                      .ColorFragment) == rhi::RasterStatus::Ready);
+    REQUIRE(compositor.Initialize(fixture.Device, offscreenPrograms->ColorVertex, offscreenPrograms->ColorFragment) ==
+            rhi::RasterStatus::Ready);
     REQUIRE(compositor.InitializeViews(shaders::renderer_composite::Vertex(),
                                        shaders::renderer_composite::Fragment()) == rhi::RasterStatus::Ready);
     renderer::ViewMapping mapping;

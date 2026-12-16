@@ -10,6 +10,7 @@ import unittest
 import numpy as np
 import rasterio
 
+from cliffs import sample_triplanar
 from import_dtm import import_region
 
 
@@ -55,6 +56,72 @@ class TestRegion(unittest.TestCase):
         self.source.write_text(json.dumps(self.recipe), encoding="utf-8")
         write_crop(self.fine, 201, 1)
         write_crop(self.coarse, 41, 10)
+
+    def test_cliff_refinement_preserves_survey_and_welds(self):
+        with rasterio.open(self.fine, "r+") as raster:
+            field = raster.read(1)
+            field[100, 100] += 24
+            raster.write(field, 1)
+        self.recipe["cliffEdgeRiseMetres"] = 4
+        self.source.write_text(json.dumps(self.recipe), encoding="utf-8")
+        metadata = import_region(self.source, self.cooker, self.output)["source"]["transition"]
+        _, xyz, normals, faces = read_glb(self.output / "region.glb")
+        self.assertGreater(metadata["addedTriangles"], 0)
+        self.assertEqual(metadata["triangles"], len(faces))
+        np.testing.assert_array_equal(xyz[:field.size, 1].reshape(field.shape), field - 1500)
+        np.testing.assert_allclose(np.linalg.norm(normals, axis=1), 1, atol=1e-6)
+        a, b, c = xyz[faces].transpose(1, 0, 2)
+        area = np.cross(b-a, c-a)[:, 1] * 0.5
+        self.assertTrue((area > 0).all())
+        self.assertEqual(area.sum(), 400**2)
+        edges = np.concatenate([faces[:, pair] for pair in ((0, 1), (1, 2), (2, 0))])
+        unique, counts = np.unique(np.sort(edges, axis=1), axis=0, return_counts=True)
+        interior = np.max(np.abs(xyz[unique][:, :, (0, 2)]), axis=(1, 2)) < 100
+        self.assertTrue((counts[interior] == 2).all())
+        self.assertLessEqual(np.ptp(xyz[unique[interior], 1], axis=1).max(), 4)
+
+    def test_triplanar_tracks_height_and_exports_embedded_rgb(self):
+        tile = np.zeros((4, 4, 3), dtype=np.float32)
+        tile[1] = 1
+        points = np.array([[0.5, 0.5, 0.5], [0.5, 1.5, 0.5]], dtype=np.float32)
+        for axis in (0, 2):
+            directions = np.zeros_like(points)
+            directions[:, axis] = 1
+            rgb = sample_triplanar(points, directions, tile, 4)
+            np.testing.assert_array_equal(rgb[:, 0], [0, 1])
+        with rasterio.open(self.fine, "r+") as raster:
+            field = raster.read(1)
+            field[100, 100] += 8
+            raster.write(field, 1)
+        texture = self.root / "tile.png"
+        with rasterio.open(texture, "w", driver="PNG", width=4, height=4, count=3,
+                           transform=rasterio.transform.from_origin(0, 4, 1, 1), dtype="uint8") as image:
+            image.write(np.moveaxis((tile*255).astype(np.uint8), -1, 0))
+        self.recipe["cliffTexture"] = dict(path=texture.name, source="Test", licence="CC0",
+                                          attribution="Stripe test", repeatMetres=4)
+        self.source.write_text(json.dumps(self.recipe), encoding="utf-8")
+        source = import_region(self.source, self.cooker, self.output)["source"]
+        self.assertIn("sha256", source["cliffTexture"])
+        path = self.output / "region.glb"
+        doc, xyz, normals, faces = read_glb(path)
+        self.assertIn("Stripe test", doc["asset"]["copyright"])
+        primitive = doc["meshes"][0]["primitives"][0]
+        self.assertEqual(doc["accessors"][primitive["attributes"]["TEXCOORD_0"]]["count"], len(xyz))
+        self.assertLess(faces.max(), len(xyz))
+        raw = path.read_bytes()
+        self.assertEqual(struct.unpack_from("<I", raw, 8)[0], len(raw))
+        view = doc["bufferViews"][doc["images"][0]["bufferView"]]
+        offset = 28 + struct.unpack_from("<I", raw, 12)[0] + view["byteOffset"]
+        with rasterio.io.MemoryFile(raw[offset:offset+view["byteLength"]]) as memory, memory.open() as image:
+            self.assertEqual(image.width, source["transition"]["cliffAtlasSide"])
+            self.assertLess(image.read().min(), 255)
+
+    def test_invalid_refinement_keeps_output_unpublished(self):
+        self.recipe["cliffEdgeRiseMetres"] = -1
+        self.source.write_text(json.dumps(self.recipe), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "positive finite"):
+            import_region(self.source, self.cooker, self.output)
+        self.assertFalse(self.output.exists())
 
     def test_closed_interior_seams_and_native_samples(self):
         result = import_region(self.source, self.cooker, self.output)

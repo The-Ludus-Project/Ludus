@@ -252,9 +252,11 @@ TEST_CASE("Clear-sky resolve matches scene-linear quadrature for sky and opaque 
         const StaticArray<uint8, PIXEL_BYTES> nearPixels = fixture.Pixels;
         CHECK(nearPixels[covered] == original[covered]);
 
-        constexpr float32 DISTANCE_METRES = 5000;
+        // Exercise both the short daylight segment and the full quadrature against independent extinction.
+        const float32 distanceMetres = GENERATE(3000.0F, 5000.0F);
+        CAPTURE(distanceMetres);
         constexpr float32 FAR_PLANE_METRES = 10000;
-        camera.CameraPosition.Z = DISTANCE_METRES + fixture.Positions[0].Z;
+        camera.CameraPosition.Z = distanceMetres + fixture.Positions[0].Z;
         camera.WorldToClip.Columns[2].Z = -1 / FAR_PLANE_METRES;
         camera.WorldToClip.Columns[3].Z = camera.CameraPosition.Z / FAR_PLANE_METRES;
         REQUIRE(update() == rhi::RasterStatus::Ready);
@@ -264,14 +266,14 @@ TEST_CASE("Clear-sky resolve matches scene-linear quadrature for sky and opaque 
         {
             constexpr usize STEPS = 1024;
             constexpr float64 GROUND = 6360;
-            constexpr float64 STEP = static_cast<float64>(DISTANCE_METRES) / (1000 * STEPS);
+            const float64 stepKilometres = static_cast<float64>(distanceMetres) / (1000 * STEPS);
             float64 depth = 0;
             for (usize sample = 0; sample < STEPS; ++sample)
             {
-                const float64 distance = (static_cast<float64>(sample) + 0.5) * STEP;
+                const float64 distance = (static_cast<float64>(sample) + 0.5) * stepKilometres;
                 constexpr float64 RADIUS = GROUND + static_cast<float64>(CAMERA_HEIGHT_METRES) / 1000;
                 const float64 height = std::sqrt(RADIUS * RADIUS + distance * distance) - GROUND;
-                depth += ComputeEarthExtinction(height, channel) * STEP;
+                depth += ComputeEarthExtinction(height, channel) * stepKilometres;
             }
             CHECK(farPixels[covered + channel] < nearPixels[covered + channel]);
             CHECK(math::Abs(farPixels[covered + channel] - nearPixels[covered + channel] * std::exp(-depth)) <= 1.5);
@@ -448,16 +450,68 @@ void DrawSunsetReflectionScenes(const PackageLocation& location, Array<uint64>& 
     CHECK(roughOpen > roughBlocked + QUANTIZATION_CODES);
     CHECK(math::Abs(roughBlocked - diffuseBlocked) <= QUANTIZATION_CODES);
     CHECK(math::Abs(roughOpen - diffuseOpen) <= QUANTIZATION_CODES);
-    // The Atmosphere-lit resolve reads its sky lighting from one reduced-resolution RGBA16F target with private
-    // float32 depth, rounded up along each axis.
+    // The Atmosphere-lit resolve reads its sky lighting from a direction table and reduced RGBA16F target with private
+    // float32 depth. The direction rows need all columns even when the view is narrower than the sky table.
     constexpr uint64 SKY_VISIBILITY_TEXEL_BYTES = 4 * sizeof(uint16) + sizeof(float32);
     constexpr uint64 DIVISOR = renderer::SKY_VISIBILITY_RESOLUTION_DIVISOR;
     const renderer::RenderGraphAllocationReport allocation = fixture.Graph.GetAllocationReport();
-    CHECK(allocation.DeferredSkyVisibilityAllocations == 1);
+    CHECK(allocation.DeferredSkyVisibilityAllocations == 2);
+    constexpr uint64 GRID_WIDTH = (WIDTH + DIVISOR - 1) / DIVISOR;
+    constexpr uint64 COLUMNS =
+        GRID_WIDTH < renderer::SKY_VISIBILITY_DIRECTION_COUNT ? renderer::SKY_VISIBILITY_DIRECTION_COUNT : GRID_WIDTH;
+    constexpr uint64 ROWS = (HEIGHT + DIVISOR - 1) / DIVISOR + renderer::SKY_VISIBILITY_RADIANCE_ROWS;
+    constexpr uint64 DIRECTION_TEXELS =
+        uint64{renderer::SKY_VISIBILITY_DIRECTION_COUNT} * renderer::SKY_VISIBILITY_RADIANCE_ROWS;
     CHECK(allocation.DeferredSkyVisibilityAttachmentBytes ==
-          (WIDTH + DIVISOR - 1) / DIVISOR * ((HEIGHT + DIVISOR - 1) / DIVISOR) * SKY_VISIBILITY_TEXEL_BYTES);
+          (COLUMNS * ROWS + DIRECTION_TEXELS) * SKY_VISIBILITY_TEXEL_BYTES);
 }
 } // namespace
+
+TEST_CASE("Perspective atmosphere horizon stays aligned through small pitch changes far from the origin",
+          "[render-graph][atmosphere][gpu][horizon]")
+{
+    CloudBackdropScene scene;
+    renderer::ViewDescription& camera = scene.GetCamera();
+    camera.Atmosphere.SolarIlluminance = {1, 1, 1};
+    camera.Atmosphere.ShouldLightScene = false;
+    // Keep the backdrop behind the camera. Moving the anchor and eye together preserves the observer
+    // and the off-axis projection, so every sky pixel must match at each pitch.
+    constexpr float32 WORLD_OFFSET_METRES = 32768;
+    constexpr float32 PITCH_STEP = 0.001F;
+    const auto render = [&](float32 offsetMetres, float32 slope) {
+        camera.Atmosphere.SurfaceAnchorWorld = {0, offsetMetres, 0};
+        camera.CameraPosition = {0, offsetMetres + CLOUD_CAMERA_HEIGHT_METRES, -1};
+        SetCloudCamera(camera, {0, slope, -1}, {0, 1, 0});
+        return scene.Draw({});
+    };
+    const StaticArray<uint8, PIXEL_BYTES> level = render(0, 0);
+    for (const float32 slope : {-PITCH_STEP, 0.0F, PITCH_STEP})
+    {
+        CAPTURE(slope);
+        const StaticArray<uint8, PIXEL_BYTES> local = render(0, slope);
+        if (slope != 0)
+        {
+            CHECK((local != level));
+        }
+        const StaticArray<uint8, PIXEL_BYTES> translated = render(WORLD_OFFSET_METRES, slope);
+        CHECK((translated == local));
+    }
+}
+
+TEST_CASE("Atmosphere and clouds accept a perspective-flagged view with an affine WorldToClip",
+          "[render-graph][atmosphere][gpu][horizon]")
+{
+    // The default ViewDescription has an identity WorldToClip without OrthographicCamera. Its clip W does not
+    // depend on position, so the sky rays come from the full clip-to-eye inverse (installed-SDK consumer).
+    CloudBackdropScene scene;
+    renderer::ViewDescription& camera = scene.GetCamera();
+    camera.WorldToClip = math::Matrix4::Identity();
+    camera.OrthographicCamera = false;
+    renderer::CloudLayerDescription clouds;
+    clouds.IsEnabled = true;
+    scene.Prepare(clouds);
+    scene.Prepare({});
+}
 
 TEST_CASE("Orbital limb single scattering matches independent Earth shell quadrature",
           "[render-graph][atmosphere][gpu][reference-compute][orbital-limb]")

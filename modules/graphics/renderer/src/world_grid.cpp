@@ -14,7 +14,6 @@ namespace
 constexpr float32 GRID_DECADE = 10;
 constexpr float32 MINIMUM_SPACING = 0.000001F;
 constexpr float32 MAXIMUM_SPACING = 1000000;
-constexpr float32 MAXIMUM_FOCUS_DISTANCE = 10000000;
 constexpr float32 LINE_PIXELS = 1.25F;
 constexpr float32 AXIS_PIXELS = 2;
 // Linear values of the design tokens grid.minor (#303e49) and grid.major (#4a5a65), which measure
@@ -72,8 +71,9 @@ bool BuildGridFrame(const ViewDescription& view, GridFrame& outFrame) noexcept
     const float32 verticalScale = math::Length(verticalClipRow);
     math::Vector3 forwardWorld;
     if (grid.Width == 0 || grid.Height == 0 || math::IsFinite(grid.FocusDistance) == false || grid.FocusDistance <= 0 ||
-        grid.FocusDistance > MAXIMUM_FOCUS_DISTANCE || math::IsFinite(view.WorldToClip) == false ||
-        math::IsFinite(view.CameraPosition) == false || math::IsFinite(verticalScale) == false || verticalScale <= 0 ||
+        grid.FocusDistance > WorldGridDescription::MAXIMUM_FOCUS_DISTANCE ||
+        math::IsFinite(view.WorldToClip) == false || math::IsFinite(view.CameraPosition) == false ||
+        math::IsFinite(verticalScale) == false || verticalScale <= 0 ||
         math::TryNormalize(view.CameraForward, forwardWorld) != math::MathStatus::Success)
     {
         return false;
