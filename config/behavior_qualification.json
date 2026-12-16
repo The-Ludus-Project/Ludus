@@ -10,5 +10,5 @@
   "safepoints": 100000,
   "proposed_tick_budget_ns": 833333,
   "timing_policy": "report-only",
-  "unqualified": ["game-derived-budgets", "10000-waiting-tasks", "gc-pause-distribution", "human-designer-usability", "physical-device-release"]
+  "unqualified": ["game-derived-budgets", "10000-waiting-tasks", "human-designer-usability", "physical-device-release"]
 }
