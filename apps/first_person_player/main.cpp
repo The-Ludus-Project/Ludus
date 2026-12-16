@@ -48,6 +48,7 @@ LUDUS_DEFINE_LOG_CATEGORY(LOG_PLAYER, "FirstPersonPlayer");
 volatile sig_atomic_t gShouldStop = 0;
 /// A standalone capture launch (--capture-next-frame); unrequested otherwise.
 PlayerCapture gCapture;
+std::string_view gRasterTrialDirectory;
 InputTrial gTrial;
 #if defined(LUDUS_ROUTE_DRAWABLE_TEST)
 bool shouldReadRouteDrawable = false;
@@ -937,6 +938,17 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         {
             return false;
         }
+        if (gRasterTrialDirectory.empty() == false)
+        {
+            if (world.Renderer.MeasureRaster(surface, gRasterTrialDirectory) == false)
+            {
+                LUDUS_LOG_ERROR(LOG_PLAYER,
+                                "Raster trial failed. Use a visible window, an empty output directory "
+                                "and a device supporting frame and pass timestamps.");
+                return false;
+            }
+            return true;
+        }
         transition.OnPresented();
         if (hasPresented == false)
         {
@@ -1151,7 +1163,8 @@ bool RunSession(core::UniquePtr<PlayerWorld>& inoutWorld,
     }
     rhi::DeviceHandle device;
     rhi::SurfaceHandle surface;
-    const rhi::DeviceDescription description = MakePlayerDeviceDescription();
+    rhi::DeviceDescription description = MakePlayerDeviceDescription();
+    description.EnableGpuTiming = gRasterTrialDirectory.empty() == false;
     const platform::NativeWindowInfo native = window->GetNativeWindowInfo();
     bool isSuccessful = false;
     if (rhi::CreateDevice({ .Name = "First Person", .Version = 1 }, native, description, device, surface) ==
@@ -1301,6 +1314,20 @@ int main(int argc, char** argv)
     logging::LogSystem::Initialize(config);
     // A capture request follows the player's own arguments, as for capture-aware SDK applications.
     const int originalCount = argc;
+    constexpr int TRIAL_ARGUMENTS = 2;
+    constexpr int REQUIRED_ARGUMENTS = 3;
+    if ((argc == 1 + TRIAL_ARGUMENTS || argc == REQUIRED_ARGUMENTS + TRIAL_ARGUMENTS) &&
+        std::string_view(argv[argc - TRIAL_ARGUMENTS]) == "--raster-trial")
+    {
+        gRasterTrialDirectory = argv[argc - 1];
+        if (gRasterTrialDirectory.empty() == true)
+        {
+            LUDUS_LOG_ERROR(LOG_PLAYER, "Pass an empty directory path to --raster-trial.");
+            logging::LogSystem::Shutdown();
+            return 1;
+        }
+        argc -= TRIAL_ARGUMENTS;
+    }
     constexpr int CAPTURE_OPTION_ARGUMENTS = 2;
     if (argc > CAPTURE_OPTION_ARGUMENTS &&
         std::string_view(argv[argc - CAPTURE_OPTION_ARGUMENTS]) == CAPTURE_NEXT_FRAME_OPTION)
@@ -1322,7 +1349,6 @@ int main(int argc, char** argv)
         gSkyControlDirectory = argv[argc - 1];
         argc -= SKY_OPTION_ARGUMENTS;
     }
-    constexpr int REQUIRED_ARGUMENTS = 3;
     const std::string_view option = argc == REQUIRED_ARGUMENTS + 1 ? argv[REQUIRED_ARGUMENTS] : "";
     const bool shouldVerifyFixture = option == "--verify-fixture";
     const bool shouldRunProjectBehavior = option == "--project-behavior" || shouldVerifyFixture == true;

@@ -1,0 +1,71 @@
+{
+    "entities": [
+        {
+            "components": {
+                "renderable": {
+                    "basis": [
+                        1,
+                        0,
+                        0,
+                        0,
+                        1,
+                        0,
+                        0,
+                        0,
+                        1
+                    ],
+                    "material": "material/7f4a1f99-d2ad-582f-a586-8e3610067a70",
+                    "mesh": "mesh/eb62e9e1-bea7-5ddf-9335-ffadef7f9ecf",
+                    "parent": "",
+                    "position": [
+                        0,
+                        0,
+                        0
+                    ],
+                    "rotation": [
+                        0,
+                        0,
+                        0
+                    ],
+                    "scale": [
+                        1,
+                        1,
+                        1
+                    ],
+                    "visible": true
+                }
+            },
+            "id": "fe132ddd-d59c-43df-9a44-157c89d74a5f",
+            "name": "White metal - roughness 1"
+        }
+    ],
+    "scene": {
+        "camera": {
+            "eye": [
+                0,
+                0,
+                -4
+            ],
+            "fov": 0.6632251143455505,
+            "target": [
+                0,
+                0,
+                0
+            ],
+            "up": [
+                0,
+                1,
+                0
+            ]
+        },
+        "id": "5580beea-efd5-409a-b6dc-52a0267ffa76",
+        "imports": [
+            "scene/ebe6d2ac-be99-4c15-87f7-30c895097d88"
+        ],
+        "name": "White Furnace",
+        "profile": "resident-reference-v1",
+        "version": 1
+    },
+    "schema": "ludus.world.default.v1",
+    "version": 1
+}

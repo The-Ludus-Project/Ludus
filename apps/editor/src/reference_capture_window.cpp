@@ -22,6 +22,7 @@
 #    include "internal/renderer_workspace.h"
 #    include "internal/viewport_graph_capture.h"
 #    include "internal/viewport_raster_capture.h"
+#    include "internal/wave_power.h"
 #    include "internal/world_power_budget.h"
 #endif
 
@@ -500,6 +501,9 @@ ReferenceCaptureWindow::ReferenceCaptureWindow(RenderPreview* preview,
     const int32 worldIndex = workflows->addTab(CreateWorldPowerBudgetView(preview, workspaceOrNull, workflows),
                                                QStringLiteral("World power"));
     workflows->setTabToolTip(worldIndex, QStringLiteral("Measure where light goes in the loaded World."));
+    const int32 waveIndex = workflows->addTab(wave_power::CreateView(preview, workflows), QStringLiteral("Wave power"));
+    workflows->setTabToolTip(waveIndex,
+                             QStringLiteral("Measure signed wave flux on a closed surface around a PEC screen."));
     layout->addWidget(workflows);
 #else
     layout->addWidget(capturePage);

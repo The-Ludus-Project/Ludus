@@ -9,11 +9,14 @@ static const float RETRACE_TOLERANCE_BARYCENTRIC = 1e-5;
 // scene and BLAS/TLAS, and TraceAndShade dispatches this pass's own hit or miss callback.
 // Green: hit triangle (+1) over the triangle count, zero on a miss. Blue: this pass's first
 // automatic draw repeats pass 0's, while an explicit draw past the primary dimensions does not.
-float3 ShadeRecordedHit(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+float3 ShadeRecordedHit(SceneContext scene,
+                        RayLaunch launch,
+                        inout RayQueryContext queries,
+                        ShadeRecordedHitResources resources)
 {
     uint base = GetHitRecordBase(launch);
-    uint4 surfaceWord = GraphBuffer0[base];
-    uint4 sampleWord = GraphBuffer0[base + 1];
+    uint4 surfaceWord = resources.Hits.Words[base];
+    uint4 sampleWord = resources.Hits.Words[base + 1];
     bool isCurrent = sampleWord.z == launch.SampleIndex;
     SurfaceHit traced;
     SceneQuery status = TraceClosest(scene, queries, MakeCameraRay(launch, asfloat(sampleWord.xy)), traced);

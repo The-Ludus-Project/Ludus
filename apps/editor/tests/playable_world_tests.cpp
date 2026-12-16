@@ -151,6 +151,140 @@ TEST_CASE("Saved World preserves ambience through preparation and refuses a miss
     CHECK(snapshot.Ambience.Cue == "music/room");
 }
 
+TEST_CASE("World saves cliff projection and prepares the reopened pages for Play", "[world][playable-world][cliff]")
+{
+    QTemporaryDir temporary;
+    REQUIRE(temporary.isValid() == true);
+    const QString trial = qEnvironmentVariable("LUDUS_CLIFF_TRIAL");
+    const bool isTrial = trial.isEmpty() == false;
+    const QDir directory(isTrial == true ? trial : temporary.path());
+    const QString root = directory.filePath("project"_L1);
+    const QString source = directory.filePath("source"_L1);
+    const QString relative = QStringLiteral("-lagazuoi.world.json");
+    const QString levelPath = QStringLiteral("scenes/import.lulevel");
+    const auto writeFile = [](const QString& path, const QByteArray& bytes) {
+        QFile file(path);
+        REQUIRE(file.open(QIODevice::WriteOnly | QIODevice::NewOnly) == true);
+        REQUIRE(file.write(bytes) == bytes.size());
+    };
+    if (isTrial == false)
+    {
+        // Reuse the tiny asymmetric normal fixture with a repeating colour map instead of emission.
+        REQUIRE(QDir().mkpath(source) == true);
+        const QJsonObject original =
+            QJsonDocument::fromJson(
+                ReadBytes(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT
+                                         "/modules/content/scene_cook/tests/fixtures/gltf/maps/scene.gltf")))
+                .object();
+        QJsonObject gltf = original;
+        QJsonObject material = gltf.value("materials"_L1).toArray().first().toObject();
+        QJsonObject pbr = material.value("pbrMetallicRoughness"_L1).toObject();
+        pbr.insert("baseColorTexture"_L1, material.take("emissiveTexture"_L1));
+        material.remove("emissiveFactor"_L1);
+        material.insert("pbrMetallicRoughness"_L1, pbr);
+        gltf.insert("materials"_L1, QJsonArray{material});
+        writeFile(QDir(source).filePath("scene.gltf"_L1), QJsonDocument(gltf).toJson());
+    }
+    QString error;
+    const bool isPrepared = PrepareImportedLevel(root, levelPath, source, error, "scene.gltf");
+    INFO(error.toStdString());
+    REQUIRE(isPrepared == true);
+    const QJsonObject level = QJsonDocument::fromJson(ReadBytes(QDir(root).filePath(levelPath))).object();
+    const QJsonArray objects = level.value("objects"_L1).toArray();
+    REQUIRE(objects.isEmpty() == false);
+    QByteArray schema;
+    REQUIRE(ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, error) == true);
+    WorldDocument world;
+    REQUIRE(world.LoadSchema(schema, error) == true);
+    REQUIRE(world.New(error) == true);
+    REQUIRE(world.ImportScene(level, error) == true);
+    const foundation::identity::EntropySource entropy = platform::GetSystemEntropySource();
+    QString spawn;
+    QString sun;
+    REQUIRE(CreateWorldObject(world, entropy, QStringLiteral("First Person Player"), spawn, error) == true);
+    REQUIRE(CreateWorldObject(world, entropy, QStringLiteral("Directional Light"), sun, error) == true);
+    const QJsonObject daylight = world.Entity(sun);
+    QJsonObject sunComponents = daylight.value("components"_L1).toObject();
+    QJsonObject light = sunComponents.value("light"_L1).toObject();
+    light.insert("intensity"_L1, 4);
+    sunComponents.insert("light"_L1, light);
+    REQUIRE(world.Edit(sun, sunComponents, daylight.value("name"_L1).toString(), error) == true);
+    const QJsonObject player = world.Entity(spawn);
+    QJsonObject components = player.value("components"_L1).toObject();
+    QJsonObject transform = components.value("transform"_L1).toObject();
+    transform.insert("x"_L1, 0);
+    transform.insert("y"_L1, 2);
+    transform.insert("z"_L1, 0);
+    if (isTrial == true)
+    {
+        const QJsonObject view = QJsonDocument::fromJson(ReadBytes(directory.filePath("view.json"_L1))).object();
+        transform.insert("ry"_L1, view.value("yaw"_L1));
+    }
+    components.insert("transform"_L1, transform);
+    REQUIRE(world.Edit(spawn, components, player.value("name"_L1).toString(), error) == true);
+    QString floor;
+    REQUIRE(CreateWorldObject(world, entropy, QStringLiteral("Cube"), floor, error) == true);
+    REQUIRE(world.Attach(floor, error, GetStaticColliderComponentId()) == true);
+    const QJsonObject base = world.Entity(floor);
+    QJsonObject baseComponents = base.value("components"_L1).toObject();
+    QJsonObject baseTransform = baseComponents.value("transform"_L1).toObject();
+    baseTransform.insert("y"_L1, -0.5);
+    baseComponents.insert("transform"_L1, baseTransform);
+    REQUIRE(world.Edit(floor, baseComponents, base.value("name"_L1).toString(), error) == true);
+    writeFile(directory.filePath("spawn.txt"_L1), spawn.toUtf8());
+    const auto save = [&](const QString& name, first_person::PlayableSnapshot& outSnapshot) {
+        const QString fileName = name + relative;
+        const QString path = QDir(root).filePath(fileName);
+        writeFile(path, world.Encode());
+        WorldDocument reopened;
+        REQUIRE(reopened.LoadSchema(schema, error) == true);
+        REQUIRE(reopened.Load(ReadBytes(path), error) == true);
+        for (const QJsonValue& object : objects)
+        {
+            const QString id = object.toObject().value("id"_L1).toString();
+            CHECK(reopened.ScenePlacement(reopened.Entity(id)) == world.ScenePlacement(world.Entity(id)));
+        }
+        const QString output = directory.filePath(name + ".luplay"_L1);
+        const bool isSaved = PrepareSavedPlayableWorld(root, fileName, QStringLiteral("raster"), output, error);
+        INFO(error.toStdString());
+        REQUIRE(isSaved == true);
+        REQUIRE(Decode(ReadBytes(output), outSnapshot) == true);
+        REQUIRE(outSnapshot.Scene.Objects.GetSize() == static_cast<foundation::usize>(objects.size()) + 1);
+    };
+    first_person::PlayableSnapshot planar;
+    save(QStringLiteral("planar"), planar);
+    constexpr foundation::int32 REPEAT_METRES = 8;
+    for (const QJsonValue& object : objects)
+    {
+        const QString id = object.toObject().value("id"_L1).toString();
+        const QJsonObject entity = world.Entity(id);
+        QJsonObject placement = world.ScenePlacement(entity);
+        const auto edit = [&](foundation::int32 repeat) {
+            placement.insert("cliff_repeat_metres"_L1, repeat);
+            return world.Edit(id,
+                              entity.value("components"_L1).toObject(),
+                              entity.value("name"_L1).toString(),
+                              error,
+                              &placement);
+        };
+        CHECK(edit(-1) == false);
+        REQUIRE(edit(REPEAT_METRES) == true);
+    }
+    first_person::PlayableSnapshot projected;
+    save(QStringLiteral("projected"), projected);
+    for (foundation::usize i = 0; i < projected.Scene.Objects.GetSize(); ++i)
+    {
+        const resources::SceneObject& before = planar.Scene.Objects[i];
+        const resources::SceneObject& after = projected.Scene.Objects[i];
+        CHECK(before.SourceId == after.SourceId);
+        CHECK(before.Mesh == after.Mesh);
+        CHECK(before.Transform.Translation == after.Transform.Translation);
+        CHECK(planar.Scene.Materials[before.Material].CliffRepeatMetres == 0);
+        const bool isFloor = after.SourceId == ComputeRenderSceneSourceId(floor);
+        CHECK(projected.Scene.Materials[after.Material].CliffRepeatMetres == (isFloor == true ? 0 : REPEAT_METRES));
+    }
+}
+
 TEST_CASE("Native Play keeps one stable draw and collider per mesh in a mixed World",
           "[world][playable-world][shared-renderable]")
 {

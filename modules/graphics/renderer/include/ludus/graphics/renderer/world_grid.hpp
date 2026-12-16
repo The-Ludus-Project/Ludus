@@ -17,9 +17,11 @@ inline constexpr foundation::usize WORLD_GRID_LINE_CAPACITY =
 /// Optional camera-relative world guide. It is never part of a scene snapshot or shadow caster set.
 struct WorldGridDescription final
 {
+    /// Largest supported grid focus depth in world units.
+    static constexpr foundation::float32 MAXIMUM_FOCUS_DISTANCE = 10000000;
     /// Draw the guide with the view's ordinary depth convention. Disabled by default.
     bool IsVisible = false;
-    /// Positive finite camera focus distance in world units, at most ten million.
+    /// Positive finite camera focus distance in world units, at most MAXIMUM_FOCUS_DISTANCE.
     foundation::float32 FocusDistance = 1;
     /// Positive drawable width in pixels when visible; controls grid coverage on wide views.
     foundation::uint32 Width = 0;

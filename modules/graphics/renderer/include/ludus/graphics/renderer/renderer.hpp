@@ -338,7 +338,8 @@ struct ViewDescription final
     bool Reference = false;
     /// L5 diagnostic: evaluate all admitted lights while retaining ordinary culling/batching.
     bool DirectLighting = false;
-    /// Opt-in screen-size LOD; Reference bypasses LOD, ShadowCasters always uses full geometry.
+    /// Enable authored screen-size LOD and distance LOD on regular terrain grids.
+    /// Reference and shadow views retain full geometry.
     bool EnableLod = false;
     /// Physical viewport dimensions used only for LOD; both positive when EnableLod is true.
     ludus::foundation::uint32 LodWidth = 0;

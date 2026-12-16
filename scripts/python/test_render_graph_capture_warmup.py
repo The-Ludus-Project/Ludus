@@ -55,7 +55,7 @@ class CaptureWarmupTests(unittest.TestCase):
         program['function'] = 'CustomEntry'
         self.assertEqual(settings.capture_warmup_samples(program, manifest['settings'], sources), 0)
 
-    def test_cooked_compute_variants_preserve_explicit_and_legacy_warmup(self):
+    def test_cook_preserves_explicit_warmup_and_rejects_legacy_positional_access(self):
         from test_render_graph_ray import compile_without_tools, stage_helper, stand_in_luslc
         for is_legacy in (False, True):
             with self.subTest(legacy=is_legacy), tempfile.TemporaryDirectory() as directory:
@@ -86,6 +86,10 @@ class CaptureWarmupTests(unittest.TestCase):
                     self.skipTest('set LUDUS_LUSLC to lower the LUSL ray image recipe')
                 with patch.dict(os.environ, environment), patch.object(build, 'compile_program',
                                                                          compile_without_tools):
+                    if is_legacy:
+                        with self.assertRaisesRegex(ToolingError, 'GraphBuffer0.*resources.Chains'):
+                            build.build_package(manifest, root / 'build', helper=helper, compiler=tool, spirv_cross=tool)
+                        continue
                     result = build.build_package(manifest, root / 'build', helper=helper,
                                                  compiler=tool, spirv_cross=tool)
                 package = json.loads((Path(result['package']) / 'package.json').read_text())

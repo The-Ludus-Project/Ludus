@@ -1,0 +1,9 @@
+RWStructuredBuffer<uint32> words;
+
+[stage(compute), threads(1, 1, 1)]
+void ComputeMain(in uint32x3 index : DispatchThreadId)
+{
+    // The multiply and add wrap modulo 2^32. Both shift counts stay below 32.
+    uint32 value = index.x * 0x9E3779B9 + 0xDEADBEEF;
+    words[index.x] = (value << (index.x & 31)) ^ (value >> ((31 - index.x) & 31));
+}

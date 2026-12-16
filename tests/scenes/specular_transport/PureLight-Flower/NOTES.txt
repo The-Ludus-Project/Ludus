@@ -1,0 +1,13 @@
+PureLight — Rough Flower, detailed physical fixture
+Pedro Figueiredo, Zixuan Li, Beibei Wang, Miloš Hašan and Nima Khademi Kalantari.
+https://github.com/pedrovfigueiredo/purelight/tree/d0969834eef28f1453056508ba39eaef0471a5a2/assets/luminaires/rough_flower
+See LICENSE.txt for attribution terms and third-party exceptions.
+
+In Ludus choose World → Import scene… and pick one file. Keep fixture.pbrtinc and all PLY files alongside it.
+scene-v4.pbrt follows flower_v0.5_dsd_dielectric_rough.xml with the original camera.
+with-receivers.pbrt adds a matte floor and back wall and adjusts the view. This local variant isolates illumination on nearby surfaces and has no additional light sources.
+Use the reference path tracer with sufficient transmission depth. Raster preview can appear opaque. A low sample count can miss the filament completely. The SliceSamplingLuminaire template samples analytic panels and cannot sample this mesh fixture directly.
+
+Conversion details
+All 19 source meshes are triangulated PLY with OBJ corner attributes and baked scales. Reversed boundaries use inverted winding and normals with reciprocal eta for the glass-to-air interface. Scalar IORs are preserved. Colored reflection and transmission multipliers are omitted. Frame reflectance uses a conductor RGB approximation. Six interfaces use GGX at the original alpha values (0.3, 0.6 and 0.12). Only the inner shell with alpha 0.6 declares GGX explicitly. GGX is a conversion choice for the other five. PBRT emitter handling can change the filament's diffuse response.
+The one-sided filament is 7812.5 instead of 500000 to fit the Ludus input range. Multiply raw linear output by 64 (+6 stops) to undo that scale only. This does not correct material or unit differences. Compare methods on this same conversion. No neural proxy, pretrained model or matching paper-render claim is included.

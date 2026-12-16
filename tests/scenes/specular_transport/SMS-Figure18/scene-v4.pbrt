@@ -1,0 +1,27 @@
+# Adapted for Ludus. See NOTES.txt for provenance and changes.
+LookAt 3.009096 3.606013 2.395111 2.354125082 2.977151663 1.976128284 -0.5249236945 0.7774866241 -0.3463663729
+Camera "perspective" "float fov" [39.597752]
+Film "rgb" "integer xresolution" [1080] "integer yresolution" [1080]
+WorldBegin
+Texture "wood" "spectrum" "imagemap" "string filename" ["wood.jpg"]
+AttributeBegin
+Material "dielectric" "float eta" [1.5] "float roughness" [0] "bool remaproughness" [false]
+Shape "plymesh" "string filename" ["plane_1.ply"]
+AttributeEnd
+AttributeBegin
+Material "dielectric" "float eta" [1.5] "float roughness" [0] "bool remaproughness" [false]
+Shape "plymesh" "string filename" ["plane_2.ply"]
+AttributeEnd
+AttributeBegin
+Material "diffuse" "rgb reflectance" [0.04  0.04  0.04]
+Shape "plymesh" "string filename" ["planes_border.ply"]
+AttributeEnd
+AttributeBegin
+Material "diffuse" "texture reflectance" ["wood"]
+Shape "plymesh" "string filename" ["floor.ply"]
+AttributeEnd
+AttributeBegin
+AreaLightSource "diffuse" "rgb L" [6250.0 6250.0 6250.0] "bool twosided" [false]
+Shape "plymesh" "string filename" ["light.ply"]
+AttributeEnd
+WorldEnd

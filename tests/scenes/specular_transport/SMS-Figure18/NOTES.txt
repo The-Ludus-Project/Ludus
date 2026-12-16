@@ -1,0 +1,10 @@
+Specular Manifold Sampling — Figure 18, double-refractive slab
+Tizian Zeltner, Iliyan Georgiev and Wenzel Jakob, SIGGRAPH 2020.
+https://github.com/tizian/specular-manifold-sampling/tree/1f0e40342a8760450d5aa6202ea096feaa70256a/results/Figure_18_DoubleRefraction
+See LICENSE.txt and wood-credit.md. Wood030 is from CC0 Textures.
+
+In Ludus choose World → Import scene… and select scene-v4.pbrt. Keep all adjacent PLY files and wood.jpg in place. Use the reference path tracer. Raster preview can show opaque glass. Use the imported camera and a square output. The source uses maximum depth 8.
+The two dielectric meshes have eta 1.5. The floor receives light after refraction through a flat and a displaced interface. Look around world position (0, 0, 1) on the floor. Other paths may contribute. The paper's filtered integrator and caustic path labels are absent in PBRT. Use a matched path selection for comparisons.
+
+Conversion details
+Based on slab_pt.xml at the default zero-degree light angle. All five OBJ meshes retain their triangles and corner attributes as PLY, with the wood UV scale baked in. The 1080 square camera reproduces the central crop of the original 1920 × 1080 framing using its smaller-axis FOV. A one-sided RGB area emitter replaces the constant spectrum. Its value is 6250 instead of 100000 to fit the Ludus input range. Multiply raw linear output by 16 (+4 stops) to undo that scale only. This does not correct unit, filtering or renderer differences.

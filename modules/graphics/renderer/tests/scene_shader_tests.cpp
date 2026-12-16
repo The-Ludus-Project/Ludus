@@ -152,6 +152,17 @@ TEST_CASE("Scene shader triangles resolve independent mesh slots and instance ov
     CHECK(job->Scene.Triangles[0].ShaderMaterial == 1);
     CHECK(job->Scene.Triangles[1].ShaderMaterial == 1);
 }
+TEST_CASE("Ray scenes reject cliff projection only when consuming materials", "[scene-shader][cliff]")
+{
+    SceneFixture fixture;
+    fixture.Materials[1].CliffRepeatMetres = 8;
+    core::UniquePtr<internal::ReferenceJob> job;
+    CHECK(internal::BuildMaterialGraphRayScene(fixture.Scene, fixture.Camera, BUDGET, job) ==
+          rhi::RasterStatus::Unsupported);
+    fixture.Scene.SceneData = ::ludus::content::render_graph_format::SCENE_DATA_GEOMETRY;
+    CHECK(internal::BuildMaterialGraphRayScene(fixture.Scene, fixture.Camera, BUDGET, job) == rhi::RasterStatus::Ready);
+}
+
 TEST_CASE("Display-only glow is absent from ray surfaces and emitter selection", "[scene-shader]")
 {
     SceneFixture fixture;

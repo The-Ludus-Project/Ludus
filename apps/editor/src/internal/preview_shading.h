@@ -38,10 +38,12 @@ enum class PreviewShading : foundation::uint8
     Wireframe,
     /// Opt-in opaque clear-coat raster prototype using authored lights.
     ClearCoatTrial,
+    /// Filled triangles with light edges on visible surfaces.
+    OpaqueWireframe,
 };
 /// Number of PreviewShading values, for enumeration and validation.
 inline constexpr foundation::usize PREVIEW_SHADING_COUNT =
-    static_cast<foundation::usize>(PreviewShading::ClearCoatTrial) + 1;
+    static_cast<foundation::usize>(PreviewShading::OpaqueWireframe) + 1;
 
 /// Whether the mode is a renderer debug view rather than an ordinary shading mode.
 [[nodiscard]] bool IsPreviewDebugShading(PreviewShading shading) noexcept;

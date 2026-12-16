@@ -24,3 +24,7 @@ modules/content/scene_cook/tests/fixtures/**/*.hdr binary
 modules/content/scene_cook/tests/fixtures/**/*.jpg binary
 modules/content/scene_cook/tests/fixtures/**/*.png binary
 modules/graphics/renderer/data/*.bin binary
+
+# Preserve the pinned mesh and texture bytes across checkouts.
+tests/scenes/specular_transport/**/*.ply binary
+tests/scenes/specular_transport/**/*.jpg binary

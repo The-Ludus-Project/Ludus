@@ -1920,7 +1920,31 @@ Status SceneReader::defineMaterial(Directive& inoutDirective, std::string_view t
         material.Scattering.K = {{dispersion.AbbeNumber, 0, 0}};
         material.Scattering.AlphaU = format::MIN_MATERIAL_ALPHA;
         material.Scattering.AlphaV = format::MIN_MATERIAL_ALPHA;
-        if (alpha >= static_cast<float64>(format::LUDUS_SMOOTH_INTERFACE_ALPHA))
+        // Resolve axis overrides independently. A missing axis inherits roughness, never the other axis.
+        const auto readWidth = [&](std::string_view name, float64 fallbackWidth) noexcept {
+            const Parameter* valueOrNull = findParameter(inoutDirective, name);
+            if (valueOrNull == nullptr)
+            {
+                return fallbackWidth;
+            }
+            return valueOrNull->Value.Numbers.GetSize() == 1 ? valueOrNull->Value.Numbers[0] : -1.0;
+        };
+        const float64 width = readWidth("roughness", 0.0);
+        const float64 widthU = readWidth("uroughness", width);
+        const float64 widthV = readWidth("vroughness", width);
+        const bool hasUniformWidth = widthU == widthV && widthU >= 0 && widthU <= 1;
+        bool isRemapped = true;
+        (void)findBoolean(inoutDirective, "remaproughness", isRemapped);
+        const float64 resolvedAlpha =
+            hasUniformWidth == true ? (isRemapped == true ? math::Sqrt(widthU) : widthU) : alpha;
+        if (type == "dielectric" && hasUniformWidth == true)
+        {
+            material.Scattering.AlphaU = math::Max(format::MIN_MATERIAL_ALPHA, static_cast<float32>(resolvedAlpha));
+            material.Scattering.AlphaV = material.Scattering.AlphaU;
+            material.Roughness = math::Max(static_cast<float64>(format::MIN_ROUGHNESS), math::Sqrt(resolvedAlpha));
+        }
+        else if (resolvedAlpha >= static_cast<float64>(format::LUDUS_SMOOTH_INTERFACE_ALPHA) ||
+                 hasUniformWidth == false)
         {
             material.IsApproximated = true;
             warn(codes::ROUGH_TRANSMISSION_APPROXIMATED, inoutDirective.Line, label);

@@ -47,11 +47,38 @@ def get_sampled_textures(operation):
     return ()
 
 
+def declared_word_ports(assets):
+    """Type-check inactive callbacks too, without binding or scheduling an inactive pass."""
+    declarations = {}
+    for asset in assets:
+        for configuration in asset['configurations']:
+            for node in configuration['nodes']:
+                if not node.get('shaders'):
+                    continue
+                ports = [port['id'] for port in node.get('inputs', ()) if port['type'] == 'Buffer']
+                if not ports:
+                    continue
+                outputs = {port['target'] for port in node.get('outputs', ()) if port['type'] == 'Buffer'}
+                fields = [{'field': port[0].upper() + port[1:], 'slot': index, 'record': None,
+                           'writable': port in outputs, 'word_view': True} for index, port in enumerate(ports)]
+                for shader in node.get('shaders', ()):
+                    if shader['stage'] in ('compute', 'ray_generation', 'miss', 'closest_hit'):
+                        choices = [shader['program']]
+                        for option in node.get('options', ()):
+                            if option['target'] == f"shaders.{shader['id']}.program":
+                                choices.extend(option['values'])
+                        for identity in choices:
+                            if declarations.setdefault(identity, fields) != fields:
+                                declarations[identity] = []
+    return declarations
+
+
 def requests_named_resources(program, snapshot):
     """Recognize the authored Resources parameter; retain explicit legacy manifest choices."""
     if 'graph_resources' in program:
         return program['graph_resources']
-    if program['stage'] not in ('compute', 'ray_generation') or program['output'] != 'Radiance':
+    if not ((program['stage'] in ('compute', 'ray_generation') and program['output'] == 'Radiance') or
+            (program['stage'] in ('miss', 'closest_hit') and program['output'] == 'ScenePayload')):
         return False
     source = program.get('language_source', program['source'])
     text = snapshot.load(source).decode('utf-8')
@@ -123,7 +150,7 @@ def link_persistent_structs(plans, programs, snapshot, build, closures=None, *, 
                                   f"Buffer ports map to the same shader member '{field}'. Rename one port.")
                     fields.append({'field': field, 'slot': use.get('binding_slot', use['slot']), 'record': record,
                                    'writable': is_writable,
-                                   'word_view': record is None and not uses_legacy_word_binding})
+                                   'word_view': record is None and (not is_writable or not uses_legacy_word_binding)})
             textures = operation.get('storage_textures', ())
             if textures and not is_named and pending_resources is None:
                 function = program.get('function', 'ShaderMain')
@@ -228,7 +255,7 @@ def record_view_argument(field):
         slot = field['slot']
         handle = f'GraphWritableTexture{slot}' if field['writable'] else sampled_texture_name(slot)
         return f'{record_view_name(field)}({handle})' if field.get('texture_view') else handle
-    handle = f'GraphBuffer{field["slot"]}'
+    handle = f'LudusPrivateGraphBuffer{field["slot"]}'
     if is_native_record(field['record']):
         return handle
     if field['record']:
@@ -529,7 +556,7 @@ def word_view_definitions(contracts):
     return ''.join(f"""
 struct {view}
 {{
-    private RWStructuredBuffer<uint4> Words;
+    {'' if writable else 'private '}RWStructuredBuffer<uint4> Words;
     __init(RWStructuredBuffer<uint4> words) {{ Words = words; }}
     uint GetCount() {{ uint count; uint stride; Words.GetDimensions(count, stride); return count; }}
     uint4 Load(uint index) {{ return Words[index]; }}
@@ -761,7 +788,7 @@ def lower_bindings(plan, stages, build):
     uses = operations[0].get('buffers', {}) if operations else {}
     reflected = [program['descriptor']['interface']['entries'] for (role, stage, _), program in stages.items()
                  if role == 'RayTracing' and stage == 'compute']
-    if any(entry['name'] == 'GraphBuffer0' for target in reflected for entry in target):
+    if any(entry['name'] == 'LudusPrivateGraphBuffer0' for target in reflected for entry in target):
         build.require(not uses, 'Capability', 'ray storage', 'ordered Buffer storage cannot share the structured job profile')
         return []
     records = []

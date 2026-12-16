@@ -93,7 +93,9 @@ async function importScene(page, scene = source) {
   await (await chooser).setFiles({name: 'scene.pbrt', mimeType: 'text/plain', buffer: scene});
   await page.waitForTimeout(500);
   await page.screenshot({path: resolve(output, 'import-preview.png')});
-  await click(page, 1020, 406); // Import previewed scene: actual SceneCook + MEMFS publication.
+  // Import previewed scene: actual SceneCook + MEMFS publication. Since the World Map toggle joined the World
+  // header, the header takes two rows at this window width and the import plan's buttons sit 33 px lower.
+  await click(page, 1020, 432);
 }
 async function selectShading(page, mode) {
   const rectangle = await canvas(page).boundingBox();
