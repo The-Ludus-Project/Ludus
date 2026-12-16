@@ -91,10 +91,16 @@ finite ratio.
 
 ### Estimation model
 
-The byte metrics follow the formats exactly. Cooked terrain uses `GetPageBlobBytes` per page plus one manifest
-per revision of at most 4,096 × 4,096 cells and 4,096 pages. Foliage uses 32-byte placement records, page
-records and one header per page set of at most 2,097,152 placements. Each terrain page occupies one GPU vertex
-buffer of 64 patches of 33 × 33 vertices, and all patches share one index pattern.
+Cooked terrain uses `GetPageBlobBytes` per page plus one manifest per revision of at most 4,096 × 4,096 cells
+and 4,096 pages. Each terrain page occupies one GPU vertex buffer of 64 patches of 33 × 33 vertices, and all
+patches share one index pattern.
+
+For a workload with foliage, the model counts 32-byte placement records, page records and a header, one layer
+and one species per [LUFOL page set](foliage.md#lufol-page-sets). Divide the page count by 16,384 and the
+estimated placement count by 2,097,152. Round each up and use the larger result. For example, the stress
+workload needs 16 sets for its 262,144 pages even though its placements would fit in five. This is the
+minimum implied by the two capacities. Terrain domain boundaries or uneven placement density can require
+more sets. Measure the actual products during traversal.
 
 - **Peak GPU bytes.** A resident World doubles its terrain bytes: a recook or reload keeps the published
   revision until the candidate is ready. A streamed World keeps a window of pages covering its resident radius.
