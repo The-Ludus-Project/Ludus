@@ -11028,3 +11028,44 @@ TEST_CASE("An Editor without the World Demo sample refuses World-demo Worlds and
     CHECK(view.Open(ordinary) == true);
     CHECK(HasWorldDemoSchema(view.Document()) == false);
 }
+
+TEST_CASE("The World viewport takes the document's extra width while the hierarchy keeps its default",
+          "[editor][world][layout]")
+{
+    // Before, the hierarchy grew with the document (a quarter of each extra pixel went to it), so it took a share of
+    // every extra pixel. The viewport now takes all of the extra width.
+    constexpr ludus::foundation::int32 DOCUMENT_HEIGHT = 900;
+    constexpr ludus::foundation::int32 HIERARCHY_DEFAULT_WIDTH = 260;
+    constexpr ludus::foundation::int32 WIDTH_TOLERANCE = 8;
+    QTemporaryDir directory;
+    const auto path = Fixture(directory);
+    QWidget host;
+    WorldWorkspace* view = new WorldWorkspace(&host);
+    view->SetProject(directory.path(), 1);
+    REQUIRE(view->Open(path) == true);
+    ApplyWorkspaceStyle(view);
+    host.show();
+    QWidget* hierarchyOrNull = view->findChild<QWidget*>(QStringLiteral("worldHierarchy"));
+    QWidget* viewportOrNull = view->findChild<QWidget*>(QStringLiteral("worldViewport"));
+    REQUIRE(hierarchyOrNull != nullptr);
+    REQUIRE(viewportOrNull != nullptr);
+    ludus::foundation::int32 previousViewportWidth = 0;
+    ludus::foundation::int32 previousWidth = 0;
+    for (const ludus::foundation::int32 width : {1000, 1580, 2200})
+    {
+        INFO("document width " << width);
+        host.resize(width, DOCUMENT_HEIGHT);
+        view->setGeometry(0, 0, width, DOCUMENT_HEIGHT);
+        QApplication::processEvents();
+        QTest::qWait(20);
+        INFO("hierarchy " << hierarchyOrNull->width() << ", viewport " << viewportOrNull->width());
+        CHECK(qAbs(hierarchyOrNull->width() - HIERARCHY_DEFAULT_WIDTH) <= WIDTH_TOLERANCE);
+        if (previousWidth != 0)
+        {
+            // Every extra pixel of document width goes to the viewport.
+            CHECK(qAbs((viewportOrNull->width() - previousViewportWidth) - (width - previousWidth)) <= WIDTH_TOLERANCE);
+        }
+        previousViewportWidth = viewportOrNull->width();
+        previousWidth = width;
+    }
+}

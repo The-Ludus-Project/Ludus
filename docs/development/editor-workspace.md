@@ -548,7 +548,7 @@ ludus project create /path/to/new-game --name MyGame --tools /path/to/Ludus
 
 ## Workspace layout
 
-![Calm default editor layout at 1920×1080: Project Explorer on the left, documents in the centre, Properties on the right, diagnostics closed](images/editor-workspace-vs-1920.png)
+![Editor layout at 1920×1080 before the viewport-first default: Project Explorer on the left, documents in the centre, Properties on the right, diagnostics closed](images/editor-workspace-vs-1920.png)
 
 The layout follows Visual Studio, built on Qt Widgets' own docking:
 
@@ -581,27 +581,37 @@ The layout follows Visual Studio, built on Qt Widgets' own docking:
   saved-source policy; compilation progress remains in the status-bar activity
   chip. The Render Graph toolbar stays visible while package code is shown in
   either group, so moving between code and viewport keeps the document area stable.
-- **Tool windows** dock around the documents. The calm default keeps the documents
-  as large as the window allows: Project Explorer (tabbed with Content and Render
-  Preview) is on the left, Properties (tabbed with Live Inspector, and Ray Paths
-  when a capture starts) is on the right, and the diagnostics group below the
-  documents starts **closed**: Error List tabbed with Search, References,
-  Output, Timing and Profiling. Each opens when there is something to show: new
-  errors or warnings reveal the Error List, Find in Files reveals Search, Find
-  References in a shader reveals References, a build reveals Output, the first
-  Play session of an editor run reveals Timing. Drag a title bar to
+- **Tool windows** dock around the documents. The viewport-first default keeps the
+  documents, and so the World viewport, as large as the window allows: nothing
+  docks on the left, where the World keeps its own entity hierarchy; Properties
+  (tabbed with Live Inspector, and Ray Paths when a capture starts) runs the full
+  height on the right; and one **bottom panel** under the documents holds the
+  project resources (Project Explorer, Content and Render Preview) with the
+  diagnostics (Error List, Search, References, Output, Timing and Profiling).
+  The diagnostics start **closed** and each opens when there is something to
+  show: new errors or warnings reveal the Error List, Find in Files reveals
+  Search, Find References in a shader reveals References, a build reveals
+  Output, the first Play session of an editor run reveals Timing. The project
+  resources start open only in a window at least 1300 px tall, where the viewport
+  still keeps about half of the window beside them; a shorter window starts with
+  the bottom panel collapsed. **View → Bottom Panel** (Ctrl+J; Command+J on
+  macOS), or the panel button at the right of the status bar, collapses the open
+  bottom tool windows and brings back the same tabs with the same one in front;
+  when it collapsed none, it opens the project resources. Drag a title bar to
   move, tab or float a tool window. **View** shows and focuses one (Project
   Explorer Ctrl+Alt+L, Properties F4, Error List Ctrl+Alt+E, Output Ctrl+Alt+O,
   Render Preview). The **Window** menu lists every tool window with a check mark
   to show or hide it.
 - **Window → Reset Window Layout** restores the default documents-first
-  arrangement, all toolbars and the calm tool-window arrangement above, sized for
-  the current window (the outliner takes about a seventh of the width and
-  Properties a fifth). A bottom group that is closed opens at about a quarter of
-  the height, enough for several Error List rows. If problems are already listed,
-  Reset opens the Error List. Reset never changes drafts, saved files or a Play
-  session. The saved layout carries a version; an older one (before the calm
-  default) resets once to these defaults.
+  arrangement, all toolbars and the tool-window arrangement above, sized for
+  the current window (Properties takes about a fifth of the width, 260 to 360 px;
+  the World's hierarchy keeps 260 px and the viewport takes the rest). The
+  project resources open at about a fifth of the height; a diagnostics tab
+  opened into a closed panel opens it at about a quarter, enough for several
+  Error List rows. If problems are already listed, Reset opens the Error List.
+  Reset never changes drafts, saved files or a Play session. A saved layout is
+  always restored as it was left: the viewport-first default kept layout version
+  7, so it applies only to a new workspace or to Reset Window Layout.
 - **View → Focus Viewport** (Shift+Alt+Enter; Shift+Option+Return on macOS)
   hides every tool window, the toolbars and the setup notice. When a render graph
   is active, it focuses that graph and hides its navigation, source tree and
@@ -6097,8 +6107,8 @@ Text that does not fit is cut where it costs the least, and never silently:
   like the sorted list ("SliceSamplingCo…"). Group rows and the project row
   follow the same rule. The tooltip and the search use the whole relative path;
   a row that is cut starts its tooltip with the whole name.
-  The Project Explorer opens at 18% of the window's width (19% from 1400 px wide; 220
-  to 360 px), so a 1470 px MacBook Air window gives it about 280 px.
+  The Project Explorer opens in the bottom panel under the documents, so it gets
+  their width.
 - **Filter chips** (Content) keep their order; the chips the dock's width cannot
   hold move into a **More** menu at the end of the row, which reads as on while a
   filter it holds is on. The row of actions under the list stays one line so the

@@ -220,6 +220,8 @@ constexpr foundation::float64 SCENE_SCALE_MINIMUM = 0.000001;
 constexpr foundation::int32 ENTITY_LIST_MINIMUM_HEIGHT = 96;
 /// Narrowest the entity column may be dragged, in logical pixels.
 constexpr foundation::int32 HIERARCHY_MINIMUM_WIDTH = 130;
+/// The entity hierarchy's default width. It does not grow with the document: a wider window widens the viewport.
+constexpr foundation::int32 HIERARCHY_DEFAULT_WIDTH = 260;
 constexpr foundation::int32 ENTITY_SECTION_STRETCH = 0;
 constexpr foundation::int32 WORLD_LISTS_SECTION_STRETCH = 1;
 /// Smallest pane for a tab that does not fit its rows (Environment, Scatter): tab bar and a short form.
@@ -1416,11 +1418,12 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     Inspector_->setSizeConstraint(QLayout::SetMinimumSize);
     inspectorLayout->addWidget(fields, 1);
     scroll->setWidget(inspector);
-    split->setStretchFactor(0, 1);
+    // The viewport takes the document's extra width; the hierarchy keeps its default until the user drags the divider.
+    split->setStretchFactor(0, 0);
     split->setStretchFactor(1, 3);
     split->setStretchFactor(2, 3);
     split->setStretchFactor(3, 1);
-    split->setSizes({240, 520, 520, 300});
+    split->setSizes({HIERARCHY_DEFAULT_WIDTH, 520, 520, 300});
     // Every form in the inspector shares one label column, so Transform, Light and Material line up.
     mLabelColumn = new InspectorLabelColumn(*fields);
     mLabelColumn->SetViewport(*scroll->viewport());

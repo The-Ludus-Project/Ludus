@@ -215,13 +215,24 @@ private:
     void chooseKeymapOnFirstUse();
     /// Give each tool window tab its dock's icon. Qt names the tabs but does not set their icons.
     void syncDockTabIcons();
-    /// Size the default arrangement for this window: side column width, Project Explorer and
-    /// Properties split, and the bottom group (closed on short windows).
+    /// Size the default arrangement for this window: the Properties width and the bottom resources group (collapsed
+    /// on short windows); the diagnostics stay closed until they have something to show.
     void applyDefaultDockSizes();
     /// Default height of the bottom tool-window group for the current window height.
     [[nodiscard]] foundation::int32 getDefaultBottomDockHeight() const;
+    /// Default height of the bottom group when it opens with the project resources rather than diagnostics.
+    [[nodiscard]] foundation::int32 getDefaultResourcesDockHeight() const;
     /// Every tool window, in the default arrangement's order.
     [[nodiscard]] QList<QDockWidget*> getToolWindows() const;
+    /// The tool windows the default arrangement tabs together under the documents, resources first.
+    [[nodiscard]] QList<QDockWidget*> getBottomToolWindows() const;
+    /// True while any docked (not floating) tool window in the bottom dock area is open.
+    [[nodiscard]] bool isBottomPanelVisible() const;
+    /// View > Bottom Panel: hide every open bottom tool window, or bring back the ones it hid (the project resources
+    /// when it hid none). Floating and side tool windows are left alone.
+    void setBottomPanelVisible(bool isVisible);
+    /// Check View > Bottom Panel while the bottom dock area shows a tool window.
+    void syncBottomPanelAction();
     /// Focus Viewport: hide tool windows, toolbars and World chrome, or restore the exact
     /// arrangement captured on entry (dock state and the previously active document).
     void setViewportFocused(bool isFocused);
@@ -438,6 +449,9 @@ private:
     QAction* mProjectSettingsAction;
     QAction* mResetLayoutAction;
     QAction* mFocusViewportAction;
+    QAction* mBottomPanelAction;
+    /// Bottom tool windows View > Bottom Panel hid, the one that was in front last; empty when it hid none.
+    QList<QDockWidget*> mHiddenBottomToolWindows;
     QAction* mCodeViewportAction;
     /// Main-window state captured when Focus Viewport started; empty otherwise.
     QByteArray mFocusRestoreState;

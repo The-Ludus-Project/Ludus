@@ -181,19 +181,37 @@ void Settle()
     QApplication::processEvents();
 }
 
+/// Height from which the default opens the project resources in the bottom group (main_window_layout.cpp).
+constexpr int32 TALL_WINDOW_PIXELS = 1300;
+
+/// True for the tool windows the default shows in the bottom group: the project resources.
+bool IsProjectResource(const QString& name)
+{
+    return name == QStringLiteral("projectExplorerDock") || name == QStringLiteral("contentDock") ||
+           name == QStringLiteral("renderPreviewDock");
+}
+
 void CheckDefaultToolWindows(const MainWindow& window)
 {
     CHECK(window.centralWidget() == &Well(window));
-    // The calm default closes the bottom group at any height; View reopens it at the default height.
+    // The viewport-first default: Properties open on the right, nothing on the left, and one bottom group whose
+    // diagnostics stay closed until needed. Its project resources are open only in a tall window.
+    const bool isTallWindow = window.height() >= TALL_WINDOW_PIXELS;
     for (const QString& name : GetToolWindows())
     {
         INFO(name.toStdString());
         const bool isBottom = window.dockWidgetArea(Dock(window, name)) == Qt::BottomDockWidgetArea;
-        CHECK(Dock(window, name)->isHidden() == isBottom);
+        const bool isOpenResource = IsProjectResource(name) == true && isTallWindow == true;
+        CHECK(Dock(window, name)->isHidden() == (isBottom == true && isOpenResource == false));
         CHECK(Dock(window, name)->isFloating() == false);
+        CHECK(window.dockWidgetArea(Dock(window, name)) != Qt::LeftDockWidgetArea);
     }
-    for (const QString& command :
-         {QStringLiteral("view.output"), QStringLiteral("view.timing"), QStringLiteral("view.errorList")})
+    for (const QString& command : {QStringLiteral("view.output"),
+                                   QStringLiteral("view.timing"),
+                                   QStringLiteral("view.errorList"),
+                                   QStringLiteral("view.renderPreview"),
+                                   QStringLiteral("view.content"),
+                                   QStringLiteral("view.projectExplorer")})
     {
         Action(window, command)->trigger();
     }
@@ -201,13 +219,14 @@ void CheckDefaultToolWindows(const MainWindow& window)
     QDockWidget* explorer = Dock(window, QStringLiteral("projectExplorerDock"));
     QDockWidget* properties = Dock(window, QStringLiteral("propertiesDock"));
     QDockWidget* errors = Dock(window, QStringLiteral("errorListDock"));
-    // Project Explorer on the left, Properties on the right: the documents sit between them.
-    CHECK(window.dockWidgetArea(explorer) == Qt::LeftDockWidgetArea);
+    // Properties on the right; the project resources and the diagnostics share one group under the documents.
+    CHECK(window.dockWidgetArea(explorer) == Qt::BottomDockWidgetArea);
     CHECK(window.dockWidgetArea(properties) == Qt::RightDockWidgetArea);
     CHECK(window.dockWidgetArea(errors) == Qt::BottomDockWidgetArea);
     CHECK(window.tabifiedDockWidgets(explorer).contains(properties) == false);
     CHECK(window.tabifiedDockWidgets(explorer).contains(Dock(window, QStringLiteral("contentDock"))) == true);
     CHECK(window.tabifiedDockWidgets(explorer).contains(Dock(window, QStringLiteral("renderPreviewDock"))) == true);
+    CHECK(window.tabifiedDockWidgets(explorer).contains(errors) == true);
     CHECK(window.tabifiedDockWidgets(properties).contains(Dock(window, QStringLiteral("liveInspectorDock"))) == true);
     CHECK(window.tabifiedDockWidgets(errors).contains(Dock(window, QStringLiteral("outputDock"))) == true);
     CHECK(window.tabifiedDockWidgets(errors).contains(Dock(window, QStringLiteral("timingDock"))) == true);
@@ -361,7 +380,8 @@ TEST_CASE("Shell puts documents in the centre and tool windows around them", "[e
         // Documents get most of the window; the two side tool windows keep useful default sizes.
         CHECK(well.width() * 100 >= window.width() * 60);
         CHECK(well.height() * 100 >= window.height() * 55);
-        CHECK(Dock(window, QStringLiteral("projectExplorerDock"))->width() >= 200);
+        // The bottom group runs under the documents, so the explorer gets their width rather than a side column.
+        CHECK(Dock(window, QStringLiteral("projectExplorerDock"))->width() * 100 >= well.width() * 90);
         CHECK(Dock(window, QStringLiteral("propertiesDock"))->width() >= 240);
         // Properties never becomes narrower than the inspector can lay out without clipping.
         CHECK(window.findChild<QStackedWidget*>(QStringLiteral("propertiesStack"))->minimumWidth() ==
@@ -462,9 +482,21 @@ TEST_CASE("Tool window tabs keep their icons and drop their text when the dock i
     window.show();
     Settle();
     QDockWidget* explorer = Dock(window, QStringLiteral("projectExplorerDock"));
+    QDockWidget* content = Dock(window, QStringLiteral("contentDock"));
+    QDockWidget* preview = Dock(window, QStringLiteral("renderPreviewDock"));
     REQUIRE(explorer->windowIcon().isNull() == false);
-    REQUIRE(Dock(window, QStringLiteral("contentDock"))->windowIcon().isNull() == false);
-    REQUIRE(Dock(window, QStringLiteral("renderPreviewDock"))->windowIcon().isNull() == false);
+    REQUIRE(content->windowIcon().isNull() == false);
+    REQUIRE(preview->windowIcon().isNull() == false);
+    // A side column the user can narrow: the three resource tool windows tabbed together on the left.
+    window.addDockWidget(Qt::LeftDockWidgetArea, explorer);
+    window.tabifyDockWidget(explorer, content);
+    window.tabifyDockWidget(explorer, preview);
+    for (QDockWidget* dock : {explorer, content, preview})
+    {
+        dock->show();
+    }
+    explorer->raise();
+    Settle();
     QTabBar* tabBarOrNull = nullptr;
     for (QTabBar* candidate : window.findChildren<QTabBar*>())
     {
@@ -2280,4 +2312,218 @@ TEST_CASE("Help opens Report a Problem before a project is loaded", "[editor][sh
     });
     actionOrNull->trigger();
     CHECK(wasOpened);
+}
+
+namespace
+{
+/// The World viewport's share of a window at a common logical size, in percent, under the default layout.
+struct ViewportShareSample final
+{
+    QSize WindowSize;
+    int32 MinimumPercent;
+    bool IsResourcesOpen;
+};
+constexpr int32 PERCENT = 100;
+// Measured on the offscreen Fusion style, before (Project Explorer docked left) and after the viewport-first default:
+// 1280 x 720 30.5% -> 42.8%, 1440 x 900 32.3% -> 49.5%, 1920 x 1080 34.2% -> 55.8%, 2560 x 1440 41.9% -> 52.6% with
+// the project resources open. The minimums leave room for other platform styles' toolbar and tab heights.
+constexpr int32 SMALL_WINDOW_VIEWPORT_PERCENT = 40;
+constexpr int32 MEDIUM_WINDOW_VIEWPORT_PERCENT = 45;
+constexpr int32 LARGE_WINDOW_VIEWPORT_PERCENT = 50;
+/// Width the restored Project Explorer had in the earlier arrangement; restoring may round it by a few pixels.
+constexpr int32 SAVED_EXPLORER_WIDTH = 300;
+constexpr int32 RESTORED_WIDTH_TOLERANCE = 8;
+
+/// A shell hosted in a plain widget, so a runner's small display does not clamp the requested logical size.
+struct HostedShell final
+{
+    QTemporaryDir Directory;
+    QTemporaryDir Settings;
+    QWidget Host;
+    EditorController Controller{ToolingPaths{}, nullptr, QDir(Settings.path()).filePath(QStringLiteral("recent.json"))};
+    MainWindow Window{&Controller, nullptr, QDir(Settings.path()).filePath(QStringLiteral("workspace.json"))};
+};
+} // namespace
+
+TEST_CASE("The default layout gives the World viewport most of the window at common sizes",
+          "[editor][layout][shell][world]")
+{
+    const QList<ViewportShareSample> samples{
+        {QSize(1280, 720), SMALL_WINDOW_VIEWPORT_PERCENT, false},
+        {QSize(1440, 900), MEDIUM_WINDOW_VIEWPORT_PERCENT, false},
+        {QSize(1920, 1080), LARGE_WINDOW_VIEWPORT_PERCENT, false},
+        {QSize(2560, 1440), LARGE_WINDOW_VIEWPORT_PERCENT, true},
+    };
+    for (const ViewportShareSample& sample : samples)
+    {
+        INFO("window " << sample.WindowSize.width() << "x" << sample.WindowSize.height());
+        HostedShell shell;
+        MainWindow& window = shell.Window;
+        window.setParent(&shell.Host, Qt::Widget);
+        shell.Host.show();
+        window.resize(sample.WindowSize);
+        window.show();
+        shell.Controller.OpenProject(WriteProject(shell.Directory));
+        REQUIRE(shell.Controller.State().Document == DocumentState::ProjectLoaded);
+        Settle();
+        Action(window, QStringLiteral("resetWorkspaceLayout"))->trigger();
+        Settle();
+        REQUIRE(window.size() == sample.WindowSize);
+        WorldWorkspace* world = window.findChild<WorldWorkspace*>();
+        REQUIRE(world != nullptr);
+        const QString root = QFileInfo(shell.Directory.path()).canonicalFilePath();
+        REQUIRE(world->Create(root + QStringLiteral("/share.world.json")) == true);
+        REQUIRE(Well(window).OpenDocument(world) == true);
+        Settle();
+        QWidget* viewport = world->findChild<QWidget*>(QStringLiteral("worldViewport"));
+        REQUIRE(viewport != nullptr);
+        REQUIRE(viewport->isVisible() == true);
+        const ludus::foundation::int64 viewportArea =
+            static_cast<ludus::foundation::int64>(viewport->width()) * viewport->height();
+        const ludus::foundation::int64 windowArea =
+            static_cast<ludus::foundation::int64>(window.width()) * window.height();
+        INFO("viewport " << viewport->width() << "x" << viewport->height() << ", "
+                         << viewportArea * PERCENT / windowArea << "%");
+        CHECK(viewportArea * PERCENT >= windowArea * sample.MinimumPercent);
+        // Nothing docks beside the World's own hierarchy, so the viewport starts right after it.
+        for (const QString& name : GetToolWindows())
+        {
+            INFO(name.toStdString());
+            CHECK(window.dockWidgetArea(Dock(window, name)) != Qt::LeftDockWidgetArea);
+        }
+        // Only a tall window opens the project resources under the documents; the command says whether they show.
+        CHECK(Dock(window, QStringLiteral("projectExplorerDock"))->isHidden() == (sample.IsResourcesOpen == false));
+        CHECK(Action(window, QStringLiteral("view.bottomPanel"))->isChecked() == sample.IsResourcesOpen);
+        Capture(window, QStringLiteral("viewport-share-%1").arg(sample.WindowSize.width()));
+    }
+}
+
+TEST_CASE("A saved layout is restored as the user left it rather than replaced by the new default",
+          "[editor][layout][shell]")
+{
+    QTemporaryDir directory;
+    QTemporaryDir settings;
+    const QString preferences = QDir(settings.path()).filePath(QStringLiteral("workspace.json"));
+    const QString descriptor = WriteProject(directory);
+    {
+        EditorController controller(ToolingPaths{},
+                                    nullptr,
+                                    QDir(settings.path()).filePath(QStringLiteral("recent.json")));
+        MainWindow window(&controller, nullptr, preferences);
+        window.show();
+        controller.OpenProject(descriptor);
+        Settle();
+        // The arrangement an earlier editor saved: Project Explorer, with Content, in a column on the left.
+        QDockWidget* explorer = Dock(window, QStringLiteral("projectExplorerDock"));
+        QDockWidget* content = Dock(window, QStringLiteral("contentDock"));
+        window.addDockWidget(Qt::LeftDockWidgetArea, explorer);
+        window.tabifyDockWidget(explorer, content);
+        explorer->show();
+        content->show();
+        explorer->raise();
+        window.resizeDocks({explorer}, {SAVED_EXPLORER_WIDTH}, Qt::Horizontal);
+        Settle();
+        CloseWindow(window);
+    }
+    const QByteArray saved = ReadBytes(preferences);
+    {
+        EditorController controller(ToolingPaths{},
+                                    nullptr,
+                                    QDir(settings.path()).filePath(QStringLiteral("recent.json")));
+        MainWindow window(&controller, nullptr, preferences);
+        window.show();
+        controller.OpenProject(descriptor);
+        Settle();
+        QDockWidget* explorer = Dock(window, QStringLiteral("projectExplorerDock"));
+        CHECK(window.dockWidgetArea(explorer) == Qt::LeftDockWidgetArea);
+        CHECK(explorer->isHidden() == false);
+        CHECK(qAbs(explorer->width() - SAVED_EXPLORER_WIDTH) <= RESTORED_WIDTH_TOLERANCE);
+        CHECK(window.tabifiedDockWidgets(explorer).contains(Dock(window, QStringLiteral("contentDock"))) == true);
+        // Opening the editor neither rewrites nor discards the saved layout.
+        CHECK(ReadBytes(preferences) == saved);
+        // Reset Window Layout is the explicit way to take the viewport-first default.
+        Action(window, QStringLiteral("resetWorkspaceLayout"))->trigger();
+        Settle();
+        CHECK(window.dockWidgetArea(explorer) == Qt::BottomDockWidgetArea);
+        CloseWindow(window);
+    }
+}
+
+TEST_CASE("View Bottom Panel collapses the bottom tool windows and brings back the same tabs",
+          "[editor][layout][shell]")
+{
+    QTemporaryDir directory;
+    QTemporaryDir settings;
+    EditorController controller(ToolingPaths{}, nullptr, QDir(settings.path()).filePath(QStringLiteral("recent.json")));
+    MainWindow window(&controller, nullptr, QDir(settings.path()).filePath(QStringLiteral("workspace.json")));
+    window.resize(1600, 1100);
+    window.show();
+    controller.OpenProject(WriteProject(directory));
+    Settle();
+    Action(window, QStringLiteral("resetWorkspaceLayout"))->trigger();
+    Settle();
+    QAction* toggle = Action(window, QStringLiteral("view.bottomPanel"));
+    CHECK(toggle->isCheckable() == true);
+    CHECK(toggle->shortcut() == QKeySequence(QStringLiteral("Ctrl+J")));
+    // The same command sits in the status bar, so the collapsed panel is one click away.
+    QToolButton* button = window.findChild<QToolButton*>(QStringLiteral("bottomPanelToggle"));
+    REQUIRE(button != nullptr);
+    CHECK(button->defaultAction() == toggle);
+    CHECK(button->isVisible() == true);
+    QDockWidget* explorer = Dock(window, QStringLiteral("projectExplorerDock"));
+    QDockWidget* content = Dock(window, QStringLiteral("contentDock"));
+    QDockWidget* output = Dock(window, QStringLiteral("outputDock"));
+    QDockWidget* properties = Dock(window, QStringLiteral("propertiesDock"));
+    // This window is not tall enough to start with the bottom group open.
+    CHECK(explorer->isHidden() == true);
+    CHECK(toggle->isChecked() == false);
+
+    // Nothing was collapsed by the command, so it opens the project resources with Project Explorer in front.
+    toggle->trigger();
+    Settle();
+    CHECK(explorer->isHidden() == false);
+    CHECK(content->isHidden() == false);
+    CHECK(explorer->visibleRegion().isEmpty() == false);
+    CHECK(toggle->isChecked() == true);
+
+    // Output joins the group and Content is in front when the panel collapses.
+    Action(window, QStringLiteral("view.output"))->trigger();
+    content->raise();
+    Settle();
+    toggle->trigger();
+    Settle();
+    for (const QString& name : GetToolWindows())
+    {
+        INFO(name.toStdString());
+        if (window.dockWidgetArea(Dock(window, name)) == Qt::BottomDockWidgetArea)
+        {
+            CHECK(Dock(window, name)->isHidden() == true);
+        }
+    }
+    CHECK(properties->isHidden() == false);
+    CHECK(toggle->isChecked() == false);
+
+    // Opening it again brings back the same tabs, with the same one in front.
+    toggle->trigger();
+    Settle();
+    for (QDockWidget* dock : {explorer, content, output})
+    {
+        INFO(dock->objectName().toStdString());
+        CHECK(dock->isHidden() == false);
+    }
+    CHECK(content->visibleRegion().isEmpty() == false);
+    CHECK(toggle->isChecked() == true);
+
+    // Closing the bottom tool windows from their title bars unchecks the command too.
+    for (QDockWidget* dock : {explorer, content, output, Dock(window, QStringLiteral("renderPreviewDock"))})
+    {
+        dock->close();
+    }
+    Settle();
+    CHECK(toggle->isChecked() == false);
+    // A floating tool window is not part of the bottom panel.
+    output->setFloating(true);
+    output->show();
+    Settle();
+    CHECK(toggle->isChecked() == false);
 }
