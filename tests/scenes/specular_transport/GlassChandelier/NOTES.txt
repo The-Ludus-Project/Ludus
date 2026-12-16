@@ -1,0 +1,33 @@
+Glass Chandelier in a Cornell box
+
+Thanks to Yaoyi Bai, Rendering Resources (2025), for making the Mitsuba scenes available for use and requesting citation.
+https://github.com/VElysianP/mitsuba_scenes/tree/6665a094e38eb2ba46765ee7b0bde8e39ab728cd/glassChandelier_livingroom
+Junqiu Zhu et al., Neural Complex Luminaires: Representation and Rendering,
+ACM Transactions on Graphics 40(4), SIGGRAPH 2021. https://doi.org/10.1145/3450626.3459798
+The upstream README invites use and gives no separate standard licence for these assets.
+The converted meshes retain their upstream attribution and are separate from the engine licence.
+
+In World → Import scene… select scene-v4.pbrt for the glass fixture or direct.pbrt
+for a Ludus control with just the glass removed. Keep all adjacent files together.
+The control isolates direct lighting and occlusion by the gold frame. Use the
+reference path tracer for transmission. The opaque raster viewport shows the
+glass as a dark silhouette and can overestimate illumination behind it.
+
+The source is cbox_glassChandelier.xml, not the furnished living-room view.
+The five room quads use the four referenced vertices of each cbox OBJ.
+Positions are in metres. A common upward shift puts the floor at Y = 0.
+The original 60 degree horizontal field of view becomes 46.82645 degrees
+vertically at 4:3. Match the camera, aspect, path depth and exposure for comparisons.
+
+The source emitter OBJ contains twelve disconnected bulbs in one area light.
+All 6,528 triangles use the authored one-sided RGB radiance (382.5, 370.5, 345).
+Their winding is aligned to the source normals. The three Mitsuba serialized
+meshes retain positions and triangles. Conversion aligns faces to the shading
+normals, fills missing zero normals from incident faces and omits unused UVs.
+The gold conductor and spectral walls use RGB approximations. Ludus uses GGX
+with the source widths 0.1 for metal and 0.3 for glass, and glass IOR 1.35.
+The source uses Mitsuba's default rough distributions and photon mapping.
+No proxy, extra light, environment or radiance rescaling is used.
+
+Compare estimators on the same variant. The analytic SliceSamplingLuminaire
+template needs a mesh-emitter sampling implementation to target these bulbs.
