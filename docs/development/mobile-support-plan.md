@@ -38,7 +38,7 @@ Development installation can proceed independently of M6 store distribution.
 
 | Work | First proof |
 | --- | --- |
-| [#3610 Cook the World and graph](https://github.com/The-Ludus-Project/Ludus/issues/3610) | A moved package retains the camera, applied World and target shaders with no source checkout. |
+| [#3610 Cook the World and graph](https://github.com/The-Ludus-Project/Ludus/issues/3610) | A moved package retains the camera, applied World and target shaders with no source checkout. See [Prepare a device demo package](../architecture/playable-world-workflow.md#prepare-a-device-demo-package). |
 | [#3611 Deploy to a selected iPad](https://github.com/The-Ludus-Project/Ludus/issues/3611) | Sign, install and launch the existing fixture on one chosen device. Test this in parallel with the cook. |
 | [#3612 Run the graph on iPad Metal](https://github.com/The-Ludus-Project/Ludus/issues/3612) | Load the cooked package, draw with the authored shader and navigate using touch. |
 | [#3613 Integrate the Editor action](https://github.com/The-Ludus-Project/Ludus/issues/3613) | Combine the player and deployment job and complete the offline journey below. |
