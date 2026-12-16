@@ -7,7 +7,7 @@
     {"system": "Emscripten", "architectures": ["wasm32"], "compiler_major": 22, "admission": "qualification"},
     {"system": "Windows", "architectures": ["x86_64"], "compiler": "MSVC", "compiler_version": "19.44", "admission": "qualification"},
     {"system": "Windows", "architectures": ["arm64"], "compiler_major": 23, "admission": "pending-engine-backend"},
-    {"system": "Android", "architectures": ["arm64"], "compiler_major": 23, "admission": "pending-engine-backend"},
-    {"system": "iOS", "architectures": ["arm64"], "compiler_major": 23, "admission": "pending-engine-backend"}
+    {"system": "Android", "architectures": ["arm64"], "compiler_major": 23, "admission": "qualification"},
+    {"system": "iOS", "architectures": ["arm64"], "compiler_major": 23, "admission": "qualification"}
   ]
 }

@@ -27,6 +27,8 @@ class EvidenceTests(unittest.TestCase):
         record = inspect_output(self.output)
         self.assertEqual(record['system'], 'Linux')
         self.assertEqual(record['allocation_points']['debug'], 3)
+        ios = self.output.replace('os=Linux', 'os=iOS').replace('arch=x86_64', 'arch=arm64')
+        self.assertEqual(inspect_output(ios)['system'], 'iOS')
         wasm = self.output.replace('os=Linux arch=x86_64 pointer_bits=64', 'os=Emscripten arch=wasm32 pointer_bits=32')
         self.assertEqual(inspect_output(wasm)['pointer_bits'], 32)
 
