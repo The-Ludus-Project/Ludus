@@ -366,9 +366,15 @@ checks, not instructions or elapsed time. Native services are not preemptible an
 must provide their own bounded work. Debug stops retain the same invocation budget.
 These constraints must inform project budgets and S7 measurements.
 
-To finish S6, implement the Windows arm64 engine backend; package Behavior in the
-mobile SDKs and run the installed player and debugger on iOS and Android; add
-mobile sanitizer runs; run the suite on physical Windows x86_64 and Linux hardware;
-and qualify Gecko on a physical device. Review allocator,
-resource and platform-specific ABI/toolchain paths on each new target before
-changing admission. No six-platform completion claim is made by this slice.
+The remaining qualification work is tracked separately:
+
+| Gap | Issue |
+| --- | --- |
+| Windows arm64 engine backend and interpreter profile | [#3631](https://github.com/The-Ludus-Project/Ludus/issues/3631) |
+| Behavior in the iOS and Android SDKs, with the installed player and debugger on devices | [#3632](https://github.com/The-Ludus-Project/Ludus/issues/3632) |
+| Sanitized provider runs on iOS and Android | [#3633](https://github.com/The-Ludus-Project/Ludus/issues/3633) |
+| Physical Windows x86_64 and Linux hardware runs | [#3634](https://github.com/The-Ludus-Project/Ludus/issues/3634) |
+| Gecko on a physical device | [#3635](https://github.com/The-Ludus-Project/Ludus/issues/3635) |
+
+Review allocator, resource and platform-specific ABI/toolchain paths on each new
+target before changing admission. No six-platform completion claim is made by this slice.
