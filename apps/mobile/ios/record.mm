@@ -29,6 +29,29 @@ NSString* const RECORD_NAME = @"ludus-m1.log";
 #endif
 NSUInteger gRemainingBytes = MAX_RECORD_BYTES;
 
+// Play on Device correlation (scripts/python/mobile_deploy.py): the deployment job
+// stamps the staged bundle with a build digest and passes a per-launch nonce.
+// Both are lowercase hexadecimal; anything else is recorded as "none".
+NSString* const DEPLOYMENT_BUILD_KEY = @"LudusDeploymentBuild";
+NSString* const DEPLOYMENT_LAUNCH_VARIABLE = @"LUDUS_DEPLOY_LAUNCH";
+constexpr NSUInteger MAX_DEPLOYMENT_TOKEN_CHARACTERS = 64;
+
+NSString* ReadDeploymentToken(id valueOrNull) noexcept
+{
+    if (valueOrNull == nil || [valueOrNull isKindOfClass:NSString.class] == NO)
+    {
+        return @"none";
+    }
+    NSString* value = (NSString*)valueOrNull;
+    NSCharacterSet* hexadecimal = [NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"];
+    if (value.length == 0 || value.length > MAX_DEPLOYMENT_TOKEN_CHARACTERS ||
+        [value rangeOfCharacterFromSet:hexadecimal.invertedSet].location != NSNotFound)
+    {
+        return @"none";
+    }
+    return value;
+}
+
 void WriteRecord(NSString* line) noexcept
 {
     os_log(OS_LOG_DEFAULT, "%{public}s", line.UTF8String);
@@ -134,5 +157,12 @@ void ReportShell() noexcept
             : open(record.fileSystemRepresentation, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, S_IRUSR | S_IWUSR);
     gRemainingBytes = MAX_RECORD_BYTES;
     ReportEvent({"shell", {}});
+    WriteRecord([NSString
+        stringWithFormat:@"LudusDeploy event=launch pid=%d ms=%llu build=%@ launch=%@ revision=%s\n",
+                         getpid(),
+                         ReadWallMilliseconds(),
+                         ReadDeploymentToken(NSBundle.mainBundle.infoDictionary[DEPLOYMENT_BUILD_KEY]),
+                         ReadDeploymentToken(NSProcessInfo.processInfo.environment[DEPLOYMENT_LAUNCH_VARIABLE]),
+                         foundation::git_revision().data()]);
 }
 } // namespace ludus::mobile

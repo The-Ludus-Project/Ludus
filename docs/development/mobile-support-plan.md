@@ -39,7 +39,7 @@ Development installation can proceed independently of M6 store distribution.
 | Work | First proof |
 | --- | --- |
 | [#3610 Cook the World and graph](https://github.com/The-Ludus-Project/Ludus/issues/3610) | A moved package retains the camera, applied World and target shaders with no source checkout. |
-| [#3611 Deploy to a selected iPad](https://github.com/The-Ludus-Project/Ludus/issues/3611) | Sign, install and launch the existing fixture on one chosen device. Test this in parallel with the cook. |
+| [#3611 Deploy to a selected iPad](https://github.com/The-Ludus-Project/Ludus/issues/3611) | Sign, install and launch the existing fixture on one chosen device. Test this in parallel with the cook. See [Deploy to a selected device](#deploy-to-a-selected-device). |
 | [#3612 Run the graph on iPad Metal](https://github.com/The-Ludus-Project/Ludus/issues/3612) | Load the cooked package, draw with the authored shader and navigate using touch. |
 | [#3613 Integrate the Editor action](https://github.com/The-Ludus-Project/Ludus/issues/3613) | Combine the player and deployment job and complete the offline journey below. |
 | [#3614 Qualify iPhone](https://github.com/The-Ludus-Project/Ludus/issues/3614) | Select the phone with both Apple devices attached. Check safe areas and touch at phone size. |
@@ -66,6 +66,105 @@ Development installation can proceed independently of M6 store distribution.
 Record the device, OS, graphics driver where available, package identity and
 results for each run. Update the [GPU coverage ledger](gpu-coverage-ledger.md)
 per backend and capability. Repeat on each target before claiming support.
+
+### Deploy to a selected device
+
+`./scripts/mobile-deploy` is the deployment job that the Editor's
+**Play on Device** action and the command line share
+(`scripts/python/mobile_deploy.py`). It currently deploys a built `.app` to one
+physical iPhone or iPad. Until the [graph player](https://github.com/The-Ludus-Project/Ludus/issues/3612)
+exists, deploy the [M1/M2 fixture](#build-and-run-the-m1-smoke-host).
+
+Prepare Xcode with `./init.sh --with-ios`, sign in to your team in Xcode and
+download a development profile that includes the device. Keep the profile
+outside the repository. Then list the paired devices.
+
+```bash
+./scripts/mobile-deploy devices
+```
+
+Each line shows a handle such as `ipad-80703dd4`, the model, its OS version and
+whether it is ready. A device that is unpaired, disconnected or has Developer
+Mode off is listed with the action to take on it. Simulators are never listed.
+A handle is a keyed digest of the device identifier. The key is created on
+first use in `out/mobile-deploy/` and stays on this Mac, so a pasted report
+does not identify the device.
+
+```bash
+cmake --preset ios-clang-development
+cmake --build --preset ios-clang-development --target ludus_mobile
+./scripts/mobile-deploy deploy out/build/ios-clang-development/apps/mobile/ludus_mobile.app \
+    --device ipad-80703dd4 --profile "$profile"
+```
+
+`--device` is always required: the job never chooses a device, even when only
+one is connected. It reports each stage separately.
+
+1. **Tools and selection.** Check `xcrun`, `devicectl`, `codesign` and
+   `security`, then resolve the handle and the device's readiness.
+2. **Sign.** Validate the profile: development, unexpired, includes the
+   selected device, and a matching certificate in the keychain. Copy the app
+   into staging, set the profile's bundle ID, stamp `LudusDeploymentBuild`
+   with the build identity and sign the copy. The build identity is a SHA-256
+   digest of the app's files, excluding signatures, bundle ID and stamp. The
+   source build is never modified. Pass `--bundle-id` only for a wildcard
+   profile.
+3. **Install.** Confirm the same device is still connected, paired and
+   unlocked. Record whether the bundle ID was installed before. Then install.
+4. **Launch.** Start the app with a new launch nonce, terminating a running
+   instance.
+5. **Process and first frame.** Read `Documents/ludus-m1.log` from the app's
+   container (`--record` names another file). The fixture writes a
+   `LudusDeploy` record with its process ID, stamped build and launch nonce.
+   The job checks that this launch runs this build, then waits for a
+   `first-present` record from the same process. A stale record from an
+   earlier launch, a successful install or a running process does not count.
+
+A deployment whose first frame is verified is kept as the last verified
+signed package in `out/mobile-deploy/verified/<bundle ID>/`. It replaces the
+previous one only after verification. To install it again, for example after
+a failed replacement, run:
+
+```bash
+./scripts/mobile-deploy reinstall --device ipad-80703dd4 --bundle-id "$bundle"
+```
+
+The job signs a copy of the kept package with its embedded profile, or with
+`--profile` if that profile has expired, and verifies the same build identity
+at the first frame.
+
+| Exit | Status | Meaning and repair |
+| --- | --- | --- |
+| 0 | `passed` | The first frame of this launch and build was presented. |
+| 1 | `failed` | A stage failed, for example no frame within `--frame-timeout`. |
+| 2 | `usage` | No `--device` or no profile. The message lists the available handles. |
+| 3 | `not-installed` | A required tool is missing. Run `./init.sh --with-ios`. |
+| 4 | `blocked` | The device or signing needs an action: unlock, Trust, Developer Mode, a profile that includes the device, the keychain certificate, or approval of the macOS keychain prompt for `codesign`. |
+| 5 | `unknown` | The install was interrupted by a timeout, disconnect or transfer failure. The installed app is unknown. Reconnect, then retry or reinstall. |
+| 130 | `cancelled` | Ctrl-C or SIGTERM. Before install, the staged copy is discarded and the device is unchanged. During install, the device state is unknown. |
+
+The job never uninstalls an app, never switches to another device and never
+uploads anything. Each run writes `out/mobile-deploy/last-report.json` and
+prints the same sanitized stages (`--json` prints one JSON object per event for
+the Editor). Its `deviceChanges` field states what changed on the device:
+`beforeInstall` and `afterInstall` (`installed`, `absent` or `unknown`),
+`install` (`none`, `installed`, `rejected` or `unknown`) and `launch`. Device
+identifiers and names, bundle IDs, team IDs, signing identities, profile paths
+and machine paths are removed from reports with the
+[acceptance probes'](#acceptance-probes) sanitizer. Each report is checked
+before it is written.
+
+Physical check, 2026-12-15, iPad Pro 11-inch (M4) (`iPad16,3`), iPadOS 27.2.1
+(24B156), Xcode 27.3, wired: the M1/M2 fixture deployed in 11 s and reported
+install, process and first presented frame (`clear`) for its build and launch.
+A 400 MB variant's install was interrupted by a 3 s timeout and by Ctrl-C.
+Both runs reported the device state as unknown and uninstalled nothing.
+`reinstall` then verified the kept build, and a later retry of the variant
+passed. A corrupt profile, a profile for another bundle ID and missing
+`xcrun` or `devicectl` stopped before the device was changed. A locked or
+unpaired device and a cable disconnect during transfer are covered by the
+scripted device in `scripts/python/test_play_device_deploy.py`; they are not
+yet observed physically.
 
 ## Baseline blockers and reuse candidates
 
@@ -349,6 +448,10 @@ python3 scripts/python/sign_mobile_smoke.py "$build/apps/mobile/ludus_mobile.app
     "$build/signed/LudusM1.app" --profile "$profile"
 xcrun devicectl device install app --device "$device" "$build/signed/LudusM1.app"
 ```
+
+To sign, install, launch and verify the first frame in one step without
+handling the device identifier, use the
+[deployment job](#deploy-to-a-selected-device).
 
 **Galaxy Z Flip5.** The Android preset fetches the checksum-pinned GameActivity
 AAR from Google Maven. For an offline native build, pass the matching local AAR
