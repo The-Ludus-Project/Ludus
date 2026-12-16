@@ -930,3 +930,41 @@ TEST_CASE("Scroll bars are thin, without arrow buttons, where the platform's do 
         bar->setStyle(nullptr);
     }
 }
+
+TEST_CASE("High contrast keeps the control edge on fields and buttons at rest", "[editor][style][design-tokens]")
+{
+    const QByteArray previous = qgetenv(HIGH_CONTRAST_VARIABLE);
+    const bool hadPrevious = qEnvironmentVariableIsSet(HIGH_CONTRAST_VARIABLE);
+    qputenv(HIGH_CONTRAST_VARIABLE, QByteArrayLiteral("1"));
+    {
+        QWidget root;
+        ApplyWorkspaceStyle(&root);
+        EditorStyle style;
+        style.Refresh();
+        REQUIRE(GetThemePreferences().IsHighContrast == true);
+        constexpr QSize BODY_SIZE(80, 26);
+        const QColor control = GetThemeQColour(design::ThemeColour::BorderControl);
+        for (const QStyle::PrimitiveElement element : {QStyle::PE_PanelLineEdit, QStyle::PE_PanelButtonCommand})
+        {
+            QImage image(BODY_SIZE, QImage::Format_ARGB32_Premultiplied);
+            image.fill(Qt::black);
+            QPainter painter(&image);
+            QStyleOptionFrame option;
+            option.rect = QRect(QPoint(0, 0), BODY_SIZE);
+            option.state = QStyle::State_Enabled;
+            option.palette = root.palette();
+            option.lineWidth = 1;
+            style.drawPrimitive(element, &option, &painter, nullptr);
+            painter.end();
+            CHECK(image.pixelColor(BODY_SIZE.width() / 2, 0) == control);
+        }
+    }
+    if (hadPrevious == true)
+    {
+        qputenv(HIGH_CONTRAST_VARIABLE, previous);
+    }
+    else
+    {
+        qunsetenv(HIGH_CONTRAST_VARIABLE);
+    }
+}

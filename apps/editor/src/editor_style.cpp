@@ -1169,7 +1169,8 @@ void EditorStyle::drawPrimitive(PrimitiveElement element,
             // Square corners: the popup window itself is rectangular, so rounded ones would leave unpainted corners.
             painter->fillRect(option->rect, mColours.Raised);
             painter->save();
-            painter->setPen(QPen(mColours.SubtleBorder, edgeWidth));
+            // High contrast keeps the control edge here too, as on every other outline.
+            painter->setPen(QPen(getRestingEdge(false), edgeWidth));
             painter->setBrush(Qt::NoBrush);
             painter->drawRect(QRectF(option->rect)
                                   .adjusted(edgeWidth * HALF, edgeWidth * HALF, -edgeWidth * HALF, -edgeWidth * HALF));
