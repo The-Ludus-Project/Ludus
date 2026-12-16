@@ -2833,12 +2833,12 @@ struct LightSubpathStart
 };
 // SampleLightSubpathStart: the start of the light subpath of the camera vertex at `depth`, drawn from its light vertex
 // dimensions; HasStart stays false when the light emits nothing along the drawn ray. False marks the path invalid.
-bool SampleLightSubpathStart(inout PathSample inoutPath,
-                             uint pixel,
-                             uint sample,
-                             uint depth,
-                             uint lightCount,
-                             out LightSubpathStart outStart)
+[noinline] bool SampleLightSubpathStart(inout PathSample inoutPath,
+                                        uint pixel,
+                                        uint sample,
+                                        uint depth,
+                                        uint lightCount,
+                                        out LightSubpathStart outStart)
 {
     outStart = (LightSubpathStart)0;
     ReferenceLightChoice choice =
@@ -3333,21 +3333,21 @@ bool ComputeCameraSubpathSum(inout PathSample inoutPath,
 }
 // ComputeSubpathNextEventWeight: next-event estimation's weight at the rough camera vertex on `triangle` against every
 // light strategy that splits the same path, which reaches it only when the light ray from the endpoint lands on it.
-bool ComputeSubpathNextEventWeight(inout PathSample inoutPath,
-                                   uint pixel,
-                                   uint sample,
-                                   uint depth,
-                                   SubpathWeights weights,
-                                   LightProposal proposal,
-                                   Bsdf bsdf,
-                                   uint triangle,
-                                   float3 positionWorld,
-                                   float3 scatteringNormalWorld,
-                                   float3 normalWorld,
-                                   float3 viewWorld,
-                                   float3 previousPositionWorld,
-                                   float cameraForwardDensity,
-                                   out float outWeight)
+[noinline] bool ComputeSubpathNextEventWeight(inout PathSample inoutPath,
+                                              uint pixel,
+                                              uint sample,
+                                              uint depth,
+                                              SubpathWeights weights,
+                                              LightProposal proposal,
+                                              Bsdf bsdf,
+                                              uint triangle,
+                                              float3 positionWorld,
+                                              float3 scatteringNormalWorld,
+                                              float3 normalWorld,
+                                              float3 viewWorld,
+                                              float3 previousPositionWorld,
+                                              float cameraForwardDensity,
+                                              out float outWeight)
 {
     outWeight = 1;
     float sum;
@@ -3429,22 +3429,22 @@ float ComputeLightSubpathSum(LightSubpathVertex vertex, float cameraPdf)
 }
 // ConnectLightSubpathVertex: the weighted contribution of rough light vertex `vertex` connected to the rough camera
 // vertex on `triangle` by a binary visibility segment, without the light segment's optical transmission.
-bool ConnectLightSubpathVertex(inout PathSample inoutPath,
-                               uint pixel,
-                               uint sample,
-                               uint depth,
-                               SubpathWeights weights,
-                               uint triangle,
-                               float3 positionWorld,
-                               float3 scatteringNormalWorld,
-                               float3 normalWorld,
-                               float3 viewWorld,
-                               Bsdf bsdf,
-                               float3 throughput,
-                               float cameraForwardDensity,
-                               LightSubpathVertex vertex,
-                               CoatingRandomContext vertexRandom,
-                               out float3 outContribution)
+[noinline] bool ConnectLightSubpathVertex(inout PathSample inoutPath,
+                                          uint pixel,
+                                          uint sample,
+                                          uint depth,
+                                          SubpathWeights weights,
+                                          uint triangle,
+                                          float3 positionWorld,
+                                          float3 scatteringNormalWorld,
+                                          float3 normalWorld,
+                                          float3 viewWorld,
+                                          Bsdf bsdf,
+                                          float3 throughput,
+                                          float cameraForwardDensity,
+                                          LightSubpathVertex vertex,
+                                          CoatingRandomContext vertexRandom,
+                                          out float3 outContribution)
 {
     outContribution = 0;
     float3 connectionDeltaWorld = vertex.PositionWorld - positionWorld;
@@ -3554,20 +3554,23 @@ bool ConnectLightSubpathVertex(inout PathSample inoutPath,
 // `triangle`. The light subpath scatters from rough vertex to rough vertex, through glass between them, until the path
 // has the capture's surface vertices, and connects each rough vertex to the camera vertex; an emissive triangle's light
 // ray may reach its first rough vertex through glass, whose relayed optical connection the light segment then keeps.
-// False marks the path invalid.
-bool ConnectLightSubpath(inout PathSample inoutPath,
-                         uint pixel,
-                         uint sample,
-                         uint depth,
-                         SubpathWeights weights,
-                         uint triangle,
-                         float3 positionWorld,
-                         float3 scatteringNormalWorld,
-                         float3 normalWorld,
-                         float3 viewWorld,
-                         Bsdf bsdf,
-                         float3 throughput,
-                         float cameraForwardDensity)
+// False marks the path invalid. This stage, its vertex connection and next-event weight, the light subpath's start and
+// TraceMediumLight stay out of TracePath: inlined, they quadrupled the optical Metal pipeline compile and took the
+// compiler service past its 500 MB jetsam limit (see "Metal compute compile memory" in
+// docs/architecture/renderer-systems.md).
+[noinline] bool ConnectLightSubpath(inout PathSample inoutPath,
+                                    uint pixel,
+                                    uint sample,
+                                    uint depth,
+                                    SubpathWeights weights,
+                                    uint triangle,
+                                    float3 positionWorld,
+                                    float3 scatteringNormalWorld,
+                                    float3 normalWorld,
+                                    float3 viewWorld,
+                                    Bsdf bsdf,
+                                    float3 throughput,
+                                    float cameraForwardDensity)
 {
     uint lightCount = GetLightCount();
     LightSubpathStart start;
@@ -3959,15 +3962,15 @@ uint GetMediumDimension(uint depth, uint slot)
 }
 // Trace one light sample scattered at positionWorld inside the medium (QueueMediumLight and QueueMediumShadow in
 // reference_path.cpp); false reports a failure, already marked.
-bool TraceMediumLight(inout PathSample inoutPath,
-                      float3 positionWorld,
-                      float3 pathDirectionWorld,
-                      uint pixel,
-                      uint sample,
-                      float3 weight,
-                      ReferenceIncidentLight incident,
-                      float lightProbability,
-                      uint depth)
+[noinline] bool TraceMediumLight(inout PathSample inoutPath,
+                                 float3 positionWorld,
+                                 float3 pathDirectionWorld,
+                                 uint pixel,
+                                 uint sample,
+                                 float3 weight,
+                                 ReferenceIncidentLight incident,
+                                 float lightProbability,
+                                 uint depth)
 {
     if (incident.HasFailed == true || IsFiniteBits(lightProbability) == false || lightProbability < 0 ||
         IsValidContribution(incident.Radiance) == false)
