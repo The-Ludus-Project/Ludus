@@ -123,6 +123,7 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
       mProjectExplorerDock(new QDockWidget(QStringLiteral("Project Explorer"), this)),
       mProjectExplorer(new ProjectExplorer(mProjectExplorerDock)),
       mPropertiesDock(new QDockWidget(QStringLiteral("Properties"), this)),
+      mWorldListsDock(new QDockWidget(QStringLiteral("World Lists"), this)),
       mProperties(new QStackedWidget(mPropertiesDock)), mNoProperties(new StateView(mProperties)),
       mErrorListDock(new QDockWidget(QStringLiteral("Error List"), this)), mErrorList(new ErrorList(mErrorListDock)),
       mContentDock(new QDockWidget(QStringLiteral("Content"), this)),
@@ -149,6 +150,7 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
       mProjectSettingsAction(CreateEditorCommand(PROJECT_SETTINGS_COMMAND, this)),
       mResetLayoutAction(CreateEditorCommand(WINDOW_RESET_LAYOUT_COMMAND, this)),
       mFocusViewportAction(CreateEditorCommand(VIEW_FOCUS_VIEWPORT_COMMAND, this)),
+      mBottomPanelAction(CreateEditorCommand(VIEW_BOTTOM_PANEL_COMMAND, this)),
       mCodeViewportAction(CreateEditorCommand(VIEW_CODE_VIEWPORT_COMMAND, this)),
       mFastForwardAction(new QAction(QStringLiteral("Fast-forward"), this)),
       mPlaySettingsAction(new QAction(QStringLiteral("Play Settings..."), this)),
@@ -991,6 +993,21 @@ void MainWindow::BuildMenus()
         toolbars->addAction(toolbar->toggleViewAction());
     }
     viewMenu->addSeparator();
+    viewMenu->addAction(mBottomPanelAction);
+    // Triggering follows what is on screen, not the action's own check state, which a dock closed by its title bar
+    // button would otherwise leave stale.
+    connect(mBottomPanelAction, &QAction::triggered, this, [this]() {
+        setBottomPanelVisible(isBottomPanelVisible() == false);
+    });
+    for (QDockWidget* dock : getToolWindows())
+    {
+        if (dock == nullptr)
+        {
+            continue;
+        }
+        connect(dock, &QDockWidget::visibilityChanged, this, &MainWindow::syncBottomPanelAction);
+        connect(dock, &QDockWidget::dockLocationChanged, this, &MainWindow::syncBottomPanelAction);
+    }
     viewMenu->addAction(mCodeViewportAction);
     connect(mCodeViewportAction, &QAction::triggered, this, &MainWindow::showCodeAndViewport);
     viewMenu->addAction(mFocusViewportAction);

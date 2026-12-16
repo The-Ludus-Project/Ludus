@@ -221,6 +221,11 @@ constexpr foundation::float64 SCENE_SCALE_MINIMUM = 0.000001;
 constexpr foundation::int32 ENTITY_LIST_MINIMUM_HEIGHT = 96;
 /// Narrowest the entity column may be dragged, in logical pixels.
 constexpr foundation::int32 HIERARCHY_MINIMUM_WIDTH = 130;
+/// The entity hierarchy's default width. It does not grow with the document: a wider window widens the viewport.
+constexpr foundation::int32 HIERARCHY_DEFAULT_WIDTH = 260;
+/// Initial splitter sizes of the viewport panes and of the inspector while it is still inside the World document.
+constexpr foundation::int32 INITIAL_VIEWPORT_SPLIT_WIDTH = 520;
+constexpr foundation::int32 INITIAL_INSPECTOR_SPLIT_WIDTH = 300;
 constexpr foundation::int32 ENTITY_SECTION_STRETCH = 0;
 constexpr foundation::int32 WORLD_LISTS_SECTION_STRETCH = 1;
 /// Smallest pane for a tab that does not fit its rows (Environment, Scatter): tab bar and a short form.
@@ -1451,11 +1456,15 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     Inspector_->setSizeConstraint(QLayout::SetMinimumSize);
     inspectorLayout->addWidget(fields, 1);
     scroll->setWidget(inspector);
-    split->setStretchFactor(0, 1);
+    // The viewport takes the document's extra width; the hierarchy keeps its default until the user drags the divider.
+    split->setStretchFactor(0, 0);
     split->setStretchFactor(1, 3);
     split->setStretchFactor(2, 3);
     split->setStretchFactor(3, 1);
-    split->setSizes({240, 520, 520, 300});
+    split->setSizes({HIERARCHY_DEFAULT_WIDTH,
+                     INITIAL_VIEWPORT_SPLIT_WIDTH,
+                     INITIAL_VIEWPORT_SPLIT_WIDTH,
+                     INITIAL_INSPECTOR_SPLIT_WIDTH});
     // After the inspector, so splitter states saved before the map existed keep every pane's size.
     initializeWorldMap(*split, *files);
     // Every form in the inspector shares one label column, so Transform, Light and Material line up.
@@ -2722,7 +2731,8 @@ foundation::int32 WorldWorkspace::worldListsPreferredHeight() const
 
 void WorldWorkspace::updateHierarchySectionSizes()
 {
-    if (mHierarchySectionsOrNull == nullptr || mHasUserMovedHierarchySections == true)
+    if (mHierarchySectionsOrNull == nullptr || mHasUserMovedHierarchySections == true ||
+        mWorldLists->parentWidget() != mHierarchySectionsOrNull)
     {
         return;
     }
@@ -4715,6 +4725,7 @@ void WorldWorkspace::addImportedRenderableRows(InspectorSection& inoutSection,
     connect(showMaterial, &QToolButton::clicked, this, [this, material]() {
         mWorldLists->setCurrentWidget(mMaterialsPanel);
         mMaterialsPanel->RevealResource(material);
+        Q_EMIT WorldListsRequested();
     });
     materialRowLayout->addWidget(showMaterial);
     AddInspectorRow(inoutRows, QStringLiteral("Material resource"), *materialRow);
@@ -6621,6 +6632,15 @@ void WorldWorkspace::PreviewDraft()
             DraftPreview_ = false;
         }
     }
+}
+QWidget* WorldWorkspace::TakeWorldLists(QWidget* newParent)
+{
+    LUDUS_REQUIRE(newParent != nullptr && mHierarchySectionsOrNull != nullptr &&
+                  mWorldLists->parentWidget() == mHierarchySectionsOrNull);
+    mWorldLists->setParent(newParent);
+    // The hierarchy column now holds the entity list alone, so the section divider has nothing left to divide.
+    mHierarchySectionsOrNull->setHandleWidth(0);
+    return mWorldLists;
 }
 QWidget* WorldWorkspace::TakePropertiesPanel(QWidget* newParent)
 {

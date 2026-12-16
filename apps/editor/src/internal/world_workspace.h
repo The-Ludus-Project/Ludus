@@ -286,6 +286,10 @@ public:
     /// editing this workspace's draft; this workspace keeps owning its state. Call once.
     /// @return The moved panel; it lives as long as newParent keeps it.
     [[nodiscard]] QWidget* TakePropertiesPanel(QWidget* newParent);
+    /// Move the Lights / Materials / Environment tabs (with Scatter where the World demo adds it) out of the entity
+    /// hierarchy column into newParent, so the hierarchy keeps the whole column. Call once, after the constructor.
+    /// @return The moved tabs; they live as long as newParent keeps them.
+    [[nodiscard]] QWidget* TakeWorldLists(QWidget* newParent);
     /// Show or hide everything around the viewport: the file and render controls above it,
     /// the entity hierarchy beside it, the status line below it, and the inspector while it
     /// is still in this view. The viewports are never hidden, reparented or recreated, so
@@ -352,6 +356,8 @@ Q_SIGNALS:
     void BehaviorScriptRequested(const QString& asset);
     void BehaviorResultRequested(const QString& entity);
     void MaterialPropertiesRequested();
+    /// "Show in Materials" moved the World lists to the Materials tab; a tool window hosting them brings them forward.
+    void WorldListsRequested();
     void PreviewStarting();
     /// Play saved World was chosen, or the separate-window offer after a refusal.
     /// @param mode Where the game should open.
