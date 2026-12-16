@@ -934,7 +934,7 @@ TEST_CASE("Scroll bars are thin, without arrow buttons, where the platform's do 
 TEST_CASE("High contrast keeps the control edge on fields and buttons at rest", "[editor][style][design-tokens]")
 {
     const QByteArray previous = qgetenv(HIGH_CONTRAST_VARIABLE);
-    const bool hadPrevious = qEnvironmentVariableIsSet(HIGH_CONTRAST_VARIABLE);
+    const bool hasPreviousValue = qEnvironmentVariableIsSet(HIGH_CONTRAST_VARIABLE);
     qputenv(HIGH_CONTRAST_VARIABLE, QByteArrayLiteral("1"));
     {
         QWidget root;
@@ -959,7 +959,7 @@ TEST_CASE("High contrast keeps the control edge on fields and buttons at rest", 
             CHECK(image.pixelColor(BODY_SIZE.width() / 2, 0) == control);
         }
     }
-    if (hadPrevious == true)
+    if (hasPreviousValue == true)
     {
         qputenv(HIGH_CONTRAST_VARIABLE, previous);
     }
