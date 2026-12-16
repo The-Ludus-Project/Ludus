@@ -130,6 +130,7 @@ endif()
 option(LUDUS_WARNINGS_AS_ERRORS "Treat project compiler warnings as errors" ${LUDUS_WARNINGS_AS_ERRORS_DEFAULT})
 option(LUDUS_ENABLE_ASAN "Enable AddressSanitizer" OFF)
 option(LUDUS_ENABLE_UBSAN "Enable UndefinedBehaviorSanitizer" OFF)
+option(LUDUS_ENABLE_HWASAN "Enable HWAddressSanitizer (Android arm64)" OFF)
 
 include(EngineBuildFlavor)
 if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
@@ -274,12 +275,8 @@ if(LUDUS_MOBILE_HOST)
         add_subdirectory(modules/audio)
     endif()
     if(LUDUS_BUILD_BEHAVIOR)
-        # The mobile SDK does not package Behavior yet; only the in-tree provider
-        # qualification suite builds it (docs/architecture/behavior-s6.md).
-        if(NOT LUDUS_BUILD_BEHAVIOR_ACCEPTANCE)
-            message(FATAL_ERROR "Mobile SDKs do not package Behavior yet. Configure "
-                "LUDUS_BUILD_BEHAVIOR_ACCEPTANCE=ON to build the provider qualification suite.")
-        endif()
+        # The mobile SDK packages the provider with its host cooker tools
+        # (docs/architecture/behavior-s6.md#mobile-device-qualification).
         add_subdirectory(modules/runtime/scripting)
         add_subdirectory(modules/runtime/behavior)
         if(LUDUS_BUILD_BEHAVIOR_ACCEPTANCE)

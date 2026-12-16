@@ -682,8 +682,8 @@ The two hosts share the following runtime contracts.
   advance the route after input reduction with the session's fixed ticks.
   Resume establishes a fresh clock baseline. The sample requires no network,
   physics solver or script VM. `config/behavior_profiles.json` admits mobile
-  Luau for the Behavior acceptance targets only; Behavior is not yet in the
-  mobile SDKs ([S6 mobile qualification](../architecture/behavior-s6.md#mobile-device-qualification)).
+  Luau, and mobile SDKs configured with Behavior ship the provider
+  ([S6 mobile qualification](../architecture/behavior-s6.md#mobile-device-qualification)).
 - A startup job validates the packaged English literal catalog and binds every
   instruction before `route-ready`. The owner waits for completion before
   publishing the bindings. UIKit and Android display the current instruction
@@ -1368,7 +1368,7 @@ record format. `reuse candidate` still requires target compilation and testing.
 | Text/localization/UI | Shared with both tracks | unreviewed | unreviewed | Scale/insets and target dependencies, M3/M4 |
 | Content/resources | Shared | unreviewed | unreviewed | Cook/load closure and pressure handling, M3/M4 |
 | Runtime/game host | Shared with both tracks | needs port | needs port | Static host/deployment path, M1/M3 |
-| Behavior/scripting | Shared | provider suite on device | provider suite on device | SDK packaging and installed player, [S6](../architecture/behavior-s6.md#mobile-device-qualification) |
+| Behavior/scripting | Shared | SDK, player and sanitizers on device | SDK, player and sanitizers on device | Qualified in [S6](../architecture/behavior-s6.md#mobile-device-qualification) |
 | Gameplay/physics | Shared | unreviewed | unreviewed | Scoped fixtures and resume ticks, M4 |
 | Audio | Both platform tracks | unreviewed | unreviewed | Existing dependency/session/route probes, M4 |
 | Networking | Shared with both tracks | unreviewed | unreviewed | Define required sample scope, reconnect tests, M4 |

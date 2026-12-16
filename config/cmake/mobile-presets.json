@@ -83,6 +83,17 @@
       }
     },
     {
+      "name": "ios-clang-asan-ubsan",
+      "displayName": "iOS device Clang ASan + UBSan",
+      "inherits": "ios-clang-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "LUDUS_BUILD_FLAVOR": "Development",
+        "LUDUS_ENABLE_ASAN": "ON",
+        "LUDUS_ENABLE_UBSAN": "ON"
+      }
+    },
+    {
       "name": "ios-simulator-clang-development",
       "displayName": "iOS Simulator Clang Development",
       "inherits": "ios-clang-base",
@@ -90,6 +101,18 @@
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
         "LUDUS_BUILD_FLAVOR": "Development",
         "LUDUS_IOS_SDK": "iphonesimulator"
+      }
+    },
+    {
+      "name": "ios-simulator-clang-asan-ubsan",
+      "displayName": "iOS Simulator Clang ASan + UBSan",
+      "inherits": "ios-clang-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "LUDUS_BUILD_FLAVOR": "Development",
+        "LUDUS_IOS_SDK": "iphonesimulator",
+        "LUDUS_ENABLE_ASAN": "ON",
+        "LUDUS_ENABLE_UBSAN": "ON"
       }
     },
     {
@@ -120,6 +143,17 @@
       }
     },
     {
+      "name": "android-clang-hwasan-ubsan",
+      "displayName": "Android ARM64 Clang HWASan + UBSan",
+      "inherits": "android-clang-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "LUDUS_BUILD_FLAVOR": "Development",
+        "LUDUS_ENABLE_HWASAN": "ON",
+        "LUDUS_ENABLE_UBSAN": "ON"
+      }
+    },
+    {
       "name": "android-emulator-clang-development",
       "displayName": "Android Emulator ARM64 Clang Development",
       "inherits": "android-clang-base",
@@ -144,8 +178,16 @@
       "configurePreset": "ios-clang-release"
     },
     {
+      "name": "ios-clang-asan-ubsan",
+      "configurePreset": "ios-clang-asan-ubsan"
+    },
+    {
       "name": "ios-simulator-clang-development",
       "configurePreset": "ios-simulator-clang-development"
+    },
+    {
+      "name": "ios-simulator-clang-asan-ubsan",
+      "configurePreset": "ios-simulator-clang-asan-ubsan"
     },
     {
       "name": "android-clang-debug",
@@ -158,6 +200,10 @@
     {
       "name": "android-clang-release",
       "configurePreset": "android-clang-release"
+    },
+    {
+      "name": "android-clang-hwasan-ubsan",
+      "configurePreset": "android-clang-hwasan-ubsan"
     },
     {
       "name": "android-emulator-clang-development",
@@ -187,8 +233,22 @@
       }
     },
     {
+      "name": "ios-clang-asan-ubsan",
+      "configurePreset": "ios-clang-asan-ubsan",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
       "name": "ios-simulator-clang-development",
       "configurePreset": "ios-simulator-clang-development",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "ios-simulator-clang-asan-ubsan",
+      "configurePreset": "ios-simulator-clang-asan-ubsan",
       "output": {
         "outputOnFailure": true
       }
@@ -210,6 +270,13 @@
     {
       "name": "android-clang-release",
       "configurePreset": "android-clang-release",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "android-clang-hwasan-ubsan",
+      "configurePreset": "android-clang-hwasan-ubsan",
       "output": {
         "outputOnFailure": true
       }

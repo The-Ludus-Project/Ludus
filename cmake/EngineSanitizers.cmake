@@ -90,9 +90,86 @@ function(ludus_probe_sanitizer_runtime sanitizer_flags)
         "${detail}" "${recovery}")
 endfunction()
 
+# Upstream Clang ships no Android sanitizer runtimes. Link the NDK's instead: the
+# pinned Clang's instrumentation and the NDK runtime share the sanitizer interface.
+# A resource directory that holds only the NDK runtimes is passed at link time, so
+# compilation keeps the pinned Clang's own headers. The device runner copies the
+# shared runtime beside each test executable (docs/architecture/behavior-s6.md).
+# Android arm64 uses HWASan: the NDK's ASan runtime raised SIGILL in its thread-start
+# interceptor on Android 17 with pointer authentication, even with the NDK's Clang.
+function(ludus_use_android_sanitizer_runtime target_name sanitizers)
+    file(GLOB runtime_directories LIST_DIRECTORIES true
+        "${ludus_ndk}/toolchains/llvm/prebuilt/*/lib/clang/*/lib/linux")
+    list(LENGTH runtime_directories runtime_directory_count)
+    if(NOT runtime_directory_count EQUAL 1)
+        ludus_dependency_error("Android sanitizer configuration" "the NDK sanitizer runtimes"
+            "Expected one runtime directory under '${ludus_ndk}/toolchains/llvm/prebuilt', found ${runtime_directory_count}."
+            "Install the pinned NDK with ./init.sh --cli --android-only.")
+    endif()
+    if("hwaddress" IN_LIST sanitizers)
+        set(runtime "${runtime_directories}/libclang_rt.hwasan-aarch64-android.so")
+    elseif("address" IN_LIST sanitizers)
+        set(runtime "${runtime_directories}/libclang_rt.asan-aarch64-android.so")
+    else()
+        set(runtime "${runtime_directories}/libclang_rt.ubsan_standalone-aarch64-android.so")
+    endif()
+    ludus_require_file("${runtime}" "Android sanitizer configuration"
+        "Install the pinned NDK with ./init.sh --cli --android-only.")
+    set(resource "${CMAKE_BINARY_DIR}/android-sanitizer-resource")
+    file(MAKE_DIRECTORY "${resource}/lib")
+    file(CREATE_LINK "${runtime_directories}" "${resource}/lib/linux" SYMBOLIC)
+    target_link_options(${target_name} INTERFACE "-resource-dir=${resource}")
+    set(runner "${CMAKE_CROSSCOMPILING_EMULATOR};--library;${runtime}")
+    if("hwaddress" IN_LIST sanitizers)
+        # Android 14+ routes the platform allocator through HWASan only when the
+        # loader sees LD_HWASAN=1; without it heap pointers carry scudo's tag.
+        list(APPEND runner --environment LD_HWASAN=1)
+    endif()
+    set(CMAKE_CROSSCOMPILING_EMULATOR "${runner}" PARENT_SCOPE)
+endfunction()
+
+# Upstream Clang ships no iOS sanitizer runtimes either. Link Xcode's iOS and
+# Simulator runtimes through a link-time resource directory, as for Android.
+# Xcode's ASan runtime exports only AppleClang's version-check symbol, so the
+# pinned Clang omits that check; the instrumentation interface is otherwise the
+# same. The Simulator loads the runtime through the driver's absolute rpath; the
+# device runner embeds and signs it in each test app (behavior-s6.md).
+function(ludus_use_apple_mobile_sanitizer_runtime target_name sanitizers)
+    execute_process(COMMAND xcrun clang -print-resource-dir
+        OUTPUT_VARIABLE xcode_resource OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE result)
+    if(NOT result EQUAL 0 OR NOT IS_DIRECTORY "${xcode_resource}/lib/darwin")
+        ludus_dependency_error("iOS sanitizer configuration" "Xcode's sanitizer runtimes"
+            "xcrun clang -print-resource-dir did not name a runtime directory (${result})."
+            "Install Xcode and select it with xcode-select.")
+    endif()
+    if(LUDUS_IOS_SDK STREQUAL "iphonesimulator")
+        set(platform iossim)
+    else()
+        set(platform ios)
+    endif()
+    if("address" IN_LIST sanitizers)
+        set(runtime "${xcode_resource}/lib/darwin/libclang_rt.asan_${platform}_dynamic.dylib")
+        target_compile_options(${target_name} INTERFACE "SHELL:-mllvm -asan-guard-against-version-mismatch=0")
+    else()
+        set(runtime "${xcode_resource}/lib/darwin/libclang_rt.ubsan_${platform}_dynamic.dylib")
+    endif()
+    ludus_require_file("${runtime}" "iOS sanitizer configuration" "Install Xcode and select it with xcode-select.")
+    set(resource "${CMAKE_BINARY_DIR}/apple-sanitizer-resource")
+    file(MAKE_DIRECTORY "${resource}/lib")
+    file(CREATE_LINK "${xcode_resource}/lib/darwin" "${resource}/lib/darwin" SYMBOLIC)
+    target_link_options(${target_name} INTERFACE "-resource-dir=${resource}")
+    if(platform STREQUAL "ios")
+        set(CMAKE_CROSSCOMPILING_EMULATOR "${CMAKE_CROSSCOMPILING_EMULATOR};--library;${runtime}" PARENT_SCOPE)
+    endif()
+endfunction()
+
 function(ludus_configure_project_sanitizers target_name)
     if(LUDUS_ENABLE_ASAN AND LUDUS_ENABLE_TSAN)
         message(FATAL_ERROR "LUDUS_ENABLE_ASAN and LUDUS_ENABLE_TSAN cannot be enabled together")
+    endif()
+    if(LUDUS_ENABLE_HWASAN AND (LUDUS_ENABLE_ASAN OR LUDUS_ENABLE_TSAN OR NOT ANDROID))
+        message(FATAL_ERROR "LUDUS_ENABLE_HWASAN is the Android arm64 address sanitizer; "
+            "it excludes LUDUS_ENABLE_ASAN and LUDUS_ENABLE_TSAN")
     endif()
 
     if(LUDUS_ENABLE_TSAN AND LUDUS_ENABLE_COVERAGE)
@@ -124,6 +201,10 @@ function(ludus_configure_project_sanitizers target_name)
         list(APPEND enabled_sanitizers "address")
     endif()
 
+    if(LUDUS_ENABLE_HWASAN)
+        list(APPEND enabled_sanitizers "hwaddress")
+    endif()
+
     if(LUDUS_ENABLE_UBSAN)
         list(APPEND enabled_sanitizers "undefined")
         # Thanks to LLVM, Clang 23 "UndefinedBehaviorSanitizer", Usage: the
@@ -146,5 +227,12 @@ function(ludus_configure_project_sanitizers target_name)
         target_compile_definitions(${target_name} INTERFACE LUDUS_BUILD_SANITIZED=1)
         target_compile_options(${target_name} INTERFACE -fsanitize=${sanitizer_flags} -fno-omit-frame-pointer)
         target_link_options(${target_name} INTERFACE -fsanitize=${sanitizer_flags} -fno-omit-frame-pointer)
+        if(ANDROID)
+            ludus_use_android_sanitizer_runtime(${target_name} "${enabled_sanitizers}")
+            set(CMAKE_CROSSCOMPILING_EMULATOR "${CMAKE_CROSSCOMPILING_EMULATOR}" PARENT_SCOPE)
+        elseif(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+            ludus_use_apple_mobile_sanitizer_runtime(${target_name} "${enabled_sanitizers}")
+            set(CMAKE_CROSSCOMPILING_EMULATOR "${CMAKE_CROSSCOMPILING_EMULATOR}" PARENT_SCOPE)
+        endif()
     endif()
 endfunction()

@@ -485,6 +485,38 @@ notarization remain deferred. The smoke app can present through Metal. Linux and
 backends retain their existing implementations.
 
 
+### Mobile sanitizer runtimes
+
+The pinned LLVM 23 ships sanitizer runtimes for macOS only. The mobile sanitizer
+presets compile with it and link the platform vendor's runtime through a
+link-time resource directory, so compilation keeps the pinned compiler's headers
+(`cmake/EngineSanitizers.cmake`). The device runner provides the runtime to each
+test executable.
+
+| Preset | Sanitizers | Runtime | How the test executable loads it |
+| --- | --- | --- | --- |
+| `android-clang-hwasan-ubsan` | HWASan, UBSan | NDK `libclang_rt.hwasan-aarch64-android.so` | Copied beside the executable; `LD_LIBRARY_PATH` and `LD_HWASAN=1` |
+| `ios-simulator-clang-asan-ubsan` | ASan, UBSan | Xcode `libclang_rt.asan_iossim_dynamic.dylib` | The driver's absolute rpath to Xcode |
+| `ios-clang-asan-ubsan` | ASan, UBSan | Xcode `libclang_rt.asan_ios_dynamic.dylib` | Embedded and signed in the test app |
+
+Android uses HWASan, which the NDK recommends for arm64. On a Galaxy Z Flip5 with
+Android 17, the NDK r29 ASan runtime raised `SIGILL` in its thread-start
+interceptor: a pointer-authentication failure (`autiasp`). This happened even with
+the NDK's own Clang, so it is not caused by mixing compilers. HWASan detects heap
+overflows there. Android 14 and newer route the platform allocator through HWASan
+only when the loader sees `LD_HWASAN=1`. Without it, heap pointers carry scudo's
+`0xb4` tag, and HWASan reports a tag mismatch on the first write.
+
+Xcode's ASan runtime exports only AppleClang's version-check symbol, so the iOS
+presets compile with `-mllvm -asan-guard-against-version-mismatch=0`. The pinned
+Clang's instrumentation and Xcode's runtime share the ASan interface otherwise. A
+trivial heap overflow is reported on the Simulator, which confirms that the
+runtime is active. Run a mobile sanitizer preset like any other mobile preset:
+
+```bash
+LUDUS_MOBILE_DEVICE=<adb serial> ./scripts/script-provider run --preset android-clang-hwasan-ubsan
+```
+
 ## Headless and sandboxed builds
 
 Prepare only the preset you need, with tests explicitly enabled:
@@ -842,6 +874,8 @@ it; `--preset-only` does not prepare another profile's dependencies.
 | Profile | `linux-clang-profile` | `macos-clang-profile` | Profiling flavor with Profile assertion policy |
 | Release | `linux-clang-release` | `macos-clang-release` | Release policy; tests off by default |
 | ASan/UBSan | `linux-clang-asan-ubsan` | `macos-clang-asan-ubsan` | Sanitizer validation |
+
+Mobile sanitizer presets are listed under [mobile sanitizer runtimes](#mobile-sanitizer-runtimes).
 
 Browser presets are `web-emscripten-development` and `web-emscripten-release`.
 See [browser packaging](web-packaging.md) for that separate toolchain.
