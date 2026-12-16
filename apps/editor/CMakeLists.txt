@@ -1139,6 +1139,10 @@ endif()
 if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
     target_sources(ludus_editor_application PRIVATE
         src/reference_power_view.cpp
+        src/wave_power.cpp
+        src/wave_power_scene.cpp
+        src/wave_power_view.cpp
+        src/internal/wave_power.h
         src/world_power_budget.cpp
         src/world_power_budget_view.cpp
         src/internal/reference_power_view.h
@@ -1593,6 +1597,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_coverage_tests.cpp
         tests/world_terrain_cook_tests.cpp
         tests/world_aperture_tests.cpp
+        tests/wave_power_tests.cpp
         tests/world_absorbing_medium_tests.cpp
         tests/material_inspection_tests.cpp
         tests/inspector_fields_tests.cpp
