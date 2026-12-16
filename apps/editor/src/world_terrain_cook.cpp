@@ -356,7 +356,7 @@ namespace world_budget = content::world_budget;
 
 /// Significant digits of budget times, a proposed sample spacing and a proposed extent.
 constexpr int SECONDS_DIGITS = 3;
-constexpr int SPACING_DIGITS = 4;
+constexpr int SAMPLE_STEP_DIGITS = 4;
 constexpr int EXTENT_DIGITS = 6;
 
 QString FormatBytes(float64 bytes)
@@ -393,7 +393,7 @@ QString DescribeReduction(const world_budget::WorldBudgetReduction& reduction)
     {
         case world_budget::WorldReductionKind::CoarserSampleSpacing:
             return QStringLiteral("A sample spacing of %1 m fits.")
-                .arg(reduction.ProposedValue, 0, 'g', SPACING_DIGITS);
+                .arg(reduction.ProposedValue, 0, 'g', SAMPLE_STEP_DIGITS);
         case world_budget::WorldReductionKind::SmallerExtent:
             return QStringLiteral("An extent of %1 m along the longer side fits.")
                 .arg(reduction.ProposedValue, 0, 'g', EXTENT_DIGITS);
