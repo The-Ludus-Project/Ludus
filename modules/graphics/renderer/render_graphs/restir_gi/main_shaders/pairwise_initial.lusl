@@ -1,12 +1,13 @@
+#include "graph_resources.luslh"
 #include "scene_shader.luslh"
 #include "graph_settings.luslh"
 #include "initial_sampling.luslh"
 
 // Fresh UCW in the source receiver's solid-angle measure, including empty outcomes.
 // No temporal history is used; null initial endpoints still represent one proposal.
-float32x3 InitializePairwiseGi(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 InitializePairwiseGi(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in InitializePairwiseGiResources resources)
 {
-    if (HasRecordCapacity(launch, RESERVOIR_RECORD_WORDS, 0) == false)
+    if (HasRecordCapacity(resources.InitialReservoirs.Words, resources.InitialReservoirs.Words, launch, RESERVOIR_RECORD_WORDS, 0) == false)
     {
         FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
         return float32x3(0);
@@ -26,6 +27,6 @@ float32x3 InitializePairwiseGi(in SceneContext scene, in RayLaunch launch, inout
                  TryComputePairwiseContributionWeight(1, initial.SourcePdf, inout result.Weight) == false)
             FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
     }
-    FinishReservoir(FIRST_BUFFER, launch, result, inoutQueries);
+    FinishReservoir(resources.InitialReservoirs.Words, resources.InitialReservoirs.Words, FIRST_BUFFER, launch, result, inoutQueries);
     return float32x3(0);
 }

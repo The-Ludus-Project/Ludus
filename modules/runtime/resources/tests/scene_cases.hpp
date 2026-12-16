@@ -496,6 +496,9 @@ struct SurfaceFixture final
     float32 TangentW = 1;
     float32 TangentX = 1;
     float32 TangentZ = 0;
+    uint32 Version = sceneFormat::VERSION_6;
+    uint32 Address = sceneFormat::ADDRESS_REPEAT;
+    float32 CliffRepeatMetres = 0;
 };
 /// Two 1x1 textures, one material using them and one tangent-framed triangle (version 6).
 Array<uint8> MakeSurfaceFixture(const SurfaceFixture& fixture = {})
@@ -517,7 +520,7 @@ Array<uint8> MakeSurfaceFixture(const SurfaceFixture& fixture = {})
     REQUIRE(bytes.TryResize(sceneFormat::MAGIC.size()) == true);
     std::memcpy(bytes.GetData(), sceneFormat::MAGIC.data(), sceneFormat::MAGIC.size());
     offset = sceneFormat::MAGIC.size();
-    for (uint32 value : {sceneFormat::VERSION_6, 1U, 1U, 2U, 1U})
+    for (uint32 value : {fixture.Version, 1U, 1U, 2U, 1U})
     {
         writeInteger(value);
     }
@@ -533,7 +536,7 @@ Array<uint8> MakeSurfaceFixture(const SurfaceFixture& fixture = {})
         writeInteger(texel);
     }
     writeInteger(fixture.Texture);
-    writeInteger(sceneFormat::ADDRESS_REPEAT);
+    writeInteger(fixture.Address);
     for (float32 value : {.5F, .5F, 0.F, 0.F, 0.F})
     {
         writeNumber(value);
@@ -547,6 +550,34 @@ Array<uint8> MakeSurfaceFixture(const SurfaceFixture& fixture = {})
     writeInteger(fixture.SurfaceTexture);
     writeInteger(fixture.EmissionTexture);
     writeNumber(fixture.NormalScale);
+    if (fixture.Version >= sceneFormat::VERSION_20)
+    {
+        const sceneFormat::MaterialScattering scattering{};
+        writeInteger(0);
+        writeInteger(0);
+        for (usize i = 0; i < sceneFormat::MAX_MATERIAL_NAME_BYTES; i += sizeof(uint32))
+        {
+            writeInteger(0);
+        }
+        writeInteger(static_cast<uint32>(scattering.Model));
+        for (usize i = 0; i < sceneFormat::MATERIAL_RGB_CHANNELS; ++i)
+        {
+            writeNumber(1);
+        }
+        for (float32 value : scattering.Eta)
+        {
+            writeNumber(value);
+        }
+        for (float32 value : scattering.K)
+        {
+            writeNumber(value);
+        }
+        writeNumber(scattering.AlphaU);
+        writeNumber(scattering.AlphaV);
+        writeNumber(scattering.CoatingEta);
+        writeNumber(scattering.CoatingThickness);
+        writeNumber(fixture.CliffRepeatMetres);
+    }
     writeInteger(3);
     writeInteger(3);
     for (usize vertex = 0; vertex < 3; ++vertex)
@@ -589,6 +620,41 @@ Array<uint8> MakeSurfaceFixture(const SurfaceFixture& fixture = {})
     return bytes;
 }
 } // namespace
+TEST_CASE("Cooked cliff projection rejects invalid slots without replacing a decoded scene",
+          "[resources][scene][cliff]")
+{
+    SurfaceFixture fixture;
+    fixture.Version = sceneFormat::VERSION_20;
+    fixture.EmissionTexture = sceneFormat::NO_TEXTURE;
+    fixture.CliffRepeatMetres = 8;
+    r::SceneDefinition scene;
+    const auto decode = [&]() {
+        const Array<uint8> bytes = MakeSurfaceFixture(fixture);
+        return r::SceneDefinition::Decode(bytes.GetData(), bytes.GetSize(), scene);
+    };
+    REQUIRE(decode() == r::Status::Ok);
+    REQUIRE(scene.Materials[0].CliffRepeatMetres == 8);
+    SECTION("negative repeat")
+    {
+        fixture.CliffRepeatMetres = -1;
+    }
+    SECTION("clamp")
+    {
+        fixture.Address = sceneFormat::ADDRESS_CLAMP;
+    }
+    SECTION("emission map")
+    {
+        fixture.EmissionTexture = 0;
+    }
+    SECTION("missing surface")
+    {
+        fixture.SurfaceTexture = sceneFormat::NO_TEXTURE;
+        fixture.NormalScale = 0;
+    }
+    REQUIRE(decode() == r::Status::Failed);
+    CHECK(scene.Materials[0].CliffRepeatMetres == 8);
+}
+
 TEST_CASE("Cooked v6 carries linear surface maps, emission maps and vertex tangents", "[resources][scene]")
 {
     const Array<uint8> bytes = MakeSurfaceFixture();
@@ -601,6 +667,7 @@ TEST_CASE("Cooked v6 carries linear surface maps, emission maps and vertex tange
     CHECK(material.SurfaceTexture == 1);
     CHECK(material.EmissionTexture == 0);
     CHECK(material.NormalScale == 2);
+    CHECK(material.CliffRepeatMetres == 0);
     const r::SceneMesh& mesh = scene.Meshes[0];
     REQUIRE(mesh.Tangents.GetSize() == 3);
     CHECK(mesh.Tangents[0].X == 1);

@@ -2592,3 +2592,20 @@ math::Vector3d MakeWaveFrameAxis(math::Vector3d directionWorld) noexcept
     return crossWorld * (1 / math::Sqrt(math::Dot(crossWorld, crossWorld)));
 }
 } // namespace ludus::graphics::renderer::internal
+
+namespace ludus::graphics::renderer
+{
+WaveField EvaluateSoftPecEdgeField(const SoftPecEdgeQuery& query) noexcept
+{
+    internal::UtdEdge edge;
+    edge.BeginWorld = query.BeginWorld;
+    edge.EndWorld = query.EndWorld;
+    edge.FaceCount = 1;
+    edge.FaceDirectionsWorld[0] = query.FaceDirectionWorld;
+    edge.IsConducting = true;
+    const internal::UtdEdgeField response =
+        internal::EvaluateUtdEdgeField(edge, query.SourceWorld, query.ReceiverWorld, query.WavelengthWorld);
+    return {response.Field.Real - response.ReflectionField.Real,
+            response.Field.Imaginary - response.ReflectionField.Imaginary};
+}
+} // namespace ludus::graphics::renderer

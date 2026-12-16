@@ -69,7 +69,8 @@ bool TrySampleEmitterTriangle(SceneContext scene,
     return queries.HasFailed == false && outTriangle.IsValid == true && outTriangle.AreaWorld > 0.0f;
 }
 
-float3 SampleLightDirectLighting(SceneContext scene,
+float3 SampleLightDirectLighting(RWStructuredBuffer<uint4> inputWords,
+                                 SceneContext scene,
                                  SurfaceHit receiver,
                                  MaterialSample material,
                                  float3 shadingNormalWorld,
@@ -77,7 +78,7 @@ float3 SampleLightDirectLighting(SceneContext scene,
                                  uint tileIndex,
                                  inout RayQueryContext queries)
 {
-    const TileEmitterSelection selection = SelectTileEmitter(scene, tileIndex, queries);
+    const TileEmitterSelection selection = SelectTileEmitter(inputWords, scene, tileIndex, queries);
     TriangleData triangle;
     if (selection.HasSample == false ||
         TrySampleEmitterTriangle(scene, selection.EmitterIndex, queries, triangle) == false)
@@ -147,7 +148,8 @@ float3 SampleLightDirectLighting(SceneContext scene,
     return emission * bsdfValue * ((cosSurface * cosEmitter * misWeight / distanceSquaredWorld) / lightPdfArea);
 }
 
-float3 SampleBsdfDirectLighting(SceneContext scene,
+float3 SampleBsdfDirectLighting(RWStructuredBuffer<uint4> inputWords,
+                                SceneContext scene,
                                 SurfaceHit receiver,
                                 MaterialSample material,
                                 float3 shadingNormalWorld,
@@ -196,9 +198,10 @@ float3 SampleBsdfDirectLighting(SceneContext scene,
         return float3(0);
     }
     const float emitterAreaWorld = GetEmitter(scene, endpoint.EmitterIndex).z;
-    const float lightPdfArea = emitterAreaWorld > 0.0f
-                                   ? EvaluateTileEmitterPmf(scene, tileIndex, endpoint.EmitterIndex) / emitterAreaWorld
-                                   : 0.0f;
+    const float lightPdfArea =
+        emitterAreaWorld > 0.0f
+            ? EvaluateTileEmitterPmf(inputWords, scene, tileIndex, endpoint.EmitterIndex) / emitterAreaWorld
+            : 0.0f;
     float misWeight = 1.0f;
     if (lightPdfArea > 0.0f)
     {
@@ -216,7 +219,8 @@ float3 SampleBsdfDirectLighting(SceneContext scene,
     return emission * bsdfValue * (cosSurface * misWeight / bsdfPdfSolidAngle);
 }
 
-float3 GenerateRay(SceneContext scene, RayLaunch launch, inout RayQueryContext inoutQueries)
+float3
+GenerateRay(SceneContext scene, RayLaunch launch, inout RayQueryContext inoutQueries, GenerateRayResources resources)
 {
     SurfaceHit hit;
     const SceneQuery status = LoadVisibilitySurface(scene, launch, inoutQueries, hit);
@@ -248,7 +252,8 @@ float3 GenerateRay(SceneContext scene, RayLaunch launch, inout RayQueryContext i
     }
     const float3 shadingNormalWorld = material.ShadingNormalWorld * rsqrt(normalLengthSquared);
     const uint tileIndex = GetTileLocation(launch).Index;
-    float3 radiance = SampleLightDirectLighting(scene,
+    float3 radiance = SampleLightDirectLighting(resources.Table.Words,
+                                                scene,
                                                 hit,
                                                 material,
                                                 shadingNormalWorld,
@@ -256,8 +261,14 @@ float3 GenerateRay(SceneContext scene, RayLaunch launch, inout RayQueryContext i
                                                 tileIndex,
                                                 inoutQueries);
     // Runs regardless of the light sample's visibility or contribution.
-    radiance +=
-        SampleBsdfDirectLighting(scene, hit, material, shadingNormalWorld, viewDirectionWorld, tileIndex, inoutQueries);
+    radiance += SampleBsdfDirectLighting(resources.Table.Words,
+                                         scene,
+                                         hit,
+                                         material,
+                                         shadingNormalWorld,
+                                         viewDirectionWorld,
+                                         tileIndex,
+                                         inoutQueries);
     radiance = surfaceEmission + chain.Throughput * radiance;
     if (all(isfinite(radiance)) == false || any(radiance < 0.0f) == true)
     {

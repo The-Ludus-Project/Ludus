@@ -59,7 +59,9 @@ Texture2D<float4> meshLightShadowAtlas LUDUS_SHADER_TEXTURE_REGISTER(LUDUS_DEFER
 #else
 LUDUS_SHADER_BINDING(1) Texture2D<float4> colorTexture : register(t1);
 #endif
+#ifndef LUDUS_FILTER_ATMOSPHERE_TABLES
 LUDUS_SHADER_BINDING(2) SamplerState colorSampler : register(s2);
+#endif
 #ifdef LUDUS_DEFERRED_MESH_LIGHTS
 LUDUS_SHADER_BINDING(LUDUS_DEFERRED_MESH_LIGHT_BINDING)
 StructuredBuffer<float4> meshLightWords LUDUS_SHADER_TEXTURE_REGISTER(LUDUS_DEFERRED_MESH_LIGHT_BINDING);
@@ -928,6 +930,12 @@ float3 ComputeDebugColour(int mode,
                           int lightCount,
                           float3 shaded)
 {
+    // Undo perspective interpolation with reciprocal clip W. Each weight divided by
+    // its screen gradient length is the distance to the opposite edge in pixels.
+    float3 weights = float3(input.BakeUv, 1 - input.BakeUv.x - input.BakeUv.y) * input.PositionClip.w;
+    float3 gradientX = ddx(weights);
+    float3 gradientY = ddy(weights);
+    float3 pixelWidth = sqrt(gradientX * gradientX + gradientY * gradientY);
     if (mode == int(MATERIAL_DEBUG_VIEW_NORMAL_WORLD))
         return normalWorld * 0.5 + 0.5;
     if (mode == int(MATERIAL_DEBUG_VIEW_LINEAR_DEPTH))
@@ -947,8 +955,13 @@ float3 ComputeDebugColour(int mode,
         return float3(frac(input.TexcoordUv), 0);
     if (mode == int(MATERIAL_DEBUG_VIEW_LIGHT_COUNT))
         return ComputeRampColour(float(lightCount) / float(MATERIAL_DEBUG_LIGHT_COUNT_SATURATION));
-    if (mode == int(MATERIAL_DEBUG_VIEW_WIREFRAME))
+    if (mode == int(MATERIAL_DEBUG_VIEW_WIREFRAME) || mode == int(MATERIAL_DEBUG_VIEW_OPAQUE_WIREFRAME))
     {
+        if (mode == int(MATERIAL_DEBUG_VIEW_OPAQUE_WIREFRAME))
+        {
+            if (all(weights > pixelWidth) == true)
+                return float3(0);
+        }
         // Edges of surfaces seen edge-on dim, so overlapping wire layers keep a sense of shape.
         float3 viewDirectionWorld = (GetEyeFlags(input) & 2) != 0
                                         ? NormalizeOrZero(input.EyeWorld.xyz)

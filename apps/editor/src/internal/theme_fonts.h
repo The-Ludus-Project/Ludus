@@ -21,7 +21,7 @@ enum class TypeRole : unsigned char
 /// Multiplier of the system font size for role.
 [[nodiscard]] double GetTypeScale(TypeRole role) noexcept;
 
-/// base scaled to role. Titles and headings are bold; weight is the only other change.
+/// base scaled to role. Titles are semibold and headings bold; weight is the only other change.
 [[nodiscard]] QFont MakeTypeFont(const QFont& base, TypeRole role);
 
 /// base with tabular figures, so digits keep one width and values do not jitter while they are scrubbed.

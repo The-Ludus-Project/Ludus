@@ -1,15 +1,16 @@
+#include "graph_resources.luslh"
 #include "scene_shader.luslh"
 #include "graph_settings.luslh"
 #include "reservoir.luslh"
 
-float32x3 ShadeConditionalRestir(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 ShadeConditionalRestir(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeConditionalRestirResources resources)
 {
-    if (HasCapacity(launch, false) == false)
+    if (HasCapacity(resources.SpatialReservoirs.Words, resources.SpatialReservoirs.Words, launch, false) == false)
     {
         FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
         return float32x3(0);
     }
-    Reservoir reservoir = LoadReservoir(GetRayLaunchPixelIndex(launch), false);
+    Reservoir reservoir = LoadReservoir(resources.SpatialReservoirs.Words, resources.SpatialReservoirs.Words, GetRayLaunchPixelIndex(launch), false);
     if (IsCurrentRecord(reservoir, scene, launch, inout inoutQueries) == false)
         return float32x3(0);
     SurfaceHit primary = 0;

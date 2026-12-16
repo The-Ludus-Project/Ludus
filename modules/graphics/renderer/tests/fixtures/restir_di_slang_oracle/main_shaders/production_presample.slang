@@ -3,11 +3,14 @@
 // Section 5.2: generate 128 independent pools of 1024 light points, once per frame. Uniform emitter/triangle
 // proposals replace the paper's power proposal; every record retains its complete area PDF. Pixels in an 8x8 tile
 // later draw uniformly from one shared pool. No receiver-dependent emitter scan occurs in the pixel loop.
-float3 PresampleProductionLights(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+float3 PresampleProductionLights(SceneContext scene,
+                                 RayLaunch launch,
+                                 inout RayQueryContext queries,
+                                 PresampleProductionLightsResources resources)
 {
     uint words;
     uint stride;
-    GraphBuffer0.GetDimensions(words, stride);
+    resources.LightPools.Words.GetDimensions(words, stride);
     if (words < PRODUCTION_POOL_RECORD_COUNT)
     {
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_STORAGE_CAPACITY);
@@ -48,7 +51,7 @@ float3 PresampleProductionLights(SceneContext scene, RayLaunch launch, inout Ray
         }
         if (queries.HasFailed == true)
             encoded = uint4(SCENE_INVALID_INDEX, 0, 0, asuint(-1.0f));
-        GraphBuffer0[record] = encoded;
+        resources.LightPools.Words[record] = encoded;
     }
     return float3(0);
 }

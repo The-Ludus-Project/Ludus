@@ -1,5 +1,6 @@
 #pragma once
 #include "coated_diffuse_layout.h"
+#include "dielectric.slang"
 #include "material.h"
 #include "material_scattering.slang"
 #include "math.slang"
@@ -317,6 +318,31 @@ SampleCoatingInterface(float alpha, float eta, float3 viewTangent, float3 sample
                                                      choices,
                                                      result.Pdf);
     result.HasSample = result.Value > 0 && result.Pdf > 0 && result.DirectionTangent.z != 0;
+    return result;
+}
+// Single-boundary counterpart of SampleRoughDielectric in reference_coating.cpp.
+// The complete radiance weight includes the Fresnel branch and visible-normal proposal.
+DielectricSample SampleGlassInterface(MaterialModel model,
+                                      float eta,
+                                      bool isViewerInside,
+                                      float3 normalWorld,
+                                      float3 viewWorld,
+                                      float alpha,
+                                      float3 samples)
+{
+    if (model == MaterialModel::ThinDielectric || alpha < LUDUS_SMOOTH_INTERFACE_ALPHA || eta == 1)
+        return SampleDielectric(model, eta, isViewerInside, normalWorld, viewWorld, samples.x);
+    DielectricSample result = (DielectricSample)0;
+    CoatingFrame frame = MakeCoatingFrame(normalWorld);
+    float3 viewTangent = TransformCoatingToTangent(frame, viewWorld);
+    float relativeEta = isViewerInside == true ? 1 / eta : eta;
+    CoatingInterfaceSample sampled =
+        SampleCoatingInterface(alpha, relativeEta, viewTangent, samples, true, COATING_ALL);
+    if (sampled.HasSample == false)
+        return result;
+    result.DirectionWorld = TransformCoatingToWorld(frame, sampled.DirectionTangent);
+    result.Weight = sampled.Value * abs(sampled.DirectionTangent.z) / sampled.Pdf;
+    result.HasSample = true;
     return result;
 }
 float3 SampleCoatingBase(float3 samples)

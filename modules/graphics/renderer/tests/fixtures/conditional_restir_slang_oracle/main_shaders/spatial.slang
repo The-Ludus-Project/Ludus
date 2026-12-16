@@ -1,13 +1,17 @@
 #include "reservoir.slang"
 
-float3 ResampleSpatial(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+float3
+ResampleSpatial(SceneContext scene, RayLaunch launch, inout RayQueryContext queries, ResampleSpatialResources resources)
 {
-    if (HasCapacity(launch, true) == false)
+    if (HasCapacity(resources.TemporalReservoirs.Words, resources.SpatialReservoirs.Words, launch, true) == false)
     {
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_STORAGE_CAPACITY);
         return float3(0);
     }
-    Reservoir current = LoadReservoir(GetRayLaunchPixelIndex(launch), false);
+    Reservoir current = LoadReservoir(resources.TemporalReservoirs.Words,
+                                      resources.SpatialReservoirs.Words,
+                                      GetRayLaunchPixelIndex(launch),
+                                      false);
     Reservoir result = current;
     result.CandidateCount = 0;
     result.Weight = 0;
@@ -31,7 +35,8 @@ float3 ResampleSpatial(SceneContext scene, RayLaunch launch, inout RayQueryConte
                 any(positionPixel >= int2(launch.ExtentPixel)) == true)
                 continue;
             uint pixel = uint(positionPixel.y) * launch.ExtentPixel.x + uint(positionPixel.x);
-            Reservoir neighbor = LoadReservoir(pixel, false);
+            Reservoir neighbor =
+                LoadReservoir(resources.TemporalReservoirs.Words, resources.SpatialReservoirs.Words, pixel, false);
             if (HasIdentity(neighbor, scene, launch) == false || neighbor.SampleIndex != launch.SampleIndex)
                 continue;
             uint coinDimension = 1 + 2 * MAXIMUM_NEIGHBORS + i;
@@ -39,6 +44,11 @@ float3 ResampleSpatial(SceneContext scene, RayLaunch launch, inout RayQueryConte
         }
         FinalizeReservoir(scene, support, massSum, result, queries);
     }
-    StoreReservoir(launch, true, result, queries);
+    StoreReservoir(resources.TemporalReservoirs.Words,
+                   resources.SpatialReservoirs.Words,
+                   launch,
+                   true,
+                   result,
+                   queries);
     return float3(0);
 }

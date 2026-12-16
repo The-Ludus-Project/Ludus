@@ -1,0 +1,12 @@
+// Minimal bindings for the two renderer material callbacks under test.
+struct Material
+{
+    float32x3 Tint;
+    float32 Gain;
+};
+ConstantBuffer<Material> material;
+
+struct RasterVarying
+{
+    float32x4 Position : ClipPosition;
+};

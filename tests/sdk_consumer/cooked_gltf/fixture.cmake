@@ -19,7 +19,7 @@ endforeach()
 
 set(forward_source "${Ludus_DIR}/render_graph/templates/forward_lit")
 set(forward_staged "${CMAKE_CURRENT_BINARY_DIR}/forward_lit")
-foreach(file main.lurender.json rasterize.lurender.json main_shaders/geometry.slang main_shaders/color.slang)
+foreach(file main.lurender.json rasterize.lurender.json main_shaders/geometry.lusl main_shaders/color.lusl)
     configure_file("${forward_source}/${file}" "${forward_staged}/${file}" COPYONLY)
 endforeach()
 set(LUDUS_DEFAULT_RENDER_GRAPH_PROFILES "[\"metal\"]")

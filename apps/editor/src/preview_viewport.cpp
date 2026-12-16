@@ -428,7 +428,7 @@ void PaintPassBars(QPainter& inoutPainter, const QString& text, const QRectF& co
     const QFont font = GetOverlayFont(OverlayKind::Statistics);
     PaintViewportPassBars(inoutPainter,
                           GetViewportHudBarArea(content, text, font, firstRow, static_cast<qsizetype>(bars.RowCount)),
-                          QFontMetricsF(font).lineSpacing(),
+                          GetViewportHudLineHeight(font),
                           firstRow,
                           bars);
 }
@@ -2151,12 +2151,13 @@ PreviewViewport::PreviewViewport(RenderPreview* preview,
     {
         shading->addItem(GetPreviewShadingLabel(static_cast<PreviewShading>(i)));
     }
-    shading->setToolTip(QStringLiteral(
-        "Solid uses an editor-only neutral material and preview light; Albedo shows "
-        "base colours without illumination. Lit shows authored lights, emitting surfaces "
-        "as shadowed area lights. Static authored lights can opt into always-on baking in Properties.\n"
-        "Debug views (Normal, Depth, Roughness, Metallic, UV, Light count, Wireframe) replace shading with "
-        "one material, geometry or lighting quantity per pixel so it can be inspected directly."));
+    shading->setToolTip(
+        QStringLiteral("Solid uses an editor-only neutral material and preview light; Albedo shows "
+                       "base colours without illumination. Lit shows authored lights, emitting surfaces "
+                       "as shadowed area lights. Static authored lights can opt into always-on baking in Properties.\n"
+                       "Debug views (Normal, Depth, Roughness, Metallic, UV, Light count, Wireframe, Opaque Wireframe) "
+                       "replace shading with "
+                       "one material, geometry or lighting quantity per pixel so it can be inspected directly."));
     shading->setCurrentIndex(static_cast<foundation::int32>(preview->GetShading()));
     // A toolbar rather than a plain row: controls that do not fit move behind its overflow chevron instead of
     // being squeezed until their text is cut off.
@@ -2296,9 +2297,10 @@ PreviewViewport::PreviewViewport(RenderPreview* preview,
     flySpeed->setSingleStep(FLY_SPEED_STEP);
     flySpeed->setDecimals(FLY_SPEED_DECIMALS);
     flySpeed->setValue(static_cast<float64>(preview->GetFlySpeed()));
-    flySpeed->setToolTip(QStringLiteral("Speed of WASD/QE flight while the right mouse button is held, relative to "
-                                        "half the focus distance per second. Scroll the wheel while flying to speed "
-                                        "up or slow down by 1.25× per notch; Shift quadruples it. 1× is the default."));
+    flySpeed->setToolTip(QStringLiteral("WASD/QE flight while holding the right mouse button. 1× moves at %1 m/s "
+                                        "regardless of selection. Scroll to adjust by 1.25× per notch. "
+                                        "Hold Shift for four times the speed.")
+                             .arg(static_cast<float64>(RenderPreview::FLY_METRES_PER_SECOND)));
     QWidgetAction* flySpeedAction = new QWidgetAction(viewMenu);
     flySpeedAction->setDefaultWidget(flySpeed);
     viewMenu->addAction(flySpeedAction);

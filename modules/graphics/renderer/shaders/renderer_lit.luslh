@@ -15,8 +15,8 @@
 // - LUDUS_DEFERRED_MESH_LIGHTS: the deferred resolve: mesh lights, the near directional cascades and sky visibility,
 //   shading a G-buffer sample. Its includer declares `deferredView` (renderer_deferred_lighting.lusl).
 // - LUDUS_ATMOSPHERE_SURFACE: the deferred resolve with an Atmosphere sky (renderer_atmosphere_surface.slang).
-// - LUDUS_DEFERRED_SKY_VISIBILITY_INPUT: set by the Atmosphere configurations only. 1: the resolve reads its sky
-//   lighting from the view's reduced-resolution target; 0: the sky visibility pass that writes it.
+// - LUDUS_DEFERRED_SKY_VISIBILITY_INPUT: set by the Atmosphere configurations only. 1 reads the direction table or
+//   the grid with its appended direction rows. 0 builds the direction table.
 #pragma once
 
 #include "lighting_layout.luslh"
@@ -211,7 +211,8 @@ struct Parameters
     float32x4 HairStrand;
     // X, Y: primary and base-colour-tinted secondary highlight weights.
     // For an eye the mutually exclusive payload uses HairStrand = (-index, iris, limbus, depth)
-    // and HairHighlights.x = wetness.
+    // and HairHighlights.x = wetness. Opaque projected rock uses XYZ for World origin and
+    // positive W for inverse repeat metres. All other materials leave W zero.
     float32x4 HairHighlights;
     // XYZ: a skin material's linear RGB scattering distance in metres. W: its one-based skin profile slot
     // (DEFERRED_MAX_SKIN_PROFILES), or zero for every other material.
@@ -853,6 +854,25 @@ float32x3 GetSkyVisibilityDirection(int32 region)
 {
     return -NormalizeOrZero(material.ShadowData[region * int32(SHADOW_REGION_WORDS) + 2].xyz);
 }
+#    if LUDUS_ATMOSPHERE_SURFACE != 0
+// The direction and sky are constant across receivers. Store each RGB float's bits in three exact
+// integer chunks (11, 11, 10 bits) in the half-float target, preserving very dim and bright skies.
+static const uint32 SKY_RADIANCE_CHUNK_BITS = 11;
+int32x2 GetSkyVisibilityGridSize()
+{
+    int32 divisor = int32(SKY_VISIBILITY_RESOLUTION_DIVISOR);
+    return (int32x2(deferredView.TargetSizePixel.xy) + divisor - 1) / divisor;
+}
+#        if LUDUS_DEFERRED_SKY_VISIBILITY_INPUT != 0
+float32x3 LoadSkyDirectionRadiance(int32 direction, int32 row)
+{
+    uint32x3 low = uint32x3(skyVisibilityTexture.Load(int32x3(direction, row, 0)).rgb);
+    uint32x3 middle = uint32x3(skyVisibilityTexture.Load(int32x3(direction, row + 1, 0)).rgb);
+    uint32x3 high = uint32x3(skyVisibilityTexture.Load(int32x3(direction, row + 2, 0)).rgb);
+    return asfloat(low | (middle << SKY_RADIANCE_CHUNK_BITS) | (high << (2 * SKY_RADIANCE_CHUNK_BITS)));
+}
+#        endif
+#    endif
 // Fraction of positionWorld's neighbourhood that sees past the scene along a sky visibility region's direction,
 // bilinearly filtered over the four nearest texels' caster planes. Positions outside the map see the sky. Unlike a
 // light's lookup it allows no depth-buffer uncertainty: the normal offset already exceeds it.
@@ -1106,6 +1126,12 @@ float32x3 ComputeDebugColour(int32 mode,
                              int32 lightCount,
                              float32x3 shaded)
 {
+    // Undo perspective interpolation with reciprocal clip W. Each weight divided by
+    // its screen gradient length is the distance to the opposite edge in pixels.
+    float32x3 weights = float32x3(input.BakeUv, 1 - input.BakeUv.x - input.BakeUv.y) * input.PositionClip.w;
+    float32x3 gradientX = ddx(weights);
+    float32x3 gradientY = ddy(weights);
+    float32x3 pixelWidth = sqrt(gradientX * gradientX + gradientY * gradientY);
     if (mode == int32(MATERIAL_DEBUG_VIEW_NORMAL_WORLD))
         return normalWorld * 0.5 + 0.5;
     if (mode == int32(MATERIAL_DEBUG_VIEW_LINEAR_DEPTH))
@@ -1125,8 +1151,13 @@ float32x3 ComputeDebugColour(int32 mode,
         return float32x3(frac(input.TexcoordUv), 0);
     if (mode == int32(MATERIAL_DEBUG_VIEW_LIGHT_COUNT))
         return ComputeRampColour(float32(lightCount) / float32(MATERIAL_DEBUG_LIGHT_COUNT_SATURATION));
-    if (mode == int32(MATERIAL_DEBUG_VIEW_WIREFRAME))
+    if (mode == int32(MATERIAL_DEBUG_VIEW_WIREFRAME) || mode == int32(MATERIAL_DEBUG_VIEW_OPAQUE_WIREFRAME))
     {
+        if (mode == int32(MATERIAL_DEBUG_VIEW_OPAQUE_WIREFRAME))
+        {
+            if (all(weights > pixelWidth) == true)
+                return float32x3(0);
+        }
         // Edges of surfaces seen edge-on dim, so overlapping wire layers keep a sense of shape.
         float32x3 viewDirectionWorld = (GetEyeFlags(input) & 2) != 0
             ? NormalizeOrZero(input.EyeWorld.xyz)
@@ -1152,6 +1183,65 @@ struct SurfaceSample
     float32 SkinProfile = 0;
 };
 #if LUDUS_DEFERRED_MESH_LIGHTS == 0
+#    if LUDUS_AUTHORED_INPUTS != 0 && LUDUS_SURFACE_FIDELITY != 0
+// Thanks to Ben Golus, Normal Mapping for a Triplanar Shader, Whiteout Blend and Mirrored UVs,
+// https://bgolus.medium.com/normal-mapping-for-a-triplanar-shader-10bf39dca05a.
+// Each projection adds tangent slopes to the corresponding world components and scales only
+// its axial component. A neutral tangent normal therefore contributes the original normal.
+struct CliffSample
+{
+    float32x4 Color;
+    float32x3 NormalTangent;
+    float32 Roughness;
+    float32 Metallic;
+};
+
+CliffSample SampleCliffPlane(in float32x2 uv)
+{
+    float32x4 texel = material.Options.y < 0 ? surfaceTexture.Sample(colorSampler, uv)
+        : surfaceTexture.SampleLevel(colorSampler, uv, material.Options.y);
+    SurfaceParameters parameters = DecodeSurfaceParameters(texel, material.Pbr.x, material.Pbr.y, material.SurfaceMap.x);
+    CliffSample result = 0;
+    result.Color = material.Options.y < 0 ? colorTexture.Sample(colorSampler, uv)
+        : colorTexture.SampleLevel(colorSampler, uv, material.Options.y);
+    result.NormalTangent = parameters.NormalTangent;
+    result.Roughness = parameters.Roughness;
+    result.Metallic = parameters.Metallic;
+    return result;
+}
+
+void SampleCliff(in Varying input, inout float32x3 inoutNormalWorld, out float32x4 outColor,
+                 out float32 outRoughness, out float32 outMetallic)
+{
+    float32x3 normalWorld = inoutNormalWorld;
+    float32x3 square = normalWorld * normalWorld;
+    float32x3 weights = square * square;
+    float32 total = weights.x + weights.y + weights.z;
+    weights = total > 0 ? weights / total : float32x3(0, 1, 0);
+    float32x3 point = (input.PositionWorld + material.HairHighlights.xyz) * material.HairHighlights.w;
+    // Positive faces use (-Z,Y), (X,-Z), (X,Y). Mirror both U and the tangent X contribution
+    // on negative faces, so U cross V always points out of the corresponding face.
+    float32 signX = normalWorld.x < 0 ? -1.0 : 1.0;
+    float32 signY = normalWorld.y < 0 ? -1.0 : 1.0;
+    float32 signZ = normalWorld.z < 0 ? -1.0 : 1.0;
+    CliffSample x = SampleCliffPlane(float32x2(-signX * point.z, point.y));
+    CliffSample y = SampleCliffPlane(float32x2(signY * point.x, -point.z));
+    CliffSample z = SampleCliffPlane(float32x2(signZ * point.x, point.y));
+    float32x3 xWorld = float32x3(normalWorld.x * x.NormalTangent.z,
+                                 normalWorld.y + x.NormalTangent.y, normalWorld.z - signX * x.NormalTangent.x);
+    float32x3 yWorld = float32x3(normalWorld.x + signY * y.NormalTangent.x,
+                                 normalWorld.y * y.NormalTangent.z, normalWorld.z - y.NormalTangent.y);
+    float32x3 zWorld = float32x3(normalWorld.x + signZ * z.NormalTangent.x,
+                                 normalWorld.y + z.NormalTangent.y, normalWorld.z * z.NormalTangent.z);
+    float32x3 blendedWorld = xWorld * weights.x + yWorld * weights.y + zWorld * weights.z;
+    inoutNormalWorld = dot(blendedWorld, blendedWorld) > 0 ? NormalizeOrZero(blendedWorld) : normalWorld;
+    outColor = (x.Color * weights.x + y.Color * weights.y + z.Color * weights.z) * material.Tint;
+    if (material.Authored.x > .5)
+        outColor *= input.ColorVertex;
+    outRoughness = dot(weights, float32x3(x.Roughness, y.Roughness, z.Roughness));
+    outMetallic = dot(weights, float32x3(x.Metallic, y.Metallic, z.Metallic));
+}
+#    endif
 SurfaceSample SampleMaterial(in Varying input)
 {
     // Thanks to the W3C GPU for the Web Working Group, WGSL, "Derivative Built-in Functions":
@@ -1165,49 +1255,57 @@ SurfaceSample SampleMaterial(in Varying input)
     float32x2 hairUvDerivativeX = ddx(hairUv);
     float32x2 hairUvDerivativeY = ddy(hairUv);
 #    endif
-    float32x4 baseColor = SampleBaseTexel(input);
+    float32x4 baseColor;
     float32x3 normalWorld = NormalizeOrZero(input.NormalWorld);
     float32x3 viewDirectionWorld = (GetEyeFlags(input) & 2) != 0
         ? NormalizeOrZero(input.EyeWorld.xyz)
         : NormalizeOrZero(input.EyeWorld.xyz - input.PositionWorld);
     float32 metallic = material.Pbr.x;
     float32 roughness = material.Pbr.y;
-#    if LUDUS_SURFACE_FIDELITY != 0
-    if (material.SurfaceMap.y > .5)
-    {
-        float32x2 materialUv = input.TexcoordUv;
-#        if LUDUS_AUTHORED_INPUTS != 0
-        if (material.Authored.y > .5)
-            materialUv = input.MaterialUv1;
-#        endif
-        float32x2 uv = materialUv * material.UvTransform.xy + material.UvTransform.zw;
-        float32x4 texel = material.Options.y < 0 ? surfaceTexture.Sample(colorSampler, uv)
-            : surfaceTexture.SampleLevel(colorSampler, uv, material.Options.y);
-        SurfaceParameters parameters = DecodeSurfaceParameters(texel, metallic, roughness, material.SurfaceMap.x);
-        metallic = parameters.Metallic;
-        roughness = parameters.Roughness;
-        float32x2 uvDerivativeXMaterial = ddx(uv);
-        float32x2 uvDerivativeYMaterial = ddy(uv);
-#        if LUDUS_AUTHORED_INPUTS != 0
-        if (material.Authored.x > .5 && abs(input.TangentWorld.w) > .5)
-        {
-            float32x3 tangentWorld =
-                NormalizeOrZero(input.TangentWorld.xyz - normalWorld * dot(normalWorld, input.TangentWorld.xyz));
-            float32x3 bitangentWorld = cross(normalWorld, tangentWorld) * input.TangentWorld.w;
-            normalWorld =
-                NormalizeOrZero(tangentWorld * parameters.NormalTangent.x +
-                                bitangentWorld * parameters.NormalTangent.y + normalWorld * parameters.NormalTangent.z);
-        }
-        else
-#        endif
-            normalWorld = ApplyNormalWorld(normalWorld,
-                                           parameters.NormalTangent,
-                                           positionDerivativeXWorld,
-                                           positionDerivativeYWorld,
-                                           uvDerivativeXMaterial,
-                                           uvDerivativeYMaterial);
-    }
+#    if LUDUS_AUTHORED_INPUTS != 0 && LUDUS_SURFACE_FIDELITY != 0
+    if (material.HairHighlights.w > 0)
+        SampleCliff(input, inout normalWorld, out baseColor, out roughness, out metallic);
+    else
 #    endif
+    {
+        baseColor = SampleBaseTexel(input);
+#    if LUDUS_SURFACE_FIDELITY != 0
+        if (material.SurfaceMap.y > .5)
+        {
+            float32x2 materialUv = input.TexcoordUv;
+#        if LUDUS_AUTHORED_INPUTS != 0
+            if (material.Authored.y > .5)
+                materialUv = input.MaterialUv1;
+#        endif
+            float32x2 uv = materialUv * material.UvTransform.xy + material.UvTransform.zw;
+            float32x4 texel = material.Options.y < 0 ? surfaceTexture.Sample(colorSampler, uv)
+                : surfaceTexture.SampleLevel(colorSampler, uv, material.Options.y);
+            SurfaceParameters parameters = DecodeSurfaceParameters(texel, metallic, roughness, material.SurfaceMap.x);
+            metallic = parameters.Metallic;
+            roughness = parameters.Roughness;
+            float32x2 uvDerivativeXMaterial = ddx(uv);
+            float32x2 uvDerivativeYMaterial = ddy(uv);
+#        if LUDUS_AUTHORED_INPUTS != 0
+            if (material.Authored.x > .5 && abs(input.TangentWorld.w) > .5)
+            {
+                float32x3 tangentWorld =
+                    NormalizeOrZero(input.TangentWorld.xyz - normalWorld * dot(normalWorld, input.TangentWorld.xyz));
+                float32x3 bitangentWorld = cross(normalWorld, tangentWorld) * input.TangentWorld.w;
+                normalWorld =
+                    NormalizeOrZero(tangentWorld * parameters.NormalTangent.x +
+                                    bitangentWorld * parameters.NormalTangent.y + normalWorld * parameters.NormalTangent.z);
+            }
+            else
+#        endif
+                normalWorld = ApplyNormalWorld(normalWorld,
+                                               parameters.NormalTangent,
+                                               positionDerivativeXWorld,
+                                               positionDerivativeYWorld,
+                                               uvDerivativeXMaterial,
+                                               uvDerivativeYMaterial);
+        }
+#    endif
+    }
 #    if LUDUS_AUTHORED_INPUTS != 0
     if (material.HairStrand.x <= -1)
     {
@@ -1315,7 +1413,7 @@ struct SkyVisibility
     float32x3 Radiance;
 #    endif
 };
-SkyVisibility EvaluateSkyVisibility(in float32x3 normalWorld, in float32x3 reflectionWorld, float32 roughness, Varying input)
+SkyVisibility EvaluateSkyVisibility(in float32x3 normalWorld, in float32x3 reflectionWorld, float32 roughness, Varying input, int32 radianceRow)
 {
     SkyVisibility sky = void;
     sky.IsAvailable = false;
@@ -1387,7 +1485,11 @@ SkyVisibility EvaluateSkyVisibility(in float32x3 normalWorld, in float32x3 refle
         visibleCosine += visible * cosine;
         totalCosine += cosine;
 #    if LUDUS_ATMOSPHERE_SURFACE != 0
+#        if LUDUS_DEFERRED_SKY_VISIBILITY_INPUT != 0
+        float32x3 skyRadiance = LoadSkyDirectionRadiance(direction, radianceRow);
+#        else
         float32x3 skyRadiance = SampleAtmosphereEnvironment(skyWorld);
+#        endif
         sky.Radiance += skyRadiance * (visible * cosine);
         // Weight the reflection lobe by the sky's own brightness, so a blocked bright direction removes its share:
         // under an arcade the glowing sunset horizon is hidden while the dim sky overhead is open, and an
@@ -1429,7 +1531,7 @@ float32x4 LoadSkyVisibilityLighting(in float32x3 normalWorld, in float32x3 viewD
     float32x4 lighting = UpsampleSkyVisibility(int32x2(input.PositionClip.xy), input.PositionWorld, normalWorld, out weight);
     if (weight > 0)
         return lighting;
-    SkyVisibility sky = EvaluateSkyVisibility(normalWorld, reflect(-viewDirectionWorld, normalWorld), roughness, input);
+    SkyVisibility sky = EvaluateSkyVisibility(normalWorld, reflect(-viewDirectionWorld, normalWorld), roughness, input, GetSkyVisibilityGridSize().y);
     return float32x4(ComposeVisibleAtmosphereIrradiance(normalWorld, sky.Radiance, sky.Ground), sky.Specular);
 }
 #        endif
@@ -1510,9 +1612,9 @@ float32x4 ShadeMaterialTerms(in SurfaceSample surface,
         int32(deferredView.LightingView.x + 0.5) == int32(DEFERRED_LIGHTING_VIEW_SKY_VISIBILITY);
     SkyVisibility sky = GetSkyVisibilityAvailability(input);
     if (isSkyVisibilityView == true)
-        sky = EvaluateSkyVisibility(normalWorld, reflect(-viewDirectionWorld, normalWorld), roughness, input);
+        sky = EvaluateSkyVisibility(normalWorld, reflect(-viewDirectionWorld, normalWorld), roughness, input, GetSkyVisibilityGridSize().y);
 #        else
-    SkyVisibility sky = EvaluateSkyVisibility(normalWorld, reflect(-viewDirectionWorld, normalWorld), roughness, input);
+    SkyVisibility sky = EvaluateSkyVisibility(normalWorld, reflect(-viewDirectionWorld, normalWorld), roughness, input, 0);
 #        endif
 #    else
     // Without environment lighting, only the visibility diagnostic needs the sky maps.
@@ -1521,7 +1623,7 @@ float32x4 ShadeMaterialTerms(in SurfaceSample surface,
         any(material.EnvironmentRadiance.rgb > float32x3(0)) == true || material.Authored.z > 0.5 ||
         int32(deferredView.LightingView.x + 0.5) == int32(DEFERRED_LIGHTING_VIEW_SKY_VISIBILITY))
     {
-        sky = EvaluateSkyVisibility(normalWorld, reflect(-viewDirectionWorld, normalWorld), roughness, input);
+        sky = EvaluateSkyVisibility(normalWorld, reflect(-viewDirectionWorld, normalWorld), roughness, input, 0);
     }
 #    endif
 #endif

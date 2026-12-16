@@ -1,0 +1,90 @@
+{
+  "schema": 1,
+  "face": "ludus/neutral-adult/face",
+  "revision": 1,
+  "family": "ludus/neutral-adult",
+  "familyRevision": 1,
+  "trianglesSha256": "7bb82c27a63f39ba1672f3c0a0150767627862f8f6d379613043700b39cbd813",
+  "targetsSha256": "0ecc1d88f6ca16ab08fe0e1d002d7182c11804d435c175a192b49c7e359880e6",
+  "attribution": "Original Ludus mannequin face shapes, Copyright (c) 2026 Alegruz",
+  "license": "MIT (retain copyright and permission notice from LICENSE)",
+  "region": [118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190],
+  "transition": [118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129],
+  "controlOrder": ["eye-spacing", "eye-opening", "nose-length", "jaw-width", "cheek-fullness", "lip-fullness", "left-eye-height", "right-eye-height", "left-lid-droop", "right-lid-droop"],
+  "controls": {
+    "eye-spacing": {"minimum": -1, "maximum": 1},
+    "eye-opening": {"minimum": -1, "maximum": 1},
+    "nose-length": {"minimum": -1, "maximum": 1},
+    "jaw-width": {"minimum": -1, "maximum": 1},
+    "cheek-fullness": {"minimum": 0, "maximum": 1},
+    "lip-fullness": {"minimum": -1, "maximum": 1},
+    "left-eye-height": {"minimum": -1, "maximum": 1},
+    "right-eye-height": {"minimum": -1, "maximum": 1},
+    "left-lid-droop": {"minimum": 0, "maximum": 1},
+    "right-lid-droop": {"minimum": 0, "maximum": 1}
+  },
+  "expressionOrder": ["blink", "jaw-open"],
+  "expressions": {
+    "blink": {"minimum": 0, "maximum": 1},
+    "jaw-open": {"minimum": 0, "maximum": 1}
+  },
+  "targetOrder": ["wide-eyes", "open-eyes", "long-nose", "wide-jaw", "full-cheeks", "full-lips", "raised-left-eye", "raised-right-eye", "droop-left-lid", "droop-right-lid", "blink", "jaw-open"],
+  "targets": {
+    "wide-eyes": {"control": "eye-spacing", "response": [[-1, -1], [0, 0], [1, 1]]},
+    "open-eyes": {"control": "eye-opening", "response": [[-1, -1], [0, 0], [1, 1]]},
+    "long-nose": {"control": "nose-length", "response": [[-1, -1], [0, 0], [1, 1]]},
+    "wide-jaw": {"control": "jaw-width", "response": [[-1, -1], [0, 0], [1, 1]]},
+    "full-cheeks": {"control": "cheek-fullness", "response": [[0, 0], [1, 1]]},
+    "full-lips": {"control": "lip-fullness", "response": [[-1, -1], [0, 0], [1, 1]]},
+    "raised-left-eye": {"control": "left-eye-height", "response": [[-1, -1], [0, 0], [1, 1]]},
+    "raised-right-eye": {"control": "right-eye-height", "response": [[-1, -1], [0, 0], [1, 1]]},
+    "droop-left-lid": {"control": "left-lid-droop", "response": [[0, 0], [1, 1]]},
+    "droop-right-lid": {"control": "right-lid-droop", "response": [[0, 0], [1, 1]]},
+    "blink": {"control": "blink", "response": [[0, 0], [1, 1]]},
+    "jaw-open": {"control": "jaw-open", "response": [[0, 0], [1, 1]]}
+  },
+  "correctiveOrder": ["open-eyes-blink", "droop-left-lid-blink", "droop-right-lid-blink"],
+  "correctives": {
+    "open-eyes-blink": {"targets": ["open-eyes", "blink"]},
+    "droop-left-lid-blink": {"targets": ["droop-left-lid", "blink"]},
+    "droop-right-lid-blink": {"targets": ["droop-right-lid", "blink"]}
+  },
+  "features": {
+    "left-globe": {"position": [0.033, 1.65, 0.089], "attachment": [131, 142, 143, 155]},
+    "right-globe": {"position": [-0.033, 1.65, 0.089], "attachment": [141, 142, 153, 165]},
+    "left-inner-canthus": {"position": [0.0215, 1.65, 0.0925], "attachment": [131, 142, 143, 155]},
+    "left-outer-canthus": {"position": [0.0445, 1.65, 0.0925], "attachment": [131, 142, 143, 155]},
+    "right-inner-canthus": {"position": [-0.0215, 1.65, 0.0925], "attachment": [141, 142, 153, 165]},
+    "right-outer-canthus": {"position": [-0.0445, 1.65, 0.0925], "attachment": [141, 142, 153, 165]},
+    "left-upper-lid": {"position": [0.033, 1.655925, 0.101707], "attachment": []},
+    "left-lower-lid": {"position": [0.033, 1.645205, 0.102175], "attachment": []},
+    "right-upper-lid": {"position": [-0.033, 1.655925, 0.101707], "attachment": []},
+    "right-lower-lid": {"position": [-0.033, 1.645205, 0.102175], "attachment": []},
+    "upper-lip": {"position": [0, 1.581, 0.121], "attachment": [131, 141]},
+    "lower-lip": {"position": [0, 1.581, 0.121], "attachment": [118, 119, 129]},
+    "left-mouth-corner": {"position": [0.024, 1.58, 0.112], "attachment": [119, 131]},
+    "right-mouth-corner": {"position": [-0.024, 1.58, 0.112], "attachment": [129, 141]},
+    "upper-teeth": {"position": [0, 1.584, 0.112], "attachment": [131, 141]},
+    "lower-teeth": {"position": [0, 1.577, 0.11], "attachment": [118, 119, 129]}
+  },
+  "measurementVertices": {"nose-tip": 130, "left-jaw": 121, "right-jaw": 127},
+  "poseTestOrder": ["blink", "jaw-open"],
+  "poseTests": {
+    "blink": {"expressions": {"blink": 1}, "lids": "closed", "lips": "sealed"},
+    "jaw-open": {"expressions": {"jaw-open": 1}, "lids": "open", "lips": "open"}
+  },
+  "tolerances": {
+    "maximumOffsetMetres": 0.02,
+    "maximumTransitionOffsetMetres": 0.008,
+    "minimumAreaRatio": 0.5,
+    "maximumAreaRatio": 2.5,
+    "minimumNormalAlignment": 0.8,
+    "maximumTransitionStretch": 0.35,
+    "lidContactMetres": 0.0005,
+    "lipContactMetres": 0.0005,
+    "minimumLidClearanceMetres": 0,
+    "maximumLidClearanceMetres": 0.004,
+    "minimumTeethClearanceMetres": 0.003,
+    "maximumAnchorDriftMetres": 0.008
+  }
+}

@@ -12,20 +12,31 @@ import tempfile
 from mobile_probe import Host, decode_profile
 
 
-def sign(source, destination, profile_path, use_profile_identifier):
+def validate_profile(profile, channel):
+    now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+    if not profile or profile["ExpirationDate"] <= now or "iOS" not in profile.get("Platform", []):
+        raise ValueError("Select a current iOS provisioning profile.")
+    grants = profile["Entitlements"]
+    device = bool(profile.get("ProvisionedDevices"))
+    if (channel not in ("development", "ad-hoc", "app-store") or profile.get("ProvisionsAllDevices")
+            or device != (channel != "app-store")
+            or grants.get("get-task-allow") is not (channel == "development")
+            or (channel == "app-store" and grants.get("beta-reports-active") is not True)
+            or (channel != "development" and "*" in grants["application-identifier"])):
+        raise ValueError(f"Select an iOS {channel} profile for this application and signing channel.")
+    return grants
+
+
+def sign(source, destination, profile_path, use_profile_identifier, *, channel="development"):
     if destination.exists() or not source.is_dir() or source.suffix != ".app" or destination.suffix != ".app":
         raise ValueError("Supply a built .app and a new .app destination.")
     profile = decode_profile(Host(), profile_path)
-    if not profile or not profile.get("ProvisionedDevices") or profile["ExpirationDate"] <= datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None):
-        raise ValueError("Select a current iOS development profile that covers the test devices.")
-    grants = profile["Entitlements"]
-    if grants.get("get-task-allow") is not True:
-        raise ValueError("Select a development profile with debugging enabled.")
+    grants = validate_profile(profile, channel)
     identifiers = subprocess.check_output(["security", "find-identity", "-v", "-p", "codesigning"], text=True)
     identity = next((digest for cert in profile["DeveloperCertificates"]
                      if (digest := hashlib.sha1(cert).hexdigest().upper()) in identifiers), None)
     if identity is None:
-        raise ValueError("Install the development identity authorized by this profile in Keychain.")
+        raise ValueError("Install the signing identity authorized by this profile in Keychain.")
     info = plistlib.loads((source / "Info.plist").read_bytes())
     prefix, allowed = grants["application-identifier"].split(".", 1)
     identifier = info["CFBundleIdentifier"]
@@ -34,8 +45,10 @@ def sign(source, destination, profile_path, use_profile_identifier):
     if not (identifier == allowed or (allowed.endswith("*") and identifier.startswith(allowed[:-1]))):
         raise ValueError("Configure LUDUS_MOBILE_BUNDLE_ID to match this profile.")
     info["CFBundleIdentifier"] = identifier
-    entitlements = {"application-identifier": f"{prefix}.{identifier}", "get-task-allow": True,
+    entitlements = {"application-identifier": f"{prefix}.{identifier}", "get-task-allow": grants["get-task-allow"],
                     "com.apple.developer.team-identifier": grants["com.apple.developer.team-identifier"]}
+    if channel == "app-store":
+        entitlements["beta-reports-active"] = True
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination.parent) as scratch:
         bundle = Path(scratch) / destination.name
@@ -48,6 +61,7 @@ def sign(source, destination, profile_path, use_profile_identifier):
                         "--generate-entitlement-der", str(bundle)], check=True)
         subprocess.run(["codesign", "--verify", "--strict", str(bundle)], check=True)
         bundle.rename(destination)
+    return entitlements["com.apple.developer.team-identifier"]
 
 
 def main():

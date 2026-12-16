@@ -62,6 +62,23 @@ struct JsonValue final
     [[nodiscard]] bool Fields(std::initializer_list<const char*> required) const noexcept;
 };
 
+/// @brief Single-pass traversal of a borrowed JSON array, including nested values.
+///
+/// The document must remain alive and unchanged throughout traversal.
+class JsonArrayReader final
+{
+public:
+    /// @brief Start at the first element. A non-array behaves like an empty array.
+    explicit JsonArrayReader(JsonValue array) noexcept;
+
+    /// @brief Return the next borrowed element in constant time, or an invalid value at end.
+    [[nodiscard]] JsonValue ReadNext() noexcept;
+
+private:
+    JsonValue mCurrent{};
+    usize mRemaining = 0;
+};
+
 /// @brief Strict, whole-document JSON, backed by pinned yyjson.
 ///
 /// Input is immutable and copied into a fallible, document-owned pool. One pool allocation, no per-node engine

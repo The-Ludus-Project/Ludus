@@ -29,12 +29,15 @@
 #include "internal/environment_data.h"
 #include "internal/gpu_preview_data.h"
 #include "internal/ltc_table_data.h"
+#include "internal/mesh_ranges.h"
 #include "internal/probe_volume.h"
 #include "internal/raster_mesh_light_shadows.h"
 #include "internal/reference_data.h"
 #include "internal/render_graph_deferred.h"
 #include "internal/render_graph_ray.h"
 #include "internal/sdr_compositor.h"
+#include "internal/terrain_levels.h"
+#include "internal/terrain_normals.h"
 #include "internal/uniform_set_table.h"
 #include "internal/visibility_buffer.h"
 
@@ -96,7 +99,7 @@ using internal::Access;
 constexpr usize NO_MATERIAL = ~usize{0}, NO_SHADOW = ~usize{0};
 /// Most shadow faces, each a raster pass, drawn in one frame.
 constexpr uint32 MAX_MESH_LIGHT_SHADOW_FACES_PER_FRAME = 64;
-constexpr uint64 TRIANGLE_INDEX_COUNT = 3;
+constexpr uint64 TRIANGLE_INDEX_COUNT = internal::CORNERS_PER_TRIANGLE;
 /// Rows of an instance's mesh-to-clip transform, and of its mesh-to-world affine rows.
 constexpr usize CLIP_ROW_COUNT = 4;
 constexpr usize WORLD_ROW_COUNT = 3;
@@ -236,6 +239,7 @@ bool IsDebugDepthRangeValid(math::Vector2 range) noexcept
 }
 static_assert(static_cast<uint32>(MaterialDebugView::LightCount) == MATERIAL_DEBUG_VIEW_LIGHT_COUNT);
 static_assert(static_cast<uint32>(MaterialDebugView::Wireframe) == MATERIAL_DEBUG_VIEW_WIREFRAME);
+static_assert(static_cast<uint32>(MaterialDebugView::OpaqueWireframe) == MATERIAL_DEBUG_VIEW_OPAQUE_WIREFRAME);
 bool ValidColor(math::Vector4 color) noexcept
 {
     return math::IsFinite(color) && color.X >= 0 && color.X <= 1 && color.Y >= 0 && color.Y <= 1 && color.Z >= 0 &&
@@ -308,16 +312,7 @@ math::Matrix4 Matrix(const math::Affine3& transform) noexcept
              math::Vector4{transform.Columns[2].X, transform.Columns[2].Y, transform.Columns[2].Z, 0},
              math::Vector4{transform.Translation.X, transform.Translation.Y, transform.Translation.Z, 1}}};
 }
-struct Vertex final
-{
-    math::Vector3 Position;
-    math::Vector2 Uv;
-    math::Vector3 Normal;
-    math::Vector2 BakeUv;
-    math::Vector4 Tangent;
-    math::Vector4 Color;
-    math::Vector2 MaterialUv1;
-};
+using internal::Vertex;
 using internal::VisibilityVertex;
 struct Instance final
 {
@@ -609,6 +604,7 @@ struct Candidate final
     usize Item = 0, MeshSlot = 0, MaterialSlot = NO_MATERIAL;
     usize UniformSlot = NO_UNIFORM;
     bool Coarse = false;
+    internal::TerrainRange Terrain;
     Rect Bounds;
     float64 BoundsDepth = 0;
     Instance Data;
@@ -634,6 +630,8 @@ struct Renderer::State final
         rhi::BufferHandle Vertices{}, Indices{};
         uint32 VertexCount = 0, IndexCount = 0, References = 0;
         bool HasNormals = false;
+        Array<math::Aabb3> Blocks;
+        internal::TerrainLevels Levels;
         math::Aabb3 Bounds;
     };
     struct Item final
@@ -658,6 +656,7 @@ struct Renderer::State final
         Layer Pass = Layer::Opaque;
         usize MaterialSlot = NO_MATERIAL;
         usize UniformSlot = NO_UNIFORM;
+        internal::TerrainRange Terrain;
     };
     struct ViewRecord final : SlotIdentity
     {
@@ -672,6 +671,8 @@ struct Renderer::State final
         bool ShouldRenderWater = false;
         bool ShouldRenderGlass = false;
         Array<Packet> Packets;
+        internal::VisibleRanges VisibleBlocks;
+        usize RangePacket = 0;
     };
     struct PresentationRecord final : SlotIdentity
     {
@@ -853,7 +854,7 @@ struct Renderer::State final
     void RetireGpuPreviews() noexcept;
     void ClearGpuPreview() noexcept;
     Status PrepareReferenceMesh(const MeshDescription&,
-                                const struct Vertex*,
+                                const internal::Vertex*,
                                 core::UniquePtr<internal::ReferenceMeshData>&) noexcept;
     Status PrepareReferenceSurface(const MaterialDescription&,
                                    const LitMaterialDescription*,
@@ -1166,6 +1167,8 @@ struct Renderer::State final
                 Reference->CpuBytes -= mesh.Reference->CpuBytes;
             }
             mesh.Reference.Reset();
+            HostBytes -= mesh.Blocks.GetCapacity() * sizeof(math::Aabb3);
+            mesh.Blocks = {};
             Retire(mesh);
         }
     }
@@ -2399,9 +2402,36 @@ Status Renderer::drawView(PreparedView handle, const rhi::RasterPassDescription&
                 }
                 bindings = material.Bindings;
             }
-            status = rhi::DrawIndexed(
-                s.Device,
-                {pipeline, bindings, slices, mesh.Indices, 0, mesh.IndexCount, mesh.VertexCount, packet.Count});
+            if (isGBuffer == true && i == view.RangePacket && view.VisibleBlocks.Count != 0)
+            {
+                for (usize range = 0; range < view.VisibleBlocks.Count; ++range)
+                {
+                    const internal::IndexRange span = view.VisibleBlocks.Ranges[range];
+                    status = rhi::DrawIndexed(s.Device,
+                                              {pipeline,
+                                               bindings,
+                                               slices,
+                                               mesh.Indices,
+                                               span.First * sizeof(uint32),
+                                               span.End - span.First,
+                                               mesh.VertexCount,
+                                               packet.Count});
+                    if (status != Status::Ready)
+                    {
+                        return status;
+                    }
+                }
+                continue;
+            }
+            status = rhi::DrawIndexed(s.Device,
+                                      {pipeline,
+                                       bindings,
+                                       slices,
+                                       mesh.Indices,
+                                       packet.Terrain.Offset,
+                                       packet.Terrain.Count == 0 ? mesh.IndexCount : packet.Terrain.Count,
+                                       mesh.VertexCount,
+                                       packet.Count});
             if (status != Status::Ready)
             {
                 return status;
@@ -3977,10 +4007,11 @@ Status Renderer::CreateMesh(const MeshDescription& description, Mesh& output) no
     {
         return status;
     }
+    constexpr usize MAX_MESH_ELEMENT_COUNT = ~uint32{0};
+    const usize vertexLimit = math::Min(MAX_MESH_ELEMENT_COUNT, caps.MaxBufferSize / sizeof(Vertex));
     if (input.Positions == nullptr || input.Indices == nullptr || input.VertexCount == 0 || input.IndexCount == 0 ||
-        input.IndexCount % 3 != 0 || input.VertexCount > ~uint32{0} || input.IndexCount > ~uint32{0} ||
-        input.VertexCount > caps.MaxBufferSize / sizeof(Vertex) ||
-        input.IndexCount > caps.MaxBufferSize / sizeof(uint32))
+        input.IndexCount % TRIANGLE_INDEX_COUNT != 0 || input.VertexCount > vertexLimit ||
+        input.IndexCount > MAX_MESH_ELEMENT_COUNT || input.IndexCount > caps.MaxBufferSize / sizeof(uint32))
     {
         return Status::InvalidDescription;
     }
@@ -4115,12 +4146,38 @@ Status Renderer::CreateMesh(const MeshDescription& description, Mesh& output) no
             return status;
         }
     }
+    Array<uint32> terrainIndices;
+    Array<uint32> repairedIndices;
+    BorrowedView<const uint32> upload{input.Indices, input.IndexCount};
+    internal::TerrainLevels levels;
+    if (hasVisibilityInputs == true)
+    {
+        upload = visibilityIndices.AsView();
+    }
+    else if (input.Normals != nullptr)
+    {
+        const usize indexLimit = math::Min(MAX_MESH_ELEMENT_COUNT, caps.MaxBufferSize / sizeof(uint32));
+        levels = internal::BuildTerrainLevels({input.Positions, input.VertexCount}, upload, indexLimit, terrainIndices);
+        if (levels.Cells != 0)
+        {
+            upload = terrainIndices.AsView();
+        }
+        status = internal::RepairTerrainNormals(upload, vertexLimit, vertices, repairedIndices);
+        if (status != Status::Ready)
+        {
+            return status;
+        }
+        if (repairedIndices.IsEmpty() == false)
+        {
+            upload = repairedIndices.AsView();
+        }
+    }
     const usize vertexBytes =
-        hasVisibilityInputs == true ? input.IndexCount * sizeof(VisibilityVertex) : input.VertexCount * sizeof(Vertex);
-    const usize indexBytes = input.IndexCount * sizeof(uint32);
+        hasVisibilityInputs == true ? input.IndexCount * sizeof(VisibilityVertex) : vertices.GetSize() * sizeof(Vertex);
+    const usize indexBytes = upload.GetSize() * sizeof(uint32);
     const uint8* vertexData = hasVisibilityInputs == true ? reinterpret_cast<const uint8*>(visibilityVertices.GetData())
                                                           : reinterpret_cast<const uint8*>(vertices.GetData());
-    const uint32* indexData = hasVisibilityInputs == true ? visibilityIndices.GetData() : input.Indices;
+    const uint32* indexData = upload.GetDataOrNull();
     status = rhi::CreateBuffer(mState->Device,
                                {rhi::BufferRole::Vertex, vertexBytes},
                                {vertexData, vertexBytes},
@@ -4145,8 +4202,18 @@ Status Renderer::CreateMesh(const MeshDescription& description, Mesh& output) no
     mesh.Reference = core::Move(referenceMesh);
     mesh.Used = mesh.Owned = true;
     mesh.References = 0;
-    mesh.VertexCount = static_cast<uint32>(hasVisibilityInputs == true ? input.IndexCount : input.VertexCount);
+    mesh.VertexCount = static_cast<uint32>(hasVisibilityInputs == true ? input.IndexCount : vertices.GetSize());
     mesh.IndexCount = static_cast<uint32>(input.IndexCount);
+    if (hasVisibilityInputs == false && input.Normals != nullptr)
+    {
+        internal::BuildBlockBounds(input.Positions,
+                                   input.Indices,
+                                   input.IndexCount,
+                                   { .AvailableBytes = mState->Capacities.HostBytes - mState->HostBytes },
+                                   mesh.Blocks);
+        mState->HostBytes += mesh.Blocks.GetCapacity() * sizeof(math::Aabb3);
+    }
+    mesh.Levels = levels;
     mesh.Bounds = bounds;
     mesh.HasNormals = input.Normals != nullptr;
     output = Access::Make<Mesh>({mState->Owner, mesh.Generation, slot});
@@ -4627,6 +4694,7 @@ Status Renderer::PrepareView(Snapshot handle,
             candidate.MaterialSlot = item.MaterialSlot;
             candidate.UniformSlot = item.UniformSlot;
             candidate.Coarse = false;
+            candidate.Terrain = {};
             const auto clip = (pass == Layer::Opaque ? description.WorldToClip : description.OverlayToClip) *
                               Matrix(item.Input.Transform);
             if (math::IsFinite(clip) == false)
@@ -4749,6 +4817,16 @@ Status Renderer::PrepareView(Snapshot handle,
                     candidate.MeshSlot = Access::Slot(item.Input.LodGeometry);
                 }
             }
+            else if (pass == Layer::Opaque && description.Reference == false && description.ShadowCasters == false &&
+                     description.EnableLod == true && description.OrthographicCamera == false &&
+                     mState->IsTransparent == false)
+            {
+                candidate.Terrain = internal::SelectTerrainRange(mState->MeshRecords[item.MeshSlot].Levels,
+                                                                 item.Bounds,
+                                                                 description.CameraPosition,
+                                                                 description.LodHeight);
+                candidate.Coarse = candidate.Terrain.Count != 0;
+            }
         }
         if (pass == Layer::Opaque)
         {
@@ -4850,6 +4928,7 @@ Status Renderer::PrepareView(Snapshot handle,
         }
         if (description.Reference == false && view.DrawCount != 0 &&
             view.Packets[view.DrawCount - 1].MeshSlot == candidate.MeshSlot &&
+            view.Packets[view.DrawCount - 1].Terrain.Offset == candidate.Terrain.Offset &&
             view.Packets[view.DrawCount - 1].Pass == item.Pass &&
             view.Packets[view.DrawCount - 1].MaterialSlot == candidate.MaterialSlot &&
             view.Packets[view.DrawCount - 1].UniformSlot == candidate.UniformSlot)
@@ -4859,7 +4938,47 @@ Status Renderer::PrepareView(Snapshot handle,
         else
         {
             view.Packets[view.DrawCount++] =
-                {candidate.MeshSlot, i, 1, item.Pass, candidate.MaterialSlot, candidate.UniformSlot};
+                {candidate.MeshSlot, i, 1, item.Pass, candidate.MaterialSlot, candidate.UniformSlot, candidate.Terrain};
+        }
+    }
+    // Limit per-view work to the largest individually drawn opaque mesh. A
+    // shared instance packet has multiple transforms. Block bounds describe
+    // only the original indices, so preserve camera-selected terrain cuts.
+    view.VisibleBlocks.Count = 0;
+    if (description.Reference == false && description.ShadowCasters == false)
+    {
+        usize largest = 0;
+        for (usize i = 0; i < view.DrawCount; ++i)
+        {
+            const State::Packet& packet = view.Packets[i];
+            const State::MeshRecord& mesh = mState->MeshRecords[packet.MeshSlot];
+            if (packet.Count == 1 && packet.Terrain.Count == 0 && packet.Pass == Layer::Opaque &&
+                packet.MaterialSlot != NO_MATERIAL && mState->Materials[packet.MaterialSlot].Clustered == true &&
+                mState->Materials[packet.MaterialSlot].Alpha == MaterialAlpha::Opaque &&
+                mesh.Blocks.GetSize() > largest)
+            {
+                largest = mesh.Blocks.GetSize();
+                view.RangePacket = i;
+            }
+        }
+        if (largest > 0)
+        {
+            const State::Packet& packet = view.Packets[view.RangePacket];
+            const State::MeshRecord& mesh = mState->MeshRecords[packet.MeshSlot];
+            const SceneItem& item = snapshot->Items[candidates[packet.First].Item].Input;
+            // Only spend packets saved by object culling and instancing. Keep
+            // the original packet for shadows, reference and non-G-buffer draws.
+            internal::FindVisibleRanges(mesh.Blocks,
+                                        mesh.IndexCount,
+                                        item.Transform,
+                                        frustum,
+                                        description.CullMargin,
+                                        { .MaximumDraws = snapshot->Count - view.DrawCount + 1 },
+                                        view.VisibleBlocks);
+            if (internal::ShouldSplitDraw(view.VisibleBlocks, mesh.IndexCount) == false)
+            {
+                view.VisibleBlocks.Count = 0;
+            }
         }
     }
     status = Status::Ready;
@@ -5076,10 +5195,16 @@ Status Renderer::Submit(PreparedView handle, rhi::SurfaceHandle surface, rhi::Su
                 pipeline = mState->Programs[material.ProgramSlot].Pipelines[packet.Pass == Layer::Opaque ? 0 : 2];
                 bindings = material.Bindings;
             }
-            status = rhi::RecordDraw(
-                mState->Device,
-                view.Retry,
-                {pipeline, bindings, slices, mesh.Indices, 0, mesh.IndexCount, mesh.VertexCount, packet.Count});
+            status = rhi::RecordDraw(mState->Device,
+                                     view.Retry,
+                                     {pipeline,
+                                      bindings,
+                                      slices,
+                                      mesh.Indices,
+                                      packet.Terrain.Offset,
+                                      packet.Terrain.Count == 0 ? mesh.IndexCount : packet.Terrain.Count,
+                                      mesh.VertexCount,
+                                      packet.Count});
             if (status != Status::Ready)
             {
                 break;
@@ -5383,9 +5508,29 @@ Status Renderer::createLitMaterial(MaterialProgram program,
     {
         return Status::InvalidDescription;
     }
-    if (static_cast<uint8>(description.DebugView) > static_cast<uint8>(MaterialDebugView::Wireframe))
+    if (static_cast<uint8>(description.DebugView) > static_cast<uint8>(MaterialDebugView::OpaqueWireframe))
     {
         return Status::InvalidDescription;
+    }
+    if (math::IsFinite(description.CliffRepeatMetres) == false || description.CliffRepeatMetres < 0 ||
+        math::IsFinite(description.CliffOriginWorld) == false)
+    {
+        return Status::InvalidDescription;
+    }
+    if (description.CliffRepeatMetres > 0)
+    {
+        if (math::IsFinite(1 / description.CliffRepeatMetres) == false || rhi::IsNull(description.SurfaceMap) == true ||
+            description.Surface.Sampler.U != rhi::RasterAddress::Repeat ||
+            description.Surface.Sampler.V != rhi::RasterAddress::Repeat)
+        {
+            return Status::InvalidDescription;
+        }
+        if (p->HasAuthoredProfile == false || description.Surface.Alpha != MaterialAlpha::Opaque ||
+            description.Scattering.Model != content::scene_format::MaterialModel::MetallicRoughness ||
+            description.IsRasterWater == true || rhi::IsNull(description.EmissionMap) == false)
+        {
+            return Status::Unsupported;
+        }
     }
     if (description.MaterialUvSet > 1 ||
         (description.MaterialUvSet != 0 && description.AreAuthoredInputsEnabled == false) ||
@@ -5654,6 +5799,12 @@ Status Renderer::createLitMaterial(MaterialProgram program,
         // changing the authored parameter ABI of existing packages (positive X selects a hair card).
         parameters.HairStrand = {-eye.CorneaIndex, eye.IrisRadius, eye.LimbusRadius, eye.IrisDepth};
         parameters.HairHighlights.X = eye.Wetness;
+    }
+    else if (description.CliffRepeatMetres > 0)
+    {
+        // This authored payload is mutually exclusive with hair and eye shading. W is zero for both.
+        const math::Vector3 originWorld = description.CliffOriginWorld;
+        parameters.HairHighlights = {originWorld.X, originWorld.Y, originWorld.Z, 1 / description.CliffRepeatMetres};
     }
     if (description.Scattering.Model == content::scene_format::MaterialModel::CoatedDiffuse &&
         description.Surface.Alpha == MaterialAlpha::Opaque)

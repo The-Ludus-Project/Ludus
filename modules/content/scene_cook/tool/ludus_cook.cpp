@@ -15,6 +15,9 @@
 //   ludus-cook scene publish  PROJECT LEVEL OUTPUT [--json]
 //   ludus-cook identity migrate ROOT MANIFEST WORLD...
 //   ludus-cook identity apply   ROOT MANIFEST SCHEMA WORLD OUTPUT
+//   ludus-cook biome check  ROOT DEFINITION... [--palette PALETTE] [--catalog CATALOG]
+//   ludus-cook biome format ROOT FILE... [--check]
+//   ludus-cook biome digest ROOT DEFINITION... [--palette PALETTE]
 //
 // `cook` writes OUTPUT/scene.luscn, OUTPUT/manifest.json and OUTPUT/LICENSE.txt
 // and prints the manifest. `pbrt`, `gltf`, `obj` and `import` write
@@ -27,8 +30,16 @@
 // error as {"schema": 1, "error": {...}}. `identity migrate` mints UUIDs once for version-1 World documents and
 // atomically creates MANIFEST; it never replaces an existing manifest or edits a World. `identity apply` replays
 // MANIFEST to create the version-2 World record OUTPUT, minting nothing; it never replaces an existing file. Paths are
-// relative to ROOT (docs/architecture/object-handles-uuid.md#stage-3-uuid-authoring-records). Exit status: 0 success, 1
-// failure, 2 usage, 3 missing host facilities, 130 cancelled.
+// relative to ROOT (docs/architecture/object-handles-uuid.md#stage-3-uuid-authoring-records). `biome check` validates
+// the definitions as one library and, with --palette, a project palette against CATALOG (default
+// assets/catalog.json), printing each finding's property, message and repair; any finding exits 1. `biome format`
+// rewrites each *.biome.json or *.biomepalette.json in canonical form, upgrading older schemas; --check only reports
+// files that would change. `biome digest` prints order-independent definition, library and palette digests. Biome
+// paths are relative to ROOT (docs/architecture/environment-generation.md#biome-definitions-eg1-implemented). Exit
+// status: 0 success, 1 failure, 2 usage, 3 missing host facilities, 130 cancelled.
+
+#include "biome_command.h"
+#include "tool_output.h"
 
 #include <ludus/content/identity_records/migration_manifest.h>
 #include <ludus/content/identity_records/world_records.h>
@@ -65,31 +76,13 @@ using ludus::foundation::core::usize;
 namespace threading = ludus::foundation::threading;
 using namespace ludus::content::scene_cook;
 
-constexpr int EXIT_OK = 0;
-constexpr int EXIT_FAILED = 1;
-constexpr int EXIT_USAGE = 2;
+using ludus::tools::cook::EXIT_FAILED;
+using ludus::tools::cook::EXIT_OK;
+using ludus::tools::cook::EXIT_USAGE;
 constexpr int EXIT_UNAVAILABLE = 3;
 constexpr int EXIT_CANCELLED = 130;
 
-void WriteAll(int descriptor, std::string_view text) noexcept
-{
-    while (text.empty() == false)
-    {
-#if LUDUS_TARGET_OS == LUDUS_OS_WINDOWS
-        // The CRT writes at most INT_MAX bytes per call; stay well below it.
-        constexpr usize MAX_WRITE_BYTES = usize{1} << 20;
-        const usize request = text.size() < MAX_WRITE_BYTES ? text.size() : MAX_WRITE_BYTES;
-        const int written = _write(descriptor, text.data(), static_cast<unsigned int>(request));
-#else
-        const ssize_t written = write(descriptor, text.data(), text.size());
-#endif
-        if (written <= 0)
-        {
-            return;
-        }
-        text.remove_prefix(static_cast<usize>(written));
-    }
-}
+using ludus::tools::cook::WriteAll;
 
 #if LUDUS_TARGET_OS == LUDUS_OS_WINDOWS
 /// UTF-8 copies of the command-line arguments. Windows passes main() arguments in
@@ -155,7 +148,10 @@ int PrintUsage() noexcept
              "       ludus-cook scene import PROJECT LEVEL SOURCE [--workers N] [--json]\n"
              "       ludus-cook scene {assemble|publish} PROJECT LEVEL OUTPUT [--json]\n"
              "       ludus-cook identity migrate ROOT MANIFEST WORLD...\n"
-             "       ludus-cook identity apply ROOT MANIFEST SCHEMA WORLD OUTPUT\n");
+             "       ludus-cook identity apply ROOT MANIFEST SCHEMA WORLD OUTPUT\n"
+             "       ludus-cook biome check ROOT DEFINITION... [--palette PALETTE] [--catalog CATALOG]\n"
+             "       ludus-cook biome format ROOT FILE... [--check]\n"
+             "       ludus-cook biome digest ROOT DEFINITION... [--palette PALETTE]\n");
     return EXIT_USAGE;
 }
 
@@ -602,6 +598,11 @@ int RunCommand(int argc, char** argv) noexcept
     if (argc >= 2 && std::string_view(argv[1]) == "identity")
     {
         return RunIdentity(argc, argv);
+    }
+    if (argc >= 2 && std::string_view(argv[1]) == "biome")
+    {
+        const int status = ludus::tools::cook::RunBiome(argc, argv);
+        return status == EXIT_USAGE ? PrintUsage() : status;
     }
     return PrintUsage();
 }

@@ -10,7 +10,7 @@
 // Approach to Deferred Shading", JCGT 2(2), 2013, https://jcgt.org/published/0002/02/04/ :
 // the record stores hit identity (triangle and barycentrics), not shaded attributes.
 //
-// The `hits` Buffer (GraphBuffer0) holds the engine's primary hit records: PRIMARY_HIT_RECORD_BYTES per
+// The `hits` Buffer holds the engine's primary hit records: PRIMARY_HIT_RECORD_BYTES per
 // pixel, written by TraceAndStorePrimaryHit and reloaded by LoadPrimaryHitSurface (primary_hit_record.slang,
 // included with the scene interface). A reader rejects a record of another sample.
 //

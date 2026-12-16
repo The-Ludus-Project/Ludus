@@ -73,10 +73,15 @@ ScalarWaveAperture MakeWaveAperture()
     return aperture;
 }
 
-float3 EvaluateWaveReceiver(SceneContext scene, RayLaunch launch, inout RayQueryContext queries, uint mode)
+float3 EvaluateWaveReceiver(RWStructuredBuffer<uint4> inputWords,
+                            SceneContext scene,
+                            RayLaunch launch,
+                            inout RayQueryContext queries,
+                            uint mode)
 {
     HitRecord record;
-    if (HasHitRecordCapacity(launch) == false || TryLoadHitRecord(scene, launch, record) == false)
+    if (HasHitRecordCapacity(inputWords, launch) == false ||
+        TryLoadHitRecord(inputWords, scene, launch, record) == false)
     {
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_STORED_RECORD);
         return float3(0);
@@ -144,15 +149,17 @@ float3 EvaluateWaveReceiver(SceneContext scene, RayLaunch launch, inout RayQuery
     return material.Emission + material.BaseColor * (WT_PEAK_IRRADIANCE * irradiance * cosine / PI);
 }
 
-float3 ShadeWave(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+float3 ShadeWave(SceneContext scene, RayLaunch launch, inout RayQueryContext queries, ShadeWaveResources resources)
 {
-    return EvaluateWaveReceiver(scene, launch, queries, 0);
+    return EvaluateWaveReceiver(resources.Hits.Words, scene, launch, queries, 0);
 }
-float3 ShadeGeometric(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+float3
+ShadeGeometric(SceneContext scene, RayLaunch launch, inout RayQueryContext queries, ShadeGeometricResources resources)
 {
-    return EvaluateWaveReceiver(scene, launch, queries, 1);
+    return EvaluateWaveReceiver(resources.Hits.Words, scene, launch, queries, 1);
 }
-float3 MeasureAperture(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+float3
+MeasureAperture(SceneContext scene, RayLaunch launch, inout RayQueryContext queries, MeasureApertureResources resources)
 {
-    return EvaluateWaveReceiver(scene, launch, queries, 2);
+    return EvaluateWaveReceiver(resources.Hits.Words, scene, launch, queries, 2);
 }

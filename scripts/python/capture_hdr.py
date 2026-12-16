@@ -90,18 +90,23 @@ def decode(data, *, keep_pixels=True):
     # Flag 16384 marks ReferenceOpticalPathSampling::Bidirectional, which only optical captures select.
     if flags & 16384 and not flags & 256:
         raise ValueError('A bidirectional capture requires an optical capture')
-    # Flag 512 marks a bounded medium: RGB absorption per metre at byte 184, boundary triangles at 196 and RGB
-    # single scattering per metre at 200, zero in absorbing-only and earlier files.
+    # Flag 512 marks a bounded medium: RGB absorption per metre at byte 184, boundary triangles at 196, RGB single
+    # scattering per metre at 200 and the phase function at 212 (0 isotropic, 1 Rayleigh), zero in absorbing-only and
+    # earlier files.
     absorption = list(struct.unpack_from('<3f', data, 184))
     medium_triangles = struct.unpack_from('<I', data, 196)[0]
     scattering = list(struct.unpack_from('<3f', data, 200))
+    phase = struct.unpack_from('<I', data, 212)[0]
+    # An optical medium capture uses the angular-spectrum operator, one wavelength, camera subpaths and classical light
+    # sampling: no edge-diffraction, visible-spectrum, bidirectional, wave-aware or light-subpath flag.
+    optical_medium_exclusions = 2048 | 4096 | 8192 | 16384 | 32768 | 65536 | 262144
     if flags & 512:
         if not 1 <= medium_triangles <= 4096 or not all(math.isfinite(value) and 0 <= value <= 10000
-                                                        for value in absorption + scattering):
-            raise ValueError('Invalid medium absorption, scattering or boundary')
-        if not flags & (1 | 64) or flags & 256:
-            raise ValueError('Medium captures require CPU oracle or GPU compute without optical connections')
-    elif medium_triangles != 0 or any(absorption) or any(scattering):
+                                                        for value in absorption + scattering) or phase > 1:
+            raise ValueError('Invalid medium absorption, scattering, phase or boundary')
+        if not flags & (1 | 64) or flags & optical_medium_exclusions:
+            raise ValueError('Medium captures require CPU oracle or GPU compute and supported optical connections')
+    elif medium_triangles != 0 or any(absorption) or any(scattering) or phase != 0:
         raise ValueError('Medium fields without the medium flag')
     minimum, maximum, pixels = read_pixels(data, 16777215, keep_pixels)
     if not flags & 32 and minimum < target:
@@ -126,6 +131,7 @@ def decode(data, *, keep_pixels=True):
                     light_count=struct.unpack_from('<I', data, 88)[0], world_to_clip=list(struct.unpack_from('<16f', data, 96)),
                     camera_position=list(struct.unpack_from('<3f', data, 160)), environment=list(struct.unpack_from('<3f', data, 172)),
                     medium=dict(absorption_per_world=absorption, scattering_per_world=scattering,
+                                phase=('isotropic', 'rayleigh')[phase],
                                 boundary_triangles=medium_triangles) if flags & 512 else None,
                     sha256=hashlib.sha256(data).hexdigest())
     return metadata, pixels

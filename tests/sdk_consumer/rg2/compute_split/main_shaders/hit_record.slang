@@ -1,5 +1,5 @@
 #pragma once
-// Compute ray-tracing feasibility record (spec design D5): two uint4 words per pixel in GraphBuffer0.
+// Compute ray-tracing feasibility record (spec design D5): two uint4 words per pixel in the connected buffer.
 // Word 0: packed triangle + 1 (0 = miss), asuint(DistanceWorld), asuint(barycentric.xy).
 // Word 1: asuint(jitterPixel.xy), primary SampleIndex, asuint(primary automatic draw at dimension 0).
 // Thanks to Burns and Hunt, "The Visibility Buffer: A Cache-Friendly Approach to Deferred Shading",
