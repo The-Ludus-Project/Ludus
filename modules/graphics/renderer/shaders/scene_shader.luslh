@@ -1222,9 +1222,10 @@ extern slang
         float32x3 ViewDirectionWorld;
         float32x3 Throughput;
     };
-    /// Persistent render-graph Buffer bindings declared by the persistent ray wrapper.
-    RWStructuredBuffer<uint32x4> GraphBuffer0;
-    RWStructuredBuffer<uint32x4> GraphBuffer1;
+    void CompareExchangeGraphWord(in RWStructuredBuffer<uint32x4> words, in uint32 index, in uint32 component,
+                                  in uint32 expected, in uint32 value, out uint32 outPrevious);
+    void AddGraphWord(in RWStructuredBuffer<uint32x4> words, in uint32 index, in uint32 component,
+                      in uint32 value, out uint32 outPrevious);
     uint32 GetGraphPassIndex();
     bool HasPrimaryHitRecordCapacity(in RWStructuredBuffer<uint32x4> hits, in RayLaunch launch);
     void StorePrimaryHitRecord(in RWStructuredBuffer<uint32x4> hits, in RayLaunch launch, in PrimaryHitRecord record);

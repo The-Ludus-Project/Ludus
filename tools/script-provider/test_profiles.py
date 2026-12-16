@@ -1,4 +1,6 @@
 """Exercise the shared producer/consumer gate; these are policy tests, not device evidence."""
+from itertools import combinations, product
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -7,6 +9,72 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 CMAKE = ROOT / ('out/host-tools/venv/Scripts/cmake.exe' if sys.platform == 'win32' else 'out/host-tools/venv/bin/cmake')
+
+
+# Windows admission model (docs/architecture/behavior-s6.md#admission-and-evidence).
+# Values are what the gate reads: CMAKE_SYSTEM_PROCESSOR, the compiler ID/version and
+# CMAKE_SIZEOF_VOID_P. These are policy rows, not execution or device evidence.
+WINDOWS_MODEL = {
+    'architecture': ('x86_64', 'arm64'),
+    'toolset': ('msvc-19.44', 'msvc-other', 'clang-23'),
+    'pointer_bits': (64, 32),
+}
+# Pairs with no meaningful CMake representation, and why.
+WINDOWS_INFEASIBLE = {
+    # No Windows ABI pairs the arm64 ISA with 32-bit pointers: an ARM32 build is
+    # processor ARM, and arm64_32 is watchOS only.
+    (('architecture', 'arm64'), ('pointer_bits', 32)),
+}
+# Recovered from the previous Windows tests: x86_64 MSVC 19.44 (admitted), x86_64
+# Clang 23, x86_64 MSVC 19.43 and arm64 Clang 23, all 64-bit. The rest close the
+# feasible pairs: arm64 with each MSVC toolset is the interacting negative case,
+# and Win32 generators on an AMD64 host report AMD64 with 4-byte pointers.
+WINDOWS_ROWS = (
+    ('x86_64', 'msvc-19.44', 64),
+    ('x86_64', 'clang-23', 64),
+    ('x86_64', 'msvc-other', 64),
+    ('arm64', 'clang-23', 64),
+    ('arm64', 'msvc-19.44', 64),
+    ('arm64', 'msvc-other', 64),
+    ('x86_64', 'msvc-19.44', 32),
+    ('x86_64', 'msvc-other', 32),
+    ('x86_64', 'clang-23', 32),
+)
+# Several CMake spellings of one modeled value.
+WINDOWS_SPELLINGS = {
+    'x86_64': ('AMD64', 'x86_64'),
+    'arm64': ('ARM64', 'aarch64'),
+}
+WINDOWS_TOOLSETS = {
+    'msvc-19.44': ('MSVC', ('19.44.35217.0', '19.44.0')),
+    # 19.440.0 checks that the version prefix ends at a component boundary.
+    'msvc-other': ('MSVC', ('19.43.34808.0', '19.440.0')),
+    'clang-23': ('Clang', ('23.1.3',)),
+}
+
+
+def windows_expectation(architecture, toolset, pointer_bits):
+    """Expected admission and diagnostic from the documented contract, in gate order."""
+    if pointer_bits != 64:
+        return False, 'Behavior native profiles require 64-bit pointers'
+    if architecture != 'x86_64':
+        return False, 'Behavior profile Windows requires an engine backend and device qualification'
+    if toolset != 'msvc-19.44':
+        return False, 'Behavior requires the declared MSVC 19.44 interpreter profile'
+    return True, ''
+
+
+def uncovered_windows_pairs(rows):
+    names = tuple(WINDOWS_MODEL)
+    missing = []
+    for first, second in combinations(range(len(names)), 2):
+        for left, right in product(WINDOWS_MODEL[names[first]], WINDOWS_MODEL[names[second]]):
+            pair = ((names[first], left), (names[second], right))
+            if pair in WINDOWS_INFEASIBLE:
+                continue
+            if not any(row[first] == left and row[second] == right for row in rows):
+                missing.append(pair)
+    return missing
 
 
 class Profiles(unittest.TestCase):
@@ -42,20 +110,49 @@ message(STATUS "PROFILE=${{profile}}")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('PROFILE=Emscripten-wasm32', result.stdout)
 
-    def test_windows_msvc_qualification_profile(self):
-        for architecture in ('AMD64', 'x86_64'):
-            with self.subTest(architecture=architecture):
-                result = self.gate('Windows', architecture, compiler='MSVC', version='19.44.35217.0')
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn('PROFILE=Windows-x86_64', result.stdout)
-        for compiler, version in (('Clang', '23.1.3'), ('MSVC', '19.43.34808.0'), ('MSVC', '19.440.0')):
-            with self.subTest(compiler=compiler, version=version):
-                result = self.gate('Windows', 'AMD64', compiler=compiler, version=version)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn('interpreter profile', result.stderr)
+    def test_windows_admission_rows_match_the_documented_contract(self):
+        for row in WINDOWS_ROWS:
+            architecture, toolset, pointer_bits = row
+            compiler, versions = WINDOWS_TOOLSETS[toolset]
+            for spelling, version in product(WINDOWS_SPELLINGS[architecture], versions):
+                with self.subTest(row=row, spelling=spelling, version=version):
+                    result = self.gate('Windows', spelling, compiler=compiler, version=version,
+                                       pointer=pointer_bits // 8)
+                    is_admitted, diagnostic = windows_expectation(architecture, toolset, pointer_bits)
+                    if is_admitted:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertIn('PROFILE=Windows-x86_64', result.stdout)
+                    else:
+                        self.assertNotEqual(result.returncode, 0, result.stdout)
+                        # The diagnostic names the rule that rejects the row, so an earlier
+                        # rejection for another reason cannot satisfy the case.
+                        self.assertIn(diagnostic, ' '.join(result.stderr.split()))
+
+    def test_windows_rows_cover_every_feasible_pair(self):
+        """Kacker, Kuhn, Lei and Simos, IEEE Software 39(5), 62-67 (2022): measure the
+        suite against its modeled input space. Kuhn, Wallace and Gallo, IEEE TSE 30(6)
+        (2004): most failures they studied needed only small interactions."""
+        self.assertEqual(uncovered_windows_pairs(WINDOWS_ROWS), [])
+        # The audit itself must notice a gap.
+        partial = [row for row in WINDOWS_ROWS if row[2] == 64]
+        self.assertIn((('toolset', 'msvc-19.44'), ('pointer_bits', 32)), uncovered_windows_pairs(partial))
+
+    def test_windows_model_tracks_the_admitted_policy(self):
+        """Admitting another Windows profile must revise this expected matrix."""
+        policy = json.loads((ROOT / 'config/behavior_profiles.json').read_text())
+        declared = set()
+        for profile in policy['profiles']:
+            if profile['system'] != 'Windows' or profile['admission'] != 'qualification':
+                continue
+            for architecture in profile['architectures']:
+                declared.add((architecture, profile.get('compiler', 'Clang'), profile.get('compiler_version')))
+        self.assertEqual(declared, {('x86_64', 'MSVC', '19.44')})
+        modeled = {(a, t, p) for a, t, p in product(*WINDOWS_MODEL.values())
+                   if windows_expectation(a, t, p)[0]}
+        self.assertEqual(modeled, {('x86_64', 'msvc-19.44', 64)})
 
     def test_unimplemented_engine_targets_fail_closed(self):
-        for system, architecture in (('Windows', 'arm64'), ('Android', 'arm64'), ('iOS', 'arm64')):
+        for system, architecture in (('Android', 'arm64'), ('iOS', 'arm64')):
             with self.subTest(system=system):
                 result = self.gate(system, architecture)
                 self.assertNotEqual(result.returncode, 0)

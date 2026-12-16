@@ -11,9 +11,10 @@ static const float JR_RESTORATION_SCALE = 1;
 static const float MH_LARGE_STEP_PROBABILITY = 0.3f;
 static const float MH_SMALL_STEP_RADIUS = 0.05f;
 static const float MH_TARGET_FLOOR = 1;
-LUDUS_SHADER_BINDING(6) RWStructuredBuffer<uint4> GraphBuffer0;
-LUDUS_SHADER_BINDING(7) RWStructuredBuffer<uint4> GraphBuffer1;
+LUDUS_SHADER_BINDING(6) RWStructuredBuffer<uint4> Chains;
+LUDUS_SHADER_BINDING(7) RWStructuredBuffer<uint4> Films;
 LUDUS_SHADER_BINDING(8) RWStructuredBuffer<uint4> Results;
+#define LUDUS_MH_PARITY_TEST 1
 #include "chain.slang"
 
 float3 EvaluateGraphRay(uint pixel)
@@ -54,8 +55,9 @@ float3 EvaluateGraphRay(uint pixel)
             uint estimator = pass == 0 ? MH_RAO_BLACKWELL : pass - 1;
             RayQueryContext queries = (RayQueryContext)0;
             queries.MaximumSurfaceQueries = 8;
-            radiances[estimator] = pass == 0 ? AdvanceMetropolisChain(scene, launch, queries, estimator, isJumpRestore)
-                                             : AdvanceMetropolisChain(scene, launch, queries, estimator);
+            radiances[estimator] =
+                pass == 0 ? AdvanceMetropolisChain(Chains, Films, scene, launch, queries, estimator, isJumpRestore)
+                          : AdvanceMetropolisChain(Chains, Films, scene, launch, queries, estimator);
             failures[estimator] += queries.HasFailed == true ? 1 : 0;
         }
     }
@@ -65,11 +67,11 @@ float3 EvaluateGraphRay(uint pixel)
     // A rejected proposal must not publish chain identity or weighted film state.
     uint chainBase = pixel * MH_RECORD_WORDS;
     uint filmBase = pixel * LUDUS_MH_FILM_WORDS;
-    uint4 previousIdentity = GraphBuffer0[chainBase + MH_IDENTITY_WORD];
-    uint4 previousFilm = GraphBuffer1[filmBase];
+    uint4 previousIdentity = Chains[chainBase + MH_IDENTITY_WORD];
+    uint4 previousFilm = Films[filmBase];
     PrimarySamples primary;
     [unroll] for (uint dimension = 0; dimension < MH_PRIMARY_DIMENSIONS; ++dimension) primary.Values[dimension] =
-        asfloat(GraphBuffer0[chainBase + dimension / MH_COMPONENTS_PER_WORD][dimension % MH_COMPONENTS_PER_WORD]);
+        asfloat(Chains[chainBase + dimension / MH_COMPONENTS_PER_WORD][dimension % MH_COMPONENTS_PER_WORD]);
     RayQueryContext aovQueries = (RayQueryContext)0;
     aovQueries.MaximumSurfaceQueries = 8;
     MetropolisPathAovs aovs;
@@ -93,10 +95,10 @@ float3 EvaluateGraphRay(uint pixel)
     Results[resultBase + LUDUS_MH_PARITY_INDIRECT_WORD] = uint4(asuint(aovs.Indirect), 0);
     launch.SampleIndex = LUDUS_MH_PARITY_ITERATIONS;
     RayQueryContext failedQueries = (RayQueryContext)0;
-    AdvanceMetropolisChain(scene, launch, failedQueries, MH_RAO_BLACKWELL, isJumpRestore);
+    AdvanceMetropolisChain(Chains, Films, scene, launch, failedQueries, MH_RAO_BLACKWELL, isJumpRestore);
     uint lifecycleFailures = failedQueries.HasFailed == true &&
-                                     all(GraphBuffer0[chainBase + MH_IDENTITY_WORD] == previousIdentity) == true &&
-                                     all(GraphBuffer1[filmBase] == previousFilm) == true
+                                     all(Chains[chainBase + MH_IDENTITY_WORD] == previousIdentity) == true &&
+                                     all(Films[filmBase] == previousFilm) == true
                                  ? 0
                                  : 1;
     // Force a real restoration with a known unfinished RB state. The restoration
@@ -113,15 +115,15 @@ float3 EvaluateGraphRay(uint pixel)
             if (SampleMetropolisRandom(launch, JR_PROPOSAL_SCOPE, MH_LARGE_STEP_DIMENSION) < rates.RestoreProbability)
                 break;
         }
-        GraphBuffer0[chainBase + MH_CURRENT_WORD] = asuint(float4(1, 1, 1, 2));
-        GraphBuffer0[chainBase + MH_TOUR_WORD] = uint4(asuint(0.25f), asuint(1.75f), MH_BURN_IN, 0);
-        GraphBuffer0[chainBase + MH_IDENTITY_WORD] = uint4(launch.Seed, MH_RECORD_VERSION, launch.SampleIndex);
-        [unroll] for (uint word = 0; word < LUDUS_MH_FILM_WORDS; ++word) GraphBuffer1[filmBase + word] = uint4(0);
+        Chains[chainBase + MH_CURRENT_WORD] = asuint(float4(1, 1, 1, 2));
+        Chains[chainBase + MH_TOUR_WORD] = uint4(asuint(0.25f), asuint(1.75f), MH_BURN_IN, 0);
+        Chains[chainBase + MH_IDENTITY_WORD] = uint4(launch.Seed, MH_RECORD_VERSION, launch.SampleIndex);
+        [unroll] for (uint word = 0; word < LUDUS_MH_FILM_WORDS; ++word) Films[filmBase + word] = uint4(0);
         RayQueryContext restoreQueries = (RayQueryContext)0;
         restoreQueries.MaximumSurfaceQueries = 8;
-        AdvanceMetropolisChain(scene, launch, restoreQueries, MH_RAO_BLACKWELL, true);
-        float4 restoredFilm = asfloat(GraphBuffer1[filmBase + MH_RAO_BLACKWELL * LUDUS_MH_ACCUMULATOR_WORDS]);
-        float4 restoredTour = asfloat(GraphBuffer0[chainBase + MH_TOUR_WORD]);
+        AdvanceMetropolisChain(Chains, Films, scene, launch, restoreQueries, MH_RAO_BLACKWELL, true);
+        float4 restoredFilm = asfloat(Films[filmBase + MH_RAO_BLACKWELL * LUDUS_MH_ACCUMULATOR_WORDS]);
+        float4 restoredTour = asfloat(Chains[chainBase + MH_TOUR_WORD]);
         lifecycleFailures += ticket == MAXIMUM_RESTORE_TICKETS || restoreQueries.HasFailed == true ||
                                      abs(restoredFilm.w - 1.75f * rates.MeanHoldingTime / 2) > 0.000001f ||
                                      restoredTour.x != 1 || restoredTour.y != 1
@@ -133,7 +135,8 @@ float3 EvaluateGraphRay(uint pixel)
     launch.SampleIndex = 0;
     RayQueryContext resetQueries = (RayQueryContext)0;
     resetQueries.MaximumSurfaceQueries = 8;
-    float3 resetRadiance = AdvanceMetropolisChain(scene, launch, resetQueries, MH_RAO_BLACKWELL, isJumpRestore);
+    float3 resetRadiance =
+        AdvanceMetropolisChain(Chains, Films, scene, launch, resetQueries, MH_RAO_BLACKWELL, isJumpRestore);
     lifecycleFailures += resetQueries.HasFailed == true ? 1 : 0;
     // Exercise the same primitives on exact inputs, independently of transport rounding.
     MetropolisTour tour;

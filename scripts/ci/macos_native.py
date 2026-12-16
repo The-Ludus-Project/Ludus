@@ -277,7 +277,7 @@ out/project-tooling-venv/bin/python -m pip install --no-deps ./scripts/python
 """),
     Check('game-project-tooling', 'Verify installed macOS game-project tooling', needs=('sdk-install', 'project-tooling-cli'),
           run=r"""./scripts/install-sdk macos-clang-development
-PATH="$PWD/out/host-tools/venv/bin:$PWD/out/host-tools/bin:$PATH" PYTHONPATH=scripts/python out/host-tools/venv/bin/python -m unittest test_project_setup test_engine_pin test_macos_project_tooling test_creation_engine test_ludus_tools test_ludus_project_ops test_ludus_cli test_render_graph test_render_graph_build test_render_graph_execution test_render_graph_authoring test_render_graph_buffers -v
+PATH="$PWD/out/host-tools/venv/bin:$PWD/out/host-tools/bin:$PATH" PYTHONPATH=scripts/python out/host-tools/venv/bin/python -m unittest test_project_setup test_engine_pin test_macos_project_tooling test_creation_engine test_ludus_tools test_ludus_project_ops test_ludus_cli test_render_graph test_render_graph_build test_render_graph_execution test_render_graph_authoring test_render_graph_buffers test_render_graph_device_package -v
 out/host-tools/venv/bin/python tests/sdk_consumer/verify_macos_project_tooling.py --sdk "$PWD/out/install/macos-clang-development" --tools "$PWD" --cli "$PWD/out/project-tooling-venv/bin/ludus"
 """),
     Check('rg1-packages', 'Qualify installed RG1 Metal and WGSL packages', needs=('sdk-install', 'project-tooling-cli'),

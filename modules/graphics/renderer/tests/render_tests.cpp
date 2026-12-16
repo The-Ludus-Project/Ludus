@@ -1518,6 +1518,8 @@ struct LitParityCase final
     bool HasSurfaceMap = false;
     bool HasAuthoredInputs = false;
     bool HasDebugViews = false;
+    float32 CliffRepeatMetres = 0;
+    math::Vector3 CliffOriginWorld{};
 };
 
 constexpr uint32 LIT_PARITY_WIDTH = 96;
@@ -1582,9 +1584,20 @@ public:
         createLights();
         // The caster: a masked lit tile in front of the receivers, whose shadow-map fragment discards clear texels.
         rr::LitMaterialDescription casterDescription = describe(parity, 0);
+        casterDescription.CliffRepeatMetres = 0;
         casterDescription.Surface.Alpha = rr::MaterialAlpha::Masked;
         casterDescription.DebugView = rr::MaterialDebugView::None;
         rr::LightSelection selected;
+        if (parity.CliffRepeatMetres > 0)
+        {
+            rr::LitMaterialDescription invalid = describe(parity, 0);
+            invalid.Surface.Alpha = rr::MaterialAlpha::Masked;
+            CHECK(mRenderer.CreateLitMaterial(mProgram, invalid, mCaster, selected) == rhi::RasterStatus::Unsupported);
+            invalid.Surface.Alpha = rr::MaterialAlpha::Opaque;
+            invalid.Surface.Sampler.U = rhi::RasterAddress::Clamp;
+            CHECK(mRenderer.CreateLitMaterial(mProgram, invalid, mCaster, selected) ==
+                  rhi::RasterStatus::InvalidDescription);
+        }
         REQUIRE(isAccepted(mRenderer.CreateLitMaterial(mProgram, casterDescription, mCaster, selected)));
         wait(mCaster);
         for (usize tile = 0; tile < LIT_PARITY_TILES; ++tile)
@@ -1828,6 +1841,14 @@ private:
             material.MaterialUvSet = static_cast<uint32>(tile % 2);
             material.EnvironmentOrNull = tile < LIT_PARITY_TILES / 2 ? &mEnvironment : nullptr;
         }
+        if (parity.CliffRepeatMetres > 0)
+        {
+            material.CliffRepeatMetres = parity.CliffRepeatMetres;
+            material.CliffOriginWorld = parity.CliffOriginWorld;
+            material.Surface.Sampler.U = rhi::RasterAddress::Repeat;
+            material.Surface.Sampler.V = rhi::RasterAddress::Repeat;
+            material.EmissionMap = {};
+        }
         if (parity.HasDebugViews == true)
         {
             material.DebugView = GetLitParityDebugView(tile);
@@ -2010,6 +2031,69 @@ TEST_CASE("The LUSL lit configurations render their Slang originals' pixels", "[
             scene.Release();
         }
     }
+}
+
+TEST_CASE("Cliff projection repeats in world metres across authored material slots", "[renderer][gpu][cliff]")
+{
+    namespace shaders = ludus::shaders;
+    rhi::Shutdown();
+    struct Guard
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    rhi::DeviceHandle device;
+    rhi::SurfaceHandle surface;
+    rhi::DeviceDescription description;
+    description.Required.PortableRaster = true;
+    description.RequiredProfile.Raster.MinBindings = rr::CLUSTERED_AUTHORED_BINDING_COUNT;
+    rhi::StartupInfo failure;
+    const rhi::DeviceStatus started = rhi::CreateDevice({},
+                                                        { .Width = LIT_PARITY_WIDTH, .Height = LIT_PARITY_HEIGHT },
+                                                        description,
+                                                        device,
+                                                        surface,
+                                                        &failure);
+#if defined(LUDUS_TEST_METAL)
+    if (started != rhi::DeviceStatus::Ready && failure.Error == rhi::StartupError::AdapterUnavailable)
+    {
+        SKIP("[capability-unavailable:portable-raster] No Metal adapter on this host");
+    }
+#endif
+    REQUIRE(started == rhi::DeviceStatus::Ready);
+    const LitPrograms programs{
+        shaders::renderer_authored::Vertex(),
+        shaders::renderer_authored::Fragment(),
+        shaders::renderer_authored_shadow::Fragment(),
+    };
+    constexpr usize IMAGE_BYTES = LIT_PARITY_WIDTH * LIT_PARITY_HEIGHT * 4;
+    const auto capture = [&](float32 repeatMetres, math::Vector3 originWorld, Array<uint8>& outImage) {
+        LitParityCase setup;
+        setup.HasSurfaceMap = true;
+        setup.HasAuthoredInputs = true;
+        setup.CliffRepeatMetres = repeatMetres;
+        setup.CliffOriginWorld = originWorld;
+        LitParityScene scene;
+        scene.Prepare(device, surface, setup, programs, LIT_PARITY_WIDTH, LIT_PARITY_HEIGHT);
+        REQUIRE(outImage.GetSize() == IMAGE_BYTES);
+        scene.Draw({outImage.GetData(), IMAGE_BYTES});
+        scene.Release();
+    };
+    Array<uint8> projected(IMAGE_BYTES);
+    Array<uint8> shifted(IMAGE_BYTES);
+    capture(1, {}, projected);
+    capture(1, {1, -1, 1}, shifted);
+    usize changed = 0;
+    for (usize i = 0; i < IMAGE_BYTES; ++i)
+    {
+        const int32 difference = static_cast<int32>(projected[i]) - static_cast<int32>(shifted[i]);
+        changed += difference < -1 || difference > 1 ? 1 : 0;
+    }
+    CHECK(changed == 0);
+    capture(1, {0.5F, 0.5F, 0}, shifted);
+    CHECK(std::memcmp(projected.GetData(), shifted.GetData(), IMAGE_BYTES) != 0);
 }
 
 TEST_CASE("L5 clustered lighting matches full-list pixels with many objects and overflow", "[renderer][l5][gpu]")

@@ -119,7 +119,8 @@ def main():
             assert status == 0, (mode, status)
             metadata, pixels = decoder.decode(data)
             assert metadata["traversal"] == traversal, metadata
-            assert metadata["medium"] == dict(absorption_per_world=list(ABSORPTION), boundary_triangles=12), metadata
+            assert metadata["medium"] == dict(absorption_per_world=list(ABSORPTION), scattering_per_world=[0.0, 0.0, 0.0],
+                                           phase="isotropic", boundary_triangles=12), metadata
             center = pixels[(EXTENT // 2) * EXTENT + EXTENT // 2]
             for channel in range(3):
                 expected = EMISSION[channel] * math.exp(-ABSORPTION[channel] * 2 * BOX_HALF_EXTENT)

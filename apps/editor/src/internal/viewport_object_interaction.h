@@ -97,6 +97,15 @@ public:
     /// on the World ground plane (Y = 0). An undefined or malformed climate removes the overlay.
     /// @param climate The Environment tool's draft climate member.
     void SetClimateOverlay(const QJsonValue& climate);
+    /// Draw the World's named map areas as dashed outlines on the World ground plane (Y = 0), beside any climate
+    /// outlines. An empty list removes them.
+    /// @param boundsPlan Area bounds in plan metres: x is World X and y is World Z (internal/world_map.h).
+    void SetMapAreaOutlines(const QList<QRectF>& boundsPlan);
+    /// Number of map area outlines the overlay draws, for tests.
+    [[nodiscard]] LUDUS_INLINE foundation::usize GetMapAreaOutlineCount() const noexcept
+    {
+        return static_cast<foundation::usize>(mMapAreaOutlines.size());
+    }
     /// Number of climate outlines the overlay draws, for tests.
     [[nodiscard]] LUDUS_INLINE foundation::usize GetClimateOutlineCount() const noexcept
     {
@@ -357,6 +366,8 @@ private:
         bool operator==(const ClimateOutline&) const = default;
     };
     QList<ClimateOutline> mClimateOutlines;
+    /// The World Map's named areas, drawn like climate outlines.
+    QList<ClimateOutline> mMapAreaOutlines;
     QString mTerrainCookedPagesKey;
     QList<QList<foundation::math::Vector3>> mTerrainCookedPageLinesMesh;
     foundation::math::Vector2 mTerrainExtent;

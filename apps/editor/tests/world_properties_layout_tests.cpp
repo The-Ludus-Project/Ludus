@@ -1041,7 +1041,14 @@ TEST_CASE("Every entity kind's Transform uses the same compact vector rows", "[e
     ApplyWorkspaceStyle(&dock);
     REQUIRE(workspace.Open(path) == true);
     WaitForWorld(workspace);
-    dock.resize(NARROW_DOCK_WIDTH, DOCK_HEIGHT);
+    const QScrollArea* scrollOrNull = dock.findChild<QScrollArea*>(QStringLiteral("worldInspectorScroll"));
+    REQUIRE(scrollOrNull != nullptr);
+    // The Mac capture's narrow width is the content's: its scroll bar floats over the content. A bar that the style
+    // lays beside the content stays shown and widens the dock by its room.
+    const int32 barRoom = scrollOrNull->verticalScrollBarPolicy() == Qt::ScrollBarAlwaysOn
+                              ? scrollOrNull->verticalScrollBar()->sizeHint().width()
+                              : 0;
+    dock.resize(NARROW_DOCK_WIDTH + barRoom, DOCK_HEIGHT);
     dock.show();
 
     // Long stored numbers, as the Mac capture's Sun showed them (1.8778648, -100.82808).
@@ -1082,8 +1089,6 @@ TEST_CASE("Every entity kind's Transform uses the same compact vector rows", "[e
     QTest::qWait(0);
     CheckCompactTransform(dock, sceneKeys);
     const QString captures = qEnvironmentVariable("LUDUS_PROPERTIES_SCREENSHOT_DIRECTORY");
-    const QScrollArea* scrollOrNull = dock.findChild<QScrollArea*>(QStringLiteral("worldInspectorScroll"));
-    REQUIRE(scrollOrNull != nullptr);
     if (captures.isEmpty() == false)
     {
         REQUIRE(scrollOrNull->widget()->grab().save(QDir(captures).filePath(QStringLiteral("transform-scene.png"))));
@@ -1182,13 +1187,17 @@ TEST_CASE("Properties authors a Fluid Surface and saves its settings", "[editor]
 
 namespace
 {
-/// Tall enough that no entity's Properties needs the vertical scroll bar.
+/// Tall enough that no entity's Properties needs to scroll.
 constexpr int32 TALL_DOCK_HEIGHT = 1500;
-/// Short enough that a light's Properties needs the vertical scroll bar while a cube's does not, near the width
-/// where the vector rows switch between one row and stacked axes.
+/// Short enough that a light's Properties needs to scroll near the width where the vector rows switch between one row
+/// and stacked axes. A platform with taller rows may scroll every entity's Properties here; the tall height still
+/// supplies samples that do not scroll.
 constexpr int32 SHORT_DOCK_HEIGHT = 900;
 constexpr int32 SWEEP_FIRST_WIDTH = WORLD_PROPERTIES_MINIMUM_WIDTH;
 constexpr int32 SWEEP_LAST_WIDTH = 420;
+/// Dock widths between samples. Each sample selects an entity and waits for layout, so every width would cost minutes
+/// under ASan; a band of inconsistent widths as narrow as the scroll bar still contains several samples.
+constexpr int32 SWEEP_STEP_WIDTH = 3;
 constexpr int32 TRANSFORM_VECTOR_COUNT = 3;
 /// Time for the dock to lay out again after a resize or a change of entity, in milliseconds.
 constexpr int32 LAYOUT_SETTLE_MILLISECONDS = 30;
@@ -1261,7 +1270,7 @@ QVector<bool> GetTransformStacking(const QWidget& dock)
 }
 } // namespace
 
-TEST_CASE("Transform vector rows keep one layout at a dock width whether or not the scroll bar shows",
+TEST_CASE("Transform vector rows keep one layout at a dock width whether or not Properties needs to scroll",
           "[editor][world][inspector][layout]")
 {
     QTemporaryDir directory;
@@ -1299,6 +1308,11 @@ TEST_CASE("Transform vector rows keep one layout at a dock width whether or not 
     }
     const QScrollArea* scrollOrNull = dock.findChild<QScrollArea*>(QStringLiteral("worldInspectorScroll"));
     REQUIRE(scrollOrNull != nullptr);
+    const QScrollBar* bar = scrollOrNull->verticalScrollBar();
+    // A bar beside the content stays shown, so the content's width does not depend on its height.
+    const bool isBarTransient = bar->style()->styleHint(QStyle::SH_ScrollBar_Transient, nullptr, bar) != 0;
+    CHECK(scrollOrNull->verticalScrollBarPolicy() ==
+          (isBarTransient == true ? Qt::ScrollBarAsNeeded : Qt::ScrollBarAlwaysOn));
     QStringList entities;
     for (const QJsonValue value : workspace.Document().Draft().value(QStringLiteral("entities")).toArray())
     {
@@ -1310,6 +1324,7 @@ TEST_CASE("Transform vector rows keep one layout at a dock width whether or not 
     {
         QVector<bool> Stacked;
         TransformGridArrangement Arrangement = TransformGridArrangement::Columns;
+        bool IsScrollable = false;
         bool HasScrollBar = false;
     };
     const auto sample = [&](const QString& entity, int32 width, int32 height) {
@@ -1320,7 +1335,8 @@ TEST_CASE("Transform vector rows keep one layout at a dock width whether or not 
         QTest::qWait(LAYOUT_SETTLE_MILLISECONDS);
         Sample result;
         result.Stacked = GetTransformStacking(dock);
-        result.HasScrollBar = scrollOrNull->verticalScrollBar()->isVisible();
+        result.IsScrollable = bar->maximum() > 0;
+        result.HasScrollBar = bar->isVisible();
         // An imported mesh's Renderable holds its transform as scene/position, rotation and scale.
         const TransformGrid* gridOrNull = FindTransformGrid(dock, QStringLiteral("transform/x")) != nullptr
                                               ? FindTransformGrid(dock, QStringLiteral("transform/x"))
@@ -1330,54 +1346,57 @@ TEST_CASE("Transform vector rows keep one layout at a dock width whether or not 
         REQUIRE(gridOrNull != nullptr);
         result.Arrangement = gridOrNull->GetArrangement();
         REQUIRE(result.Stacked.size() == TRANSFORM_VECTOR_COUNT);
+        if (isBarTransient == false)
+        {
+            CHECK(result.HasScrollBar == true);
+        }
         // The three vectors of one Transform always agree.
         CHECK(result.Stacked[1] == result.Stacked[0]);
         CHECK(result.Stacked[2] == result.Stacked[0]);
         return result;
     };
 
-    bool hasScrollBarDiffered = false;
+    bool hasScrollingDiffered = false;
     QSet<int32> arrangements;
-    for (int32 width = SWEEP_FIRST_WIDTH; width <= SWEEP_LAST_WIDTH; ++width)
+    for (int32 width = SWEEP_FIRST_WIDTH; width <= SWEEP_LAST_WIDTH; width += SWEEP_STEP_WIDTH)
     {
         INFO("Dock width " << width);
-        // The arrangement follows each entity's own label column and numbers, but never the scroll bar.
-        QHash<QString, TransformGridArrangement> expectedByEntity;
+        // Every entity, at both heights, shows the same arrangement: it follows the dock's width, never whether
+        // Properties needs to scroll.
         std::optional<TransformGridArrangement> expected;
-        bool hasBar = false;
-        bool hasNoBar = false;
+        QString expectedSample;
+        bool isAnyScrollable = false;
+        bool isAnyUnscrollable = false;
         for (const int32 height : {TALL_DOCK_HEIGHT, SHORT_DOCK_HEIGHT})
         {
             for (const QString& entity : entities)
             {
                 const Sample current = sample(entity, width, height);
+                const QString description = QStringLiteral("height %1 entity %2 scrollable %3 scroll bar %4")
+                                                .arg(height)
+                                                .arg(entity)
+                                                .arg(current.IsScrollable == true ? 1 : 0)
+                                                .arg(current.HasScrollBar == true ? 1 : 0);
                 if (expected.has_value() == false)
                 {
                     expected = current.Arrangement;
+                    expectedSample = description;
                 }
-                if (expectedByEntity.contains(entity) == false)
-                {
-                    expectedByEntity.insert(entity, current.Arrangement);
-                }
-                INFO("Height " << height << " entity " << entity.toStdString() << " scroll bar "
-                               << current.HasScrollBar);
-                CHECK(current.Arrangement == expectedByEntity.value(entity));
+                INFO("Sample " << description.toStdString() << ", first sample " << expectedSample.toStdString());
+                CHECK(current.Arrangement == expected.value());
                 CHECK(current.Stacked[0] == (current.Arrangement == TransformGridArrangement::Stacked));
-                if (height == SHORT_DOCK_HEIGHT)
-                {
-                    hasBar = hasBar || current.HasScrollBar == true;
-                    hasNoBar = hasNoBar || current.HasScrollBar == false;
-                }
+                isAnyScrollable = isAnyScrollable || current.IsScrollable == true;
+                isAnyUnscrollable = isAnyUnscrollable || current.IsScrollable == false;
             }
         }
         REQUIRE(expected.has_value() == true);
         arrangements.insert(static_cast<int32>(expected.value()));
-        hasScrollBarDiffered = hasScrollBarDiffered || (hasBar == true && hasNoBar == true);
+        hasScrollingDiffered = hasScrollingDiffered || (isAnyScrollable == true && isAnyUnscrollable == true);
     }
     // The sweep crosses at least one change of arrangement (titles beside the fields, above them, or every field
-    // stacked) and a width where the scroll bar depends on the entity.
+    // stacked) and a width where Properties scrolls for one sample and not another.
     CHECK(arrangements.size() >= 2);
-    CHECK(hasScrollBarDiffered == true);
+    CHECK(hasScrollingDiffered == true);
     workspace.StopPreview();
 }
 

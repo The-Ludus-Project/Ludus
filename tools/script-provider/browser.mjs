@@ -13,7 +13,7 @@ assert.equal(evidence.execution, 'node-wasm');
 assert.equal(evidence.system, 'Emscripten');
 assert.equal(evidence.architecture, 'wasm32');
 assert.equal(evidence.pointer_bits, 32);
-assert.equal(evidence.cases.length, 12);
+assert.equal(evidence.cases.length, 16);
 for (const name of ['ludus_behavior_safety.js', 'ludus_behavior_safety.wasm']) {
   const digest = createHash('sha256').update(await readFile(join(root, name))).digest('hex');
   assert.equal(digest, evidence.artifacts[name], `changed qualified artifact: ${name}`);

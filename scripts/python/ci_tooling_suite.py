@@ -29,6 +29,8 @@ TEST_MODULES = (
     "test_host_luslc",
     # GPU coverage ledger rows from ctest logs and the uniform capability skip.
     "test_gpu_coverage",
+    # The open-world landscape budget baseline record (docs/architecture/world-budgets.md).
+    "test_world_budget_baseline",
 )
 
 

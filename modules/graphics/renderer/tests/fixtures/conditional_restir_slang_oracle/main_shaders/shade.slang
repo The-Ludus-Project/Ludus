@@ -1,13 +1,19 @@
 #include "reservoir.slang"
 
-float3 ShadeConditionalRestir(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+float3 ShadeConditionalRestir(SceneContext scene,
+                              RayLaunch launch,
+                              inout RayQueryContext queries,
+                              ShadeConditionalRestirResources resources)
 {
-    if (HasCapacity(launch, false) == false)
+    if (HasCapacity(resources.SpatialReservoirs.Words, resources.SpatialReservoirs.Words, launch, false) == false)
     {
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_STORAGE_CAPACITY);
         return float3(0);
     }
-    Reservoir reservoir = LoadReservoir(GetRayLaunchPixelIndex(launch), false);
+    Reservoir reservoir = LoadReservoir(resources.SpatialReservoirs.Words,
+                                        resources.SpatialReservoirs.Words,
+                                        GetRayLaunchPixelIndex(launch),
+                                        false);
     if (IsCurrentRecord(reservoir, scene, launch, queries) == false)
         return float3(0);
     SurfaceHit primary;

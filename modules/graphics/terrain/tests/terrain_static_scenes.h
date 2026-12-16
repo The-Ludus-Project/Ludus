@@ -63,6 +63,8 @@ struct TerrainScene final
     foundation::Array<content::terrain::TerrainPatchPalette> Palettes;
     /// Per-patch sample weights, in revision patch order.
     foundation::Array<content::terrain::TerrainMaterialWeights> Weights;
+    /// Patch-major finest cells of the stitched test scene.
+    foundation::Array<foundation::uint8> Holes;
     /// Metres covered by one texture repeat, for every material of the scene.
     foundation::float32 RepeatMetres = 1;
     /// Anchor-relative view-projection for TrySetView (reverse Z; clear depth to 0 and compare Greater).
@@ -88,6 +90,13 @@ struct SceneComparison final
 
 /// Cook the Lagazuoi crop into 2x2 pages of 30 cells, one material per 15-cell patch, with a close oblique camera.
 [[nodiscard]] bool TryBuildLagazuoiScene(TerrainScene& outScene) noexcept;
+
+/// 20-cell pages, finest strides 1,1,2,4. A hole removes two triangles, stitching removes ten and five.
+inline constexpr foundation::usize STITCH_TRIANGLES = 798 + 790 + 195 + 50;
+/// Build a grazing orthographic view that exactly frames a flat cut with one authored hole.
+[[nodiscard]] bool TryBuildStitchScene(foundation::float32 eyeHeightMetres, TerrainScene& outScene) noexcept;
+/// All pixels, including both seams, are red except the analytical hole rectangle.
+[[nodiscard]] SceneComparison CompareStitchImage(foundation::BorrowedView<const foundation::uint8> pixels) noexcept;
 
 /// Nearest-hit material class (or LAGAZUOI_MATERIAL_COUNT for sky) of every pixel centre, ray cast on the CPU
 /// through each decoded page of the scene; row-major from the top-left pixel.

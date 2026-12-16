@@ -3141,8 +3141,7 @@ ResolveCoatingParameters(Cooker& inoutCooker, const MaterialReference& source, M
     format::SetConductorSpectrumRgbIndex(eta, inoutScattering);
     return true;
 }
-/// pbrt-v4 smooth dielectric: scalar eta or an index spectrum, and an effectively smooth interface. Rough
-/// transmission is rejected.
+/// A solid interface supports isotropic GGX. Thin slabs require smooth transmission.
 [[nodiscard]] bool
 ResolveDielectricParameters(Cooker& inoutCooker, const MaterialReference& source, Material& inoutMaterial) noexcept
 {
@@ -3171,9 +3170,11 @@ ResolveDielectricParameters(Cooker& inoutCooker, const MaterialReference& source
     {
         return inoutCooker.Context.Errors.FailInvalid("invalid dielectric parameters");
     }
-    if (math::Max(alphaU, alphaV) >= static_cast<float64>(format::LUDUS_SMOOTH_INTERFACE_ALPHA))
+    const bool isRough = math::Max(alphaU, alphaV) >= static_cast<float64>(format::LUDUS_SMOOTH_INTERFACE_ALPHA);
+    if (isRough == true &&
+        (inoutMaterial.Scattering.Model != format::MaterialModel::Dielectric || alphaU != alphaV || alphaU > 1))
     {
-        return inoutCooker.Context.Errors.FailInvalid("rough dielectric transmission is not supported");
+        return inoutCooker.Context.Errors.FailInvalid("use one roughness in [0,1] on solid glass or smooth thin glass");
     }
     format::DielectricDispersion dispersion = { .IndexD = static_cast<float32>(eta), .AbbeNumber = 0 };
     const Parameter* spectrumOrNull = inoutCooker.FindMaterialParameter(source, "spectrum eta");
@@ -3189,10 +3190,15 @@ ResolveDielectricParameters(Cooker& inoutCooker, const MaterialReference& source
         }
     }
     inoutMaterial.Scattering = format::MakeDielectricScattering(inoutMaterial.Scattering.Model, dispersion);
-    // Evaluators without transmission shade the legacy fields: a smooth dark reflector.
+    if (isRough == true)
+    {
+        inoutMaterial.Scattering.AlphaU = static_cast<float32>(alphaU);
+        inoutMaterial.Scattering.AlphaV = static_cast<float32>(alphaV);
+    }
+    // Evaluators without transmission shade the legacy fields as a dark reflector.
     const float64 fallback = static_cast<float64>(format::DIELECTRIC_FALLBACK_REFLECTANCE);
     inoutMaterial.Reflectance = {fallback, fallback, fallback};
-    inoutMaterial.Roughness = static_cast<float64>(format::MIN_ROUGHNESS);
+    inoutMaterial.Roughness = math::Max(math::Sqrt(alphaU), static_cast<float64>(format::MIN_ROUGHNESS));
     return true;
 }
 [[nodiscard]] bool PrepareTypedMaterials(Cooker& inoutCooker) noexcept

@@ -24,6 +24,7 @@ namespace ludus::editor
 /// @param height Output height in pixels; zero returns a null image.
 /// @param mode Solid draws neutral grey with the preview light; Albedo draws unlit base colour
 ///        (tint and texture, no emission); Lit adds the preview light and emission.
+///        Wireframe draws all edges. Opaque Wireframe hides edges behind nearer triangles.
 /// @return An ARGB32 image with a top-left origin, or a null image for an empty size.
 [[nodiscard]] QImage RenderSoftwareView(const RenderScene& scene,
                                         const graphics::renderer::ViewDescription& view,

@@ -483,27 +483,6 @@ void SetNumberFieldMinimumWidth(QLineEdit& inoutField)
     }
 }
 
-int32 GetReservedScrollBarWidth(const QWidget* widgetOrNull)
-{
-    for (const QWidget* currentOrNull = widgetOrNull; currentOrNull != nullptr;
-         currentOrNull = currentOrNull->parentWidget())
-    {
-        const QAbstractScrollArea* scrollOrNull = qobject_cast<const QAbstractScrollArea*>(currentOrNull);
-        if (scrollOrNull == nullptr)
-        {
-            continue;
-        }
-        const QScrollBar* barOrNull = scrollOrNull->verticalScrollBar();
-        if (scrollOrNull->verticalScrollBarPolicy() == Qt::ScrollBarAlwaysOff || barOrNull->isVisible() == true ||
-            scrollOrNull->style()->styleHint(QStyle::SH_ScrollBar_Transient, nullptr, barOrNull) != 0)
-        {
-            return 0;
-        }
-        return scrollOrNull->style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, barOrNull);
-    }
-    return 0;
-}
-
 namespace
 {
 /// Puts every label of a form above its field while the field column beside the widest label would be too narrow
@@ -709,12 +688,7 @@ bool WrappingRowLayout::fitsInOneRow(int32 width) const
             ++shown;
         }
     }
-    return needed + std::max(shown - 1, 0) * mSpacingPixels <= width - getReservedScrollBarWidth();
-}
-
-int32 WrappingRowLayout::getReservedScrollBarWidth() const
-{
-    return GetReservedScrollBarWidth(parentWidget());
+    return needed + std::max(shown - 1, 0) * mSpacingPixels <= width;
 }
 
 int32 WrappingRowLayout::arrange(const QRect& area, bool shouldPlace) const
@@ -797,6 +771,51 @@ int32 WrappingRowLayout::arrange(const QRect& area, bool shouldPlace) const
         }
     }
     return rowHeight;
+}
+
+namespace
+{
+/// Sets a scroll area's vertical scroll bar policy from its style, and again whenever the style of the scroll area or
+/// of its bar changes (the macOS style tells its scroll bars when the "Show scroll bars" setting changes).
+class VerticalScrollBarReservation final : public QObject
+{
+public:
+    explicit VerticalScrollBarReservation(QAbstractScrollArea& inoutScrollArea)
+        : QObject(&inoutScrollArea), mScrollArea(inoutScrollArea)
+    {
+        inoutScrollArea.installEventFilter(this);
+        inoutScrollArea.verticalScrollBar()->installEventFilter(this);
+        apply();
+    }
+
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (event->type() == QEvent::StyleChange)
+        {
+            apply();
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    void apply()
+    {
+        const QScrollBar* bar = mScrollArea.verticalScrollBar();
+        const bool isTransient = bar->style()->styleHint(QStyle::SH_ScrollBar_Transient, nullptr, bar) != 0;
+        const Qt::ScrollBarPolicy policy = isTransient == true ? Qt::ScrollBarAsNeeded : Qt::ScrollBarAlwaysOn;
+        if (mScrollArea.verticalScrollBarPolicy() != policy)
+        {
+            mScrollArea.setVerticalScrollBarPolicy(policy);
+        }
+    }
+
+    QAbstractScrollArea& mScrollArea;
+};
+} // namespace
+
+void ReserveVerticalScrollBar(QAbstractScrollArea& inoutScrollArea)
+{
+    static_cast<void>(new VerticalScrollBarReservation(inoutScrollArea));
 }
 
 ElidedLabel::ElidedLabel(const QString& text, QWidget* parentOrNull) : QLabel(text, parentOrNull)
@@ -1269,7 +1288,7 @@ int32 TransformGrid::getFieldMinimumWidth() const
 
 TransformGridArrangement TransformGrid::ComputeArrangement(int32 width) const
 {
-    const int32 room = width - GetReservedScrollBarWidth(this);
+    const int32 room = width;
     const int32 cell = COMPACT_HANDLE_WIDTH + getFieldMinimumWidth();
     const int32 fields =
         static_cast<int32>(GRID_AXIS_COUNT) * cell + static_cast<int32>(GRID_AXIS_COUNT - 1) * GRID_CELL_SPACING;

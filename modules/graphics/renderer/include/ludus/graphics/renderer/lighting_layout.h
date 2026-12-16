@@ -68,6 +68,8 @@ static const LightingLayoutValue MATERIAL_DEBUG_VIEW_TEXCOORD_UV = 5;
 static const LightingLayoutValue MATERIAL_DEBUG_VIEW_LIGHT_COUNT = 6;
 /// Triangle edges shaded by how directly they face the camera; drawn by a program prewarmed with line fill.
 static const LightingLayoutValue MATERIAL_DEBUG_VIEW_WIREFRAME = 7;
+/// Filled triangle debug view with visible edges marked by barycentric coordinates.
+static const LightingLayoutValue MATERIAL_DEBUG_VIEW_OPAQUE_WIREFRAME = 8;
 /// Display-sRGB 8-bit red of wireframe edges on surfaces facing the camera.
 static const LightingLayoutValue MATERIAL_DEBUG_WIREFRAME_RED = 219;
 /// Display-sRGB 8-bit green of wireframe edges on surfaces facing the camera.

@@ -18,19 +18,21 @@ static const uint LIGHT_QUERY_POSITION_CHANNELS = LUDUS_LIGHT_TRANSFORMER_POSITI
 static const float LIGHT_QUERY_LOWEST = -3.402823466e38;
 uint4 ReadPointSearchNodeWord(uint index)
 {
-    return GraphBuffer0[index + LUDUS_LIGHT_ENCODER_PACKET_HEADER_WORDS];
+    return LudusPrivateGraphBuffer0[index + LUDUS_LIGHT_ENCODER_PACKET_HEADER_WORDS];
 }
 #    include "point_search.slang"
 
 float ReadLightQueryWeight(uint index)
 {
-    uint first = GraphBuffer0[0].w + GraphBuffer0[0].y * LUDUS_LIGHT_ENCODER_ANCHOR_WORDS;
-    return asfloat(GraphBuffer0[first + index / LIGHT_QUERY_WORD_CHANNELS])[index % LIGHT_QUERY_WORD_CHANNELS];
+    uint first = LudusPrivateGraphBuffer0[0].w + LudusPrivateGraphBuffer0[0].y * LUDUS_LIGHT_ENCODER_ANCHOR_WORDS;
+    return asfloat(
+        LudusPrivateGraphBuffer0[first + index / LIGHT_QUERY_WORD_CHANNELS])[index % LIGHT_QUERY_WORD_CHANNELS];
 }
 float ReadLightQueryAnchor(uint anchor, uint channel)
 {
-    uint first = GraphBuffer0[0].w + anchor * LUDUS_LIGHT_ENCODER_ANCHOR_WORDS + 1;
-    return asfloat(GraphBuffer0[first + channel / LIGHT_QUERY_WORD_CHANNELS])[channel % LIGHT_QUERY_WORD_CHANNELS];
+    uint first = LudusPrivateGraphBuffer0[0].w + anchor * LUDUS_LIGHT_ENCODER_ANCHOR_WORDS + 1;
+    return asfloat(
+        LudusPrivateGraphBuffer0[first + channel / LIGHT_QUERY_WORD_CHANNELS])[channel % LIGHT_QUERY_WORD_CHANNELS];
 }
 float ComputeLightQueryRow(uint offset, uint channel, uint inputs, in float values[LIGHT_QUERY_DIMENSION], bool hasBias)
 {
@@ -63,8 +65,8 @@ bool TryEvaluateLightQuery(float3 positionModel, float3 normalModel, float3 albe
     outPrediction = 0;
     uint words;
     uint stride;
-    GraphBuffer0.GetDimensions(words, stride);
-    uint4 metadata = GraphBuffer0[0];
+    LudusPrivateGraphBuffer0.GetDimensions(words, stride);
+    uint4 metadata = LudusPrivateGraphBuffer0[0];
     uint weightsBegin = metadata.w + metadata.y * LUDUS_LIGHT_ENCODER_ANCHOR_WORDS;
     uint weightWords =
         (LUDUS_LIGHT_TRANSFORMER_WEIGHT_COUNT + LIGHT_QUERY_WORD_CHANNELS - 1) / LIGHT_QUERY_WORD_CHANNELS;
@@ -142,7 +144,8 @@ bool TryEvaluateLightQuery(float3 positionModel, float3 normalModel, float3 albe
                 key[channel] = value;
             }
             float3 relativePositionModel =
-                asfloat(GraphBuffer0[metadata.w + anchor * LUDUS_LIGHT_ENCODER_ANCHOR_WORDS]).xyz - positionModel;
+                asfloat(LudusPrivateGraphBuffer0[metadata.w + anchor * LUDUS_LIGHT_ENCODER_ANCHOR_WORDS]).xyz -
+                positionModel;
             for (uint channel = 0; channel < LIGHT_QUERY_HIDDEN; ++channel)
             {
                 float value =

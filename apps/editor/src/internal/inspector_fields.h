@@ -14,6 +14,7 @@
 #include <functional>
 
 QT_BEGIN_NAMESPACE
+class QAbstractScrollArea;
 class QFontMetrics;
 class QFormLayout;
 class QLineEdit;
@@ -152,11 +153,6 @@ private:
 /// is; the surrounding row wraps or stacks instead.
 void SetNumberFieldMinimumWidth(QLineEdit& inoutField);
 
-/// Room a vertical scroll bar of the scroll area around widget would take if shown while it is not, else 0. A bar
-/// that never shows, or that floats over the content (transient scroll bars), takes no room. Layouts that subtract it
-/// keep the same arrangement whether or not the bar shows.
-[[nodiscard]] foundation::int32 GetReservedScrollBarWidth(const QWidget* widgetOrNull);
-
 /// Arranges an inspector form for a narrow panel: a field that does not fit beside its label wraps below it rather
 /// than being clipped, every label moves above its field (in the caption colour) while the field column beside the
 /// widest label would be too narrow for a number, and fields fill the row on every platform (macOS otherwise keeps
@@ -167,10 +163,8 @@ void ConfigureInspectorForm(QFormLayout& inoutForm);
 /// width, so a narrow panel grows taller instead of clipping a field. In a row, items without stretch grow to their
 /// size hint first and the rest of the width goes to stretched items. Hidden items take no space.
 ///
-/// Inside a scroll area whose vertical scroll bar takes room while shown, the choice always counts that room as
-/// taken, whether or not the bar is shown. Otherwise the bar could narrow the row just past the threshold and stack
-/// it, and the stacked rows, being taller, would keep the bar: the same panel width would then show one row or
-/// stacked rows depending on how tall the rest of the content is. GUI thread only.
+/// The choice follows the width the layout gets. Inside a scroll area, call ReserveVerticalScrollBar so that width
+/// does not depend on how tall the rest of the content is. GUI thread only.
 class WrappingRowLayout final : public QLayout
 {
 public:
@@ -201,8 +195,6 @@ public:
 
 private:
     [[nodiscard]] bool fitsInOneRow(foundation::int32 width) const;
-    /// Room a vertical scroll bar around this layout would take if shown while it is not, else 0.
-    [[nodiscard]] foundation::int32 getReservedScrollBarWidth() const;
     /// Places the items in area (when shouldPlace) and returns the height they need.
     [[nodiscard]] foundation::int32 arrange(const QRect& area, bool shouldPlace) const;
 
@@ -211,6 +203,15 @@ private:
     foundation::int32 mSpacingPixels = 0;
     bool mIsStacked = false;
 };
+
+/// Keeps scrollArea's vertical scroll bar shown while the style lays it beside the content, and shows it only when
+/// needed while it floats over the content (transient scroll bars). Content laid out by width, such as
+/// WrappingRowLayout rows, then gets one width at one panel width however tall it is. An as-needed bar beside the
+/// content narrows it only while shown, and QScrollArea also narrows resizable content by up to the bar's width to
+/// avoid showing the bar, so the same panel width could otherwise stack one entity's rows and not another's.
+/// Follows later style changes, such as the macOS "Show scroll bars" setting. GUI thread only.
+/// @param inoutScrollArea The scroll area; the policy follows it for the scroll area's lifetime.
+void ReserveVerticalScrollBar(QAbstractScrollArea& inoutScrollArea);
 
 /// A single-line label that shortens its text in the middle with an ellipsis when its width is too small, so a long
 /// reference keeps its start and end visible. text() stays the whole text; the owner sets the tooltip to it.
@@ -337,9 +338,9 @@ enum class TransformGridArrangement : foundation::uint8
 /// In the Properties dock the row titles take the shared label column (InspectorLabelColumn), so they line up with
 /// every other label and the fields line up with every other value. Where the column leaves no room for three
 /// readable numbers the titles move above their rows, and where even that does not fit every field takes its own
-/// line. Like WrappingRowLayout, the choice counts the room a vertical scroll bar would take, so it depends on the
-/// dock's width alone. Tab moves across a row, then down to the next. A row with defaults offers Reset in its
-/// title's context menu. The fields keep their object names, tooltips and signals. GUI thread only.
+/// line. Inside the Properties dock the vertical scroll bar stays shown where it takes room (ReserveVerticalScrollBar),
+/// so the choice depends on the dock's width alone. Tab moves across a row, then down to the next. A row with defaults
+/// offers Reset in its title's context menu. The fields keep their object names, tooltips and signals. GUI thread only.
 class TransformGrid final : public QWidget
 {
     Q_OBJECT

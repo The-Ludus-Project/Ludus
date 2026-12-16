@@ -1,0 +1,7 @@
+# Adapted for Ludus. See NOTES.txt for provenance and changes.
+LookAt 0 0.03 -6  0 0.03 0.03  0 1 0
+Camera "perspective" "float fov" [35]
+Film "rgb" "integer xresolution" [256] "integer yresolution" [256]
+WorldBegin
+Include "fixture.pbrtinc"
+WorldEnd

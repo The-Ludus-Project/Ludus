@@ -1,7 +1,7 @@
 #pragma once
 // Per-pixel primary hit records for scene compute graphs that trace camera rays in one pass and shade the
 // recorded hits in later passes. Every scene compute program receives this file through scene_shader.slang;
-// the caller passes the render-graph Buffer that holds the records (for example GraphBuffer0), sized with
+// the caller passes the render-graph Buffer that holds the records (for example resources.Hits.Words), sized with
 // PRIMARY_HIT_RECORD_BYTES per pixel. See
 // docs/development/render-graph-authoring.md#share-primary-hit-records-between-passes. Thanks to Samuli Laine, Tero
 // Karras and Timo Aila, "Megakernels Considered Harmful: Wavefront Path Tracing on GPUs", HPG 2013,

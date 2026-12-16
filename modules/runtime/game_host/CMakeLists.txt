@@ -438,8 +438,9 @@ if(LUDUS_BUILD_TESTS)
             get_filename_component(_ludus_compiler_real "${CMAKE_CXX_COMPILER}" REALPATH)
             get_filename_component(_ludus_compiler_bin "${_ludus_compiler_real}" DIRECTORY)
             find_program(LUDUS_DSYMUTIL NAMES dsymutil HINTS "${_ludus_compiler_bin}" NO_DEFAULT_PATH REQUIRED)
-            set_tests_properties(ludus_game_host_supervisor_acceptance PROPERTIES
-                ENVIRONMENT "LUDUS_DSYMUTIL=${LUDUS_DSYMUTIL}")
+            # Both journeys publish native generations through test_play_host_acceptance.publish_native.
+            set_tests_properties(ludus_game_host_supervisor_acceptance ludus_game_host_configuration_acceptance
+                PROPERTIES ENVIRONMENT "LUDUS_DSYMUTIL=${LUDUS_DSYMUTIL}")
         endif()
     endif() # Native process supervisor/configuration journeys
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_BUILD_TYPE MATCHES "^(Debug|RelWithDebInfo)$"

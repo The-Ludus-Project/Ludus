@@ -47,7 +47,8 @@ constexpr int HIGH_CONTRAST_CONTROL_EDGE_WIDTH = 2;
 constexpr int FOCUS_RING_WIDTH = 2;
 constexpr int HIGH_CONTRAST_FOCUS_RING_WIDTH = 3;
 /// Padding between a control's edge and its content, in logical pixels.
-constexpr int BUTTON_PADDING_VERTICAL = 5;
+/// Push buttons and fields share their vertical padding, so a button and a field in one row are the same height.
+constexpr int BUTTON_PADDING_VERTICAL = 4;
 constexpr int BUTTON_PADDING_HORIZONTAL = 12;
 /// Half the extra-small step above and below a compact button's label: with the edge, a compact button is the label
 /// height plus the extra-small step plus both edges, on every platform.
@@ -65,7 +66,7 @@ constexpr int CHEVRON_POINT_COUNT = 3;
 constexpr qreal CHEVRON_UP_DEGREES = 180.0;
 constexpr qreal CHEVRON_LEFT_DEGREES = 90.0;
 constexpr qreal CHEVRON_RIGHT_DEGREES = -90.0;
-constexpr int TAB_PADDING_VERTICAL = 7;
+constexpr int TAB_PADDING_VERTICAL = 6;
 constexpr int TAB_PADDING_HORIZONTAL = 12;
 constexpr int TAB_UNDERLINE_WIDTH = 2;
 /// The square a tab's close button takes, the cross drawn in it and the unsaved-changes dot that stands in for it, in
@@ -550,6 +551,7 @@ QPalette MakeEditorPalette(const QPalette& platform, bool isDark, bool isHighCon
     const QColor raised = token(design::ThemeColour::SurfaceRaised);
     const QColor text = token(design::ThemeColour::TextPrimary);
     const QColor secondary = token(design::ThemeColour::TextSecondary);
+    const QColor disabled = token(design::ThemeColour::TextDisabled);
     const QColor border = token(design::ThemeColour::BorderControl);
     const QColor subtleBorder = token(design::ThemeColour::BorderSubtle);
     const QColor accent = token(design::ThemeColour::AccentPrimary);
@@ -575,9 +577,11 @@ QPalette MakeEditorPalette(const QPalette& platform, bool isDark, bool isHighCon
     palette.setColor(QPalette::Highlight, selected);
     palette.setColor(QPalette::HighlightedText, text);
     palette.setColor(QPalette::Link, accent);
+    // Disabled text is quieter than secondary text, so a disabled command no longer reads like a label beside it, and
+    // still holds 3:1 on every surface (see the disabled pairs in config/design-tokens.json).
     for (const QPalette::ColorRole role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText})
     {
-        palette.setColor(QPalette::Disabled, role, secondary);
+        palette.setColor(QPalette::Disabled, role, disabled);
     }
     return palette;
 }
@@ -597,6 +601,11 @@ void EditorStyle::Refresh()
     mColours.Workspace = Token(design::ThemeColour::SurfaceWorkspace, isDark, isHighContrast);
     mColours.Panel = Token(design::ThemeColour::SurfacePanel, isDark, isHighContrast);
     mColours.Raised = Token(design::ThemeColour::SurfaceRaised, isDark, isHighContrast);
+    mColours.Input = Token(design::ThemeColour::SurfaceInput, isDark, isHighContrast);
+    mColours.Hover = Token(design::ThemeColour::SurfaceHover, isDark, isHighContrast);
+    mColours.Pressed = Token(design::ThemeColour::SurfacePressed, isDark, isHighContrast);
+    mColours.ScrollThumb = Token(design::ThemeColour::ScrollThumb, isDark, isHighContrast);
+    mColours.ScrollThumbActive = Token(design::ThemeColour::ScrollThumbActive, isDark, isHighContrast);
     mColours.Text = Token(design::ThemeColour::TextPrimary, isDark, isHighContrast);
     mColours.Secondary = Token(design::ThemeColour::TextSecondary, isDark, isHighContrast);
     mColours.Border = Token(design::ThemeColour::BorderControl, isDark, isHighContrast);
@@ -615,6 +624,14 @@ int EditorStyle::GetEdgeWidth() const noexcept
 int EditorStyle::GetFocusRingWidth() const noexcept
 {
     return mIsHighContrast == true ? HIGH_CONTRAST_FOCUS_RING_WIDTH : FOCUS_RING_WIDTH;
+}
+
+QColor EditorStyle::GetFieldFill(const QPalette& palette) const
+{
+    // A field keeps a fill its owner chose on purpose (a validation tint, say); otherwise it takes the input
+    // surface, which sets it apart from the panel around it without an outline.
+    const QColor base = palette.color(QPalette::Base);
+    return base == mColours.Panel ? mColours.Input : base;
 }
 
 void EditorStyle::polish(QWidget* widget)
@@ -668,8 +685,18 @@ int EditorStyle::pixelMetric(PixelMetric metric, const QStyleOption* optionOrNul
     {
         case PM_DockWidgetSeparatorExtent:
             return SEPARATOR_EXTENT;
-        case PM_DockWidgetTitleMargin:
-            return DOCK_TITLE_PADDING;
+        case PM_DockWidgetTitleMargin: {
+            // Dock headers are the header token tall, the same as the tab strips beside them, whatever the font.
+            const int textHeight = widgetOrNull != nullptr ? widgetOrNull->fontMetrics().height() : 0;
+            return std::max(DOCK_TITLE_PADDING, (design::SIZE_HEADER - textHeight) / 2);
+        }
+        case PM_SmallIconSize:
+        case PM_ButtonIconSize:
+        case PM_TabBarIconSize:
+        case PM_ListViewIconSize:
+            return design::SIZE_ICON;
+        case PM_ToolBarIconSize:
+            return design::SIZE_TOOL_BAR_ICON;
         case PM_DefaultFrameWidth:
             // Item views and text editors draw their own edge, so reserve its full width.
             if (qobject_cast<const QAbstractItemView*>(widgetOrNull) != nullptr ||
@@ -780,7 +807,7 @@ void EditorStyle::drawPrimitive(PrimitiveElement element,
                     DrawControlBody(painter,
                                     option->rect,
                                     {
-                                        .Fill = isPressed == true ? mColours.Selected : mColours.Raised,
+                                        .Fill = isPressed == true ? mColours.Selected : mColours.Hover,
                                         .Edge = mColours.Border,
                                     },
                                     edgeWidth);
@@ -792,7 +819,7 @@ void EditorStyle::drawPrimitive(PrimitiveElement element,
                 const bool isSelected = option->state.testFlag(State_On);
                 const QColor fill = isEnabled == false   ? mColours.Workspace
                                     : isSelected == true ? mColours.Accent
-                                    : isHovered == true  ? mColours.Selected
+                                    : isHovered == true  ? mColours.Hover
                                                          : mColours.Raised;
                 const QColor edge = isFocused == true && isEnabled == true ? mColours.Accent : mColours.Border;
                 DrawSegmentBody(painter,
@@ -820,13 +847,23 @@ void EditorStyle::drawPrimitive(PrimitiveElement element,
                 fill = mColours.Accent;
                 edge = mColours.Accent;
             }
-            else if (option->state.testFlag(State_Sunken) == true || option->state.testFlag(State_On) == true)
+            else if (option->state.testFlag(State_On) == true)
             {
                 fill = mColours.Selected;
             }
+            else if (option->state.testFlag(State_Sunken) == true)
+            {
+                fill = mColours.Pressed;
+            }
+            else if (isHovered == true)
+            {
+                fill = mColours.Hover;
+            }
+            // Hover lifts the fill and strengthens the edge; the accent stays for focus, selection and the primary
+            // action, so a row of buttons does not light up as the pointer crosses it.
             if (isHovered == true && isPrimary == false)
             {
-                edge = mColours.Accent;
+                edge = mColours.Border;
             }
             int width = edgeWidth;
             if (isFocused == true && isEnabled == true)
@@ -847,7 +884,7 @@ void EditorStyle::drawPrimitive(PrimitiveElement element,
             DrawControlBody(painter,
                             option->rect,
                             {
-                                .Fill = option->palette.color(QPalette::Base),
+                                .Fill = GetFieldFill(option->palette),
                                 .Edge = isRingShown == true ? mColours.Accent : mColours.Border,
                             },
                             isRingShown == true ? ringWidth : edgeWidth);
@@ -934,7 +971,7 @@ void EditorStyle::drawPrimitive(PrimitiveElement element,
                 DrawControlBody(painter,
                                 option->rect,
                                 {
-                                    .Fill = isHovered == true && isEnabled == true ? mColours.Raised : Qt::transparent,
+                                    .Fill = isHovered == true && isEnabled == true ? mColours.Hover : Qt::transparent,
                                     .Edge = isEnabled == true ? mColours.Border : mColours.SubtleBorder,
                                 },
                                 edgeWidth);
@@ -947,9 +984,13 @@ void EditorStyle::drawPrimitive(PrimitiveElement element,
                                 { .Fill = mColours.Raised, .Edge = mColours.Accent },
                                 CONTROL_EDGE_WIDTH);
             }
+            else if (isEnabled == true && option->state.testFlag(State_Sunken) == true)
+            {
+                DrawControlBody(painter, option->rect, { .Fill = mColours.Pressed, .Edge = Qt::transparent }, 0);
+            }
             else if (isHovered == true)
             {
-                DrawControlBody(painter, option->rect, { .Fill = mColours.Raised, .Edge = Qt::transparent }, 0);
+                DrawControlBody(painter, option->rect, { .Fill = mColours.Hover, .Edge = Qt::transparent }, 0);
             }
             if (isFocused == true && isEnabled == true)
             {
@@ -1393,7 +1434,7 @@ void EditorStyle::drawControl(ControlElement element,
                 }
                 painter->fillRect(body,
                                   isSelected == true ? mColours.Panel
-                                                     : (isHovered == true ? mColours.Raised : mColours.Workspace));
+                                                     : (isHovered == true ? mColours.Hover : mColours.Workspace));
                 if (isSelected == true)
                 {
                     painter->fillRect(QRect(body.left(), body.top(), body.width(), TAB_UNDERLINE_WIDTH),
@@ -1411,7 +1452,7 @@ void EditorStyle::drawControl(ControlElement element,
             QColor fill = mColours.Workspace;
             if (isHovered == true)
             {
-                fill = mColours.Raised;
+                fill = mColours.Hover;
             }
             else if (isSelected == true)
             {
@@ -1535,7 +1576,7 @@ void EditorStyle::drawComplexControl(ComplexControl control,
         DrawControlBody(painter,
                         option->rect,
                         {
-                            .Fill = option->palette.color(QPalette::Base),
+                            .Fill = GetFieldFill(option->palette),
                             .Edge = isRingShown == true ? mColours.Accent : mColours.Border,
                         },
                         isRingShown == true ? GetFocusRingWidth() : GetEdgeWidth());
@@ -1553,7 +1594,7 @@ void EditorStyle::drawComplexControl(ComplexControl control,
                 DrawControlBody(
                     painter,
                     option->rect,
-                    { .Fill = mColours.Raised, .Edge = isRingShown == true ? mColours.Accent : mColours.Border },
+                    { .Fill = mColours.Hover, .Edge = isRingShown == true ? mColours.Accent : mColours.Border },
                     isRingShown == true ? GetFocusRingWidth() : GetEdgeWidth());
             }
             else if (combo->frame == true && isGhost == false)
@@ -1782,7 +1823,10 @@ QSize EditorStyle::sizeFromContents(ContentsType type,
             const bool isCompact = HasProperty(widgetOrNull, DENSITY_PROPERTY, "compact");
             const int vertical = isCompact == true ? COMPACT_BUTTON_PADDING_VERTICAL : BUTTON_PADDING_VERTICAL;
             const int horizontal = isCompact == true ? COMPACT_BUTTON_PADDING_HORIZONTAL : BUTTON_PADDING_HORIZONTAL;
-            return contentsSize + QSize(2 * (horizontal + edgeWidth), 2 * (vertical + edgeWidth));
+            const QSize size = contentsSize + QSize(2 * (horizontal + edgeWidth), 2 * (vertical + edgeWidth));
+            // A regular button is at least the control token tall, like the fields beside it; compact ones stay
+            // as small as their label allows.
+            return isCompact == true ? size : size.expandedTo(QSize(0, design::SIZE_CONTROL));
         }
         case CT_ToolButton: {
             // A menu button also holds its chevron, which the label never overlaps.
@@ -1801,14 +1845,21 @@ QSize EditorStyle::sizeFromContents(ContentsType type,
             {
                 break;
             }
-            return contentsSize + QSize(2 * (INPUT_PADDING + edgeWidth), 2 * (INPUT_PADDING + edgeWidth));
+            return (contentsSize + QSize(2 * (INPUT_PADDING + edgeWidth), 2 * (INPUT_PADDING + edgeWidth)))
+                .expandedTo(QSize(0, design::SIZE_CONTROL));
         case CT_SpinBox:
-            return QProxyStyle::sizeFromContents(type, option, contentsSize, widgetOrNull) +
-                   QSize(0, 2 * INPUT_PADDING);
+            return (QProxyStyle::sizeFromContents(type, option, contentsSize, widgetOrNull) +
+                    QSize(0, 2 * INPUT_PADDING))
+                .expandedTo(QSize(0, design::SIZE_CONTROL));
         case CT_TabBarTab: {
             // The tab bar already adds the padding of PM_TabBarTabHSpace and PM_TabBarTabVSpace; macOS would add
             // its own on top.
-            const QSize base = QCommonStyle::sizeFromContents(type, option, contentsSize, widgetOrNull);
+            QSize base = QCommonStyle::sizeFromContents(type, option, contentsSize, widgetOrNull);
+            // Horizontal tabs are the header token tall, like dock headers, so every strip lines up.
+            if (IsHorizontalTab(qstyleoption_cast<const QStyleOptionTab*>(option)) == true)
+            {
+                base = base.expandedTo(QSize(0, design::SIZE_HEADER));
+            }
             if (IsIconOnlyDockTabBar(widgetOrNull, *this) == true)
             {
                 return {pixelMetric(PM_TabBarIconSize, option, widgetOrNull) + 2 * ICON_ONLY_TAB_PADDING,
@@ -1870,15 +1921,18 @@ QSize EditorStyle::sizeFromContents(ContentsType type,
                     advancePaddingPixels = placeholderPaddingPixels;
                 }
             }
-            return contentsSize + QSize(advancePaddingPixels + 2 * edgeWidth + INPUT_PADDING + COMBO_ARROW_PADDING,
-                                        2 * (INPUT_PADDING + edgeWidth));
+            return (contentsSize + QSize(advancePaddingPixels + 2 * edgeWidth + INPUT_PADDING + COMBO_ARROW_PADDING,
+                                         2 * (INPUT_PADDING + edgeWidth)))
+                .expandedTo(QSize(0, design::SIZE_CONTROL));
         }
         case CT_ItemViewItem: {
             const int padding =
                 std::max(GetItemPadding(widgetOrNull),
                          GetItemPadding(widgetOrNull != nullptr ? widgetOrNull->parentWidget() : nullptr));
-            return QProxyStyle::sizeFromContents(type, option, contentsSize, widgetOrNull) +
-                   QSize(2 * padding, 2 * padding);
+            // Rows are at least the row token tall, so lists and trees share one compact rhythm.
+            return (QProxyStyle::sizeFromContents(type, option, contentsSize, widgetOrNull) +
+                    QSize(2 * padding, 2 * padding))
+                .expandedTo(QSize(0, design::SIZE_ROW));
         }
         case CT_HeaderSection:
             return QProxyStyle::sizeFromContents(type, option, contentsSize, widgetOrNull) +

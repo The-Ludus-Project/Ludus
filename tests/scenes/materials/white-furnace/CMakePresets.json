@@ -1,0 +1,29 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "linux-clang-development",
+      "displayName": "White furnace scene data",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/out/build/white-furnace"
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "linux-clang-development",
+      "configurePreset": "linux-clang-development",
+      "targets": [
+        "white_furnace"
+      ]
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "linux-clang-development",
+      "configurePreset": "linux-clang-development",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
+  ]
+}

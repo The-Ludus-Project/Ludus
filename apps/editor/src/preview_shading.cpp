@@ -81,6 +81,11 @@ constexpr ShadingDescription SHADING_DESCRIPTIONS[PREVIEW_SHADING_COUNT]{
      "Clear coat (experimental) — scene lighting with opaque clear coat",
      " · Clear coat (experimental): scene lighting",
      rr::MaterialDebugView::None},
+    {PreviewShading::OpaqueWireframe,
+     "opaqueWireframe",
+     "Opaque Wireframe — visible triangle edges only",
+     " · Opaque Wireframe: nearer surfaces hide edges behind them",
+     rr::MaterialDebugView::OpaqueWireframe},
 };
 /// Degree of the viridis polynomial that renderer_lit.luslh evaluates.
 constexpr usize VIRIDIS_DEGREE = 6;

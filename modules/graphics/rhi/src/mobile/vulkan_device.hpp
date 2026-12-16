@@ -13,6 +13,8 @@ struct VulkanDevice
     VkDevice Device = VK_NULL_HANDLE;
     VkQueue Queue = VK_NULL_HANDLE;
     uint32 QueueFamily = 0;
+    uint32 TimestampBits = 0;
+    foundation::float32 TimestampPeriod = 0;
 };
 
 [[nodiscard]] bool CreateAndroidInstance(ReportGraphics report, VulkanDevice& inoutContext) noexcept;

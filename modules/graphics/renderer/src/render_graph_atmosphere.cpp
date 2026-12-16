@@ -16,6 +16,7 @@
 #    include "renderer_atmosphere_display.h"
 #    include "renderer_atmosphere_multiple.h"
 #    include "renderer_atmosphere_sky.h"
+#    include "renderer_atmosphere_sky_directions.h"
 #    include "renderer_atmosphere_sky_visibility.h"
 #    include "renderer_atmosphere_transmittance.h"
 #    include "renderer_atmosphere_voxel_cloud_copy.h"
@@ -184,10 +185,11 @@ struct AtmosphereViewUniform final
 
 namespace
 {
-bool TryMakeOrbitalRayTransform(const ViewDescription& camera, math::Matrix4& outClipToEye) noexcept
+bool TryMakePerspectiveRayTransform(const ViewDescription& camera, math::Matrix4& outClipToEye) noexcept
 {
-    // Perspective direction only depends on the linear clip X, Y and W rows.
-    // Replace the depth row and translation so a small near plane survives a large camera position.
+    // Only the linear clip X, Y and W rows determine perspective sky rays, including off-axis shifts.
+    // Rebasing a rounded translation leaves a residual that changes with pitch and moves the horizon
+    // when divided by a small near distance. Replace translation and depth before inversion at any altitude.
     math::Matrix4 directionToClip = camera.WorldToClip;
     for (usize column = 0; column < CLIP_ROWS; ++column)
     {
@@ -704,6 +706,7 @@ Status RenderGraphAtmosphereProgram::Prepare(rhi::DeviceHandle device) noexcept
              shaders::renderer_atmosphere_sky::Fragment(),
              shaders::renderer_atmosphere_display::Fragment(),
              shaders::renderer_atmosphere_deferred::Fragment(),
+             shaders::renderer_atmosphere_sky_directions::Fragment(),
              shaders::renderer_atmosphere_sky_visibility::Fragment(),
              shaders::renderer_atmosphere_cloud_shadow::Fragment(),
              shaders::renderer_atmosphere_voxel_cloud_copy::Fragment()}};
@@ -1059,8 +1062,11 @@ Status RenderGraphAtmosphereView::Prepare(RenderGraphAtmosphereProgram& inoutPro
             return prepared;
         }
         math::Matrix4 clipToEye;
-        const bool hasRayTransform = mIsOrbital == true ? TryMakeOrbitalRayTransform(camera, clipToEye)
-                                                        : TryMakeCameraClipToEye(camera, clipToEye);
+        // A perspective-flagged view whose WorldToClip has no perspective divide, such as the default identity,
+        // leaves no invertible direction rows. Its rays are parallel, so it uses the full clip-to-eye inverse.
+        const bool hasRayTransform =
+            (camera.OrthographicCamera == false && TryMakePerspectiveRayTransform(camera, clipToEye) == true) ||
+            TryMakeCameraClipToEye(camera, clipToEye) == true;
         if (hasRayTransform == false)
         {
             return Status::InvalidDescription;
@@ -1245,6 +1251,8 @@ bool RenderGraphAtmosphereView::TryGetLightingResources(AtmosphereLightingResour
     }
     const RenderGraphAtmosphereProgram& program = *mProgramOrNull;
     const RenderGraphAtmosphereProgram::PassResources& pass = program.mPasses[static_cast<usize>(Stage::Surface)];
+    const RenderGraphAtmosphereProgram::PassResources& skyDirections =
+        program.mPasses[static_cast<usize>(Stage::SkyDirections)];
     const RenderGraphAtmosphereProgram::PassResources& skyVisibility =
         program.mPasses[static_cast<usize>(Stage::SkyVisibility)];
     outResources =
@@ -1252,6 +1260,9 @@ bool RenderGraphAtmosphereView::TryGetLightingResources(AtmosphereLightingResour
         .Layout = pass.Layout,
         .Pipeline = pass.Pipeline,
         .Bindings = pass.Bindings,
+        .SkyDirectionsLayout = skyDirections.Layout,
+        .SkyDirectionsPipeline = skyDirections.Pipeline,
+        .SkyDirectionsBindings = {skyDirections.Bindings.data(), skyDirections.Bindings.size()},
         .SkyVisibilityLayout = skyVisibility.Layout,
         .SkyVisibilityPipeline = skyVisibility.Pipeline,
         .SkyVisibilityBindings = {skyVisibility.Bindings.data(), skyVisibility.Bindings.size()},

@@ -98,6 +98,11 @@ inline constexpr uint32 VERSION_17 = 17;
 inline constexpr uint32 VERSION_18 = 18;
 /// Version 19 stores a conductor's measured index spectrum (ConductorSpectrumRecord after its extension).
 inline constexpr uint32 VERSION_19 = 19;
+/// Version 20 appends a float32 cliff repeat in metres after each material's optional program or spectrum.
+/// Zero uses mesh UVs. Positive widths require an opaque repeating raster material with a packed surface map.
+inline constexpr uint32 VERSION_20 = 20;
+/// Serialized width of the version 20 projection field.
+inline constexpr usize CLIFF_REPEAT_BYTES = sizeof(float32);
 /// Earliest typed bundle version that can store a validated material model.
 [[nodiscard]] constexpr uint32 GetMaterialModelBundleVersion(MaterialModel model) noexcept
 {
@@ -222,7 +227,7 @@ inline constexpr float32 MAX_EMISSION = 10000.0F;
 struct Header final
 {
     char Magic[8];        ///< MAGIC.
-    uint32 Version;       ///< VERSION_1 through VERSION_19.
+    uint32 Version;       ///< VERSION_1 through VERSION_20.
     uint32 MeshCount;     ///< 1..BundleLimits::Meshes of the version.
     uint32 MaterialCount; ///< 1..BundleLimits::Materials of the version.
     uint32 TextureCount;  ///< 0..BundleLimits::Textures of the version.
@@ -517,7 +522,7 @@ static_assert(MAGIC.size() == sizeof(Header::Magic));
 /// True for a version this header describes.
 [[nodiscard]] constexpr bool IsSupportedVersion(uint32 version) noexcept
 {
-    return version >= VERSION_1 && version <= VERSION_19;
+    return version >= VERSION_1 && version <= VERSION_20;
 }
 /// True when the version carries version 3 material emission terms, object source
 /// IDs and the lighting trailer (versions 3 through 15).

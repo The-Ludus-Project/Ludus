@@ -4,9 +4,12 @@
 // Their reservoir is temporal only. Under the admitted static history, the camera
 // reprojection is identity and the confidence interpolation reduces to this pixel's
 // previous confidence, independently of how many photons reached its linked list.
-float3 ResampleCaustics(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+float3 ResampleCaustics(SceneContext scene,
+                        RayLaunch launch,
+                        inout RayQueryContext queries,
+                        ResampleCausticsResources resources)
 {
-    if (HasFgCausticCapacity(launch) == false)
+    if (HasFgCausticCapacity(resources.CausticHistory.Words, launch) == false)
     {
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_STORAGE_CAPACITY);
         return float3(0);
@@ -17,9 +20,9 @@ float3 ResampleCaustics(SceneContext scene, RayLaunch launch, inout RayQueryCont
     result.SampleIndex = launch.SampleIndex + 1;
     result.Version = FG_VERSION;
     result.Identity = uint4(scene.Generation, launch.ExtentPixel);
-    if (HasCurrentFgPool(scene, launch, queries) == true)
+    if (HasCurrentFgPool(resources.Pool.Words, scene, launch, queries) == true)
     {
-        uint index = GraphBuffer0[FG_HEAD_OFFSET + GetFgPixel(launch)].y;
+        uint index = resources.Pool.Words[FG_HEAD_OFFSET + GetFgPixel(launch)].y;
         float weightSum = 0;
         float selectedTarget = 0;
         uint visits = 0;
@@ -31,7 +34,10 @@ float3 ResampleCaustics(SceneContext scene, RayLaunch launch, inout RayQueryCont
                 break;
             }
             uint photonIndex = index;
-            FgPhoton photon = LoadFgPhoton(false, FG_PHOTON_OFFSET + index * FG_PHOTON_WORDS);
+            FgPhoton photon = LoadFgPhoton(resources.Pool.Words,
+                                           resources.CausticHistory.Words,
+                                           false,
+                                           FG_PHOTON_OFFSET + index * FG_PHOTON_WORDS);
             index = photon.NextCaustic;
             float target = ComputeFgLuminance(EvaluateFgCaustic(scene, launch, photon, queries));
             if (isfinite(target) == false || target < 0)
@@ -52,7 +58,7 @@ float3 ResampleCaustics(SceneContext scene, RayLaunch launch, inout RayQueryCont
             }
         }
         result.Weight = selectedTarget > 0 ? weightSum / selectedTarget : 0;
-        FgCausticReservoir history = LoadFgCaustic(launch, true);
+        FgCausticReservoir history = LoadFgCaustic(resources.Pool.Words, resources.CausticHistory.Words, launch, true);
         if (IS_FG_TEMPORAL_ENABLED == true && launch.SampleIndex > 0 && history.Version == FG_VERSION &&
             history.SampleIndex == launch.SampleIndex && all(history.Identity == result.Identity) == true &&
             (history.Photon.Triangle == FG_INVALID || all(history.Photon.RandomKey.xy == launch.Seed) == true))
@@ -71,7 +77,9 @@ float3 ResampleCaustics(SceneContext scene, RayLaunch launch, inout RayQueryCont
             result.Weight = selectedTarget > 0 ? sum / selectedTarget : 0;
             result.Confidence = min(confidence + 1, FG_HISTORY_LIMIT);
         }
-        RecordFgGuiding(result.Photon, EvaluateFgCaustic(scene, launch, result.Photon, queries) * result.Weight);
+        RecordFgGuiding(resources.Pool.Words,
+                        result.Photon,
+                        EvaluateFgCaustic(scene, launch, result.Photon, queries) * result.Weight);
     }
     if (isfinite(result.Weight) == false || result.Weight < 0)
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_INVALID_RADIANCE);
@@ -81,6 +89,6 @@ float3 ResampleCaustics(SceneContext scene, RayLaunch launch, inout RayQueryCont
         result.Weight = 0;
         result.Confidence = queries.FailureReason;
     }
-    StoreFgCaustic(launch, result);
+    StoreFgCaustic(resources.Pool.Words, resources.CausticHistory.Words, launch, result);
     return float3(0);
 }

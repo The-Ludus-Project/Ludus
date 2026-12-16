@@ -3,6 +3,7 @@
 #include <ludus/content/scene_cook/scene_cook.h>
 
 #include <QByteArray>
+#include <QJsonObject>
 #include <QList>
 #include <QString>
 #include <QStringList>
@@ -63,6 +64,23 @@ LoadSavedProjectWorld(const QString& root, const QString& relativeWorld, WorldDo
                                              QString& outError,
                                              QStringList* warningsOrNull = nullptr,
                                              const QByteArray& cookedBehaviorPackage = {});
+
+/// Compose a World's cooked render scene in memory, as ExportCookedWorldScene writes it: World extraction without
+/// lighting composition, SceneCook import assembly and RenderScene::Merge. Reads only trusted local project inputs.
+/// @param cameraOrNull When nonnull, a level `camera` object ({eye, target, up, fov}) that replaces the World's start
+/// view in the cooked scene and the manifest; the document itself is never changed. A World without an imported scene
+/// is composed from its authored entities only when a camera is given.
+/// @param cancelOrNull Checked before and after import assembly; a cancelled request fails with outputs unchanged.
+/// @return True with outBundle (LUSCN bytes) and outManifest (the export manifest) replaced; false with outError
+/// naming the repair and every output unchanged. GUI or worker thread.
+[[nodiscard]] bool ComposeCookedWorldScene(const QString& root,
+                                           const WorldDocument& world,
+                                           const QJsonObject* cameraOrNull,
+                                           const content::scene_cook::Cancellation* cancelOrNull,
+                                           QByteArray& outBundle,
+                                           QJsonObject& outManifest,
+                                           QString& outError,
+                                           RenderScene* outSceneOrNull = nullptr);
 
 /// Export a saved World's cooked render scene for an external installed-SDK consumer. It runs the same
 /// Load(no lighting composition) -> AssembleImports -> RenderScene::Merge path as Play, but emits the

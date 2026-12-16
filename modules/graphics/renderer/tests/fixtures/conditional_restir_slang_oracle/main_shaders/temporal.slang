@@ -1,14 +1,23 @@
 #include "reservoir.slang"
 
-float3 ResampleTemporal(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+float3 ResampleTemporal(SceneContext scene,
+                        RayLaunch launch,
+                        inout RayQueryContext queries,
+                        ResampleTemporalResources resources)
 {
-    if (HasCapacity(launch, true) == false)
+    if (HasCapacity(resources.Samples.Words, resources.TemporalReservoirs.Words, launch, true) == false)
     {
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_STORAGE_CAPACITY);
         return float3(0);
     }
-    Reservoir current = LoadReservoir(GetRayLaunchPixelIndex(launch), false);
-    Reservoir history = LoadReservoir(GetRayLaunchPixelIndex(launch), true);
+    Reservoir current = LoadReservoir(resources.Samples.Words,
+                                      resources.TemporalReservoirs.Words,
+                                      GetRayLaunchPixelIndex(launch),
+                                      false);
+    Reservoir history = LoadReservoir(resources.Samples.Words,
+                                      resources.TemporalReservoirs.Words,
+                                      GetRayLaunchPixelIndex(launch),
+                                      true);
     Reservoir result = current;
     result.CandidateCount = 0;
     result.Weight = 0;
@@ -24,6 +33,6 @@ float3 ResampleTemporal(SceneContext scene, RayLaunch launch, inout RayQueryCont
             MergeReservoir(scene, launch, support, history, 1, result, massSum, queries);
         FinalizeReservoir(scene, support, massSum, result, queries);
     }
-    StoreReservoir(launch, true, result, queries);
+    StoreReservoir(resources.Samples.Words, resources.TemporalReservoirs.Words, launch, true, result, queries);
     return float3(0);
 }
