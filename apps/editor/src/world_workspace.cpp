@@ -4954,6 +4954,7 @@ void WorldWorkspace::RenderInspector()
                     .Members = {ids[0].toString(), ids[1].toString(), ids[2].toString()},
                     .Components = {},
                     .AxisNames = {QStringLiteral("X"), QStringLiteral("Y"), QStringLiteral("Z")},
+                    .DefaultTexts = {},
                 });
             }
         }
@@ -4999,6 +5000,7 @@ void WorldWorkspace::RenderInspector()
                     .Members = members,
                     .Components = {},
                     .AxisNames = {QStringLiteral("X"), QStringLiteral("Y"), QStringLiteral("Z")},
+                    .DefaultTexts = {},
                 });
             }
         }
@@ -5025,6 +5027,7 @@ void WorldWorkspace::RenderInspector()
                 .Members = colourMembers,
                 .Components = {},
                 .AxisNames = {QStringLiteral("R"), QStringLiteral("G"), QStringLiteral("B")},
+                .DefaultTexts = {},
                 .IsColour = true,
             });
         }
