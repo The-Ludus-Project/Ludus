@@ -77,6 +77,13 @@ void PlaceViewportOverflowMenu(QMenu& inoutMenu,
                                const QWidget& viewport,
                                const QRect& overflowButtonGlobal,
                                const QRect& gizmoGlobal);
+/// As above, keeping the menu clear of every rectangle in obstaclesGlobal (the axis widget, statistics, message
+/// and legend overlays): when the menu would cover one it moves beside it or below it, staying inside the viewport.
+/// Obstacles the menu cannot avoid inside the viewport are ignored in favour of staying visible.
+void PlaceViewportOverflowMenu(QMenu& inoutMenu,
+                               const QWidget& viewport,
+                               const QRect& overflowButtonGlobal,
+                               const QList<QRect>& obstaclesGlobal);
 // One embedded presentation surface for both World bindings and cooked scenes.
 // Frames come from a ViewportFrameSource; device admission and navigation stay with the RenderPreview.
 class PreviewViewport final : public QWidget
@@ -196,8 +203,20 @@ public:
     /// GUI thread only: serial of the graph snapshot currently sampled by the native scene graph.
     /// Zero before its first GPU image, for another source, or for CPU/browser presentation.
     [[nodiscard]] foundation::uint64 GetPresentedGraphFrameSerial() const noexcept;
-    /// True while the axis orientation widget is drawn: a frame is on screen and the game is not playing.
+    /// True while the axis orientation widget may be drawn: a frame is on screen and the game is not playing.
+    /// Whether it is drawn also depends on the overlay layout leaving it room; see IsOrientationWidgetShown.
+    [[nodiscard]] bool IsOrientationWidgetAllowed() const noexcept;
+    /// True while the axis orientation widget is drawn: it is allowed and no message or legend leaves it no room.
     [[nodiscard]] bool IsOrientationWidgetShown() const noexcept;
+    /// Show or hide the toolbar's Maximize viewport button. It is hidden until a host that can hand the viewport the
+    /// whole window (the World workspace) makes it available; the Renderer workspace has its own control.
+    void SetFocusViewportAvailable(bool isAvailable);
+    /// Switch the Maximize viewport button between "maximize" (false) and "restore the panels" (true). Does not emit
+    /// FocusViewportRequested; the host calls this after it changes the layout, however the change was requested.
+    void SetViewportFocused(bool isFocused);
+    /// Global rectangles of the overlays currently drawn over the frame (axis widget, statistics, message and
+    /// legend), so a popup can keep clear of them. Empty before the first layout.
+    [[nodiscard]] QList<QRect> GetOverlayGlobalRects() const;
     /// Global rectangle reserved for the axis widget, whether or not it is currently drawn.
     [[nodiscard]] QRect GetOrientationWidgetGlobalRect() const;
     /// Drawable bounds in viewport-local logical pixels, as used by selection and transform handles.
@@ -227,6 +246,8 @@ public:
     [[nodiscard]] static ViewportPresentation GetPresentation() noexcept;
 
 Q_SIGNALS:
+    /// The Maximize / Restore viewport button was activated; the host toggles Focus Viewport.
+    void FocusViewportRequested();
     /// Ends a receiver pick. The selected mesh name and face coordinate are meaningful when error is empty.
     void ReceiverPickFinished(foundation::float32 zWorld, const QString& name, const QString& error);
     /// Ends a mask pick. Object identity and name are meaningful when error is empty.
@@ -303,6 +324,8 @@ private:
     [[nodiscard]] bool tryPickOrientationWidget(QPointF globalPosition);
     /// Front-most orientation handle under globalPosition. Failure leaves outView unchanged.
     [[nodiscard]] bool tryHitOrientationWidget(QPointF globalPosition, EditorAxisView& outView) const;
+    /// Frame the selected probe volume, player or object, as the F key does. False when nothing frameable is selected.
+    [[nodiscard]] bool tryFrameSelection();
     /// Toggle the collapsed statistics chip when globalPosition hits the overlay. False otherwise.
     [[nodiscard]] bool tryToggleStatisticsOverlay(QPointF globalPosition);
     /// Paint a quiet hover halo on the orientation handle under the cursor, or clear it.

@@ -311,15 +311,16 @@ QString GetNavigationHelp()
 namespace
 {
 /// Inset of the statistics panel from the viewport's top-left corner, in logical pixels.
-constexpr qreal STATISTICS_MARGIN = design::SPACING_SMALL;
+constexpr qreal STATISTICS_MARGIN = VIEWPORT_OVERLAY_MARGIN;
 /// Padding of a viewport message chip, in logical pixels. Statistics use VIEWPORT_STATISTICS_PADDING.
 constexpr qreal STATISTICS_PADDING = design::SPACING_SMALL;
 /// Corner radius of the statistics panel, in logical pixels.
 constexpr qreal STATISTICS_CORNER_RADIUS = design::RADIUS_GROUP;
 /// Width of the severity edge at the left of an error message, in logical pixels.
 constexpr qreal MESSAGE_SEVERITY_EDGE_WIDTH = design::SPACING_EXTRA_SMALL;
-/// Opacity, of 255, of the statistics panel and of the shader error panel.
-constexpr int STATISTICS_BACKGROUND_OPACITY = 190;
+/// Opacity, of 255, of the message and legend panels (the statistics panel shares the value) and of the shader error
+/// panel.
+constexpr int STATISTICS_BACKGROUND_OPACITY = VIEWPORT_OVERLAY_BACKGROUND_OPACITY;
 constexpr int SHADER_ERROR_OPACITY = 215;
 /// Translucent dark panel behind the statistics text, kept readable over any debug view.
 constexpr QRgb STATISTICS_BACKGROUND =
@@ -589,6 +590,30 @@ qreal GetLegendReservedHeight(const PreviewLegend* legendOrNull)
 {
     return legendOrNull == nullptr ? 0 : MeasureLegend(*legendOrNull).height() + STATISTICS_MARGIN;
 }
+/// Place the overlays of a viewport of viewportSize from what each has to show (see ComputeViewportOverlayLayout).
+/// statisticsText is the form the person chose and statisticsChipText the one-line chip it condenses to; message is
+/// the already fitted message text. Every presentation and every hit test calls this with the same content, so what
+/// is drawn is what answers clicks.
+ViewportOverlayLayout ComputeOverlays(QSizeF viewportSize,
+                                      const QString& statisticsText,
+                                      const QString& statisticsChipText,
+                                      const QString& message,
+                                      OverlayKind messageKind,
+                                      const PreviewLegend* legendOrNull,
+                                      bool isOrientationAllowed)
+{
+    ViewportOverlayInputs inputs;
+    inputs.ViewportSize = viewportSize;
+    inputs.StatisticsSize = MeasureStatistics(statisticsText);
+    inputs.StatisticsChipSize = MeasureStatistics(statisticsChipText);
+    inputs.MessageSize = MeasureStatistics(message, messageKind);
+    inputs.LegendSize = legendOrNull != nullptr ? MeasureLegend(*legendOrNull) : QSizeF();
+    if (isOrientationAllowed == true)
+    {
+        inputs.OrientationSize = QSizeF(ORIENTATION_WIDGET_SIZE_PIXEL, ORIENTATION_WIDGET_SIZE_PIXEL);
+    }
+    return ComputeViewportOverlayLayout(inputs);
+}
 /// Overlay panel inside the viewport's QQuickWindow. A sibling QWidget would sit under the
 /// native window that createWindowContainer embeds on macOS and Linux; a scene-graph item is
 /// composited by Qt Quick in the same Metal/Vulkan pass as the frame, so it is always on top.
@@ -772,13 +797,16 @@ public:
         mImage = image;
         update();
     }
-    /// Overlay text painted over the frame; empty hides the statistics panel.
-    void SetStatisticsText(const QString& text, const ViewportPassBars& bars)
+    /// Overlay text painted over the frame; empty hides the statistics panel. chipText is the one-line form the panel
+    /// condenses to when the frame is too small for text beside the other overlays.
+    void SetStatisticsText(const QString& text, const QString& chipText, const ViewportPassBars& bars)
     {
-        const bool isChanged = text != mStatisticsText || bars.RowCount != mStatisticsBars.RowCount ||
+        const bool isChanged = text != mStatisticsText || chipText != mStatisticsChipText ||
+                               bars.RowCount != mStatisticsBars.RowCount ||
                                bars.IsSlowestWarning != mStatisticsBars.IsSlowestWarning;
         mStatisticsBars = bars;
         mStatisticsText = text;
+        mStatisticsChipText = chipText;
         if (isChanged == true)
         {
             update();
@@ -845,31 +873,38 @@ protected:
         {
             mInteractionOrNull->Paint(painter, rect());
         }
-        PaintStatistics(painter,
-                        mStatisticsText,
-                        {STATISTICS_MARGIN, STATISTICS_MARGIN},
-                        OverlayKind::Statistics,
-                        mStatisticsBars);
         const QString message = FitOverlayText(mShaderStatusText, width());
         const OverlayKind messageKind = mHasShaderError == true ? OverlayKind::ErrorMessage : OverlayKind::Message;
-        PaintStatistics(painter,
-                        message,
-                        GetShaderStatusOrigin(QSizeF(size()),
-                                              MeasureStatistics(message, messageKind),
-                                              GetLegendReservedHeight(mHasLegend == true ? &mLegend : nullptr)),
-                        messageKind);
-        if (mIsOrientationShown == true)
+        const ViewportOverlayLayout overlays = ComputeOverlays(QSizeF(size()),
+                                                               mStatisticsText,
+                                                               mStatisticsChipText,
+                                                               message,
+                                                               messageKind,
+                                                               mHasLegend == true ? &mLegend : nullptr,
+                                                               mIsOrientationShown);
+        if (overlays.StatisticsForm == ViewportStatisticsForm::Chip)
+        {
+            PaintStatistics(painter, mStatisticsChipText, overlays.Statistics.topLeft(), OverlayKind::Statistics);
+        }
+        else if (overlays.StatisticsForm == ViewportStatisticsForm::AsChosen)
+        {
+            PaintStatistics(painter,
+                            mStatisticsText,
+                            overlays.Statistics.topLeft(),
+                            OverlayKind::Statistics,
+                            mStatisticsBars);
+        }
+        PaintStatistics(painter, message, overlays.Message.topLeft(), messageKind);
+        if (overlays.IsOrientationShown == true)
         {
             mOrientationPainter.Paint(painter,
-                                      BuildOrientationLayout(mOrientationSample, GetOrientationWidgetRect(width())),
+                                      BuildOrientationLayout(mOrientationSample, overlays.Orientation),
                                       mOrientationSample,
                                       mHasOrientationHover == true ? &mOrientationHover : nullptr);
         }
-        if (mHasLegend == true)
+        if (overlays.Legend.isEmpty() == false)
         {
-            PaintLegend(painter,
-                        mLegend,
-                        {STATISTICS_MARGIN, height() - MeasureLegend(mLegend).height() - STATISTICS_MARGIN});
+            PaintLegend(painter, mLegend, overlays.Legend.topLeft());
         }
     }
 
@@ -884,6 +919,7 @@ private:
     bool mHasOrientationHover = false;
     QImage mImage;
     QString mStatisticsText;
+    QString mStatisticsChipText;
     ViewportPassBars mStatisticsBars;
     QString mShaderStatusText;
     bool mHasShaderError = false;
@@ -930,6 +966,9 @@ struct PreviewViewport::State final
     /// Anchors the editing group so mode commands such as Edit Terrain sit beside the object tool
     /// rather than at the overflow end of the row.
     QAction* FrameAllActionOrNull = nullptr;
+    QAction* FrameSelectionActionOrNull = nullptr;
+    /// Maximize / Restore viewport; hidden unless the host offers Focus Viewport.
+    QAction* FocusViewportActionOrNull = nullptr;
     /// First command of the display group; a graph's Exposure control joins the group before it.
     QAction* DisplayGroupActionOrNull = nullptr;
     /// View menu action that stores the current view as the start view; created with the controls.
@@ -1149,6 +1188,14 @@ struct PreviewViewport::State final
     OrientationItem* OrientationOrNull = nullptr;
     EditorAxisView OrientationHover = EditorAxisView::Front;
     bool HasOrientationHover = false;
+    /// Where each overlay sits and which form the statistics take, from the last applyOverlays. Every hit test and
+    /// the popup placement read this so that what answers a click is what is drawn.
+    ViewportOverlayLayout OverlayLayout;
+    /// Debug-view key shown over the frame, valid while HasLegend is true.
+    PreviewLegend Legend;
+    bool HasLegend = false;
+    /// Whether the orientation widget was allowed (not playing, no message) when OverlayLayout was computed.
+    bool IsOrientationAllowed = false;
     /// Live shader rebuilds of this viewport's preview; null where unsupported.
     PreviewShaderReload* ShaderReloadOrNull = nullptr;
     QWidget* Container = nullptr;
@@ -1210,38 +1257,95 @@ struct PreviewViewport::State final
 private:
     void applyStatistics()
     {
-        if (StatisticsOrNull != nullptr)
-        {
-            const QString display = MakeStatisticsOverlayText(StatisticsCompactText, StatisticsSummary);
-            StatisticsOrNull->SetText(display, OverlayKind::Statistics, StatisticsBars);
-        }
-        if (CanvasOrNull != nullptr)
-        {
-            CanvasOrNull->SetStatisticsText(MakeStatisticsOverlayText(StatisticsCompactText, StatisticsSummary),
-                                            StatisticsBars);
-        }
-        applyShaderStatus();
+        applyOverlays();
     }
     /// Show the key of a debug view's ramp over the frame, or hide it for the other modes.
     void applyLegend(PreviewShading shading)
     {
-        PreviewLegend legend;
-        const bool hasLegend = TryGetPreviewLegend(shading, legend);
-        if (LegendOrNull != nullptr)
+        HasLegend = TryGetPreviewLegend(shading, Legend);
+        if (CanvasOrNull != nullptr)
         {
-            LegendOrNull->SetLegend(hasLegend == true ? &legend : nullptr);
+            CanvasOrNull->SetLegend(HasLegend == true ? &Legend : nullptr);
+        }
+        applyOverlays();
+    }
+    /// Place the statistics, message, legend and orientation widget together for the current viewport size, and give
+    /// each item its place and form: the statistics condense to their one-line chip, or hide, instead of overlapping
+    /// another overlay. Call whenever any overlay's content or the viewport size changes.
+    void applyOverlays()
+    {
+        QSizeF viewportSize;
+        if (Window != nullptr)
+        {
+            viewportSize = QSizeF(Window->size());
+        }
+        else if (CanvasOrNull != nullptr)
+        {
+            viewportSize = QSizeF(CanvasOrNull->size());
+        }
+        const bool isPickingPowerInput = PowerPickText.isEmpty() == false;
+        const QString& text = isPickingPowerInput == true ? PowerPickText : ShaderStatusText;
+        const bool isError = isPickingPowerInput == false && HasShaderError == true;
+        const OverlayKind messageKind = isError == true ? OverlayKind::ErrorMessage : OverlayKind::Message;
+        const QString display = MakeStatisticsOverlayText(StatisticsCompactText, StatisticsSummary);
+        const QString chip = MakeCollapsedStatisticsOverlayText(StatisticsCompactText, StatisticsSummary);
+        const QString message = FitOverlayText(text, viewportSize.width());
+        IsOrientationAllowed = Widget != nullptr && Widget->IsOrientationWidgetAllowed() == true;
+        OverlayLayout = ComputeOverlays(viewportSize,
+                                        display,
+                                        chip,
+                                        message,
+                                        messageKind,
+                                        HasLegend == true ? &Legend : nullptr,
+                                        IsOrientationAllowed);
+        if (StatisticsOrNull != nullptr)
+        {
+            switch (OverlayLayout.StatisticsForm)
+            {
+                case ViewportStatisticsForm::AsChosen:
+                    StatisticsOrNull->SetText(display, OverlayKind::Statistics, StatisticsBars);
+                    break;
+                case ViewportStatisticsForm::Chip:
+                    StatisticsOrNull->SetText(chip, OverlayKind::Statistics, ViewportPassBars{});
+                    break;
+                case ViewportStatisticsForm::Hidden:
+                    StatisticsOrNull->SetText(QString(), OverlayKind::Statistics, ViewportPassBars{});
+                    break;
+            }
         }
         if (ShaderStatusOrNull != nullptr)
         {
-            ShaderStatusOrNull->SetReservedHeight(GetLegendReservedHeight(hasLegend == true ? &legend : nullptr));
+            ShaderStatusOrNull->SetReservedHeight(GetLegendReservedHeight(HasLegend == true ? &Legend : nullptr));
+            ShaderStatusOrNull->SetText(message, messageKind);
+        }
+        if (LegendOrNull != nullptr)
+        {
+            LegendOrNull->SetLegend(OverlayLayout.Legend.isEmpty() == false ? &Legend : nullptr);
         }
         if (CanvasOrNull != nullptr)
         {
-            CanvasOrNull->SetLegend(hasLegend == true ? &legend : nullptr);
+            CanvasOrNull->SetStatisticsText(display, chip, StatisticsBars);
+            CanvasOrNull->SetShaderStatusText(text, isError);
         }
+        applyOrientationItems();
     }
     /// Show the axis widget for the current camera while a frame is on screen and the game is not playing.
     void applyOrientation()
+    {
+        if (Widget == nullptr || Preview == nullptr)
+        {
+            return;
+        }
+        if (Widget->IsOrientationWidgetAllowed() != IsOrientationAllowed)
+        {
+            // The gizmo may now collide with, or be freed from, another overlay: place them all again.
+            applyOverlays();
+            return;
+        }
+        applyOrientationItems();
+    }
+    /// Give the orientation items the camera and whether the layout leaves room for them.
+    void applyOrientationItems()
     {
         if (Widget == nullptr || Preview == nullptr)
         {
@@ -1296,6 +1400,7 @@ private:
         CanvasOrNull = new FrameCanvas(Widget, QStringLiteral("LudusOffscreenViewport"));
         CanvasOrNull->SetInteraction(Widget->GetObjectInteraction());
         CanvasOrNull->SetStatisticsText(MakeStatisticsOverlayText(StatisticsCompactText, StatisticsSummary),
+                                        MakeCollapsedStatisticsOverlayText(StatisticsCompactText, StatisticsSummary),
                                         StatisticsBars);
         CanvasOrNull->SetShaderStatusText(ShaderStatusText, HasShaderError);
         applyLegend(Preview->GetShading());
@@ -1897,18 +2002,7 @@ private:
     void applyShaderStatus()
     {
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
-        const bool isPickingPowerInput = PowerPickText.isEmpty() == false;
-        const QString& text = isPickingPowerInput == true ? PowerPickText : ShaderStatusText;
-        const bool isError = isPickingPowerInput == false && HasShaderError == true;
-        if (ShaderStatusOrNull != nullptr)
-        {
-            ShaderStatusOrNull->SetText(FitOverlayText(text, Window->width()),
-                                        isError == true ? OverlayKind::ErrorMessage : OverlayKind::Message);
-        }
-        if (CanvasOrNull != nullptr)
-        {
-            CanvasOrNull->SetShaderStatusText(text, isError);
-        }
+        applyOverlays();
 #elif defined(LUDUS_EDITOR_BROWSER_PREVIEW)
         if (StatisticsLabelOrNull == nullptr)
         {
@@ -1928,32 +2022,18 @@ private:
 #endif
     }
 };
-void PlaceViewportOverflowMenu(QMenu& inoutMenu,
-                               const QWidget& viewport,
-                               const QRect& overflowButtonGlobal,
-                               const QRect& gizmoGlobal)
+namespace
 {
-    const QRect bounds(viewport.mapToGlobal(QPoint()), viewport.size());
-    QSize size = inoutMenu.sizeHint();
-    if (size.width() < 1)
-    {
-        size = inoutMenu.size();
-    }
-    // Below the chevron, right-aligned so the menu opens leftward into the viewport.
-    QPoint position(overflowButtonGlobal.right() - size.width() + 1, overflowButtonGlobal.bottom() + 1);
+/// Menu size to place: its hint, or its current size before it has a hint.
+QSize GetOverflowMenuSize(const QMenu& menu)
+{
+    const QSize size = menu.sizeHint();
+    return size.width() < 1 ? menu.size() : size;
+}
+/// Keep a menu opening at position inside bounds, shortening it when it does not fit below, then show it there.
+void MoveOverflowMenuInsideBounds(QMenu& inoutMenu, const QRect& bounds, QPoint position, QSize size)
+{
     QRect proposed(position, size);
-    if (gizmoGlobal.isValid() == true && proposed.intersects(gizmoGlobal) == true)
-    {
-        position.setX(gizmoGlobal.left() - size.width());
-        proposed = QRect(position, size);
-        if (proposed.left() < bounds.left())
-        {
-            // No room beside the gizmo: sit below it, still inside the viewport.
-            position.setX(std::max(bounds.left(), bounds.right() - size.width() + 1));
-            position.setY(gizmoGlobal.bottom() + 1);
-            proposed = QRect(position, size);
-        }
-    }
     if (proposed.right() > bounds.right())
     {
         position.setX(bounds.right() - size.width() + 1);
@@ -1985,6 +2065,71 @@ void PlaceViewportOverflowMenu(QMenu& inoutMenu,
         position.setY(bounds.top());
     }
     inoutMenu.move(position);
+}
+} // namespace
+void PlaceViewportOverflowMenu(QMenu& inoutMenu,
+                               const QWidget& viewport,
+                               const QRect& overflowButtonGlobal,
+                               const QRect& gizmoGlobal)
+{
+    const QRect bounds(viewport.mapToGlobal(QPoint()), viewport.size());
+    const QSize size = GetOverflowMenuSize(inoutMenu);
+    // Below the chevron, right-aligned so the menu opens leftward into the viewport.
+    QPoint position(overflowButtonGlobal.right() - size.width() + 1, overflowButtonGlobal.bottom() + 1);
+    if (gizmoGlobal.isValid() == true && QRect(position, size).intersects(gizmoGlobal) == true)
+    {
+        position.setX(gizmoGlobal.left() - size.width());
+        if (position.x() < bounds.left())
+        {
+            // No room beside the gizmo: sit below it, still inside the viewport.
+            position.setX(std::max(bounds.left(), bounds.right() - size.width() + 1));
+            position.setY(gizmoGlobal.bottom() + 1);
+        }
+    }
+    MoveOverflowMenuInsideBounds(inoutMenu, bounds, position, size);
+}
+void PlaceViewportOverflowMenu(QMenu& inoutMenu,
+                               const QWidget& viewport,
+                               const QRect& overflowButtonGlobal,
+                               const QList<QRect>& obstaclesGlobal)
+{
+    const QRect bounds(viewport.mapToGlobal(QPoint()), viewport.size());
+    const QSize size = GetOverflowMenuSize(inoutMenu);
+    // Below the chevron, right-aligned so the menu opens leftward into the viewport.
+    const QPoint preferred(std::max(bounds.left(), overflowButtonGlobal.right() - size.width() + 1),
+                           overflowButtonGlobal.bottom() + 1);
+    const auto isClear = [&](const QPoint& position) {
+        const QRect proposed(position, size);
+        return proposed.left() >= bounds.left() && proposed.right() <= bounds.right() &&
+               proposed.bottom() <= bounds.bottom() &&
+               std::none_of(obstaclesGlobal.begin(), obstaclesGlobal.end(), [&](const QRect& obstacle) {
+                   return obstacle.isValid() == true && proposed.intersects(obstacle) == true;
+               });
+    };
+    QPoint position = preferred;
+    if (isClear(preferred) == false)
+    {
+        // Beside an obstacle first, then below it, and keep the first spot that no overlay covers.
+        QList<QPoint> candidates;
+        for (const QRect& obstacle : obstaclesGlobal)
+        {
+            if (obstacle.isValid() == true)
+            {
+                candidates.append(QPoint(obstacle.left() - size.width(), preferred.y()));
+                candidates.append(QPoint(preferred.x(), obstacle.bottom() + 1));
+                candidates.append(QPoint(obstacle.left() - size.width(), obstacle.bottom() + 1));
+            }
+        }
+        for (const QPoint& candidate : candidates)
+        {
+            if (isClear(candidate) == true)
+            {
+                position = candidate;
+                break;
+            }
+        }
+    }
+    MoveOverflowMenuInsideBounds(inoutMenu, bounds, position, size);
 }
 namespace
 {
@@ -2042,10 +2187,12 @@ private:
         {
             return;
         }
+        QList<QRect> obstacles = mViewport.GetOverlayGlobalRects();
+        obstacles.append(mViewport.GetOrientationWidgetGlobalRect());
         PlaceViewportOverflowMenu(*mMenuOrNull,
                                   mViewport,
                                   QRect(mChevronOrNull->mapToGlobal(QPoint()), mChevronOrNull->size()),
-                                  mViewport.GetOrientationWidgetGlobalRect());
+                                  obstacles);
     }
     QToolBar& mToolbar;
     PreviewViewport& mViewport;
@@ -2400,6 +2547,36 @@ PreviewViewport::PreviewViewport(RenderPreview* preview,
     frameAllButton.setToolButtonStyle(Qt::ToolButtonIconOnly);
     mState->FrameAllActionOrNull = frameAll;
     connect(frameAll, &QAction::triggered, preview, &RenderPreview::FrameAll);
+    // The F key was the only way to frame the selection; a button beside Frame all makes it discoverable.
+    QAction* frameSelection =
+        new QAction(GetEditorIcon(EditorIcon::FrameSelection), QStringLiteral("Frame selection"), this);
+    frameSelection->setToolTip(QStringLiteral("Frame selection: fit the selected object in the viewport (F)."));
+    QToolButton& frameSelectionButton =
+        InsertCommand(*controls, nullptr, *frameSelection, QStringLiteral("viewportFrameSelection"));
+    frameSelectionButton.setAccessibleName(QStringLiteral("Frame selected object"));
+    frameSelectionButton.setToolButtonStyle(Qt::ToolButtonIconOnly);
+    mState->FrameSelectionActionOrNull = frameSelection;
+    connect(frameSelection, &QAction::triggered, this, [this, &frameSelectionButton]() {
+        if (tryFrameSelection() == false)
+        {
+            ShowEditorToolTip(
+                frameSelectionButton.mapToGlobal(QPoint(0, frameSelectionButton.height())),
+                QStringLiteral("Select an object in the hierarchy or click it in the viewport to frame it."),
+                &frameSelectionButton);
+        }
+    });
+    // Offered only by a host that can maximize the viewport; the on-screen way back from Focus Viewport.
+    QAction* focusViewport =
+        new QAction(GetEditorIcon(EditorIcon::Maximize), QStringLiteral("Maximize viewport"), this);
+    focusViewport->setToolTip(QStringLiteral("Maximize viewport: hide the panels so the scene fills the window "
+                                             "(Shift+Alt+Return)."));
+    QToolButton& focusViewportButton =
+        InsertCommand(*controls, nullptr, *focusViewport, QStringLiteral("viewportFocusViewport"));
+    focusViewportButton.setAccessibleName(QStringLiteral("Maximize or restore viewport"));
+    focusViewportButton.setToolButtonStyle(Qt::ToolButtonIconOnly);
+    focusViewport->setVisible(false);
+    mState->FocusViewportActionOrNull = focusViewport;
+    connect(focusViewport, &QAction::triggered, this, &PreviewViewport::FocusViewportRequested);
     controls->addSeparator();
     QAction* forceRaster = new QAction(QStringLiteral("Force raster"), this);
     forceRaster->setCheckable(true);
@@ -2853,7 +3030,9 @@ void PreviewViewport::UseProjectGraph(RendererWorkspace& inoutWorkspace)
                     : QString();
             mState->StatisticsSummary =
                 Preview_->IsStatisticsVisible() == true
-                    ? FormatGraphViewportStatisticsSummary(mState->ProjectGraph->GetStatistics(), nowNanoseconds)
+                    ? FormatGraphViewportStatisticsSummary(mState->ProjectGraph->GetStatistics(),
+                                                           Preview_->GetStatistics(),
+                                                           nowNanoseconds)
                     : QString();
             mState->StatisticsBars = Preview_->IsStatisticsVisible() == true
                                          ? MakeViewportPassBars(Preview_->GetStatistics())
@@ -3122,10 +3301,62 @@ void PreviewViewport::updateObjectInteractionAvailability()
     mState->applyOrientation();
 #endif
 }
-bool PreviewViewport::IsOrientationWidgetShown() const noexcept
+void PreviewViewport::SetFocusViewportAvailable(bool isAvailable)
+{
+    mState->FocusViewportActionOrNull->setVisible(isAvailable);
+}
+void PreviewViewport::SetViewportFocused(bool isFocused)
+{
+    QAction& action = *mState->FocusViewportActionOrNull;
+    action.setIcon(GetEditorIcon(isFocused == true ? EditorIcon::Minimize : EditorIcon::Maximize));
+    action.setText(isFocused == true ? QStringLiteral("Restore panels") : QStringLiteral("Maximize viewport"));
+    action.setToolTip(isFocused == true ? QStringLiteral("Restore panels: bring back the docks and toolbars "
+                                                         "(Shift+Alt+Return).")
+                                        : QStringLiteral("Maximize viewport: hide the panels so the scene fills the "
+                                                         "window (Shift+Alt+Return)."));
+}
+bool PreviewViewport::tryFrameSelection()
+{
+    if (mObjectInteraction->FrameProbeVolume() == true || mObjectInteraction->TryRequestFramePlayer() == true)
+    {
+        return true;
+    }
+    return Preview_->FrameSelection();
+}
+bool PreviewViewport::IsOrientationWidgetAllowed() const noexcept
 {
     return mPlayEndpointOrNull == nullptr && mIsInspectingRayPaths == false && mState->MessageOrNull != nullptr &&
            mState->MessageOrNull->isHidden() == true;
+}
+bool PreviewViewport::IsOrientationWidgetShown() const noexcept
+{
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    return IsOrientationWidgetAllowed() == true && mState->OverlayLayout.IsOrientationShown == true;
+#else
+    return IsOrientationWidgetAllowed();
+#endif
+}
+QList<QRect> PreviewViewport::GetOverlayGlobalRects() const
+{
+    QList<QRect> rectangles;
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    if (mState->FrameLayoutOrNull == nullptr)
+    {
+        return rectangles;
+    }
+    const QPoint frameOrigin = mState->FrameLayoutOrNull->GetFrameRectangle().topLeft();
+    const ViewportOverlayLayout& layout = mState->OverlayLayout;
+    const QList<QRectF> placed = {layout.Orientation, layout.Statistics, layout.Message, layout.Legend};
+    for (const QRectF& rectangle : placed)
+    {
+        if (rectangle.isEmpty() == false)
+        {
+            rectangles.append(
+                QRect(mapToGlobal(rectangle.toRect().topLeft() + frameOrigin), rectangle.toRect().size()));
+        }
+    }
+#endif
+    return rectangles;
 }
 QRect PreviewViewport::GetOrientationWidgetGlobalRect() const
 {
@@ -3201,10 +3432,8 @@ bool PreviewViewport::tryToggleStatisticsOverlay(QPointF globalPosition)
     }
     const QRect frame = mState->FrameLayoutOrNull->GetFrameRectangle();
     const QPointF local = getInteractionPosition(globalPosition) - QPointF(frame.topLeft());
-    const QString display = MakeStatisticsOverlayText(mState->StatisticsCompactText, mState->StatisticsSummary);
-    const QSizeF size = MeasureStatistics(display, OverlayKind::Statistics);
-    const QRectF panel({STATISTICS_MARGIN, STATISTICS_MARGIN}, size);
-    if (panel.contains(local) == false)
+    // The panel the layout drew: the chip while it condensed, nothing while it is hidden.
+    if (mState->OverlayLayout.Statistics.contains(local) == false)
     {
         return false;
     }
@@ -3782,9 +4011,10 @@ void PreviewViewport::updateStatistics()
                                                                          nowNanoseconds)
                                   : QString();
             mState->StatisticsSummary =
-                isVisible == true
-                    ? FormatGraphViewportStatisticsSummary(mState->ProjectGraph->GetStatistics(), nowNanoseconds)
-                    : QString();
+                isVisible == true ? FormatGraphViewportStatisticsSummary(mState->ProjectGraph->GetStatistics(),
+                                                                         Preview_->GetStatistics(),
+                                                                         nowNanoseconds)
+                                  : QString();
             mState->StatisticsBars =
                 isVisible == true ? MakeViewportPassBars(Preview_->GetStatistics()) : ViewportPassBars{};
             mState->applyStatistics();
@@ -3934,6 +4164,7 @@ void PreviewViewport::resizeSurface()
         const float64 pixelRatio = mState->CanvasOrNull->devicePixelRatioF();
         const QSize drawable = ComputeViewportDrawableSize(size, mState->CanvasOrNull->size(), pixelRatio);
         mFrameSource->Resize(drawable.width(), drawable.height(), static_cast<float32>(pixelRatio));
+        mState->applyOverlays();
         return;
     }
     if (mState->Window != nullptr && mState->Item != nullptr)

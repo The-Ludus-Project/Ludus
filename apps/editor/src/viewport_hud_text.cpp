@@ -86,8 +86,13 @@ QString MakeStatisticsOverlayText(const QString& compactText, const QString& sum
     {
         return {};
     }
-    return IsViewportStatisticsOverlayCollapsed() == true ? QStringLiteral("▸ ") + summary
+    return IsViewportStatisticsOverlayCollapsed() == true ? MakeCollapsedStatisticsOverlayText(compactText, summary)
                                                           : QStringLiteral("▾ Stats\n") + compactText;
+}
+
+QString MakeCollapsedStatisticsOverlayText(const QString& compactText, const QString& summary)
+{
+    return compactText.isEmpty() == true ? QString() : QStringLiteral("▸ ") + summary;
 }
 
 QString GetStatisticsOverlayHint()

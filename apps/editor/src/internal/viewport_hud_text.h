@@ -7,6 +7,7 @@
 // scene-graph render thread; nothing here allocates per frame beyond the text it lays out.
 
 #include "design_tokens.h"
+#include "internal/viewport_overlay_layout.h"
 
 #include <QFont>
 #include <QLabel>
@@ -25,14 +26,19 @@ namespace ludus::editor
 /// Caption-scaled HUD font used by the statistics overlay so the panel stays compact.
 [[nodiscard]] QFont GetViewportStatisticsFont();
 
-/// Opacity, of 255, of the statistics overlay panel. Quieter than a message chip so the scene stays visible.
-inline constexpr int VIEWPORT_STATISTICS_BACKGROUND_OPACITY = 120;
+/// Opacity, of 255, of the statistics overlay panel: the same dense panel as every other viewport overlay, so the
+/// light text keeps its contrast over a bright sky (see VIEWPORT_OVERLAY_BACKGROUND_OPACITY).
+inline constexpr int VIEWPORT_STATISTICS_BACKGROUND_OPACITY = VIEWPORT_OVERLAY_BACKGROUND_OPACITY;
 
 /// Padding between the statistics panel edge and its text, in logical pixels.
 inline constexpr int VIEWPORT_STATISTICS_PADDING = design::SPACING_EXTRA_SMALL;
 
 /// Prefix compactText with a disclosure mark, or replace it with the collapsed one-line chip.
 [[nodiscard]] QString MakeStatisticsOverlayText(const QString& compactText, const QString& summary);
+
+/// The one-line chip: a closed disclosure mark and summary. Empty while there is nothing to show. This is also the
+/// form the overlay condenses to when the viewport has no room for the grid.
+[[nodiscard]] QString MakeCollapsedStatisticsOverlayText(const QString& compactText, const QString& summary);
 
 /// The overlay's whole tooltip: what a click does now. Short on purpose, so hovering never covers the frame.
 [[nodiscard]] QString GetStatisticsOverlayHint();

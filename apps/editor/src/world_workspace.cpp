@@ -1366,6 +1366,11 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     Scene_ = new LevelWorkspace(tooling, this);
     Scene_->hide();
     Viewport_ = Scene_->TakeViewport(split);
+    for (PreviewViewport* viewport : {&Render_->GetViewport(), &Scene_->GetViewport()})
+    {
+        viewport->SetFocusViewportAvailable(true);
+        connect(viewport, &PreviewViewport::FocusViewportRequested, this, &WorldWorkspace::FocusViewportRequested);
+    }
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     Render_->GetViewport().SetWorldWorkspace(*this);
     Scene_->GetViewport().SetWorldWorkspace(*this);
@@ -6532,6 +6537,11 @@ QWidget* WorldWorkspace::TakePropertiesPanel(QWidget* newParent)
     LUDUS_REQUIRE(newParent != nullptr && mPropertiesPanel->parentWidget() == Split_);
     mPropertiesPanel->setParent(newParent);
     return mPropertiesPanel;
+}
+void WorldWorkspace::SetViewportFocused(bool isFocused)
+{
+    Render_->GetViewport().SetViewportFocused(isFocused);
+    Scene_->GetViewport().SetViewportFocused(isFocused);
 }
 void WorldWorkspace::SetChromeVisible(bool isVisible)
 {

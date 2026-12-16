@@ -29,6 +29,7 @@
 #include <QFontMetrics>
 #include <QHeaderView>
 #include <QHelpEvent>
+#include <QIcon>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -48,6 +49,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QToolBar>
+#include <QToolButton>
 #include <QToolTip>
 #include <QTreeWidget>
 
@@ -1236,4 +1238,55 @@ TEST_CASE("The Play notice stays a compact strip and never pushes the docks, at 
         QApplication::processEvents();
         CHECK(world->height() >= worldHeightBefore - design::SPACING_LARGE);
     }
+}
+
+TEST_CASE("The viewport toolbar maximizes the World viewport and its button brings the panels back",
+          "[editor][layout][focus-viewport]")
+{
+    QTemporaryDir directory;
+    EditorController controller(ToolingPaths{}, nullptr, directory.filePath(QStringLiteral("recent.json")));
+    QFile descriptor(directory.filePath(QStringLiteral("ludus.project.json")));
+    REQUIRE(descriptor.open(QIODevice::WriteOnly) == true);
+    descriptor.write(QByteArrayLiteral(R"json({"version":1,"name":"demo","provider":"cmake",
+"source_dir":".","preset":"linux-clang-debug","target":"app","run":{"cwd":".","args":[]}})json"));
+    descriptor.close();
+    MainWindow window(&controller, nullptr, directory.filePath(QStringLiteral("workspace.json")));
+    window.resize(1470, 920);
+    window.show();
+    controller.OpenProject(descriptor.fileName());
+    REQUIRE(controller.State().Document == DocumentState::ProjectLoaded);
+    QApplication::processEvents();
+    WorldWorkspace* world = window.findChild<WorldWorkspace*>();
+    REQUIRE(world != nullptr);
+    QWidget* viewportWidget = world->findChild<QWidget*>(QStringLiteral("worldViewport"));
+    REQUIRE(viewportWidget != nullptr);
+    QToolButton* button = viewportWidget->findChild<QToolButton*>(QStringLiteral("viewportFocusViewport"));
+    REQUIRE(button != nullptr);
+    QAction* focus = window.findChild<QAction*>(QStringLiteral("view.focusViewport"));
+    REQUIRE(focus != nullptr);
+    REQUIRE(focus->isChecked() == false);
+    CHECK(button->isVisibleTo(viewportWidget) == true);
+    CHECK(button->toolTip().startsWith(QStringLiteral("Maximize viewport")) == true);
+    CHECK(button->toolTip().contains(QStringLiteral("Shift+Alt+Return")) == true);
+    const QIcon maximize = button->icon();
+    button->click();
+    QApplication::processEvents();
+    CHECK(focus->isChecked() == true);
+    CHECK(world->IsChromeVisible() == false);
+    // The way back is on screen: the same button, now saying what it does.
+    CHECK(button->isVisibleTo(viewportWidget) == true);
+    CHECK(button->toolTip().startsWith(QStringLiteral("Restore panels")) == true);
+    CHECK(button->icon().cacheKey() != maximize.cacheKey());
+    button->click();
+    QApplication::processEvents();
+    CHECK(focus->isChecked() == false);
+    CHECK(world->IsChromeVisible() == true);
+    CHECK(button->toolTip().startsWith(QStringLiteral("Maximize viewport")) == true);
+    // The shortcut and the menu change the same state, and the button follows them.
+    focus->trigger();
+    QApplication::processEvents();
+    CHECK(button->toolTip().startsWith(QStringLiteral("Restore panels")) == true);
+    focus->trigger();
+    QApplication::processEvents();
+    CHECK(button->toolTip().startsWith(QStringLiteral("Maximize viewport")) == true);
 }
