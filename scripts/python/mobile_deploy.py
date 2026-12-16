@@ -688,6 +688,13 @@ def await_first_frame(job: Job, device: Device, bundle: str, record: str, nonce:
         job.check_cancelled("first-frame")
         text = read_device_record(job, device, bundle, record)
         launch, first, failure = scan_record(text or "", nonce)
+        if launch is None and has_started is True:
+            # The record was truncated or removed after it showed this launch: another
+            # launch or install replaced the app while the job waited.
+            job.stage("first-frame", STATUS_FAILED, "launch replaced", started)
+            raise Stop(STATUS_FAILED, "first-frame",
+                       "The app's record no longer shows this launch; another launch or install replaced the app.",
+                       "Make sure no other tool or person installs or opens this app on the device, then run the same command again.")
         if launch is not None and has_started is False:
             if launch.get("build") != build:
                 job.stage("process", STATUS_FAILED, "different build", started)
@@ -955,7 +962,13 @@ def main(argv: list[str], host: DeployHost | None = None, cancellation: Cancella
         ACTIONS[options.action](job, options)
     except Stop as stop:
         status = stop.status
-        job.report.update({"stage": stop.stage, "reason": stop.reason, "repair": stop.repair})
+        reason = stop.reason
+        # Ctrl-C also reaches a short foreground tool such as codesign, which then fails;
+        # report the cancellation, not that tool's failure.
+        if cancellation.is_requested() and status in (STATUS_FAILED, STATUS_BLOCKED) and job.changes["install"] == "none":
+            status = STATUS_CANCELLED
+            reason = "Cancelled before install; the device was not changed."
+        job.report.update({"stage": stop.stage, "reason": reason, "repair": stop.repair})
     finally:
         if threading.current_thread() is threading.main_thread():
             for number, handler in previous.items():

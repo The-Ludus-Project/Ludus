@@ -77,7 +77,9 @@ exists, deploy the [M1/M2 fixture](#build-and-run-the-m1-smoke-host).
 
 Prepare Xcode with `./init.sh --with-ios`, sign in to your team in Xcode and
 download a development profile that includes the device. Keep the profile
-outside the repository. Then list the paired devices.
+outside the repository. Use a bundle ID that no other build or tool installs
+on the device: an install of another app under the same ID replaces the demo.
+Then list the paired devices.
 
 ```bash
 ./scripts/mobile-deploy devices
@@ -161,7 +163,9 @@ A 400 MB variant's install was interrupted by a 3 s timeout and by Ctrl-C.
 Both runs reported the device state as unknown and uninstalled nothing.
 `reinstall` then verified the kept build, and a later retry of the variant
 passed. A corrupt profile, a profile for another bundle ID and missing
-`xcrun` or `devicectl` stopped before the device was changed. A locked or
+`xcrun` or `devicectl` stopped before the device was changed. In one run,
+another tool installed a different app under the same bundle ID after the
+launch; the job reported that the launch was replaced instead of readiness. A locked or
 unpaired device and a cable disconnect during transfer are covered by the
 scripted device in `scripts/python/test_play_device_deploy.py`; they are not
 yet observed physically.

@@ -375,6 +375,24 @@ class DeployTests(DeployTestCase):
         self.assertEqual(status, mobile_deploy.EXIT_CODES["failed"])
         self.assertEqual(report["stage"], "process")
 
+    def test_replacement_after_launch_is_reported(self):
+        self.host.device.present_frame = False
+        original = self.host.devicectl
+        reads = []
+
+        def replaced_after_first_read(arguments):
+            if arguments[:3] == ["device", "copy", "from"]:
+                reads.append(arguments)
+                if len(reads) > 1:
+                    self.host.device.record = ""
+            return original(arguments)
+
+        self.host.devicectl = replaced_after_first_read
+        status, _, report = self.run_job("deploy", str(self.app), "--device", self.handle, "--profile",
+                                         str(self.profile_path), "--frame-timeout", "5")
+        self.assertEqual(status, mobile_deploy.EXIT_CODES["failed"])
+        self.assertIn("replaced the app", report["reason"])
+
     def test_a_different_running_build_is_reported(self):
         self.host.device.run_build_override = "f" * 64
         status, _, report = self.deploy()
@@ -408,6 +426,21 @@ class DeployTests(DeployTestCase):
         self.assertIn("not changed", report["reason"])
         self.assertEqual(self.installs(), [])
         self.assertEqual(list((self.state / mobile_deploy.STAGING_DIRECTORY).glob("*")), [])
+
+    def test_cancellation_that_stops_codesign_is_a_cancellation(self):
+        original = self.host.run
+
+        def interrupted_codesign(command, timeout=60, input_text=None):
+            if str(command[0]) == "codesign":
+                self.cancellation.request()
+                return Result(1, "interrupted")
+            return original(command, timeout, input_text)
+
+        self.host.run = interrupted_codesign
+        status, _, report = self.deploy()
+        self.assertEqual(status, mobile_deploy.EXIT_CODES["cancelled"])
+        self.assertIn("not changed", report["reason"])
+        self.assertEqual(self.installs(), [])
 
     def test_cancellation_during_install_reports_unknown(self):
         self.host.device.install_failure = "cancel"
