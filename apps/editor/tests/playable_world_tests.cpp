@@ -661,10 +661,11 @@ TEST_CASE("Playable World freezes an applied glTF placement and admits only a co
                                                                                  deck))
                   .margin(BASE_TOLERANCE_METRES));
         CHECK(weatherClouds.ThicknessMetres == Catch::Approx(deck.ThicknessMetres).margin(BASE_TOLERANCE_METRES));
-        // The deck's water-cloud extinction, not the manual layer's default, so thick cloud hides the Sun's disk.
-        constexpr foundation::float64 FLOAT32_RELATIVE_TOLERANCE = 1e-6;
-        CHECK(weatherClouds.ExtinctionPerMetre ==
-              Catch::Approx(deck.ExtinctionPerMetre).epsilon(FLOAT32_RELATIVE_TOLERANCE));
+        // The deck's water-cloud extinction, not the manual layer's default, so thick cloud hides the Sun's disk. It
+        // follows the quantized type channel, within the channel tolerance.
+        CHECK(weatherClouds.ExtinctionPerMetre == Catch::Approx(deck.ExtinctionPerMetre).epsilon(CHANNEL_TOLERANCE));
+        CHECK(weatherClouds.ExtinctionPerMetre !=
+              Catch::Approx(graphics::renderer::CloudLayerDescription::DEFAULT_EXTINCTION_PER_METRE));
         // A tampered climate byte fails the digest and preserves the accepted generation.
         const QByteArray bytesKey = QByteArrayLiteral("\"bytes\":\"");
         const qsizetype climateAt = withClimate.indexOf(bytesKey);
