@@ -70,9 +70,11 @@ class EvidenceTests(unittest.TestCase):
         counting = copy.deepcopy(self.value); counting['instrumented'] = True
         with self.assertRaises(ValueError):
             qualify.measurements(counting, self.profile, True, self.target)
+        # Luau paces its collector by elapsed time, so the counting run's byte figures may differ from the timed run's.
         counting = copy.deepcopy(self.value)
         counting['cases'][transient]['vm_batch_peak_max_bytes'] += 1
-        with self.assertRaises(ValueError): qualify.paired(self.value, counting)
+        counting['cases'][transient]['boundary_live_max_bytes'] += 1
+        qualify.paired(self.value, counting)
 
     def test_counting_mismatch_and_duplicate_json_rejected(self):
         counting = copy.deepcopy(self.value); counting['cases'][1]['entity_checks'] += 1

@@ -47,8 +47,11 @@ its peak exceeds both boundaries. The counting executable also keeps a
 test-owned ledger at the same boundary. It is a fixed pointer-to-size table that
 charges each block's requested bytes until release. For every batch it checks
 that the ledger's high water rose by exactly as much as the provider's, and it
-reports the count in `ledger_checked_batches`. The timing and counting runs must
-report equal VM peaks. These are reference-fixture peaks, not a GC-pause
+reports the count in `ledger_checked_batches`. Luau paces its incremental
+collector partly by elapsed time, so live bytes and peaks vary between runs, and
+the counting probe's slower allocations shift them further. Qualification
+therefore checks each run's byte figures on their own and does not compare the
+timing run's with the counting run's. These are reference-fixture peaks, not a GC-pause
 distribution or a game's heap budget. Thanks to Grzegorz Czajkowski and
 Thorsten von Eicken,
 [JRes: A Resource Accounting Interface for Java, OOPSLA 1998, "Accounting for Heap Memory"](https://www.cs.cornell.edu/slk/papers/oopsla98.pdf),
