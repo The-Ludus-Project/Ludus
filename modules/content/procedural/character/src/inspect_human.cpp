@@ -4,6 +4,7 @@
 #    undef LUDUS_COMPILED_LOG_LEVEL
 #endif
 
+#include <ludus/content/procedural/character/human_body.h>
 #include <ludus/content/procedural/character/human_family.h>
 
 #include <ludus/content/content.h>
@@ -18,7 +19,10 @@ using namespace ludus::content::procedural;
 using namespace ludus::foundation::logging;
 
 constexpr LogCategory HUMAN_LOG{"Human"};
-constexpr GenerationCacheLimits CACHE_LIMITS{1, 1024};
+constexpr GenerationCacheLimits CACHE_LIMITS{2, usize{1} << 20U};
+// Program name plus the family directory, optionally followed by a recipe path.
+constexpr int FAMILY_ARGUMENT_COUNT = 2;
+constexpr int BODY_ARGUMENT_COUNT = 3;
 
 int InspectFamily(const char* directory) noexcept
 {
@@ -90,6 +94,236 @@ int InspectFamily(const char* directory) noexcept
                    inspection.EyeSeparation);
     return 0;
 }
+const char* GetDocumentName(HumanBodyDocument document) noexcept
+{
+    switch (document)
+    {
+        case HumanBodyDocument::Family:
+            return "family.json or mesh.json";
+        case HumanBodyDocument::Body:
+            return "body.json";
+        case HumanBodyDocument::Targets:
+            return "targets.json";
+        case HumanBodyDocument::Recipe:
+            return "the recipe";
+        default:
+            return "the inputs";
+    }
+}
+
+const char* GetCheckName(HumanBodyIssue issue) noexcept
+{
+    switch (issue)
+    {
+        case HumanBodyIssue::CollapsedTriangle:
+            return "Triangle area ratio below the minimum";
+        case HumanBodyIssue::StretchedTriangle:
+            return "Triangle area ratio above the maximum";
+        case HumanBodyIssue::InvertedTriangle:
+            return "Triangle normal alignment below the minimum";
+        case HumanBodyIssue::StretchedSeam:
+            return "Neck seam stretch above the maximum";
+        case HumanBodyIssue::DetachedGuide:
+            return "Guide drift above the maximum";
+        case HumanBodyIssue::ShortBone:
+            return "Bone length below the minimum";
+        default:
+            return "New self-intersection";
+    }
+}
+
+void ReportBodyFailure(GenerationStatus status, const HumanBodyReport& report) noexcept
+{
+    const std::string_view first = report.FirstControl.View();
+    const std::string_view second = report.SecondControl.View();
+    const std::string_view measurement = report.Measurement.View();
+    const std::string_view repair = report.RepairControl.View();
+    switch (report.Issue)
+    {
+        case HumanBodyIssue::InvalidDocument:
+            LUDUS_LOG_ERROR(
+                HUMAN_LOG,
+                "Invalid {}. Check its version-one fields, IDs, ranges and offsets against the neutral-human "
+                "fixture.",
+                GetDocumentName(report.Document));
+            return;
+        case HumanBodyIssue::StaleTargets:
+            LUDUS_LOG_ERROR(
+                HUMAN_LOG,
+                "{} does not match the family revision, topology or targets.json bytes. Re-export the targets "
+                "for this family and update familyRevision, trianglesSha256 and targetsSha256 in body.json.",
+                GetDocumentName(report.Document));
+            return;
+        case HumanBodyIssue::UnknownControl:
+            LUDUS_LOG_ERROR(HUMAN_LOG,
+                            "Control '{}' is not declared. Use an ID from controlOrder in body.json.",
+                            first);
+            return;
+        case HumanBodyIssue::ControlOutOfRange:
+            LUDUS_LOG_ERROR(HUMAN_LOG,
+                            "{} = {} is outside [{}, {}]. Set {} to {}.",
+                            first,
+                            report.Value,
+                            report.SupportedMinimum,
+                            report.SupportedMaximum,
+                            repair,
+                            report.RepairValue);
+            return;
+        case HumanBodyIssue::UnknownMeasurement:
+            LUDUS_LOG_ERROR(HUMAN_LOG,
+                            "Measurement '{}' has no calibrated control. Request one listed under calibration in "
+                            "body.json, or set the control directly.",
+                            measurement);
+            return;
+        case HumanBodyIssue::DuplicateRequest:
+            LUDUS_LOG_ERROR(HUMAN_LOG,
+                            "{} is set directly and through the {} request. Remove one of them from the recipe.",
+                            first,
+                            measurement);
+            return;
+        case HumanBodyIssue::UnreachableMeasurement:
+            LUDUS_LOG_ERROR(
+                HUMAN_LOG,
+                "{} {} m is outside the {} to {} m that {} reaches with the other controls. Set {} to {}, or "
+                "change the other controls.",
+                measurement,
+                report.Value,
+                report.SupportedMinimum,
+                report.SupportedMaximum,
+                first,
+                repair,
+                report.RepairValue);
+            return;
+        case HumanBodyIssue::IncompatibleControls:
+            LUDUS_LOG_ERROR(HUMAN_LOG,
+                            "{} and {} sum to {}, above their combined limit {}. Set {} to {}.",
+                            first,
+                            second,
+                            report.Value,
+                            report.Limit,
+                            repair,
+                            report.RepairValue);
+            return;
+        case HumanBodyIssue::MeasurementMismatch:
+            LUDUS_LOG_ERROR(HUMAN_LOG,
+                            "{} reached {} m instead of {} m. Request it alone or set {} directly.",
+                            measurement,
+                            report.Value,
+                            report.Limit,
+                            first);
+            return;
+        case HumanBodyIssue::None:
+            LUDUS_LOG_ERROR(
+                HUMAN_LOG,
+                "The body cook stopped in {} (status {}). Check the input budgets and free memory, then retry.",
+                GetDocumentName(report.Document),
+                static_cast<uint32>(status));
+            return;
+        default:
+            break;
+    }
+    if (report.HasRepair == true)
+    {
+        LUDUS_LOG_ERROR(HUMAN_LOG,
+                        "{} at element {} ({} against limit {}), driven by {} {}. Set {} to {}, the largest value that "
+                        "passes every check.",
+                        GetCheckName(report.Issue),
+                        report.Element,
+                        report.Value,
+                        report.Limit,
+                        first,
+                        second,
+                        repair,
+                        report.RepairValue);
+        return;
+    }
+    LUDUS_LOG_ERROR(HUMAN_LOG,
+                    "{} at element {} ({} against limit {}), driven by {} {}. Restore the last accepted controls.",
+                    GetCheckName(report.Issue),
+                    report.Element,
+                    report.Value,
+                    report.Limit,
+                    first,
+                    second);
+}
+
+int InspectBody(const char* directory, const char* recipePath) noexcept
+{
+    Bytes family;
+    Bytes mesh;
+    Bytes body;
+    Bytes targets;
+    Bytes recipe;
+    if (ReadFile(directory, "family.json", MAX_HUMAN_MANIFEST_BYTES, family) != Status::Ok ||
+        ReadFile(directory, "mesh.json", MAX_HUMAN_MESH_BYTES, mesh) != Status::Ok ||
+        ReadFile(directory, "body.json", MAX_HUMAN_BODY_BYTES, body) != Status::Ok ||
+        ReadFile(directory, "targets.json", MAX_HUMAN_TARGETS_BYTES, targets) != Status::Ok ||
+        ReadFile(directory, recipePath, MAX_HUMAN_RECIPE_BYTES, recipe) != Status::Ok)
+    {
+        LUDUS_LOG_ERROR(HUMAN_LOG,
+                        "Check {} holds family.json, mesh.json, body.json (up to {} bytes), targets.json (up to {} "
+                        "bytes) and the recipe {} (a relative path, up to {} bytes).",
+                        directory,
+                        MAX_HUMAN_BODY_BYTES,
+                        MAX_HUMAN_TARGETS_BYTES,
+                        recipePath,
+                        MAX_HUMAN_RECIPE_BYTES);
+        return 1;
+    }
+    MemoryGenerationCacheStore store(CACHE_LIMITS);
+    GenerationCoordinator coordinator(store);
+    GenerationTrace trace(2);
+    HumanBody person;
+    HumanBodyReport report;
+    const HumanBodyInputs inputs
+    {
+        .Family = {family.Data().data(), family.Data().size()},
+        .Mesh = {mesh.Data().data(), mesh.Data().size()},
+        .Body = {body.Data().data(), body.Data().size()},
+        .Targets = {targets.Data().data(), targets.Data().size()},
+        .Recipe = {recipe.Data().data(), recipe.Data().size()},
+    };
+    const GenerationStatus status = TryCookHumanBody(inputs, coordinator, trace, person, report);
+    if (status != GenerationStatus::Success)
+    {
+        ReportBodyFailure(status, report);
+        return 1;
+    }
+    const HumanBodyMeasurements& m = person.Measurements;
+    LUDUS_LOG_INFO(HUMAN_LOG,
+                   "Stature {} m, shoulder breadth {} m, eye separation {} m",
+                   m.Stature,
+                   m.ShoulderBreadth,
+                   m.EyeSeparation);
+    LUDUS_LOG_INFO(HUMAN_LOG,
+                   "Arms {} / {} m, legs {} / {} m (left / right)",
+                   m.LeftArmLength,
+                   m.RightArmLength,
+                   m.LeftLegLength,
+                   m.RightLegLength);
+    LUDUS_LOG_INFO(HUMAN_LOG, "Girths: chest {} m, waist {} m, hip {} m", m.ChestGirth, m.WaistGirth, m.HipGirth);
+    LUDUS_LOG_INFO(HUMAN_LOG,
+                   "Silhouette {} m wide, {} m deep, {} m high",
+                   m.SilhouetteWidth,
+                   m.SilhouetteDepth,
+                   m.SilhouetteHeight);
+    const HumanBodyQuality& q = person.Quality;
+    LUDUS_LOG_INFO(HUMAN_LOG,
+                   "Area ratio {} to {}, normal alignment {}, seam stretch {}, guide drift {} m, shortest bone {} m, "
+                   "new intersections {}",
+                   q.MinimumAreaRatio,
+                   q.MaximumAreaRatio,
+                   q.MinimumNormalAlignment,
+                   q.MaximumSeamStretch,
+                   q.MaximumGuideDrift,
+                   q.MinimumBoneLength,
+                   q.NewIntersections);
+    for (usize i = 0; i < person.ControlCount; ++i)
+    {
+        LUDUS_LOG_INFO(HUMAN_LOG, "Control {} in body.json controlOrder = {}", i, person.Controls[i]);
+    }
+    return 0;
+}
 } // namespace
 
 int main(int argumentCount, char** arguments)
@@ -99,13 +333,19 @@ int main(int argumentCount, char** arguments)
     config.EnableFile = false;
     (void)LogSystem::Initialize(config);
     int result = 1;
-    if (argumentCount == 2)
+    if (argumentCount == FAMILY_ARGUMENT_COUNT)
     {
         result = InspectFamily(arguments[1]);
     }
+    else if (argumentCount == BODY_ARGUMENT_COUNT)
+    {
+        result = InspectBody(arguments[1], arguments[2]);
+    }
     else
     {
-        LUDUS_LOG_ERROR(HUMAN_LOG, "Run ludus_inspect_human <directory containing family.json and mesh.json>.");
+        LUDUS_LOG_ERROR(HUMAN_LOG,
+                        "Run ludus_inspect_human <directory containing family.json and mesh.json> [recipe relative to "
+                        "the directory, with body.json and targets.json beside the family].");
     }
     (void)LogSystem::Shutdown();
     return result;

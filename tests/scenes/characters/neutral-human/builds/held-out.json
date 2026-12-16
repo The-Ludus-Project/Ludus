@@ -1,0 +1,5 @@
+{
+  "schema": 1,
+  "controls": {"height": 0.5, "leg-length": 0.75, "arm-length": -0.5, "shoulder-breadth": -0.5, "muscularity": 0.4, "soft-tissue": 0.6},
+  "measurements": {}
+}

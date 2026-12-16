@@ -39,14 +39,14 @@ void GenerationByteWriter::writeUnsigned(uint64 value) noexcept
     {
         return;
     }
-    if (mBytes.TryEnsureCapacity(mBytes.GetSize() + BYTE_COUNT) == false)
-    {
-        mHasFailed = true;
-        return;
-    }
+    // TryAdd grows geometrically; reserving exactly the next field made long encodings quadratic.
     for (usize i = 0; i < BYTE_COUNT; ++i)
     {
-        mBytes.Add(static_cast<uint8>((value >> (i * BITS_PER_BYTE)) & BYTE_MASK));
+        if (mBytes.TryAdd(static_cast<uint8>((value >> (i * BITS_PER_BYTE)) & BYTE_MASK)) == false)
+        {
+            mHasFailed = true;
+            return;
+        }
     }
 }
 

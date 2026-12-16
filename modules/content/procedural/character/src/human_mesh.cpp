@@ -15,7 +15,6 @@ namespace
 using foundation::Array;
 using namespace foundation::math;
 using namespace foundation::parsing;
-using Triangle = StaticArray<uint32, CORNERS>;
 
 constexpr usize MAX_JSON_WORKSPACE = usize{4} * 1024 * 1024;
 constexpr usize VECTOR_COMPONENTS = 3;
@@ -24,50 +23,25 @@ constexpr usize MAX_FIELDS = 64;
 constexpr usize MAX_VALUES = 32768;
 constexpr float64 MIN_DOUBLE_AREA_METRES_SQUARED = 1e-12;
 
-Vector3d ReadVector(GenerationByteReader& inoutReader) noexcept
-{
-    return {std::bit_cast<float64>(inoutReader.ReadUInt64()),
-            std::bit_cast<float64>(inoutReader.ReadUInt64()),
-            std::bit_cast<float64>(inoutReader.ReadUInt64())};
-}
-
 bool IsBounded(Vector3d point) noexcept
 {
     return IsFinite(point) == true && Abs(point.X) <= MAX_COORDINATE_METRES && Abs(point.Y) <= MAX_COORDINATE_METRES &&
            Abs(point.Z) <= MAX_COORDINATE_METRES;
 }
 
-bool IsConnectedLoop(GenerationByteReader& inoutReader, const Array<Triangle>& triangles) noexcept
+bool IsConnectedNeck(GenerationByteReader& inoutReader, const Array<Triangle>& triangles) noexcept
 {
     const uint32 count = inoutReader.ReadUInt32();
     if (count < CORNERS || count > MAX_NECK_VERTICES)
     {
         return false;
     }
-    const uint32 first = inoutReader.ReadUInt32();
-    uint32 previous = first;
-    for (uint32 i = 1; i <= count; ++i)
+    StaticArray<uint32, MAX_NECK_VERTICES> loop{};
+    for (uint32 i = 0; i < count; ++i)
     {
-        const uint32 next = i == count ? first : inoutReader.ReadUInt32();
-        bool hasEdge = false;
-        for (const Triangle& triangle : triangles)
-        {
-            const auto contains = [&triangle](uint32 index) noexcept {
-                return triangle[0] == index || triangle[1] == index || triangle[2] == index;
-            };
-            if (contains(previous) == true && contains(next) == true)
-            {
-                hasEdge = true;
-                break;
-            }
-        }
-        if (hasEdge == false)
-        {
-            return false;
-        }
-        previous = next;
+        loop[i] = inoutReader.ReadUInt32();
     }
-    return inoutReader.HasFailed() == false;
+    return inoutReader.HasFailed() == false && IsConnectedLoop(triangles, {loop.GetData(), count}) == true;
 }
 
 GenerationStatus CheckDigest(GenerationByteWriter& inoutWriter, GenerationDigest expected) noexcept
@@ -171,11 +145,6 @@ GenerationStatus ReadMesh(JsonValue root,
     return CheckDigest(writer, inoutReader.ReadDigest());
 }
 
-bool AreLandmarksOrdered(const HumanInspection& inspection) noexcept
-{
-    return inspection.Crown.Y > inspection.Sole.Y && inspection.LeftShoulder.X > 0 && inspection.RightShoulder.X < 0 &&
-           inspection.LeftEye.X > 0 && inspection.RightEye.X < 0;
-}
 } // namespace
 
 GenerationStatus ReadDocument(Input input, usize byteLimit, JsonDocument& outDocument) noexcept
@@ -248,6 +217,226 @@ bool TryReadInspection(const GenerationStage& stage, Input product, HumanInspect
     return true;
 }
 
+Vector3d ReadVector(GenerationByteReader& inoutReader) noexcept
+{
+    return {std::bit_cast<float64>(inoutReader.ReadUInt64()),
+            std::bit_cast<float64>(inoutReader.ReadUInt64()),
+            std::bit_cast<float64>(inoutReader.ReadUInt64())};
+}
+
+float64 ReadFloat(GenerationByteReader& inoutReader) noexcept
+{
+    return std::bit_cast<float64>(inoutReader.ReadUInt64());
+}
+
+void WriteFloat(float64 value, GenerationByteWriter& inoutWriter) noexcept
+{
+    inoutWriter.WriteUInt64(std::bit_cast<uint64>(value));
+}
+
+bool IsConnectedLoop(const Array<Triangle>& triangles, BorrowedView<const uint32> loop) noexcept
+{
+    if (loop.GetSize() < CORNERS || loop.GetSize() > MAX_NECK_VERTICES)
+    {
+        return false;
+    }
+    for (usize i = 0; i < loop.GetSize(); ++i)
+    {
+        const uint32 previous = loop[i];
+        const uint32 next = loop[(i + 1) % loop.GetSize()];
+        bool hasEdge = false;
+        for (const Triangle& triangle : triangles)
+        {
+            const auto contains = [&triangle](uint32 index) noexcept {
+                return triangle[0] == index || triangle[1] == index || triangle[2] == index;
+            };
+            if (contains(previous) == true && contains(next) == true)
+            {
+                hasEdge = true;
+                break;
+            }
+        }
+        if (hasEdge == false)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+Vector3d EvaluateLandmark(const FamilyLandmark& landmark,
+                          const Array<Vector3d>& positions,
+                          const Array<Triangle>& triangles) noexcept
+{
+    const Triangle& face = triangles[landmark.Face];
+    return positions[face[0]] * landmark.Weights.X + positions[face[1]] * landmark.Weights.Y +
+           positions[face[2]] * landmark.Weights.Z;
+}
+
+HumanInspection EvaluateInspection(const StaticArray<FamilyLandmark, LANDMARK_COUNT>& landmarks,
+                                   const Array<Vector3d>& positions,
+                                   const Array<Triangle>& triangles) noexcept
+{
+    HumanInspection inspection;
+    inspection.Crown = EvaluateLandmark(landmarks[CROWN_LANDMARK], positions, triangles);
+    inspection.Sole = EvaluateLandmark(landmarks[SOLE_LANDMARK], positions, triangles);
+    inspection.LeftShoulder = EvaluateLandmark(landmarks[LEFT_SHOULDER_LANDMARK], positions, triangles);
+    inspection.RightShoulder = EvaluateLandmark(landmarks[RIGHT_SHOULDER_LANDMARK], positions, triangles);
+    inspection.LeftEye = EvaluateLandmark(landmarks[LEFT_EYE_LANDMARK], positions, triangles);
+    inspection.RightEye = EvaluateLandmark(landmarks[RIGHT_EYE_LANDMARK], positions, triangles);
+    inspection.Stature = inspection.Crown.Y - inspection.Sole.Y;
+    inspection.ShoulderBreadth = Distance(inspection.LeftShoulder, inspection.RightShoulder);
+    inspection.EyeSeparation = Distance(inspection.LeftEye, inspection.RightEye);
+    return inspection;
+}
+
+bool AreLandmarksOrdered(const HumanInspection& inspection) noexcept
+{
+    return inspection.Crown.Y > inspection.Sole.Y && inspection.LeftShoulder.X > 0 && inspection.RightShoulder.X < 0 &&
+           inspection.LeftEye.X > 0 && inspection.RightEye.X < 0;
+}
+
+namespace
+{
+std::string_view ReadText(GenerationByteReader& inoutReader, Input bytes) noexcept
+{
+    const uint32 length = inoutReader.ReadUInt32();
+    const usize offset = bytes.GetSize() - inoutReader.GetRemainingSize();
+    for (uint32 i = 0; i < length; ++i)
+    {
+        (void)inoutReader.ReadUInt8();
+    }
+    if (inoutReader.HasFailed() == true)
+    {
+        return {};
+    }
+    return {reinterpret_cast<const char*>(bytes.GetDataOrNull()) + offset, length};
+}
+
+// Decode the H0 canonical manifest parameters written by TryWriteManifest, in its field order.
+bool TryDecodeFamily(FamilyModel& inoutFamily, GenerationByteReader& outMeshDigests) noexcept
+{
+    const Input parameters{inoutFamily.Parameters.GetData(), inoutFamily.Parameters.GetSize()};
+    GenerationByteReader reader(parameters);
+    (void)reader.ReadDigest();
+    outMeshDigests = reader;
+    inoutFamily.Positions = reader.ReadDigest();
+    inoutFamily.Triangles = reader.ReadDigest();
+    (void)reader.ReadDigest();
+    for (FamilyLandmark& landmark : inoutFamily.Landmarks)
+    {
+        landmark.Face = reader.ReadUInt32();
+        landmark.Weights = ReadVector(reader);
+    }
+    const uint32 neckCount = reader.ReadUInt32();
+    if (neckCount > MAX_NECK_VERTICES || inoutFamily.Neck.TryResize(neckCount) == false)
+    {
+        return false;
+    }
+    for (uint32& vertex : inoutFamily.Neck)
+    {
+        vertex = reader.ReadUInt32();
+    }
+    inoutFamily.Revision = reader.ReadUInt64();
+    inoutFamily.SourceRevision = reader.ReadUInt64();
+    inoutFamily.Family = ReadText(reader, parameters);
+    inoutFamily.Source = ReadText(reader, parameters);
+    inoutFamily.Material = ReadText(reader, parameters);
+    inoutFamily.Attribution = ReadText(reader, parameters);
+    inoutFamily.License = ReadText(reader, parameters);
+    const uint32 guideCount = reader.ReadUInt32();
+    if (guideCount > MAX_HUMAN_GUIDES || inoutFamily.Guides.TryResize(guideCount) == false)
+    {
+        return false;
+    }
+    for (usize i = 0; i < inoutFamily.Guides.GetSize(); ++i)
+    {
+        FamilyGuide& guide = inoutFamily.Guides[i];
+        guide.Name = ReadText(reader, parameters);
+        const std::string_view parent = ReadText(reader, parameters);
+        guide.Position = ReadVector(reader);
+        guide.Parent = NO_PARENT;
+        for (usize j = 0; j < i; ++j)
+        {
+            if (inoutFamily.Guides[j].Name == parent)
+            {
+                guide.Parent = static_cast<uint32>(j);
+            }
+        }
+        if ((i == 0) != (guide.Parent == NO_PARENT))
+        {
+            return false;
+        }
+    }
+    return reader.IsAtEnd() == true;
+}
+} // namespace
+
+GenerationStatus TryReadFamily(Input manifest, Input mesh, FamilyModel& outFamily) noexcept
+{
+    if (mesh.GetSize() > MAX_HUMAN_MESH_BYTES || manifest.GetSize() > MAX_HUMAN_MANIFEST_BYTES)
+    {
+        return GenerationStatus::CapacityExceeded;
+    }
+    if (mesh.IsValid() == false || mesh.IsEmpty() == true)
+    {
+        return GenerationStatus::InvalidInput;
+    }
+    {
+        JsonDocument document;
+        const GenerationStatus status = ReadDocument(manifest, MAX_HUMAN_MANIFEST_BYTES, document);
+        if (status != GenerationStatus::Success)
+        {
+            return status;
+        }
+        GenerationByteWriter writer;
+        if (TryWriteManifest(document.Root(), writer) == false)
+        {
+            return GenerationStatus::InvalidInput;
+        }
+        outFamily.Parameters.Clear();
+        if (writer.HasFailed() == true || outFamily.Parameters.TryAddRange(writer.GetBytes()) == false)
+        {
+            return GenerationStatus::OutOfMemory;
+        }
+    }
+    GenerationByteReader meshDigests(Input{});
+    if (TryDecodeFamily(outFamily, meshDigests) == false)
+    {
+        return GenerationStatus::InvalidInput;
+    }
+    GenerationByteReader source({outFamily.Parameters.GetData(), outFamily.Parameters.GetSize()});
+    if (source.ReadDigest() != ComputeGenerationDigest(mesh))
+    {
+        return GenerationStatus::ConstraintFailed;
+    }
+    JsonDocument document;
+    GenerationStatus status = ReadDocument(mesh, MAX_HUMAN_MESH_BYTES, document);
+    if (status != GenerationStatus::Success)
+    {
+        return status;
+    }
+    status = ReadMesh(document.Root(), meshDigests, outFamily.Points, outFamily.Faces);
+    if (status != GenerationStatus::Success)
+    {
+        return status;
+    }
+    for (const FamilyLandmark& landmark : outFamily.Landmarks)
+    {
+        if (landmark.Face >= outFamily.Faces.GetSize())
+        {
+            return GenerationStatus::InvalidInput;
+        }
+    }
+    const HumanInspection inspection = EvaluateInspection(outFamily.Landmarks, outFamily.Points, outFamily.Faces);
+    if (IsConnectedLoop(outFamily.Faces, {outFamily.Neck.GetData(), outFamily.Neck.GetSize()}) == false ||
+        AreLandmarksOrdered(inspection) == false)
+    {
+        return GenerationStatus::ConstraintFailed;
+    }
+    return GenerationStatus::Success;
+}
+
 GenerationStatus InspectionKernel::TryExecute(const GenerationStage& stage,
                                               GenerationInputProducts,
                                               GenerationByteWriter& outProduct) noexcept
@@ -290,7 +479,7 @@ GenerationStatus InspectionKernel::TryExecute(const GenerationStage& stage,
         return GenerationStatus::OutOfMemory;
     }
     HumanInspection inspection;
-    if (IsConnectedLoop(reader, triangles) == false ||
+    if (IsConnectedNeck(reader, triangles) == false ||
         TryReadInspection(stage, outProduct.GetBytes(), inspection) == false)
     {
         return GenerationStatus::ConstraintFailed;

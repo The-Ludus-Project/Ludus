@@ -17,7 +17,6 @@ using namespace human;
 constexpr uint32 FAMILY_VERSION = 1;
 constexpr uint32 INSPECTION_OPERATOR = 0x48554D4E; // HUMN
 constexpr uint32 MESH_ASSET = 1;
-constexpr usize MAX_JOINTS = 64;
 constexpr usize HEX_BITS = 4;
 constexpr std::string_view HEX = "0123456789abcdef";
 constexpr StaticArray<std::string_view, LANDMARK_COUNT> LANDMARKS{
@@ -25,40 +24,22 @@ constexpr StaticArray<std::string_view, LANDMARK_COUNT> LANDMARKS{
 
 bool TryWriteDigest(JsonValue value, GenerationByteWriter& inoutWriter) noexcept
 {
-    std::string_view text;
-    if (value.String(text) == false || text.size() != GENERATION_DIGEST_BYTES * 2)
+    GenerationDigest digest;
+    if (TryReadDigest(value, digest) == false)
     {
         return false;
     }
-    for (usize i = 0; i < text.size(); i += 2)
-    {
-        const usize high = HEX.find(text[i]);
-        const usize low = HEX.find(text[i + 1]);
-        if (high == std::string_view::npos || low == std::string_view::npos)
-        {
-            return false;
-        }
-        inoutWriter.WriteUInt8(static_cast<uint8>((high << HEX_BITS) | low));
-    }
+    inoutWriter.WriteDigest(digest);
     return true;
-}
-
-void WriteText(std::string_view value, GenerationByteWriter& inoutWriter) noexcept
-{
-    inoutWriter.WriteUInt32(static_cast<uint32>(value.size()));
-    for (char character : value)
-    {
-        inoutWriter.WriteUInt8(static_cast<uint8>(character));
-    }
 }
 
 bool TryWriteGuides(JsonValue order, JsonValue guides, GenerationByteWriter& inoutWriter) noexcept
 {
-    if (order.Count() == 0 || order.Count() > MAX_JOINTS || guides.MemberCount() != order.Count())
+    if (order.Count() == 0 || order.Count() > MAX_HUMAN_GUIDES || guides.MemberCount() != order.Count())
     {
         return false;
     }
-    StaticArray<std::string_view, MAX_JOINTS> names{};
+    StaticArray<std::string_view, MAX_HUMAN_GUIDES> names{};
     inoutWriter.WriteUInt32(static_cast<uint32>(order.Count()));
     for (usize i = 0; i < order.Count(); ++i)
     {
@@ -142,6 +123,41 @@ bool TryWriteSurface(JsonValue root, GenerationByteWriter& inoutWriter) noexcept
     return true;
 }
 
+} // namespace
+
+namespace human
+{
+void WriteText(std::string_view value, GenerationByteWriter& inoutWriter) noexcept
+{
+    inoutWriter.WriteUInt32(static_cast<uint32>(value.size()));
+    for (char character : value)
+    {
+        inoutWriter.WriteUInt8(static_cast<uint8>(character));
+    }
+}
+
+bool TryReadDigest(JsonValue value, GenerationDigest& outDigest) noexcept
+{
+    std::string_view text;
+    if (value.String(text) == false || text.size() != GENERATION_DIGEST_BYTES * 2)
+    {
+        return false;
+    }
+    GenerationDigest digest;
+    for (usize i = 0; i < GENERATION_DIGEST_BYTES; ++i)
+    {
+        const usize high = HEX.find(text[i * 2]);
+        const usize low = HEX.find(text[(i * 2) + 1]);
+        if (high == std::string_view::npos || low == std::string_view::npos)
+        {
+            return false;
+        }
+        digest.Data[i] = static_cast<uint8>((high << HEX_BITS) | low);
+    }
+    outDigest = digest;
+    return true;
+}
+
 bool TryWriteManifest(JsonValue root, GenerationByteWriter& outWriter) noexcept
 {
     if (root.Fields({"schema",      "family",       "revision",        "source",          "sourceRevision",
@@ -199,7 +215,7 @@ bool TryWriteManifest(JsonValue root, GenerationByteWriter& outWriter) noexcept
            matches(anchors.Get("right-eye"), "right-eye") == true &&
            TryWriteGuides(root.Get("jointOrder"), root.Get("guides"), outWriter) == true;
 }
-} // namespace
+} // namespace human
 
 GenerationStatus TryCookHumanFamily(Input manifest,
                                     Input mesh,
