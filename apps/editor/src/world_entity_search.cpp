@@ -13,6 +13,7 @@
 #include <QAction>
 #include <QActionGroup>
 #include <QApplication>
+#include <QColor>
 #include <QEvent>
 #include <QFocusEvent>
 #include <QHBoxLayout>
@@ -278,6 +279,23 @@ protected:
 private:
     WorldEntityTree& mTree;
 };
+/// The hover surface token for the palette's appearance: the palette keeps the raised surface in AlternateBase.
+QColor GetHoverRowColour(const QPalette& palette)
+{
+    const bool isDark = palette.color(QPalette::Base).lightness() < palette.color(QPalette::Text).lightness();
+    for (const bool isHighContrast : {false, true})
+    {
+        if (QColor::fromRgb(design::GetThemeArgb(design::ThemeColour::SurfacePanel, isDark, isHighContrast)) ==
+                palette.color(QPalette::Base) &&
+            QColor::fromRgb(design::GetThemeArgb(design::ThemeColour::TextPrimary, isDark, isHighContrast)) ==
+                palette.color(QPalette::Text))
+        {
+            return QColor::fromRgb(design::GetThemeArgb(design::ThemeColour::SurfaceHover, isDark, isHighContrast));
+        }
+    }
+    return QColor::fromRgb(design::GetThemeArgb(design::ThemeColour::SurfaceHover, isDark, false));
+}
+
 } // namespace
 
 WorldEntityKind GetWorldEntityKind(const QJsonObject& entity)
@@ -400,7 +418,8 @@ WorldEntityTree::WorldEntityTree(QWidget* parentOrNull) : QTreeWidget(parentOrNu
 foundation::int32 WorldEntityTree::GetRowHeight() const
 {
     const foundation::int32 content = std::max(fontMetrics().height(), iconSize().height());
-    return content + design::SPACING_EXTRA_SMALL + 2 * WORLD_ENTITY_FOCUS_RING_CLEARANCE;
+    // Rows are at least the row token tall, the rhythm the style gives other lists and trees.
+    return std::max(design::SIZE_ROW, content + design::SPACING_EXTRA_SMALL + 2 * WORLD_ENTITY_FOCUS_RING_CLEARANCE);
 }
 
 void WorldEntityTree::SetEmptyText(const QString& text)
@@ -418,12 +437,12 @@ QString WorldEntityTree::GetEmptyText() const
 
 void WorldEntityTree::drawRow(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const
 {
-    // The hover fills the whole row, indentation included, in the raised surface: quieter than the selection.
+    // The hover fills the whole row, indentation included, in the hover surface: quieter than the selection.
     if (IsSameRow(mHoveredIndex, index) == true && index.flags().testFlag(Qt::ItemIsEnabled) == true &&
         selectionModel()->isSelected(index.siblingAtColumn(WORLD_ENTITY_NAME_COLUMN)) == false)
     {
         painter->fillRect(QRect(0, option.rect.top(), viewport()->width(), option.rect.height()),
-                          palette().brush(QPalette::AlternateBase));
+                          GetHoverRowColour(palette()));
     }
     QTreeWidget::drawRow(painter, option, index);
 }
