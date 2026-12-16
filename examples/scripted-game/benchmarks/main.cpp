@@ -4,6 +4,7 @@
 // different executables so the counting replacement never affects timings.
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/base/target.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/runtime/behavior/behavior.h>
 
@@ -12,8 +13,10 @@
 #include <cstring>
 #include <initializer_list>
 #include <new>
+#include <span>
 
 #include "contract.h"
+#include "door_replay.h"
 #include "package.h"
 #include "probe.h"
 
@@ -220,52 +223,216 @@ bool Verify() noexcept
     }
     return provider.Close() == behavior::Status::Completed && provider.LiveBytes() == 0;
 }
+/// Largest cooked package file a replay or edit observation reads.
+constexpr int64 MAX_PACKAGE_FILE_BYTES = int64{8} * 1024 * 1024;
+/// Reads a cooked package file into a new[] allocation that the caller deletes.
+bool ReadPackage(const char* path, uint8*& outBytes, usize& outSize) noexcept
+{
+    std::FILE* fileOrNull = std::fopen(path, "rb");
+    if (fileOrNull == nullptr)
+    {
+        return false;
+    }
+    if (std::fseek(fileOrNull, 0, SEEK_END) != 0)
+    {
+        (void)std::fclose(fileOrNull);
+        return false;
+    }
+    const int64 length = std::ftell(fileOrNull);
+    if (length <= 0 || length > MAX_PACKAGE_FILE_BYTES || std::fseek(fileOrNull, 0, SEEK_SET) != 0)
+    {
+        (void)std::fclose(fileOrNull);
+        return false;
+    }
+    const usize size = static_cast<usize>(length);
+    uint8* bytesOrNull = new (std::nothrow) uint8[size];
+    if (bytesOrNull == nullptr)
+    {
+        (void)std::fclose(fileOrNull);
+        return false;
+    }
+    const bool isRead = std::fread(bytesOrNull, 1, size, fileOrNull) == size;
+    const bool isClosed = std::fclose(fileOrNull) == 0;
+    if (isRead == false || isClosed == false)
+    {
+        delete[] bytesOrNull;
+        return false;
+    }
+    outBytes = bytesOrNull;
+    outSize = size;
+    return true;
+}
 bool ObserveEdit(const char* path) noexcept
 {
-    auto* file = std::fopen(path, "rb");
-    if (file == nullptr)
+    uint8* bytesOrNull = nullptr;
+    usize size = 0;
+    if (ReadPackage(path, bytesOrNull, size) == false)
     {
         return false;
     }
-    if (std::fseek(file, 0, SEEK_END) != 0)
-    {
-        (void)std::fclose(file);
-        return false;
-    }
-    const auto length = std::ftell(file);
-    if (length <= 0 || length > int64{8} * 1024 * 1024 || std::fseek(file, 0, SEEK_SET) != 0)
-    {
-        (void)std::fclose(file);
-        return false;
-    }
-    const auto size = static_cast<usize>(length);
-    auto* bytes = new (std::nothrow) uint8[size];
-    if (bytes == nullptr)
-    {
-        (void)std::fclose(file);
-        return false;
-    }
-    const bool read = std::fread(bytes, 1, size, file) == size;
-    const bool closed = std::fclose(file) == 0;
     behavior::LuauProvider provider;
-    bool ok = read && closed &&
-              provider.Load(project::SCHEMA, {bytes, size}, LUDUS_S7_HEAP, LUDUS_S7_SAFEPOINTS) ==
-                  behavior::Status::Completed;
-    auto input = Input();
-    for (uint32 tick = 1; ok && tick <= 3; ++tick)
+    bool isOk = provider.Load(project::SCHEMA, {bytesOrNull, size}, LUDUS_S7_HEAP, LUDUS_S7_SAFEPOINTS) ==
+                behavior::Status::Completed;
+    behavior::Invocation input = Input();
+    for (uint32 tick = 1; isOk == true && tick <= 3; ++tick)
     {
         input.Tick = tick;
         behavior::Outcome output;
         behavior::Diagnostic diagnostic;
-        ok = provider.Invoke(input, {nullptr, Alive}, output, diagnostic) == behavior::Status::Completed;
+        isOk = provider.Invoke(input, {nullptr, Alive}, output, diagnostic) == behavior::Status::Completed;
         project::State state;
-        ok = ok && project::TryReadState(output.State, state) && state.Interactions == tick &&
-             state.OpenRequested == (tick == 3) && output.Count == (tick == 3 ? 1U : 0U);
+        isOk = isOk == true && project::TryReadState(output.State, state) && state.Interactions == tick &&
+               state.OpenRequested == (tick == 3) && output.Count == (tick == 3 ? 1U : 0U);
         input.State = output.State;
     }
-    ok = provider.Close() == behavior::Status::Completed && provider.LiveBytes() == 0 && ok;
-    delete[] bytes;
-    return ok;
+    isOk = provider.Close() == behavior::Status::Completed && provider.LiveBytes() == 0 && isOk == true;
+    delete[] bytesOrNull;
+    return isOk;
+}
+/// Asset the sample game invokes on a fresh interaction: the structured encounter sequence.
+constexpr uint64 GAME_ASSET = 0x100;
+/// Largest encoded checkpoint state the replay keeps.
+constexpr usize MAX_CHECKPOINT_STATE_BYTES = 256;
+/// Isolated provider replay of the door fixture. It mirrors the game's input
+/// edge and publication, never the authored rule, and loads a fresh VM for
+/// every generation so a candidate runs without touching a running game.
+struct ProviderReplay
+{
+    std::span<const uint8> Package;
+    behavior::LuauProvider Provider;
+    behavior::Record State;
+    uint64 Execution = 0;
+    uint64 Tick = 0;
+    uint32 PreviousActions = 0;
+    uint32 Commands = 0;
+    StaticArray<uint8, MAX_CHECKPOINT_STATE_BYTES> SavedState = {};
+    usize SavedStateBytes = 0;
+    uint32 SavedPreviousActions = 0;
+    uint32 SavedCommands = 0;
+};
+bool IsReplayEntityAlive(void* user, behavior::EntityRef reference) noexcept
+{
+    const ProviderReplay& replay = *static_cast<const ProviderReplay*>(user);
+    return reference.World == 2 && reference.Session == 3 && reference.Execution == replay.Execution &&
+           reference.Slot == 0 && reference.Generation == 1;
+}
+bool LoadReplayGeneration(ProviderReplay& inoutReplay) noexcept
+{
+    if (inoutReplay.Provider.Close() != behavior::Status::Completed || inoutReplay.Provider.LiveBytes() != 0)
+    {
+        return false;
+    }
+    ++inoutReplay.Execution;
+    inoutReplay.Tick = 0;
+    return inoutReplay.Provider.Load(project::SCHEMA, inoutReplay.Package, LUDUS_S7_HEAP, LUDUS_S7_SAFEPOINTS) ==
+           behavior::Status::Completed;
+}
+bool BeginProviderReplay(void* user) noexcept
+{
+    ProviderReplay& replay = *static_cast<ProviderReplay*>(user);
+    replay.State = project::MakeState({});
+    replay.PreviousActions = 0;
+    replay.Commands = 0;
+    return LoadReplayGeneration(replay);
+}
+bool SaveProviderReplay(void* user) noexcept
+{
+    ProviderReplay& replay = *static_cast<ProviderReplay*>(user);
+    replay.SavedPreviousActions = replay.PreviousActions;
+    replay.SavedCommands = replay.Commands;
+    return behavior::EncodeState(project::SCHEMA,
+                                 replay.State,
+                                 {replay.SavedState.GetData(), replay.SavedState.GetSize()},
+                                 replay.SavedStateBytes);
+}
+bool RestoreProviderReplay(void* user) noexcept
+{
+    ProviderReplay& replay = *static_cast<ProviderReplay*>(user);
+    replay.PreviousActions = replay.SavedPreviousActions;
+    replay.Commands = replay.SavedCommands;
+    return LoadReplayGeneration(replay) &&
+           behavior::DecodeState(project::SCHEMA, {replay.SavedState.GetData(), replay.SavedStateBytes}, replay.State);
+}
+bool StepProviderReplay(void* user, uint32 heldActions, ludus::s7::door::Observation& outObservation) noexcept
+{
+    ProviderReplay& replay = *static_cast<ProviderReplay*>(user);
+    if (ludus::sample::IsFreshInteraction(heldActions, replay.PreviousActions) == true)
+    {
+        behavior::Invocation input = Input();
+        input.Asset = GAME_ASSET;
+        input.Execution = replay.Execution;
+        input.Tick = ++replay.Tick;
+        input.State = replay.State;
+        input.Event = project::MakeEvent({ .Target = {2, 3, replay.Execution, 0, 1}, .Amount = 1 });
+        behavior::Outcome outcome;
+        behavior::Diagnostic diagnostic;
+        if (replay.Provider.Invoke(input, {&replay, IsReplayEntityAlive}, outcome, diagnostic) !=
+            behavior::Status::Completed)
+        {
+            return false;
+        }
+        // The game applies every admitted command; the sample contract's only
+        // phase-3 operation that the sequence requests is the door opening.
+        replay.State = outcome.State;
+        replay.Commands += outcome.Count;
+    }
+    replay.PreviousActions = heldActions;
+    project::State state;
+    if (project::TryReadState(replay.State, state) == false)
+    {
+        return false;
+    }
+    outObservation =
+    {
+        .Interactions = state.Interactions,
+        .Commands = replay.Commands,
+        .IsDoorOpen = replay.Commands != 0,
+    };
+    return true;
+}
+/// Exit status when a replay ran but differed from the reviewed fixture.
+constexpr int REPLAY_DIVERGED = 7;
+/// Replays the door fixture against a package, before it may replace an active
+/// generation, and prints the report; returns REPLAY_DIVERGED on a difference.
+int ReplayPackage(std::span<const uint8> package, uint32 threshold) noexcept
+{
+    ProviderReplay replay;
+    replay.Package = package;
+    const ludus::s7::door::Driver driver
+    {
+        .User = &replay,
+        .Begin = BeginProviderReplay,
+        .Save = SaveProviderReplay,
+        .Restore = RestoreProviderReplay,
+        .Step = StepProviderReplay,
+    };
+    ludus::s7::door::Report report;
+    const bool isComplete = ludus::s7::door::RunReplays(driver, threshold, report);
+    if (replay.Provider.Close() != behavior::Status::Completed || replay.Provider.LiveBytes() != 0 ||
+        isComplete == false)
+    {
+        return 3;
+    }
+    Text("{\"version\":1,\"asset\":");
+    Number(GAME_ASSET);
+    Text(",\"report\":");
+    ludus::s7::door::WriteReport(report);
+    Text(",\"live_after_close\":0}\n");
+    if (std::ferror(stdout) != 0)
+    {
+        return 5;
+    }
+    return report.HasPassed() == true ? 0 : REPLAY_DIVERGED;
+}
+/// Parses a single-digit threshold argument.
+bool TryParseThreshold(const char* text, uint32& outThreshold) noexcept
+{
+    if (std::strlen(text) != 1 || text[0] < '0' || text[0] > '9')
+    {
+        return false;
+    }
+    outThreshold = static_cast<uint32>(text[0] - '0');
+    return ludus::s7::door::IsSupportedThreshold(outThreshold);
 }
 bool Batch(const Case& item, behavior::LuauProvider& provider, behavior::Record* states, uint64& commands) noexcept
 {
@@ -422,6 +589,25 @@ bool Measure(const Case& item) noexcept
 } // namespace
 int main(int argc, char** argv)
 {
+    uint32 threshold = 0;
+    if (argc == 3 && std::strcmp(argv[1], "--replay-embedded") == 0)
+    {
+        return TryParseThreshold(argv[2], threshold) == true
+                   ? ReplayPackage({project::PACKAGE, sizeof(project::PACKAGE)}, threshold)
+                   : 2;
+    }
+    if (argc == 4 && std::strcmp(argv[1], "--replay") == 0)
+    {
+        uint8* bytesOrNull = nullptr;
+        usize size = 0;
+        if (TryParseThreshold(argv[3], threshold) == false || ReadPackage(argv[2], bytesOrNull, size) == false)
+        {
+            return 2;
+        }
+        const int status = ReplayPackage({bytesOrNull, size}, threshold);
+        delete[] bytesOrNull;
+        return status;
+    }
     if (argc == 3 && std::strcmp(argv[1], "--observe-edit") == 0)
     {
         if (ObserveEdit(argv[2]) == false)

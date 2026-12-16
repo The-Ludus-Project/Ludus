@@ -25,6 +25,24 @@ from ludus_tools.errors import ToolingError
 
 CASES = ('native.empty', 'luau.empty', 'native.scalar', 'luau.scalar', 'native.operation', 'luau.operation',
          'native.encounter', 'luau.encounter', 'graph.encounter', 'native.dormant', 'luau.dormant', 'graph.dormant')
+# Door replay fixture (examples/scripted-game/benchmarks/door_fixture.h). The
+# harness checks the fields of each report; the executables own the oracle.
+DOOR_EVENTS = ('idle', 'press', 'hold', 'release', 'focus-loss')
+DOOR_JOURNEY_TICKS = 14
+DOOR_CHECKPOINT_TICK = 6
+DOOR_MATRIX_EVENTS = 4
+DOOR_MATRIX_SEQUENCES = 120
+DOOR_SEQUENCE_ASSET = 0x100
+DOOR_OPEN_NODE = '0000000000000040'
+ACCEPTED_THRESHOLD = 2
+REQUESTED_THRESHOLD = 3
+# Fixture ticks of the second and third fresh presses, and a threshold the graph rejects.
+ACCEPTED_OPEN_TICK = 5
+REQUESTED_OPEN_TICK = 7
+INVALID_THRESHOLD = 11
+REPLAY_DIVERGED = 7
+TESTS = ['scripted_game_static', 'scripted_game_equivalence', 'scripted_game_allocations', 'scripted_game_door_replay',
+         'scripted_game_release_semantics']
 PROFILE_KEYS = {'version', 'workload', 'scope', 'active_encounters', 'inactive_encounters', 'samples',
                 'warmup_samples', 'heap_limit_bytes', 'safepoints', 'proposed_tick_budget_ns', 'timing_policy', 'unqualified'}
 
@@ -130,6 +148,81 @@ def paired(timing, counting):
                     (cases[0]['commands'], cases[0]['interactions'], cases[0]['opened']) for item in cases), 'native/text/sequence measured outcome mismatch')
 
 
+def observation(value):
+    require(type(value) is dict and set(value) == {'interactions', 'commands', 'door_open'}, 'door observation fields')
+    integer(value['interactions'], 0, 100)
+    integer(value['commands'], 0, 100)
+    require(type(value['door_open']) is bool, 'door state must be a boolean')
+    return value
+
+
+def divergence(value, ticks):
+    require(type(value) is dict, 'door divergence must be an object')
+    tick = integer(value.get('first_divergent_tick'), 0, ticks)
+    if tick == 0:
+        require(set(value) == {'first_divergent_tick'}, 'a matched replay reports no divergence detail')
+        return value
+    require(set(value) == {'first_divergent_tick', 'input', 'expected', 'observed'}, 'door divergence fields')
+    require(value['input'] in DOOR_EVENTS, 'unknown door input event')
+    expected = observation(value['expected'])
+    require(expected['door_open'] == (expected['commands'] != 0), 'fixture door state must follow its commands')
+    require(observation(value['observed']) != expected, 'a divergence must differ from the fixture')
+    return value
+
+
+def door_report(value, threshold):
+    """Validate one door replay report against the fixture's closed shape and the requested threshold."""
+    require(type(value) is dict and set(value) == {'threshold', 'journey_ticks', 'checkpoint_tick', 'journey', 'restored',
+                                                   'matrix', 'passed'}, 'door replay report fields')
+    require(integer(value['threshold'], 1, 10) == threshold, 'door replay used another threshold')
+    require(value['journey_ticks'] == DOOR_JOURNEY_TICKS and value['checkpoint_tick'] == DOOR_CHECKPOINT_TICK,
+            'door fixture journey changed')
+    journey = divergence(value['journey'], DOOR_JOURNEY_TICKS)
+    restored = divergence(value['restored'], DOOR_JOURNEY_TICKS)
+    matrix = value['matrix']
+    require(type(matrix) is dict and set(matrix) == {'seeded', 'max_events', 'sequences', 'failures', 'shortest', 'divergence'},
+            'door matrix fields')
+    require(type(matrix['seeded']) is bool and matrix['max_events'] == DOOR_MATRIX_EVENTS, 'door matrix bounds changed')
+    require(integer(matrix['sequences']) == (DOOR_MATRIX_SEQUENCES if matrix['seeded'] else 0), 'door matrix corpus changed')
+    require(integer(matrix['failures']) <= matrix['sequences'], 'more matrix failures than sequences')
+    shortest = matrix['shortest']
+    require(type(shortest) is list and len(shortest) <= DOOR_MATRIX_EVENTS and all(event in DOOR_EVENTS for event in shortest),
+            'invalid shortest failing input')
+    found = divergence(matrix['divergence'], DOOR_MATRIX_EVENTS)
+    require((matrix['failures'] == 0) == (shortest == []) == (found['first_divergent_tick'] == 0), 'inconsistent matrix failure')
+    if shortest:
+        require(found['first_divergent_tick'] <= len(shortest) and found['input'] == shortest[found['first_divergent_tick'] - 1],
+                'matrix divergence outside its input')
+    # A matrix is seeded exactly when the checkpointed run reached the reviewed state.
+    require(matrix['seeded'] == (restored['first_divergent_tick'] == 0 or restored['first_divergent_tick'] > DOOR_CHECKPOINT_TICK),
+            'matrix seeding contradicts the checkpointed run')
+    passed = journey['first_divergent_tick'] == 0 and restored['first_divergent_tick'] == 0 and matrix['seeded'] and matrix['failures'] == 0
+    require(value['passed'] is passed, 'door replay verdict contradicts its divergences')
+    return value
+
+
+def provider_replay(text, threshold):
+    """Validate the isolated provider replay of a cooked candidate."""
+    value = parse(text)
+    require(type(value) is dict and set(value) == {'version', 'asset', 'report', 'live_after_close'}, 'provider replay fields')
+    require(value['version'] == 1 and value['asset'] == DOOR_SEQUENCE_ASSET, 'provider replay asset changed')
+    require(integer(value['live_after_close']) == 0, 'provider replay retained VM bytes')
+    return door_report(value['report'], threshold)
+
+
+def player_replay(text, threshold, manifest, package):
+    """Validate the packaged player's replay and its build and package identities."""
+    value = parse(text)
+    require(type(value) is dict and set(value) == {'version', 'identity', 'package', 'generations', 'report'}, 'player replay fields')
+    require(value['version'] == 1 and type(value['identity']) is str and value['identity'].startswith(manifest['source_revision'] + '|'),
+            'player built from another SDK')
+    require(value['package'] == package, 'player embeds another behavior package')
+    report = door_report(value['report'], threshold)
+    seeded = report['matrix']['sequences']
+    require(integer(value['generations']) == 3 + seeded, 'player generation count')
+    return value
+
+
 def run(command, cwd, label, timeout=180):
     start = time.perf_counter_ns()
     result = subprocess.run(list(map(str, command)), cwd=cwd, capture_output=True, text=True, timeout=timeout)
@@ -197,7 +290,93 @@ def iteration(work, source, sdk, python, observer):
             'layout_cook_ns': layout_ns}
 
 
-def release(work, source, cmake, build, manifest):
+def replay(observer, package, threshold, work, label):
+    """Run the isolated provider replay; a divergence is a result, not a tool failure."""
+    result = subprocess.run(list(map(str, [observer, '--replay', package, threshold])), cwd=work, capture_output=True,
+                            text=True, timeout=180)
+    (work / (label + '.log')).write_text(result.stdout + result.stderr)
+    require(result.returncode in (0, REPLAY_DIVERGED), label + ' failed:\n' + (result.stdout + result.stderr)[-8192:])
+    report = provider_replay(result.stdout, threshold)
+    require(report['passed'] is (result.returncode == 0), label + ' exit status contradicts its report')
+    return report
+
+
+def door_rule(project):
+    """Return the If node that governs the door command in the authored sequence."""
+    value = document(project / 'behaviors/encounter.json')
+    parents = [node for node in value['nodes'] if node['kind'] == 'If' and DOOR_OPEN_NODE in node['children']]
+    require(len(parents) == 1, 'door rule is ambiguous')
+    return value, parents[0]
+
+
+def candidate(project, work, command, threshold, label):
+    """Save a door threshold edit and cook it in isolation from the running build."""
+    value, rule = door_rule(project)
+    rule['threshold'] = threshold
+    atomic(project / 'behaviors/encounter.json', json.dumps(value, indent=2) + '\n')
+    result = subprocess.run(list(map(str, command)), cwd=work, capture_output=True, text=True, timeout=180)
+    (work / (label + '.log')).write_text(result.stdout + result.stderr)
+    return result.returncode == 0
+
+
+def rule_link(output, key):
+    """Link a replay to the authored rule through the candidate's paired cook source map."""
+    evidence = document(output / key / 'evidence.json')
+    program = [item for item in evidence['programs'] if int(item['asset'], 16) == DOOR_SEQUENCE_ASSET]
+    require(len(program) == 1, 'door sequence missing from the cook')
+    _, rule = door_rule(output.parent / 'project')
+    lines = [span['compiled_line'] for span in program[0]['maps'] if span['node'] == rule['id'] and span['port'] == rule['ports']['in']]
+    require(len(lines) == 1, 'door rule has no source map')
+    return {'node': rule['id'], 'threshold': rule['threshold'], 'compiled_line': lines[0], 'generated': program[0]['generated']}
+
+
+def door_journey(work, source, sdk, python, observer):
+    """Edit the door rule from two to three interactions, checking each candidate before activation."""
+    door = work / 'door'
+    project = door / 'project'
+    shutil.copytree(source, project, ignore=shutil.ignore_patterns('out', 'CMakeUserPresets.json'))
+    resource = sdk / 'share/Ludus/behavior'
+    command = [python, resource / 'behavior_cook.py', *behavior_workspace.arguments(project, door, sdk)]
+    output = door / 'encounter'
+    run(command, door, 'door-accepted-cook')
+    accepted = cook_pointer(output)
+    # The saved build opens on the second interaction: the third-interaction oracle
+    # names the early opening and does not seed the matrix from a wrong state.
+    baseline = replay(observer, output / accepted / 'behavior.lupack', REQUESTED_THRESHOLD, door, 'door-accepted-replay')
+    require(baseline['journey']['first_divergent_tick'] == ACCEPTED_OPEN_TICK and baseline['matrix']['seeded'] is False,
+            'accepted two-interaction build no longer opens early against the requested outcome')
+    # A strict-valid but too narrow rule misses the next legal fresh press.
+    require(candidate(project, door, command, REQUESTED_THRESHOLD + 1, 'door-narrow-cook'), 'narrow candidate did not cook')
+    narrow = cook_pointer(output)
+    narrow_report = replay(observer, output / narrow / 'behavior.lupack', REQUESTED_THRESHOLD, door, 'door-narrow-replay')
+    require(narrow_report['passed'] is False and narrow_report['journey']['first_divergent_tick'] == REQUESTED_OPEN_TICK and
+            narrow_report['matrix']['shortest'] == ['press'], 'narrow candidate escaped the door oracle')
+    narrow_rule = rule_link(output, narrow)
+    # An invalid edit publishes nothing; the last accepted candidate still runs.
+    require(candidate(project, door, command, INVALID_THRESHOLD, 'door-invalid-cook') is False, 'invalid door threshold was accepted')
+    require(cook_pointer(output) == narrow, 'invalid door candidate replaced the published cook')
+    retained = replay(observer, output / narrow / 'behavior.lupack', REQUESTED_THRESHOLD, door, 'door-retained-replay')
+    require(retained == narrow_report, 'retained candidate changed behavior')
+    require(candidate(project, door, command, REQUESTED_THRESHOLD, 'door-repaired-cook'), 'repaired candidate did not cook')
+    repaired = cook_pointer(output)
+    repaired_report = replay(observer, output / repaired / 'behavior.lupack', REQUESTED_THRESHOLD, door, 'door-repaired-replay')
+    require(repaired_report['passed'] is True, 'repaired door rule failed the fixture')
+    return {'fixture': 'examples/scripted-game/benchmarks/door_fixture.h', 'asset': DOOR_SEQUENCE_ASSET,
+            'accepted': {'key': accepted, 'threshold': ACCEPTED_THRESHOLD, 'replay': baseline},
+            'narrow': {'key': narrow, 'rule': narrow_rule, 'replay': narrow_report},
+            'invalid': {'threshold': INVALID_THRESHOLD, 'published': False, 'retained_key': narrow},
+            'repaired': {'key': repaired, 'rule': rule_link(output, repaired), 'replay': repaired_report},
+            'graph': document(project / 'behaviors/encounter.json')}
+
+
+def apply_door_edit(source, door, cmake, build):
+    """Save the repaired rule into the qualified project and rebuild its Release players."""
+    atomic(source / 'behaviors/encounter.json', json.dumps(door['graph'], indent=2) + '\n')
+    run([cmake, '--build', build, '--target', 'scripted_game_shipping', 'scripted_game_release_verify'], source, 'door-build')
+    require(cook_pointer(build / 'encounter') == door['repaired']['key'], 'packaged build cooked another candidate than the replay')
+
+
+def release(work, source, cmake, build, manifest, door):
     payload = work / 'payload'
     run([cmake, '--install', build, '--prefix', payload, '--component', 'GameRelease', '--strip'], work, 'install-player')
     require(manifest['build_flavor'] == 'Release' and not any(manifest['sanitizers'].values()), 'release must use a nonsanitized Release SDK')
@@ -233,11 +412,14 @@ def release(work, source, cmake, build, manifest):
         env = {key: value for key, value in os.environ.items() if key not in {'LD_LIBRARY_PATH', 'LD_PRELOAD', 'LUDUS_SDK_PREFIX', 'PYTHONPATH'}}
         env['PATH'] = '/usr/bin:/bin'
         executions = []
-        for args in [('scripted_game', '--headless', '--max-frames', '2'), ('scripted_game_release_verify',)]:
+        for args in [('scripted_game', '--headless', '--max-frames', '2'),
+                     ('scripted_game_release_verify', '--threshold', str(REQUESTED_THRESHOLD))]:
             result = subprocess.run([str(extracted / 'bin' / args[0]), *args[1:]], cwd=extracted,
                                     env=env, capture_output=True, text=True, timeout=60)
             require(result.returncode == 0, 'extracted player failed: ' + result.stderr[-8192:])
             executions.append({'entry': 'bin/' + args[0], 'arguments': list(args[1:]), 'exit_code': result.returncode})
+            if args[0] == 'scripted_game_release_verify':
+                executions[-1]['replay'] = player_replay(result.stdout, REQUESTED_THRESHOLD, manifest, door['repaired']['key'])
     finally:
         for path, moved in reversed(hidden):
             moved.rename(path)
@@ -317,7 +499,7 @@ def qualify(args):
     _, build_ns = run([cmake, '--build', '--preset', 'qualification', '--parallel', '2'], source, 'build')
     tests_text, _ = run([tools / 'venv/bin/ctest', '--preset', 'qualification', '--show-only=json-v1'], source, 'test-inventory')
     tests = [item['name'] for item in parse(tests_text)['tests']]
-    require(tests == ['scripted_game_static', 'scripted_game_equivalence', 'scripted_game_allocations', 'scripted_game_release_semantics'], 'acceptance test inventory changed')
+    require(tests == TESTS, 'acceptance test inventory changed')
     run([tools / 'venv/bin/ctest', '--preset', 'qualification', '--no-tests=error'], source, 'test')
     build = source / 'out/build'
     commands = document(build / 'compile_commands.json')
@@ -347,7 +529,9 @@ def qualify(args):
         report['proposed_budget_results'] = {case['name']: case['p99_ns'] <= workload['proposed_tick_budget_ns'] for case in timing['cases'] if case['name'].endswith('.encounter')}
         report['artifacts'] = {str(path.relative_to(work)): {'sha256': digest(path), 'bytes': path.stat().st_size} for path in
             (build / 'benchmarks/scripted_game_qualification', build / 'benchmarks/scripted_game_allocations', build / 'scripted_game')}
-        report['release'] = release(work, source, cmake, build, manifest)
+        report['door'] = door_journey(work, source, copied_sdk, python, build / 'benchmarks/scripted_game_qualification')
+        apply_door_edit(source, report['door'], cmake, build)
+        report['release'] = release(work, source, cmake, build, manifest, report['door'])
         report['iteration'] = iteration(work, source, copied_sdk, python, build / 'benchmarks/scripted_game_qualification')
     atomic(evidence, json.dumps(report, sort_keys=True, indent=2) + '\n')
     atomic(output / 'current.json', json.dumps({'version': 1, 'run': work.name, 'evidence_sha256': digest(evidence)}) + '\n')

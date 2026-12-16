@@ -1,7 +1,8 @@
 # S7 reference performance and release acceptance
 
-Status: **in progress**. This first slice adds reproducible Linux x86_64 evidence
-for the installed-SDK scripted-game encounter. It does not complete the S7
+Status: **in progress**. This slice adds reproducible Linux x86_64 evidence
+for the installed-SDK scripted-game encounter and a reviewed door replay fixture
+for the two-to-three-interaction authoring task. It does not complete the S7
 production acceptance criteria in the [scripting architecture](scripting.md).
 [S5](behavior-s5.md) owns the authoring workflow; [S6](behavior-s6.md) owns safety
 and platform qualification. No runtime API, scheduler or additional language
@@ -95,9 +96,11 @@ which is executed again. A layout-only graph edit must reuse its cook key.
 
 The Release payload contains the statically dispatched GameHost player, a
 shipping-source acceptance executable, notices and runtime licenses. The latter
-executes the sample's actual `src/game.cpp`, sends two rising input events,
-checks the door effect and declared state, and restores that state into a new
-generation. The GameHost player independently proves headless startup.
+executes the sample's actual `src/game.cpp` against the
+[door replay fixture](#door-replay-fixture). Its expected threshold is test
+input: the project's own CTest passes `--threshold 2` for the saved build, and
+qualification packages the edited project and passes `--threshold 3` from the
+extracted payload. The GameHost player independently proves headless startup.
 
 Packaging strips native debug sections, checks all ELF dependencies against the
 existing closed Linux system-library policy, and audits **unstripped** executable
@@ -108,11 +111,71 @@ loader override variables are removed. This proves the declared system ABI plus
 payload is sufficient on the qualification machine. The paired cook retains its
 current S4 debug profile; this slice does not claim stripped Luau debug metadata.
 
+## Door replay fixture
+
+The authoring task is "make the door open on the third interaction", starting
+from the saved two-interaction build. The game invokes the structured sequence
+asset `0x100`; its `If` node `0000000000000030` governs the `DoorOpen` command.
+`examples/scripted-game/benchmarks/door_fixture.h` states the task's inputs and
+outcomes without reading that asset, its generated script or provider output:
+
+| Part | Contents |
+| --- | --- |
+| Host input | Per tick: `idle`, `press`, `hold`, `release` or `focus-loss`. A key held across a focus change stays suppressed until a genuine release and press, as Ludus::Input reports it. Only `press` is a fresh interaction. |
+| Journey | 14 reviewed ticks from no interactions and a closed door: presses at ticks 2, 5, 7, 10 and 14, a held tick after the third press, and a focus change while held. Each row lists the interaction count and the door commands for thresholds 2 and 3. Threshold 3 opens at tick 7 with exactly one command. |
+| Checkpoint | Saved after tick 6: two fresh interactions with the key released. A fresh generation restored from it must finish the journey exactly like uninterrupted play. |
+| Matrix | Every valid sequence of up to four events after the checkpoint, 120 in all, each in a freshly restored generation. Expected: interactions grow by fresh presses only, and the door command publishes once, on the press that reaches the threshold. The matrix runs only when the target reached the reviewed checkpoint state. |
+
+Two drivers replay the same fixture. `scripted_game_qualification --replay
+<package> <threshold>` loads a cooked candidate into an isolated provider, loads
+a fresh VM for every generation and never touches a running game.
+`scripted_game_release_verify --threshold <n>` drives the packaged game through
+its game API; each restore goes through the candidate, validate and commit path
+of a reload. Both print one JSON report:
+
+| Field | Meaning |
+| --- | --- |
+| `journey`, `restored` | `first_divergent_tick` (0 when matched) and, on a difference, the tick's `input` with `expected` and `observed` interactions, commands and door state. |
+| `matrix` | `seeded`, the number of `sequences` and `failures`, the `shortest` failing input and its first `divergence`. |
+| `passed` | All replays matched and the matrix ran. |
+
+The packaged report adds the SDK build `identity`, the embedded `package` key
+and the number of game `generations`. Exit status 7 means that the replay ran and
+differed from the fixture; other nonzero statuses are tool failures. The
+`scripted_game_door_replay` test replays the accepted build at threshold 2.
+
+Qualification checks each candidate before it replaces the qualified build:
+
+1. The accepted two-interaction cook against threshold 3 opens early, at tick 5,
+   and leaves the matrix unseeded.
+2. A strict-valid narrow rule (threshold 4) misses the third press at tick 7; the
+   shortest failing matrix input is a single `press`. The report links the rule
+   to its node and generated line through the candidate's cook source map.
+3. An invalid threshold (11) fails to cook, keeps the published pointer, and the
+   retained candidate replays with an unchanged report.
+4. The repaired rule (threshold 3) passes every replay. It is saved into the
+   qualified project, which rebuilds its Release players. The build must cook the
+   same package key that the replay checked before packaging and extracted-payload
+   execution.
+
+Evidence records each candidate's key, report and rule link under `door`, and
+the packaged replay under `release.executions`. These are automated checks of
+the task's mechanics, not observations of a human author.
+
+Thanks to Martin Monperrus's
+[Bootstrapping Coding Agents, author preprint §4.2](https://arxiv.org/html/2603.17399v1#S4.SS2)
+for writing complete observable behavior down before checking independent
+implementations, and to Porfirio et al.,
+[Authoring and Verifying Human-Robot Interactions, UIST 2018](https://pages.cs.wisc.edu/~aws/papers/uist18.pdf),
+for checking reachable interaction states against declared rules. Ludus applies
+both to one small, enumerated corpus.
+
 ## Remaining S7 acceptance
 
 Production completion needs a named game's CPU and iteration budgets; actual
 scheduler and waiting-task scale; GC pauses and heap peaks; representative human
-designer author/review/debug/edit evidence; and release qualification on each
+designer author/review/debug/edit evidence, including timed door-task trials that
+use the fixture above as their oracle; and release qualification on each
 selected physical device and platform. S6's unimplemented backend/device gates
 remain dependencies. Further language providers, JIT and VM worker pools still
 require measured game needs. The first reference report establishes the tool and

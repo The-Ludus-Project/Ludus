@@ -15,10 +15,12 @@
 #include <span>
 #include <string_view>
 
+#include "checkpoint_layout.h"
 #include "contract.h"
 #if !defined(LUDUS_GAME_STATIC_DISPATCH)
 #    include "debug_maps.h"
 #endif
+#include "door_input.h"
 #include "package.h"
 
 namespace
@@ -27,12 +29,10 @@ using namespace ludus::foundation;
 using namespace ludus::runtime::game_api;
 namespace behavior = ludus::runtime::behavior;
 namespace project = ludus::sample;
-/// Checkpoint body layout: tick, applied, previous actions and execution as
-/// little-endian uint64 values, then the encoded behavior state.
-constexpr usize CHECKPOINT_APPLIED_OFFSET = 8;
-constexpr usize CHECKPOINT_PREVIOUS_ACTIONS_OFFSET = 16;
-constexpr usize CHECKPOINT_EXECUTION_OFFSET = 24;
-constexpr usize CHECKPOINT_STATE_OFFSET = 32;
+using project::CHECKPOINT_APPLIED_OFFSET;
+using project::CHECKPOINT_EXECUTION_OFFSET;
+using project::CHECKPOINT_PREVIOUS_ACTIONS_OFFSET;
+using project::CHECKPOINT_STATE_OFFSET;
 #if !defined(LUDUS_GAME_STATIC_DISPATCH)
 /// Highest script line a breakpoint request may name.
 constexpr uint64 MAX_BREAKPOINT_LINE = 65536;
@@ -197,9 +197,10 @@ Status Update(GameInstance* instance, const FrameInput* input, RenderParams* out
         *out = {};
         return Status::ScriptPaused;
     }
-    const bool interact = (input->HeldActions & 4U) != 0 && (owner.PreviousActions & 4U) == 0;
+    const bool isFreshInteraction =
+        project::IsFreshInteraction(input->HeldActions, static_cast<uint32>(owner.PreviousActions));
     owner.PreviousActions = input->HeldActions;
-    if (interact && owner.Quiesced == false)
+    if (isFreshInteraction == true && owner.Quiesced == false)
     {
         behavior::Invocation call
         {
@@ -278,7 +279,7 @@ Status Size(GameInstance* instance, usize* out) noexcept
     {
         return Status::MigrationUnsupported;
     }
-    uint8 bytes[256] = {};
+    uint8 bytes[project::MAX_CHECKPOINT_BYTES] = {};
     usize written = 0;
     if (behavior::EncodeState(project::SCHEMA, AsOwner(instance)->State, bytes, written) == false)
     {

@@ -82,5 +82,61 @@ class EvidenceTests(unittest.TestCase):
                 with self.subTest(name=name), self.assertRaises(ValueError): qualify.profile(path)
 
 
+class DoorReplayTests(unittest.TestCase):
+    """Door replay reports must agree with their own divergences and with the fixture bounds."""
+
+    def setUp(self):
+        self.passed = {'threshold': 3, 'journey_ticks': 14, 'checkpoint_tick': 6, 'journey': {'first_divergent_tick': 0},
+                       'restored': {'first_divergent_tick': 0},
+                       'matrix': {'seeded': True, 'max_events': 4, 'sequences': 120, 'failures': 0, 'shortest': [],
+                                  'divergence': {'first_divergent_tick': 0}}, 'passed': True}
+        missed = {'first_divergent_tick': 7, 'input': 'press',
+                  'expected': {'interactions': 3, 'commands': 1, 'door_open': True},
+                  'observed': {'interactions': 3, 'commands': 0, 'door_open': False}}
+        self.narrow = copy.deepcopy(self.passed)
+        self.narrow.update({'journey': copy.deepcopy(missed), 'restored': copy.deepcopy(missed), 'passed': False})
+        self.narrow['matrix'].update({'failures': 90, 'shortest': ['press'], 'divergence': dict(missed, first_divergent_tick=1)})
+        self.manifest = {'source_revision': 'f' * 40}
+
+    def test_passed_and_diverged_reports_accepted(self):
+        qualify.door_report(self.passed, 3)
+        qualify.door_report(self.narrow, 3)
+        early = copy.deepcopy(self.passed)
+        opened = {'first_divergent_tick': 5, 'input': 'press', 'expected': {'interactions': 2, 'commands': 0, 'door_open': False},
+                  'observed': {'interactions': 2, 'commands': 1, 'door_open': True}}
+        early.update({'journey': opened, 'restored': copy.deepcopy(opened), 'passed': False})
+        early['matrix'].update({'seeded': False, 'sequences': 0})
+        qualify.door_report(early, 3)
+
+    def test_fabricated_verdicts_and_corpus_rejected(self):
+        variants = []
+        value = copy.deepcopy(self.narrow); value['passed'] = True; variants.append(value)
+        value = copy.deepcopy(self.passed); value['matrix']['sequences'] = 119; variants.append(value)
+        value = copy.deepcopy(self.passed); value['matrix']['seeded'] = False; variants.append(value)
+        value = copy.deepcopy(self.narrow); value['matrix']['shortest'] = []; variants.append(value)
+        value = copy.deepcopy(self.narrow); value['matrix']['shortest'] = ['release']; variants.append(value)
+        value = copy.deepcopy(self.narrow); value['journey']['observed'] = value['journey']['expected']; variants.append(value)
+        value = copy.deepcopy(self.narrow); value['journey']['input'] = 'jump'; variants.append(value)
+        value = copy.deepcopy(self.passed); value['journey_ticks'] = 13; variants.append(value)
+        value = copy.deepcopy(self.passed); value['extra'] = 1; variants.append(value)
+        for index, value in enumerate(variants):
+            with self.subTest(index=index), self.assertRaises(ValueError):
+                qualify.door_report(value, 3)
+        with self.assertRaises(ValueError):
+            qualify.door_report(self.passed, 2)
+
+    def test_provider_and_player_envelopes_checked(self):
+        provider = {'version': 1, 'asset': 256, 'report': self.passed, 'live_after_close': 0}
+        qualify.provider_replay(json.dumps(provider), 3)
+        for key, change in [('asset', 257), ('live_after_close', 64)]:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                qualify.provider_replay(json.dumps(dict(provider, **{key: change})), 3)
+        player = {'version': 1, 'identity': 'f' * 40 + '|Release', 'package': 'c' * 64, 'generations': 123, 'report': self.passed}
+        qualify.player_replay(json.dumps(player), 3, self.manifest, 'c' * 64)
+        for key, change in [('identity', 'e' * 40 + '|Release'), ('package', 'd' * 64), ('generations', 3)]:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                qualify.player_replay(json.dumps(dict(player, **{key: change})), 3, self.manifest, 'c' * 64)
+
+
 if __name__ == '__main__':
     unittest.main()
