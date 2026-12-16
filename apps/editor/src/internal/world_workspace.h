@@ -780,6 +780,10 @@ private:
     /// Hide or Show for the selected entities; its data is the visibility it applies.
     QAction* mToggleEntityVisibility;
     QAction* mDeleteEntities;
+    /// Frames the one selected entity in the viewport (F in the entity list, or a double-click on its row).
+    QAction* mFrameSelectedEntity;
+    /// Moves focus to the selected entity's name in the inspector (F2 in the entity list).
+    QAction* mRenameEntity;
     QPushButton* Apply_;
     QPushButton* Reset_;
     QPushButton* Recovery_;

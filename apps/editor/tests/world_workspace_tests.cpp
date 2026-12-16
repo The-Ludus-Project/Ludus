@@ -725,6 +725,22 @@ TEST_CASE("Double-clicking a World entity frames it from the viewport or hierarc
         QTest::mouseClick(entitiesOrNull->viewport(), Qt::LeftButton, Qt::NoModifier, rowPixel);
         tests::DoubleClick(entitiesOrNull->viewport(), Qt::LeftButton, Qt::NoModifier, rowPixel);
     }
+    SECTION("the hierarchy's Frame Selected button frames the selected row")
+    {
+        QAction* frameOrNull = workspace.findChild<QAction*>(QStringLiteral("worldFrameSelected"));
+        QToolButton* frameButtonOrNull = workspace.findChild<QToolButton*>(QStringLiteral("worldFrameSelectedButton"));
+        REQUIRE(frameOrNull != nullptr);
+        REQUIRE(frameButtonOrNull != nullptr);
+        entitiesOrNull->clearSelection();
+        QApplication::processEvents();
+        CHECK(frameOrNull->isEnabled() == false);
+        REQUIRE(entitiesOrNull->topLevelItemCount() == 1);
+        entitiesOrNull->topLevelItem(0)->setSelected(true);
+        QApplication::processEvents();
+        REQUIRE(frameOrNull->isEnabled() == true);
+        frameButtonOrNull->click();
+        QApplication::processEvents();
+    }
     CHECK(preview.GetFocusDistance() < distanceBefore);
     PreviewStartView view;
     REQUIRE(preview.TryDescribeStartView(view) == true);

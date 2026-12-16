@@ -1666,6 +1666,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_properties_layout_tests.cpp
         tests/world_property_transactions_tests.cpp
         tests/world_names_layout_tests.cpp
+        tests/world_hierarchy_tests.cpp
         tests/world_start_view_tests.cpp
         tests/viewport_debug_tests.cpp
         tests/tooltip_text_tests.cpp
