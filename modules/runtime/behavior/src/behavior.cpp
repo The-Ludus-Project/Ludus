@@ -1114,4 +1114,15 @@ usize LuauProvider::LiveBytes() const noexcept
 {
     return mImpl == nullptr ? 0 : mImpl->Vm.GetMemory().Live;
 }
+usize LuauProvider::PeakLiveBytes() const noexcept
+{
+    return mImpl == nullptr ? 0 : mImpl->Vm.GetMemory().Peak;
+}
+void LuauProvider::ResetPeakLiveBytes() noexcept
+{
+    if (mImpl != nullptr && mImpl->Busy == false)
+    {
+        mImpl->Vm.ResetPeak();
+    }
+}
 } // namespace ludus::runtime::behavior

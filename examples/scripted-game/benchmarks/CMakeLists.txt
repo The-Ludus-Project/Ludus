@@ -20,7 +20,7 @@ file(MAKE_DIRECTORY "${inputs}")
 foreach(name encounter.luau encounter.json)
     configure_file("${PROJECT_SOURCE_DIR}/behaviors/${name}" "${inputs}/${name}" COPYONLY)
 endforeach()
-foreach(name empty.luau scalar.luau operation.luau package.json)
+foreach(name empty.luau scalar.luau operation.luau transient.luau package.json)
     configure_file("${CMAKE_CURRENT_SOURCE_DIR}/${name}" "${inputs}/${name}" COPYONLY)
 endforeach()
 ludus_cook_behaviors(NAME qualification CONTRACT "${PROJECT_SOURCE_DIR}/behaviors/contract.json"

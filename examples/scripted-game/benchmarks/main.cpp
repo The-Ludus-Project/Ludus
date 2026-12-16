@@ -35,6 +35,8 @@ static_assert(ACTIVE >= 1 && TOTAL <= 4096);
 static_assert(LUDUS_S7_HEAP >= 65536 && LUDUS_S7_HEAP <= 64 * 1024 * 1024);
 static_assert(LUDUS_S7_SAFEPOINTS > 0);
 uint64 entityChecks = 0;
+/// Heap-peak fixture: no effects, short-lived VM allocations within each invocation.
+constexpr uint64 TRANSIENT_ASSET = 0x105;
 enum class Role : uint8
 {
     Empty,
@@ -56,6 +58,7 @@ constexpr Case CASES[] = {
     {"luau.scalar", Role::Scalar, 0x103, 1},
     {"native.operation", Role::Operation, 0, 1},
     {"luau.operation", Role::Operation, 0x104, 1},
+    {"luau.transient", Role::Empty, TRANSIENT_ASSET, 1},
     {"native.encounter", Role::Encounter, 0, ACTIVE},
     {"luau.encounter", Role::Encounter, 0x101, ACTIVE},
     {"graph.encounter", Role::Encounter, 0x100, ACTIVE},
@@ -204,7 +207,10 @@ bool Verify() noexcept
                                              : role == Role::Scalar    ? 0x103
                                              : role == Role::Operation ? 0x104
                                                                        : 0x101;
-                        for (const uint64 candidate : {asset, role == Role::Encounter ? uint64{0x100} : asset})
+                        const uint64 alternate = role == Role::Encounter ? uint64{0x100}
+                                                 : role == Role::Empty   ? TRANSIENT_ASSET
+                                                                         : asset;
+                        for (const uint64 candidate : {asset, alternate})
                         {
                             input.Asset = candidate;
                             behavior::Outcome actual;
@@ -494,13 +500,24 @@ bool Measure(const Case& item) noexcept
     commands = entityChecks = 0;
     uint64 timings[SAMPLES] = {};
     usize liveMaximum = provider.LiveBytes();
+    // VM-accounted bytes only: the high water inside each batch, separate from
+    // the between-batch samples. Process memory is not measured here.
+    usize batchPeakMaximum = liveMaximum;
+    uint32 batchesAboveBoundaries = 0;
+    uint32 ledgerCheckedBatches = 0;
     ludus::s7::BeginAllocations();
     for (uint32 i = 0; i < SAMPLES; ++i)
     {
+        const usize liveBefore = provider.LiveBytes();
+        provider.ResetPeakLiveBytes();
+        ludus::s7::ResetLedgerPeak();
+        const ludus::s7::Ledger ledgerBefore = ludus::s7::GetLedger();
         const uint64 begin = time::NowTicks();
-        const bool ok = Batch(item, provider, states, commands);
+        const bool isBatchComplete = Batch(item, provider, states, commands);
         const uint64 end = time::NowTicks();
-        if (ok == false || end < begin)
+        const usize peak = provider.PeakLiveBytes();
+        const ludus::s7::Ledger ledgerAfter = ludus::s7::GetLedger();
+        if (isBatchComplete == false || end < begin)
         {
             (void)ludus::s7::EndAllocations();
             delete[] states;
@@ -511,6 +528,27 @@ bool Measure(const Case& item) noexcept
         if (live > liveMaximum)
         {
             liveMaximum = live;
+        }
+        if (peak > batchPeakMaximum)
+        {
+            batchPeakMaximum = peak;
+        }
+        if (peak > liveBefore && peak > live)
+        {
+            ++batchesAboveBoundaries;
+        }
+        // The ledger charges the same bytes at the same boundary; only VM
+        // allocations happen inside a batch, so both high waters rise equally.
+        if constexpr (ludus::s7::HAS_LEDGER == true)
+        {
+            if (ledgerAfter.IsOverflowed == true || peak < liveBefore ||
+                ledgerAfter.PeakBytes - ledgerBefore.LiveBytes != peak - liveBefore)
+            {
+                (void)ludus::s7::EndAllocations();
+                delete[] states;
+                return false;
+            }
+            ++ledgerCheckedBatches;
         }
     }
     const auto allocations = ludus::s7::EndAllocations();
@@ -537,6 +575,7 @@ bool Measure(const Case& item) noexcept
                                     : item.Handler == Role::Encounter ? uint64{(SAMPLES + 98) / 100} * item.Ready
                                                                       : 0;
     if (commands != expectedCommands || (item.Asset == 0 && allocations.Requests != 0) ||
+        (item.Asset == TRANSIENT_ASSET && batchesAboveBoundaries == 0) ||
         (item.Ready == 0 && (allocations.Requests != 0 || entityChecks != 0)))
     {
         return false;
@@ -565,6 +604,12 @@ bool Measure(const Case& item) noexcept
     Number(allocations.RequestedBytes);
     Text(",\"boundary_live_max_bytes\":");
     Number(liveMaximum);
+    Text(",\"vm_batch_peak_max_bytes\":");
+    Number(batchPeakMaximum);
+    Text(",\"batches_above_boundaries\":");
+    Number(batchesAboveBoundaries);
+    Text(",\"ledger_checked_batches\":");
+    Number(ledgerCheckedBatches);
     Text(",\"samples_ns\":[");
     for (uint32 i = 0; i < SAMPLES; ++i)
     {

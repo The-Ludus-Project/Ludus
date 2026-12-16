@@ -132,6 +132,11 @@ public:
     {
         mContext.SafepointLimit = count;
     }
+    // Starts a new high-water interval at the current live bytes.
+    void ResetPeak() noexcept
+    {
+        mMemory.Peak = mMemory.Live;
+    }
 
 private:
     struct Execution

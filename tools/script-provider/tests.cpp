@@ -165,6 +165,29 @@ TEST_CASE("S4 native and Luau share copied state and ordered checked commands")
     REQUIRE(provider.Close() == Status::Completed);
     CHECK(provider.LiveBytes() == 0);
 }
+TEST_CASE("S7 peak live bytes cover an invocation and restart at the current live bytes")
+{
+    const Array<uint8> bytes = Package();
+    LuauProvider provider;
+    CHECK(provider.PeakLiveBytes() == 0);
+    provider.ResetPeakLiveBytes();
+    CHECK(provider.PeakLiveBytes() == 0);
+    REQUIRE(provider.Load(ludus::sample::SCHEMA, bytes) == Status::Completed);
+    CHECK(provider.PeakLiveBytes() >= provider.LiveBytes());
+    provider.ResetPeakLiveBytes();
+    const usize before = provider.LiveBytes();
+    CHECK(provider.PeakLiveBytes() == before);
+    Outcome outcome;
+    Diagnostic diagnostic;
+    REQUIRE(provider.Invoke(Input(), {nullptr, Alive}, outcome, diagnostic) == Status::Completed);
+    CHECK(provider.PeakLiveBytes() >= before);
+    CHECK(provider.PeakLiveBytes() >= provider.LiveBytes());
+    provider.ResetPeakLiveBytes();
+    CHECK(provider.PeakLiveBytes() == provider.LiveBytes());
+    REQUIRE(provider.Close() == Status::Completed);
+    CHECK(provider.LiveBytes() == 0);
+    CHECK(provider.PeakLiveBytes() == 0);
+}
 TEST_CASE("S4 rejected candidates retain active VM and immutable caller records")
 {
     auto bytes = Package();

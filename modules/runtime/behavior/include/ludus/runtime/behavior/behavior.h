@@ -298,6 +298,16 @@ public:
     /// Returns physical VM allocation bytes, including headers/retained capacity
     /// (zero when unloaded); excludes fixed owner metadata.
     [[nodiscard]] usize LiveBytes() const noexcept;
+    /// @brief Returns the active VM's live-byte high water since it was loaded or since ResetPeakLiveBytes.
+    ///
+    /// Uses the LiveBytes definition and includes the moment a reallocation holds both its old and new storage, so a
+    /// short-lived allocation freed before the call returns still counts. It is not cumulative allocation traffic or
+    /// process memory. A candidate VM staged by Load is not included until it becomes active.
+    /// @return Zero when unloaded.
+    [[nodiscard]] usize PeakLiveBytes() const noexcept;
+    /// @brief Starts a new high-water interval at the current LiveBytes; does nothing when unloaded.
+    /// @note Owner thread only, outside an invocation; a paused debug invocation keeps its bytes in LiveBytes.
+    void ResetPeakLiveBytes() noexcept;
 
 private:
     [[nodiscard]] Status FinishDebug(Diagnostic& diagnostic, Outcome& output) noexcept;
