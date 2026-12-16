@@ -1174,7 +1174,8 @@ void TransformGrid::AddRow(const TransformGridRow& row)
         cell->setObjectName(QStringLiteral("inspectorVectorPair:") + component.Name);
         QHBoxLayout* cellLayout = new QHBoxLayout(cell);
         cellLayout->setContentsMargins(0, 0, 0, 0);
-        cellLayout->setSpacing(0);
+        // The strip sits a little apart from its number, as a letter does.
+        cellLayout->setSpacing(GRID_CELL_SPACING);
         ScrubLabel* handle = new ScrubLabel(component.Name, *component.FieldOrNull, component.Settings, cell);
         handle->SetAxisTint(GetThemeQColour(GetAxisColour(axis)));
         handle->SetIsCompact(true);
@@ -1289,7 +1290,8 @@ int32 TransformGrid::getFieldMinimumWidth() const
 TransformGridArrangement TransformGrid::ComputeArrangement(int32 width) const
 {
     const int32 room = width;
-    const int32 cell = COMPACT_HANDLE_WIDTH + getFieldMinimumWidth();
+    // A compact cell holds the strip, the gap after it and the field.
+    const int32 cell = COMPACT_HANDLE_WIDTH + GRID_CELL_SPACING + getFieldMinimumWidth();
     const int32 fields =
         static_cast<int32>(GRID_AXIS_COUNT) * cell + static_cast<int32>(GRID_AXIS_COUNT - 1) * GRID_CELL_SPACING;
     const int32 titleColumn = getTitleColumnWidth();
@@ -1334,9 +1336,9 @@ int32 TransformGrid::arrange(TransformGridArrangement arrangement, int32 width, 
             for (qsizetype axis = 0; axis < mHeaders.size(); ++axis)
             {
                 // The letter sits over the number, past the strip.
-                mHeaders[axis]->setGeometry(getColumnLeft(axis) + COMPACT_HANDLE_WIDTH,
+                mHeaders[axis]->setGeometry(getColumnLeft(axis) + COMPACT_HANDLE_WIDTH + GRID_CELL_SPACING,
                                             y,
-                                            columnWidth - COMPACT_HANDLE_WIDTH,
+                                            columnWidth - COMPACT_HANDLE_WIDTH - GRID_CELL_SPACING,
                                             headerHeight);
             }
         }
@@ -1408,14 +1410,17 @@ void TransformGrid::place()
         for (ScrubLabel* handle : row.Handles)
         {
             handle->SetIsCompact(isStacked == false);
-            if (QBoxLayout* cellLayoutOrNull = qobject_cast<QBoxLayout*>(handle->parentWidget()->layout());
-                cellLayoutOrNull != nullptr)
-            {
-                cellLayoutOrNull->setSpacing(isStacked == true ? GRID_CELL_SPACING : 0);
-            }
         }
     }
     static_cast<void>(arrange(arrangement, width(), true));
+    // The form can give the grid the height of its size hint, which is the Columns height, even where the grid is
+    // narrower and shows titles above their rows or stacks each field. Holding the height the current width needs as
+    // the minimum keeps every row, Scale included, inside the grid.
+    const int32 neededHeight = arrange(arrangement, width(), false);
+    if (minimumHeight() != neededHeight)
+    {
+        setMinimumHeight(neededHeight);
+    }
     if (InspectorLabelColumn::FindOrNull(*this) != nullptr)
     {
         mFollowedLabelWidth = getTitleColumnWidth();
@@ -1435,7 +1440,7 @@ void TransformGrid::FollowLabelColumn()
 
 QSize TransformGrid::sizeHint() const
 {
-    const int32 cell = COMPACT_HANDLE_WIDTH + getFieldMinimumWidth();
+    const int32 cell = COMPACT_HANDLE_WIDTH + GRID_CELL_SPACING + getFieldMinimumWidth();
     const int32 fields =
         static_cast<int32>(GRID_AXIS_COUNT) * cell + static_cast<int32>(GRID_AXIS_COUNT - 1) * GRID_CELL_SPACING;
     const int32 width = getTitleColumnWidth() + design::SPACING_SMALL + fields;

@@ -1700,7 +1700,7 @@ TEST_CASE("Properties shows Transform as one grid, identifiers in Metadata, and 
     REQUIRE(workspace.SelectEntity(floor) == true);
     // The rebuilt rows show once the event loop runs.
     QTest::qWait(0);
-    for (const int32 width : {NARROW_DOCK_WIDTH, MEDIUM_DOCK_WIDTH, WIDE_DOCK_WIDTH})
+    for (const int32 width : {WORLD_PROPERTIES_MINIMUM_WIDTH, NARROW_DOCK_WIDTH, MEDIUM_DOCK_WIDTH, WIDE_DOCK_WIDTH})
     {
         INFO("Imported mesh, dock width " << width);
         WaitForDockWidth(dock, *panelOrNull, *scrollOrNull, width);
@@ -1749,9 +1749,27 @@ TEST_CASE("Properties shows Transform as one grid, identifiers in Metadata, and 
         const TransformGrid* gridOrNull = FindTransformGrid(dock, QStringLiteral("scene/position0"));
         REQUIRE(gridOrNull != nullptr);
         CHECK(gridOrNull->GetRowCount() == 3);
-        CHECK(gridOrNull->GetArrangement() != TransformGridArrangement::Stacked);
+        // At the narrowest dock width the grid may stack each field on its own line.
+        CHECK((width == WORLD_PROPERTIES_MINIMUM_WIDTH ||
+               gridOrNull->GetArrangement() != TransformGridArrangement::Stacked));
         CHECK((width < WIDE_DOCK_WIDTH || gridOrNull->GetArrangement() == TransformGridArrangement::Columns));
         CHECK(FindTransformGrid(dock, QStringLiteral("scene/scale2")) == gridOrNull);
+        // Every row, Scale included, stays inside the grid whichever arrangement the width gives it: the form must
+        // give the grid the height its arrangement needs, not the height of the Columns arrangement.
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+        QTest::qWait(LAYOUT_SETTLE_MILLISECONDS);
+        INFO("Grid " << Describe(*gridOrNull).toStdString() << " arrangement "
+                     << static_cast<int>(gridOrNull->GetArrangement()));
+        CHECK(gridOrNull->height() >= gridOrNull->heightForWidth(gridOrNull->width()));
+        for (const QWidget* child : gridOrNull->findChildren<QWidget*>())
+        {
+            if (child->isVisible() == true)
+            {
+                INFO("Child " << Describe(*child).toStdString());
+                CHECK(gridOrNull->rect().contains(QRect(child->mapTo(gridOrNull, QPoint(0, 0)), child->size())) ==
+                      true);
+            }
+        }
         if (captures.isEmpty() == false)
         {
             REQUIRE(scrollOrNull->widget()->grab().save(
