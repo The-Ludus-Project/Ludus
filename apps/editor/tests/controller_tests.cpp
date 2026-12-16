@@ -709,8 +709,8 @@ TEST_CASE("Debug is visible and optional setup is offered only after a Debug req
     QTemporaryDir dir;
     EditorController controller(MakeGameSessionTooling(dir));
     MainWindow window(&controller);
-    auto* action = window.findChild<QAction*>(QStringLiteral("buildDebugAction"));
-    auto* buildButton = window.findChild<QToolButton*>(QStringLiteral("gameBuildButton"));
+    QAction* action = window.findChild<QAction*>(QStringLiteral("buildDebugAction"));
+    QToolButton* buildButton = window.findChild<QToolButton*>(QStringLiteral("gameBuildButton"));
     REQUIRE(action != nullptr);
     REQUIRE(buildButton != nullptr);
     // Debug is one of the ways to build and start the game in the toolbar's Build split button.
