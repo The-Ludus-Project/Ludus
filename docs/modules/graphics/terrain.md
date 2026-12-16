@@ -229,7 +229,10 @@ The static patch palettes above still blend albedo only.
    both axes and a linear packed surface map. Leave the emission map empty.
 2. Set `CliffRepeatMetres` to the physical width of one texture tile.
    Zero keeps the ordinary UV path. Positive values replace both the UV
-   set and its transform for colour and surface sampling.
+   set and its transform for colour and surface sampling. In World, select
+   an imported mesh and enter **Cliff repeat (m)** under **Material**.
+   Apply and save. Each slot stores its own `cliff_repeat_metres` value.
+   Use the same width on all pages. Enter zero to restore UVs.
 3. Give adjacent pages the same World frame. When subtracting a displacement
    from render coordinates, add it to `CliffOriginWorld`. Reduce the accumulated
    displacement modulo the repeat in high precision before uploading it.
@@ -240,8 +243,86 @@ those weights and combines the three Whiteout normals in World space.
 This costs six texture samples in place of two. It leaves geometry,
 collision and mesh LOD unchanged. A reference scene requesting these
 materials returns `Unsupported`. Set the repeat to zero to use mesh UVs
-on both paths. World authoring and saved material assets do not yet expose
-this trial.
+on both paths. The setting travels with the saved World and the cooked
+[LUSCN v20 material](../../architecture/content-resources.md#typed-source-materials-luscn-v7).
+
+#### Repeat the Metal comparison
+
+Use an Apple silicon Mac with the pinned native and shader tools, the
+Development Editor tests and player, and a Release SDK built with
+`LUDUS_SLANG_COMPILER` set to the pinned `slangc` executable. The SDK
+needs that compiler at build time to include SDR presentation. The standalone
+consumer builds the player scene and raster renderer against the installed
+SDK. It also cooks the Lagazuoi heightfield and exports T2 vertices, normals
+and indices as four 30-cell pages and as one 60-cell page.
+
+From a prepared checkout, with the pinned CMake and Ninja on PATH, run
+
+```bash
+sdk="$PWD/out/install/macos-clang-release"
+dev=out/build/macos-clang-development
+cmake -S tests/sdk_consumer/cliff_world -B out/cliff-build -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PWD/out/cliff-package" \
+  -DCMAKE_PREFIX_PATH="$sdk;$PWD/out/conan/macos-clang-release" \
+  -DCMAKE_CXX_COMPILER="$PWD/out/host-tools/bin/clang++" \
+  -DCMAKE_OSX_SYSROOT="$PWD/out/host-tools/macos-sdk" -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
+  -DCMAKE_CXX_FLAGS="-stdlib=libc++ -nostdinc++ -isystem $PWD/out/host-tools/libcxx-include" \
+  -DLUDUS_SLANG_COMPILER="$PWD/out/shader-tools/slang/bin/slangc" \
+  -DLUDUS_SPIRV_CROSS="$PWD/out/shader-tools/spirv-cross/bin/spirv-cross"
+cmake --build out/cliff-build --target install
+python3 tests/sdk_consumer/cliff_world/verify.py \
+  "$dev/apps/editor/ludus_editor_tests" \
+  "$dev/apps/editor/ludus_editor.app/Contents/MacOS/ludus_first_person_player" \
+  out/cliff-package out/cliff-run
+```
+
+Choose a new output directory for each run. Keep the windows visible on
+one display. The Editor test saves and reopens each World, then prepares
+the Play snapshot. The player replays its first view with `--raster-trial`
+and writes the graph's sRGB output and GPU timings. The Release app reads
+a packaged copy of the snapshot. Compare the red left edge and blue top
+edge of the 8 m grid on the south face. The maps are 256 × 256 in both
+modes. Look for less vertical stretch, consistent directional relief and
+no new seams or abrupt changes as the view recedes. The automated checks
+allow one code per channel across page layouts and between builds.
+
+After ten warmup frames the driver records 100 frame durations and the
+individual raster operations, including presentation. It reports p95 for
+the entire GPU frame and for the per-frame sum of raster intervals. The
+60 Hz trial allows 16.67 ms per frame and at most 1 ms additional raster
+time. A budget miss keeps the projection experimental. Compare the saved
+images even when timing passes.
+
+#### Lagazuoi results
+
+**Keep Whiteout opt-in.** On an Apple M5 running macOS 26.6 (25G72)
+with Metal at 1280 × 960, the projected material reduced stretch on the
+7,200-triangle cliff. The grid cell containing (700, 480) measured 110 × 870
+pixels with XZ UVs and 110 × 110 with Whiteout. The directional bumps
+remained visible against the zero-strength control. The grazing views
+at 24, 48, 96 and 192 m of camera Z offset showed progressively finer
+detail without an obvious mip discontinuity. Repetition remained visible.
+There was no visible loss of relief to trigger the RNM comparison.
+
+Both modes matched their packaged Release captures exactly in all three
+runs. The maximum difference between four pages and one was one code.
+The [earlier Metal checks](https://github.com/The-Ludus-Project/Ludus/pull/3589)
+cover all six signed axes, the three-way blend, zero strength and a
+fractional origin rebase. This World trial keeps the origin fixed within
+each pair. Whiteout uses six material lookups per fragment versus two for UVs.
+
+Release GPU p95 times in milliseconds follow. The raster intervals can
+overlap on Metal, so their sum can exceed elapsed frame time.
+
+| Run | UV frame | Whiteout frame | UV raster sum | Whiteout raster sum | Added raster |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 4.372 | 4.625 | 5.157 | 5.402 | 0.245 |
+| 2 | 4.127 | 5.168 | 4.562 | 5.916 | 1.354 |
+| 3 | 4.320 | 4.960 | 4.950 | 5.780 | 0.830 |
+
+Every frame p95 met the 60 Hz target. Run 2 exceeded the additional
+raster allowance. Retain UVs by default and remeasure on the intended
+scene and device before enabling this on large surfaces.
 
 ## Limits and status
 
