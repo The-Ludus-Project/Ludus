@@ -10,3 +10,6 @@ include ready-to-open Worlds. See
 
 Import the [PureLight Rough Flower and SMS Figure 18 PBRT scenes](../../docs/development/benchmark-scenes.md#import-rough-flower-and-the-double-refractive-slab)
 directly from `specular_transport/`. Select `scene-v4.pbrt` in either folder. Keep the adjacent files together.
+
+For a twelve-bulb luminaire, import [Glass Chandelier](../../docs/development/benchmark-scenes.md#glass-chandelier-in-a-cornell-box)
+from `specular_transport/GlassChandelier/`. Choose `scene-v4.pbrt` for rough glass or `direct.pbrt` for the exposed bulbs.

@@ -159,5 +159,37 @@
         "output_sha256": "64f11bd04a4c7b69a9e8d8be6da777ec17ed9c89a42a84775277b03f7bfbce2c"
       }
     }
+  },
+  "GlassChandelier": {
+    "repository": "VElysianP/mitsuba_scenes",
+    "revision": "6665a094e38eb2ba46765ee7b0bde8e39ab728cd",
+    "directory": "glassChandelier_livingroom",
+    "files": {
+      "lum/metal_part.serialized": {
+        "output": "metal_part.ply",
+        "scale": 0.01,
+        "sha256": "30461f11e21c63342814da2575e7fdbd23d424a257361eabd4631e5f25086758",
+        "output_sha256": "c715c761ac16a47440f2a14846cb3d9352b3246668c1c11485efcab544808780"
+      },
+      "lum/external_metal_part.serialized": {
+        "output": "external_metal_part.ply",
+        "scale": 0.01,
+        "sha256": "9c469f97878c6aa318f762ecd831085353fb9379c112a58d6c55740bab6b25e2",
+        "output_sha256": "b8e201f0a83ed303ce92ba68f017efd8ab0dfb73b791457d05307712cd6358b9"
+      },
+      "lum/glass_part.serialized": {
+        "output": "glass_part.ply",
+        "scale": 0.01,
+        "sha256": "cbb56b17a9625c1e42d416858803dc238ccc1f2e5447c8f98ad258dcf2e7a151",
+        "output_sha256": "160095290c1b841b8b1cd12d00c832947319db6372640500bb601f49e4547a96"
+      },
+      "lum/emitters.obj": {
+        "output": "emitters.ply",
+        "scale": 0.01,
+        "sha256": "b17bf430dc260b17111db8505f7e299aa8cab182d914cd5bfc6afa6d8c6fc617",
+        "flip_winding": true,
+        "output_sha256": "5bce4cf13358666fd20f4f1157d59893aee8f9d6d468d30c969441a703c9242e"
+      }
+    }
   }
 }

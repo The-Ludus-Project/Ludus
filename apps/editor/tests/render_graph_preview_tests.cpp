@@ -4173,6 +4173,166 @@ TEST_CASE("The color picker edits an annotated shader color and Live Preview fol
     rhi::Shutdown();
 }
 
+// Exercise the complete import and presentation path on demand. The cook-only check cannot detect
+// extraction failures, and a retained or wireframe frame is not evidence of a drawable replacement.
+TEST_CASE("The Glass Chandelier illuminates the Cornell box in the World viewport and reference capture",
+          "[.glass-chandelier]")
+{
+    constexpr int32 TIMEOUT_MILLISECONDS = 1200000;
+    rhi::Shutdown();
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    const QDir root(QFileInfo(project.path()).canonicalFilePath());
+    const QDir original(QDir(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT))
+                            .filePath(QStringLiteral("tests/scenes/specular_transport/GlassChandelier")));
+    const QDir copy(root.filePath(QStringLiteral("chandelier")));
+    REQUIRE(QDir().mkpath(copy.path()) == true);
+    for (const QString& file : original.entryList(QDir::Files))
+    {
+        REQUIRE(QFile::copy(original.filePath(file), copy.filePath(file)) == true);
+    }
+    RendererWorkspace workspace({});
+    WorldWorkspace world;
+    world.UseProjectGraph(workspace);
+    workspace.SetPreviewSource(&world.GetRenderPreview());
+    QObject::connect(&world, &WorldWorkspace::RenderPreviewChanged, &workspace, [&]() {
+        workspace.SetPreviewSource(&world.GetRenderPreview());
+    });
+    workspace.EnableWorldRendering();
+    workspace.SetProject(root.path(), 1);
+    world.SetProject(root.path(), 1);
+    world.resize(1000, 700);
+    world.show();
+    REQUIRE(world.Create(root.filePath(QStringLiteral("chandelier.world.json"))) == true);
+    const bool hasGlass = GENERATE(false, true);
+    CAPTURE(hasGlass);
+    const QString entry = hasGlass == true ? QStringLiteral("scene-v4.pbrt") : QStringLiteral("direct.pbrt");
+    REQUIRE(world.ImportScene(copy.filePath(entry)) == true);
+    const auto waitFor = [&](const auto& isReady) {
+        QElapsedTimer timer;
+        timer.start();
+        while (isReady() == false && timer.elapsed() < TIMEOUT_MILLISECONDS)
+        {
+            QTest::qWait(1);
+            workspace.ServicePreview();
+        }
+        return isReady();
+    };
+    REQUIRE(waitFor([&]() { return world.CanSave() == true; }) == true);
+    world.ResumePreview();
+    RenderPreview& source = world.GetRenderPreview();
+    REQUIRE(waitFor([&]() { return source.Scene().Objects.size() == (hasGlass == true ? 8 : 7); }) == true);
+    RenderGraphPreview* previewOrNull = workspace.GetPreviewOrNull();
+    REQUIRE(previewOrNull != nullptr);
+    WorldGraphView* graphViewOrNull = world.findChild<WorldGraphView*>();
+    REQUIRE(graphViewOrNull != nullptr);
+    const bool hasFrame = waitFor([&]() {
+        return previewOrNull->GetPresentedRevision() != 0 && graphViewOrNull->GetImage().isNull() == false &&
+               source.IsBuiltInViewShown() == false && previewOrNull->HasPendingWork() == false;
+    });
+    INFO(previewOrNull->GetStatus().toStdString());
+    REQUIRE(hasFrame == true);
+    REQUIRE(previewOrNull->GetStatus().contains(QStringLiteral("CapacityExceeded")) == false);
+    QString output = qEnvironmentVariable("LUDUS_CHANDELIER_OUTPUT");
+    if (output.isEmpty() == false)
+    {
+        output += hasGlass == true ? QStringLiteral("-glass") : QStringLiteral("-direct");
+    }
+    const QImage frame = graphViewOrNull->GetImage();
+    // Opposing wall colours in the middle row distinguish lit receivers from a grid or a visible bulb alone.
+    const QColor left = frame.pixelColor(frame.width() / 8, frame.height() / 2);
+    const QColor right = frame.pixelColor(frame.width() * 7 / 8, frame.height() / 2);
+    CHECK(left.red() > left.green() * 2);
+    CHECK(right.green() > right.red());
+    if (output.isEmpty() == false)
+    {
+        REQUIRE(frame.save(output + QStringLiteral("-viewport.png")) == true);
+    }
+    const uint64 revision = previewOrNull->GetPresentedRevision();
+    world.resize(1100, 760);
+    REQUIRE(waitFor([&]() {
+                return previewOrNull->GetPresentedRevision() > revision &&
+                       graphViewOrNull->GetImage().size() != frame.size();
+            }) == true);
+
+    constexpr uint32 CAPTURE_WIDTH = 128;
+    constexpr uint32 CAPTURE_HEIGHT = 96;
+    const QSize extent(CAPTURE_WIDTH, CAPTURE_HEIGHT);
+    QString error;
+    renderer::ViewDescription view;
+    REQUIRE(source.DescribeView(CAPTURE_WIDTH, CAPTURE_HEIGHT, view, error) == true);
+    ViewportReferenceSettings settings;
+    settings.MaxDepth = 8;
+    settings.Samples = qEnvironmentVariableIsSet("LUDUS_CHANDELIER_LONG") == true ? 1024 : 64;
+    settings.LongSide = CAPTURE_WIDTH;
+    settings.Seed = 1;
+    if (qEnvironmentVariableIsSet("LUDUS_CHANDELIER_GPU") == true)
+    {
+        settings.Traversal = renderer::ReferenceTraversal::GpuCompute;
+    }
+    ViewportReferenceCapture capture;
+    const bool isStarted =
+        capture.Start(source.GetDevice(), source.GetSurface(), source.Scene(), view, extent, settings, error);
+    INFO(error.toStdString());
+    REQUIRE(isStarted == true);
+    QElapsedTimer timer;
+    timer.start();
+    while ((capture.GetPhase() == ViewportReferencePhase::Preparing ||
+            capture.GetPhase() == ViewportReferencePhase::Tracing) &&
+           timer.elapsed() < TIMEOUT_MILLISECONDS)
+    {
+        capture.Service(10000000);
+        QThread::msleep(1);
+    }
+    INFO(capture.GetError().toStdString());
+    REQUIRE(capture.GetPhase() == ViewportReferencePhase::Complete);
+    if (output.isEmpty() == false)
+    {
+        REQUIRE(capture.Save(output + QStringLiteral(".luhdr"), error) == true);
+    }
+    Array<renderer::ReferencePixel> pixels;
+    REQUIRE(capture.CopyPixels(pixels, error) == true);
+    REQUIRE(pixels.GetSize() == usize{CAPTURE_WIDTH} * CAPTURE_HEIGHT);
+    // Average wall patches over many paths. Bright pixels in the fixture cannot satisfy these checks.
+    math::Vector3 leftWall{};
+    math::Vector3 rightWall{};
+    float64 totalRed = 0;
+    for (usize i = 0; i < pixels.GetSize(); ++i)
+    {
+        const renderer::ReferencePixel& pixel = pixels[i];
+        REQUIRE(pixel.Samples == settings.Samples);
+        REQUIRE(math::IsFinite(pixel.Radiance) == true);
+        totalRed += static_cast<float64>(pixel.Radiance.X);
+        const usize x = i % CAPTURE_WIDTH;
+        const usize y = i / CAPTURE_WIDTH;
+        if (y >= 32 && y < 64)
+        {
+            if (x >= 14 && x < 23)
+            {
+                leftWall = leftWall + pixel.Radiance;
+            }
+            if (x >= 105 && x < 114)
+            {
+                rightWall = rightWall + pixel.Radiance;
+            }
+        }
+    }
+    const float64 meanRed = totalRed / static_cast<float64>(pixels.GetSize());
+    CAPTURE(meanRed, leftWall.X, leftWall.Y, rightWall.X, rightWall.Y);
+    CHECK(leftWall.X > 2 * leftWall.Y);
+    CHECK(rightWall.Y > rightWall.X);
+    // Broad linear-light smoke bounds around the independent Mitsuba runs. No pixel equality across BSDFs.
+    CHECK(meanRed == Catch::Approx(hasGlass == true ? 0.32 : 0.62).epsilon(0.45));
+    renderer::ReferenceCaptureInfo info;
+    REQUIRE(capture.GetInfo(info) == true);
+    CHECK(info.Traversal == settings.Traversal);
+    CHECK(info.MinimumSamples == settings.Samples);
+    capture.Release();
+    world.StopPreview();
+    workspace.SetPreviewSource(nullptr);
+    rhi::Shutdown();
+}
+
 #if defined(LUDUS_EDITOR_WORLD_DEMO)
 TEST_CASE("Selected project World edits reach the delegated graph viewport", "[editor][render-graph][world-graph]")
 {
