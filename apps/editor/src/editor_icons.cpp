@@ -106,6 +106,9 @@ constexpr IconDescriptor ICON_DESCRIPTORS[EDITOR_ICON_COUNT] = {
     {"camera", false},
     {"user", false},
     {"eye-off", false},
+    {"focus", false},
+    {"maximize-2", false},
+    {"minimize-2", false},
 };
 
 /// Cursor over SVG path data.

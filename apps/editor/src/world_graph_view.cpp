@@ -551,7 +551,7 @@ void WorldGraphView::refreshStatistics()
     mFullStatisticsText = FormatGraphViewportStatistics(mPreview.GetStatistics(), deviceStatistics, nowNanoseconds);
     mStatistics->SetStatisticsText(
         FormatCompactGraphViewportStatistics(mPreview.GetStatistics(), deviceStatistics, nowNanoseconds),
-        FormatGraphViewportStatisticsSummary(mPreview.GetStatistics(), nowNanoseconds));
+        FormatGraphViewportStatisticsSummary(mPreview.GetStatistics(), deviceStatistics, nowNanoseconds));
     mStatistics->raise();
     Q_EMIT StatisticsChanged();
 }

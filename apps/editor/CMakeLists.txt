@@ -224,7 +224,9 @@ set(editor_viewport_sources
     src/internal/viewport_pass_bars.h
     src/viewport_pass_bars.cpp
     src/internal/viewport_hud_text.h
+    src/internal/viewport_overlay_layout.h
     src/viewport_hud_text.cpp
+    src/viewport_overlay_layout.cpp
     src/internal/viewport_object_overlay.h
     src/internal/mesh_silhouette.h
     src/mesh_silhouette.cpp
@@ -1683,6 +1685,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/editor_style_platform_tests.cpp
         tests/theme_preference_tests.cpp
         tests/viewport_legibility_tests.cpp
+        tests/viewport_overlay_layout_tests.cpp
         tests/viewport_toolbar_layout_tests.cpp
         tests/editor_icons_tests.cpp
         tests/editor_visual_consistency_tests.cpp

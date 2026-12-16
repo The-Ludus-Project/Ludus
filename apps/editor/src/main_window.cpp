@@ -227,6 +227,7 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
         }
     });
     connect(Renderer_, &RendererWorkspace::FocusViewRequested, mFocusViewportAction, &QAction::toggle);
+    connect(World_, &WorldWorkspace::FocusViewportRequested, mFocusViewportAction, &QAction::toggle);
     connect(Renderer_, &RendererWorkspace::CodeViewportRequested, this, &MainWindow::showCodeAndViewport);
     connect(mErrorList, &ErrorList::EntryActivated, this, &MainWindow::activateErrorEntry);
     connect(Renderer_, &RendererWorkspace::UniformRepairRequested, this, [this]() {

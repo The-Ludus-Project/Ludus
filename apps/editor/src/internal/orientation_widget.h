@@ -1,6 +1,7 @@
 #pragma once
 
 #include "internal/editor_camera_controller.h"
+#include "internal/viewport_overlay_layout.h"
 
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/containers/static_array.hpp>
@@ -20,7 +21,7 @@ inline constexpr foundation::usize ORIENTATION_HANDLE_COUNT = 6;
 /// Side of the widget's square, in logical pixels.
 inline constexpr qreal ORIENTATION_WIDGET_SIZE_PIXEL = 88;
 /// Inset of the widget from the viewport's top-right corner, in logical pixels.
-inline constexpr qreal ORIENTATION_WIDGET_MARGIN_PIXEL = 8;
+inline constexpr qreal ORIENTATION_WIDGET_MARGIN_PIXEL = VIEWPORT_OVERLAY_MARGIN;
 
 /// One end of a world axis as the widget draws it. Coordinates are logical viewport pixels.
 struct OrientationHandle final

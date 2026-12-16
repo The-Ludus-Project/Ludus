@@ -68,6 +68,15 @@ QString FormatRow(const QString& label, const QString& value)
 {
     return label + VIEWPORT_STATISTICS_VALUE_SEPARATOR + value;
 }
+/// "GPU 94.40 ms" when the device has timed frames; otherwise the editor's own CPU time, which is always measured.
+QString FormatFrameTimeSummary(const ViewportStatistics& statistics)
+{
+    if (statistics.GpuState != ViewportGpuTimeState::Unavailable && statistics.GpuMilliseconds.GetCount() != 0)
+    {
+        return QStringLiteral("GPU %1 ms").arg(statistics.GpuMilliseconds.GetAverage(), 0, 'f', MILLISECOND_DECIMALS);
+    }
+    return QStringLiteral("CPU %1 ms").arg(statistics.CpuMilliseconds.GetAverage(), 0, 'f', MILLISECOND_DECIMALS);
+}
 QString FormatMilliseconds(const RollingAverage& average)
 {
     return average.GetCount() == 0 ? QStringLiteral("…")
@@ -402,11 +411,24 @@ QString FormatCompactGraphViewportStatistics(const GraphViewportStatistics& stat
 {
     return BuildGraphViewportStatistics(statistics, deviceStatistics, nowNanoseconds, FormatMilliseconds);
 }
-QString FormatGraphViewportStatisticsSummary(const GraphViewportStatistics& statistics, uint64 nowNanoseconds)
+QString FormatGraphViewportStatisticsSummary(const GraphViewportStatistics& statistics,
+                                             const ViewportStatistics& deviceStatistics,
+                                             uint64 nowNanoseconds)
 {
     const float64 framesPerSecond = statistics.GetFramesPerSecond(nowNanoseconds);
-    return framesPerSecond > 0 ? QStringLiteral("Stats · %1 fps").arg(framesPerSecond, 0, 'f', FPS_DECIMALS)
-                               : QStringLiteral("Stats · idle");
+    // The graph renders on change, so a rate of zero is idle; the frame time still says what the last frame cost.
+    const QString rate = framesPerSecond > 0 ? QStringLiteral("%1 fps").arg(framesPerSecond, 0, 'f', FPS_DECIMALS)
+                                             : QStringLiteral("idle");
+    if (deviceStatistics.GpuState != ViewportGpuTimeState::Unavailable &&
+        deviceStatistics.GpuMilliseconds.GetCount() != 0)
+    {
+        return QStringLiteral("GPU %1 ms · %2")
+            .arg(deviceStatistics.GpuMilliseconds.GetAverage(), 0, 'f', MILLISECOND_DECIMALS)
+            .arg(rate);
+    }
+    return QStringLiteral("CPU %1 ms · %2")
+        .arg(statistics.GetCpuMilliseconds().GetAverage(), 0, 'f', MILLISECOND_DECIMALS)
+        .arg(rate);
 }
 QString FormatViewportPassLines(const ViewportStatistics& statistics)
 {
@@ -503,7 +525,13 @@ QString FormatCompactViewportStatistics(const ViewportStatistics& statistics)
 }
 QString FormatViewportStatisticsSummary(const ViewportStatistics& statistics)
 {
-    return QStringLiteral("Stats · CPU ") + FormatMilliseconds(statistics.CpuMilliseconds);
+    // The editor's CPU time follows the GPU time when both are measured: the two numbers say which side is slow.
+    if (statistics.GpuState != ViewportGpuTimeState::Unavailable && statistics.GpuMilliseconds.GetCount() != 0)
+    {
+        return FormatFrameTimeSummary(statistics) + QStringLiteral(" · CPU ") +
+               FormatMilliseconds(statistics.CpuMilliseconds);
+    }
+    return FormatFrameTimeSummary(statistics);
 }
 bool IsViewportStatisticsOverlayCollapsed()
 {

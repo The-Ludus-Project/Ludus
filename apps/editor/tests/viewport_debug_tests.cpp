@@ -420,7 +420,8 @@ TEST_CASE("Compact statistics drop p95 and max, and the collapsed chip is one sh
     CHECK(compact.size() < full.size());
     const QString summary = FormatViewportStatisticsSummary(statistics);
     CHECK(summary.contains(QLatin1Char('\n')) == false);
-    CHECK(summary.startsWith(QStringLiteral("Stats · CPU ")) == true);
+    // The chip leads with the frame time that matters most, then the editor's own cost.
+    CHECK(summary == QStringLiteral("GPU 0.25 ms · CPU 2.00 ms"));
     SetViewportStatisticsOverlayCollapsed(false);
     const QString expanded = MakeStatisticsOverlayText(compact, summary);
     SetViewportStatisticsOverlayCollapsed(true);
@@ -437,7 +438,7 @@ TEST_CASE("The statistics overlay starts as a one-line chip until a person opens
     QSettings().remove(VIEWPORT_STATISTICS_COLLAPSED_SETTINGS_KEY);
     CHECK(IS_VIEWPORT_STATISTICS_COLLAPSED_BY_DEFAULT == true);
     CHECK(IsViewportStatisticsOverlayCollapsed() == true);
-    const QString summary = QStringLiteral("Stats · CPU 2.00 ms");
+    const QString summary = QStringLiteral("GPU 0.25 ms · CPU 2.00 ms");
     const QString compact = QStringLiteral("GPU: 0.25 ms\nEditor CPU per frame: 2.00 ms");
     CHECK(MakeStatisticsOverlayText(compact, summary) == QStringLiteral("▸ ") + summary);
     // Opening it is remembered, and so is closing it again.

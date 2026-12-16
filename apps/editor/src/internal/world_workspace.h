@@ -293,6 +293,9 @@ public:
     /// were in place when the chrome was hidden. Visibility each control derives from the
     /// document (import preview, Play, scene cancellation) is unaffected.
     void SetChromeVisible(bool isVisible);
+    /// Show the viewports' Maximize / Restore button in the state of the window's Focus Viewport: true while the
+    /// panels are hidden, so the button offers the way back. Called by the main window whenever the state changes.
+    void SetViewportFocused(bool isFocused);
     /// False while SetChromeVisible(false) is in effect.
     [[nodiscard]] bool IsChromeVisible() const noexcept
     {
@@ -341,6 +344,8 @@ public:
     /// @pre No scene operation is running.
     void SetEntropySource(const foundation::identity::EntropySource& entropy) noexcept;
 Q_SIGNALS:
+    /// A viewport's Maximize / Restore button was activated; the main window toggles Focus Viewport.
+    void FocusViewportRequested();
     void DocumentChanged();
     void BrowseSequencesRequested();
     void SequenceSaved(const QString& path);

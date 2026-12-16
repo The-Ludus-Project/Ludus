@@ -1344,6 +1344,7 @@ void MainWindow::setViewportFocused(bool isFocused)
     {
         return;
     }
+    World_->SetViewportFocused(isFocused);
     if (isFocused == true)
     {
         // Captured before anything is hidden, so leaving restores docks, tabs, sizes and toolbars.
