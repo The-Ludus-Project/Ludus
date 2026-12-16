@@ -321,6 +321,21 @@ class DeviceRunnerTests(unittest.TestCase):
         self.assertEqual(code, mobile_device_runner.EXIT_UNSUPPORTED)
         self.assertIn("app bundle", message)
 
+    def test_ios_app_bundle_needs_a_signing_profile(self):
+        environment = {mobile_device_runner.DEVICE_ENVIRONMENT_VARIABLE: "device"}
+        code, message = self.run_runner(["--platform", "ios", "--", "/out/test.app/test"], environment)
+        self.assertEqual(code, mobile_device_runner.EXIT_UNSUPPORTED)
+        self.assertIn(mobile_device_runner.SIGNING_PROFILE_ENVIRONMENT_VARIABLE, message)
+
+    def test_ios_exit_status_comes_from_the_launch_result(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "launch.json"
+            path.write_text(json.dumps({"result": {"terminationResult": {"exitCode": 3}}}))
+            self.assertEqual(mobile_device_runner.read_exit_status(path), 3)
+            path.write_text(json.dumps({"result": {"process": {}}}))
+            self.assertIsNone(mobile_device_runner.read_exit_status(path))
+            self.assertIsNone(mobile_device_runner.read_exit_status(Path(directory) / "missing.json"))
+
     def test_missing_adb_is_reported(self):
         environment = {mobile_device_runner.DEVICE_ENVIRONMENT_VARIABLE: "device", "PATH": ""}
         with patch.object(mobile_device_runner, "resolve_sdk", return_value=None):
