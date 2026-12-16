@@ -160,7 +160,7 @@ render passes and checks explicit results through the C API.
   presentation.
 - **Editor.** Open a room from the World demo and inspect it in the
   [World viewport](../../development/editor-workspace.md#world-renderer-and-camera-preview).
-  **Play saved World** builds and launches the game with the saved room. Hosted
+  **Play This World** builds and launches the game with the saved room. Hosted
   Play on Linux needs an X11 or Wayland display, `VK_KHR_external_memory_fd`, and a
   matching adapter and driver in both processes. If hosting is unavailable, the
   viewport explains why and offers **Play in a separate window**.

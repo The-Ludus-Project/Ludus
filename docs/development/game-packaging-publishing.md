@@ -455,7 +455,7 @@ out/host-tools/venv/bin/python -O tests/sdk_consumer/cooked_gltf/verify.py stand
 
 The Cocoa Editor journey creates a native game and configures its executable
 and `--level sign.world.json` Run Arguments. It imports the same source into
-World, changes X in Properties, saves, and uses **Play saved World** in a
+World, changes X in Properties, saves, and uses **Play This World** in a
 separate process. Its build-side adapter projects the saved static instance and
 publishes the scene through the existing SceneCook catalog. The package maps the
 saved scene ID to the assembled bundle and its exact runtime dependencies. The

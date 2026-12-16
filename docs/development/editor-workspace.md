@@ -762,9 +762,13 @@ entity to target it. Clicking a selected member of a group keeps the group
 selected, and clicking the background keeps the current selection. Right-drag
 still looks around, and holding the right button with the fly keys still moves
 the camera. Above the viewport, one row holds
-the World's path (hover for the full path) and its commands; **Restore
-Recovery**, **Cancel scene operation** and **Play saved World** appear only
-while they apply. The viewport's render controls share one row, and its
+the World's path (hover for the full path), the **World ▾** menu (**New World…**,
+**Open World…** and **Import scene…**), the **Viewport ▾** menu and the commands
+that apply now; **Restore Recovery**, **Cancel scene operation**, **Play This
+World** with its Play mode, **Import report** and **Sequencer** appear only while
+they apply. **Play This World** plays the open World from its saved file
+(asking to save unsaved edits); the main toolbar's **Play** plays the project's
+Starting World, and **Build and Launch** runs the built game outside the editor. The viewport's render controls share one row, and its
 navigation help is the **?** button's tooltip (click it to show it at once);
 the picture itself shows no tooltip. The keyboard context-menu key opens the World
 menu at the frame's top-left corner, not over the framed subject.
@@ -2281,7 +2285,7 @@ search, and **Balanced** searches farther along visible edges. The choice is
 saved with viewport navigation and defaults to **Fast**. To compare the modes
 on a native World, choose a [built-in debug view such as Debug:
 Albedo](render-graph-authoring.md#world-viewport-output-selector). **Final
-output** uses the active render graph's own passes. **Play saved World** uses
+output** uses the active render graph's own passes. **Play This World** uses
 the player's renderer settings.
 
 The editor owns a separate camera controller and publishes a validated C0
@@ -2705,9 +2709,9 @@ World; they do not expose another object hierarchy or authoring document.
 
 1. Create a project or open an existing project. Missing/stale SDK setup is
    reported by the normal project checks; explicit **Repair** owns setup changes.
-2. In **World**, choose **New World…** or **Open World…**, using a
+2. In **World**, choose **World ▾ → New World…** or **Open World…**, using a
    project-contained `.world.json` path, for example `scenes/main.world.json`.
-3. Choose **Import scene…** and select `scene-v4.pbrt` from the supplied
+3. Choose **World ▾ → Import scene…** and select `scene-v4.pbrt` from the supplied
    staircase2 reference directory. Import cooks assets into the project. The
    admitted instances join the current World's entity list in one undoable edit,
    and the viewport shows the scene from its own camera (its
@@ -3108,7 +3112,7 @@ previews and reference captures use the skin's metallic/roughness surface. See
 
 ### Make a slot an eye
 
-Use **Import scene…** with `tests/scenes/characters/open-eye-bust/open-eye-bust.gltf`
+Use **World ▾ → Import scene…** with `tests/scenes/characters/open-eye-bust/open-eye-bust.gltf`
 to import the lit [Open Eye Bust](../architecture/scene-source-format.md#character-bust).
 Use the **Front** view to frame the face. Select either **Eye left** or
 **Eye right** and choose **Make Eye** in **Material**. Repeat for the other
@@ -5837,7 +5841,7 @@ The sample player reads that exact World file. The World viewport renders a
 transient extraction of the applied World; it never saves a second scene
 document. Pending text never enters Save or recovery.
 
-For this adapter's **Play saved World**, configure Project settings to build
+For this adapter's **Play This World**, configure Project settings to build
 `ludus_world_demo` with `LUDUS_BUILD_WORLD_DEMO=ON`, and set run arguments to
 `--level` followed by the `.world.json` path (relative to the configured run working
 directory, or absolute). Save Project settings. The action saves the World, then
@@ -5846,7 +5850,7 @@ uses the existing supervised Build/Run workflow.
 A built-in-schema World can also use a configured game target on macOS. Set
 **Run Arguments** to `--level` followed by the saved World path, and choose
 **Separate window** if the game does its own offscreen rendering or presentation.
-**Play saved World** saves the World and launches that target when the path
+**Play This World** saves the World and launches that target when the path
 matches the open document. The game owns the adapter that consumes the saved data.
 The [cooked glTF qualification](game-packaging-publishing.md#qualify-delivery-of-an-imported-gltf-scene)
 exercises this path with a game that renders through Metal.
@@ -5866,11 +5870,11 @@ display and a Vulkan adapter with `VK_KHR_external_memory_fd`, and the game must
 render on the same adapter and driver as the editor. On Windows it needs the
 Qt Windows display plugin, Direct3D 12 and the same adapter as the editor.
 
-**Play mode.** The **Play mode** box next to **Play saved World** chooses **In
+**Play mode.** The **Play mode** box next to **Play This World** chooses **In
 viewport** (the default) or **In separate window**. The choice is an editor
 preference, saved for later sessions and never written to the project, and it
 applies to the next Play; a running game does not move. The box is shown only
-with **Play saved World**, for Worlds the World demo adapter can play. In
+with **Play This World**, for Worlds the World demo adapter can play. In
 separate-window mode the game is launched without the hosted-window variable
 and owns its window. The World viewport reports that its preview is paused
 during the game session. Where the viewport cannot

@@ -1,7 +1,7 @@
 // MainWindow project Play: the Play action of a project without a custom GameHost game starts the
 // project's saved Starting World with the built-in first-person player, and Set Up Play makes that
 // choice the first time. The saved choice is owned by play_start; Set Up Play by PlaySetupDialog;
-// the launch itself reuses the supervised PlayWorld job that Play saved World already uses.
+// the launch itself reuses the supervised PlayWorld job that Play This World already uses.
 // See docs/architecture/playable-world-workflow.md#set-up-play-for-a-project.
 
 #include "internal/builtin_world.h"
@@ -267,7 +267,7 @@ void MainWindow::playOpenWorld(PlayMode mode)
     if (spawns.isEmpty() == true)
     {
         QMessageBox::information(this,
-                                 QStringLiteral("Play saved World"),
+                                 QStringLiteral("Play This World"),
                                  world.Loaded() == true
                                      ? QStringLiteral("Add a First Person Player to this World, save it, then play.")
                                      : QStringLiteral("Open a saved World to play it."));

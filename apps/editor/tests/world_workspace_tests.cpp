@@ -104,6 +104,7 @@
 #include <QSplitter>
 #include <QStandardPaths>
 #include <QStatusBar>
+#include <QStringList>
 #include <QStringView>
 #include <QTabWidget>
 #include <QTableWidget>
@@ -786,9 +787,15 @@ TEST_CASE("World layout remains usable in a compact desktop window", "[editor][w
         const QRect secondRect(secondOrNull->mapTo(&view, QPoint(0, 0)), secondOrNull->size());
         return firstRect.top() < secondRect.bottom() && secondRect.top() < firstRect.bottom();
     };
-    CHECK(isSameRow("worldNew", "worldOpen") == true);
-    CHECK(isSameRow("worldNew", "worldImportScene") == true);
-    CHECK(isSameRow("worldNew", "worldPath") == true);
+    // New, Open and Import share the World menu on the breadcrumb's row instead of three buttons.
+    CHECK(isSameRow("worldFileMenu", "worldPath") == true);
+    for (const char* name : {"worldNew", "worldOpen", "worldImportScene"})
+    {
+        INFO(name);
+        const QWidget* commandOrNull = view.findChild<QWidget*>(QString::fromLatin1(name));
+        REQUIRE(commandOrNull != nullptr);
+        CHECK(commandOrNull->isHidden() == true);
+    }
     // Apply and Reset stay out of the way until there is an unapplied edit.
     const QWidget* footerOrNull = view.findChild<QWidget*>(QStringLiteral("worldCommitFooter"));
     REQUIRE(footerOrNull != nullptr);
@@ -842,10 +849,8 @@ TEST_CASE("World layout remains usable in a compact desktop window", "[editor][w
 
 TEST_CASE("World command row keeps every command label whole when the window narrows", "[editor][world][layout]")
 {
-    const QStringList commandNames{QStringLiteral("worldViewportMenu"),
-                                   QStringLiteral("worldNew"),
-                                   QStringLiteral("worldOpen"),
-                                   QStringLiteral("worldImportScene"),
+    const QStringList commandNames{QStringLiteral("worldFileMenu"),
+                                   QStringLiteral("worldViewportMenu"),
                                    QStringLiteral("worldPlay"),
                                    QStringLiteral("worldPlayMode"),
                                    QStringLiteral("worldImportReportToggle"),
@@ -940,6 +945,64 @@ TEST_CASE("World command row keeps every command label whole when the window nar
             CHECK(view.findChild<QWidget*>(QStringLiteral("worldPath"))->isVisible() == true);
         }
     }
+}
+
+TEST_CASE("The World menu gathers New, Open and Import and runs their commands", "[editor][world][layout]")
+{
+    QTemporaryDir dir;
+    const QString path = Fixture(dir);
+    WorldWorkspace view;
+    view.SetProject(dir.path(), 1);
+    REQUIRE(view.Open(path));
+    view.resize(1280, 640);
+    view.show();
+    QApplication::processEvents();
+    QToolButton* buttonOrNull = view.findChild<QToolButton*>(QStringLiteral("worldFileMenu"));
+    REQUIRE(buttonOrNull != nullptr);
+    CHECK(buttonOrNull->text() == QStringLiteral("World"));
+    CHECK(buttonOrNull->popupMode() == QToolButton::InstantPopup);
+    CHECK(buttonOrNull->toolTip().isEmpty() == false);
+    QMenu* menuOrNull = buttonOrNull->menu();
+    REQUIRE(menuOrNull != nullptr);
+    CHECK(menuOrNull->toolTipsVisible() == true);
+    QStringList labels;
+    for (const QAction* action : menuOrNull->actions())
+    {
+        labels.append(action->isSeparator() == true ? QStringLiteral("|") : action->text());
+        if (action->isSeparator() == false)
+        {
+            INFO(action->text().toStdString());
+            CHECK(action->toolTip() != action->text());
+        }
+    }
+    CHECK(labels == QStringList{QStringLiteral("New World…"),
+                                QStringLiteral("Open World…"),
+                                QStringLiteral("|"),
+                                QStringLiteral("Import scene…")});
+    // Each item presses the command it names, so the command keeps one implementation.
+    QPushButton* openOrNull = view.findChild<QPushButton*>(QStringLiteral("worldOpen"));
+    REQUIRE(openOrNull != nullptr);
+    // Count presses without opening the file dialog.
+    QObject::disconnect(openOrNull, &QPushButton::clicked, nullptr, nullptr);
+    const QSignalSpy opened(openOrNull, &QPushButton::clicked);
+    QAction* openActionOrNull = menuOrNull->findChild<QAction*>(QStringLiteral("worldOpenAction"));
+    REQUIRE(openActionOrNull != nullptr);
+    openActionOrNull->trigger();
+    CHECK(opened.size() == 1);
+    // An item is available exactly when its command is, checked as the menu opens.
+    QPushButton* importOrNull = view.findChild<QPushButton*>(QStringLiteral("worldImportScene"));
+    QAction* importActionOrNull = menuOrNull->findChild<QAction*>(QStringLiteral("worldImportSceneAction"));
+    REQUIRE(importOrNull != nullptr);
+    REQUIRE(importActionOrNull != nullptr);
+    Q_EMIT menuOrNull->aboutToShow();
+    CHECK(importActionOrNull->isEnabled() == importOrNull->isEnabled());
+    // Play This World names what it plays and how it differs from the main toolbar's Play.
+    const QPushButton* playOrNull = view.findChild<QPushButton*>(QStringLiteral("worldPlay"));
+    REQUIRE(playOrNull != nullptr);
+    CHECK(playOrNull->text() == QStringLiteral("Play This World"));
+    CHECK(playOrNull->icon().isNull() == false);
+    CHECK(playOrNull->toolTip().contains(QStringLiteral("saved file")) == true);
+    CHECK(playOrNull->toolTip().contains(QStringLiteral("Starting World")) == true);
 }
 
 TEST_CASE("World viewport keeps its size while Cancel scene operation comes and goes", "[editor][world][layout]")

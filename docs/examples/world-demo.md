@@ -80,7 +80,7 @@ If the player stays centered but the whole image holds, compare frame-start and
 EndFrame-return intervals with `--frames N --pacing-report`. EndFrame-return
 time measures the CPU boundary and can differ from when an image appears on
 screen. The Editor's Timing panel measures the separate live-reload game host.
-For this demo launched via **Play saved World**, use the player's own report.
+For this demo launched via **Play This World**, use the player's own report.
 [Huw Bowles, Jitternator debugging experiments](https://github.com/huwb/jitternator/blob/8830f3734d4bf8ff97b27132fbd8ef5c251b1232/README.md#debugging-experiments--tests).
 
 For the browser, prepare `./init.sh --cli web-emscripten-development --preset-only`,
@@ -919,7 +919,7 @@ completion buffers are outside that residency measurement.
 
 ### Record GPU passes from the Editor
 
-When the Editor plays the game in its World viewport (**Play saved World** with
+When the Editor plays the game in its World viewport (**Play This World** with
 **Play mode** set to **In viewport**), the game runs in a hosted window. Only then does it
 create its device with GPU timing and attach a `rhi::HostedGpuRecorder` that
 reports as `ludus_world_demo`. Recording **GPU** in the

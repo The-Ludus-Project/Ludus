@@ -331,7 +331,7 @@ TEST_CASE("The World breadcrumb keeps its name and a readable minimum when the h
     WaitForWorld(*workspaceOrNull);
     const ElidedLabel* labelOrNull = workspaceOrNull->findChild<ElidedLabel*>(QStringLiteral("worldPath"));
     REQUIRE(labelOrNull != nullptr);
-    const QWidget* newOrNull = workspaceOrNull->findChild<QWidget*>(QStringLiteral("worldNew"));
+    const QWidget* newOrNull = workspaceOrNull->findChild<QWidget*>(QStringLiteral("worldFileMenu"));
     REQUIRE(newOrNull != nullptr);
     const QString whole = labelOrNull->text();
     CHECK(whole.endsWith(QStringLiteral("authoring › opening")) == true);
