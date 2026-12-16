@@ -1096,6 +1096,8 @@ target_link_libraries(ludus_editor_application
         # Scene source apertures import as editable World aperture entities.
         Ludus::SceneSource
         Ludus::ContentTerrain
+        # The Terrain panel states the cooked revision's cost against the landscape budget table.
+        Ludus::WorldBudget
         # A World's authored climate is validated and cooked by the engine cooker, and the Environment tool
         # previews it with the weather runtime.
         Ludus::ContentWeather
