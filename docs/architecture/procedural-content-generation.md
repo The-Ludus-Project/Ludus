@@ -192,6 +192,36 @@ fields declare which sign means solid. A density function is not automatically
 a signed distance function; distance-based collision or sphere tracing needs a
 separately qualified metric or conservative bound.
 
+A field composed from authored primitives, such as a passage graph swept into
+a cave field ([#2603](https://github.com/The-Ludus-Project/Ludus/issues/2603)),
+declares how far each operator can move the zero set. Culling primitives per
+cell is valid only under that declaration. A smooth union or subtraction must
+equal the hard operation beyond its blend radius `r`, as
+`min(a, b) - max(r - abs(a - b), 0)^2 / (4 r)` does. Each primitive's bounds
+widen by the blend radius of every later operator that can reach it. Compute
+cell bounds with FoundationMath's outward-rounded
+[interval enclosures](../modules/foundation/math.md#outward-rounded-enclosures).
+Two requirements belong to the evaluator's acceptance and are not quality settings:
+
+- valid samples within the band the surface extractor reads on each side of
+  the zero set;
+- seamless results across cell splits.
+
+Report the operators evaluated per cell as a diagnostic.
+The accepted result remains an ordinary static mesh product.
+
+Thanks to **Alex Evans** (Media Molecule), *Learning from Failure: A Survey
+of Promising, Unconventional and Mostly Abandoned Renderers for "Dreams PS4", a
+Geometrically Dense, Painterly UGC Game*, SIGGRAPH 2015 Advances in Real-Time
+Rendering, slides 7–38. The talk describes an ordered list of add, subtract and
+colour edits. Its bounded soft blend is credited to Dave Smith. Cells are refined
+4×4×4 at a time with per-cell edit lists, interval arithmetic and max-norm bounds.
+Meshing back ends needed one to one and a half voxels of valid data around the
+surface. Ludus adopts the bounded blend, widened culling and per-cell diagnostics
+for offline field cooks. It does not adopt runtime evaluation or the talk's
+point-splat renderer.
+[Slides](https://advances.realtimerendering.com/s2015/mmalex_siggraph2015_hires_final.pdf)
+
 Mesh products carry indexed geometry, material slots, validated bounds and
 source-part correspondence. Collision, navigation, rig, cloth and LOD products
 have their own schemas and dependency versions. A mesh's existence does not prove
