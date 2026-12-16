@@ -230,6 +230,186 @@ QT_QPA_PLATFORM=cocoa LUDUS_RELEASE_TEST_SDK=/absolute/path/to/release-sdk \
   out/build/macos-clang-development/apps/editor/ludus_editor_tests '[.macos-world-release-journey]'
 ```
 
+## Play on Device
+
+**Proposed.** A rendering developer has a World framed in the Mac Editor and
+wants to walk into a meeting with just an iPad. In the Play menu, choose
+**Play on Device**, select the connected iPad and check the World, camera,
+graph and mode shown in the summary. After setup, one action repeats the
+deployment to that target. Wait for **Ready to unplug**. The app opens at
+that view, accepts touch navigation and offers **Reset View**. Disconnect
+the cable, close the Editor and reopen the app from the Home Screen offline.
+The iPad renders each frame with its own GPU.
+
+This action takes the **current viewport** as its starting point. Ordinary
+[project Play](#set-up-play-for-a-project) uses the Starting World, a player
+spawn and Engine Raster. [Release](#hand-the-app-to-someone) packages a saved
+start for distribution. A device demo needs neither a spawn nor a change to
+either workflow. Leave `ludus.start.json`, authored files and undo history
+alone. Keep device selection and signing choices local to the developer.
+
+### What travels with the demo
+
+Freeze one immutable revision when the author starts the job. Show its identity
+throughout preparation, installation and launch. Later edits belong to the
+next run. The Editor and CLI share one job. For reproducibility the CLI takes
+an explicit snapshot and target, with no dependency on open Editor windows.
+
+| Owner | Contract |
+| --- | --- |
+| World viewport | Capture the applied World, including unsaved applied edits, resolved asset revisions, lights, environment and initial time. Record the camera pose, lens, projection and aspect policy. Preserve framing at launch by fitting the captured aspect inside the drawable. Map touch through that same rectangle. Exclude editor overlays. |
+| Render graph authoring | Identify the graph generation actually presented with that World, its mode or configuration, exposed settings, shader sources and transitive imports by revision. Retain those inputs for the cook. A draft or a newer file on disk cannot stand in for a running program. |
+| Preparation | Reuse [World preparation](#prepare-a-first-person-world-snapshot) for extraction and dependency checks. Give the demo its own camera start and graph binding. The current first-person preparation path requires a spawn and Engine Raster. Keep its existing readers compatible. |
+| Offline tools | Use the [graph and shader build](render-graph-authoring.md#deterministic-shader-and-graph-build) for the target GPU profile. Stage the lowered graph, pipeline recipes, target shader artifacts and reachable cooked assets with the player. Compile for iPadOS even when the host also uses Metal. |
+| Mobile player | Validate the package, load the World and instantiate the graph through Renderer and RHI. Allocate fresh device resources and temporal history. Own the camera, frame loop, touch and presentation through the [mobile lifecycle](mobile-application-lifecycle.md) and [touch contract](touch-input.md). |
+
+If a World edit is still preparing or a graph build failed while the viewport
+retained its previous image, show the mismatch in the device panel. Wait for
+a matching ready frame or offer **Build & Preview** and **Cancel**. Require
+the author to resolve unapplied edits before starting. Never combine new
+source with old shader artifacts. Keep the last drawable desktop view during
+preparation and on failure.
+
+A versioned manifest binds the World and camera, graph inputs, selected
+output, settings, target profile, required capabilities, player and tool
+versions, and sizes and digests of every payload. Derive the demo identity
+from that manifest. Check schema versions, bounded sizes, dependencies and
+hashes before publishing the staged package and again on device before use.
+The player needs no project directory, compiler, desktop cache or network.
+Use a signed development app containing the full package for the first
+delivery. Rebuild and redeploy to change the algorithm.
+
+Start with one project-owned raster graph whose shader visibly differs from
+the engine default. Check the requested passes, formats, resource limits and
+features against the target before install and the actual adapter at launch.
+If a pass cannot run, identify the pass and missing capability and link to
+its source. Offer a compatible mode for explicit selection or a different
+device. Never silently change modes, substitute a renderer, drop a required
+World component or display a saved image. Ray tracing and other techniques
+need their own evidence before admission.
+
+### From connected launch to offline use
+
+1. **Select and check.** List reachable devices and their readiness using
+   the mobile probes. Recheck the chosen identity before install. Never pick
+   a different connected device on disconnect. Check the SDK, shader tools,
+   pairing and development signing without mutating the project. Link failed
+   checks to setup or the specific action needed on the device.
+2. **Prepare and install.** Run the cook off the UI thread. Use a dedicated
+   demo bundle ID and sign a staged app for development. Keep signing
+   material out of the package inputs and logs. The Apple adapter uses
+   Xcode device tools. The Android adapter uses a development APK and ADB.
+   Keep the last verified build available for reinstall.
+3. **Launch and verify.** Report install, process launch and first presentation
+   separately. Correlate the player's first presented frame with this launch
+   and manifest identity. A stale log, successful install or running process
+   cannot establish readiness. Surface the failing stage and repair in the
+   device panel. Show a local diagnostic if the player cannot start offline.
+4. **Disconnect.** After verification, the player has no dependency on a
+   debugger or host session. Closing the Editor leaves the app installed.
+   Restart restores the captured view. Rotation and resume recreate the
+   drawable as needed. Show development signing validity and when the author
+   must reconnect to sign and install again.
+
+Cancellation before install discards staging. After installation starts,
+a lost connection or timeout can leave the installed revision unknown.
+Report that uncertainty, recheck on reconnect and offer **Retry** or
+**Reinstall Previous Demo** with valid signing. Never uninstall automatically
+or promise rollback after the operating system has replaced the app.
+
+The Apple transport is implemented by the shared
+[deployment job](../development/mobile-support-plan.md#deploy-to-a-selected-device):
+explicit selection, development signing, install, launch and first-frame
+correlation, with **Reinstall Previous Demo** as `mobile-deploy reinstall`.
+The Editor action and the graph player are still proposed.
+
+### Prepare a device demo package
+
+The shared preparation job from
+[#3610](https://github.com/The-Ludus-Project/Ludus/issues/3610) cooks the
+demo without a device. The Editor freezes its inputs into a request
+directory and builds the same command line as the CLI. The Editor action in
+[#3613](https://github.com/The-Ludus-Project/Ludus/issues/3613) runs it.
+From a checkout with prepared tools, on a Mac with Xcode and its iOS
+platform:
+
+```sh
+./scripts/ludus device prepare /path/to/project /path/to/demo \
+    --world authoring/room.world.json --camera camera.json \
+    --graph renderer/main.lushader.json --configuration Default \
+    --target ipados-metal --editor /path/to/ludus_editor
+./scripts/ludus device verify /path/to/demo
+```
+
+`camera.json` holds the view as `{"eye": [x, y, z], "target": [x, y, z],
+"up": [x, y, z], "fov": radians, "width": pixels, "height": pixels}`. The
+width and height are the captured drawable. The device fits that aspect
+inside its own drawable. Without `--helper` and `--compiler`, the job uses
+the shader tools of the project's selected SDK, as **Build & Preview**
+does. The Editor adds two inputs. `--applied-world` is the frozen World
+document with its applied but unsaved edits. `--presented-generation` is
+the graph generation in the viewport.
+
+The job runs these steps and changes no project file. It leaves the Starting
+World, `ludus.start.json` and Release settings alone.
+
+1. `ludus_editor --capture-device-world` extracts the applied World and runs
+   SceneCook, as the cooked scene export does, with the captured camera as its
+   start view. It needs no First Person Player and selects no renderer. A World
+   of authored entities alone is accepted.
+2. The RG1 build compiles the saved graph sources for the `metal` profile.
+   The RG3 cook lowers the selected configuration. Graph settings are
+   manifest values, so a changed setting rebuilds the affected stages.
+3. The job admits only operations the target can run. Each Metal stage is
+   compiled with `xcrun -sdk iphoneos metal -std=ios-metal2.3
+   -mios-version-min=17.0` and `metallib`. The flags match the language
+   version of the Metal RHI.
+4. The job verifies the staged package, publishes it and updates the pointer.
+
+| Package file | Contents |
+| --- | --- |
+| `demo.json` | Format `LudusDeviceDemo` version 1: target, World path and document digests (applied and saved), camera, graph manifest, root graph, configuration, generation, settings, passes, source digests, shader entries with MSL and library digests, tool identities and every payload with its size and SHA-256 |
+| `world/scene.luscn` | The cooked World seen from the captured camera |
+| `graph/runtime.lurgrt` | The RG3 runtime generation of the configuration |
+| `shaders/<key>.metallib` | iPadOS Metal library of each distinct stage |
+
+The demo identity is the SHA-256 of `demo.json`. The output directory holds
+`generations/<identity>/` and `current.json`, which is written last. It names
+the current generation and the previous good one. Older generations are
+removed after publication. The job reuses the graph build cache in
+`graph-build/`. A copied or renamed generation stays valid on its own:
+`device verify` checks the manifest, the full file inventory and every
+digest without project files, caches or tools.
+
+The job rejects these inputs and keeps the published generation:
+
+- An unsupported operation is rejected with its node and repair. The first
+  target admits raster vertex and fragment stages only. Ray tracing, compute
+  and Upscale passes need their own device evidence. A manifest without the
+  `metal` profile is also rejected. The job never substitutes Engine Raster or
+  another graph.
+- Saved graph sources that differ from `--presented-generation` are stale.
+  So are sources that change during the build, and a saved World that changes
+  during preparation without `--applied-world`.
+- A missing World, manifest, include or asset, or a corrupt camera, manifest or
+  capture, fails with the source to repair.
+- Cancellation discards the staging directory. A directory left by a killed
+  job is removed on the next run.
+
+The package does not yet record pixel formats, resource budgets or device
+features beyond the stage kinds. The player in
+[#3612](https://github.com/The-Ludus-Project/Ludus/issues/3612) checks them
+against the adapter at launch. Deployment
+([#3611](https://github.com/The-Ludus-Project/Ludus/issues/3611)) and the
+Editor action consume the published generation. `scripts/python/test_render_graph_device_package.py`
+covers these rules. With `LUDUS_DEVICE_EDITOR`, `LUDUS_RG1_HELPER` and
+`LUDUS_RG1_SLANG` set on a Mac, it also prepares the First-Play fixture World
+with real tools.
+
+The [mobile delivery plan](../development/mobile-support-plan.md#play-on-device-backlog)
+tracks physical acceptance. Live viewport streaming, remote debugger control,
+incremental updates and store publication are separate work.
+
 ## Architecture and ownership
 
 ```mermaid

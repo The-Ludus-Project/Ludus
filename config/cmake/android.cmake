@@ -83,13 +83,24 @@ execute_process(
     COMMAND_ERROR_IS_FATAL ANY
     OUTPUT_VARIABLE ludus_android_builtins
     OUTPUT_STRIP_TRAILING_WHITESPACE)
-set(ludus_android_libcxx "${ludus_ndk_sysroot}/usr/lib/aarch64-linux-android/libc++_static.a")
+# The API-specific NDK linker script selects both libc++_static and libc++abi.
+# With -nodefaultlibs the driver also omits the unwinder needed by that archive.
+set(ludus_android_libcxx "${ludus_ndk_sysroot}/usr/lib/aarch64-linux-android/${LUDUS_ANDROID_API}/libc++.a")
+execute_process(
+    COMMAND "${ludus_ndk_llvm}/bin/${ludus_android_triple}-clang++" --print-file-name=libunwind.a
+    COMMAND_ERROR_IS_FATAL ANY
+    OUTPUT_VARIABLE ludus_android_unwind
+    OUTPUT_STRIP_TRAILING_WHITESPACE)
 set(CMAKE_CXX_FLAGS_INIT "-nostdinc++ -isystem \"${ludus_ndk_sysroot}/usr/include/c++/v1\"")
 set(ludus_android_link_flags "-nodefaultlibs --ld-path=\"${ludus_android_lld}\" -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384")
 set(CMAKE_SHARED_LINKER_FLAGS_INIT "${ludus_android_link_flags}")
 set(CMAKE_EXE_LINKER_FLAGS_INIT "${ludus_android_link_flags}")
 set(CMAKE_C_STANDARD_LIBRARIES_INIT "\"${ludus_android_builtins}\" -lc -lm -ldl -llog")
-set(CMAKE_CXX_STANDARD_LIBRARIES_INIT "\"${ludus_android_libcxx}\" ${CMAKE_C_STANDARD_LIBRARIES_INIT}")
+# Older caches omitted the ABI library. Refresh only that toolchain-owned default.
+if(CMAKE_CXX_STANDARD_LIBRARIES STREQUAL "\"${ludus_ndk_sysroot}/usr/lib/aarch64-linux-android/libc++_static.a\" ${CMAKE_C_STANDARD_LIBRARIES_INIT}")
+    unset(CMAKE_CXX_STANDARD_LIBRARIES CACHE)
+endif()
+set(CMAKE_CXX_STANDARD_LIBRARIES_INIT "\"${ludus_android_libcxx}\" \"${ludus_android_unwind}\" ${CMAKE_C_STANDARD_LIBRARIES_INIT}")
 
 if(LUDUS_ANDROID_EMULATOR)
     set(ludus_runner_platform android-emulator)

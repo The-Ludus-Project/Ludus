@@ -3,6 +3,13 @@
 #include "math.slang"
 #include "renderer_atmosphere_layout.h"
 
+#if defined(LUDUS_ATMOSPHERE_SURFACE) && LUDUS_ATMOSPHERE_SURFACE != 0
+#    include "raster_bindings.slang"
+#    define LUDUS_FILTER_ATMOSPHERE_TABLES 1
+LUDUS_SHADER_BINDING(LUDUS_ATMOSPHERE_DEFERRED_SAMPLER_SLOT)
+SamplerState colorSampler : register(LUDUS_SHADER_REGISTER_TOKEN(s, LUDUS_ATMOSPHERE_DEFERRED_SAMPLER_SLOT));
+#endif
+
 // Thanks to Sébastien Hillaire, A Scalable and Production Ready Sky and
 // Atmosphere Rendering Technique, CGF 2020, §§4–5, doi:10.1111/cgf.14050.
 // The Earth inputs follow SetupEarthAtmosphere in the accompanying sample.
@@ -123,6 +130,15 @@ float2 ComputeTransmittanceCoordinates(float height, float zenithCosine)
 float3 SampleAtmosphereRegion(Texture2D<float4> table, in float2 coordinates, in int2 sizePixel, int offsetPixel)
 {
     float2 positionPixel = saturate(coordinates) * float2(sizePixel - 1);
+#ifdef LUDUS_FILTER_ATMOSPHERE_TABLES
+    // Map the closed region to texel centres before normalizing by the full allocation. This keeps the
+    // two sides of the horizon separate and excludes the cloud atlas below the transmittance table.
+    uint width;
+    uint height;
+    table.GetDimensions(width, height);
+    float2 uv = (positionPixel + float2(0, offsetPixel) + 0.5) / float2(width, height);
+    return table.SampleLevel(colorSampler, uv, 0).rgb;
+#else
     int2 lowerPixel = int2(positionPixel);
     int2 upperPixel = min(lowerPixel + 1, sizePixel - 1);
     float2 fraction = frac(positionPixel);
@@ -133,6 +149,7 @@ float3 SampleAtmosphereRegion(Texture2D<float4> table, in float2 coordinates, in
     float3 bottom =
         lerp(table.Load(int3(lowerPixel.x, upperPixel.y, 0)).rgb, table.Load(int3(upperPixel, 0)).rgb, fraction.x);
     return lerp(top, bottom, fraction.y);
+#endif
 }
 
 float3 SampleTransmittance(Texture2D<float4> table, float height, float zenithCosine)

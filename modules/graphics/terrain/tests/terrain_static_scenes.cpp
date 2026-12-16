@@ -41,6 +41,11 @@ constexpr uint8 BLEND_WEIGHT_STEP = 51;
 constexpr float32 BLEND_REPEAT_METRES = 4;
 constexpr float32 BLEND_EYE_HEIGHT_METRES = 100;
 constexpr float32 BLEND_FAR_METRES = 200;
+constexpr uint32 STITCH_CELLS = 20;
+constexpr uint32 STITCH_PAGES = 4;
+constexpr uint32 STITCH_WIDTH = STITCH_PAGES * STITCH_CELLS;
+constexpr uint32 STITCH_HOLE = 5;
+constexpr float32 STITCH_EYE_DISTANCE = 80;
 
 [[nodiscard]] uint8 GetPatchMaterial(uint32 patchColumn, uint32 patchRow) noexcept
 {
@@ -280,6 +285,74 @@ SceneComparison CompareLagazuoiImage(BorrowedView<const uint8> pixels, BorrowedV
             ++comparison.Compared;
             comparison.Terrain += expectedClass == SKY_CLASS ? 0 : 1;
             comparison.Sky += expectedClass == SKY_CLASS ? 1 : 0;
+        }
+    }
+    return comparison;
+}
+
+bool TryBuildStitchScene(float32 eyeHeightMetres, TerrainScene& outScene) noexcept
+{
+    TerrainScene scene;
+    content_terrain::TerrainRevisionLayout layout;
+    layout.Revision = 1;
+    layout.PagesX = STITCH_PAGES;
+    layout.PagesZ = 1;
+    layout.CellsPerPage = STITCH_CELLS;
+    constexpr usize SAMPLES = usize{STITCH_WIDTH + 1} * (STITCH_CELLS + 1);
+    Array<float32> field;
+    if (field.TryResize(SAMPLES, 0) == false || TryCookField(layout, field.AsView(), scene.Fixture) == false ||
+        scene.Holes.TryResize(usize{STITCH_WIDTH} * STITCH_CELLS, 0) == false)
+    {
+        return false;
+    }
+    scene.Holes[STITCH_HOLE * STITCH_CELLS + STITCH_HOLE] = 1;
+    scene.Mesh = { .CellsPerPatch = STITCH_CELLS, .MaterialPhaseSamples = STITCH_WIDTH };
+    scene.RepeatMetres = BLEND_REPEAT_METRES;
+    constexpr float32 HALF_WIDTH = STITCH_WIDTH * 0.5F;
+    constexpr float32 HALF_DEPTH = STITCH_CELLS * 0.5F;
+    const math::Vector3 offset{0, eyeHeightMetres, STITCH_EYE_DISTANCE};
+    const math::Vector3 target{HALF_WIDTH, 0, HALF_DEPTH};
+    const float32 halfHeight = HALF_DEPTH * eyeHeightMetres / math::Length(offset);
+    math::Matrix4 view;
+    math::Matrix4 projection;
+    if (math::TryLookAt(target + offset, target, {0, 1, 0}, view) != math::MathStatus::Success ||
+        math::TryOrthographicReverseZ(-HALF_WIDTH,
+                                      HALF_WIDTH,
+                                      -halfHeight,
+                                      halfHeight,
+                                      1,
+                                      BLEND_FAR_METRES,
+                                      projection) != math::MathStatus::Success)
+    {
+        return false;
+    }
+    scene.AnchorToClip = projection * view;
+    outScene = Move(scene);
+    return true;
+}
+
+SceneComparison CompareStitchImage(BorrowedView<const uint8> pixels) noexcept
+{
+    SceneComparison comparison;
+    if (pixels.IsValid() == false || pixels.GetSize() != SCENE_IMAGE_BYTES)
+    {
+        comparison.Mismatches = SCENE_IMAGE_BYTES;
+        return comparison;
+    }
+    static_assert(SCENE_WIDTH % STITCH_WIDTH == 0 && SCENE_HEIGHT % STITCH_CELLS == 0);
+    for (uint32 y = 0; y < SCENE_HEIGHT; ++y)
+    {
+        for (uint32 x = 0; x < SCENE_WIDTH; ++x)
+        {
+            const bool isHole =
+                x * STITCH_WIDTH / SCENE_WIDTH == STITCH_HOLE && y * STITCH_CELLS / SCENE_HEIGHT == STITCH_HOLE;
+            const uint8* pixel = pixels.GetDataOrNull() + (usize{y} * SCENE_WIDTH + x) * SCENE_CHANNELS;
+            const uint8 red = isHole == true ? 0 : OPAQUE;
+            if (GetChannelDifference(pixel[0], red) > EXACT_COLOR_TOLERANCE || pixel[1] != 0 || pixel[2] != 0)
+            {
+                RecordMismatch(comparison, x, y, pixel);
+            }
+            ++comparison.Compared;
         }
     }
     return comparison;

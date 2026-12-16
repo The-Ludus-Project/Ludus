@@ -1,15 +1,16 @@
+#include "graph_resources.luslh"
 #include "tile_table.luslh"
 
 // Pass 1 of 3: score this tile's emitters. The tile's invocations split its bins: each
 // writes whole uint32x4 words (four bins), so no two invocations store to the same word and
 // no atomics are needed. Words are unnormalized weights until the prefix pass.
-float32x3 GenerateRay(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 GenerateRay(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in GenerateRayResources resources)
 {
     TileLocation tile = GetTileLocation(launch);
     uint32 emitterCount = GetEmitterCount(scene);
     uint32 scoredBinCount = GetScoredBinCount(emitterCount);
     uint32 wordCount = (scoredBinCount + TILED_NEE_BINS_PER_WORD - 1) / TILED_NEE_BINS_PER_WORD;
-    if (tile.LocalIndex >= wordCount || HasTileCapacity(tile.Index) == false)
+    if (tile.LocalIndex >= wordCount || HasTileCapacity(resources.Table.Words, tile.Index) == false)
     {
         return float32x3(0.0);
     }
@@ -30,7 +31,7 @@ float32x3 GenerateRay(in SceneContext scene, in RayLaunch launch, inout RayQuery
                                  asuint(ScoreTileEmitter(scene, bin, receivers, receiverCount)));
             }
         }
-        GraphBuffer0[GetTileWord(tile.Index, TILED_NEE_HEADER_WORDS + word)] = weights;
+        resources.Table.Words[GetTileWord(tile.Index, TILED_NEE_HEADER_WORDS + word)] = weights;
     }
     // This pass only builds the table; the shade pass writes the color target.
     return float32x3(0.0);

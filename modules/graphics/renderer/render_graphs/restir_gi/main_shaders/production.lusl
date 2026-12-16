@@ -1,3 +1,4 @@
+#include "graph_resources.luslh"
 #include "scene_shader.luslh"
 #include "graph_settings.luslh"
 #include "initial_sampling.luslh"
@@ -26,9 +27,9 @@ uint32 GetProductionGiAddress(in RayLaunch launch, in uint32 pixel, in bool isPr
     return bank * launch.ExtentPixel.x * launch.ExtentPixel.y + pixel;
 }
 
-Reservoir LoadProductionGiHistory(in SceneContext scene, in RayLaunch launch, in uint32 pixel)
+Reservoir LoadProductionGiHistory(in RWStructuredBuffer<uint32x4> inputWords, in RWStructuredBuffer<uint32x4> outputWords, in SceneContext scene, in RayLaunch launch, in uint32 pixel)
 {
-    Reservoir source = LoadReservoir(FIRST_BUFFER, GetProductionGiAddress(launch, pixel, true));
+    Reservoir source = LoadReservoir(inputWords, outputWords, FIRST_BUFFER, GetProductionGiAddress(launch, pixel, true));
     if (launch.SampleIndex == 0 || source.SampleIndex != launch.SampleIndex - 1 ||
         HasMatchingIdentity(source, scene, launch, RESTIR_GI_SPATIAL_MAX_M) == false)
     {
@@ -40,7 +41,7 @@ Reservoir LoadProductionGiHistory(in SceneContext scene, in RayLaunch launch, in
     return source;
 }
 
-void StoreProductionGiHistory(in RayLaunch launch, in Reservoir reservoir, in RayQueryContext queries)
+void StoreProductionGiHistory(in RWStructuredBuffer<uint32x4> inputWords, in RWStructuredBuffer<uint32x4> outputWords, in RayLaunch launch, in Reservoir reservoir, in RayQueryContext queries)
 {
     reservoir.HasFailed = queries.HasFailed;
     reservoir.FailureReason = queries.FailureReason;
@@ -50,10 +51,10 @@ void StoreProductionGiHistory(in RayLaunch launch, in Reservoir reservoir, in Ra
         reservoir.Weight = 0;
         reservoir.CandidateCount = 0;
     }
-    StoreReservoir(FIRST_BUFFER, GetProductionGiAddress(launch, GetRayLaunchPixelIndex(launch), false), reservoir);
+    StoreReservoir(inputWords, outputWords, FIRST_BUFFER, GetProductionGiAddress(launch, GetRayLaunchPixelIndex(launch), false), reservoir);
 }
 
-Reservoir LoadProductionGiNeighbor(in SceneContext scene, in RayLaunch launch, in Receiver receiver)
+Reservoir LoadProductionGiNeighbor(in RWStructuredBuffer<uint32x4> inputWords, in RWStructuredBuffer<uint32x4> outputWords, in SceneContext scene, in RayLaunch launch, in Receiver receiver)
 {
     Reservoir empty = MakeEmptyReservoir(scene, launch);
     if (IS_RESTIR_GI_SPATIAL_ENABLED == false)
@@ -71,14 +72,14 @@ Reservoir LoadProductionGiNeighbor(in SceneContext scene, in RayLaunch launch, i
         any(positionPixel >= int32x2(launch.ExtentPixel)) == true)
         return empty;
     Reservoir source =
-        LoadProductionGiHistory(scene, launch, uint32(positionPixel.y) * launch.ExtentPixel.x + uint32(positionPixel.x));
+        LoadProductionGiHistory(inputWords, outputWords, scene, launch, uint32(positionPixel.y) * launch.ExtentPixel.x + uint32(positionPixel.x));
     Receiver sourceReceiver = LoadReceiver(scene, source.ReceiverTriangleIndex, source.ReceiverBarycentric);
     return AreReceiversSimilar(launch, receiver, sourceReceiver) == true ? source : empty;
 }
 
-float32x3 ShadeProductionGi(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 ShadeProductionGi(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeProductionGiResources resources)
 {
-    if (HasRecordCapacity(launch, RESERVOIR_RECORD_WORDS * PRODUCTION_HISTORY_BANK_COUNT, 0) == false)
+    if (HasRecordCapacity(resources.History.Words, resources.History.Words, launch, RESERVOIR_RECORD_WORDS * PRODUCTION_HISTORY_BANK_COUNT, 0) == false)
     {
         FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
         return float32x3(0);
@@ -118,7 +119,7 @@ float32x3 ShadeProductionGi(in SceneContext scene, in RayLaunch launch, inout Ra
             }
             if (IS_RESTIR_GI_TEMPORAL_ENABLED == true)
             {
-                Reservoir temporal = LoadProductionGiHistory(scene, launch, GetRayLaunchPixelIndex(launch));
+                Reservoir temporal = LoadProductionGiHistory(resources.History.Words, resources.History.Words, scene, launch, GetRayLaunchPixelIndex(launch));
                 Receiver previousReceiver =
                     LoadReceiver(scene, temporal.ReceiverTriangleIndex, temporal.ReceiverBarycentric);
                 if (AreReceiversSimilar(launch, receiver, previousReceiver) == true)
@@ -127,7 +128,7 @@ float32x3 ShadeProductionGi(in SceneContext scene, in RayLaunch launch, inout Ra
                     receivers[PRODUCTION_TEMPORAL_CANDIDATE] = previousReceiver;
                 }
             }
-            candidates[PRODUCTION_SPATIAL_CANDIDATE] = LoadProductionGiNeighbor(scene, launch, receiver);
+            candidates[PRODUCTION_SPATIAL_CANDIDATE] = LoadProductionGiNeighbor(resources.History.Words, resources.History.Words, scene, launch, receiver);
             receivers[PRODUCTION_SPATIAL_CANDIDATE] =
                 LoadReceiver(scene,
                              candidates[PRODUCTION_SPATIAL_CANDIDATE].ReceiverTriangleIndex,
@@ -194,6 +195,6 @@ float32x3 ShadeProductionGi(in SceneContext scene, in RayLaunch launch, inout Ra
     }
     if (IsFiniteBits(radiance) == false || any(radiance < float32x3(0.0)) == true)
         FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
-    StoreProductionGiHistory(launch, result, inoutQueries);
+    StoreProductionGiHistory(resources.History.Words, resources.History.Words, launch, result, inoutQueries);
     return radiance;
 }

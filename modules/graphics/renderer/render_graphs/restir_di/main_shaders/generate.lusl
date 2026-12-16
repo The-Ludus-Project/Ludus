@@ -1,11 +1,12 @@
+#include "graph_resources.luslh"
 #include "scene_shader.luslh"
 #include "graph_settings.luslh"
 #include "graph_payload.luslh"
 #include "reservoir.luslh"
 
-float32x3 GenerateRay(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 GenerateRay(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in GenerateRayResources resources)
 {
-    if (HasReservoirCapacity(launch) == false)
+    if (HasReservoirCapacity(resources.History.Words, resources.Reservoir.Words, launch) == false)
     {
         FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
         return float32x3(0);

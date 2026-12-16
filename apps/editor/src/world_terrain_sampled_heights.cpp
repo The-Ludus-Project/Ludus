@@ -103,7 +103,42 @@ bool ReadSampledTerrainHeights(const QJsonObject& source, SampledTerrainHeights&
                        .arg(MAX_ELEVATION_METRES);
         return false;
     }
-    if (source.size() != SAMPLED_TERRAIN_FIELDS)
+    const QJsonObject geography = source.value(QStringLiteral("copernicus")).toObject();
+    const bool hasSurvey = geography.isEmpty() == false;
+    if (hasSurvey == true)
+    {
+        constexpr qsizetype SURVEY_FIELDS = 7;
+        constexpr qsizetype DIGEST_LENGTH = 64;
+        constexpr qsizetype MAX_METADATA_LENGTH = 512;
+        constexpr float64 MAX_LATITUDE = 85;
+        constexpr float64 MAX_LONGITUDE = 180;
+        constexpr float64 MIN_DATUM_METRES = -500;
+        constexpr float64 MAX_DATUM_METRES = 9000;
+        const QString digest = geography.value(QStringLiteral("sourceDigest")).toString();
+        const float64 longitude = geography.value(QStringLiteral("longitude")).toDouble();
+        const float64 datumMetres = geography.value(QStringLiteral("datumMetres")).toDouble();
+        if (geography.size() != SURVEY_FIELDS || geography.value(QStringLiteral("latitude")).isDouble() == false ||
+            geography.value(QStringLiteral("longitude")).isDouble() == false ||
+            geography.value(QStringLiteral("datumMetres")).isDouble() == false ||
+            math::Abs(geography.value(QStringLiteral("latitude")).toDouble()) > MAX_LATITUDE ||
+            longitude < -MAX_LONGITUDE || longitude >= MAX_LONGITUDE || datumMetres < MIN_DATUM_METRES ||
+            datumMetres > MAX_DATUM_METRES || digest.size() != DIGEST_LENGTH ||
+            QByteArray::fromHex(digest.toLatin1()).toHex() != digest.toLatin1())
+        {
+            outError = QStringLiteral("Reimport Earth terrain to restore its geographic reference.");
+            return false;
+        }
+        for (const QString& key : {QStringLiteral("tile"), QStringLiteral("notice"), QStringLiteral("terms")})
+        {
+            const QString text = geography.value(key).toString();
+            if (text.isEmpty() == true || text.size() > MAX_METADATA_LENGTH)
+            {
+                outError = QStringLiteral("Reimport Earth terrain to restore its source and credit.");
+                return false;
+            }
+        }
+    }
+    if (source.size() != SAMPLED_TERRAIN_FIELDS + (hasSurvey == true ? 1 : 0))
     {
         outError = QStringLiteral("Export sampled heights with rows, spacingMetres, cellsPerPage and quantumMetres.");
         return false;

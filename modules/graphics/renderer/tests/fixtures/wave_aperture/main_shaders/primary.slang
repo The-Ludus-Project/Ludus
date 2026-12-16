@@ -2,9 +2,10 @@
 
 // Pass 1 of 4 (scene compute): trace one jittered camera ray per pixel and record what it hit.
 // The color written here is an intermediate; the shade passes replace it. One surface query.
-float3 TracePrimaryHit(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+float3
+TracePrimaryHit(SceneContext scene, RayLaunch launch, inout RayQueryContext queries, TracePrimaryHitResources resources)
 {
-    if (HasHitRecordCapacity(launch) == false)
+    if (HasHitRecordCapacity(resources.Hits.Words, launch) == false)
     {
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_STORAGE_CAPACITY);
         return float3(0);
@@ -25,6 +26,6 @@ float3 TracePrimaryHit(SceneContext scene, RayLaunch launch, inout RayQueryConte
         record.Barycentric = hit.Barycentric;
         record.IsFrontFace = hit.IsFrontFace;
     }
-    StoreHitRecord(launch, record);
+    StoreHitRecord(resources.Hits.Words, launch, record);
     return float3(0);
 }

@@ -26,10 +26,13 @@
 #include <ludus/foundation/base/core.h>
 
 #include <ludus/foundation/containers/borrowed_view.hpp>
+#include <ludus/foundation/math/scalar.hpp>
+#include <ludus/foundation/math/vector.hpp>
 
 namespace ludus::content::terrain
 {
 using foundation::core::float32;
+using foundation::core::float64;
 using foundation::core::int32;
 using foundation::core::uint32;
 using foundation::core::uint64;
@@ -38,12 +41,28 @@ using foundation::core::usize;
 
 /// Version of the neighbour order, fill rule, routing and wetness formulas below; store it with cooked fields.
 inline constexpr uint32 TERRAIN_FIELDS_LAYOUT_VERSION = 2;
+/// Version of the aspect, curvature, local relief and reference exposure formulas below; store it with cooked fields.
+inline constexpr uint32 TERRAIN_ATTRIBUTES_LAYOUT_VERSION = 1;
 /// Most samples on one grid axis (4096 cells plus the shared edge).
 inline constexpr uint32 MAX_TERRAIN_FIELD_AXIS_SAMPLES = 4097;
 /// Fewest samples on one grid axis.
 inline constexpr uint32 MIN_TERRAIN_FIELD_AXIS_SAMPLES = 2;
 /// Neighbours a sample can drain to.
 inline constexpr uint32 TERRAIN_FLOW_NEIGHBOURS = 8;
+/// Default slope magnitude (rise over run) at or below which aspect is undefined on flat ground.
+inline constexpr float32 DEFAULT_TERRAIN_ASPECT_MINIMUM_SLOPE = 1.0e-5F;
+/// Default slope magnitude (rise over run) at or below which directional curvature (profile/tangential) is zero.
+inline constexpr float32 DEFAULT_TERRAIN_CURVATURE_MINIMUM_SLOPE = 1.0e-5F;
+/// Default neighborhood disk radius for local relief, in metres.
+inline constexpr float32 DEFAULT_TERRAIN_LOCAL_RELIEF_RADIUS_METRES = 16;
+/// Largest supported neighborhood radius in samples along one axis for local relief.
+inline constexpr uint32 MAX_TERRAIN_LOCAL_RELIEF_RADIUS_SAMPLES = 32;
+/// Default reference azimuth for exposure: pi radians (World South, +Z).
+inline constexpr float32 DEFAULT_TERRAIN_EXPOSURE_AZIMUTH_RADIANS = foundation::math::kPiF;
+/// Default reference elevation angle for exposure: pi/4 radians (45 degrees above horizontal).
+inline constexpr float32 DEFAULT_TERRAIN_EXPOSURE_ELEVATION_RADIANS = foundation::math::kHalfPiF * 0.5F;
+/// Largest supported static horizon search reach in samples for reference exposure.
+inline constexpr uint32 MAX_TERRAIN_EXPOSURE_HORIZON_SAMPLES = 64;
 
 /// @brief Regular sample grid shared by every field: Columns along X, Rows along Z, row-major storage.
 ///
@@ -235,4 +254,172 @@ struct TerrainWetnessParameters final
                                                           foundation::BorrowedView<const uint32> accumulation,
                                                           const TerrainWetnessParameters& parameters,
                                                           foundation::BorrowedView<float32> outWetness) noexcept;
+
+/// @brief Parameters controlling aspect classification on flat ground.
+struct TerrainAspectParameters final
+{
+    /// Slope magnitude (rise over run) at or below which aspect is undefined; finite and nonnegative.
+    float32 MinimumSlope = DEFAULT_TERRAIN_ASPECT_MINIMUM_SLOPE;
+};
+
+/// @brief Downhill compass orientation of one terrain sample, shared by terrain material rules and environment recipes.
+///
+/// The World horizontal frame has +X East and -Z North (+Z South). When IsDefined is true, Radians is the downhill
+/// compass azimuth clockwise from North (-Z) in [0, 2*pi): 0 is North (-Z), pi/2 is East (+X), pi is South (+Z) and
+/// 3*pi/2 is West (-X). When IsDefined is false, the surface is flat within MinimumSlope and Radians is zero; any
+/// rule that reads aspect must handle the flat-ground branch explicitly.
+struct TerrainAspectSample final
+{
+    /// Downhill azimuth in radians clockwise from North (-Z), in [0, 2*pi); zero when IsDefined is false.
+    float32 Radians = 0;
+    /// Whether the sample has a defined downhill direction.
+    bool IsDefined = false;
+};
+
+/// @brief Horizontal unit vector in World space (+X East, +Y Up, -Z North) corresponding to a compass azimuth.
+/// @param azimuthRadians Clockwise angle from North (-Z) in radians; finite.
+/// @return Horizontal unit vector (sin(azimuth), 0, -cos(azimuth)).
+[[nodiscard]] foundation::math::Vector3d ComputeTerrainCompassDirectionWorld(float64 azimuthRadians) noexcept;
+
+/// @brief Downhill aspect per sample from physical-spacing central differences (one-sided at borders).
+///
+/// Gradients are evaluated in binary64 with SpacingXMetres and SpacingZMetres, matching TryComputeTerrainSlope.
+/// Samples whose slope magnitude is at or below parameters.MinimumSlope yield IsDefined = false and Radians = 0.
+/// @param grid The sample grid.
+/// @param elevationMetres One finite elevation per sample, in metres.
+/// @param parameters Flat-ground slope threshold.
+/// @param outAspect One aspect sample per grid sample; written only on Success.
+/// @return Success, or a failure that preserves outAspect.
+[[nodiscard]] TerrainFieldStatus
+TryComputeTerrainAspect(const TerrainFieldGrid& grid,
+                        foundation::BorrowedView<const float32> elevationMetres,
+                        const TerrainAspectParameters& parameters,
+                        foundation::BorrowedView<TerrainAspectSample> outAspect) noexcept;
+
+/// @brief Parameters controlling directional curvature on flat ground.
+struct TerrainCurvatureParameters final
+{
+    /// Slope magnitude (rise over run) at or below which profile and tangential curvatures are zero;
+    /// finite and nonnegative. Mean curvature remains defined from the second partial derivatives.
+    float32 MinimumSlope = DEFAULT_TERRAIN_CURVATURE_MINIMUM_SLOPE;
+};
+
+/// @brief Differential-geometric terrain curvatures of one sample, in inverse metres.
+///
+/// Positive curvature denotes convex-upward topography (ridges, crests, spurs), negative curvature denotes
+/// concave-upward topography (gullies, valleys, cliff feet), and flat or tilted planes have zero curvature.
+/// Where slope magnitude exceeds MinimumSlope, MeanPerMetre equals 0.5 * (ProfilePerMetre + TangentialPerMetre).
+/// Where slope magnitude is at or below MinimumSlope, ProfilePerMetre and TangentialPerMetre are zero because
+/// the steepest-slope and contour directions are undefined, while MeanPerMetre remains defined.
+struct TerrainCurvatureSample final
+{
+    /// Mean curvature (average of orthogonal normal curvatures), in inverse metres.
+    float32 MeanPerMetre = 0;
+    /// Normal curvature along the steepest-slope plane (convex crest > 0, concave cliff foot < 0), in inverse metres.
+    float32 ProfilePerMetre = 0;
+    /// Normal curvature perpendicular to slope (divergent spur > 0, convergent gully < 0), in inverse metres.
+    float32 TangentialPerMetre = 0;
+};
+
+/// @brief Mean, profile and tangential curvature per sample using physical spacings in binary64.
+///
+/// Interior samples use central 3x3 differences; domain borders use one-sided second differences when the axis has
+/// at least three samples, so quadratic surfaces stay exact at the border.
+/// @param grid The sample grid.
+/// @param elevationMetres One finite elevation per sample, in metres.
+/// @param parameters Flat-ground threshold for directional curvatures.
+/// @param outCurvature One curvature sample per grid sample; written only on Success.
+/// @return Success, InvalidArgument when a curvature overflows binary32 or parameters are invalid, or another failure
+///         that preserves outCurvature.
+[[nodiscard]] TerrainFieldStatus
+TryComputeTerrainCurvature(const TerrainFieldGrid& grid,
+                           foundation::BorrowedView<const float32> elevationMetres,
+                           const TerrainCurvatureParameters& parameters,
+                           foundation::BorrowedView<TerrainCurvatureSample> outCurvature) noexcept;
+
+/// @brief Neighborhood disk radius for local relief computation.
+struct TerrainLocalReliefParameters final
+{
+    /// Physical disk radius around each sample, in metres; finite and positive.
+    float32 RadiusMetres = DEFAULT_TERRAIN_LOCAL_RELIEF_RADIUS_METRES;
+};
+
+/// @brief Local relief of one sample relative to its physical neighborhood disk, in metres.
+struct TerrainLocalReliefSample final
+{
+    /// Sample elevation minus the neighborhood disk mean (topographic position index), in metres.
+    /// Positive on peaks and ridges, negative in valleys and gullies, zero on flats and interior tilted planes.
+    float32 RelativeElevationMetres = 0;
+    /// Maximum minus minimum elevation inside the neighborhood disk, in metres; nonnegative.
+    float32 ElevationSpanMetres = 0;
+};
+
+/// @brief Compute the sample halo required on each axis for local relief on a grid.
+/// @param grid Valid sample grid.
+/// @param parameters Local relief radius in metres.
+/// @param outHaloX Required column halo samples; written only on Success.
+/// @param outHaloZ Required row halo samples; written only on Success.
+/// @return Success, InvalidGrid, NonFiniteInput or InvalidArgument when the radius exceeds
+///         MAX_TERRAIN_LOCAL_RELIEF_RADIUS_SAMPLES on either axis.
+[[nodiscard]] TerrainFieldStatus TryGetTerrainLocalReliefHaloSamples(const TerrainFieldGrid& grid,
+                                                                     const TerrainLocalReliefParameters& parameters,
+                                                                     uint32& outHaloX,
+                                                                     uint32& outHaloZ) noexcept;
+
+/// @brief Local relief (relative elevation and neighborhood elevation span) per sample over a physical disk.
+///
+/// Distinguishes local topographic prominence from absolute elevation. Neighborhood membership tests
+/// (dx * SpacingXMetres)^2 + (dz * SpacingZMetres)^2 <= RadiusMetres^2 in binary64.
+/// @param grid The sample grid.
+/// @param elevationMetres One finite elevation per sample, in metres.
+/// @param parameters Physical disk radius; must fit MAX_TERRAIN_LOCAL_RELIEF_RADIUS_SAMPLES per axis.
+/// @param outLocalRelief One local relief sample per grid sample; written only on Success.
+/// @return Success, or a failure that preserves outLocalRelief.
+[[nodiscard]] TerrainFieldStatus
+TryComputeTerrainLocalRelief(const TerrainFieldGrid& grid,
+                             foundation::BorrowedView<const float32> elevationMetres,
+                             const TerrainLocalReliefParameters& parameters,
+                             foundation::BorrowedView<TerrainLocalReliefSample> outLocalRelief) noexcept;
+
+/// @brief Static reference-season directional and optional horizon exposure parameters.
+///
+/// Uses the same compass azimuth convention as TerrainAspectSample (clockwise from World North, -Z).
+/// Reference exposure is a static recipe input; moving cloud shadows and live weather ticks belong in simulation.
+struct TerrainExposureParameters final
+{
+    /// Compass azimuth toward the reference source clockwise from World North (-Z), in radians; finite.
+    float32 AzimuthRadians = DEFAULT_TERRAIN_EXPOSURE_AZIMUTH_RADIANS;
+    /// Elevation angle above horizontal in [0, pi/2] radians; finite.
+    float32 ElevationRadians = DEFAULT_TERRAIN_EXPOSURE_ELEVATION_RADIANS;
+    /// Static terrain horizon occlusion search distance in metres; finite and nonnegative.
+    /// Zero evaluates pure local incidence max(0, dot(normal, sourceDirection)). Positive values additionally
+    /// zero exposure where terrain along the horizontal direction toward the source rises above ElevationRadians.
+    float32 HorizonSearchDistanceMetres = 0;
+};
+
+/// @brief Compute the sample halo required on each axis for reference exposure on a grid.
+/// @param grid Valid sample grid.
+/// @param parameters Exposure parameters.
+/// @param outHaloX Required column halo samples (at least 1 for surface normals); written only on Success.
+/// @param outHaloZ Required row halo samples (at least 1 for surface normals); written only on Success.
+/// @return Success, InvalidGrid, NonFiniteInput or InvalidArgument when horizon steps exceed
+///         MAX_TERRAIN_EXPOSURE_HORIZON_SAMPLES or angles are out of range.
+[[nodiscard]] TerrainFieldStatus TryGetTerrainExposureHaloSamples(const TerrainFieldGrid& grid,
+                                                                  const TerrainExposureParameters& parameters,
+                                                                  uint32& outHaloX,
+                                                                  uint32& outHaloZ) noexcept;
+
+/// @brief Reference-season directional exposure in [0, 1] per sample from smooth shading normal and optional horizon.
+///
+/// The upward smooth shading normal is normalize(-dh/dx, 1, -dh/dz) from physical-spacing central differences.
+/// The unit direction toward the reference source is (cos(e)*sin(a), sin(e), -cos(e)*cos(a)).
+/// @param grid The sample grid.
+/// @param elevationMetres One finite elevation per sample, in metres.
+/// @param parameters Reference azimuth, elevation angle and optional horizon search distance.
+/// @param outExposure One exposure value in [0, 1] per grid sample; written only on Success.
+/// @return Success, or a failure that preserves outExposure.
+[[nodiscard]] TerrainFieldStatus TryComputeTerrainExposure(const TerrainFieldGrid& grid,
+                                                           foundation::BorrowedView<const float32> elevationMetres,
+                                                           const TerrainExposureParameters& parameters,
+                                                           foundation::BorrowedView<float32> outExposure) noexcept;
 } // namespace ludus::content::terrain

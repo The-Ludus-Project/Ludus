@@ -1,13 +1,17 @@
 #include "reservoir.slang"
 
-void ShadeClosest(SceneContext scene, SurfaceHit hit, inout RayQueryContext queries, inout ScenePayload payload)
+void ShadeClosest(SceneContext scene,
+                  SurfaceHit hit,
+                  inout RayQueryContext queries,
+                  inout ScenePayload payload,
+                  ShadeClosestResources resources)
 {
     SpecularChain chain = FollowReceiverGlass(scene, payload.Launch, queries, hit);
     if (chain.IsSurface == false)
         return;
     hit = chain.Hit;
-    Reservoir current = LoadReservoir(queries.RandomPixel, false);
-    Reservoir history = LoadReservoir(queries.RandomPixel, true);
+    Reservoir current = LoadReservoir(resources.History.Words, resources.Reservoir.Words, queries.RandomPixel, false);
+    Reservoir history = LoadReservoir(resources.History.Words, resources.Reservoir.Words, queries.RandomPixel, true);
     Reservoir result = MakeReceiverReservoir(scene, payload.Launch, hit);
     if (HasMatchingIdentity(current, scene, payload.Launch) == false ||
         HasMatchingTemporalReceiver(current, result) == false)
@@ -26,6 +30,6 @@ void ShadeClosest(SceneContext scene, SurfaceHit hit, inout RayQueryContext quer
     if (queries.HasFailed == false)
     {
         // Each invocation updates only its own scratch record. History stays immutable.
-        StoreReservoir(queries.RandomPixel, false, result);
+        StoreReservoir(resources.History.Words, resources.Reservoir.Words, queries.RandomPixel, false, result);
     }
 }

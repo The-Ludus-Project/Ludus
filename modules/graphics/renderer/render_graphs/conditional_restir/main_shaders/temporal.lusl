@@ -1,16 +1,17 @@
+#include "graph_resources.luslh"
 #include "scene_shader.luslh"
 #include "graph_settings.luslh"
 #include "reservoir.luslh"
 
-float32x3 ResampleTemporal(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 ResampleTemporal(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ResampleTemporalResources resources)
 {
-    if (HasCapacity(launch, true) == false)
+    if (HasCapacity(resources.Samples.Words, resources.TemporalReservoirs.Words, launch, true) == false)
     {
         FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
         return float32x3(0);
     }
-    Reservoir current = LoadReservoir(GetRayLaunchPixelIndex(launch), false);
-    Reservoir history = LoadReservoir(GetRayLaunchPixelIndex(launch), true);
+    Reservoir current = LoadReservoir(resources.Samples.Words, resources.TemporalReservoirs.Words, GetRayLaunchPixelIndex(launch), false);
+    Reservoir history = LoadReservoir(resources.Samples.Words, resources.TemporalReservoirs.Words, GetRayLaunchPixelIndex(launch), true);
     Reservoir result = current;
     result.CandidateCount = 0;
     result.Weight = 0;
@@ -26,6 +27,6 @@ float32x3 ResampleTemporal(in SceneContext scene, in RayLaunch launch, inout Ray
             MergeReservoir(scene, launch, support, history, 1, inout result, inout massSum, inout inoutQueries);
         FinalizeReservoir(scene, support, massSum, inout result, inout inoutQueries);
     }
-    StoreReservoir(launch, true, result, inoutQueries);
+    StoreReservoir(resources.Samples.Words, resources.TemporalReservoirs.Words, launch, true, result, inoutQueries);
     return float32x3(0);
 }

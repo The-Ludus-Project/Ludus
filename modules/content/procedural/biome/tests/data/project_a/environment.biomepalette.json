@@ -1,0 +1,71 @@
+{
+  "schema": 1,
+  "id": "palette.project_a",
+  "revision": 1,
+  "bindings": [
+    {
+      "biome": "biome.dry_upland",
+      "slot": "boulders",
+      "assets": [
+        {"resource": "mesh/7be7ca84-1142-5e0e-b69f-a67e21eead7d", "weight": 1}
+      ]
+    },
+    {
+      "biome": "biome.dry_upland",
+      "slot": "exposed_rock",
+      "assets": [
+        {"resource": "material/3a14817a-ed45-5ea8-901e-b02b016d4c78", "weight": 1}
+      ]
+    },
+    {
+      "biome": "biome.dry_upland",
+      "slot": "ground",
+      "assets": [
+        {"resource": "material/557f13b9-ae13-513b-a249-01b8220f11c4", "weight": 1}
+      ]
+    },
+    {
+      "biome": "biome.dry_upland",
+      "slot": "shrubs",
+      "assets": [
+        {"resource": "mesh/a44da0da-b983-5974-adba-da578c2c5325", "weight": 2},
+        {"resource": "mesh/ea4d1749-b138-539d-90f1-1249a6619042", "weight": 1}
+      ]
+    },
+    {
+      "biome": "biome.dry_upland",
+      "slot": "winter_ground",
+      "assets": [
+        {"resource": "material/c9a2541a-978a-5d28-9923-a1771e9959bb", "weight": 1}
+      ]
+    },
+    {
+      "biome": "biome.temperate_lowland",
+      "slot": "autumn_ground",
+      "assets": [
+        {"resource": "material/27507f89-e312-541d-9a38-81f09b41c77b", "weight": 1}
+      ]
+    },
+    {
+      "biome": "biome.temperate_lowland",
+      "slot": "canopy",
+      "assets": [
+        {"resource": "mesh/bfeef839-6eff-5e97-95df-188464c3aea1", "weight": 1}
+      ]
+    },
+    {
+      "biome": "biome.temperate_lowland",
+      "slot": "ground",
+      "assets": [
+        {"resource": "material/cc609e88-582b-5d9b-aef2-69fbd24e1d50", "weight": 1}
+      ]
+    },
+    {
+      "biome": "biome.temperate_lowland",
+      "slot": "understory",
+      "assets": [
+        {"resource": "mesh/ea4d1749-b138-539d-90f1-1249a6619042", "weight": 1}
+      ]
+    }
+  ]
+}

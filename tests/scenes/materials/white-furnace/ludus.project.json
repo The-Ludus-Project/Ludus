@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "name": "White Furnace",
+  "provider": "cmake",
+  "source_dir": ".",
+  "preset": "linux-clang-development",
+  "target": "white_furnace",
+  "run": {
+    "cwd": ".",
+    "args": []
+  }
+}

@@ -1,6 +1,6 @@
 # Human character generation
 
-**Proposed design.** Start with one full-body human family. An artist should
+**H0, H1 and H2 implemented, H3–H8 proposed.** Start with one full-body human family. An artist should
 be able to change a person's proportions, keep the same face, try an outfit
 and see that person walk in a packaged game. The first deliverable is smaller.
 It lets a content author inspect a neutral body and verify its measurements
@@ -15,8 +15,8 @@ the result. The [delivery plan](#delivery-plan) tracks implementation.
 
 | Surface | Available evidence | Next decision |
 | --- | --- | --- |
-| Engine | The [P1 executor](procedural-content-generation.md#p1-staged-scatter-generation) validates stage inputs, caches products and rejects stale candidates. [Animation A0](skeletal-animation.md#a0-skeleton-and-pose-foundation) checks skeletons and mesh bindings. | Use those contracts for a human family. A character cook, shape controls and fit validation remain to be built. |
-| Editor | The [MakeHuman portrait](scene-source-format.md#makehuman-head) has editable skin, hair and eye slots. Its source attribution in `tests/scenes/characters/makehuman-head/art/LICENSE.txt` records the crop and omitted rig. | Keep it as a material comparison. Establish a separate full-body fixture before measuring proportions or deformation. |
+| Engine | The [P1 executor](procedural-content-generation.md#p1-staged-scatter-generation) validates stage inputs, caches products and rejects stale candidates. [Animation A0](skeletal-animation.md#a0-skeleton-and-pose-foundation) checks skeletons and mesh bindings. | [Inspect the neutral adult](#inspect-the-neutral-adult) with the H0 cook and [shape a body](#shape-a-body) with H1 and [shape a face](#shape-a-face) with H2. Combined body and face cooks, surfaces and skinning remain to be built. |
+| Editor | The [MakeHuman portrait](scene-source-format.md#makehuman-head) has editable skin, hair and eye slots. Its source attribution in `tests/scenes/characters/makehuman-head/art/LICENSE.txt` records the crop and omitted rig. | Keep it as a material comparison. Use the separate H0 fixture for proportions. |
 | Game | `tests/sdk_consumer/animation.cpp` prepares a skeleton and samples a clip through the installed API. | Load a generated character in a clean native game and compare it in motion with World and Play. [Animation A5](https://github.com/The-Ludus-Project/Ludus/issues/1181) owns skinned presentation. |
 
 ## What a family owns
@@ -29,7 +29,7 @@ bind through named anchors or skinned parts. Admit another topology only with
 its own validation and an explicit mapping for any transferred choices.
 
 Keep human measurements, joint names, face regions, age stages and fit rules
-in the proposed `modules/content/procedural/character` domain. The shared
+in the `modules/content/procedural/character` domain. The shared
 executor sees typed inputs, stable keys and products. A later mammal, fish,
 bird, insect or fictional creature can supply different anatomy, symmetry,
 attachments and motion tests. For example, a fin needs its own deformation
@@ -155,6 +155,67 @@ Check a small mesh with hand-computed coordinates before inspecting the
 full fixture. Compare independently measured values, repeat with shuffled
 manifest entries and inject a duplicate ID, reversed side and stale target.
 
+#### Inspect the neutral adult
+
+Build the native inspector in a configured checkout. For example, on Linux run
+
+```bash
+cmake --build --preset linux-clang-development --target ludus_inspect_human
+out/build/linux-clang-development/modules/content/procedural/character/ludus_inspect_human tests/scenes/characters/neutral-human
+```
+
+The directory supplies `family.json` and `mesh.json`. The inspector prints
+all six points in metres and exits with zero on success. The original Ludus
+mannequin (`ludus/neutral-adult`, family and source revision 1) ships under the
+repository MIT license. Retain the copyright and permission notice from
+`LICENSE` when redistributing it. The continuous mesh has 468 positions and
+932 triangles. Its projected UVs overlap. It is an untextured proportions
+fixture with 21 internal joint guides, a neck loop and scalp and eye anchors.
+Skin weights, animation and shape targets are later deliveries.
+
+| A-pose measurement | Independent construction | Expected metres |
+| --- | --- | ---: |
+| Stature | Crown Y minus contact plane Y | 1.760 |
+| Shoulder breadth | Distance between X = ±0.200 at Y = 1.455 | 0.400 |
+| Eye separation | Each eye lies three quarters of the way from the midline to X = ±0.044 at Y = 1.650 | 0.066 |
+
+The fixture test allows 10⁻⁹ m absolute error. To inspect another revision,
+keep the version-one fields and conventions shown in the fixture.
+
+- Supply family and source IDs, positive revisions, attribution, license and
+  a material revision ID. The A-pose uses right-handed metres, +Y up, +Z
+  forward and +X to the person's left. Mesh and family frames coincide.
+  Joint rotations are identity and guide positions are absolute family
+  coordinates. List each guide exactly once in `jointOrder`, root first
+  with an empty parent, then children after their parents.
+- `sourceSha256` covers the exact mesh file bytes, including line endings.
+  The other lowercase SHA-256 fields cover the flattened arrays in order,
+  without counts or padding. Encode positions and UVs as little-endian
+  binary64 and triangle indices as little-endian uint32. Each position has
+  one UV pair in [0, 1]. Keep each coordinate within ±10 m. Twice the area
+  of every triangle must exceed 10⁻¹² m².
+- A landmark's triangle ID is its zero-based row in `triangles` for this
+  revision. The three weights follow the stored corner order and must be
+  finite, nonnegative and sum to one within 10⁻⁹. The neck seam is a
+  closed edge loop of 3–64 distinct vertex indices, without a repeated
+  endpoint. Keep the six named landmarks and the three anchor bindings.
+- Limit the manifest to 16 KiB, the mesh to 256 KiB, the surface to 2,048
+  vertices and 4,096 triangles and the guide tree to 64 joints. The two
+  JSON reads share a peak limit of 4 MiB of parser workspace by releasing
+  the manifest before decoding the mesh. Each input allows depth 8, 64
+  members per object, 4,096 elements per array, 32,768 values and 255
+  bytes per string.
+
+`Ludus::ProceduralCharacter` exposes `TryCookHumanFamily` for in-memory
+use. Keep a dedicated generation coordinator across edits. Named entries
+are encoded in schema or joint order before cache lookup. The connected
+mesh is immutable during the request. The inspection product holds the
+SHA-256 of the canonical parameters and six binary64 XYZ triples in crown,
+sole, left shoulder, right shoulder, left eye, right eye order. Failed edits
+preserve the accepted product and measurements. Restore the matching mesh
+and manifest after a correspondence failure. A new vertex order requires
+a separately qualified family revision with new bindings.
+
 ### H1 Body shape
 
 Treat controls as authored changes in appearance. Muscularity and soft-tissue
@@ -181,6 +242,114 @@ locally inverted or collapsed triangles, seam separation and self-intersection.
 Zero controls must reproduce the baseline. Include a pair that fails only
 in combination.
 
+#### Shape a body
+
+Pass a recipe, relative to the family directory, as a second argument:
+
+```bash
+cmake --build --preset linux-clang-development --target ludus_inspect_human
+out/build/linux-clang-development/modules/content/procedural/character/ludus_inspect_human tests/scenes/characters/neutral-human builds/held-out.json
+```
+
+The directory also supplies `body.json` and `targets.json`. The inspector
+prints the measurements, the quality checks and the resolved controls in
+`controlOrder`, and exits with zero on success. A rejected recipe prints the
+failing check, the controls responsible and a repaired value. For example,
+`{"schema": 1, "controls": {"muscularity": 1, "soft-tissue": 1}, "measurements": {}}`
+reports that the pair sums to 2, above its combined limit 1.5, and suggests
+setting `soft-tissue` to 0.5.
+
+A recipe sets controls directly by ID, or requests a measurement in metres
+under `measurements`. A requested measurement is solved on the control that
+`calibration` in `body.json` names, with the other controls held fixed. The
+neutral fixture calibrates `stature`, `shoulder-breadth`, `left-arm-length`
+and `left-leg-length`. The solver rejects a request outside the interval that
+the control reaches with a repair at the nearer end, and a request for a
+control that the recipe also sets. The cook verifies each request against
+`measurementMetres`.
+
+`body.json` (revision 1, SHA-256 `91ca0ea6…850ab`) declares six controls,
+six targets and five correctives in fixed order:
+
+- Each target follows one control through a piecewise-linear response with
+  at most 8 knots. The knots span exactly the control's range, include
+  (0, 0) and keep the weight within [−1, 1]. The `full` target responds
+  slowly up to half fullness: `[[0, 0], [0.5, 0.35], [1, 1]]`.
+- Each corrective names two targets and receives the product of their
+  weights. The fixture's correctives scale the other targets with
+  `stature`, so a tall build keeps its proportions.
+- An exclusion caps the sum of two controls. Muscularity and soft-tissue
+  fullness may reach 1 each but not 1.5 together.
+- `trianglesSha256` binds the body to the H0 topology and `targetsSha256`
+  covers the exact `targets.json` bytes (99,333 bytes, SHA-256
+  `ff984785…5692c4`). A changed family revision, topology or target file
+  reports stale targets instead of shaping the wrong vertices.
+
+`targets.json` stores sparse metre offsets per target or corrective. Vertex
+indices are strictly increasing, and each offset stays within
+`maximumOffsetMetres`. Guide offsets are keyed by H0 joint name. The
+fixture shapes are original Ludus mannequin shapes under the repository MIT
+license, rounded to 1 µm.
+
+| Limit | Value |
+| --- | ---: |
+| `body.json` | 16 KiB |
+| `targets.json` | 256 KiB |
+| Recipe | 4 KiB |
+| Controls | 16 |
+| Targets | 32 |
+| Correctives | 32 |
+| Response knots | 8 |
+| Exclusions | 16 |
+
+The cook checks every triangle and guide against the declared tolerances
+after shaping. The first failure in this order is reported:
+
+| Check | Fixture tolerance | Report |
+| --- | ---: | --- |
+| Normal alignment with the neutral triangle | ≥ 0.8 | Inverted triangle |
+| Area ratio to the neutral triangle | 0.5–2.5 | Collapsed or stretched triangle |
+| Relative length change of a neck-seam edge | ≤ 0.15 | Stretched seam |
+| Bone length between a guide and its parent | ≥ 0.05 m | Short bone |
+| Guide drift from the centroid of its three nearest neutral vertices | ≤ 0.05 m | Detached guide |
+| Triangle pairs that intersect but did not in the neutral mesh | 0 | Self-intersection |
+
+A geometric failure names the two controls whose weighted offsets
+contribute most at the failing triangle, guide or edge. Its repair is the
+largest value of the weaker control that passes every check, found by
+bisection toward zero. The neutral mesh already has one intersecting pair
+(triangles 368 and 371) under its arm; only new pairs fail.
+
+Measurements use the H0 landmarks plus the arm (shoulder, elbow, wrist) and
+leg (hip, knee, ankle) guide chains, the perimeters of three declared vertex
+loops for chest, waist and hip girths, and the axis-aligned extents of the
+shaped vertices for the silhouette. The silhouette is a metre measurement
+of the posed mesh, not a pixel comparison at a recorded camera. The fixture
+tests compare every build with analytic values computed independently
+from the authored construction, within 5 × 10⁻⁶ m (offsets are stored to
+1 µm). Left and right measurements are identical.
+
+| Build (`builds/`) | Stature | Shoulders | Arm | Leg | Chest | Waist | Hip | Width | Depth |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `neutral.json` | 1.760 | 0.400 | 0.5472 | 0.8084 | 0.9466 | 0.7629 | 0.9445 | 0.928 | 0.331 |
+| `short.json` (height −1) | 1.560 | 0.3545 | 0.4850 | 0.7166 | 0.8391 | 0.6762 | 0.8372 | 0.8225 | 0.2934 |
+| `tall.json` (height 1) | 1.960 | 0.4455 | 0.6093 | 0.9003 | 1.0542 | 0.8496 | 1.0518 | 1.0335 | 0.3686 |
+| `held-out.json` | 1.9234 | 0.3910 | 0.5463 | 0.9102 | 0.9706 | 0.9136 | 1.1026 | 0.9149 | 0.3650 |
+
+The held-out build (height 0.5, leg length 0.75, arm length −0.5, shoulder
+breadth −0.5, muscularity 0.4, soft tissue 0.6) is not used by calibration.
+Its worst checks are an area ratio of 1.38, a normal alignment of 0.984, a
+seam stretch of 0.057, a guide drift of 0.017 m and a shortest bone of
+0.092 m.
+
+`TryCookHumanBody` runs two stages. The surface stage keys on the canonical
+body model and resolved controls; the definition stage keys on the family,
+body and material identities and the surface product. A material-only edit
+reuses the cached surface and re-cooks only the definition. Reordered JSON
+members and recipe entries produce identical bytes, cold or warm. Zero
+controls reproduce the H0 `positionsSha256` exactly. Failed edits preserve
+the accepted body.
+
 ### H2 Facial identity
 
 Author neutral face targets for eye spacing, cheek volume, nose, lips and
@@ -194,6 +363,154 @@ matched cameras. Apply a blink and a jaw opening as test poses. Measure lid
 contact, lip gaps, globe penetration and neck continuity. On returning to
 neutral, compare the saved identity and the original landmarks. Reject a
 crossed lid and identify the interacting controls.
+
+#### Shape a face
+
+Pass `--face` and a face recipe, relative to the family directory, and
+optionally a pose:
+
+```bash
+cmake --build --preset linux-clang-development --target ludus_inspect_human
+out/build/linux-clang-development/modules/content/procedural/character/ludus_inspect_human tests/scenes/characters/neutral-human --face faces/a.json poses/held-out.json
+```
+
+The directory also supplies `face.json` and `face-targets.json`. The
+inspector prints the face's measurements, quality and controls in
+`controlOrder`, each pose test's measurements and, when a pose is given,
+the posed face. It exits with zero on success. A rejected recipe prints the
+failing check, the feature, the controls responsible and a repaired value.
+For example, `{"schema": 1, "controls": {"eye-opening": -1, "left-lid-droop": 1}}`
+reports that the left upper lid crosses the lower lid by 1.78 mm, driven
+by `left-lid-droop` and `eye-opening`, and suggests setting `eye-opening`
+to −0.24.
+
+A face recipe sets identity controls only. A pose sets expressions only,
+under `expressions`:
+
+```json
+{"schema": 1, "controls": {"left-eye-height": 0.8, "right-lid-droop": 0.6}}
+{"schema": 1, "expressions": {"blink": 0.6, "jaw-open": 0.7}}
+```
+
+An expression in a recipe, or an identity control in a pose, is rejected
+by name, so a blink or open jaw can never be saved into a face. The cook
+evaluates identity targets alone for the saved face. Expression targets
+and their correctives are added only for the declared pose tests and for
+`TryPoseHumanFace`, which poses a cooked face without publishing anything.
+It first checks that the recipe reproduces the face's positions. A pose
+with every weight zero returns the face's positions SHA-256 exactly.
+
+`face.json` (revision 1, 5,521 bytes, SHA-256 `aa3edfa5…80b4c696`) declares
+for the H0 topology:
+
+- The head `region` (vertices 118–190), which every face target must stay
+  within, and its `transition` band (the neck ring, 118–129), where identity
+  offsets stay within `maximumTransitionOffsetMetres`.
+- Ten identity controls in `controlOrder`: `eye-spacing`, `eye-opening`,
+  `nose-length`, `jaw-width`, `cheek-fullness`, `lip-fullness` and the
+  independent `left-eye-height`, `right-eye-height`, `left-lid-droop` and
+  `right-lid-droop`. Two expressions in `expressionOrder`: `blink` and
+  `jaw-open`.
+- Twelve targets with the H1 response curves, and three correctives that
+  cancel a lid's opening or droop under a full blink so that it still closes.
+- Sixteen named features: each globe, the inner and outer canthi, upper and
+  lower lids, lips, mouth corners and upper and lower teeth. A feature may
+  name up to four attachment vertices. The globe radius is reconstructed as
+  the mean distance from the globe centre to its two canthi.
+- `measurementVertices` for the nose tip and the jaw corners, and the pose
+  tests: `blink` must close both eyes and seal the lips; `jaw-open` must keep
+  the eyes open and part the lips.
+- `targetsSha256` over the exact `face-targets.json` bytes (3,584 bytes,
+  SHA-256 `0ecc1d88…7e359880e6`). A changed family revision, topology or
+  target file reports stale targets.
+
+`face-targets.json` stores sparse vertex offsets and feature offsets per
+target or corrective, in metres. The lower teeth move only with
+`jaw-open`, so they stay attached to the jaw. The fixture shapes are original
+Ludus mannequin shapes under the repository MIT license.
+
+| Limit | Value |
+| --- | ---: |
+| `face.json` | 16 KiB |
+| `face-targets.json` | 64 KiB |
+| Face recipe | 4 KiB |
+| Pose | 4 KiB |
+| Identity controls | 16 |
+| Expressions | 8 |
+| Targets | 32 |
+| Correctives | 32 |
+| Pose tests | 8 |
+| Attachment vertices per feature | 4 |
+
+The cook checks the saved face with its eyes open and lips sealed, then
+each pose test. The first failure in this order is reported:
+
+| Check | Fixture tolerance | Report |
+| --- | ---: | --- |
+| Normal alignment with the neutral triangle | ≥ 0.8 | Inverted triangle |
+| Area ratio to the neutral triangle | 0.5–2.5 | Collapsed or stretched triangle |
+| Relative length change of a transition-band edge | ≤ 0.35 | Stretched transition |
+| Upper lid below the lower lid | gap ≥ −0.5 mm | Crossed eyelid |
+| Lids open or closed as required (contact within 0.5 mm) | — | Unexpected lid state |
+| Lid distance outside its globe | 0–4 mm | Globe penetration or detached eyelid |
+| Upper lip below the lower lip | gap ≥ −0.5 mm | Crossed lips |
+| Lips sealed or open as required (contact within 0.5 mm) | — | Unexpected lip state |
+| Lip depth in front of the teeth | ≥ 3 mm | Teeth through lips |
+| Feature drift from the mean motion of its attachment vertices | ≤ 8 mm | Misplaced anchor |
+| Triangle pairs that intersect but did not in the neutral mesh | 0 | Self-intersection |
+
+Neck continuity holds by construction: the H0 neck loop lies outside the
+region, so no face target moves the seam shared with the body. The cook
+reports its largest displacement, and limits the transition band's offsets
+and edge stretch above it. A failure names the feature (or
+triangle and edge) and the two controls contributing most there. The
+repair changes the weaker identity control that the recipe can change,
+found by bisection toward zero: a failing pose test is repaired through
+the identity, and a transient pose through its expression. An authored
+target that breaks a pose test at the neutral face, such as a `jaw-open`
+shape that leaves the lower teeth behind, names the expression with no
+repair.
+
+Measurements are in metres. Each fixed orthographic camera reports the
+width and height of the head and neck: front looks at the face along −Z,
+three-quarter is turned 45° about +Y, and profile looks at the face's left
+side along −X. The tests compare every
+face and pose with values computed independently from `face.json` and
+`face-targets.json`, within 10⁻⁹ m:
+
+| Face (`faces/`) | Eye separation | Lid gap L / R | Nose | Jaw | Three-quarter width | Profile width |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `neutral.json` | 0.0660 | 0.01072 / 0.01072 | 0.0460 | 0.1340 | 0.19146 | 0.2320 |
+| `a.json` | 0.0724 | 0.01162 / 0.01162 | 0.0508 | 0.1280 | 0.19316 | 0.2368 |
+| `b.json` | 0.0612 | 0.00922 / 0.00922 | 0.0404 | 0.1448 | 0.19217 | 0.2264 |
+| `asymmetric.json` | 0.06604 | 0.01072 / 0.00502 | 0.0460 | 0.1340 | 0.19146 | 0.2320 |
+
+Every face closes to a 0.299 mm lid gap under `blink` and parts its lips by
+12.434 mm under `jaw-open`. The held-out pose (`poses/held-out.json`, blink
+0.6 and jaw-open 0.7, in no pose test) leaves an 8.70 mm lip gap and lid gaps
+of 4.47, 4.83 and 3.87 mm for the neutral face, A and B, and 4.47 / 2.19 mm
+for the asymmetric face. The front view stays 0.178 × 0.220 m for every
+face. The asymmetric face raises only the left eye features by 2.4 mm.
+
+Over all 147 single and paired control extremes with both pose tests and
+the held-out pose, the worst checks are an area ratio of 0.673 to 1.42, a
+normal alignment of 0.959, a transition stretch of 0.312, a lid clearance
+of 0.44 to 3.5 mm, a teeth clearance of 6 mm and an anchor drift of 6 mm,
+with no seam displacement. The only failing extreme is the crossed lid
+above.
+
+`TryCookHumanFace` runs three stages. The identity stage keys on the
+identity model and controls, so a pose-test or expression edit reuses it.
+The pose-test stage takes the identity product and evaluates every pose
+test. The definition stage binds the family, face and material identities
+to both products, so a material-only edit re-cooks only the definition.
+Reordered JSON members and recipe entries produce identical bytes, cold or
+warm. Failed edits preserve the accepted face.
+
+H2 shapes faces on the neutral H0 body. Cooking a shaped body and face
+together is [H2a](https://github.com/The-Ludus-Project/Ludus/issues/3623).
+The mannequin's features are coarse: its eyes, lids and teeth are named
+points, not separate meshes, until H3 and H4 add those surfaces.
 
 ### H3 Surfaces
 
@@ -322,6 +639,11 @@ and Michael J. Black for [SMPL, A Skinned Multi-Person Linear Model](https://smp
 (SIGGRAPH Asia 2015, project abstract). The distinction between identity,
 pose correction and shape-dependent joint placement informs H1 and H5.
 Ludus starts with authored displacements and joint guides.
+
+Thanks to Tomas Möller and Ben Trumbore for [Fast, Minimum Storage
+Ray-Triangle Intersection](https://doi.org/10.1080/10867651.1997.10487468)
+(Journal of Graphics Tools 2(1), 1997). H1's self-intersection check tests
+each triangle edge against the other triangle with their method.
 
 Thanks to Tianye Li, Timo Bolkart, Michael J. Black, Hao Li and Javier Romero
 for [Learning a model of facial shape and expression from 4D scans](https://flame.is.tue.mpg.de/)

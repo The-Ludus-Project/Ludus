@@ -143,7 +143,7 @@ targets exist:
 | `modules/content/procedural/spatial`, `Ludus::ProceduralSpatial` | Reusable sampled fields, spatial indices, candidates and socket assembly; Core and Math |
 | `modules/content/procedural/environment` | Terrain provider adapters, biome plans, ecology, scatter and regional road products; terrain keeps its own generation/cooking contract |
 | `modules/content/procedural/architecture`, `Ludus::ProceduralArchitecture` | Parcels, building/interior plans and module assembly |
-| `modules/content/procedural/character` | Body/rig families, appearance and wardrobe selection |
+| `modules/content/procedural/character`, `Ludus::ProceduralCharacter` | [Neutral human inspection](human-character-generation.md#inspect-the-neutral-adult), [body shapes](human-character-generation.md#shape-a-body) and [facial identities](human-character-generation.md#shape-a-face), then appearance and wardrobe selection |
 | `modules/content/procedural/garment` | Pattern assets, fitting and cooked garment bindings |
 | `modules/content/procedural/vehicle` | Chassis families, sockets, assembly and physical descriptors |
 | Shared procedural format | Header-only INTERFACE schema target depending only on FoundationBase; fixed-width field layouts, limits and versions shared by tools and runtime |
@@ -191,6 +191,36 @@ placement, interpolation, outside-domain policy and filter support. Density
 fields declare which sign means solid. A density function is not automatically
 a signed distance function; distance-based collision or sphere tracing needs a
 separately qualified metric or conservative bound.
+
+A field composed from authored primitives, such as a passage graph swept into
+a cave field ([#2603](https://github.com/The-Ludus-Project/Ludus/issues/2603)),
+declares how far each operator can move the zero set. Culling primitives per
+cell is valid only under that declaration. A smooth union or subtraction must
+equal the hard operation beyond its blend radius `r`, as
+`min(a, b) - max(r - abs(a - b), 0)^2 / (4 r)` does. Each primitive's bounds
+widen by the blend radius of every later operator that can reach it. Compute
+cell bounds with FoundationMath's outward-rounded
+[interval enclosures](../modules/foundation/math.md#outward-rounded-enclosures).
+Two requirements belong to the evaluator's acceptance and are not quality settings:
+
+- valid samples within the band the surface extractor reads on each side of
+  the zero set;
+- seamless results across cell splits.
+
+Report the operators evaluated per cell as a diagnostic.
+The accepted result remains an ordinary static mesh product.
+
+Thanks to **Alex Evans** (Media Molecule), *Learning from Failure: A Survey
+of Promising, Unconventional and Mostly Abandoned Renderers for "Dreams PS4", a
+Geometrically Dense, Painterly UGC Game*, SIGGRAPH 2015 Advances in Real-Time
+Rendering, slides 7–38. The talk describes an ordered list of add, subtract and
+colour edits. Its bounded soft blend is credited to Dave Smith. Cells are refined
+4×4×4 at a time with per-cell edit lists, interval arithmetic and max-norm bounds.
+Meshing back ends needed one to one and a half voxels of valid data around the
+surface. Ludus adopts the bounded blend, widened culling and per-cell diagnostics
+for offline field cooks. It does not adopt runtime evaluation or the talk's
+point-splat renderer.
+[Slides](https://advances.realtimerendering.com/s2015/mmalex_siggraph2015_hires_final.pdf)
 
 Mesh products carry indexed geometry, material slots, validated bounds and
 source-part correspondence. Collision, navigation, rig, cloth and LOD products
@@ -952,8 +982,12 @@ the parts no domain owns: canonical little-endian byte encoding
 a bounded stage trace and the demand-driven `GenerationCoordinator`
 (`generation_executor.h`). It depends on Foundation and Content only and builds
 for native and browser targets. `Ludus::ProceduralEnvironment` adds
-`scatter_generation.h`. Its `ScatterGenerationCoordinator` wraps the shared
-coordinator with a typed scatter manifest and author locks.
+`scatter_generation.h` and `environment_fields.h`. Its `ScatterGenerationCoordinator` wraps the shared
+coordinator with a typed scatter manifest and author locks, and `environment_fields.h`
+([EG0](environment-generation.md#shared-field-contract-eg0-implemented)) binds
+`Ludus::ContentTerrain` fields and optional static `Ludus::WeatherFormat` climate
+normals into a versioned spatial sampling contract with static cache keys and
+incremental invalidation.
 `Ludus::ProceduralArchitecture` (`modular_assembly.h`) adds the module catalog
 and span assembly stages. `Ludus::ProceduralStorage`
 (`file_generation_cache.h`) adds the persistent cache store on Content's file

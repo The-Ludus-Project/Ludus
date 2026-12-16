@@ -4,7 +4,12 @@
 // The selector consumes emitter modes and helpers declared by reservoir.slang.
 #include "initial_emitter_sampling.slang"
 
-void GenerateInitialReservoir(SceneContext scene, SurfaceHit hit, RayLaunch launch, inout RayQueryContext queries)
+void GenerateInitialReservoir(RWStructuredBuffer<uint4> inputWords,
+                              RWStructuredBuffer<uint4> outputWords,
+                              SceneContext scene,
+                              SurfaceHit hit,
+                              RayLaunch launch,
+                              inout RayQueryContext queries)
 {
     Reservoir result = MakeReceiverReservoir(scene, launch, hit);
     float weightSum = 0;
@@ -49,6 +54,6 @@ void GenerateInitialReservoir(SceneContext scene, SurfaceHit hit, RayLaunch laun
     }
     if (queries.HasFailed == false)
     {
-        StoreReservoir(queries.RandomPixel, false, result);
+        StoreReservoir(inputWords, outputWords, queries.RandomPixel, false, result);
     }
 }

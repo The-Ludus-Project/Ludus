@@ -34,13 +34,13 @@ struct GeometryStatistics
     GaussianAxes AxesWorld;
 };
 
-GeometryStatistics LoadGeometryStatistics(uint nodeIndex)
+GeometryStatistics LoadGeometryStatistics(RWStructuredBuffer<uint4> inputWords, uint nodeIndex)
 {
     uint base = OMV_HEADER_WORDS + nodeIndex * OMV_STATISTIC_WORDS;
-    float4 position = asfloat(GraphBuffer0[base]);
-    float4 diagonal = asfloat(GraphBuffer0[base + 1]);
-    float4 cross = asfloat(GraphBuffer0[base + 2]);
-    float4 normal = asfloat(GraphBuffer0[base + OMV_NORMAL_WORD]);
+    float4 position = asfloat(inputWords[base]);
+    float4 diagonal = asfloat(inputWords[base + 1]);
+    float4 cross = asfloat(inputWords[base + 2]);
+    float4 normal = asfloat(inputWords[base + OMV_NORMAL_WORD]);
     GeometryStatistics result;
     result.PositionSumWorld = position.xyz;
     result.AreaWorld = position.w;
@@ -50,23 +50,23 @@ GeometryStatistics LoadGeometryStatistics(uint nodeIndex)
     result.AlphaSquaredSum = cross.w;
     result.NormalSumWorld = normal.xyz;
     result.SpecularitySum = normal.w;
-    result.ColorSum = asfloat(GraphBuffer0[base + OMV_COLOR_WORD].xyz);
-    result.AxesWorld.Axis0 = asfloat(GraphBuffer0[base + OMV_AXIS0_WORD].xyz);
-    result.AxesWorld.Axis1 = asfloat(GraphBuffer0[base + OMV_AXIS1_WORD].xyz);
-    result.AxesWorld.Axis2 = asfloat(GraphBuffer0[base + OMV_AXIS2_WORD].xyz);
+    result.ColorSum = asfloat(inputWords[base + OMV_COLOR_WORD].xyz);
+    result.AxesWorld.Axis0 = asfloat(inputWords[base + OMV_AXIS0_WORD].xyz);
+    result.AxesWorld.Axis1 = asfloat(inputWords[base + OMV_AXIS1_WORD].xyz);
+    result.AxesWorld.Axis2 = asfloat(inputWords[base + OMV_AXIS2_WORD].xyz);
     return result;
 }
-void StoreGeometryStatistics(uint nodeIndex, GeometryStatistics statistics)
+void StoreGeometryStatistics(RWStructuredBuffer<uint4> inputWords, uint nodeIndex, GeometryStatistics statistics)
 {
     uint base = OMV_HEADER_WORDS + nodeIndex * OMV_STATISTIC_WORDS;
-    GraphBuffer0[base] = asuint(float4(statistics.PositionSumWorld, statistics.AreaWorld));
-    GraphBuffer0[base + 1] = asuint(float4(statistics.DiagonalSumWorld, statistics.MetallicSum));
-    GraphBuffer0[base + 2] = asuint(float4(statistics.CrossSumWorld, statistics.AlphaSquaredSum));
-    GraphBuffer0[base + OMV_NORMAL_WORD] = asuint(float4(statistics.NormalSumWorld, statistics.SpecularitySum));
-    GraphBuffer0[base + OMV_COLOR_WORD] = asuint(float4(statistics.ColorSum, 0));
-    GraphBuffer0[base + OMV_AXIS0_WORD] = asuint(float4(statistics.AxesWorld.Axis0, 0));
-    GraphBuffer0[base + OMV_AXIS1_WORD] = asuint(float4(statistics.AxesWorld.Axis1, 0));
-    GraphBuffer0[base + OMV_AXIS2_WORD] = asuint(float4(statistics.AxesWorld.Axis2, 0));
+    inputWords[base] = asuint(float4(statistics.PositionSumWorld, statistics.AreaWorld));
+    inputWords[base + 1] = asuint(float4(statistics.DiagonalSumWorld, statistics.MetallicSum));
+    inputWords[base + 2] = asuint(float4(statistics.CrossSumWorld, statistics.AlphaSquaredSum));
+    inputWords[base + OMV_NORMAL_WORD] = asuint(float4(statistics.NormalSumWorld, statistics.SpecularitySum));
+    inputWords[base + OMV_COLOR_WORD] = asuint(float4(statistics.ColorSum, 0));
+    inputWords[base + OMV_AXIS0_WORD] = asuint(float4(statistics.AxesWorld.Axis0, 0));
+    inputWords[base + OMV_AXIS1_WORD] = asuint(float4(statistics.AxesWorld.Axis1, 0));
+    inputWords[base + OMV_AXIS2_WORD] = asuint(float4(statistics.AxesWorld.Axis2, 0));
 }
 GeometryStatistics AddGeometryStatistics(GeometryStatistics left, GeometryStatistics right)
 {
@@ -117,14 +117,14 @@ GeometryStatistics GetTriangleStatistics(SceneContext scene, uint triangleIndex,
     return result;
 }
 
-bool HasGeometryStatistics(SceneContext scene)
+bool HasGeometryStatistics(RWStructuredBuffer<uint4> inputWords, SceneContext scene)
 {
     uint wordCount;
     uint stride;
-    GraphBuffer0.GetDimensions(wordCount, stride);
+    inputWords.GetDimensions(wordCount, stride);
     uint count = GetGeometryHierarchyNodeCount(scene);
     if (wordCount < OMV_HEADER_WORDS || count > (wordCount - OMV_HEADER_WORDS) / OMV_STATISTIC_WORDS ||
         GetSceneInfo(scene).TriangleCount > wordCount - OMV_HEADER_WORDS - count * OMV_STATISTIC_WORDS)
         return false;
-    return all(GraphBuffer0[0] == uint4(scene.Generation, count, OMV_STATISTIC_VERSION)) == true;
+    return all(inputWords[0] == uint4(scene.Generation, count, OMV_STATISTIC_VERSION)) == true;
 }

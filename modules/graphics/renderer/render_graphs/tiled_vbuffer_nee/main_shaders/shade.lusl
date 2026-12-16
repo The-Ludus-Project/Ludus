@@ -1,3 +1,4 @@
+#include "graph_resources.luslh"
 #include "tile_table.luslh"
 
 // Pass 3 of 3: direct mesh-emitter lighting at the visibility-buffer surface. Two MIS
@@ -69,7 +70,7 @@ bool TrySampleEmitterTriangle(in SceneContext scene,
     return inoutQueries.HasFailed == false && outTriangle.IsValid == true && outTriangle.AreaWorld > 0.0;
 }
 
-float32x3 SampleLightDirectLighting(in SceneContext scene,
+float32x3 SampleLightDirectLighting(in RWStructuredBuffer<uint32x4> inputWords, in SceneContext scene,
                                     in SurfaceHit receiver,
                                     in MaterialSample material,
                                     in float32x3 shadingNormalWorld,
@@ -77,7 +78,7 @@ float32x3 SampleLightDirectLighting(in SceneContext scene,
                                     in uint32 tileIndex,
                                     inout RayQueryContext inoutQueries)
 {
-    TileEmitterSelection selection = SelectTileEmitter(scene, tileIndex, inout inoutQueries);
+    TileEmitterSelection selection = SelectTileEmitter(inputWords, scene, tileIndex, inout inoutQueries);
     TriangleData triangle = 0;
     if (selection.HasSample == false ||
         TrySampleEmitterTriangle(scene, selection.EmitterIndex, inout inoutQueries, out triangle) == false)
@@ -147,7 +148,7 @@ float32x3 SampleLightDirectLighting(in SceneContext scene,
     return emission * bsdfValue * ((cosSurface * cosEmitter * misWeight / distanceSquaredWorld) / lightPdfArea);
 }
 
-float32x3 SampleBsdfDirectLighting(in SceneContext scene,
+float32x3 SampleBsdfDirectLighting(in RWStructuredBuffer<uint32x4> inputWords, in SceneContext scene,
                                    in SurfaceHit receiver,
                                    in MaterialSample material,
                                    in float32x3 shadingNormalWorld,
@@ -197,7 +198,7 @@ float32x3 SampleBsdfDirectLighting(in SceneContext scene,
     }
     float32 emitterAreaWorld = GetEmitter(scene, endpoint.EmitterIndex).z;
     float32 lightPdfArea = emitterAreaWorld > 0.0
-        ? EvaluateTileEmitterPmf(scene, tileIndex, endpoint.EmitterIndex) / emitterAreaWorld
+        ? EvaluateTileEmitterPmf(inputWords, scene, tileIndex, endpoint.EmitterIndex) / emitterAreaWorld
         : 0.0;
     float32 misWeight = 1.0;
     if (lightPdfArea > 0.0)
@@ -216,7 +217,7 @@ float32x3 SampleBsdfDirectLighting(in SceneContext scene,
     return emission * bsdfValue * (cosSurface * misWeight / bsdfPdfSolidAngle);
 }
 
-float32x3 GenerateRay(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 GenerateRay(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in GenerateRayResources resources)
 {
     SurfaceHit hit = 0;
     SceneQuery status = LoadVisibilitySurface(scene, launch, inout inoutQueries, out hit);
@@ -248,7 +249,7 @@ float32x3 GenerateRay(in SceneContext scene, in RayLaunch launch, inout RayQuery
     }
     float32x3 shadingNormalWorld = material.ShadingNormalWorld * rsqrt(normalLengthSquared);
     uint32 tileIndex = GetTileLocation(launch).Index;
-    float32x3 radiance = SampleLightDirectLighting(scene,
+    float32x3 radiance = SampleLightDirectLighting(resources.Table.Words, scene,
                                                    hit,
                                                    material,
                                                    shadingNormalWorld,
@@ -256,7 +257,7 @@ float32x3 GenerateRay(in SceneContext scene, in RayLaunch launch, inout RayQuery
                                                    tileIndex,
                                                    inout inoutQueries);
     // Runs regardless of the light sample's visibility or contribution.
-    radiance += SampleBsdfDirectLighting(scene,
+    radiance += SampleBsdfDirectLighting(resources.Table.Words, scene,
                                          hit,
                                          material,
                                          shadingNormalWorld,

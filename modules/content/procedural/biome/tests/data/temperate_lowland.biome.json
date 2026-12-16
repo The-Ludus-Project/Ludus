@@ -1,0 +1,37 @@
+{
+  "schema": 2,
+  "id": "biome.temperate_lowland",
+  "revision": 1,
+  "name": "Temperate lowland",
+  "weight": 2.0,
+  "transition_width_metres": 80.0,
+  "suitability": [
+    {
+      "field": "terrain.elevation",
+      "units": "metres",
+      "points": [[-50.0, 1.0], [700.0, 1.0], [1100.0, 0.0]]
+    },
+    {
+      "field": "terrain.wetness",
+      "units": "percent",
+      "points": [[20.0, 0.0], [45.0, 1.0], [100.0, 1.0]]
+    },
+    {
+      "field": "climate.temperature_normal",
+      "units": "degrees_celsius",
+      "points": [[2.0, 0.0], [8.0, 1.0], [22.0, 1.0], [28.0, 0.0]]
+    }
+  ],
+  "transitions": [
+    {"neighbour": "biome.dry_upland", "width_metres": 120.0}
+  ],
+  "slots": [
+    {"id": "autumn_ground", "kind": "seasonal_appearance"},
+    {"id": "canopy", "kind": "species", "density_limit_per_square_metre": 0.04},
+    {"id": "ground", "kind": "material"},
+    {"id": "understory", "kind": "species", "density_limit_per_square_metre": 0.6}
+  ],
+  "seasons": [
+    {"season": "autumn", "slot": "autumn_ground"}
+  ]
+}
