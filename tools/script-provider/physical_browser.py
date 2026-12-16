@@ -101,9 +101,9 @@ class Handler(BaseHTTPRequestHandler):
         self.server.received.set()
 
 
-def launch(kind, url, device):
-    if kind == 'macos-safari':
-        subprocess.run(['open', '-a', 'Safari', url], check=True)
+def launch(kind, url, device, application):
+    if kind == 'macos':
+        subprocess.run(['open', '-a', application, url], check=True)
     elif kind == 'ios-safari':
         if device is None:
             raise ValueError('--device-id is required to open Safari on an iOS device')
@@ -121,7 +121,8 @@ def main():
     parser.add_argument('--device', required=True, help='physical device model')
     parser.add_argument('--sdk-artifact', required=True, help='CI run or artifact URL of the hashed fixture')
     parser.add_argument('--chromium-result', type=Path, help='behavior-s6.json from the same CI run, to compare')
-    parser.add_argument('--launch', choices=('none', 'macos-safari', 'ios-safari'), default='none')
+    parser.add_argument('--launch', choices=('none', 'macos', 'ios-safari'), default='none')
+    parser.add_argument('--application', default='Safari', help='macOS browser application for --launch macos')
     parser.add_argument('--device-id', help='devicectl device identifier for --launch ios-safari')
     parser.add_argument('--timeout', type=float, default=300)
     parser.add_argument('--output', type=Path, required=True)
@@ -138,12 +139,15 @@ def main():
     url = f'http://{args.address}:{args.port}/index.html?report={int(time.time())}'
     print(f'S6 physical browser: open {url}', flush=True)
     try:
-        launch(args.launch, url, args.device_id)
+        launch(args.launch, url, args.device_id, args.application)
         if server.received.wait(args.timeout) is False:
             raise ValueError(f'no report within {args.timeout:.0f} s; the page must reach {url}')
     finally:
         server.shutdown()
     report = server.report
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    # Keep the raw report beside the record so a rejected run can be diagnosed.
+    args.output.with_suffix('.report.json').write_text(json.dumps(report, indent=2) + '\n')
     record, selected = compare_report(report, evidence)
     result = {
         'version': 1,

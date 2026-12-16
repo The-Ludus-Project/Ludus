@@ -211,8 +211,8 @@ python3 tools/script-provider/physical_browser.py out/behavior-s6-wasm \
   --output out/browser-qa/results/behavior-s6-<profile>.json
 ```
 
-`--launch macos-safari` opens Safari on this Mac, and `--launch none` prints the URL
-to open by hand. The tool refuses changed JS/Wasm digests and a Chromium result for
+`--launch macos --application <name>` opens a browser on this Mac (Safari by
+default), and `--launch none` prints the URL to open by hand. The tool refuses changed JS/Wasm digests and a Chromium result for
 another artifact. The page posts its exit status, user agent and log lines back.
 The tool applies the native/Node inspection. Allocation counts and every isolation,
 binding and injection outcome must equal the Node record of the same artifact. The

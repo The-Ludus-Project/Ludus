@@ -17,9 +17,17 @@ function send() {
   fetch('/report', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(report) });
 }
 window.addEventListener('error', function (event) { report.errors.push(String(event.message)); });
+// Ludus logging writes to the console directly, as Chromium's console events see it.
+['log', 'info', 'warn', 'error', 'debug'].forEach(function (name) {
+  var original = console[name].bind(console);
+  console[name] = function () {
+    report.logs.push(Array.prototype.map.call(arguments, String).join(' '));
+    original.apply(null, arguments);
+  };
+});
 var Module = {
-  print(text) { console.log(text); report.logs.push(text); document.getElementById('output').textContent += text + '\n'; },
-  printErr(text) { console.error(text); report.logs.push(text); },
+  print(text) { console.log(text); document.getElementById('output').textContent += text + '\n'; },
+  printErr(text) { console.error(text); },
   onExit(code) { document.body.dataset.exitCode = String(code); send(); },
   onAbort(reason) { document.body.dataset.abort = String(reason); send(); }
 };
