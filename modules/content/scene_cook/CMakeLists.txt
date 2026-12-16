@@ -34,11 +34,12 @@ if(EMSCRIPTEN OR NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin|Windows)$")
 endif()
 
 # Developer tool; built in the tree, not part of the installed SDK.
-add_executable(ludus_cook tool/ludus_cook.cpp)
+add_executable(ludus_cook tool/ludus_cook.cpp tool/biome_command.cpp tool/tool_output.cpp)
 set_target_properties(ludus_cook PROPERTIES OUTPUT_NAME ludus-cook)
 # The CLI supplies operating-system entropy for new UUIDs; the entropy target
 # avoids linking Platform's window backends into a command-line tool.
-target_link_libraries(ludus_cook PRIVATE Ludus::SceneCook Ludus::ContentIdentity Ludus::FoundationThreading Ludus::PlatformEntropy)
+target_link_libraries(ludus_cook PRIVATE Ludus::SceneCook Ludus::ContentIdentity Ludus::FoundationThreading Ludus::PlatformEntropy
+    Ludus::ProceduralBiome)
 if(WIN32)
     # CommandLineToArgvW supplies UTF-8 arguments on Windows.
     target_link_libraries(ludus_cook PRIVATE shell32)
@@ -52,6 +53,11 @@ if(LUDUS_BUILD_TESTS)
         COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/tests/scenes/specular_transport/prepare.py"
             --cook "$<TARGET_FILE:ludus_cook>")
     set_tests_properties(ludus_scene_bundle_tests PROPERTIES LABELS "unit;content")
+    # Headless EG1 biome workflow: check, canonical format, schema upgrade and digests (issue 3459).
+    add_test(NAME ludus_biome_cli_tests
+        COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/biome_cli_tests.py")
+    set_tests_properties(ludus_biome_cli_tests PROPERTIES LABELS "unit;content;procedural" TIMEOUT 120
+        ENVIRONMENT "LUDUS_COOK=$<TARGET_FILE:ludus_cook>;LUDUS_BIOME_MODULE=${PROJECT_SOURCE_DIR}/modules/content/procedural/biome")
 
     add_executable(ludus_scene_cook_tests tests/scene_cook_tests.cpp)
     target_include_directories(ludus_scene_cook_tests PRIVATE src)

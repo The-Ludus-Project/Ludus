@@ -68,7 +68,82 @@ and [`Ludus::WeatherFormat`](../modules/gameplay/weather.md):
   `TrySampleScalarForRule` report every missing required channel with its
   canonical field name, recipe rule name and expected source name.
 
-Biome assets (EG1), automatic classification (EG2), coordinated dressing (EG3),
+### Biome definitions (EG1, implemented)
+
+`Ludus::ProceduralBiome` (`ludus/content/procedural/biome/biome_definition.h` and
+`biome_source.h`) implements the data-only biome asset of [Biome rules](#biome-rules).
+It holds no placement: the foliage cooker keeps placement, and EG2 consumes these
+definitions for classification.
+
+- **Definition (`*.biome.json`, schema 2).** A stable ID (`biome.dry_upland`:
+  lower-case letters, digits, `_`, `.` and `-`), a revision, an optional display
+  name and `base` definition, a nonnegative weight, a default transition width in
+  metres, suitability curves, transitions, palette slots and seasonal variants.
+  A definition inherits its base's sets and overrides them by key; bases must not
+  form a cycle.
+- **Unit-aware suitability curves.** Each curve names an EG0 channel by its
+  canonical field name (`terrain.slope`) and the units its point values use. A
+  unit must measure the channel's dimension: slope accepts `rise_over_run` or
+  `slope_degrees`, aspect `radians_clockwise_from_north` or
+  `degrees_clockwise_from_north`, unit fractions `unit_fraction` or `percent`.
+  Evaluation converts the canonical sample into the curve's units, interpolates
+  linearly between `[value, suitability]` points, holds the end values and takes
+  the higher side of a step (two points at one value). Categorical channels
+  (flow direction) have no curve.
+- **Transitions and slots.** A transition names a neighbouring definition and its
+  blend width. A slot names a role and its asset kind (`material`, `species`,
+  `rock_variant` or `seasonal_appearance`) with a density limit per square metre
+  for species and rocks. A seasonal variant names a season and a
+  `seasonal_appearance` slot. Slot roles are data: the engine names no project
+  species, materials or places.
+- **Project palette (`*.biomepalette.json`).** A project binds `(biome, slot)` to
+  weighted resources of its own `assets/catalog.json`, so one library drives
+  different art in different projects. Materials and seasonal appearances accept
+  catalog `material` resources; species accept `species` or `mesh`; rock variants
+  accept `mesh`. A palette covering a biome binds every slot of its resolved
+  definition.
+- **Validation and repairs.** `ValidateBiomeLibrary` and `ValidateBiomePalette`
+  report invalid identifiers, duplicates, missing references, base cycles (with
+  the chain), invalid curves (too few, unordered or out-of-range points),
+  incompatible units, out-of-range numbers, unbound slots and missing or
+  incompatible assets. Each finding names its definition, slot and property path
+  (`suitability[terrain.slope].points[2]`) and offers a repair: sort the points,
+  clamp a value, convert to the field's canonical unit, rename, set a reference
+  to the nearest existing ID, clear a base, remove an entry, bind a slot or
+  replace an asset with the first compatible catalog resource. Repairs that
+  change authored data set `IsConfirmationRequired`. Findings are sorted, so
+  their order is independent of authoring order.
+- **Schema migration.** Readers upgrade schema 1, the compact range form
+  (`{"minimum", "maximum", "feather"}` per channel in its canonical unit), into
+  the equivalent schema 2 curves; hard edges become steps. Unknown members and
+  unsupported schemas fail with the offending JSON property.
+- **Canonical sources and digests.** The writer emits sets in canonical order
+  (curves by channel, transitions by neighbour, slots by ID, seasons in calendar
+  order, bindings by biome and slot, assets by resource). Definition, library and
+  palette digests are SHA-256 over the canonical fields, so they do not depend on
+  the order in which an author wrote sets, definitions or bindings.
+
+In the Editor choose **Tools → Biome Definitions…**. The dialog lists the
+project's definitions and palettes; **Add library folder…** adds shared
+definitions. **Check** validates the library and each palette against the
+project's catalog. Select a finding and choose **Apply repair**: a repair that
+changes authored data asks first, with **Cancel** as the default, and Undo in the
+source editor reverts it. **Save** writes the canonical form, upgrading an older
+schema, and refuses to overwrite a file that changed on disk.
+
+Headless tools use the same code through `ludus-cook`. Paths are relative to ROOT:
+
+```bash
+ludus-cook biome check ROOT dry_upland.biome.json temperate_lowland.biome.json --palette project_a/environment.biomepalette.json --catalog project_a/assets/catalog.json
+ludus-cook biome format ROOT legacy_meadow.biome.json        # canonical form, schema upgrade; --check only reports
+ludus-cook biome digest ROOT dry_upland.biome.json temperate_lowland.biome.json
+```
+
+`check` prints each finding's file, property, message and repair and exits 1 when
+any is found. The fixtures in `modules/content/procedural/biome/tests/data` bind
+two contrasting definitions to two projects with different catalogs.
+
+Automatic classification (EG2), coordinated dressing (EG3),
 river/shore editing (EG4), seasonal schedule generation (EG5), override-preserving
 regeneration (EG6–EG9) and geographic evidence (EG10) remain proposed below.
 
@@ -111,7 +186,8 @@ with the incremental result, including the surrounding unchanged pages.
 
 A biome asset names a stable ID and schema version, parameter ranges and
 units, suitability curves, blend widths, compatible neighbouring regions,
-palette references, density limits and optional seasonal variants. Keep
+palette references, density limits and optional seasonal variants
+([implemented as EG1](#biome-definitions-eg1-implemented)). Keep
 palette bindings separate so the same rules can drive different art. Validate
 all references and reject dependency cycles before generation.
 

@@ -1,0 +1,97 @@
+{
+  "schema": 1,
+  "id": "palette.project_b",
+  "revision": 1,
+  "bindings": [
+    {
+      "biome": "biome.temperate_lowland",
+      "slot": "autumn_ground",
+      "assets": [
+        {
+          "resource": "material/503c1854-71f7-5ee9-a8b2-34702daec4c7",
+          "weight": 1
+        }
+      ]
+    },
+    {
+      "biome": "biome.temperate_lowland",
+      "slot": "understory",
+      "assets": [
+        {
+          "resource": "mesh/a3fdb81d-aec3-5616-9308-6a6b8dec878d",
+          "weight": 1
+        }
+      ]
+    },
+    {
+      "biome": "biome.temperate_lowland",
+      "slot": "canopy",
+      "assets": [
+        {
+          "resource": "mesh/747034c5-9481-543e-a36d-99269a984e16",
+          "weight": 1
+        }
+      ]
+    },
+    {
+      "biome": "biome.temperate_lowland",
+      "slot": "ground",
+      "assets": [
+        {
+          "resource": "material/f6285224-35c0-507d-a964-887cdb59acfe",
+          "weight": 1
+        }
+      ]
+    },
+    {
+      "biome": "biome.dry_upland",
+      "slot": "winter_ground",
+      "assets": [
+        {
+          "resource": "material/503c1854-71f7-5ee9-a8b2-34702daec4c7",
+          "weight": 1
+        }
+      ]
+    },
+    {
+      "biome": "biome.dry_upland",
+      "slot": "boulders",
+      "assets": [
+        {
+          "resource": "mesh/f49e45da-dd8f-578e-806f-8aeebf701834",
+          "weight": 1
+        }
+      ]
+    },
+    {
+      "biome": "biome.dry_upland",
+      "slot": "shrubs",
+      "assets": [
+        {
+          "resource": "mesh/a3fdb81d-aec3-5616-9308-6a6b8dec878d",
+          "weight": 1
+        }
+      ]
+    },
+    {
+      "biome": "biome.dry_upland",
+      "slot": "exposed_rock",
+      "assets": [
+        {
+          "resource": "material/ed641e5f-c638-54b0-ad63-27650431ddfc",
+          "weight": 1
+        }
+      ]
+    },
+    {
+      "biome": "biome.dry_upland",
+      "slot": "ground",
+      "assets": [
+        {
+          "resource": "material/b4a9f740-9f33-5426-b907-04b69bd8e073",
+          "weight": 1
+        }
+      ]
+    }
+  ]
+}

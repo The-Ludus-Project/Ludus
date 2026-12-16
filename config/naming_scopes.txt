@@ -13,6 +13,7 @@ modules/content/procedural/architecture
 modules/content/procedural/character
 modules/content/procedural/core
 modules/content/procedural/environment
+modules/content/procedural/biome
 modules/content/procedural/storage
 modules/content/terrain
 modules/content/weather
