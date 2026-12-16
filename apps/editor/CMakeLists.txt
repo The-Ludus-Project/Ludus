@@ -935,6 +935,11 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_material_creation.cpp
     src/internal/world_materials_panel.h
     src/world_materials_panel.cpp
+    src/internal/world_map.h
+    src/world_map.cpp
+    src/internal/world_map_view.h
+    src/world_map_view.cpp
+    src/world_map_editing.cpp
     src/builtin_world.cpp
     src/internal/world_celestial_light.h src/world_celestial_light.cpp
     src/internal/world_light_flicker.h src/world_light_flicker.cpp
@@ -1096,6 +1101,8 @@ target_link_libraries(ludus_editor_application
         # Scene source apertures import as editable World aperture entities.
         Ludus::SceneSource
         Ludus::ContentTerrain
+        # The Terrain panel states the cooked revision's cost against the landscape budget table.
+        Ludus::WorldBudget
         # A World's authored climate is validated and cooked by the engine cooker, and the Environment tool
         # previews it with the weather runtime.
         Ludus::ContentWeather
@@ -1686,6 +1693,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/play_setup_tests.cpp
         tests/play_sky_controls_tests.cpp
         tests/play_spawn_footing_tests.cpp
+        tests/world_map_tests.cpp
         tests/browser_folder_tests.cpp
         tests/engine_pin_tests.cpp
         tests/project_lifecycle_tests.cpp

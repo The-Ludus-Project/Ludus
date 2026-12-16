@@ -7685,12 +7685,12 @@ A scene whose lists would exceed 1,048,576 entries uploads no grid and evaluates
 every record as before.
 
 Records are shadowed by cached cube shadow maps of their caster; see
-[Mesh-light shadows](#mesh-light-shadows). At most 32,768 nonzero-emission
-polygon records are admitted per scene; excess geometry rejects preparation and
-retains the last drawable generation. Because the culling grid bounds the per-pixel
-cost by the records near each pixel, this limit bounds the upload instead: at most 67
-words per record keeps the records and a full grid under 40 MB, and every word offset
-exact in float32. The former limit of 8,192 rejected Bistro. The immutable scene upload stores each record
+[Mesh-light shadows](#mesh-light-shadows). The renderer admits up to 65,536 nonzero-emission
+polygons and 2,195,456 Float4 words of polygon data per scene. Each record costs
+three header words plus one word per corner. The PureLight filament fits because
+triangles need only six words each. The separate storage limit keeps the records
+and full grid under 40 MB and all word offsets exact in float32. Exceeding either
+limit rejects preparation and retains the last drawable generation. The immutable scene upload stores each record
 as three Float4 header words (normal and sidedness, emission and corner count, and
 the corners' centroid with the largest corner distance from it) followed by its corners, plus a zero header for an empty light set, then the
 culling grid: three header words, a cell table of (first entry, count) pairs and the

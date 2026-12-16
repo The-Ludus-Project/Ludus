@@ -521,6 +521,10 @@ bool WorldWorkspace::MakeEntitySolid(const QString& entity)
 }
 const char* WorldWorkspace::getPlacementEditName() const
 {
+    if (mPlacementEditNameOrNull != nullptr)
+    {
+        return mPlacementEditNameOrNull;
+    }
     // The gizmo tool names the edit, so Undo reads "Undo Rotate Entity" rather than a generic transform.
     const bool hasImportedScene = Document_.Draft().contains(QStringLiteral("scene"));
     PreviewViewport& viewport = hasImportedScene == true ? Scene_->GetViewport() : Render_->GetViewport();

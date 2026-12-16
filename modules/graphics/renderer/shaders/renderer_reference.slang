@@ -4859,7 +4859,9 @@ PathSample TracePath(uint pixel, uint sample)
                     float survival = clamp(max(max(throughput.x, throughput.y), throughput.z),
                                            ROULETTE_MINIMUM_SURVIVAL,
                                            ROULETTE_MAXIMUM_SURVIVAL);
-                    if (RandomValue(pixel, sample, GetBounceDimension(depth, ROULETTE_SLOT)) >= survival)
+                    // Post-scatter roulette starts at one. The final bounce owns the unused zero slot.
+                    uint rouletteDepth = depth == LUDUS_REFERENCE_MAX_DEPTH ? 0 : depth;
+                    if (RandomValue(pixel, sample, GetBounceDimension(rouletteDepth, ROULETTE_SLOT)) >= survival)
                     {
                         path.Status |= LUDUS_REFERENCE_ROULETTE_FLAG;
                         hasNext = false;

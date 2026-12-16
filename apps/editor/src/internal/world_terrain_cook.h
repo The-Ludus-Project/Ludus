@@ -70,4 +70,10 @@ RefreshTerrainCookedInspection(const QJsonObject& recipe, TerrainCookedInspectio
 
 /// One-paragraph summary for the Terrain panel: revision, pages, height step, largest error and source version.
 [[nodiscard]] QString DescribeTerrainCookedInspection(const TerrainCookedInspection& inspection);
+
+/// One-paragraph cost statement for the Terrain panel: the cooked revision's estimated reads, peak CPU and peak
+/// GPU bytes against the native desktop resident row of the landscape budget table
+/// (docs/architecture/world-budgets.md). Over budget, it names the limiting metric and the smallest coarser
+/// sample spacing or smaller extent that fits; it never changes the recipe.
+[[nodiscard]] QString DescribeTerrainBudget(const TerrainCookedInspection& inspection);
 } // namespace ludus::editor
