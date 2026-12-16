@@ -6,6 +6,12 @@
 
 namespace ludus::graphics::rhi::mobile
 {
+#if defined(LUDUS_MOBILE_DRIVER_CHECKS)
+namespace qualification
+{
+bool CheckVulkanDriver(const VulkanDevice& context, ReportGraphics report) noexcept;
+}
+#endif
 namespace
 {
 using foundation::uint32;
@@ -263,7 +269,15 @@ bool VulkanFixture::bindWindow(Surface& inoutSurface) noexcept
     }
     if (mContext.Device == VK_NULL_HANDLE)
     {
-        return CreateAndroidDevice(mReport, inoutSurface.Native, mContext);
+        if (CreateAndroidDevice(mReport, inoutSurface.Native, mContext) == false)
+        {
+            return false;
+        }
+#if defined(LUDUS_MOBILE_DRIVER_CHECKS)
+        return qualification::CheckVulkanDriver(mContext, mReport);
+#else
+        return true;
+#endif
     }
     VkBool32 isSupported = VK_FALSE;
     return observeResult(inoutSurface,

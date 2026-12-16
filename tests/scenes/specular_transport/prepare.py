@@ -3,6 +3,7 @@ import argparse
 import concurrent.futures
 import hashlib
 import json
+import math
 from pathlib import Path
 import shutil
 import struct
@@ -10,6 +11,7 @@ import subprocess
 import tempfile
 from urllib.parse import quote
 from urllib.request import urlopen
+import zlib
 
 # Thanks to Figueiredo et al., PureLight: Learning Complex Luminaires with Light Tracing,
 # SIGGRAPH Asia 2026, https://arxiv.org/abs/2606.04319 (detailed Rough Flower), and
@@ -43,7 +45,7 @@ def convert_mesh(data, output, settings):
                 face.append(indices.setdefault(key, len(indices)))
             if len(face) != 3:
                 raise ValueError(f"Expected triangulated input for {output}")
-            faces.append(face[::-1] if reverse else face)
+            faces.append(face[::-1] if reverse or settings.get("flip_winding") else face)
     header = ["ply", "format binary_little_endian 1.0", f"element vertex {len(indices)}"]
     header.extend("property float " + field for field in "x y z nx ny nz u v".split())
     header.extend([f"element face {len(faces)}", "property list uchar int vertex_indices", "end_header", ""])
@@ -54,6 +56,44 @@ def convert_mesh(data, output, settings):
             direction = [-v if reverse else v for v in records["vn"][normal]]
             uv = [v * settings.get("uv_scale", 1) for v in records["vt"][texture]]
             stream.write(struct.pack("<8f", *point, *direction, *uv))
+        for face in faces:
+            stream.write(struct.pack("<B3i", 3, *face))
+
+
+# Thanks to Yaoyi Bai for the Glass Chandelier meshes from Neural Complex Luminaires:
+# Representation and Rendering, https://github.com/VElysianP/mitsuba_scenes/tree/main/glassChandelier_livingroom
+# Only the three pinned, single-shape Mitsuba v4 files with float32 positions, normals and UVs are supported.
+def convert_serialized(data, output, settings):
+    if data[:4] != bytes.fromhex("1c040400"):
+        raise ValueError("Expected Mitsuba serialized version 4")
+    mesh = zlib.decompress(data[4:])
+    start = mesh.index(b"\0", 4) + 1
+    vertices, triangles = struct.unpack_from("<QQ", mesh, start)
+    offset = start + 16
+    if struct.unpack_from("<I", mesh)[0] != 0x1003 or len(mesh) != offset + 32 * vertices + 12 * triangles:
+        raise ValueError("Unexpected chandelier mesh layout")
+    points = list(struct.iter_unpack("<3f", mesh[offset:offset + 12 * vertices]))
+    normals = list(struct.iter_unpack("<3f", mesh[offset + 12 * vertices:offset + 24 * vertices]))
+    faces = []
+    for i, j, k in struct.iter_unpack("<3I", mesh[offset + 32 * vertices:]):
+        a, b, c = (x - y for x, y in zip(points[j], points[i]))
+        x, y, z = (x - y for x, y in zip(points[k], points[i]))
+        cross = (b * z - c * y, c * x - a * z, a * y - b * x)
+        # Much of the original winding opposes the authored shading normals. Match them for dielectric entry.
+        if sum(u * v for index in (i, j, k) for u, v in zip(cross, normals[index])) < 0:
+            j, k = k, j
+            cross = tuple(-v for v in cross)
+        for index in (i, j, k):
+            if normals[index] == (0, 0, 0):
+                normals[index] = tuple(v / math.hypot(*cross) for v in cross)
+        faces.append((i, j, k))
+    header = ["ply", "format binary_little_endian 1.0", f"element vertex {vertices}"]
+    header.extend("property float " + field for field in "x y z nx ny nz".split())
+    header.extend([f"element face {triangles}", "property list uchar int vertex_indices", "end_header", ""])
+    with output.open("xb") as stream:
+        stream.write("\n".join(header).encode())
+        for point, normal in zip(points, normals):
+            stream.write(struct.pack("<6f", *(v * settings["scale"] for v in point), *normal))
         for face in faces:
             stream.write(struct.pack("<B3i", 3, *face))
 
@@ -74,7 +114,9 @@ def prepare_asset(scene, relative, settings, cache, destination, download):
     data = path.read_bytes()
     verify(data, settings["sha256"], path)
     output = destination / settings["output"]
-    if path.suffix == ".obj":
+    if path.suffix == ".serialized":
+        convert_serialized(data, output, settings)
+    elif path.suffix == ".obj":
         convert_mesh(data, output, settings)
     else:
         output.write_bytes(data)
@@ -84,20 +126,23 @@ def prepare_asset(scene, relative, settings, cache, destination, download):
 def check_import(cooker, entry, work):
     result = subprocess.run([cooker, "pbrt", entry, work / entry.stem], check=True, stdout=subprocess.PIPE)
     report = json.loads(result.stdout)
-    expected = {"SMS-Figure18": (135172, 6250), "PureLight-Flower": (114724, 7812.5)}
-    triangles, radiance = expected[entry.parent.name]
-    if entry.name == "with-receivers.pbrt":
-        triangles += 4
+    expected = {
+        ("SMS-Figure18", "scene-v4.pbrt"): (135172, [6250] * 3, []),
+        ("PureLight-Flower", "scene-v4.pbrt"): (114724, [7812.5] * 3, [0.12, 0.3, 0.3, 0.3, 0.3, 0.6]),
+        ("PureLight-Flower", "with-receivers.pbrt"): (114728, [7812.5] * 3, [0.12, 0.3, 0.3, 0.3, 0.3, 0.6]),
+        ("GlassChandelier", "scene-v4.pbrt"): (278610, [382.5, 370.5, 345], [0.3]),
+        ("GlassChandelier", "direct.pbrt"): (162426, [382.5, 370.5, 345], []),
+    }
+    triangles, radiance, expected_widths = expected[entry.parent.name, entry.name]
     cooked = report["cooked"]
     lights = [m["emission"] for m in report["materials"] if m["emissive"]]
     widths = sorted(m["roughness"] ** 2 for m in report["materials"]
                     if "dielectric" in m["sources"] and m["roughness"] > 0.05)
-    expected_widths = [0.12, 0.3, 0.3, 0.3, 0.3, 0.6] if entry.parent.name == "PureLight-Flower" else []
     if (report["status"] != "ok" or report["warnings"] or report["errors"]
             or cooked["dropped_vertices"] or cooked["dropped_placements"]
             or len(widths) != len(expected_widths)
             or any(abs(x - y) > 1e-6 for x, y in zip(widths, expected_widths))
-            or cooked["indices"] != 3 * triangles or lights != [[radiance] * 3]
+            or cooked["indices"] != 3 * triangles or lights != [radiance]
             or report["camera"]["source"] != "scene"):
         raise ValueError(f"Unexpected import for {entry}. Inspect the ludus-cook report:\n{result.stdout.decode()}")
     print(f"{entry.parent.name}/{entry.name} passed with {triangles} triangles and no warnings")
@@ -108,6 +153,8 @@ def check_entries(cooker, directory, work):
     check_import(cooker, directory / "scene-v4.pbrt", work)
     if directory.name == "PureLight-Flower":
         check_import(cooker, directory / "with-receivers.pbrt", work)
+    if directory.name == "GlassChandelier":
+        check_import(cooker, directory / "direct.pbrt", work)
 
 
 def main():

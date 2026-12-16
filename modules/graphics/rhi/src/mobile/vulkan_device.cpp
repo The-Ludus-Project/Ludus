@@ -39,6 +39,12 @@ uint32 FindPresentQueue(VkPhysicalDevice physical, VkSurfaceKHR surface, uint32&
     for (uint32 index = 0; index < count; ++index)
     {
         VkBool32 isSupported = VK_FALSE;
+#if defined(LUDUS_MOBILE_DRIVER_CHECKS)
+        if ((queues[index].queueFlags & VK_QUEUE_COMPUTE_BIT) == 0)
+        {
+            continue;
+        }
+#endif
         if ((queues[index].queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0 &&
             vkGetPhysicalDeviceSurfaceSupportKHR(physical, index, surface, &isSupported) == VK_SUCCESS &&
             isSupported == VK_TRUE)

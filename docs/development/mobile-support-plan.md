@@ -111,7 +111,7 @@ the device, signing and toolchain results.
 | iOS device (required) | `arm64-apple-ios17.0` | Xcode `iphoneos` SDK | Upstream Clang 23 and Xcode `ld` | Physical device through `devicectl` | M0 compile, link, signing and inventory passed |
 | iOS Simulator (optional) | `arm64-apple-ios17.0-simulator` | Xcode `iphonesimulator` SDK | Same as device | Simulator | M0 compile and link passed |
 | Android device (required) | `aarch64-linux-android29` | NDK sysroot | Upstream Clang and LLD 23 | Physical device through `adb` | M0 compile, link, signing and USB test passed |
-| Android emulator (optional) | `aarch64-linux-android29` | NDK sysroot | Same as device | ARM64 emulator image | 16 KiB runtime check pending for M5 |
+| Android emulator (optional) | `aarch64-linux-android29` | NDK sysroot | Same as device | ARM64 emulator image | [16 KiB API 36 fixture passed](https://github.com/The-Ludus-Project/Ludus/pull/3594) |
 
 - **Preset names** follow `<platform>-clang-<flavor>`: `ios-clang-debug`,
   `ios-clang-development`, `ios-clang-release`, `ios-simulator-clang-development`,
@@ -547,7 +547,10 @@ The two hosts share the following runtime contracts.
   frames. A successful collect requests one short WAV clip from the pack.
   Losing focus stops playback. Output changes rebuild the device and clip
   only while permitted. A device error leaves touch, rendering and saves
-  usable. Reconnect the output or foreground the app to retry.
+  usable. If the device disconnects during startup, the active host allows
+  one frame before retrying once. Losing focus cancels the retry. Memory
+  pressure defers it to the next permitted collect. If the retry fails,
+  reconnect the output or foreground the app to try again.
 - The next frame consumes the strongest pending [memory pressure](../architecture/mobile-application-lifecycle.md#memory-pressure).
   It drops delayed frame history, retains the live scene, catalog and score,
   then releases the audio device and decoded clip. The next permitted collect
@@ -679,7 +682,13 @@ This fixture does not enable mobile export for arbitrary Editor projects.
 
 For Android, cold-launch the qualification package with
 `adb -d shell am start -W -n org.ludus.mobile.smoke.m5.ci/org.ludus.mobile.SmokeActivity --ez ludusMeasure true`.
-Add `--ez ludusTwoImages true` for the second FIFO request. Record
+Add `--ez ludusTwoImages true` for the second FIFO request. For a separate
+cadence trial use `--ez ludusDisplayPacing true` with measurement enabled.
+The control polls for up to 16 ms after frame work. The trial requests a
+single native Choreographer wake per active frame. Check for `pacing` with
+`detail=display`. A missing callback source or a 100 ms display timeout
+returns to polling and emits `poll` or `timeout-poll`. Keep the Vulkan FIFO,
+presentation fences, content and display settings fixed across trials. Record
 `LudusM2` events for one process. In `cpu`, the four values are submission ID,
 draw-list preparation, command recording including pool and fence resets, and
 queue submission. In `work`, they are submission ID, pre-record processing
@@ -722,6 +731,70 @@ before attributing those gaps to rendering.
 python3 scripts/python/mobile_timing.py events.txt --display display.txt --fps 30
 python3 scripts/python/mobile_timing.py ludus-m3.log --fps 30
 ```
+
+### Compare the route with a native Editor capture
+
+On an Apple silicon Mac with the Metal tools and Qt installed, configure the
+native Editor with tests and the opt-in route preview. The test calls the same
+preview entry point as the Editor. It checks the loaded score, draw count,
+known track color, missing pack and refusal to overwrite a capture.
+
+```bash
+build=out/build/macos-clang-development
+cmake --preset macos-clang-development -DLUDUS_USE_INIT_OPTIONS=OFF \
+  -DLUDUS_BUILD_EDITOR=ON -DLUDUS_BUILD_TESTS=ON -DLUDUS_EDITOR_MOBILE_PREVIEW=ON
+cmake --build --preset macos-clang-development --target ludus_mobile_preview_check
+"$build/apps/editor/ludus_mobile_preview_check" out/editor-route.png
+```
+
+With the same configuration, build `ludus_editor` and pass
+`--preview-mobile-route "$build/apps/mobile/assets"` to the Editor executable
+for the scrollable image. Append a new PNG path to capture it instead.
+Use the build tree containing the compiled Metal library. The preview opens
+the supplied pack using an isolated temporary save at score 2. It uses the
+same route geometry, draw encoder and Metal shader as the iPad at 2420 × 1668,
+scale 2. Check the PNG title and pack SHA-256 metadata before comparing.
+The reference covers the initial route, including the player outline and arrow.
+It omits device insets and the UIKit caption. Check legibility on the tablet.
+Only the mobile app supplies frame timing evidence.
+
+### Check the packaged driver on cold launch
+
+Use an independent Release build for this diagnostic. It waits for readback
+before normal presentation. Exclude its startup and memory figures from timing
+runs. Build the native `luslc` target and use the host Slang and SPIRV-Cross
+tools from shader setup. The Android example assumes the macOS development
+host tree.
+
+```bash
+preset=android-clang-release
+cmake --preset "$preset" -DLUDUS_MOBILE_PLAYABLE=ON -DLUDUS_MOBILE_DRIVER_CHECKS=ON \
+  -DLUDUS_LUSLC="$PWD/out/build/macos-clang-development/tools/luslc/luslc" \
+  -DLUDUS_SLANG_COMPILER="$PWD/out/shader-tools/slang/bin/slangc"
+cmake --build --preset "$preset" --target ludus_mobile
+```
+
+For `ios-clang-release`, also pass
+`-DLUDUS_SPIRV_CROSS="$PWD/out/shader-tools/spirv-cross/bin/spirv-cross"`.
+Use the [playable packaging instructions](#build-the-playable-fixture) with
+the Release outputs. Record the installed package digest. Collect one process
+log per cold launch, preserving the driver, OS build and device identity.
+Run `python3 scripts/python/mobile_driver.py cold-1.log cold-2.log cold-3.log`.
+Repeat with `-DLUDUS_MOBILE_DRIVER_CHECKS=OFF` before timing the game.
+
+The host compiler stages the original and variant material callbacks from
+the renderer pixel suite with a minimal material binding. Each draws a
+full-screen triangle to a 4 × 4 RGBA8 target. The third case writes 16
+unsigned words with wrapping arithmetic and bounded shifts. Each device
+compares all 64 bytes of each result to host-generated values. A mismatch
+retains all words in row-major order, with index, actual and expected word
+in the first three fields of `driver-word`. A pass requires all three matches
+and the first playable presentation. Preserve incomplete logs and check
+platform crash reports before attributing a missing result to a driver crash.
+These checks cover the private fixture pipelines. General-purpose renderer
+and Luau profiles still require their own runtime evidence.
+
+### Evaluate a device profile
 
 Choose measurable frame-time, peak-memory, startup and package-size budgets at
 M0/M3; record resolution, scene, refresh setting and build flavor. At M5 run
@@ -943,12 +1016,14 @@ Device/tool versions and logs belong in evidence, not speculative completion dat
 | M2 | not started | not started | not started | not started |
 | M3 | In progress · [playable fixture](#m3-make-the-same-game-playable) | Physical qualification pending | Physical qualification pending | Physical qualification pending |
 | M4 | [Packaged runtime](#run-the-packaged-runtime) in progress | Physical qualification pending | Startup observed, interruption and route checks pending | Physical qualification pending |
-| M5 | [SDK and Release checks](#reproduce-the-release-checks) | Sustained route measured | Two drawable sizes measured | Sustained route measured, cadence bound missed |
+| M5 | [SDK and Release checks](#reproduce-the-release-checks) | Sustained route measured | Two drawable sizes measured | Polling missed the bound, [display pacing comparison](https://github.com/The-Ludus-Project/Ludus/issues/1234) |
 | M6 | not started | not started | not started | not started |
 
 The [M5 physical runs](https://github.com/The-Ludus-Project/Ludus/pull/3594)
-cover these packaged fixtures. Runtime admission is pending. See
-[the remaining qualification work](https://github.com/The-Ludus-Project/Ludus/issues/1234).
+cover the static route on these specific OS and device combinations. The
+[qualification record](https://github.com/The-Ludus-Project/Ludus/issues/1234)
+tracks package identities and the display pacing and shader checks. This
+evidence does not establish minimum OS support or general runtime admission.
 
 ### Apple M0 evidence
 
