@@ -43,6 +43,7 @@
 #include "internal/world_demo_support.h"
 #include "internal/world_environment_panel.h"
 #include "internal/world_lights_panel.h"
+#include "internal/world_map_view.h"
 #include "internal/world_material_creation.h"
 #include "internal/world_material_document.h"
 #include "internal/world_materials_panel.h"
@@ -1424,6 +1425,8 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     split->setStretchFactor(2, 3);
     split->setStretchFactor(3, 1);
     split->setSizes({240, 520, 520, 300});
+    // After the inspector, so splitter states saved before the map existed keep every pane's size.
+    initializeWorldMap(*split, *files);
     // Every form in the inspector shares one label column, so Transform, Light and Material line up.
     mLabelColumn = new InspectorLabelColumn(*fields);
     mLabelColumn->SetViewport(*scroll->viewport());
@@ -5720,6 +5723,7 @@ void WorldWorkspace::Changed(const QString& message)
                            GetWorldIntroduction());
     Render_->SetSelection(Selected_, Pending_);
     updateViewportInteraction();
+    updateWorldMap();
     updateTerrainActions();
     Q_EMIT DocumentChanged();
 }
@@ -6569,7 +6573,8 @@ QJsonObject WorldWorkspace::Session() const
             {QStringLiteral("selections"), QJsonArray::fromStringList(mSelectedEntities)},
             {QStringLiteral("splitter"), QString::fromLatin1(splitter.toBase64())},
             {QStringLiteral("boundCamera"), Render_->Preview().Navigation()},
-            {QStringLiteral("sceneCamera"), Scene_->Navigation()}};
+            {QStringLiteral("sceneCamera"), Scene_->Navigation()},
+            {QStringLiteral("map"), getMapSession()}};
 }
 void WorldWorkspace::RestoreSession(const QJsonObject& state)
 {
@@ -6610,6 +6615,7 @@ void WorldWorkspace::RestoreSession(const QJsonObject& state)
     Selected_ = mSelectedEntities.contains(selected) == true ? selected : mSelectedEntities.value(0);
     Render();
     Changed();
+    restoreMapSession(state.value(QStringLiteral("map")).toObject());
 }
 bool WorldWorkspace::SelectEntity(const QString& id)
 {
