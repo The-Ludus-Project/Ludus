@@ -2650,7 +2650,7 @@ PreviewViewport::PreviewViewport(RenderPreview* preview,
     connect(preview,
             &RenderPreview::RendererPreferenceChanged,
             forceRaster,
-            [this, forceRaster, rendering, renderingMenu](bool shouldForceRaster) {
+            [forceRaster, rendering, renderingMenu](bool shouldForceRaster) {
                 const QSignalBlocker blocker(forceRaster);
                 forceRaster->setChecked(shouldForceRaster);
                 // The blocked change signal does not reach the summary, so refresh it here.
