@@ -170,8 +170,7 @@ void RefreshRenderingSummary(QAction& inoutRendering, const QMenu& menu)
     const QString summary = RENDERING_MENU_TOOLTIP.toString();
     inoutRendering.setToolTip(enabled.isEmpty() == true
                                   ? summary
-                                  : QStringLiteral("%1
-On: %2.").arg(summary, enabled.join(QStringLiteral(", "))));
+                                  : QStringLiteral("%1\\nOn: %2.").arg(summary, enabled.join(QStringLiteral(", "))));
 }
 /// Adds @p inoutSwitch to the Rendering menu before @p beforeOrNull and keeps the Rendering tooltip's summary in
 /// step with its state.
