@@ -21,6 +21,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import shlex
 import shutil
 import subprocess
 import sys
@@ -80,7 +81,8 @@ def select_device(environment: dict[str, str], platform: str) -> str | None:
     return selected if selected else None
 
 
-def run_android(device: str, executable: str, arguments: list[str], emulator: bool, environment: dict[str, str]) -> int:
+def run_android(device: str, executable: str, arguments: list[str], emulator: bool, environment: dict[str, str],
+                libraries: tuple[str, ...] = (), variables: tuple[str, ...] = ()) -> int:
     is_emulator_device = device.startswith(ANDROID_EMULATOR_PREFIX)
     if emulator != is_emulator_device:
         kind = "an emulator" if emulator else "a physical device"
@@ -97,12 +99,15 @@ def run_android(device: str, executable: str, arguments: list[str], emulator: bo
     remote_directory = f"{ANDROID_REMOTE_DIRECTORY}/{uuid.uuid4().hex}"
     remote_executable = f"{remote_directory}/{Path(executable).name}"
     setup = run_command([adb, "-s", device, "shell", f"mkdir -p {remote_directory}"])
-    pushed = run_command([adb, "-s", device, "push", executable, remote_executable])
+    pushed = run_command([adb, "-s", device, "push", executable, *libraries, remote_directory])
     if setup.returncode != 0 or pushed.returncode != 0:
         report("could not copy the test executable to the device.")
         return EXIT_UNREACHABLE
     quoted_arguments = " ".join("'" + argument.replace("'", "'\\''") + "'" for argument in arguments)
-    script = f"chmod +x {remote_executable} && {remote_executable} {quoted_arguments}; echo {EXIT_MARKER}$?"
+    # Shared runtimes, such as a sanitizer runtime, load from beside the executable.
+    loader = [f"LD_LIBRARY_PATH={remote_directory}"] if libraries else []
+    prefix = "".join(shlex.quote(variable) + " " for variable in (*loader, *variables))
+    script = f"chmod +x {remote_executable} && {prefix}{remote_executable} {quoted_arguments}; echo {EXIT_MARKER}$?"
     ran = run_command([adb, "-s", device, "shell", script], timeout=RUN_TIMEOUT_SECONDS)
     run_command([adb, "-s", device, "shell", f"rm -rf {remote_directory}"])
     status = 1
@@ -123,7 +128,8 @@ def read_exit_status(result_path: Path) -> int | None:
     return status if isinstance(status, int) else None
 
 
-def run_ios_device(device: str, executable: str, arguments: list[str], environment: dict[str, str]) -> int:
+def run_ios_device(device: str, executable: str, arguments: list[str], environment: dict[str, str],
+                   libraries: tuple[str, ...] = ()) -> int:
     bundle = Path(executable).parent
     if bundle.suffix != ".app":
         report(
@@ -147,7 +153,7 @@ def run_ios_device(device: str, executable: str, arguments: list[str], environme
     with tempfile.TemporaryDirectory(prefix="ludus-ios-run-") as scratch:
         signed = Path(scratch) / "signed" / bundle.name
         try:
-            sign(bundle, signed, Path(profile), True)
+            sign(bundle, signed, Path(profile), True, libraries=libraries)
         except (ValueError, OSError, subprocess.CalledProcessError) as error:
             report(f"development signing failed ({error}).")
             return EXIT_UNSUPPORTED
@@ -195,6 +201,11 @@ def run_simulator(device: str, executable: str, arguments: list[str]) -> int:
 def main(argv: list[str], environment: dict[str, str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--platform", required=True, choices=PLATFORMS)
+    parser.add_argument("--library", action="append", default=[],
+                        help="shared library to copy beside an Android executable or into a signed iOS app, "
+                             "such as a sanitizer runtime")
+    parser.add_argument("--environment", action="append", default=[], metavar="NAME=VALUE",
+                        help="Android environment variable for the executable, such as LD_HWASAN=1")
     parser.add_argument("command", nargs=argparse.REMAINDER, help="-- executable [arguments...]")
     options = parser.parse_args(argv)
     command = [part for index, part in enumerate(options.command) if not (index == 0 and part == "--")]
@@ -211,11 +222,18 @@ def main(argv: list[str], environment: dict[str, str] | None = None) -> int:
         )
         return EXIT_NO_DEVICE
     executable, arguments = command[0], command[1:]
+    if options.environment and options.platform not in ("android", "android-emulator"):
+        report("--environment applies to Android targets only.")
+        return EXIT_UNSUPPORTED
+    if options.library and options.platform == "ios-simulator":
+        report("--library does not apply to the iOS Simulator, which loads runtimes from this computer.")
+        return EXIT_UNSUPPORTED
     if options.platform == "ios":
-        return run_ios_device(device, executable, arguments, environment)
+        return run_ios_device(device, executable, arguments, environment, tuple(options.library))
     if options.platform == "ios-simulator":
         return run_simulator(device, executable, arguments)
-    return run_android(device, executable, arguments, options.platform == "android-emulator", environment)
+    return run_android(device, executable, arguments, options.platform == "android-emulator", environment,
+                       tuple(options.library), tuple(options.environment))
 
 
 if __name__ == "__main__":
