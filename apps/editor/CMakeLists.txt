@@ -949,6 +949,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/world_earth_time_field.h src/world_earth_time_field.cpp
     src/internal/world_earth_time_zone.h src/world_earth_time_zone.cpp
     src/playable_world.cpp
+    src/internal/device_world_capture.h src/device_world_capture.cpp
     src/world_ambience.cpp
     src/internal/world_ambience_dialog.h
     src/world_ambience_dialog.cpp
@@ -1644,6 +1645,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/viewport_trace_tests.cpp
         tests/import_report_tests.cpp
         tests/playable_world_tests.cpp
+        tests/device_world_capture_tests.cpp
         tests/world_ambience_picker_tests.cpp
         tests/world_workspace_tests.cpp
         tests/world_terrain_tests.cpp

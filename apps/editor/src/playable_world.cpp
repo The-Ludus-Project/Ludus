@@ -795,18 +795,15 @@ QJsonArray DescribeMaterialSlots(const resources::SceneDefinition& scene)
 }
 } // namespace
 
-bool ExportCookedWorldScene(const QString& root,
-                            const WorldDocument& world,
-                            const QString& sceneDestination,
-                            const QString& manifestDestination,
-                            QString& outError,
-                            RenderScene* outSceneOrNull)
+bool ComposeCookedWorldScene(const QString& root,
+                             const WorldDocument& world,
+                             const QJsonObject* cameraOrNull,
+                             const cook::Cancellation* cancelOrNull,
+                             QByteArray& outBundle,
+                             QJsonObject& outManifest,
+                             QString& outError,
+                             RenderScene* outSceneOrNull)
 {
-    if (sceneDestination.endsWith(".luscn"_L1) == false || manifestDestination.endsWith(".json"_L1) == false)
-    {
-        outError = QStringLiteral("Choose a .luscn scene output and a .json manifest output.");
-        return false;
-    }
     RenderScene authored;
     if (RenderScene::Load(root, world, authored, outError, false) == false)
     {
@@ -819,13 +816,34 @@ bool ExportCookedWorldScene(const QString& root,
         return false;
     }
     QJsonObject level = world.SceneLevel();
-    if (level.isEmpty() == true)
+    const bool hasImports = level.isEmpty() == false;
+    if (hasImports == false && cameraOrNull == nullptr)
     {
         outError = QStringLiteral("Import a scene into this World before exporting its cooked scene.");
         return false;
     }
+    if (cameraOrNull != nullptr)
+    {
+        PreviewStartView view;
+        if (TryParseStartView(*cameraOrNull, view) == false)
+        {
+            outError = QStringLiteral("Switch the viewport to Perspective and move the camera off its target before "
+                                      "capturing the view.");
+            return false;
+        }
+        if (hasImports == false)
+        {
+            // A World of authored entities only, as Play prepares it: the level carries just its identity and view.
+            level.insert("id"_L1,
+                         world.HasUuidRecords() == true ? world.Draft().value("document"_L1).toString()
+                                                        : QStringLiteral("world"));
+        }
+        level.insert("camera"_L1, MakeStartViewJson(view));
+    }
     cook::EditorSceneResult assembly;
-    if (AssembleImports(root, level, nullptr, assembly, outError) == false)
+    if (CheckCancellation(cancelOrNull, outError) == false ||
+        (hasImports == true && AssembleImports(root, level, cancelOrNull, assembly, outError) == false) ||
+        CheckCancellation(cancelOrNull, outError) == false)
     {
         return false;
     }
@@ -860,16 +878,45 @@ bool ExportCookedWorldScene(const QString& root,
     {
         dependencies.append(QJsonObject{{"id"_L1, entry.key()}, {"key"_L1, entry.value()}});
     }
-    const QJsonObject manifest{{"version"_L1, 1},
-                               {"worldSha256"_L1, ComputeDigest(world.Encode())},
-                               {"sceneSha256"_L1, ComputeDigest(bundle)},
-                               {"camera"_L1, level.value("camera"_L1)},
-                               {"materialSlots"_L1, DescribeMaterialSlots(*composed.Definition)},
-                               {"objects"_L1, static_cast<int>(composed.Definition->Objects.GetSize())},
-                               {"meshes"_L1, static_cast<int>(composed.Definition->Meshes.GetSize())},
-                               {"textures"_L1, static_cast<int>(composed.Definition->Textures.GetSize())},
-                               {"lights"_L1, static_cast<int>(composed.Definition->Lights.GetSize())},
-                               {"artifacts"_L1, dependencies}};
+    outManifest = QJsonObject{{"version"_L1, 1},
+                              {"worldSha256"_L1, ComputeDigest(world.Encode())},
+                              {"sceneSha256"_L1, ComputeDigest(bundle)},
+                              {"camera"_L1, level.value("camera"_L1)},
+                              {"materialSlots"_L1, DescribeMaterialSlots(*composed.Definition)},
+                              {"objects"_L1, static_cast<int>(composed.Definition->Objects.GetSize())},
+                              {"meshes"_L1, static_cast<int>(composed.Definition->Meshes.GetSize())},
+                              {"textures"_L1, static_cast<int>(composed.Definition->Textures.GetSize())},
+                              {"lights"_L1, static_cast<int>(composed.Definition->Lights.GetSize())},
+                              {"artifacts"_L1, dependencies}};
+    // Merge can return a view of the composed scene's storage; the caller's copy must own its bytes.
+    outBundle = QByteArray(bundle.constData(), bundle.size());
+    if (outSceneOrNull != nullptr)
+    {
+        *outSceneOrNull = foundation::Move(composed);
+    }
+    outError.clear();
+    return true;
+}
+
+bool ExportCookedWorldScene(const QString& root,
+                            const WorldDocument& world,
+                            const QString& sceneDestination,
+                            const QString& manifestDestination,
+                            QString& outError,
+                            RenderScene* outSceneOrNull)
+{
+    if (sceneDestination.endsWith(".luscn"_L1) == false || manifestDestination.endsWith(".json"_L1) == false)
+    {
+        outError = QStringLiteral("Choose a .luscn scene output and a .json manifest output.");
+        return false;
+    }
+    QByteArray bundle;
+    QJsonObject manifest;
+    RenderScene composed;
+    if (ComposeCookedWorldScene(root, world, nullptr, nullptr, bundle, manifest, outError, &composed) == false)
+    {
+        return false;
+    }
     QSaveFile sceneFile(sceneDestination);
     if (sceneFile.open(QIODevice::WriteOnly) == false || sceneFile.write(bundle) != bundle.size() ||
         sceneFile.commit() == false)
