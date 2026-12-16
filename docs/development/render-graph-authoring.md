@@ -16131,6 +16131,10 @@ numerical checks; an aperture-only result does not establish scene capability.
 
 ### Check a diffraction render's power budget
 
+For a lossless PEC screen, use [Wave power](editor-workspace.md#measure-wave-power-around-a-pec-screen)
+to integrate coherent flux on every side of the screen. A wall capture
+alone cannot establish conservation when waves reflect or escape sideways.
+
 Render an absorbing mask and an unobstructed control with the same source,
 camera and uniform Lambertian receiver on a world XY plane. Use a finite beam
 and frame a receiver large enough to capture it and the diffracted lobes. The

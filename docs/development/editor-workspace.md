@@ -5074,6 +5074,107 @@ Increase **Bounce depth** to investigate later reflections or **Probe density**
 to investigate sampling error. **Scene setup** messages identify a property or
 input that must change for this measurement to run.
 
+#### Measure wave power around a PEC screen
+
+Open **Reference… → Wave power** in a native World viewport. For a first
+measurement, import `tests/scenes/diffraction/single-slit.luscene.json`, keep
+the 5 mm wavelength and 0.15 m box clearance, and choose **Measure PEC screen**.
+The calculation runs independently of the active graph and camera. It uses
+Ludus's CPU UTD edge evaluator with the soft (Dirichlet) polarization and
+its reflection taper. **Load complex probes…** measures another solver's
+actual fields, including fields exported from a custom graph.
+
+Use a point light above a finite, thin XY screen with a parallel, passive
+sensor below it along world Z. Use one mesh per sheet, each with at most
+128 triangles. The screen may have up to 64 axis-aligned boundary segments,
+including the outer perimeter. A finite blade, one opening and two openings
+all use the same test. Remove overlapping triangles, other emitters, media,
+atmosphere and environment lighting. The calculation treats the screen as
+a perfect electric conductor (PEC) regardless of its RGB material and
+ignores scattering from the sensor. Source intensity cancels in the
+normalization. Set the wavelength explicitly to match the graph.
+
+The six faces enclose the entire screen, excluding the light and sensor.
+Expand the screen's bounding box by the clearance in every direction.
+Leave room for both normal derivative samples between the box and the
+source, sensor and screen. For this lossless, source-free volume the
+time-averaged net outward power should be zero. Positive residual means
+apparent generation and negative means apparent loss. The sensor-side
+face alone measures only part of the outgoing power. Inward and outward
+totals split **net local** flux by sign, so they do not separate incident
+and reflected waves in a standing wave.
+
+The World calculation sums the visible direct wave, a negative image
+source wherever the specular point hits metal, and first-order contributions
+from the boundary segments. For the time convention `exp(+i ω t)`, the
+free field is `exp(-ikr)/r` with `k = 2π/λ`. The outward scalar flux density
+is `-Im(conj(u) ∂n u)/(4πk)`. This makes the integral on a sphere around
+the free point source one. Form the product **after** adding the fields
+so interference contributes. The built-in model omits corner diffraction,
+multiple edge interactions and vector polarization coupling. The result
+tests that approximation on this geometry. It cannot certify a GPU graph
+from a radiance capture.
+
+- Read each signed face integral and the signed net residual as a fraction
+  of free-space source power. The tolerance is in percent of reference power.
+  Choose it for your application before testing.
+- The tool compares the chosen grid to half as many cells per side and
+  the central difference step λ/256 to λ/128. It sums absolute face changes
+  in percentage points for each comparison. A residual within tolerance
+  after adding both changes is preliminary evidence. A residual outside
+  tolerance even after subtracting them warrants investigation. Otherwise
+  the result is inconclusive. These changes are estimates, without a
+  rigorous error bound.
+- Double the grid and vary clearance, for example to 0.10 m and 0.20 m.
+  Check that the face integrals stabilize at fixed clearance and that the
+  net stays small as clearance changes. Unresolved fringes can alias even
+  on two successive grids. For the single slit, enable **Omit the specular
+  field** as a negative control. Expect a large deficit. Clear it before
+  measuring the full field.
+
+##### Export fields from a wave solver
+
+Use `scripts/python/wave_power.py` from the checkout. Run
+`python3 scripts/python/wave_power.py plane.luwave` with a fresh file name
+and load the file. The plane wave should give −1 W on −Z, +1 W on +Z and
+zero net. For a scalar solver, run the following with `scripts/python` on
+the Python import path. Replace `evaluate` with the solver's total complex
+field at a world point, including absolute propagation phase. The example
+box fits the supplied single slit.
+
+```python
+from wave_power import scalar_probes, write_probes
+
+def export_slit(evaluate, path):
+    wavelength = 0.005
+    with open(path, "xb") as output:
+        write_probes(output, scalar_probes(evaluate, wavelength / 256),
+                     center=(0, 0, 0), extent=(3.3, 3.3, 0.3),
+                     grid=128, wavelength=wavelength)
+```
+
+For electromagnetic data, set `electromagnetic=True` and supply a callback
+`sample(position, normal)` returning complex peak `(E.xyz, H.xyz)` in V/m
+and A/m. Set `reference` in watts. The reducer uses the normal component of
+`0.5 Re(E × conj(H))` in W/m². See [Staelin, Electromagnetics and Applications,
+section 2.7](https://ocw.mit.edu/courses/6-013-electromagnetics-and-applications-spring-2009/MIT6_013S09_chap02.pdf).
+A graph can batch the world queries in `box_probes` order and return the
+records from a readback buffer. Capture phase before intensity conversion.
+For Monte Carlo estimates pass another independently averaged callback as
+`independent`. The reducer averages both cross-stream products to avoid
+self-products of noisy estimates. Repeat with independent seeds and report
+uncertainty. A single file reports a residual only, without a convergence test.
+
+The `.luwave` header is little-endian Python struct `<8siii5d` containing
+`LUWAVE01`, component count (1 or 3), stream count (1 or 2), grid size
+(8–1024), wavelength (0.000001–1 m), positive reference power and full XYZ
+box lengths in metres. Faces are −X, +X, −Y, +Y, −Z, +Z. For normal axis
+`a` numbered from zero, the fast coordinate is `(a+1)%3` and the slow one
+is `(a+2)%3`, both increasing. Sample the midpoint of each equal-area cell.
+Store adjacent streams per cell, each with `u, ∂n u` (outward derivative)
+or `Ex, Ey, Ez, Hx, Hy, Hz` in world coordinates. Each complex value is a
+binary64 real part followed by a binary64 imaginary part.
+
 #### Compare with the viewport's render graph
 
 In the native editor, select **Compare with…** to expand **Baseline** and
