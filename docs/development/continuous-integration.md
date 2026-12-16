@@ -1363,7 +1363,7 @@ CPU oracle and numerical assertions. The monochromatic UTD raw-AOV case has
 the LUSL and Slang comparison reached the 600-second deadline. Polygon sampling, Metropolis
 and physical-optics parity also have separate named tests. Metropolis parity has
 a 300-second case deadline (600 seconds with ASan/UBSan), allowing its
-material/estimator variants to share the cold shader setup. Its readiness helper yields between polls and allows
+material/estimator variants to share the cold shader setup. The Metropolis and scalar wave parity tests allow
 180 seconds for cold shader/pipeline preparation and the first submission
 (300 seconds with ASan/UBSan); buffer readiness and readback retain their
 30-second bounds. Failed readiness
