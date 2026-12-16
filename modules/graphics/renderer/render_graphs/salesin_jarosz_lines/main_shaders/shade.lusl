@@ -1,3 +1,4 @@
+#include "graph_resources.luslh"
 #include "scene_shader.luslh"
 #include "graph_settings.luslh"
 #include "hit_record.luslh"
@@ -188,11 +189,11 @@ float32x3 SampleBsdfStrategy(in SceneContext scene,
 }
 
 /// Emission plus BSDF, line U and line V samples, MIS-weighted. Weighted estimates are summed.
-float32x3 ShadeMultipleImportance(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 ShadeMultipleImportance(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeMultipleImportanceResources resources)
 {
     PrimaryShadingPoint shadingPoint = 0;
     float32x3 radiance = float32x3(0.0);
-    if (TryLoadPrimaryShadingPoint(GraphBuffer0,
+    if (TryLoadPrimaryShadingPoint(resources.Hits.Words,
                                    scene,
                                    launch,
                                    SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST,
@@ -209,11 +210,11 @@ float32x3 ShadeMultipleImportance(in SceneContext scene, in RayLaunch launch, in
 }
 
 /// Emission plus line U and line V samples, each weighted against the other.
-float32x3 ShadeLineSampling(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 ShadeLineSampling(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeLineSamplingResources resources)
 {
     PrimaryShadingPoint shadingPoint = 0;
     float32x3 radiance = float32x3(0.0);
-    if (TryLoadPrimaryShadingPoint(GraphBuffer0,
+    if (TryLoadPrimaryShadingPoint(resources.Hits.Words,
                                    scene,
                                    launch,
                                    SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST,
@@ -229,11 +230,11 @@ float32x3 ShadeLineSampling(in SceneContext scene, in RayLaunch launch, inout Ra
 }
 
 /// Emission plus BSDF and area point samples, each weighted against the other.
-float32x3 ShadePointSampling(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 ShadePointSampling(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadePointSamplingResources resources)
 {
     PrimaryShadingPoint shadingPoint = 0;
     float32x3 radiance = float32x3(0.0);
-    if (TryLoadPrimaryShadingPoint(GraphBuffer0,
+    if (TryLoadPrimaryShadingPoint(resources.Hits.Words,
                                    scene,
                                    launch,
                                    SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST,

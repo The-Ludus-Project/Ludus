@@ -1,14 +1,22 @@
 #include "metal_fixture.h"
+#include "metal_play.h"
+
+#include <ludus/foundation/time/time.hpp>
 
 #import <Metal/Metal.h>
+#import <TargetConditionals.h>
+
+#if defined(LUDUS_MOBILE_DRIVER_CHECKS)
+namespace ludus::graphics::rhi::mobile::qualification
+{
+void CheckMetalDriver(id<MTLDevice> device, ReportGraphics report) noexcept;
+}
+#endif
 
 namespace
 {
 using namespace ludus::graphics::rhi::mobile;
 constexpr NSUInteger TRIANGLE_VERTICES = 3;
-constexpr ludus::foundation::float64 CLEAR_RED = 0.04;
-constexpr ludus::foundation::float64 CLEAR_GREEN = 0.13;
-constexpr ludus::foundation::float64 CLEAR_BLUE = 0.23;
 } // namespace
 
 @implementation LudusMetalFixture {
@@ -22,6 +30,8 @@ constexpr ludus::foundation::float64 CLEAR_BLUE = 0.23;
     CGSize _extent;
     uint64 _generation;
     uint64 _drawableGeneration;
+    bool mIsMeasuring;
+    uint64 _submission;
     bool mHasPresentedClear;
     bool mHasPresentedTriangle;
     bool mShouldDrawTriangle;
@@ -38,8 +48,15 @@ constexpr ludus::foundation::float64 CLEAR_BLUE = 0.23;
         return nil;
     }
     _layer = layer;
+    mIsMeasuring = [NSUserDefaults.standardUserDefaults boolForKey:@"LudusQualify"] == YES;
     _report = report;
     _generation = generation;
+#if TARGET_OS_SIMULATOR
+    if (mIsMeasuring == true)
+    {
+        _report({"display-unavailable", generation, 0, "Use a physical device to capture Metal presentation times."});
+    }
+#endif
     _layer.device = MTLCreateSystemDefaultDevice();
     _layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
     _layer.framebufferOnly = YES;
@@ -51,6 +68,12 @@ constexpr ludus::foundation::float64 CLEAR_BLUE = 0.23;
         _report({"unsupported", _generation, 0, "Metal device or command queue"});
         mHasFailed = true;
     }
+#if defined(LUDUS_MOBILE_DRIVER_CHECKS)
+    if (mHasFailed == false)
+    {
+        qualification::CheckMetalDriver(_layer.device, _report);
+    }
+#endif
     if constexpr (LUDUS_MOBILE_CLEAR_ONLY == 0)
     {
         if (mHasFailed == false)
@@ -199,10 +222,7 @@ constexpr ludus::foundation::float64 CLEAR_BLUE = 0.23;
         id<MTLCommandBuffer> command = [_queue commandBuffer];
         MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
         MTLRenderPassColorAttachmentDescriptor* color = pass.colorAttachments[0];
-        color.texture = drawable.texture;
-        color.loadAction = MTLLoadActionClear;
-        color.storeAction = MTLStoreActionStore;
-        color.clearColor = MTLClearColorMake(CLEAR_RED, CLEAR_GREEN, CLEAR_BLUE, 1.0);
+        ConfigurePlayAttachment(color, drawable.texture);
         id<MTLRenderCommandEncoder> encoder = [command renderCommandEncoderWithDescriptor:pass];
         if (encoder == nil)
         {
@@ -214,14 +234,7 @@ constexpr ludus::foundation::float64 CLEAR_BLUE = 0.23;
         mShouldDrawTriangle = shouldDrawPlay == false && _pipeline != nil && mHasPresentedClear == true;
         if (shouldDrawPlay == true)
         {
-            [encoder setRenderPipelineState:_playPipeline];
-            for (usize index = 0; index < frameOrNull->DrawCount; ++index)
-            {
-                const PlayDraw& draw = frameOrNull->Draws[index];
-                [encoder setVertexBytes:&draw.Constants length:sizeof(draw.Constants) atIndex:0];
-                [encoder setFragmentBytes:&draw.Constants length:sizeof(draw.Constants) atIndex:0];
-                [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:draw.VertexCount];
-            }
+            EncodePlayFrame(encoder, _playPipeline, *frameOrNull);
         }
         else if (mShouldDrawTriangle == true)
         {
@@ -229,6 +242,33 @@ constexpr ludus::foundation::float64 CLEAR_BLUE = 0.23;
             [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:TRIANGLE_VERTICES];
         }
         [encoder endEncoding];
+        if (mIsMeasuring == true)
+        {
+            // Command completion alone does not establish display cadence.
+            const uint64 submission = ++_submission;
+            const uint64 generation = _generation;
+            const uint64 swapchain = _drawableGeneration;
+            const ReportGraphics report = _report;
+            const uint64 draws =
+                shouldDrawPlay == true ? frameOrNull->DrawCount : (mShouldDrawTriangle == true ? 1 : 0);
+#if TARGET_OS_SIMULATOR == 0
+            [drawable addPresentedHandler:^(id<MTLDrawable> presented) {
+              const uint64 presentation =
+                  static_cast<uint64>(presented.presentedTime * ludus::foundation::time::NANOSECONDS_PER_SECOND);
+              dispatch_async(dispatch_get_main_queue(),
+                             ^{ report({"display", generation, swapchain, "Metal", submission, presentation}); });
+            }];
+#endif
+            [command addCompletedHandler:^(id<MTLCommandBuffer> completed) {
+              const uint64 elapsed =
+                  completed.status == MTLCommandBufferStatusCompleted && completed.GPUEndTime > completed.GPUStartTime
+                      ? static_cast<uint64>((completed.GPUEndTime - completed.GPUStartTime) *
+                                            ludus::foundation::time::NANOSECONDS_PER_SECOND)
+                      : 0;
+              dispatch_async(dispatch_get_main_queue(),
+                             ^{ report({"gpu", generation, swapchain, "Metal", submission, elapsed, draws}); });
+            }];
+        }
         [command presentDrawable:drawable];
         _pending = command;
         [command commit];

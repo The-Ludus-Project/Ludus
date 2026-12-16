@@ -26,11 +26,11 @@ PairResult SampleRoughPairReceiver(RayLaunch launch)
     return SamplePair(true, uniforms, 0, ComputeRoughPairReceiverWorld(launch.PositionPixel, launch.ExtentPixel));
 }
 
-bool HasRoughPairCacheCapacity(uint2 extentPixel)
+bool HasRoughPairCacheCapacity(RWStructuredBuffer<uint4> inputWords, uint2 extentPixel)
 {
     uint count;
     uint stride;
-    GraphBuffer0.GetDimensions(count, stride);
+    inputWords.GetDimensions(count, stride);
     return extentPixel.y > 0 && extentPixel.x <= (count / PATH_RECORDS_PER_PIXEL) / extentPixel.y;
 }
 
@@ -39,11 +39,11 @@ uint GetRoughPairCacheBase(uint2 positionPixel, uint2 extentPixel)
     return (positionPixel.y * extentPixel.x + positionPixel.x) * PATH_RECORDS_PER_PIXEL;
 }
 
-PairResult LoadRoughPairCache(uint2 positionPixel, uint2 extentPixel)
+PairResult LoadRoughPairCache(RWStructuredBuffer<uint4> inputWords, uint2 positionPixel, uint2 extentPixel)
 {
     uint base = GetRoughPairCacheBase(positionPixel, extentPixel);
-    float4 positionsWorld = asfloat(GraphBuffer0[base]);
-    float4 statistics = asfloat(GraphBuffer0[base + 1]);
+    float4 positionsWorld = asfloat(inputWords[base]);
+    float4 statistics = asfloat(inputWords[base + 1]);
     PairResult result = {};
     result.FirstPositionWorld = positionsWorld.xy;
     result.SecondPositionWorld = positionsWorld.zw;
@@ -63,34 +63,40 @@ float3 ShadeRoughPairFresh(SceneContext scene, RayLaunch launch, inout RayQueryC
     return float3(fresh.Radiance);
 }
 
-float3 StoreRoughPairSources(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+float3 StoreRoughPairSources(SceneContext scene,
+                             RayLaunch launch,
+                             inout RayQueryContext queries,
+                             StoreRoughPairSourcesResources resources)
 {
-    if (HasRoughPairCacheCapacity(launch.ExtentPixel) == false)
+    if (HasRoughPairCacheCapacity(resources.Paths.Words, launch.ExtentPixel) == false)
     {
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_STORED_RECORD);
         return float3(0);
     }
     PairResult fresh = SampleRoughPairReceiver(launch);
     uint base = GetRoughPairCacheBase(launch.PositionPixel, launch.ExtentPixel);
-    GraphBuffer0[base] = asuint(float4(fresh.FirstPositionWorld, fresh.SecondPositionWorld));
-    GraphBuffer0[base + 1] = asuint(float4(fresh.Density, fresh.Radiance, fresh.HasFailed, 0));
+    resources.Paths.Words[base] = asuint(float4(fresh.FirstPositionWorld, fresh.SecondPositionWorld));
+    resources.Paths.Words[base + 1] = asuint(float4(fresh.Density, fresh.Radiance, fresh.HasFailed, 0));
     return float3(0);
 }
 
-float3 ShadeRoughPairCached(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+float3 ShadeRoughPairCached(SceneContext scene,
+                            RayLaunch launch,
+                            inout RayQueryContext queries,
+                            ShadeRoughPairCachedResources resources)
 {
-    if (HasRoughPairCacheCapacity(launch.ExtentPixel) == false)
+    if (HasRoughPairCacheCapacity(resources.Paths.Words, launch.ExtentPixel) == false)
     {
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_STORED_RECORD);
         return float3(0);
     }
-    PairResult fresh = LoadRoughPairCache(launch.PositionPixel, launch.ExtentPixel);
+    PairResult fresh = LoadRoughPairCache(resources.Paths.Words, launch.PositionPixel, launch.ExtentPixel);
     uint2 neighborPixel = uint2(launch.PositionPixel.x ^ 1, launch.PositionPixel.y);
     float radiance = fresh.Radiance;
     float hasFailed = fresh.HasFailed;
     if (neighborPixel.x < launch.ExtentPixel.x)
     {
-        PairResult source = LoadRoughPairCache(neighborPixel, launch.ExtentPixel);
+        PairResult source = LoadRoughPairCache(resources.Paths.Words, neighborPixel, launch.ExtentPixel);
         CachedPairSample reused =
             CombineCachedRoughPair(fresh,
                                    source,

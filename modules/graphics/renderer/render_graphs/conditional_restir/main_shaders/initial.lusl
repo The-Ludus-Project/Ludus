@@ -1,10 +1,11 @@
+#include "graph_resources.luslh"
 #include "scene_shader.luslh"
 #include "graph_settings.luslh"
 #include "tail.luslh"
 
-float32x3 GenerateConditionalSample(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 GenerateConditionalSample(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in GenerateConditionalSampleResources resources)
 {
-    if (HasCapacity(launch, false) == false)
+    if (HasCapacity(resources.Samples.Words, resources.Samples.Words, launch, false) == false)
     {
         FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
         return float32x3(0);
@@ -76,6 +77,6 @@ float32x3 GenerateConditionalSample(in SceneContext scene, in RayLaunch launch, 
     // The internal endpoint RIS is ONE canonical mixture sample. Its confidence must not depend on
     // the random length, or later M-weighted averages would preferentially weight shorter paths.
     result.CandidateCount = 1;
-    StoreReservoir(launch, false, result, inoutQueries);
+    StoreReservoir(resources.Samples.Words, resources.Samples.Words, launch, false, result, inoutQueries);
     return float32x3(0);
 }

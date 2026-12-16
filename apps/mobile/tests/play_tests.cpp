@@ -35,6 +35,8 @@ struct ResultTrace final
     uint32 SaveCount = 0;
     uint32 CancelCount = 0;
     uint64 Score = 0;
+    ludus::audio::Status Failure = ludus::audio::Status::DeviceError;
+    uint32 Attempts = 0;
     uint32 Starts = 0;
     uint32 Stops = 0;
     uint32 Chimes = 0;
@@ -235,6 +237,88 @@ TEST_CASE("Mobile drag commits the same shared-prefix preview only on a valid re
     Touch(game, 2, TouchPhase::Ended, targetPixel);
     game.Advance(1);
     CHECK(gTrace.CollectCount == 1);
+}
+
+TEST_CASE("Mobile audio retries a disconnected startup once while permitted", "[mobile][audio]")
+{
+    ScratchDirectory scratch;
+    filesystem::ProviderHandle package;
+    REQUIRE(filesystem::CreateDirectoryProvider(LUDUS_TEST_PLAY_ASSETS, package).Succeeded());
+    gTrace = {};
+    PlaySession game(Record,
+                     {},
+                     ludus::audio::Mode::Offline,
+                     [](PlayAudio& inoutAudio, const PlayStorage& storage) noexcept {
+                         ++gTrace.Attempts;
+                         return gTrace.Attempts == 1 ? ludus::audio::Status::DeviceError : inoutAudio.Start(storage);
+                     });
+    REQUIRE(game.Open(package, {scratch.Path.GetView(), {}}));
+    game.SetGeometry(LANDSCAPE);
+    game.SetAudioPermission(true);
+    game.Advance(0);
+    REQUIRE(gTrace.Attempts == 1);
+    CHECK(game.BuildFrame().DrawCount != 0);
+
+    SECTION("the next frame starts a new device without replaying an effect")
+    {
+        game.SetAudioPermission(true);
+        game.Advance(1);
+        CHECK(gTrace.Attempts == 2);
+        CHECK(gTrace.Starts == 1);
+        CHECK(gTrace.Chimes == 0);
+        Touch(game, 1, TouchPhase::Began, MOVE_PIXEL);
+        game.Advance(WALK_TICKS);
+        Tap(game, 2, COLLECT_PIXEL);
+        CHECK(gTrace.Chimes == 1);
+    }
+    SECTION("focus loss cancels the pending attempt")
+    {
+        game.SetAudioPermission(false);
+        game.Advance(1);
+        CHECK(gTrace.Attempts == 1);
+        CHECK(gTrace.Starts == 0);
+    }
+    SECTION("pressure waits until the next permitted collect")
+    {
+        game.RaiseMemoryPressure(MemoryPressure::Warning);
+        game.Advance(1);
+        Touch(game, 1, TouchPhase::Began, MOVE_PIXEL);
+        game.Advance(WALK_TICKS);
+        REQUIRE(gTrace.Attempts == 1);
+        Tap(game, 2, COLLECT_PIXEL);
+        CHECK(gTrace.Starts == 1);
+        CHECK(gTrace.Chimes == 1);
+    }
+}
+
+TEST_CASE("Mobile audio bounds startup attempts by failure type", "[mobile][audio]")
+{
+    ScratchDirectory scratch;
+    filesystem::ProviderHandle package;
+    gTrace = {};
+    REQUIRE(filesystem::CreateDirectoryProvider(LUDUS_TEST_PLAY_ASSETS, package).Succeeded());
+    SECTION("a persistent device error retries once") {}
+    SECTION("a decode failure cannot be repaired by restarting the device")
+    {
+        gTrace.Failure = ludus::audio::Status::DecodeError;
+    }
+    PlaySession game(Record, {}, ludus::audio::Mode::Offline, [](PlayAudio&, const PlayStorage&) noexcept {
+        ++gTrace.Attempts;
+        return gTrace.Failure;
+    });
+    REQUIRE(game.Open(package, {scratch.Path.GetView(), {}}));
+    game.SetGeometry(LANDSCAPE);
+    game.SetAudioPermission(true);
+    Touch(game, 1, TouchPhase::Began, MOVE_PIXEL);
+    for (uint64 index = 0; index < WALK_TICKS; ++index)
+    {
+        game.SetAudioPermission(true);
+        game.Advance(1);
+    }
+    Tap(game, 2, COLLECT_PIXEL);
+    CHECK(gTrace.Attempts == (gTrace.Failure == ludus::audio::Status::DeviceError ? 2U : 1U));
+    CHECK(gTrace.Score == 1);
+    CHECK(gTrace.Chimes == 0);
 }
 
 TEST_CASE("Mobile audio follows focus and route without replaying a collect", "[mobile][audio]")

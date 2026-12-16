@@ -22,6 +22,7 @@ public:
     void Detach(uint64 generation) noexcept;
     void Resize(uint64 generation) noexcept;
     void Resume() noexcept;
+    void Measure(const PlayFrame& frame, uint64 preparationNanoseconds, bool shouldRequestTwoImages) noexcept;
     void Draw(const PlayFrame* frameOrNull = nullptr) noexcept;
     [[nodiscard]] bool CollectRetired() noexcept;
     void Finish() noexcept;
@@ -55,6 +56,8 @@ private:
         VkPipeline PlayPipeline = VK_NULL_HANDLE;
         VkCommandPool CommandPool = VK_NULL_HANDLE;
         VkCommandBuffer Commands = VK_NULL_HANDLE;
+        VkQueryPool Timestamps = VK_NULL_HANDLE;
+        uint64 SubmittedFrame = 0;
         VkFence AcquireFence = VK_NULL_HANDLE;
         VkFence RenderFence = VK_NULL_HANDLE;
         VkFence PresentFence = VK_NULL_HANDLE;
@@ -95,6 +98,12 @@ private:
     VulkanDevice mContext{};
     uint64 mLastSwapchain = 0;
     uint64 mLastPlayRevision = 0;
+    uint64 mFrame = 0;
+    uint64 mDrawStart = 0;
+    uint64 mPreparation = 0;
+    uint64 mAcquireWait = 0;
+    bool mIsMeasuring = false;
+    bool mShouldRequestTwoImages = false;
     bool mHasDeviceLost = false;
 };
 } // namespace ludus::graphics::rhi::mobile

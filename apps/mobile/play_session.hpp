@@ -46,6 +46,7 @@ struct PlayRecord final
 
 void WritePlayRecord(const PlayRecord& record) noexcept;
 using ReportPlay = void (*)(const PlayRecord&) noexcept;
+using StartPlayAudio = audio::Status (*)(PlayAudio& inoutAudio, const PlayStorage& storage) noexcept;
 
 struct PlayStudy final
 {
@@ -61,6 +62,7 @@ class PlaySession final
 {
 public:
     explicit PlaySession(ReportPlay report, PlayStudy study = {}, audio::Mode mode = audio::Mode::Device) noexcept;
+    PlaySession(ReportPlay report, PlayStudy study, audio::Mode mode, StartPlayAudio start) noexcept;
     [[nodiscard]] bool Open(const filesystem::ProviderHandle& package, PlayRoots roots) noexcept;
     [[nodiscard]] bool IsReady() const noexcept;
     void SetGeometry(const PlayGeometry& geometry) noexcept;
@@ -76,7 +78,15 @@ public:
     void ReportSubmission(uint64 revision) noexcept;
 
 private:
-    void startAudio() noexcept;
+    enum class AudioRecovery : foundation::uint8
+    {
+        None,
+        AfterFirstFrame,
+        NextFrame,
+        OnCollect,
+    };
+
+    void startAudio(AudioRecovery onDeviceError) noexcept;
     void stopAudio() noexcept;
     void resetLayout() noexcept;
     void consume() noexcept;
@@ -112,7 +122,8 @@ private:
     PlayAudio mAudio;
     MemoryPressure mPendingPressure = MemoryPressure::None;
     bool mCanPlayAudio = false;
-    bool mShouldRestoreAudio = false;
+    StartPlayAudio mStartAudio;
+    AudioRecovery mRecovery = AudioRecovery::None;
     bool mHasCollected = false;
     PlayScene mScene{};
     input::TouchReducer mTouches{};

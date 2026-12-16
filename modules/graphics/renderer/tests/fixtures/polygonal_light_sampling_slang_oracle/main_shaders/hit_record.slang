@@ -11,7 +11,7 @@
 // the record stores hit identity (triangle and barycentrics), not shaded attributes. Peters' renderer is also a
 // deferred renderer with a visibility buffer (Peters 2021, section 6.1).
 //
-// The `hits` Buffer (GraphBuffer0) holds the engine's primary hit records: PRIMARY_HIT_RECORD_BYTES per
+// The `hits` Buffer holds the engine's primary hit records: PRIMARY_HIT_RECORD_BYTES per
 // pixel, written by TraceAndStorePrimaryHit and reloaded by LoadPrimaryHitSurface (primary_hit_record.slang,
 // included with the scene interface). A reader rejects a record of another sample.
 //

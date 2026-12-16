@@ -1,8 +1,11 @@
 #include "tail.slang"
 
-float3 GenerateConditionalSample(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+float3 GenerateConditionalSample(SceneContext scene,
+                                 RayLaunch launch,
+                                 inout RayQueryContext queries,
+                                 GenerateConditionalSampleResources resources)
 {
-    if (HasCapacity(launch, false) == false)
+    if (HasCapacity(resources.Samples.Words, resources.Samples.Words, launch, false) == false)
     {
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_STORAGE_CAPACITY);
         return float3(0);
@@ -74,6 +77,6 @@ float3 GenerateConditionalSample(SceneContext scene, RayLaunch launch, inout Ray
     // The internal endpoint RIS is ONE canonical mixture sample. Its confidence must not depend on
     // the random length, or later M-weighted averages would preferentially weight shorter paths.
     result.CandidateCount = 1;
-    StoreReservoir(launch, false, result, queries);
+    StoreReservoir(resources.Samples.Words, resources.Samples.Words, launch, false, result, queries);
     return float3(0);
 }

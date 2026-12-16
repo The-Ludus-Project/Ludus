@@ -127,14 +127,28 @@ float3 SampleAtmosphereEnvironment(in float3 directionWorld)
 // Quadrature samples of the environment integrals, successive azimuths a golden angle apart.
 static const uint ATMOSPHERE_ENVIRONMENT_SAMPLES = 12;
 static const float ATMOSPHERE_ENVIRONMENT_GOLDEN_ANGLE = 2.39996323;
-float3 OrientAtmosphereSample(in float3 axisWorld, float cosine, float azimuth)
+struct AtmosphereSampleBasis
+{
+    float3 AxisWorld;
+    float3 TangentWorld;
+    float3 BitangentWorld;
+};
+
+AtmosphereSampleBasis MakeAtmosphereSampleBasis(in float3 axisWorld)
 {
     const float BASIS_THRESHOLD = 0.99;
     float3 referenceWorld = abs(axisWorld.y) < BASIS_THRESHOLD ? float3(0, 1, 0) : float3(1, 0, 0);
-    float3 tangentWorld = normalize(cross(referenceWorld, axisWorld));
-    float3 bitangentWorld = cross(axisWorld, tangentWorld);
+    AtmosphereSampleBasis basis;
+    basis.AxisWorld = axisWorld;
+    basis.TangentWorld = normalize(cross(referenceWorld, axisWorld));
+    basis.BitangentWorld = cross(axisWorld, basis.TangentWorld);
+    return basis;
+}
+
+float3 OrientAtmosphereSample(in AtmosphereSampleBasis basis, float cosine, float azimuth)
+{
     float sine = sqrt(saturate(1 - cosine * cosine));
-    return cosine * axisWorld + sine * (cos(azimuth) * tangentWorld + sin(azimuth) * bitangentWorld);
+    return cosine * basis.AxisWorld + sine * (cos(azimuth) * basis.TangentWorld + sin(azimuth) * basis.BitangentWorld);
 }
 
 // Split-sum GGX environment specular: half vectors sampled about the reflection axis, normalized by projected weight.
@@ -150,12 +164,19 @@ float3 EvaluateAtmosphereSpecular(in float3 normalWorld,
     float alpha = roughness * roughness;
     AtmosphereEnvironment environment = PrepareAtmosphereEnvironment();
     float alphaSquared = alpha * alpha;
+    AtmosphereSampleBasis basis = MakeAtmosphereSampleBasis(reflectionWorld);
     for (uint sampleIndex = 0; sampleIndex < ATMOSPHERE_ENVIRONMENT_SAMPLES; ++sampleIndex)
     {
         float quantile = (float(sampleIndex) + 0.5) / ATMOSPHERE_ENVIRONMENT_SAMPLES;
+        // The reflected cosine is 2 * halfCosine squared minus one. Once nonpositive, this
+        // and every later quantile have zero projected weight regardless of azimuth.
+        if (quantile * (1 + alphaSquared) >= 1)
+        {
+            break;
+        }
         float azimuth = float(sampleIndex) * ATMOSPHERE_ENVIRONMENT_GOLDEN_ANGLE;
         float halfCosine = sqrt((1 - quantile) / (1 + (alphaSquared - 1) * quantile));
-        float3 halfWorld = OrientAtmosphereSample(reflectionWorld, halfCosine, azimuth);
+        float3 halfWorld = OrientAtmosphereSample(basis, halfCosine, azimuth);
         float3 specularWorld = reflect(-reflectionWorld, halfWorld);
         float weight = max(dot(reflectionWorld, specularWorld), 0);
         radiance += weight * SamplePreparedAtmosphereEnvironment(specularWorld, environment);
@@ -176,13 +197,13 @@ void EvaluateAtmosphereEnvironment(in float3 normalWorld,
     // Cosine quadrature for diffuse, used when the scene has no sky visibility maps.
     float3 irradiance = 0;
     AtmosphereEnvironment environment = PrepareAtmosphereEnvironment();
+    AtmosphereSampleBasis basis = MakeAtmosphereSampleBasis(normalWorld);
     for (uint sampleIndex = 0; sampleIndex < ATMOSPHERE_ENVIRONMENT_SAMPLES; ++sampleIndex)
     {
         float quantile = (float(sampleIndex) + 0.5) / ATMOSPHERE_ENVIRONMENT_SAMPLES;
         float azimuth = float(sampleIndex) * ATMOSPHERE_ENVIRONMENT_GOLDEN_ANGLE;
-        irradiance +=
-            SamplePreparedAtmosphereEnvironment(OrientAtmosphereSample(normalWorld, sqrt(1 - quantile), azimuth),
-                                                environment);
+        irradiance += SamplePreparedAtmosphereEnvironment(OrientAtmosphereSample(basis, sqrt(1 - quantile), azimuth),
+                                                          environment);
     }
     outIrradiance = irradiance * (PI / ATMOSPHERE_ENVIRONMENT_SAMPLES);
     outSpecular = EvaluateAtmosphereSpecular(normalWorld, viewDirectionWorld, roughness, f0, cosineView);
@@ -344,6 +365,27 @@ float4 UpsampleSkyVisibility(int2 positionPixel, in float3 positionWorld, in flo
 }
 #endif
 
+// In daylight a short ray through nearly level clear air sees slowly varying density and sunlight.
+// Bound the altitude excursion by the radial displacement plus the curvature of a grazing ray.
+// Retain the full quadrature near the solar terminator, across cloud shade and for long or steep rays.
+uint GetAerialStepCount(float distanceKilometres, float zenithCosine, float solarZenithCosine, float cloudCover)
+{
+    const uint FULL_STEPS = 16;
+    const uint LOCAL_STEPS = 4;
+    const float MINIMUM_DAYLIGHT_COSINE = 0.1;
+    const float LOCAL_RANGE_KILOMETRES = 4;
+    if (cloudCover > 0 || solarZenithCosine < MINIMUM_DAYLIGHT_COSINE || distanceKilometres > LOCAL_RANGE_KILOMETRES)
+    {
+        return FULL_STEPS;
+    }
+    float excursion = distanceKilometres * (abs(zenithCosine) + distanceKilometres / (2 * GROUND_RADIUS));
+    if (excursion > AEROSOL_SCALE_HEIGHT)
+    {
+        return FULL_STEPS;
+    }
+    return excursion <= AEROSOL_SCALE_HEIGHT / LOCAL_STEPS ? 2 : LOCAL_STEPS;
+}
+
 // The clear-air view segment from the camera to positionWorld: its transmittance and the radiance it scatters toward
 // the camera. Outside the shell the segment is empty (transmittance one, nothing scattered).
 void IntegrateClearAtmosphereViewSegment(in float3 positionWorld,
@@ -352,7 +394,6 @@ void IntegrateClearAtmosphereViewSegment(in float3 positionWorld,
 {
     outTransmittance = float3(1);
     outInscattered = float3(0);
-    const uint AERIAL_STEPS = 16;
     float3 originWorld = deferredView.AtmosphereCameraWorld.xyz;
     float3 offsetWorld = positionWorld - originWorld;
     float distanceMetres = length(offsetWorld);
@@ -380,16 +421,35 @@ void IntegrateClearAtmosphereViewSegment(in float3 positionWorld,
     AtmosphereCloudShade shade = PrepareAtmosphereCloudShade(UnpackCloudLayer(deferredView.AtmosphereCloudLayer),
                                                              atmosphereTransmittanceTexture,
                                                              sunWorld);
-    AtmosphereSegment segment = IntegrateShadedAtmosphere(atmosphereTransmittanceTexture,
-                                                          atmosphereMultipleTexture,
-                                                          frame.Height,
-                                                          zenithCosine,
-                                                          solarZenithCosine,
-                                                          scatteringCosine,
-                                                          distance,
-                                                          AERIAL_STEPS,
-                                                          true,
-                                                          shade);
+    uint stepCount = GetAerialStepCount(distance, zenithCosine, solarZenithCosine, shade.Cover);
+    // Only short daylight rays without cloud shade qualify for two steps. Give the compiler
+    // a fixed trip count and a clear medium while retaining the same quadrature and tables.
+    AtmosphereSegment segment;
+    if (stepCount == 2)
+    {
+        segment = IntegrateAtmosphere(atmosphereTransmittanceTexture,
+                                      atmosphereMultipleTexture,
+                                      frame.Height,
+                                      zenithCosine,
+                                      solarZenithCosine,
+                                      scatteringCosine,
+                                      distance,
+                                      2,
+                                      true);
+    }
+    else
+    {
+        segment = IntegrateShadedAtmosphere(atmosphereTransmittanceTexture,
+                                            atmosphereMultipleTexture,
+                                            frame.Height,
+                                            zenithCosine,
+                                            solarZenithCosine,
+                                            scatteringCosine,
+                                            distance,
+                                            stepCount,
+                                            true,
+                                            shade);
+    }
     outTransmittance = segment.Transmittance;
     outInscattered = deferredView.AtmosphereIlluminance.rgb * segment.Radiance;
 }

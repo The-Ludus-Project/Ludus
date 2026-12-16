@@ -1,3 +1,4 @@
+#include "graph_resources.luslh"
 #include "scene_shader.luslh"
 #include "graph_settings.luslh"
 #include "hit_record.luslh"
@@ -827,7 +828,7 @@ struct ShadingPoint
 
 /// Rebuild this pixel's recorded surface. Returns false when the pixel needs no estimate: a primary miss
 /// (outRadiance is the environment) or a failure (queries.HasFailed is set, outRadiance is 0).
-bool TryLoadShadingPoint(in SceneContext scene,
+bool TryLoadShadingPoint(in RWStructuredBuffer<uint32x4> inputWords, in SceneContext scene,
                          in RayLaunch launch,
                          inout RayQueryContext inoutQueries,
                          out ShadingPoint outPoint,
@@ -837,7 +838,7 @@ bool TryLoadShadingPoint(in SceneContext scene,
     outPoint = 0;
     outRadiance = float32x3(0);
     outViewWorld = float32x3(0);
-    SceneQuery recordStatus = LoadPrimaryHitSurface(GraphBuffer0, scene, launch, inout inoutQueries, out outPoint.Hit);
+    SceneQuery recordStatus = LoadPrimaryHitSurface(inputWords, scene, launch, inout inoutQueries, out outPoint.Hit);
     if (recordStatus == SceneQuery::Failure)
         return false;
     // The primary pass traced this exact ray: same launch, camera and stored jitter.
@@ -955,12 +956,12 @@ bool TryMakeConnection(in SceneContext scene,
 // kernel, its out-of-line EstimateEndpoint calls corrupted the tracer's live query context on an Apple M5: pixels
 // latched failures without a reason, in counts that varied between identical runs. Two copies keep the kernel far
 // below the 2 MiB artifact limit, and EstimateEndpoint's beam transport stays shared.
-float32x3 TracePath(in SceneContext scene, in RayLaunch launch, in bool isWave, inout RayQueryContext inoutQueries)
+float32x3 TracePath(in RWStructuredBuffer<uint32x4> inputWords, in SceneContext scene, in RayLaunch launch, in bool isWave, inout RayQueryContext inoutQueries)
 {
     ShadingPoint shadingPoint = 0;
     float32x3 viewWorld = float32x3(0.0);
     float32x3 radiance = float32x3(0.0);
-    if (TryLoadShadingPoint(scene, launch, inout inoutQueries, out shadingPoint, out viewWorld, out radiance) == false)
+    if (TryLoadShadingPoint(inputWords, scene, launch, inout inoutQueries, out shadingPoint, out viewWorld, out radiance) == false)
         return radiance;
     OpticsSettings settings = GetOpticsSettings();
     // Unpolarized light through an ideal linear polarizer keeps half its intensity.
@@ -1087,25 +1088,25 @@ float32x3 TracePath(in SceneContext scene, in RayLaunch launch, in bool isWave, 
 }
 
 /// Wave optics: paths evaluated with beams, coherence and polarization.
-float32x3 ShadeWave(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 ShadeWave(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeWaveResources resources)
 {
-    return ValidateSceneRadiance(TracePath(scene, launch, true, inout inoutQueries), inout inoutQueries);
+    return ValidateSceneRadiance(TracePath(resources.Hits.Words, scene, launch, true, inout inoutQueries), inout inoutQueries);
 }
 
 /// The same paths evaluated radiometrically.
-float32x3 ShadeRadiometric(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 ShadeRadiometric(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeRadiometricResources resources)
 {
-    return ValidateSceneRadiance(TracePath(scene, launch, false, inout inoutQueries), inout inoutQueries);
+    return ValidateSceneRadiance(TracePath(resources.Hits.Words, scene, launch, false, inout inoutQueries), inout inoutQueries);
 }
 
 /// Characteristic transverse coherence length of the light that the first vertex's connection receives, per
 /// PO_COHERENCE_DISPLAY_MICROMETERS.
-float32x3 MeasureCoherence(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 MeasureCoherence(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in MeasureCoherenceResources resources)
 {
     ShadingPoint shadingPoint = 0;
     float32x3 viewWorld = float32x3(0.0);
     float32x3 radiance = float32x3(0.0);
-    if (TryLoadShadingPoint(scene, launch, inout inoutQueries, out shadingPoint, out viewWorld, out radiance) == false)
+    if (TryLoadShadingPoint(resources.Hits.Words, scene, launch, inout inoutQueries, out shadingPoint, out viewWorld, out radiance) == false)
         return float32x3(0);
     SelectedLight selected =
         SelectLight(scene, launch, GetShadeVertexDimension(0, SHADE_VERTEX_LIGHT_SELECTION_DIMENSION));

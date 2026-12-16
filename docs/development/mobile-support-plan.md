@@ -25,6 +25,151 @@ The desktop editor remains the authoring host. Mobile games statically link
 game code initially; desktop shared-module live reload is not a mobile runtime
 requirement. Include interpreted behavior and cooked content in later gates.
 
+## Play on Device backlog
+
+**Proposed** in [#3608](https://github.com/The-Ludus-Project/Ludus/issues/3608).
+The [Play on Device design](../architecture/playable-world-workflow.md#play-on-device)
+defines how the Editor turns a live viewport into a standalone development
+app. The first target is a physical iPad Pro M4 connected to a Mac.
+The [mobile SDK consumer](#check-the-installed-mobile-sdk) and
+[Mac route preview](#compare-the-route-with-a-native-editor-capture) exercise
+parts of the toolchain. Neither runs an author's selected graph on the tablet.
+Development installation can proceed independently of M6 store distribution.
+
+| Work | First proof |
+| --- | --- |
+| [#3610 Cook the World and graph](https://github.com/The-Ludus-Project/Ludus/issues/3610) | A moved package retains the camera, applied World and target shaders with no source checkout. See [Prepare a device demo package](../architecture/playable-world-workflow.md#prepare-a-device-demo-package). |
+| [#3611 Deploy to a selected iPad](https://github.com/The-Ludus-Project/Ludus/issues/3611) | Sign, install and launch the existing fixture on one chosen device. Test this in parallel with the cook. See [Deploy to a selected device](#deploy-to-a-selected-device). |
+| [#3612 Run the graph on iPad Metal](https://github.com/The-Ludus-Project/Ludus/issues/3612) | Load the cooked package, draw with the authored shader and navigate using touch. |
+| [#3613 Integrate the Editor action](https://github.com/The-Ludus-Project/Ludus/issues/3613) | Combine the player and deployment job and complete the offline journey below. |
+| [#3614 Qualify iPhone](https://github.com/The-Ludus-Project/Ludus/issues/3614) | Select the phone with both Apple devices attached. Check safe areas and touch at phone size. |
+| [#3615 Add Android Vulkan](https://github.com/The-Ludus-Project/Ludus/issues/3615) | Cook for Vulkan, deploy a development APK to the chosen Galaxy and verify rotation and Activity recreation. |
+
+### Take the demo offline
+
+1. Start with documented setup and a redistributable World that differs from
+   the project's Starting World. Use a camera away from the default view and
+   a project shader with an unmistakable effect. Change an object without
+   saving, apply the edit and wait for the viewport to show it.
+2. Deploy to the selected iPad. Match the reported build, World and graph
+   identities to the presented frame. Check the object, framing, lighting
+   and effect at a fixed time. Record the reference view and comparison
+   tolerance for the chosen effect before comparing pixels.
+3. Unplug, quit the Editor, disable networking and relaunch from the Home
+   Screen after terminating the app. Move the camera to reveal geometry
+   outside the initial view. Rotate, suspend, resume and reset the view.
+4. Reconnect, change only the shader and repeat. Verify the new effect with
+   the same World and camera. Reject an unsupported pass before install and
+   confirm the second demo still opens. Interrupt an install and exercise
+   recovery after reconnecting.
+
+Record the device, OS, graphics driver where available, package identity and
+results for each run. Update the [GPU coverage ledger](gpu-coverage-ledger.md)
+per backend and capability. Repeat on each target before claiming support.
+
+### Deploy to a selected device
+
+`./scripts/mobile-deploy` is the deployment job that the Editor's
+**Play on Device** action and the command line share
+(`scripts/python/mobile_deploy.py`). It currently deploys a built `.app` to one
+physical iPhone or iPad. Until the [graph player](https://github.com/The-Ludus-Project/Ludus/issues/3612)
+exists, deploy the [M1/M2 fixture](#build-and-run-the-m1-smoke-host).
+
+Prepare Xcode with `./init.sh --with-ios`, sign in to your team in Xcode and
+download a development profile that includes the device. Keep the profile
+outside the repository. Use a bundle ID that no other build or tool installs
+on the device: an install of another app under the same ID replaces the demo.
+Then list the paired devices.
+
+```bash
+./scripts/mobile-deploy devices
+```
+
+Each line shows a handle such as `ipad-80703dd4`, the model, its OS version and
+whether it is ready. A device that is unpaired, disconnected or has Developer
+Mode off is listed with the action to take on it. Simulators are never listed.
+A handle is a keyed digest of the device identifier. The key is created on
+first use in `out/mobile-deploy/` and stays on this Mac, so a pasted report
+does not identify the device.
+
+```bash
+cmake --preset ios-clang-development
+cmake --build --preset ios-clang-development --target ludus_mobile
+./scripts/mobile-deploy deploy out/build/ios-clang-development/apps/mobile/ludus_mobile.app \
+    --device ipad-80703dd4 --profile "$profile"
+```
+
+`--device` is always required: the job never chooses a device, even when only
+one is connected. It reports each stage separately.
+
+1. **Tools and selection.** Check `xcrun`, `devicectl`, `codesign` and
+   `security`, then resolve the handle and the device's readiness.
+2. **Sign.** Validate the profile: development, unexpired, includes the
+   selected device, and a matching certificate in the keychain. Copy the app
+   into staging, set the profile's bundle ID, stamp `LudusDeploymentBuild`
+   with the build identity and sign the copy. The build identity is a SHA-256
+   digest of the app's files, excluding signatures, bundle ID and stamp. The
+   source build is never modified. Pass `--bundle-id` only for a wildcard
+   profile.
+3. **Install.** Confirm the same device is still connected, paired and
+   unlocked. Record whether the bundle ID was installed before. Then install.
+4. **Launch.** Start the app with a new launch nonce, terminating a running
+   instance.
+5. **Process and first frame.** Read `Documents/ludus-m1.log` from the app's
+   container (`--record` names another file). The fixture writes a
+   `LudusDeploy` record with its process ID, stamped build and launch nonce.
+   The job checks that this launch runs this build, then waits for a
+   `first-present` record from the same process. A stale record from an
+   earlier launch, a successful install or a running process does not count.
+
+A deployment whose first frame is verified is kept as the last verified
+signed package in `out/mobile-deploy/verified/<bundle ID>/`. It replaces the
+previous one only after verification. To install it again, for example after
+a failed replacement, run:
+
+```bash
+./scripts/mobile-deploy reinstall --device ipad-80703dd4 --bundle-id "$bundle"
+```
+
+The job signs a copy of the kept package with its embedded profile, or with
+`--profile` if that profile has expired, and verifies the same build identity
+at the first frame.
+
+| Exit | Status | Meaning and repair |
+| --- | --- | --- |
+| 0 | `passed` | The first frame of this launch and build was presented. |
+| 1 | `failed` | A stage failed, for example no frame within `--frame-timeout`. |
+| 2 | `usage` | No `--device` or no profile. The message lists the available handles. |
+| 3 | `not-installed` | A required tool is missing. Run `./init.sh --with-ios`. |
+| 4 | `blocked` | The device or signing needs an action: unlock, Trust, Developer Mode, a profile that includes the device, the keychain certificate, or approval of the macOS keychain prompt for `codesign`. |
+| 5 | `unknown` | The install was interrupted by a timeout, disconnect or transfer failure. The installed app is unknown. Reconnect, then retry or reinstall. |
+| 130 | `cancelled` | Ctrl-C or SIGTERM. Before install, the staged copy is discarded and the device is unchanged. During install, the device state is unknown. |
+
+The job never uninstalls an app, never switches to another device and never
+uploads anything. Each run writes `out/mobile-deploy/last-report.json` and
+prints the same sanitized stages (`--json` prints one JSON object per event for
+the Editor). Its `deviceChanges` field states what changed on the device:
+`beforeInstall` and `afterInstall` (`installed`, `absent` or `unknown`),
+`install` (`none`, `installed`, `rejected` or `unknown`) and `launch`. Device
+identifiers and names, bundle IDs, team IDs, signing identities, profile paths
+and machine paths are removed from reports with the
+[acceptance probes'](#acceptance-probes) sanitizer. Each report is checked
+before it is written.
+
+Physical check, 2026-12-15, iPad Pro 11-inch (M4) (`iPad16,3`), iPadOS 27.2.1
+(24B156), Xcode 27.3, wired: the M1/M2 fixture deployed in 11 s and reported
+install, process and first presented frame (`clear`) for its build and launch.
+A 400 MB variant's install was interrupted by a 3 s timeout and by Ctrl-C.
+Both runs reported the device state as unknown and uninstalled nothing.
+`reinstall` then verified the kept build, and a later retry of the variant
+passed. A corrupt profile, a profile for another bundle ID and missing
+`xcrun` or `devicectl` stopped before the device was changed. In one run,
+another tool installed a different app under the same bundle ID after the
+launch; the job reported that the launch was replaced instead of readiness. A locked or
+unpaired device and a cable disconnect during transfer are covered by the
+scripted device in `scripts/python/test_play_device_deploy.py`; they are not
+yet observed physically.
+
 ## Baseline blockers and reuse candidates
 
 | Area | Observed baseline | Port action |
@@ -111,7 +256,7 @@ the device, signing and toolchain results.
 | iOS device (required) | `arm64-apple-ios17.0` | Xcode `iphoneos` SDK | Upstream Clang 23 and Xcode `ld` | Physical device through `devicectl` | M0 compile, link, signing and inventory passed |
 | iOS Simulator (optional) | `arm64-apple-ios17.0-simulator` | Xcode `iphonesimulator` SDK | Same as device | Simulator | M0 compile and link passed |
 | Android device (required) | `aarch64-linux-android29` | NDK sysroot | Upstream Clang and LLD 23 | Physical device through `adb` | M0 compile, link, signing and USB test passed |
-| Android emulator (optional) | `aarch64-linux-android29` | NDK sysroot | Same as device | ARM64 emulator image | 16 KiB runtime check pending for M5 |
+| Android emulator (optional) | `aarch64-linux-android29` | NDK sysroot | Same as device | ARM64 emulator image | [16 KiB API 36 fixture passed](https://github.com/The-Ludus-Project/Ludus/pull/3594) |
 
 - **Preset names** follow `<platform>-clang-<flavor>`: `ios-clang-debug`,
   `ios-clang-development`, `ios-clang-release`, `ios-simulator-clang-development`,
@@ -307,6 +452,10 @@ python3 scripts/python/sign_mobile_smoke.py "$build/apps/mobile/ludus_mobile.app
     "$build/signed/LudusM1.app" --profile "$profile"
 xcrun devicectl device install app --device "$device" "$build/signed/LudusM1.app"
 ```
+
+To sign, install, launch and verify the first frame in one step without
+handling the device identifier, use the
+[deployment job](#deploy-to-a-selected-device).
 
 **Galaxy Z Flip5.** The Android preset fetches the checksum-pinned GameActivity
 AAR from Google Maven. For an offline native build, pass the matching local AAR
@@ -547,7 +696,10 @@ The two hosts share the following runtime contracts.
   frames. A successful collect requests one short WAV clip from the pack.
   Losing focus stops playback. Output changes rebuild the device and clip
   only while permitted. A device error leaves touch, rendering and saves
-  usable. Reconnect the output or foreground the app to retry.
+  usable. If the device disconnects during startup, the active host allows
+  one frame before retrying once. Losing focus cancels the retry. Memory
+  pressure defers it to the next permitted collect. If the retry fails,
+  reconnect the output or foreground the app to try again.
 - The next frame consumes the strongest pending [memory pressure](../architecture/mobile-application-lifecycle.md#memory-pressure).
   It drops delayed frame history, retains the live scene, catalog and score,
   then releases the audio device and decoded clip. The next permitted collect
@@ -618,6 +770,312 @@ resume alone does not establish recovery. Also verify that a physical fold
 and unfold preserve live progress if the process survives.
 
 ## M5 and M6: qualification and distribution
+
+### Reproduce the Release checks
+
+Use the managed CMake and Ninja on PATH. Select the same Gradle, JDK and
+Android SDK as the [playable build](#build-the-playable-fixture). Run
+`python3 scripts/ci/mobile_release.py` to build the playable Android Release
+app, install and consume the static SDK and check the signed test APK. The
+[Mobile Release workflow](https://github.com/The-Ludus-Project/Ludus/actions/workflows/mobile-release.yml) runs this plan.
+Its temporary development key is for device testing only. Keep the installed
+fixture and its save data separate from distribution builds.
+
+Download the complete `mobile-release` artifact from one run. Compare the same
+bytes offline without rebuilding or signing them again.
+
+```bash
+python3 scripts/ci/mobile_release.py --replay out/mobile-release
+./scripts/check-mobile-apk --apk out/mobile-release/LudusMobileSmoke-release.apk --abi arm64-v8a
+```
+
+Replay compares the success report and the failure reasons and repairs for a
+wrong ABI and a wrong GameActivity pin. Keep the adjacent provenance JSON. The
+producer uses `--build out/build/android-clang-release` with the Gradle
+`recordGameActivity` task's resolved AAR digest and version, the native
+prefab archive, link map and SDK manifest. The APK retains the linked game
+library bytes for comparison. DEX class definitions establish managed inclusion.
+The native library's dynamic table and the APK inventory distinguish the NDK
+runtime from Android system libraries. Both ELF LOAD alignment and ZIP alignment
+must pass. Confirm the installed base APK digest before device capture. Check
+`getconf PAGE_SIZE` separately on a 16 KiB target.
+
+### Stage signed releases (M6)
+
+Use a clean checkout and the [playable build prerequisites](#build-the-playable-fixture).
+Select `ios-clang-release` on a Mac or `android-clang-release` on a Mac or Linux.
+For Android use the pinned Gradle and put the JDK's `bin` on PATH. Configure
+and build again whenever the revision changes. Keep the producing checkout
+until symbol extraction finishes.
+
+```bash
+cmake --preset "$preset" -DLUDUS_MOBILE_PLAYABLE=ON -DLUDUS_WARNINGS_AS_ERRORS=ON
+cmake --build --preset "$preset" --target ludus_mobile
+```
+
+Choose a new private output directory for each release. Keep `release.json`,
+packages and symbols together. The record contains the source revision,
+application ID, version, build, SHA-256 digests and a checked entry-point
+source location. Retain them for crash analysis for as long as that build
+is in use. Keep profiles, archives, signing identities, passwords and device
+identifiers out of version control and public logs. Neither command uploads.
+
+#### Archive the iOS app
+
+Use the bundle identifier authorized by the selected profile. The signing
+certificate and private key must be installed in the local Keychain.
+
+```bash
+python3 scripts/python/mobile_distribution.py ios --identifier "$bundle_id" \
+    --channel development --profile "$profile" --version 1.0.1 --number 101 \
+    --output out/ios-101
+app=out/ios-101/Ludus.xcarchive/Products/Applications/ludus_mobile.app
+xcrun devicectl device install app --device "$device" "$app"
+xcrun devicectl device process launch --device "$device" "$bundle_id"
+```
+
+The command signs a copy, verifies its signature, matches the arm64 UUID to
+the archive dSYM, resolves `main` with `atos` and packages the app in
+`Ludus.ipa`. Use `--channel ad-hoc` with a distribution profile covering the
+test devices. For TestFlight and App Store validation use `--channel app-store`,
+an explicit App Store distribution profile and `--icons path/to/Assets.xcassets`
+containing the approved AppIcon set. A development profile cannot qualify
+either distribution channel.
+
+On each physical device, choose an unused test ID and check absence with
+`xcrun devicectl device info apps --device "$device" --bundle-id "$bundle_id"`.
+Install the first build and check its version and build number with the same
+command. Play, collect and save, then [copy the trace](#qualify-on-physical-devices)
+before relaunching. Keep the same ID and team, increment the version and build
+and install over the old app. Check the installed version and verify a cold
+launch loads the acknowledged score. With development access also compare
+`Library/Application Support/mobile-play.save` byte for byte. Preserve any
+needed data first. Uninstall only the disposable fixture with
+`xcrun devicectl device uninstall app --device "$device" "$bundle_id"`, confirm
+absence and verify a fresh install starts a new game.
+
+#### Sign the Android APK and app bundle
+
+For the rehearsal, use two disposable PKCS12 keystores with the same alias
+and a password supplied privately through `LUDUS_KEYSTORE_PASSWORD`. Use the
+same password for the key and its store. The following example creates both
+outside the release directories. Use a fresh private directory and test
+identities only.
+
+```bash
+umask 077
+keys=$(mktemp -d)
+export LUDUS_KEYSTORE_PASSWORD=$(openssl rand -hex 24)
+for signer in original unrelated; do
+    keytool -genkeypair -keystore "$keys/$signer.p12" -alias fixture -keyalg RSA \
+        -storepass:env LUDUS_KEYSTORE_PASSWORD -dname "CN=Ludus M6 $signer"
+done
+stage_fixture() {
+    python3 scripts/python/mobile_distribution.py android \
+        --identifier org.ludus.mobile.smoke.m6 --alias fixture --keystore "$keys/$1.p12" \
+        --version "$2" --number "$3" --output "out/$1-$3"
+}
+stage_fixture original 1.0.1 101
+stage_fixture unrelated 1.0.2 102
+stage_fixture original 1.0.2 102
+unset LUDUS_KEYSTORE_PASSWORD
+```
+
+The pinned plugin reads the bundle's base manifest. The packager verifies the
+APK signature, version, target SDK, alignment and GameActivity closure and
+checks the AAB signature against the chosen key. It compares both packaged
+libraries to the pinned NDK's strip output, matches the AAB debug files to
+`native-debug-symbols.zip` and resolves `android_main` with the matching ELF
+build ID. The Mobile Release job runs this path with a one-use key and discards
+the signed outputs. M5 replay continues to use its own artifact.
+
+#### Rehearse a rejected Android upgrade
+
+Use the inventoried Galaxy with USB debugging authorized. The checker requires
+an explicit ADB serial, refuses an existing fixture and **uninstalls the test
+package and its data on success**. Keep the device unlocked. At the prompt,
+hold the left arrow to the pad, collect once and tap Save. Allow the checker
+to relaunch without further input.
+
+```bash
+python3 scripts/python/mobile_upgrade.py --device "$serial" --output out/upgrade.json \
+    out/original-101/Ludus.apk out/unrelated-102/Ludus.apk out/original-102/Ludus.apk
+```
+
+Both updates must have the same payload. The unrelated key has no rotation
+lineage. Only `INSTALL_FAILED_UPDATE_INCOMPATIBLE` counts as the expected
+[signer rejection](https://developer.android.com/google/play/app-updates).
+After each attempt the checker verifies the installed version and base APK
+digest and checks a cold process reads the saved score. Retain the JSON with
+the three release records, including both fixture certificate fingerprints.
+Inspect failures before removing an installation. Discard the disposable keys
+after testing. An emulator run exercises the procedure separately.
+
+#### Record store decisions separately
+
+Before each submission recheck [Apple's minimum requirements](https://developer.apple.com/support/upcoming-requirements/),
+[Google Play's target SDK](https://developer.android.com/google/play/requirements/target-sdk)
+and [16 KB page compatibility](https://developer.android.com/guide/practices/page-sizes).
+The December 2026 check covers Xcode and iOS SDK 26 or later, deployment
+target 17 and Android target API 36. Review icons, privacy declarations,
+required-reason APIs, licenses, content rating and export compliance for the
+actual app. Keep disposable IDs and keys out of store submissions.
+
+Only with explicit authorization, validate the distribution archive in
+Xcode Organizer and submit to App Store Connect for TestFlight processing
+and review. For Play, stage a separate AAB with the registered upload key,
+check the Play App Signing certificate and test the Play-delivered update
+on an internal track. Record the store, track, application ID, version,
+build, submitted digest, decision date, console evidence link and accepted
+or rejected result on [#1235](https://github.com/The-Ludus-Project/Ludus/issues/1235).
+Record beta processing and store review separately. Keep store acceptance
+pending until each store explicitly accepts that build. Publication requires
+separate approval.
+
+### Check the installed mobile SDK
+
+Build the full preset and install to a separate prefix for each target and
+flavor. The mobile SDK contains the selected static modules. The native app
+adapters and the private graphics fixture stay in the source tree. The consumer
+uses no offline shaders. Setup tracks the NDK shader compiler or the Xcode
+Metal tools so moving or replacing them invalidates the setup stamp.
+
+```bash
+preset=android-clang-release
+cmake --preset "$preset" -DLUDUS_MOBILE_PLAYABLE=ON
+cmake --build --preset "$preset"
+cmake --install "out/build/$preset"
+./scripts/mobile-sdk "$preset" --repair
+./scripts/mobile-sdk "$preset"
+LUDUS_MOBILE_DEVICE="$device" ./scripts/mobile-sdk "$preset" --device
+```
+
+Repeat for Debug, Development and Release on Android and iOS. Explicit repair
+stages the consumer in `out/mobile-consumer`. Pass `--sdk` for a moved install
+and `--source` for a separate copy of the consumer. Setup shares the CLI and
+Editor preset owner and CMake checks. It preserves custom presets and unrelated
+IDE settings. A plain check reads the setup without configuring or downloading.
+Repair refreshes the selected cache and builds. Only `--device` runs CTest.
+Physical iOS requires a signed app. Use the simulator preset for bare executables.
+This fixture does not enable mobile export for arbitrary Editor projects.
+
+### Record the sustained workload
+
+For Android, cold-launch the qualification package with
+`adb -d shell am start -W -n org.ludus.mobile.smoke.m5.ci/org.ludus.mobile.SmokeActivity --ez ludusMeasure true`.
+Add `--ez ludusTwoImages true` for the second FIFO request. For a separate
+cadence trial use `--ez ludusDisplayPacing true` with measurement enabled.
+The control polls for up to 16 ms after frame work. The trial requests a
+single native Choreographer wake per active frame. Check for `pacing` with
+`detail=display`. A missing callback source or a 100 ms display timeout
+returns to polling and emits `poll` or `timeout-poll`. Keep the Vulkan FIFO,
+presentation fences, content and display settings fixed across trials. Record
+`LudusM2` events for one process. In `cpu`, the four values are submission ID,
+draw-list preparation, command recording including pool and fence resets, and
+queue submission. In `work`, they are submission ID, pre-record processing
+including acquisition and fence polling, emitted draws, and monotonic submission
+time. Preparation and pre-record processing accumulate across polling attempts.
+The latter includes geometry and setup work and excludes the looper sleep.
+The `gpu` record pairs submission ID with elapsed time from top to bottom of
+the graphics command buffer after its fence completes. Durations are nanoseconds.
+No timestamp support yields missing samples. Measure actual presentation with
+SurfaceFlinger on the matching SurfaceView, retaining the refresh period and
+deduplicating overlapping snapshots by actual presentation timestamp.
+
+On Apple, launch the signed app with `-LudusQualify YES` and optionally
+`-LudusHalfExtent YES` to halve drawable dimensions and input scale together.
+Pull `Documents/ludus-m3.log` before relaunch. Compact `M5` rows contain event,
+surface generation, drawable generation and four integers. The first two
+`display` values are submission ID and actual presentation timestamp. For
+`gpu` they are submission ID and GPU elapsed time, followed by draw count.
+Zero GPU time indicates a missing measurement. The simulator lacks Metal
+presentation timestamps and reports `display-unavailable`. Collect display
+intervals on a physical device. The `cpu` values give frame
+start, host update and draw duration, thermal state and simulation ticks.
+All times are nanoseconds. Keep the active app visible for the run.
+
+Once a second, the Apple fixture also records native screen bounds, brightness
+in thousandths and Low Power Mode in the `screen` event. The `memory` event
+records resident bytes, peak resident bytes, physical footprint and current
+Metal allocation. The last two are sampled and can overlap. Do not sum them
+or infer transient traffic or energy. For a bounded diagnostic run, pass
+`-LudusQualifySeconds 30` to end the session after 30 seconds. Keep short
+diagnostics separate from sustained evidence.
+
+Use one uninterrupted surface per report. For Android, prefix each row of
+the three SurfaceFlinger columns with its refresh period in nanoseconds.
+Keep all samples, including long gaps when polling loses history. Compare
+the submission count during capture with the number of observed presentations
+before attributing those gaps to rendering.
+
+```bash
+python3 scripts/python/mobile_timing.py events.txt --display display.txt --fps 30
+python3 scripts/python/mobile_timing.py ludus-m3.log --fps 30
+```
+
+### Compare the route with a native Editor capture
+
+On an Apple silicon Mac with the Metal tools and Qt installed, configure the
+native Editor with tests and the opt-in route preview. The test calls the same
+preview entry point as the Editor. It checks the loaded score, draw count,
+known track color, missing pack and refusal to overwrite a capture.
+
+```bash
+build=out/build/macos-clang-development
+cmake --preset macos-clang-development -DLUDUS_USE_INIT_OPTIONS=OFF \
+  -DLUDUS_BUILD_EDITOR=ON -DLUDUS_BUILD_TESTS=ON -DLUDUS_EDITOR_MOBILE_PREVIEW=ON
+cmake --build --preset macos-clang-development --target ludus_mobile_preview_check
+"$build/apps/editor/ludus_mobile_preview_check" out/editor-route.png
+```
+
+With the same configuration, build `ludus_editor` and pass
+`--preview-mobile-route "$build/apps/mobile/assets"` to the Editor executable
+for the scrollable image. Append a new PNG path to capture it instead.
+Use the build tree containing the compiled Metal library. The preview opens
+the supplied pack using an isolated temporary save at score 2. It uses the
+same route geometry, draw encoder and Metal shader as the iPad at 2420 × 1668,
+scale 2. Check the PNG title and pack SHA-256 metadata before comparing.
+The reference covers the initial route, including the player outline and arrow.
+It omits device insets and the UIKit caption. Check legibility on the tablet.
+Only the mobile app supplies frame timing evidence.
+
+### Check the packaged driver on cold launch
+
+Use an independent Release build for this diagnostic. It waits for readback
+before normal presentation. Exclude its startup and memory figures from timing
+runs. Build the native `luslc` target and use the host Slang and SPIRV-Cross
+tools from shader setup. The Android example assumes the macOS development
+host tree.
+
+```bash
+preset=android-clang-release
+cmake --preset "$preset" -DLUDUS_MOBILE_PLAYABLE=ON -DLUDUS_MOBILE_DRIVER_CHECKS=ON \
+  -DLUDUS_LUSLC="$PWD/out/build/macos-clang-development/tools/luslc/luslc" \
+  -DLUDUS_SLANG_COMPILER="$PWD/out/shader-tools/slang/bin/slangc"
+cmake --build --preset "$preset" --target ludus_mobile
+```
+
+For `ios-clang-release`, also pass
+`-DLUDUS_SPIRV_CROSS="$PWD/out/shader-tools/spirv-cross/bin/spirv-cross"`.
+Use the [playable packaging instructions](#build-the-playable-fixture) with
+the Release outputs. Record the installed package digest. Collect one process
+log per cold launch, preserving the driver, OS build and device identity.
+Run `python3 scripts/python/mobile_driver.py cold-1.log cold-2.log cold-3.log`.
+Repeat with `-DLUDUS_MOBILE_DRIVER_CHECKS=OFF` before timing the game.
+
+The host compiler stages the original and variant material callbacks from
+the renderer pixel suite with a minimal material binding. Each draws a
+full-screen triangle to a 4 × 4 RGBA8 target. The third case writes 16
+unsigned words with wrapping arithmetic and bounded shifts. Each device
+compares all 64 bytes of each result to host-generated values. A mismatch
+retains all words in row-major order, with index, actual and expected word
+in the first three fields of `driver-word`. A pass requires all three matches
+and the first playable presentation. Preserve incomplete logs and check
+platform crash reports before attributing a missing result to a driver crash.
+These checks cover the private fixture pipelines. General-purpose renderer
+and Luau profiles still require their own runtime evidence.
+
+### Evaluate a device profile
 
 Choose measurable frame-time, peak-memory, startup and package-size budgets at
 M0/M3; record resolution, scene, refresh setting and build flavor. At M5 run
@@ -839,8 +1297,14 @@ Device/tool versions and logs belong in evidence, not speculative completion dat
 | M2 | not started | not started | not started | not started |
 | M3 | In progress · [playable fixture](#m3-make-the-same-game-playable) | Physical qualification pending | Physical qualification pending | Physical qualification pending |
 | M4 | [Packaged runtime](#run-the-packaged-runtime) in progress | Physical qualification pending | Startup observed, interruption and route checks pending | Physical qualification pending |
-| M5 | not started | not started | not started | not started |
-| M6 | not started | not started | not started | not started |
+| M5 | [SDK and Release checks](#reproduce-the-release-checks) | Sustained route measured | Two drawable sizes measured | Polling missed the bound, [display pacing comparison](https://github.com/The-Ludus-Project/Ludus/issues/1234) |
+| M6 | [Signed packages and symbols](#stage-signed-releases-m6), store decisions pending | Pending | Development-signed Release upgrade, uninstall and clean install passed | Physical rehearsal pending, API 36 emulator passed |
+
+The [M5 physical runs](https://github.com/The-Ludus-Project/Ludus/pull/3594)
+cover the static route on these specific OS and device combinations. The
+[qualification record](https://github.com/The-Ludus-Project/Ludus/issues/1234)
+tracks package identities and the display pacing and shader checks. This
+evidence does not establish minimum OS support or general runtime admission.
 
 ### Apple M0 evidence
 

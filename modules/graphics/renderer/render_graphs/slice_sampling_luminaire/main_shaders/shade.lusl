@@ -1,3 +1,4 @@
+#include "graph_resources.luslh"
 #include "scene_shader.luslh"
 #include "graph_settings.luslh"
 #include "hit_record.luslh"
@@ -127,7 +128,7 @@ float32x3 SampleLuminaire(in SceneContext scene,
 
 /// Emission plus the estimator's luminaire sample; a nonfinite or negative estimate is a shader failure. Each pass
 /// works on a copy of queries and writes it back, as the other templates' passes do.
-float32x3 ShadeEstimator(in SceneContext scene,
+float32x3 ShadeEstimator(in RWStructuredBuffer<uint32x4> inputWords, in SceneContext scene,
                          in RayLaunch launch,
                          in SliceSamplingEstimator estimator,
                          inout RayQueryContext inoutQueries)
@@ -140,11 +141,11 @@ float32x3 ShadeEstimator(in SceneContext scene,
     bool isPrimary = estimator == SliceSamplingEstimator::DefensiveSlice;
     bool hasRecord =
         isPrimary == false ||
-        TraceAndStorePrimaryHit(GraphBuffer0, scene, launch, inout passQueries, PRIMARY_RANDOM_DIMENSION_FIRST) !=
+        TraceAndStorePrimaryHit(inputWords, scene, launch, inout passQueries, PRIMARY_RANDOM_DIMENSION_FIRST) !=
         SceneQuery::Failure;
     // Returns false for a primary miss (radiance is the environment) or a failure (radiance is 0); on success radiance
     // is the surface's emission.
-    if (hasRecord == true && TryLoadPrimaryShadingPoint(GraphBuffer0,
+    if (hasRecord == true && TryLoadPrimaryShadingPoint(inputWords,
                                                         scene,
                                                         launch,
                                                         SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST,
@@ -163,17 +164,17 @@ float32x3 ShadeEstimator(in SceneContext scene,
     return radiance;
 }
 
-float32x3 ShadeDefensiveSliceSampling(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 ShadeDefensiveSliceSampling(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeDefensiveSliceSamplingResources resources)
 {
-    return ShadeEstimator(scene, launch, SliceSamplingEstimator::DefensiveSlice, inout inoutQueries);
+    return ShadeEstimator(resources.Hits.Words, scene, launch, SliceSamplingEstimator::DefensiveSlice, inout inoutQueries);
 }
 
-float32x3 ShadeSliceSampling(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 ShadeSliceSampling(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeSliceSamplingResources resources)
 {
-    return ShadeEstimator(scene, launch, SliceSamplingEstimator::Slice, inout inoutQueries);
+    return ShadeEstimator(resources.Hits.Words, scene, launch, SliceSamplingEstimator::Slice, inout inoutQueries);
 }
 
-float32x3 ShadeUniformArea(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 ShadeUniformArea(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeUniformAreaResources resources)
 {
-    return ShadeEstimator(scene, launch, SliceSamplingEstimator::UniformArea, inout inoutQueries);
+    return ShadeEstimator(resources.Hits.Words, scene, launch, SliceSamplingEstimator::UniformArea, inout inoutQueries);
 }

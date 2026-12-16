@@ -88,9 +88,9 @@ def _store(args) -> SdkStore:
 
 
 def _exit_for_code(code: str) -> int:
-    if code == INSTALL_CANCELLED:
+    if code in (INSTALL_CANCELLED, "DeviceDemoCancelled"):
         return EXIT_CANCELLED
-    if code in (SDK_NOT_FOUND, UNRESOLVED_LOCK, "MissingTools"):
+    if code in (SDK_NOT_FOUND, UNRESOLVED_LOCK, "MissingTools", "DeviceDemoTools"):
         return EXIT_UNAVAILABLE
     return EXIT_FAILED
 
@@ -803,6 +803,57 @@ def _read_json_argument(path, flag):
         raise ToolingError("RenderGraphMigration", f"{flag}: {error}") from error
 
 
+def cmd_device(args) -> int:
+    """Play on Device: prepare a demo package from a World view and a project graph, or verify one."""
+    from . import device_package
+
+    if args.device_action == "verify":
+        path = Path(args.package)
+        manifest = (device_package.current_package(path) if (path / device_package.POINTER).is_file()
+                    else device_package.verify_package(path))
+        payload = {"device_package": {"identity": manifest["identity"], "target": manifest["target"]["id"],
+                                      "world": manifest["world"]["path"], "graph": manifest["graph"]["manifest"],
+                                      "configuration": manifest["graph"]["configuration"],
+                                      "payloads": len(manifest["payloads"])}}
+        _emit(args, payload)
+        if not args.json:
+            print(f"Verified {manifest['target']['id']} demo {manifest['identity']}: {manifest['world']['path']} "
+                  f"with {manifest['graph']['manifest']}#{manifest['graph']['configuration']}.")
+        return EXIT_OK
+    import signal
+
+    cancelled = []
+    def stop(signum, frame):
+        cancelled.append(signum)
+    previous = signal.signal(signal.SIGTERM, stop)
+    try:
+        tools = dict(helper=args.helper, compiler=args.compiler, validator=args.validator,
+                     spirv_cross=args.spirv_cross, worker_socket=args.worker_socket)
+        manifest = Path(args.project).resolve() / args.graph
+        if not args.helper or not args.compiler:
+            from .render_graph_project import resolve_build_tools
+            detected, _ = resolve_build_tools(args.project, args.tooling_root, manifest, helper=args.helper,
+                                              compiler=args.compiler, validator=args.validator,
+                                              spirv_cross=args.spirv_cross, store=_store(args))
+            selection_changed = detected.pop("cancel")
+            tools.update(detected)
+        else:
+            selection_changed = lambda: False
+        result = device_package.prepare(root=args.project, world=args.world, camera=args.camera, graph=args.graph,
+                                        output=args.output, configuration=args.configuration, target=args.target,
+                                        applied_world=args.applied_world,
+                                        presented_generation=args.presented_generation,
+                                        editor=Path(args.editor) if args.editor else None,
+                                        graph_root=args.graph_root, tools=tools,
+                                        cancel=lambda: bool(cancelled) or selection_changed())
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+    _emit(args, {"device_package": result})
+    if not args.json:
+        print(f"Prepared {result['target']} demo {result['identity']} at {result['package']}.")
+    return EXIT_OK
+
+
 def cmd_capture(args) -> int:
     from . import graphics_capture
 
@@ -1146,6 +1197,31 @@ def build_parser() -> argparse.ArgumentParser:
     migrate_graph.add_argument("--values", required=True, help="JSON schema -> field -> numbers")
     migrate_graph.add_argument("--defaults", help="JSON explicit defaults for added/changed fields")
     migrate_graph.set_defaults(func=cmd_render_graph)
+    device = sub.add_parser("device", help="Play on Device demo packages").add_subparsers(dest="device_action", required=True)
+    prepare_device = device.add_parser("prepare", help="cook a World view and a project render graph for a device; "
+                                                       "never changes project files or launch settings")
+    prepare_device.add_argument("project", help="project directory")
+    prepare_device.add_argument("output", help="demo output tree: immutable generations and current.json")
+    prepare_device.add_argument("--world", required=True, help="project-relative World")
+    prepare_device.add_argument("--camera", required=True,
+                                help="camera JSON: eye, target and up in world units, fov in radians, drawable width and height")
+    prepare_device.add_argument("--graph", required=True, help="project-relative .lushader.json build manifest")
+    prepare_device.add_argument("--graph-root", help="project-relative graph package root (default: manifest directory)")
+    prepare_device.add_argument("--configuration", default="Default")
+    prepare_device.add_argument("--target", default="ipados-metal", choices=("ipados-metal",))
+    prepare_device.add_argument("--applied-world", help="frozen World document with applied unsaved edits")
+    prepare_device.add_argument("--presented-generation", help="graph generation or build tree the viewport presented")
+    prepare_device.add_argument("--editor", help="absolute Ludus Editor executable that captures the World")
+    prepare_device.add_argument("--helper", help="installed SDK shader helper override")
+    prepare_device.add_argument("--compiler", help="pinned Slang executable override")
+    prepare_device.add_argument("--validator", help="pinned spirv-val")
+    prepare_device.add_argument("--spirv-cross", help="verified SPIRV-Cross")
+    prepare_device.add_argument("--worker-socket", help="existing headless native shader worker endpoint")
+    prepare_device.add_argument("--tooling-root", help="trusted checkout with prepared shader tools")
+    prepare_device.set_defaults(func=cmd_device)
+    verify_device = device.add_parser("verify", help="verify a demo generation or the current one of an output tree")
+    verify_device.add_argument("package")
+    verify_device.set_defaults(func=cmd_device)
     tools = sub.add_parser("tools", help="explicitly acquire optional host tools").add_subparsers(dest="cmd", required=True)
     butler = tools.add_parser("install-butler", help="download the pinned host butler executable; never logs in or uploads")
     butler.add_argument("destination", help="directory for butler; an existing executable is never replaced")

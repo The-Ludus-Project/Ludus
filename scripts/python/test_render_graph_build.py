@@ -812,6 +812,44 @@ class BuildTests(unittest.TestCase):
                 self.run_build()
         self.assertEqual(prior, self.pointer())
 
+    def test_shader_failure_describes_which_copy_of_each_named_source_the_compiler_read(self):
+        # Issue 3548: a compiler failure that does not reproduce must show whether its input differed from the sources.
+        named = 'main_shaders/color.slang'
+
+        def fail_after(change):
+            def run_stage(command, cancel):
+                change(Path(command[command.index('--source') + 1]).parent / named)
+                raise ToolingError('RenderGraphBuildShader',
+                                   f'shader helper: Ludus shader build: {named}(3): error 20001: unexpected')
+            return run_stage
+
+        for change, compiler_copy in ((lambda path: path.write_text('changed'), 'compiler copy differs: 7 bytes'),
+                                      (lambda path: path.unlink(), 'compiler copy unreadable')):
+            with patch.object(build, 'run_stage', side_effect=fail_after(change)):
+                with self.assertRaises(ToolingError) as raised:
+                    self.run_build()
+            [line] = raised.exception.staged_sources
+            self.assertTrue(line.startswith(f'staged {named}: snapshot '), line)
+            self.assertIn(compiler_copy, line)
+            self.assertTrue(line.endswith('; origin same'), line)
+            self.assertNotIn(str(self.manifest.parent), line)
+
+    def test_staged_source_report_names_at_most_the_first_sources_in_the_output(self):
+        source = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, source)
+        snapshot = build.Snapshot(source)
+        compiled = {}
+        for index in range(build.MAX_STAGED_SOURCE_REPORTS + 1):
+            relative = f'file{index}.slang'
+            compiled[relative] = b'text'
+            (source / relative).write_bytes(b'text')
+            snapshot.generated.add(relative)
+        output = ' '.join(f'file{index}.slang(1): error' for index in reversed(range(len(compiled))))
+        lines = build.describe_staged_sources(output, compiled, source, snapshot)
+        self.assertEqual([f'staged file{index}.slang' for index in reversed(range(1, len(compiled)))],
+                         [line.split(':')[0] for line in lines])
+        self.assertTrue(all(line.endswith('compiler copy same; origin generated') for line in lines), lines)
+
     def test_failed_report_write_cannot_activate(self):
         self.run_build()
         prior = self.pointer()

@@ -561,3 +561,353 @@ TEST_CASE("terrain drainage distinguishes a diagonal drop rounded to a tie in fl
     REQUIRE(drainage.Solve(grid, elevation) == TerrainFieldStatus::Success);
     CHECK(drainage.Direction[0] == TerrainFlowDirection::PositiveXPositiveZ);
 }
+
+TEST_CASE("terrain aspect pins compass orientation on cardinal and diagonal ramps at two spacings",
+          "[content][terrain]")
+{
+    struct RampCase final
+    {
+        float32 GradientX = 0;
+        float32 GradientZ = 0;
+        float64 ExpectedRadians = 0;
+        float64 ExpectedDirectionX = 0;
+        float64 ExpectedDirectionZ = 0;
+    };
+    const StaticArray<RampCase, 6> cases = {
+        // North-facing (-Z downhill): h increases with +Z
+        RampCase
+        {
+            .GradientX = 0.0F,
+            .GradientZ = 0.5F,
+            .ExpectedRadians = 0.0,
+            .ExpectedDirectionX = 0.0,
+            .ExpectedDirectionZ = -1.0,
+        },
+        // East-facing (+X downhill): h decreases with +X
+        RampCase
+        {
+            .GradientX = -0.5F,
+            .GradientZ = 0.0F,
+            .ExpectedRadians = math::kHalfPi,
+            .ExpectedDirectionX = 1.0,
+            .ExpectedDirectionZ = 0.0,
+        },
+        // South-facing (+Z downhill): h decreases with +Z
+        RampCase
+        {
+            .GradientX = 0.0F,
+            .GradientZ = -0.5F,
+            .ExpectedRadians = math::kPi,
+            .ExpectedDirectionX = 0.0,
+            .ExpectedDirectionZ = 1.0,
+        },
+        // West-facing (-X downhill): h increases with +X
+        RampCase
+        {
+            .GradientX = 0.5F,
+            .GradientZ = 0.0F,
+            .ExpectedRadians = 1.5 * math::kPi,
+            .ExpectedDirectionX = -1.0,
+            .ExpectedDirectionZ = 0.0,
+        },
+        // North-East downhill (+X, -Z): h decreases with +X and increases with +Z
+        RampCase
+        {
+            .GradientX = -0.4F,
+            .GradientZ = 0.4F,
+            .ExpectedRadians = 0.25 * math::kPi,
+            .ExpectedDirectionX = math::Sqrt(0.5),
+            .ExpectedDirectionZ = -math::Sqrt(0.5),
+        },
+        // South-West downhill (-X, +Z): h increases with +X and decreases with +Z
+        RampCase
+        {
+            .GradientX = 0.4F,
+            .GradientZ = -0.4F,
+            .ExpectedRadians = 1.25 * math::kPi,
+            .ExpectedDirectionX = -math::Sqrt(0.5),
+            .ExpectedDirectionZ = math::Sqrt(0.5),
+        },
+    };
+
+    const StaticArray<TerrainFieldGrid, 2> grids = {
+        TerrainFieldGrid{ .Columns = 7, .Rows = 7, .SpacingXMetres = 1.0F, .SpacingZMetres = 1.0F },
+        TerrainFieldGrid{ .Columns = 7, .Rows = 7, .SpacingXMetres = 4.0F, .SpacingZMetres = 2.5F },
+    };
+
+    for (const TerrainFieldGrid& grid : grids)
+    {
+        for (const RampCase& ramp : cases)
+        {
+            const Array<float32> elevation = MakeElevation(grid, [&](uint32 x, uint32 z) {
+                return (ramp.GradientX * static_cast<float32>(x) * grid.SpacingXMetres) +
+                       (ramp.GradientZ * static_cast<float32>(z) * grid.SpacingZMetres);
+            });
+            Array<TerrainAspectSample> aspect(GetTerrainSampleCount(grid));
+            REQUIRE(TryComputeTerrainAspect(grid, elevation.AsView(), {}, aspect.AsView()) ==
+                    TerrainFieldStatus::Success);
+            for (const TerrainAspectSample& sample : aspect)
+            {
+                REQUIRE(sample.IsDefined == true);
+                CHECK(static_cast<float64>(sample.Radians) == Catch::Approx(ramp.ExpectedRadians).margin(1.0e-5));
+                const ludus::foundation::math::Vector3d direction =
+                    ComputeTerrainCompassDirectionWorld(static_cast<float64>(sample.Radians));
+                CHECK(direction.X == Catch::Approx(ramp.ExpectedDirectionX).margin(1.0e-5));
+                CHECK(direction.Y == 0.0);
+                CHECK(direction.Z == Catch::Approx(ramp.ExpectedDirectionZ).margin(1.0e-5));
+            }
+        }
+    }
+}
+
+TEST_CASE("terrain aspect is explicitly undefined on flat ground", "[content][terrain]")
+{
+    const TerrainFieldGrid grid = MakeGrid();
+    const Array<float32> elevation(GetTerrainSampleCount(grid), 42.0F);
+    Array<TerrainAspectSample> aspect(GetTerrainSampleCount(grid));
+    REQUIRE(TryComputeTerrainAspect(grid, elevation.AsView(), {}, aspect.AsView()) == TerrainFieldStatus::Success);
+    for (const TerrainAspectSample& sample : aspect)
+    {
+        CHECK(sample.IsDefined == false);
+        CHECK(sample.Radians == 0.0F);
+    }
+
+    // Slope below custom threshold is also flat; above threshold is defined.
+    const Array<float32> gentleSlope =
+        MakeElevation(grid, [&](uint32 x, uint32) { return -0.01F * static_cast<float32>(x) * grid.SpacingXMetres; });
+    REQUIRE(TryComputeTerrainAspect(grid, gentleSlope.AsView(), { .MinimumSlope = 0.02F }, aspect.AsView()) ==
+            TerrainFieldStatus::Success);
+    CHECK(aspect[0].IsDefined == false);
+    REQUIRE(TryComputeTerrainAspect(grid, gentleSlope.AsView(), { .MinimumSlope = 0.005F }, aspect.AsView()) ==
+            TerrainFieldStatus::Success);
+    CHECK(aspect[0].IsDefined == true);
+    CHECK(static_cast<float64>(aspect[0].Radians) == Catch::Approx(math::kHalfPi).margin(1.0e-5));
+}
+
+TEST_CASE("terrain curvature matches closed-form geometry on plane, ridge, gully and dome at two spacings",
+          "[content][terrain]")
+{
+    const StaticArray<float32, 2> spacings = {1.0F, 4.0F};
+    for (const float32 spacing : spacings)
+    {
+        const TerrainFieldGrid grid
+        {
+            .Columns = 9,
+            .Rows = 9,
+            .SpacingXMetres = spacing,
+            .SpacingZMetres = spacing,
+        };
+        const usize samples = GetTerrainSampleCount(grid);
+        Array<TerrainCurvatureSample> curvature(samples);
+
+        // Tilted plane has zero curvature everywhere, including domain borders.
+        const Array<float32> plane = MakeElevation(grid, [&](uint32 x, uint32 z) {
+            return (0.3F * static_cast<float32>(x) * spacing) - (0.2F * static_cast<float32>(z) * spacing) + 10.0F;
+        });
+        REQUIRE(TryComputeTerrainCurvature(grid, plane.AsView(), {}, curvature.AsView()) ==
+                TerrainFieldStatus::Success);
+        for (const TerrainCurvatureSample& sample : curvature)
+        {
+            CHECK(sample.MeanPerMetre == Catch::Approx(0.0F).margin(1.0e-5F));
+            CHECK(sample.ProfilePerMetre == Catch::Approx(0.0F).margin(1.0e-5F));
+            CHECK(sample.TangentialPerMetre == Catch::Approx(0.0F).margin(1.0e-5F));
+        }
+
+        // Parabolic ridge h(x, z) = 50 - a * (x - x0)^2 (convex upward: positive curvature).
+        constexpr float64 COEFFICIENT = 0.02;
+        const float64 centerX = 4.0 * static_cast<float64>(spacing);
+        const Array<float32> ridge = MakeElevation(grid, [&](uint32 x, uint32) {
+            const float64 dx = (static_cast<float64>(x) * static_cast<float64>(spacing)) - centerX;
+            return static_cast<float32>(50.0 - (COEFFICIENT * dx * dx));
+        });
+        REQUIRE(TryComputeTerrainCurvature(grid, ridge.AsView(), {}, curvature.AsView()) ==
+                TerrainFieldStatus::Success);
+        for (uint32 x = 1; x + 1 < grid.Columns; ++x)
+        {
+            const TerrainCurvatureSample& sample = curvature[(4U * grid.Columns) + x];
+            const float64 dx = (static_cast<float64>(x) * static_cast<float64>(spacing)) - centerX;
+            const float64 slope = -2.0 * COEFFICIENT * dx;
+            const float64 normalLength = math::Sqrt(1.0 + (slope * slope));
+            const float64 normalLengthCubed = (1.0 + (slope * slope)) * normalLength;
+            const float64 expectedMean = COEFFICIENT / normalLengthCubed;
+            CHECK(static_cast<float64>(sample.MeanPerMetre) == Catch::Approx(expectedMean).margin(1.0e-4));
+            if (x == 4)
+            {
+                CHECK(sample.ProfilePerMetre == 0.0F);
+                CHECK(sample.TangentialPerMetre == 0.0F);
+            }
+            else
+            {
+                const float64 expectedProfile = (2.0 * COEFFICIENT) / normalLengthCubed;
+                CHECK(static_cast<float64>(sample.ProfilePerMetre) == Catch::Approx(expectedProfile).margin(1.0e-4));
+                CHECK(sample.TangentialPerMetre == Catch::Approx(0.0F).margin(1.0e-5F));
+                CHECK(static_cast<float64>(sample.MeanPerMetre) ==
+                      Catch::Approx(0.5 * (static_cast<float64>(sample.ProfilePerMetre) +
+                                           static_cast<float64>(sample.TangentialPerMetre)))
+                          .margin(1.0e-5));
+            }
+        }
+
+        // Parabolic gully h(x, z) = a * (x - x0)^2 (concave upward: negative curvature).
+        const Array<float32> gully = MakeElevation(grid, [&](uint32 x, uint32) {
+            const float64 dx = (static_cast<float64>(x) * static_cast<float64>(spacing)) - centerX;
+            return static_cast<float32>(COEFFICIENT * dx * dx);
+        });
+        REQUIRE(TryComputeTerrainCurvature(grid, gully.AsView(), {}, curvature.AsView()) ==
+                TerrainFieldStatus::Success);
+        CHECK(curvature[(4U * grid.Columns) + 4U].MeanPerMetre < 0.0F);
+        CHECK(curvature[(4U * grid.Columns) + 2U].ProfilePerMetre < 0.0F);
+    }
+}
+
+TEST_CASE("terrain local relief distinguishes relative prominence from absolute elevation", "[content][terrain]")
+{
+    const TerrainFieldGrid grid{ .Columns = 9, .Rows = 9, .SpacingXMetres = 2.0F, .SpacingZMetres = 2.0F };
+    const Array<float32> baseRidge = MakeElevation(grid, [&](uint32 x, uint32) {
+        const float32 distance = math::Abs(static_cast<float32>(x) - 4.0F) * grid.SpacingXMetres;
+        return 10.0F - distance;
+    });
+    const Array<float32> shiftedRidge =
+        MakeElevation(grid, [&](uint32 x, uint32 z) { return baseRidge[(z * grid.Columns) + x] + 1500.0F; });
+
+    const TerrainLocalReliefParameters parameters{ .RadiusMetres = 4.0F };
+    Array<TerrainLocalReliefSample> baseRelief(GetTerrainSampleCount(grid));
+    Array<TerrainLocalReliefSample> shiftedRelief(GetTerrainSampleCount(grid));
+    REQUIRE(TryComputeTerrainLocalRelief(grid, baseRidge.AsView(), parameters, baseRelief.AsView()) ==
+            TerrainFieldStatus::Success);
+    REQUIRE(TryComputeTerrainLocalRelief(grid, shiftedRidge.AsView(), parameters, shiftedRelief.AsView()) ==
+            TerrainFieldStatus::Success);
+
+    const usize crestIndex = (4U * grid.Columns) + 4U;
+    CHECK(baseRelief[crestIndex].RelativeElevationMetres > 0.0F);
+    CHECK(baseRelief[crestIndex].ElevationSpanMetres == Catch::Approx(4.0F).margin(1.0e-4F));
+    // Constant datum offset leaves local relief unchanged.
+    for (usize index = 0; index < baseRelief.GetSize(); ++index)
+    {
+        CHECK(shiftedRelief[index].RelativeElevationMetres ==
+              Catch::Approx(baseRelief[index].RelativeElevationMetres).margin(1.0e-3F));
+        CHECK(shiftedRelief[index].ElevationSpanMetres ==
+              Catch::Approx(baseRelief[index].ElevationSpanMetres).margin(1.0e-3F));
+    }
+
+    // Interior of a tilted plane has zero relative elevation over a symmetric disk.
+    const Array<float32> plane = MakeElevation(grid, [&](uint32 x, uint32 z) {
+        return (0.5F * static_cast<float32>(x) * grid.SpacingXMetres) -
+               (0.25F * static_cast<float32>(z) * grid.SpacingZMetres);
+    });
+    Array<TerrainLocalReliefSample> planeRelief(GetTerrainSampleCount(grid));
+    REQUIRE(TryComputeTerrainLocalRelief(grid, plane.AsView(), parameters, planeRelief.AsView()) ==
+            TerrainFieldStatus::Success);
+    CHECK(planeRelief[crestIndex].RelativeElevationMetres == Catch::Approx(0.0F).margin(1.0e-5F));
+}
+
+TEST_CASE("terrain reference exposure distinguishes sun-facing, flat, lee and horizon-occluded ground",
+          "[content][terrain]")
+{
+    const TerrainFieldGrid grid{ .Columns = 9, .Rows = 9, .SpacingXMetres = 2.0F, .SpacingZMetres = 2.0F };
+    const usize center = (4U * grid.Columns) + 4U;
+    const TerrainExposureParameters southSun
+    {
+        .AzimuthRadians = math::kPiF,
+        .ElevationRadians = math::kHalfPiF * 0.5F,
+        .HorizonSearchDistanceMetres = 0.0F,
+    };
+
+    const Array<float32> flat(GetTerrainSampleCount(grid), 5.0F);
+    const Array<float32> southFacing =
+        MakeElevation(grid, [&](uint32, uint32 z) { return -0.5F * static_cast<float32>(z) * grid.SpacingZMetres; });
+    const Array<float32> northFacing =
+        MakeElevation(grid, [&](uint32, uint32 z) { return 0.5F * static_cast<float32>(z) * grid.SpacingZMetres; });
+
+    Array<float32> flatExposure(GetTerrainSampleCount(grid));
+    Array<float32> southExposure(GetTerrainSampleCount(grid));
+    Array<float32> northExposure(GetTerrainSampleCount(grid));
+    REQUIRE(TryComputeTerrainExposure(grid, flat.AsView(), southSun, flatExposure.AsView()) ==
+            TerrainFieldStatus::Success);
+    REQUIRE(TryComputeTerrainExposure(grid, southFacing.AsView(), southSun, southExposure.AsView()) ==
+            TerrainFieldStatus::Success);
+    REQUIRE(TryComputeTerrainExposure(grid, northFacing.AsView(), southSun, northExposure.AsView()) ==
+            TerrainFieldStatus::Success);
+
+    const float64 expectedFlat = math::Sin(static_cast<float64>(southSun.ElevationRadians));
+    CHECK(static_cast<float64>(flatExposure[center]) == Catch::Approx(expectedFlat).margin(1.0e-5));
+    CHECK(southExposure[center] > flatExposure[center]);
+    CHECK(flatExposure[center] > northExposure[center]);
+
+    // Adding a tall wall to the South (+Z) occludes the valley floor when static horizon search is enabled.
+    Array<float32> walledValley(GetTerrainSampleCount(grid), 0.0F);
+    for (uint32 x = 0; x < grid.Columns; ++x)
+    {
+        walledValley[(6U * grid.Columns) + x] = 20.0F;
+    }
+    const TerrainExposureParameters withHorizon
+    {
+        .AzimuthRadians = math::kPiF,
+        .ElevationRadians = math::kHalfPiF * 0.5F,
+        .HorizonSearchDistanceMetres = 10.0F,
+    };
+    Array<float32> occludedExposure(GetTerrainSampleCount(grid));
+    REQUIRE(TryComputeTerrainExposure(grid, walledValley.AsView(), withHorizon, occludedExposure.AsView()) ==
+            TerrainFieldStatus::Success);
+    CHECK(occludedExposure[center] == 0.0F);
+    CHECK(occludedExposure[(6U * grid.Columns) + 4U] > 0.0F);
+
+    // Overhead sun (pi/2) is accepted and gives exposure 1 on flat ground.
+    const TerrainExposureParameters zenith
+    {
+        .AzimuthRadians = 0.0F,
+        .ElevationRadians = math::kHalfPiF,
+        .HorizonSearchDistanceMetres = 10.0F,
+    };
+    Array<float32> zenithExposure(GetTerrainSampleCount(grid));
+    REQUIRE(TryComputeTerrainExposure(grid, flat.AsView(), zenith, zenithExposure.AsView()) ==
+            TerrainFieldStatus::Success);
+    CHECK(zenithExposure[center] == Catch::Approx(1.0F).margin(1.0e-5F));
+}
+
+TEST_CASE("terrain attribute kernels validate arguments and preserve outputs on failure", "[content][terrain]")
+{
+    const TerrainFieldGrid grid = MakeGrid();
+    const Array<float32> elevation(GetTerrainSampleCount(grid), 1.0F);
+
+    Array<TerrainAspectSample> aspect(GetTerrainSampleCount(grid), { .Radians = 2.0F, .IsDefined = true });
+    CHECK(TryComputeTerrainAspect(grid, elevation.AsView(), { .MinimumSlope = -0.1F }, aspect.AsView()) ==
+          TerrainFieldStatus::InvalidArgument);
+    CHECK(aspect[0].Radians == 2.0F);
+    CHECK(aspect[0].IsDefined == true);
+
+    Array<TerrainCurvatureSample> curvature(
+        GetTerrainSampleCount(grid),
+        { .MeanPerMetre = 3.0F, .ProfilePerMetre = 4.0F, .TangentialPerMetre = 5.0F });
+    CHECK(TryComputeTerrainCurvature(grid,
+                                     elevation.AsView(),
+                                     {
+                                         .MinimumSlope = MakeNonFinite(),
+                                     },
+                                     curvature.AsView()) == TerrainFieldStatus::NonFiniteInput);
+    CHECK(curvature[0].MeanPerMetre == 3.0F);
+
+    Array<TerrainLocalReliefSample> relief(GetTerrainSampleCount(grid),
+                                           { .RelativeElevationMetres = 7.0F, .ElevationSpanMetres = 8.0F });
+    CHECK(TryComputeTerrainLocalRelief(grid, elevation.AsView(), { .RadiusMetres = 0.0F }, relief.AsView()) ==
+          TerrainFieldStatus::InvalidArgument);
+    CHECK(TryComputeTerrainLocalRelief(grid, elevation.AsView(), { .RadiusMetres = 1000.0F }, relief.AsView()) ==
+          TerrainFieldStatus::InvalidArgument);
+    CHECK(relief[0].RelativeElevationMetres == 7.0F);
+
+    Array<float32> exposure(GetTerrainSampleCount(grid), 0.75F);
+    CHECK(TryComputeTerrainExposure(
+              grid,
+              elevation.AsView(),
+              { .AzimuthRadians = 0.0F, .ElevationRadians = -0.1F, .HorizonSearchDistanceMetres = 0.0F },
+              exposure.AsView()) == TerrainFieldStatus::InvalidArgument);
+    CHECK(TryComputeTerrainExposure(grid,
+                                    elevation.AsView(),
+                                    {
+                                        .AzimuthRadians = 0.0F,
+                                        .ElevationRadians = 0.5F,
+                                        .HorizonSearchDistanceMetres = 1000.0F,
+                                    },
+                                    exposure.AsView()) == TerrainFieldStatus::InvalidArgument);
+    CHECK(exposure[0] == 0.75F);
+}

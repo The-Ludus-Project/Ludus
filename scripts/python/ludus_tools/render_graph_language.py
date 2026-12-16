@@ -583,10 +583,11 @@ def _record_array_declarations(shape, is_writable):
 def prepare_resource_headers(snapshot, programs, contracts, compiler, cancel, build):
     """Stage each LUSL module's generated interface before lowering or source assistance."""
     contexts = {}
+    declared = snapshot.declared_word_ports
     for program in programs.values():
         source = program['source']
         if is_language_source(source) and buffers.requests_named_resources(program, snapshot):
-            contexts.setdefault(source, {})[program['function']] = []
+            contexts.setdefault(source, {})[program['function']] = declared.get(program['id'], [])
     for variant, fields in contracts.items():
         program = programs[variant[0]]
         if is_language_source(program['source']):
@@ -634,7 +635,9 @@ def prepare_resource_headers(snapshot, programs, contracts, compiler, cancel, bu
                         byte_access = ' uint32 GetByteSize(); uint32 LoadWord(in uint32 byteOffset);'
                         if field['writable']:
                             byte_access += ' void StoreWord(in uint32 byteOffset, in uint32 word);'
-                    views[view] = (f'struct {view} {{ uint32 GetCount(); {element} Load(in uint32 index);'
+                    # Writable word buffers support atomics and SDK helpers taking a buffer handle.
+                    words = 'RWStructuredBuffer<uint32x4> Words; ' if field.get('word_view') and field['writable'] else ''
+                    views[view] = (f'struct {view} {{ {words}uint32 GetCount(); {element} Load(in uint32 index);'
                                    f'{setter}{byte_access}{array_access} }};')
                     members.append(f'{view} {field["field"]};')
                 resources.append(f'struct {function}Resources {{ ' +

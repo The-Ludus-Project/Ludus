@@ -74,6 +74,9 @@ try {
     // Palette ramp: every pixel matches the analytic blend.
     assert.equal(status.case1Mismatches, '0', detail);
     assert.equal(Number(status.case1Compared), WIDTH * HEIGHT, detail);
+    // T3: two stitched seams and a finest-cell hole at a grazing angle.
+    assert.equal(status.case2Mismatches, '0', detail);
+    assert.equal(Number(status.case2Compared), WIDTH * HEIGHT, detail);
     if (scenario.hideWebGpu) assert.equal(adapter, null, detail);
     assert.deepEqual(errors, []);
     report.cases.push({scenario: scenario.name, outcome: 'passed', status, adapter});

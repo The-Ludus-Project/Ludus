@@ -401,6 +401,21 @@ Status SceneDefinition::Decode(const uint8* bytesOrNull, usize count, SceneDefin
             {
                 return Status::Failed;
             }
+            if (version >= format::VERSION_20)
+            {
+                if (reader.Read(material.CliffRepeatMetres) == false || material.CliffRepeatMetres < 0)
+                {
+                    return Status::Failed;
+                }
+                if (material.CliffRepeatMetres > 0 &&
+                    (math::IsFinite(1 / material.CliffRepeatMetres) == false || material.Repeat == false ||
+                     material.Scattering.Model != format::MaterialModel::MetallicRoughness ||
+                     material.IsAlphaMasked == true || material.SurfaceTexture == format::NO_TEXTURE ||
+                     material.EmissionTexture != format::NO_TEXTURE))
+                {
+                    return Status::Failed;
+                }
+            }
             material.HasSourceMaterial = true;
         }
     }

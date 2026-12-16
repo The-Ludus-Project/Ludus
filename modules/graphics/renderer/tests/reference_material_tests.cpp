@@ -1110,7 +1110,60 @@ TEST_CASE("Thin dielectrics sum their interreflections and pass light undeviated
     CHECK(straight.Direction == -viewWorld);
 }
 
-TEST_CASE("Reference dielectrics admit one real index and a smooth interface only", "[renderer][rt1][dielectric]")
+TEST_CASE("Rough solid glass samples visible facets on both sides", "[renderer][rt1][dielectric]")
+{
+    namespace format = ludus::content::scene_format;
+    const math::Vector3 normalWorld{0, 0, 1};
+    rr::ReferenceBsdf glass;
+    glass.Scattering = format::MakeDielectricScattering(format::MaterialModel::Dielectric, { .IndexD = 1.5F });
+    glass.Scattering.AlphaU = 0.3F;
+    glass.Scattering.AlphaV = 0.3F;
+    rr::ReferenceBsdfSample sampled;
+    for (const bool isInside : {false, true})
+    {
+        glass.IsViewerInside = isInside;
+        // A disk centre draw selects the macro normal. Masking is one and the eta scale remains.
+        REQUIRE(rr::SampleReferenceBsdf(glass, normalWorld, normalWorld, {0.5F, 0, 0}, sampled) ==
+                rhi::RasterStatus::Ready);
+        REQUIRE(sampled.Accepted == true);
+        CHECK(sampled.Direction.Z == Catch::Approx(-1));
+        CHECK(sampled.Weight.X == Catch::Approx(isInside == true ? 2.25F : 1 / 2.25F));
+        REQUIRE(rr::SampleReferenceBsdf(glass, normalWorld, normalWorld, {0, 0.5F, 0}, sampled) ==
+                rhi::RasterStatus::Ready);
+        REQUIRE(sampled.Accepted == true);
+        // Normal incidence and a half-radius-squared disk sample give a microfacet slope of alpha.
+        CHECK(sampled.Direction.Z == Catch::Approx((1 - 0.09F) / (1 + 0.09F)));
+        CHECK(sampled.Weight.X > 0);
+        CHECK(sampled.Weight.X < 1);
+        REQUIRE(rr::SampleReferenceBsdf(glass, normalWorld, normalWorld, {0, 0.99F, 0}, sampled) ==
+                rhi::RasterStatus::Ready);
+        CHECK(sampled.Accepted == false);
+    }
+    // At normal incidence a GGX slope r has CDF r^2 / (alpha^2 + r^2).
+    // An inside ray crosses the critical angle at r^2 = 1 / (eta^2 - 1).
+    // On either side of that threshold the reflected direction remains above the surface.
+    const float32 criticalDraw = 1 / (1 + 0.3F * 0.3F * (1.5F * 1.5F - 1));
+    REQUIRE(rr::SampleReferenceBsdf(glass, normalWorld, normalWorld, {0.999F, criticalDraw - 0.001F, 0}, sampled) ==
+            rhi::RasterStatus::Ready);
+    REQUIRE(sampled.Accepted == true);
+    CHECK(sampled.Direction.Z < 0);
+    REQUIRE(rr::SampleReferenceBsdf(glass, normalWorld, normalWorld, {0.999F, criticalDraw + 0.001F, 0}, sampled) ==
+            rhi::RasterStatus::Ready);
+    REQUIRE(sampled.Accepted == true);
+    CHECK(sampled.Direction.Z > 0);
+    glass.Scattering.Eta = {{1, 1, 1}};
+    const math::Vector3 viewWorld{0.96F, 0, 0.28F};
+    REQUIRE(rr::SampleReferenceBsdf(glass, normalWorld, viewWorld, {0.5F, 0.8F, 0.2F}, sampled) ==
+            rhi::RasterStatus::Ready);
+    REQUIRE(sampled.Accepted == true);
+    CHECK(sampled.Direction.Z == Catch::Approx(-viewWorld.Z));
+    CHECK(sampled.Weight.X == 1);
+    glass.Scattering.Model = format::MaterialModel::ThinDielectric;
+    CHECK(rr::SampleReferenceBsdf(glass, normalWorld, normalWorld, {0, 0, 0}, sampled) ==
+          rhi::RasterStatus::InvalidDescription);
+}
+
+TEST_CASE("Reference dielectrics admit one real index and isotropic solid glass", "[renderer][rt1][dielectric]")
 {
     namespace format = ludus::content::scene_format;
     const math::Vector3 normalWorld{0, 0, 1};
@@ -1132,7 +1185,8 @@ TEST_CASE("Reference dielectrics admit one real index and a smooth interface onl
     belowAbbeRange.Scattering.K[0] = format::MIN_DIELECTRIC_ABBE_NUMBER * 0.5F;
     rr::ReferenceBsdf rough = glass;
     rough.Scattering.AlphaU = format::LUDUS_SMOOTH_INTERFACE_ALPHA;
-    rough.Scattering.AlphaV = format::LUDUS_SMOOTH_INTERFACE_ALPHA;
+    // Unequal widths are outside the isotropic profile.
+    rough.Scattering.AlphaV = format::MIN_MATERIAL_ALPHA;
     for (const rr::ReferenceBsdf& rejected : {unequalChannels, absorbing, belowAbbeRange, rough})
     {
         CHECK(rr::SampleReferenceBsdf(rejected, normalWorld, normalWorld, {0.9F, 0, 0}, sampled) ==

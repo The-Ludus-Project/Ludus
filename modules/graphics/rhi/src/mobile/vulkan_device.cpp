@@ -26,7 +26,7 @@ bool HasExtension(const Extensions& extensions, uint32 count, std::string_view n
     return false;
 }
 
-uint32 FindPresentQueue(VkPhysicalDevice physical, VkSurfaceKHR surface) noexcept
+uint32 FindPresentQueue(VkPhysicalDevice physical, VkSurfaceKHR surface, uint32& outTimestampBits) noexcept
 {
     StaticArray<VkQueueFamilyProperties, QUEUE_CAPACITY> queues{};
     uint32 count = 0;
@@ -39,10 +39,17 @@ uint32 FindPresentQueue(VkPhysicalDevice physical, VkSurfaceKHR surface) noexcep
     for (uint32 index = 0; index < count; ++index)
     {
         VkBool32 isSupported = VK_FALSE;
+#if defined(LUDUS_MOBILE_DRIVER_CHECKS)
+        if ((queues[index].queueFlags & VK_QUEUE_COMPUTE_BIT) == 0)
+        {
+            continue;
+        }
+#endif
         if ((queues[index].queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0 &&
             vkGetPhysicalDeviceSurfaceSupportKHR(physical, index, surface, &isSupported) == VK_SUCCESS &&
             isSupported == VK_TRUE)
         {
+            outTimestampBits = queues[index].timestampValidBits;
             return index;
         }
     }
@@ -113,7 +120,7 @@ bool CreateDeviceForSurface(ReportGraphics report,
         report({"unsupported", 0, 0, VK_KHR_SWAPCHAIN_EXTENSION_NAME});
         return false;
     }
-    const uint32 family = FindPresentQueue(physical, surface);
+    const uint32 family = FindPresentQueue(physical, surface, inoutContext.TimestampBits);
     if (family == QUEUE_CAPACITY)
     {
         report({"unsupported", 0, 0, "combined graphics/present queue"});
@@ -146,6 +153,7 @@ bool CreateDeviceForSurface(ReportGraphics report,
     }
     inoutContext.Physical = physical;
     inoutContext.QueueFamily = family;
+    inoutContext.TimestampPeriod = properties.limits.timestampPeriod;
     vkGetDeviceQueue(inoutContext.Device, family, 0, &inoutContext.Queue);
     report({"retirement-enabled", 0, 0, "EXT present fence", 1});
     return true;

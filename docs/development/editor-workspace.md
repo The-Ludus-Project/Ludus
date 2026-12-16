@@ -831,6 +831,13 @@ strength in the inner half of the radius and fades to zero at the edge.
 - **Smooth** blends heights toward neighboring samples from the surface before
   the stroke. **Strength** controls how much to blend on each pass. The
   smoothing distance depends on how far apart the terrain samples are.
+- **Paint** blends the chosen **Material** into the generated surface. Enable
+  **Paint surface materials** and apply that change first. Choose Grass, Dirt,
+  Rock, Mud or Snow, then set **Strength**. A value of 1 replaces the generated
+  mix in the centre of the brush. The weights follow the original terrain
+  samples across page edges. Use a radius large enough to reach a sample,
+  especially on widely spaced imports. Paint leaves heights, normals and
+  collision geometry unchanged.
 
 While a brush is chosen, clicks in the viewport belong to the brush: they do not
 select entities or show transform handles. Clicks made while the previous
@@ -839,7 +846,11 @@ committed** pause sculpting, start no stroke; the Terrain panel says what to
 finish first. Choose **Off** to return to ordinary viewport editing. Press Escape or move
 focus away during a drag to cancel it and restore the surface. Turn on **Show slope at cursor** while
 using a brush to measure the surface angle in degrees from World horizontal.
-A terrain can keep up to 16 strokes.
+A terrain can keep up to 16 sculpt strokes and 16 paint strokes. The first
+paint stroke saves recipe version 5. The World stores paint in a separate
+ordered layer above the generated material weights, so the same marks reappear
+after a compatible source or sculpt edit. Clearing **Paint surface materials**
+hides the paint without discarding it.
 **Save World** keeps the strokes and replays them in order after a compatible
 source change. If shrinking the footprint would clip a stroke, the
 confirmation names how many strokes the edit removes. Replacing an embedded
@@ -869,8 +880,11 @@ moves the channels. The fields, routing and carving are described in
 the ready view's final heights, after rivers and sculpt strokes, into a
 versioned revision of height pages. It then reads every page back from its own
 bytes and draws the page borders over the terrain at the decoded heights. The
-panel names the revision, the page grid, the height step and the largest
-difference from the source heights. A terrain with up to 64 samples per side
+panel names the revision, page grid, height step, largest difference from the
+source heights and number of height pages rebuilt and reused. On the same grid
+and codec, the Editor recooks the rectangle containing the changed samples
+and all pages whose halos touch it. Paint alone reuses the entire height
+revision. The viewport still prepares the full mesh and baked colour image. A terrain with up to 64 samples per side
 uses at most four pages per axis. The revision is for inspection only; the World
 keeps its recipe. The cooked format needs square cells. When **Width** and
 **Depth** divide into cells of different sizes, the panel names the **Depth**
@@ -883,7 +897,7 @@ shading and authored lights. In an unlit World, the default raster graph
 shows the terrain's surface colour without adding mesh lights.
 [Explore as Player](#explore-from-a-first-person-player) uses the applied terrain
 mesh for walking collision when the Terrain entity has **Static Collider**.
-Hand-painted materials, tiling material textures, erosion and streaming are
+Tiling material textures, erosion and streaming are
 future work. See the
 [viewport authoring design](../architecture/terrain.md#terrain-authoring-in-the-world-viewport)
 for delivery boundaries.
@@ -1758,7 +1772,9 @@ project schema; it is not automatically populated from Content Browser and does
 not prove that an asset exists or is loadable at runtime. A game's importer/binder
 must verify that separately. Asset kinds prevent choosing a sound for a mesh field.
 
-The world root has `schema` (the schema's stable ID) and `entities`. An entity has
+The world root has `schema` (the schema's stable ID) and `entities`. A default
+World may also have `mapAreas`, the named areas of
+[the World Map](#plan-a-world-on-the-map). An entity has
 `id`, `name` and `components`, an object keyed by component ID; each value is an
 object keyed by property ID. Every attached component supplies every declared
 property. Required components are present on every entity. An imported mesh may
@@ -2175,8 +2191,10 @@ for orientation, provenance, reimport and raster visibility limits.
 Before a scene is created or imported, the viewport shows a navigable coordinate
 grid using the editor camera, without starting a GPU session or adding World
 objects. Perspective views show the XZ ground plane and red X, green Y and blue Z
-axes. Orthographic views use the closest XY, XZ or YZ plane. Grid spacing adapts
-to navigation distance; the caption reports that spacing in world units. The
+axes. Orthographic views use the closest XY, XZ or YZ plane and scale the grid
+with the visible span. Perspective grid spacing follows the camera height and
+viewing angle above or below the ground. Changing selection alone keeps the grid
+and axes steady. The caption reports the spacing in world units. The
 empty view supports the same orbit, pan, look, fly and dolly gestures below.
 The grid stays visible after a scene is loaded. It draws in the same raster pass,
 tests against scene depth, and leaves the depth buffer unchanged. Geometry in
@@ -2231,8 +2249,9 @@ look and Alt/Option orbit, from **0.1×** to **4×** (default **1×**). Lower it
 finer aiming. It is saved with viewport navigation; changing it preserves the
 current camera pose and does not change pan, dolly or keyboard movement speed.
 
-The **Fly** multiplier, below **Look**, is the keyboard flight speed relative to
-half the focus distance per second, from **0.01×** to **100×** (default **1×**).
+The **Fly** multiplier, below **Look**, ranges from **0.01×** to **100×**.
+At the default **1×**, keyboard flight moves at **3 m/s**. Selecting or framing
+an entity leaves this speed unchanged.
 While the right mouse button is held, each wheel notch forward multiplies it by
 1.25 and each notch back divides it by 1.25, so a notch back undoes a notch
 forward exactly; a high-resolution trackpad scrolls through the same scale in
@@ -2424,6 +2443,109 @@ both directions, and record for each run: task completion, turnarounds,
 reframing actions, unintended mode switches, and which controls the author
 found from the **Navigation help** hint. Test an explicit mode or pivot cue only
 if those runs show a recurring failure. These runs have not yet been recorded.
+
+### Plan a World on the map
+
+**Map**, in the World header beside the viewport menu, shows a scaled top-down
+plan of the open World beside the 3D viewport. The map is another view of the
+same World document, not a copy:
+
+- Selection is shared. Click a feature on the map to select it in the hierarchy,
+  the 3D viewport and Properties. Selecting in either of those highlights it on
+  the map.
+- Edits go through the World's one history. Undo and Redo work from either view.
+  **Save** writes map edits with the rest of the World.
+- The map keeps its own extent. Walking, framing in 3D and returning do not
+  change the map's centre, scale or selection.
+
+The plan is drawn with north (−Z) up and east (+X) to the right, in metres.
+World X and Z are used without a flip, so negative coordinates lie left of and
+above the origin. A compass, a scale bar of a round metric length, and a legend
+of layers and ground heights stay in the corners. The caption names the centre,
+the metres per pixel and the state of the ground summary.
+
+| Gesture | Action |
+| --- | --- |
+| Click | Select the feature or area under the pointer. When more than one lies there, a menu lists each by layer and name; choose one. Clicking empty ground clears the selection. |
+| Drag the selected feature | Move it across the plan as one **Move Entity on Map** edit. Its height and rotation stay unchanged. |
+| Drag elsewhere, or middle drag | Pan. |
+| Wheel, `+` / `-` | Zoom around the pointer or the centre, from 1 cm to 1 km per pixel. |
+| Arrow keys | Pan by a quarter of the view. |
+| `Home`, **Frame All** | Fit every feature and area. |
+| `F` | Fit the selection. |
+| `Escape` | Cancel a drag, then leave **Outline Area**, then clear the selection. |
+| Right-click | **Walk Here**, **Show in 3D**, **Frame All**, and **Rename Area…** or **Delete Area** on an area. |
+
+**Layers** turns the Ground, Terrain, Objects, Lights, Players, Other and Areas
+layers on and off. Hidden layers are skipped by picking as well as drawing.
+The Areas layer also hides area outlines in the 3D viewport. The other layers
+change only the map: the 3D viewport keeps drawing what Hide and Show leave in
+the World. Entities hidden with **Hide** stay on the map, dashed and translucent,
+so they can still be picked.
+
+**Outline Area** drags a named rectangle on the plan. Each area is an undoable
+**Add Map Area** edit with a stable UUID, saved in the World's root `mapAreas`
+array as `{"id", "name", "minimumX", "minimumZ", "maximumX", "maximumZ"}` in
+metres. A World
+holds at most 256 areas, each name 1–128 UTF-8 bytes, each edge finite within
+±1,000 km and each side at least 10 cm. Opening a World with an invalid area
+names the record and what to change. Rename and Delete are their own undoable
+edits. Areas need a default World; a project-schema World refuses them and
+explains why. Areas are outlined in the 3D viewport too. **Show in 3D** on the
+map toolbar frames the visible plan extent in the 3D viewport; on an area's
+right-click menu it frames that area. The scene's height range sets the vertical
+framing.
+
+The Ground layer samples built-in Terrain heights over the visible extent only,
+on a worker thread, at most 256 × 256 samples, one per 3 map pixels. Its work
+therefore follows the map's size, not the World's extent or resolution. A pan,
+zoom, resize or edit cancels a running summary. A result that finishes after a
+newer request is discarded. The last summary stays drawn at its own extent until
+its replacement is ready:
+
+- Places without terrain are hatched and listed as **No terrain** in the legend.
+  A surface at height 0 is coloured as a height, not hatched.
+- A summary made before the latest edit has a dashed warning border and the
+  caption reads stale until the new one arrives.
+- The browser editor has no worker threads and computes the summary on the GUI
+  thread, with the same bounds.
+
+The summary shows terrain heights only; it does not certify that a place is
+walkable.
+
+**Walk Here** starts **Explore as Player** at the chosen plan point with the
+World's First Person Player's camera and speed. The player stands on the highest
+Static Collider surface below the point, found by dropping the player's collision
+box from above the scene. If the point is blocked, the walk starts at the nearest
+clear standing place within a few metres. The spawn is not edited: Play still
+starts at the authored First Person Player. **Escape** returns the 3D viewport to
+its editor camera. Walk Here explains each refusal in the map's status line and
+names the repair:
+
+- the World has no First Person Player;
+- the viewport is paused or has not yet published Static Collider changes;
+- nothing has Static Collider;
+- nothing walkable lies below the point;
+- no clear standing place lies nearby.
+
+Map actions that are refused report the reason in the map's status line, as
+well as in the editor status bar. Refusals include applying or resetting pending
+Properties edits, waiting for preparation, or selecting a single object. The
+map needs Properties for none of its operations.
+
+Limits of this version:
+
+- Imported meshes placed in a parent's frame move only with the 3D viewport's
+  Move tool, which applies the parent's rotation. The map names that tool when
+  it refuses.
+- Footprints of imported meshes come from the presented viewport scene, so they
+  follow an edit once the viewport publishes it.
+- Streaming cells and their residency are not shown. The cell inspector
+  ([#3457](https://github.com/The-Ludus-Project/Ludus/issues/3457)) owns them.
+  Per-mode editing tools belong to
+  [#3473](https://github.com/The-Ludus-Project/Ludus/issues/3473).
+
+The design is [Map and landforms](../architecture/world-building.md#map-and-landforms).
 
 ### Audience tasks and acceptance cases
 
@@ -4329,7 +4451,7 @@ The following records the built-in preview implementation and its platform quali
 Native World documents now delegate to the [project graph workflow](render-graph-authoring.md#start-customizing-the-renderer),
 which states its static input profile and asynchronous readback limits. They do not expose
 the separate engine shading and reload controls below. Instead, the graph's output selector
-offers this producer's Albedo and debug views (Normal through Wireframe) after the graph's
+offers this producer's Albedo and debug views (including Opaque Wireframe) after the graph's
 own outputs; see
 [the World viewport output selector](render-graph-authoring.md#world-viewport-output-selector).
 Browser preview and standalone renderer tests retain that built-in producer.
@@ -4389,6 +4511,11 @@ per pixel so you can inspect it directly:
   always provide and Vulkan provides with the `fillModeNonSolid` feature.
   WebGPU has none, so the browser editor's GPU viewport reports that Wireframe
   is unavailable; its software viewport draws the same edges on the CPU.
+- **Opaque Wireframe — visible triangle edges only** draws light edges on black
+  faces. A nearer face hides the edges behind it, including edges of the same
+  mesh. Use this to inspect the visible triangulation of overlapping meshes.
+  The GPU uses filled triangles and a separate vertex per triangle corner, so
+  this view can use more memory than Wireframe on meshes with shared vertices.
 
 Scenes with authored lights use the same surface maps as Lit. Light count also
 uses Lit's clusters and shadows, so it is bounded by the same budget: 128 lights,
@@ -4954,6 +5081,107 @@ If the direct check cannot explain the residual, the result is inconclusive.
 Increase **Bounce depth** to investigate later reflections or **Probe density**
 to investigate sampling error. **Scene setup** messages identify a property or
 input that must change for this measurement to run.
+
+#### Measure wave power around a PEC screen
+
+Open **Reference… → Wave power** in a native World viewport. For a first
+measurement, import `tests/scenes/diffraction/single-slit.luscene.json`, keep
+the 5 mm wavelength and 0.15 m box clearance, and choose **Measure PEC screen**.
+The calculation runs independently of the active graph and camera. It uses
+Ludus's CPU UTD edge evaluator with the soft (Dirichlet) polarization and
+its reflection taper. **Load complex probes…** measures another solver's
+actual fields, including fields exported from a custom graph.
+
+Use a point light above a finite, thin XY screen with a parallel, passive
+sensor below it along world Z. Use one mesh per sheet, each with at most
+128 triangles. The screen may have up to 64 axis-aligned boundary segments,
+including the outer perimeter. A finite blade, one opening and two openings
+all use the same test. Remove overlapping triangles, other emitters, media,
+atmosphere and environment lighting. The calculation treats the screen as
+a perfect electric conductor (PEC) regardless of its RGB material and
+ignores scattering from the sensor. Source intensity cancels in the
+normalization. Set the wavelength explicitly to match the graph.
+
+The six faces enclose the entire screen, excluding the light and sensor.
+Expand the screen's bounding box by the clearance in every direction.
+Leave room for both normal derivative samples between the box and the
+source, sensor and screen. For this lossless, source-free volume the
+time-averaged net outward power should be zero. Positive residual means
+apparent generation and negative means apparent loss. The sensor-side
+face alone measures only part of the outgoing power. Inward and outward
+totals split **net local** flux by sign, so they do not separate incident
+and reflected waves in a standing wave.
+
+The World calculation sums the visible direct wave, a negative image
+source wherever the specular point hits metal, and first-order contributions
+from the boundary segments. For the time convention `exp(+i ω t)`, the
+free field is `exp(-ikr)/r` with `k = 2π/λ`. The outward scalar flux density
+is `-Im(conj(u) ∂n u)/(4πk)`. This makes the integral on a sphere around
+the free point source one. Form the product **after** adding the fields
+so interference contributes. The built-in model omits corner diffraction,
+multiple edge interactions and vector polarization coupling. The result
+tests that approximation on this geometry. It cannot certify a GPU graph
+from a radiance capture.
+
+- Read each signed face integral and the signed net residual as a fraction
+  of free-space source power. The tolerance is in percent of reference power.
+  Choose it for your application before testing.
+- The tool compares the chosen grid to half as many cells per side and
+  the central difference step λ/256 to λ/128. It sums absolute face changes
+  in percentage points for each comparison. A residual within tolerance
+  after adding both changes is preliminary evidence. A residual outside
+  tolerance even after subtracting them warrants investigation. Otherwise
+  the result is inconclusive. These changes are estimates, without a
+  rigorous error bound.
+- Double the grid and vary clearance, for example to 0.10 m and 0.20 m.
+  Check that the face integrals stabilize at fixed clearance and that the
+  net stays small as clearance changes. Unresolved fringes can alias even
+  on two successive grids. For the single slit, enable **Omit the specular
+  field** as a negative control. Expect a large deficit. Clear it before
+  measuring the full field.
+
+##### Export fields from a wave solver
+
+Use `scripts/python/wave_power.py` from the checkout. Run
+`python3 scripts/python/wave_power.py plane.luwave` with a fresh file name
+and load the file. The plane wave should give −1 W on −Z, +1 W on +Z and
+zero net. For a scalar solver, run the following with `scripts/python` on
+the Python import path. Replace `evaluate` with the solver's total complex
+field at a world point, including absolute propagation phase. The example
+box fits the supplied single slit.
+
+```python
+from wave_power import scalar_probes, write_probes
+
+def export_slit(evaluate, path):
+    wavelength = 0.005
+    with open(path, "xb") as output:
+        write_probes(output, scalar_probes(evaluate, wavelength / 256),
+                     center=(0, 0, 0), extent=(3.3, 3.3, 0.3),
+                     grid=128, wavelength=wavelength)
+```
+
+For electromagnetic data, set `electromagnetic=True` and supply a callback
+`sample(position, normal)` returning complex peak `(E.xyz, H.xyz)` in V/m
+and A/m. Set `reference` in watts. The reducer uses the normal component of
+`0.5 Re(E × conj(H))` in W/m². See [Staelin, Electromagnetics and Applications,
+section 2.7](https://ocw.mit.edu/courses/6-013-electromagnetics-and-applications-spring-2009/MIT6_013S09_chap02.pdf).
+A graph can batch the world queries in `box_probes` order and return the
+records from a readback buffer. Capture phase before intensity conversion.
+For Monte Carlo estimates pass another independently averaged callback as
+`independent`. The reducer averages both cross-stream products to avoid
+self-products of noisy estimates. Repeat with independent seeds and report
+uncertainty. A single file reports a residual only, without a convergence test.
+
+The `.luwave` header is little-endian Python struct `<8siii5d` containing
+`LUWAVE01`, component count (1 or 3), stream count (1 or 2), grid size
+(8–1024), wavelength (0.000001–1 m), positive reference power and full XYZ
+box lengths in metres. Faces are −X, +X, −Y, +Y, −Z, +Z. For normal axis
+`a` numbered from zero, the fast coordinate is `(a+1)%3` and the slow one
+is `(a+2)%3`, both increasing. Sample the midpoint of each equal-area cell.
+Store adjacent streams per cell, each with `u, ∂n u` (outward derivative)
+or `Ex, Ey, Ez, Hx, Hy, Hz` in world coordinates. Each complex value is a
+binary64 real part followed by a binary64 imaginary part.
 
 #### Compare with the viewport's render graph
 

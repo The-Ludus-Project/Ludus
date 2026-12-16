@@ -893,7 +893,28 @@ TEST_CASE("pbrt coatedconductor imports as a typed coated conductor when the ref
     CHECK(log.CountOccurrences(codes::UNKNOWN_PARAMETER) == 0);
 }
 
-TEST_CASE("pbrt dielectrics import as typed smooth interfaces", "[scene_cook][pbrt]")
+TEST_CASE("PBRT glass preserves explicit GGX widths and warns on unsupported interfaces", "[scene_cook][pbrt]")
+{
+    namespace format = ludus::content::scene_format;
+    SceneIr scene;
+    DiagnosticLog log;
+    const std::string_view text = "WorldBegin\n"
+                                  "Material \"dielectric\" \"float roughness\" 0.3 \"bool remaproughness\" [false]\n"
+                                  "Material \"dielectric\" \"float uroughness\" 0.36 \"float vroughness\" 0.36\n"
+                                  "Material \"dielectric\" \"float uroughness\" 0.36 \"float vroughness\" 0.16\n"
+                                  "Material \"thindielectric\" \"float roughness\" 0.25\n";
+    REQUIRE(pbrt::ReadSceneFromMemory({AsBytes(text), {}, "memory.pbrt"}, scene, log) == ludus::content::Status::Ok);
+    REQUIRE(scene.Materials.GetSize() == 4);
+    CHECK(scene.Materials[0].Scattering.AlphaU == 0.3F);
+    CHECK(scene.Materials[0].Scattering.AlphaV == 0.3F);
+    CHECK(scene.Materials[1].Scattering.AlphaU == 0.6F);
+    CHECK(scene.Materials[1].Scattering.AlphaV == 0.6F);
+    CHECK(scene.Materials[2].Scattering.AlphaU == format::MIN_MATERIAL_ALPHA);
+    CHECK(scene.Materials[3].Scattering.AlphaU == format::MIN_MATERIAL_ALPHA);
+    CHECK(log.CountOccurrences(codes::ROUGH_TRANSMISSION_APPROXIMATED) == 2);
+}
+
+TEST_CASE("pbrt dielectrics preserve isotropic solid widths and dispersion", "[scene_cook][pbrt]")
 {
     namespace format = ludus::content::scene_format;
     namespace math = ludus::foundation::math;
@@ -918,13 +939,14 @@ TEST_CASE("pbrt dielectrics import as typed smooth interfaces", "[scene_cook][pb
     CHECK(pane.Scattering.Eta[1] == 1.33F);
     CHECK(pane.Scattering.K[0] == 0);
     CHECK(pane.IsApproximated == false);
-    // pbrt remaps by default: alpha = sqrt(0.25) is rough, imported smooth with a warning.
+    // pbrt remaps by default: alpha = sqrt(0.25) for solid glass.
     const IrMaterial& frosted = scene.Materials[1];
     CHECK(frosted.Scattering.Model == format::MaterialModel::Dielectric);
     CHECK(frosted.Scattering.Eta[0] == format::DEFAULT_DIELECTRIC_ETA);
-    CHECK(frosted.Scattering.AlphaV == format::MIN_MATERIAL_ALPHA);
-    CHECK(frosted.IsApproximated == true);
-    CHECK(log.CountOccurrences(codes::ROUGH_TRANSMISSION_APPROXIMATED) == 1);
+    CHECK(frosted.Scattering.AlphaU == 0.5F);
+    CHECK(frosted.Scattering.AlphaV == 0.5F);
+    CHECK(frosted.IsApproximated == false);
+    CHECK(log.CountOccurrences(codes::ROUGH_TRANSMISSION_APPROXIMATED) == 0);
     // A pbrt-v4 named glass declares its catalogue index n_d and Abbe number (spectrum_tables.cpp).
     const IrMaterial& crown = scene.Materials[2];
     CHECK(crown.Scattering.Eta[0] == 1.516803F);

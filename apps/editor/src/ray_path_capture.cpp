@@ -381,7 +381,7 @@ bool RayPathCapture::prepare() noexcept
                            &inputs);
     if (IsAccepted(updated) == false)
     {
-        fail(DescribeRenderGraphExtractionFailure(updated, report.SceneDiagnostics));
+        fail(DescribeRenderGraphExtractionFailure(updated, report.SceneDiagnostics, inputs.Materials));
         return true;
     }
     state.CurrentStep = State::Step::Updating;
