@@ -3,6 +3,7 @@
 // scenes and oracles are shared with the installed-SDK browser consumer (terrain_static_scenes.h).
 
 #include "renderer_terrain_static.h"
+#include "terrain_motion_precision.h"
 #include "terrain_static_scenes.h"
 #include "terrain_test_fixtures.h"
 
@@ -32,8 +33,6 @@ namespace
 constexpr uint32 WIDTH = SCENE_WIDTH;
 constexpr uint32 HEIGHT = SCENE_HEIGHT;
 constexpr usize CHANNELS = SCENE_CHANNELS;
-constexpr usize ROW_BYTES = SCENE_ROW_BYTES;
-constexpr usize IMAGE_BYTES = SCENE_IMAGE_BYTES;
 constexpr uint32 LAGAZUOI_PATCH_CELLS = 15;
 constexpr usize LAGAZUOI_PATCHES = 16;
 constexpr usize LAGAZUOI_PAGES = 4;
@@ -141,12 +140,15 @@ void CreateRenderer(rhi::DeviceHandle device, TerrainStaticRenderer& outRenderer
 }
 
 /// Draw the loaded revision into a cleared offscreen attachment and read it back top-row first.
-Array<uint8> RenderAndRead(const DeviceOwner& owner, const TerrainStaticRenderer& renderer)
+Array<uint8>
+RenderAndReadExtent(const DeviceOwner& owner, const TerrainStaticRenderer& renderer, uint32 width, uint32 height)
 {
+    const usize rowBytes = usize{width} * CHANNELS;
+    const usize imageBytes = rowBytes * height;
     rhi::TextureHandle attachment;
-    REQUIRE(rhi::CreateTexture(owner.Device, {WIDTH, HEIGHT, rhi::RasterFormat::Rgba8Unorm, true}, {}, attachment) ==
+    REQUIRE(rhi::CreateTexture(owner.Device, {width, height, rhi::RasterFormat::Rgba8Unorm, true}, {}, attachment) ==
             rhi::RasterStatus::Ready);
-    REQUIRE(rhi::SetFrameTarget(owner.Device, owner.Surface, {WIDTH, HEIGHT, 0, 0, 0, 1}) == rhi::DeviceStatus::Ready);
+    REQUIRE(rhi::SetFrameTarget(owner.Device, owner.Surface, {width, height, 0, 0, 0, 1}) == rhi::DeviceStatus::Ready);
     REQUIRE(rhi::BeginFrame(owner.Device, owner.Surface) == rhi::DeviceStatus::Ready);
     rhi::RasterPassDescription pass;
     pass.Color = attachment;
@@ -157,15 +159,20 @@ Array<uint8> RenderAndRead(const DeviceOwner& owner, const TerrainStaticRenderer
     REQUIRE(rhi::EndFrame(owner.Device) == rhi::DeviceStatus::Ready);
 
     rhi::ReadbackTicket readback;
-    REQUIRE(rhi::RequestTextureReadback(owner.Device, attachment, {0, 0, 0, WIDTH, HEIGHT}, ROW_BYTES, readback) ==
+    REQUIRE(rhi::RequestTextureReadback(owner.Device, attachment, {0, 0, 0, width, height}, rowBytes, readback) ==
             rhi::RasterStatus::Pending);
     WaitReady(owner.Device, readback, rhi::RasterStatus::Pending);
     Array<uint8> pixels;
-    REQUIRE(pixels.TryResize(IMAGE_BYTES, 0) == true);
+    REQUIRE(pixels.TryResize(imageBytes, 0) == true);
     REQUIRE(rhi::CopyReadback(owner.Device, readback, pixels.GetData(), pixels.GetSize()) == rhi::RasterStatus::Ready);
     REQUIRE(rhi::Release(owner.Device, readback) == rhi::RasterStatus::Ready);
     REQUIRE(rhi::Destroy(owner.Device, attachment) == rhi::RasterStatus::Ready);
     return pixels;
+}
+
+Array<uint8> RenderAndRead(const DeviceOwner& owner, const TerrainStaticRenderer& renderer)
+{
+    return RenderAndReadExtent(owner, renderer, WIDTH, HEIGHT);
 }
 
 /// Poll until the renderer publishes its pending state; NotReady past the deadline fails.
@@ -403,6 +410,228 @@ TEST_CASE("Static terrain blends a two-material palette along its weight ramp", 
     const SceneComparison comparison = CompareBlendImage(pixels.AsView());
     ReportMismatches(comparison);
     CHECK(comparison.Mismatches == 0);
+    renderer.Destroy(owner.Device);
+    for (SolidTexture& texture : textures)
+    {
+        DestroySolidTexture(owner.Device, texture);
+    }
+}
+
+TEST_CASE("T2 GPU motion precision compares tile-local, binary64-view and mesh-space grid anchor across 50 km",
+          "[terrain][t2][motion][gpu]")
+{
+    DeviceOwner owner;
+    REQUIRE_PORTABLE_RASTER(owner);
+
+    MotionTerrainFixture nearFixture;
+    MotionTerrainFixture farFixture;
+    REQUIRE(TryBuildMotionTerrainFixture(false, nearFixture) == true);
+    REQUIRE(TryBuildMotionTerrainFixture(true, farFixture) == true);
+    MotionMarkerMesh nearMarker;
+    MotionMarkerMesh farMarker;
+    BuildMotionMarkerMesh(nearFixture.EdgeXMetres, false, nearMarker, nearFixture.Cooking);
+    BuildMotionMarkerMesh(farFixture.EdgeXMetres, false, farMarker, farFixture.Cooking);
+
+    constexpr uint32 HALF_STEPS = 32;
+    Array<MotionCameraStep> nearSteps;
+    Array<MotionCameraStep> farSteps;
+    REQUIRE(TryBuildMotionCameraPass(nearFixture, nearMarker, HALF_STEPS, nearSteps) == true);
+    REQUIRE(TryBuildMotionCameraPass(farFixture, farMarker, HALF_STEPS, farSteps) == true);
+
+    StaticArray<SolidTexture, MOTION_MATERIAL_COUNT> textures{};
+    StaticArray<TerrainMaterialTexture, MOTION_MATERIAL_COUNT> materials{};
+    CreateMaterials(owner.Device, MOTION_TILE_COLORS, MOTION_TILE_MATERIAL_IDS, 1.0F, textures, materials);
+
+    RendererOwner rendererOwner(owner.Device);
+    TerrainStaticRenderer& renderer = rendererOwner.Renderer;
+    CreateRenderer(owner.Device, renderer);
+
+    rhi::TextureHandle attachment;
+    REQUIRE(rhi::CreateTexture(owner.Device,
+                               {MOTION_VIEW_WIDTH, MOTION_VIEW_HEIGHT, rhi::RasterFormat::Rgba8Unorm, true},
+                               {},
+                               attachment) == rhi::RasterStatus::Ready);
+
+    const auto runPass = [&](const char* label,
+                             const MotionTerrainFixture& fixture,
+                             bool isFarOrigin,
+                             bool shouldRebaseAnchorOnBoundary,
+                             const TerrainRenderAnchor& fixedAnchor,
+                             MotionTransformMode mode,
+                             BorrowedView<const MotionCameraStep> steps) -> MotionPassSummary {
+        Array<MotionFrameMeasurement> frames;
+        REQUIRE(frames.TryResize(steps.GetSize()) == true);
+        TerrainRenderAnchor activeAnchor = fixedAnchor;
+        bool hasLoaded = false;
+        const auto loadWithAnchor = [&](const TerrainRenderAnchor& anchor) {
+            REQUIRE(renderer.TryLoadRevision(owner.Device,
+                                             {
+                                                 .ManifestBytes = fixture.Cooked.Revision.GetManifestBytes(),
+                                                 .PagePackBytes = fixture.Cooked.Revision.GetPagePackBytes(),
+                                                 .Anchor = anchor,
+                                                 .Mesh = fixture.Mesh,
+                                                 .Materials = {materials.GetData(), materials.GetSize()},
+                                                 .Palettes = fixture.Palettes.AsView(),
+                                                 .SampleWeights = fixture.Weights.AsView(),
+                                             }) == TerrainRenderStatus::Success);
+            activeAnchor = anchor;
+            hasLoaded = true;
+        };
+
+        Array<uint8> pixels;
+        REQUIRE(pixels.TryResize(MOTION_IMAGE_BYTES, 0) == true);
+        for (usize i = 0; i < steps.GetSize(); ++i)
+        {
+            const MotionCameraStep& step = steps[i];
+            const TerrainRenderAnchor desiredAnchor = shouldRebaseAnchorOnBoundary == true
+                                                          ? GetMotionBoundaryAnchor(isFarOrigin, step.IsEastOfBoundary)
+                                                          : fixedAnchor;
+            if (hasLoaded == false || desiredAnchor.Sample.X != activeAnchor.Sample.X ||
+                desiredAnchor.Sample.Z != activeAnchor.Sample.Z)
+            {
+                loadWithAnchor(desiredAnchor);
+            }
+            TerrainView view;
+            REQUIRE(TryBuildMotionTerrainView(fixture,
+                                              activeAnchor,
+                                              mode,
+                                              MOTION_GRID_ANCHOR_SPACING_METRES,
+                                              step.Camera,
+                                              view) == TerrainRenderStatus::Success);
+            REQUIRE(renderer.TrySetView(owner.Device, view) == TerrainRenderStatus::Success);
+            PollUntilReady(owner.Device, renderer);
+
+            REQUIRE(
+                rhi::SetFrameTarget(owner.Device, owner.Surface, {MOTION_VIEW_WIDTH, MOTION_VIEW_HEIGHT, 0, 0, 0, 1}) ==
+                rhi::DeviceStatus::Ready);
+            REQUIRE(rhi::BeginFrame(owner.Device, owner.Surface) == rhi::DeviceStatus::Ready);
+            rhi::RasterPassDescription pass;
+            pass.Color = attachment;
+            pass.ColorLoad = rhi::RasterLoad::Clear;
+            pass.ClearDepth = 0;
+            REQUIRE(rhi::BeginRasterPass(owner.Device, pass) == rhi::RasterStatus::Ready);
+            REQUIRE(renderer.Record(owner.Device) == TerrainRenderStatus::Success);
+            REQUIRE(rhi::EndFrame(owner.Device) == rhi::DeviceStatus::Ready);
+
+            rhi::ReadbackTicket readback;
+            REQUIRE(rhi::RequestTextureReadback(owner.Device,
+                                                attachment,
+                                                {0, 0, 0, MOTION_VIEW_WIDTH, MOTION_VIEW_HEIGHT},
+                                                MOTION_IMAGE_ROW_BYTES,
+                                                readback) == rhi::RasterStatus::Pending);
+            WaitReady(owner.Device, readback, rhi::RasterStatus::Pending);
+            REQUIRE(rhi::CopyReadback(owner.Device, readback, pixels.GetData(), pixels.GetSize()) ==
+                    rhi::RasterStatus::Ready);
+            REQUIRE(rhi::Release(owner.Device, readback) == rhi::RasterStatus::Ready);
+            frames[i] = MeasureMotionFrame(pixels.AsView(), false);
+        }
+        const MotionPassSummary summary = SummarizeMotionPass(steps, frames.AsView(), false);
+        UNSCOPED_INFO("[T2-Motion-GPU] " << label << " frames=" << summary.Frames
+                                         << " crossings=" << summary.BoundaryCrossings
+                                         << " held=" << summary.HeldIntervals << " first=" << summary.FirstX
+                                         << " peak=" << summary.PeakX << " last=" << summary.LastX
+                                         << " maxPosRaster=" << summary.MaxPositionErrorRasterPixels
+                                         << " maxStepRaster=" << summary.MaxStepErrorRasterPixels
+                                         << " maxStepCont=" << summary.MaxStepErrorContinuousPixels
+                                         << " gaps=" << summary.TotalSharedEdgeGapPixels
+                                         << " missing=" << summary.TotalInteriorMissingPixels
+                                         << " minRows=" << summary.MinimumCheckedRows);
+        return summary;
+    };
+
+    constexpr uint32 EXPECTED_BAND_ROWS = MOTION_EDGE_BAND_BOTTOM - MOTION_EDGE_BAND_TOP;
+    const TerrainRenderAnchor largeOffsetAnchor{ .Sample = {MOTION_LARGE_OFFSET_ANCHOR_SAMPLE_X, 0} };
+
+    // 1. Near-zero control crossing anchor boundary X = 0 in both directions.
+    const MotionPassSummary nearGpu = runPass("near-zero-tile-local-ord-f32",
+                                              nearFixture,
+                                              false,
+                                              true,
+                                              {},
+                                              MotionTransformMode::OrdinaryFloat32,
+                                              nearSteps.AsView());
+    CHECK(nearGpu.BoundaryCrossings == 2);
+    CHECK(nearGpu.TotalSharedEdgeGapPixels == 0);
+    CHECK(nearGpu.TotalInteriorMissingPixels == 0);
+    CHECK(nearGpu.MinimumCheckedRows == EXPECTED_BAND_ROWS);
+    CHECK(nearGpu.MaxPositionErrorRasterPixels <= MOTION_GPU_STEP_TOLERANCE_PIXELS);
+    CHECK(nearGpu.MaxStepErrorRasterPixels <= MOTION_GPU_STEP_TOLERANCE_PIXELS);
+    CHECK(nearGpu.MaxStepErrorContinuousPixels <= MOTION_GPU_CONTINUOUS_STEP_TOLERANCE_PIXELS);
+
+    // 2. X = 50 km, tile-local anchor crossing boundary X = 50,000 in both directions (ordinary float32).
+    const MotionPassSummary farTileLocalOrd = runPass("50km-tile-local-ord-f32",
+                                                      farFixture,
+                                                      true,
+                                                      true,
+                                                      {},
+                                                      MotionTransformMode::OrdinaryFloat32,
+                                                      farSteps.AsView());
+    CHECK(farTileLocalOrd.BoundaryCrossings == 2);
+    CHECK(farTileLocalOrd.TotalSharedEdgeGapPixels == 0);
+    CHECK(farTileLocalOrd.TotalInteriorMissingPixels == 0);
+    CHECK(farTileLocalOrd.MinimumCheckedRows == EXPECTED_BAND_ROWS);
+    CHECK(farTileLocalOrd.MaxPositionErrorRasterPixels <= MOTION_GPU_STEP_TOLERANCE_PIXELS);
+    CHECK(farTileLocalOrd.MaxStepErrorRasterPixels <= MOTION_GPU_STEP_TOLERANCE_PIXELS);
+    CHECK(farTileLocalOrd.MaxStepErrorContinuousPixels <= MOTION_GPU_CONTINUOUS_STEP_TOLERANCE_PIXELS);
+
+    // 3. X = 50 km, tile-local anchor crossing boundary in both directions (checked float64 view).
+    const MotionPassSummary farTileLocalF64 = runPass("50km-tile-local-f64-view",
+                                                      farFixture,
+                                                      true,
+                                                      true,
+                                                      {},
+                                                      MotionTransformMode::CheckedFloat64View,
+                                                      farSteps.AsView());
+    CHECK(farTileLocalF64.BoundaryCrossings == 2);
+    CHECK(farTileLocalF64.TotalSharedEdgeGapPixels == 0);
+    CHECK(farTileLocalF64.TotalInteriorMissingPixels == 0);
+    CHECK(farTileLocalF64.MinimumCheckedRows == EXPECTED_BAND_ROWS);
+    CHECK(farTileLocalF64.MaxPositionErrorRasterPixels <= MOTION_GPU_STEP_TOLERANCE_PIXELS);
+    CHECK(farTileLocalF64.MaxStepErrorRasterPixels <= MOTION_GPU_STEP_TOLERANCE_PIXELS);
+    CHECK(farTileLocalF64.MaxStepErrorContinuousPixels <= MOTION_GPU_CONTINUOUS_STEP_TOLERANCE_PIXELS);
+
+    // 4. X = 50 km, 848 m offset (anchor 49,152 m, matching the #1199 comment's 4096 m grid): ordinary float32.
+    constexpr int64 COMMENT_ANCHOR_SAMPLE_X = 49152;
+    const TerrainRenderAnchor commentAnchor{ .Sample = {COMMENT_ANCHOR_SAMPLE_X, 0} };
+    const MotionPassSummary farCommentOrd = runPass("50km-848m-offset-ord-f32",
+                                                    farFixture,
+                                                    true,
+                                                    false,
+                                                    commentAnchor,
+                                                    MotionTransformMode::OrdinaryFloat32,
+                                                    farSteps.AsView());
+    CHECK(farCommentOrd.TotalSharedEdgeGapPixels == 0);
+    CHECK(farCommentOrd.MinimumCheckedRows == EXPECTED_BAND_ROWS);
+
+    // 5. X = 50 km, 30 km offset still admitted by MAX_TERRAIN_ANCHOR_OFFSET_METRES: ordinary float32 jitters on GPU.
+    const MotionPassSummary farLargeOrd = runPass("50km-30km-offset-ord-f32",
+                                                  farFixture,
+                                                  true,
+                                                  false,
+                                                  largeOffsetAnchor,
+                                                  MotionTransformMode::OrdinaryFloat32,
+                                                  farSteps.AsView());
+    CHECK(farLargeOrd.TotalSharedEdgeGapPixels == 0);
+    CHECK(farLargeOrd.MaxStepErrorRasterPixels > 0.5);
+
+    // 6. Same 30 km admitted anchor offset, with mesh-space grid anchor subtracted before GPU rotation + CPU float64:
+    // zero reloads across the boundary crossing and subpixel precision matching near zero.
+    const MotionPassSummary farLargeGrid = runPass("50km-30km-offset-grid-anchor-f64",
+                                                   farFixture,
+                                                   true,
+                                                   false,
+                                                   largeOffsetAnchor,
+                                                   MotionTransformMode::MeshGridAnchorFloat64,
+                                                   farSteps.AsView());
+    CHECK(farLargeGrid.BoundaryCrossings == 2);
+    CHECK(farLargeGrid.TotalSharedEdgeGapPixels == 0);
+    CHECK(farLargeGrid.TotalInteriorMissingPixels == 0);
+    CHECK(farLargeGrid.MinimumCheckedRows == EXPECTED_BAND_ROWS);
+    CHECK(farLargeGrid.MaxPositionErrorRasterPixels <= MOTION_GPU_STEP_TOLERANCE_PIXELS);
+    CHECK(farLargeGrid.MaxStepErrorRasterPixels <= MOTION_GPU_STEP_TOLERANCE_PIXELS);
+    CHECK(farLargeGrid.MaxStepErrorContinuousPixels <= MOTION_GPU_CONTINUOUS_STEP_TOLERANCE_PIXELS);
+
+    REQUIRE(rhi::Destroy(owner.Device, attachment) == rhi::RasterStatus::Ready);
     renderer.Destroy(owner.Device);
     for (SolidTexture& texture : textures)
     {

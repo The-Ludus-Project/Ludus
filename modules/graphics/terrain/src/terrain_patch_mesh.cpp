@@ -2,6 +2,7 @@
 
 #include <ludus/foundation/base/checked_integer.hpp>
 #include <ludus/foundation/math/scalar.hpp>
+#include <ludus/foundation/math/vector.hpp>
 
 // T2 patch preparation (docs/modules/graphics/terrain.md#prepare-patches). Shared-edge positions
 // come from one global lattice address and one binary64 expression, as
@@ -325,6 +326,134 @@ TerrainRenderStatus TryGetTerrainAnchorPosition(const content_terrain::TerrainRe
         return TerrainRenderStatus::CoordinateOutOfRange;
     }
     outPositionAnchor = {static_cast<float32>(x), static_cast<float32>(y), static_cast<float32>(z)};
+    return TerrainRenderStatus::Success;
+}
+
+TerrainRenderStatus TryChooseTerrainGridAnchor(const content_terrain::TerrainRevisionLayout& revision,
+                                               const TerrainRenderAnchor& anchor,
+                                               const math::Vector3d& positionWorld,
+                                               float64 gridSpacingMetres,
+                                               math::Vector3& outGridAnchorAnchor) noexcept
+{
+    if (IsRevisionValid(revision) == false || math::IsFinite(positionWorld) == false ||
+        math::IsFinite(anchor.HeightMetres) == false || math::IsFinite(gridSpacingMetres) == false ||
+        gridSpacingMetres <= 0 || gridSpacingMetres > MAX_TERRAIN_ANCHOR_OFFSET_METRES)
+    {
+        return TerrainRenderStatus::InvalidArgument;
+    }
+    const float64 spacing = static_cast<float64>(revision.SpacingMetres);
+    const float64 anchorX = static_cast<float64>(anchor.Sample.X) * spacing;
+    const float64 anchorZ = static_cast<float64>(anchor.Sample.Z) * spacing;
+    const float64 offsetX = positionWorld.X - anchorX;
+    const float64 offsetY = positionWorld.Y - anchor.HeightMetres;
+    const float64 offsetZ = positionWorld.Z - anchorZ;
+    const float64 snappedX = math::Floor(offsetX / gridSpacingMetres + 0.5) * gridSpacingMetres;
+    const float64 snappedY = math::Floor(offsetY / gridSpacingMetres + 0.5) * gridSpacingMetres;
+    const float64 snappedZ = math::Floor(offsetZ / gridSpacingMetres + 0.5) * gridSpacingMetres;
+    if (math::IsFinite(snappedX) == false || math::IsFinite(snappedY) == false || math::IsFinite(snappedZ) == false ||
+        math::Abs(snappedX) > MAX_TERRAIN_ANCHOR_OFFSET_METRES ||
+        math::Abs(snappedY) > MAX_TERRAIN_ANCHOR_OFFSET_METRES ||
+        math::Abs(snappedZ) > MAX_TERRAIN_ANCHOR_OFFSET_METRES)
+    {
+        return TerrainRenderStatus::CoordinateOutOfRange;
+    }
+    outGridAnchorAnchor = {static_cast<float32>(snappedX),
+                           static_cast<float32>(snappedY),
+                           static_cast<float32>(snappedZ)};
+    return TerrainRenderStatus::Success;
+}
+
+TerrainRenderStatus TryBuildTerrainAnchorToClip(const content_terrain::TerrainRevisionLayout& revision,
+                                                const TerrainRenderAnchor& anchor,
+                                                const math::Vector3& gridAnchorAnchor,
+                                                const TerrainCameraDescription& camera,
+                                                math::Matrix4& outAnchorToClip) noexcept
+{
+    // Checked binary64 subtraction of (anchorWorld + gridAnchorAnchor) before look-at, projection and narrowing.
+    // Follows docs/architecture/terrain.md#coordinates-and-canonical-surface and Benjamin Supnik, "Fixing Camera
+    // Shake on Single Precision GPUs" (2018).
+    if (IsRevisionValid(revision) == false || math::IsFinite(anchor.HeightMetres) == false ||
+        math::IsFinite(gridAnchorAnchor) == false || math::IsFinite(camera.EyeWorld) == false ||
+        math::IsFinite(camera.TargetWorld) == false || math::IsFinite(camera.UpHintWorld) == false ||
+        math::IsFinite(camera.VerticalFovRadians) == false || math::IsFinite(camera.AspectRatio) == false ||
+        math::IsFinite(camera.NearPlaneMetres) == false || math::IsFinite(camera.FarPlaneMetres) == false ||
+        camera.VerticalFovRadians <= 0 || camera.VerticalFovRadians >= math::kPi || camera.AspectRatio <= 0 ||
+        camera.NearPlaneMetres <= 0 || camera.FarPlaneMetres <= camera.NearPlaneMetres)
+    {
+        return TerrainRenderStatus::InvalidArgument;
+    }
+    const float64 spacing = static_cast<float64>(revision.SpacingMetres);
+    const math::Vector3d originWorld{
+        static_cast<float64>(anchor.Sample.X) * spacing + static_cast<float64>(gridAnchorAnchor.X),
+        anchor.HeightMetres + static_cast<float64>(gridAnchorAnchor.Y),
+        static_cast<float64>(anchor.Sample.Z) * spacing + static_cast<float64>(gridAnchorAnchor.Z)};
+    const math::Vector3d eyeLocal = camera.EyeWorld - originWorld;
+    const math::Vector3d targetLocal = camera.TargetWorld - originWorld;
+    if (math::IsFinite(eyeLocal) == false || math::IsFinite(targetLocal) == false ||
+        math::Abs(eyeLocal.X) > MAX_TERRAIN_ANCHOR_OFFSET_METRES ||
+        math::Abs(eyeLocal.Y) > MAX_TERRAIN_ANCHOR_OFFSET_METRES ||
+        math::Abs(eyeLocal.Z) > MAX_TERRAIN_ANCHOR_OFFSET_METRES)
+    {
+        return TerrainRenderStatus::CoordinateOutOfRange;
+    }
+    const math::Vector3d backwardRaw = eyeLocal - targetLocal;
+    const float64 backwardLength = math::Length(backwardRaw);
+    if ((backwardLength > 0) == false)
+    {
+        return TerrainRenderStatus::InvalidArgument;
+    }
+    const math::Vector3d backward = backwardRaw * (1 / backwardLength);
+    const math::Vector3d rightRaw = math::Cross(camera.UpHintWorld, backward);
+    const float64 rightLength = math::Length(rightRaw);
+    if ((rightLength > 0) == false)
+    {
+        return TerrainRenderStatus::InvalidArgument;
+    }
+    const math::Vector3d right = rightRaw * (1 / rightLength);
+    const math::Vector3d up = math::Cross(backward, right);
+
+    const float64 halfFov = camera.VerticalFovRadians * 0.5;
+    const float64 tangent = math::Sin(halfFov) / math::Cos(halfFov);
+    if (math::IsFinite(tangent) == false || tangent <= 0)
+    {
+        return TerrainRenderStatus::InvalidArgument;
+    }
+    const float64 focalY = 1 / tangent;
+    const float64 focalX = focalY / camera.AspectRatio;
+    const float64 depthSpan = camera.FarPlaneMetres - camera.NearPlaneMetres;
+    const float64 depthScale = camera.NearPlaneMetres / depthSpan;
+    const float64 depthBias = (camera.FarPlaneMetres * camera.NearPlaneMetres) / depthSpan;
+
+    // View matrix: row 0 = right, row 1 = up, row 2 = backward, with translation -R * eyeLocal.
+    // Finite reverse-Z perspective: clip.x = focalX * view.x, clip.y = focalY * view.y,
+    // clip.z = depthScale * view.z + depthBias, clip.w = -view.z.
+    const float64 translationX = -math::Dot(right, eyeLocal);
+    const float64 translationY = -math::Dot(up, eyeLocal);
+    const float64 translationZ = -math::Dot(backward, eyeLocal);
+
+    math::Matrix4 candidate;
+    candidate.Columns[0] = {static_cast<float32>(focalX * right.X),
+                            static_cast<float32>(focalY * up.X),
+                            static_cast<float32>(depthScale * backward.X),
+                            static_cast<float32>(-backward.X)};
+    candidate.Columns[1] = {static_cast<float32>(focalX * right.Y),
+                            static_cast<float32>(focalY * up.Y),
+                            static_cast<float32>(depthScale * backward.Y),
+                            static_cast<float32>(-backward.Y)};
+    candidate.Columns[2] = {static_cast<float32>(focalX * right.Z),
+                            static_cast<float32>(focalY * up.Z),
+                            static_cast<float32>(depthScale * backward.Z),
+                            static_cast<float32>(-backward.Z)};
+    constexpr usize TRANSLATION_COLUMN = 3;
+    candidate.Columns[TRANSLATION_COLUMN] = {static_cast<float32>(focalX * translationX),
+                                             static_cast<float32>(focalY * translationY),
+                                             static_cast<float32>(depthScale * translationZ + depthBias),
+                                             static_cast<float32>(-translationZ)};
+    if (math::IsFinite(candidate) == false)
+    {
+        return TerrainRenderStatus::CoordinateOutOfRange;
+    }
+    outAnchorToClip = candidate;
     return TerrainRenderStatus::Success;
 }
 } // namespace ludus::graphics::terrain

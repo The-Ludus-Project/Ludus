@@ -12,6 +12,7 @@
 #include <ludus/content/terrain/terrain_cook.h>
 #include <ludus/content/terrain/terrain_materials.h>
 #include <ludus/foundation/containers/borrowed_view.hpp>
+#include <ludus/foundation/math/matrix.hpp>
 #include <ludus/foundation/math/vector.hpp>
 
 namespace ludus::graphics::terrain
@@ -169,6 +170,25 @@ TryPrepareTerrainPatchVertices(const content::terrain::TerrainRevisionLayout& re
                                foundation::BorrowedView<const content::terrain::TerrainMaterialWeights> sampleWeights,
                                foundation::BorrowedView<TerrainVertex> outVertices) noexcept;
 
+/// Perspective camera in binary64 world coordinates for checked anchor-relative projection construction.
+struct TerrainCameraDescription final
+{
+    /// Camera eye position in world metres.
+    foundation::math::Vector3d EyeWorld{};
+    /// Camera look-at target position in world metres.
+    foundation::math::Vector3d TargetWorld{};
+    /// World up hint vector; must not be parallel to the view direction.
+    foundation::math::Vector3d UpHintWorld{0, 1, 0};
+    /// Vertical field of view in radians, strictly between 0 and pi.
+    foundation::float64 VerticalFovRadians = 0;
+    /// Positive viewport aspect ratio (width divided by height).
+    foundation::float64 AspectRatio = 0;
+    /// Positive near clip distance in metres.
+    foundation::float64 NearPlaneMetres = 0;
+    /// Far clip distance in metres, strictly greater than NearPlaneMetres.
+    foundation::float64 FarPlaneMetres = 0;
+};
+
 /// @brief Express a binary64 world position, such as a camera eye, relative to the render anchor.
 ///
 /// Build the view matrix from anchor-relative eye and target positions, so the GPU never sees large world
@@ -183,4 +203,43 @@ TryPrepareTerrainPatchVertices(const content::terrain::TerrainRevisionLayout& re
                                                               const TerrainRenderAnchor& anchor,
                                                               const foundation::math::Vector3d& positionWorld,
                                                               foundation::math::Vector3& outPositionAnchor) noexcept;
+
+/// @brief Snap a world position to the nearest grid anchor in anchor-relative metres.
+///
+/// Computes (positionWorld - anchorWorld) in binary64, snaps each component to the nearest multiple of
+/// @p gridSpacingMetres, and narrows that grid multiple to binary32. Choose a power-of-two spacing so the snapped
+/// offset is exact in binary32 and mesh-space subtraction (TerrainView::GridAnchorAnchor) introduces no rounding
+/// error. Pass the result to both TryBuildTerrainAnchorToClip and TerrainView::GridAnchorAnchor to preserve subpixel
+/// motion across the full MAX_TERRAIN_ANCHOR_OFFSET_METRES range without reloading vertex buffers.
+/// @param revision Revision whose spacing places @p anchor.
+/// @param anchor Render anchor of the prepared patches.
+/// @param positionWorld Finite world position (typically the camera eye) in metres.
+/// @param gridSpacingMetres Positive finite grid spacing in metres, at most MAX_TERRAIN_ANCHOR_OFFSET_METRES.
+/// @param outGridAnchorAnchor Written only on Success.
+/// @return Success, InvalidArgument for non-finite or non-positive inputs, or CoordinateOutOfRange when the snapped
+///         offset exceeds MAX_TERRAIN_ANCHOR_OFFSET_METRES.
+[[nodiscard]] TerrainRenderStatus TryChooseTerrainGridAnchor(const content::terrain::TerrainRevisionLayout& revision,
+                                                             const TerrainRenderAnchor& anchor,
+                                                             const foundation::math::Vector3d& positionWorld,
+                                                             foundation::float64 gridSpacingMetres,
+                                                             foundation::math::Vector3& outGridAnchorAnchor) noexcept;
+
+/// @brief Build a reverse-Z perspective clip matrix using checked binary64 subtraction before narrowing.
+///
+/// Subtracts (anchorWorld + gridAnchorAnchor) from EyeWorld and TargetWorld in binary64, constructs the
+/// right-handed look-at view matrix and finite reverse-Z perspective projection in binary64, multiplies them in
+/// binary64, and narrows the final matrix to binary32. Pass a zero @p gridAnchorAnchor for ordinary anchor-local
+/// draws, or pair a snapped grid anchor from TryChooseTerrainGridAnchor with TerrainView::GridAnchorAnchor.
+/// @param revision Revision whose spacing places @p anchor.
+/// @param anchor Render anchor of the prepared patches.
+/// @param gridAnchorAnchor Optional mesh-space grid anchor offset in anchor-relative metres.
+/// @param camera Perspective camera in binary64 world coordinates.
+/// @param outAnchorToClip Written only on Success.
+/// @return Success, InvalidArgument for invalid or degenerate layout/camera parameters, or CoordinateOutOfRange when
+///         the eye offset from the effective anchor exceeds MAX_TERRAIN_ANCHOR_OFFSET_METRES.
+[[nodiscard]] TerrainRenderStatus TryBuildTerrainAnchorToClip(const content::terrain::TerrainRevisionLayout& revision,
+                                                              const TerrainRenderAnchor& anchor,
+                                                              const foundation::math::Vector3& gridAnchorAnchor,
+                                                              const TerrainCameraDescription& camera,
+                                                              foundation::math::Matrix4& outAnchorToClip) noexcept;
 } // namespace ludus::graphics::terrain

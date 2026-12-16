@@ -77,6 +77,16 @@ try {
     // T3: two stitched seams and a finest-cell hole at a grazing angle.
     assert.equal(status.case2Mismatches, '0', detail);
     assert.equal(Number(status.case2Compared), WIDTH * HEIGHT, detail);
+    // T2 motion precision (#3444): shared indexed edge near zero and at X = 50 km (30 km anchor offset with
+    // mesh-space grid anchor subtraction), crossing the anchor boundary in both directions with zero gaps.
+    for (const index of [3, 4]) {
+      assert.equal(status[`case${index}Crossings`], '2', detail);
+      assert.equal(status[`case${index}Held`], '0', detail);
+      assert.equal(status[`case${index}Gaps`], '0', detail);
+      assert.equal(status[`case${index}MinRows`], '144', detail);
+      assert.ok(Number(status[`case${index}MaxStepMilliPx`]) <= 50, detail);
+      assert.ok(Number(status[`case${index}MaxContMilliPx`]) <= 100, detail);
+    }
     if (scenario.hideWebGpu) assert.equal(adapter, null, detail);
     assert.deepEqual(errors, []);
     report.cases.push({scenario: scenario.name, outcome: 'passed', status, adapter});

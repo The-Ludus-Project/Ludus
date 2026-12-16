@@ -20,6 +20,7 @@
 #include <ludus/graphics/terrain/terrain_static_renderer.h>
 
 #include "renderer_terrain_static.h"
+#include "terrain_motion_precision.h"
 #include "terrain_static_scenes.h"
 
 #if defined(LUDUS_PLATFORM_WEB)
@@ -37,9 +38,13 @@ using namespace ludus::graphics::terrain::testing;
 namespace rhi = ludus::graphics::rhi;
 
 constexpr usize STITCH_CASE = 2;
-constexpr usize CASE_COUNT = STITCH_CASE + 1;
+constexpr usize MOTION_NEAR_CASE = 3;
+constexpr usize MOTION_FAR_CASE = 4;
+constexpr usize CASE_COUNT = MOTION_FAR_CASE + 1;
 constexpr float32 STITCH_HEIGHT_METRES = 4;
 constexpr usize MAX_MATERIALS = LAGAZUOI_MATERIAL_COUNT;
+constexpr uint32 SDK_MOTION_HALF_STEPS = 8;
+constexpr int32 METRIC_MILLI_SCALE = 1000;
 
 /// Preparation stages, one or more per frame.
 enum class Stage : uint8
@@ -85,7 +90,15 @@ StaticArray<StaticArray<MaterialTexture, MAX_MATERIALS>, CASE_COUNT> gTextures{}
 StaticArray<TerrainMaterialTexture, MAX_MATERIALS> gMaterials{};
 usize gMaterialCount = 0;
 rhi::TextureHandle gAttachment;
+rhi::TextureHandle gMotionAttachment;
 rhi::ReadbackTicket gReadback;
+MotionTerrainFixture gMotionFixture;
+MotionMarkerMesh gMotionMarker;
+Array<MotionCameraStep> gMotionSteps;
+Array<MotionFrameMeasurement> gMotionMeasurements;
+MotionPassSummary gMotionSummary{};
+usize gMotionStepIndex = 0;
+TerrainRenderAnchor gMotionAnchor{};
 Stage gStage = Stage::BuildScene;
 usize gCase = 0;
 uint32 gPolls = 0;
@@ -115,6 +128,14 @@ EM_JS(void, ReportMismatch, (int32 index, int32 x, int32 y, int32 red, int32 gre
     const n = document.getElementById('status');
     n.dataset['mismatch' + index] = x + ',' + y + ':' + red + ',' + green + ',' + blue;
 });
+EM_JS(void, ReportMotion, (int32 caseIndex, int32 frames, int32 crossings, int32 held, int32 maxStepMilliPx, int32 maxContMilliPx, int32 gaps, int32 minRows), {
+    const n = document.getElementById('status');
+    const p = 'case' + caseIndex;
+    n.dataset[p + 'Frames'] = frames; n.dataset[p + 'Crossings'] = crossings;
+    n.dataset[p + 'Held'] = held; n.dataset[p + 'MaxStepMilliPx'] = maxStepMilliPx;
+    n.dataset[p + 'MaxContMilliPx'] = maxContMilliPx; n.dataset[p + 'Gaps'] = gaps;
+    n.dataset[p + 'MinRows'] = minRows;
+});
 // clang-format on
 #else
 int32 ReadSelection() noexcept
@@ -124,6 +145,7 @@ int32 ReadSelection() noexcept
 void ReportCase(int32, int32, int32, int32, int32, int32) noexcept {}
 void ReportState(int32, int32, int32, int32, int32, int32) noexcept {}
 void ReportMismatch(int32, int32, int32, int32, int32, int32) noexcept {}
+void ReportMotion(int32, int32, int32, int32, int32, int32, int32, int32) noexcept {}
 #endif
 
 [[nodiscard]] int32 GetSelectedBackend() noexcept
@@ -148,6 +170,7 @@ void DestroyResources() noexcept
         }
     }
     static_cast<void>(rhi::Destroy(gDevice, gAttachment));
+    static_cast<void>(rhi::Destroy(gDevice, gMotionAttachment));
 }
 
 void Stop(Failure failure) noexcept
@@ -200,14 +223,27 @@ template <typename Handle>
     return status == rhi::RasterStatus::Ready || status == rhi::RasterStatus::Pending;
 }
 
+[[nodiscard]] bool IsMotionCase() noexcept
+{
+    return gCase == MOTION_NEAR_CASE || gCase == MOTION_FAR_CASE;
+}
+
 [[nodiscard]] BorrowedView<const SceneColor> GetSceneColors() noexcept
 {
+    if (IsMotionCase() == true)
+    {
+        return {MOTION_TILE_COLORS.GetData(), MOTION_MATERIAL_COUNT};
+    }
     return gCase == 0 ? BorrowedView<const SceneColor>{LAGAZUOI_MATERIAL_COLORS.GetData(), LAGAZUOI_MATERIAL_COUNT}
                       : BorrowedView<const SceneColor>{BLEND_MATERIAL_COLORS.GetData(), BLEND_MATERIAL_COUNT};
 }
 
 [[nodiscard]] uint16 GetMaterialId(usize index) noexcept
 {
+    if (IsMotionCase() == true)
+    {
+        return MOTION_TILE_MATERIAL_IDS[index];
+    }
     return gCase == 0 ? static_cast<uint16>(index + 1) : BLEND_MATERIAL_IDS[index];
 }
 
@@ -215,16 +251,54 @@ void Advance() noexcept
 {
     if (gStage == Stage::BuildScene)
     {
-        const bool isBuilt =
-            gCase == STITCH_CASE ? TryBuildStitchScene(STITCH_HEIGHT_METRES, gScene)
-            : gCase == 0 ? TryBuildLagazuoiScene(gScene) == true && TryCastLagazuoiOracle(gScene, gClasses) == true
-                         : TryBuildBlendScene(gScene);
-        if (isBuilt == false)
+        if (IsMotionCase() == true)
         {
-            Stop(Failure::Scene);
-            return;
+            const bool isFar = gCase == MOTION_FAR_CASE;
+            if (TryBuildMotionTerrainFixture(isFar, gMotionFixture) == false)
+            {
+                Stop(Failure::Scene);
+                return;
+            }
+            BuildMotionMarkerMesh(gMotionFixture.EdgeXMetres, false, gMotionMarker, gMotionFixture.Cooking);
+            if (TryBuildMotionCameraPass(gMotionFixture, gMotionMarker, SDK_MOTION_HALF_STEPS, gMotionSteps) == false ||
+                gMotionMeasurements.TryResize(gMotionSteps.GetSize()) == false)
+            {
+                Stop(Failure::Scene);
+                return;
+            }
+            if (isFar == true)
+            {
+                MotionInvariantReport invariants;
+                if (TryVerifyMotionAnchorInvariants(gMotionFixture,
+                                                    GetMotionBoundaryAnchor(true, false),
+                                                    GetMotionBoundaryAnchor(true, true),
+                                                    invariants) == false ||
+                    invariants.AreAddressesFixed == false || invariants.IsMaterialPhaseFixed == false ||
+                    invariants.AreNormalsFixed == false || invariants.IsSharedEdgeBitIdentical == false ||
+                    invariants.AreCollisionSamplesFixed == false)
+                {
+                    Stop(Failure::Scene);
+                    return;
+                }
+            }
+            gMotionStepIndex = 0;
+            gMotionAnchor = isFar == true ? TerrainRenderAnchor{ .Sample = {MOTION_LARGE_OFFSET_ANCHOR_SAMPLE_X, 0} }
+                                          : TerrainRenderAnchor{ .Sample = {0, 0} };
+            gStage = Stage::CreateTextures;
         }
-        gStage = Stage::CreateTextures;
+        else
+        {
+            const bool isBuilt =
+                gCase == STITCH_CASE ? TryBuildStitchScene(STITCH_HEIGHT_METRES, gScene)
+                : gCase == 0 ? TryBuildLagazuoiScene(gScene) == true && TryCastLagazuoiOracle(gScene, gClasses) == true
+                             : TryBuildBlendScene(gScene);
+            if (isBuilt == false)
+            {
+                Stop(Failure::Scene);
+                return;
+            }
+            gStage = Stage::CreateTextures;
+        }
     }
     if (gStage == Stage::CreateTextures)
     {
@@ -250,6 +324,11 @@ void Advance() noexcept
                                    {SCENE_WIDTH, SCENE_HEIGHT, rhi::RasterFormat::Rgba8Unorm, true},
                                    {},
                                    gAttachment);
+            const rhi::RasterStatus motionStatus =
+                rhi::CreateTexture(gDevice,
+                                   {MOTION_VIEW_WIDTH, MOTION_VIEW_HEIGHT, rhi::RasterFormat::Rgba8Unorm, true},
+                                   {},
+                                   gMotionAttachment);
             const TerrainStaticRendererDescription description
             {
                 .VertexShader = ludus::shaders::renderer_terrain_static::Vertex(),
@@ -258,7 +337,8 @@ void Advance() noexcept
                 .DepthCompare = rhi::RasterDepthCompare::Greater,
             };
             gLastStatus = gRenderer.TryCreate(gDevice, description);
-            if (IsAccepted(status) == false || gLastStatus != TerrainRenderStatus::Success)
+            if (IsAccepted(status) == false || IsAccepted(motionStatus) == false ||
+                gLastStatus != TerrainRenderStatus::Success)
             {
                 Stop(Failure::Renderer);
                 return;
@@ -287,47 +367,94 @@ void Advance() noexcept
             {
                 .MaterialId = GetMaterialId(index),
                 .Albedo = texture.View,
-                .RepeatMetres = gScene.RepeatMetres,
+                .RepeatMetres = IsMotionCase() == true ? 1.0F : gScene.RepeatMetres,
             };
         }
         gStage = Stage::LoadRevision;
     }
     if (gStage == Stage::LoadRevision)
     {
-        // The material views may still be Pending: Poll waits for them before building binding sets.
-        const TerrainRevisionInput input
+        if (IsMotionCase() == true)
         {
-            .ManifestBytes = gScene.Fixture.Revision.GetManifestBytes(),
-            .PagePackBytes = gScene.Fixture.Revision.GetPagePackBytes(),
-            .Anchor = gScene.Anchor,
-            .Mesh = gScene.Mesh,
-            .Materials = {gMaterials.GetData(), gMaterialCount},
-            .Palettes = gScene.Palettes.AsView(),
-            .SampleWeights = gScene.Weights.AsView(),
-            .ShouldSelectDetail = gCase == STITCH_CASE,
-            .Holes = gScene.Holes.AsView(),
-        };
-        gLastStatus = gRenderer.TryLoadRevision(gDevice, input);
-        if (gLastStatus != TerrainRenderStatus::Success)
-        {
-            Stop(Failure::Load);
-            return;
+            if (gMotionStepIndex == 0)
+            {
+                const TerrainRevisionInput input
+                {
+                    .ManifestBytes = gMotionFixture.Cooked.Revision.GetManifestBytes(),
+                    .PagePackBytes = gMotionFixture.Cooked.Revision.GetPagePackBytes(),
+                    .Anchor = gMotionAnchor,
+                    .Mesh = gMotionFixture.Mesh,
+                    .Materials = {gMaterials.GetData(), gMaterialCount},
+                    .Palettes = gMotionFixture.Palettes.AsView(),
+                    .SampleWeights = gMotionFixture.Weights.AsView(),
+                };
+                gLastStatus = gRenderer.TryLoadRevision(gDevice, input);
+                if (gLastStatus != TerrainRenderStatus::Success)
+                {
+                    Stop(Failure::Load);
+                    return;
+                }
+            }
+            const MotionTransformMode mode = gCase == MOTION_FAR_CASE ? MotionTransformMode::MeshGridAnchorFloat64
+                                                                      : MotionTransformMode::OrdinaryFloat32;
+            TerrainView view;
+            gLastStatus = TryBuildMotionTerrainView(gMotionFixture,
+                                                    gMotionAnchor,
+                                                    mode,
+                                                    MOTION_GRID_ANCHOR_SPACING_METRES,
+                                                    gMotionSteps[gMotionStepIndex].Camera,
+                                                    view);
+            if (gLastStatus != TerrainRenderStatus::Success)
+            {
+                Stop(Failure::View);
+                return;
+            }
+            gLastStatus = gRenderer.TrySetView(gDevice, view);
+            if (gLastStatus != TerrainRenderStatus::Success)
+            {
+                Stop(Failure::View);
+                return;
+            }
+            gPolls = 0;
+            gStage = Stage::Publish;
         }
-        gLastStatus = gRenderer.TrySetView(gDevice,
-                                           {
-                                               .AnchorToClip = gScene.AnchorToClip,
-                                               .SunDirectionWorld = {0, 1, 0},
-                                               .SunColor = {0, 0, 0},
-                                               .AmbientColor = {1, 1, 1},
-                                               .Lod = { .HeightPixels = SCENE_HEIGHT },
-                                           });
-        if (gLastStatus != TerrainRenderStatus::Success)
+        else
         {
-            Stop(Failure::View);
-            return;
+            // The material views may still be Pending: Poll waits for them before building binding sets.
+            const TerrainRevisionInput input
+            {
+                .ManifestBytes = gScene.Fixture.Revision.GetManifestBytes(),
+                .PagePackBytes = gScene.Fixture.Revision.GetPagePackBytes(),
+                .Anchor = gScene.Anchor,
+                .Mesh = gScene.Mesh,
+                .Materials = {gMaterials.GetData(), gMaterialCount},
+                .Palettes = gScene.Palettes.AsView(),
+                .SampleWeights = gScene.Weights.AsView(),
+                .ShouldSelectDetail = gCase == STITCH_CASE,
+                .Holes = gScene.Holes.AsView(),
+            };
+            gLastStatus = gRenderer.TryLoadRevision(gDevice, input);
+            if (gLastStatus != TerrainRenderStatus::Success)
+            {
+                Stop(Failure::Load);
+                return;
+            }
+            gLastStatus = gRenderer.TrySetView(gDevice,
+                                               {
+                                                   .AnchorToClip = gScene.AnchorToClip,
+                                                   .SunDirectionWorld = {0, 1, 0},
+                                                   .SunColor = {0, 0, 0},
+                                                   .AmbientColor = {1, 1, 1},
+                                                   .Lod = { .HeightPixels = SCENE_HEIGHT },
+                                               });
+            if (gLastStatus != TerrainRenderStatus::Success)
+            {
+                Stop(Failure::View);
+                return;
+            }
+            gPolls = 0;
+            gStage = Stage::Publish;
         }
-        gPolls = 0;
-        gStage = Stage::Publish;
     }
     if (gStage == Stage::Publish)
     {
@@ -351,11 +478,16 @@ void Advance() noexcept
     }
     if (gStage == Stage::Draw)
     {
-        if (IsReady(gAttachment, Failure::Frame) == false)
+        const bool isMotion = IsMotionCase();
+        const rhi::TextureHandle attachment = isMotion == true ? gMotionAttachment : gAttachment;
+        const uint32 width = isMotion == true ? MOTION_VIEW_WIDTH : SCENE_WIDTH;
+        const uint32 height = isMotion == true ? MOTION_VIEW_HEIGHT : SCENE_HEIGHT;
+        const usize rowBytes = isMotion == true ? MOTION_IMAGE_ROW_BYTES : SCENE_ROW_BYTES;
+        if (IsReady(attachment, Failure::Frame) == false)
         {
             return;
         }
-        if (rhi::SetFrameTarget(gDevice, gSurface, {SCENE_WIDTH, SCENE_HEIGHT, 0, 0, 0, 1}) != rhi::DeviceStatus::Ready)
+        if (rhi::SetFrameTarget(gDevice, gSurface, {width, height, 0, 0, 0, 1}) != rhi::DeviceStatus::Ready)
         {
             Stop(Failure::Frame);
             return;
@@ -366,7 +498,7 @@ void Advance() noexcept
             return;
         }
         rhi::RasterPassDescription pass;
-        pass.Color = gAttachment;
+        pass.Color = attachment;
         pass.ColorLoad = rhi::RasterLoad::Clear;
         pass.ClearDepth = 0;
         if (begin != rhi::DeviceStatus::Ready || rhi::BeginRasterPass(gDevice, pass) != rhi::RasterStatus::Ready)
@@ -380,11 +512,8 @@ void Advance() noexcept
             Stop(Failure::Record);
             return;
         }
-        if (rhi::RequestTextureReadback(gDevice,
-                                        gAttachment,
-                                        {0, 0, 0, SCENE_WIDTH, SCENE_HEIGHT},
-                                        SCENE_ROW_BYTES,
-                                        gReadback) != rhi::RasterStatus::Pending)
+        if (rhi::RequestTextureReadback(gDevice, attachment, {0, 0, 0, width, height}, rowBytes, gReadback) !=
+            rhi::RasterStatus::Pending)
         {
             Stop(Failure::Readback);
             return;
@@ -397,37 +526,89 @@ void Advance() noexcept
         {
             return;
         }
+        const bool isMotion = IsMotionCase();
+        const usize imageBytes = isMotion == true ? MOTION_IMAGE_BYTES : SCENE_IMAGE_BYTES;
         Array<uint8> pixels;
-        if (pixels.TryResize(SCENE_IMAGE_BYTES, 0) == false ||
+        if (pixels.TryResize(imageBytes, 0) == false ||
             rhi::CopyReadback(gDevice, gReadback, pixels.GetData(), pixels.GetSize()) != rhi::RasterStatus::Ready ||
             rhi::Release(gDevice, gReadback) != rhi::RasterStatus::Ready)
         {
             Stop(Failure::Readback);
             return;
         }
-        gComparison = gCase == STITCH_CASE ? CompareStitchImage(pixels.AsView())
-                      : gCase == 0         ? CompareLagazuoiImage(pixels.AsView(), gClasses.AsView())
-                                           : CompareBlendImage(pixels.AsView());
-        ReportCase(static_cast<int32>(gCase),
-                   static_cast<int32>(gComparison.Compared),
-                   static_cast<int32>(gComparison.Terrain),
-                   static_cast<int32>(gComparison.Sky),
-                   static_cast<int32>(gComparison.Mismatches),
-                   static_cast<int32>(gPolls));
-        for (usize index = 0; index < gComparison.Mismatches && index < SCENE_REPORTED_MISMATCHES; ++index)
+        if (isMotion == true)
         {
-            const StaticArray<uint32, SCENE_MISMATCH_FIELDS>& entry = gComparison.Reported[index];
-            ReportMismatch(static_cast<int32>(index),
-                           static_cast<int32>(entry[0]),
-                           static_cast<int32>(entry[1]),
-                           static_cast<int32>(entry[2]),
-                           static_cast<int32>(entry[3]),
-                           static_cast<int32>(entry[4]));
+            gMotionMeasurements[gMotionStepIndex] = MeasureMotionFrame(pixels.AsView(), false);
+            ++gMotionStepIndex;
+            if (gMotionStepIndex < gMotionSteps.GetSize())
+            {
+                gStage = Stage::LoadRevision;
+                return;
+            }
+            gMotionSummary = SummarizeMotionPass(gMotionSteps.AsView(), gMotionMeasurements.AsView(), false);
+            const int32 maxStepMilli =
+                static_cast<int32>(gMotionSummary.MaxStepErrorRasterPixels * METRIC_MILLI_SCALE + 0.5);
+            const int32 maxContMilli =
+                static_cast<int32>(gMotionSummary.MaxStepErrorContinuousPixels * METRIC_MILLI_SCALE + 0.5);
+            ReportMotion(static_cast<int32>(gCase),
+                         static_cast<int32>(gMotionSummary.Frames),
+                         static_cast<int32>(gMotionSummary.BoundaryCrossings),
+                         static_cast<int32>(gMotionSummary.HeldIntervals),
+                         maxStepMilli,
+                         maxContMilli,
+                         static_cast<int32>(gMotionSummary.TotalSharedEdgeGapPixels),
+                         static_cast<int32>(gMotionSummary.MinimumCheckedRows));
+            LUDUS_LOG_INFO(LOG_TERRAIN_STATIC,
+                           "Terrain motion case {}; frames {}; crossings {}; held {}; maxPosMilliPx {}; "
+                           "maxStepMilliPx {}; maxContMilliPx {}; gaps {}; missing {}; minRows {}",
+                           gCase,
+                           gMotionSummary.Frames,
+                           gMotionSummary.BoundaryCrossings,
+                           gMotionSummary.HeldIntervals,
+                           static_cast<int32>(gMotionSummary.MaxPositionErrorRasterPixels * METRIC_MILLI_SCALE + 0.5),
+                           maxStepMilli,
+                           maxContMilli,
+                           gMotionSummary.TotalSharedEdgeGapPixels,
+                           gMotionSummary.TotalInteriorMissingPixels,
+                           gMotionSummary.MinimumCheckedRows);
+            constexpr uint32 EXPECTED_ROWS = MOTION_EDGE_BAND_BOTTOM - MOTION_EDGE_BAND_TOP;
+            if (gMotionSummary.BoundaryCrossings != 2 || gMotionSummary.HeldIntervals != 0 ||
+                gMotionSummary.TotalSharedEdgeGapPixels != 0 || gMotionSummary.TotalInteriorMissingPixels != 0 ||
+                gMotionSummary.MinimumCheckedRows != EXPECTED_ROWS ||
+                gMotionSummary.MaxPositionErrorRasterPixels > MOTION_GPU_STEP_TOLERANCE_PIXELS ||
+                gMotionSummary.MaxStepErrorRasterPixels > MOTION_GPU_STEP_TOLERANCE_PIXELS ||
+                gMotionSummary.MaxStepErrorContinuousPixels > MOTION_GPU_CONTINUOUS_STEP_TOLERANCE_PIXELS)
+            {
+                Stop(Failure::Image);
+                return;
+            }
         }
-        if (gComparison.Mismatches != 0)
+        else
         {
-            Stop(Failure::Image);
-            return;
+            gComparison = gCase == STITCH_CASE ? CompareStitchImage(pixels.AsView())
+                          : gCase == 0         ? CompareLagazuoiImage(pixels.AsView(), gClasses.AsView())
+                                               : CompareBlendImage(pixels.AsView());
+            ReportCase(static_cast<int32>(gCase),
+                       static_cast<int32>(gComparison.Compared),
+                       static_cast<int32>(gComparison.Terrain),
+                       static_cast<int32>(gComparison.Sky),
+                       static_cast<int32>(gComparison.Mismatches),
+                       static_cast<int32>(gPolls));
+            for (usize index = 0; index < gComparison.Mismatches && index < SCENE_REPORTED_MISMATCHES; ++index)
+            {
+                const StaticArray<uint32, SCENE_MISMATCH_FIELDS>& entry = gComparison.Reported[index];
+                ReportMismatch(static_cast<int32>(index),
+                               static_cast<int32>(entry[0]),
+                               static_cast<int32>(entry[1]),
+                               static_cast<int32>(entry[2]),
+                               static_cast<int32>(entry[3]),
+                               static_cast<int32>(entry[4]));
+            }
+            if (gComparison.Mismatches != 0)
+            {
+                Stop(Failure::Image);
+                return;
+            }
         }
         ++gCase;
         if (gCase == CASE_COUNT)
