@@ -1,0 +1,19 @@
+@PACKAGE_INIT@
+if(NOT CMAKE_CXX_COMPILER_TARGET STREQUAL "@LUDUS_TARGET_TRIPLE@" OR
+   NOT CMAKE_BUILD_TYPE STREQUAL "@CMAKE_BUILD_TYPE@" OR
+   NOT CMAKE_CXX_COMPILER_ID STREQUAL "@CMAKE_CXX_COMPILER_ID@" OR
+   NOT CMAKE_CXX_COMPILER_VERSION STREQUAL "@CMAKE_CXX_COMPILER_VERSION@")
+    set(Ludus_FOUND FALSE)
+    set(Ludus_NOT_FOUND_MESSAGE "Select the @LUDUS_TARGET_TRIPLE@ @CMAKE_BUILD_TYPE@ SDK built with @CMAKE_CXX_COMPILER_ID@ @CMAKE_CXX_COMPILER_VERSION@ or rebuild it with this toolchain.")
+    return()
+endif()
+include(CMakeFindDependencyMacro)
+find_dependency(Threads)
+include("${CMAKE_CURRENT_LIST_DIR}/LudusTargets.cmake")
+set(Ludus_SOURCE_REVISION "@LUDUS_GIT_REVISION@")
+foreach(component IN LISTS Ludus_FIND_COMPONENTS)
+    if(TARGET Ludus::${component})
+        set(Ludus_${component}_FOUND TRUE)
+    endif()
+endforeach()
+check_required_components(Ludus)

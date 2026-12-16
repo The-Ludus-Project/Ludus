@@ -193,7 +193,10 @@ rhi::RasterStatus AppendRasterMeshLights(const MeshDescription& mesh,
     const auto appendRecord = [&](BorrowedView<const math::Vector3> cornersWorld,
                                   math::Vector3 normalWorld,
                                   math::Vector3 emission) noexcept -> Status {
-        if (recordCount >= MAX_RASTER_MESH_LIGHT_POLYGONS)
+        const usize recordWords = MESH_LIGHT_POLYGON_HEADER_WORDS + cornersWorld.GetSize();
+        if (recordCount >= MAX_RASTER_MESH_LIGHT_POLYGONS ||
+            inoutWords.GetSize() > MAX_RASTER_MESH_LIGHT_RECORD_WORDS ||
+            candidate.GetSize() + recordWords > MAX_RASTER_MESH_LIGHT_RECORD_WORDS - inoutWords.GetSize())
         {
             return Status::CapacityExceeded;
         }

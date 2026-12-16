@@ -1,0 +1,8 @@
+# Unit sphere under unit radiance from every direction.
+LookAt 0 0 -4  0 0 0  0 1 0
+Camera "perspective" "float fov" [38]
+Film "rgb" "integer xresolution" [800] "integer yresolution" [800]
+WorldBegin
+LightSource "infinite" "rgb L" [1 1 1]
+Material "conductor" "rgb reflectance" [1 1 1] "float roughness" [1]
+Shape "sphere" "float radius" [1]

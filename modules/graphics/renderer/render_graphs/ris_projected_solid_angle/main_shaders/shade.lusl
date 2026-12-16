@@ -1,3 +1,4 @@
+#include "graph_resources.luslh"
 #include "scene_shader.luslh"
 #include "graph_settings.luslh"
 #include "hit_record.luslh"
@@ -74,7 +75,7 @@ ResampledLightContext MakeResampledLightContext(in SceneContext scene)
 /// hasLightFrame also builds the receiver's frame and LTC, which only the light strategy and MIS need.
 /// TryLoadShadingPoint and SampleLightStrategy are not inlined, so the passes that share them share one copy in the
 /// generated artifact. SampleBsdfStrategy is inlined; see its comment.
-[noinline] bool TryLoadShadingPoint(in SceneContext scene,
+[noinline] bool TryLoadShadingPoint(in RWStructuredBuffer<uint32x4> inputWords, in SceneContext scene,
                                     in RayLaunch launch,
                                     in bool hasLightFrame,
                                     inout RayQueryContext inoutQueries,
@@ -83,7 +84,7 @@ ResampledLightContext MakeResampledLightContext(in SceneContext scene)
 {
     outPoint = 0;
     outRadiance = float32x3(0);
-    SceneQuery recordStatus = LoadPrimaryHitSurface(GraphBuffer0, scene, launch, inout inoutQueries, out outPoint.Hit);
+    SceneQuery recordStatus = LoadPrimaryHitSurface(inputWords, scene, launch, inout inoutQueries, out outPoint.Hit);
     if (recordStatus == SceneQuery::Failure)
         return false;
     // The primary pass traced this exact ray: same launch, camera and stored jitter.
@@ -421,12 +422,12 @@ float32x3 SampleBsdfStrategy(in SceneContext scene,
 // it back.
 
 /// Emission plus both strategies, MIS-weighted. Complementary MIS estimates are summed, not averaged.
-float32x3 ShadeMultipleImportance(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 ShadeMultipleImportance(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeMultipleImportanceResources resources)
 {
     RayQueryContext passQueries = inoutQueries;
     ShadingPoint shadingPoint = 0;
     float32x3 radiance = float32x3(0.0);
-    if (TryLoadShadingPoint(scene, launch, true, inout passQueries, out shadingPoint, out radiance) == true)
+    if (TryLoadShadingPoint(resources.Hits.Words, scene, launch, true, inout passQueries, out shadingPoint, out radiance) == true)
     {
         ResampledLightContext context = MakeResampledLightContext(scene);
         radiance +=
@@ -440,12 +441,12 @@ float32x3 ShadeMultipleImportance(in SceneContext scene, in RayLaunch launch, in
 }
 
 /// Emission plus the light strategy alone: RIS and projected-solid-angle/LTC sampling for emissive triangles.
-float32x3 ShadeLightSampling(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 ShadeLightSampling(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeLightSamplingResources resources)
 {
     RayQueryContext passQueries = inoutQueries;
     ShadingPoint shadingPoint = 0;
     float32x3 radiance = float32x3(0.0);
-    if (TryLoadShadingPoint(scene, launch, true, inout passQueries, out shadingPoint, out radiance) == true)
+    if (TryLoadShadingPoint(resources.Hits.Words, scene, launch, true, inout passQueries, out shadingPoint, out radiance) == true)
     {
         ResampledLightContext context = MakeResampledLightContext(scene);
         radiance +=
@@ -457,12 +458,12 @@ float32x3 ShadeLightSampling(in SceneContext scene, in RayLaunch launch, inout R
 }
 
 /// Emission plus the BSDF strategy alone.
-float32x3 ShadeBsdfSampling(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 ShadeBsdfSampling(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeBsdfSamplingResources resources)
 {
     RayQueryContext passQueries = inoutQueries;
     ShadingPoint shadingPoint = 0;
     float32x3 radiance = float32x3(0.0);
-    if (TryLoadShadingPoint(scene, launch, false, inout passQueries, out shadingPoint, out radiance) == true)
+    if (TryLoadShadingPoint(resources.Hits.Words, scene, launch, false, inout passQueries, out shadingPoint, out radiance) == true)
     {
         ResampledLightContext context = MakeResampledLightContext(scene);
         radiance +=

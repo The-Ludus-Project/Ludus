@@ -156,6 +156,7 @@ for content changes. Module/sample/tool READMEs link to these owners.
 - [Graphics debugging architecture and implementation plan](architecture/graphics-debugging.md)
 - [High-resolution time](architecture/high-resolution-time.md)
 - [Human character generation](architecture/human-character-generation.md)
+- [Landscape budgets and their measurement](architecture/world-budgets.md)
 - [Level data and loading](architecture/level-data.md)
 - [Loading projects and editing games during play](architecture/project-live-reload.md)
 - [Low-level renderer systems architecture](architecture/renderer-systems.md)
@@ -247,6 +248,7 @@ for content changes. Module/sample/tool READMEs link to these owners.
 - [ADR 0027: Ludus Shading Language as a front end that emits Slang](decisions/0027-ludus-shading-language.md)
 - [ADR 0028: Hosted World presentation with bounded render snapshots](decisions/0028-hosted-world-presentation.md)
 - [ADR 0029: Publish prebuilt SDKs for promoted main commits](decisions/0029-prebuilt-sdks-for-main.md)
+- [ADR 0030: Share atmospheric lighting in the default raster renderer](decisions/0030-atmospheric-lighting.md)
 
 ## Research and reviews
 

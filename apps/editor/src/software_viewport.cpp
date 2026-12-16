@@ -58,6 +58,7 @@ struct SurfaceColour final
     math::Vector3 Emission{};
     const QImage* TextureOrNull = nullptr;
     bool IsRepeating = false;
+    QRgb WireColour = 0;
 };
 struct Target final
 {
@@ -161,6 +162,12 @@ struct Target final
         .UvOverW = vertex.Uv * inverseW,
     };
 }
+/// Each component vanishes on one original edge, even after depth clipping splits the triangle.
+[[nodiscard]] math::Vector3 GetCornerWeights(const ScreenVertex& vertex) noexcept
+{
+    return {vertex.UvOverW.X, vertex.UvOverW.Y, vertex.InverseW - vertex.UvOverW.X - vertex.UvOverW.Y};
+}
+
 void DrawTriangle(Target& inoutTarget,
                   const ScreenVertex& a,
                   const ScreenVertex& b,
@@ -178,6 +185,23 @@ void DrawTriangle(Target& inoutTarget,
     const int32 top = math::Max(0, static_cast<int32>(math::Min(a.Y, math::Min(b.Y, c.Y))));
     const int32 bottom = math::Min(inoutTarget.Height - 1, static_cast<int32>(math::Max(a.Y, math::Max(b.Y, c.Y))));
     const float32 inverseArea = 1.0F / area;
+    math::Vector3 weightsA{};
+    math::Vector3 weightsB{};
+    math::Vector3 weightsC{};
+    math::Vector3 pixelWidth{};
+    if (surface.WireColour != 0)
+    {
+        weightsA = GetCornerWeights(a);
+        weightsB = GetCornerWeights(b);
+        weightsC = GetCornerWeights(c);
+        const math::Vector3 gradientX =
+            ((weightsB - weightsA) * (c.Y - a.Y) - (weightsC - weightsA) * (b.Y - a.Y)) * inverseArea;
+        const math::Vector3 gradientY =
+            ((weightsC - weightsA) * (b.X - a.X) - (weightsB - weightsA) * (c.X - a.X)) * inverseArea;
+        pixelWidth = {math::Length(math::Vector2{gradientX.X, gradientY.X}),
+                      math::Length(math::Vector2{gradientX.Y, gradientY.Y}),
+                      math::Length(math::Vector2{gradientX.Z, gradientY.Z})};
+    }
     for (int32 y = top; y <= bottom; ++y)
     {
         QRgb* row = reinterpret_cast<QRgb*>(inoutTarget.ImageOrNull->scanLine(y));
@@ -200,6 +224,13 @@ void DrawTriangle(Target& inoutTarget,
                 continue;
             }
             depth = fragmentDepth;
+            if (surface.WireColour != 0)
+            {
+                const math::Vector3 weights = weightsA * weightA + weightsB * weightB + weightsC * weightC;
+                const bool isEdge = weights.X <= pixelWidth.X || weights.Y <= pixelWidth.Y || weights.Z <= pixelWidth.Z;
+                row[x] = isEdge == true ? surface.WireColour : qRgb(0, 0, 0);
+                continue;
+            }
             const float32 inverseW = weightA * a.InverseW + weightB * b.InverseW + weightC * c.InverseW;
             const math::Vector2 uv = (a.UvOverW * weightA + b.UvOverW * weightB + c.UvOverW * weightC) / inverseW;
             const math::Vector4 texel = SampleTexture(surface, uv);
@@ -345,6 +376,12 @@ QImage RenderSoftwareView(const RenderScene& scene,
                 math::MathStatus::Success;
             const float32 diffuse = hasNormal == true ? math::Abs(math::Dot(normal, light)) : 1.0F;
             const float32 shading = mode == PreviewShading::Albedo ? 1.0F : AMBIENT_SHADING + DIFFUSE_SHADING * diffuse;
+            if (mode == PreviewShading::OpaqueWireframe)
+            {
+                triangle[0].Uv = {};
+                triangle[1].Uv = {1, 0};
+                triangle[2].Uv = {0, 1};
+            }
             ClipVertex clipped[MAX_CLIPPED_VERTICES];
             const usize count = ClipDepth(triangle, clipped);
             if (count < 3)
@@ -352,7 +389,7 @@ QImage RenderSoftwareView(const RenderScene& scene,
                 continue;
             }
             const ScreenVertex first = ProjectVertex(clipped[0], target.Width, target.Height);
-            if (IsPreviewLineShading(mode) == true)
+            if (IsPreviewLineShading(mode) == true || mode == PreviewShading::OpaqueWireframe)
             {
                 // Near/far clipping can add polygon edges; they lie on the clip planes, as GPU line fill draws them.
                 math::Vector3 toCameraWorld =
@@ -362,12 +399,16 @@ QImage RenderSoftwareView(const RenderScene& scene,
                 static_cast<void>(math::TryNormalize(toCameraWorld, 0.0F, toCameraWorld));
                 const QRgb colour =
                     ComputeWireframeColour(hasNormal == true ? math::Abs(math::Dot(normal, toCameraWorld)) : 1.0F);
+                surface.WireColour = colour;
+            }
+            if (IsPreviewLineShading(mode) == true)
+            {
                 ScreenVertex previous = ProjectVertex(clipped[count - 1], target.Width, target.Height);
                 for (usize corner = 0; corner < count; ++corner)
                 {
                     const ScreenVertex current =
                         corner == 0 ? first : ProjectVertex(clipped[corner], target.Width, target.Height);
-                    DrawLine(target, previous, current, colour);
+                    DrawLine(target, previous, current, surface.WireColour);
                     previous = current;
                 }
                 continue;

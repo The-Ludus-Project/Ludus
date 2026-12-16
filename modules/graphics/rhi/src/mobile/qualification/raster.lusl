@@ -1,0 +1,15 @@
+#include "color.luslh"
+
+[stage(vertex)]
+RasterVarying VertexMain(in uint32 vertexIndex : VertexIndex)
+{
+    float32x2 corner = float32x2(float32((vertexIndex << 1) & 2), float32(vertexIndex & 2));
+    RasterVarying result = { .Position = float32x4(corner * 2.0 - 1.0, 0.0, 1.0) };
+    return result;
+}
+
+[stage(fragment)]
+float32x4 FragmentMain(in RasterVarying value)
+{
+    return PSMain(value);
+}

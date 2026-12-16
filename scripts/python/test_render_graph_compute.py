@@ -22,6 +22,36 @@ NATIVE_EDGE_TABLE = ROOT / 'tests/sdk_consumer/rg2/native_edge_table'
 NATIVE_TOOLS = ('LUDUS_RG1_SLANG', 'LUDUS_RG1_HELPER', 'LUDUS_RG1_CROSS')
 
 
+
+class NamedBufferBoundaryTests(unittest.TestCase):
+    def test_rejects_private_bindings_in_authored_sources_and_shared_headers(self):
+        for name in ('GraphBuffer0', 'GraphBuffer1', 'LudusPrivateGraphBuffer0'):
+            for source in ('shade.slang', 'shade.lusl', 'shared.luslh', 'helper.slang'):
+                with self.subTest(name=name, source=source):
+                    snapshot = build.Snapshot(ROOT)
+                    snapshot.buffer_ports[source] = {0: 'Hits', 1: 'History'}
+                    member = 'Hits' if name.endswith('0') else 'History'
+                    with self.assertRaisesRegex(ToolingError, 'resources[.]' + member) as error:
+                        snapshot.capture(source, f'// {name}\n    {name}[pixel] = value;'.encode())
+                    self.assertEqual(error.exception.code, 'RenderGraphBuildShaderInterface')
+                    self.assertEqual(error.exception.location, {'source': source, 'line': 2, 'column': 5})
+                    self.assertNotIn(source, snapshot.files)
+
+    def test_comments_paths_and_generated_bindings_remain_valid(self):
+        snapshot = build.Snapshot(ROOT)
+        snapshot.capture('shade.slang', b'/* GraphBuffer0 */\n#include "GraphBuffer1.slang"\n'
+                                        b'uint GraphBuffer0Count = resources.Hits.GetCount();')
+        snapshot.capture('wrapper.slang', b'RWStructuredBuffer<uint4> LudusPrivateGraphBuffer0;', generated=True)
+
+    def test_named_callback_cannot_bypass_port_access_through_an_include(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'shade.slang').write_text('#include "helper.slang"\nvoid Shade(ShadeResources resources) {}')
+            (root / 'helper.slang').write_text('uint4 ReadHistory() { return GraphBuffer1[0]; }')
+            with self.assertRaisesRegex(ToolingError, 'helper.slang.*GraphBuffer1.*named Buffer'):
+                build.Snapshot(root).shader_closure('shade.slang')
+
+
 class SceneComputeFixture(unittest.TestCase):
     fixture = SCENE_COMPUTE
 
@@ -439,7 +469,11 @@ class NativeSceneComputeTests(unittest.TestCase):
             manifest.write_text((source / 'main.lushader.json.in').read_text().replace(
                 '@RG2_TEST_PROFILES@', '["metal"]'))
             shader = source / 'main_shaders/work_items.slang'
-            original = shader.read_text()
+            # This layout test replaces WorkItemRecord with unrelated types, including
+            # a single scalar. Keep its callbacks independent of the selected record.
+            original = ''.join(f'float3 {function}(SceneContext scene, RayLaunch launch, '
+                               'inout RayQueryContext queries) { return float3(0); }\n'
+                               for function in ('TraceWorkItems', 'ResolveWorkItems'))
             options = dict(helper=os.environ['LUDUS_RG1_HELPER'], compiler=os.environ['LUDUS_RG1_SLANG'],
                            spirv_cross=os.environ['LUDUS_RG1_CROSS'])
             output = Path(temporary) / 'build'
@@ -703,7 +737,7 @@ float32x3 ShadeRecordedHit(in SceneContext scene, in RayLaunch launch,
                           [(entry['binding'], entry['kind'], entry['size']) for entry in reader_entries])
             if is_hardware_reader:
                 metal = reader_artifact['bytes'].decode()
-                self.assertRegex(metal, r'const EdgesData_\d+ device\* GraphBuffer1_\d+ \[\[buffer\(7\)\]\]')
+                self.assertRegex(metal, r'const EdgesData_\d+ device\* LudusPrivateGraphBuffer1_\d+ \[\[buffer\(7\)\]\]')
                 self.assertNotRegex(metal, r'(?<!const )\bEdgesData_\d+ device\*')
             self.assertEqual(0 if is_hardware_reader else 1 << reader['RayProgram'], contents['record_reader_mask'])
             self.assertEqual(9232, contents['native_record_stride'])
@@ -859,8 +893,8 @@ float32x3 ShadeRecordedHit(in SceneContext scene, in RayLaunch launch,
             self.assertIn('#include "main_shaders/edge.slang"', wrapper)
             self.assertIn('GraphWritableEdgeView Edges;', wrapper)
             self.assertIn('GraphReadOnlyEdgeView Edges;', wrapper)
-            self.assertIn('GraphWritableEdgeView(GraphBuffer0, 16u)', wrapper)
-            self.assertIn('GraphReadOnlyEdgeView(GraphBuffer1, 16u)', wrapper)
+            self.assertIn('GraphWritableEdgeView(LudusPrivateGraphBuffer0, 16u)', wrapper)
+            self.assertIn('GraphReadOnlyEdgeView(LudusPrivateGraphBuffer1, 16u)', wrapper)
             self.assertIn('index * 8u', wrapper)
             self.assertIn('uint GetByteSize() { return Count * 32u; }', wrapper)
             self.assertNotIn('Layout-dependent accessors are placeholders', wrapper)
@@ -869,7 +903,7 @@ float32x3 ShadeRecordedHit(in SceneContext scene, in RayLaunch launch,
             graph_path.write_bytes(graph.canonical_asset(document))
             rebuilt = build.build_package(manifest_path, output, **options)
             _, reordered = find_ray_compute(Path(rebuilt['package']), 'main_shaders/primary.slang', profile='metal')
-            self.assertIn('GraphReadOnlyEdgeView(GraphBuffer0, 16u)', reordered)
+            self.assertIn('GraphReadOnlyEdgeView(LudusPrivateGraphBuffer0, 16u)', reordered)
             self.assertEqual(consumer, shade.read_text())
 
             # Bind the same typed read-only port through the native Metal ray-generation stage.
@@ -890,7 +924,7 @@ float32x3 ShadeRecordedHit(in SceneContext scene, in RayLaunch launch,
             native_pipeline = next(recipe['native_pipeline'] for recipe in contents['package']['recipes']
                                    if recipe['profile'] == 'metal' and 'native_pipeline' in recipe)
             native_wrapper = (package / 'programs' / native_pipeline / 'wrapper.slang').read_text()
-            self.assertIn('GraphReadOnlyEdgeView(GraphBuffer0, 16u)', native_wrapper)
+            self.assertIn('GraphReadOnlyEdgeView(LudusPrivateGraphBuffer0, 16u)', native_wrapper)
             self.assertIn('LudusNativeRayGeneration', native_wrapper)
             execution.cook_runtime(package, root / 'native-named.lurgrt')
             accepted_native = (output / 'current.json').read_bytes()
@@ -1275,7 +1309,7 @@ float32x3 ShadeRecordedHit(in SceneContext scene, in RayLaunch launch,
             package, recipe, wrapper = self.build(SCENE_COMPUTE, root, 'main_shaders/scene_info.slang',
                                                  image_launch=[8, 8, 1])
             self.assertIn('case 0: return GraphSource0::ShadeSceneInfo(scene, launch, queries);', wrapper)
-            self.assertIn('RWStructuredBuffer<uint4> GraphBuffer0', wrapper)
+            self.assertIn('RWStructuredBuffer<uint4> LudusPrivateGraphBuffer0', wrapper)
             self.assertEqual([], self.cases(wrapper, '(scene, hit, queries, payload)'))
             self.assertEqual([], self.cases(wrapper, '(scene, ray, queries, payload)'))
             self.assertEqual([['SceneInfo']], recipe['ray_programs'])
@@ -1287,8 +1321,10 @@ float32x3 ShadeRecordedHit(in SceneContext scene, in RayLaunch launch,
             self.assertEqual((0, 0, 8, 8), parsed['passes'][0][-4:])
 
             _, _, wrapper = self.build(COMPUTE_MIXED, root, 'main_shaders/primary.slang')
-            self.assertIn('case 0: return GraphSource2::TracePrimary(scene, launch, queries);', wrapper)
-            self.assertIn('case 1: return GraphSource3::ShadeRecordedHit(scene, launch, queries);', wrapper)
+            self.assertIn('case 0: { GraphSource2::TracePrimaryResources resources', wrapper)
+            self.assertIn('return GraphSource2::TracePrimary(scene, launch, queries, resources);', wrapper)
+            self.assertIn('case 1: { GraphSource3::ShadeRecordedHitResources resources', wrapper)
+            self.assertIn('return GraphSource3::ShadeRecordedHit(scene, launch, queries, resources);', wrapper)
             self.assertEqual(['1'], self.cases(wrapper, '(scene, hit, queries, payload)'))
             self.assertEqual(['1'], self.cases(wrapper, '(scene, ray, queries, payload)'))
 
@@ -1378,10 +1414,10 @@ class ByteAddressRecordSelectionTests(unittest.TestCase):
         self.assertEqual('defined(LUDUS_DXIL)', ray.buffers.byte_address_condition(9232, 'dxil'))
         for target in ('metal', 'spirv', 'wgsl'):
             self.assertIsNone(ray.buffers.byte_address_condition(9232, target))
-        declaration = ray.buffers.native_record_declaration('EdgesData', False, 'GraphBuffer1', ' : register(t7)')
-        self.assertIn('#if defined(LUDUS_GRAPH_BYTE_ADDRESS_RECORDS)\nByteAddressBuffer GraphBuffer1 : register(t7);',
+        declaration = ray.buffers.native_record_declaration('EdgesData', False, 'LudusPrivateGraphBuffer1', ' : register(t7)')
+        self.assertIn('#if defined(LUDUS_GRAPH_BYTE_ADDRESS_RECORDS)\nByteAddressBuffer LudusPrivateGraphBuffer1 : register(t7);',
                       declaration)
-        self.assertIn('#else\nStructuredBuffer<EdgesData> GraphBuffer1 : register(t7);', declaration)
+        self.assertIn('#else\nStructuredBuffer<EdgesData> LudusPrivateGraphBuffer1 : register(t7);', declaration)
 
     def test_record_limit_keeps_every_address_inside_32_bits(self):
         # Host admission: count × stride is capped at MAX_BUFFER_BYTES before allocation, and the emitted index

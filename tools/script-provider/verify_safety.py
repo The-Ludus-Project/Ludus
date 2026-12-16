@@ -16,7 +16,11 @@ CASES = (
     'metadata-rejection-retains-active-package', 'all-entity-identity-boundaries',
     'native-service-resources-finish-before-vm-recovery', 'production-invoke-allocation-sweep',
     'production-debug-allocation-sweep', 'failed-candidate-allocation-retains-active-provider',
+    'two-providers-same-package-isolation', 'generated-binding-declaration-matches-contract',
+    'generated-binding-execution-boundary', 'selected-invoke-allocation-denial-recovers',
 )
+# Observed provider outcomes recorded beside the pass/fail cases.
+OBSERVATIONS = ('ISOLATION', 'BINDING', 'INJECTION')
 
 
 def digest(path):
@@ -43,8 +47,12 @@ def inspect_output(output):
     metrics = dict(points)
     if len(points) != 3 or set(metrics) != {'invoke', 'debug', 'replacement'} or any(int(n) == 0 for n in metrics.values()):
         raise ValueError('allocation sweeps must execute nonzero failure points')
+    observations = {kind.lower(): re.findall(rf'S6 {kind} (.+?)\s*$', output, re.MULTILINE) for kind in OBSERVATIONS}
+    if any(len(lines) == 0 for lines in observations.values()):
+        raise ValueError('isolation, binding and injection outcomes must be recorded')
     return {'system': target[1], 'architecture': target[2], 'pointer_bits': int(target[3]),
-            'allocation_points': {key: int(value) for key, value in metrics.items()}}
+            'allocation_points': {key: int(value) for key, value in metrics.items()},
+            'observations': observations}
 
 
 def exception_free(entry):

@@ -3,19 +3,34 @@
   "description": "Single source of Ludus colour and spacing tokens. Read by the Qt editor (generated header at configure time), the init window (scripts/python/init_theme.py) and the browser editor (generated block in apps/editor/browser/editor.css; refresh it with scripts/python/design_tokens.py --write). Every pair in `contrast` is checked in both appearances by the editor tests and scripts/python/test_design_tokens.py. The `highContrast` colours replace the listed tokens when the system asks for more contrast (or LUDUS_HIGH_CONTRAST=1); each pair also holds its `highContrastMinimum` there. Every colour is in at least one pair or names why it is exempt in `contrastExempt` (decorative or inactive only); scripts/python/design_tokens.py rejects the file otherwise. `size` holds fixed control sizes in logical pixels. `type` holds font-size multipliers of the system font.",
   "colours": {
     "surface.workspace": {
-      "dark": "#18232c",
+      "dark": "#15191e",
       "light": "#f1efea",
-      "use": "Window background and gaps between panels"
+      "use": "Window background, toolbars and the gaps between panels"
     },
     "surface.panel": {
-      "dark": "#222f39",
+      "dark": "#1b2026",
       "light": "#ffffff",
-      "use": "Docks, fields and lists"
+      "use": "Docks and lists"
     },
     "surface.raised": {
-      "dark": "#2c3c47",
+      "dark": "#222830",
       "light": "#e6e3dc",
-      "use": "Buttons, headers and hover"
+      "use": "Elevated surfaces: buttons, dock headers, menus, popups and tooltips"
+    },
+    "surface.input": {
+      "dark": "#252c34",
+      "light": "#f6f4f0",
+      "use": "Text fields, spin boxes and combo boxes; the fill, not an outline, tells them apart from the panel"
+    },
+    "surface.hover": {
+      "dark": "#303943",
+      "light": "#ebe8e1",
+      "use": "Hovered rows, tabs, buttons and menu items"
+    },
+    "surface.pressed": {
+      "dark": "#2a323b",
+      "light": "#dedad2",
+      "use": "Buttons and tool buttons while pressed"
     },
     "surface.viewport": {
       "dark": "#090c0f",
@@ -33,25 +48,24 @@
       "use": "Setup log pane"
     },
     "text.primary": {
-      "dark": "#e9f2f1",
+      "dark": "#e2e8ee",
       "light": "#18232c",
       "use": "Body text and values"
     },
     "text.secondary": {
-      "dark": "#b5c5c9",
+      "dark": "#a5b0bc",
       "light": "#4c6267",
       "use": "Labels and descriptions"
     },
     "text.tertiary": {
-      "dark": "#a5b7bc",
+      "dark": "#a3aeba",
       "light": "#4f6468",
       "use": "Hints, units and captions"
     },
     "text.disabled": {
-      "dark": "#71858c",
-      "light": "#7f9195",
-      "use": "Disabled text",
-      "contrastExempt": "WCAG 1.4.3 and 1.4.11 exempt inactive controls; the editor palette draws disabled text in text.secondary, which is checked"
+      "dark": "#77838f",
+      "light": "#6f7d81",
+      "use": "Disabled labels and controls: quieter than secondary text, still readable"
     },
     "text.log": {
       "dark": "#d7e3e2",
@@ -69,33 +83,43 @@
       "use": "Quiet text over the viewport, such as the empty-viewport caption"
     },
     "border.subtle": {
-      "dark": "#3a4d59",
+      "dark": "#343d47",
       "light": "#d3d0c8",
       "use": "Decorative dividers and card edges",
       "contrastExempt": "Decorative only: WCAG 1.4.11 does not apply; anything a user must find or operate has a border.control edge"
     },
     "border.control": {
-      "dark": "#80969e",
+      "dark": "#7a8794",
       "light": "#6d8387",
       "use": "Field and button edges"
     },
+    "scroll.thumb": {
+      "dark": "#4f5a66",
+      "light": "#b8b4ab",
+      "use": "Scroll bar handle at rest: thin and quiet"
+    },
+    "scroll.thumbActive": {
+      "dark": "#7a8794",
+      "light": "#7f7b73",
+      "use": "Scroll bar handle while hovered or dragged"
+    },
     "accent.primary": {
-      "dark": "#57d2c1",
+      "dark": "#40c9bc",
       "light": "#127066",
       "use": "Primary action, focus ring and links"
     },
     "accent.primaryActive": {
-      "dark": "#7fe0d3",
+      "dark": "#6fd8cd",
       "light": "#0f5f58",
       "use": "Primary action while hovered or pressed"
     },
     "accent.onPrimary": {
-      "dark": "#18232c",
+      "dark": "#15191e",
       "light": "#ffffff",
       "use": "Text on the primary fill"
     },
     "accent.surface": {
-      "dark": "#294b4b",
+      "dark": "#1f4746",
       "light": "#d5eee8",
       "use": "Selected rows and tabs"
     },
@@ -105,32 +129,32 @@
       "use": "Selected object in the viewport and graph canvas"
     },
     "status.success": {
-      "dark": "#74d68f",
+      "dark": "#65c98c",
       "light": "#1a7535",
       "use": "Done, ready"
     },
     "status.warning": {
-      "dark": "#f2c25b",
+      "dark": "#e7b65c",
       "light": "#865300",
       "use": "Needs attention"
     },
     "status.danger": {
-      "dark": "#ff9a8f",
+      "dark": "#e56b6f",
       "light": "#b42318",
       "use": "Failed"
     },
     "status.successSurface": {
-      "dark": "#1f3a2b",
+      "dark": "#1c3527",
       "light": "#e2f3e7",
       "use": "Success banner"
     },
     "status.warningSurface": {
-      "dark": "#3f3419",
+      "dark": "#3a2f17",
       "light": "#fbf0d4",
       "use": "Warning banner"
     },
     "status.dangerSurface": {
-      "dark": "#46252a",
+      "dark": "#3a1f23",
       "light": "#fce9e7",
       "use": "Error banner"
     },
@@ -356,7 +380,12 @@
       "graph.resource": "#2c5737",
       "graph.subgraph": "#553a70",
       "graph.interface": "#434343",
-      "graph.rayTracing": "#3a3a8c"
+      "graph.rayTracing": "#3a3a8c",
+      "surface.input": "#000000",
+      "surface.hover": "#26323a",
+      "surface.pressed": "#1c262c",
+      "scroll.thumb": "#9fb0b5",
+      "scroll.thumbActive": "#d3dfe2"
     },
     "light": {
       "surface.workspace": "#ffffff",
@@ -408,7 +437,12 @@
       "graph.resource": "#2c5737",
       "graph.subgraph": "#553a70",
       "graph.interface": "#434343",
-      "graph.rayTracing": "#3a3a8c"
+      "graph.rayTracing": "#3a3a8c",
+      "surface.input": "#ffffff",
+      "surface.hover": "#dcdcdc",
+      "surface.pressed": "#cfcfcf",
+      "scroll.thumb": "#5c7076",
+      "scroll.thumbActive": "#34484d"
     }
   },
   "spacing": {
@@ -426,7 +460,14 @@
   },
   "size": {
     "checkbox": 14,
-    "tooltipMaximumWidth": 320
+    "tooltipMaximumWidth": 320,
+    "icon": 16,
+    "toolBarIcon": 20,
+    "control": 26,
+    "row": 22,
+    "header": 30,
+    "scrollBar": 10,
+    "scrollBarHandleMinimum": 24
   },
   "type": {
     "caption": 0.9,
@@ -773,6 +814,97 @@
     {"foreground": "text.graphCard", "background": "graph.execution", "minimum": 4.5, "highContrastMinimum": 7, "label": "Card label on a processing header"},
     {"foreground": "text.graphCard", "background": "graph.resource", "minimum": 4.5, "highContrastMinimum": 7, "label": "Card label on a resource header"},
     {"foreground": "text.graphCard", "background": "graph.subgraph", "minimum": 4.5, "highContrastMinimum": 7, "label": "Card label on a subgraph header"},
-    {"foreground": "text.graphCard", "background": "graph.interface", "minimum": 4.5, "highContrastMinimum": 7, "label": "Card label on a interface header"}
+    {"foreground": "text.graphCard", "background": "graph.interface", "minimum": 4.5, "highContrastMinimum": 7, "label": "Card label on a interface header"},
+    {
+      "label": "Body text in a field",
+      "foreground": "text.primary",
+      "background": "surface.input",
+      "minimum": 4.5,
+      "highContrastMinimum": 7
+    },
+    {
+      "label": "Secondary and placeholder text in a field",
+      "foreground": "text.secondary",
+      "background": "surface.input",
+      "minimum": 4.5,
+      "highContrastMinimum": 7
+    },
+    {
+      "label": "Focus ring on a field",
+      "foreground": "accent.primary",
+      "background": "surface.input",
+      "minimum": 3,
+      "highContrastMinimum": 4.5
+    },
+    {
+      "label": "Control edge on a field",
+      "foreground": "border.control",
+      "background": "surface.input",
+      "minimum": 3,
+      "highContrastMinimum": 4.5
+    },
+    {
+      "label": "Body text on a hovered surface",
+      "foreground": "text.primary",
+      "background": "surface.hover",
+      "minimum": 4.5,
+      "highContrastMinimum": 7
+    },
+    {
+      "label": "Secondary text on a hovered surface",
+      "foreground": "text.secondary",
+      "background": "surface.hover",
+      "minimum": 4.5,
+      "highContrastMinimum": 7
+    },
+    {
+      "label": "Body text on a pressed button",
+      "foreground": "text.primary",
+      "background": "surface.pressed",
+      "minimum": 4.5,
+      "highContrastMinimum": 7
+    },
+    {
+      "label": "Focus ring on a hovered surface",
+      "foreground": "accent.primary",
+      "background": "surface.hover",
+      "minimum": 3,
+      "highContrastMinimum": 4.5
+    },
+    {
+      "label": "Disabled text on panel (readable, though WCAG exempts inactive controls)",
+      "foreground": "text.disabled",
+      "background": "surface.panel",
+      "minimum": 3,
+      "highContrastMinimum": 4.5
+    },
+    {
+      "label": "Disabled text on workspace (readable, though WCAG exempts inactive controls)",
+      "foreground": "text.disabled",
+      "background": "surface.workspace",
+      "minimum": 3,
+      "highContrastMinimum": 4.5
+    },
+    {
+      "label": "Disabled text on raised (readable, though WCAG exempts inactive controls)",
+      "foreground": "text.disabled",
+      "background": "surface.raised",
+      "minimum": 3,
+      "highContrastMinimum": 4.5
+    },
+    {
+      "label": "Scroll bar handle on panel (position is also shown by the content)",
+      "foreground": "scroll.thumb",
+      "background": "surface.panel",
+      "minimum": 2,
+      "highContrastMinimum": 3
+    },
+    {
+      "label": "Scroll bar handle while hovered or dragged on panel",
+      "foreground": "scroll.thumbActive",
+      "background": "surface.panel",
+      "minimum": 3,
+      "highContrastMinimum": 4.5
+    }
   ]
 }

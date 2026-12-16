@@ -99,12 +99,12 @@ uint32 SamplePassIndex(in RayLaunch launch, in uint32 dimension, in uint32 count
     return index;
 }
 
-bool HasCapacity(in RayLaunch launch, in bool hasSecond)
+bool HasCapacity(in RWStructuredBuffer<uint32x4> inputWords, in RWStructuredBuffer<uint32x4> outputWords, in RayLaunch launch, in bool hasSecond)
 {
-    uint32 firstWords = GraphBuffer0.GetDimensions();
+    uint32 firstWords = inputWords.GetDimensions();
     uint32 secondWords = firstWords;
     if (hasSecond == true)
-        secondWords = GraphBuffer1.GetDimensions();
+        secondWords = outputWords.GetDimensions();
     if (launch.ExtentPixel.x == 0 || launch.ExtentPixel.y == 0 || any(launch.ExtentPixel > uint32x2(EXTENT_MASK)) == true)
         return false;
     uint32 capacity = (hasSecond == true ? min(firstWords, secondWords) : firstWords) / RESERVOIR_WORDS;
@@ -123,27 +123,27 @@ Reservoir MakeEmptyReservoir(in SceneContext scene, in RayLaunch launch)
     return result;
 }
 
-uint32x4 LoadWord(in uint32 pixel, in uint32 word, in bool isSecond)
+uint32x4 LoadWord(in RWStructuredBuffer<uint32x4> inputWords, in RWStructuredBuffer<uint32x4> outputWords, in uint32 pixel, in uint32 word, in bool isSecond)
 {
     uint32 address = pixel * RESERVOIR_WORDS + word;
-    return isSecond == true ? GraphBuffer1[address] : GraphBuffer0[address];
+    return isSecond == true ? outputWords[address] : inputWords[address];
 }
 
-void StoreWord(in uint32 pixel, in uint32 word, in bool isSecond, in uint32x4 value)
+void StoreWord(in RWStructuredBuffer<uint32x4> inputWords, in RWStructuredBuffer<uint32x4> outputWords, in uint32 pixel, in uint32 word, in bool isSecond, in uint32x4 value)
 {
     uint32 address = pixel * RESERVOIR_WORDS + word;
     if (isSecond == true)
-        GraphBuffer1[address] = value;
+        outputWords[address] = value;
     else
-        GraphBuffer0[address] = value;
+        inputWords[address] = value;
 }
 
-Reservoir LoadReservoir(in uint32 pixel, in bool isSecond)
+Reservoir LoadReservoir(in RWStructuredBuffer<uint32x4> inputWords, in RWStructuredBuffer<uint32x4> outputWords, in uint32 pixel, in bool isSecond)
 {
-    uint32x4 sample = LoadWord(pixel, 0, isSecond);
-    uint32x4 support = LoadWord(pixel, 1, isSecond);
-    uint32x4 view = LoadWord(pixel, 2, isSecond);
-    uint32x4 identity = LoadWord(pixel, IDENTITY_WORD, isSecond);
+    uint32x4 sample = LoadWord(inputWords, outputWords, pixel, 0, isSecond);
+    uint32x4 support = LoadWord(inputWords, outputWords, pixel, 1, isSecond);
+    uint32x4 view = LoadWord(inputWords, outputWords, pixel, 2, isSecond);
+    uint32x4 identity = LoadWord(inputWords, outputWords, pixel, IDENTITY_WORD, isSecond);
     Reservoir result = 0;
     result.TriangleIndex = sample.x;
     result.Barycentric = asfloat(sample.yz);
@@ -157,37 +157,37 @@ Reservoir LoadReservoir(in uint32 pixel, in bool isSecond)
     result.SceneGeneration = identity.xy;
     result.ExtentPixel = uint32x2(identity.z & EXTENT_MASK, identity.z >> EXTENT_SHIFT);
     result.SampleIndex = identity.w;
-    uint32x4 direction = LoadWord(pixel, DIRECTION_WORD, isSecond);
+    uint32x4 direction = LoadWord(inputWords, outputWords, pixel, DIRECTION_WORD, isSecond);
     result.DirectionWorld = asfloat(direction.xyz);
     result.SuffixBounces = direction.w;
-    result.TailCoefficient = asfloat(LoadWord(pixel, RADIANCE_WORD, isSecond).xyz);
+    result.TailCoefficient = asfloat(LoadWord(inputWords, outputWords, pixel, RADIANCE_WORD, isSecond).xyz);
     return result;
 }
 
-void StoreReservoir(in RayLaunch launch, in bool isSecond, in Reservoir reservoir, in RayQueryContext queries)
+void StoreReservoir(in RWStructuredBuffer<uint32x4> inputWords, in RWStructuredBuffer<uint32x4> outputWords, in RayLaunch launch, in bool isSecond, in Reservoir reservoir, in RayQueryContext queries)
 {
     uint32 pixel = GetRayLaunchPixelIndex(launch);
-    StoreWord(pixel,
+    StoreWord(inputWords, outputWords, pixel,
               0,
               isSecond,
               uint32x4(reservoir.TriangleIndex, asuint(reservoir.Barycentric), asuint(reservoir.Weight)));
-    StoreWord(pixel,
+    StoreWord(inputWords, outputWords, pixel,
               1,
               isSecond,
               uint32x4(reservoir.CandidateCount, reservoir.SupportTriangleIndex, asuint(reservoir.SupportBarycentric)));
-    StoreWord(pixel,
+    StoreWord(inputWords, outputWords, pixel,
               2,
               isSecond,
               queries.HasFailed == true ? uint32x4(queries.FailureReason, 0, 0, FAILED_LAYOUT_TAG)
               : uint32x4(asuint(reservoir.SupportViewWorld), LAYOUT_TAG));
-    StoreWord(pixel,
+    StoreWord(inputWords, outputWords, pixel,
               IDENTITY_WORD,
               isSecond,
               uint32x4(reservoir.SceneGeneration,
                        reservoir.ExtentPixel.x | (reservoir.ExtentPixel.y << EXTENT_SHIFT),
                        reservoir.SampleIndex));
-    StoreWord(pixel, DIRECTION_WORD, isSecond, uint32x4(asuint(reservoir.DirectionWorld), reservoir.SuffixBounces));
-    StoreWord(pixel, RADIANCE_WORD, isSecond, uint32x4(asuint(reservoir.TailCoefficient), 0));
+    StoreWord(inputWords, outputWords, pixel, DIRECTION_WORD, isSecond, uint32x4(asuint(reservoir.DirectionWorld), reservoir.SuffixBounces));
+    StoreWord(inputWords, outputWords, pixel, RADIANCE_WORD, isSecond, uint32x4(asuint(reservoir.TailCoefficient), 0));
 }
 
 bool HasIdentity(in Reservoir source, in SceneContext scene, in RayLaunch launch)

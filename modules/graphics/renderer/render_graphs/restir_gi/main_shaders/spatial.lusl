@@ -1,31 +1,31 @@
+#include "graph_resources.luslh"
 #include "scene_shader.luslh"
 #include "graph_settings.luslh"
 #include "reservoir.luslh"
 
-// Pass 3 of 4 (scene compute), the paper's Algorithm 4: update the pixel's spatial reservoir (`spatial`,
-// GraphBuffer1) with temporal reservoirs (`temporal`, GraphBuffer0) of similar nearby pixels. This pass only reads
+// Pass 3 of 4 (scene compute), the paper's Algorithm 4: update the pixel's spatial reservoir (`spatial`) with temporal reservoirs (`temporal`) of similar nearby pixels. This pass only reads
 // the temporal reservoirs, which the previous pass finished, and writes only its own spatial record, so no
 // double-buffering is needed. The candidates are the pixel's previous spatial reservoir (line 2), its own temporal
 // reservoir, then neighbours chosen uniformly in a disk whose radius adapts as in section 5. Each neighbour's sample is
 // shifted with the Jacobian of Equation 11 and, for the unbiased variant, tested for visibility (lines 12-13); the
 // count Z (lines 16-19) then keeps only candidates whose visible points could have proposed the selected sample.
-float32x3 ResampleSpatial(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 ResampleSpatial(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ResampleSpatialResources resources)
 {
-    if (HasRecordCapacity(launch, RESERVOIR_RECORD_WORDS, RESERVOIR_RECORD_WORDS) == false)
+    if (HasRecordCapacity(resources.TemporalReservoirs.Words, resources.SpatialReservoirs.Words, launch, RESERVOIR_RECORD_WORDS, RESERVOIR_RECORD_WORDS) == false)
     {
         FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
         return float32x3(0);
     }
     uint32 pixel = GetRayLaunchPixelIndex(launch);
-    Reservoir temporal = LoadReservoir(FIRST_BUFFER, pixel);
+    Reservoir temporal = LoadReservoir(resources.TemporalReservoirs.Words, resources.SpatialReservoirs.Words, FIRST_BUFFER, pixel);
     Reservoir result = MakeEmptyReservoir(scene, launch);
     if (IsWrittenThisFrame(temporal, scene, launch, RESTIR_GI_TEMPORAL_MAX_M) == false)
     {
         FailFromStoredRecord(launch, temporal.SampleIndex, temporal.HasFailed, temporal.FailureReason, inout inoutQueries);
-        FinishReservoir(SECOND_BUFFER, launch, result, inoutQueries);
+        FinishReservoir(resources.TemporalReservoirs.Words, resources.SpatialReservoirs.Words, SECOND_BUFFER, launch, result, inoutQueries);
         return float32x3(0);
     }
-    Reservoir previous = LoadReservoir(SECOND_BUFFER, pixel);
+    Reservoir previous = LoadReservoir(resources.TemporalReservoirs.Words, resources.SpatialReservoirs.Words, SECOND_BUFFER, pixel);
     Receiver receiver = 0;
     TargetContext target = 0;
     if (TryTraceReceiver(scene, launch, inout inoutQueries, out receiver) == true &&
@@ -34,7 +34,7 @@ float32x3 ResampleSpatial(in SceneContext scene, in RayLaunch launch, inout RayQ
         if (AreSameReceiver(temporal, receiver) == false)
         {
             FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORED_RECORD);
-            FinishReservoir(SECOND_BUFFER, launch, result, inoutQueries);
+            FinishReservoir(resources.TemporalReservoirs.Words, resources.SpatialReservoirs.Words, SECOND_BUFFER, launch, result, inoutQueries);
             return float32x3(0);
         }
         result.ReceiverTriangleIndex = receiver.Hit.TriangleIndex;
@@ -101,7 +101,7 @@ float32x3 ResampleSpatial(in SceneContext scene, in RayLaunch launch, inout RayQ
                 continue;
             }
             uint32 neighborPixel = uint32(positionPixel.y) * launch.ExtentPixel.x + uint32(positionPixel.x);
-            Reservoir neighbor = LoadReservoir(FIRST_BUFFER, neighborPixel);
+            Reservoir neighbor = LoadReservoir(resources.TemporalReservoirs.Words, resources.SpatialReservoirs.Words, FIRST_BUFFER, neighborPixel);
             Receiver neighborReceiver =
                 LoadReceiver(scene, neighbor.ReceiverTriangleIndex, neighbor.ReceiverBarycentric);
             // Lines 6-8: the similarity test. A neighbour whose temporal pass failed is skipped, not propagated.
@@ -143,7 +143,7 @@ float32x3 ResampleSpatial(in SceneContext scene, in RayLaunch launch, inout RayQ
             {
                 if (selected == CANDIDATE_FIRST_NEIGHBOR + k)
                     continue;
-                Reservoir neighbor = LoadReservoir(FIRST_BUFFER, neighborPixels[k]);
+                Reservoir neighbor = LoadReservoir(resources.TemporalReservoirs.Words, resources.SpatialReservoirs.Words, FIRST_BUFFER, neighborPixels[k]);
                 Receiver neighborReceiver =
                     LoadReceiver(scene, neighbor.ReceiverTriangleIndex, neighbor.ReceiverBarycentric);
                 if (CanGenerateSample(scene, neighborReceiver, samplePoint, true, inout inoutQueries) == false)
@@ -153,6 +153,6 @@ float32x3 ResampleSpatial(in SceneContext scene, in RayLaunch launch, inout RayQ
         // Lines 20-21.
         FinalizeReservoir(scene, target, weightSum, normalizationCount, RESTIR_GI_SPATIAL_MAX_M, inout result, inout inoutQueries);
     }
-    FinishReservoir(SECOND_BUFFER, launch, result, inoutQueries);
+    FinishReservoir(resources.TemporalReservoirs.Words, resources.SpatialReservoirs.Words, SECOND_BUFFER, launch, result, inoutQueries);
     return float32x3(0);
 }

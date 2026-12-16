@@ -1,12 +1,13 @@
+#include "graph_resources.luslh"
 #include "scene_shader.luslh"
 #include "graph_settings.luslh"
 #include "hit_record.luslh"
 
 // Match ReSTIR DI's pixel-center ray. The installed Veach-Guibas template otherwise integrates a
 // jittered pixel footprint, which changes the visible area of the ceiling lights at this resolution.
-float32x3 TracePrimaryHit(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 TracePrimaryHit(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in TracePrimaryHitResources resources)
 {
-    if (HasPrimaryHitRecordCapacity(GraphBuffer0, launch) == false)
+    if (HasPrimaryHitRecordCapacity(resources.Hits.Words, launch) == false)
     {
         FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
         return float32x3(0);
@@ -25,6 +26,6 @@ float32x3 TracePrimaryHit(in SceneContext scene, in RayLaunch launch, inout RayQ
         record.Barycentric = hit.Barycentric;
         record.IsFrontFace = hit.IsFrontFace;
     }
-    StorePrimaryHitRecord(GraphBuffer0, launch, record);
+    StorePrimaryHitRecord(resources.Hits.Words, launch, record);
     return float32x3(0);
 }

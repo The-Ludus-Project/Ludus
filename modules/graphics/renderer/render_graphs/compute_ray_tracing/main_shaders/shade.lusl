@@ -1,3 +1,4 @@
+#include "graph_resources.luslh"
 #include "hit_record.luslh"
 
 // Pass 2 of 2 (scene compute): rebuild the recorded surface and estimate first-hit direct lighting.
@@ -54,10 +55,10 @@ float32x3 SampleDirectLighting(in SceneContext scene,
     return bsdfValue * light.IncidentCoefficient * (cosSurface / probability);
 }
 
-float32x3 ShadeRecordedHit(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 ShadeRecordedHit(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeRecordedHitResources resources)
 {
     SurfaceHit hit = void;
-    SceneQuery recordStatus = LoadPrimaryHitSurface(GraphBuffer0, scene, launch, inout inoutQueries, out hit);
+    SceneQuery recordStatus = LoadPrimaryHitSurface(resources.Hits.Words, scene, launch, inout inoutQueries, out hit);
     if (recordStatus == SceneQuery::Failure)
     {
         return float32x3(0.0);

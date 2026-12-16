@@ -7,33 +7,37 @@
 // APIs. GI owns solid-angle targets, inverse-proposal visibility and reconnection.
 static const uint PAIRWISE_GI_OUTPUT_WORDS = RESERVOIR_RECORD_WORDS + 1;
 
-bool HasGiPairwiseCapacity(RayLaunch launch)
+bool HasGiPairwiseCapacity(RWStructuredBuffer<uint4> inputWords,
+                           RWStructuredBuffer<uint4> outputWords,
+                           RayLaunch launch)
 {
-    return HasRecordCapacity(launch, RESERVOIR_RECORD_WORDS, PAIRWISE_GI_OUTPUT_WORDS);
+    return HasRecordCapacity(inputWords, outputWords, launch, RESERVOIR_RECORD_WORDS, PAIRWISE_GI_OUTPUT_WORDS);
 }
 uint GetGiPairwiseCellOffset(RayLaunch launch)
 {
     return launch.ExtentPixel.x * launch.ExtentPixel.y * RESERVOIR_RECORD_WORDS;
 }
-uint4 LoadGiPairwiseCell(RayLaunch launch, uint pixel)
+uint4 LoadGiPairwiseCell(RWStructuredBuffer<uint4> outputWords, RayLaunch launch, uint pixel)
 {
-    return GraphBuffer1[GetGiPairwiseCellOffset(launch) + pixel];
+    return outputWords[GetGiPairwiseCellOffset(launch) + pixel];
 }
-void StoreGiPairwiseCell(RayLaunch launch, uint pixel, uint4 value)
+void StoreGiPairwiseCell(RWStructuredBuffer<uint4> outputWords, RayLaunch launch, uint pixel, uint4 value)
 {
-    GraphBuffer1[GetGiPairwiseCellOffset(launch) + pixel] = value;
+    outputWords[GetGiPairwiseCellOffset(launch) + pixel] = value;
 }
 struct GiPairwiseCellReader : IPairwiseCellReader
 {
+    RWStructuredBuffer<uint4> Cells;
     uint Offset;
     float ReadPrefix(uint pixel)
     {
-        return asfloat(GraphBuffer1[Offset + pixel].x);
+        return asfloat(Cells[Offset + pixel].x);
     }
 };
-GiPairwiseCellReader MakeGiPairwiseCellReader(RayLaunch launch)
+GiPairwiseCellReader MakeGiPairwiseCellReader(RWStructuredBuffer<uint4> outputWords, RayLaunch launch)
 {
     GiPairwiseCellReader reader;
+    reader.Cells = outputWords;
     reader.Offset = GetGiPairwiseCellOffset(launch);
     return reader;
 }

@@ -1016,6 +1016,119 @@ in both directions, and the colored control's median reduction exceeded
 both black-coated layouts. This run leaves the shortcut's GPU speedup
 unresolved on this target.
 
+## Glass Chandelier in a Cornell box
+
+In the World tab choose **Import scene…** and open a file under
+`tests/scenes/specular_transport/GlassChandelier/`. Both versions ship with
+the checkout. Keep the PLY files and `room.pbrtinc` beside the entry files.
+
+| File | What to measure |
+| --- | --- |
+| `direct.pbrt` | Start here for direct lighting. Twelve exposed bulbs share one mesh. The gold frame occludes parts of it. |
+| `scene-v4.pbrt` | The same fixture with the original rough glass. Paths through glass add substantial variance. |
+
+The adapted [Glass Chandelier scene from Yaoyi Bai](https://github.com/VElysianP/mitsuba_scenes/tree/6665a094e38eb2ba46765ee7b0bde8e39ab728cd/glassChandelier_livingroom)
+uses the Cornell-box setup from the collection for [Zhu et al., *Neural Complex Luminaires*](https://doi.org/10.1145/3450626.3459798).
+The exposed-bulb version is a Ludus control. See `NOTES.txt` in that folder for
+source terms, the camera conversion and material approximations.
+
+Expect a red wall on the left, green on the right and a hanging fixture above
+the centre. One enabled mesh light covers 6,528 triangles. The opaque raster
+viewport shows dark glass. Use **Reference** with a 4:3 frame to see transmitted
+light. Keep exposure fixed and compare linear captures within each version.
+The analytic panel sampler in `SliceSamplingLuminaire` cannot target a mesh directly.
+
+To reproduce the Editor checks, set `B` to the native build directory.
+The test imports both versions in fresh projects, checks presentation and
+resize, and checks the walls and frame mean at 128 × 96, depth 8, seed 1.
+It writes viewport PNGs, reference PNGs and linear LUHDR files when given
+an output prefix. Set `LUDUS_CHANDELIER_LONG=1` for 1,024 samples per pixel
+instead of 64.
+
+```bash
+export QT_QPA_PLATFORM=offscreen
+LUDUS_CHANDELIER_OUTPUT="$B/cpu" "$B/apps/editor/ludus_editor_tests" '[.glass-chandelier]'
+LUDUS_CHANDELIER_OUTPUT="$B/gpu" LUDUS_CHANDELIER_GPU=1 "$B/apps/editor/ludus_editor_tests" '[.glass-chandelier]'
+```
+
+### Chandelier capture checks
+
+On 15 December 2026, a clean Apple M5 build at `a8965e618` produced these
+full-frame linear RGB means. Each row uses the same imported view. The test
+also checks for red and green light on the respective walls so a bright
+fixture in a dark room cannot pass by itself.
+
+| Variant | CPU, 64 spp | Metal, 64 spp | Metal, 1,024 spp | Mitsuba, 1,024 spp |
+| --- | --- | --- | --- | --- |
+| Direct | 0.6685, 0.5683, 0.4432 | 0.6682, 0.5680, 0.4430 | 0.6451, 0.5511, 0.4297 | 0.6123, 0.5288, 0.4113 |
+| Glass | 0.2983, 0.2608, 0.2092 | 0.2983, 0.2608, 0.2092 | 0.3056, 0.2649, 0.2134 | 0.3264, 0.2887, 0.2338 |
+
+The independent check used Mitsuba 3.9.1 scalar RGB path tracing, depth 8,
+128 × 96, a box filter, the source camera and original serialized and OBJ
+meshes with the same RGB wall approximations. The control omitted the
+glass in both renderers. Mitsuba used its Au conductor and default rough
+distributions. Ludus used RGB gold and GGX. Channel means at 1,024 spp
+differ by up to 8.8% relative to Mitsuba. The glass image remains noisy.
+Use these results to check scene setup. A sampling benchmark needs a
+converged target with matching materials.
+
+## Import Rough Flower and the double-refractive slab
+
+In **World → Import scene…**, select a file below under
+`tests/scenes/specular_transport/`. Both scenes include the meshes and textures
+needed for offline import from a fresh checkout. Keep each scene’s
+companion files together. Use the imported camera and Reference Capture
+with a black environment. Raster preview uses an opaque approximation.
+
+| File | What to measure | Linear scale correction |
+| --- | --- | --- |
+| `PureLight-Flower/scene-v4.pbrt` | The [PureLight](https://github.com/pedrovfigueiredo/purelight) filament through nested shells and petals | ×64 |
+| `PureLight-Flower/with-receivers.pbrt` | Illumination on an added matte floor and wall | ×64 |
+| `SMS-Figure18/scene-v4.pbrt` | [SMS Figure 18](https://github.com/tizian/specular-manifold-sampling) floor caustic through two glass interfaces | ×16 |
+
+The fixed scale fits each emitter under the 10,000-nit limit. Apply it only
+when undoing that reduction. The scene folders include source credits
+and conversion details in `NOTES.txt`. The Flower uses single-scattering
+GGX with the six source roughness values and omits interface tint. Five of
+those interfaces leave their distribution unspecified in the source.
+The mesh fixture needs a transport integrator. The analytic panel graph
+cannot sample it directly. Compare methods with identical converted inputs,
+depth and filtering. The SMS paper's path filter is separate from its scene.
+
+To verify the checked-in files and all five imports offline, use Python 3.10+
+and a built `ludus-cook`. The optional second command recreates the assets from
+pinned upstream sources in a new output directory and checks their SHA-256
+digests. Omit `--download` to reuse a populated cache offline.
+
+```bash
+python3 tests/scenes/specular_transport/prepare.py --cook /path/to/ludus-cook
+python3 tests/scenes/specular_transport/prepare.py --download --cache out/scene-cache --output out/scenes
+```
+
+### Check the Flower viewport and filament path
+
+Run the opt-in Editor test from the repository root with a GPU-backed build.
+Set `B` to your build directory. The output prefix is optional.
+
+```bash
+export QT_QPA_PLATFORM=offscreen
+LUDUS_FLOWER_OUTPUT="$B/flower-cpu" "$B/apps/editor/ludus_editor_tests" '[.purelight-flower]'
+LUDUS_FLOWER_OUTPUT="$B/flower-gpu" LUDUS_FLOWER_GPU=1 "$B/apps/editor/ludus_editor_tests" '[.purelight-flower]'
+```
+
+The test imports the bundled files into a fresh project, waits for a project
+frame, checks the viewport response to Work Light and exposure, restores both
+settings and resizes the view. Inspect `-inspection.png` for the petals.
+The opaque raster pass can hide the enclosed filament in `-viewport.png`.
+The inspection light never enters the reference capture.
+
+The linear `.luhdr` capture uses the imported camera at 64 × 64, 64 samples
+per pixel and depth 64. Seed 118453 was selected to exercise a rare filament
+path at zero-based pixel (31, 33). Check that pixel for indirect radiance.
+Do not use this seed to estimate brightness or compare sampling efficiency.
+A separate seed 1 run at 32,768 samples per pixel returned zero throughout.
+A converged image for the converted scene remains unavailable.
+
 ## SMS Figure 17 rough reflector
 
 `tools/sms-benchmark` reproduces Figure 17 of Tizian Zeltner, Iliyan Georgiev and
@@ -2239,10 +2352,10 @@ with tests, the pinned Slang compiler and SPIR-V validator, run
 
 ```bash
 build=out/build/linux-clang-development
-cmake --build "$build" --target ludus_transparency_trial
+cmake --build "$build" --target ludus_transparency_trial_tests
 python3 scripts/python/test_benchmark_transparency.py
 python3 scripts/python/benchmark_transparency.py \
-  "$build/modules/graphics/renderer/ludus_transparency_trial" out/transparency.json
+  "$build/modules/graphics/renderer/ludus_transparency_trial_tests" out/transparency.json
 ```
 
 The driver requires a physical adapter with [R12b fragment storage](fullscreen-rendering.md#raster-stage-storage-buffers-and-textures-r12b),

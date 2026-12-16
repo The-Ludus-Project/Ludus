@@ -7,6 +7,7 @@
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/graphics/renderer/render_graph_activation.hpp>
 #include <ludus/graphics/renderer/render_graph_capture.hpp>
+#include <ludus/graphics/renderer/scene_shader.hpp>
 #include <ludus/graphics/renderer/tone_mapping.hpp>
 #include <ludus/graphics/renderer/world_feature.hpp>
 #include <ludus/graphics/rhi/device.h>
@@ -42,9 +43,10 @@ enum class RenderGraphPreviewWork : foundation::uint8
 /// Name of an RHI raster status as diagnostics show it, for example "CapacityExceeded".
 [[nodiscard]] QString DescribeRasterStatus(graphics::rhi::RasterStatus status);
 /// Describe a rejected extraction, including measured memory admission and preservation of the last frame.
-[[nodiscard]] QString
-DescribeRenderGraphExtractionFailure(graphics::rhi::RasterStatus status,
-                                     const graphics::renderer::SceneShaderDiagnostics& diagnostics);
+[[nodiscard]] QString DescribeRenderGraphExtractionFailure(
+    graphics::rhi::RasterStatus status,
+    const graphics::renderer::SceneShaderDiagnostics& diagnostics,
+    foundation::BorrowedView<const graphics::renderer::SceneShaderMaterial> materials = {});
 /// Name the World input a graph rejected and the repair, for example a camera with an infinite far plane. Coverage
 /// counts and the per-draw value overflow come from report. sourceName names report.UniformSetSourceId's World
 /// object; when empty the message names the source number instead. Empty for RenderGraphSceneRejection::None.

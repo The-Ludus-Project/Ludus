@@ -38,6 +38,8 @@ bool ExerciseInstalledStringDictionary() noexcept;
 bool ExerciseInstalledFoliagePages() noexcept;
 bool ExerciseInstalledWeather() noexcept;
 bool ExerciseInstalledTerrainReadback() noexcept;
+bool ExerciseInstalledWorldBudget() noexcept;
+bool ExerciseInstalledBiome() noexcept;
 bool ExerciseInstalledParsing() noexcept;
 bool ExerciseInstalledConfiguration() noexcept;
 bool ExerciseInstalledReflection() noexcept;
@@ -220,6 +222,10 @@ int PolicyWithoutNdebug();
 constexpr int WEATHER_FAILURE = 111;
 /// Exit code when the installed terrain targets do not cook or read back the Editor's pinned terrain revision.
 constexpr int TERRAIN_READBACK_FAILURE = 112;
+/// Exit code when the installed landscape budget does not admit the resident workload or name its reduction.
+constexpr int WORLD_BUDGET_FAILURE = 117;
+/// Exit code when the installed biome targets do not validate, write or read back a definition and palette.
+constexpr int BIOME_FAILURE = 118;
 
 constexpr bool PrimitiveContract(ludus::foundation::usize increment = 1) noexcept
 {
@@ -362,6 +368,14 @@ int main()
     if (ExerciseInstalledTerrainReadback() == false)
     {
         return TERRAIN_READBACK_FAILURE;
+    }
+    if (ExerciseInstalledWorldBudget() == false)
+    {
+        return WORLD_BUDGET_FAILURE;
+    }
+    if (ExerciseInstalledBiome() == false)
+    {
+        return BIOME_FAILURE;
     }
     if (PrimitiveContract() == false)
     {

@@ -591,6 +591,13 @@ conductor's complex index. Every field keeps the shared bounds of
 `IsMaterialScatteringValid`. See the
 [coated conductor layer](renderer-systems.md#coated-conductor-layer).
 
+LUSCN v20 appends one little-endian binary32 tile width in metres to every
+material after any program or spectrum. World assembly selects v20 only
+when a slot requests [cliff projection](../modules/graphics/terrain.md#trial-cliff-projection-on-scene-meshes).
+Zero keeps mesh UVs, including for other slots sharing the source material.
+The decoder rejects negative or nonfinite widths, positive widths without
+a finite reciprocal and incompatible materials. Earlier versions imply zero.
+
 LUSCN v19 adds a measured complex index spectrum to rough conductor lobes
 (`MaterialModel::Conductor` and `DiffuseConductorMix`, issue #2955). A 4-byte
 little-endian `ConductorSpectrumRecord` follows each such material's v7 extension,

@@ -136,11 +136,13 @@ constexpr uint32 HDR_RESAMPLED_LIGHT_FLAG = 128;
 constexpr uint32 HDR_OPTICAL_FLAG = 256;
 /// LUHDR01 flags bit identifying a capture through a bounded absorbing and single-scattering medium.
 constexpr uint32 HDR_MEDIUM_FLAG = 512;
-/// Medium absorption RGB (three float32), boundary triangle count (uint32) and scattering RGB (three float32) in
-/// the LUHDR01 header. Files written before single scattering hold zeros at the scattering offset.
+/// Medium absorption RGB (three float32), boundary triangle count (uint32), scattering RGB (three float32) and phase
+/// model (uint32: 0 isotropic, 1 Rayleigh) in the LUHDR01 header. Files written before single scattering hold zeros
+/// at the scattering offset, and files written before the phase models zero at the phase offset.
 constexpr usize HDR_MEDIUM_ABSORPTION_OFFSET = 184;
 constexpr usize HDR_MEDIUM_TRIANGLES_OFFSET = 196;
 constexpr usize HDR_MEDIUM_SCATTERING_OFFSET = 200;
+constexpr usize HDR_MEDIUM_PHASE_OFFSET = 212;
 /// LUHDR01 flags bit identifying ReferenceMaterialProfile::MultipleScatteringGgx.
 constexpr uint32 HDR_MULTIPLE_SCATTERING_FLAG = 1024;
 /// LUHDR01 flags bit identifying ReferenceOpticalConnection::UtdEdgeDiffraction; always set with HDR_OPTICAL_FLAG.
@@ -281,7 +283,10 @@ Status PrepareReferenceCompute(ReferenceJob& inoutJob, usize cpuRemaining, usize
             return Status::OutOfMemory;
         }
         data[first] = {medium.AbsorptionPerWorld.X, medium.AbsorptionPerWorld.Y, medium.AbsorptionPerWorld.Z, 0};
-        data[first + 1] = {medium.ScatteringPerWorld.X, medium.ScatteringPerWorld.Y, medium.ScatteringPerWorld.Z, 0};
+        data[first + 1] = {medium.ScatteringPerWorld.X,
+                           medium.ScatteringPerWorld.Y,
+                           medium.ScatteringPerWorld.Z,
+                           static_cast<float32>(static_cast<uint32>(medium.Phase))};
         for (usize corner = 0; corner < medium.CornersWorld.GetSize(); ++corner)
         {
             const math::Vector3 cornerWorld = medium.CornersWorld[corner];
@@ -701,19 +706,26 @@ void PutFloat(uint8* output, float32 value) noexcept
     std::memcpy(&bits, &value, sizeof(bits));
     Put32(output, bits);
 }
-/// Largest fingerprint bytes of a medium with `corners` boundary corners: count, absorption, scattering and corners;
-/// zero for vacuum.
+/// Largest fingerprint bytes of a medium with `corners` boundary corners: count, absorption, scattering, phase and
+/// corners; zero for vacuum.
 constexpr usize GetMediumFingerprintBoundBytes(usize corners) noexcept
 {
-    return corners == 0 ? 0 : sizeof(uint32) + (corners + 2) * FINGERPRINT_VECTOR_BYTES;
+    return corners == 0 ? 0 : 2 * sizeof(uint32) + (corners + 2) * FINGERPRINT_VECTOR_BYTES;
 }
-/// Fingerprint bytes of `medium`: count, absorption, the scattering of a scattering medium, and corners; zero for
-/// vacuum.
+/// Whether `medium`'s fingerprint names its phase: a scattering medium whose phase is not the isotropic default.
+bool HasMediumPhaseFingerprint(const internal::ReferenceMediumData& medium) noexcept
+{
+    return internal::IsReferenceMediumScattering(medium) == true &&
+           medium.Phase != internal::WavePhaseModel::Depolarizing;
+}
+/// Fingerprint bytes of `medium`: count, absorption, the scattering of a scattering medium, a non-default phase, and
+/// corners; zero for vacuum.
 usize GetMediumFingerprintBytes(const internal::ReferenceMediumData& medium) noexcept
 {
     const usize corners = medium.CornersWorld.GetSize();
     const usize coefficients = internal::IsReferenceMediumScattering(medium) == true ? 2 : 1;
-    return corners == 0 ? 0 : sizeof(uint32) + (corners + coefficients) * FINGERPRINT_VECTOR_BYTES;
+    const usize phase = HasMediumPhaseFingerprint(medium) == true ? sizeof(uint32) : 0;
+    return corners == 0 ? 0 : sizeof(uint32) + phase + (corners + coefficients) * FINGERPRINT_VECTOR_BYTES;
 }
 constexpr usize GetReferenceSkyFingerprintBytes(const internal::ReferenceSky& sky) noexcept
 {
@@ -973,6 +985,10 @@ bool ReferenceFingerprint(ReferenceJob& inoutJob, usize budget, SceneShaderDiagn
         {
             vector(inoutJob.Medium.ScatteringPerWorld);
         }
+        if (HasMediumPhaseFingerprint(inoutJob.Medium) == true)
+        {
+            word(static_cast<uint32>(inoutJob.Medium.Phase));
+        }
         for (const math::Vector3 corner : inoutJob.Medium.CornersWorld)
         {
             vector(corner);
@@ -1054,7 +1070,7 @@ usize Renderer::State::RemainingReferenceRayBytes(Status& status) noexcept
     return budget - stats.ResidentBytes - stats.BuildScratchBytes - query;
 }
 Status Renderer::State::PrepareReferenceMesh(const MeshDescription& input,
-                                             const struct Vertex* vertices,
+                                             const internal::Vertex* vertices,
                                              core::UniquePtr<internal::ReferenceMeshData>& output) noexcept
 {
     for (usize i = 0; i < input.VertexCount; ++i)
@@ -1441,10 +1457,18 @@ Status Renderer::State::BuildReferenceJob(usize snapshotSlot,
     {
         return Status::Unsupported;
     }
-    // Native queries, the GPU preview and wave connections have no medium transport; there is no fallback.
+    // Native queries and the GPU preview have no medium transport, and optical captures have it only for monochromatic
+    // camera subpaths with classical light sampling through the angular-spectrum operator, whose connections the
+    // medium attenuates along their straight segment (renderer-systems.md, "Polarized medium scattering in optical
+    // captures"). There is no fallback.
+    const bool isOpticalMediumSupported =
+        description.OpticalConnection == ReferenceOpticalConnection::AngularSpectrum &&
+        description.OpticalSpectrum == ReferenceOpticalSpectrum::Monochromatic &&
+        description.OpticalPathSampling == ReferenceOpticalPathSampling::CameraSubpaths &&
+        description.OpticalLightSampling == ReferenceOpticalLightSampling::Classical;
     if (description.MediumOrNull != nullptr &&
         (gpuSetup == true || Reference->Options.Traversal == ReferenceTraversal::NativeQueries ||
-         description.OpticalWavelengthWorld > 0))
+         (description.OpticalWavelengthWorld > 0 && isOpticalMediumSupported == false)))
     {
         return Status::Unsupported;
     }
@@ -1546,7 +1570,15 @@ Status Renderer::State::BuildReferenceJob(usize snapshotSlot,
                 alphaScalars += uint64(texture.Width) * texture.Height;
             }
         }
-        if (material.Reference->Bsdf.Scattering.Model != content::scene_format::MaterialModel::MetallicRoughness)
+        const content::scene_format::MaterialScattering& scattering = material.Reference->Bsdf.Scattering;
+        // Wave relay and Mueller propagation assume a smooth deterministic interface.
+        if (gpuSetup == false && description.OpticalWavelengthWorld > 0 &&
+            scattering.Model == content::scene_format::MaterialModel::Dielectric &&
+            scattering.AlphaU >= content::scene_format::LUDUS_SMOOTH_INTERFACE_ALPHA)
+        {
+            return Status::Unsupported;
+        }
+        if (scattering.Model != content::scene_format::MaterialModel::MetallicRoughness)
         {
             ++typedMaterials;
         }
@@ -2728,6 +2760,7 @@ Renderer::EncodeReferenceHdr(ReferenceCapture handle, uint8* output, usize capac
         PutFloat(output + HDR_MEDIUM_SCATTERING_OFFSET, job.Medium.ScatteringPerWorld.X);
         PutFloat(output + HDR_MEDIUM_SCATTERING_OFFSET + sizeof(float32), job.Medium.ScatteringPerWorld.Y);
         PutFloat(output + HDR_MEDIUM_SCATTERING_OFFSET + 2 * sizeof(float32), job.Medium.ScatteringPerWorld.Z);
+        Put32(output + HDR_MEDIUM_PHASE_OFFSET, static_cast<uint32>(job.Medium.Phase));
     }
     for (usize i = 0; i < job.Pixels.GetSize(); ++i)
     {

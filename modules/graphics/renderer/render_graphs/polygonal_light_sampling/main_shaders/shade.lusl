@@ -1,3 +1,4 @@
+#include "graph_resources.luslh"
 #include "scene_shader.luslh"
 #include "graph_settings.luslh"
 #include "hit_record.luslh"
@@ -41,7 +42,7 @@ struct ShadingPoint
 /// Rebuild this pixel's recorded surface, after tracing and recording it when isPrimary. Returns false when the pixel
 /// needs no light: a primary miss (outRadiance is the environment) or a failure (queries.HasFailed is set, outRadiance
 /// is 0). On success outRadiance is the surface's emission.
-[noinline] bool TryLoadShadingPoint(in SceneContext scene,
+[noinline] bool TryLoadShadingPoint(in RWStructuredBuffer<uint32x4> inputWords, in SceneContext scene,
                                     in RayLaunch launch,
                                     in bool isPrimary,
                                     inout RayQueryContext inoutQueries,
@@ -52,11 +53,11 @@ struct ShadingPoint
     outRadiance = float32x3(0);
     // A failed primary query is recorded too, so every comparison pass shows the error color for this sample.
     if (isPrimary == true &&
-        TraceAndStorePrimaryHit(GraphBuffer0, scene, launch, inout inoutQueries, PRIMARY_RANDOM_DIMENSION_FIRST) ==
+        TraceAndStorePrimaryHit(inputWords, scene, launch, inout inoutQueries, PRIMARY_RANDOM_DIMENSION_FIRST) ==
         SceneQuery::Failure)
         return false;
     // The first pass traced this exact ray: same launch, camera and stored jitter.
-    SceneQuery recordStatus = LoadPrimaryHitSurface(GraphBuffer0, scene, launch, inout inoutQueries, out outPoint.Hit);
+    SceneQuery recordStatus = LoadPrimaryHitSurface(inputWords, scene, launch, inout inoutQueries, out outPoint.Hit);
     if (recordStatus == SceneQuery::Failure)
         return false;
     if (recordStatus == SceneQuery::Miss)
@@ -262,13 +263,13 @@ float32x3 SampleNonMeshLight(in SceneContext scene,
 
 /// Emission plus the estimator's lighting; a nonfinite or negative estimate is a shader failure. Each pass works on a
 /// copy of queries and writes it back, as the other templates' passes do.
-float32x3 ShadeEstimator(in SceneContext scene, in RayLaunch launch, in uint32 estimator, inout RayQueryContext inoutQueries)
+float32x3 ShadeEstimator(in RWStructuredBuffer<uint32x4> inputWords, in SceneContext scene, in RayLaunch launch, in uint32 estimator, inout RayQueryContext inoutQueries)
 {
     RayQueryContext passQueries = inoutQueries;
     ShadingPoint shadingPoint = 0;
     float32x3 radiance = float32x3(0.0);
     bool isPrimary = estimator == CLAMPED_OPTIMAL_MIS_ESTIMATOR;
-    if (TryLoadShadingPoint(scene, launch, isPrimary, inout passQueries, out shadingPoint, out radiance) == true)
+    if (TryLoadShadingPoint(inputWords, scene, launch, isPrimary, inout passQueries, out shadingPoint, out radiance) == true)
     {
         radiance += shadingPoint.Throughput * ShadeSceneLights(scene, launch, shadingPoint, estimator, inout passQueries);
         if (IsFiniteBits(radiance) == false || any(radiance < float32x3(0.0)) == true)
@@ -281,22 +282,22 @@ float32x3 ShadeEstimator(in SceneContext scene, in RayLaunch launch, in uint32 e
     return radiance;
 }
 
-float32x3 ShadeClampedOptimalMis(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 ShadeClampedOptimalMis(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeClampedOptimalMisResources resources)
 {
-    return ShadeEstimator(scene, launch, CLAMPED_OPTIMAL_MIS_ESTIMATOR, inout inoutQueries);
+    return ShadeEstimator(resources.Hits.Words, scene, launch, CLAMPED_OPTIMAL_MIS_ESTIMATOR, inout inoutQueries);
 }
 
-float32x3 ShadeBalanceHeuristic(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 ShadeBalanceHeuristic(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeBalanceHeuristicResources resources)
 {
-    return ShadeEstimator(scene, launch, BALANCE_HEURISTIC_ESTIMATOR, inout inoutQueries);
+    return ShadeEstimator(resources.Hits.Words, scene, launch, BALANCE_HEURISTIC_ESTIMATOR, inout inoutQueries);
 }
 
-float32x3 ShadeProjectedSolidAngle(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 ShadeProjectedSolidAngle(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeProjectedSolidAngleResources resources)
 {
-    return ShadeEstimator(scene, launch, PROJECTED_SOLID_ANGLE_ESTIMATOR, inout inoutQueries);
+    return ShadeEstimator(resources.Hits.Words, scene, launch, PROJECTED_SOLID_ANGLE_ESTIMATOR, inout inoutQueries);
 }
 
-float32x3 ShadeLtc(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 ShadeLtc(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeLtcResources resources)
 {
-    return ShadeEstimator(scene, launch, LTC_ESTIMATOR, inout inoutQueries);
+    return ShadeEstimator(resources.Hits.Words, scene, launch, LTC_ESTIMATOR, inout inoutQueries);
 }

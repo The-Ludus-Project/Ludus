@@ -12,17 +12,20 @@ enum FgRadianceComponent : uint
 // Raw linear radiance: current emission/direct lighting, the resampled final gather
 // and the separately resampled backprojected caustics. Accumulate and ToneMap are
 // ordinary editable graph nodes; no denoiser is used to establish correctness.
-float3 ShadeGuidedFg(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+float3
+ShadeGuidedFg(SceneContext scene, RayLaunch launch, inout RayQueryContext queries, ShadeGuidedFgResources resources)
 {
-    if (HasFgCausticCapacity(launch) == false)
+    if (HasFgCausticCapacity(resources.CausticHistory.Words, launch) == false)
     {
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_STORAGE_CAPACITY);
         return float3(0);
     }
-    FgPathReservoir reservoir = LoadFgPath(false, GetFgPixel(launch));
+    FgPathReservoir reservoir =
+        LoadFgPath(resources.SpatialPaths.Words, resources.CausticHistory.Words, false, GetFgPixel(launch));
     if (IsCurrentFgPath(reservoir, scene, launch, queries) == false)
         return float3(0);
-    FgCausticReservoir caustic = LoadFgCaustic(launch, false);
+    FgCausticReservoir caustic =
+        LoadFgCaustic(resources.SpatialPaths.Words, resources.CausticHistory.Words, launch, false);
     if (caustic.Version != FG_VERSION)
     {
         FailSceneQuery(queries, caustic.Confidence);

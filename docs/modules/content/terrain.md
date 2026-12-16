@@ -291,6 +291,227 @@ pages:
 Both layouts meet this bound. The cubic layout's crease at lattice edges is in
 the source heights, so the decoded pages keep it.
 
+## Import Earth terrain in the native Editor
+
+In a default World choose **Add Terrain → Import → Import Earth terrain…**.
+Check the latitude and longitude, initially taken from the World's Earth
+observer. Choose **Download and preview** to request the area. Check the
+preview and apply the edit to keep it. Cancel leaves the previous draft in
+place. Opening a World makes no terrain download.
+
+The native Editor uses managed Python and the public
+[Copernicus GLO-30 archive](https://registry.opendata.aws/copernicus-dem/).
+The host receives your IP address and requests for a degree tile and nearby
+blocks, which can reveal the approximate location. A request reads up to
+21 MiB over HTTPS with a 45 second deadline. No account or API key is needed.
+A missing tile, an unsupported file layout, or a crop crossing a degree
+boundary stops the import. Move the centre or use **Choose Height Source…**
+with a local grayscale PNG or sampled JSON file. Use the regional workflow
+below for detailed bare-earth surveys.
+
+The 33 × 33 preview covers approximately 1,024 m per side. East is +X and
+north is −Z. A local tangent-plane approximation and bilinear interpolation
+place surface samples 32 m apart. Trees and buildings can affect heights.
+The World scales all axes by eight, so each 4 m local interval spans 32 m
+in the scene. The centre becomes Y = 0. The embedded `copernicus` record
+stores its coordinates, EGM2008 elevation, tile name, SHA-256 of the header
+and compressed blocks in read order, credit and terms. Save the World to
+reuse the samples offline. When distributing the derived terrain, copy the
+credit from the Import panel and follow the
+[Copernicus licence and disclaimer](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM).
+
+## Import a regional elevation survey
+
+The optional native host tool in `tools/terrain-import` takes a fine digital
+terrain model (DTM) and a coarser surrounding survey. It writes two ordinary
+terrain revisions because version 1 has one sample spacing per revision. It
+also exports a static GLB of the joined surface for **World → Import scene…**.
+The tool leaves the editor's embedded heightmap limits unchanged.
+
+Use a configured native build and a private Python environment. These commands
+use the macOS Development preset and Python 3.12. The runtime and SDK do not
+depend on Rasterio.
+
+```sh
+cmake --build --preset macos-clang-development --target ludus_terrain_import
+export LUDUS_TERRAIN_IMPORT="$PWD/out/build/macos-clang-development/tools/terrain-import/ludus_terrain_import"
+python3 -m venv out/import-venv
+out/import-venv/bin/python -m pip install rasterio==1.5.2 numpy==2.5.5
+out/import-venv/bin/python -O tools/terrain-import/test_import_dtm.py -v
+out/import-venv/bin/python tools/terrain-import/import_dtm.py recipe.json "$LUDUS_TERRAIN_IMPORT" out/region
+```
+
+Give each crop its source, licence and attribution. Confirm redistribution rights
+before packaging. Use local files with embedded georeferencing and NoData masks.
+The following example assumes two surveys that share a vertical datum. Paths
+are relative to `recipe.json`. Replace the example credits with the actual terms.
+
+```json
+{
+  "version": 1,
+  "datumOffsetMetres": 1500,
+  "fine": {
+    "path": "summit.tif",
+    "source": "Survey collection and crop identifier",
+    "licence": "Terms for the summit crop",
+    "attribution": "Summit survey provider and version"
+  },
+  "surroundings": {
+    "path": "valley.tif",
+    "source": "Surrounding survey identifier",
+    "licence": "Terms for the surrounding crop",
+    "attribution": "Regional survey provider and version"
+  }
+}
+```
+
+- Use single-band, unscaled Float32 GeoTIFFs with north-up square pixels in
+  projected metres. Each file may occupy up to 128 MiB. Use odd square sides,
+  small blocks and 0.5–1 m fine spacing. The host bounds comparison arrays
+  to 1,201 samples per side and the surrounding mesh to 1,801 samples per
+  side at 10–90 m. The importer rejects holes and nonfinite
+  samples. For a 600 m area use 601 samples at 1 m or 1,201 at 0.5 m.
+  For an 18 km surrounding use 1,801 at 10 m or 601 at 30 m. The comparison
+  needs 10 m knots on fine-grid samples, including both ends. A page edge
+  contains the greatest common divisor of the cell count and 100. The usual
+  [revision limits](#limits-and-status) apply.
+- The fine grid defines the centre and CRS. Only the surrounding field can be
+  reprojected and bilinearly sampled during import. Record prior conversions in
+  each input's optional `preparation` string. Verify vertical alignment upstream.
+  The shared offset translates Y into local metres. It cannot convert datums.
+- Choose a new destination. The command stages both revisions, decodes every
+  cooked page and publishes the directory after mesh and comparison export.
+  It prints page counts, cooked bytes and wall times for each native cook and
+  readback including worker startup. The manifest and page pack live in
+  `fine/` and `surroundings/`. `terrain.source.json` records input hashes,
+  coordinates, spacing, credits, alignment and the transition perimeter.
+- The GLB origin is the fine grid's centre at the supplied vertical offset.
+  X points east, Z south and Y up. The surface keeps every fine sample and
+  removes coarse triangles inside the first coarse ring outside the fine square.
+  Four strips join existing vertex indices on those rings, sharing positions
+  and shading normals. The regression checks winding, edge incidence and area.
+  The full coarse revision still overlaps the fine one. Do not draw both
+  revisions uncut or query the coarse surface under the fine patch.
+- Keep `LICENSE.txt` alongside `region.glb` for the scene importer's licence
+  collection. The GLB contains the same credits. The source descriptor is a
+  companion file. Automatic binding to editable World terrain, runtime collision
+  across the strip, packaged credits and interactive Editor and native Run
+  qualification remain open in [#3068](https://github.com/The-Ludus-Project/Ludus/issues/3068).
+
+### Inspect and treat steep cliffs
+
+Use **Analyze terrain mesh…** on a selected World entity to inspect the source
+mesh. See [terrain editing](../../architecture/terrain.md) for the map legend and
+the undoable **Relax steep slopes** brush for editable height grids.
+
+The standard indexed raster upload checks meshes with supplied normals when
+every face and normal points into the positive local Y hemisphere. Where a
+corner normal faces into its triangle, the renderer gives that corner a private
+vertex with the geometric face normal and drops its stale tangent. Other
+corners keep their shading. This geometric test can also match other upward
+sheets. Mixed winding, degenerate faces, meshes without source normals,
+visibility geometry and reference transport keep their existing paths. The
+repair leaves the source mesh, positions, texture coordinates and collision
+unchanged. A deep crease can still cast a shadow.
+
+The regional importer accepts two independent, optional recipe fields.
+
+- Set `cliffEdgeRiseMetres` to a positive value such as `4` to bisect steep
+  edges in the fine GLB interior. Both endpoints must be inside the perimeter,
+  and rise must exceed both the threshold and horizontal run. Each incident
+  face shares the midpoint. Survey vertices, the perimeter, transition strip
+  and cooked grids stay fixed. Inspect `transition.addedTriangles` in
+  `terrain.source.json`. A smaller threshold can increase the count of thin
+  triangles. Subdivision preserves the surface and adds no survey detail.
+  Increase the threshold if the export exceeds eight passes or one million
+  additional triangles.
+- Supply `cliffTexture` to bake a repeating local RGB texture onto steep slopes
+  in the fine patch. For example, add the following object alongside `fine`
+  and replace the example credits with the actual terms.
+
+```json
+{
+  "cliffTexture": {
+    "path": "rock.png",
+    "repeatMetres": 4,
+    "source": "Rock texture identifier",
+    "licence": "Redistribution terms",
+    "attribution": "Texture creator"
+  }
+}
+```
+
+Use a square 8-bit RGB PNG, 2–1024 pixels per side, up to 8 MiB, under the
+recipe folder. The repeat distance ranges from 0.1 to 100 m. The bake samples
+three local projections in linear colour and weights them by the fourth power
+of each normal component. Colour fades to white on gentler surfaces and at
+the patch border. The GLB embeds a base-colour atlas and duplicates render
+vertices for UV seams. The budget allows 65,535 affected triangles with
+16 × 16 texels each, including gutters. Large triangles can undersample
+fine detail. Inspect the result at the intended camera distance. This export
+does not supply a normal map or change existing GLB materials.
+
+### Evaluate detail below 10 m
+
+`comparison.json` reports height RMSE, maximum absolute error and the 10th,
+50th and 90th slope percentiles. Compare `survey.png`, `baseline.png` and
+`candidate.png` under the same orthographic overhead view and north-west light.
+The baseline interpolates a 10 m subsample of the fine survey. The candidate
+adds two crossed waves with slope weighting, bounded by 0.25 m and fading to
+zero at survey knots. It never enters the cooked pages.
+
+A 600 m Corvara control at 0.5 m in EPSG:25832 (centre 720025 E, 5159585 N)
+used the [South Tyrol DTM](https://geonetwork1.civis.bz.it/geonetwork/srv/api/records/p_bz:Elevation:DigitalTerrainModel-0.5m)
+from Provincia Autonoma di Bolzano – Alto Adige (CC0 1.0). Its 18 km
+surroundings used [TINITALY 1.1](https://doi.org/10.13127/tinitaly/1.1),
+Tarquini, Isola, Favalli, Battistini and Dotta, INGV (2023), CC BY 4.0,
+cropped at 10 m and reprojected from EPSG:32632. The two revisions took 144
+and 324 pages, respectively, or 6,131,648 and 13,796,048 bytes.
+
+| Corvara surface | Height RMSE (m) | Slope P10 / P50 / P90 (degrees) |
+| --- | ---: | --- |
+| Survey | 0 | 1.72 / 6.94 / 24.96 |
+| Interpolated | 0.35752 | 1.56 / 6.63 / 20.82 |
+| Added waves | 0.35779 | 1.54 / 6.63 / 20.93 |
+
+Defer the wave method. The small gain in upper slope percentile left the
+terrain smoother than the survey and increased height error.
+
+### Reproduce the reprojected Lagazuoi control
+
+The [MASE geoportal](https://sim.mase.gov.it/pst/) offers **DTM 1x1**,
+*Area Dolomitica*, contract 145. This control used features 8903, 8904,
+9264 and 9265. The tiles are Float32 on a 0.00001° EPSG:4326 lattice. The
+1 m projected grid below is a resampled control. Use the Corvara case above
+to test native fine spacing.
+
+1. Obtain the four `areadolomitica_145_D465{2,3}12{00,01}_0101_DTM.tiff`
+   tiles from MASE. Check that the archive's dataset identifier matches the
+   [national catalogue entry](https://www.dati.gov.it/node/view-dataset/dataset?id=1fcd2d08-995d-44c4-8392-5593f1bea895).
+   The archive lacked an XML metadata file. Verify the terms for your copy
+   before distribution and credit the Ministero dell'Ambiente e della
+   Sicurezza Energetica and the changes you made.
+2. Open the tiles with Rasterio and call `rasterio.merge.merge(tiles, nodata=-9999)`.
+   Pass band 0 of the returned array and its transform to
+   `rasterio.warp.reproject`. Use `src_crs="EPSG:4326"`,
+   `dst_crs="EPSG:32632"`, `src_nodata=dst_nodata=-9999`, bilinear resampling
+   and `rasterio.transform.from_origin(730424.5, 5157385.5, 1, 1)` for
+   the destination. Write a single-band Float32 GeoTIFF of 601 × 601
+   samples with that transform, CRS and NoData value. Check all 361,201
+   samples. This run yielded heights from 2,283.617 to 2,766.327 m.
+3. Request a GeoTIFF from the [TINITALY WCS](https://tinitaly.pi.ingv.it/TINItaly_1_1/wcs)
+   with WCS 2.0.1 `GetCoverage`, coverage ID `TINItaly_1_1__tinitaly_dem`,
+   subsets `E(721720,739730)` and `N(5148080,5166090)`, format `image/tiff`.
+   Check the 1,801 × 1,801 samples at 10 m in EPSG:32632.
+4. Set the recipe offset to 2,282 m and record the mosaic and reprojection
+   in `fine.preparation`. The joined surface is centred at 730725 E, 5157085 N.
+   The fine crop used 36 pages and 1,533,008 bytes. The surrounding revision
+   used 324 pages and 13,796,048 bytes. The wave trial increased height RMSE
+   from 2.90804 m to 2.90844 m.
+
+Recheck all trail elevations and collision before replacing a playable scene.
+The new survey can move the surface by several metres at existing landmarks.
+
 ## Elevation recipe (`terrain_noise.h`)
 
 `ComputeTerrainElevation(shape, key, x, z)` sums `TERRAIN_NOISE_OCTAVES` octaves
@@ -361,11 +582,20 @@ leaves every output unchanged and returns a `TerrainFieldStatus`.
 | Operation | Output | Notes |
 | --- | --- | --- |
 | `TryComputeTerrainSlope` | Rise over run per sample | Central differences, one-sided at the border |
+| `TryComputeTerrainAspect` | `TerrainAspectSample` (radians clockwise from North `-Z` in `[0, 2*pi)` plus `IsDefined`) | Physical-spacing central differences; `IsDefined == false` when slope is at or below `MinimumSlope` so consumers take an explicit flat-ground branch |
+| `TryComputeTerrainCurvature` | `TerrainCurvatureSample` (`MeanPerMetre`, `ProfilePerMetre`, `TangentialPerMetre` in m⁻¹) | Convex-positive (ridges/crests > 0, gullies/cliff feet < 0, planes = 0); central 3×3 differences indoors, one-sided second differences at domain borders |
+| `TryComputeTerrainLocalRelief` | `TerrainLocalReliefSample` (`RelativeElevationMetres` and `ElevationSpanMetres` in metres) | Distinguishes local prominence from absolute elevation over a physical disk of `RadiusMetres` |
+| `TryComputeTerrainExposure` | Reference-season exposure in `[0, 1]` | Smooth shading normal dot reference direction (same compass azimuth convention as aspect) with optional static terrain horizon shadowing; excludes live weather and moving clouds |
 | `TryComputeTerrainDrainage` | Filled elevation, `TerrainFlowDirection`, accumulation and a `TerrainDrainageSummary` | Whole-domain Priority-Flood depression filling, then D8 steepest descent on the filled surface |
-| `TryComputeTerrainWetness` | Wetness in [0, 1] | Topographic wetness index `ln(a / tan b)` remapped by `TerrainWetnessParameters`; `a` is the upslope area over one sample's contour width |
+| `TryComputeTerrainWetness` | Wetness in `[0, 1]` | Topographic wetness index `ln(a / tan b)` remapped by `TerrainWetnessParameters`; `a` is the upslope area over one sample's contour width |
 
-Derived field version 2 computes slope differences, D8 drops and cell widths
-in binary64. Regenerate stored derived fields from the source heights when
+Derived field version 2 (`TERRAIN_FIELDS_LAYOUT_VERSION`) computes slope differences, D8 drops and cell widths
+in binary64. Attribute version 1 (`TERRAIN_ATTRIBUTES_LAYOUT_VERSION`) pins the aspect, curvature, local relief and
+static reference exposure conventions jointly for terrain material rules ([#3067](https://github.com/The-Ludus-Project/Ludus/issues/3067))
+and environment generation recipes (`Ludus::ProceduralEnvironment`, `environment_fields.h`, [#3458](https://github.com/The-Ludus-Project/Ludus/issues/3458)).
+World axes are `+X` East, `+Y` Up and `-Z` North (`+Z` South): aspect azimuth `0` faces North (`-Z`), `pi/2` faces
+East (`+X`), `pi` faces South (`+Z`) and `3*pi/2` faces West (`-X`). `ComputeTerrainCompassDirectionWorld` maps an
+azimuth to `(sin(a), 0, -cos(a))`. Regenerate stored derived fields from the source heights when
 upgrading. A near tie that rounded to equal drops in version 1 can now select
 a different neighbour. The cooked height format is unchanged.
 
@@ -460,10 +690,13 @@ surface before deriving slope, wetness or materials from it.
 | Cells per cooked revision axis | 4096 |
 | Pages per cooked revision | 4096 |
 | Halo samples per cooked page | 1 |
+| Local relief radius per axis | At most 32 samples (`MAX_TERRAIN_LOCAL_RELIEF_RADIUS_SAMPLES`) |
+| Reference exposure horizon search | At most 64 samples (`MAX_TERRAIN_EXPOSURE_HORIZON_SAMPLES`) |
 
-The tiled codec, queries and mesh export, elevation recipe, slope, drainage,
+The tiled codec, queries and mesh export, elevation recipe, slope, aspect,
+curvature, local relief, reference exposure, drainage,
 wetness, rules and palettes, river networks and carving, and versioned page
-cooking have regression tests in `modules/content/terrain/tests`. File imports,
+cooking have regression tests in `modules/content/terrain/tests`. Editor DTM imports,
 stamps, thermal and hydraulic erosion, material and hole channels, coarse page
 levels and blended material textures remain future pipeline work.
 The World editor uses
@@ -509,3 +742,19 @@ these kernels to carve rivers and bake its terrain surface; see
   quintic replacement adopted as noise layout 2.
 - Ferenc Pintér, *Large-Scale Terrain Rendering for Outdoor Games*, GPU Pro 2,
   chapter II.3. Procedural soil maps combined with artist paint.
+- Lyle W. Zevenbergen and Colin R. Thorne, *Quantitative Analysis of Land
+  Surface Topography*, Earth Surface Processes and Landforms 12(1), pp. 47–56,
+  1987 ([doi:10.1002/esp.3290120107](https://doi.org/10.1002/esp.3290120107)),
+  and Igor V. Florinsky, *Accuracy of Local Topographic Variables Derived from
+  Digital Elevation Models*, International Journal of Geographical Information
+  Science 12(1), pp. 47–61, 1998
+  ([doi:10.1080/136588198242003](https://doi.org/10.1080/136588198242003)).
+  Surface derivatives and mean/profile/tangential curvature.
+- Andrew D. Weiss, *Topographic Position and Landforms Analysis*, ESRI User
+  Conference, 2001. Neighborhood topographic position (local relief relative to
+  surrounding mean elevation).
+- Jeff Dozier and James Frew, *Rapid Calculation of Terrain Parameters for
+  Radiation Modeling from Digital Elevation Data*, IEEE Transactions on
+  Geoscience and Remote Sensing 28(5), pp. 963–969, 1990
+  ([doi:10.1109/36.58986](https://doi.org/10.1109/36.58986)). Static directional
+  incidence and terrain horizon shadowing.

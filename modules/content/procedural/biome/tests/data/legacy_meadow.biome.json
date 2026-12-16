@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "id": "biome.legacy_meadow",
+  "revision": 4,
+  "name": "Meadow written in the range form",
+  "weight": 1.5,
+  "blend_width_metres": 30,
+  "suitability": {
+    "terrain.slope": {"minimum": 0, "maximum": 0.4, "feather": 0.1},
+    "terrain.wetness": {"minimum": 0.3, "maximum": 0.95, "feather": 0.1},
+    "terrain.elevation": {"minimum": 100, "maximum": 900}
+  },
+  "neighbours": ["biome.temperate_lowland"],
+  "slots": {"ground": "material", "grass": "species"}
+}

@@ -4,6 +4,8 @@
 
 #include "internal/world_terrain_surface.h"
 
+#include "internal/world_terrain_stroke.h"
+
 #include <ludus/content/terrain/terrain_materials.h>
 #include <ludus/content/terrain/terrain_noise.h>
 #include <ludus/content/terrain/terrain_rivers.h>
@@ -44,12 +46,11 @@ constexpr uint32 GREEN_CHANNEL = 1;
 constexpr uint32 BLUE_CHANNEL = 2;
 constexpr uint32 ALPHA_CHANNEL = 3;
 
-/// Stable material identities of the editor's terrain palette.
-constexpr uint16 GRASS = 1;
-constexpr uint16 DIRT = 2;
-constexpr uint16 ROCK = 3;
-constexpr uint16 MUD = 4;
-constexpr uint16 SNOW = 5;
+using terrain_palette::DIRT;
+using terrain_palette::GRASS;
+using terrain_palette::MUD;
+using terrain_palette::ROCK;
+using terrain_palette::SNOW;
 
 /// sRGB base colours of the palette, in [0, 1].
 constexpr math::Vector3 GRASS_SRGB{0.33F, 0.42F, 0.18F};
@@ -295,6 +296,7 @@ bool BakeTerrainSurface(const terrain::TerrainFieldGrid& grid,
                         float32 snowLineMetres,
                         math::RandomKey variationKey,
                         terrain::TerrainNoiseLayout variationLayout,
+                        const QList<TerrainStroke>& paint,
                         QImage& outImage,
                         math::Vector3& outMeanLinear,
                         QString& outError)
@@ -334,6 +336,25 @@ bool BakeTerrainSurface(const terrain::TerrainFieldGrid& grid,
     {
         outError = FormatFieldFailure();
         return false;
+    }
+    // Paint the authoritative grid just once. An edge or corner has one set of weights even when
+    // multiple pages consume it. A new stroke blends toward a one-hot material distribution.
+    for (const TerrainStroke& stroke : paint)
+    {
+        for (usize sample = 0; sample < samples; ++sample)
+        {
+            const math::Vector3 positionMesh = positionsMesh[static_cast<qsizetype>(sample)];
+            const float32 opacity = stroke.Value * ComputeTerrainStrokeWeight(stroke, {positionMesh.X, positionMesh.Z});
+            if (opacity == 0)
+            {
+                continue;
+            }
+            for (usize rule = 0; rule < RULE_COUNT; ++rule)
+            {
+                float32& weight = ruleWeights[static_cast<qsizetype>(rule * samples + sample)];
+                weight = math::Lerp(weight, rules[rule].MaterialId == stroke.MaterialId ? 1.0F : 0.0F, opacity);
+            }
+        }
     }
     const math::Vector3 riverbed = DecodeSrgb(RIVERBED_SRGB);
     QList<math::Vector3> colours(static_cast<qsizetype>(samples));
