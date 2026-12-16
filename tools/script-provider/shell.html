@@ -1,15 +1,27 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ludus S6 production provider safety acceptance</title>
 <body>
 <pre id="output"></pre>
 <script>
+// With ?report, physical_browser.py receives the exit status and every log line.
+var report = { logs: [], errors: [], userAgent: navigator.userAgent };
+var shouldReport = new URLSearchParams(location.search).has('report');
+function send() {
+  if (shouldReport === false) { return; }
+  shouldReport = false;
+  report.exitCode = document.body.dataset.exitCode;
+  report.abort = document.body.dataset.abort;
+  fetch('/report', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(report) });
+}
+window.addEventListener('error', function (event) { report.errors.push(String(event.message)); });
 var Module = {
-  print(text) { console.log(text); document.getElementById('output').textContent += text + '\n'; },
-  printErr(text) { console.error(text); },
-  onExit(code) { document.body.dataset.exitCode = String(code); },
-  onAbort(reason) { document.body.dataset.abort = String(reason); }
+  print(text) { console.log(text); report.logs.push(text); document.getElementById('output').textContent += text + '\n'; },
+  printErr(text) { console.error(text); report.logs.push(text); },
+  onExit(code) { document.body.dataset.exitCode = String(code); send(); },
+  onAbort(reason) { document.body.dataset.abort = String(reason); send(); }
 };
 </script>
 <script src="ludus_behavior_safety.js"></script>

@@ -36,6 +36,40 @@ wasm64, and macOS universal SDKs are rejected. The pinned Web SDK remains separa
 from reference Clang 23. A policy update requires both implementation review and
 new execution evidence; adding a name to this table is insufficient.
 
+### Windows admission coverage
+
+`ludus_behavior_profiles` models the Windows gate inputs as target architecture
+(x86_64, arm64), compiler/toolset (MSVC 19.44, another MSVC toolset, Clang 23) and
+pointer width (64, 32 bits). Kacker, Kuhn, Lei and Simos measure a suite against a
+modeled input space ([*Measuring the Adequacy of a Test Suite With Respect to a
+Modeled Test Space*](https://pure.fh-salzburg.ac.at/en/publications/measuring-the-adequacy-of-a-test-suite-with-respect-to-a-modeled-/),
+IEEE Software 39(5), pp. 62–67). Kuhn, Wallace and Gallo found that small
+combinations of conditions explained many failures in the systems they studied
+([TSE 2004](https://csrc.nist.gov/pubs/journal/2004/06/software-fault-interactions-and-implications-for-s/final)).
+The test applies pair coverage as an audit of this one small policy, beside explicit
+outcome checks.
+
+The earlier tests covered x86_64 with MSVC 19.44 (admitted), Clang 23 and MSVC 19.43,
+and arm64 with Clang 23, all at 64 bits. Six feasible pairs were uncovered: arm64
+with either MSVC toolset, and each toolset and x86_64 at 32 bits. Arm64 with 32-bit
+pointers has no meaningful CMake representation: an ARM32 build reports processor
+ARM, and no Windows ABI pairs the arm64 ISA with 32-bit pointers. Win32 generators
+on an AMD64 host do report AMD64 with 4-byte pointers.
+
+| Architecture | Toolset | Pointer bits | Expected outcome and diagnostic |
+| --- | --- | --- | --- |
+| x86_64 | MSVC 19.44 | 64 | Admitted as `Windows-x86_64` |
+| x86_64 | Clang 23, MSVC 19.43 | 64 | Rejected: requires the declared MSVC 19.44 interpreter profile |
+| arm64 | Clang 23, MSVC 19.44, MSVC 19.43 | 64 | Rejected: requires an engine backend and device qualification |
+| x86_64 | MSVC 19.44, MSVC 19.43, Clang 23 | 32 | Rejected: native profiles require 64-bit pointers |
+
+Each row runs every CMake spelling of its values (`AMD64`/`x86_64`, `ARM64`/`aarch64`,
+full and short MSVC versions, and `19.440.0` for the version-prefix boundary). Each
+rejection asserts the diagnostic of the rule that rejects it, so a rejection for
+another reason fails the row. A further test fails when the policy admits another
+Windows profile; revise the expected matrix with that admission. These are policy
+results only. Installed-consumer and physical execution evidence stay separate.
+
 ## Execute the safety suite
 
 Use a prepared pinned toolchain and opt-in paired Luau tools:
@@ -58,7 +92,7 @@ separate processes that can use upstream exceptions; they never enter the player
 link closure. Explicit bootstrap refreshes their CMake cache when paths change.
 
 CTest's `ludus_behavior_safety` executes the public `LuauProvider`, not a mock or
-private test bridge. The twelve named scenarios cover:
+private test bridge. The sixteen named scenarios cover:
 
 - Exact frozen global inventory; read-only configuration, events and engine API.
 - Fractional, NaN, infinite, negative, overflow and contract-range integers;
@@ -69,6 +103,59 @@ private test bridge. The twelve named scenarios cover:
 - Native service resource completion and recursive provider-call rejection.
 - Every allocation point observed in representative load/invoke and debugger
   runs, and every candidate-load point while an active provider exists.
+- Two live providers loaded from the same cooked package, interleaving one input
+  trace with distinct initial state, budgets and service contexts.
+- Both sides of one generated binding, `RequestDoorOpen`, checked against
+  independently pinned contract values.
+- One selected allocation denial during an invocation, with recovery by fresh load.
+
+### Provider isolation
+
+Grzegorz Czajkowski's [*Application Isolation in the Java Virtual
+Machine*](https://doi.org/10.1145/353171.353195) (OOPSLA 2000) separates shared
+immutable code from application-local mutable state. The
+`two-providers-same-package-isolation` case uses that distinction as its oracle for
+separate provider instances. Providers A and B and a B-only control load the same
+`encounter.luau` package bytes. A starts at 45 interactions, with a 4 MiB heap and
+1,024 safepoints. B and the control start at 0, with 8 MiB and 100,000 safepoints.
+Each has its own instance identity and liveness service counter. The six-tick trace
+sends event amounts 1, 2, 3, 1, 2, 3 to A and B in turn.
+
+At tick 3, A reaches 51 interactions. The fixture stages its commands, then runs 4,096
+loop iterations, and A stops with `Interrupted`. Its caller-held outcome remains the
+tick-2 result: none of the staged effects publish. A closes, and its live bytes are
+zero before and after `Close`. After every tick, B's state, commands, live bytes and
+service calls match the control's, and B's calls never change A's counter. B keeps
+completing after A closes. Every provider's live bytes return to zero at close.
+`S6 ISOLATION` lines record each provider's status, published command count, live
+bytes and service calls.
+
+### Generated binding
+
+Furr and Foster, [*Checking Type Safety of Foreign Function
+Calls*](https://www.cs.tufts.edu/comp/150FP/archive/jeff-foster/safe-foreign-pldi.pdf)
+(PLDI ’05, pp. 62–72, §§1–2), check consistency across the language boundary
+because one source-language type system cannot establish the foreign-call contract.
+The generated declaration and the Luau trampoline share one generator. The suite
+therefore pins operation 200, `RequestDoorOpen`, from
+`tools/script-provider/fixtures/contract.json` in its own constants. The pins are
+phase 3, capability 1, and arguments `EntityRef` and `uint32` in [1, 10].
+
+- **Before activation** (`generated-binding-declaration-matches-contract`): the
+  generated `SCHEMA` operation matches the pins, and `Load` admits the cooked
+  package. Strict `luau-analyze` already accepted the calls during the cook,
+  including the negatives written with `:: any`.
+- **At execution** (`generated-binding-execution-boundary`): `numeric.luau` with
+  amount 10 stages Signal, then `RequestDoorOpen(Target, 1)`. Command 2 carries the
+  exact entity and power. Amount 7 passes a table as the entity. The trampoline
+  rejects it with `ScriptFault` and the "opaque EntityRef required" message. The
+  liveness service is asked no more often than in the valid call, so admission never
+  ran. Amount 9 passes power 11. Admission checks the entity, then rejects the power
+  with `InvalidValue`, and the script's assertion faults. Neither negative
+  publishes an effect.
+
+`S6 BINDING` lines record each stage. The suite runs on every admitted native and
+Wasm profile, and Node and Chromium execute the same hashed Wasm artifact.
 
 A separate private allocator contract test forces shrink/equal-size/capacity reuse
 under persistent failure, checks copied growth, exact physical freeing, header
@@ -94,6 +181,43 @@ executes the same scenarios and counts in Chromium, and writes
 `out/browser-qa/results/behavior-s6.json` with browser version and logs. CI publishes
 native, sanitized and Wasm evidence. Synthetic CMake policy tests prove rejection
 logic; they are never recorded as physical-device execution.
+
+### Qualify a physical browser
+
+Garousi, Felderer and Hacaloglu, [*What We Know about Software Test Maturity and
+Test Process Improvement*](https://pureadmin.qub.ac.uk/ws/files/178889215/IEEE_SW_paper.pdf)
+(IEEE Software 35(1)), use evidence from the current test process to find
+improvements. Gelperin and Hetzel, [*The Growth of Software
+Testing*](https://doi.org/10.1145/62959.62965) (1988), distinguish testing that finds
+failures from testing that assesses evidence. A new browser profile must therefore
+show that it observes a provider failure as well as the success cases.
+
+The `selected-invoke-allocation-denial-recovers` case is that controlled failure.
+It counts the allocations of one `allocation.luau` invocation and selects the middle
+point. It then publishes a successful result and denies that allocation during the
+next invocation. The run expects `AllocationFailure` with the published outcome
+unchanged, then a fresh `Load` and a successful invocation. The `S6 INJECTION` line
+records the point and each status.
+
+Download the `behavior-s6-wasm` artifact of the CI run to qualify, and the
+`browser-software-gpu-evidence` artifact holding its Chromium result. Run the
+physical browser on the same network:
+
+```bash
+python3 tools/script-provider/physical_browser.py out/behavior-s6-wasm \
+  --address <this host's LAN address> --launch ios-safari --device-id <devicectl id> \
+  --browser "Safari <version>" --os "iPadOS <version> (<build>)" --device "<model>" \
+  --sdk-artifact <CI run URL> --chromium-result out/browser-qa/results/behavior-s6.json \
+  --output out/browser-qa/results/behavior-s6-<profile>.json
+```
+
+`--launch macos-safari` opens Safari on this Mac, and `--launch none` prints the URL
+to open by hand. The tool refuses changed JS/Wasm digests and a Chromium result for
+another artifact. The page posts its exit status, user agent and log lines back.
+The tool applies the native/Node inspection. Allocation counts and every isolation,
+binding and injection outcome must equal the Node record of the same artifact. The
+record names the browser, OS, device, CI artifact, scenario and result. A browser
+that cannot reach the host, or a report missing the selected denial, fails.
 
 ## Nonlocal-jump and resource audit
 
