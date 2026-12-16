@@ -152,6 +152,11 @@ private:
 /// is; the surrounding row wraps or stacks instead.
 void SetNumberFieldMinimumWidth(QLineEdit& inoutField);
 
+/// Room a vertical scroll bar of the scroll area around widget would take if shown while it is not, else 0. A bar
+/// that never shows, or that floats over the content (transient scroll bars), takes no room. Layouts that subtract it
+/// keep the same arrangement whether or not the bar shows.
+[[nodiscard]] foundation::int32 GetReservedScrollBarWidth(const QWidget* widgetOrNull);
+
 /// Arranges an inspector form for a narrow panel: a field that does not fit beside its label wraps below it rather
 /// than being clipped, every label moves above its field (in the caption colour) while the field column beside the
 /// widest label would be too narrow for a number, and fields fill the row on every platform (macOS otherwise keeps
@@ -251,6 +256,24 @@ public:
     {
         return mIsScrubbing;
     }
+    /// Draws a short bar in tint along the label's edge, such as the X axis colour. The letter (on this label, or in
+    /// the column header above a compact one) still names the axis, so the colour is never the only cue. An invalid
+    /// colour draws no bar.
+    void SetAxisTint(const QColor& tint);
+    [[nodiscard]] const QColor& GetAxisTint() const noexcept
+    {
+        return mTint;
+    }
+    /// A compact label draws only its tinted bar, in a narrow strip beside its field, for a grid whose column header
+    /// already names the axis; otherwise it shows its letter. Either way it scrubs its field.
+    void SetIsCompact(bool isCompact);
+    [[nodiscard]] bool IsCompact() const noexcept
+    {
+        return mIsCompact;
+    }
+    /// A compact label asks only for its strip; it draws no letter.
+    [[nodiscard]] QSize sizeHint() const override;
+    [[nodiscard]] QSize minimumSizeHint() const override;
 
 Q_SIGNALS:
     /// The field's text changed because of a drag; the owner marks its fields as edited.
@@ -260,14 +283,17 @@ protected:
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
+    void paintEvent(QPaintEvent* event) override;
 
 private:
     QLineEdit& mField;
     ScrubSettings mSettings;
+    QColor mTint;
     foundation::float64 mScrubValue = 0;
     foundation::int32 mPreviousPointerX = 0;
     bool mIsScrubbing = false;
     bool mHasMoved = false;
+    bool mIsCompact = false;
 };
 
 /// One axis or channel of a vector row: its letter, its text field and its scrub range.
@@ -286,6 +312,101 @@ struct VectorComponent final
                                      const QString& unit,
                                      QWidget* parentOrNull,
                                      const std::function<void()>& onScrubbed);
+
+/// One Position, Rotation or Scale row of a TransformGrid.
+struct TransformGridRow final
+{
+    QString Title;                       ///< The row's name: "Position".
+    QString Unit;                        ///< Shown once, after the title ("Position (m)"); empty for none.
+    QVector<VectorComponent> Components; ///< X, Y and Z, in that order; the axis letters come from their names.
+    QStringList DefaultTexts;            ///< What Reset writes into each field, or empty when the row has no default.
+};
+
+/// How a TransformGrid places its rows at its current width.
+enum class TransformGridArrangement : foundation::uint8
+{
+    Columns, ///< X, Y and Z head the field columns; each row's title sits in the label column beside its fields.
+    Rows,    ///< X, Y and Z head the field columns; each row's title is a caption above its three fields.
+    Stacked, ///< No header: every field takes its own line, with its axis letter beside it.
+};
+
+/// A transform editor laid out as a grid: one header row naming the X, Y and Z columns, then Position, Rotation and
+/// Scale rows of three fields each. Each field carries a strip in its axis colour that scrubs it by dragging; the
+/// header (or, stacked, the letter beside each field) names the axis, so colour is never the only cue.
+///
+/// In the Properties dock the row titles take the shared label column (InspectorLabelColumn), so they line up with
+/// every other label and the fields line up with every other value. Where the column leaves no room for three
+/// readable numbers the titles move above their rows, and where even that does not fit every field takes its own
+/// line. Like WrappingRowLayout, the choice counts the room a vertical scroll bar would take, so it depends on the
+/// dock's width alone. Tab moves across a row, then down to the next. A row with defaults offers Reset in its
+/// title's context menu. The fields keep their object names, tooltips and signals. GUI thread only.
+class TransformGrid final : public QWidget
+{
+    Q_OBJECT
+public:
+    /// onEdited runs after a drag or a Reset changes a field (each change also emits the field's textEdited).
+    TransformGrid(QWidget* parentOrNull, const std::function<void()>& onEdited);
+
+    /// Adds a row under the existing ones. Its fields are reparented into the grid.
+    /// @pre row.Components holds three components with fields.
+    void AddRow(const TransformGridRow& row);
+    [[nodiscard]] qsizetype GetRowCount() const noexcept
+    {
+        return mRows.size();
+    }
+    /// The row's name, such as "Position", without its unit.
+    [[nodiscard]] QString GetRowTitle(qsizetype row) const;
+    /// Whether the row has defaults for Reset.
+    [[nodiscard]] bool CanResetRow(qsizetype row) const;
+    /// Writes the row's defaults into its fields as typing does, then runs onEdited. Does nothing without defaults.
+    void ResetRow(qsizetype row);
+
+    /// The arrangement of the last placement.
+    [[nodiscard]] TransformGridArrangement GetArrangement() const noexcept
+    {
+        return mArrangement;
+    }
+    /// The arrangement the grid uses at width logical pixels.
+    [[nodiscard]] TransformGridArrangement ComputeArrangement(foundation::int32 width) const;
+    /// Places the rows again when the shared label column changed its width or stacked its labels.
+    void FollowLabelColumn();
+
+    [[nodiscard]] QSize sizeHint() const override;
+    [[nodiscard]] QSize minimumSizeHint() const override;
+    [[nodiscard]] bool hasHeightForWidth() const override;
+    [[nodiscard]] int heightForWidth(int width) const override;
+
+protected:
+    bool event(QEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
+
+private:
+    struct Row final
+    {
+        QString Name;
+        QLabel* TitleOrNull = nullptr;
+        QVector<QWidget*> Cells;
+        QVector<ScrubLabel*> Handles;
+        QVector<QLineEdit*> Fields;
+        QStringList DefaultTexts;
+    };
+
+    /// Width of the title column beside the fields, or 0 when the titles cannot sit beside them.
+    [[nodiscard]] foundation::int32 getTitleColumnWidth() const;
+    /// Narrowest width that still shows every field's number whole.
+    [[nodiscard]] foundation::int32 getFieldMinimumWidth() const;
+    /// Places the children for arrangement in width (when shouldPlace) and returns the height they need.
+    foundation::int32 arrange(TransformGridArrangement arrangement, foundation::int32 width, bool shouldPlace) const;
+    void place();
+    void showTitleMenu(qsizetype row, const QPoint& position);
+
+    std::function<void()> mOnEdited;
+    QVector<QLabel*> mHeaders;
+    QVector<Row> mRows;
+    TransformGridArrangement mArrangement = TransformGridArrangement::Columns;
+    foundation::int32 mFollowedLabelWidth = -1;
+    bool mIsPlacing = false;
+};
 
 /// Linear RGB, clamped to 0 to 1, as the display (sRGB) colour a swatch shows, by the exact sRGB transfer.
 [[nodiscard]] QColor
@@ -351,7 +472,8 @@ private:
 void MarkReadOnlyValue(QLabel& inoutValue);
 
 /// An identifier shown whole when the row is wide enough, elided in the middle when it is not, with a button that
-/// copies the full text. The full text is the tooltip.
+/// copies the full text. The full text is the tooltip. It reads as a read-only value (secondary text, no field edge),
+/// so it never looks editable beside the fields around it.
 class IdentifierRow final : public QWidget
 {
     Q_OBJECT

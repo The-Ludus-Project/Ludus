@@ -777,17 +777,22 @@ TEST_CASE("World layout remains usable in a compact desktop window", "[editor][w
     const QWidget* footerOrNull = view.findChild<QWidget*>(QStringLiteral("worldCommitFooter"));
     REQUIRE(footerOrNull != nullptr);
     CHECK(footerOrNull->isVisible() == false);
-    // Add Component is one menu button under the entity's name and identifier, at its natural width.
+    // Add Component is one menu button under the entity's name, at its natural width; the identifier sits in the
+    // Metadata section below the components.
     CHECK(view.findChild<QWidget*>(QStringLiteral("worldComponentChoice")) == nullptr);
     const QWidget* attachOrNull = view.findChild<QWidget*>(QStringLiteral("worldAttach"));
     REQUIRE(attachOrNull != nullptr);
     if (attachOrNull->isVisible() == true)
     {
         CHECK(attachOrNull->width() >= attachOrNull->sizeHint().width());
+        const QWidget* nameOrNull = view.findChild<QWidget*>(QStringLiteral("worldEntityName"));
         const QWidget* identifierOrNull = view.findChild<QWidget*>(QStringLiteral("worldEntityIdentifier"));
+        REQUIRE(nameOrNull != nullptr);
         REQUIRE(identifierOrNull != nullptr);
         CHECK(attachOrNull->mapTo(&view, QPoint(0, 0)).y() >
-              identifierOrNull->mapTo(&view, QPoint(0, 0)).y() + identifierOrNull->height() - 1);
+              nameOrNull->mapTo(&view, QPoint(0, 0)).y() + nameOrNull->height() - 1);
+        CHECK(identifierOrNull->mapTo(&view, QPoint(0, 0)).y() >
+              attachOrNull->mapTo(&view, QPoint(0, 0)).y() + attachOrNull->height() - 1);
     }
     // The viewport's commands are one menu on the header row, not a row of their own.
     CHECK(isSameRow("worldViewportMenu", "worldPath") == true);

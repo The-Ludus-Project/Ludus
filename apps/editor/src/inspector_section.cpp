@@ -425,8 +425,10 @@ int32 InspectorLabelColumn::getAvailableWidth() const
     }
     // The root sits inset in the viewport by its parents' margins; the same inset is kept on the right.
     // The root can be wider than the viewport only while its fields are too wide, never narrower than it shows.
+    // Room a scroll bar would take once shown is kept too, so the column does not change when the bar appears.
     const int32 inset = mRoot.mapTo(mViewport.data(), QPoint(0, 0)).x();
-    return std::max(std::min(mViewport->width() - 2 * inset, mRoot.contentsRect().width()), 0);
+    const int32 viewportWidth = mViewport->width() - GetReservedScrollBarWidth(&mRoot);
+    return std::max(std::min(viewportWidth - 2 * inset, mRoot.contentsRect().width()), 0);
 }
 
 const InspectorLabelColumn* InspectorLabelColumn::FindOrNull(const QWidget& widget)
@@ -483,6 +485,11 @@ void InspectorLabelColumn::Update()
         applyTo(*form);
         // Lay the rows out against the new column now, so no frame shows fields beside a column of the old width.
         form->activate();
+    }
+    // A transform grid puts its row titles in the same column, so it follows a change of the column's width too.
+    for (TransformGrid* grid : mRoot.findChildren<TransformGrid*>())
+    {
+        grid->FollowLabelColumn();
     }
     mIsUpdating = false;
 }
