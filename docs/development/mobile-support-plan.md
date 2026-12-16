@@ -25,6 +25,48 @@ The desktop editor remains the authoring host. Mobile games statically link
 game code initially; desktop shared-module live reload is not a mobile runtime
 requirement. Include interpreted behavior and cooked content in later gates.
 
+## Play on Device backlog
+
+**Proposed** in [#3608](https://github.com/The-Ludus-Project/Ludus/issues/3608).
+The [Play on Device design](../architecture/playable-world-workflow.md#play-on-device)
+defines how the Editor turns a live viewport into a standalone development
+app. The first target is a physical iPad Pro M4 connected to a Mac.
+The [mobile SDK consumer](#check-the-installed-mobile-sdk) and
+[Mac route preview](#compare-the-route-with-a-native-editor-capture) exercise
+parts of the toolchain. Neither runs an author's selected graph on the tablet.
+Development installation can proceed independently of M6 store distribution.
+
+| Work | First proof |
+| --- | --- |
+| [#3610 Cook the World and graph](https://github.com/The-Ludus-Project/Ludus/issues/3610) | A moved package retains the camera, applied World and target shaders with no source checkout. |
+| [#3611 Deploy to a selected iPad](https://github.com/The-Ludus-Project/Ludus/issues/3611) | Sign, install and launch the existing fixture on one chosen device. Test this in parallel with the cook. |
+| [#3612 Run the graph on iPad Metal](https://github.com/The-Ludus-Project/Ludus/issues/3612) | Load the cooked package, draw with the authored shader and navigate using touch. |
+| [#3613 Integrate the Editor action](https://github.com/The-Ludus-Project/Ludus/issues/3613) | Combine the player and deployment job and complete the offline journey below. |
+| [#3614 Qualify iPhone](https://github.com/The-Ludus-Project/Ludus/issues/3614) | Select the phone with both Apple devices attached. Check safe areas and touch at phone size. |
+| [#3615 Add Android Vulkan](https://github.com/The-Ludus-Project/Ludus/issues/3615) | Cook for Vulkan, deploy a development APK to the chosen Galaxy and verify rotation and Activity recreation. |
+
+### Take the demo offline
+
+1. Start with documented setup and a redistributable World that differs from
+   the project's Starting World. Use a camera away from the default view and
+   a project shader with an unmistakable effect. Change an object without
+   saving, apply the edit and wait for the viewport to show it.
+2. Deploy to the selected iPad. Match the reported build, World and graph
+   identities to the presented frame. Check the object, framing, lighting
+   and effect at a fixed time. Record the reference view and comparison
+   tolerance for the chosen effect before comparing pixels.
+3. Unplug, quit the Editor, disable networking and relaunch from the Home
+   Screen after terminating the app. Move the camera to reveal geometry
+   outside the initial view. Rotate, suspend, resume and reset the view.
+4. Reconnect, change only the shader and repeat. Verify the new effect with
+   the same World and camera. Reject an unsupported pass before install and
+   confirm the second demo still opens. Interrupt an install and exercise
+   recovery after reconnecting.
+
+Record the device, OS, graphics driver where available, package identity and
+results for each run. Update the [GPU coverage ledger](gpu-coverage-ledger.md)
+per backend and capability. Repeat on each target before claiming support.
+
 ## Baseline blockers and reuse candidates
 
 | Area | Observed baseline | Port action |
