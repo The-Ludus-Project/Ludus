@@ -571,4 +571,153 @@ inline void WriteReport(const Report& report) noexcept
     WriteText(report.HasPassed() == true ? "true" : "false");
     WriteText("}");
 }
+
+/// Observations of every variant instance after one row.
+using InstanceObservations = foundation::StaticArray<Observation, INSTANCE_COUNT>;
+
+/// @brief Replay target of the two-instance variant. Every callback receives User and returns false only when the
+/// target failed.
+struct InstanceDriver
+{
+    void* User;
+    /// Starts a fresh generation with every instance at the fixture's initial state.
+    bool (*Begin)(void* user) noexcept;
+    /// Captures a checkpoint of every instance.
+    bool (*Save)(void* user) noexcept;
+    /// Replaces the current generation with a fresh one restored from the last checkpoint.
+    bool (*Restore)(void* user) noexcept;
+    /// @brief Delivers one fresh interaction to one instance.
+    ///
+    /// Reports every instance's observation and whether each admitted door command named the receiving instance's
+    /// own door.
+    bool (*Interact)(void* user,
+                     foundation::usize instance,
+                     InstanceObservations& outObservations,
+                     bool& outIsTargetOwn) noexcept;
+};
+
+/// First difference between the variant table and a replay.
+struct InstanceDivergence
+{
+    /// One-based row of the first difference; 0 when the run matched.
+    foundation::uint32 Row = 0;
+    /// Instance whose observation differed, or the receiving instance when a command named another door.
+    foundation::usize Instance = 0;
+    Observation Expected;
+    Observation Observed;
+    bool IsTargetOwn = true;
+};
+
+/// Every replay of the two-instance variant.
+struct InstanceReport
+{
+    foundation::uint32 Threshold = 0;
+    InstanceDivergence Uninterrupted;
+    /// Saved after INSTANCE_CHECKPOINT_ROWS and finished in a restored generation.
+    InstanceDivergence Restored;
+
+    [[nodiscard]] bool HasPassed() const noexcept
+    {
+        return Uninterrupted.Row == 0 && Restored.Row == 0;
+    }
+};
+
+/// @brief Replays variant rows [firstRow, endRow), recording the first difference in inoutDivergence.
+/// @return false when the target failed.
+[[nodiscard]] inline bool ReplayInstances(const InstanceDriver& driver,
+                                          foundation::uint32 threshold,
+                                          foundation::usize firstRow,
+                                          foundation::usize endRow,
+                                          InstanceDivergence& inoutDivergence) noexcept
+{
+    for (foundation::usize row = firstRow; row < endRow; ++row)
+    {
+        const InstanceRow& step = INSTANCE_JOURNEY[row];
+        InstanceObservations observed = {};
+        bool isTargetOwn = false;
+        if (driver.Interact(driver.User, step.Target, observed, isTargetOwn) == false)
+        {
+            return false;
+        }
+        for (foundation::usize instance = 0; instance < INSTANCE_COUNT && inoutDivergence.Row == 0; ++instance)
+        {
+            const Observation expected = GetExpectedInstanceObservation(step, instance, threshold);
+            if (AreObservationsEqual(expected, observed[instance]) == false || isTargetOwn == false)
+            {
+                inoutDivergence =
+                {
+                    .Row = static_cast<foundation::uint32>(row + 1),
+                    .Instance = isTargetOwn == true ? instance : step.Target,
+                    .Expected = expected,
+                    .Observed = observed[instance],
+                    .IsTargetOwn = isTargetOwn,
+                };
+            }
+        }
+    }
+    return true;
+}
+
+/// @brief Runs the variant uninterrupted, then saved after INSTANCE_CHECKPOINT_ROWS and finished in a restored
+/// generation.
+/// @return false when the target failed or the threshold is unsupported.
+[[nodiscard]] inline bool
+RunInstanceReplays(const InstanceDriver& driver, foundation::uint32 threshold, InstanceReport& outReport) noexcept
+{
+    outReport = {};
+    outReport.Threshold = threshold;
+    return IsSupportedThreshold(threshold) == true && driver.Begin(driver.User) == true &&
+           ReplayInstances(driver, threshold, 0, INSTANCE_ROWS, outReport.Uninterrupted) == true &&
+           driver.Begin(driver.User) == true &&
+           ReplayInstances(driver, threshold, 0, INSTANCE_CHECKPOINT_ROWS, outReport.Restored) == true &&
+           driver.Save(driver.User) == true && driver.Restore(driver.User) == true &&
+           ReplayInstances(driver, threshold, INSTANCE_CHECKPOINT_ROWS, INSTANCE_ROWS, outReport.Restored) == true;
+}
+
+inline void WriteInstanceDivergence(const InstanceDivergence& divergence) noexcept
+{
+    WriteText("{\"first_divergent_row\":");
+    WriteNumber(divergence.Row);
+    if (divergence.Row != 0)
+    {
+        WriteText(",\"target\":");
+        WriteNumber(INSTANCE_IDS[INSTANCE_JOURNEY[divergence.Row - 1].Target]);
+        WriteText(",\"instance\":");
+        WriteNumber(INSTANCE_IDS[divergence.Instance]);
+        WriteText(",\"own_target\":");
+        WriteText(divergence.IsTargetOwn == true ? "true" : "false");
+        WriteText(",\"expected\":");
+        WriteObservation(divergence.Expected);
+        WriteText(",\"observed\":");
+        WriteObservation(divergence.Observed);
+    }
+    WriteText("}");
+}
+
+/// @brief Writes the variant report as one JSON object; docs/architecture/behavior-s7.md#two-door-instances names
+/// its fields.
+inline void WriteInstanceReport(const InstanceReport& report) noexcept
+{
+    WriteText("{\"threshold\":");
+    WriteNumber(report.Threshold);
+    WriteText(",\"label\":\"");
+    WriteText(INSTANCE_LABEL);
+    WriteText("\",\"ids\":[");
+    for (foundation::usize instance = 0; instance < INSTANCE_COUNT; ++instance)
+    {
+        WriteText(instance == 0 ? "" : ",");
+        WriteNumber(INSTANCE_IDS[instance]);
+    }
+    WriteText("],\"rows\":");
+    WriteNumber(INSTANCE_ROWS);
+    WriteText(",\"checkpoint_row\":");
+    WriteNumber(INSTANCE_CHECKPOINT_ROWS);
+    WriteText(",\"uninterrupted\":");
+    WriteInstanceDivergence(report.Uninterrupted);
+    WriteText(",\"restored\":");
+    WriteInstanceDivergence(report.Restored);
+    WriteText(",\"passed\":");
+    WriteText(report.HasPassed() == true ? "true" : "false");
+    WriteText("}");
+}
 } // namespace ludus::s7::door

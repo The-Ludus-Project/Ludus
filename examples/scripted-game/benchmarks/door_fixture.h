@@ -389,4 +389,70 @@ inline constexpr foundation::StaticArray<WhyAnswer, WHY_CASE_COUNT> REQUESTED_WH
     }
     return result;
 }
+
+// Two-instance variant: two doors bound to the same accepted structured sequence.
+//
+// Thanks to Giuseppe Desolda, Carmelo Ardito and Maristella Matera, "Empowering
+// End Users to Customize their Smart Environments", ACM TOCHI 24(2)
+// (https://doi.org/10.1145/3057859), for separating events, conditions and actions
+// in rule composition, and to Blase Ur et al., "Practical Trigger-Action
+// Programming in the Smart Home", CHI 2014
+// (https://www.blaseur.com/papers/TriggerActionCHI14.pdf), for checking rule
+// interpretation with concrete scenarios. The variant isolates one question: which
+// instance supplies the condition a shared rule evaluates.
+
+/// Number of door instances in the variant.
+inline constexpr foundation::usize INSTANCE_COUNT = 2;
+/// Display label both instances share; only their stable identities differ.
+inline constexpr const char* INSTANCE_LABEL = "Door";
+/// Stable instance identities, indexed like the per-instance counts.
+inline constexpr foundation::StaticArray<foundation::uint64, INSTANCE_COUNT> INSTANCE_IDS = {{1, 2}};
+
+/// @brief One fresh interaction of the variant and the reviewed counts after it.
+///
+/// Counts are per instance, indexed like INSTANCE_IDS. Commands count door-open commands admitted for that
+/// instance's own door; a command that names another instance's door is a divergence.
+struct InstanceRow
+{
+    /// Index of the instance that receives the fresh interaction.
+    foundation::usize Target = 0;
+    foundation::StaticArray<foundation::uint32, INSTANCE_COUNT> Interactions = {};
+    foundation::StaticArray<foundation::uint32, INSTANCE_COUNT> AcceptedCommands = {};
+    foundation::StaticArray<foundation::uint32, INSTANCE_COUNT> RequestedCommands = {};
+};
+
+/// Number of reviewed fresh interactions in the variant.
+inline constexpr foundation::usize INSTANCE_ROWS = 5;
+/// Rows replayed before the checkpoint: the first instance at two, the second at one.
+inline constexpr foundation::usize INSTANCE_CHECKPOINT_ROWS = 3;
+
+/// @brief The reviewed interleaving.
+///
+/// Before the checkpoint the first instance is one interaction short of the requested threshold and the second
+/// two short. On the next two presses only the first instance opens with the requested rule while the second
+/// advances to two without opening; the accepted rule opened the first instance on its second press and opens
+/// the second on its second press.
+inline constexpr foundation::StaticArray<InstanceRow, INSTANCE_ROWS> INSTANCE_JOURNEY = {{
+    { .Target = 0, .Interactions = {{1, 0}}, .AcceptedCommands = {{0, 0}}, .RequestedCommands = {{0, 0}} },
+    { .Target = 0, .Interactions = {{2, 0}}, .AcceptedCommands = {{1, 0}}, .RequestedCommands = {{0, 0}} },
+    { .Target = 1, .Interactions = {{2, 1}}, .AcceptedCommands = {{1, 0}}, .RequestedCommands = {{0, 0}} },
+    { .Target = 0, .Interactions = {{3, 1}}, .AcceptedCommands = {{1, 0}}, .RequestedCommands = {{1, 0}} },
+    { .Target = 1, .Interactions = {{3, 2}}, .AcceptedCommands = {{1, 1}}, .RequestedCommands = {{1, 0}} },
+}};
+
+/// Expected observation of one instance after a variant row; its door is open once a command was admitted.
+[[nodiscard]] constexpr Observation GetExpectedInstanceObservation(const InstanceRow& row,
+                                                                   foundation::usize instance,
+                                                                   foundation::uint32 threshold) noexcept
+{
+    const foundation::uint32 commands =
+        threshold == REQUESTED_THRESHOLD ? row.RequestedCommands[instance] : row.AcceptedCommands[instance];
+    const Observation observation
+    {
+        .Interactions = row.Interactions[instance],
+        .Commands = commands,
+        .IsDoorOpen = commands != 0,
+    };
+    return observation;
+}
 } // namespace ludus::s7::door

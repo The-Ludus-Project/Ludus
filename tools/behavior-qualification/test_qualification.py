@@ -136,6 +136,13 @@ class DoorReplayTests(unittest.TestCase):
         self.player = copy.deepcopy(self.passed)
         self.player['why'] = why_section('player', (True, True, True), request_evidence=False)
         self.manifest = {'source_revision': 'f' * 40}
+        self.instances = {'threshold': 3, 'label': 'Door', 'ids': [1, 2], 'rows': 5, 'checkpoint_row': 3,
+                          'uninterrupted': {'first_divergent_row': 0}, 'restored': {'first_divergent_row': 0}, 'passed': True}
+        missed_instance = {'first_divergent_row': 4, 'target': 1, 'instance': 1, 'own_target': True,
+                           'expected': {'interactions': 3, 'commands': 1, 'door_open': True},
+                           'observed': {'interactions': 3, 'commands': 0, 'door_open': False}}
+        self.narrow_instances = dict(self.instances, uninterrupted=missed_instance, restored=copy.deepcopy(missed_instance),
+                                     passed=False)
 
     def test_passed_and_diverged_reports_accepted(self):
         qualify.door_report(self.passed, 3)
@@ -167,9 +174,9 @@ class DoorReplayTests(unittest.TestCase):
             qualify.door_report(self.passed, 2)
 
     def test_provider_and_player_envelopes_checked(self):
-        provider = {'version': 1, 'asset': 256, 'report': self.passed, 'live_after_close': 0}
+        provider = {'version': 1, 'asset': 256, 'report': self.passed, 'instances': self.instances, 'live_after_close': 0}
         qualify.provider_replay(json.dumps(provider), 3)
-        for key, change in [('asset', 257), ('live_after_close', 64)]:
+        for key, change in [('asset', 257), ('live_after_close', 64), ('instances', None)]:
             with self.subTest(key=key), self.assertRaises(ValueError):
                 qualify.provider_replay(json.dumps(dict(provider, **{key: change})), 3)
         player = {'version': 1, 'identity': 'f' * 40 + '|Release', 'package': 'c' * 64, 'generations': 125, 'report': self.player}
@@ -177,6 +184,28 @@ class DoorReplayTests(unittest.TestCase):
         for key, change in [('identity', 'e' * 40 + '|Release'), ('package', 'd' * 64), ('generations', 123)]:
             with self.subTest(key=key), self.assertRaises(ValueError):
                 qualify.player_replay(json.dumps(dict(player, **{key: change})), 3, self.manifest, 'c' * 64)
+
+    def test_instance_reports_checked(self):
+        qualify.instance_report(self.instances, 3)
+        qualify.instance_report(self.narrow_instances, 3)
+        foreign = copy.deepcopy(self.narrow_instances)
+        foreign['uninterrupted'].update({'own_target': False, 'target': 2, 'instance': 2,
+                                         'observed': foreign['uninterrupted']['expected']})
+        qualify.instance_report(foreign, 3)
+        variants = []
+        value = copy.deepcopy(self.narrow_instances); value['passed'] = True; variants.append(value)
+        value = copy.deepcopy(self.instances); value['ids'] = [1, 1]; variants.append(value)
+        value = copy.deepcopy(self.instances); value['label'] = 'Door 2'; variants.append(value)
+        value = copy.deepcopy(self.instances); value['checkpoint_row'] = 2; variants.append(value)
+        value = copy.deepcopy(self.narrow_instances); value['restored']['observed'] = value['restored']['expected']; variants.append(value)
+        value = copy.deepcopy(self.narrow_instances); value['restored']['instance'] = 3; variants.append(value)
+        value = copy.deepcopy(foreign); value['uninterrupted']['instance'] = 1; variants.append(value)
+        value = copy.deepcopy(self.narrow_instances); value['uninterrupted']['first_divergent_row'] = 6; variants.append(value)
+        for index, value in enumerate(variants):
+            with self.subTest(index=index), self.assertRaises(ValueError):
+                qualify.instance_report(value, 3)
+        with self.assertRaises(ValueError):
+            qualify.instance_report(self.instances, 2)
 
     def test_why_answers_match_reviewed_tables(self):
         self.assertEqual([item['case'] for item in qualify.explain_door(self.passed, 'repaired', None, None)], ['quiesced', 'rejected'])
