@@ -124,7 +124,7 @@ elseif(ANDROID)
     target_include_directories(ludus_mobile SYSTEM PRIVATE "${prefab}/include")
     target_link_libraries(ludus_mobile PRIVATE
         "$<LINK_LIBRARY:WHOLE_ARCHIVE,${prefab}/libs/android.arm64-v8a/libgame-activity_static.a>" android log)
-    target_link_options(ludus_mobile PRIVATE -Wl,--no-undefined
+    target_link_options(ludus_mobile PRIVATE -Wl,--no-undefined -Wl,--build-id=sha1
         "-Wl,-Map,${CMAKE_CURRENT_BINARY_DIR}/ludus_mobile.map")
     set_target_properties(ludus_mobile PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/jniLibs/arm64-v8a")
 endif()

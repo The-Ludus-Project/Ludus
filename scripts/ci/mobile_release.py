@@ -3,10 +3,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
+import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 PRESET = "android-clang-release"
@@ -29,6 +32,20 @@ def build(output):
         f"-PnativeLibs={mobile / 'jniLibs'}", f"-PplayAssets={mobile / 'assets'}", "recordGameActivity")
     for name in (PACKAGE, "game-activity.json"):
         shutil.copyfile(ROOT / "apps/mobile/android/build/outputs/apk/release" / name, output / name)
+
+
+def check_distribution():
+    # Keep both the one-use identity and its signed packages outside the M5 artifact.
+    with tempfile.TemporaryDirectory(dir=ROOT / "out") as scratch:
+        key = Path(scratch) / "test.p12"
+        environment = dict(os.environ, LUDUS_KEYSTORE_PASSWORD=secrets.token_hex(24))
+        subprocess.run(["keytool", "-genkeypair", "-keystore", key, "-storepass:env", "LUDUS_KEYSTORE_PASSWORD",
+                        "-alias", "fixture", "-keyalg", "RSA", "-dname", "CN=Ludus disposable M6"],
+                       env=environment, check=True)
+        subprocess.run([sys.executable, "-O", ROOT / "scripts/python/mobile_distribution.py", "android",
+                        "--identifier", "org.ludus.mobile.smoke.m6", "--version", "1.0.1", "--number", "101",
+                        "--keystore", key, "--alias", "fixture", "--output", Path(scratch) / "signed"],
+                       cwd=ROOT, env=environment, check=True)
 
 
 def check(directory: Path, capture: bool):
@@ -62,3 +79,5 @@ if __name__ == "__main__":
         directory.mkdir(parents=True, exist_ok=True)
         build(directory)
     check(directory, not options.replay)
+    if not options.replay:
+        check_distribution()
