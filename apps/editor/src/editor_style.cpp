@@ -29,6 +29,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QStyleFactory>
 #include <QStyleOption>
 #include <QTabBar>
@@ -117,12 +118,56 @@ constexpr int MENU_ITEM_PADDING_HORIZONTAL = design::SPACING_SMALL;
 constexpr int MENU_ITEM_PADDING_VERTICAL = design::SPACING_EXTRA_SMALL;
 constexpr int MENU_COLUMN_GAP = design::SPACING_SMALL;
 constexpr int MENU_SEPARATOR_HEIGHT = design::SPACING_SMALL;
+/// Gap between a thin scroll bar's handle and the long edges of the bar, in logical pixels.
+constexpr qreal SCROLL_HANDLE_INSET = 2.0;
 
 foundation::int32 ComputeTextAdvancePaddingPixels(const QFontMetrics& fontMetrics, const QString& text) noexcept
 {
     const foundation::int32 inkWidthPixels = fontMetrics.boundingRect(text).width();
     const foundation::int32 advanceWidthPixels = fontMetrics.horizontalAdvance(text);
     return advanceWidthPixels > inkWidthPixels ? advanceWidthPixels - inkWidthPixels : 0;
+}
+
+/// One part of a thin scroll bar: the groove is the whole bar, the arrow buttons take no room, and the handle's
+/// length follows the visible share of the content, never shorter than minimumLength.
+QRect ComputeThinScrollBarPart(const QStyleOptionSlider& bar, QStyle::SubControl part, int minimumLength)
+{
+    const bool isHorizontal = bar.orientation == Qt::Horizontal;
+    const QRect& groove = bar.rect;
+    const int grooveLength = isHorizontal == true ? groove.width() : groove.height();
+    const foundation::int64 range = static_cast<foundation::int64>(bar.maximum) - bar.minimum;
+    int handleLength = grooveLength;
+    if (range > 0)
+    {
+        const foundation::int64 total = range + bar.pageStep;
+        handleLength = total > 0 ? static_cast<int>(static_cast<foundation::int64>(grooveLength) * bar.pageStep / total)
+                                 : grooveLength;
+    }
+    handleLength = std::clamp(handleLength, std::min(minimumLength, grooveLength), grooveLength);
+    const int handleStart = QStyle::sliderPositionFromValue(bar.minimum,
+                                                            bar.maximum,
+                                                            bar.sliderPosition,
+                                                            grooveLength - handleLength,
+                                                            bar.upsideDown);
+    const auto span = [&](int start, int length) {
+        return isHorizontal == true ? QRect(groove.left() + start, groove.top(), length, groove.height())
+                                    : QRect(groove.left(), groove.top() + start, groove.width(), length);
+    };
+    switch (part)
+    {
+        case QStyle::SC_ScrollBarGroove:
+            return groove;
+        case QStyle::SC_ScrollBarSlider:
+            return QStyle::visualRect(bar.direction, groove, span(handleStart, handleLength));
+        case QStyle::SC_ScrollBarSubPage:
+            return QStyle::visualRect(bar.direction, groove, span(0, handleStart));
+        case QStyle::SC_ScrollBarAddPage:
+            return QStyle::visualRect(bar.direction,
+                                      groove,
+                                      span(handleStart + handleLength, grooveLength - handleStart - handleLength));
+        default:
+            return {};
+    }
 }
 
 QColor Token(design::ThemeColour role, bool isDark, bool isHighContrast)
@@ -626,6 +671,19 @@ int EditorStyle::GetFocusRingWidth() const noexcept
     return mIsHighContrast == true ? HIGH_CONTRAST_FOCUS_RING_WIDTH : FOCUS_RING_WIDTH;
 }
 
+QColor EditorStyle::getRestingEdge(bool isHovered) const
+{
+    // At rest a field or button shows only a quiet edge: its fill already sets it apart from the panel. The control
+    // edge returns under the pointer, and always in high contrast, where every control keeps its full outline.
+    return mIsHighContrast == true || isHovered == true ? mColours.Border : mColours.SubtleBorder;
+}
+
+bool EditorStyle::isThinScrollBar(const QStyleOption* optionOrNull, const QWidget* widgetOrNull) const
+{
+    // Platforms whose scroll bars float over the content and fade (macOS by default) keep their own.
+    return baseStyle()->styleHint(SH_ScrollBar_Transient, optionOrNull, widgetOrNull) == 0;
+}
+
 QColor EditorStyle::GetFieldFill(const QPalette& palette) const
 {
     // A field keeps a fill its owner chose on purpose (a validation tint, say); otherwise it takes the input
@@ -659,7 +717,8 @@ void EditorStyle::polish(QWidget* widget)
         widget->setAttribute(Qt::WA_MacShowFocusRect, false);
     }
     // Hover repaints for the controls drawn here that the platform style does not already track.
-    if (qobject_cast<QTabBar*>(widget) != nullptr || qobject_cast<QToolButton*>(widget) != nullptr)
+    if (qobject_cast<QTabBar*>(widget) != nullptr || qobject_cast<QToolButton*>(widget) != nullptr ||
+        qobject_cast<QScrollBar*>(widget) != nullptr)
     {
         widget->setAttribute(Qt::WA_Hover, true);
     }
@@ -672,7 +731,8 @@ void EditorStyle::unpolish(QWidget* widget)
         widget->setForegroundRole(QPalette::WindowText);
         widget->setProperty(SECONDARY_LABEL_MARKER, QVariant());
     }
-    if (qobject_cast<QTabBar*>(widget) != nullptr || qobject_cast<QToolButton*>(widget) != nullptr)
+    if (qobject_cast<QTabBar*>(widget) != nullptr || qobject_cast<QToolButton*>(widget) != nullptr ||
+        qobject_cast<QScrollBar*>(widget) != nullptr)
     {
         widget->setAttribute(Qt::WA_Hover, false);
     }
@@ -697,6 +757,18 @@ int EditorStyle::pixelMetric(PixelMetric metric, const QStyleOption* optionOrNul
             return design::SIZE_ICON;
         case PM_ToolBarIconSize:
             return design::SIZE_TOOL_BAR_ICON;
+        case PM_ScrollBarExtent:
+            if (isThinScrollBar(optionOrNull, widgetOrNull) == true)
+            {
+                return design::SIZE_SCROLL_BAR;
+            }
+            break;
+        case PM_ScrollBarSliderMin:
+            if (isThinScrollBar(optionOrNull, widgetOrNull) == true)
+            {
+                return design::SIZE_SCROLL_BAR_HANDLE_MINIMUM;
+            }
+            break;
         case PM_DefaultFrameWidth:
             // Item views and text editors draw their own edge, so reserve its full width.
             if (qobject_cast<const QAbstractItemView*>(widgetOrNull) != nullptr ||
@@ -837,7 +909,7 @@ void EditorStyle::drawPrimitive(PrimitiveElement element,
                 (HasProperty(widgetOrNull, VISUAL_ROLE_PROPERTY, "primary") == true ||
                  (button != nullptr && button->features.testFlag(QStyleOptionButton::DefaultButton)));
             QColor fill = mColours.Raised;
-            QColor edge = mColours.Border;
+            QColor edge = getRestingEdge(isHovered);
             if (isEnabled == false)
             {
                 fill = mColours.Workspace;
@@ -859,12 +931,8 @@ void EditorStyle::drawPrimitive(PrimitiveElement element,
             {
                 fill = mColours.Hover;
             }
-            // Hover lifts the fill and strengthens the edge; the accent stays for focus, selection and the primary
-            // action, so a row of buttons does not light up as the pointer crosses it.
-            if (isHovered == true && isPrimary == false)
-            {
-                edge = mColours.Border;
-            }
+            // Hover lifts the fill and strengthens the edge (getRestingEdge); the accent stays for focus, selection
+            // and the primary action, so a row of buttons does not light up as the pointer crosses it.
             int width = edgeWidth;
             if (isFocused == true && isEnabled == true)
             {
@@ -885,7 +953,7 @@ void EditorStyle::drawPrimitive(PrimitiveElement element,
                             option->rect,
                             {
                                 .Fill = GetFieldFill(option->palette),
-                                .Edge = isRingShown == true ? mColours.Accent : mColours.Border,
+                                .Edge = isRingShown == true ? mColours.Accent : getRestingEdge(isHovered),
                             },
                             isRingShown == true ? ringWidth : edgeWidth);
             return;
@@ -903,12 +971,14 @@ void EditorStyle::drawPrimitive(PrimitiveElement element,
                             option->rect,
                             {
                                 .Fill = Qt::transparent,
-                                .Edge = isRingShown == true ? mColours.Accent : mColours.Border,
+                                .Edge = isRingShown == true ? mColours.Accent : getRestingEdge(false),
                             },
                             isRingShown == true ? ringWidth : edgeWidth);
             return;
         }
         case PE_FrameTabWidget: {
+            // The frame round a tab widget groups its pages; like a divider it stays quiet outside high contrast.
+            const QColor frameEdge = getRestingEdge(false);
             const QStyleOptionTabWidgetFrame* frame = qstyleoption_cast<const QStyleOptionTabWidgetFrame*>(option);
             const QTabWidget* framedOrNull = FindFramedTabWidgetOrNull(widgetOrNull);
             if (frame != nullptr && framedOrNull != nullptr &&
@@ -920,10 +990,9 @@ void EditorStyle::drawPrimitive(PrimitiveElement element,
                 const QRect strip(surface.left(), surface.top(), surface.width(), option->rect.top());
                 painter->fillRect(strip, mColours.Workspace);
                 painter->fillRect(option->rect, mColours.Panel);
-                painter->fillRect(QRect(surface.left(), option->rect.top(), surface.width(), edgeWidth),
-                                  mColours.Border);
+                painter->fillRect(QRect(surface.left(), option->rect.top(), surface.width(), edgeWidth), frameEdge);
                 painter->save();
-                painter->setPen(QPen(mColours.Border, edgeWidth));
+                painter->setPen(QPen(frameEdge, edgeWidth));
                 painter->setBrush(Qt::NoBrush);
                 const qreal surfaceInset = static_cast<qreal>(edgeWidth) * HALF;
                 painter->drawRect(QRectF(surface).adjusted(surfaceInset, surfaceInset, -surfaceInset, -surfaceInset));
@@ -932,7 +1001,7 @@ void EditorStyle::drawPrimitive(PrimitiveElement element,
             }
             painter->fillRect(option->rect, mColours.Panel);
             painter->save();
-            painter->setPen(QPen(mColours.Border, edgeWidth));
+            painter->setPen(QPen(frameEdge, edgeWidth));
             painter->setBrush(Qt::NoBrush);
             const qreal inset = static_cast<qreal>(edgeWidth) * HALF;
             painter->drawRect(QRectF(option->rect).adjusted(inset, inset, -inset, -inset));
@@ -1081,8 +1150,34 @@ void EditorStyle::drawPrimitive(PrimitiveElement element,
                               mColours.SubtleBorder);
             return;
         case PE_IndicatorDockWidgetResizeHandle:
-            painter->fillRect(option->rect, mColours.Border);
+            // The gap between docks is workspace, not a second bright line beside each dock's own edge.
+            painter->fillRect(option->rect, mColours.Workspace);
             return;
+        case PE_IndicatorSpinUp:
+        case PE_IndicatorSpinDown:
+            // Spin box steps use the same thin chevron as combo boxes and menu buttons.
+            DrawChevron(
+                painter,
+                option->rect,
+                element == PE_IndicatorSpinUp ? PE_IndicatorArrowUp : PE_IndicatorArrowDown,
+                option->palette.color(isEnabled == true ? QPalette::Active : QPalette::Disabled, QPalette::ButtonText));
+            return;
+#if !defined(Q_OS_MACOS)
+        case PE_PanelMenu:
+        case PE_PanelTipLabel:
+            // Menus, popups and tooltips are elevated surfaces with a quiet edge (macOS keeps its native menus).
+            // Square corners: the popup window itself is rectangular, so rounded ones would leave unpainted corners.
+            painter->fillRect(option->rect, mColours.Raised);
+            painter->save();
+            painter->setPen(QPen(mColours.SubtleBorder, edgeWidth));
+            painter->setBrush(Qt::NoBrush);
+            painter->drawRect(QRectF(option->rect)
+                                  .adjusted(edgeWidth * HALF, edgeWidth * HALF, -edgeWidth * HALF, -edgeWidth * HALF));
+            painter->restore();
+            return;
+        case PE_FrameMenu:
+            return;
+#endif
         case PE_IndicatorArrowDown:
         case PE_IndicatorArrowUp:
         case PE_IndicatorArrowLeft:
@@ -1499,7 +1594,7 @@ void EditorStyle::drawControl(ControlElement element,
                                     option->rect.bottom() + 1 - CONTROL_EDGE_WIDTH,
                                     option->rect.width(),
                                     CONTROL_EDGE_WIDTH),
-                              mColours.Border);
+                              getRestingEdge(false));
             return;
         }
         case CE_ToolBar: {
@@ -1527,6 +1622,33 @@ void EditorStyle::drawComplexControl(ComplexControl control,
 {
     const bool isEnabled = option->state.testFlag(State_Enabled);
     const bool isRingShown = option->state.testFlag(State_HasFocus) == true && isEnabled == true;
+    const bool isHovered = option->state.testFlag(State_MouseOver) == true && isEnabled == true;
+    if (control == CC_ScrollBar && isThinScrollBar(option, widgetOrNull) == true)
+    {
+        // A thin handle with rounded ends on the panel, no arrow buttons and no groove line: the bar shows where
+        // the view is without competing with its rows. Hovering or dragging strengthens the handle.
+        painter->fillRect(option->rect, mColours.Panel);
+        const QRect handle = proxy()->subControlRect(control, option, SC_ScrollBarSlider, widgetOrNull);
+        if (handle.isValid() == true && isEnabled == true)
+        {
+            const bool isDragged = option->state.testFlag(State_Sunken) == true &&
+                                   option->activeSubControls.testFlag(SC_ScrollBarSlider) == true;
+            const bool isHorizontal = option->state.testFlag(State_Horizontal) == true;
+            const QRectF body = QRectF(handle).adjusted(isHorizontal == true ? 0.0 : SCROLL_HANDLE_INSET,
+                                                        isHorizontal == true ? SCROLL_HANDLE_INSET : 0.0,
+                                                        isHorizontal == true ? 0.0 : -SCROLL_HANDLE_INSET,
+                                                        isHorizontal == true ? -SCROLL_HANDLE_INSET : 0.0);
+            const qreal radius = std::min(body.width(), body.height()) * HALF;
+            painter->save();
+            painter->setRenderHint(QPainter::Antialiasing);
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(isDragged == true || isHovered == true ? mColours.ScrollThumbActive
+                                                                     : mColours.ScrollThumb);
+            painter->drawRoundedRect(body, radius, radius);
+            painter->restore();
+        }
+        return;
+    }
     if (control == CC_ToolButton)
     {
         // Thanks to the Qt Company, Qt 6.8.3 QCommonStyle::drawComplexControl, QWindowsVistaStyle and QMacStyle
@@ -1577,7 +1699,7 @@ void EditorStyle::drawComplexControl(ComplexControl control,
                         option->rect,
                         {
                             .Fill = GetFieldFill(option->palette),
-                            .Edge = isRingShown == true ? mColours.Accent : mColours.Border,
+                            .Edge = isRingShown == true ? mColours.Accent : getRestingEdge(isHovered),
                         },
                         isRingShown == true ? GetFocusRingWidth() : GetEdgeWidth());
     };
@@ -1728,7 +1850,8 @@ QStyle::SubControl EditorStyle::hitTestComplexControl(ComplexControl control,
                                                       const QWidget* widgetOrNull) const
 {
     // Hit tests follow the parts as laid out in subControlRect, not as the platform style would place them.
-    if (control == CC_ToolButton || control == CC_GroupBox)
+    if (control == CC_ToolButton || control == CC_GroupBox ||
+        (control == CC_ScrollBar && isThinScrollBar(option, widgetOrNull) == true))
     {
         return QCommonStyle::hitTestComplexControl(control, option, position, widgetOrNull);
     }
@@ -1743,6 +1866,14 @@ QRect EditorStyle::subControlRect(ComplexControl control,
     if (control == CC_ToolButton)
     {
         return QCommonStyle::subControlRect(control, option, subControl, widgetOrNull);
+    }
+    if (const QStyleOptionSlider* bar =
+            control == CC_ScrollBar ? qstyleoption_cast<const QStyleOptionSlider*>(option) : nullptr;
+        bar != nullptr && isThinScrollBar(option, widgetOrNull) == true)
+    {
+        return ComputeThinScrollBarPart(*bar,
+                                        subControl,
+                                        proxy()->pixelMetric(PM_ScrollBarSliderMin, bar, widgetOrNull));
     }
     if (control == CC_GroupBox)
     {
