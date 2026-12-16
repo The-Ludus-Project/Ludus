@@ -9,7 +9,10 @@ import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import os
 import re
+import shlex
+import shutil
 import socket
 import subprocess
 import sys
@@ -109,9 +112,29 @@ class Handler(BaseHTTPRequestHandler):
         self.server.received.set()
 
 
-def launch(kind, url, device, application):
-    if kind == 'macos':
-        subprocess.run(['open', '-a', application, url], check=True)
+def find_adb():
+    sdk = os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT')
+    if sdk and (Path(sdk) / 'platform-tools' / 'adb').is_file():
+        return str(Path(sdk) / 'platform-tools' / 'adb')
+    adb = shutil.which('adb')
+    if adb is None:
+        raise ValueError('adb is not installed; run ./init.sh --cli --android-only or set ANDROID_HOME')
+    return adb
+
+
+def launch(kind, url, device, application, port):
+    if kind == 'android':
+        if device is None:
+            raise ValueError('--device-id is required to open a browser on an Android device')
+        adb = find_adb()
+        # The device reaches this host's port through USB, even when the Wi-Fi isolates clients.
+        subprocess.run([adb, '-s', device, 'reverse', f'tcp:{port}', f'tcp:{port}'], check=True, capture_output=True)
+        package = application or 'com.android.chrome'
+        subprocess.run([adb, '-s', device, 'shell',
+                        f'am start -a android.intent.action.VIEW -d {shlex.quote(url)} {shlex.quote(package)}'],
+                       check=True, capture_output=True)
+    elif kind == 'macos':
+        subprocess.run(['open', '-a', application or 'Safari', url], check=True)
     elif kind == 'ios-safari':
         if device is None:
             raise ValueError('--device-id is required to open Safari on an iOS device')
@@ -124,16 +147,19 @@ def main():
     parser.add_argument('artifact', type=Path, help='directory holding the behavior-s6-wasm CI artifact')
     parser.add_argument('--address', required=True,
                         help="address the browser uses to reach this host: a LAN address, or this host's "
-                             'tunnel address to an iOS device (devicectl tunnelIPAddress, with ::2 for this host)')
+                             'tunnel address to an iOS device (devicectl tunnelIPAddress, with ::2 for this host), '
+                             'or 127.0.0.1 with --launch android')
     parser.add_argument('--port', type=int, default=8642)
     parser.add_argument('--browser', required=True, help='browser name and version, as the device reports it')
     parser.add_argument('--os', required=True, help='operating system name, version and build')
     parser.add_argument('--device', required=True, help='physical device model')
     parser.add_argument('--sdk-artifact', required=True, help='CI run or artifact URL of the hashed fixture')
     parser.add_argument('--chromium-result', type=Path, help='behavior-s6.json from the same CI run, to compare')
-    parser.add_argument('--launch', choices=('none', 'macos', 'ios-safari'), default='none')
-    parser.add_argument('--application', default='Safari', help='macOS browser application for --launch macos')
-    parser.add_argument('--device-id', help='devicectl device identifier for --launch ios-safari')
+    parser.add_argument('--launch', choices=('none', 'macos', 'ios-safari', 'android'), default='none')
+    parser.add_argument('--application',
+                        help='macOS browser application for --launch macos (Safari by default), or Android package '
+                             'for --launch android (com.android.chrome by default)')
+    parser.add_argument('--device-id', help='devicectl identifier for --launch ios-safari, or adb serial for --launch android')
     parser.add_argument('--timeout', type=float, default=300)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
@@ -150,11 +176,14 @@ def main():
     url = f'http://{host}:{args.port}/index.html?report={int(time.time())}'
     print(f'S6 physical browser: open {url}', flush=True)
     try:
-        launch(args.launch, url, args.device_id, args.application)
+        launch(args.launch, url, args.device_id, args.application, args.port)
         if server.received.wait(args.timeout) is False:
             raise ValueError(f'no report within {args.timeout:.0f} s; the page must reach {url}')
     finally:
         server.shutdown()
+        if args.launch == 'android':
+            subprocess.run([find_adb(), '-s', args.device_id, 'reverse', '--remove', f'tcp:{args.port}'],
+                           check=False, capture_output=True)
     report = server.report
     args.output.parent.mkdir(parents=True, exist_ok=True)
     # Keep the raw report beside the record so a rejected run can be diagnosed.
