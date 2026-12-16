@@ -3,6 +3,7 @@
 
 #include <ludus/content/world_budget/world_budget.h>
 
+#include <ludus/content/foliage_format/limits.h>
 #include <ludus/content/foliage_format/lufol.h>
 #include <ludus/content/terrain_format/terrain_format.h>
 
@@ -95,7 +96,8 @@ TEST_CASE("The resident estimate follows the cooked formats and the static rende
         (RESIDENT_PAGES * terrain_format::GetPageBlobBytes(terrain_format::HeightEncodingTag::Unsigned16, 256)) +
         terrain_format::GetManifestBytes(RESIDENT_PAGES);
     const usize foliageBytes = (PLACEMENTS * foliage_format::PLACEMENT_RECORD_BYTES) +
-                               (FOLIAGE_PAGES * foliage_format::PAGE_RECORD_BYTES) + foliage_format::HEADER_BYTES;
+                               (FOLIAGE_PAGES * foliage_format::PAGE_RECORD_BYTES) + foliage_format::HEADER_BYTES +
+                               foliage_format::LAYER_RECORD_BYTES + foliage_format::SPECIES_RECORD_BYTES;
     const usize gpuBytes = (RESIDENT_PAGES * PATCHES_PER_PAGE * VERTICES_PER_PATCH * VERTEX_BYTES) + PATCH_INDEX_BYTES;
 
     CHECK(Get(values, WorldMetric::ReadBytesBeforeControl).Value ==
@@ -121,6 +123,55 @@ TEST_CASE("The resident estimate follows the cooked formats and the static rende
     REQUIRE(EstimateWorldCosts(bare, {}, values) == WorldBudgetStatus::Success);
     CHECK(Get(values, WorldMetric::PeakGpuBytes).Evidence == WorldEvidence::Estimated);
     CHECK(Get(values, WorldMetric::ReadBytesBeforeControl).Value == Catch::Approx(static_cast<float64>(terrainBytes)));
+}
+
+TEST_CASE("Foliage metadata repeats when either page-set limit binds", "[world-budget]")
+{
+    WorldWorkload workload = GetReferenceWorldWorkload(WorldScale::Resident);
+    usize pages = foliage_format::MAX_PAGES;
+    usize sets = 1;
+    SECTION("Exactly one full directory")
+    {
+        workload.FoliagePageMetres = 8;
+    }
+    SECTION("One more page than a directory holds")
+    {
+        ++pages;
+        workload.ExtentXMetres = static_cast<float64>(pages);
+        workload.ExtentZMetres = 1;
+        workload.FoliagePageMetres = 1;
+        workload.FoliagePlacementsPerSquareMetre = 1;
+        sets = 2;
+    }
+    SECTION("Traversal needs seven sets for placements even though its pages fit in four")
+    {
+        workload = GetReferenceWorldWorkload(WorldScale::Traversal);
+        pages = usize{256} * 256;
+        sets = 7;
+    }
+    SECTION("Stress needs sixteen directories even though its placements fit in five")
+    {
+        workload = GetReferenceWorldWorkload(WorldScale::Stress);
+        pages = usize{512} * 512;
+        sets = 16;
+    }
+
+    // Read the entire product before control to isolate its bytes from streaming window estimates.
+    workload.ResidentRadiusMetres = 0;
+    WorldValues populated{};
+    WorldValues bare{};
+    REQUIRE(EstimateWorldCosts(workload, {}, populated) == WorldBudgetStatus::Success);
+    const float64 placements =
+        workload.ExtentXMetres * workload.ExtentZMetres * workload.FoliagePlacementsPerSquareMetre;
+    workload.FoliagePlacementsPerSquareMetre = 0;
+    REQUIRE(EstimateWorldCosts(workload, {}, bare) == WorldBudgetStatus::Success);
+    const float64 foliageBytes = Get(populated, WorldMetric::ReadBytesBeforeControl).Value -
+                                 Get(bare, WorldMetric::ReadBytesBeforeControl).Value;
+    const float64 recordBytes = placements * foliage_format::PLACEMENT_RECORD_BYTES +
+                                static_cast<float64>(pages * foliage_format::PAGE_RECORD_BYTES);
+    const usize metadataBytes = sets * (foliage_format::HEADER_BYTES + foliage_format::LAYER_RECORD_BYTES +
+                                        foliage_format::SPECIES_RECORD_BYTES);
+    CHECK(foliageBytes - recordBytes == Catch::Approx(static_cast<float64>(metadataBytes)));
 }
 
 TEST_CASE("A calibration turns sizes into time estimates", "[world-budget]")

@@ -1,5 +1,6 @@
 #include <ludus/content/world_budget/world_budget.h>
 
+#include <ludus/content/foliage_format/limits.h>
 #include <ludus/content/foliage_format/lufol.h>
 #include <ludus/content/terrain_format/limits.h>
 #include <ludus/content/terrain_format/terrain_format.h>
@@ -281,12 +282,17 @@ WorkloadSizes MeasureWorkload(const WorldWorkload& workload) noexcept
     sizes.Placements = workload.FoliagePlacementsPerSquareMetre * area;
     const float64 foliagePages = CeilDivide(workload.ExtentXMetres, workload.FoliagePageMetres) *
                                  CeilDivide(workload.ExtentZMetres, workload.FoliagePageMetres);
-    // One page set per MAX_PLACEMENTS placements, each with its own header.
-    const float64 pageSets =
-        foundation::math::Max(1.0, CeilDivide(sizes.Placements, static_cast<float64>(foliage_format::MAX_PLACEMENTS)));
+    // Thanks to Markus Mäki and Olli Tervo, Alan Wake: The Writer Who Made Us Rewrite Our Engine,
+    // GDC 2011, slides 21–23, 32–34 (https://www.gdcvault.com/play/1014669/ALAN-WAKE-The-Writer-Who).
+    // Account for partition overhead using LUFOL's two independent limits and the baseline layer and species.
+    const float64 setsByPages = CeilDivide(foliagePages, static_cast<float64>(foliage_format::MAX_PAGES));
+    const float64 setsByPlacements = CeilDivide(sizes.Placements, static_cast<float64>(foliage_format::MAX_PLACEMENTS));
+    const float64 pageSets = foundation::math::Max(setsByPages, setsByPlacements);
+    constexpr usize METADATA_BYTES_PER_SET =
+        foliage_format::HEADER_BYTES + foliage_format::LAYER_RECORD_BYTES + foliage_format::SPECIES_RECORD_BYTES;
     sizes.FoliageCookedBytes = (sizes.Placements * static_cast<float64>(foliage_format::PLACEMENT_RECORD_BYTES)) +
                                (foliagePages * static_cast<float64>(foliage_format::PAGE_RECORD_BYTES)) +
-                               (pageSets * static_cast<float64>(foliage_format::HEADER_BYTES));
+                               (pageSets * static_cast<float64>(METADATA_BYTES_PER_SET));
     if (workload.FoliagePlacementsPerSquareMetre <= 0)
     {
         sizes.FoliageCookedBytes = 0;
