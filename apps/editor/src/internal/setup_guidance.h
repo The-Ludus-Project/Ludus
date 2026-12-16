@@ -5,6 +5,7 @@
 // code's name. Everything here is a pure function of text, so the Start Page, the setup banner and the status
 // line all say the same thing and one test can prove no code name reaches the screen.
 
+#include "internal/notice_severity.h"
 #include "internal/project_descriptor.h"
 #include "internal/workspace.h"
 
@@ -32,6 +33,9 @@ struct SetupGuidance final
     bool IsOutOfDate = false;
     /// Short status-bar phrase that matches the banner, for example "Setup is out of date".
     QString StatusPhrase;
+    /// How loudly the banner and the status indicator say it: Error for a problem repair cannot fix, Info for a
+    /// routine update, Warning for an incomplete setup.
+    NoticeSeverity Severity = NoticeSeverity::Warning;
 };
 
 /// What, besides the controller's own answer, decides whether Repair project can start now.
@@ -52,11 +56,15 @@ struct RepairGate final
 /// Everything the setup banner shows while a problem waits to be fixed.
 struct SetupNoticeContent final
 {
-    /// What is wrong, as one short sentence, for example "This project's build setup is out of date."
+    /// What is wrong, as one short sentence ending in a full stop, for example "Project setup is incomplete."
     QString Headline;
-    /// One line: the cause in plain words, then what pressing the action will do, or why it can't be pressed yet.
+    /// One sentence on what to do and what it unlocks, for example "Repair the build settings to build and run this
+    /// project.", or why the action can't be pressed yet. Never the tools' own words and never two instructions.
     QString Detail;
-    /// The full explanation behind the headline and detail, including the tools' own message.
+    /// The technical explanation for the banner's expandable details area: the cause, the setup check's own message
+    /// (without result-code names), what the action does, and which tasks wait for it. Empty only for no problem.
+    QString Details;
+    /// The headline and the details, for the tooltip of the banner's text.
     QString Tooltip;
     /// "Repair project", or "Open Project Settings" for a problem repair cannot fix.
     QString ActionLabel;
@@ -70,7 +78,17 @@ struct SetupNoticeContent final
     bool IsOutOfDate = false;
     /// Short status-bar phrase that matches the banner, for example "Setup is out of date".
     QString StatusPhrase;
+    /// How the banner is tinted and which icon it carries.
+    NoticeSeverity Severity = NoticeSeverity::Warning;
 };
+
+/// The sentence with its first letter capitalised and a full stop added when it ends without punctuation, so a tool's
+/// fragment such as "run repair" reads as a sentence. Empty text stays empty.
+[[nodiscard]] QString MakeSentence(const QString& text);
+
+/// first and second as one run of sentences: each is made a sentence and they are joined with one space, so a
+/// cause with no full stop never runs into the instruction after it. An empty part is skipped.
+[[nodiscard]] QString JoinSentences(const QString& first, const QString& second);
 
 /// The setup banner for a problem as the controller stores it, given why repair can't start (empty when it can).
 [[nodiscard]] SetupNoticeContent DescribeSetupNotice(const QString& problem, const QString& repairBlocker);

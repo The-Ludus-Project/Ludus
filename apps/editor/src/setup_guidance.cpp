@@ -18,6 +18,14 @@ constexpr int32 LAST_RESULT_CODE = static_cast<int32>(ResultCode::CleanupUnknown
 /// The settings-file version of projects whose build the editor's tools prepare (version 1 predates CMake projects).
 constexpr uint32 CMAKE_PROJECT_VERSION = 2;
 
+/// How a tool's message starts when the project has no recorded setup at all. check_project raises it as MissingTools
+/// (scripts/python/ludus_tools/project_setup.py), the same code a missing compiler or shader tool gets; the banner
+/// tells the two apart because the first is not about tools and the fix reads differently.
+[[nodiscard]] QString GetSetupMissingPrefix()
+{
+    return QStringLiteral("Project setup is missing");
+}
+
 /// How many capitals a name needs before it reads as an internal identifier rather than a word.
 constexpr int32 IDENTIFIER_CAPITALS = 2;
 
@@ -50,14 +58,15 @@ constexpr int32 IDENTIFIER_CAPITALS = 2;
         case ResultCode::MissingDebugger:
             return QStringLiteral("Debugging needs a Linux x64 computer with the pinned debugger.");
         case ResultCode::BootstrapStale:
-            return QStringLiteral("Update the setup to refresh this project's build settings and caches.");
+            return QStringLiteral("Update the build settings to build and run this project with the current Ludus.");
         case ResultCode::Conflict:
             return QStringLiteral("Reload the project to pick up the file's current contents.");
         case ResultCode::Busy:
             return QStringLiteral("Wait for the running task to finish, or stop it.");
+        case ResultCode::MissingTools:
+            return QStringLiteral("Repair the project to prepare its build tools, then build and run it.");
         case ResultCode::Ok:
         case ResultCode::DebuggerFailed:
-        case ResultCode::MissingTools:
         case ResultCode::ConfigureFailed:
         case ResultCode::TargetInvalid:
         case ResultCode::ReplyInvalid:
@@ -75,7 +84,13 @@ constexpr int32 IDENTIFIER_CAPITALS = 2;
         case ResultCode::CleanupUnknown:
             break;
     }
-    return QStringLiteral("Repair the project to prepare its tools and check that it builds.");
+    return QStringLiteral("Repair the project to prepare its build settings and tools, then build and run it.");
+}
+
+/// What to do when the project has no recorded setup yet.
+[[nodiscard]] QString GetSetupMissingFix()
+{
+    return QStringLiteral("Repair the build settings to build and run this project.");
 }
 
 /// The cause in plain words for codes whose tool message speaks in implementation terms, such as "presets and caches";
@@ -110,7 +125,45 @@ constexpr int32 IDENTIFIER_CAPITALS = 2;
     }
     return false;
 }
+
+/// The first sentence of text and, in outRest, what follows it. A sentence ends at a full stop, question mark or
+/// exclamation mark followed by a space and a capital, so a version number or a path keeps its dots.
+[[nodiscard]] QString TakeFirstSentence(const QString& text, QString& outRest)
+{
+    const QRegularExpression boundary(QStringLiteral(R"(^(.+?[.!?])\s+(?=[A-Z]))"));
+    const QRegularExpressionMatch match = boundary.match(text);
+    if (match.hasMatch() == false)
+    {
+        outRest.clear();
+        return text;
+    }
+    outRest = text.mid(match.capturedLength()).trimmed();
+    return match.captured(1);
+}
 } // namespace
+
+QString MakeSentence(const QString& text)
+{
+    QString sentence = text.trimmed();
+    if (sentence.isEmpty() == true)
+    {
+        return sentence;
+    }
+    sentence[0] = sentence.at(0).toUpper();
+    const bool isEnded = QStringLiteral(".!?…").contains(sentence.back());
+    return isEnded == true ? sentence : sentence + QLatin1Char('.');
+}
+
+QString JoinSentences(const QString& first, const QString& second)
+{
+    const QString head = MakeSentence(first);
+    const QString tail = MakeSentence(second);
+    if (head.isEmpty() == true)
+    {
+        return tail;
+    }
+    return tail.isEmpty() == true ? head : head + QLatin1Char(' ') + tail;
+}
 
 QString DescribeResultCode(ResultCode code)
 {
@@ -189,6 +242,11 @@ SetupGuidance DescribeSetupProblem(const QString& problem)
         guidance.Fix = GetFix(code);
         guidance.IsRepairable = IsRepairable(code);
         guidance.IsOutOfDate = code == ResultCode::BootstrapStale;
+        if (code == ResultCode::MissingTools && remainder.startsWith(GetSetupMissingPrefix()) == true)
+        {
+            guidance.Headline = QStringLiteral("Project setup is incomplete.");
+            guidance.Fix = GetSetupMissingFix();
+        }
         guidance.StatusPhrase = guidance.IsOutOfDate == true
                                     ? QStringLiteral("Setup is out of date")
                                     : (guidance.IsRepairable == true ? QStringLiteral("Setup needs repair")
@@ -196,10 +254,23 @@ SetupGuidance DescribeSetupProblem(const QString& problem)
     }
     else
     {
+        // A message that already reads well keeps its first sentence as the headline; the rest (often an instruction
+        // such as "Choose Project > Repair Project Setup") is detail, so the banner says it once, in its own words.
+        QString restOfSummary;
+        const QString firstSentence = TakeFirstSentence(ReplaceResultCodeNames(summary), restOfSummary);
         guidance.Headline = summary.isEmpty() == true ? QStringLiteral("This project needs a quick repair.")
-                                                      : ReplaceResultCodeNames(summary);
+                                                      : MakeSentence(firstSentence);
+        guidance.Detail = restOfSummary;
         guidance.Fix = GetFix(ResultCode::Ok);
         guidance.StatusPhrase = QStringLiteral("Setup needs repair");
+    }
+    if (guidance.IsRepairable == false)
+    {
+        guidance.Severity = NoticeSeverity::Error;
+    }
+    else if (guidance.IsOutOfDate == true)
+    {
+        guidance.Severity = NoticeSeverity::Info;
     }
     if (laterLines.isEmpty() == false)
     {
@@ -258,18 +329,23 @@ SetupNoticeContent DescribeSetupNotice(const QString& problem, const QString& re
     content.Headline = guidance.Headline;
     content.IsOutOfDate = guidance.IsOutOfDate;
     content.StatusPhrase = guidance.StatusPhrase;
-    const QString cause =
-        guidance.PlainCause.isEmpty() == true ? guidance.Detail.section(QLatin1Char('\n'), 0, 0) : guidance.PlainCause;
-    const auto withCause = [&cause](const QString& sentence) {
-        return cause.isEmpty() == true ? sentence : cause + QStringLiteral(" ") + sentence;
-    };
+    content.Severity = guidance.Severity;
+    // The visible line is one sentence: what to do and what it unlocks, or why the action can't be pressed yet. The
+    // tools' own words, which may carry their own instruction, stay in the details so nothing is said twice.
+    QStringList paragraphs;
+    if (guidance.PlainCause.isEmpty() == false)
+    {
+        paragraphs.append(MakeSentence(guidance.PlainCause));
+    }
+    const QString toolDetail = guidance.Detail.isEmpty() == true ? ReplaceResultCodeNames(problem) : guidance.Detail;
+    paragraphs.append(QStringLiteral("From the setup check: %1").arg(toolDetail));
     if (guidance.IsRepairable == false)
     {
         content.ActionLabel = QStringLiteral("Open Project Settings");
         content.ActionTooltip = guidance.Fix;
         content.IsActionEnabled = true;
         content.IsOpeningSettings = true;
-        content.Detail = withCause(guidance.Fix);
+        content.Detail = guidance.Fix;
     }
     else
     {
@@ -282,17 +358,13 @@ SetupNoticeContent DescribeSetupNotice(const QString& problem, const QString& re
                                  "tools, then builds and tests the project to confirm it works. It can take a few "
                                  "minutes the first time; you can keep working while it runs.")
                 : repairBlocker;
-        content.Detail = withCause(
-            content.IsActionEnabled == true
-                ? (guidance.IsOutOfDate == true
-                       ? QStringLiteral("Update setup refreshes its build settings and caches, then builds and "
-                                        "tests the project.")
-                       : QStringLiteral("Repair project refreshes its build settings, then checks that it builds."))
-                : repairBlocker);
+        content.Detail = content.IsActionEnabled == true ? guidance.Fix : repairBlocker;
+        paragraphs.append(content.ActionTooltip);
+        paragraphs.append(QStringLiteral("Building, launching and debugging the game need a working setup; editing "
+                                         "worlds and content does not."));
     }
-    const QString toolDetail = guidance.Detail.isEmpty() == true ? ReplaceResultCodeNames(problem) : guidance.Detail;
-    content.Tooltip =
-        QStringLiteral("%1\n\nFrom the setup check: %2\n\n%3").arg(content.Headline, toolDetail, content.ActionTooltip);
+    content.Details = paragraphs.join(QStringLiteral("\n\n"));
+    content.Tooltip = QStringLiteral("%1\n\n%2").arg(content.Headline, content.Details);
     return content;
 }
 

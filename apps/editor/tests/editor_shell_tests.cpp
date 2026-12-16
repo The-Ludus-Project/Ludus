@@ -9,11 +9,13 @@
 #include "internal/document_well.h"
 #include "internal/error_list.h"
 #include "internal/main_window.h"
+#include "internal/notice_banner.h"
 #include "internal/options_dialog.h"
 #include "internal/project_explorer.h"
 #include "internal/render_graph_canvas.h"
 #include "internal/render_preview.h"
 #include "internal/renderer_workspace.h"
+#include "internal/status_readiness.h"
 #include "internal/world_workspace.h"
 
 #include <ludus/foundation/base/types.h>
@@ -52,6 +54,7 @@
 #include <QSize>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <QStatusBar>
 #include <QStringList>
 #include <QTabBar>
 #include <QTabWidget>
@@ -1472,10 +1475,20 @@ TEST_CASE("Missing rendering tools offer project repair directly above the viewp
     Settle();
     QToolBar* noticeOrNull = window.findChild<QToolBar*>(QStringLiteral("projectSetupNotice"));
     QPushButton* repairOrNull = window.findChild<QPushButton*>(QStringLiteral("projectSetupNoticeRepair"));
+    QLabel* headlineOrNull = window.findChild<QLabel*>(QStringLiteral("projectSetupNoticeText"));
+    QLabel* detailOrNull = window.findChild<QLabel*>(QStringLiteral("projectSetupNoticeDetail"));
     REQUIRE(noticeOrNull != nullptr);
     REQUIRE(repairOrNull != nullptr);
+    REQUIRE(headlineOrNull != nullptr);
+    REQUIRE(detailOrNull != nullptr);
     CHECK(controller.State().SetupProblem == result.Message);
     CHECK(noticeOrNull->isVisible() == true);
+    // The tool's own instruction ("Choose Repair setup ...") is not repeated beside the Repair button: the headline is
+    // its first sentence and the line says what repair does, once.
+    CHECK(headlineOrNull->text() == QStringLiteral("Rendering tools need preparation."));
+    CHECK(detailOrNull->text() ==
+          QStringLiteral("Repair the project to prepare its build settings and tools, then build and run it."));
+    CHECK(detailOrNull->text().contains(QStringLiteral("Choose")) == false);
     REQUIRE(repairOrNull->isEnabled() == true);
     repairOrNull->click();
     QDialog* dialogOrNull = window.findChild<QDialog*>(QStringLiteral("projectSetupDialog"));
@@ -1503,6 +1516,8 @@ TEST_CASE("The setup notice is one dismissible line and the status bar keeps one
     REQUIRE(textOrNull != nullptr);
     REQUIRE(dismissOrNull != nullptr);
     REQUIRE(statusOrNull != nullptr);
+    QToolButton* readinessOrNull = window.findChild<QToolButton*>(QStringLiteral("projectReadiness"));
+    REQUIRE(readinessOrNull != nullptr);
     controller.ReportProjectSetupProblem(QStringLiteral("Rendering tools need preparation.\nslangc was not found."));
     Settle();
     CHECK(noticeOrNull->isVisible() == true);
@@ -1511,15 +1526,35 @@ TEST_CASE("The setup notice is one dismissible line and the status bar keeps one
     CHECK(textOrNull->toolTip().contains(QStringLiteral("slangc was not found.")) == true);
     CHECK(noticeOrNull->height() <=
           2 * window.findChild<QPushButton*>(QStringLiteral("projectSetupNoticeRepair"))->sizeHint().height());
+    // Editor activity and project readiness are separate items: the status line never carries a setup phrase, so it
+    // cannot say "Ready" and "Setup needs repair" in one breath, and the readiness item says the second on its own.
     CHECK(statusOrNull->text().contains(QLatin1Char('\n')) == false);
-    // The banner says what is wrong; the status line only says that setup needs repair.
-    CHECK(statusOrNull->text().count(QStringLiteral("Rendering tools need preparation.")) == 0);
-    CHECK(statusOrNull->text().contains(QStringLiteral("Setup needs repair")) == true);
+    CHECK(statusOrNull->text().contains(QStringLiteral("Rendering tools need preparation.")) == false);
+    CHECK(statusOrNull->text().contains(QStringLiteral("Setup")) == false);
+    CHECK(readinessOrNull->isVisible() == true);
+    CHECK(readinessOrNull->text() == QStringLiteral("Setup needs repair"));
+    CHECK(window.statusBar()->isAncestorOf(readinessOrNull) == true);
+    CHECK(window.statusBar()->isAncestorOf(statusOrNull) == true);
+    CHECK(readinessOrNull->geometry().left() > statusOrNull->geometry().left());
+    CHECK(readinessOrNull->toolTip().contains(QStringLiteral("Rendering tools need preparation.")) == true);
 
+    // Dismissing the notice leaves the readiness item, and selecting it brings the notice back with its details.
     dismissOrNull->click();
     CHECK(noticeOrNull->isVisible() == false);
     CHECK(Action(window, QStringLiteral("checkSetupAction"))->isVisible() == true);
-    CHECK(statusOrNull->text().contains(QStringLiteral("Rendering tools need preparation.")) == true);
+    CHECK(statusOrNull->text().contains(QStringLiteral("Setup")) == false);
+    CHECK(readinessOrNull->isVisible() == true);
+    CHECK(readinessOrNull->text() == QStringLiteral("Setup needs repair"));
+    readinessOrNull->click();
+    Settle();
+    CHECK(noticeOrNull->isVisible() == true);
+    CHECK(window.findChild<QLabel*>(QStringLiteral("projectSetupNoticeDetails"))->isVisible() == true);
+    CHECK(window.findChild<QLabel*>(QStringLiteral("projectSetupNoticeDetails"))
+              ->text()
+              .contains(QStringLiteral("slangc was not found.")) == true);
+    dismissOrNull->click();
+    Settle();
+    CHECK(noticeOrNull->isVisible() == false);
     // The same problem stays dismissed; a different one is shown again.
     controller.ReportProjectSetupProblem(QStringLiteral("Rendering tools need preparation.\nslangc was not found."));
     Settle();
