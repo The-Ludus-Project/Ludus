@@ -10,6 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import re
+import socket
 import subprocess
 import sys
 import threading
@@ -59,7 +60,14 @@ def compare_report(report, evidence):
 
 
 class Server(ThreadingHTTPServer):
+    # Dual-stack: a device can reach this host over the LAN or over its USB tunnel
+    # (the CoreDevice link of an iOS device is IPv6 only).
+    address_family = socket.AF_INET6
     daemon_threads = True
+
+    def server_bind(self):
+        self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+        super().server_bind()
 
     def __init__(self, address, root):
         super().__init__(address, Handler)
@@ -114,7 +122,9 @@ def launch(kind, url, device, application):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('artifact', type=Path, help='directory holding the behavior-s6-wasm CI artifact')
-    parser.add_argument('--address', required=True, help='address the browser uses to reach this host')
+    parser.add_argument('--address', required=True,
+                        help="address the browser uses to reach this host: a LAN address, or this host's "
+                             'tunnel address to an iOS device (devicectl tunnelIPAddress, with ::2 for this host)')
     parser.add_argument('--port', type=int, default=8642)
     parser.add_argument('--browser', required=True, help='browser name and version, as the device reports it')
     parser.add_argument('--os', required=True, help='operating system name, version and build')
@@ -133,10 +143,11 @@ def main():
     chromium = json.loads(args.chromium_result.read_text()) if args.chromium_result else None
     if chromium is not None and (chromium.get('passed') is not True or chromium.get('artifacts') != evidence['artifacts']):
         raise ValueError('the Chromium result is not a passing run of the same artifact')
-    server = Server(('0.0.0.0', args.port), root)
+    server = Server(('::', args.port), root)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    url = f'http://{args.address}:{args.port}/index.html?report={int(time.time())}'
+    host = f'[{args.address}]' if ':' in args.address else args.address
+    url = f'http://{host}:{args.port}/index.html?report={int(time.time())}'
     print(f'S6 physical browser: open {url}', flush=True)
     try:
         launch(args.launch, url, args.device_id, args.application)
