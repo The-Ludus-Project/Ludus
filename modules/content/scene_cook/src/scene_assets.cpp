@@ -1388,6 +1388,17 @@ ReadMaterialDefinition(const JsonTree& tree, JsonIndex node, MaterialDefinition&
         const JsonIndex hairCard = tree.GetMember(item, "hair_card");
         const JsonIndex skinNode = tree.GetMember(item, "skin");
         const JsonIndex eyeNode = tree.GetMember(item, "eye");
+        const JsonIndex cliff = tree.GetMember(item, "cliff_repeat_metres");
+        if (cliff != NO_JSON_NODE)
+        {
+            PythonNumber number;
+            if (IsAuthoredNumber(tree, cliff, number) == false || number.ToFloat() < 0 ||
+                (number.ToFloat() > 0 && (static_cast<float32>(number.ToFloat()) == 0 ||
+                                          math::IsFinite(1 / static_cast<float32>(number.ToFloat())) == false)))
+            {
+                return inoutFailure.FailInvalid("Use a positive cliff repeat in metres or zero for mesh UVs.");
+            }
+        }
         const JsonIndex emissionMode = tree.GetMember(item, "emission_mode");
         if (emissionMode != NO_JSON_NODE && tree.IsString(emissionMode, "physical") == false &&
             tree.IsString(emissionMode, "display_only") == false)
@@ -1395,9 +1406,10 @@ ReadMaterialDefinition(const JsonTree& tree, JsonIndex node, MaterialDefinition&
             return inoutFailure.FailInvalid("Invalid slot emission mode. Choose Physical, Display-only, or Inherited.");
         }
         const usize optionalObjectFields =
-            (coating == NO_JSON_NODE ? usize{0} : usize{1}) + (binding == NO_JSON_NODE ? usize{0} : usize{1}) +
-            (hairCard == NO_JSON_NODE ? usize{0} : usize{1}) + (skinNode == NO_JSON_NODE ? usize{0} : usize{1}) +
-            (eyeNode == NO_JSON_NODE ? usize{0} : usize{1}) + (emissionMode == NO_JSON_NODE ? usize{0} : usize{1});
+            (cliff == NO_JSON_NODE ? usize{0} : usize{1}) + (coating == NO_JSON_NODE ? usize{0} : usize{1}) +
+            (binding == NO_JSON_NODE ? usize{0} : usize{1}) + (hairCard == NO_JSON_NODE ? usize{0} : usize{1}) +
+            (skinNode == NO_JSON_NODE ? usize{0} : usize{1}) + (eyeNode == NO_JSON_NODE ? usize{0} : usize{1}) +
+            (emissionMode == NO_JSON_NODE ? usize{0} : usize{1});
         if (tree.GetKind(item) != JsonKind::Object ||
             tree.GetCount(item) != REQUIRED_OBJECT_FIELDS + optionalObjectFields)
         {
@@ -2664,6 +2676,20 @@ struct BundleParts final
         }
         BundleMaterial material;
         material.Bytes = data.subspan(start, inoutReader.GetOffset() - start);
+        // The repeat belongs to the assembled slot, outside the reusable source material.
+        if (version >= format::VERSION_20)
+        {
+            std::span<const uint8> repeat;
+            if (inoutReader.Take(format::CLIFF_REPEAT_BYTES, repeat, inoutFailure) == false)
+            {
+                return false;
+            }
+            const float64 width = DecodeFloat(repeat.data());
+            if (math::IsFinite(width) == false || width < 0)
+            {
+                return inoutFailure.FailInvalid("Use a positive cliff repeat in metres or zero for mesh UVs.");
+            }
+        }
         material.Texture = texture[0];
         material.SurfaceTexture = surfaceTexture;
         material.EmissionTexture = emissionTexture;
@@ -3562,6 +3588,7 @@ struct MaterialVariant final
     EyeOverride Eye;
     /// The level's created material for the source material, shared by all of its variants.
     MaterialDefinition Definition;
+    float32 CliffRepeatMetres = 0;
     bool IsEmissionDisplayOnly = false;
 };
 
@@ -3621,6 +3648,11 @@ struct MaterialVariant final
                 continue;
             }
             const JsonIndex object = tree.GetItem(objects, objectIndex);
+            const JsonIndex cliff = tree.GetMember(object, "cliff_repeat_metres");
+            const float32 cliffRepeatMetres =
+                cliff == NO_JSON_NODE
+                    ? 0
+                    : static_cast<float32>(GetNumberMember(tree, object, "cliff_repeat_metres").ToFloat());
             const JsonIndex emissionMode = tree.GetMember(object, "emission_mode");
             const bool isEmissionDisplayOnly =
                 emissionMode == NO_JSON_NODE ? isInheritedDisplayOnly : tree.IsString(emissionMode, "display_only");
@@ -3716,6 +3748,7 @@ struct MaterialVariant final
                     outVariants[variantIndex].ProjectRoughness != roughness ||
                     outVariants[variantIndex].HairCard != hair || outVariants[variantIndex].Skin != skin ||
                     outVariants[variantIndex].Eye != eye ||
+                    outVariants[variantIndex].CliffRepeatMetres != cliffRepeatMetres ||
                     outVariants[variantIndex].IsEmissionDisplayOnly != isEmissionDisplayOnly))
             {
                 ++variantIndex;
@@ -3734,6 +3767,7 @@ struct MaterialVariant final
                                                        skin,
                                                        eye,
                                                        definition,
+                                                       cliffRepeatMetres,
                                                        isEmissionDisplayOnly}) == false)
                 {
                     return inoutFailure.FailOutOfMemory();
@@ -3844,6 +3878,11 @@ struct MaterialVariant final
     }
     for (const MaterialVariant& variant : variants)
     {
+        if (variant.CliffRepeatMetres > 0)
+        {
+            isVersion7 = true;
+            typedVersion = math::Max(typedVersion, format::VERSION_20);
+        }
         if (variant.IsEmissionDisplayOnly == true)
         {
             isVersion7 = true;
@@ -3946,6 +3985,10 @@ struct MaterialVariant final
         if (source != NO_JSON_NODE && description.Tree.GetMember(source, "program") != NO_JSON_NODE)
         {
             bundleBytes += format::MATERIAL_PROGRAM_BYTES;
+        }
+        if (typedVersion >= format::VERSION_20)
+        {
+            bundleBytes += format::CLIFF_REPEAT_BYTES;
         }
         // A version 19 bundle stores a ConductorSpectrumRecord after every rough conductor. Material definitions and
         // coating overrides can change a variant's model, so count each variant as an upper bound.
@@ -4227,8 +4270,19 @@ struct MaterialVariant final
                     return map.empty() == true ? format::NO_TEXTURE : FindIndex(textures, map);
                 };
                 const bool hasScale = tree.GetMember(description.Root, "normal_scale") != NO_JSON_NODE;
-                writer.AppendUint32(findMap("surface_texture"));
-                writer.AppendUint32(findMap("emission_texture"));
+                const uint32 surface = findMap("surface_texture");
+                const uint32 emissionMap = findMap("emission_texture");
+                if (variant.CliffRepeatMetres > 0 &&
+                    (source.Scattering.Model != format::MaterialModel::MetallicRoughness || isRepeat == false ||
+                     tree.IsString(tree.GetMember(description.Root, "alpha_mode"), "masked") == true ||
+                     surface == format::NO_TEXTURE || emissionMap != format::NO_TEXTURE))
+                {
+                    return inoutFailure.FailInvalid(
+                        "Set Cliff repeat to zero or use an opaque repeating metallic-roughness "
+                        "material with a surface map and no emission map.");
+                }
+                writer.AppendUint32(surface);
+                writer.AppendUint32(emissionMap);
                 writer.AppendFloat32(
                     hasScale == true ? GetNumberMember(tree, description.Root, "normal_scale").ToFloat() : 0.0);
             }
@@ -4240,6 +4294,10 @@ struct MaterialVariant final
         if (isVersion7 == true)
         {
             AppendSourceMaterial(writer, source, version);
+            if (version >= format::VERSION_20)
+            {
+                writer.AppendFloat32(static_cast<float64>(variant.CliffRepeatMetres));
+            }
         }
     }
     for (const std::string_view identity : meshes)

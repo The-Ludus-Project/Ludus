@@ -112,8 +112,15 @@ bool IsAccepted(rhi::RasterStatus status)
 } // namespace
 
 QString DescribeRenderGraphExtractionFailure(rhi::RasterStatus status,
-                                             const renderer::SceneShaderDiagnostics& diagnostics)
+                                             const renderer::SceneShaderDiagnostics& diagnostics,
+                                             foundation::BorrowedView<const renderer::SceneShaderMaterial> materials)
 {
+    if (status == rhi::RasterStatus::Unsupported && diagnostics.ErrorMaterial < materials.GetSize() &&
+        materials[diagnostics.ErrorMaterial].CliffRepeatMetres > 0)
+    {
+        return QStringLiteral("Cliff projection requires Raster. Switch to Raster or set Cliff repeat to zero "
+                              "on the World material. The shown frame is kept.");
+    }
     QString budget;
     switch (diagnostics.ExceededBudget)
     {
@@ -2197,7 +2204,9 @@ void RenderGraphPreview::advance(bool shouldSubmitFrame)
                     setStatus(modelFailure.isEmpty() == false
                                   ? modelFailure +
                                         QStringLiteral(" The shown frame is kept; repair the inputs and preview again.")
-                                  : DescribeRenderGraphExtractionFailure(updated, graphReport.SceneDiagnostics));
+                                  : DescribeRenderGraphExtractionFailure(updated,
+                                                                         graphReport.SceneDiagnostics,
+                                                                         state.Extraction.ShaderInputs.Materials));
                 }
             }
             Q_EMIT Changed();

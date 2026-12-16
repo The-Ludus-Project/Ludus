@@ -45,6 +45,8 @@ struct SceneMaterial final
     uint32 SurfaceTexture = ~uint32{0};
     /// v6 sRGB emission colour map index whose RGB multiplies Emission, or all ones.
     uint32 EmissionTexture = ~uint32{0};
+    /// World-space raster cliff tile width in metres, or zero for ordinary mesh UVs.
+    float32 CliffRepeatMetres = 0;
     float32 NormalScale = 0; ///< Tangent-normal strength in [0,8]; zero without a surface map.
     /// Original named material identity; empty for inline and legacy materials.
     SceneMaterialName Name;

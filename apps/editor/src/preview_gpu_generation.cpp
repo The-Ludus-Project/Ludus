@@ -436,6 +436,15 @@ bool PreviewGpuGeneration::prepareMaterials() noexcept
 
 bool PreviewGpuGeneration::enableReferenceRendering(QString& outError) noexcept
 {
+    for (const PreviewSurface& surface : Source.Surfaces)
+    {
+        if (surface.CliffRepeatMetres > 0)
+        {
+            outError =
+                QStringLiteral("Cliff projection requires Raster. Set Cliff repeat to zero for reference rendering.");
+            return false;
+        }
+    }
 #if defined(LUDUS_EDITOR_GPU_PREVIEW)
     if (shouldUseAuthoredLighting() == false || Shading != PreviewShading::Lit)
     {
@@ -1126,6 +1135,7 @@ rhi::RasterStatus PreviewGpuGeneration::createLightingMaterial(usize objectIndex
     {
         material.SurfaceMap = resources.Textures[maps.SurfaceTexture];
         material.NormalScale = maps.NormalScale;
+        material.CliffRepeatMetres = maps.CliffRepeatMetres;
     }
     if (maps.EmissionTexture >= 0)
     {

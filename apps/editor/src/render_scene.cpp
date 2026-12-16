@@ -2432,6 +2432,10 @@ void WriteSourceMaterialExtension(QDataStream& inoutStream, const resources::Sce
     {
         inoutStream << static_cast<uint32>(material.Scattering.IndexSpectrum);
     }
+    if (version >= content::scene_format::VERSION_20)
+    {
+        inoutStream << material.CliffRepeatMetres;
+    }
 }
 } // namespace
 
@@ -2521,6 +2525,10 @@ bool ComposeWorldScene(const RenderScene& authored,
     for (const resources::SceneMaterial& material : imported.Materials)
     {
         version = math::Max(version, format::GetMaterialScatteringBundleVersion(material.Scattering));
+        if (material.CliffRepeatMetres > 0)
+        {
+            version = math::Max(version, format::VERSION_20);
+        }
         if (material.IsEmissionDisplayOnly == true)
         {
             version = math::Max(version, format::VERSION_18);
@@ -2907,6 +2915,7 @@ bool RenderScene::LoadCooked(const QByteArray& bytes,
         surface.EmissionTexture =
             source.EmissionTexture == format::NO_TEXTURE ? -1 : static_cast<int32>(source.EmissionTexture);
         surface.NormalScale = source.NormalScale;
+        surface.CliffRepeatMetres = source.CliffRepeatMetres;
         if (surface.EmissionTexture >= 0)
         {
             surface.EmissionMapMean = textureMeans[surface.EmissionTexture];
