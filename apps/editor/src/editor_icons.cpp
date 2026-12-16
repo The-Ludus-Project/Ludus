@@ -347,11 +347,16 @@ QMap<CacheKey, QPixmap>& GetCache()
     return cache;
 }
 
-[[nodiscard]] QColor GetIconColour(QIcon::Mode mode)
+/// Disabled icons take the disabled button text; enabled ones the button text, or the accent (the palette's Link
+/// role, which the editor palette takes from the accent token) for the primary command of a toolbar.
+[[nodiscard]] QColor GetIconColour(QIcon::Mode mode, bool isAccent)
 {
     const QPalette palette = QGuiApplication::palette();
-    return mode == QIcon::Disabled ? palette.color(QPalette::Disabled, QPalette::ButtonText)
-                                   : palette.color(QPalette::Active, QPalette::ButtonText);
+    if (mode == QIcon::Disabled)
+    {
+        return palette.color(QPalette::Disabled, QPalette::ButtonText);
+    }
+    return palette.color(QPalette::Active, isAccent == true ? QPalette::Link : QPalette::ButtonText);
 }
 
 [[nodiscard]] QSize GetLogicalIconSize(const QSize& size, qreal scale)
@@ -389,16 +394,21 @@ QMap<CacheKey, QPixmap>& GetCache()
     return pixmap;
 }
 
-[[nodiscard]] QPixmap GetCachedPixmap(EditorIcon icon, const QSize& logicalSize, QIcon::Mode mode, qreal scale)
+/// Cache variant bits: the disabled state and the accent colour.
+constexpr int DISABLED_VARIANT = 1;
+constexpr int ACCENT_VARIANT = 2;
+
+[[nodiscard]] QPixmap
+GetCachedPixmap(EditorIcon icon, const QSize& logicalSize, QIcon::Mode mode, qreal scale, bool isAccent)
 {
     const qreal safeScale = scale < 1.0 ? 1.0 : scale;
-    const QColor colour = GetIconColour(mode);
+    const QColor colour = GetIconColour(mode, isAccent);
     const QSize deviceSize(static_cast<int>(std::lround(static_cast<qreal>(logicalSize.width()) * safeScale)),
                            static_cast<int>(std::lround(static_cast<qreal>(logicalSize.height()) * safeScale)));
     const CacheKey key{static_cast<int>(icon),
                        deviceSize.width(),
                        deviceSize.height(),
-                       mode == QIcon::Disabled ? 1 : 0,
+                       (mode == QIcon::Disabled ? DISABLED_VARIANT : 0) | (isAccent == true ? ACCENT_VARIANT : 0),
                        static_cast<int>(std::lround(safeScale * static_cast<qreal>(PERCENT))),
                        colour.rgba()};
     QMap<CacheKey, QPixmap>& cache = GetCache();
@@ -419,13 +429,13 @@ QMap<CacheKey, QPixmap>& GetCache()
 class EditorIconEngine final : public QIconEngine
 {
 public:
-    explicit EditorIconEngine(EditorIcon icon) : mIcon(icon) {}
+    EditorIconEngine(EditorIcon icon, bool isAccent) : mIcon(icon), mIsAccent(isAccent) {}
 
     void paint(QPainter* painter, const QRect& rect, QIcon::Mode mode, QIcon::State state) override
     {
         Q_UNUSED(state);
         const qreal scale = painter->device() != nullptr ? painter->device()->devicePixelRatio() : 1.0;
-        painter->drawPixmap(rect, GetCachedPixmap(mIcon, rect.size(), mode, scale));
+        painter->drawPixmap(rect, GetCachedPixmap(mIcon, rect.size(), mode, scale, mIsAccent));
     }
 
     QPixmap pixmap(const QSize& size, QIcon::Mode mode, QIcon::State state) override
@@ -436,7 +446,7 @@ public:
     QPixmap scaledPixmap(const QSize& size, QIcon::Mode mode, QIcon::State state, qreal scale) override
     {
         Q_UNUSED(state);
-        return GetCachedPixmap(mIcon, GetLogicalIconSize(size, scale), mode, scale);
+        return GetCachedPixmap(mIcon, GetLogicalIconSize(size, scale), mode, scale, mIsAccent);
     }
 
     QSize actualSize(const QSize& size, QIcon::Mode mode, QIcon::State state) override
@@ -448,11 +458,12 @@ public:
 
     QIconEngine* clone() const override
     {
-        return new EditorIconEngine(mIcon);
+        return new EditorIconEngine(mIcon, mIsAccent);
     }
 
 private:
     EditorIcon mIcon;
+    bool mIsAccent;
 };
 } // namespace
 
@@ -686,7 +697,22 @@ QIcon GetEditorIcon(EditorIcon icon)
     QIcon& cached = icons[static_cast<qsizetype>(icon)];
     if (cached.isNull() == true)
     {
-        cached = QIcon(new EditorIconEngine(icon));
+        cached = QIcon(new EditorIconEngine(icon, false));
+    }
+    return cached;
+}
+
+QIcon GetEditorAccentIcon(EditorIcon icon)
+{
+    static QList<QIcon> icons;
+    if (icons.isEmpty() == true)
+    {
+        icons.resize(static_cast<qsizetype>(EDITOR_ICON_COUNT));
+    }
+    QIcon& cached = icons[static_cast<qsizetype>(icon)];
+    if (cached.isNull() == true)
+    {
+        cached = QIcon(new EditorIconEngine(icon, true));
     }
     return cached;
 }
