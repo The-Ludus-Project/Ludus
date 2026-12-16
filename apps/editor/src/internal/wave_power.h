@@ -84,7 +84,7 @@ struct Settings final
     float64 Clearance = DEFAULT_CLEARANCE_METRES;
     int32 Grid = MIN_GRID;
     bool HasSpecularReflection = true;
-    Cancellation Cancelled{};
+    Cancellation Cancelled;
 };
 
 [[nodiscard]] QString ExtractScreen(const RenderScene& scene, Screen& outScreen);

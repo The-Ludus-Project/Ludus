@@ -2595,21 +2595,16 @@ math::Vector3d MakeWaveFrameAxis(math::Vector3d directionWorld) noexcept
 
 namespace ludus::graphics::renderer
 {
-WaveField EvaluateSoftPecEdgeField(foundation::math::Vector3d beginWorld,
-                                   foundation::math::Vector3d endWorld,
-                                   foundation::math::Vector3d faceDirectionWorld,
-                                   foundation::math::Vector3d sourceWorld,
-                                   foundation::math::Vector3d receiverWorld,
-                                   foundation::float64 wavelengthWorld) noexcept
+WaveField EvaluateSoftPecEdgeField(const SoftPecEdgeQuery& query) noexcept
 {
     internal::UtdEdge edge;
-    edge.BeginWorld = beginWorld;
-    edge.EndWorld = endWorld;
+    edge.BeginWorld = query.BeginWorld;
+    edge.EndWorld = query.EndWorld;
     edge.FaceCount = 1;
-    edge.FaceDirectionsWorld[0] = faceDirectionWorld;
+    edge.FaceDirectionsWorld[0] = query.FaceDirectionWorld;
     edge.IsConducting = true;
     const internal::UtdEdgeField response =
-        internal::EvaluateUtdEdgeField(edge, sourceWorld, receiverWorld, wavelengthWorld);
+        internal::EvaluateUtdEdgeField(edge, query.SourceWorld, query.ReceiverWorld, query.WavelengthWorld);
     return {response.Field.Real - response.ReflectionField.Real,
             response.Field.Imaginary - response.ReflectionField.Imaginary};
 }

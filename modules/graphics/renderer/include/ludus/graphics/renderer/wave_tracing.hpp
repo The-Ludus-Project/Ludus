@@ -32,18 +32,23 @@ struct WaveField final
     foundation::float64 Imaginary = 0; ///< Imaginary field amplitude in the same normalization.
 };
 
+/// World-space inputs for diffraction from a single thin conducting edge.
+struct SoftPecEdgeQuery final
+{
+    foundation::math::Vector3d BeginWorld{};         ///< First edge endpoint in metres.
+    foundation::math::Vector3d EndWorld{};           ///< Second edge endpoint in metres.
+    foundation::math::Vector3d FaceDirectionWorld{}; ///< Unit in-plane direction perpendicular to the edge into metal.
+    foundation::math::Vector3d SourceWorld{};        ///< Point source position in metres.
+    foundation::math::Vector3d ReceiverWorld{};      ///< Field evaluation position in metres.
+    foundation::float64 WavelengthWorld = 0;         ///< Positive wavelength in metres.
+};
+
 /// First-order soft (Dirichlet) UTD diffraction from one thin conducting edge, divided by
 /// the unobstructed point-source field. Includes the renderer's reflection taper. Add the
-/// direct and specular fields separately. Coordinates and positive wavelength are in metres.
-/// Supply a unit in-plane direction perpendicular to the edge pointing into metal.
+/// direct and specular fields separately.
 /// Returns zero when the diffraction point lies outside the open segment or the edge is
 /// degenerate. Does not allocate or access shared state.
-[[nodiscard]] WaveField EvaluateSoftPecEdgeField(foundation::math::Vector3d beginWorld,
-                                                 foundation::math::Vector3d endWorld,
-                                                 foundation::math::Vector3d faceDirectionWorld,
-                                                 foundation::math::Vector3d sourceWorld,
-                                                 foundation::math::Vector3d receiverWorld,
-                                                 foundation::float64 wavelengthWorld) noexcept;
+[[nodiscard]] WaveField EvaluateSoftPecEdgeField(const SoftPecEdgeQuery& query) noexcept;
 
 /// Finite, coherently illuminated aperture in its own orthonormal transverse frame.
 /// Midpoint quadrature covers +/- HalfWidthWorld and +/- HalfHeightWorld.
