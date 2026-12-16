@@ -136,6 +136,25 @@ TEST_CASE("Editor icons draw in the palette and cache one pixmap per variant", "
     CHECK(GetEditorIconCacheCount() == cached + 1);
 }
 
+TEST_CASE("An accent icon draws in the palette accent and greys out when disabled", "[editor][icons]")
+{
+    ClearEditorIconCache();
+    const QPalette palette = QApplication::palette();
+    REQUIRE(palette.color(QPalette::Active, QPalette::Link) != palette.color(QPalette::Active, QPalette::ButtonText));
+    const QSize size(EDITOR_ICON_SIZE, EDITOR_ICON_SIZE);
+    const QIcon accent = GetEditorAccentIcon(EditorIcon::Play);
+    REQUIRE(accent.isNull() == false);
+    const QImage normalImage = accent.pixmap(size, QIcon::Normal).toImage();
+    CHECK(CountInkPixels(normalImage) > MINIMUM_VISIBLE_PIXELS);
+    CHECK(FindOpaqueColour(normalImage) == palette.color(QPalette::Active, QPalette::Link));
+    CHECK(FindOpaqueColour(accent.pixmap(size, QIcon::Disabled).toImage()) ==
+          palette.color(QPalette::Disabled, QPalette::ButtonText));
+    // The ordinary icon of the same drawing keeps the button text and its own cache entries.
+    CHECK(FindOpaqueColour(GetEditorIcon(EditorIcon::Play).pixmap(size, QIcon::Normal).toImage()) ==
+          palette.color(QPalette::Active, QPalette::ButtonText));
+    CHECK(GetEditorIconCacheCount() == 3);
+}
+
 TEST_CASE("Editor icon cache stays bounded", "[editor][icons]")
 {
     ClearEditorIconCache();

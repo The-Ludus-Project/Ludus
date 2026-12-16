@@ -35,6 +35,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QScrollBar>
 #include <QSlider>
 #include <QStatusBar>
 #include <QStyle>
@@ -828,5 +829,142 @@ TEST_CASE("Size tokens set icon sizes and the heights of fields, buttons, rows a
     for (QWidget* widget : widgets)
     {
         widget->setStyle(nullptr);
+    }
+}
+
+TEST_CASE("Fields and buttons keep a quiet edge at rest and the control edge under the pointer, and the gap between "
+          "docks is workspace",
+          "[editor][style][design-tokens]")
+{
+    QWidget root;
+    ApplyWorkspaceStyle(&root);
+    EditorStyle style;
+    style.Refresh();
+    constexpr QSize BODY_SIZE(80, 26);
+    const auto sampleTopEdge = [&style, &root, BODY_SIZE](QStyle::PrimitiveElement element, QStyle::State state) {
+        QImage image(BODY_SIZE, QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::black);
+        QPainter painter(&image);
+        QStyleOptionFrame option;
+        option.rect = QRect(QPoint(0, 0), BODY_SIZE);
+        option.state = QStyle::State_Enabled | state;
+        option.palette = root.palette();
+        option.lineWidth = 1;
+        style.drawPrimitive(element, &option, &painter, nullptr);
+        painter.end();
+        return image.pixelColor(BODY_SIZE.width() / 2, 0);
+    };
+    const QColor subtle = GetThemeQColour(design::ThemeColour::BorderSubtle);
+    const QColor control = GetThemeQColour(design::ThemeColour::BorderControl);
+    const QColor accent = GetThemeQColour(design::ThemeColour::AccentPrimary);
+    if (GetThemePreferences().IsHighContrast == false)
+    {
+        CHECK(sampleTopEdge(QStyle::PE_PanelLineEdit, QStyle::State_None) == subtle);
+        CHECK(sampleTopEdge(QStyle::PE_PanelButtonCommand, QStyle::State_None) == subtle);
+    }
+    CHECK(sampleTopEdge(QStyle::PE_PanelLineEdit, QStyle::State_MouseOver) == control);
+    CHECK(sampleTopEdge(QStyle::PE_PanelButtonCommand, QStyle::State_MouseOver) == control);
+    // Keyboard focus keeps the accent ring.
+    CHECK(sampleTopEdge(QStyle::PE_PanelLineEdit, QStyle::State_HasFocus) == accent);
+
+    QImage gap(QSize(4, 40), QImage::Format_ARGB32_Premultiplied);
+    gap.fill(Qt::black);
+    {
+        QPainter painter(&gap);
+        QStyleOption option;
+        option.rect = gap.rect();
+        style.drawPrimitive(QStyle::PE_IndicatorDockWidgetResizeHandle, &option, &painter, nullptr);
+    }
+    CHECK(gap.pixelColor(1, gap.height() / 2) == GetThemeQColour(design::ThemeColour::SurfaceWorkspace));
+}
+
+TEST_CASE("Scroll bars are thin, without arrow buttons, where the platform's do not float over the content",
+          "[editor][style][design-tokens]")
+{
+    QWidget root;
+    ApplyWorkspaceStyle(&root);
+    EditorStyle style;
+    style.Refresh();
+    if (style.baseStyle()->styleHint(QStyle::SH_ScrollBar_Transient, nullptr, nullptr) != 0)
+    {
+        SKIP("This platform's scroll bars float over the content and keep their native look");
+    }
+    CHECK(style.pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, nullptr) == design::SIZE_SCROLL_BAR);
+    constexpr int BAR_LENGTH = 300;
+    constexpr int PAGE_STEP = 100;
+    constexpr int MAXIMUM = 900;
+    for (const Qt::Orientation orientation : {Qt::Vertical, Qt::Horizontal})
+    {
+        INFO((orientation == Qt::Vertical ? "vertical" : "horizontal"));
+        QScrollBar* bar = new QScrollBar(orientation, &root);
+        bar->setStyle(&style);
+        bar->setRange(0, MAXIMUM);
+        bar->setPageStep(PAGE_STEP);
+        bar->setValue(MAXIMUM);
+        bar->resize(orientation == Qt::Vertical ? QSize(design::SIZE_SCROLL_BAR, BAR_LENGTH)
+                                                : QSize(BAR_LENGTH, design::SIZE_SCROLL_BAR));
+        QStyleOptionSlider option;
+        option.initFrom(bar);
+        option.orientation = orientation;
+        option.minimum = bar->minimum();
+        option.maximum = bar->maximum();
+        option.sliderPosition = bar->sliderPosition();
+        option.sliderValue = bar->value();
+        option.pageStep = bar->pageStep();
+        option.singleStep = bar->singleStep();
+        option.upsideDown = false;
+        option.state |= orientation == Qt::Horizontal ? QStyle::State_Horizontal : QStyle::State_None;
+        const QRect groove = style.subControlRect(QStyle::CC_ScrollBar, &option, QStyle::SC_ScrollBarGroove, bar);
+        const QRect handle = style.subControlRect(QStyle::CC_ScrollBar, &option, QStyle::SC_ScrollBarSlider, bar);
+        CHECK(style.subControlRect(QStyle::CC_ScrollBar, &option, QStyle::SC_ScrollBarAddLine, bar).isEmpty() == true);
+        CHECK(style.subControlRect(QStyle::CC_ScrollBar, &option, QStyle::SC_ScrollBarSubLine, bar).isEmpty() == true);
+        CHECK(groove == bar->rect());
+        CHECK(groove.contains(handle) == true);
+        // A tenth of the content is visible, so the handle is a tenth of the bar, at its far end for the last value.
+        const int handleLength = orientation == Qt::Vertical ? handle.height() : handle.width();
+        CHECK(handleLength == BAR_LENGTH * PAGE_STEP / (MAXIMUM + PAGE_STEP));
+        CHECK((orientation == Qt::Vertical ? handle.bottom() : handle.right()) ==
+              (orientation == Qt::Vertical ? groove.bottom() : groove.right()));
+        CHECK(style.hitTestComplexControl(QStyle::CC_ScrollBar, &option, handle.center(), bar) ==
+              QStyle::SC_ScrollBarSlider);
+        bar->setStyle(nullptr);
+    }
+}
+
+TEST_CASE("High contrast keeps the control edge on fields and buttons at rest", "[editor][style][design-tokens]")
+{
+    const QByteArray previous = qgetenv(HIGH_CONTRAST_VARIABLE);
+    const bool hasPreviousValue = qEnvironmentVariableIsSet(HIGH_CONTRAST_VARIABLE);
+    qputenv(HIGH_CONTRAST_VARIABLE, QByteArrayLiteral("1"));
+    {
+        QWidget root;
+        ApplyWorkspaceStyle(&root);
+        EditorStyle style;
+        style.Refresh();
+        REQUIRE(GetThemePreferences().IsHighContrast == true);
+        constexpr QSize BODY_SIZE(80, 26);
+        const QColor control = GetThemeQColour(design::ThemeColour::BorderControl);
+        for (const QStyle::PrimitiveElement element : {QStyle::PE_PanelLineEdit, QStyle::PE_PanelButtonCommand})
+        {
+            QImage image(BODY_SIZE, QImage::Format_ARGB32_Premultiplied);
+            image.fill(Qt::black);
+            QPainter painter(&image);
+            QStyleOptionFrame option;
+            option.rect = QRect(QPoint(0, 0), BODY_SIZE);
+            option.state = QStyle::State_Enabled;
+            option.palette = root.palette();
+            option.lineWidth = 1;
+            style.drawPrimitive(element, &option, &painter, nullptr);
+            painter.end();
+            CHECK(image.pixelColor(BODY_SIZE.width() / 2, 0) == control);
+        }
+    }
+    if (hasPreviousValue == true)
+    {
+        qputenv(HIGH_CONTRAST_VARIABLE, previous);
+    }
+    else
+    {
+        qunsetenv(HIGH_CONTRAST_VARIABLE);
     }
 }

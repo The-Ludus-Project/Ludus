@@ -422,6 +422,16 @@ inline constexpr EditorCommand VIEW_TIMING_COMMAND
     .Help = "Show the running game's frame timing.",
     .IsCheckable = false,
 };
+// Collapse or reopen the bottom tool-window group (Project Explorer, Content and the diagnostics), as VS Code's panel.
+inline constexpr EditorCommand VIEW_BOTTOM_PANEL_COMMAND
+{
+    .Id = "view.bottomPanel",
+    .Text = "&Bottom Panel",
+    .ToolbarText = "",
+    .Shortcut = "Ctrl+J",
+    .Help = "Collapse the tool windows under the documents to give the viewport their height, or open them again.",
+    .IsCheckable = true,
+};
 // Focus the active graph canvas or the World viewport with the established full-screen gesture.
 inline constexpr EditorCommand VIEW_FOCUS_VIEWPORT_COMMAND
 {

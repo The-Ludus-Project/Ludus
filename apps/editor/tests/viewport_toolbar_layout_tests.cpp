@@ -5,6 +5,7 @@
 #include "internal/preview_viewport.h"
 #include "internal/render_preview.h"
 #include "internal/renderer_workspace.h"
+#include "internal/viewport_overlay_layout.h"
 #include "internal/world_graph_view.h"
 
 #include <ludus/foundation/base/types.h>
@@ -662,4 +663,89 @@ TEST_CASE("A menu with a state column lines labels up whether or not an item has
     CHECK(labelEnd(actions[1]) == labelEnd(actions[0]));
     CHECK(labelEnd(actions[2]) == labelEnd(actions[0]));
     menu.close();
+}
+
+TEST_CASE("The viewport toolbar names Frame selection and hides Maximize until a host offers it",
+          "[editor][viewport][toolbar][layout]")
+{
+    RenderPreview source;
+    PreviewViewport viewport(&source, static_cast<QWidget*>(nullptr), false);
+    viewport.resize(ROOMY_WIDTH, VIEWPORT_HEIGHT);
+    viewport.show();
+    QTest::qWait(SETTLE_MILLISECONDS);
+    QToolButton* frameAll = viewport.findChild<QToolButton*>(QStringLiteral("viewportFrameAll"));
+    QToolButton* frameSelection = viewport.findChild<QToolButton*>(QStringLiteral("viewportFrameSelection"));
+    QToolButton* focus = viewport.findChild<QToolButton*>(QStringLiteral("viewportFocusViewport"));
+    REQUIRE(frameAll != nullptr);
+    REQUIRE(frameSelection != nullptr);
+    REQUIRE(focus != nullptr);
+    // Frame selection sits beside Frame all, with its own icon, and says which key does the same.
+    CHECK(frameSelection->isVisible() == true);
+    CHECK(frameSelection->icon().isNull() == false);
+    CHECK(frameSelection->toolTip().contains(QStringLiteral("(F)")) == true);
+    CHECK(frameSelection->accessibleName().isEmpty() == false);
+    CHECK(frameSelection->geometry().left() > frameAll->geometry().right());
+    CHECK(frameAll->icon().cacheKey() != frameSelection->icon().cacheKey());
+    // Nothing is selected, so pressing it explains itself instead of silently doing nothing, and never throws.
+    frameSelection->click();
+    // Maximize is offered by the World workspace only.
+    CHECK(focus->isVisible() == false);
+    viewport.SetFocusViewportAvailable(true);
+    QTest::qWait(SETTLE_MILLISECONDS);
+    CHECK(focus->isVisible() == true);
+    QSignalSpy requested(&viewport, &PreviewViewport::FocusViewportRequested);
+    focus->click();
+    CHECK(requested.count() == 1);
+    // Asking does not change the button; the host does, once the layout has changed.
+    CHECK(focus->toolTip().startsWith(QStringLiteral("Maximize viewport")) == true);
+    viewport.SetViewportFocused(true);
+    CHECK(focus->toolTip().startsWith(QStringLiteral("Restore panels")) == true);
+    viewport.SetViewportFocused(false);
+    CHECK(focus->toolTip().startsWith(QStringLiteral("Maximize viewport")) == true);
+}
+
+TEST_CASE("The viewport overflow menu stays clear of every overlay, not only the axis gizmo",
+          "[editor][viewport][toolbar][layout]")
+{
+    QWidget viewport;
+    viewport.setGeometry(100, 100, 420, 480);
+    viewport.show();
+    QTest::qWait(SETTLE_MILLISECONDS);
+    QMenu menu(&viewport);
+    for (const QString& label : {QStringLiteral("Edit Terrain..."),
+                                 QStringLiteral("Frame all"),
+                                 QStringLiteral("Frame selection"),
+                                 QStringLiteral("Exposure"),
+                                 QStringLiteral("Work Light"),
+                                 QStringLiteral("Force raster"),
+                                 QStringLiteral("Stats"),
+                                 QStringLiteral("Reference..."),
+                                 QStringLiteral("Navigation help")})
+    {
+        menu.addAction(label);
+    }
+    const QRect buttonGlobal(viewport.mapToGlobal(QPoint(viewport.width() - 24, 0)), QSize(24, 24));
+    const QRect frame(0, 24, viewport.width(), viewport.height() - 24);
+    const QRect gizmo =
+        GetOrientationWidgetRect(static_cast<qreal>(frame.width())).toRect().translated(frame.topLeft());
+    const QRect statistics(
+        frame.topLeft() + QPoint(static_cast<int>(VIEWPORT_OVERLAY_MARGIN), static_cast<int>(VIEWPORT_OVERLAY_MARGIN)),
+        QSize(menu.sizeHint().width(), 24));
+    const QRect message(QPoint(frame.left() + 40, frame.bottom() - 60), QSize(300, 28));
+    const QList<QRect> obstacles = {QRect(viewport.mapToGlobal(gizmo.topLeft()), gizmo.size()),
+                                    QRect(viewport.mapToGlobal(statistics.topLeft()), statistics.size()),
+                                    QRect(viewport.mapToGlobal(message.topLeft()), message.size())};
+    PlaceViewportOverflowMenu(menu, viewport, buttonGlobal, obstacles);
+    const QRect bounds(viewport.mapToGlobal(QPoint()), viewport.size());
+    const QRect menuGlobal(menu.pos(), menu.sizeHint());
+    CHECK(bounds.contains(menuGlobal) == true);
+    for (const QRect& obstacle : obstacles)
+    {
+        INFO(obstacle.x() << "," << obstacle.y() << " " << obstacle.width() << "x" << obstacle.height());
+        CHECK(menuGlobal.intersects(obstacle) == false);
+    }
+    // With nothing in the way the menu keeps its usual place, below the chevron and right-aligned.
+    PlaceViewportOverflowMenu(menu, viewport, buttonGlobal, QList<QRect>{});
+    CHECK(menu.pos().y() == buttonGlobal.bottom() + 1);
+    CHECK(menu.pos().x() + menu.sizeHint().width() - 1 == bounds.right());
 }

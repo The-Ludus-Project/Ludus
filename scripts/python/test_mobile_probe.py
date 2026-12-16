@@ -321,6 +321,54 @@ class DeviceRunnerTests(unittest.TestCase):
         self.assertEqual(code, mobile_device_runner.EXIT_UNSUPPORTED)
         self.assertIn("app bundle", message)
 
+    def test_ios_app_bundle_needs_a_signing_profile(self):
+        environment = {mobile_device_runner.DEVICE_ENVIRONMENT_VARIABLE: "device"}
+        code, message = self.run_runner(["--platform", "ios", "--", "/out/test.app/test"], environment)
+        self.assertEqual(code, mobile_device_runner.EXIT_UNSUPPORTED)
+        self.assertIn(mobile_device_runner.SIGNING_PROFILE_ENVIRONMENT_VARIABLE, message)
+
+    def test_ios_exit_status_comes_from_the_launch_result(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "launch.json"
+            path.write_text(json.dumps({"result": {"terminationResult": {"exitCode": 3}}}))
+            self.assertEqual(mobile_device_runner.read_exit_status(path), 3)
+            path.write_text(json.dumps({"result": {"process": {}}}))
+            self.assertIsNone(mobile_device_runner.read_exit_status(path))
+            self.assertIsNone(mobile_device_runner.read_exit_status(Path(directory) / "missing.json"))
+
+    def test_android_libraries_and_environment_reach_the_device(self):
+        commands = []
+
+        def fake_run(command, timeout=0):
+            commands.append(command)
+            if command[-1] == "get-state":
+                return mobile_device_runner.Result(0, "device\n")
+            if "chmod +x" in command[-1]:
+                return mobile_device_runner.Result(0, mobile_device_runner.EXIT_MARKER + "0\n")
+            return mobile_device_runner.Result(0, "")
+
+        environment = {mobile_device_runner.DEVICE_ENVIRONMENT_VARIABLE: "device"}
+        with patch.object(mobile_device_runner, "find_adb", return_value="adb"), \
+                patch.object(mobile_device_runner, "run_command", side_effect=fake_run):
+            code, _ = self.run_runner(["--platform", "android", "--library", "/ndk/libclang_rt.hwasan.so",
+                                       "--environment", "LD_HWASAN=1", "--", "/out/test"], environment)
+        self.assertEqual(code, 0)
+        pushed = next(command for command in commands if "push" in command)
+        self.assertIn("/ndk/libclang_rt.hwasan.so", pushed)
+        script = next(command[-1] for command in commands if "chmod +x" in command[-1])
+        self.assertRegex(script, r"LD_LIBRARY_PATH=\S+ LD_HWASAN=1 \S+/test")
+
+    def test_runtime_options_are_refused_where_they_cannot_apply(self):
+        environment = {mobile_device_runner.DEVICE_ENVIRONMENT_VARIABLE: "device"}
+        code, message = self.run_runner(["--platform", "ios", "--environment", "LD_HWASAN=1", "--",
+                                         "/out/test.app/test"], environment)
+        self.assertEqual(code, mobile_device_runner.EXIT_UNSUPPORTED)
+        self.assertIn("--environment", message)
+        code, message = self.run_runner(["--platform", "ios-simulator", "--library", "/x/runtime.dylib", "--",
+                                         "/out/test"], environment)
+        self.assertEqual(code, mobile_device_runner.EXIT_UNSUPPORTED)
+        self.assertIn("Simulator", message)
+
     def test_missing_adb_is_reported(self):
         environment = {mobile_device_runner.DEVICE_ENVIRONMENT_VARIABLE: "device", "PATH": ""}
         with patch.object(mobile_device_runner, "resolve_sdk", return_value=None):

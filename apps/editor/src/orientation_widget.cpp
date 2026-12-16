@@ -25,7 +25,9 @@ constexpr qreal GLYPH_PADDING_PIXEL = 1;
 /// Extra pixels around a handle that still count as a click on it.
 constexpr qreal HIT_SLOP_PIXEL = 2;
 constexpr int NEGATIVE_FILL_ALPHA = 110;
-constexpr int DISC_BACKGROUND_ALPHA = 70;
+/// Opacity of the disc behind the handles, of 255. Light enough that the widget does not read as a panel over the
+/// scene, dark enough that the pastel handles keep their edge over a bright sky.
+constexpr int DISC_BACKGROUND_ALPHA = 44;
 constexpr int OUTLINE_ALPHA = 150;
 /// Opacity of the hover halo, of 255. Quiet so the handle itself stays the signal, not a loud disc.
 constexpr int HOVER_FILL_ALPHA = 56;

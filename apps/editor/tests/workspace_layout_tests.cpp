@@ -29,6 +29,7 @@
 #include <QFontMetrics>
 #include <QHeaderView>
 #include <QHelpEvent>
+#include <QIcon>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -48,6 +49,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QToolBar>
+#include <QToolButton>
 #include <QToolTip>
 #include <QTreeWidget>
 
@@ -119,13 +121,18 @@ void CheckDefaultPanels(MainWindow& window)
     QDockWidget* errors = Dock(window, QStringLiteral("errorListDock"));
     CHECK(window.dockWidgetArea(inspector) == Qt::RightDockWidgetArea);
     CHECK(window.dockWidgetArea(output) == Qt::BottomDockWidgetArea);
-    // The calm default starts with the bottom group closed at any height; it is still arranged under the
-    // documents and opens when there is something to show.
+    // The diagnostics start closed at any height, and the project resources below a tall window's height; both are
+    // arranged under the documents and open when there is something to show.
+    QDockWidget* explorer = Dock(window, QStringLiteral("projectExplorerDock"));
+    CHECK(window.dockWidgetArea(explorer) == Qt::BottomDockWidgetArea);
     for (QDockWidget* dock : {output, errors, Dock(window, QStringLiteral("timingDock"))})
     {
         CHECK(dock->isHidden() == true);
         dock->show();
     }
+    explorer->show();
+    QApplication::processEvents();
+    CHECK(window.tabifiedDockWidgets(explorer).contains(errors));
     for (QDockWidget* dock : {inspector, output, errors, Dock(window, QStringLiteral("projectExplorerDock"))})
     {
         CHECK_FALSE(dock->isHidden());
@@ -402,9 +409,8 @@ TEST_CASE("World stays visible beside tool windows and receives focused document
     CHECK(well->GetActiveDocumentOrNull() == world);
     CHECK(world->isVisible() == true);
     CHECK(world->width() > Dock(window, QStringLiteral("projectExplorerDock"))->width());
-    // The explorer opens wide enough for its toolbar and a document name; a narrow window keeps this minimum.
-    constexpr ludus::foundation::int32 MINIMUM_EXPLORER_DOCK_PIXELS = 220;
-    CHECK(Dock(window, QStringLiteral("projectExplorerDock"))->width() >= MINIMUM_EXPLORER_DOCK_PIXELS);
+    // The explorer shares the bottom group under the documents rather than a column beside the World.
+    CHECK(window.dockWidgetArea(Dock(window, QStringLiteral("projectExplorerDock"))) == Qt::BottomDockWidgetArea);
     REQUIRE(world->Create(QFileInfo(directory.path()).canonicalFilePath() + QStringLiteral("/layout.world.json")) ==
             true);
     for (const QSize& size : {QSize(1400, 900), QSize(1100, 760), QSize(900, 640)})
@@ -460,8 +466,9 @@ TEST_CASE("Focus Viewport hides chrome around the World viewport and restores th
         REQUIRE(world != nullptr);
         REQUIRE(project != nullptr);
         REQUIRE(well.OpenDocument(project) == true);
-        // A personal arrangement: one tool window moved, one closed, one toolbar hidden.
+        // A personal arrangement: one tool window moved, one opened, one closed, one toolbar hidden.
         window.addDockWidget(Qt::LeftDockWidgetArea, Dock(window, QStringLiteral("outputDock")));
+        Dock(window, QStringLiteral("projectExplorerDock"))->show();
         Dock(window, QStringLiteral("liveInspectorDock"))->hide();
         window.findChild<QToolBar*>(QStringLiteral("gameToolbar"))->hide();
         QApplication::processEvents();
@@ -983,36 +990,42 @@ TEST_CASE("The Error List shows severity as an icon and hides an empty Code colu
     CHECK(tableOrNull->item(0, CODE_COLUMN)->text() == QStringLiteral("RenderGraphPreviewFailed"));
 }
 
-TEST_CASE("The Project Explorer opens a little wider on a MacBook Air and keeps the documents' share",
-          "[editor][layout]")
+TEST_CASE("The Project Explorer opens under the documents across their width on a MacBook Air", "[editor][layout]")
 {
-    // 19% of a window 1400 px or wider, between 220 and 360 px (18% below that): a 1470 px window gives the
-    // explorer about 280 px, up from about 265, while the documents keep about three fifths beside both tool windows.
+    // The explorer used to take a side column of about 280 px beside the World's own hierarchy. It now shares the
+    // bottom group under the documents, so it gets their width and the World viewport keeps the column.
     constexpr int WINDOW_WIDTH = 1470;
     constexpr int WINDOW_HEIGHT = 920;
-    constexpr int MINIMUM_DEFAULT_EXPLORER_PIXELS = 270;
-    constexpr int MAXIMUM_DEFAULT_EXPLORER_PIXELS = 360;
-    constexpr int DOCUMENT_SHARE_PERCENT = 58;
+    constexpr int DOCUMENT_SHARE_PERCENT = 75;
+    constexpr int EXPLORER_SHARE_PERCENT = 90;
     constexpr int PERCENT = 100;
     QTemporaryDir directory;
     EditorController controller(ToolingPaths{}, nullptr, directory.filePath(QStringLiteral("recent.json")));
     QWidget layoutHost;
     MainWindow window(&controller, nullptr, directory.filePath(QStringLiteral("workspace.json")));
-    // The hosted Windows runner's 1024-pixel display clamps a native top-level window to about 1028 pixels, where the
-    // explorer keeps its narrow-window share; a child of a host keeps the requested size.
+    // A child of a host keeps the requested size where a runner's small display would clamp a native window.
     window.setParent(&layoutHost, Qt::Widget);
     layoutHost.show();
     window.resize(WINDOW_WIDTH, WINDOW_HEIGHT);
     window.show();
     QApplication::processEvents();
     REQUIRE(window.width() == WINDOW_WIDTH);
-    const QDockWidget* explorer = Dock(window, QStringLiteral("projectExplorerDock"));
+    Reset(window);
+    QDockWidget* explorer = Dock(window, QStringLiteral("projectExplorerDock"));
     const QDockWidget* properties = Dock(window, QStringLiteral("propertiesDock"));
-    INFO("explorer " << explorer->width() << ", properties " << properties->width());
-    CHECK(explorer->width() >= MINIMUM_DEFAULT_EXPLORER_PIXELS);
-    CHECK(explorer->width() <= MAXIMUM_DEFAULT_EXPLORER_PIXELS);
-    CHECK((window.width() - explorer->width() - properties->width()) * PERCENT >=
-          window.width() * DOCUMENT_SHARE_PERCENT);
+    // A window this short starts with the bottom group collapsed; View > Project Explorer opens it.
+    CHECK(explorer->isHidden() == true);
+    QAction* view = window.findChild<QAction*>(QStringLiteral("view.projectExplorer"));
+    REQUIRE(view != nullptr);
+    view->trigger();
+    QApplication::processEvents();
+    const DocumentWell* well = window.findChild<DocumentWell*>();
+    REQUIRE(well != nullptr);
+    INFO("explorer " << explorer->width() << ", documents " << well->width() << ", properties " << properties->width());
+    CHECK(window.dockWidgetArea(explorer) == Qt::BottomDockWidgetArea);
+    CHECK(explorer->isHidden() == false);
+    CHECK(explorer->width() * PERCENT >= well->width() * EXPLORER_SHARE_PERCENT);
+    CHECK((window.width() - properties->width()) * PERCENT >= window.width() * DOCUMENT_SHARE_PERCENT);
 }
 
 namespace
@@ -1161,6 +1174,7 @@ TEST_CASE("The Play notice stays a compact strip and never pushes the docks, at 
     // The notice may never take more than this share of the window's height.
     constexpr int MAXIMUM_HEIGHT_PERCENT = 25;
     constexpr int PERCENT = 100;
+    constexpr int NOTICE_SETTLE_MILLISECONDS = 1000;
     const QString longNote = QStringLiteral("Engine Raster leaves out ray-traced lighting, refraction and volumes. "
                                             "Use Raster for Play to see the World as the game draws it.");
     struct Size
@@ -1214,6 +1228,11 @@ TEST_CASE("The Play notice stays a compact strip and never pushes the docks, at 
                 notice->SetNote(hasNote == true ? longNote : QString());
                 QApplication::processEvents();
                 QApplication::processEvents();
+                // The wrapped labels reach their final height through a few posted layout requests (toolbar, then
+                // window); how many passes that takes depends on which tool windows are open, so wait for it.
+                static_cast<void>(
+                    QTest::qWaitFor([notice]() { return notice->height() == notice->sizeHint().height(); },
+                                    NOTICE_SETTLE_MILLISECONDS));
                 INFO("window " << size.Width << "x" << size.Height << ", stage " << int(stage) << ", note " << hasNote
                                << ", notice " << notice->width() << "x" << notice->height() << ", world "
                                << world->width() << "x" << world->height());
@@ -1236,4 +1255,55 @@ TEST_CASE("The Play notice stays a compact strip and never pushes the docks, at 
         QApplication::processEvents();
         CHECK(world->height() >= worldHeightBefore - design::SPACING_LARGE);
     }
+}
+
+TEST_CASE("The viewport toolbar maximizes the World viewport and its button brings the panels back",
+          "[editor][layout][focus-viewport]")
+{
+    QTemporaryDir directory;
+    EditorController controller(ToolingPaths{}, nullptr, directory.filePath(QStringLiteral("recent.json")));
+    QFile descriptor(directory.filePath(QStringLiteral("ludus.project.json")));
+    REQUIRE(descriptor.open(QIODevice::WriteOnly) == true);
+    descriptor.write(QByteArrayLiteral(R"json({"version":1,"name":"demo","provider":"cmake",
+"source_dir":".","preset":"linux-clang-debug","target":"app","run":{"cwd":".","args":[]}})json"));
+    descriptor.close();
+    MainWindow window(&controller, nullptr, directory.filePath(QStringLiteral("workspace.json")));
+    window.resize(1470, 920);
+    window.show();
+    controller.OpenProject(descriptor.fileName());
+    REQUIRE(controller.State().Document == DocumentState::ProjectLoaded);
+    QApplication::processEvents();
+    WorldWorkspace* world = window.findChild<WorldWorkspace*>();
+    REQUIRE(world != nullptr);
+    QWidget* viewportWidget = world->findChild<QWidget*>(QStringLiteral("worldViewport"));
+    REQUIRE(viewportWidget != nullptr);
+    QToolButton* button = viewportWidget->findChild<QToolButton*>(QStringLiteral("viewportFocusViewport"));
+    REQUIRE(button != nullptr);
+    QAction* focus = window.findChild<QAction*>(QStringLiteral("view.focusViewport"));
+    REQUIRE(focus != nullptr);
+    REQUIRE(focus->isChecked() == false);
+    CHECK(button->isVisibleTo(viewportWidget) == true);
+    CHECK(button->toolTip().startsWith(QStringLiteral("Maximize viewport")) == true);
+    CHECK(button->toolTip().contains(QStringLiteral("Shift+Alt+Return")) == true);
+    const QIcon maximize = button->icon();
+    button->click();
+    QApplication::processEvents();
+    CHECK(focus->isChecked() == true);
+    CHECK(world->IsChromeVisible() == false);
+    // The way back is on screen: the same button, now saying what it does.
+    CHECK(button->isVisibleTo(viewportWidget) == true);
+    CHECK(button->toolTip().startsWith(QStringLiteral("Restore panels")) == true);
+    CHECK(button->icon().cacheKey() != maximize.cacheKey());
+    button->click();
+    QApplication::processEvents();
+    CHECK(focus->isChecked() == false);
+    CHECK(world->IsChromeVisible() == true);
+    CHECK(button->toolTip().startsWith(QStringLiteral("Maximize viewport")) == true);
+    // The shortcut and the menu change the same state, and the button follows them.
+    focus->trigger();
+    QApplication::processEvents();
+    CHECK(button->toolTip().startsWith(QStringLiteral("Restore panels")) == true);
+    focus->trigger();
+    QApplication::processEvents();
+    CHECK(button->toolTip().startsWith(QStringLiteral("Maximize viewport")) == true);
 }

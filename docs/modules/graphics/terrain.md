@@ -47,21 +47,122 @@ them.
 Positions are subtracted from the anchor before they are narrowed to binary32:
 the lattice offset in signed 64-bit samples, then the metres in binary64. A
 vertex may be at most 32768 m from the anchor on any axis, where binary32 keeps
-steps of at most about 4 mm. Build the view transform from anchor-relative
-camera positions with `TryGetTerrainAnchorPosition` so large world coordinates
-never reach the GPU. Move the anchor with the camera and reload the revision
-when the camera leaves that range.
+steps of at most about 4 mm. Build the view transform from world-space camera
+positions with `TryBuildTerrainAnchorToClip` (or from anchor-relative positions
+with `TryGetTerrainAnchorPosition`) so large world coordinates never reach the
+GPU.
+
+Measured motion precision ([#3444](https://github.com/The-Ludus-Project/Ludus/issues/3444))
+settles the T2 tile-to-view representation:
+
+1. **Ordinary tile-local draws (`TerrainView::GridAnchorAnchor = {0, 0, 0}`)**
+   meet the pre-declared `0.05 px` screen-space step tolerance when
+   `TerrainRenderAnchor` stays close to the camera (within a few tens of metres):
+   both ordinary binary32 and checked binary64 views measure `0.0069 px` max
+   raster step error, `0` held intervals, and `0` shared-edge gaps at near zero
+   and at `X = 50 km`.
+2. **Mesh-space grid-anchor subtraction before GPU rotation
+   (`TerrainView::GridAnchorAnchor`) with CPU binary64 compensation
+   (`TryChooseTerrainGridAnchor` + `TryBuildTerrainAnchorToClip`)** is required
+   when the camera moves far from a retained `TerrainRenderAnchor` inside the
+   admitted `32768 m` bound. At `848 m` offset (`49152 m` anchor), ordinary
+   binary32 reaches `0.0625 px` (> `0.05 px`); at `30000 m` offset (`20000 m`
+   anchor), ordinary binary32 shakes by `1.646 px` with `10` held intervals, and
+   narrowing the view matrix in binary64 alone still leaves `1.506 px` of
+   continuous error from GPU rotation cancellation. Subtracting a quantized
+   `GridAnchorAnchor` (e.g. `32 m` grid) in the vertex shader before
+   `AnchorToClip` and compensating the same offset in binary64 on the CPU
+   restores `0.0069 px` precision and `0` held intervals across the full
+   `±32768 m` admitted range without rebuilding or re-uploading vertex buffers
+   across anchor boundaries. `TerrainStaticRenderer::Poll` applies the matching
+   `-GridAnchorAnchor` translation before T3 detail selection. Leaving
+   `GridAnchorAnchor` at zero preserves ordinary tile-local draws bit-identically.
+3. **Small meshes** follow the same frame rule: ordinary binary32
+   `WorldToClip * Matrix(Transform)` shakes by `> 2 px` at `X = 50 km`.
+   Subtracting the render anchor from the instance translation in binary64 (for
+   instanced meshes) or subtracting a mesh-space grid anchor before rotation
+   (for baked-vertex meshes) restores `0.000 px` raster step error against exact
+   binary64 projection of the stored geometry.
 
 Material coordinates come from global sample addresses, wrapped every
 `MaterialPhaseSamples` samples at patch origins, so moving the anchor never
-moves the textures. Choose a phase whose length in metres is a whole multiple of
-every material's repeat length, or a seam appears where the phase wraps.
+moves the textures. Tile addresses, normals, shared-edge vertex bit-identity,
+and CPU `TrySampleTerrainTile` / `TryRaycastTerrainTile` collision queries stay
+fixed as the render origin moves. Choose a phase whose length in metres is a
+whole multiple of every material's repeat length, or a seam appears where the
+phase wraps.
 
-The anchor follows the subtraction that Benjamin Supnik describes for large
-meshes, measured for T2 by a CPU arithmetic control in the
-[#1199 precision comment](https://github.com/The-Ludus-Project/Ludus/issues/1199#issuecomment-7326101379).
-The GPU motion comparison that comment describes is still open; see
-[Limits and status](#limits-and-status).
+The anchor and grid-anchor subtraction follow Benjamin Supnik's large-mesh and
+instancing analysis, first checked by a CPU arithmetic control in the
+[#1199 precision comment](https://github.com/The-Ludus-Project/Ludus/issues/1199#issuecomment-7326101379)
+and measured end-to-end below.
+
+### T2 motion-precision evidence
+
+`modules/graphics/terrain/tests/terrain_motion_precision.{h,cpp}` defines one
+shared fixture and binary64 projection oracle used across the CPU control,
+`TerrainStaticRenderer` GPU suite, saved World viewport test, and installed-SDK
+native/browser consumer:
+
+- **Scene**: two cooked `16 × 16`-cell tiles (`1 m` spacing, `1/64 m` height
+  quantum) sharing one indexed edge along `X = 0` (near origin) and `X = 50000 m`
+  (far origin), plus a small tilted landmark quad placed by an instance
+  translation and a baked-vertex control at `X = 50000 m`.
+- **Target view and camera pass**: `320 × 192` (`f = 640 px`, reverse-Z
+  perspective, `near = 0.25 m`, `far = 2000 m`), oblique pitch `-0.38 rad`, yaw
+  `0.17 rad + 0.00015 rad/step`, lateral step `0.25 mm` outbound `+X` and return
+  `-X`, crossing one anchor boundary in each direction (`2` crossings).
+- **Pre-declared tolerances (set before running)**:
+  - CPU continuous vertex projection step error `<= 0.05 px`, `0` held intervals.
+  - GPU rasterized landmark edge-centroid position and step error vs exact
+    binary64 pixel-center rasterization of the same stored triangles `<= 0.05 px`,
+    and step error vs continuous binary64 edge `<= 0.10 px`.
+  - Shared-edge gap pixels `== 0`, interior missing pixels `== 0`, and full
+    checked scanline coverage (`144/144` shared-edge rows, `64/64` marker rows).
+- **Cooking and baking detail loss (recorded separately from motion)**:
+  - Terrain height cooking (`1/64 m` quantum): `0.007798 m` max loss
+    (`<= 1/128 m`).
+  - Small marker instanced mesh (local vertices + binary64 instance translation):
+    `2.8e-9 m` max vertex loss.
+  - Small marker baked into binary32 vertices at `X = 50 km`: `1.78125 mm` max
+    static vertex loss (the `1 mm` sub-ULP detail is lost statically at bake
+    time because binary32 ULP at `50000 m` is `3.90625 mm`).
+- **Anchor-move invariants** (`TryVerifyMotionAnchorInvariants`): verified fixed
+  tile/sample addresses, fixed `MaterialMetres` UV phase, fixed normals,
+  bit-identical `17` shared-edge vertices, and identical `5` CPU height/raycast
+  collision samples across anchor moves.
+
+Measured results on physical **Apple M5 (Metal 25G72, macOS 26.6)** (`65` frames
+per `TerrainStaticRenderer` pass, `25` frames per saved World viewport pass,
+`17` frames per installed-SDK pass; all passes cross `2` anchor boundaries):
+
+| Route | Pass / representation | Landmark X trajectory (px) | Held | Max pos vs f64 raster (px) | Max step vs f64 raster (px) | Max step vs f64 cont (px) | Gaps | Rows |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| CPU control | Near zero, ordinary | — | 0 | — | — | 0.0001 | — | — |
+| CPU control | 50 km, tile-local ordinary | — | 0 | — | — | 0.0016 | — | — |
+| CPU control | 50 km, tile-local f64 view | — | 0 | — | — | 0.0008 | — | — |
+| CPU control | 50 km, 30 km offset ordinary | — | >0 | — | — | 1.6500 | — | — |
+| CPU control | 50 km, 30 km offset f64 view only | — | >0 | — | — | 1.5059 | — | — |
+| CPU control | 50 km, 30 km offset + grid anchor f64 | — | 0 | — | — | 0.0008 | — | — |
+| CPU control | 50 km, instanced marker unanchored vs f64-sub | — | 0 (sub) | — | — | 3.3294 → 0.00001 | — | — |
+| CPU control | 50 km, baked marker unanchored vs grid-anchor | — | 0 (grid) | — | — | 3.3246 → 0.0009 | — | — |
+| `TerrainStaticRenderer` (Metal) | Near zero, tile-local ordinary | 60.597 → 55.160 → 60.597 | 0 | 0.0069 | 0.0069 | 0.0313 | 0 | 144 |
+| `TerrainStaticRenderer` (Metal) | 50 km, tile-local ordinary (±16 m) | 60.597 → 55.160 → 60.597 | 0 | 0.0069 | 0.0069 | 0.0313 | 0 | 144 |
+| `TerrainStaticRenderer` (Metal) | 50 km, tile-local f64 view (±16 m) | 60.597 → 55.160 → 60.597 | 0 | 0.0069 | 0.0069 | 0.0313 | 0 | 144 |
+| `TerrainStaticRenderer` (Metal) | 50 km, 848 m offset ordinary (`49152 m` anchor) | 60.597 → 55.160 → 60.597 | 0 | 0.0417 | 0.0625 | 0.0592 | 0 | 144 |
+| `TerrainStaticRenderer` (Metal) | 50 km, 30 km offset ordinary (`20000 m` anchor) | 60.590 → 54.563 → 60.590 | 10 | 1.1250 | 1.6458 | 1.6493 | 0 | 144 |
+| `TerrainStaticRenderer` (Metal) | 50 km, 30 km offset + `GridAnchorAnchor` f64 | 60.597 → 55.160 → 60.597 | 0 | 0.0069 | 0.0069 | 0.0313 | 0 | 144 |
+| Saved World viewport (Metal) | Near zero: shared edge / instanced marker | — | 0 / 0 | 0.0069 / 0.0000 | 0.0069 / 0.0000 | 0.0313 / 0.0242 | 0 | 144 / 64 |
+| Saved World viewport (Metal) | 50 km anchored: shared edge / instanced marker | — | 0 / 0 | 0.0069 / 0.0000 | 0.0069 / 0.0000 | 0.0313 / 0.0242 | 0 | 144 / 64 |
+| Saved World viewport (Metal) | 50 km grid-anchor: shared edge / baked marker | — | 0 / 0 | 0.0069 / 0.0000 | 0.0069 / 0.0000 | 0.0313 / 0.0242 | 0 | 144 / 64 |
+| Saved World viewport (Metal) | 50 km unanchored: instanced marker control | — | 0 | 2.3750 | 2.1563 | 2.1477 | — | 64 |
+| Installed SDK app (Metal) | Case 3 near zero, tile-local ordinary | — | 0 | 0.007 | 0.007 | 0.017 | 0 | 144 |
+| Installed SDK app (Metal) | Case 4 50 km, 30 km offset + `GridAnchorAnchor` | — | 0 | 0.007 | 0.007 | 0.017 | 0 | 144 |
+
+The browser profile runs Cases 3 and 4 through `tests/sdk_consumer/terrain_static.cpp`
+and `terrain-static-browser-test.mjs` in the `raster` browser suite (forced
+WebGPU, forced WebGL 2, and Auto without WebGPU on SwiftShader in batch CI).
+`renderer_terrain_static.lusl` lowers cleanly to MSL, WGSL, and GLSL ES 3.00.
 
 ## Draw a static revision
 
@@ -344,30 +445,34 @@ reverse-Z camera and compares every pixel whose 3×3 neighbourhood agrees with a
 CPU ray cast of the decoded pages. It also checks a two-material blend against
 its analytic ramp.
 
-The scenes and their oracles live in `tests/terrain_static_scenes.h`, without
-Catch2 or device calls, so the native suite and the browser consumer compare
-the same image against the same oracle.
+The scenes and their oracles live in `tests/terrain_static_scenes.h` and
+`tests/terrain_motion_precision.h`, without Catch2 or device calls, so the
+native suite, the saved World viewport test, and the installed-SDK native and
+browser consumer compare the same frames against the same oracles.
 
-The GPU suite has passed on Metal (Apple M5). Batch validation also runs it on
-Linux lavapipe (Vulkan). Results go in the
-[GPU coverage ledger](../../development/gpu-coverage-ledger.md). The GPU
-motion-precision comparison is still open on
-[#1199](https://github.com/The-Ludus-Project/Ludus/issues/1199).
+The GPU suite, saved World viewport motion test, and independently launched
+installed-SDK consumer have passed on Metal (Apple M5). Batch validation also
+runs the native GPU suite on Linux lavapipe (Vulkan) and the browser consumer
+on SwiftShader (WebGPU and WebGL 2). Results go in the
+[GPU coverage ledger](../../development/gpu-coverage-ledger.md) and
+[T2 motion-precision evidence](#t2-motion-precision-evidence).
 
 ### Browser acceptance
 
 `tests/sdk_consumer/terrain_static.cpp` builds against the installed SDK. It
-draws the crop, the palette ramp and a grazing stitched cut with an opening
-through one renderer. Each revision replaces the previous one through
-`Poll`. It runs one preparation stage per animation frame. In a
-browser build its page is part of the raster consumer artifact.
-`terrain-static-browser-test.mjs` in the `raster` suite of
-`tests/sdk_consumer/browser-suites.json` runs it in Chromium with forced
-WebGPU, forced WebGL 2, and Auto with WebGPU hidden. Every compared pixel must
-match the oracles. The batch runs Chromium on SwiftShader, a software adapter,
-so physical WebGPU and WebGL 2 adapters need their own ledger rows. Natively the
-same consumer is the `ludus_sdk_terrain_static_consumer` CTest of the raster
-consumer project.
+draws the Lagazuoi crop, the palette ramp, a grazing stitched cut with an
+opening, and the near-zero and 50 km T2 motion-precision passes through one
+renderer. Each revision replaces the previous one through `Poll`. It runs one
+preparation stage per animation frame. In a browser build its page is part of
+the raster consumer artifact. `terrain-static-browser-test.mjs` in the `raster`
+suite of `tests/sdk_consumer/browser-suites.json` runs it in Chromium with
+forced WebGPU, forced WebGL 2, and Auto with WebGPU hidden. Every compared
+pixel must match the oracles, and both motion-precision passes must meet the
+pre-declared `0.05 px` raster step tolerance with zero gaps and zero held
+intervals across two anchor-boundary crossings. The batch runs Chromium on
+SwiftShader, a software adapter, so physical WebGPU and WebGL 2 adapters need
+their own ledger rows. Natively the same consumer is the
+`ludus_sdk_terrain_static_consumer` CTest of the raster consumer project.
 
 ## References
 

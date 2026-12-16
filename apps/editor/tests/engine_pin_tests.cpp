@@ -627,7 +627,12 @@ print(json.dumps(dict(protocol=1, type='result', job=request['job'],
     CHECK(message->text() == QStringLiteral("This project's build setup is out of date."));
     QLabel* detail = window.findChild<QLabel*>(QStringLiteral("projectSetupNoticeDetail"));
     REQUIRE(detail != nullptr);
-    CHECK(detail->text().contains(QStringLiteral("changed since this project was set up")));
+    // The line says what to do; the plain-words cause and the tool's message wait in the details.
+    CHECK(detail->text() ==
+          QStringLiteral("Update the build settings to build and run this project with the current Ludus."));
+    QLabel* details = window.findChild<QLabel*>(QStringLiteral("projectSetupNoticeDetails"));
+    REQUIRE(details != nullptr);
+    CHECK(details->text().contains(QStringLiteral("changed since this project was set up")));
     CHECK(message->toolTip().contains(QStringLiteral("SDK or tool inputs changed")));
     // A stale setup is a routine update, so the notice offers Update setup rather than the settings file.
     CHECK(repair->text() == QStringLiteral("Update setup"));

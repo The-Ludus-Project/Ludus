@@ -526,7 +526,7 @@ short captures.
    where time went. Keep the sample count and coverage beside the duration
    distribution. Report unavailable or incomplete timings explicitly. Pass
    intervals can overlap and may omit work outside the measured submissions.
-2. Use **Play saved World** in a separate window for the [World demo adapter](editor-workspace.md#save-recovery-and-play)
+2. Use **Play This World** in a separate window for the [World demo adapter](editor-workspace.md#save-recovery-and-play)
    if the scene uses that adapter. The game's render path can differ from the
    editor's. The demo's native [`--pacing-report`](../examples/world-demo.md#run-the-application)
    measures frame-loop intervals. An SDK app can opt into the

@@ -741,15 +741,28 @@ on a developer machine are not automated.
 In the Editor choose **Project → Check Setup**. Eligible project opening also
 performs this read-only check: missing/stale presets, tools and SDK inputs are
 reported without downloading, configuring, building or rewriting the game.
-A failed check shows a one-line **Setup needs attention** notice above all
-workspace tabs, including World; its tooltip holds the full problem. Choose
-**Repair setup…** to review and confirm repair, or keep editing and repair later.
-**Check again** reruns only the read-only check. Save changed project settings
-before either action. The notice stays through retries and failed/cancelled
-repairs until setup succeeds; closing or switching projects retires the previous
-project's notice. **✕** dismisses the notice for that problem only: a different
-problem shows it again, and the status bar line and **Project → Repair Project
-Setup…** remain available.
+A failed check shows a compact notice above all workspace tabs, including World.
+It has a headline (for a project with no recorded setup: **Project setup is
+incomplete.**), one sentence on what to do (**Repair the build settings to build
+and run this project.**) and the actions **Repair project**, **Check again** and
+**✕** (dismiss), always in that order on the right. The notice is tinted by
+severity: information for a routine update, warning for an incomplete setup,
+error for a problem repair cannot fix (it then offers **Open Project Settings**).
+**Details** opens the technical explanation under the notice: the setup check's
+own message, what repair does, and that building, launching and debugging need a
+working setup while editing worlds and content does not. The notice's tooltip
+holds the same text. Choose **Repair project** to review and confirm repair, or
+keep editing and repair later. **Check again** reruns only the read-only check.
+Save changed project settings before either action. The notice stays through
+retries and failed/cancelled repairs until setup succeeds; closing or switching
+projects retires the previous project's notice. **✕** dismisses the notice for
+that problem only: a different problem shows it again.
+
+The status bar keeps what the Editor is doing (**Ready**, **Building**) apart from
+whether the project can build and run. The readiness item on its right says
+**Setup needs repair**, **Setup is out of date** or **Setup ready**. Selecting it
+brings a dismissed notice back with its details open, or, when setup is ready,
+checks the setup again. **Project → Repair Project Setup…** remains available.
 
 Save settings, then choose **Project → Repair Project Setup** and keep
 **Automatic (recommended)** unless changing the engine deliberately.
@@ -762,7 +775,7 @@ graphs, including native ray tracing on macOS. It selects and verifies these
 dependencies automatically; no executable paths or separate bootstrap commands
 are needed. The same dependency rules drive graph builds and setup checks, so
 **Setup ready** cannot overlook a missing ray-tracing translator. Missing tools
-discovered by a graph build bring back the setup notice with **Repair setup…**.
+discovered by a graph build bring back the setup notice with **Repair project**.
 Existing drawable viewport output is retained while setup needs attention.
 Tool preparation runs through the background setup job and supports cancellation;
 failure or cancellation before project verification keeps existing project settings.

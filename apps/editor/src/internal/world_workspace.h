@@ -164,7 +164,7 @@ public:
     /// A scene that waits for the viewport's first frame keeps its candidate across the pause, as when Play opened
     /// the World moments before.
     void PausePreview() noexcept;
-    /// The Play mode chosen next to Play saved World. Read from the editor's preferences at
+    /// The Play mode chosen next to Play This World. Read from the editor's preferences at
     /// construction; InViewport when none was saved.
     [[nodiscard]] PlayMode GetPlayMode() const noexcept;
     /// Choose where the next Play opens the game and save the choice in the editor's preferences
@@ -286,6 +286,10 @@ public:
     /// editing this workspace's draft; this workspace keeps owning its state. Call once.
     /// @return The moved panel; it lives as long as newParent keeps it.
     [[nodiscard]] QWidget* TakePropertiesPanel(QWidget* newParent);
+    /// Move the Lights / Materials / Environment tabs (with Scatter where the World demo adds it) out of the entity
+    /// hierarchy column into newParent, so the hierarchy keeps the whole column. Call once, after the constructor.
+    /// @return The moved tabs; they live as long as newParent keeps them.
+    [[nodiscard]] QWidget* TakeWorldLists(QWidget* newParent);
     /// Show or hide everything around the viewport: the file and render controls above it,
     /// the entity hierarchy beside it, the status line below it, and the inspector while it
     /// is still in this view. The viewports are never hidden, reparented or recreated, so
@@ -293,6 +297,9 @@ public:
     /// were in place when the chrome was hidden. Visibility each control derives from the
     /// document (import preview, Play, scene cancellation) is unaffected.
     void SetChromeVisible(bool isVisible);
+    /// Show the viewports' Maximize / Restore button in the state of the window's Focus Viewport: true while the
+    /// panels are hidden, so the button offers the way back. Called by the main window whenever the state changes.
+    void SetViewportFocused(bool isFocused);
     /// False while SetChromeVisible(false) is in effect.
     [[nodiscard]] bool IsChromeVisible() const noexcept
     {
@@ -341,14 +348,18 @@ public:
     /// @pre No scene operation is running.
     void SetEntropySource(const foundation::identity::EntropySource& entropy) noexcept;
 Q_SIGNALS:
+    /// A viewport's Maximize / Restore button was activated; the main window toggles Focus Viewport.
+    void FocusViewportRequested();
     void DocumentChanged();
     void BrowseSequencesRequested();
     void SequenceSaved(const QString& path);
     void BehaviorScriptRequested(const QString& asset);
     void BehaviorResultRequested(const QString& entity);
     void MaterialPropertiesRequested();
+    /// "Show in Materials" moved the World lists to the Materials tab; a tool window hosting them brings them forward.
+    void WorldListsRequested();
     void PreviewStarting();
-    /// Play saved World was chosen, or the separate-window offer after a refusal.
+    /// Play This World was chosen, or the separate-window offer after a refusal.
     /// @param mode Where the game should open.
     void PlayActionRequested(ludus::editor::PlayMode mode);
     /// The World finished saving for its configured game.
@@ -780,6 +791,10 @@ private:
     /// Hide or Show for the selected entities; its data is the visibility it applies.
     QAction* mToggleEntityVisibility;
     QAction* mDeleteEntities;
+    /// Frames the one selected entity in the viewport (F in the entity list, or a double-click on its row).
+    QAction* mFrameSelectedEntity;
+    /// Moves focus to the selected entity's name in the inspector (F2 in the entity list).
+    QAction* mRenameEntity;
     QPushButton* Apply_;
     QPushButton* Reset_;
     QPushButton* Recovery_;

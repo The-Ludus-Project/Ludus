@@ -28,8 +28,8 @@ constexpr usize ATTRIBUTE_COUNT = 4;
 constexpr usize EXPECTED_BINDING_COUNT = 7;
 constexpr usize MATRIX_FLOATS = 16;
 constexpr usize VECTOR_FLOATS = 4;
-/// AnchorToClip, SunDirection, SunColor and AmbientColor, as renderer_terrain_static.lusl declares them.
-constexpr usize VIEW_VECTORS = 3;
+/// AnchorToClip, SunDirection, SunColor, AmbientColor and GridAnchorAnchor, as renderer_terrain_static.lusl declares.
+constexpr usize VIEW_VECTORS = 4;
 constexpr usize VIEW_FLOATS = MATRIX_FLOATS + VIEW_VECTORS * VECTOR_FLOATS;
 constexpr usize INDICES_PER_TRIANGLE = 3;
 constexpr usize VIEW_BYTES = VIEW_FLOATS * sizeof(float32);
@@ -835,7 +835,8 @@ TerrainRenderStatus TerrainStaticRenderer::TrySetView(rhi::DeviceHandle device, 
         return TerrainRenderStatus::NotReady;
     }
     if (math::IsFinite(view.AnchorToClip) == false || math::IsFinite(view.SunDirectionWorld) == false ||
-        math::IsFinite(view.SunColor) == false || math::IsFinite(view.AmbientColor) == false)
+        math::IsFinite(view.SunColor) == false || math::IsFinite(view.AmbientColor) == false ||
+        math::IsFinite(view.GridAnchorAnchor) == false)
     {
         return TerrainRenderStatus::InvalidArgument;
     }
@@ -851,7 +852,10 @@ TerrainRenderStatus TerrainStaticRenderer::TrySetView(rhi::DeviceHandle device, 
             ++next;
         }
     }
-    const StaticArray<math::Vector3, VIEW_VECTORS> vectors{view.SunDirectionWorld, view.SunColor, view.AmbientColor};
+    const StaticArray<math::Vector3, VIEW_VECTORS> vectors{view.SunDirectionWorld,
+                                                           view.SunColor,
+                                                           view.AmbientColor,
+                                                           view.GridAnchorAnchor};
     for (const math::Vector3& vector : vectors)
     {
         const StaticArray<float32, VECTOR_FLOATS> components{vector.X, vector.Y, vector.Z, 0};
@@ -965,7 +969,16 @@ TerrainRenderStatus TerrainStaticRenderer::Poll(rhi::DeviceHandle device) noexce
     if (revision.Detail.GetIndices().IsEmpty() == false)
     {
         const TerrainView& camera = hasCandidateView == true ? state.CandidateCamera : state.PublishedCamera;
-        const TerrainRenderStatus selected = revision.Detail.TrySelect(camera.AnchorToClip, camera.Lod);
+        math::Matrix4 anchorToClip = camera.AnchorToClip;
+        if (camera.GridAnchorAnchor != math::Vector3{})
+        {
+            constexpr usize TRANSLATION_COLUMN = 3;
+            anchorToClip.Columns[TRANSLATION_COLUMN] = camera.AnchorToClip.Columns[TRANSLATION_COLUMN] -
+                                                       camera.AnchorToClip.Columns[0] * camera.GridAnchorAnchor.X -
+                                                       camera.AnchorToClip.Columns[1] * camera.GridAnchorAnchor.Y -
+                                                       camera.AnchorToClip.Columns[2] * camera.GridAnchorAnchor.Z;
+        }
+        const TerrainRenderStatus selected = revision.Detail.TrySelect(anchorToClip, camera.Lod);
         if (selected != TerrainRenderStatus::Success)
         {
             discardCandidates(device);

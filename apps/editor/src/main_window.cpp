@@ -40,11 +40,13 @@
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
 #    include "internal/saved_graph_comparison_view.h"
 #endif
+#include "internal/notice_banner.h"
 #include "internal/script_workspace.h"
 #include "internal/search_tool_window.h"
 #include "internal/settings_page.h"
 #include "internal/setup_guidance.h"
 #include "internal/state_view.h"
+#include "internal/status_readiness.h"
 #include "internal/target_platforms.h"
 #include "internal/theme_colour.h"
 #include "internal/timing_panel.h"
@@ -121,6 +123,7 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
       mProjectExplorerDock(new QDockWidget(QStringLiteral("Project Explorer"), this)),
       mProjectExplorer(new ProjectExplorer(mProjectExplorerDock)),
       mPropertiesDock(new QDockWidget(QStringLiteral("Properties"), this)),
+      mWorldListsDock(new QDockWidget(QStringLiteral("World Lists"), this)),
       mProperties(new QStackedWidget(mPropertiesDock)), mNoProperties(new StateView(mProperties)),
       mErrorListDock(new QDockWidget(QStringLiteral("Error List"), this)), mErrorList(new ErrorList(mErrorListDock)),
       mContentDock(new QDockWidget(QStringLiteral("Content"), this)),
@@ -147,6 +150,7 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
       mProjectSettingsAction(CreateEditorCommand(PROJECT_SETTINGS_COMMAND, this)),
       mResetLayoutAction(CreateEditorCommand(WINDOW_RESET_LAYOUT_COMMAND, this)),
       mFocusViewportAction(CreateEditorCommand(VIEW_FOCUS_VIEWPORT_COMMAND, this)),
+      mBottomPanelAction(CreateEditorCommand(VIEW_BOTTOM_PANEL_COMMAND, this)),
       mCodeViewportAction(CreateEditorCommand(VIEW_CODE_VIEWPORT_COMMAND, this)),
       mFastForwardAction(new QAction(QStringLiteral("Fast-forward"), this)),
       mPlaySettingsAction(new QAction(QStringLiteral("Play Settings..."), this)),
@@ -227,6 +231,7 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
         }
     });
     connect(Renderer_, &RendererWorkspace::FocusViewRequested, mFocusViewportAction, &QAction::toggle);
+    connect(World_, &WorldWorkspace::FocusViewportRequested, mFocusViewportAction, &QAction::toggle);
     connect(Renderer_, &RendererWorkspace::CodeViewportRequested, this, &MainWindow::showCodeAndViewport);
     connect(mErrorList, &ErrorList::EntryActivated, this, &MainWindow::activateErrorEntry);
     connect(Renderer_, &RendererWorkspace::UniformRepairRequested, this, [this]() {
@@ -676,7 +681,7 @@ void MainWindow::BuildMenus()
     mStandardToolbar->addSeparator();
     mStandardToolbar->addAction(UndoAction_);
     mStandardToolbar->addAction(RedoAction_);
-    GameToolbar_ = addToolBar(QStringLiteral("Game"));
+    GameToolbar_ = addToolBar(QStringLiteral("Play and Build"));
     GameToolbar_->setObjectName(QStringLiteral("gameToolbar"));
     GameToolbar_->setToolButtonStyle(Qt::ToolButtonTextOnly);
     BuildAction_->setIconText(QStringLiteral("Build Game"));
@@ -729,8 +734,13 @@ void MainWindow::BuildMenus()
         }
     });
     PauseAction_ = playMenu->addAction(QStringLiteral("Pause"));
+    PauseAction_->setObjectName(QStringLiteral("play.pause"));
+    PauseAction_->setToolTip(QStringLiteral("Pause the running Live Play session. Available while Live Play runs."));
     StepAction_ = playMenu->addAction(QStringLiteral("Step"));
+    StepAction_->setToolTip(QStringLiteral("Advance the paused Live Play session by one step."));
     ResumeAction_ = playMenu->addAction(QStringLiteral("Resume"));
+    ResumeAction_->setObjectName(QStringLiteral("play.resume"));
+    ResumeAction_->setToolTip(QStringLiteral("Resume the paused Live Play session."));
     playMenu->addAction(mFastForwardAction);
     mFastForwardAction->setObjectName(QStringLiteral("playFastForward"));
     mFastForwardAction->setIconText(QStringLiteral("Fast-forward"));
@@ -789,15 +799,37 @@ void MainWindow::BuildMenus()
     connect(RefreshPropertiesAction_, &QAction::triggered, Controller_, &EditorController::RefreshProperties);
 
     // The toolbar row never changes with the active document, so nothing moves under the pointer when tabs
-    // change. Global groups come first, in workflow order: File and History, then the game (Build Game, then the
-    // three ways to start it and Stop), then the render graph. The only contextual group is the Live Play
-    // session's, which appears last, after everything else, while a session runs (RenderCapabilities).
-    GameToolbar_->addAction(BuildAction_);
-    GameToolbar_->addSeparator();
+    // change. Global groups come first, in workflow order: File and History, then the game's Play group (Play,
+    // Pause or Resume, Stop) and its Build group, then the render graph's validation and shader tools. The only
+    // contextual group is the Live Play session's, which appears last, after everything else, while a session runs
+    // (RenderCapabilities).
+    //
+    // Play leads its group and is the one toolbar command drawn in the accent: it is how the game is normally
+    // tried. Pause and Resume share one place beside it (RenderCapabilities shows one of them), so the row keeps
+    // its width when a session starts or pauses. Building, launching the game as its own program and debugging it
+    // are less frequent, so they are one split button: it builds, and its arrow lists the ways to build and start.
     GameToolbar_->addAction(PlayAction_);
-    GameToolbar_->addAction(BuildRunAction_);
-    GameToolbar_->addAction(BuildDebugAction_);
+    GameToolbar_->addAction(PauseAction_);
+    GameToolbar_->addAction(ResumeAction_);
     GameToolbar_->addAction(StopAction_);
+    GameToolbar_->addSeparator();
+    QToolButton* gameBuildButton = new QToolButton(GameToolbar_);
+    gameBuildButton->setObjectName(QStringLiteral("gameBuildButton"));
+    gameBuildButton->setDefaultAction(BuildAction_);
+    gameBuildButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    gameBuildButton->setPopupMode(QToolButton::MenuButtonPopup);
+    QMenu* gameBuildMenu = new QMenu(gameBuildButton);
+    gameBuildMenu->setObjectName(QStringLiteral("gameBuildMenu"));
+    gameBuildMenu->setToolTipsVisible(true);
+    gameBuildMenu->addAction(BuildAction_);
+    gameBuildMenu->addSeparator();
+    gameBuildMenu->addAction(BuildRunAction_);
+#if defined(Q_OS_MACOS)
+    gameBuildMenu->addAction(mBuildRunWithoutWindowActionOrNull);
+#endif
+    gameBuildMenu->addAction(BuildDebugAction_);
+    gameBuildButton->setMenu(gameBuildMenu);
+    GameToolbar_->addWidget(gameBuildButton);
 
     // The Render Graph group is global like the game's: its commands act on the project's render graph, which
     // also draws the World viewport, and they work from every tab (menu and shortcuts included).
@@ -826,15 +858,18 @@ void MainWindow::BuildMenus()
     mRenderGraphToolbar->addWidget(buildButton);
     mRenderGraphToolbar->addAction(mLivePreviewGraphAction);
     mRenderGraphToolbar->addAction(mCancelGraphAction);
+    // Cancel is enabled only while a graph job runs, so it is a quiet icon; its tooltip names it and its shortcut.
+    QToolButton* cancelGraphButton =
+        qobject_cast<QToolButton*>(mRenderGraphToolbar->widgetForAction(mCancelGraphAction));
+    LUDUS_REQUIRE(cancelGraphButton != nullptr);
+    cancelGraphButton->setToolButtonStyle(Qt::ToolButtonIconOnly);
 
     // The Live Play session's commands only mean something while a session runs or is paused, so their toolbar
     // shows only then (RenderCapabilities). It sits after every global group, so appearing moves nothing.
     mSessionToolbar->setObjectName(QStringLiteral("sessionToolbar"));
     mSessionToolbar->setToolButtonStyle(Qt::ToolButtonTextOnly);
     addToolBar(mSessionToolbar);
-    mSessionToolbar->addAction(PauseAction_);
     mSessionToolbar->addAction(StepAction_);
-    mSessionToolbar->addAction(ResumeAction_);
     mSessionToolbar->addAction(mFastForwardAction);
     mSessionToolbar->addAction(BuildReloadAction_);
     mSessionToolbar->hide();
@@ -861,14 +896,16 @@ void MainWindow::BuildMenus()
     useIcon(mStandardToolbar, SaveAction_, EditorIcon::Save, labelled);
     useIcon(mStandardToolbar, UndoAction_, EditorIcon::Undo, iconOnly);
     useIcon(mStandardToolbar, RedoAction_, EditorIcon::Redo, iconOnly);
-    useIcon(GameToolbar_, BuildAction_, EditorIcon::Build, labelled);
-    useIcon(GameToolbar_, BuildRunAction_, EditorIcon::Run, labelled);
-    useIcon(GameToolbar_, BuildDebugAction_, EditorIcon::Debug, labelled);
+    // Build Game, Build and Launch and Debug sit in the Build split button; their icons show in its menu.
+    BuildAction_->setIcon(GetEditorIcon(EditorIcon::Build));
+    BuildRunAction_->setIcon(GetEditorIcon(EditorIcon::Run));
+    BuildDebugAction_->setIcon(GetEditorIcon(EditorIcon::Debug));
     useIcon(GameToolbar_, PlayAction_, EditorIcon::Play, labelled);
+    PlayAction_->setIcon(GetEditorAccentIcon(EditorIcon::Play));
+    useIcon(GameToolbar_, PauseAction_, EditorIcon::Pause, iconOnly);
+    useIcon(GameToolbar_, ResumeAction_, EditorIcon::Play, iconOnly);
     useIcon(GameToolbar_, StopAction_, EditorIcon::Stop, labelled);
-    useIcon(mSessionToolbar, PauseAction_, EditorIcon::Pause, iconOnly);
     useIcon(mSessionToolbar, StepAction_, EditorIcon::Step, iconOnly);
-    useIcon(mSessionToolbar, ResumeAction_, EditorIcon::Play, iconOnly);
     useIcon(mSessionToolbar, mFastForwardAction, EditorIcon::Profiling, iconOnly);
     useIcon(mSessionToolbar, BuildReloadAction_, EditorIcon::ReloadCode, labelled);
 
@@ -956,6 +993,21 @@ void MainWindow::BuildMenus()
         toolbars->addAction(toolbar->toggleViewAction());
     }
     viewMenu->addSeparator();
+    viewMenu->addAction(mBottomPanelAction);
+    // Triggering follows what is on screen, not the action's own check state, which a dock closed by its title bar
+    // button would otherwise leave stale.
+    connect(mBottomPanelAction, &QAction::triggered, this, [this]() {
+        setBottomPanelVisible(isBottomPanelVisible() == false);
+    });
+    for (QDockWidget* dock : getToolWindows())
+    {
+        if (dock == nullptr)
+        {
+            continue;
+        }
+        connect(dock, &QDockWidget::visibilityChanged, this, &MainWindow::syncBottomPanelAction);
+        connect(dock, &QDockWidget::dockLocationChanged, this, &MainWindow::syncBottomPanelAction);
+    }
     viewMenu->addAction(mCodeViewportAction);
     connect(mCodeViewportAction, &QAction::triggered, this, &MainWindow::showCodeAndViewport);
     viewMenu->addAction(mFocusViewportAction);
@@ -1890,10 +1942,14 @@ void MainWindow::RenderCapabilities()
         AutoReloadAction_->setChecked(Controller_->AutoReloadEnabled());
     }
     const bool isSessionLive = play == PlayPhase::Running || play == PlayPhase::Paused;
-    for (QAction* action : {PauseAction_, StepAction_, ResumeAction_, BuildReloadAction_})
+    for (QAction* action : {StepAction_, BuildReloadAction_})
     {
         action->setVisible(isSessionLive);
     }
+    // Pause and Resume take turns in one place of the Play group, so the row never moves: Pause shows, disabled
+    // until a Live Play session runs, and Resume takes its place while the session is paused.
+    PauseAction_->setVisible(play != PlayPhase::Paused);
+    ResumeAction_->setVisible(play == PlayPhase::Paused);
     // Focus Viewport hides every toolbar; leaving it restores the session toolbar with the rest.
     if (mIsViewportFocused == false && mSessionToolbar->isHidden() == isSessionLive)
     {
@@ -2163,9 +2219,10 @@ void MainWindow::renderSetupNotice(bool hasSetupProblem)
     }
 
     bool isShown = false;
-    EditorIcon icon = EditorIcon::Warning;
+    NoticeSeverity severity = NoticeSeverity::Warning;
     QString headline;
     QString detail;
+    QString details;
     QString tooltip;
     bool isRepairShown = false;
     bool isProgressShown = false;
@@ -2183,21 +2240,17 @@ void MainWindow::renderSetupNotice(bool hasSetupProblem)
 #endif
             notice = DescribeSetupNotice(state.SetupProblem, GetRepairBlocker(state, gate));
             isShown = state.SetupProblem != mDismissedSetupProblem && mIsViewportFocused == false;
+            severity = notice.Severity;
             headline = notice.Headline;
             detail = notice.Detail;
+            details = notice.Details;
             tooltip = notice.Tooltip;
             isRepairShown = true;
-            // A stale setup is a routine update, not a broken project: use the information icon and
-            // the warning (not danger) tokens so the banner matches what it actually means.
-            if (notice.IsOutOfDate == true)
-            {
-                icon = EditorIcon::Information;
-            }
             break;
         }
         case SetupNoticeStage::Working:
             isShown = true;
-            icon = EditorIcon::Information;
+            severity = NoticeSeverity::Info;
             headline = isRepairing == true ? QStringLiteral("Repairing your project…")
                                            : QStringLiteral("Checking your project…");
             detail = GetSetupStepText(state.OperationPhase);
@@ -2206,34 +2259,22 @@ void MainWindow::renderSetupNotice(bool hasSetupProblem)
             break;
         case SetupNoticeStage::Ready:
             isShown = mIsViewportFocused == false;
-            icon = EditorIcon::Validate;
+            severity = NoticeSeverity::Success;
             headline = QStringLiteral("Your project is ready.");
             detail = QStringLiteral("Setup finished and the project builds.");
             break;
     }
-    const bool isOutOfDateNotice = stage == SetupNoticeStage::NeedsRepair && notice.IsOutOfDate == true;
-    QPalette noticePalette = palette();
-    if (isOutOfDateNotice == true)
-    {
-        noticePalette.setColor(QPalette::Window, GetThemeQColour(design::ThemeColour::StatusWarningSurface));
-        noticePalette.setColor(QPalette::WindowText, GetThemeQColour(design::ThemeColour::StatusWarning));
-        noticePalette.setColor(QPalette::ButtonText, GetThemeQColour(design::ThemeColour::StatusWarning));
-    }
-    mSetupNoticeOrNull->setAutoFillBackground(isOutOfDateNotice);
-    mSetupNoticeOrNull->setPalette(noticePalette);
-    mSetupNoticeTextOrNull->setPalette(noticePalette);
-    mSetupNoticeDetailOrNull->setPalette(noticePalette);
-    mSetupNoticeIconOrNull->setPixmap(GetEditorIcon(icon).pixmap(QSize(EDITOR_ICON_SIZE, EDITOR_ICON_SIZE)));
-    mSetupNoticeTextOrNull->setText(headline);
-    mSetupNoticeTextOrNull->setToolTip(tooltip);
-    mSetupNoticeDetailOrNull->setText(detail);
-    mSetupNoticeDetailOrNull->setToolTip(tooltip);
-    mSetupNoticeProgressOrNull->setVisible(isProgressShown);
+    mSetupNoticeOrNull->SetSeverity(severity);
+    mSetupNoticeOrNull->SetHeadline(headline);
+    mSetupNoticeOrNull->SetDetail(detail);
+    mSetupNoticeOrNull->SetTextToolTip(tooltip);
+    mSetupNoticeOrNull->SetDetails(details);
+    mSetupNoticeOrNull->SetProgressVisible(isProgressShown);
     if (isProgressShown == true)
     {
         const std::optional<foundation::int32> progress = GetSetupProgress(state.OperationPhase);
-        mSetupNoticeProgressOrNull->setRange(0, progress.has_value() == true ? PROGRESS_COMPLETE : 0);
-        mSetupNoticeProgressOrNull->setValue(progress.value_or(0));
+        mSetupNoticeOrNull->GetProgress()->setRange(0, progress.has_value() == true ? PROGRESS_COMPLETE : 0);
+        mSetupNoticeOrNull->GetProgress()->setValue(progress.value_or(0));
     }
     // Repair is the primary action whenever it is the fix: enabled when it can start, and when it can't, the reason
     // sits in the detail line and the button's tooltip rather than leaving a greyed-out button to explain itself.
@@ -2244,8 +2285,72 @@ void MainWindow::renderSetupNotice(bool hasSetupProblem)
     mSetupNoticeRepairOrNull->setVisible(isRepairShown);
     mSetupNoticeCheckOrNull->setVisible(isRepairShown);
     mSetupNoticeCheckOrNull->setEnabled(CheckSetupAction_->isEnabled());
-    mSetupNoticeDismissOrNull->setVisible(stage == SetupNoticeStage::NeedsRepair || stage == SetupNoticeStage::Ready);
+    mSetupNoticeOrNull->GetDismiss()->setVisible(stage == SetupNoticeStage::NeedsRepair ||
+                                                 stage == SetupNoticeStage::Ready);
     mSetupNoticeOrNull->setVisible(isShown);
+}
+
+void MainWindow::renderReadiness(bool hasSetupProblem, const QString& setupPhrase)
+{
+    const WorkspaceState& state = Controller_->State();
+    NoticeSeverity severity = NoticeSeverity::Info;
+    QString phrase;
+    QString tooltip;
+    if (state.Document != DocumentState::ProjectLoaded)
+    {
+        mReadinessOrNull->hide();
+        return;
+    }
+    if (mSetupNoticeStage == SetupNoticeStage::Working)
+    {
+        phrase = QStringLiteral("Setup in progress");
+        tooltip = QStringLiteral("Setup is running. You can keep working; the notice above the workspace shows the "
+                                 "step.");
+    }
+    else if (hasSetupProblem == true)
+    {
+        const SetupGuidance guidance = DescribeSetupProblem(state.SetupProblem);
+        severity = guidance.Severity;
+        phrase = guidance.StatusPhrase;
+        tooltip = QStringLiteral("%1 %2\nSelect to show the repair options.").arg(guidance.Headline, guidance.Fix);
+    }
+    else if (state.SetupStatus.startsWith(QStringLiteral("CMake setup ready")) == true)
+    {
+        severity = NoticeSeverity::Success;
+        phrase = QStringLiteral("Setup ready");
+        tooltip = QStringLiteral("%1\nSelect to check the setup again.").arg(ReplaceResultCodeNames(state.SetupStatus));
+    }
+    else if (setupPhrase.isEmpty() == false)
+    {
+        phrase = setupPhrase;
+        tooltip = ReplaceResultCodeNames(state.SetupStatus);
+    }
+    mReadinessOrNull->setVisible(phrase.isEmpty() == false);
+    if (phrase.isEmpty() == false)
+    {
+        mReadinessOrNull->SetReadiness(severity, phrase, tooltip);
+    }
+}
+
+void MainWindow::showSetupGuidance()
+{
+    const WorkspaceState& state = Controller_->State();
+    if (state.SetupProblem.isEmpty() == true)
+    {
+        if (CheckSetupAction_->isEnabled() == true)
+        {
+            CheckSetupAction_->trigger();
+        }
+        return;
+    }
+    // A dismissed notice returns with its technical details open, which is what the person asked to see.
+    mDismissedSetupProblem.clear();
+    mSetupNoticeOrNull->SetDetailsExpanded(true);
+    RenderStatus();
+    if (mSetupNoticeOrNull->isVisible() == true && mSetupNoticeRepairOrNull->isEnabled() == true)
+    {
+        mSetupNoticeRepairOrNull->setFocus();
+    }
 }
 
 void MainWindow::renderWelcomeProblem()
@@ -2340,7 +2445,6 @@ void MainWindow::RenderStatus()
         mDismissedSetupProblem.clear();
     }
     renderSetupNotice(hasSetupProblem);
-    const bool isSetupNoticeShown = mSetupNoticeOrNull->isVisible();
     renderWelcomeProblem();
 
     QString next;
@@ -2428,11 +2532,11 @@ void MainWindow::RenderStatus()
             break;
     }
 
-    // The line is a glance, not a log: the state, then at most a short result and a short setup state, each a
-    // phrase. Each problem is said once: the banner and Error List carry the full text, and the tooltip keeps
-    // every detail this line leaves out (the result's message and the whole setup status).
-    // While the built-in player runs, the line says what is playing. The last result and the saved setup state say
-    // nothing about the game, so they wait until it ends; the notice above the toolbar says how to control it.
+    // The line is a glance, not a log: what the Editor is doing, then at most a short result, each a phrase. Whether
+    // the project can build and run is not activity, so it never joins this line; the readiness item beside it says
+    // that, and the banner and Error List carry the full text. The tooltip keeps the result's whole message.
+    // While the built-in player runs, the line says what is playing. The last result says nothing about the game, so
+    // it waits until it ends; the notice above the toolbar says how to control it.
     const bool isPlaying =
         mPlayProgressOrNull->GetStage() == PlayProgressStage::Controllable && state.OperationPhase == Phase::Running;
     if (isPlaying == true)
@@ -2440,8 +2544,8 @@ void MainWindow::RenderStatus()
         phase = QStringLiteral("Playing %1").arg(mPlayWorldName);
     }
     QStringList parts{state.OperationPhase == Phase::Idle ? QStringLiteral("Ready") : phase};
-    // A failed setup check is described by the setup problem below, in its own words; a generic code
-    // description beside it would say something different about the same event.
+    // A failed setup check is described by the setup problem, in its own words; a generic code description beside
+    // it would say something different about the same event.
     const bool isResultExplainedBySetup = hasSetupProblem == true && state.Result.Kind == Outcome::Failed;
     const QString setupSummary = ReplaceResultCodeNames(state.SetupStatus.section(QLatin1Char('\n'), 0, 0));
     const QString resultSummary = ReplaceResultCodeNames(state.Result.Message.section(QLatin1Char('\n'), 0, 0));
@@ -2460,32 +2564,19 @@ void MainWindow::RenderStatus()
     {
         parts.append(QStringLiteral("Recovery required; see Copy Job Details"));
     }
-    if (hasSetupProblem == true)
-    {
-        // The banner already shows the problem with its Repair button; only a hidden banner
-        // leaves this line to say what is wrong.
-        const SetupGuidance setupGuidance = DescribeSetupProblem(state.SetupProblem);
-        parts.append(isSetupNoticeShown == true
-                         ? (mSetupNoticeStage == SetupNoticeStage::Working ? QStringLiteral("Setup in progress")
-                                                                           : setupGuidance.StatusPhrase)
-                         : setupGuidance.Headline);
-    }
-    else if (isPlaying == false && setupSummary.isEmpty() == false &&
-             (resultSummary.isEmpty() == true || setupSummary.contains(resultSummary) == false))
-    {
-        parts.append(headline(setupSummary));
-    }
+    // The setup state that is neither a problem nor a check result, for the readiness item: only the part of the
+    // saved status before its first colon, so "Browser workspace: ..." reads "Browser workspace".
+    const bool isSetupPhraseShown = isPlaying == false && setupSummary.isEmpty() == false &&
+                                    setupSummary.startsWith(QStringLiteral("CMake setup ready")) == false;
+    renderReadiness(hasSetupProblem, isSetupPhraseShown == true ? headline(setupSummary) : QString());
     const QString status = parts.join(GetDocumentQualifierSeparator());
     StatusLabel_->setText(status);
     renderActivity();
     QStringList details{status};
-    for (const QString& detail :
-         {ReplaceResultCodeNames(state.Result.Message), ReplaceResultCodeNames(state.SetupStatus)})
+    const QString resultDetail = ReplaceResultCodeNames(state.Result.Message);
+    if (resultDetail.isEmpty() == false)
     {
-        if (detail.isEmpty() == false)
-        {
-            details.append(detail);
-        }
+        details.append(resultDetail);
     }
     StatusLabel_->setToolTip(details.join(QLatin1Char('\n')));
 

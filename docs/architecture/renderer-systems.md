@@ -4489,6 +4489,18 @@ them (batch 49342031061). Keeping `TraceMediumScattering` out of line, with
 to its entry point, so neither cache serves it, and record the peak of the
 compiler-service process that compiles it, not of every one on the machine.
 
+Deeper bidirectional light subpaths ([#3420](https://github.com/The-Ludus-Project/Ludus/pull/3420))
+did the same to the optical kernel. `ConnectLightSubpath`, its vertex connection and
+next-event weight, and `SampleLightSubpathStart` are each called once, so Metal
+inlined them all into `TracePath`. On an Apple M5 the optical kernel's cold compile
+rose from about 11 s to 44 s at that merge, and its compiler-service peak from about
+440 MB to 730 MB. The hosted macOS GPU reference oracle then lost optical pipelines on
+every attempt in 29 cases (batches 49707106187 and 49749350931). With those functions
+and `TraceMediumLight` out of line in both the Slang and LUSL kernels, the optical
+kernel compiles in 12-14 s, against 9-11 s before #3420. Peak resident memory sampled
+this way varies by about 50 MB between runs of the same source, so compare compile
+times as well, alternating the kernels in one session.
+
 ### Traversal capability and backend boundary
 
 Start with opaque triangle acceleration structures and shader ray queries on

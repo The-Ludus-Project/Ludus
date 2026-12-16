@@ -7,7 +7,10 @@ refuses to run unless LUDUS_MOBILE_DEVICE names a connected target of the right
 kind; it never picks a device by itself. Exit statuses: 78 no device selected or
 the selection does not match the preset, 69 a required tool is missing, 70 the
 target cannot run a bare executable, 74 the device is not reachable; otherwise
-the executable's own status. Policy owner:
+the executable's own status. An iOS device runs an app-bundle target: the runner
+signs a copy with the development profile named by LUDUS_IOS_SIGNING_PROFILE,
+installs it under that profile's bundle identifier (replacing any installed app
+with that identifier) and launches it with its console attached. Policy owner:
 docs/development/mobile-support-plan.md (Target profiles, Test execution).
 """
 from __future__ import annotations
@@ -17,14 +20,18 @@ from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
+import plistlib
+import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import uuid
 
 from android_tools import resolve_sdk
 
 DEVICE_ENVIRONMENT_VARIABLE = "LUDUS_MOBILE_DEVICE"
+SIGNING_PROFILE_ENVIRONMENT_VARIABLE = "LUDUS_IOS_SIGNING_PROFILE"
 PLATFORMS = ("ios", "ios-simulator", "android", "android-emulator")
 EXIT_NO_DEVICE = 78
 EXIT_TOOL_MISSING = 69
@@ -74,7 +81,8 @@ def select_device(environment: dict[str, str], platform: str) -> str | None:
     return selected if selected else None
 
 
-def run_android(device: str, executable: str, arguments: list[str], emulator: bool, environment: dict[str, str]) -> int:
+def run_android(device: str, executable: str, arguments: list[str], emulator: bool, environment: dict[str, str],
+                libraries: tuple[str, ...] = (), variables: tuple[str, ...] = ()) -> int:
     is_emulator_device = device.startswith(ANDROID_EMULATOR_PREFIX)
     if emulator != is_emulator_device:
         kind = "an emulator" if emulator else "a physical device"
@@ -91,12 +99,15 @@ def run_android(device: str, executable: str, arguments: list[str], emulator: bo
     remote_directory = f"{ANDROID_REMOTE_DIRECTORY}/{uuid.uuid4().hex}"
     remote_executable = f"{remote_directory}/{Path(executable).name}"
     setup = run_command([adb, "-s", device, "shell", f"mkdir -p {remote_directory}"])
-    pushed = run_command([adb, "-s", device, "push", executable, remote_executable])
+    pushed = run_command([adb, "-s", device, "push", executable, *libraries, remote_directory])
     if setup.returncode != 0 or pushed.returncode != 0:
         report("could not copy the test executable to the device.")
         return EXIT_UNREACHABLE
     quoted_arguments = " ".join("'" + argument.replace("'", "'\\''") + "'" for argument in arguments)
-    script = f"chmod +x {remote_executable} && {remote_executable} {quoted_arguments}; echo {EXIT_MARKER}$?"
+    # Shared runtimes, such as a sanitizer runtime, load from beside the executable.
+    loader = [f"LD_LIBRARY_PATH={remote_directory}"] if libraries else []
+    prefix = "".join(shlex.quote(variable) + " " for variable in (*loader, *variables))
+    script = f"chmod +x {remote_executable} && {prefix}{remote_executable} {quoted_arguments}; echo {EXIT_MARKER}$?"
     ran = run_command([adb, "-s", device, "shell", script], timeout=RUN_TIMEOUT_SECONDS)
     run_command([adb, "-s", device, "shell", f"rm -rf {remote_directory}"])
     status = 1
@@ -106,6 +117,67 @@ def run_android(device: str, executable: str, arguments: list[str], emulator: bo
         else:
             print(line)
     return status
+
+
+def read_exit_status(result_path: Path) -> int | None:
+    """Return the launched process's exit status from devicectl's JSON result, if it has one."""
+    try:
+        status = json.loads(result_path.read_text())["result"]["terminationResult"]["exitCode"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return status if isinstance(status, int) else None
+
+
+def run_ios_device(device: str, executable: str, arguments: list[str], environment: dict[str, str],
+                   libraries: tuple[str, ...] = ()) -> int:
+    bundle = Path(executable).parent
+    if bundle.suffix != ".app":
+        report(
+            "an iOS device cannot run a bare executable; device tests need an app bundle target installed "
+            "with devicectl. See the M1 smoke host in docs/development/mobile-support-plan.md, or use "
+            "ios-simulator-clang-development for headless runs."
+        )
+        return EXIT_UNSUPPORTED
+    profile = environment.get(SIGNING_PROFILE_ENVIRONMENT_VARIABLE, "").strip()
+    if not profile:
+        report(
+            f"set {SIGNING_PROFILE_ENVIRONMENT_VARIABLE} to a development profile that covers the device. "
+            "The app installs under that profile's bundle identifier and replaces any app installed with it."
+        )
+        return EXIT_UNSUPPORTED
+    if shutil.which("xcrun", path=environment.get("PATH")) is None:
+        report("xcrun is not installed. Install Xcode; see scripts/mobile-probe apple-toolchain.")
+        return EXIT_TOOL_MISSING
+    from sign_mobile_smoke import sign
+
+    with tempfile.TemporaryDirectory(prefix="ludus-ios-run-") as scratch:
+        signed = Path(scratch) / "signed" / bundle.name
+        try:
+            sign(bundle, signed, Path(profile), True, libraries=libraries)
+        except (ValueError, OSError, subprocess.CalledProcessError) as error:
+            report(f"development signing failed ({error}).")
+            return EXIT_UNSUPPORTED
+        identifier = plistlib.loads((signed / "Info.plist").read_bytes())["CFBundleIdentifier"]
+        installed = run_command(["xcrun", "devicectl", "device", "install", "app", "--device", device, str(signed)],
+                                timeout=RUN_TIMEOUT_SECONDS)
+        if installed.returncode != 0:
+            report("could not install the test app on the selected device; is it connected and unlocked?")
+            print(installed.output, file=sys.stderr)
+            return EXIT_UNREACHABLE
+        result_path = Path(scratch) / "launch.json"
+        try:
+            launched = subprocess.run(
+                ["xcrun", "devicectl", "device", "process", "launch", "--console", "--terminate-existing",
+                 "--device", device, "--json-output", str(result_path), identifier, *arguments],
+                check=False, timeout=RUN_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            report("the test app did not exit within the run timeout.")
+            return EXIT_UNREACHABLE
+        status = read_exit_status(result_path)
+        if status is None:
+            report("devicectl reported no exit status for the test app.")
+            return launched.returncode if launched.returncode != 0 else EXIT_UNREACHABLE
+        return status
 
 
 def run_simulator(device: str, executable: str, arguments: list[str]) -> int:
@@ -129,6 +201,11 @@ def run_simulator(device: str, executable: str, arguments: list[str]) -> int:
 def main(argv: list[str], environment: dict[str, str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--platform", required=True, choices=PLATFORMS)
+    parser.add_argument("--library", action="append", default=[],
+                        help="shared library to copy beside an Android executable or into a signed iOS app, "
+                             "such as a sanitizer runtime")
+    parser.add_argument("--environment", action="append", default=[], metavar="NAME=VALUE",
+                        help="Android environment variable for the executable, such as LD_HWASAN=1")
     parser.add_argument("command", nargs=argparse.REMAINDER, help="-- executable [arguments...]")
     options = parser.parse_args(argv)
     command = [part for index, part in enumerate(options.command) if not (index == 0 and part == "--")]
@@ -145,15 +222,18 @@ def main(argv: list[str], environment: dict[str, str] | None = None) -> int:
         )
         return EXIT_NO_DEVICE
     executable, arguments = command[0], command[1:]
-    if options.platform == "ios":
-        report(
-            "an iOS device cannot run a bare executable; device tests need an app bundle installed "
-            "with devicectl. See the M1 smoke host in docs/development/mobile-support-plan.md, or use ios-simulator-clang-development for headless runs."
-        )
+    if options.environment and options.platform not in ("android", "android-emulator"):
+        report("--environment applies to Android targets only.")
         return EXIT_UNSUPPORTED
+    if options.library and options.platform == "ios-simulator":
+        report("--library does not apply to the iOS Simulator, which loads runtimes from this computer.")
+        return EXIT_UNSUPPORTED
+    if options.platform == "ios":
+        return run_ios_device(device, executable, arguments, environment, tuple(options.library))
     if options.platform == "ios-simulator":
         return run_simulator(device, executable, arguments)
-    return run_android(device, executable, arguments, options.platform == "android-emulator", environment)
+    return run_android(device, executable, arguments, options.platform == "android-emulator", environment,
+                       tuple(options.library), tuple(options.environment))
 
 
 if __name__ == "__main__":

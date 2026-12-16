@@ -221,6 +221,11 @@ constexpr foundation::float64 SCENE_SCALE_MINIMUM = 0.000001;
 constexpr foundation::int32 ENTITY_LIST_MINIMUM_HEIGHT = 96;
 /// Narrowest the entity column may be dragged, in logical pixels.
 constexpr foundation::int32 HIERARCHY_MINIMUM_WIDTH = 130;
+/// The entity hierarchy's default width. It does not grow with the document: a wider window widens the viewport.
+constexpr foundation::int32 HIERARCHY_DEFAULT_WIDTH = 260;
+/// Initial splitter sizes of the viewport panes and of the inspector while it is still inside the World document.
+constexpr foundation::int32 INITIAL_VIEWPORT_SPLIT_WIDTH = 520;
+constexpr foundation::int32 INITIAL_INSPECTOR_SPLIT_WIDTH = 300;
 constexpr foundation::int32 ENTITY_SECTION_STRETCH = 0;
 constexpr foundation::int32 WORLD_LISTS_SECTION_STRETCH = 1;
 /// Smallest pane for a tab that does not fit its rows (Environment, Scatter): tab bar and a short form.
@@ -959,8 +964,11 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     intro->setToolTip(GetWorldIntroduction());
     header->addWidget(intro);
 #endif
-    // One row: the open document's path, then its commands. Rarely available commands
-    // (Restore Recovery, Cancel scene operation, Play) appear only while they apply.
+    // One row: the open document's path, its World and Viewport menus, then the commands that apply now. Creating,
+    // opening and importing are occasional, so they share the World menu instead of three buttons that competed with
+    // the viewport below; the buttons stay as hidden widgets the menu presses, so automation and tests that name them
+    // keep working. Rarely available commands (Restore Recovery, Cancel scene operation, Play This World) appear only
+    // while they apply.
     // A narrow row shortens the breadcrumb's folders first and keeps the name at its end, and the label keeps a
     // readable minimum. The commands then keep their whole labels and wrap onto a second row instead of shrinking
     // until a label is clipped; the row only grows taller.
@@ -976,6 +984,19 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     PathLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     files->addWidget(PathLabel_);
     files->SetFlexibleWidget(PathLabel_);
+    QToolButton* worldMenuButton = new QToolButton(this);
+    worldMenuButton->setObjectName(QStringLiteral("worldFileMenu"));
+    worldMenuButton->setText(QStringLiteral("World"));
+    worldMenuButton->setAccessibleName(QStringLiteral("World file commands"));
+    worldMenuButton->setToolTip(QStringLiteral("Create, open or import a World. Save is in the File menu (Ctrl+S)."));
+    worldMenuButton->setPopupMode(QToolButton::InstantPopup);
+    worldMenuButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    worldMenuButton->setAutoRaise(true);
+    QMenu* worldMenu = new QMenu(worldMenuButton);
+    worldMenu->setObjectName(QStringLiteral("worldFileMenuItems"));
+    worldMenu->setToolTipsVisible(true);
+    worldMenuButton->setMenu(worldMenu);
+    files->addWidget(worldMenuButton);
     const auto compact = [](QPushButton* button) {
         button->setProperty("density", QStringLiteral("compact"));
         return button;
@@ -988,12 +1009,44 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     Recovery_->setObjectName(QStringLiteral("worldRecover"));
     Recovery_->setToolTip(QStringLiteral("Replace the open World with the unsaved edits recovered after the editor "
                                          "stopped unexpectedly. Undo restores the saved World."));
-    files->addWidget(create);
-    files->addWidget(open);
+    create->setToolTip(QStringLiteral("Create an empty World file in this project and open it."));
+    open->setToolTip(QStringLiteral("Open another World file from this project."));
     files->addWidget(Recovery_);
     Import_ = compact(new QPushButton(QStringLiteral("Import scene…"), this));
     Import_->setObjectName(QStringLiteral("worldImportScene"));
-    files->addWidget(Import_);
+    Import_->setToolTip(QStringLiteral("Preview a PBRT, glTF, OBJ or Ludus scene, then import it into this World."));
+    // The menu presses the hidden buttons, so each command keeps its one implementation and its enabled state.
+    for (QPushButton* button : {create, open, Import_})
+    {
+        button->hide();
+        QAction* action = worldMenu->addAction(button->text());
+        action->setObjectName(button->objectName() + QStringLiteral("Action"));
+        action->setToolTip(button->toolTip());
+        if (button == Import_)
+        {
+            worldMenu->insertSeparator(action);
+        }
+#if defined(Q_OS_WASM)
+        // The browser's import button holds a menu of sources; the World menu shows it as a submenu instead.
+        if (button == Import_)
+        {
+            continue;
+        }
+#endif
+        connect(action, &QAction::triggered, button, &QPushButton::click);
+    }
+    connect(worldMenu, &QMenu::aboutToShow, this, [worldMenu, create, open, this]() {
+        for (QAction* action : worldMenu->actions())
+        {
+            for (const QPushButton* button : {create, open, Import_})
+            {
+                if (action->objectName() == button->objectName() + QStringLiteral("Action"))
+                {
+                    action->setEnabled(button->isEnabled());
+                }
+            }
+        }
+    });
     CancelScene_ = compact(new QPushButton(QStringLiteral("Cancel scene operation"), this));
     CancelScene_->setObjectName(QStringLiteral("worldCancelScene"));
     // It shows for the length of every scene operation. Keeping its room in the row's height means a row that wraps
@@ -1023,6 +1076,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
             this,
             [importBrowserScene]() { importBrowserScene(false); });
     Import_->setMenu(importChoices);
+    worldMenu->findChild<QAction*>(QStringLiteral("worldImportSceneAction"))->setMenu(importChoices);
 #else
     connect(Import_, &QPushButton::clicked, this, [this]() {
         const QString source =
@@ -1038,14 +1092,23 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
         }
     });
 #endif
-    PlayButton_ = compact(new QPushButton(QStringLiteral("Play saved World"), this));
+    // Named for what it plays: this open World, from its saved file. The main toolbar's Play plays the project's
+    // Starting World instead, and Build and Launch runs the built game outside the editor.
+    PlayButton_ = compact(new QPushButton(QStringLiteral("Play This World"), this));
     PlayButton_->setObjectName(QStringLiteral("worldPlay"));
+    PlayButton_->setIcon(GetEditorIcon(EditorIcon::Play));
+    PlayButton_->setToolTip(QStringLiteral("Play this World from its saved file, asking to save unsaved edits first, "
+                                           "in the viewport or a separate window as chosen beside it. Play on the "
+                                           "main toolbar plays the project's Starting World; Build and Launch runs "
+                                           "the built game outside the editor."));
     files->addWidget(PlayButton_);
     connect(PlayButton_, &QPushButton::clicked, this, [this]() { Q_EMIT PlayActionRequested(GetPlayMode()); });
     mPlayModeBox = new QComboBox(this);
     mPlayModeBox->setObjectName(QStringLiteral("worldPlayMode"));
     mPlayModeBox->setAccessibleName(QStringLiteral("Play mode"));
-    mPlayModeBox->setToolTip(QStringLiteral("Where Play saved World opens the game. The choice is an editor "
+    // Belongs to Play This World, so it reads as a quiet option of that button rather than a command of its own.
+    mPlayModeBox->setProperty("visualRole", QStringLiteral("ghost"));
+    mPlayModeBox->setToolTip(QStringLiteral("Where Play This World opens the game. The choice is an editor "
                                             "preference and applies to the next Play."));
     mPlayModeBox->addItem(QStringLiteral("In viewport"), static_cast<int>(PlayMode::InViewport));
     mPlayModeBox->addItem(QStringLiteral("In separate window"), static_cast<int>(PlayMode::SeparateWindow));
@@ -1151,9 +1214,9 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     });
     Render_ = new RenderPanel(this);
     header->addWidget(Render_);
-    // The viewport's command menu reads after the World's breadcrumb, on the row that already holds its commands.
-    files->InsertWidget(files->IndexOfWidget(PathLabel_) + 1, &Render_->GetViewportMenuButton());
-    files->InsertWidget(files->IndexOfWidget(PathLabel_) + 2, mExploreFirstPersonButton);
+    // The viewport's command menu reads after the World menu, on the row that already holds its commands.
+    files->InsertWidget(files->IndexOfWidget(worldMenuButton) + 1, &Render_->GetViewportMenuButton());
+    files->InsertWidget(files->IndexOfWidget(worldMenuButton) + 2, mExploreFirstPersonButton);
     connect(Render_, &RenderPanel::Starting, this, [this]() {
         updateShownRenderPreview(false);
         Q_EMIT PreviewStarting();
@@ -1190,17 +1253,18 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     QWidget* entityColumn = new QWidget(sections);
     QVBoxLayout* entityLayout = new QVBoxLayout(entityColumn);
     entityLayout->setContentsMargins(0, 0, 0, 0);
-    mEntities = new QTreeWidget(entityColumn);
+    WorldEntityTree* entityTree = new WorldEntityTree(entityColumn);
+    mEntities = entityTree;
     ConfigureItemSelection(*mEntities);
     mEntities->setHeaderHidden(true);
     mEntities->setExpandsOnDoubleClick(false);
     mEntities->setObjectName(QStringLiteral("worldEntities"));
     mEntities->setAccessibleName(QStringLiteral("World entities"));
-    mEntities->setToolTip(QStringLiteral("Double-click to frame a visible entity. "
-                                         "Right-click to add, duplicate, or delete entities."));
+    mEntities->setToolTip(QStringLiteral("Double-click a row or press F to frame it in the viewport. "
+                                         "Right-click to add, rename, duplicate, hide or delete entities."));
     mEntities->setMinimumHeight(ENTITY_LIST_MINIMUM_HEIGHT);
-    mEntitySearch = new WorldEntitySearch(*mEntities, entityColumn);
-    // Search, its count and the add button share one row above the list.
+    mEntitySearch = new WorldEntitySearch(*entityTree, entityColumn);
+    // Search, its count, the type filter, Frame Selected and the add button share one row above the list.
     QHBoxLayout* searchRow = new QHBoxLayout;
     searchRow->setSpacing(design::SPACING_EXTRA_SMALL);
     searchRow->addWidget(mEntitySearch, 1);
@@ -1208,6 +1272,23 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     entityLayout->addWidget(mEntities, 1);
     mEntityMenu = new QMenu(this);
     mEntityMenu->setObjectName(QStringLiteral("worldEntityContextMenu"));
+    // Framing and renaming lead the menu with their keys beside them, so the shortcuts are learnt from the menu. The
+    // keys are the list's own (eventFilter, bindCommand): the actions' shortcuts are shown here, never bound twice.
+    mFrameSelectedEntity =
+        mEntityMenu->addAction(GetEditorIcon(EditorIcon::FrameAll), QStringLiteral("Frame Selected"));
+    mFrameSelectedEntity->setObjectName(QStringLiteral("worldFrameSelected"));
+    mFrameSelectedEntity->setShortcut(QKeySequence(Qt::Key_F));
+    mFrameSelectedEntity->setShortcutContext(Qt::WidgetShortcut);
+    mFrameSelectedEntity->setShortcutVisibleInContextMenu(true);
+    mFrameSelectedEntity->setIconVisibleInMenu(false);
+    mFrameSelectedEntity->setToolTip(QStringLiteral("Frame Selected (F): move the viewport camera to the selected "
+                                                    "entity. Double-clicking its row does the same."));
+    mRenameEntity = mEntityMenu->addAction(QStringLiteral("Rename"));
+    mRenameEntity->setObjectName(QStringLiteral("worldRename"));
+    mRenameEntity->setShortcut(QKeySequence(Qt::Key_F2));
+    mRenameEntity->setShortcutContext(Qt::WidgetShortcut);
+    mRenameEntity->setShortcutVisibleInContextMenu(true);
+    mEntityMenu->addSeparator();
     mAddEntity = mEntityMenu->addAction(QStringLiteral("Add Entity"));
     mAddEntity->setObjectName(QStringLiteral("worldAdd"));
     mDuplicateEntities = mEntityMenu->addAction(QStringLiteral("Duplicate"));
@@ -1240,6 +1321,14 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     addObject->setMenu(objectMenu);
     // Presets exist only in a default World; a project schema adds entities from the context menu instead, so the
     // button and the submenu are hidden rather than offering a menu of disabled items (see Changed).
+    // Frame Selected sits beside the list so the selected entity can be found in the viewport without a shortcut.
+    QToolButton* frameSelected = new QToolButton(entityColumn);
+    frameSelected->setObjectName(QStringLiteral("worldFrameSelectedButton"));
+    frameSelected->setDefaultAction(mFrameSelectedEntity);
+    frameSelected->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    frameSelected->setAutoRaise(true);
+    frameSelected->setAccessibleName(QStringLiteral("Frame Selected"));
+    searchRow->addWidget(frameSelected);
     searchRow->addWidget(addObject);
     mExploreFirstPersonButton->setObjectName(QStringLiteral("worldExploreFirstPerson"));
     mExploreFirstPersonButton->setToolTip(
@@ -1368,6 +1457,11 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     Scene_ = new LevelWorkspace(tooling, this);
     Scene_->hide();
     Viewport_ = Scene_->TakeViewport(split);
+    for (PreviewViewport* viewport : {&Render_->GetViewport(), &Scene_->GetViewport()})
+    {
+        viewport->SetFocusViewportAvailable(true);
+        connect(viewport, &PreviewViewport::FocusViewportRequested, this, &WorldWorkspace::FocusViewportRequested);
+    }
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     Render_->GetViewport().SetWorldWorkspace(*this);
     Scene_->GetViewport().SetWorldWorkspace(*this);
@@ -1420,11 +1514,15 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     Inspector_->setSizeConstraint(QLayout::SetMinimumSize);
     inspectorLayout->addWidget(fields, 1);
     scroll->setWidget(inspector);
-    split->setStretchFactor(0, 1);
+    // The viewport takes the document's extra width; the hierarchy keeps its default until the user drags the divider.
+    split->setStretchFactor(0, 0);
     split->setStretchFactor(1, 3);
     split->setStretchFactor(2, 3);
     split->setStretchFactor(3, 1);
-    split->setSizes({240, 520, 520, 300});
+    split->setSizes({HIERARCHY_DEFAULT_WIDTH,
+                     INITIAL_VIEWPORT_SPLIT_WIDTH,
+                     INITIAL_VIEWPORT_SPLIT_WIDTH,
+                     INITIAL_INSPECTOR_SPLIT_WIDTH});
     // After the inspector, so splitter states saved before the map existed keep every pane's size.
     initializeWorldMap(*split, *files);
     // Every form in the inspector shares one label column, so Transform, Light and Material line up.
@@ -1563,6 +1661,13 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
         connect(shortcut, &QShortcut::activated, action, &QAction::trigger);
     };
     bindCommand(QKeySequence(Qt::CTRL | Qt::Key_D), mDuplicateEntities);
+    // The menu shows the list's keys; the action shortcuts only label it (a widget shortcut on a menu action).
+    for (QAction* action : {mDuplicateEntities, mDeleteEntities})
+    {
+        action->setShortcutContext(Qt::WidgetShortcut);
+        action->setShortcutVisibleInContextMenu(true);
+    }
+    mDuplicateEntities->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_D));
     QList<QKeySequence> deleteKeys = QKeySequence::keyBindings(QKeySequence::Delete);
 #if defined(Q_OS_MACOS)
     const QKeySequence backspace(Qt::Key_Backspace);
@@ -1575,6 +1680,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     {
         bindCommand(key, mDeleteEntities);
     }
+    mDeleteEntities->setShortcut(deleteKeys.value(0));
     const auto rename = [this]() {
         if (mEntities->isEnabled() == true && mSelectedEntities.size() == 1 && Name_ != nullptr)
         {
@@ -1585,6 +1691,13 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     QShortcut* renameShortcut = new QShortcut(QKeySequence(Qt::Key_F2), mEntities);
     renameShortcut->setContext(Qt::WidgetShortcut);
     connect(renameShortcut, &QShortcut::activated, this, rename);
+    connect(mRenameEntity, &QAction::triggered, this, rename);
+    connect(mFrameSelectedEntity, &QAction::triggered, this, [this]() {
+        if (mSelectedEntities.size() == 1)
+        {
+            frameEntity(mSelectedEntities.first());
+        }
+    });
 #if defined(Q_OS_MACOS)
     QShortcut* renameReturn = new QShortcut(QKeySequence(Qt::Key_Return), mEntities);
     renameReturn->setContext(Qt::WidgetShortcut);
@@ -2586,7 +2699,7 @@ void WorldWorkspace::Render()
     canPlayBuiltIn = Document_.Loaded() == true && Document_.HasBuiltInSchema() == true;
 #endif
     PlayButton_->setVisible(isPlayable == true || canPlayBuiltIn == true);
-    // The box only configures Play saved World; without the button it would be an unexplained control.
+    // The box only configures Play This World; without the button it would be an unexplained control.
     mPlayModeBox->setVisible(isPlayable == true || canPlayBuiltIn == true);
     updateShownRenderPreview(scene);
     updateHierarchySectionSizes();
@@ -2676,7 +2789,8 @@ foundation::int32 WorldWorkspace::worldListsPreferredHeight() const
 
 void WorldWorkspace::updateHierarchySectionSizes()
 {
-    if (mHierarchySectionsOrNull == nullptr || mHasUserMovedHierarchySections == true)
+    if (mHierarchySectionsOrNull == nullptr || mHasUserMovedHierarchySections == true ||
+        mWorldLists->parentWidget() != mHierarchySectionsOrNull)
     {
         return;
     }
@@ -4669,6 +4783,7 @@ void WorldWorkspace::addImportedRenderableRows(InspectorSection& inoutSection,
     connect(showMaterial, &QToolButton::clicked, this, [this, material]() {
         mWorldLists->setCurrentWidget(mMaterialsPanel);
         mMaterialsPanel->RevealResource(material);
+        Q_EMIT WorldListsRequested();
     });
     materialRowLayout->addWidget(showMaterial);
     AddInspectorRow(inoutRows, QStringLiteral("Material resource"), *materialRow);
@@ -5683,6 +5798,9 @@ void WorldWorkspace::Changed(const QString& message)
                                    entityCount + mSelectedEntities.size() <= WorldDocument::MAX_ENTITIES &&
                                    isBusy == false);
     mDeleteEntities->setEnabled(Selected_.isEmpty() == false && Pending_ == false && isBusy == false);
+    mRenameEntity->setEnabled(mSelectedEntities.size() == 1 && Pending_ == false && isBusy == false);
+    mFrameSelectedEntity->setEnabled(mSelectedEntities.size() == 1 && Pending_ == false && isBusy == false &&
+                                     IsPlayingInViewport() == false);
     updateEntityVisibilityAction();
     // World presets exist only in a default World; a project schema never offers a menu of disabled items.
     const bool hasPresets = Document_.Loaded() == false || IsBuiltInWorld(Document_) == true;
@@ -6573,11 +6691,25 @@ void WorldWorkspace::PreviewDraft()
         }
     }
 }
+QWidget* WorldWorkspace::TakeWorldLists(QWidget* newParent)
+{
+    LUDUS_REQUIRE(newParent != nullptr && mHierarchySectionsOrNull != nullptr &&
+                  mWorldLists->parentWidget() == mHierarchySectionsOrNull);
+    mWorldLists->setParent(newParent);
+    // The hierarchy column now holds the entity list alone, so the section divider has nothing left to divide.
+    mHierarchySectionsOrNull->setHandleWidth(0);
+    return mWorldLists;
+}
 QWidget* WorldWorkspace::TakePropertiesPanel(QWidget* newParent)
 {
     LUDUS_REQUIRE(newParent != nullptr && mPropertiesPanel->parentWidget() == Split_);
     mPropertiesPanel->setParent(newParent);
     return mPropertiesPanel;
+}
+void WorldWorkspace::SetViewportFocused(bool isFocused)
+{
+    Render_->GetViewport().SetViewportFocused(isFocused);
+    Scene_->GetViewport().SetViewportFocused(isFocused);
 }
 void WorldWorkspace::SetChromeVisible(bool isVisible)
 {

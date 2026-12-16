@@ -94,6 +94,11 @@ struct TerrainView final
     foundation::math::Vector3 SunColor{};
     /// Ambient irradiance scale applied to albedo.
     foundation::math::Vector3 AmbientColor{1, 1, 1};
+    /// Optional mesh-space grid anchor in metres relative to the revision's TerrainRenderAnchor, subtracted from
+    /// TerrainVertex::PositionAnchor in the vertex stage before applying AnchorToClip. Pair with
+    /// TryChooseTerrainGridAnchor and TryBuildTerrainAnchorToClip to keep subpixel motion precision across large
+    /// admitted anchor spans without reloading vertex buffers. Zero keeps the ordinary anchor-local draw.
+    foundation::math::Vector3 GridAnchorAnchor{};
     /// Detail budget and physical viewport size. Ignored for fixed-detail revisions.
     TerrainLodView Lod{};
 };

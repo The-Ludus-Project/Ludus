@@ -81,10 +81,16 @@ enum class EditorIcon : foundation::uint8
     Camera,
     Player,
     Hidden,
+    /// Corner brackets around a centre dot: frame the selected object in the viewport.
+    FrameSelection,
+    /// Diagonal arrows pointing out: give the viewport the whole window.
+    Maximize,
+    /// Diagonal arrows pointing in: return the viewport to its place among the panels.
+    Minimize,
 };
 
 /// Number of icons in EditorIcon.
-inline constexpr foundation::usize EDITOR_ICON_COUNT = 58;
+inline constexpr foundation::usize EDITOR_ICON_COUNT = 61;
 
 /// Side of the grid every icon is drawn on, in SVG units.
 inline constexpr qreal EDITOR_ICON_GRID = 24.0;
@@ -109,6 +115,11 @@ inline constexpr int EDITOR_ICON_SIZE = 20;
 /// A QIcon that draws icon in the current palette: ButtonText for normal use and the disabled ButtonText when
 /// disabled. The icon is cached; calling again returns the same engine data.
 [[nodiscard]] QIcon GetEditorIcon(EditorIcon icon);
+
+/// Like GetEditorIcon, but enabled icons draw in the palette's accent (QPalette::Link) instead of ButtonText, so the
+/// primary command of a toolbar (Play) reads first without a filled button. Disabled icons use the disabled
+/// ButtonText as usual. Cached separately from the ordinary icon.
+[[nodiscard]] QIcon GetEditorAccentIcon(EditorIcon icon);
 
 /// Number of rasterised pixmaps currently cached across all icons.
 [[nodiscard]] int GetEditorIconCacheCount() noexcept;

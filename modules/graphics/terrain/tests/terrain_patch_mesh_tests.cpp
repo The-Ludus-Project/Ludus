@@ -2,6 +2,7 @@
 // patches, halo normals, persistent material phase, palette weights and failure preservation,
 // on the Lagazuoi DEM crop cooked at negative page addresses and on small synthetic revisions.
 
+#include "terrain_motion_precision.h"
 #include "terrain_test_fixtures.h"
 
 #include <ludus/content/terrain/terrain_materials.h>
@@ -539,4 +540,160 @@ TEST_CASE("Anchor-relative camera positions keep sub-millimetre offsets at 50 km
     CHECK(TryGetTerrainAnchorPosition(layout, anchor, {math::Sqrt(-1.0), 0, 0}, eye) ==
           TerrainRenderStatus::InvalidArgument);
     CHECK(eye == sentinel);
+}
+
+TEST_CASE("Grid anchor selection and binary64 view construction validate inputs and preserve outputs", "[terrain][t2]")
+{
+    content_terrain::TerrainRevisionLayout layout;
+    layout.PagesX = 1;
+    layout.PagesZ = 1;
+    layout.CellsPerPage = 32;
+    layout.SpacingMetres = 1;
+    const TerrainRenderAnchor anchor{ .Sample = {20000, 0}, .HeightMetres = 0 };
+    math::Vector3 gridAnchor{7, 8, 9};
+    REQUIRE(TryChooseTerrainGridAnchor(layout, anchor, {50000.25, 0.8, 10.0}, 32, gridAnchor) ==
+            TerrainRenderStatus::Success);
+    CHECK(gridAnchor == math::Vector3{30016, 0, 0});
+
+    const math::Vector3 sentinel{1, 2, 3};
+    gridAnchor = sentinel;
+    CHECK(TryChooseTerrainGridAnchor(layout, anchor, {50000.25, 0.8, 10.0}, 0, gridAnchor) ==
+          TerrainRenderStatus::InvalidArgument);
+    CHECK(TryChooseTerrainGridAnchor(layout, anchor, {90000.0, 0.8, 10.0}, 32, gridAnchor) ==
+          TerrainRenderStatus::CoordinateOutOfRange);
+    CHECK(gridAnchor == sentinel);
+
+    const TerrainCameraDescription validCamera
+    {
+        .EyeWorld = {50000.25, 0.8, 10.0},
+        .TargetWorld = {50000.5, 0.4, 8.0},
+        .UpHintWorld = {0, 1, 0},
+        .VerticalFovRadians = GetMotionVerticalFovRadians(),
+        .AspectRatio = static_cast<float64>(MOTION_VIEW_WIDTH) / MOTION_VIEW_HEIGHT,
+        .NearPlaneMetres = MOTION_NEAR_METRES,
+        .FarPlaneMetres = MOTION_FAR_METRES,
+    };
+    math::Matrix4 clip;
+    REQUIRE(TryBuildTerrainAnchorToClip(layout, anchor, {29984, 0, 0}, validCamera, clip) ==
+            TerrainRenderStatus::Success);
+    CHECK(math::IsFinite(clip) == true);
+
+    const math::Matrix4 matrixSentinel = math::Matrix4::Identity();
+    clip = matrixSentinel;
+    TerrainCameraDescription degenerate = validCamera;
+    degenerate.TargetWorld = degenerate.EyeWorld;
+    CHECK(TryBuildTerrainAnchorToClip(layout, anchor, {29984, 0, 0}, degenerate, clip) ==
+          TerrainRenderStatus::InvalidArgument);
+    CHECK(clip == matrixSentinel);
+    CHECK(TryBuildTerrainAnchorToClip(layout, { .Sample = {0, 0} }, {}, validCamera, clip) ==
+          TerrainRenderStatus::CoordinateOutOfRange);
+    CHECK(clip == matrixSentinel);
+}
+
+TEST_CASE("T2 motion-precision CPU control compares representations and verifies anchor invariants",
+          "[terrain][t2][motion]")
+{
+    MotionTerrainFixture nearFixture;
+    MotionTerrainFixture farFixture;
+    REQUIRE(TryBuildMotionTerrainFixture(false, nearFixture) == true);
+    REQUIRE(TryBuildMotionTerrainFixture(true, farFixture) == true);
+    CHECK(farFixture.Cooking.MaximumTerrainHeightLossMetres > 0);
+    CHECK(farFixture.Cooking.MaximumTerrainHeightLossMetres <=
+          static_cast<float64>(MOTION_HEIGHT_QUANTUM_METRES) * 0.5 + 1e-6);
+
+    MotionMarkerMesh nearInstanced;
+    MotionMarkerMesh farInstanced;
+    MotionMarkerMesh farBaked;
+    BuildMotionMarkerMesh(nearFixture.EdgeXMetres, false, nearInstanced, nearFixture.Cooking);
+    BuildMotionMarkerMesh(farFixture.EdgeXMetres, false, farInstanced, farFixture.Cooking);
+    BuildMotionMarkerMesh(farFixture.EdgeXMetres, true, farBaked, farFixture.Cooking);
+    // Baking the 50 km offset into binary32 loses the 1 mm sub-ULP detail; local instanced vertices retain it.
+    CHECK(farFixture.Cooking.InstancedMarkerVertexLossMetres < 1e-7);
+    CHECK(farFixture.Cooking.BakedMarkerVertexLossMetres > 0.0005);
+
+    constexpr uint32 HALF_STEPS = 50;
+    Array<MotionCameraStep> nearSteps;
+    Array<MotionCameraStep> farSteps;
+    Array<MotionCameraStep> farBakedSteps;
+    REQUIRE(TryBuildMotionCameraPass(nearFixture, nearInstanced, HALF_STEPS, nearSteps) == true);
+    REQUIRE(TryBuildMotionCameraPass(farFixture, farInstanced, HALF_STEPS, farSteps) == true);
+    REQUIRE(TryBuildMotionCameraPass(farFixture, farBaked, HALF_STEPS, farBakedSteps) == true);
+
+    // Near-zero control.
+    const MotionPassSummary nearOrdinary = EvaluateMotionCpuControl(nearFixture,
+                                                                    { .Sample = {0, 0} },
+                                                                    MotionTransformMode::OrdinaryFloat32,
+                                                                    MOTION_GRID_ANCHOR_SPACING_METRES,
+                                                                    nearSteps.AsView());
+    CHECK(nearOrdinary.BoundaryCrossings == 2);
+    CHECK(nearOrdinary.HeldIntervals == 0);
+    CHECK(nearOrdinary.MaxStepErrorContinuousPixels < 0.005);
+
+    // Around 50 km with tile-local anchor (16 m offset): both ordinary float32 and checked float64 meet 0.05 px.
+    const TerrainRenderAnchor tileLocalAnchor = GetMotionBoundaryAnchor(true, false);
+    const MotionPassSummary farTileLocalOrdinary = EvaluateMotionCpuControl(farFixture,
+                                                                            tileLocalAnchor,
+                                                                            MotionTransformMode::OrdinaryFloat32,
+                                                                            MOTION_GRID_ANCHOR_SPACING_METRES,
+                                                                            farSteps.AsView());
+    const MotionPassSummary farTileLocalFloat64 = EvaluateMotionCpuControl(farFixture,
+                                                                           tileLocalAnchor,
+                                                                           MotionTransformMode::CheckedFloat64View,
+                                                                           MOTION_GRID_ANCHOR_SPACING_METRES,
+                                                                           farSteps.AsView());
+    CHECK(farTileLocalOrdinary.HeldIntervals == 0);
+    CHECK(farTileLocalOrdinary.MaxStepErrorContinuousPixels < MOTION_CPU_STEP_TOLERANCE_PIXELS);
+    CHECK(farTileLocalFloat64.HeldIntervals == 0);
+    CHECK(farTileLocalFloat64.MaxStepErrorContinuousPixels < MOTION_CPU_STEP_TOLERANCE_PIXELS);
+
+    // Around 50 km with a large anchor offset still admitted by MAX_TERRAIN_ANCHOR_OFFSET_METRES (30,000 m):
+    // ordinary float32 and CPU float64 view matrix alone both fail badly, while mesh-space grid anchor subtraction
+    // before GPU rotation recovers subpixel motion.
+    const TerrainRenderAnchor largeOffsetAnchor{ .Sample = {MOTION_LARGE_OFFSET_ANCHOR_SAMPLE_X, 0} };
+    const MotionPassSummary farLargeOrdinary = EvaluateMotionCpuControl(farFixture,
+                                                                        largeOffsetAnchor,
+                                                                        MotionTransformMode::OrdinaryFloat32,
+                                                                        MOTION_GRID_ANCHOR_SPACING_METRES,
+                                                                        farSteps.AsView());
+    const MotionPassSummary farLargeFloat64 = EvaluateMotionCpuControl(farFixture,
+                                                                       largeOffsetAnchor,
+                                                                       MotionTransformMode::CheckedFloat64View,
+                                                                       MOTION_GRID_ANCHOR_SPACING_METRES,
+                                                                       farSteps.AsView());
+    const MotionPassSummary farLargeGridAnchor = EvaluateMotionCpuControl(farFixture,
+                                                                          largeOffsetAnchor,
+                                                                          MotionTransformMode::MeshGridAnchorFloat64,
+                                                                          MOTION_GRID_ANCHOR_SPACING_METRES,
+                                                                          farSteps.AsView());
+    CHECK(farLargeOrdinary.MaxStepErrorContinuousPixels > 1.0);
+    CHECK(farLargeFloat64.MaxStepErrorContinuousPixels > 1.0);
+    CHECK(farLargeGridAnchor.HeldIntervals == 0);
+    CHECK(farLargeGridAnchor.MaxStepErrorContinuousPixels < MOTION_CPU_STEP_TOLERANCE_PIXELS);
+
+    // Small marker mesh at 50 km: ordinary float32 WorldToClip * M jitters (> 1 px) for both instanced and baked;
+    // subtracting in the matching coordinate frame before rotation/narrowing recovers < 0.05 px motion.
+    const MotionPassSummary instancedUnanchored = EvaluateMarkerCpuControl(farInstanced, 0, false, farSteps.AsView());
+    const MotionPassSummary instancedSubtracted = EvaluateMarkerCpuControl(farInstanced, 0, true, farSteps.AsView());
+    const MotionPassSummary bakedUnanchored = EvaluateMarkerCpuControl(farBaked, 0, false, farBakedSteps.AsView());
+    const MotionPassSummary bakedGridAnchor = EvaluateMarkerCpuControl(farBaked, 49984, true, farBakedSteps.AsView());
+    CHECK(instancedUnanchored.MaxStepErrorContinuousPixels > 1.0);
+    CHECK(instancedSubtracted.HeldIntervals == 0);
+    CHECK(instancedSubtracted.MaxStepErrorContinuousPixels < MOTION_CPU_STEP_TOLERANCE_PIXELS);
+    CHECK(bakedUnanchored.MaxStepErrorContinuousPixels > 1.0);
+    CHECK(bakedGridAnchor.HeldIntervals == 0);
+    CHECK(bakedGridAnchor.MaxStepErrorContinuousPixels < MOTION_CPU_STEP_TOLERANCE_PIXELS);
+
+    // Moving the render anchor across the boundary keeps addresses, UV phase, normals, seams and CPU collision fixed.
+    MotionInvariantReport invariants;
+    REQUIRE(TryVerifyMotionAnchorInvariants(farFixture,
+                                            GetMotionBoundaryAnchor(true, false),
+                                            GetMotionBoundaryAnchor(true, true),
+                                            invariants) == true);
+    CHECK(invariants.AreAddressesFixed == true);
+    CHECK(invariants.IsMaterialPhaseFixed == true);
+    CHECK(invariants.AreNormalsFixed == true);
+    CHECK(invariants.IsSharedEdgeBitIdentical == true);
+    CHECK(invariants.AreCollisionSamplesFixed == true);
+    CHECK(invariants.SharedEdgeVerticesChecked == MOTION_PAGE_CELLS + 1);
+    CHECK(invariants.CollisionQueriesChecked == 5);
 }

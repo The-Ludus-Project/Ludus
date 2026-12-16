@@ -250,14 +250,18 @@ private:
 [[nodiscard]] QString FormatViewportStatistics(const ViewportStatistics& statistics);
 /// The same rows as FormatViewportStatistics, with only the mean times, so the overlay stays compact.
 [[nodiscard]] QString FormatCompactViewportStatistics(const ViewportStatistics& statistics);
-/// One-line readout for the collapsed statistics chip, naming the editor CPU time.
+/// One-line readout for the collapsed statistics chip: the frame's GPU time and the editor's CPU time ("GPU 7.42 ms ·
+/// CPU 3.91 ms"), or only the CPU time ("CPU 3.91 ms") while GPU timing is unavailable or has no sample yet.
 [[nodiscard]] QString FormatViewportStatisticsSummary(const ViewportStatistics& statistics);
 /// Compact form of FormatGraphViewportStatistics: mean times only.
 [[nodiscard]] QString FormatCompactGraphViewportStatistics(const GraphViewportStatistics& statistics,
                                                            const ViewportStatistics& deviceStatistics,
                                                            foundation::uint64 nowNanoseconds);
-/// One-line readout for a collapsed graph-viewport statistics chip: the update rate, or "Idle".
+/// One-line readout for a collapsed graph-viewport statistics chip: the frame time and the update rate, for example
+/// "GPU 94.40 ms · 10.6 fps" or "GPU 94.40 ms · idle" while an on-demand viewport has nothing to redraw. The frame
+/// time is the device GPU time, or the editor's CPU time ("CPU 3.91 ms · idle") while GPU timing is unavailable.
 [[nodiscard]] QString FormatGraphViewportStatisticsSummary(const GraphViewportStatistics& statistics,
+                                                           const ViewportStatistics& deviceStatistics,
                                                            foundation::uint64 nowNanoseconds);
 /// QSettings key that remembers whether the statistics overlay is collapsed.
 inline constexpr QLatin1StringView VIEWPORT_STATISTICS_COLLAPSED_SETTINGS_KEY{"viewport/statisticsOverlayCollapsed"};

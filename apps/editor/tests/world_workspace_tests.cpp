@@ -104,6 +104,7 @@
 #include <QSplitter>
 #include <QStandardPaths>
 #include <QStatusBar>
+#include <QStringList>
 #include <QStringView>
 #include <QTabWidget>
 #include <QTableWidget>
@@ -725,6 +726,22 @@ TEST_CASE("Double-clicking a World entity frames it from the viewport or hierarc
         QTest::mouseClick(entitiesOrNull->viewport(), Qt::LeftButton, Qt::NoModifier, rowPixel);
         tests::DoubleClick(entitiesOrNull->viewport(), Qt::LeftButton, Qt::NoModifier, rowPixel);
     }
+    SECTION("the hierarchy's Frame Selected button frames the selected row")
+    {
+        QAction* frameOrNull = workspace.findChild<QAction*>(QStringLiteral("worldFrameSelected"));
+        QToolButton* frameButtonOrNull = workspace.findChild<QToolButton*>(QStringLiteral("worldFrameSelectedButton"));
+        REQUIRE(frameOrNull != nullptr);
+        REQUIRE(frameButtonOrNull != nullptr);
+        entitiesOrNull->clearSelection();
+        QApplication::processEvents();
+        CHECK(frameOrNull->isEnabled() == false);
+        REQUIRE(entitiesOrNull->topLevelItemCount() == 1);
+        entitiesOrNull->topLevelItem(0)->setSelected(true);
+        QApplication::processEvents();
+        REQUIRE(frameOrNull->isEnabled() == true);
+        frameButtonOrNull->click();
+        QApplication::processEvents();
+    }
     CHECK(preview.GetFocusDistance() < distanceBefore);
     PreviewStartView view;
     REQUIRE(preview.TryDescribeStartView(view) == true);
@@ -770,9 +787,15 @@ TEST_CASE("World layout remains usable in a compact desktop window", "[editor][w
         const QRect secondRect(secondOrNull->mapTo(&view, QPoint(0, 0)), secondOrNull->size());
         return firstRect.top() < secondRect.bottom() && secondRect.top() < firstRect.bottom();
     };
-    CHECK(isSameRow("worldNew", "worldOpen") == true);
-    CHECK(isSameRow("worldNew", "worldImportScene") == true);
-    CHECK(isSameRow("worldNew", "worldPath") == true);
+    // New, Open and Import share the World menu on the breadcrumb's row instead of three buttons.
+    CHECK(isSameRow("worldFileMenu", "worldPath") == true);
+    for (const char* name : {"worldNew", "worldOpen", "worldImportScene"})
+    {
+        INFO(name);
+        const QWidget* commandOrNull = view.findChild<QWidget*>(QString::fromLatin1(name));
+        REQUIRE(commandOrNull != nullptr);
+        CHECK(commandOrNull->isHidden() == true);
+    }
     // Apply and Reset stay out of the way until there is an unapplied edit.
     const QWidget* footerOrNull = view.findChild<QWidget*>(QStringLiteral("worldCommitFooter"));
     REQUIRE(footerOrNull != nullptr);
@@ -826,10 +849,8 @@ TEST_CASE("World layout remains usable in a compact desktop window", "[editor][w
 
 TEST_CASE("World command row keeps every command label whole when the window narrows", "[editor][world][layout]")
 {
-    const QStringList commandNames{QStringLiteral("worldViewportMenu"),
-                                   QStringLiteral("worldNew"),
-                                   QStringLiteral("worldOpen"),
-                                   QStringLiteral("worldImportScene"),
+    const QStringList commandNames{QStringLiteral("worldFileMenu"),
+                                   QStringLiteral("worldViewportMenu"),
                                    QStringLiteral("worldPlay"),
                                    QStringLiteral("worldPlayMode"),
                                    QStringLiteral("worldImportReportToggle"),
@@ -924,6 +945,64 @@ TEST_CASE("World command row keeps every command label whole when the window nar
             CHECK(view.findChild<QWidget*>(QStringLiteral("worldPath"))->isVisible() == true);
         }
     }
+}
+
+TEST_CASE("The World menu gathers New, Open and Import and runs their commands", "[editor][world][layout]")
+{
+    QTemporaryDir dir;
+    const QString path = Fixture(dir);
+    WorldWorkspace view;
+    view.SetProject(dir.path(), 1);
+    REQUIRE(view.Open(path));
+    view.resize(1280, 640);
+    view.show();
+    QApplication::processEvents();
+    QToolButton* buttonOrNull = view.findChild<QToolButton*>(QStringLiteral("worldFileMenu"));
+    REQUIRE(buttonOrNull != nullptr);
+    CHECK(buttonOrNull->text() == QStringLiteral("World"));
+    CHECK(buttonOrNull->popupMode() == QToolButton::InstantPopup);
+    CHECK(buttonOrNull->toolTip().isEmpty() == false);
+    QMenu* menuOrNull = buttonOrNull->menu();
+    REQUIRE(menuOrNull != nullptr);
+    CHECK(menuOrNull->toolTipsVisible() == true);
+    QStringList labels;
+    for (const QAction* action : menuOrNull->actions())
+    {
+        labels.append(action->isSeparator() == true ? QStringLiteral("|") : action->text());
+        if (action->isSeparator() == false)
+        {
+            INFO(action->text().toStdString());
+            CHECK(action->toolTip() != action->text());
+        }
+    }
+    CHECK(labels == QStringList{QStringLiteral("New World…"),
+                                QStringLiteral("Open World…"),
+                                QStringLiteral("|"),
+                                QStringLiteral("Import scene…")});
+    // Each item presses the command it names, so the command keeps one implementation.
+    QPushButton* openOrNull = view.findChild<QPushButton*>(QStringLiteral("worldOpen"));
+    REQUIRE(openOrNull != nullptr);
+    // Count presses without opening the file dialog.
+    QObject::disconnect(openOrNull, &QPushButton::clicked, nullptr, nullptr);
+    const QSignalSpy opened(openOrNull, &QPushButton::clicked);
+    QAction* openActionOrNull = menuOrNull->findChild<QAction*>(QStringLiteral("worldOpenAction"));
+    REQUIRE(openActionOrNull != nullptr);
+    openActionOrNull->trigger();
+    CHECK(opened.size() == 1);
+    // An item is available exactly when its command is, checked as the menu opens.
+    QPushButton* importOrNull = view.findChild<QPushButton*>(QStringLiteral("worldImportScene"));
+    QAction* importActionOrNull = menuOrNull->findChild<QAction*>(QStringLiteral("worldImportSceneAction"));
+    REQUIRE(importOrNull != nullptr);
+    REQUIRE(importActionOrNull != nullptr);
+    Q_EMIT menuOrNull->aboutToShow();
+    CHECK(importActionOrNull->isEnabled() == importOrNull->isEnabled());
+    // Play This World names what it plays and how it differs from the main toolbar's Play.
+    const QPushButton* playOrNull = view.findChild<QPushButton*>(QStringLiteral("worldPlay"));
+    REQUIRE(playOrNull != nullptr);
+    CHECK(playOrNull->text() == QStringLiteral("Play This World"));
+    CHECK(playOrNull->icon().isNull() == false);
+    CHECK(playOrNull->toolTip().contains(QStringLiteral("saved file")) == true);
+    CHECK(playOrNull->toolTip().contains(QStringLiteral("Starting World")) == true);
 }
 
 TEST_CASE("World viewport keeps its size while Cancel scene operation comes and goes", "[editor][world][layout]")
@@ -11027,4 +11106,50 @@ TEST_CASE("An Editor without the World Demo sample refuses World-demo Worlds and
     // An ordinary World of the project still opens.
     CHECK(view.Open(ordinary) == true);
     CHECK(HasWorldDemoSchema(view.Document()) == false);
+}
+
+TEST_CASE("The World viewport takes the document's extra width while the hierarchy keeps its default",
+          "[editor][world][layout]")
+{
+    // Before, the hierarchy grew with the document (a quarter of each extra pixel went to it), so it took a share of
+    // every extra pixel. The viewport now takes all of the extra width.
+    constexpr ludus::foundation::int32 DOCUMENT_HEIGHT = 900;
+    constexpr ludus::foundation::int32 HIERARCHY_DEFAULT_WIDTH = 260;
+    constexpr ludus::foundation::int32 WIDTH_TOLERANCE = 8;
+    QTemporaryDir directory;
+    const auto path = Fixture(directory);
+    // Declared first so it outlives the World that lends it the inspector.
+    QWidget propertiesHost;
+    QWidget host;
+    WorldWorkspace* view = new WorldWorkspace(&host);
+    view->SetProject(directory.path(), 1);
+    REQUIRE(view->Open(path) == true);
+    // As in the shell, the inspector lives in the Properties tool window rather than beside the viewport.
+    QWidget* properties = view->TakePropertiesPanel(&propertiesHost);
+    REQUIRE(properties != nullptr);
+    ApplyWorkspaceStyle(view);
+    host.show();
+    QWidget* hierarchyOrNull = view->findChild<QWidget*>(QStringLiteral("worldHierarchy"));
+    QWidget* viewportOrNull = view->findChild<QWidget*>(QStringLiteral("worldViewport"));
+    REQUIRE(hierarchyOrNull != nullptr);
+    REQUIRE(viewportOrNull != nullptr);
+    ludus::foundation::int32 previousViewportWidth = 0;
+    ludus::foundation::int32 previousWidth = 0;
+    for (const ludus::foundation::int32 width : {1000, 1580, 2200})
+    {
+        INFO("document width " << width);
+        host.resize(width, DOCUMENT_HEIGHT);
+        view->setGeometry(0, 0, width, DOCUMENT_HEIGHT);
+        QApplication::processEvents();
+        QTest::qWait(20);
+        INFO("hierarchy " << hierarchyOrNull->width() << ", viewport " << viewportOrNull->width());
+        CHECK(qAbs(hierarchyOrNull->width() - HIERARCHY_DEFAULT_WIDTH) <= WIDTH_TOLERANCE);
+        if (previousWidth != 0)
+        {
+            // Every extra pixel of document width goes to the viewport.
+            CHECK(qAbs((viewportOrNull->width() - previousViewportWidth) - (width - previousWidth)) <= WIDTH_TOLERANCE);
+        }
+        previousViewportWidth = viewportOrNull->width();
+        previousWidth = width;
+    }
 }

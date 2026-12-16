@@ -68,6 +68,8 @@ class WorldReferenceService;
 class DocumentWell;
 class ErrorList;
 class StatusActivityBar;
+class StatusReadinessIndicator;
+class NoticeBanner;
 class ProjectExplorer;
 struct ErrorListEntry;
 enum class ProjectItemKind : foundation::uint8;
@@ -206,6 +208,8 @@ private:
     void InitializeWorkspace();
     void ResetWorkspaceLayout();
     void arrangeDefaultDocks();
+    /// Open the World lists tool window and bring its tabs forward.
+    void showWorldLists();
     /// Apply the active keymap profile's resolved shortcuts to every shell and
     /// code-editor action (CE07/CE17). Called after BuildUi creates the actions
     /// and whenever the profile or an override changes.
@@ -215,13 +219,24 @@ private:
     void chooseKeymapOnFirstUse();
     /// Give each tool window tab its dock's icon. Qt names the tabs but does not set their icons.
     void syncDockTabIcons();
-    /// Size the default arrangement for this window: side column width, Project Explorer and
-    /// Properties split, and the bottom group (closed on short windows).
+    /// Size the default arrangement for this window: the Properties width and the bottom resources group (collapsed
+    /// on short windows); the diagnostics stay closed until they have something to show.
     void applyDefaultDockSizes();
     /// Default height of the bottom tool-window group for the current window height.
     [[nodiscard]] foundation::int32 getDefaultBottomDockHeight() const;
+    /// Default height of the bottom group when it opens with the project resources rather than diagnostics.
+    [[nodiscard]] foundation::int32 getDefaultResourcesDockHeight() const;
     /// Every tool window, in the default arrangement's order.
     [[nodiscard]] QList<QDockWidget*> getToolWindows() const;
+    /// The tool windows the default arrangement tabs together under the documents, resources first.
+    [[nodiscard]] QList<QDockWidget*> getBottomToolWindows() const;
+    /// True while any docked (not floating) tool window in the bottom dock area is open.
+    [[nodiscard]] bool isBottomPanelVisible() const;
+    /// View > Bottom Panel: hide every open bottom tool window, or bring back the ones it hid (the project resources
+    /// when it hid none). Floating and side tool windows are left alone.
+    void setBottomPanelVisible(bool isVisible);
+    /// Check View > Bottom Panel while the bottom dock area shows a tool window.
+    void syncBottomPanelAction();
     /// Focus Viewport: hide tool windows, toolbars and World chrome, or restore the exact
     /// arrangement captured on entry (dock state and the previously active document).
     void setViewportFocused(bool isFocused);
@@ -319,6 +334,12 @@ private:
     void RenderStatus();
     /// The setup notice for the current stage: what is wrong, progress while repairing, then confirmation.
     void renderSetupNotice(bool hasSetupProblem);
+    /// The status bar's project readiness item: whether the project can build and run, apart from what the Editor is
+    /// doing. setupPhrase is the phrase for a setup state that is neither a problem nor a check result.
+    void renderReadiness(bool hasSetupProblem, const QString& setupPhrase);
+    /// Open the repair guidance from the readiness item: bring a dismissed setup notice back with its details open,
+    /// or, when nothing is wrong, check the setup again.
+    void showSetupGuidance();
     /// Explain a project that failed to open on the Start Page.
     void renderWelcomeProblem();
     void RenderProperties();
@@ -384,6 +405,8 @@ private:
     QStackedWidget* mProjectExplorerPagesOrNull = nullptr;
     StateView* mNoProjectExplorerOrNull = nullptr;
     QDockWidget* mPropertiesDock;
+    /// The World's Lights / Materials / Environment tabs, under Properties on the right.
+    QDockWidget* mWorldListsDock;
     QStackedWidget* mProperties;
     /// Properties with nothing to edit: says why, for the Start page and for a document without a selection.
     StateView* mNoProperties;
@@ -438,6 +461,9 @@ private:
     QAction* mProjectSettingsAction;
     QAction* mResetLayoutAction;
     QAction* mFocusViewportAction;
+    QAction* mBottomPanelAction;
+    /// Bottom tool windows View > Bottom Panel hid, the one that was in front last; empty when it hid none.
+    QList<QDockWidget*> mHiddenBottomToolWindows;
     QAction* mCodeViewportAction;
     /// Main-window state captured when Focus Viewport started; empty otherwise.
     QByteArray mFocusRestoreState;
@@ -461,14 +487,11 @@ private:
         Working,
         Ready,
     };
-    QToolBar* mSetupNoticeOrNull = nullptr;
-    QLabel* mSetupNoticeIconOrNull = nullptr;
-    QLabel* mSetupNoticeTextOrNull = nullptr;
-    QLabel* mSetupNoticeDetailOrNull = nullptr;
-    QProgressBar* mSetupNoticeProgressOrNull = nullptr;
+    NoticeBanner* mSetupNoticeOrNull = nullptr;
     QPushButton* mSetupNoticeRepairOrNull = nullptr;
     QPushButton* mSetupNoticeCheckOrNull = nullptr;
-    QToolButton* mSetupNoticeDismissOrNull = nullptr;
+    /// Whether the project can build and run, in the status bar beside the Editor's activity.
+    StatusReadinessIndicator* mReadinessOrNull = nullptr;
     SetupNoticeStage mSetupNoticeStage = SetupNoticeStage::Hidden;
     /// Hides the "ready" confirmation a few seconds after a repair succeeds.
     QTimer* mSetupReadyTimerOrNull = nullptr;

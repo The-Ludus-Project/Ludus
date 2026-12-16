@@ -224,7 +224,9 @@ set(editor_viewport_sources
     src/internal/viewport_pass_bars.h
     src/viewport_pass_bars.cpp
     src/internal/viewport_hud_text.h
+    src/internal/viewport_overlay_layout.h
     src/viewport_hud_text.cpp
+    src/viewport_overlay_layout.cpp
     src/internal/viewport_object_overlay.h
     src/internal/mesh_silhouette.h
     src/mesh_silhouette.cpp
@@ -1055,6 +1057,11 @@ ludus_editor_add_objects(ludus_editor_application
     src/settings_page.cpp
     src/internal/activity_chip.h
     src/activity_chip.cpp
+    src/internal/notice_severity.h
+    src/internal/notice_banner.h
+    src/notice_banner.cpp
+    src/internal/status_readiness.h
+    src/status_readiness.cpp
     src/internal/window_size.h
     src/window_size.cpp
     src/internal/application_icon.h
@@ -1666,6 +1673,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_properties_layout_tests.cpp
         tests/world_property_transactions_tests.cpp
         tests/world_names_layout_tests.cpp
+        tests/world_hierarchy_tests.cpp
         tests/world_start_view_tests.cpp
         tests/viewport_debug_tests.cpp
         tests/tooltip_text_tests.cpp
@@ -1682,6 +1690,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/editor_style_platform_tests.cpp
         tests/theme_preference_tests.cpp
         tests/viewport_legibility_tests.cpp
+        tests/viewport_overlay_layout_tests.cpp
         tests/viewport_toolbar_layout_tests.cpp
         tests/editor_icons_tests.cpp
         tests/editor_visual_consistency_tests.cpp
@@ -1883,7 +1892,9 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         set(editor_forward_source "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/render_graphs/forward_lit")
         include("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/patch_seam/graph.cmake")
         ludus_compile_patch_seam_graph(ludus_editor_tests "${editor_forward_source}")
-        target_sources(ludus_editor_tests PRIVATE tests/patch_seam_viewport_tests.cpp)
+        target_sources(ludus_editor_tests PRIVATE tests/patch_seam_viewport_tests.cpp
+            tests/terrain_motion_viewport_tests.cpp)
+        target_link_libraries(ludus_editor_tests PRIVATE ludus_graphics_terrain_test_fixtures)
         target_compile_definitions(ludus_editor_tests PRIVATE
             LUDUS_PATCH_SEAM_VERIFY="${PROJECT_SOURCE_DIR}/tests/sdk_consumer/patch_seam/verify.py"
             LUDUS_PATCH_SEAM_PYTHON="${Python3_EXECUTABLE}")

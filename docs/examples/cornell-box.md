@@ -68,7 +68,7 @@ See [project setup](../development/project-sdk-workflow.md) for those contracts.
 
 ## 2. Run your first frame
 
-1. Choose **Build → Build and Launch**, or **Launch** on the toolbar.
+1. Choose **Build → Build and Launch**, or **Build and Launch** from the toolbar's **Build Game** arrow.
 2. Wait for the application window. Compare it with the opening screenshot:
    red left wall, green right wall, two white blocks and shadows on the floor.
 3. Resize the window. The scene keeps its proportions as the framebuffer aspect

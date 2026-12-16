@@ -7,13 +7,16 @@
 #include "internal/content_world_usages.h"
 #include "internal/controller.h"
 #include "internal/document_well.h"
+#include "internal/editor_icons.h"
 #include "internal/error_list.h"
 #include "internal/main_window.h"
+#include "internal/notice_banner.h"
 #include "internal/options_dialog.h"
 #include "internal/project_explorer.h"
 #include "internal/render_graph_canvas.h"
 #include "internal/render_preview.h"
 #include "internal/renderer_workspace.h"
+#include "internal/status_readiness.h"
 #include "internal/world_workspace.h"
 
 #include <ludus/foundation/base/types.h>
@@ -25,6 +28,7 @@
 #include <QApplication>
 #include <QByteArray>
 #include <QCheckBox>
+#include <QColor>
 #include <QComboBox>
 #include <QContextMenuEvent>
 #include <QDialog>
@@ -34,6 +38,8 @@
 #include <QFileInfo>
 #include <QGraphicsScene>
 #include <QHeaderView>
+#include <QIcon>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -43,6 +49,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPalette>
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
@@ -52,6 +59,7 @@
 #include <QSize>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <QStatusBar>
 #include <QStringList>
 #include <QTabBar>
 #include <QTabWidget>
@@ -102,6 +110,17 @@ QStringList GetRetiredRendererButtons()
 constexpr QLatin1StringView PACKAGE_GRAPH{"renderer/main.lurender.json"};
 // Diagnostic rows the default Error List shows without scrolling.
 constexpr int32 MIN_VISIBLE_DIAGNOSTIC_ROWS = 2;
+/// Alpha of an icon pixel inside a stroke, away from its antialiased edge.
+constexpr int32 OPAQUE_ICON_ALPHA = 255;
+/// Logical window sizes the toolbars must fit: HD, WXGA+, Full HD and QHD.
+constexpr int32 WINDOW_WIDTH_HD = 1280;
+constexpr int32 WINDOW_HEIGHT_HD = 720;
+constexpr int32 WINDOW_WIDTH_WXGA_PLUS = 1440;
+constexpr int32 WINDOW_HEIGHT_WXGA_PLUS = 900;
+constexpr int32 WINDOW_WIDTH_FULL_HD = 1920;
+constexpr int32 WINDOW_HEIGHT_FULL_HD = 1080;
+constexpr int32 WINDOW_WIDTH_QHD = 2560;
+constexpr int32 WINDOW_HEIGHT_QHD = 1440;
 // The render-graph canvas keeps room for several nodes beside the source tree, and the
 // tree keeps room for nested node names.
 constexpr int32 MIN_CANVAS_WIDTH_PIXELS = 300;
@@ -181,19 +200,37 @@ void Settle()
     QApplication::processEvents();
 }
 
+/// Height from which the default opens the project resources in the bottom group (main_window_layout.cpp).
+constexpr int32 TALL_WINDOW_PIXELS = 1300;
+
+/// True for the tool windows the default shows in the bottom group: the project resources.
+bool IsProjectResource(const QString& name)
+{
+    return name == QStringLiteral("projectExplorerDock") || name == QStringLiteral("contentDock") ||
+           name == QStringLiteral("renderPreviewDock");
+}
+
 void CheckDefaultToolWindows(const MainWindow& window)
 {
     CHECK(window.centralWidget() == &Well(window));
-    // The calm default closes the bottom group at any height; View reopens it at the default height.
+    // The viewport-first default: Properties open on the right, nothing on the left, and one bottom group whose
+    // diagnostics stay closed until needed. Its project resources are open only in a tall window.
+    const bool isTallWindow = window.height() >= TALL_WINDOW_PIXELS;
     for (const QString& name : GetToolWindows())
     {
         INFO(name.toStdString());
         const bool isBottom = window.dockWidgetArea(Dock(window, name)) == Qt::BottomDockWidgetArea;
-        CHECK(Dock(window, name)->isHidden() == isBottom);
+        const bool isOpenResource = IsProjectResource(name) == true && isTallWindow == true;
+        CHECK(Dock(window, name)->isHidden() == (isBottom == true && isOpenResource == false));
         CHECK(Dock(window, name)->isFloating() == false);
+        CHECK(window.dockWidgetArea(Dock(window, name)) != Qt::LeftDockWidgetArea);
     }
-    for (const QString& command :
-         {QStringLiteral("view.output"), QStringLiteral("view.timing"), QStringLiteral("view.errorList")})
+    for (const QString& command : {QStringLiteral("view.output"),
+                                   QStringLiteral("view.timing"),
+                                   QStringLiteral("view.errorList"),
+                                   QStringLiteral("view.renderPreview"),
+                                   QStringLiteral("view.content"),
+                                   QStringLiteral("view.projectExplorer")})
     {
         Action(window, command)->trigger();
     }
@@ -201,13 +238,14 @@ void CheckDefaultToolWindows(const MainWindow& window)
     QDockWidget* explorer = Dock(window, QStringLiteral("projectExplorerDock"));
     QDockWidget* properties = Dock(window, QStringLiteral("propertiesDock"));
     QDockWidget* errors = Dock(window, QStringLiteral("errorListDock"));
-    // Project Explorer on the left, Properties on the right: the documents sit between them.
-    CHECK(window.dockWidgetArea(explorer) == Qt::LeftDockWidgetArea);
+    // Properties on the right; the project resources and the diagnostics share one group under the documents.
+    CHECK(window.dockWidgetArea(explorer) == Qt::BottomDockWidgetArea);
     CHECK(window.dockWidgetArea(properties) == Qt::RightDockWidgetArea);
     CHECK(window.dockWidgetArea(errors) == Qt::BottomDockWidgetArea);
     CHECK(window.tabifiedDockWidgets(explorer).contains(properties) == false);
     CHECK(window.tabifiedDockWidgets(explorer).contains(Dock(window, QStringLiteral("contentDock"))) == true);
     CHECK(window.tabifiedDockWidgets(explorer).contains(Dock(window, QStringLiteral("renderPreviewDock"))) == true);
+    CHECK(window.tabifiedDockWidgets(explorer).contains(errors) == true);
     CHECK(window.tabifiedDockWidgets(properties).contains(Dock(window, QStringLiteral("liveInspectorDock"))) == true);
     CHECK(window.tabifiedDockWidgets(errors).contains(Dock(window, QStringLiteral("outputDock"))) == true);
     CHECK(window.tabifiedDockWidgets(errors).contains(Dock(window, QStringLiteral("timingDock"))) == true);
@@ -361,7 +399,8 @@ TEST_CASE("Shell puts documents in the centre and tool windows around them", "[e
         // Documents get most of the window; the two side tool windows keep useful default sizes.
         CHECK(well.width() * 100 >= window.width() * 60);
         CHECK(well.height() * 100 >= window.height() * 55);
-        CHECK(Dock(window, QStringLiteral("projectExplorerDock"))->width() >= 200);
+        // The bottom group runs under the documents, so the explorer gets their width rather than a side column.
+        CHECK(Dock(window, QStringLiteral("projectExplorerDock"))->width() * 100 >= well.width() * 90);
         CHECK(Dock(window, QStringLiteral("propertiesDock"))->width() >= 240);
         // Properties never becomes narrower than the inspector can lay out without clipping.
         CHECK(window.findChild<QStackedWidget*>(QStringLiteral("propertiesStack"))->minimumWidth() ==
@@ -462,9 +501,21 @@ TEST_CASE("Tool window tabs keep their icons and drop their text when the dock i
     window.show();
     Settle();
     QDockWidget* explorer = Dock(window, QStringLiteral("projectExplorerDock"));
+    QDockWidget* content = Dock(window, QStringLiteral("contentDock"));
+    QDockWidget* preview = Dock(window, QStringLiteral("renderPreviewDock"));
     REQUIRE(explorer->windowIcon().isNull() == false);
-    REQUIRE(Dock(window, QStringLiteral("contentDock"))->windowIcon().isNull() == false);
-    REQUIRE(Dock(window, QStringLiteral("renderPreviewDock"))->windowIcon().isNull() == false);
+    REQUIRE(content->windowIcon().isNull() == false);
+    REQUIRE(preview->windowIcon().isNull() == false);
+    // A side column the user can narrow: the three resource tool windows tabbed together on the left.
+    window.addDockWidget(Qt::LeftDockWidgetArea, explorer);
+    window.tabifyDockWidget(explorer, content);
+    window.tabifyDockWidget(explorer, preview);
+    for (QDockWidget* dock : {explorer, content, preview})
+    {
+        dock->show();
+    }
+    explorer->raise();
+    Settle();
     QTabBar* tabBarOrNull = nullptr;
     for (QTabBar* candidate : window.findChildren<QTabBar*>())
     {
@@ -1472,10 +1523,20 @@ TEST_CASE("Missing rendering tools offer project repair directly above the viewp
     Settle();
     QToolBar* noticeOrNull = window.findChild<QToolBar*>(QStringLiteral("projectSetupNotice"));
     QPushButton* repairOrNull = window.findChild<QPushButton*>(QStringLiteral("projectSetupNoticeRepair"));
+    QLabel* headlineOrNull = window.findChild<QLabel*>(QStringLiteral("projectSetupNoticeText"));
+    QLabel* detailOrNull = window.findChild<QLabel*>(QStringLiteral("projectSetupNoticeDetail"));
     REQUIRE(noticeOrNull != nullptr);
     REQUIRE(repairOrNull != nullptr);
+    REQUIRE(headlineOrNull != nullptr);
+    REQUIRE(detailOrNull != nullptr);
     CHECK(controller.State().SetupProblem == result.Message);
     CHECK(noticeOrNull->isVisible() == true);
+    // The tool's own instruction ("Choose Repair setup ...") is not repeated beside the Repair button: the headline is
+    // its first sentence and the line says what repair does, once.
+    CHECK(headlineOrNull->text() == QStringLiteral("Rendering tools need preparation."));
+    CHECK(detailOrNull->text() ==
+          QStringLiteral("Repair the project to prepare its build settings and tools, then build and run it."));
+    CHECK(detailOrNull->text().contains(QStringLiteral("Choose")) == false);
     REQUIRE(repairOrNull->isEnabled() == true);
     repairOrNull->click();
     QDialog* dialogOrNull = window.findChild<QDialog*>(QStringLiteral("projectSetupDialog"));
@@ -1503,6 +1564,8 @@ TEST_CASE("The setup notice is one dismissible line and the status bar keeps one
     REQUIRE(textOrNull != nullptr);
     REQUIRE(dismissOrNull != nullptr);
     REQUIRE(statusOrNull != nullptr);
+    QToolButton* readinessOrNull = window.findChild<QToolButton*>(QStringLiteral("projectReadiness"));
+    REQUIRE(readinessOrNull != nullptr);
     controller.ReportProjectSetupProblem(QStringLiteral("Rendering tools need preparation.\nslangc was not found."));
     Settle();
     CHECK(noticeOrNull->isVisible() == true);
@@ -1511,15 +1574,35 @@ TEST_CASE("The setup notice is one dismissible line and the status bar keeps one
     CHECK(textOrNull->toolTip().contains(QStringLiteral("slangc was not found.")) == true);
     CHECK(noticeOrNull->height() <=
           2 * window.findChild<QPushButton*>(QStringLiteral("projectSetupNoticeRepair"))->sizeHint().height());
+    // Editor activity and project readiness are separate items: the status line never carries a setup phrase, so it
+    // cannot say "Ready" and "Setup needs repair" in one breath, and the readiness item says the second on its own.
     CHECK(statusOrNull->text().contains(QLatin1Char('\n')) == false);
-    // The banner says what is wrong; the status line only says that setup needs repair.
-    CHECK(statusOrNull->text().count(QStringLiteral("Rendering tools need preparation.")) == 0);
-    CHECK(statusOrNull->text().contains(QStringLiteral("Setup needs repair")) == true);
+    CHECK(statusOrNull->text().contains(QStringLiteral("Rendering tools need preparation.")) == false);
+    CHECK(statusOrNull->text().contains(QStringLiteral("Setup")) == false);
+    CHECK(readinessOrNull->isVisible() == true);
+    CHECK(readinessOrNull->text() == QStringLiteral("Setup needs repair"));
+    CHECK(window.statusBar()->isAncestorOf(readinessOrNull) == true);
+    CHECK(window.statusBar()->isAncestorOf(statusOrNull) == true);
+    CHECK(readinessOrNull->geometry().left() > statusOrNull->geometry().left());
+    CHECK(readinessOrNull->toolTip().contains(QStringLiteral("Rendering tools need preparation.")) == true);
 
+    // Dismissing the notice leaves the readiness item, and selecting it brings the notice back with its details.
     dismissOrNull->click();
     CHECK(noticeOrNull->isVisible() == false);
     CHECK(Action(window, QStringLiteral("checkSetupAction"))->isVisible() == true);
-    CHECK(statusOrNull->text().contains(QStringLiteral("Rendering tools need preparation.")) == true);
+    CHECK(statusOrNull->text().contains(QStringLiteral("Setup")) == false);
+    CHECK(readinessOrNull->isVisible() == true);
+    CHECK(readinessOrNull->text() == QStringLiteral("Setup needs repair"));
+    readinessOrNull->click();
+    Settle();
+    CHECK(noticeOrNull->isVisible() == true);
+    CHECK(window.findChild<QLabel*>(QStringLiteral("projectSetupNoticeDetails"))->isVisible() == true);
+    CHECK(window.findChild<QLabel*>(QStringLiteral("projectSetupNoticeDetails"))
+              ->text()
+              .contains(QStringLiteral("slangc was not found.")) == true);
+    dismissOrNull->click();
+    Settle();
+    CHECK(noticeOrNull->isVisible() == false);
     // The same problem stays dismissed; a different one is shown again.
     controller.ReportProjectSetupProblem(QStringLiteral("Rendering tools need preparation.\nslangc was not found."));
     Settle();
@@ -1962,21 +2045,31 @@ TEST_CASE("Every toolbar command has an icon, primary ones beside the label, and
 #else
     const QString playLabel = QStringLiteral("Live Play");
 #endif
-    for (const QString& label : {QStringLiteral("Build Game"),
-                                 playLabel,
-                                 QStringLiteral("Launch"),
-                                 QStringLiteral("Debug"),
-                                 QStringLiteral("Stop")})
+    for (const QString& label : {playLabel, QStringLiteral("Stop")})
     {
         checkButton(game, label, Qt::ToolButtonTextBesideIcon);
     }
     checkButton(session, QStringLiteral("Reload Code"), Qt::ToolButtonTextBesideIcon);
+    // Build Game is a split button whose menu lists Build and Launch and Debug, each with its icon.
+    QToolButton* gameBuild = game->findChild<QToolButton*>(QStringLiteral("gameBuildButton"));
+    REQUIRE(gameBuild != nullptr);
+    CHECK(gameBuild->toolButtonStyle() == Qt::ToolButtonTextBesideIcon);
+    REQUIRE(gameBuild->menu() != nullptr);
+    for (const QAction* action : gameBuild->menu()->actions())
+    {
+        INFO(action->iconText().toStdString());
+        CHECK((action->isSeparator() == true || action->icon().isNull() == false) == true);
+    }
     for (const char* label : {"Open", "Save"})
     {
         checkButton(standard, QString::fromLatin1(label), Qt::ToolButtonTextBesideIcon);
     }
     // ...and the peers in a run of symmetric commands are icon-only.
-    for (const char* label : {"Pause", "Step", "Resume", "Fast-forward"})
+    for (const char* label : {"Pause", "Resume"})
+    {
+        checkButton(game, QString::fromLatin1(label), Qt::ToolButtonIconOnly);
+    }
+    for (const char* label : {"Step", "Fast-forward"})
     {
         checkButton(session, QString::fromLatin1(label), Qt::ToolButtonIconOnly);
     }
@@ -2037,31 +2130,77 @@ TEST_CASE("Toolbars keep one stable row: game and graph groups on every tab, ses
                                           QStringLiteral("|"),
                                           QStringLiteral("Undo"),
                                           QStringLiteral("Redo")});
-    // Build Game, then the three ways to start the game and Stop. Every verb is distinct: nothing else in the row
-    // is called Build or Run, and the render graph's build is Compile Shaders.
-    CHECK(labels(game) == QStringList{QStringLiteral("Build Game"),
+    // The Play group comes first: Play, then Pause and Resume (one shows at a time) and Stop. The Build group
+    // follows as one split button whose arrow lists the other ways to build and start the game. Every verb is
+    // distinct: nothing else in the row is called Build or Run, and the render graph's build is Compile Shaders.
+    QToolButton* gameBuild = game->findChild<QToolButton*>(QStringLiteral("gameBuildButton"));
+    REQUIRE(gameBuild != nullptr);
+    CHECK(labels(game) == QStringList{playLabel,
+                                      QStringLiteral("Pause"),
+                                      QStringLiteral("Resume"),
+                                      QStringLiteral("Stop"),
                                       QStringLiteral("|"),
-                                      playLabel,
-                                      QStringLiteral("Launch"),
-                                      QStringLiteral("Debug"),
-                                      QStringLiteral("Stop")});
+                                      QString()});
+    CHECK(game->widgetForAction(game->actions().constLast()) == gameBuild);
+    QAction* buildGame = Action(window, QStringLiteral("buildGameAction"));
+    QAction* launch = Action(window, QStringLiteral("buildLaunchAction"));
+    QAction* debug = Action(window, QStringLiteral("buildDebugAction"));
+    CHECK(gameBuild->defaultAction() == buildGame);
+    CHECK(gameBuild->text() == QStringLiteral("Build Game"));
+    CHECK(gameBuild->popupMode() == QToolButton::MenuButtonPopup);
+    REQUIRE(gameBuild->menu() != nullptr);
+    const QList<QAction*> buildChoices = gameBuild->menu()->actions();
+    CHECK(buildChoices.contains(buildGame) == true);
+    CHECK(buildChoices.contains(launch) == true);
+    CHECK(buildChoices.contains(debug) == true);
+    CHECK(launch->iconText() == QStringLiteral("Launch"));
     CHECK(Action(window, QStringLiteral("renderGraph.build"))->iconText() == QStringLiteral("Compile Shaders"));
+    // Play is the one command drawn in the accent, so it reads first; Stop and the rest keep the button text.
+    const QSize iconSize(EDITOR_ICON_SIZE, EDITOR_ICON_SIZE);
+    const QAction* play = Action(window, QStringLiteral("play.start"));
+    const QColor accent = QApplication::palette().color(QPalette::Active, QPalette::Link);
+    const auto hasColour = [&iconSize](const QAction* action, const QColor& colour) {
+        const QImage image = action->icon().pixmap(iconSize, QIcon::Normal).toImage();
+        for (int y = 0; y < image.height(); ++y)
+        {
+            for (int x = 0; x < image.width(); ++x)
+            {
+                if (qAlpha(image.pixel(x, y)) == OPAQUE_ICON_ALPHA && QColor::fromRgb(image.pixel(x, y)) == colour)
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    CHECK(hasColour(play, accent) == true);
+    CHECK(hasColour(Action(window, QStringLiteral("play.pause")), accent) == false);
     // Each says what it does, so the two ways of playing are told apart before either is tried.
-    for (const QAction* action : game->actions())
+    for (QAction* action : game->actions())
+    {
+        INFO(action->iconText().toStdString());
+        CHECK((action->isSeparator() == true || game->widgetForAction(action) == gameBuild ||
+               action->toolTip() != action->iconText()) == true);
+    }
+    for (const QAction* action : buildChoices)
     {
         INFO(action->iconText().toStdString());
         CHECK((action->isSeparator() == true || action->toolTip() != action->iconText()) == true);
     }
+    // Outside a session Pause holds the place, disabled, and Resume is hidden; the row does not change when a
+    // session starts or pauses.
+    const QAction* pause = Action(window, QStringLiteral("play.pause"));
+    const QAction* resume = Action(window, QStringLiteral("play.resume"));
+    CHECK(pause->isVisible() == true);
+    CHECK(pause->isEnabled() == false);
+    CHECK(resume->isVisible() == false);
     CHECK(Action(window, QStringLiteral("play.start"))->toolTip().contains(playHint) == true);
     CHECK(Action(window, QStringLiteral("buildLaunchAction"))->toolTip().contains(launchHint) == true);
     // No game is running: the session group, and every command in it, is hidden. It is the last toolbar, so its
     // appearing moves nothing else.
     CHECK(session->isHidden() == true);
-    CHECK(labels(session) == QStringList{QStringLiteral("Pause"),
-                                         QStringLiteral("Step"),
-                                         QStringLiteral("Resume"),
-                                         QStringLiteral("Fast-forward"),
-                                         QStringLiteral("Reload Code")});
+    CHECK(labels(session) ==
+          QStringList{QStringLiteral("Step"), QStringLiteral("Fast-forward"), QStringLiteral("Reload Code")});
     for (const QAction* action : session->actions())
     {
         CHECK(action->isVisible() == false);
@@ -2137,6 +2276,73 @@ TEST_CASE("Toolbars keep one stable row: game and graph groups on every tab, ses
                 }
             }
         }
+    }
+}
+
+TEST_CASE("The global toolbars keep every command whole and apart from 1280x720 to 2560x1440",
+          "[editor][layout][shell][toolbars]")
+{
+    QTemporaryDir directory;
+    QTemporaryDir settings;
+    EditorController controller(ToolingPaths{}, nullptr, QDir(settings.path()).filePath(QStringLiteral("recent.json")));
+    MainWindow window(&controller, nullptr, QDir(settings.path()).filePath(QStringLiteral("workspace.json")));
+    window.show();
+    controller.OpenProject(WriteProject(directory));
+    Settle();
+    WorldWorkspace* world = window.findChild<WorldWorkspace*>();
+    REQUIRE(world != nullptr);
+    REQUIRE(Well(window).OpenDocument(world) == true);
+    const QString screenshotDirectory = qEnvironmentVariable("LUDUS_SHELL_TOOLBAR_SCREENSHOT_DIRECTORY");
+    for (const QSize& size : {QSize(WINDOW_WIDTH_HD, WINDOW_HEIGHT_HD),
+                              QSize(WINDOW_WIDTH_WXGA_PLUS, WINDOW_HEIGHT_WXGA_PLUS),
+                              QSize(WINDOW_WIDTH_FULL_HD, WINDOW_HEIGHT_FULL_HD),
+                              QSize(WINDOW_WIDTH_QHD, WINDOW_HEIGHT_QHD)})
+    {
+        INFO("window " << size.width() << "x" << size.height());
+        window.resize(size);
+        Settle();
+        if (screenshotDirectory.isEmpty() == false)
+        {
+            REQUIRE(QDir().mkpath(screenshotDirectory) == true);
+            const QRect band(0, 0, window.width(), window.centralWidget()->geometry().top());
+            CHECK(window.grab(band).save(
+                      QDir(screenshotDirectory)
+                          .filePath(QStringLiteral("shell-toolbars-%1x%2.png").arg(size.width()).arg(size.height()))) ==
+                  true);
+        }
+        QList<QRect> placed;
+        for (const char* name : {"standardToolbar", "gameToolbar", "renderGraphToolbar", "sessionToolbar"})
+        {
+            QToolBar* toolbar = window.findChild<QToolBar*>(QString::fromLatin1(name));
+            REQUIRE(toolbar != nullptr);
+            if (toolbar->isVisible() == false)
+            {
+                continue;
+            }
+            INFO(toolbar->objectName().toStdString());
+            // Every command fits: none waits behind the toolbar's overflow chevron.
+            const QToolButton* chevronOrNull =
+                toolbar->findChild<QToolButton*>(QStringLiteral("qt_toolbar_ext_button"));
+            CHECK((chevronOrNull == nullptr || chevronOrNull->isVisible() == false) == true);
+            for (QAction* action : toolbar->actions())
+            {
+                QWidget* widgetOrNull = action->isSeparator() == true ? nullptr : toolbar->widgetForAction(action);
+                if (widgetOrNull == nullptr || widgetOrNull->isVisible() == false)
+                {
+                    continue;
+                }
+                INFO(action->iconText().toStdString());
+                const QRect rect(widgetOrNull->mapTo(&window, QPoint()), widgetOrNull->size());
+                CHECK(window.rect().contains(rect) == true);
+                CHECK(widgetOrNull->width() >= widgetOrNull->sizeHint().width());
+                for (const QRect& other : placed)
+                {
+                    CHECK(rect.intersects(other) == false);
+                }
+                placed.append(rect);
+            }
+        }
+        CHECK(placed.isEmpty() == false);
     }
 }
 
@@ -2280,4 +2486,281 @@ TEST_CASE("Help opens Report a Problem before a project is loaded", "[editor][sh
     });
     actionOrNull->trigger();
     CHECK(wasOpened);
+}
+
+namespace
+{
+/// The World viewport's share of a window at a common logical size, in percent, under the default layout.
+struct ViewportShareSample final
+{
+    QSize WindowSize;
+    int32 MinimumPercent;
+    bool IsResourcesOpen;
+};
+constexpr int32 PERCENT = 100;
+// Measured on the offscreen Fusion style, before (Project Explorer docked left) and after the viewport-first default:
+// 1280 x 720 30.6% -> 43.2%, 1440 x 900 32.4% -> 49.8%, 1920 x 1080 34.2% -> 56.1%, 2560 x 1440 41.9% -> 52.9% with
+// the project resources open. The minimums leave room for other platform styles' toolbar and tab heights.
+constexpr int32 SMALL_WINDOW_VIEWPORT_PERCENT = 40;
+constexpr int32 MEDIUM_WINDOW_VIEWPORT_PERCENT = 45;
+constexpr int32 LARGE_WINDOW_VIEWPORT_PERCENT = 50;
+/// Width the restored Project Explorer had in the earlier arrangement; restoring may round it by a few pixels.
+constexpr int32 SAVED_EXPLORER_WIDTH = 300;
+constexpr int32 RESTORED_WIDTH_TOLERANCE = 8;
+
+/// A shell hosted in a plain widget, so a runner's small display does not clamp the requested logical size.
+struct HostedShell final
+{
+    QTemporaryDir Directory;
+    QTemporaryDir Settings;
+    QWidget Host;
+    EditorController Controller{ToolingPaths{}, nullptr, QDir(Settings.path()).filePath(QStringLiteral("recent.json"))};
+    MainWindow Window{&Controller, nullptr, QDir(Settings.path()).filePath(QStringLiteral("workspace.json"))};
+};
+} // namespace
+
+TEST_CASE("The default layout gives the World viewport most of the window at common sizes",
+          "[editor][layout][shell][world]")
+{
+    const QList<ViewportShareSample> samples{
+        {QSize(1280, 720), SMALL_WINDOW_VIEWPORT_PERCENT, false},
+        {QSize(1440, 900), MEDIUM_WINDOW_VIEWPORT_PERCENT, false},
+        {QSize(1920, 1080), LARGE_WINDOW_VIEWPORT_PERCENT, false},
+        {QSize(2560, 1440), LARGE_WINDOW_VIEWPORT_PERCENT, true},
+    };
+    for (const ViewportShareSample& sample : samples)
+    {
+        INFO("window " << sample.WindowSize.width() << "x" << sample.WindowSize.height());
+        HostedShell shell;
+        MainWindow& window = shell.Window;
+        window.setParent(&shell.Host, Qt::Widget);
+        shell.Host.show();
+        window.resize(sample.WindowSize);
+        window.show();
+        shell.Controller.OpenProject(WriteProject(shell.Directory));
+        REQUIRE(shell.Controller.State().Document == DocumentState::ProjectLoaded);
+        Settle();
+        Action(window, QStringLiteral("resetWorkspaceLayout"))->trigger();
+        Settle();
+        REQUIRE(window.size() == sample.WindowSize);
+        WorldWorkspace* world = window.findChild<WorldWorkspace*>();
+        REQUIRE(world != nullptr);
+        const QString root = QFileInfo(shell.Directory.path()).canonicalFilePath();
+        REQUIRE(world->Create(root + QStringLiteral("/share.world.json")) == true);
+        REQUIRE(Well(window).OpenDocument(world) == true);
+        Settle();
+        QWidget* viewport = world->findChild<QWidget*>(QStringLiteral("worldViewport"));
+        REQUIRE(viewport != nullptr);
+        REQUIRE(viewport->isVisible() == true);
+        const ludus::foundation::int64 viewportArea =
+            static_cast<ludus::foundation::int64>(viewport->width()) * viewport->height();
+        const ludus::foundation::int64 windowArea =
+            static_cast<ludus::foundation::int64>(window.width()) * window.height();
+        INFO("viewport " << viewport->width() << "x" << viewport->height() << ", "
+                         << viewportArea * PERCENT / windowArea << "%");
+        CHECK(viewportArea * PERCENT >= windowArea * sample.MinimumPercent);
+        // Nothing docks beside the World's own hierarchy, so the viewport starts right after it.
+        for (const QString& name : GetToolWindows())
+        {
+            INFO(name.toStdString());
+            CHECK(window.dockWidgetArea(Dock(window, name)) != Qt::LeftDockWidgetArea);
+        }
+        // Only a tall window opens the project resources under the documents; the command says whether they show.
+        CHECK(Dock(window, QStringLiteral("projectExplorerDock"))->isHidden() == (sample.IsResourcesOpen == false));
+        CHECK(Action(window, QStringLiteral("view.bottomPanel"))->isChecked() == sample.IsResourcesOpen);
+        Capture(window, QStringLiteral("viewport-share-%1").arg(sample.WindowSize.width()));
+    }
+}
+
+TEST_CASE("A saved layout is restored as the user left it rather than replaced by the new default",
+          "[editor][layout][shell]")
+{
+    QTemporaryDir directory;
+    QTemporaryDir settings;
+    const QString preferences = QDir(settings.path()).filePath(QStringLiteral("workspace.json"));
+    const QString descriptor = WriteProject(directory);
+    {
+        EditorController controller(ToolingPaths{},
+                                    nullptr,
+                                    QDir(settings.path()).filePath(QStringLiteral("recent.json")));
+        MainWindow window(&controller, nullptr, preferences);
+        window.show();
+        controller.OpenProject(descriptor);
+        Settle();
+        // The arrangement an earlier editor saved: Project Explorer, with Content, in a column on the left.
+        QDockWidget* explorer = Dock(window, QStringLiteral("projectExplorerDock"));
+        QDockWidget* content = Dock(window, QStringLiteral("contentDock"));
+        window.addDockWidget(Qt::LeftDockWidgetArea, explorer);
+        window.tabifyDockWidget(explorer, content);
+        explorer->show();
+        content->show();
+        explorer->raise();
+        window.resizeDocks({explorer}, {SAVED_EXPLORER_WIDTH}, Qt::Horizontal);
+        Settle();
+        CloseWindow(window);
+    }
+    const QByteArray saved = ReadBytes(preferences);
+    {
+        EditorController controller(ToolingPaths{},
+                                    nullptr,
+                                    QDir(settings.path()).filePath(QStringLiteral("recent.json")));
+        MainWindow window(&controller, nullptr, preferences);
+        window.show();
+        controller.OpenProject(descriptor);
+        Settle();
+        QDockWidget* explorer = Dock(window, QStringLiteral("projectExplorerDock"));
+        CHECK(window.dockWidgetArea(explorer) == Qt::LeftDockWidgetArea);
+        CHECK(explorer->isHidden() == false);
+        CHECK(qAbs(explorer->width() - SAVED_EXPLORER_WIDTH) <= RESTORED_WIDTH_TOLERANCE);
+        CHECK(window.tabifiedDockWidgets(explorer).contains(Dock(window, QStringLiteral("contentDock"))) == true);
+        // Opening the editor neither rewrites nor discards the saved layout.
+        CHECK(ReadBytes(preferences) == saved);
+        // Reset Window Layout is the explicit way to take the viewport-first default.
+        Action(window, QStringLiteral("resetWorkspaceLayout"))->trigger();
+        Settle();
+        CHECK(window.dockWidgetArea(explorer) == Qt::BottomDockWidgetArea);
+        CloseWindow(window);
+    }
+}
+
+TEST_CASE("View Bottom Panel collapses the bottom tool windows and brings back the same tabs",
+          "[editor][layout][shell]")
+{
+    QTemporaryDir directory;
+    QTemporaryDir settings;
+    EditorController controller(ToolingPaths{}, nullptr, QDir(settings.path()).filePath(QStringLiteral("recent.json")));
+    MainWindow window(&controller, nullptr, QDir(settings.path()).filePath(QStringLiteral("workspace.json")));
+    window.resize(1600, 1100);
+    window.show();
+    controller.OpenProject(WriteProject(directory));
+    Settle();
+    Action(window, QStringLiteral("resetWorkspaceLayout"))->trigger();
+    Settle();
+    QAction* toggle = Action(window, QStringLiteral("view.bottomPanel"));
+    CHECK(toggle->isCheckable() == true);
+    CHECK(toggle->shortcut() == QKeySequence(QStringLiteral("Ctrl+J")));
+    // The same command sits in the status bar, so the collapsed panel is one click away.
+    QToolButton* button = window.findChild<QToolButton*>(QStringLiteral("bottomPanelToggle"));
+    REQUIRE(button != nullptr);
+    CHECK(button->defaultAction() == toggle);
+    CHECK(button->isVisible() == true);
+    QDockWidget* explorer = Dock(window, QStringLiteral("projectExplorerDock"));
+    QDockWidget* content = Dock(window, QStringLiteral("contentDock"));
+    QDockWidget* output = Dock(window, QStringLiteral("outputDock"));
+    QDockWidget* properties = Dock(window, QStringLiteral("propertiesDock"));
+    // This window is not tall enough to start with the bottom group open.
+    CHECK(explorer->isHidden() == true);
+    CHECK(toggle->isChecked() == false);
+
+    // Nothing was collapsed by the command, so it opens the project resources with Project Explorer in front.
+    toggle->trigger();
+    Settle();
+    CHECK(explorer->isHidden() == false);
+    CHECK(content->isHidden() == false);
+    CHECK(explorer->visibleRegion().isEmpty() == false);
+    CHECK(toggle->isChecked() == true);
+
+    // Output joins the group and Content is in front when the panel collapses.
+    Action(window, QStringLiteral("view.output"))->trigger();
+    content->raise();
+    Settle();
+    toggle->trigger();
+    Settle();
+    for (const QString& name : GetToolWindows())
+    {
+        INFO(name.toStdString());
+        if (window.dockWidgetArea(Dock(window, name)) == Qt::BottomDockWidgetArea)
+        {
+            CHECK(Dock(window, name)->isHidden() == true);
+        }
+    }
+    CHECK(properties->isHidden() == false);
+    CHECK(toggle->isChecked() == false);
+
+    // Opening it again brings back the same tabs, with the same one in front.
+    toggle->trigger();
+    Settle();
+    for (QDockWidget* dock : {explorer, content, output})
+    {
+        INFO(dock->objectName().toStdString());
+        CHECK(dock->isHidden() == false);
+    }
+    CHECK(content->visibleRegion().isEmpty() == false);
+    CHECK(toggle->isChecked() == true);
+
+    // Closing the bottom tool windows from their title bars unchecks the command too.
+    for (QDockWidget* dock : {explorer, content, output, Dock(window, QStringLiteral("renderPreviewDock"))})
+    {
+        dock->close();
+    }
+    Settle();
+    CHECK(toggle->isChecked() == false);
+    // A floating tool window is not part of the bottom panel.
+    output->setFloating(true);
+    output->show();
+    Settle();
+    CHECK(toggle->isChecked() == false);
+}
+
+TEST_CASE("The World lists sit in their own tool window under Properties and leave the hierarchy to the entities",
+          "[editor][layout][shell][world]")
+{
+    HostedShell shell;
+    MainWindow& window = shell.Window;
+    window.setParent(&shell.Host, Qt::Widget);
+    shell.Host.show();
+    window.resize(1920, 1080);
+    window.show();
+    shell.Controller.OpenProject(WriteProject(shell.Directory));
+    Settle();
+    Action(window, QStringLiteral("resetWorkspaceLayout"))->trigger();
+    Settle();
+    WorldWorkspace* world = window.findChild<WorldWorkspace*>();
+    REQUIRE(world != nullptr);
+    const QString root = QFileInfo(shell.Directory.path()).canonicalFilePath();
+    REQUIRE(world->Create(root + QStringLiteral("/lists.world.json")) == true);
+    REQUIRE(Well(window).OpenDocument(world) == true);
+    Settle();
+    QDockWidget* lists = Dock(window, QStringLiteral("worldListsDock"));
+    QDockWidget* properties = Dock(window, QStringLiteral("propertiesDock"));
+    QTabWidget* tabs = window.findChild<QTabWidget*>(QStringLiteral("worldSidebarLists"));
+    REQUIRE(tabs != nullptr);
+    CHECK(lists->isAncestorOf(tabs) == true);
+    CHECK(lists->isHidden() == false);
+    CHECK(lists->isFloating() == false);
+    CHECK(window.dockWidgetArea(lists) == Qt::RightDockWidgetArea);
+    CHECK(window.tabifiedDockWidgets(properties).contains(lists) == false);
+    // Under Properties, sharing the right column's width.
+    CHECK(lists->geometry().top() >= properties->geometry().bottom());
+    CHECK(qAbs(lists->width() - properties->width()) <= RESTORED_WIDTH_TOLERANCE);
+    // The hierarchy column holds the entity list alone, for its whole height.
+    QWidget* hierarchy = world->findChild<QWidget*>(QStringLiteral("worldHierarchy"));
+    QTreeWidget* entities = world->findChild<QTreeWidget*>(QStringLiteral("worldEntities"));
+    REQUIRE(hierarchy != nullptr);
+    REQUIRE(entities != nullptr);
+    CHECK(hierarchy->isAncestorOf(tabs) == false);
+    const QRect entitiesInHierarchy(entities->mapTo(hierarchy, QPoint(0, 0)), entities->size());
+    INFO("entities bottom " << entitiesInHierarchy.bottom() << ", hierarchy height " << hierarchy->height());
+    CHECK(hierarchy->height() - entitiesInHierarchy.bottom() <= design::SPACING_LARGE * 2);
+    // The Window menu lists the tool window, and Reset Window Layout brings it back under Properties.
+    QMenu* menu = window.findChild<QMenu*>(QStringLiteral("windowMenu"));
+    REQUIRE(menu != nullptr);
+    CHECK(menu->actions().contains(lists->toggleViewAction()) == true);
+    lists->setFloating(true);
+    Settle();
+    Action(window, QStringLiteral("resetWorkspaceLayout"))->trigger();
+    Settle();
+    CHECK(lists->isFloating() == false);
+    CHECK(window.dockWidgetArea(lists) == Qt::RightDockWidgetArea);
+    CHECK(lists->geometry().top() >= properties->geometry().bottom());
+    // "Show in Materials" brings the lists forward when they were closed.
+    lists->hide();
+    Settle();
+    QToolButton* reveal = world->findChild<QToolButton*>(QStringLiteral("worldRevealMaterial"));
+    if (reveal != nullptr && reveal->isVisible() == true)
+    {
+        reveal->click();
+        Settle();
+        CHECK(lists->isHidden() == false);
+    }
 }

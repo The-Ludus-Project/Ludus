@@ -780,7 +780,7 @@ P2 (World-demo Worlds in the shared World viewport, ScenePreview deleted) and P3
 [hosted window channel](#hosted-window-channel), and P5, the RHI
 [hosted surface](#hosted-surface-channel), are implemented. P6a (source-owned
 frame reads) and P6b (`PlayViewportSource`, which presents a hosted game's frames
-in a `PreviewViewport` on macOS Metal) and P6c (Play saved World runs the game in
+in a `PreviewViewport` on macOS Metal) and P6c (Play This World runs the game in
 the World viewport, with input forwarding and Stop through the game's window) are
 implemented on macOS. P7 (the remembered In viewport / In separate window
 choice, and stated refusals that offer a separate window instead of switching

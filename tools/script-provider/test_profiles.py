@@ -151,12 +151,21 @@ message(STATUS "PROFILE=${{profile}}")
                    if windows_expectation(a, t, p)[0]}
         self.assertEqual(modeled, {('x86_64', 'msvc-19.44', 64)})
 
-    def test_unimplemented_engine_targets_fail_closed(self):
-        for system, architecture in (('Android', 'arm64'), ('iOS', 'arm64')):
-            with self.subTest(system=system):
-                result = self.gate(system, architecture)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn('requires an engine backend', result.stderr)
+    def test_mobile_device_qualification_profiles(self):
+        for system in ('iOS', 'Android'):
+            for architecture in ('arm64', 'aarch64'):
+                with self.subTest(system=system, architecture=architecture):
+                    result = self.gate(system, architecture)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn(f'PROFILE={system}-arm64', result.stdout)
+            for compiler, version, pointer in (('AppleClang', '23.1.3', 8), ('Clang', '22.1.0', 8),
+                                               ('Clang', '23.1.3', 4)):
+                with self.subTest(system=system, compiler=compiler, version=version, pointer=pointer):
+                    result = self.gate(system, 'arm64', compiler=compiler, version=version, pointer=pointer)
+                    self.assertNotEqual(result.returncode, 0)
+            result = self.gate(system, 'x86_64')
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('no admitted interpreter profile', ' '.join(result.stderr.split()))
 
     def test_unknown_profiles_and_compilers_fail_closed(self):
         cases = [('Linux', 'riscv64', 'Clang', '23.1.3', 8, False),

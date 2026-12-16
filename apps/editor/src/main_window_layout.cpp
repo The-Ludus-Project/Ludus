@@ -19,6 +19,7 @@
 #include "internal/error_list.h"
 #include "internal/item_selection.h"
 #include "internal/main_window.h"
+#include "internal/notice_banner.h"
 #include "internal/play_progress.h"
 #include "internal/project_explorer.h"
 #include "internal/project_rendering_settings.h"
@@ -31,6 +32,7 @@
 #include "internal/search_tool_window.h"
 #include "internal/settings_page.h"
 #include "internal/state_view.h"
+#include "internal/status_readiness.h"
 #include "internal/target_platforms.h"
 #include "internal/theme_fonts.h"
 #include "internal/timing_panel.h"
@@ -40,6 +42,8 @@
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/logging/category.hpp>
 #include <ludus/foundation/logging/log.hpp>
+
+#include <initializer_list>
 
 #include <QAbstractItemView>
 #include <QAction>
@@ -96,7 +100,9 @@ namespace ludus::editor
 namespace
 {
 // Version 6: the calm default (Project Explorer left, Properties right, diagnostics closed until needed);
-// older layouts reset. Version 5 added the render-graph Render Preview tool window.
+// older layouts reset. Version 5 added the render-graph Render Preview tool window. The viewport-first default
+// (project resources in the bottom group) kept version 7 on purpose: a layout saved by an earlier editor still
+// restores exactly as it was left, and only a new workspace or Reset Window Layout takes the new default.
 constexpr foundation::int32 LAYOUT_VERSION = 7;
 constexpr foundation::int32 PERCENT = 100;
 /// How long a World edit message stays in the status bar before the workspace status returns.
@@ -105,32 +111,31 @@ constexpr foundation::int32 WORLD_STATUS_MESSAGE_MILLISECONDS = 8000;
 constexpr foundation::int32 DEFAULT_WINDOW_PERCENT = 85;
 constexpr foundation::int32 MIN_WINDOW_WIDTH_PIXELS = 1100;
 constexpr foundation::int32 MIN_WINDOW_HEIGHT_PIXELS = 760;
-// Default tool-window extents leave documents about three fifths of the window: the outliner is the
-// narrower side, Properties the wider one.
-// The explorer grows with the window for longer document names; its minimum keeps a World document beside both
-// side tool windows usable when a window is made small after its layout was set.
-constexpr foundation::int32 EXPLORER_DOCK_PERCENT = 18;
-// From this window width the explorer opens a little wider (a MacBook Air's 1470 pixels gives it about 280), so more
-// of a long document name shows beside its icon and indent; what is still cut ends in an ellipsis and its tooltip
-// carries the whole name. A narrower window keeps the share above: the layout tests hold the documents to about
-// three fifths of the window there, and the World viewport to two fifths at 1470.
-constexpr foundation::int32 WIDE_WINDOW_PIXELS = 1400;
-constexpr foundation::int32 WIDE_EXPLORER_DOCK_PERCENT = 19;
-constexpr foundation::int32 MIN_EXPLORER_DOCK_PIXELS = 220;
-constexpr foundation::int32 MAX_EXPLORER_DOCK_PIXELS = 360;
-constexpr foundation::int32 PROPERTIES_DOCK_PERCENT = 20;
+// The default gives the documents (and so the World viewport) the width between the World's own hierarchy and
+// Properties: nothing docks on the left, Properties runs the full height on the right, and the project resources
+// (Project Explorer, Content, Render Preview) share a short bottom group under the documents with the diagnostics.
+constexpr foundation::int32 PROPERTIES_DOCK_PERCENT = 18;
 constexpr foundation::int32 MIN_PROPERTIES_DOCK_PIXELS = 260;
-constexpr foundation::int32 MAX_PROPERTIES_DOCK_PIXELS = 380;
-// The bottom group needs a tab bar, the Error List filters and header, and a few rows.
+constexpr foundation::int32 MAX_PROPERTIES_DOCK_PIXELS = 360;
+// A bottom group opened for diagnostics needs a tab bar, the Error List filters and header, and a few rows.
 constexpr foundation::int32 BOTTOM_DOCK_PERCENT = 27;
 constexpr foundation::int32 MIN_BOTTOM_DOCK_PIXELS = 160;
 constexpr foundation::int32 MAX_BOTTOM_DOCK_PIXELS = 300;
+// The default resources group is shorter: a tab bar, the explorer's search row and about six rows.
+constexpr foundation::int32 RESOURCES_DOCK_PERCENT = 19;
+constexpr foundation::int32 MIN_RESOURCES_DOCK_PIXELS = 150;
+constexpr foundation::int32 MAX_RESOURCES_DOCK_PIXELS = 240;
+// The World lists under Properties: the tab bar, a list of several rows and the tab's buttons.
+constexpr foundation::int32 WORLD_LISTS_DOCK_PERCENT = 32;
+// From this window height the default opens the resources group, because the viewport still keeps about half of the
+// window beside it (2560 x 1440: about 53%). A shorter window starts with the bottom group collapsed, so the viewport
+// keeps its height (1920 x 1080: about 57% instead of 45%); View > Bottom Panel (Ctrl+J), the status bar's panel
+// button or any View tool-window command opens it.
+constexpr foundation::int32 TALL_WINDOW_PIXELS = 1300;
 constexpr foundation::int32 PROPERTIES_HINT_MARGIN_PIXELS = design::SPACING_SMALL;
 constexpr foundation::int64 MAX_SETTINGS_BYTES = foundation::int64{64} * 1024;
 constexpr foundation::int32 MAX_STATE_BYTES = 32 * 1024;
-/// Width of the setup notice's progress bar, and how long its "ready" confirmation stays.
-constexpr foundation::int32 NOTICE_PROGRESS_WIDTH = 160;
-constexpr foundation::int32 NOTICE_PROGRESS_HEIGHT = design::SPACING_SMALL;
+/// How long the setup notice's "ready" confirmation stays.
 constexpr foundation::int32 NOTICE_READY_MILLISECONDS = 6000;
 /// Fewest characters of a build profile name the profile field keeps when the page is narrow.
 constexpr foundation::int32 MIN_PROFILE_CHARACTERS = 20;
@@ -168,60 +173,20 @@ protected:
 
 void MainWindow::BuildUi()
 {
-    mSetupNoticeOrNull = new QToolBar(QStringLiteral("Project setup needs attention"), this);
-    mSetupNoticeOrNull->setObjectName(QStringLiteral("projectSetupNotice"));
-    mSetupNoticeOrNull->setMovable(false);
-    mSetupNoticeOrNull->setFloatable(false);
-    QWidget* notice = new QWidget(mSetupNoticeOrNull);
-    notice->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     // One compact line that walks a repair through its states: what is wrong and one primary action
-    // (Repair project), then progress while it runs, then a short confirmation. The full explanation is the
-    // text's tooltip; the status bar keeps reporting setup state. Nothing here names an internal result code.
-    QHBoxLayout* noticeLayout = new QHBoxLayout(notice);
-    noticeLayout->setContentsMargins(0, 0, 0, 0);
-    noticeLayout->setSpacing(design::SPACING_SMALL);
-    mSetupNoticeIconOrNull = new QLabel(notice);
-    mSetupNoticeIconOrNull->setObjectName(QStringLiteral("projectSetupNoticeIcon"));
-    mSetupNoticeIconOrNull->setFixedSize(EDITOR_ICON_SIZE, EDITOR_ICON_SIZE);
-    noticeLayout->addWidget(mSetupNoticeIconOrNull);
-    mSetupNoticeTextOrNull = new QLabel(notice);
-    mSetupNoticeTextOrNull->setObjectName(QStringLiteral("projectSetupNoticeText"));
-    mSetupNoticeTextOrNull->setTextFormat(Qt::PlainText);
-    mSetupNoticeTextOrNull->setWordWrap(false);
-    QFont headlineFont = mSetupNoticeTextOrNull->font();
-    headlineFont.setBold(true);
-    mSetupNoticeTextOrNull->setFont(headlineFont);
-    mSetupNoticeTextOrNull->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Preferred);
-    noticeLayout->addWidget(mSetupNoticeTextOrNull);
-    mSetupNoticeDetailOrNull = new QLabel(notice);
-    mSetupNoticeDetailOrNull->setObjectName(QStringLiteral("projectSetupNoticeDetail"));
-    mSetupNoticeDetailOrNull->setTextFormat(Qt::PlainText);
-    mSetupNoticeDetailOrNull->setWordWrap(false);
-    mSetupNoticeDetailOrNull->setProperty("visualRole", QStringLiteral("secondary"));
-    mSetupNoticeDetailOrNull->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    noticeLayout->addWidget(mSetupNoticeDetailOrNull, 1);
-    mSetupNoticeProgressOrNull = new QProgressBar(notice);
-    mSetupNoticeProgressOrNull->setObjectName(QStringLiteral("projectSetupNoticeProgress"));
-    mSetupNoticeProgressOrNull->setTextVisible(false);
-    mSetupNoticeProgressOrNull->setFixedSize(NOTICE_PROGRESS_WIDTH, NOTICE_PROGRESS_HEIGHT);
-    mSetupNoticeProgressOrNull->hide();
-    noticeLayout->addWidget(mSetupNoticeProgressOrNull);
-    mSetupNoticeRepairOrNull = new QPushButton(QStringLiteral("Repair project"), notice);
-    mSetupNoticeRepairOrNull->setObjectName(QStringLiteral("projectSetupNoticeRepair"));
-    mSetupNoticeRepairOrNull->setProperty("visualRole", QStringLiteral("primary"));
-    noticeLayout->addWidget(mSetupNoticeRepairOrNull);
-    mSetupNoticeCheckOrNull = new QPushButton(QStringLiteral("Check again"), notice);
-    mSetupNoticeCheckOrNull->setObjectName(QStringLiteral("projectSetupNoticeCheck"));
-    noticeLayout->addWidget(mSetupNoticeCheckOrNull);
-    mSetupNoticeDismissOrNull = new QToolButton(notice);
-    QToolButton* dismiss = mSetupNoticeDismissOrNull;
-    dismiss->setObjectName(QStringLiteral("projectSetupNoticeDismiss"));
-    dismiss->setText(QStringLiteral("✕"));
-    dismiss->setAutoRaise(true);
-    dismiss->setAccessibleName(QStringLiteral("Dismiss setup notice"));
-    dismiss->setToolTip(QStringLiteral("Hide this notice until the setup problem changes. Project > Repair Project "
-                                       "Setup… stays available."));
-    noticeLayout->addWidget(dismiss);
+    // (Repair project), then progress while it runs, then a short confirmation. The technical explanation sits
+    // behind Details; the status bar's readiness item keeps reporting setup state. Nothing here names an internal
+    // result code.
+    mSetupNoticeOrNull =
+        new NoticeBanner(QStringLiteral("projectSetupNotice"), QStringLiteral("Project setup needs attention"), this);
+    mSetupNoticeRepairOrNull =
+        mSetupNoticeOrNull->AddAction(QStringLiteral("projectSetupNoticeRepair"), QStringLiteral("Repair project"));
+    mSetupNoticeCheckOrNull =
+        mSetupNoticeOrNull->AddAction(QStringLiteral("projectSetupNoticeCheck"), QStringLiteral("Check again"));
+    QToolButton* dismiss = mSetupNoticeOrNull->GetDismiss();
+    dismiss->setToolTip(QStringLiteral("Hide this notice until the setup problem changes. The status bar keeps "
+                                       "showing the setup state, and Project > Repair Project Setup… stays "
+                                       "available."));
     mSetupReadyTimerOrNull = new QTimer(this);
     mSetupReadyTimerOrNull->setSingleShot(true);
     mSetupReadyTimerOrNull->setInterval(NOTICE_READY_MILLISECONDS);
@@ -229,7 +194,6 @@ void MainWindow::BuildUi()
         mSetupNoticeStage = SetupNoticeStage::Hidden;
         RenderStatus();
     });
-    mSetupNoticeOrNull->addWidget(notice);
     addToolBar(mSetupNoticeOrNull);
     addToolBarBreak();
     mSetupNoticeOrNull->hide();
@@ -671,6 +635,14 @@ void MainWindow::BuildUi()
     // The inspector wraps and stacks its rows down to this width; narrower, it would have to clip them.
     mProperties->setMinimumWidth(WORLD_PROPERTIES_MINIMUM_WIDTH);
     mPropertiesDock->setWidget(mProperties);
+    // The World's Lights, Materials and Environment tabs leave the entity hierarchy column, which they shared with the
+    // entity list, for a tool window of their own under Properties, so the hierarchy keeps the whole column.
+    mWorldListsDock->setObjectName(QStringLiteral("worldListsDock"));
+    mWorldListsDock->setWindowIcon(GetEditorIcon(EditorIcon::Lighting));
+    QWidget* worldLists = World_->TakeWorldLists(mWorldListsDock);
+    worldLists->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
+    mWorldListsDock->setWidget(worldLists);
+    connect(World_, &WorldWorkspace::WorldListsRequested, this, &MainWindow::showWorldLists);
     // The render-graph preview shows the World viewport through the open graph.
     mRenderPreviewDock->setObjectName(QStringLiteral("renderPreviewDock"));
     mRenderPreviewDock->setWindowIcon(GetEditorIcon(EditorIcon::RenderGraph));
@@ -874,6 +846,19 @@ void MainWindow::BuildUi()
     StatusLabel_->setObjectName(QStringLiteral("workspaceStatus"));
     StatusLabel_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     statusBar()->addWidget(StatusLabel_, 1);
+    // The collapsed bottom panel stays one click away: this button shows or hides the Project Explorer, Content and
+    // diagnostics group under the documents, like View > Bottom Panel (Ctrl+J), and is checked while it is open.
+    mBottomPanelAction->setIcon(GetEditorIcon(EditorIcon::Folder));
+    QToolButton* bottomPanelButton = new QToolButton(statusBar());
+    bottomPanelButton->setObjectName(QStringLiteral("bottomPanelToggle"));
+    bottomPanelButton->setDefaultAction(mBottomPanelAction);
+    bottomPanelButton->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    bottomPanelButton->setIconSize(QSize(EDITOR_ICON_SIZE, EDITOR_ICON_SIZE));
+    bottomPanelButton->setAutoRaise(true);
+    bottomPanelButton->setAccessibleName(QStringLiteral("Bottom panel"));
+    // Takes the status bar's height rather than adding its own button margins to it.
+    bottomPanelButton->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Ignored);
+    statusBar()->addPermanentWidget(bottomPanelButton);
     // The code editor's status items sit left of the activity bar, shown only
     // while a code view has a tab active (architecture, "Status bar").
     mCodeStatusBarOrNull = new CodeStatusBar(this);
@@ -918,6 +903,12 @@ void MainWindow::BuildUi()
         host->SetProfileLineEnding(ending == QStringLiteral("crlf") ? CodeLineEnding::CrLf : CodeLineEnding::Lf);
         mCodeStatusBarOrNull->Refresh();
     });
+    // Project readiness sits apart from the activity line: "Ready" says the Editor is idle, this says whether the
+    // project can build and run, and selecting it opens the repair guidance.
+    mReadinessOrNull = new StatusReadinessIndicator(this);
+    mReadinessOrNull->hide();
+    statusBar()->addPermanentWidget(mReadinessOrNull);
+    connect(mReadinessOrNull, &QToolButton::clicked, this, &MainWindow::showSetupGuidance);
     // Right side: the running job and the problem counts, which open the Error List.
     mActivityBarOrNull = new StatusActivityBar(this);
     statusBar()->addPermanentWidget(mActivityBarOrNull);
@@ -1254,37 +1245,54 @@ void MainWindow::chooseKeymapOnFirstUse()
 
 void MainWindow::arrangeDefaultDocks()
 {
-    // Calm default: the documents get the window. Left: Project Explorer (with Content and Render
-    // Preview). Right: Properties (with Live Inspector), so a node's properties stay visible beside
-    // its preview. Bottom, under the documents: Error List with Output, Timing and Profiling; that
-    // group starts closed and opens when there is something to show (see applyDefaultDockSizes).
+    // Viewport-first default: the documents get the window. Right: Properties (with Live Inspector and History),
+    // running the full height. Bottom, under the documents: the project resources (Project Explorer, Content and
+    // Render Preview) in one tab group, which the diagnostics (Error List, Search, References, Used By, Target Code,
+    // Output, Timing and Profiling) join when they have something to show (see applyDefaultDockSizes). Nothing docks
+    // on the left, where the World document keeps its own entity hierarchy.
     const QList<QDockWidget*> docks = getToolWindows();
     for (QDockWidget* dock : docks)
     {
         dock->setFloating(false);
         removeDockWidget(dock);
     }
-    addDockWidget(Qt::LeftDockWidgetArea, mProjectExplorerDock);
-    tabifyDockWidget(mProjectExplorerDock, mContentDock);
-    tabifyDockWidget(mProjectExplorerDock, mRenderPreviewDock);
     addDockWidget(Qt::RightDockWidgetArea, mPropertiesDock);
     tabifyDockWidget(mPropertiesDock, InspectorDock_);
     tabifyDockWidget(mPropertiesDock, mHistoryDockOrNull);
-    addDockWidget(Qt::BottomDockWidgetArea, mErrorListDock);
-    tabifyDockWidget(mErrorListDock, mSearchDockOrNull);
-    tabifyDockWidget(mErrorListDock, mReferencesDockOrNull);
-    tabifyDockWidget(mErrorListDock, mShaderUsagesDockOrNull);
-    tabifyDockWidget(mErrorListDock, mShaderTargetDockOrNull);
-    tabifyDockWidget(mErrorListDock, OutputDock_);
-    tabifyDockWidget(mErrorListDock, TimingDock_);
-    tabifyDockWidget(mErrorListDock, mProfilingDock);
+    // splitDockWidget tabs the lists onto a Properties group that already has tabs, so add them under the right area.
+    addDockWidget(Qt::RightDockWidgetArea, mWorldListsDock, Qt::Vertical);
+    addDockWidget(Qt::BottomDockWidgetArea, mProjectExplorerDock);
+    for (QDockWidget* dock : getBottomToolWindows())
+    {
+        if (dock != nullptr && dock != mProjectExplorerDock)
+        {
+            tabifyDockWidget(mProjectExplorerDock, dock);
+        }
+    }
     for (QDockWidget* dock : docks)
     {
         dock->show();
     }
     mProjectExplorerDock->raise();
     mPropertiesDock->raise();
-    mErrorListDock->raise();
+}
+
+QList<QDockWidget*> MainWindow::getBottomToolWindows() const
+{
+    const QList<QDockWidget*> docks{
+        mProjectExplorerDock,
+        mContentDock,
+        mRenderPreviewDock,
+        mErrorListDock,
+        mSearchDockOrNull,
+        mReferencesDockOrNull,
+        mShaderUsagesDockOrNull,
+        mShaderTargetDockOrNull,
+        OutputDock_,
+        TimingDock_,
+        mProfilingDock,
+    };
+    return docks;
 }
 
 QList<QDockWidget*> MainWindow::getToolWindows() const
@@ -1295,6 +1303,7 @@ QList<QDockWidget*> MainWindow::getToolWindows() const
         mRenderPreviewDock,
         mPropertiesDock,
         InspectorDock_,
+        mWorldListsDock,
         mHistoryDockOrNull,
         mErrorListDock,
         mSearchDockOrNull,
@@ -1344,6 +1353,7 @@ void MainWindow::setViewportFocused(bool isFocused)
     {
         return;
     }
+    World_->SetViewportFocused(isFocused);
     if (isFocused == true)
     {
         // Captured before anything is hidden, so leaving restores docks, tabs, sizes and toolbars.
@@ -1354,8 +1364,11 @@ void MainWindow::setViewportFocused(bool isFocused)
         {
             dock->hide();
         }
-        for (QToolBar* toolbar :
-             {mStandardToolbar, GameToolbar_, mRenderGraphToolbar, mSessionToolbar, mSetupNoticeOrNull})
+        for (QToolBar* toolbar : std::initializer_list<QToolBar*>{mStandardToolbar,
+                                                                  GameToolbar_,
+                                                                  mRenderGraphToolbar,
+                                                                  mSessionToolbar,
+                                                                  mSetupNoticeOrNull})
         {
             toolbar->hide();
         }
@@ -1408,15 +1421,16 @@ foundation::int32 MainWindow::getDefaultBottomDockHeight() const
     return qBound(MIN_BOTTOM_DOCK_PIXELS, height() * BOTTOM_DOCK_PERCENT / PERCENT, MAX_BOTTOM_DOCK_PIXELS);
 }
 
+foundation::int32 MainWindow::getDefaultResourcesDockHeight() const
+{
+    return qBound(MIN_RESOURCES_DOCK_PIXELS, height() * RESOURCES_DOCK_PERCENT / PERCENT, MAX_RESOURCES_DOCK_PIXELS);
+}
+
 void MainWindow::applyDefaultDockSizes()
 {
-    const foundation::int32 explorerPercent =
-        width() >= WIDE_WINDOW_PIXELS ? WIDE_EXPLORER_DOCK_PERCENT : EXPLORER_DOCK_PERCENT;
-    const foundation::int32 explorer =
-        qBound(MIN_EXPLORER_DOCK_PIXELS, width() * explorerPercent / PERCENT, MAX_EXPLORER_DOCK_PIXELS);
     const foundation::int32 properties =
         qBound(MIN_PROPERTIES_DOCK_PIXELS, width() * PROPERTIES_DOCK_PERCENT / PERCENT, MAX_PROPERTIES_DOCK_PIXELS);
-    // The diagnostics group is closed until it has something to show: new errors or warnings reveal the
+    // The diagnostics are closed until they have something to show: new errors or warnings reveal the
     // Error List, a build reveals Output, a play session reveals Timing, Find in Files reveals Search,
     // Find References reveals References, Used By reveals Used By and Target Code reveals Target Code.
     for (QDockWidget* dock : {mErrorListDock,
@@ -1434,14 +1448,125 @@ void MainWindow::applyDefaultDockSizes()
             dock->hide();
         }
     }
+    // Only a tall window starts with the resources open; a shorter one keeps the viewport's height.
+    const bool isShortWindow = height() < TALL_WINDOW_PIXELS;
+    for (QDockWidget* dock : {mProjectExplorerDock, mContentDock, mRenderPreviewDock})
+    {
+        dock->setHidden(isShortWindow);
+    }
+    mProjectExplorerDock->raise();
+    mHiddenBottomToolWindows.clear();
     if (mErrorList->GetCount(ErrorListSeverity::Error) != 0 || mErrorList->GetCount(ErrorListSeverity::Warning) != 0)
     {
         openToolWindow(mErrorListDock);
     }
-    resizeDocks({mProjectExplorerDock, mPropertiesDock}, {explorer, properties}, Qt::Horizontal);
+    else if (isShortWindow == false)
+    {
+        resizeDocks({mProjectExplorerDock}, {getDefaultResourcesDockHeight()}, Qt::Vertical);
+    }
+    resizeDocks({mPropertiesDock}, {properties}, Qt::Horizontal);
+    // The World lists take about a third of the right column's height under Properties.
+    resizeDocks(
+        {mPropertiesDock, mWorldListsDock},
+        {height() - height() * WORLD_LISTS_DOCK_PERCENT / PERCENT, height() * WORLD_LISTS_DOCK_PERCENT / PERCENT},
+        Qt::Vertical);
     // resizeDocks only records the sizes and posts a layout request; apply them now, so the default arrangement
     // is the one shown and saved rather than appearing an event-loop pass later.
     layout()->activate();
+    syncBottomPanelAction();
+}
+
+bool MainWindow::isBottomPanelVisible() const
+{
+    for (QDockWidget* dock : getToolWindows())
+    {
+        if (dock != nullptr && dock->isHidden() == false && dock->isFloating() == false &&
+            dockWidgetArea(dock) == Qt::BottomDockWidgetArea)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+void MainWindow::setBottomPanelVisible(bool isVisible)
+{
+    if (isVisible == false)
+    {
+        // Remember what was open and which tab was in front, so showing the panel again brings back the same tabs.
+        mHiddenBottomToolWindows.clear();
+        QDockWidget* frontOrNull = nullptr;
+        for (QDockWidget* dock : getToolWindows())
+        {
+            if (dock != nullptr && dock->isHidden() == false && dock->isFloating() == false &&
+                dockWidgetArea(dock) == Qt::BottomDockWidgetArea)
+            {
+                mHiddenBottomToolWindows.append(dock);
+                if (dock->visibleRegion().isEmpty() == false)
+                {
+                    frontOrNull = dock;
+                }
+            }
+        }
+        if (frontOrNull != nullptr)
+        {
+            mHiddenBottomToolWindows.removeOne(frontOrNull);
+            mHiddenBottomToolWindows.append(frontOrNull);
+        }
+        const QList<QDockWidget*> hidden = mHiddenBottomToolWindows;
+        for (QDockWidget* dock : hidden)
+        {
+            dock->hide();
+        }
+        syncBottomPanelAction();
+        return;
+    }
+    QList<QDockWidget*> docks;
+    const QList<QDockWidget*> hidden = mHiddenBottomToolWindows;
+    for (QDockWidget* dock : hidden)
+    {
+        if (dock->isFloating() == false && dockWidgetArea(dock) == Qt::BottomDockWidgetArea)
+        {
+            docks.append(dock);
+        }
+    }
+    if (docks.isEmpty() == true)
+    {
+        // Nothing was hidden by this command: open the project resources docked at the bottom, in front of the rest.
+        for (QDockWidget* dock : {mRenderPreviewDock, mContentDock, mProjectExplorerDock})
+        {
+            if (dock->isFloating() == false && dockWidgetArea(dock) == Qt::BottomDockWidgetArea)
+            {
+                docks.append(dock);
+            }
+        }
+    }
+    mHiddenBottomToolWindows.clear();
+    if (docks.isEmpty() == true)
+    {
+        statusBar()->showMessage(QStringLiteral("No tool window is docked at the bottom. Use View to open one."));
+        syncBottomPanelAction();
+        return;
+    }
+    for (QDockWidget* dock : docks)
+    {
+        dock->show();
+    }
+    // The last one was in front when the panel was hidden.
+    docks.last()->raise();
+    resizeDocks({docks.last()}, {getDefaultResourcesDockHeight()}, Qt::Vertical);
+    syncBottomPanelAction();
+}
+
+void MainWindow::syncBottomPanelAction()
+{
+    const QSignalBlocker blocker(mBottomPanelAction);
+    mBottomPanelAction->setChecked(isBottomPanelVisible());
+}
+
+void MainWindow::showWorldLists()
+{
+    showToolWindow(mWorldListsDock);
 }
 
 void MainWindow::ResetWorkspaceLayout()
@@ -1535,6 +1660,7 @@ void MainWindow::buildWindowMenu(QMenu* menu)
                               mContentDock,
                               mRenderPreviewDock,
                               InspectorDock_,
+                              mWorldListsDock,
                               mHistoryDockOrNull,
                               TimingDock_,
                               mProfilingDock})

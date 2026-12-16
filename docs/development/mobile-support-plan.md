@@ -681,8 +681,9 @@ The two hosts share the following runtime contracts.
   unknown profile rejects the scene. The display link and GameActivity loop
   advance the route after input reduction with the session's fixed ticks.
   Resume establishes a fresh clock baseline. The sample requires no network,
-  physics solver or script VM. Mobile Luau admission remains disabled in
-  `config/behavior_profiles.json` pending interpreter qualification.
+  physics solver or script VM. `config/behavior_profiles.json` admits mobile
+  Luau, and mobile SDKs configured with Behavior ship the provider
+  ([S6 mobile qualification](../architecture/behavior-s6.md#mobile-device-qualification)).
 - A startup job validates the packaged English literal catalog and binds every
   instruction before `route-ready`. The owner waits for completion before
   publishing the bindings. UIKit and Android display the current instruction
@@ -1298,7 +1299,7 @@ Device/tool versions and logs belong in evidence, not speculative completion dat
 | M3 | In progress · [playable fixture](#m3-make-the-same-game-playable) | Physical qualification pending | Physical qualification pending | Physical qualification pending |
 | M4 | [Packaged runtime](#run-the-packaged-runtime) in progress | Physical qualification pending | Startup observed, interruption and route checks pending | Physical qualification pending |
 | M5 | [SDK and Release checks](#reproduce-the-release-checks) | Sustained route measured | Two drawable sizes measured | Polling missed the bound, [display pacing comparison](https://github.com/The-Ludus-Project/Ludus/issues/1234) |
-| M6 | [Signed packages and symbols](#stage-signed-releases-m6), store decisions pending | Pending | Development-signed Release upgrade, uninstall and clean install passed | Physical rehearsal pending, API 36 emulator passed |
+| M6 | In progress · [Signed packages and symbols](#stage-signed-releases-m6), [implementation](https://github.com/The-Ludus-Project/Ludus/pull/3628), store decisions pending | [Development-signed Release](https://github.com/The-Ludus-Project/Ludus/issues/1235#issuecomment-7782221201) upgrade with an existing save, uninstall and clean install passed | [Development-signed Release](https://github.com/The-Ludus-Project/Ludus/issues/1235#issuecomment-7759627010) upgrade, uninstall and clean install passed | [Physical signer rejection, upgrade and save preservation](https://github.com/The-Ludus-Project/Ludus/issues/1235#issuecomment-7780727694) passed, API 36 emulator passed |
 
 The [M5 physical runs](https://github.com/The-Ludus-Project/Ludus/pull/3594)
 cover the static route on these specific OS and device combinations. The
@@ -1367,7 +1368,7 @@ record format. `reuse candidate` still requires target compilation and testing.
 | Text/localization/UI | Shared with both tracks | unreviewed | unreviewed | Scale/insets and target dependencies, M3/M4 |
 | Content/resources | Shared | unreviewed | unreviewed | Cook/load closure and pressure handling, M3/M4 |
 | Runtime/game host | Shared with both tracks | needs port | needs port | Static host/deployment path, M1/M3 |
-| Behavior/scripting | Shared | needs port | needs port | Interpreter conformance/profile admission, M4/M5 |
+| Behavior/scripting | Shared | SDK, player and sanitizers on device | SDK, player and sanitizers on device | Qualified in [S6](../architecture/behavior-s6.md#mobile-device-qualification) |
 | Gameplay/physics | Shared | unreviewed | unreviewed | Scoped fixtures and resume ticks, M4 |
 | Audio | Both platform tracks | unreviewed | unreviewed | Existing dependency/session/route probes, M4 |
 | Networking | Shared with both tracks | unreviewed | unreviewed | Define required sample scope, reconnect tests, M4 |

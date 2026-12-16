@@ -27,7 +27,7 @@ def validate_profile(profile, channel):
     return grants
 
 
-def sign(source, destination, profile_path, use_profile_identifier, *, channel="development"):
+def sign(source, destination, profile_path, use_profile_identifier, *, channel="development", libraries=()):
     if destination.exists() or not source.is_dir() or source.suffix != ".app" or destination.suffix != ".app":
         raise ValueError("Supply a built .app and a new .app destination.")
     profile = decode_profile(Host(), profile_path)
@@ -55,6 +55,12 @@ def sign(source, destination, profile_path, use_profile_identifier, *, channel="
         shutil.copytree(source, bundle)
         (bundle / "Info.plist").write_bytes(plistlib.dumps(info))
         shutil.copyfile(profile_path, bundle / "embedded.mobileprovision")
+        # Runtime libraries the executable loads through @executable_path, such as
+        # a sanitizer runtime; each is signed before the bundle seals it.
+        for library in libraries:
+            embedded = bundle / Path(library).name
+            shutil.copyfile(library, embedded)
+            subprocess.run(["codesign", "--force", "--sign", identity, str(embedded)], check=True)
         entitlement_file = Path(scratch) / "entitlements.plist"
         entitlement_file.write_bytes(plistlib.dumps(entitlements))
         subprocess.run(["codesign", "--force", "--sign", identity, "--entitlements", str(entitlement_file),
