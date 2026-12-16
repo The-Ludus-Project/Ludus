@@ -147,6 +147,14 @@ enum class EnvironmentFieldUnits : uint8
     MetresPerSecond,
 };
 
+/// @brief Physical units in which a channel's samples are produced.
+///
+/// The same table fills EnvironmentFieldDescriptor::Units, so a recipe can check an authored unit against a channel
+/// before any field set is built.
+/// @param channel A declared channel.
+/// @return The channel's units; Metres for a value outside the enumeration.
+[[nodiscard]] EnvironmentFieldUnits GetEnvironmentFieldChannelUnits(EnvironmentFieldChannel channel) noexcept;
+
 /// @brief Coordinate space and axis orientation of a sampled field.
 enum class EnvironmentFieldSpace : uint8
 {

@@ -1295,6 +1295,12 @@ if(NOT EMSCRIPTEN)
     ludus_apply_project_defaults(ludus_editor_problem_report)
     list(APPEND editor_application_objects ludus_editor_problem_report)
 endif()
+# Tools > Biome Definitions: EG1 biome sources checked, repaired and saved by Ludus::ProceduralBiome.
+if(NOT EMSCRIPTEN)
+    ludus_editor_add_objects(ludus_editor_biome src/internal/biome_workflow.h src/biome_workflow.cpp)
+    target_link_libraries(ludus_editor_biome PUBLIC Qt6::Widgets Ludus::ProceduralBiome Ludus::FoundationContainers)
+    list(APPEND editor_application_objects ludus_editor_biome)
+endif()
 
 qt_add_executable(ludus_editor main.cpp src/main_window.cpp)
 # This opt-in reference viewer is private to native qualification builds.
@@ -1592,6 +1598,18 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         add_test(NAME ludus_editor_cooked_content_recovery_tests COMMAND ludus_editor_cooked_content_recovery_tests)
         set_tests_properties(ludus_editor_cooked_content_recovery_tests PROPERTIES
             LABELS "unit;editor;native" TIMEOUT 20 ENVIRONMENT "${editor_test_environment}")
+    endif()
+    if(TARGET ludus_editor_biome)
+        add_executable(ludus_editor_biome_tests tests/biome_workflow_tests.cpp)
+        target_include_directories(ludus_editor_biome_tests PRIVATE src)
+        target_compile_definitions(ludus_editor_biome_tests PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII
+            LUDUS_BIOME_FIXTURES_DIR="${PROJECT_SOURCE_DIR}/modules/content/procedural/biome/tests/data")
+        target_link_libraries(ludus_editor_biome_tests PRIVATE ludus_editor_biome ludus_editor_test_main Qt6::Test)
+        ludus_apply_project_defaults(ludus_editor_biome_tests)
+        ludus_enable_test_exceptions(ludus_editor_biome_tests)
+        add_test(NAME ludus_editor_biome_tests COMMAND ludus_editor_biome_tests)
+        set_tests_properties(ludus_editor_biome_tests PROPERTIES LABELS "unit;editor" TIMEOUT 60
+            ENVIRONMENT "${editor_test_environment}")
     endif()
     add_executable(ludus_project_explorer_tests tests/project_explorer_tests.cpp)
     set_target_properties(ludus_project_explorer_tests PROPERTIES AUTOMOC ON)

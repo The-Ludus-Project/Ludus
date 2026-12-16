@@ -2228,6 +2228,11 @@ struct EnvironmentFieldSetAccess final
     }
 };
 
+EnvironmentFieldUnits GetEnvironmentFieldChannelUnits(EnvironmentFieldChannel channel) noexcept
+{
+    return GetChannelUnits(channel);
+}
+
 std::string_view GetEnvironmentFieldChannelName(EnvironmentFieldChannel channel) noexcept
 {
     switch (channel)
