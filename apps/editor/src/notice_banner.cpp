@@ -8,6 +8,7 @@
 #include <QFont>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QPaintEvent>
 #include <QPainter>
 #include <QProgressBar>
 #include <QPushButton>
@@ -285,6 +286,17 @@ void NoticeBanner::changeEvent(QEvent* event)
     {
         applySeverity();
     }
+}
+
+void NoticeBanner::paintEvent(QPaintEvent* event)
+{
+    // The editor style paints every toolbar in the workspace colour, so the severity's surface is painted here, over
+    // it, leaving the toolbar's bottom rule.
+    QToolBar::paintEvent(event);
+    QPainter painter(this);
+    QRect surface = rect();
+    surface.setHeight(surface.height() - 1);
+    painter.fillRect(surface, GetNoticeColours(mSeverity).Surface);
 }
 
 void NoticeBanner::applySeverity()

@@ -18,6 +18,7 @@
 
 class QHBoxLayout;
 class QLabel;
+class QPaintEvent;
 class QProgressBar;
 class QPushButton;
 class QToolButton;
@@ -112,6 +113,7 @@ public:
 
 protected:
     void changeEvent(QEvent* event) override;
+    void paintEvent(QPaintEvent* event) override;
 
 private:
     void applySeverity();
