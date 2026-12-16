@@ -1172,6 +1172,7 @@ TEST_CASE("The Play notice stays a compact strip and never pushes the docks, at 
     // The notice may never take more than this share of the window's height.
     constexpr int MAXIMUM_HEIGHT_PERCENT = 25;
     constexpr int PERCENT = 100;
+    constexpr int NOTICE_SETTLE_MILLISECONDS = 1000;
     const QString longNote = QStringLiteral("Engine Raster leaves out ray-traced lighting, refraction and volumes. "
                                             "Use Raster for Play to see the World as the game draws it.");
     struct Size
@@ -1225,6 +1226,11 @@ TEST_CASE("The Play notice stays a compact strip and never pushes the docks, at 
                 notice->SetNote(hasNote == true ? longNote : QString());
                 QApplication::processEvents();
                 QApplication::processEvents();
+                // The wrapped labels reach their final height through a few posted layout requests (toolbar, then
+                // window); how many passes that takes depends on which tool windows are open, so wait for it.
+                static_cast<void>(
+                    QTest::qWaitFor([notice]() { return notice->height() == notice->sizeHint().height(); },
+                                    NOTICE_SETTLE_MILLISECONDS));
                 INFO("window " << size.Width << "x" << size.Height << ", stage " << int(stage) << ", note " << hasNote
                                << ", notice " << notice->width() << "x" << notice->height() << ", world "
                                << world->width() << "x" << world->height());

@@ -11039,10 +11039,15 @@ TEST_CASE("The World viewport takes the document's extra width while the hierarc
     constexpr ludus::foundation::int32 WIDTH_TOLERANCE = 8;
     QTemporaryDir directory;
     const auto path = Fixture(directory);
+    // Declared first so it outlives the World that lends it the inspector.
+    QWidget propertiesHost;
     QWidget host;
     WorldWorkspace* view = new WorldWorkspace(&host);
     view->SetProject(directory.path(), 1);
     REQUIRE(view->Open(path) == true);
+    // As in the shell, the inspector lives in the Properties tool window rather than beside the viewport.
+    QWidget* properties = view->TakePropertiesPanel(&propertiesHost);
+    REQUIRE(properties != nullptr);
     ApplyWorkspaceStyle(view);
     host.show();
     QWidget* hierarchyOrNull = view->findChild<QWidget*>(QStringLiteral("worldHierarchy"));
