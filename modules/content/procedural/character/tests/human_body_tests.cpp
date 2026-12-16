@@ -1,5 +1,7 @@
 #include <ludus/content/procedural/character/human_body.h>
 
+#include "human_test_support.h"
+
 #include <ludus/content/content.h>
 #include <ludus/content/procedural/core/generation_cache.h>
 #include <ludus/foundation/containers/array.hpp>
@@ -14,6 +16,7 @@
 namespace
 {
 using namespace ludus::content::procedural;
+using namespace ludus::content::procedural::human_test;
 using ludus::content::Bytes;
 using ludus::content::ReadFile;
 using ludus::content::Status;
@@ -27,11 +30,6 @@ constexpr usize TRACE_CAPACITY = 8;
 /// Targets store offsets to the micrometre; stored and analytic shapes differ by at most about 1.1e-6 m.
 constexpr float64 STORED_OFFSET_METRES = 5e-6;
 constexpr usize MEASUREMENT_COUNT = 13;
-constexpr usize HEX_DIGITS = 16;
-constexpr usize HEX_BITS = 4;
-constexpr std::string_view HEX = "0123456789abcdef";
-constexpr std::string_view NEUTRAL_POSITIONS = "242b75c27a13052d726323443205b6e642c2b8606f8426da191cea3df0f6d1d1";
-constexpr std::string_view NEUTRAL_TRIANGLES = "7bb82c27a63f39ba1672f3c0a0150767627862f8f6d379613043700b39cbd813";
 
 using Measurements = StaticArray<float64, MEASUREMENT_COUNT>;
 
@@ -96,65 +94,6 @@ constexpr Measurements HELD_OUT{{1.923409091,
 
 /// Uniform scale of the stature target at full weight: 0.2 m on a 1.76 m neutral stature.
 constexpr float64 STATURE_SCALE = 0.2 / 1.76;
-
-std::string_view View(const Bytes& bytes)
-{
-    return bytes.String();
-}
-
-ludus::foundation::BorrowedView<const uint8> Borrow(std::string_view text)
-{
-    return {reinterpret_cast<const uint8*>(text.data()), text.size()};
-}
-
-GenerationDigest ParseDigest(std::string_view hex)
-{
-    GenerationDigest digest;
-    REQUIRE(hex.size() == GENERATION_DIGEST_BYTES * 2);
-    for (usize i = 0; i < GENERATION_DIGEST_BYTES; ++i)
-    {
-        digest.Data[i] = static_cast<uint8>((HEX.find(hex[i * 2]) << HEX_BITS) | HEX.find(hex[(i * 2) + 1]));
-    }
-    return digest;
-}
-
-void FormatDigest(const GenerationDigest& digest, Bytes& outText)
-{
-    REQUIRE(outText.Resize(GENERATION_DIGEST_BYTES * 2));
-    for (usize i = 0; i < GENERATION_DIGEST_BYTES; ++i)
-    {
-        outText.Data()[i * 2] = static_cast<uint8>(HEX[digest.Data[i] / HEX_DIGITS]);
-        outText.Data()[(i * 2) + 1] = static_cast<uint8>(HEX[digest.Data[i] % HEX_DIGITS]);
-    }
-}
-
-Bytes Replace(std::string_view source, std::string_view before, std::string_view after)
-{
-    const usize offset = source.find(before);
-    REQUIRE(offset != std::string_view::npos);
-    Bytes result;
-    REQUIRE(result.Resize(source.size() - before.size() + after.size()));
-    usize index = 0;
-    for (std::string_view part : {source.substr(0, offset), after, source.substr(offset + before.size())})
-    {
-        for (char character : part)
-        {
-            result.Data()[index++] = static_cast<uint8>(character);
-        }
-    }
-    return result;
-}
-
-Bytes Copy(std::string_view text)
-{
-    Bytes result;
-    REQUIRE(result.Resize(text.size()));
-    for (usize i = 0; i < text.size(); ++i)
-    {
-        result.Data()[i] = static_cast<uint8>(text[i]);
-    }
-    return result;
-}
 
 Measurements ToArray(const HumanBodyMeasurements& m)
 {
@@ -611,13 +550,6 @@ constexpr std::string_view SLIDE_BODY = R"({"schema":1,"body":"triangle/slide","
   "girths":{"chest":[0,1,2],"waist":[0,1,2],"hip":[0,1,2]},
   "tolerances":{"maximumOffsetMetres":3,"minimumAreaRatio":0.2,"maximumAreaRatio":2,"minimumNormalAlignment":0.5,
     "maximumSeamStretch":1,"maximumGuideDriftMetres":5,"minimumBoneMetres":0,"measurementMetres":0.0001}})";
-
-Bytes FormatSha(ludus::foundation::BorrowedView<const uint8> bytes)
-{
-    Bytes text;
-    FormatDigest(ComputeGenerationDigest(bytes), text);
-    return text;
-}
 
 TEST_CASE("A shape that creates a new self-intersection is rejected at its first contact")
 {

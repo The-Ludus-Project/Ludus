@@ -1,6 +1,6 @@
 # Human character generation
 
-**H0 and H1 implemented, H2–H8 proposed.** Start with one full-body human family. An artist should
+**H0, H1 and H2 implemented, H3–H8 proposed.** Start with one full-body human family. An artist should
 be able to change a person's proportions, keep the same face, try an outfit
 and see that person walk in a packaged game. The first deliverable is smaller.
 It lets a content author inspect a neutral body and verify its measurements
@@ -15,7 +15,7 @@ the result. The [delivery plan](#delivery-plan) tracks implementation.
 
 | Surface | Available evidence | Next decision |
 | --- | --- | --- |
-| Engine | The [P1 executor](procedural-content-generation.md#p1-staged-scatter-generation) validates stage inputs, caches products and rejects stale candidates. [Animation A0](skeletal-animation.md#a0-skeleton-and-pose-foundation) checks skeletons and mesh bindings. | [Inspect the neutral adult](#inspect-the-neutral-adult) with the H0 cook and [shape a body](#shape-a-body) with H1. Facial identity, surfaces and skinning remain to be built. |
+| Engine | The [P1 executor](procedural-content-generation.md#p1-staged-scatter-generation) validates stage inputs, caches products and rejects stale candidates. [Animation A0](skeletal-animation.md#a0-skeleton-and-pose-foundation) checks skeletons and mesh bindings. | [Inspect the neutral adult](#inspect-the-neutral-adult) with the H0 cook and [shape a body](#shape-a-body) with H1 and [shape a face](#shape-a-face) with H2. Combined body and face cooks, surfaces and skinning remain to be built. |
 | Editor | The [MakeHuman portrait](scene-source-format.md#makehuman-head) has editable skin, hair and eye slots. Its source attribution in `tests/scenes/characters/makehuman-head/art/LICENSE.txt` records the crop and omitted rig. | Keep it as a material comparison. Use the separate H0 fixture for proportions. |
 | Game | `tests/sdk_consumer/animation.cpp` prepares a skeleton and samples a clip through the installed API. | Load a generated character in a clean native game and compare it in motion with World and Play. [Animation A5](https://github.com/The-Ludus-Project/Ludus/issues/1181) owns skinned presentation. |
 
@@ -363,6 +363,154 @@ matched cameras. Apply a blink and a jaw opening as test poses. Measure lid
 contact, lip gaps, globe penetration and neck continuity. On returning to
 neutral, compare the saved identity and the original landmarks. Reject a
 crossed lid and identify the interacting controls.
+
+#### Shape a face
+
+Pass `--face` and a face recipe, relative to the family directory, and
+optionally a pose:
+
+```bash
+cmake --build --preset linux-clang-development --target ludus_inspect_human
+out/build/linux-clang-development/modules/content/procedural/character/ludus_inspect_human tests/scenes/characters/neutral-human --face faces/a.json poses/held-out.json
+```
+
+The directory also supplies `face.json` and `face-targets.json`. The
+inspector prints the face's measurements, quality and controls in
+`controlOrder`, each pose test's measurements and, when a pose is given,
+the posed face. It exits with zero on success. A rejected recipe prints the
+failing check, the feature, the controls responsible and a repaired value.
+For example, `{"schema": 1, "controls": {"eye-opening": -1, "left-lid-droop": 1}}`
+reports that the left upper lid crosses the lower lid by 1.78 mm, driven
+by `left-lid-droop` and `eye-opening`, and suggests setting `eye-opening`
+to −0.24.
+
+A face recipe sets identity controls only. A pose sets expressions only,
+under `expressions`:
+
+```json
+{"schema": 1, "controls": {"left-eye-height": 0.8, "right-lid-droop": 0.6}}
+{"schema": 1, "expressions": {"blink": 0.6, "jaw-open": 0.7}}
+```
+
+An expression in a recipe, or an identity control in a pose, is rejected
+by name, so a blink or open jaw can never be saved into a face. The cook
+evaluates identity targets alone for the saved face. Expression targets
+and their correctives are added only for the declared pose tests and for
+`TryPoseHumanFace`, which poses a cooked face without publishing anything.
+It first checks that the recipe reproduces the face's positions. A pose
+with every weight zero returns the face's positions SHA-256 exactly.
+
+`face.json` (revision 1, 5,521 bytes, SHA-256 `aa3edfa5…80b4c696`) declares
+for the H0 topology:
+
+- The head `region` (vertices 118–190), which every face target must stay
+  within, and its `transition` band (the neck ring, 118–129), where identity
+  offsets stay within `maximumTransitionOffsetMetres`.
+- Ten identity controls in `controlOrder`: `eye-spacing`, `eye-opening`,
+  `nose-length`, `jaw-width`, `cheek-fullness`, `lip-fullness` and the
+  independent `left-eye-height`, `right-eye-height`, `left-lid-droop` and
+  `right-lid-droop`. Two expressions in `expressionOrder`: `blink` and
+  `jaw-open`.
+- Twelve targets with the H1 response curves, and three correctives that
+  cancel a lid's opening or droop under a full blink so that it still closes.
+- Sixteen named features: each globe, the inner and outer canthi, upper and
+  lower lids, lips, mouth corners and upper and lower teeth. A feature may
+  name up to four attachment vertices. The globe radius is reconstructed as
+  the mean distance from the globe centre to its two canthi.
+- `measurementVertices` for the nose tip and the jaw corners, and the pose
+  tests: `blink` must close both eyes and seal the lips; `jaw-open` must keep
+  the eyes open and part the lips.
+- `targetsSha256` over the exact `face-targets.json` bytes (3,584 bytes,
+  SHA-256 `0ecc1d88…7e359880e6`). A changed family revision, topology or
+  target file reports stale targets.
+
+`face-targets.json` stores sparse vertex offsets and feature offsets per
+target or corrective, in metres. The lower teeth move only with
+`jaw-open`, so they stay attached to the jaw. The fixture shapes are original
+Ludus mannequin shapes under the repository MIT license.
+
+| Limit | Value |
+| --- | ---: |
+| `face.json` | 16 KiB |
+| `face-targets.json` | 64 KiB |
+| Face recipe | 4 KiB |
+| Pose | 4 KiB |
+| Identity controls | 16 |
+| Expressions | 8 |
+| Targets | 32 |
+| Correctives | 32 |
+| Pose tests | 8 |
+| Attachment vertices per feature | 4 |
+
+The cook checks the saved face with its eyes open and lips sealed, then
+each pose test. The first failure in this order is reported:
+
+| Check | Fixture tolerance | Report |
+| --- | ---: | --- |
+| Normal alignment with the neutral triangle | ≥ 0.8 | Inverted triangle |
+| Area ratio to the neutral triangle | 0.5–2.5 | Collapsed or stretched triangle |
+| Relative length change of a transition-band edge | ≤ 0.35 | Stretched transition |
+| Upper lid below the lower lid | gap ≥ −0.5 mm | Crossed eyelid |
+| Lids open or closed as required (contact within 0.5 mm) | — | Unexpected lid state |
+| Lid distance outside its globe | 0–4 mm | Globe penetration or detached eyelid |
+| Upper lip below the lower lip | gap ≥ −0.5 mm | Crossed lips |
+| Lips sealed or open as required (contact within 0.5 mm) | — | Unexpected lip state |
+| Lip depth in front of the teeth | ≥ 3 mm | Teeth through lips |
+| Feature drift from the mean motion of its attachment vertices | ≤ 8 mm | Misplaced anchor |
+| Triangle pairs that intersect but did not in the neutral mesh | 0 | Self-intersection |
+
+Neck continuity holds by construction: the H0 neck loop lies outside the
+region, so no face target moves the seam shared with the body. The cook
+reports its largest displacement, and limits the transition band's offsets
+and edge stretch above it. A failure names the feature (or
+triangle and edge) and the two controls contributing most there. The
+repair changes the weaker identity control that the recipe can change,
+found by bisection toward zero: a failing pose test is repaired through
+the identity, and a transient pose through its expression. An authored
+target that breaks a pose test at the neutral face, such as a `jaw-open`
+shape that leaves the lower teeth behind, names the expression with no
+repair.
+
+Measurements are in metres. Each fixed orthographic camera reports the
+width and height of the head and neck: front looks at the face along −Z,
+three-quarter is turned 45° about +Y, and profile looks at the face's left
+side along −X. The tests compare every
+face and pose with values computed independently from `face.json` and
+`face-targets.json`, within 10⁻⁹ m:
+
+| Face (`faces/`) | Eye separation | Lid gap L / R | Nose | Jaw | Three-quarter width | Profile width |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `neutral.json` | 0.0660 | 0.01072 / 0.01072 | 0.0460 | 0.1340 | 0.19146 | 0.2320 |
+| `a.json` | 0.0724 | 0.01162 / 0.01162 | 0.0508 | 0.1280 | 0.19316 | 0.2368 |
+| `b.json` | 0.0612 | 0.00922 / 0.00922 | 0.0404 | 0.1448 | 0.19217 | 0.2264 |
+| `asymmetric.json` | 0.06604 | 0.01072 / 0.00502 | 0.0460 | 0.1340 | 0.19146 | 0.2320 |
+
+Every face closes to a 0.299 mm lid gap under `blink` and parts its lips by
+12.434 mm under `jaw-open`. The held-out pose (`poses/held-out.json`, blink
+0.6 and jaw-open 0.7, in no pose test) leaves an 8.70 mm lip gap and lid gaps
+of 4.47, 4.83 and 3.87 mm for the neutral face, A and B, and 4.47 / 2.19 mm
+for the asymmetric face. The front view stays 0.178 × 0.220 m for every
+face. The asymmetric face raises only the left eye features by 2.4 mm.
+
+Over all 147 single and paired control extremes with both pose tests and
+the held-out pose, the worst checks are an area ratio of 0.673 to 1.42, a
+normal alignment of 0.959, a transition stretch of 0.312, a lid clearance
+of 0.44 to 3.5 mm, a teeth clearance of 6 mm and an anchor drift of 6 mm,
+with no seam displacement. The only failing extreme is the crossed lid
+above.
+
+`TryCookHumanFace` runs three stages. The identity stage keys on the
+identity model and controls, so a pose-test or expression edit reuses it.
+The pose-test stage takes the identity product and evaluates every pose
+test. The definition stage binds the family, face and material identities
+to both products, so a material-only edit re-cooks only the definition.
+Reordered JSON members and recipe entries produce identical bytes, cold or
+warm. Failed edits preserve the accepted face.
+
+H2 shapes faces on the neutral H0 body. Cooking a shaped body and face
+together is [H2a](https://github.com/The-Ludus-Project/Ludus/issues/3623).
+The mannequin's features are coarse: its eyes, lids and teeth are named
+points, not separate meshes, until H3 and H4 add those surfaces.
 
 ### H3 Surfaces
 

@@ -1,0 +1,80 @@
+{
+  "schema": 1,
+  "shapes": {
+    "wide-eyes": {
+      "vertices": [143, 153, 155, 165],
+      "offsets": [[0.003, 0, 0], [-0.003, 0, 0], [0.002, 0, 0], [-0.002, 0, 0]],
+      "features": {"left-globe": [0.004, 0, 0], "right-globe": [-0.004, 0, 0], "left-inner-canthus": [0.004, 0, 0], "left-outer-canthus": [0.004, 0, 0], "right-inner-canthus": [-0.004, 0, 0], "right-outer-canthus": [-0.004, 0, 0], "left-upper-lid": [0.004, 0, 0], "left-lower-lid": [0.004, 0, 0], "right-upper-lid": [-0.004, 0, 0], "right-lower-lid": [-0.004, 0, 0]}
+    },
+    "open-eyes": {
+      "vertices": [],
+      "offsets": [],
+      "features": {"left-upper-lid": [0, 0.002, -0.000933], "left-lower-lid": [0, -0.001, -0.000364], "right-upper-lid": [0, 0.002, -0.000933], "right-lower-lid": [0, -0.001, -0.000364]}
+    },
+    "long-nose": {
+      "vertices": [130, 131, 141],
+      "offsets": [[0, -0.003, 0.008], [0, 0, 0.002], [0, 0, 0.002]],
+      "features": {}
+    },
+    "wide-jaw": {
+      "vertices": [119, 120, 121, 122, 126, 127, 128, 129],
+      "offsets": [[0.003, 0, 0], [0.006, 0, 0], [0.006, 0, 0], [0.003, 0, 0], [-0.003, 0, 0], [-0.006, 0, 0], [-0.006, 0, 0], [-0.003, 0, 0]],
+      "features": {}
+    },
+    "full-cheeks": {
+      "vertices": [131, 132, 140, 141, 144, 152],
+      "offsets": [[0.002, 0, 0.003], [0.006, 0, 0.004], [-0.006, 0, 0.004], [-0.002, 0, 0.003], [0.003, 0, 0.002], [-0.003, 0, 0.002]],
+      "features": {}
+    },
+    "full-lips": {
+      "vertices": [],
+      "offsets": [],
+      "features": {"upper-lip": [0, 0, 0.003], "lower-lip": [0, 0, 0.003], "left-mouth-corner": [0, 0, 0.001], "right-mouth-corner": [0, 0, 0.001]}
+    },
+    "raised-left-eye": {
+      "vertices": [143, 155],
+      "offsets": [[0, 0.002, 0], [0, 0.001, 0]],
+      "features": {"left-globe": [0, 0.003, 0], "left-inner-canthus": [0, 0.003, 0], "left-outer-canthus": [0, 0.003, 0], "left-upper-lid": [0, 0.003, 0], "left-lower-lid": [0, 0.003, 0]}
+    },
+    "raised-right-eye": {
+      "vertices": [153, 165],
+      "offsets": [[0, 0.002, 0], [0, 0.001, 0]],
+      "features": {"right-globe": [0, 0.003, 0], "right-inner-canthus": [0, 0.003, 0], "right-outer-canthus": [0, 0.003, 0], "right-upper-lid": [0, 0.003, 0], "right-lower-lid": [0, 0.003, 0]}
+    },
+    "droop-left-lid": {
+      "vertices": [],
+      "offsets": [],
+      "features": {"left-upper-lid": [0, -0.0095, 0.00085]}
+    },
+    "droop-right-lid": {
+      "vertices": [],
+      "offsets": [],
+      "features": {"right-upper-lid": [0, -0.0095, 0.00085]}
+    },
+    "blink": {
+      "vertices": [],
+      "offsets": [],
+      "features": {"left-upper-lid": [0, -0.010421, 0.000573], "right-upper-lid": [0, -0.010421, 0.000573]}
+    },
+    "jaw-open": {
+      "vertices": [118, 119, 120, 128, 129],
+      "offsets": [[0, -0.010751, -0.006852], [0, -0.009505, -0.006787], [0, -0.00305, -0.003304], [0, -0.00305, -0.003304], [0, -0.009505, -0.006787]],
+      "features": {"lower-lip": [0, -0.012434, -0.004739], "left-mouth-corner": [0, -0.005744, -0.002397], "right-mouth-corner": [0, -0.005744, -0.002397], "lower-teeth": [0, -0.011263, -0.005097]}
+    },
+    "open-eyes-blink": {
+      "vertices": [],
+      "offsets": [],
+      "features": {"left-upper-lid": [0, -0.003, 0.000569], "right-upper-lid": [0, -0.003, 0.000569]}
+    },
+    "droop-left-lid-blink": {
+      "vertices": [],
+      "offsets": [],
+      "features": {"left-upper-lid": [0, 0.0095, -0.00085]}
+    },
+    "droop-right-lid-blink": {
+      "vertices": [],
+      "offsets": [],
+      "features": {"right-upper-lid": [0, 0.0095, -0.00085]}
+    }
+  }
+}

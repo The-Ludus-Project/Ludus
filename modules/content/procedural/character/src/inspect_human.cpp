@@ -5,24 +5,37 @@
 #endif
 
 #include <ludus/content/procedural/character/human_body.h>
+#include <ludus/content/procedural/character/human_face.h>
 #include <ludus/content/procedural/character/human_family.h>
 
 #include <ludus/content/content.h>
 #include <ludus/content/procedural/core/generation_cache.h>
+#include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/logging/log_format.hpp>
 #include <ludus/foundation/logging/log_system.hpp>
+
+#include <string_view>
 
 namespace
 {
 using namespace ludus::content;
 using namespace ludus::content::procedural;
 using namespace ludus::foundation::logging;
+using ludus::foundation::StaticArray;
 
 constexpr LogCategory HUMAN_LOG{"Human"};
 constexpr GenerationCacheLimits CACHE_LIMITS{2, usize{1} << 20U};
 // Program name plus the family directory, optionally followed by a recipe path.
 constexpr int FAMILY_ARGUMENT_COUNT = 2;
 constexpr int BODY_ARGUMENT_COUNT = 3;
+// Program name, directory, --face and a recipe, optionally followed by a transient pose.
+constexpr int FACE_ARGUMENT_COUNT = 4;
+constexpr int POSE_ARGUMENT_COUNT = 5;
+constexpr int RECIPE_ARGUMENT = 3;
+constexpr int POSE_ARGUMENT = 4;
+constexpr std::string_view FACE_OPTION = "--face";
+// Identity, pose-test and definition stages.
+constexpr usize FACE_STAGE_COUNT = 3;
 
 int InspectFamily(const char* directory) noexcept
 {
@@ -324,6 +337,264 @@ int InspectBody(const char* directory, const char* recipePath) noexcept
     }
     return 0;
 }
+const char* GetFaceDocumentName(HumanFaceDocument document) noexcept
+{
+    switch (document)
+    {
+        case HumanFaceDocument::Family:
+            return "family.json or mesh.json";
+        case HumanFaceDocument::Face:
+            return "face.json";
+        case HumanFaceDocument::Targets:
+            return "face-targets.json";
+        case HumanFaceDocument::Recipe:
+            return "the face recipe";
+        case HumanFaceDocument::Pose:
+            return "the pose";
+        default:
+            return "the inputs";
+    }
+}
+
+const char* GetFaceCheckName(HumanFaceIssue issue) noexcept
+{
+    switch (issue)
+    {
+        case HumanFaceIssue::InvertedTriangle:
+            return "Triangle normal alignment below the minimum";
+        case HumanFaceIssue::CollapsedTriangle:
+            return "Triangle area ratio below the minimum";
+        case HumanFaceIssue::StretchedTriangle:
+            return "Triangle area ratio above the maximum";
+        case HumanFaceIssue::StretchedTransition:
+            return "Neck transition edge stretch above the maximum";
+        case HumanFaceIssue::CrossedEyelid:
+            return "Upper eyelid below the lower eyelid";
+        case HumanFaceIssue::UnexpectedLidState:
+            return "Eyelids open or closed against the pose test";
+        case HumanFaceIssue::GlobePenetration:
+            return "Eyelid inside the eye globe";
+        case HumanFaceIssue::DetachedEyelid:
+            return "Eyelid clearance from the globe above the maximum";
+        case HumanFaceIssue::CrossedLips:
+            return "Upper lip below the lower lip";
+        case HumanFaceIssue::UnexpectedLipState:
+            return "Lips sealed or open against the pose test";
+        case HumanFaceIssue::TeethThroughLips:
+            return "Teeth clearance behind the lips below the minimum";
+        case HumanFaceIssue::MisplacedAnchor:
+            return "Feature drift from its attachment above the maximum";
+        default:
+            return "New self-intersection";
+    }
+}
+
+void ReportFaceFailure(GenerationStatus status, const HumanFaceReport& report) noexcept
+{
+    const std::string_view first = report.FirstControl.View();
+    const std::string_view second = report.SecondControl.View();
+    const std::string_view repair = report.RepairControl.View();
+    // Identity checks run on the face at rest; expression checks name their pose test.
+    const std::string_view state = report.PoseTest.Length == 0 ? std::string_view{"rest"} : report.PoseTest.View();
+    switch (report.Issue)
+    {
+        case HumanFaceIssue::InvalidDocument:
+            LUDUS_LOG_ERROR(HUMAN_LOG,
+                            "Invalid {}. Check its version-one fields, IDs, ranges, features and offsets against "
+                            "the neutral-human fixture.",
+                            GetFaceDocumentName(report.Document));
+            return;
+        case HumanFaceIssue::StaleTargets:
+            LUDUS_LOG_ERROR(HUMAN_LOG,
+                            "{} does not match the family revision, topology or face-targets.json bytes. Re-export "
+                            "the face targets and update familyRevision, trianglesSha256 and targetsSha256 in "
+                            "face.json.",
+                            GetFaceDocumentName(report.Document));
+            return;
+        case HumanFaceIssue::UnknownControl:
+            LUDUS_LOG_ERROR(HUMAN_LOG,
+                            "Control '{}' is not declared. Use an ID from controlOrder in face.json.",
+                            first);
+            return;
+        case HumanFaceIssue::UnknownExpression:
+            LUDUS_LOG_ERROR(HUMAN_LOG,
+                            "Expression '{}' is not declared. Use an ID from expressionOrder in face.json.",
+                            first);
+            return;
+        case HumanFaceIssue::ExpressionInRecipe:
+            LUDUS_LOG_ERROR(HUMAN_LOG,
+                            "Expression '{}' is transient and cannot be saved in a face recipe. Move it to a pose.",
+                            first);
+            return;
+        case HumanFaceIssue::ControlInPose:
+            LUDUS_LOG_ERROR(HUMAN_LOG, "Identity control '{}' cannot be posed. Move it to the face recipe.", first);
+            return;
+        case HumanFaceIssue::ControlOutOfRange:
+        case HumanFaceIssue::ExpressionOutOfRange:
+            LUDUS_LOG_ERROR(HUMAN_LOG,
+                            "{} = {} is outside [{}, {}]. Set {} to {}.",
+                            first,
+                            report.Value,
+                            report.SupportedMinimum,
+                            report.SupportedMaximum,
+                            repair,
+                            report.RepairValue);
+            return;
+        case HumanFaceIssue::IdentityMismatch:
+            LUDUS_LOG_ERROR(HUMAN_LOG,
+                            "The recipe does not reproduce the cooked identity. Pose the face with the recipe it "
+                            "was cooked from.");
+            return;
+        case HumanFaceIssue::None:
+            LUDUS_LOG_ERROR(
+                HUMAN_LOG,
+                "The face cook stopped in {} (status {}). Check the input budgets and free memory, then retry.",
+                GetFaceDocumentName(report.Document),
+                static_cast<uint32>(status));
+            return;
+        default:
+            break;
+    }
+    if (report.HasRepair == true)
+    {
+        LUDUS_LOG_ERROR(HUMAN_LOG,
+                        "{} at {} element {} under {} ({} against limit {}), driven by {} {}. Set {} to {}, "
+                        "the value closest to the request that passes every check.",
+                        GetFaceCheckName(report.Issue),
+                        report.Feature.View(),
+                        report.Element,
+                        state,
+                        report.Value,
+                        report.Limit,
+                        first,
+                        second,
+                        repair,
+                        report.RepairValue);
+        return;
+    }
+    LUDUS_LOG_ERROR(HUMAN_LOG,
+                    "{} at {} element {} under {} ({} against limit {}), driven by {} {}. Correct the "
+                    "target in face-targets.json or restore the last accepted controls.",
+                    GetFaceCheckName(report.Issue),
+                    report.Feature.View(),
+                    report.Element,
+                    state,
+                    report.Value,
+                    report.Limit,
+                    first,
+                    second);
+}
+
+void LogFaceMeasurements(const HumanFaceMeasurements& m, const HumanFaceQuality& q) noexcept
+{
+    LUDUS_LOG_INFO(HUMAN_LOG,
+                   "Eye separation {} m, globe radius {} / {} m, lid gap {} / {} m (left / right)",
+                   m.EyeSeparation,
+                   m.LeftGlobeRadius,
+                   m.RightGlobeRadius,
+                   m.LeftLidGap,
+                   m.RightLidGap);
+    LUDUS_LOG_INFO(HUMAN_LOG,
+                   "Lip gap {} m, mouth width {} m, nose projection {} m, jaw width {} m",
+                   m.LipGap,
+                   m.MouthWidth,
+                   m.NoseProjection,
+                   m.JawWidth);
+    constexpr StaticArray<const char*, HUMAN_FACE_CAMERA_COUNT> CAMERA_NAMES{{"Front", "Three-quarter", "Profile"}};
+    for (usize camera = 0; camera < HUMAN_FACE_CAMERA_COUNT; ++camera)
+    {
+        LUDUS_LOG_INFO(HUMAN_LOG,
+                       "{} view {} m wide, {} m high",
+                       CAMERA_NAMES[camera],
+                       m.Views[camera].Width,
+                       m.Views[camera].Height);
+    }
+    LUDUS_LOG_INFO(HUMAN_LOG,
+                   "Area ratio {} to {}, normal alignment {}, transition stretch {}, seam displacement {} m, lid "
+                   "clearance {} to {} m, teeth clearance {} m, anchor drift {} m, new intersections {}",
+                   q.MinimumAreaRatio,
+                   q.MaximumAreaRatio,
+                   q.MinimumNormalAlignment,
+                   q.MaximumTransitionStretch,
+                   q.MaximumSeamDisplacement,
+                   q.MinimumLidClearance,
+                   q.MaximumLidClearance,
+                   q.MinimumTeethClearance,
+                   q.MaximumAnchorDrift,
+                   q.NewIntersections);
+}
+
+int InspectFace(const char* directory, const char* recipePath, const char* posePathOrNull) noexcept
+{
+    Bytes family;
+    Bytes mesh;
+    Bytes face;
+    Bytes targets;
+    Bytes recipe;
+    Bytes pose;
+    if (ReadFile(directory, "family.json", MAX_HUMAN_MANIFEST_BYTES, family) != Status::Ok ||
+        ReadFile(directory, "mesh.json", MAX_HUMAN_MESH_BYTES, mesh) != Status::Ok ||
+        ReadFile(directory, "face.json", MAX_HUMAN_FACE_BYTES, face) != Status::Ok ||
+        ReadFile(directory, "face-targets.json", MAX_HUMAN_FACE_TARGETS_BYTES, targets) != Status::Ok ||
+        ReadFile(directory, recipePath, MAX_HUMAN_FACE_RECIPE_BYTES, recipe) != Status::Ok ||
+        (posePathOrNull != nullptr &&
+         ReadFile(directory, posePathOrNull, MAX_HUMAN_FACE_POSE_BYTES, pose) != Status::Ok))
+    {
+        LUDUS_LOG_ERROR(HUMAN_LOG,
+                        "Check {} holds family.json, mesh.json, face.json (up to {} bytes), face-targets.json (up "
+                        "to {} bytes), the recipe {} and any pose (relative paths, up to {} bytes each).",
+                        directory,
+                        MAX_HUMAN_FACE_BYTES,
+                        MAX_HUMAN_FACE_TARGETS_BYTES,
+                        recipePath,
+                        MAX_HUMAN_FACE_RECIPE_BYTES);
+        return 1;
+    }
+    MemoryGenerationCacheStore store(CACHE_LIMITS);
+    GenerationCoordinator coordinator(store);
+    GenerationTrace trace(FACE_STAGE_COUNT);
+    HumanFace identity;
+    HumanFaceReport report;
+    const HumanFaceInputs inputs
+    {
+        .Family = {family.Data().data(), family.Data().size()},
+        .Mesh = {mesh.Data().data(), mesh.Data().size()},
+        .Face = {face.Data().data(), face.Data().size()},
+        .Targets = {targets.Data().data(), targets.Data().size()},
+        .Recipe = {recipe.Data().data(), recipe.Data().size()},
+    };
+    GenerationStatus status = TryCookHumanFace(inputs, coordinator, trace, identity, report);
+    if (status != GenerationStatus::Success)
+    {
+        ReportFaceFailure(status, report);
+        return 1;
+    }
+    LogFaceMeasurements(identity.Measurements, identity.Quality);
+    for (usize i = 0; i < identity.ControlCount; ++i)
+    {
+        LUDUS_LOG_INFO(HUMAN_LOG, "Control {} in face.json controlOrder = {}", i, identity.Controls[i]);
+    }
+    for (usize i = 0; i < identity.PoseTestCount; ++i)
+    {
+        const HumanFacePoseResult& result = identity.PoseTests[i];
+        LUDUS_LOG_INFO(HUMAN_LOG, "Pose test '{}' passed:", result.PoseTest.View());
+        LogFaceMeasurements(result.Measurements, result.Quality);
+    }
+    if (posePathOrNull == nullptr)
+    {
+        return 0;
+    }
+    HumanFacePose posed;
+    status = TryPoseHumanFace(inputs, {pose.Data().data(), pose.Data().size()}, identity, posed, report);
+    if (status != GenerationStatus::Success)
+    {
+        ReportFaceFailure(status, report);
+        return 1;
+    }
+    LUDUS_LOG_INFO(HUMAN_LOG, "Pose {}:", posePathOrNull);
+    LogFaceMeasurements(posed.Measurements, posed.Quality);
+    return 0;
+}
 } // namespace
 
 int main(int argumentCount, char** arguments)
@@ -341,11 +612,19 @@ int main(int argumentCount, char** arguments)
     {
         result = InspectBody(arguments[1], arguments[2]);
     }
+    else if ((argumentCount == FACE_ARGUMENT_COUNT || argumentCount == POSE_ARGUMENT_COUNT) &&
+             std::string_view(arguments[2]) == FACE_OPTION)
+    {
+        const char* posePathOrNull = argumentCount == POSE_ARGUMENT_COUNT ? arguments[POSE_ARGUMENT] : nullptr;
+        result = InspectFace(arguments[1], arguments[RECIPE_ARGUMENT], posePathOrNull);
+    }
     else
     {
         LUDUS_LOG_ERROR(HUMAN_LOG,
                         "Run ludus_inspect_human <directory containing family.json and mesh.json> [recipe relative to "
-                        "the directory, with body.json and targets.json beside the family].");
+                        "the directory, with body.json and targets.json beside the family], or ludus_inspect_human "
+                        "<directory> --face <face recipe> [pose], with face.json and face-targets.json beside the "
+                        "family.");
     }
     (void)LogSystem::Shutdown();
     return result;
