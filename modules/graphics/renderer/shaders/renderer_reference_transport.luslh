@@ -257,7 +257,10 @@ int32 AddressTexel(int32 coordinate, bool isRepeated, uint32 extent)
     int32 remainder = coordinate % size;
     return remainder < 0 ? remainder + size : remainder;
 }
-float32x4 ReadTexel(ImageLayout image, int32 x, int32 y)
+// Out of line: inlined at every bilinear and image-sampling site, its copies were the reference kernels' largest
+// duplicated code and took the Metal compiler service past its memory limit (see "Metal compute compile memory" in
+// docs/architecture/renderer-systems.md).
+[noinline] float32x4 ReadTexel(ImageLayout image, int32 x, int32 y)
 {
     uint32 column = uint32(AddressTexel(x, (image.Flags & REPEAT_U_FLAG) != 0, image.Width));
     uint32 row = uint32(AddressTexel(y, (image.Flags & REPEAT_V_FLAG) != 0, image.Height));
@@ -927,12 +930,14 @@ float32 GetVisibleNormalProbability(Bsdf bsdf, float32 viewCosine)
 }
 // Value and full mixture density, without the cosine. outSpecularValue receives the single-scattering GGX lobe's part of
 // the value (EvaluateReferenceSpecularLobe in reference_bsdf.cpp), which polarimetric captures scatter.
-float32x4 EvaluateBsdfAndSpecularLobe(Bsdf bsdf,
-                                      float32x3 normalWorld,
-                                      float32x3 viewWorld,
-                                      float32x3 lightWorld,
-                                      CoatingRandomContext random,
-                                      out float32x3 outSpecularValue)
+// Out of line like ReadTexel: its inlined copies at every connection and next-event site were the next-largest
+// duplicated code in the optical kernels.
+[noinline] float32x4 EvaluateBsdfAndSpecularLobe(Bsdf bsdf,
+                                                 float32x3 normalWorld,
+                                                 float32x3 viewWorld,
+                                                 float32x3 lightWorld,
+                                                 CoatingRandomContext random,
+                                                 out float32x3 outSpecularValue)
 {
     outSpecularValue = 0;
     if (IsCoatedModel(bsdf.Model) == true)
