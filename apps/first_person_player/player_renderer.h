@@ -3,6 +3,8 @@
 #include "player_scene.h"
 #include <ludus/graphics/renderer/overlays.hpp>
 
+#include <string_view>
+
 namespace ludus::first_person
 {
 inline constexpr foundation::uint32 MARKER_SIDE_PIXELS = 24;
@@ -14,6 +16,8 @@ public:
     // Trial only. Both colors are prepared before the first frame, then drawn in the same surface pass sequence.
     [[nodiscard]] bool PrepareResponseMarker(bool isLower) noexcept;
     void LightResponseMarker() noexcept;
+    /// Replay the first drawable view and save GPU samples and its sRGB export in an empty directory.
+    [[nodiscard]] bool MeasureRaster(graphics::rhi::SurfaceHandle surface, std::string_view directory) noexcept;
     [[nodiscard]] bool Open(graphics::rhi::DeviceHandle device) noexcept;
     [[nodiscard]] bool Resize(foundation::uint32 width, foundation::uint32 height) noexcept;
     /// Publish the scene and view to the Raster graph and wait for it. Ready once drawable; CapacityExceeded when the

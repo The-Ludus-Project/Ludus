@@ -1817,6 +1817,12 @@ TEST_CASE("Rejected ray extractions name their measured memory ceiling", "[edito
                 FAIL("Expected a measured memory ceiling");
         }
     }
+    renderer::SceneShaderMaterial cliff;
+    cliff.CliffRepeatMetres = 8;
+    renderer::SceneShaderDiagnostics unsupported;
+    unsupported.ErrorMaterial = 0;
+    CHECK(DescribeRenderGraphExtractionFailure(rhi::RasterStatus::Unsupported, unsupported, {&cliff, 1})
+              .contains(QStringLiteral("set Cliff repeat to zero")) == true);
     CHECK(DescribeRenderGraphExtractionFailure(rhi::RasterStatus::InvalidDescription, {})
               .contains(QStringLiteral("memory budget")) == false);
 }

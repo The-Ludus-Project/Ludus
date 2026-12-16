@@ -1723,6 +1723,7 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
         const bool hasHairCard = scene.contains(QStringLiteral("hair_card"));
         const bool hasSkin = scene.contains(QStringLiteral("skin"));
         const bool hasEye = scene.contains(QStringLiteral("eye"));
+        const bool hasCliff = scene.contains(QStringLiteral("cliff_repeat_metres"));
         const bool hasEmissionMode = scene.contains(QStringLiteral("emission_mode"));
         constexpr qsizetype BOUND_PLACEMENT_FIELDS = 4;
         constexpr qsizetype INLINE_PLACEMENT_FIELDS = 7;
@@ -1751,15 +1752,29 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                     QStringLiteral("hair_card"),
                     QStringLiteral("skin"),
                     QStringLiteral("eye"),
+                    QStringLiteral("cliff_repeat_metres"),
                     QStringLiteral("emission_mode")}) == false ||
             scene.size() != placementFields + (hasCoating == true ? 1 : 0) + (hasProjectBrdf == true ? 1 : 0) +
                                 (hasHairCard == true ? 1 : 0) + (hasSkin == true ? 1 : 0) + (hasEye == true ? 1 : 0) +
-                                (hasEmissionMode == true ? 1 : 0) ||
+                                (hasEmissionMode == true ? 1 : 0) + (hasCliff == true ? 1 : 0) ||
             ResourceId(scene.value(QStringLiteral("mesh")), QStringLiteral("mesh")) == false ||
             ResourceId(scene.value(QStringLiteral("material")), QStringLiteral("material")) == false ||
             scene.value(QStringLiteral("parent")).isString() == false)
         {
             return Fail(error, QStringLiteral("Invalid scene instance."));
+        }
+        if (hasCliff == true)
+        {
+            const foundation::float64 width = scene.value(QStringLiteral("cliff_repeat_metres")).toDouble(-1);
+            const foundation::float32 repeat = static_cast<foundation::float32>(width);
+            if (width < 0 || foundation::math::IsFinite(repeat) == false ||
+                (width > 0 && (repeat == 0 || foundation::math::IsFinite(1 / repeat) == false || hasHairCard == true ||
+                               hasSkin == true || hasEye == true || hasProjectBrdf == true || hasCoating == true)))
+            {
+                return Fail(
+                    error,
+                    QStringLiteral("Use a positive cliff repeat on a metallic-roughness slot or zero for mesh UVs."));
+            }
         }
         const QString emissionMode = scene.value(QStringLiteral("emission_mode")).toString();
         if (hasEmissionMode == true && emissionMode != QStringLiteral("physical") &&
@@ -2386,6 +2401,10 @@ bool WorldDocument::ImportScene(const QJsonObject& level, QString& outError, con
         {
             instance.insert(QStringLiteral("eye"), object.value(QStringLiteral("eye")));
         }
+        if (object.contains(QStringLiteral("cliff_repeat_metres")) == true)
+        {
+            instance.insert(QStringLiteral("cliff_repeat_metres"), object.value(QStringLiteral("cliff_repeat_metres")));
+        }
         if (object.contains(QStringLiteral("emission_mode")) == true)
         {
             instance.insert(QStringLiteral("emission_mode"), object.value(QStringLiteral("emission_mode")));
@@ -2832,6 +2851,10 @@ QJsonObject WorldDocument::SceneLevel() const
         if (scene.contains(QStringLiteral("eye")) == true)
         {
             object.insert(QStringLiteral("eye"), scene.value(QStringLiteral("eye")));
+        }
+        if (scene.contains(QStringLiteral("cliff_repeat_metres")) == true)
+        {
+            object.insert(QStringLiteral("cliff_repeat_metres"), scene.value(QStringLiteral("cliff_repeat_metres")));
         }
         if (scene.contains(QStringLiteral("emission_mode")) == true)
         {

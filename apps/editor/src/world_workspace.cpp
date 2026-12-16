@@ -3146,6 +3146,25 @@ void WorldWorkspace::addMaterialGroup()
         rowLayout->addWidget(value, 1);
         addRow(*row);
     }
+    if (scene.contains(QStringLiteral("cliff_repeat_metres")) == true ||
+        (materialOrNull != nullptr && materialOrNull->Repeat == true && materialOrNull->IsAlphaMasked == false &&
+         materialOrNull->SurfaceTexture != content::scene_format::NO_TEXTURE &&
+         materialOrNull->EmissionTexture == content::scene_format::NO_TEXTURE &&
+         materialOrNull->Scattering.Model == content::scene_format::MaterialModel::MetallicRoughness))
+    {
+        const QString key = QStringLiteral("scene/cliff_repeat_metres");
+        constexpr foundation::int32 FLOAT32_ROUND_TRIP_DIGITS = 9;
+        const QString text = QString::number(scene.value(QStringLiteral("cliff_repeat_metres")).toDouble(),
+                                             'g',
+                                             FLOAT32_ROUND_TRIP_DIGITS);
+        QLineEdit* field = new QLineEdit(text, group);
+        field->setObjectName(QStringLiteral("worldField:") + key);
+        field->setProperty("initialRepeat", text);
+        field->setToolTip(QStringLiteral("Raster only. Enter the tile width in World metres or zero for mesh UVs."));
+        Fields_.insert(key, field);
+        connect(field, &QLineEdit::textEdited, this, [this]() { markInspectorPending(false); });
+        AddInspectorRow(*rows, QStringLiteral("Cliff repeat (m)"), *field);
+    }
     if (materialOrNull != nullptr &&
         materialOrNull->Scattering.Model != content::scene_format::MaterialModel::Unresolved &&
         (materialOrNull->Emission != foundation::math::Vector3{} || materialOrNull->IsEmissionDisplayOnly == true ||
@@ -6425,6 +6444,26 @@ bool WorldWorkspace::readDraft(WorldDocument& inoutDocument,
     }
     if (shouldReadMaterial == true)
     {
+        QLineEdit* repeatOrNull = qobject_cast<QLineEdit*>(Fields_.value(QStringLiteral("scene/cliff_repeat_metres")));
+        if (repeatOrNull != nullptr && repeatOrNull->text() != repeatOrNull->property("initialRepeat").toString())
+        {
+            bool isNumber = false;
+            const foundation::float64 width = repeatOrNull->text().toDouble(&isNumber);
+            if (isNumber == false || foundation::math::IsFinite(width) == false || width < 0)
+            {
+                outError = QStringLiteral("Enter a positive cliff repeat in metres or zero for mesh UVs.");
+                outInvalidOrNull = repeatOrNull;
+                return false;
+            }
+            if (width == 0)
+            {
+                scene.remove(QStringLiteral("cliff_repeat_metres"));
+            }
+            else
+            {
+                scene.insert(QStringLiteral("cliff_repeat_metres"), width);
+            }
+        }
         const QComboBox* emissionModeOrNull =
             qobject_cast<QComboBox*>(Fields_.value(QStringLiteral("scene/emission_mode")));
         if (emissionModeOrNull != nullptr)
