@@ -171,6 +171,15 @@ void RefreshRenderingSummary(QAction& inoutRendering, const QMenu& menu)
     inoutRendering.setToolTip(enabled.isEmpty() == true
                                   ? summary
                                   : QStringLiteral("%1\\nOn: %2.").arg(summary, enabled.join(QStringLiteral(", "))));
+    // A toolbar button keeps the tooltip it had when its action was added, so copy the summary onto it.
+    if (QWidget* viewportOrNull = qobject_cast<QWidget*>(inoutRendering.parent()); viewportOrNull != nullptr)
+    {
+        if (QToolButton* buttonOrNull = viewportOrNull->findChild<QToolButton*>(QStringLiteral("viewportRendering"));
+            buttonOrNull != nullptr)
+        {
+            buttonOrNull->setToolTip(inoutRendering.toolTip());
+        }
+    }
 }
 /// Adds @p inoutSwitch to the Rendering menu before @p beforeOrNull and keeps the Rendering tooltip's summary in
 /// step with its state.
@@ -2461,10 +2470,15 @@ PreviewViewport::PreviewViewport(RenderPreview* preview,
     mState->RenderingFallbackSeparatorOrNull = renderingMenu->addSeparator();
     AddRenderingSwitch(*rendering, *renderingMenu, nullptr, *forceRaster);
     connect(forceRaster, &QAction::toggled, preview, &RenderPreview::SetForceRaster);
-    connect(preview, &RenderPreview::RendererPreferenceChanged, forceRaster, [forceRaster](bool shouldForceRaster) {
-        const QSignalBlocker blocker(forceRaster);
-        forceRaster->setChecked(shouldForceRaster);
-    });
+    connect(preview,
+            &RenderPreview::RendererPreferenceChanged,
+            forceRaster,
+            [this, forceRaster, rendering, renderingMenu](bool shouldForceRaster) {
+                const QSignalBlocker blocker(forceRaster);
+                forceRaster->setChecked(shouldForceRaster);
+                // The blocked change signal does not reach the summary, so refresh it here.
+                RefreshRenderingSummary(*rendering, *renderingMenu);
+            });
     QAction* statistics = new QAction(QStringLiteral("Stats"), this);
     statistics->setObjectName(QStringLiteral("viewportStatisticsAction"));
     statistics->setCheckable(true);

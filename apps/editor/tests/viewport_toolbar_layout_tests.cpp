@@ -286,10 +286,13 @@ TEST_CASE("The Rendering menu gathers the renderer settings and trials with thei
     REQUIRE(button != nullptr);
     REQUIRE(menu != nullptr);
     REQUIRE(forceRaster != nullptr);
+    QAction* rendering = viewport.findChild<QAction*>(QStringLiteral("viewportRenderingAction"));
+    REQUIRE(rendering != nullptr);
     // A labelled drop-down: it reads as a menu of settings, not as one switch.
     CHECK(button->text() == QStringLiteral("Rendering"));
     CHECK(button->popupMode() == QToolButton::InstantPopup);
-    CHECK(button->menu() == menu);
+    // The menu hangs off the command; the toolbar button opens it on click.
+    CHECK(rendering->menu() == menu);
     CHECK(menu->property(MENU_STATE_COLUMN_PROPERTY).toBool() == true);
     CHECK(menu->toolTipsVisible() == true);
     // Without a project graph the menu holds the renderer fallback alone.
@@ -333,7 +336,8 @@ TEST_CASE("The Rendering menu gathers the renderer settings and trials with thei
     }
     source.SetForceRaster(false);
     CHECK(forceRaster->isChecked() == false);
-    CHECK(button->toolTip().contains(QStringLiteral("Force raster.")) == false);
+    // The base tooltip names Force raster too, so check the "On:" summary instead.
+    CHECK(button->toolTip().contains(QStringLiteral("On:")) == false);
 }
 
 TEST_CASE("The World viewport switches between geometric RGB and single-wavelength wave transport",
@@ -559,8 +563,44 @@ TEST_CASE("The viewport overflow menu shows whether each switch is on", "[editor
     INFO(failures.join(QStringLiteral(", ")).toStdString());
     CHECK(failures.isEmpty() == true);
     CHECK(checkedRows >= 1);
-    CHECK(uncheckedRows >= 1);
     CHECK(menu->property(MENU_STATE_COLUMN_PROPERTY).toBool() == true);
+    // Force raster and the other renderer switches moved into the Rendering menu, so the overflow menu may hold only
+    // Stats, which is on. The Rendering menu itself must show both a switch that is on and one that is off.
+    QMenu* renderingMenu = viewport.findChild<QMenu*>(QStringLiteral("viewportRenderingMenu"));
+    REQUIRE(renderingMenu != nullptr);
+    const QSignalSpy renderingShown(renderingMenu, &QMenu::aboutToShow);
+    QTimer inspectRendering;
+    inspectRendering.setSingleShot(true);
+    QObject::connect(&inspectRendering, &QTimer::timeout, renderingMenu, [&]() {
+        const QImage image = renderingMenu->grab().toImage().convertToFormat(QImage::Format_ARGB32);
+        const qreal ratio = static_cast<qreal>(image.width()) / static_cast<qreal>(renderingMenu->width());
+        for (QAction* action : renderingMenu->actions())
+        {
+            if (action->isCheckable() == false || action->isVisible() == false)
+            {
+                continue;
+            }
+            const QRect row = renderingMenu->actionGeometry(action);
+            const QPoint sample(row.left() + STATE_BOX_SAMPLE_OFFSET, row.center().y());
+            const QColor pixel = image.pixelColor(
+                QPoint(static_cast<int32>(sample.x() * ratio), static_cast<int32>(sample.y() * ratio)));
+            if ((pixel.rgb() == accent.rgb()) != action->isChecked())
+            {
+                failures.append(action->text());
+            }
+            (action->isChecked() == true ? checkedRows : uncheckedRows) += 1;
+        }
+        renderingMenu->close();
+    });
+    inspectRendering.start(SETTLE_MILLISECONDS);
+    renderingMenu->popup(viewport.mapToGlobal(QPoint(0, 0)));
+    // Let the inspection timer run before checking what it counted.
+    QTest::qWait(SETTLE_MILLISECONDS * 3);
+    CHECK(renderingShown.size() == 1);
+    INFO(failures.join(QStringLiteral(", ")).toStdString());
+    CHECK(failures.isEmpty() == true);
+    CHECK(checkedRows >= 1);
+    CHECK(uncheckedRows >= 1);
     // A hovered item says what it does, as its toolbar button does.
     CHECK(menu->toolTipsVisible() == true);
 }
