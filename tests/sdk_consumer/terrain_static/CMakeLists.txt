@@ -7,6 +7,7 @@ set(ludus_terrain_tests "${CMAKE_CURRENT_SOURCE_DIR}/../../../modules/graphics/t
 add_executable(ludus_sdk_terrain_static_consumer
     ../terrain_static.cpp
     "${ludus_terrain_tests}/terrain_static_scenes.cpp"
+    "${ludus_terrain_tests}/terrain_motion_precision.cpp"
     "${ludus_terrain_tests}/terrain_test_fixtures.cpp"
     "${ludus_terrain_tests}/lagazuoi_600m.cpp"
 )

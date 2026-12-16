@@ -1,8 +1,13 @@
 // Terrain slice T2 static patches (Ludus::GraphicsTerrain, docs/modules/graphics/terrain.md). The CPU
-// prepares each patch's vertices relative to a render anchor, so the vertex stage applies one narrowed
-// AnchorToClip matrix to small coordinates. The fragment stage blends a four-channel ordinary-texture
-// palette by the interpolated vertex weights and lights it with one sun and an ambient term. The
-// adapter binds the resources and vertex inputs by the generated renderer_terrain_static_slots.h.
+// prepares each patch's vertices relative to a render anchor, and the vertex stage optionally subtracts
+// a mesh-space grid anchor (GridAnchorAnchor) before applying AnchorToClip. This keeps coordinates small
+// before GPU rotation across the full admitted anchor span, following Benjamin Supnik, "Fixing Camera
+// Shake on Single Precision GPUs", sections "Fixing Large Meshes" and "Fixing Hardware Instancing"
+// (2018, https://hacksoflife.blogspot.com/2018/01/fixing-camera-shake-on-single-precision.html), with
+// the residual camera translation compensated in CPU binary64 before narrowing. The fragment stage blends
+// a four-channel ordinary-texture palette by the interpolated vertex weights and lights it with one sun
+// and an ambient term. The adapter binds the resources and vertex inputs by the generated
+// renderer_terrain_static_slots.h.
 //
 // ABI (TerrainVertex, 48 bytes per vertex):
 //   PositionAnchor    metres from the render anchor, +Y up
@@ -18,6 +23,9 @@ struct TerrainView
     float32x4 SunColor;
     // rgb: ambient irradiance scale applied to albedo.
     float32x4 AmbientColor;
+    // xyz: optional grid anchor in anchor-relative metres, subtracted from PositionAnchor before
+    // applying AnchorToClip so large admitted anchor offsets stay small before GPU rotation.
+    float32x4 GridAnchorAnchor;
 };
 
 struct TerrainPalette
@@ -53,9 +61,10 @@ struct TerrainVarying
 [stage(vertex)]
 TerrainVarying TerrainVertexMain(in TerrainInput input)
 {
+    float32x3 positionGrid = input.PositionAnchor - view.GridAnchorAnchor.xyz;
     TerrainVarying output =
     {
-        .PositionClip = view.AnchorToClip * float32x4(input.PositionAnchor, 1.0),
+        .PositionClip = view.AnchorToClip * float32x4(positionGrid, 1.0),
         .NormalWorld = input.NormalWorld,
         .MaterialMetres = input.MaterialMetres,
         .Weights = input.Weights,

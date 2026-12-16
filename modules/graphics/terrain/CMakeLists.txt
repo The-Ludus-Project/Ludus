@@ -30,7 +30,8 @@ if(LUDUS_BUILD_TESTS)
     # The Lagazuoi DEM crop, the cook helpers and the T2 scenes with their oracles, shared by the CPU and GPU
     # suites; the installed-SDK browser consumer compiles the same sources (tests/sdk_consumer/terrain_static).
     add_library(ludus_graphics_terrain_test_fixtures OBJECT
-        tests/terrain_test_fixtures.cpp tests/lagazuoi_600m.cpp tests/terrain_static_scenes.cpp)
+        tests/terrain_test_fixtures.cpp tests/lagazuoi_600m.cpp tests/terrain_static_scenes.cpp
+        tests/terrain_motion_precision.cpp)
     target_include_directories(ludus_graphics_terrain_test_fixtures PUBLIC tests)
     target_link_libraries(ludus_graphics_terrain_test_fixtures PUBLIC Ludus::GraphicsTerrain)
     ludus_apply_project_defaults(ludus_graphics_terrain_test_fixtures)
