@@ -160,7 +160,8 @@ of a reload. Both print one JSON report:
 | --- | --- |
 | `journey`, `restored` | `first_divergent_tick` (0 when matched) and, on a difference, the tick's `input` with `expected` and `observed` interactions, commands and door state. |
 | `matrix` | `seeded`, the number of `sequences` and `failures`, the `shortest` failing input and its first `divergence`. |
-| `passed` | All replays matched and the matrix ran. |
+| `why` | Answers for each [why-case](#explain-a-missing-door-opening): whether it `run`, its `execution`, `nearest` and `earliest` decisions, the `rejection` status of a rejected request, and whether the answer is `consistent` with the reviewed one. |
+| `passed` | All replays matched, the matrix ran, and every why-case that ran is consistent. |
 
 The packaged report adds the SDK build `identity`, the embedded `package` key
 and the number of game `generations`. Exit status 7 means that the replay ran and
@@ -181,9 +182,9 @@ Qualification checks each candidate before it replaces the qualified build:
    same package key that the replay checked before packaging and extracted-payload
    execution.
 
-Evidence records each candidate's key, report and rule link under `door`, and
-the packaged replay under `release.executions`. These are automated checks of
-the task's mechanics, not observations of a human author.
+Evidence records each candidate's key, report, rule link and why-case answers
+under `door`, and the packaged replay under `release.executions`. These are
+automated checks of the task's mechanics, not observations of a human author.
 
 Thanks to Martin Monperrus's
 [Bootstrapping Coding Agents, author preprint §4.2](https://arxiv.org/html/2603.17399v1#S4.SS2)
@@ -193,12 +194,61 @@ implementations, and to Porfirio et al.,
 for checking reachable interaction states against declared rules. Ludus applies
 both to one small, enumerated corpus.
 
+### Explain a missing door opening
+
+The why-cases ask one question: why is the door still closed at tick 7, where
+the requested rule opens it? Each replays the journey's first seven inputs in a
+fresh generation under host conditions that the fixture controls:
+
+| Case | Host condition | Requested rule (threshold 3) |
+| --- | --- | --- |
+| `journey` | None; the control. | Opens at tick 7. |
+| `quiesced` | The second press, at tick 5, arrives while the encounter is quiesced, as during an activation. The game consumes the input edge without invoking the rule. | Closed: the third press reaches the rule with two interactions. |
+| `rejected` | The door is locked at tick 7: the host invokes the rule without the door capability. | Closed: the rule requests the door and command admission rejects it with `MissingCapability`. |
+
+The replay records, per tick, whether the rule ran, and from the provider's
+diagnostic whether it requested the door and the admission status. The answer
+uses these records and the journey inputs only:
+
+- **Nearest decision.** The last evaluation at or before tick 7: `below-threshold`
+  (the rule ran and requested nothing), `rejected`, or `opened`.
+- **Earliest failed prerequisite.** The first fresh press that never reached the
+  rule (`not-evaluated`), else the first rejected request, else the threshold at
+  the nearest evaluation.
+
+Both carry the tick, the interaction count after it and the generation's
+execution. The narrow rule's `journey` case and the repaired rule's `quiesced`
+case show the same result: three presses and a closed door at tick 7. The
+narrow rule fails at the threshold at tick 7. The repaired rule's earliest
+failure is at tick 5, where the press never reached the rule. Qualification
+checks each candidate's answers against a reviewed table and links a
+`below-threshold` decision to the `If` node and a `rejected` one to the
+`DoorOpen` request line through the cook source map.
+
+The packaged player sees a rule run only as an advance of its published
+invocation tick. It records no request evidence, so it reports `unrecorded`
+where the provider reports `below-threshold` or `rejected`. An earliest
+prerequisite that only request evidence could identify is `undetermined`, and
+the rule path is reported as unavailable. The shipping game always grants the
+door capability, so the player does not run the `rejected` case. It does run
+`quiesced` through its own Quiesce and Resume and finds the same unevaluated
+press at tick 5.
+
+Thanks to Andrew J. Ko and Brad A. Myers for
+[Designing the Whyline, CHI 2004](https://www.cs.cmu.edu/afs/cs.cmu.edu/Web/People/marmalade/papers/Ko2004Whyline.pdf) and
+[Finding Causes of Program Output with the Java Whyline, CHI 2009](https://faculty.washington.edu/ajko/papers/Ko2009JavaWhylineUI.pdf).
+Both start from a missing output and walk back through recorded decisions to
+the conditions that prevented it. Ludus answers one fixed question about one
+door from a bounded trace, not from a full execution history.
+
 ## Remaining S7 acceptance
 
 Production completion needs a named game's CPU and iteration budgets; actual
 scheduler and waiting-task scale; GC pauses and game-derived heap budgets; representative human
 designer author/review/debug/edit evidence, including timed door-task trials that
-use the fixture above as their oracle; and release qualification on each
+use the fixture above as their oracle and authors' use of the
+[why-case answers](#explain-a-missing-door-opening); a receiver rejection in
+the packaged player; and release qualification on each
 selected physical device and platform. S6's unimplemented backend/device gates
 remain dependencies. Further language providers, JIT and VM worker pools still
 require measured game needs. The first reference report establishes the tool and
