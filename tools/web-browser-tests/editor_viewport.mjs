@@ -55,9 +55,14 @@ report.browser = browser.version();
 const base = `http://127.0.0.1:${server.address().port}`;
 const canvas = page => page.locator('.ludus-gpu-viewport').last();
 const frames = page => canvas(page).getAttribute('data-frames').then(Number);
-// The World tab follows Project Settings. At 1440 pixels the Project Explorer opens 19% of the window wide, so the tab
-// starts near x 452 (x 446 hit Project Settings); its middle stays inside it named World or gpu.world.json.
-const WORLD_TAB = {x: 490, y: 195};
+// The World tab follows Project Settings. Nothing docks left of the documents by default (#3647), so the tab spans
+// about x 175-262 named World and 176-335 named gpu.world.json; x 212 stays inside both.
+const WORLD_TAB = {x: 212, y: 195};
+// Project Settings, the first tab, spans about x 16-150.
+const PROJECT_SETTINGS_TAB = {x: 80, y: 195};
+// New World, Open World and Import scene share the World menu in the World header (#3652). The header is right-aligned
+// after the breadcrumb, so the menu sits beside Viewport and Map while no import report or Play This World is shown.
+const WORLD_MENU = {x: 927, y: 294};
 async function click(page, x, y) {
   // Qt/Wasm processes hover and button events on separate event-loop turns.
   await page.mouse.move(x, y);
@@ -80,22 +85,24 @@ async function open(page, query = '', {beforeNewWorld, shouldCreateWorld = true}
   if (!shouldCreateWorld) return;
   // Fixed desktop acceptance geometry. Qt controls are canvas-drawn, without DOM locators.
   await click(page, WORLD_TAB.x, WORLD_TAB.y);
-  await click(page, 784, 297); // New World.
+  await click(page, WORLD_MENU.x, WORLD_MENU.y);
+  await click(page, 968, 321); // New World…, the World menu's first item.
   await click(page, 680, 666); // Save dialog filename.
   await page.keyboard.type('gpu.world.json');
   await click(page, 991, 664);
 }
 async function importScene(page, scene = source) {
-  await click(page, 1056, 297);
+  await click(page, WORLD_MENU.x, WORLD_MENU.y);
+  await click(page, 972, 378); // Import scene…, the World menu's third item, opens its sources to the right.
   await page.screenshot({path: resolve(output, 'import-menu.png')});
   const chooser = page.waitForEvent('filechooser', {timeout: 10000});
-  await click(page, 1100, 350);
+  await click(page, 1188, 405); // Scene files or .zip…
   await (await chooser).setFiles({name: 'scene.pbrt', mimeType: 'text/plain', buffer: scene});
   await page.waitForTimeout(500);
   await page.screenshot({path: resolve(output, 'import-preview.png')});
-  // Import previewed scene: actual SceneCook + MEMFS publication. Since the World Map toggle joined the World
-  // header, the header takes two rows at this window width and the import plan's buttons sit 33 px lower.
-  await click(page, 1020, 432);
+  // Import previewed scene: actual SceneCook + MEMFS publication. The World header is one row again, so the import
+  // plan's buttons sit directly under it; 432 would now press Discard preview.
+  await click(page, 1020, 399);
 }
 async function selectShading(page, mode) {
   const rectangle = await canvas(page).boundingBox();
@@ -261,7 +268,7 @@ async function qualifyViewport() {
   const recovered = await waitForPixels(page, 'recovered-lit', image => image.warm > 50 && isWarm(image.geometry));
   assert.ok(recovered.warm > 50 && isWarm(recovered.geometry));
   report.cases.push('Synthetic delayed/rejected preparation retains prior pixels, then successfully publishes recovery');
-  await click(page, 300, 195); // Project Settings tab.
+  await click(page, PROJECT_SETTINGS_TAB.x, PROJECT_SETTINGS_TAB.y);
   await page.waitForTimeout(200);
   assert.equal(await canvas(page).evaluate(node => node.style.display), 'none');
   const hidden = await frames(page);
