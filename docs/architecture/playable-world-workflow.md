@@ -317,6 +317,12 @@ Report that uncertainty, recheck on reconnect and offer **Retry** or
 **Reinstall Previous Demo** with valid signing. Never uninstall automatically
 or promise rollback after the operating system has replaced the app.
 
+The Apple transport is implemented by the shared
+[deployment job](../development/mobile-support-plan.md#deploy-to-a-selected-device):
+explicit selection, development signing, install, launch and first-frame
+correlation, with **Reinstall Previous Demo** as `mobile-deploy reinstall`.
+The Editor action and the graph player are still proposed.
+
 ### Prepare a device demo package
 
 The shared preparation job from
