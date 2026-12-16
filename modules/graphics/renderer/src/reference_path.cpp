@@ -976,7 +976,16 @@ rhi::RasterStatus QueueShadow(const ReferenceJob& job,
         {
             contribution = contribution * MeasureReferenceConnectedEmission(job, *litOrNull, transmission);
         }
-        AddTransport(path, contribution * transmission.Power, path.Depth, false);
+        // A medium attenuates the connection along its straight segment.
+        uint32 inside = path.MediumInside;
+        math::Vector3 transmittance{1, 1, 1};
+        if (HasReferenceMedium(job.Medium) == true &&
+            AttenuateReferenceMediumSegment(job.Medium, {start, direction}, distance, false, inside, transmittance) ==
+                false)
+        {
+            return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidMediumCrossing);
+        }
+        AddTransport(path, math::Hadamard(contribution, transmittance) * transmission.Power, path.Depth, false);
         ++inoutInfo.VisibilityQueries;
         return rhi::RasterStatus::Ready;
     }
@@ -1857,8 +1866,9 @@ rhi::RasterStatus ResolveOpticalRelayTransmission(ReferenceCaptureInfo& inoutInf
 // through the medium draws one event, uniformly in distance over the span between its first and last boundary crossing,
 // and paths never continue from it: the estimate is the declared single-scattering integral of renderer-systems.md
 // ("Homogeneous single-scattering medium reference"). renderer_reference.slang and renderer_reference_transport.luslh
-// repeat it. The normalized isotropic phase function, 1 / (4 pi) per steradian.
-constexpr float32 ISOTROPIC_PHASE = 1 / (SPHERE_SOLID_ANGLE_FACTOR * math::kPiF);
+// repeat it. The phase function is the medium's WavePhaseModel (wave_polarization.cpp owns its attribution); a
+// polarimetric capture scatters the measurement through its Mueller matrix, in the frames of the scattering plane that
+// holds the light's propagation and the path's (ScatterWavePhasePolarization).
 // Dimension `slot` of the medium scattering event on the segment that ends at the path's current vertex.
 uint16 MediumDimension(const ReferencePath& path, uint32 slot) noexcept
 {
@@ -1905,6 +1915,36 @@ rhi::RasterStatus QueueMediumShadow(const ReferenceJob& job,
     {
         return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidMediumCrossing);
     }
+    if (job.Description.OpticalWavelengthWorld > 0)
+    {
+        // A volume event ends coherence as a rough vertex does: the light connects to the event optically, and the
+        // medium attenuates the connection along its straight segment.
+        const ReferenceLightSegment segment
+        {
+            .StartWorld = pointWorld,
+            .EndWorld = pointWorld + direction * distance,
+            .DirectionWorld = direction,
+            .Distance = distance,
+            .CoherenceWidthWorld = proposal.CoherenceWidthWorld,
+        };
+        ReferenceOpticalTransmission transmission;
+        const rhi::RasterStatus status =
+            proposal.HasFiniteEndpoint == true
+                ? EvaluateOpticalLightConnection(job, inoutInfo, path, segment, transmission)
+                : EvaluateOpticalDistantConnection(job,
+                                                   inoutInfo,
+                                                   path,
+                                                   segment,
+                                                   ReferenceCoherenceSlot::NextEvent,
+                                                   transmission);
+        if (status != rhi::RasterStatus::Ready)
+        {
+            return rhi::RasterStatus::Failed;
+        }
+        AddTransport(path, math::Hadamard(contribution, transmittance) * transmission.Power, path.Depth, false);
+        ++inoutInfo.VisibilityQueries;
+        return rhi::RasterStatus::Ready;
+    }
     LUDUS_ASSERT(path.ShadowCount < REFERENCE_MAX_SHADOWS_PER_VERTEX);
     rhi::RayInput& shadow = path.Shadows[path.ShadowCount];
     shadow = ReferenceRay(pointWorld, direction, distance);
@@ -1914,15 +1954,18 @@ rhi::RasterStatus QueueMediumShadow(const ReferenceJob& job,
     path.DirectDepth = path.Depth;
     return rhi::RasterStatus::Ready;
 }
-// One medium scattering event: its position, and the weight of its light samples, which holds the path's throughput,
-// the transmittance to the event, the scattering coefficient, the phase function and the inverse distance density.
+// One medium scattering event: its position, the direction of the path segment that holds it, and the weight of its
+// light samples, which holds the path's throughput, the transmittance to the event, the scattering coefficient and the
+// inverse distance density.
 struct ReferenceMediumEvent final
 {
     math::Vector3 PointWorld;
+    math::Vector3 PathDirectionWorld;
     math::Vector3 Weight;
 };
-// Estimate the light that one light proposal scatters at the event toward the path. A proposal without radiance or
-// probability queues nothing.
+// Estimate the light that one light proposal scatters at the event toward the path; the phase function and a
+// polarimetric capture's measurement follow from the light's direction and the path's. A proposal without radiance
+// or probability queues nothing.
 rhi::RasterStatus QueueMediumLight(const ReferenceJob& job,
                                    ReferenceCaptureInfo& inoutInfo,
                                    ReferencePath& inoutPath,
@@ -1939,7 +1982,18 @@ rhi::RasterStatus QueueMediumLight(const ReferenceJob& job,
     {
         return rhi::RasterStatus::Ready;
     }
-    const math::Vector3 contribution = math::Hadamard(event.Weight, proposal.Radiance) / lightProbability;
+    // The light propagates along -DirectionWorld and leaves toward the camera along -pathDirectionWorld, so the
+    // cosine of the scattering angle is their dot product.
+    const float32 phase =
+        EvaluateWavePhase(job.Medium.Phase,
+                          math::Clamp(math::Dot(proposal.DirectionWorld, event.PathDirectionWorld), -1.F, 1.F));
+    math::Vector3 contribution = math::Hadamard(event.Weight, proposal.Radiance) * (phase / lightProbability);
+    if (IsPolarimetric(job) == true)
+    {
+        WavePolarization lit = inoutPath.Polarization;
+        ScatterWavePhasePolarization(lit, -proposal.DirectionWorld, job.Medium.Phase);
+        contribution = contribution * MeasureReferenceEmission(job, lit);
+    }
     if (ValidContribution(contribution) == false)
     {
         return FailReferencePath(inoutInfo, inoutPath, ReferenceFailure::InvalidDirectContribution);
@@ -1983,8 +2037,9 @@ rhi::RasterStatus QueueMediumScattering(const ReferenceJob& job,
     const ReferenceMediumEvent event
     {
         .PointWorld = pointWorld,
-        .Weight = math::Hadamard(math::Hadamard(path.Throughput, transmittance), job.Medium.ScatteringPerWorld) *
-                  (ISOTROPIC_PHASE * spanWorld),
+        .PathDirectionWorld = ray.DirectionWorld,
+        .Weight =
+            math::Hadamard(math::Hadamard(path.Throughput, transmittance), job.Medium.ScatteringPerWorld) * spanWorld,
     };
     if (job.DirectionalLightCount != 0)
     {
@@ -3436,7 +3491,7 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
     {
         frame = MakeReferenceReceiverFrame(vertexPoint, normal, vertexView, bsdf);
     }
-    // A delta lobe is zero in every light proposal's direction, so specular vertices skip next-event estimation.
+    // Dielectric continuations (including rough glass) and delta mirrors have no competing light proposal.
     const ReferenceLightChoice lightChoice =
         isSpecular == true ? ReferenceLightChoice{} : SelectReferenceLight(job, path, lights);
     ReferenceIncidentLight proposal = SampleReferenceIncidentLight(job, path, lightChoice, vertexPoint);
@@ -3644,7 +3699,12 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
     {
         const auto survival =
             math::Clamp(math::Max(math::Max(path.Throughput.X, path.Throughput.Y), path.Throughput.Z), 0.05F, 0.95F);
-        if (ReferenceRandom(job, path, Dimension(job, path, ROULETTE_SLOT)) >= survival)
+        // Roulette uses the post-scatter depth. Preserve existing addresses and use the otherwise
+        // unused depth-zero roulette slot for the last legal bounce.
+        const uint32 rouletteDepth = path.Depth == LUDUS_REFERENCE_MAX_DEPTH ? 0 : path.Depth;
+        const uint16 rouletteDimension =
+            ReferenceBounceDimension(job.Description.LightSampling, rouletteDepth, ROULETTE_SLOT);
+        if (ReferenceRandom(job, path, rouletteDimension) >= survival)
         {
             ++inoutInfo.RouletteTerminations;
             return rhi::RasterStatus::Ready;

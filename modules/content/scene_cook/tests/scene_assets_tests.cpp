@@ -3108,7 +3108,7 @@ TEST_CASE("Coating parameters round trip and unsupported layer overrides preserv
     }
 }
 
-TEST_CASE("Typed PBRT cooks smooth dielectrics and rejects rough transmission", "[scene_assets][dielectric]")
+TEST_CASE("Typed PBRT cooks isotropic solid glass and rejects rough thin slabs", "[scene_assets][dielectric]")
 {
     namespace format = ludus::content::scene_format;
     GoldenProject project;
@@ -3156,6 +3156,23 @@ TEST_CASE("Typed PBRT cooks smooth dielectrics and rejects rough transmission", 
         }
         REQUIRE(hasGlass == true);
     }
+    std::ofstream(entry, std::ios::binary)
+        << replacePaint("\"string type\" [ \"dielectric\" ] \"float roughness\" [ 0.25 ]");
+    REQUIRE(CookMaterials(source.string(), result, error) == true);
+    ludus::resources::SceneDefinition roughScene;
+    REQUIRE(ludus::resources::SceneDefinition::Decode(result.Bundle.GetData(), result.Bundle.GetSize(), roughScene) ==
+            ludus::resources::Status::Ok);
+    bool hasRoughGlass = false;
+    for (const ludus::resources::SceneMaterial& material : roughScene.Materials)
+    {
+        if (material.Name.View() == "Paint")
+        {
+            hasRoughGlass = true;
+            CHECK(material.Scattering.AlphaU == 0.5F);
+            CHECK(material.Scattering.AlphaV == 0.5F);
+        }
+    }
+    REQUIRE(hasRoughGlass == true);
     // An index spectrum, a pbrt-v4 named glass or (wavelength nm, index) pairs, cooks to its declared n_d and Abbe
     // number through the F, d and C lines (format::DielectricDispersion).
     struct DispersiveCase final
@@ -3198,9 +3215,9 @@ TEST_CASE("Typed PBRT cooks smooth dielectrics and rejects rough transmission", 
         REQUIRE(hasGlass == true);
     }
     const std::string preserved = ToText(result.Bundle);
-    // pbrt remaps 0.25 to alpha 0.5 by default; reflectance has no dielectric meaning.
+    // Reflectance has no dielectric meaning. Anisotropy and rough thin slabs remain unsupported.
     for (const std::string_view unsupported : {
-             "\"string type\" [ \"dielectric\" ] \"float roughness\" [ 0.25 ]",
+             "\"string type\" [ \"thindielectric\" ] \"float roughness\" [ 0.25 ]",
              "\"string type\" [ \"dielectric\" ] \"bool remaproughness\" [ false ] \"float uroughness\" [ 0.01 ]",
              "\"string type\" [ \"dielectric\" ] \"float eta\" [ 0 ]",
              "\"string type\" [ \"dielectric\" ] \"rgb reflectance\" [ 0.2 0.4 0.6 ]",

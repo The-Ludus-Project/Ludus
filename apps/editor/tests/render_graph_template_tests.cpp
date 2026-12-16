@@ -2225,9 +2225,11 @@ TEST_CASE("Wave tracing template is created from the editor picker with wave, ge
     CHECK(root.count("\"ToneMap\"") == 2);
     CHECK(root.count("\"Export\"") == 3);
     // Shading connects every light through one wave chain and WT_OPTICAL_CONNECTION's operator, called directly
-    // rather than through the shared EvaluateWaveChain dispatch (shade.slang, EvaluateTemplateWaveChain).
+    // rather than through the shared EvaluateWaveChain dispatch (shade.lusl, EvaluateTemplateWaveChain). The edge
+    // operators take the edge boundary, so conducting edges share their call.
     const QByteArray shade = document.GetDraft(QStringLiteral("main_shaders/shade.lusl"));
-    for (const char* connection : {"EvaluateTemplateWaveChain", "EvaluateWaveChainConnection", "EvaluateWaveEdgeChain"})
+    for (const char* connection :
+         {"EvaluateTemplateWaveChain", "EvaluateWaveChainConnection", "EvaluateWaveEdgeBoundaryChain"})
     {
         INFO(connection);
         CHECK(shade.contains(connection) == true);

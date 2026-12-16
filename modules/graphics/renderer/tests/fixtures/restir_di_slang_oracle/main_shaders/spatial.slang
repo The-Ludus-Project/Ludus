@@ -1,13 +1,17 @@
 #include "reservoir.slang"
 
-void ShadeClosest(SceneContext scene, SurfaceHit hit, inout RayQueryContext queries, inout ScenePayload payload)
+void ShadeClosest(SceneContext scene,
+                  SurfaceHit hit,
+                  inout RayQueryContext queries,
+                  inout ScenePayload payload,
+                  ShadeClosestResources resources)
 {
     SpecularChain chain = FollowReceiverGlass(scene, payload.Launch, queries, hit);
     payload.Radiance = float3(0);
     if (chain.IsSurface == false)
         return;
     hit = chain.Hit;
-    Reservoir current = LoadReservoir(queries.RandomPixel, false);
+    Reservoir current = LoadReservoir(resources.History.Words, resources.Reservoir.Words, queries.RandomPixel, false);
     Reservoir result = MakeReceiverReservoir(scene, payload.Launch, hit);
     if (HasMatchingIdentity(current, scene, payload.Launch) == false ||
         HasMatchingTemporalReceiver(current, result) == false)
@@ -30,7 +34,7 @@ void ShadeClosest(SceneContext scene, SurfaceHit hit, inout RayQueryContext quer
                 continue;
             }
             uint pixel = uint(positionPixel.y) * payload.Launch.ExtentPixel.x + uint(positionPixel.x);
-            Reservoir neighbor = LoadReservoir(pixel, false);
+            Reservoir neighbor = LoadReservoir(resources.History.Words, resources.Reservoir.Words, pixel, false);
             if (HasMatchingIdentity(neighbor, scene, payload.Launch) == true && neighbor.CandidateCount > 0 &&
                 CanReuseSpatialReceiver(scene, hit, neighbor) == true)
             {
@@ -50,6 +54,6 @@ void ShadeClosest(SceneContext scene, SurfaceHit hit, inout RayQueryContext quer
     if (queries.HasFailed == false)
     {
         // All neighbor reads use scratch; no invocation reads the history being written.
-        StoreReservoir(queries.RandomPixel, true, result);
+        StoreReservoir(resources.History.Words, resources.Reservoir.Words, queries.RandomPixel, true, result);
     }
 }

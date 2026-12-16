@@ -1,3 +1,4 @@
+#include "graph_resources.luslh"
 #include "scene_shader.luslh"
 #include "graph_settings.luslh"
 #include "projection.luslh"
@@ -5,26 +6,26 @@
 
 // Slang's pinned SPIR-V 1.3 backend crashes on vector-element InterlockedExchange.
 // Compare/exchange implements the same atomic prepend without changing the target profile.
-[noinline] uint32 ExchangeFgHead(in uint32 address, in bool isCaustic, in uint32 value)
+[noinline] uint32 ExchangeFgHead(in RWStructuredBuffer<uint32x4> inputWords, in uint32 address, in bool isCaustic, in uint32 value)
 {
     uint32 expected = FG_INVALID;
     while (true)
     {
         uint32 observed = 0;
         if (isCaustic == true)
-            InterlockedCompareExchange(GraphBuffer0[address].y, expected, value, out observed);
+            CompareExchangeGraphWord(inputWords, address, 1, expected, value, out observed);
         else
-            InterlockedCompareExchange(GraphBuffer0[address].x, expected, value, out observed);
+            CompareExchangeGraphWord(inputWords, address, 0, expected, value, out observed);
         if (observed == expected)
             return observed;
         expected = observed;
     }
 }
-float32x3 ResetPhotonMap(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 ResetPhotonMap(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ResetPhotonMapResources resources)
 {
-    if (HasCurrentFgPool(scene, launch, inout inoutQueries) == false)
+    if (HasCurrentFgPool(resources.Pool.Words, scene, launch, inout inoutQueries) == false)
         return float32x3(0);
-    GraphBuffer0[FG_HEAD_OFFSET + GetFgPixel(launch)] = uint32x4(FG_INVALID, FG_INVALID, 0, 0);
+    resources.Pool.Words[FG_HEAD_OFFSET + GetFgPixel(launch)] = uint32x4(FG_INVALID, FG_INVALID, 0, 0);
     return float32x3(0);
 }
 // Mesh photons are uniform in area and cosine-weighted in direction, including both
@@ -93,28 +94,28 @@ float32x3 ResetPhotonMap(in SceneContext scene, in RayLaunch launch, inout RayQu
     }
     return any(outFlux > float32x3(0.0)) == true;
 }
-float32x3 TracePhotons(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 TracePhotons(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in TracePhotonsResources resources)
 {
-    if (HasCurrentFgPool(scene, launch, inout inoutQueries) == false)
+    if (HasCurrentFgPool(resources.Pool.Words, scene, launch, inout inoutQueries) == false)
         return float32x3(0);
     uint32 path = GetFgPixel(launch);
-    if (path >= GraphBuffer0[2].y)
+    if (path >= resources.Pool.Words[2].y)
         return float32x3(0);
-    uint32 lightCount = GraphBuffer0[2].x;
+    uint32 lightCount = resources.Pool.Words[2].x;
     uint32 begin = 0;
     uint32 end = lightCount;
     while (begin < end)
     {
         uint32 middle = begin + (end - begin) / 2;
-        if (GraphBuffer0[GetFgLightAddress(middle)].y <= path)
+        if (resources.Pool.Words[GetFgLightAddress(middle)].y <= path)
             begin = middle + 1;
         else
             end = middle;
     }
     uint32 light = begin;
     uint32 address = GetFgLightAddress(light);
-    uint32 lightPaths = GraphBuffer0[address].z;
-    uint32 localPath = path - (GraphBuffer0[address].y - lightPaths);
+    uint32 lightPaths = resources.Pool.Words[address].z;
+    uint32 localPath = path - (resources.Pool.Words[address].y - lightPaths);
     uint32x4 key = uint32x4(launch.Seed, launch.SampleIndex, path);
     float32x2 directionUv = SampleFgRandomPair(key.xy, path, key.z, 0);
     uint32 assigned = 0;
@@ -125,7 +126,7 @@ float32x3 TracePhotons(in SceneContext scene, in RayLaunch launch, inout RayQuer
         counts[cell] = 0;
         if (IS_FG_GUIDING_ENABLED == true)
         {
-            float32 probability = asfloat(GraphBuffer0[address + 1 + cell].x);
+            float32 probability = asfloat(resources.Pool.Words[address + 1 + cell].x);
             counts[cell] = AssignFgDirectionQuota(probability, lightPaths, localPath, cell, inout assigned, inout chosenCell);
         }
     }
@@ -176,7 +177,7 @@ float32x3 TracePhotons(in SceneContext scene, in RayLaunch launch, inout RayQuer
                     photon.Cell = cell;
                     uint32 bucket = ComputeFgBucket(int32x3(floor(hit.PositionWorld / FG_GATHER_RADIUS_WORLD)),
                                                     GetFgPixelCount(launch));
-                    photon.NextGrid = ExchangeFgHead(FG_HEAD_OFFSET + bucket, false, index);
+                    photon.NextGrid = ExchangeFgHead(resources.Pool.Words, FG_HEAD_OFFSET + bucket, false, index);
                     uint32 pixel = 0;
                     float32 jacobian = 0.0;
                     if (isCaustic == true && TryProjectFgPhoton(launch,
@@ -194,7 +195,7 @@ float32x3 TracePhotons(in SceneContext scene, in RayLaunch launch, inout RayQuer
                         camera.HasSample = true;
                         if (TestVisibility(scene, inout inoutQueries, hit, camera) == SceneQuery::Miss)
                         {
-                            photon.NextCaustic = ExchangeFgHead(FG_HEAD_OFFSET + pixel, true, index);
+                            photon.NextCaustic = ExchangeFgHead(resources.Pool.Words, FG_HEAD_OFFSET + pixel, true, index);
                         }
                     }
                 }
@@ -222,8 +223,8 @@ float32x3 TracePhotons(in SceneContext scene, in RayLaunch launch, inout RayQuer
             FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
             hasRay = false;
         }
-        StoreFgPhoton(false, FG_PHOTON_OFFSET + index * FG_PHOTON_WORDS, photon);
+        StoreFgPhoton(resources.Pool.Words, resources.Pool.Words, false, FG_PHOTON_OFFSET + index * FG_PHOTON_WORDS, photon);
     }
-    RecordFgPoolFailure(inoutQueries);
+    RecordFgPoolFailure(resources.Pool.Words, inoutQueries);
     return float32x3(0);
 }

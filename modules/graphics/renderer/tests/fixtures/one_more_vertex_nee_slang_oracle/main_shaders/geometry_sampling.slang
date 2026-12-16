@@ -114,9 +114,12 @@ float3 EvaluateSpatialProxy(GeometryStatistics statistics, float3 positionWorld,
            EvaluateDirectionalProxy(statistics, directionSensorWorld, directionEmitterWorld) /
            sensorDistanceSquaredWorld / emitterDistanceSquaredWorld;
 }
-float EvaluateNodeImportance(SceneContext scene, uint nodeIndex, GeometrySamplingContext context)
+float EvaluateNodeImportance(RWStructuredBuffer<uint4> inputWords,
+                             SceneContext scene,
+                             uint nodeIndex,
+                             GeometrySamplingContext context)
 {
-    GeometryStatistics statistics = LoadGeometryStatistics(nodeIndex);
+    GeometryStatistics statistics = LoadGeometryStatistics(inputWords, nodeIndex);
     GeometryHierarchyNode root = GetGeometryHierarchyNode(scene, 0);
     float3 originWorld = (root.MinimumWorld + root.MaximumWorld) * 0.5;
     float3 meanWorld = originWorld + statistics.PositionSumWorld / statistics.AreaWorld;
@@ -155,15 +158,19 @@ float EvaluateNodeImportance(SceneContext scene, uint nodeIndex, GeometrySamplin
     importance = isfinite(importance) == true ? clamp(importance, 0, OMV_MAXIMUM_IMPORTANCE) : OMV_MAXIMUM_IMPORTANCE;
     return min(statistics.AreaWorld * (importance + OMV_DEFENSIVE_WEIGHT), OMV_MAXIMUM_IMPORTANCE);
 }
-float ComputeLeftProbability(SceneContext scene, GeometryHierarchyNode node, GeometrySamplingContext context)
+float ComputeLeftProbability(RWStructuredBuffer<uint4> inputWords,
+                             SceneContext scene,
+                             GeometryHierarchyNode node,
+                             GeometrySamplingContext context)
 {
-    float left = EvaluateNodeImportance(scene, node.Left, context);
-    float right = EvaluateNodeImportance(scene, node.Right, context);
+    float left = EvaluateNodeImportance(inputWords, scene, node.Left, context);
+    float right = EvaluateNodeImportance(inputWords, scene, node.Right, context);
     float scale = max(left, right);
     float probability = scale > 0 ? (left / scale) / (left / scale + right / scale) : 0.5;
     return clamp(probability, OMV_MINIMUM_BRANCH_PROBABILITY, 1 - OMV_MINIMUM_BRANCH_PROBABILITY);
 }
-GeometrySample SampleGeometry(SceneContext scene, GeometrySamplingContext context, float3 random)
+GeometrySample
+SampleGeometry(RWStructuredBuffer<uint4> inputWords, SceneContext scene, GeometrySamplingContext context, float3 random)
 {
     GeometrySample result = (GeometrySample)0;
     if (GetGeometryHierarchyNodeCount(scene) == 0)
@@ -173,14 +180,14 @@ GeometrySample SampleGeometry(SceneContext scene, GeometrySamplingContext contex
     GeometryHierarchyNode node = GetGeometryHierarchyNode(scene, index);
     [loop] while (node.TriangleCount == 0)
     {
-        float left = ComputeLeftProbability(scene, node, context);
+        float left = ComputeLeftProbability(inputWords, scene, node, context);
         bool isLeft = random.x < left;
         probability *= isLeft == true ? left : 1 - left;
         random.x = isLeft == true ? random.x / left : (random.x - left) / (1 - left);
         index = isLeft == true ? node.Left : node.Right;
         node = GetGeometryHierarchyNode(scene, index);
     }
-    GeometryStatistics statistics = LoadGeometryStatistics(index);
+    GeometryStatistics statistics = LoadGeometryStatistics(inputWords, index);
     float targetArea = min(random.x, OMV_MAXIMUM_UNIT_SAMPLE) * statistics.AreaWorld;
     uint triangleIndex = SCENE_INVALID_INDEX;
     [loop] for (uint primitive = 0; primitive < node.TriangleCount; ++primitive)
@@ -196,21 +203,24 @@ GeometrySample SampleGeometry(SceneContext scene, GeometrySamplingContext contex
     result.HasSample = result.Hit.IsValid == true && result.PdfArea > 0 && isfinite(result.PdfArea) == true;
     return result;
 }
-float EvaluateGeometryPdfArea(SceneContext scene, GeometrySamplingContext context, uint triangleIndex)
+float EvaluateGeometryPdfArea(RWStructuredBuffer<uint4> inputWords,
+                              SceneContext scene,
+                              GeometrySamplingContext context,
+                              uint triangleIndex)
 {
     uint count = GetGeometryHierarchyNodeCount(scene);
     uint mapBase = OMV_HEADER_WORDS + count * OMV_STATISTIC_WORDS;
-    uint leaf = GraphBuffer0[mapBase + triangleIndex].x;
+    uint leaf = inputWords[mapBase + triangleIndex].x;
     uint index = 0;
     float probability = 1;
     GeometryHierarchyNode node = GetGeometryHierarchyNode(scene, index);
     [loop] while (node.TriangleCount == 0)
     {
-        float left = ComputeLeftProbability(scene, node, context);
+        float left = ComputeLeftProbability(inputWords, scene, node, context);
         bool isLeft = leaf < node.Right;
         probability *= isLeft == true ? left : 1 - left;
         index = isLeft == true ? node.Left : node.Right;
         node = GetGeometryHierarchyNode(scene, index);
     }
-    return index == leaf ? probability / LoadGeometryStatistics(index).AreaWorld : 0;
+    return index == leaf ? probability / LoadGeometryStatistics(inputWords, index).AreaWorld : 0;
 }

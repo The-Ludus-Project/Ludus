@@ -3,8 +3,8 @@
 
 // Pool: identity (4 words), 17 words/light (light + 4x4 direction histogram),
 // per-pixel hash and backprojection heads, then one 5-word photon per path depth.
-// Every pass that accesses the pool binds it as GraphBuffer0. Per-pixel path passes
-// bind source and destination as GraphBuffer0/1. Caustic banks are double buffered.
+// Passes that access the pool use resources.Pool. Per-pixel path passes
+// pass their source and destination buffers to the shared helpers. Caustic banks are double buffered.
 struct FgPhoton
 {
     uint Triangle;
@@ -36,23 +36,31 @@ struct FgPathReservoir
     float3 Throughput;
     uint Flags;
 };
-uint4 LoadFgWord(bool isSecond, uint address)
+uint4 LoadFgWord(RWStructuredBuffer<uint4> inputWords,
+                 RWStructuredBuffer<uint4> outputWords,
+                 bool isSecond,
+                 uint address)
 {
-    return isSecond == true ? GraphBuffer1[address] : GraphBuffer0[address];
+    return isSecond == true ? outputWords[address] : inputWords[address];
 }
-void StoreFgWord(bool isSecond, uint address, uint4 value)
+void StoreFgWord(RWStructuredBuffer<uint4> inputWords,
+                 RWStructuredBuffer<uint4> outputWords,
+                 bool isSecond,
+                 uint address,
+                 uint4 value)
 {
     if (isSecond == true)
-        GraphBuffer1[address] = value;
+        outputWords[address] = value;
     else
-        GraphBuffer0[address] = value;
+        inputWords[address] = value;
 }
-[noinline] FgPhoton LoadFgPhoton(bool isSecond, uint address)
+[noinline] FgPhoton
+LoadFgPhoton(RWStructuredBuffer<uint4> inputWords, RWStructuredBuffer<uint4> outputWords, bool isSecond, uint address)
 {
-    uint4 a = LoadFgWord(isSecond, address);
-    uint4 b = LoadFgWord(isSecond, address + 1);
-    uint4 c = LoadFgWord(isSecond, address + 2);
-    uint4 d = LoadFgWord(isSecond, address + 4);
+    uint4 a = LoadFgWord(inputWords, outputWords, isSecond, address);
+    uint4 b = LoadFgWord(inputWords, outputWords, isSecond, address + 1);
+    uint4 c = LoadFgWord(inputWords, outputWords, isSecond, address + 2);
+    uint4 d = LoadFgWord(inputWords, outputWords, isSecond, address + 4);
     FgPhoton photon;
     photon.Triangle = a.x;
     photon.Barycentric = asfloat(a.yz);
@@ -61,20 +69,36 @@ void StoreFgWord(bool isSecond, uint address, uint4 value)
     photon.NextGrid = b.w;
     photon.IncomingWorld = asfloat(c.xyz);
     photon.NextCaustic = c.w;
-    photon.RandomKey = LoadFgWord(isSecond, address + 3);
+    photon.RandomKey = LoadFgWord(inputWords, outputWords, isSecond, address + 3);
     photon.DirectionUv = asfloat(d.xy);
     photon.FluxScale = asfloat(d.z);
     photon.Light = d.w;
     photon.Cell = GetFgDirectionCell(photon.DirectionUv);
     return photon;
 }
-[noinline] void StoreFgPhoton(bool isSecond, uint address, FgPhoton photon)
+[noinline] void StoreFgPhoton(RWStructuredBuffer<uint4> inputWords,
+                              RWStructuredBuffer<uint4> outputWords,
+                              bool isSecond,
+                              uint address,
+                              FgPhoton photon)
 {
-    StoreFgWord(isSecond, address, uint4(photon.Triangle, asuint(photon.Barycentric), photon.Flags));
-    StoreFgWord(isSecond, address + 1, uint4(asuint(photon.Flux), photon.NextGrid));
-    StoreFgWord(isSecond, address + 2, uint4(asuint(photon.IncomingWorld), photon.NextCaustic));
-    StoreFgWord(isSecond, address + 3, photon.RandomKey);
-    StoreFgWord(isSecond, address + 4, uint4(asuint(photon.DirectionUv), asuint(photon.FluxScale), photon.Light));
+    StoreFgWord(inputWords,
+                outputWords,
+                isSecond,
+                address,
+                uint4(photon.Triangle, asuint(photon.Barycentric), photon.Flags));
+    StoreFgWord(inputWords, outputWords, isSecond, address + 1, uint4(asuint(photon.Flux), photon.NextGrid));
+    StoreFgWord(inputWords,
+                outputWords,
+                isSecond,
+                address + 2,
+                uint4(asuint(photon.IncomingWorld), photon.NextCaustic));
+    StoreFgWord(inputWords, outputWords, isSecond, address + 3, photon.RandomKey);
+    StoreFgWord(inputWords,
+                outputWords,
+                isSecond,
+                address + 4,
+                uint4(asuint(photon.DirectionUv), asuint(photon.FluxScale), photon.Light));
 }
 uint4 MakeFgIdentity(SceneContext scene, RayLaunch launch)
 {
@@ -92,54 +116,69 @@ FgPathReservoir MakeFgPath(SceneContext scene, RayLaunch launch)
 }
 // The path record accessors are inlined: out of line in the merged Metal kernel, every
 // pixel's stored reservoir failed the temporal pass's identity check on an Apple M5.
-FgPathReservoir LoadFgPath(bool isSecond, uint pixel)
+FgPathReservoir
+LoadFgPath(RWStructuredBuffer<uint4> inputWords, RWStructuredBuffer<uint4> outputWords, bool isSecond, uint pixel)
 {
     uint address = pixel * FG_PATH_WORDS;
     FgPathReservoir result = (FgPathReservoir)0;
-    result.Photon = LoadFgPhoton(isSecond, address);
-    uint4 a = LoadFgWord(isSecond, address + FG_PATH_GATHER_WORD);
-    uint4 b = LoadFgWord(isSecond, address + FG_PATH_RECEIVER_WORD);
-    uint4 c = LoadFgWord(isSecond, address + FG_PATH_VIEW_WORD);
-    uint4 d = LoadFgWord(isSecond, address + FG_PATH_THROUGHPUT_WORD);
+    result.Photon = LoadFgPhoton(inputWords, outputWords, isSecond, address);
+    uint4 a = LoadFgWord(inputWords, outputWords, isSecond, address + FG_PATH_GATHER_WORD);
+    uint4 b = LoadFgWord(inputWords, outputWords, isSecond, address + FG_PATH_RECEIVER_WORD);
+    uint4 c = LoadFgWord(inputWords, outputWords, isSecond, address + FG_PATH_VIEW_WORD);
+    uint4 d = LoadFgWord(inputWords, outputWords, isSecond, address + FG_PATH_THROUGHPUT_WORD);
     result.GatherTriangle = a.x;
     result.GatherBarycentric = asfloat(a.yz);
     result.Weight = asfloat(a.w);
     result.ReceiverTriangle = b.x;
     result.ReceiverBarycentric = asfloat(b.yz);
     result.Confidence = b.w;
-    result.RandomKey = LoadFgWord(isSecond, address + FG_PATH_RANDOM_WORD);
-    result.Identity = LoadFgWord(isSecond, address + FG_PATH_IDENTITY_WORD);
+    result.RandomKey = LoadFgWord(inputWords, outputWords, isSecond, address + FG_PATH_RANDOM_WORD);
+    result.Identity = LoadFgWord(inputWords, outputWords, isSecond, address + FG_PATH_IDENTITY_WORD);
     result.ViewDirectionWorld = asfloat(c.xyz);
     result.CameraDepth = c.w;
     result.Throughput = asfloat(d.xyz);
     result.Flags = d.w;
     return result;
 }
-void StoreFgPath(bool isSecond, uint pixel, FgPathReservoir reservoir)
+void StoreFgPath(RWStructuredBuffer<uint4> inputWords,
+                 RWStructuredBuffer<uint4> outputWords,
+                 bool isSecond,
+                 uint pixel,
+                 FgPathReservoir reservoir)
 {
     uint address = pixel * FG_PATH_WORDS;
-    StoreFgPhoton(isSecond, address, reservoir.Photon);
-    StoreFgWord(isSecond,
+    StoreFgPhoton(inputWords, outputWords, isSecond, address, reservoir.Photon);
+    StoreFgWord(inputWords,
+                outputWords,
+                isSecond,
                 address + FG_PATH_GATHER_WORD,
                 uint4(reservoir.GatherTriangle, asuint(reservoir.GatherBarycentric), asuint(reservoir.Weight)));
-    StoreFgWord(isSecond,
+    StoreFgWord(inputWords,
+                outputWords,
+                isSecond,
                 address + FG_PATH_RECEIVER_WORD,
                 uint4(reservoir.ReceiverTriangle, asuint(reservoir.ReceiverBarycentric), reservoir.Confidence));
-    StoreFgWord(isSecond, address + FG_PATH_RANDOM_WORD, reservoir.RandomKey);
-    StoreFgWord(isSecond, address + FG_PATH_IDENTITY_WORD, reservoir.Identity);
-    StoreFgWord(isSecond,
+    StoreFgWord(inputWords, outputWords, isSecond, address + FG_PATH_RANDOM_WORD, reservoir.RandomKey);
+    StoreFgWord(inputWords, outputWords, isSecond, address + FG_PATH_IDENTITY_WORD, reservoir.Identity);
+    StoreFgWord(inputWords,
+                outputWords,
+                isSecond,
                 address + FG_PATH_VIEW_WORD,
                 uint4(asuint(reservoir.ViewDirectionWorld), reservoir.CameraDepth));
-    StoreFgWord(isSecond, address + FG_PATH_THROUGHPUT_WORD, uint4(asuint(reservoir.Throughput), reservoir.Flags));
+    StoreFgWord(inputWords,
+                outputWords,
+                isSecond,
+                address + FG_PATH_THROUGHPUT_WORD,
+                uint4(asuint(reservoir.Throughput), reservoir.Flags));
 }
-bool HasFgPathCapacity(RayLaunch launch)
+bool HasFgPathCapacity(RWStructuredBuffer<uint4> inputWords, RWStructuredBuffer<uint4> outputWords, RayLaunch launch)
 {
     uint firstCount;
     uint firstStride;
     uint secondCount;
     uint secondStride;
-    GraphBuffer0.GetDimensions(firstCount, firstStride);
-    GraphBuffer1.GetDimensions(secondCount, secondStride);
+    inputWords.GetDimensions(firstCount, firstStride);
+    outputWords.GetDimensions(secondCount, secondStride);
     return GetFgPixelCount(launch) <= firstCount / FG_PATH_WORDS &&
            GetFgPixelCount(launch) <= secondCount / FG_PATH_WORDS;
 }
@@ -149,7 +188,10 @@ bool HasFgIdentity(uint4 identity, SceneContext scene, RayLaunch launch, bool is
            identity.z == (isHistory == true ? launch.SampleIndex : launch.SampleIndex + 1) &&
            (isHistory == false || launch.SampleIndex > 0);
 }
-bool HasFgPoolCapacity(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+bool HasFgPoolCapacity(RWStructuredBuffer<uint4> inputWords,
+                       SceneContext scene,
+                       RayLaunch launch,
+                       inout RayQueryContext queries)
 {
     if (launch.IsFullImageDispatch == false)
     {
@@ -158,7 +200,7 @@ bool HasFgPoolCapacity(SceneContext scene, RayLaunch launch, inout RayQueryConte
     }
     uint count;
     uint stride;
-    GraphBuffer0.GetDimensions(count, stride);
+    inputWords.GetDimensions(count, stride);
     if (count < FG_POOL_WORDS || GetFgPixelCount(launch) > FG_MAXIMUM_PIXELS ||
         GetLightCount(scene) > FG_MAXIMUM_LIGHTS)
     {
@@ -167,28 +209,31 @@ bool HasFgPoolCapacity(SceneContext scene, RayLaunch launch, inout RayQueryConte
     }
     return true;
 }
-bool HasCurrentFgPool(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+bool HasCurrentFgPool(RWStructuredBuffer<uint4> inputWords,
+                      SceneContext scene,
+                      RayLaunch launch,
+                      inout RayQueryContext queries)
 {
-    if (HasFgPoolCapacity(scene, launch, queries) == false)
+    if (HasFgPoolCapacity(inputWords, scene, launch, queries) == false)
         return false;
-    if (all(GraphBuffer0[0] == uint4(scene.Generation, launch.ExtentPixel)) == false ||
-        all(GraphBuffer0[1] == uint4(launch.Seed, launch.SampleIndex + 1, FG_VERSION)) == false)
+    if (all(inputWords[0] == uint4(scene.Generation, launch.ExtentPixel)) == false ||
+        all(inputWords[1] == uint4(launch.Seed, launch.SampleIndex + 1, FG_VERSION)) == false)
     {
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_STORED_RECORD);
         return false;
     }
-    if (GraphBuffer0[3].x != 0)
+    if (inputWords[3].x != 0)
     {
-        FailSceneQuery(queries, GraphBuffer0[3].x - 1);
+        FailSceneQuery(queries, inputWords[3].x - 1);
         return false;
     }
     return true;
 }
-void RecordFgPoolFailure(RayQueryContext queries)
+void RecordFgPoolFailure(RWStructuredBuffer<uint4> inputWords, RayQueryContext queries)
 {
     if (queries.HasFailed == true)
     {
         uint previous;
-        InterlockedCompareExchange(GraphBuffer0[3].x, 0, queries.FailureReason + 1, previous);
+        InterlockedCompareExchange(inputWords[3].x, 0, queries.FailureReason + 1, previous);
     }
 }

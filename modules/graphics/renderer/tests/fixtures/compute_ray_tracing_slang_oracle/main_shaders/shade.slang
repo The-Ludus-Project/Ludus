@@ -48,10 +48,13 @@ float3 SampleDirectLighting(SceneContext scene,
     return bsdfValue * light.IncidentCoefficient * (cosSurface / probability);
 }
 
-float3 ShadeRecordedHit(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+float3 ShadeRecordedHit(SceneContext scene,
+                        RayLaunch launch,
+                        inout RayQueryContext queries,
+                        ShadeRecordedHitResources resources)
 {
     SurfaceHit hit;
-    const SceneQuery recordStatus = LoadPrimaryHitSurface(GraphBuffer0, scene, launch, queries, hit);
+    const SceneQuery recordStatus = LoadPrimaryHitSurface(resources.Hits.Words, scene, launch, queries, hit);
     if (recordStatus == SceneQuery::Failure)
         return float3(0);
     // The primary pass traced this exact ray: same launch, camera and stored jitter.

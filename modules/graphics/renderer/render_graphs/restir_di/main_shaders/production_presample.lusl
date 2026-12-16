@@ -1,3 +1,4 @@
+#include "graph_resources.luslh"
 #include "scene_shader.luslh"
 #include "graph_settings.luslh"
 #include "production_reservoir.luslh"
@@ -5,9 +6,9 @@
 // Section 5.2: generate 128 independent pools of 1024 light points, once per frame. Uniform emitter/triangle
 // proposals replace the paper's power proposal; every record retains its complete area PDF. Pixels in an 8x8 tile
 // later draw uniformly from one shared pool. No receiver-dependent emitter scan occurs in the pixel loop.
-float32x3 PresampleProductionLights(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 PresampleProductionLights(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in PresampleProductionLightsResources resources)
 {
-    uint32 words = GraphBuffer0.GetDimensions();
+    uint32 words = resources.LightPools.Words.GetDimensions();
     if (words < PRODUCTION_POOL_RECORD_COUNT)
     {
         FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
@@ -48,7 +49,7 @@ float32x3 PresampleProductionLights(in SceneContext scene, in RayLaunch launch, 
         }
         if (inoutQueries.HasFailed == true)
             encoded = uint32x4(SCENE_INVALID_INDEX, 0, 0, asuint(-1.0));
-        GraphBuffer0[record] = encoded;
+        resources.LightPools.Words[record] = encoded;
     }
     return float32x3(0);
 }

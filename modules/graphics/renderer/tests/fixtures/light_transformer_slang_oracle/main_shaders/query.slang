@@ -2,7 +2,10 @@
 // Global Illumination", SIGGRAPH 2026, sections 3.2-3.4, https://arxiv.org/abs/2510.18189.
 // The released diffuse model predicts irradiance. Reconstruct Lambertian outgoing
 // radiance once, then add authored direct emission, as described in figure 4.
-float3 DecodeIrradiance(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+float3 DecodeIrradiance(SceneContext scene,
+                        RayLaunch launch,
+                        inout RayQueryContext queries,
+                        DecodeIrradianceResources resources)
 {
     Ray ray = MakeCameraRay(launch, float2(0.5));
     SurfaceHit hit;
@@ -15,7 +18,7 @@ float3 DecodeIrradiance(SceneContext scene, RayLaunch launch, inout RayQueryCont
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_PRIMARY_MATERIAL);
         return float3(0);
     }
-    float4 worldToModel = asfloat(GraphBuffer0[1]);
+    float4 worldToModel = asfloat(resources.Embedding.Words[1]);
     float3 positionModel = (hit.PositionWorld - worldToModel.xyz) * worldToModel.w;
     float3 prediction;
     if (TryEvaluateLightQuery(positionModel, material.ShadingNormalWorld, material.BaseColor, prediction) == false)

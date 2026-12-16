@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "controls": {
+    "eye-spacing": -0.6,
+    "eye-opening": -0.5,
+    "nose-length": -0.7,
+    "jaw-width": 0.9,
+    "cheek-fullness": 0.8,
+    "lip-fullness": -0.4
+  }
+}

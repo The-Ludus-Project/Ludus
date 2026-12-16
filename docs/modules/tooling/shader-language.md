@@ -823,8 +823,8 @@ InterlockedMax(bins[groupIndex % BIN_COUNT], value);
   WGSL included, accepts. Reads and `=` stores of its elements stay ordinary syntax and lower to
   `load()` and `store()`. Compound assignments, `++`/`--`, `out`/`inout` arguments and whole-array
   or whole-buffer values have no atomic spelling and are `atomic-storage-access`.
-- **`extern slang` storage**, such as a render graph's `GraphBuffer0`, keeps its Slang declaration:
-  any `int32` or `uint32` lvalue under it may be a destination (`GraphBuffer0[i].y`), and lowering
+- **`extern slang` storage**, such as an external `Counters` buffer, keeps its Slang declaration:
+  any `int32` or `uint32` lvalue under it may be a destination (`Counters[i].y`), and lowering
   writes Slang's `InterlockedAdd(destination, value, original)`.
 - **Ordering.** Atomics are relaxed: they order nothing but themselves. Use a barrier to publish
   ordinary writes to the group.

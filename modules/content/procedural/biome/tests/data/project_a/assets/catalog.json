@@ -1,0 +1,55 @@
+{
+  "resources": {
+    "material/27507f89-e312-541d-9a38-81f09b41c77b": {
+      "bytes": 0,
+      "kind": "material",
+      "path": "assets/objects/project_a-material-4.bin"
+    },
+    "material/3a14817a-ed45-5ea8-901e-b02b016d4c78": {
+      "bytes": 0,
+      "kind": "material",
+      "path": "assets/objects/project_a-material-1.bin"
+    },
+    "material/557f13b9-ae13-513b-a249-01b8220f11c4": {
+      "bytes": 0,
+      "kind": "material",
+      "path": "assets/objects/project_a-material-0.bin"
+    },
+    "material/c9a2541a-978a-5d28-9923-a1771e9959bb": {
+      "bytes": 0,
+      "kind": "material",
+      "path": "assets/objects/project_a-material-2.bin"
+    },
+    "material/cc609e88-582b-5d9b-aef2-69fbd24e1d50": {
+      "bytes": 0,
+      "kind": "material",
+      "path": "assets/objects/project_a-material-3.bin"
+    },
+    "mesh/7be7ca84-1142-5e0e-b69f-a67e21eead7d": {
+      "bytes": 0,
+      "kind": "mesh",
+      "path": "assets/objects/project_a-mesh-2.bin"
+    },
+    "mesh/a44da0da-b983-5974-adba-da578c2c5325": {
+      "bytes": 0,
+      "kind": "mesh",
+      "path": "assets/objects/project_a-mesh-1.bin"
+    },
+    "mesh/bfeef839-6eff-5e97-95df-188464c3aea1": {
+      "bytes": 0,
+      "kind": "mesh",
+      "path": "assets/objects/project_a-mesh-3.bin"
+    },
+    "mesh/ea4d1749-b138-539d-90f1-1249a6619042": {
+      "bytes": 0,
+      "kind": "mesh",
+      "path": "assets/objects/project_a-mesh-0.bin"
+    },
+    "texture/dc42fef5-9f79-50ad-b3e9-a12079d54bb8": {
+      "bytes": 0,
+      "kind": "texture",
+      "path": "assets/objects/t.bin"
+    }
+  },
+  "version": 1
+}

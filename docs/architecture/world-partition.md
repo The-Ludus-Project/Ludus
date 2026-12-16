@@ -90,6 +90,7 @@ package with pins released and a different load order.
 
 ## Measure the whole route
 
+The [landscape budgets](world-budgets.md) hold the limits and the procedure.
 Assign separate limits by target, backend, quality profile and resolution.
 Report the actual sample spacing, view count, speed and generated, visible
 and physically accessible areas. Count shared allocations once per pool.

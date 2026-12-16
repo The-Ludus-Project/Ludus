@@ -486,6 +486,30 @@ void ViewportObjectInteraction::SetClimateOverlay(const QJsonValue& climate)
     mClimateOutlines = foundation::Move(outlines);
     Q_EMIT Changed();
 }
+void ViewportObjectInteraction::SetMapAreaOutlines(const QList<QRectF>& boundsPlan)
+{
+    QList<ClimateOutline> outlines;
+    for (const QRectF& bounds : boundsPlan)
+    {
+        const QRectF normalized = bounds.normalized();
+        if (normalized.width() > 0 && normalized.height() > 0)
+        {
+            outlines.append(
+            {
+                .MinimumX = static_cast<float32>(normalized.left()),
+                .MinimumZ = static_cast<float32>(normalized.top()),
+                .MaximumX = static_cast<float32>(normalized.right()),
+                .MaximumZ = static_cast<float32>(normalized.bottom()),
+            });
+        }
+    }
+    if (outlines == mMapAreaOutlines)
+    {
+        return;
+    }
+    mMapAreaOutlines = foundation::Move(outlines);
+    Q_EMIT Changed();
+}
 void ViewportObjectInteraction::SetTerrainBrush(const QString& key,
                                                 float32 radius,
                                                 bool shouldPickHeight,
@@ -1266,7 +1290,9 @@ void ViewportObjectInteraction::appendClimateOutlines(ViewportObjectOverlay& ino
 {
     constexpr usize CORNER_COUNT = 4;
     constexpr int32 DASH_COUNT = 24;
-    for (const ClimateOutline& outline : mClimateOutlines)
+    QList<ClimateOutline> outlines = mClimateOutlines;
+    outlines.append(mMapAreaOutlines);
+    for (const ClimateOutline& outline : outlines)
     {
         const StaticArray<math::Vector3, CORNER_COUNT> cornersWorld{{{outline.MinimumX, 0, outline.MinimumZ},
                                                                      {outline.MaximumX, 0, outline.MinimumZ},
@@ -2218,11 +2244,11 @@ void ViewportObjectInteraction::buildOverlayGeometry(const QRectF& outerFramePix
     outOverlay.ReadoutText.clear();
     outOverlay.FramePixel = {};
     const QRectF framePixel = resolveFrame(outerFramePixel);
-    if (mSelected.isEmpty() == true && mClimateOutlines.isEmpty() == false &&
+    if (mSelected.isEmpty() == true && (mClimateOutlines.isEmpty() == false || mMapAreaOutlines.isEmpty() == false) &&
         describe(framePixel, mWorldToClip) == true &&
         outOverlay.OutlineLinesPixel.TryEnsureCapacity(MAX_OUTLINE_LINES) == true)
     {
-        // Without a selection only the Environment tool's climate outlines are drawn.
+        // Without a selection only the Environment tool's climate outlines and the map areas are drawn.
         mFramePixel = framePixel;
         outOverlay.FramePixel = framePixel;
         appendClimateOutlines(outOverlay);

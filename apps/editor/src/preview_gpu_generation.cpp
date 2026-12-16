@@ -80,7 +80,7 @@ QString DescribeUploadFailure(rhi::DeviceHandle device, const QString& asset, rh
         .arg(static_cast<uint32>(status));
 }
 
-struct BakeMeshVertices final
+struct TriangleVertices final
 {
     Array<math::Vector3> PositionsMesh;
     Array<math::Vector3> NormalsMesh;
@@ -90,17 +90,19 @@ struct BakeMeshVertices final
     Array<uint32> Indices;
 };
 
-[[nodiscard]] bool BuildBakeMesh(const resources::SceneMesh& mesh,
-                                 BakeMeshVertices& outVertices,
-                                 renderer::MeshDescription& inoutDescription) noexcept
+[[nodiscard]] bool
+BuildTriangleMesh(bool isWireframe, TriangleVertices& outVertices, renderer::MeshDescription& inoutDescription) noexcept
 {
     namespace format = content::scene_format;
     constexpr usize TRIANGLE_CORNERS = static_cast<usize>(TRIANGLE_INDEX_COUNT);
-    const usize count = mesh.Indices.GetSize();
-    const bool hasTangents = mesh.Tangents.IsEmpty() == false;
+    const usize count = inoutDescription.IndexCount;
+    const bool hasTangents = inoutDescription.Tangents.IsEmpty() == false;
     format::BakeChartLayout layout;
-    if (count > format::MAX_VERTICES || count % TRIANGLE_CORNERS != 0 ||
-        format::TryMakeBakeChartLayout(static_cast<uint32>(count / TRIANGLE_CORNERS), layout) == false ||
+    if (count > ~uint32{0} || count % TRIANGLE_CORNERS != 0 || inoutDescription.Normals == nullptr ||
+        inoutDescription.Positions == nullptr || inoutDescription.Indices == nullptr ||
+        (isWireframe == false &&
+         (count > format::MAX_VERTICES ||
+          format::TryMakeBakeChartLayout(static_cast<uint32>(count / TRIANGLE_CORNERS), layout) == false)) ||
         outVertices.PositionsMesh.TryResize(count) == false || outVertices.NormalsMesh.TryResize(count) == false ||
         outVertices.MaterialTexcoords.TryResize(count) == false ||
         outVertices.BakeTexcoords.TryResize(count) == false || outVertices.Indices.TryResize(count) == false ||
@@ -110,24 +112,32 @@ struct BakeMeshVertices final
     }
     for (usize vertex = 0; vertex < count; ++vertex)
     {
-        const uint32 sourceIndex = mesh.Indices[vertex];
-        if (sourceIndex >= mesh.Positions.GetSize())
+        const uint32 sourceIndex = inoutDescription.Indices[vertex];
+        if (sourceIndex >= inoutDescription.VertexCount)
         {
             return false;
         }
-        outVertices.PositionsMesh[vertex] = mesh.Positions[sourceIndex];
-        outVertices.NormalsMesh[vertex] = mesh.Normals[sourceIndex];
-        outVertices.MaterialTexcoords[vertex] = mesh.Texcoords[sourceIndex];
+        outVertices.PositionsMesh[vertex] = inoutDescription.Positions[sourceIndex];
+        outVertices.NormalsMesh[vertex] = inoutDescription.Normals[sourceIndex];
+        outVertices.MaterialTexcoords[vertex] =
+            inoutDescription.Texcoords == nullptr ? math::Vector2{} : inoutDescription.Texcoords[sourceIndex];
         if (hasTangents == true)
         {
-            outVertices.TangentsMesh[vertex] = mesh.Tangents[sourceIndex];
+            outVertices.TangentsMesh[vertex] = inoutDescription.Tangents[sourceIndex];
         }
         outVertices.Indices[vertex] = static_cast<uint32>(vertex);
-        if (format::TryGetBakeChartUv(layout,
-                                      static_cast<uint32>(vertex / TRIANGLE_CORNERS),
-                                      static_cast<uint32>(vertex % TRIANGLE_CORNERS),
-                                      outVertices.BakeTexcoords[vertex].X,
-                                      outVertices.BakeTexcoords[vertex].Y) == false)
+        if (isWireframe == true)
+        {
+            // Debug views never sample a lighting chart. Reuse its independent UV stream
+            // so shared material UVs and indexed triangles retain their authored appearance.
+            const usize corner = vertex % TRIANGLE_CORNERS;
+            outVertices.BakeTexcoords[vertex] = {corner == 1 ? 1.0F : 0.0F, corner == 2 ? 1.0F : 0.0F};
+        }
+        else if (format::TryGetBakeChartUv(layout,
+                                           static_cast<uint32>(vertex / TRIANGLE_CORNERS),
+                                           static_cast<uint32>(vertex % TRIANGLE_CORNERS),
+                                           outVertices.BakeTexcoords[vertex].X,
+                                           outVertices.BakeTexcoords[vertex].Y) == false)
         {
             return false;
         }
@@ -426,6 +436,15 @@ bool PreviewGpuGeneration::prepareMaterials() noexcept
 
 bool PreviewGpuGeneration::enableReferenceRendering(QString& outError) noexcept
 {
+    for (const PreviewSurface& surface : Source.Surfaces)
+    {
+        if (surface.CliffRepeatMetres > 0)
+        {
+            outError =
+                QStringLiteral("Cliff projection requires Raster. Set Cliff repeat to zero for reference rendering.");
+            return false;
+        }
+    }
 #if defined(LUDUS_EDITOR_GPU_PREVIEW)
     if (shouldUseAuthoredLighting() == false || Shading != PreviewShading::Lit)
     {
@@ -496,9 +515,9 @@ bool PreviewGpuGeneration::prepareAssets(QString& outError) noexcept
                 description.Tangents = {source.Tangents.GetData(), source.Tangents.GetSize()};
                 if (shouldBakeLighting() == true)
                 {
-                    BakeMeshVertices bakeVertices;
+                    TriangleVertices bakeVertices;
                     renderer::MeshDescription chartMesh = description;
-                    if (BuildBakeMesh(source, bakeVertices, chartMesh) == true &&
+                    if (BuildTriangleMesh(false, bakeVertices, chartMesh) == true &&
                         IsAccepted(Renderer.CreateMesh(chartMesh, mMeshes[i])) == true)
                     {
                         continue;
@@ -529,6 +548,16 @@ bool PreviewGpuGeneration::prepareAssets(QString& outError) noexcept
                     derivedNormals = ComputePreviewMeshNormals(mesh);
                     description.Normals = derivedNormals.constData();
                 }
+            }
+            TriangleVertices wireVertices;
+            if (Shading == PreviewShading::OpaqueWireframe &&
+                BuildTriangleMesh(true, wireVertices, description) == false)
+            {
+                outError = QStringLiteral("Could not prepare %1 triangle corners for Opaque Wireframe on mesh %2. "
+                                          "Check the mesh indices or switch to Solid to reduce memory use.")
+                               .arg(description.IndexCount)
+                               .arg(i + 1);
+                return false;
             }
             const rhi::RasterStatus meshStatus = Renderer.CreateMesh(description, mMeshes[i]);
             if (IsAccepted(meshStatus) == false)
@@ -1106,6 +1135,7 @@ rhi::RasterStatus PreviewGpuGeneration::createLightingMaterial(usize objectIndex
     {
         material.SurfaceMap = resources.Textures[maps.SurfaceTexture];
         material.NormalScale = maps.NormalScale;
+        material.CliffRepeatMetres = maps.CliffRepeatMetres;
     }
     if (maps.EmissionTexture >= 0)
     {

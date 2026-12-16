@@ -24,6 +24,14 @@ that violates it.
 
 ---
 
+## Verify the user workflow
+
+Trace a reported symptom to its cause and fix it in the shared deliverable.
+Reproduce the affected workflow from a clean checkout or installed package
+with only the prerequisites users receive or are told to install. Add a
+regression check at that boundary when practical. A workaround that depends
+on an agent’s private files or cache is temporary and must be identified as such.
+
 ## Own backlog items through completion
 
 Use [Ludus Kanban](https://github.com/orgs/The-Ludus-Project/projects/1) and its

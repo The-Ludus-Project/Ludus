@@ -4935,7 +4935,7 @@ RenderGraphAllocationReport RenderGraph::GetAllocationReport() const noexcept
             const uint64 skyBytes = targets.Get() != nullptr ? targets->GetSkyVisibilityAttachmentBytes() : 0;
             if (skyBytes != 0)
             {
-                ++report.DeferredSkyVisibilityAllocations;
+                report.DeferredSkyVisibilityAllocations += 2;
                 report.DeferredSkyVisibilityAttachmentBytes += skyBytes;
             }
         }

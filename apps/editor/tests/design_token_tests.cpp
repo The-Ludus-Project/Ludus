@@ -254,7 +254,7 @@ TEST_CASE("Workspace style takes its palette from the design tokens", "[editor][
               design::GetThemeArgb(design::ThemeColour::AccentSurface, isDark));
         CHECK(applied.color(QPalette::Link).rgb() == design::GetThemeArgb(design::ThemeColour::AccentPrimary, isDark));
         CHECK(applied.color(QPalette::Disabled, QPalette::WindowText).rgb() ==
-              design::GetThemeArgb(design::ThemeColour::TextSecondary, isDark));
+              design::GetThemeArgb(design::ThemeColour::TextDisabled, isDark));
         // Colours come from the palette and EditorStyle; no stylesheet is applied.
         CHECK(widget.styleSheet().isEmpty() == true);
         CHECK(GetEditorStyleOrNull() != nullptr);
@@ -339,4 +339,30 @@ TEST_CASE("Overlay widgets draw their token colours without a style sheet", "[ed
     CHECK(firstInk < button.width() / 4);
     CHECK(lastInk < button.width() / 2);
     QApplication::setPalette(original);
+}
+
+TEST_CASE("Disabled text has its own token, quieter than secondary text and readable on every surface",
+          "[editor][design-tokens]")
+{
+    constexpr double DISABLED_MINIMUM = 3.0;
+    constexpr double DISABLED_HIGH_CONTRAST_MINIMUM = 4.5;
+    for (const bool isDark : {true, false})
+    {
+        for (const bool isHighContrast : {false, true})
+        {
+            INFO((isDark == true ? "dark" : "light") << (isHighContrast == true ? ", high contrast" : ""));
+            const QPalette palette = MakeEditorPalette(QPalette(), isDark, isHighContrast);
+            const uint32 disabled = design::GetThemeArgb(design::ThemeColour::TextDisabled, isDark, isHighContrast);
+            const double minimum = isHighContrast == true ? DISABLED_HIGH_CONTRAST_MINIMUM : DISABLED_MINIMUM;
+            for (const QPalette::ColorRole role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText})
+            {
+                CHECK(palette.color(QPalette::Disabled, role).rgb() == disabled);
+            }
+            CHECK(palette.color(QPalette::Disabled, QPalette::Text) != palette.color(QPalette::PlaceholderText));
+            for (const QPalette::ColorRole background : {QPalette::Window, QPalette::Base, QPalette::Button})
+            {
+                CHECK(ContrastRatio(disabled, palette.color(QPalette::Active, background).rgb()) >= minimum);
+            }
+        }
+    }
 }

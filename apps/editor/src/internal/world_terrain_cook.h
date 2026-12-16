@@ -21,7 +21,7 @@ inline constexpr foundation::uint32 MAX_TERRAIN_INSPECTION_PAGES_PER_AXIS = 4;
 /// Height step of the inspection codec in metres: signed 32-bit codes around a zero origin. A power of two keeps
 /// every decoded height exact in binary64; the range far exceeds any World terrain.
 inline constexpr foundation::float32 TERRAIN_INSPECTION_QUANTUM_METRES = 1.0F / 1024.0F;
-/// Revision an inspection publishes. It has no earlier revision to recook from.
+/// Initial revision before any stroke recooks this layout.
 inline constexpr foundation::uint64 TERRAIN_INSPECTION_REVISION = 1;
 
 /// A terrain's cooked revision and the heights decoded from it.
@@ -33,6 +33,10 @@ struct TerrainCookedInspection final
     content::terrain::TerrainRevisionLayout Layout{};
     /// Sample grid of the cooked domain, equal to the terrain mesh's.
     content::terrain::TerrainFieldGrid Grid{};
+    /// Previous finest field before quantization. Detect even a sub-quantum height edit.
+    QList<foundation::float32> SourceHeightsMetres;
+    /// Pages regenerated and reused on the last successful refresh, including one-sample halo dependencies.
+    content::terrain::TerrainRecookSummary Summary{};
     /// Decoded height of every sample in local metres, row-major like the terrain mesh.
     QList<foundation::float64> HeightsMetres;
     /// Largest |decoded - source| over every page core, in metres.
@@ -59,6 +63,17 @@ struct TerrainCookedInspection final
 [[nodiscard]] bool
 CookTerrainForInspection(const QJsonObject& recipe, TerrainCookedInspection& outInspection, QString& outError);
 
+/// Reuse unchanged page blobs when the grid and codec match the previous ready view.
+/// Paint-only changes preserve every height page. A failed refresh leaves the last inspection intact.
+[[nodiscard]] bool
+RefreshTerrainCookedInspection(const QJsonObject& recipe, TerrainCookedInspection& inoutInspection, QString& outError);
+
 /// One-paragraph summary for the Terrain panel: revision, pages, height step, largest error and source version.
 [[nodiscard]] QString DescribeTerrainCookedInspection(const TerrainCookedInspection& inspection);
+
+/// One-paragraph cost statement for the Terrain panel: the cooked revision's estimated reads, peak CPU and peak
+/// GPU bytes against the native desktop resident row of the landscape budget table
+/// (docs/architecture/world-budgets.md). Over budget, it names the limiting metric and the smallest coarser
+/// sample spacing or smaller extent that fits; it never changes the recipe.
+[[nodiscard]] QString DescribeTerrainBudget(const TerrainCookedInspection& inspection);
 } // namespace ludus::editor

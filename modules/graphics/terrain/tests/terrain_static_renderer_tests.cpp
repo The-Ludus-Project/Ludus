@@ -270,6 +270,11 @@ TEST_CASE("Static terrain draws the cooked Lagazuoi crop like a CPU ray cast", "
     broken.SampleWeights = {scene.Weights.GetData(), scene.Weights.GetSize() - 1};
     CHECK(renderer.TryLoadRevision(owner.Device, broken) == TerrainRenderStatus::PaletteMismatch);
     CHECK(renderer.GetStatistics().Patches == statistics.Patches);
+    // Runtime admission: a World budget one byte short of the candidate rejects it and keeps the published one.
+    TerrainRevisionInput budgeted = input;
+    budgeted.MaximumGpuBytes = statistics.VertexBytes + statistics.IndexBytes - 1;
+    CHECK(renderer.TryLoadRevision(owner.Device, budgeted) == TerrainRenderStatus::CapacityExceeded);
+    CHECK(renderer.GetStatistics().Patches == statistics.Patches);
 
     REQUIRE(renderer.TrySetView(owner.Device,
                                 {
@@ -290,13 +295,79 @@ TEST_CASE("Static terrain draws the cooked Lagazuoi crop like a CPU ray cast", "
     CHECK(comparison.Terrain > usize{WIDTH} * HEIGHT / 3);
     CHECK(comparison.Sky > usize{WIDTH} * HEIGHT / 20);
 
-    // A second load stays pending behind the published revision until Poll publishes it.
-    REQUIRE(renderer.TryLoadRevision(owner.Device, input) == TerrainRenderStatus::Success);
+    // A second load stays pending behind the published revision until Poll publishes it. A budget equal to the
+    // candidate's bytes admits it.
+    budgeted.MaximumGpuBytes = statistics.VertexBytes + statistics.IndexBytes;
+    REQUIRE(renderer.TryLoadRevision(owner.Device, budgeted) == TerrainRenderStatus::Success);
     PollUntilReady(owner.Device, renderer);
     CHECK(renderer.GetStatistics().Patches == statistics.Patches);
     const Array<uint8> republished = RenderAndRead(owner, renderer);
     CHECK(CompareLagazuoiImage(republished.AsView(), classes.AsView()).Mismatches == 0);
 
+    renderer.Destroy(owner.Device);
+    for (SolidTexture& texture : textures)
+    {
+        DestroySolidTexture(owner.Device, texture);
+    }
+}
+
+TEST_CASE("Resident terrain preserves a grazing stitched draw through a rejected budget", "[terrain][t3][gpu]")
+{
+    DeviceOwner owner;
+    REQUIRE_PORTABLE_RASTER(owner);
+    TerrainScene scene;
+    REQUIRE(TryBuildStitchScene(4, scene) == true);
+    StaticArray<SolidTexture, BLEND_MATERIAL_COUNT> textures{};
+    StaticArray<TerrainMaterialTexture, BLEND_MATERIAL_COUNT> materials{};
+    CreateMaterials(owner.Device, BLEND_MATERIAL_COLORS, BLEND_MATERIAL_IDS, scene.RepeatMetres, textures, materials);
+    RendererOwner rendererOwner(owner.Device);
+    TerrainStaticRenderer& renderer = rendererOwner.Renderer;
+    CreateRenderer(owner.Device, renderer);
+    REQUIRE(renderer.TryLoadRevision(owner.Device,
+                                     {
+                                         .ManifestBytes = scene.Fixture.Revision.GetManifestBytes(),
+                                         .PagePackBytes = scene.Fixture.Revision.GetPagePackBytes(),
+                                         .Mesh = scene.Mesh,
+                                         .Materials = materials,
+                                         .Palettes = {},
+                                         .SampleWeights = {},
+                                         .ShouldSelectDetail = true,
+                                         .Holes = scene.Holes.AsView(),
+                                     }) == TerrainRenderStatus::Success);
+    constexpr usize CAMERA_COUNT = 3;
+    constexpr StaticArray<float32, CAMERA_COUNT> HEIGHTS{4, 8, 16};
+    for (const float32 height : HEIGHTS)
+    {
+        REQUIRE(TryBuildStitchScene(height, scene) == true);
+        REQUIRE(renderer.TrySetView(owner.Device,
+                                    { .AnchorToClip = scene.AnchorToClip, .Lod = { .HeightPixels = SCENE_HEIGHT } }) ==
+                TerrainRenderStatus::Success);
+        PollUntilReady(owner.Device, renderer);
+        REQUIRE(renderer.GetStatistics().Triangles == STITCH_TRIANGLES);
+        const Array<uint8> image = RenderAndRead(owner, renderer);
+        CHECK(CompareStitchImage(image.AsView()).Mismatches == 0);
+    }
+    REQUIRE(renderer.TrySetView(owner.Device,
+                                {
+                                    .AnchorToClip = scene.AnchorToClip,
+                                    .Lod =
+                                    {
+                                        .HeightPixels = SCENE_HEIGHT,
+                                        .MaximumRefinements = 0,
+                                    },
+                                }) == TerrainRenderStatus::Success);
+    TerrainRenderStatus status = TerrainRenderStatus::NotReady;
+    timing::Deadline deadline;
+    REQUIRE(deadline.Arm(timing::Now(), timing::Seconds(10)) == timing::TimeStatus::Ok);
+    while (status == TerrainRenderStatus::NotReady && deadline.IsExpired(timing::Now()) == false)
+    {
+        status = renderer.Poll(owner.Device);
+        threading::YieldThread();
+    }
+    CHECK(status == TerrainRenderStatus::CapacityExceeded);
+    REQUIRE(renderer.GetStatistics().Triangles == STITCH_TRIANGLES);
+    const Array<uint8> retained = RenderAndRead(owner, renderer);
+    CHECK(CompareStitchImage(retained.AsView()).Mismatches == 0);
     renderer.Destroy(owner.Device);
     for (SolidTexture& texture : textures)
     {

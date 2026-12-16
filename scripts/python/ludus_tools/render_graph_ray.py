@@ -546,7 +546,7 @@ def group_profiles(plans, technique, build):
         group['configurations'].append(plan['configuration'])
         group['structured_buffers'] |= any(operation.get('buffers') for operation in operations)
         group['scene_dispatch'] = group.get('scene_dispatch', False) or any('work_items' in operation for operation in operations)
-        # GraphBuffer0/1 and GetGraphPassIndex exist only in the persistent wrapper, so a
+        # LudusPrivateGraphBuffer0/1 and GetGraphPassIndex exist only in the persistent wrapper, so a
         # single scene compute pass needs it as well (compute ray tracing design, section 3.3).
         has_shader_traversal = any(invocation.resolve_traversal(operation['pipeline']) in
                                    (invocation.TRIANGLE_LOOP, invocation.CUSTOM_QUERY, invocation.COMPUTE_BVH)
@@ -865,7 +865,7 @@ def check_interface(program, result, build, raw=None):
                 if any(entry['binding'] == binding and entry.get('byte_address') for entry in entries):
                     # Byte-address storage is addressed at the authoritative layout's offsets.
                     continue
-                reflected = parameters.get(f'GraphBuffer{slot}', {}).get('resultType', {})
+                reflected = parameters.get(f'LudusPrivateGraphBuffer{slot}', {}).get('resultType', {})
                 build.require(buffers.storage_shape(reflected) == buffers.storage_shape(shape),
                               'ShaderInterface', program['id'],
                               f'native structured Buffer {shape.get("name", "")} has different field offsets '
@@ -1181,7 +1181,7 @@ def persistent_wrapper(programs, technique, variants, snapshot, build, recipe, c
         for slot in range(buffers.MAX_BUFFERS):
             if slot not in (native_records or {}):
                 binding = buffers.FIRST_SLOT + slot
-                prefix += (f'[[vk::binding({binding}, 0)]] RWStructuredBuffer<uint4> GraphBuffer{slot} '
+                prefix += (f'[[vk::binding({binding}, 0)]] RWStructuredBuffer<uint4> LudusPrivateGraphBuffer{slot} '
                            f'LUDUS_SHADER_DXIL_STORAGE_REGISTER({binding});\n')
     prefix += 'uint GetGraphPassIndex() { return (Sampling.z >> LUDUS_GRAPH_PASS_INDEX_SHIFT) & LUDUS_GRAPH_PASS_INDEX_MASK; }\n'
     sampled_texture_count = interface.get('sampled_texture_count', 0)
@@ -1239,18 +1239,24 @@ def persistent_wrapper(programs, technique, variants, snapshot, build, recipe, c
         binding = buffers.FIRST_SLOT + slot
         register = 'STORAGE' if is_writable else 'TEXTURE'
         prefix += f'[[vk::binding({binding}, 0)]]\n' + buffers.native_record_declaration(
-            type_name, is_writable, f'GraphBuffer{slot}', f' LUDUS_SHADER_DXIL_{register}_REGISTER({binding})')
+            type_name, is_writable, f'LudusPrivateGraphBuffer{slot}', f' LUDUS_SHADER_DXIL_{register}_REGISTER({binding})')
     for view, (source, type_name, is_writable) in (named_record_views or {}).items():
         qualified_type = buffers.qualify_record_type(source, type_name, layout_namespaces)
         prefix += buffers.record_view_definition(view, qualified_type, is_writable)
-    prefix += buffers.word_view_definitions((named_resources or {}).values())
+    # A source can define other entry points selected by a different configuration.
+    # Their signatures must type-check even when this kernel never dispatches them.
+    contexts = dict(named_resources or {})
+    for identity, program in snapshot.word_callbacks.items():
+        if program['source'] in sources and not any(key[0] == identity for key in contexts):
+            contexts[(identity,)] = snapshot.named_resource_programs.get(identity, snapshot.declared_word_ports[identity])
+    prefix += buffers.word_view_definitions(contexts.values())
     texture_views = {field['writable'] for fields in (named_resources or {}).values() for field in fields
                      if field.get('texture_view')}
     for is_writable in sorted(texture_views):
         prefix += buffers.texture_view_definition(is_writable)
     source_contexts, source_aliases = {}, {}
-    for variant, fields in (named_resources or {}).items():
-        program = programs[variant[0]]
+    for variant, fields in contexts.items():
+        program = programs.get(variant[0]) or snapshot.word_callbacks[variant[0]]
         function, source = program['function'], program['source']
         context = (f'struct {function}Resources {{\n' + ''.join(
             buffers.native_record_declaration(field['record']['type'], field['writable'], field['field'])
@@ -1284,11 +1290,13 @@ def persistent_wrapper(programs, technique, variants, snapshot, build, recipe, c
             function = variant_callbacks[index][stage]
             slot = native_slots[variant] if native_ray_pipeline else (
                 dispatch_slots[variant] if dispatch_slots is not None else index)
-            fields = (named_resources or {}).get(variant) if stage == 'ray_generation' else None
+            identity = callback_programs(variant)[STAGES.index(stage)]
+            fields = (named_resources or {}).get(variant) if returns else snapshot.named_resource_programs.get(identity)
             if fields is not None:
                 values = ', '.join(buffers.record_view_argument(field) for field in fields)
                 result += (f'case {slot}: {{ {function}Resources resources = {{ {values} }}; '
-                           f'return {function}({arguments}, resources); }}\n')
+                           + ('return ' if returns else '') + f'{function}({arguments}, resources); '
+                           + ('}' if returns else 'break; }') + '\n')
                 continue
             result += f'case {slot}: ' + ('return ' if returns else '') + function + '(' + arguments + ');'
             result += ('\n' if returns else ' break;\n')
@@ -1307,10 +1315,10 @@ def persistent_wrapper(programs, technique, variants, snapshot, build, recipe, c
     # RenderGraphRayPass::Initialize; this ABI liveness branch never runs for them.
     interface_trace = 'TraceNative' if native_ray_queries else 'TraceTriangleLoop'
     if has_persistent_buffers:
-        buffer_liveness = ('        GraphBuffer0[0] = GraphBuffer1[0];\n'
-                           '        GraphBuffer1[0] = uint4(interfaceHit.Triangle, 0, 0, 0);\n')
+        buffer_liveness = ('        LudusPrivateGraphBuffer0[0] = LudusPrivateGraphBuffer1[0];\n'
+                           '        LudusPrivateGraphBuffer1[0] = uint4(interfaceHit.Triangle, 0, 0, 0);\n')
         if native_records:
-            buffer_liveness = '        GraphBuffer0[0] = uint4(interfaceHit.Triangle, 0, 0, 0);\n'
+            buffer_liveness = '        LudusPrivateGraphBuffer0[0] = uint4(interfaceHit.Triangle, 0, 0, 0);\n'
         sampled_liveness = ''
         if sampled_texture_count:
             loads = ' + '.join(f'{buffers.sampled_texture_name(index)}.Load(int3(0))'

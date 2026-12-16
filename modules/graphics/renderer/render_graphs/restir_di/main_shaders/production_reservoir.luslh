@@ -34,10 +34,10 @@ struct ProductionReservoir
     float32x3 VisibilityReceiverWorld; // Local selection metadata; not serialized.
 };
 
-bool HasProductionCapacity(in RayLaunch launch)
+bool HasProductionCapacity(in RWStructuredBuffer<uint32x4> inputWords, in RWStructuredBuffer<uint32x4> outputWords, in RayLaunch launch)
 {
-    uint32 poolWords = GraphBuffer0.GetDimensions();
-    uint32 historyWords = GraphBuffer1.GetDimensions();
+    uint32 poolWords = inputWords.GetDimensions();
+    uint32 historyWords = outputWords.GetDimensions();
     uint32 historyCapacity = historyWords / (RESERVOIR_WORD_COUNT * PRODUCTION_HISTORY_BANK_COUNT);
     return poolWords >= PRODUCTION_POOL_RECORD_COUNT && launch.ExtentPixel.x > 0 && launch.ExtentPixel.y > 0 &&
         all(launch.ExtentPixel <= uint32x2(PRODUCTION_MAXIMUM_EXTENT_PIXEL)) == true &&
@@ -50,13 +50,13 @@ uint32 GetProductionHistoryAddress(in RayLaunch launch, in uint32 pixel, in bool
     return (bank * launch.ExtentPixel.x * launch.ExtentPixel.y + pixel) * RESERVOIR_WORD_COUNT;
 }
 
-ProductionReservoir LoadProductionHistory(in RayLaunch launch, in uint32 pixel)
+ProductionReservoir LoadProductionHistory(in RWStructuredBuffer<uint32x4> outputWords, in RayLaunch launch, in uint32 pixel)
 {
     uint32 address = GetProductionHistoryAddress(launch, pixel, true);
-    const uint32x4 sample = GraphBuffer1[address];
-    const uint32x4 receiver = GraphBuffer1[address + 1];
-    const uint32x4 view = GraphBuffer1[address + 2];
-    const uint32x4 identity = GraphBuffer1[address + PRODUCTION_IDENTITY_WORD];
+    const uint32x4 sample = outputWords[address];
+    const uint32x4 receiver = outputWords[address + 1];
+    const uint32x4 view = outputWords[address + 2];
+    const uint32x4 identity = outputWords[address + PRODUCTION_IDENTITY_WORD];
     ProductionReservoir result = 0;
     result.Value.TriangleIndex = sample.x;
     result.Value.Barycentric = asfloat(sample.yz);
@@ -84,19 +84,19 @@ bool HasProductionHistory(in ProductionReservoir source, in SceneContext scene, 
         source.Value.Weight >= 0;
 }
 
-void StoreProductionHistory(in RayLaunch launch, in ProductionReservoir result, in RayQueryContext queries)
+void StoreProductionHistory(in RWStructuredBuffer<uint32x4> outputWords, in RayLaunch launch, in ProductionReservoir result, in RayQueryContext queries)
 {
     uint32 pixel = launch.PositionPixel.y * launch.ExtentPixel.x + launch.PositionPixel.x;
     uint32 address = GetProductionHistoryAddress(launch, pixel, false);
     Reservoir value = result.Value;
-    GraphBuffer1[address] = uint32x4(value.TriangleIndex, asuint(value.Barycentric), asuint(value.Weight));
-    GraphBuffer1[address + 1] =
+    outputWords[address] = uint32x4(value.TriangleIndex, asuint(value.Barycentric), asuint(value.Weight));
+    outputWords[address + 1] =
         uint32x4(value.CandidateCount, value.ReceiverTriangleIndex, asuint(value.ReceiverBarycentric));
     uint32 tag = queries.HasFailed == true ? 0 : PRODUCTION_LAYOUT_TAG;
-    GraphBuffer1[address + 2] =
+    outputWords[address + 2] =
         uint32x4(asuint(value.ViewDirectionWorld), tag | (result.IsVisible == true ? PRODUCTION_VISIBLE_BIT : 0));
     uint32 extent = launch.ExtentPixel.x | (launch.ExtentPixel.y << PRODUCTION_EXTENT_COMPONENT_BITS);
-    GraphBuffer1[address + PRODUCTION_IDENTITY_WORD] = uint32x4(value.SceneGeneration, extent, launch.SampleIndex);
+    outputWords[address + PRODUCTION_IDENTITY_WORD] = uint32x4(value.SceneGeneration, extent, launch.SampleIndex);
 }
 
 bool TestProductionVisibility(in SceneContext scene,

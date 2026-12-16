@@ -32,14 +32,16 @@ struct ProductionReservoir
     float3 VisibilityReceiverWorld; // Local selection metadata; not serialized.
 };
 
-bool HasProductionCapacity(RayLaunch launch)
+bool HasProductionCapacity(RWStructuredBuffer<uint4> inputWords,
+                           RWStructuredBuffer<uint4> outputWords,
+                           RayLaunch launch)
 {
     uint poolWords;
     uint poolStride;
     uint historyWords;
     uint historyStride;
-    GraphBuffer0.GetDimensions(poolWords, poolStride);
-    GraphBuffer1.GetDimensions(historyWords, historyStride);
+    inputWords.GetDimensions(poolWords, poolStride);
+    outputWords.GetDimensions(historyWords, historyStride);
     const uint historyCapacity = historyWords / (RESERVOIR_WORD_COUNT * PRODUCTION_HISTORY_BANK_COUNT);
     return poolWords >= PRODUCTION_POOL_RECORD_COUNT && launch.ExtentPixel.x > 0 && launch.ExtentPixel.y > 0 &&
            all(launch.ExtentPixel <= PRODUCTION_MAXIMUM_EXTENT_PIXEL) == true &&
@@ -52,13 +54,13 @@ uint GetProductionHistoryAddress(RayLaunch launch, uint pixel, bool isPrevious)
     return (bank * launch.ExtentPixel.x * launch.ExtentPixel.y + pixel) * RESERVOIR_WORD_COUNT;
 }
 
-ProductionReservoir LoadProductionHistory(RayLaunch launch, uint pixel)
+ProductionReservoir LoadProductionHistory(RWStructuredBuffer<uint4> outputWords, RayLaunch launch, uint pixel)
 {
     const uint address = GetProductionHistoryAddress(launch, pixel, true);
-    const uint4 sample = GraphBuffer1[address];
-    const uint4 receiver = GraphBuffer1[address + 1];
-    const uint4 view = GraphBuffer1[address + 2];
-    const uint4 identity = GraphBuffer1[address + PRODUCTION_IDENTITY_WORD];
+    const uint4 sample = outputWords[address];
+    const uint4 receiver = outputWords[address + 1];
+    const uint4 view = outputWords[address + 2];
+    const uint4 identity = outputWords[address + PRODUCTION_IDENTITY_WORD];
     ProductionReservoir result = (ProductionReservoir)0;
     result.Value.TriangleIndex = sample.x;
     result.Value.Barycentric = asfloat(sample.yz);
@@ -86,19 +88,22 @@ bool HasProductionHistory(ProductionReservoir source, SceneContext scene, RayLau
            source.Value.Weight >= 0;
 }
 
-void StoreProductionHistory(RayLaunch launch, ProductionReservoir result, RayQueryContext queries)
+void StoreProductionHistory(RWStructuredBuffer<uint4> outputWords,
+                            RayLaunch launch,
+                            ProductionReservoir result,
+                            RayQueryContext queries)
 {
     const uint pixel = launch.PositionPixel.y * launch.ExtentPixel.x + launch.PositionPixel.x;
     const uint address = GetProductionHistoryAddress(launch, pixel, false);
     Reservoir value = result.Value;
-    GraphBuffer1[address] = uint4(value.TriangleIndex, asuint(value.Barycentric), asuint(value.Weight));
-    GraphBuffer1[address + 1] =
+    outputWords[address] = uint4(value.TriangleIndex, asuint(value.Barycentric), asuint(value.Weight));
+    outputWords[address + 1] =
         uint4(value.CandidateCount, value.ReceiverTriangleIndex, asuint(value.ReceiverBarycentric));
     const uint tag = queries.HasFailed == true ? 0 : PRODUCTION_LAYOUT_TAG;
-    GraphBuffer1[address + 2] =
+    outputWords[address + 2] =
         uint4(asuint(value.ViewDirectionWorld), tag | (result.IsVisible == true ? PRODUCTION_VISIBLE_BIT : 0));
     const uint extent = launch.ExtentPixel.x | (launch.ExtentPixel.y << PRODUCTION_EXTENT_COMPONENT_BITS);
-    GraphBuffer1[address + PRODUCTION_IDENTITY_WORD] = uint4(value.SceneGeneration, extent, launch.SampleIndex);
+    outputWords[address + PRODUCTION_IDENTITY_WORD] = uint4(value.SceneGeneration, extent, launch.SampleIndex);
 }
 
 bool TestProductionVisibility(SceneContext scene,

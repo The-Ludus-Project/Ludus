@@ -22,6 +22,7 @@
 #include "internal/engine_pin.h"
 #include "internal/error_list.h"
 #if LUDUS_TARGET_OS != LUDUS_OS_WEB
+#    include "internal/biome_workflow.h"
 #    include "internal/localization_workflow.h"
 #    include "internal/problem_report_dialog.h"
 #endif
@@ -994,6 +995,9 @@ void MainWindow::BuildMenus()
         OpenLocalizationWorkflow(*this,
                                  QFileInfo(Controller_->State().DescriptorPath).absolutePath(),
                                  Controller_->Tooling().PythonPath);
+    });
+    toolsMenu->addAction(QStringLiteral("Biome Definitions…"), this, [this]() {
+        OpenBiomeWorkflow(*this, QFileInfo(Controller_->State().DescriptorPath).absolutePath());
     });
 #endif
     toolsMenu->setObjectName(QStringLiteral("toolsMenu"));

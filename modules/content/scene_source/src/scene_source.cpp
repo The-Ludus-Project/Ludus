@@ -1498,10 +1498,15 @@ struct DocumentTotals final
         return inoutFailure.Fail(SceneSourceStatus::OutOfMemory, "cannot allocate the positions", path);
     }
     const float64 limit = MAX_SCENE_SOURCE_COORDINATE_METRES;
+    foundation::parsing::JsonArrayReader positions(value);
     for (usize i = 0; i < value.Count(); ++i)
     {
-        const SceneSourceStatus status =
-            ReadVector(value.At(i), -limit, limit, JsonPath(path, i), inoutFailure, inoutObject.PositionsWorld[i]);
+        const SceneSourceStatus status = ReadVector(positions.ReadNext(),
+                                                    -limit,
+                                                    limit,
+                                                    JsonPath(path, i),
+                                                    inoutFailure,
+                                                    inoutObject.PositionsWorld[i]);
         if (status != SceneSourceStatus::Success)
         {
             return status;
@@ -1525,10 +1530,11 @@ struct DocumentTotals final
         return inoutFailure.Fail(SceneSourceStatus::OutOfMemory, "cannot allocate the polygons", path);
     }
     const usize positionCount = inoutObject.PositionsWorld.GetSize();
+    foundation::parsing::JsonArrayReader polygons(value);
     for (usize p = 0; p < value.Count(); ++p)
     {
         const JsonPath polygonPath(path, p);
-        const JsonValue polygon = value.At(p);
+        const JsonValue polygon = polygons.ReadNext();
         if (polygon.Array() == false)
         {
             return inoutFailure.Fail(SceneSourceStatus::Malformed, "must be an array of position indices", polygonPath);

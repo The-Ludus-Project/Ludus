@@ -149,7 +149,8 @@ class ReferenceExportTests(unittest.TestCase):
         struct.pack_into('<I', data, 196, 12)
         metadata, _ = hdr.decode(data)
         self.assertEqual(metadata['medium'],
-                         dict(absorption_per_world=[0.5, 1, 2], scattering_per_world=[0, 0, 0], boundary_triangles=12))
+                         dict(absorption_per_world=[0.5, 1, 2], scattering_per_world=[0, 0, 0], phase='isotropic',
+                              boundary_triangles=12))
         # A single-scattering medium records its RGB scattering coefficient after the boundary.
         struct.pack_into('<3f', data, 200, 0.25, 0.5, 4)
         metadata, _ = hdr.decode(data)
@@ -158,7 +159,23 @@ class ReferenceExportTests(unittest.TestCase):
             with self.subTest(scattering=scattering):
                 struct.pack_into('<3f', data, 200, *scattering)
                 with self.assertRaises(ValueError): hdr.decode(data)
+        # The phase model follows the scattering coefficient; values past Rayleigh are rejected.
         struct.pack_into('<3f', data, 200, 0.25, 0, 0)
+        struct.pack_into('<I', data, 212, 1)
+        self.assertEqual(hdr.decode(data)[0]['medium']['phase'], 'rayleigh')
+        struct.pack_into('<I', data, 212, 2)
+        with self.assertRaises(ValueError): hdr.decode(data)
+        struct.pack_into('<I', data, 212, 0)
+        # An optical medium capture is admitted with the angular-spectrum operator, one wavelength, camera subpaths and
+        # classical light sampling, and rejected with any other optical flag.
+        struct.pack_into('<f', data, 92, 5e-7)
+        struct.pack_into('<I', data, 44, 32 | 64 | 256 | 512)
+        self.assertEqual(hdr.decode(data)[0]['medium']['phase'], 'isotropic')
+        for optical in (2048, 4096, 8192, 16384, 32768, 65536, 262144):
+            with self.subTest(optical=optical):
+                struct.pack_into('<I', data, 44, 32 | 64 | 256 | 512 | optical)
+                with self.assertRaises(ValueError): hdr.decode(data)
+        struct.pack_into('<f', data, 92, 0)
         struct.pack_into('<I', data, 44, 32 | 64)
         struct.pack_into('<3f', data, 184, 0, 0, 0)
         struct.pack_into('<I', data, 196, 0)

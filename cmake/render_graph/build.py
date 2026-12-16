@@ -45,6 +45,10 @@ def main():
                     configuration=args.configuration)
     except (ToolingError, OSError, ValueError) as error:
         print(str(error), file=sys.stderr)
+        # Which copy of each named source the compiler read, so a failure that does not reproduce
+        # still shows whether its input differed from the sources.
+        for line in getattr(error, 'staged_sources', None) or ():
+            print(line, file=sys.stderr)
         return 1
     return 0
 

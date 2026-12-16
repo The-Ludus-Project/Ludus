@@ -138,6 +138,7 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
         material.IsEmissionTwoSided = source.IsEmissionTwoSided;
         material.IsEmissionDisplayOnly = source.IsEmissionDisplayOnly;
         material.NormalScale = source.NormalScale;
+        material.CliffRepeatMetres = source.CliffRepeatMetres;
         material.IsAlphaMasked = source.IsAlphaMasked;
         material.AlphaCutoff = source.AlphaCutoff;
         // LUSCN retains one import mip and no per-map source samplers. The render graph's scene

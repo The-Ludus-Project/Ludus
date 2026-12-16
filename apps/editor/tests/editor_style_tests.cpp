@@ -1,6 +1,8 @@
 #include "widget_fixture.h"
 
+#include "design_tokens.h"
 #include "internal/editor_style.h"
+#include "internal/theme_colour.h"
 #include "internal/theme_preferences.h"
 #include "internal/workspace_style.h"
 
@@ -24,6 +26,7 @@
 #include <QImage>
 #include <QLabel>
 #include <QLineEdit>
+#include <QList>
 #include <QListWidget>
 #include <QMainWindow>
 #include <QMenu>
@@ -250,7 +253,9 @@ TEST_CASE("Combo boxes keep room for their whole text and draw a small chevron",
         CHECK(combo->rect().contains(arrow) == true);
         // The chevron stays inside its column and is small: a few pixels either way, not a platform-sized arrow.
         const QImage image = RenderWidgetAtLogicalSize(*combo);
-        const QColor background = combo->palette().color(QPalette::Base);
+        // The field's own fill: the input surface token, which sets fields apart from the panel.
+        REQUIRE(GetEditorStyleOrNull() != nullptr);
+        const QColor background = GetEditorStyleOrNull()->GetFieldFill(combo->palette());
         QRect inked;
         // Scan inside the edge so only the chevron can leave a mark.
         const QRect scan = arrow.adjusted(1, 1, -1, -1);
@@ -723,4 +728,105 @@ TEST_CASE("Item views leave the macOS focus halo off, since the editor rings the
     QApplication::processEvents();
     CHECK(tree->testAttribute(Qt::WA_MacShowFocusRect) == false);
     CHECK(list->testAttribute(Qt::WA_MacShowFocusRect) == false);
+}
+
+TEST_CASE("Fields take the input surface, and hover and pressed take their own surfaces rather than the accent",
+          "[editor][style][design-tokens]")
+{
+    QWidget root;
+    ApplyWorkspaceStyle(&root);
+    EditorStyle style;
+    style.Refresh();
+    constexpr QSize BODY_SIZE(80, 26);
+    const auto sampleButton = [&style, &root, BODY_SIZE](QStyle::State state) {
+        QImage image(BODY_SIZE, QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::black);
+        QPainter painter(&image);
+        QStyleOptionButton option;
+        option.rect = QRect(QPoint(0, 0), BODY_SIZE);
+        option.state = QStyle::State_Enabled | state;
+        option.palette = root.palette();
+        style.drawPrimitive(QStyle::PE_PanelButtonCommand, &option, &painter, nullptr);
+        painter.end();
+        return image.pixelColor(BODY_SIZE.width() / 2, BODY_SIZE.height() / 2);
+    };
+    CHECK(sampleButton(QStyle::State_None) == GetThemeQColour(design::ThemeColour::SurfaceRaised));
+    CHECK(sampleButton(QStyle::State_MouseOver) == GetThemeQColour(design::ThemeColour::SurfaceHover));
+    CHECK(sampleButton(QStyle::State_Sunken) == GetThemeQColour(design::ThemeColour::SurfacePressed));
+    // A checked button is selected, which keeps the selection surface.
+    CHECK(sampleButton(QStyle::State_On) == GetThemeQColour(design::ThemeColour::AccentSurface));
+    CHECK(sampleButton(QStyle::State_MouseOver) != sampleButton(QStyle::State_Sunken));
+
+    QHBoxLayout* layout = new QHBoxLayout(&root);
+    QLineEdit* field = new QLineEdit(QStringLiteral("Field"), &root);
+    QLineEdit* tinted = new QLineEdit(QStringLiteral("Tinted"), &root);
+    QPalette tint = tinted->palette();
+    const QColor tintColour = GetThemeQColour(design::ThemeColour::StatusDangerSurface);
+    tint.setColor(QPalette::Base, tintColour);
+    tinted->setPalette(tint);
+    for (QLineEdit* line : {field, tinted})
+    {
+        line->setStyle(&style);
+        line->setFocusPolicy(Qt::NoFocus);
+        layout->addWidget(line);
+    }
+    root.show();
+    QApplication::processEvents();
+    // Inside the edge, left of the text.
+    constexpr int FIELD_SAMPLE_X = 2;
+    const QImage fieldImage = RenderWidgetAtLogicalSize(*field);
+    const QImage tintedImage = RenderWidgetAtLogicalSize(*tinted);
+    CHECK(fieldImage.pixelColor(FIELD_SAMPLE_X, fieldImage.height() / 2) ==
+          GetThemeQColour(design::ThemeColour::SurfaceInput));
+    // A field whose owner chose its own fill (a validation tint) keeps it.
+    CHECK(tintedImage.pixelColor(FIELD_SAMPLE_X, tintedImage.height() / 2) == tintColour);
+    for (QLineEdit* line : {field, tinted})
+    {
+        line->setStyle(nullptr);
+    }
+}
+
+TEST_CASE("Size tokens set icon sizes and the heights of fields, buttons, rows and tab strips",
+          "[editor][style][design-tokens]")
+{
+    QWidget root;
+    ApplyWorkspaceStyle(&root);
+    EditorStyle style;
+    style.Refresh();
+    CHECK(style.pixelMetric(QStyle::PM_SmallIconSize, nullptr, nullptr) == design::SIZE_ICON);
+    CHECK(style.pixelMetric(QStyle::PM_ButtonIconSize, nullptr, nullptr) == design::SIZE_ICON);
+    CHECK(style.pixelMetric(QStyle::PM_TabBarIconSize, nullptr, nullptr) == design::SIZE_ICON);
+    CHECK(style.pixelMetric(QStyle::PM_ToolBarIconSize, nullptr, nullptr) == design::SIZE_TOOL_BAR_ICON);
+    QVBoxLayout* layout = new QVBoxLayout(&root);
+    QLineEdit* field = new QLineEdit(QStringLiteral("Field"), &root);
+    QPushButton* button = new QPushButton(QStringLiteral("Button"), &root);
+    QComboBox* combo = new QComboBox(&root);
+    combo->addItem(QStringLiteral("Choice"));
+    QDoubleSpinBox* spin = new QDoubleSpinBox(&root);
+    QTabBar* tabs = new QTabBar(&root);
+    tabs->addTab(QStringLiteral("First"));
+    QListWidget* list = new QListWidget(&root);
+    list->addItem(QStringLiteral("Row"));
+    const QList<QWidget*> widgets = {field, button, combo, spin, tabs, list};
+    for (QWidget* widget : widgets)
+    {
+        widget->setStyle(&style);
+        layout->addWidget(widget);
+    }
+    root.show();
+    QApplication::processEvents();
+    for (QWidget* control : {static_cast<QWidget*>(field),
+                             static_cast<QWidget*>(button),
+                             static_cast<QWidget*>(combo),
+                             static_cast<QWidget*>(spin)})
+    {
+        INFO(control->metaObject()->className());
+        CHECK(control->sizeHint().height() >= design::SIZE_CONTROL);
+    }
+    CHECK(tabs->tabRect(0).height() >= design::SIZE_HEADER);
+    CHECK(list->sizeHintForRow(0) >= design::SIZE_ROW);
+    for (QWidget* widget : widgets)
+    {
+        widget->setStyle(nullptr);
+    }
 }

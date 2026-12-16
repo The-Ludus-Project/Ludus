@@ -241,6 +241,13 @@ public:
                                         const QJsonObject& lightBinding,
                                         const QVector<WorldLightEnable>& worldLights,
                                         QString& outError);
+    /// @brief Replace or remove the World's named map areas (WORLD_MAP_AREAS, internal/world_map.h) as one undoable
+    ///        step.
+    /// @param member WriteWorldMapAreas output; an undefined value removes the member.
+    /// @param outError Why the edit was refused and how to repair it. Failure preserves the draft and history; an
+    /// unchanged member adds no history.
+    /// @param commandName Undo history name with static storage duration, such as "Add Map Area".
+    [[nodiscard]] bool SetMapAreas(const QJsonValue& member, QString& outError, const char* commandName);
     /// Replace or remove the World's authored climate (WORLD_CLIMATE) in one undoable "Edit Climate" step.
     /// The edit's revisions are assigned by ReviseWorldClimate, and the cooker validates the result, so a
     /// committed climate always cooks for Play.

@@ -42,8 +42,9 @@ The command line cooks the same files: `ludus-cook import <file> <output-directo
 
 ## Engine test scenes
 
-The files live in `tests/scenes`, with a `LICENSE.txt` beside them (the engine's
-MIT license), which the import records like any other source license.
+The files live in `tests/scenes`, with a `LICENSE.txt` beside them,
+which the import records. For third-party terms see the
+[subsurface scattering scenes](#subsurface-scattering-scenes) and character sections below.
 
 | File | Scene | Used by |
 | --- | --- | --- |
@@ -90,6 +91,36 @@ Some test rooms need what version 1 cannot describe, so they stay in the test co
   occluders differ from case to case;
 - the large line scene read from an exported reference scene, such as Intel Sponza,
   which is not part of the repository.
+
+### Subsurface scattering scenes
+
+Open a fresh World for each comparison. Choose **Import scene…**, select a
+file below from `tests/scenes/sss/`, then choose **Import previewed scene**
+and **Save World**. Keep the adjacent `LICENSE.txt` with each source.
+Each file provides its own camera, two point lights and one editable
+[skin material](#skin). No mesh download or manual slot conversion is needed.
+
+| File | What to inspect |
+| --- | --- |
+| `infinite/head.luscene.json` | Follow the shadow across the nose and cheek of Lee Perry-Smith’s untextured Infinite head. |
+| `infinite/ear.luscene.json` | Compare the backlit ear rim and its thicker attachment. The camera frames the ear on the full head. |
+| `makehuman/hand.luscene.json` | Compare the backlit fingers and palm of the MakeHuman hm08 hand. |
+| `stanford/dragon.luscene.json` | Compare the thin whiskers and thick coils of the jade Dragon. |
+| `stanford/bunny.luscene.json` | Compare the marble Bunny’s ear edges and torso. |
+| `stanford/happy-buddha.luscene.json` | Look for changes between the carved folds and the solid base of the jade Happy Buddha. |
+
+Use a [reference capture](renderer-systems.md#reference-skin-subsurface-scattering)
+to study transmission. For a control, set all three scattering distances to
+zero and repeat with the same camera, lights and exposure. Clustered deferred
+raster shows screen-space diffusion. Ray previews show surface reflection only.
+The stone colours and distances are artistic presets for the skin diffusion
+model. These faceted polygon scenes are visual comparisons. For quantitative
+transmission tests use the [slab measurements](renderer-systems.md#metal-finite-slab-validation).
+
+The [Stanford Computer Graphics Laboratory scans](https://graphics.stanford.edu/data/3Dscanrep/)
+allow research use and free redistribution with credit. Obtain Stanford’s
+permission before commercial use. The [Infinite head](#character-bust) is
+CC BY 3.0 and the MakeHuman base mesh is CC0.
 
 ### Character bust
 
