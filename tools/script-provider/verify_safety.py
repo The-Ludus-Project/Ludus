@@ -23,6 +23,24 @@ CASES = (
 OBSERVATIONS = ('ISOLATION', 'BINDING', 'INJECTION')
 
 
+# FoundationBase's TargetOsName for each CMAKE_SYSTEM_NAME in the admission policy.
+TARGET_OS_NAMES = {'Linux': 'Linux', 'Darwin': 'macOS', 'Emscripten': 'Emscripten', 'Windows': 'Windows',
+                   'iOS': 'iOS', 'Android': 'Android'}
+EXECUTIONS = ('native-process', 'node-wasm', 'ios-simulator', 'ios-device', 'android-emulator', 'android-device')
+
+
+def admitted_targets(policy=ROOT / 'config/behavior_profiles.json'):
+    """Compiled identities of the profiles config/behavior_profiles.json admits."""
+    admitted = set()
+    for profile in json.loads(policy.read_text())['profiles']:
+        if profile['admission'] != 'qualification':
+            continue
+        for architecture in profile['architectures']:
+            bits = '32' if architecture == 'wasm32' else '64'
+            admitted.add((TARGET_OS_NAMES[profile['system']], architecture, bits))
+    return admitted
+
+
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -37,11 +55,7 @@ def inspect_output(output):
     if len(targets) != 1:
         raise ValueError('missing or ambiguous compiled target identity')
     target = targets[0]
-    admitted = {(system, arch, '64') for system in ('Linux', 'macOS') for arch in ('x86_64', 'arm64')}
-    admitted.add(('Emscripten', 'wasm32', '32'))
-    # config/behavior_profiles.json admits Windows x86_64 with MSVC 19.44.
-    admitted.add(('Windows', 'x86_64', '64'))
-    if (target[1], target[2], target[3]) not in admitted:
+    if (target[1], target[2], target[3]) not in admitted_targets():
         raise ValueError('unadmitted compiled target identity')
     points = re.findall(r'S6 METRIC (\S+)-allocation-points=(\d+)', output)
     metrics = dict(points)
@@ -72,10 +86,14 @@ def main():
     parser.add_argument('--build', type=Path, required=True)
     parser.add_argument('--exe', type=Path, required=True)
     parser.add_argument('--cook', type=Path, required=True)
-    parser.add_argument('--runner', nargs='+', default=[])
+    parser.add_argument('--execution', choices=EXECUTIONS, default='native-process')
+    # Last on the command line: the runner keeps its own options, such as --platform.
+    parser.add_argument('--runner', nargs=argparse.REMAINDER, default=[])
     args = parser.parse_args()
     build, executable = args.build.resolve(), args.exe.resolve()
-    destination = executable.parent/'safety-evidence.json'
+    # An iOS executable sits inside its .app bundle; keep evidence outside the signed bundle.
+    bundle = executable.parent
+    destination = (bundle.parent if bundle.suffix == '.app' else bundle)/'safety-evidence.json'
     destination.unlink(missing_ok=True)
     result = subprocess.run([*args.runner, str(executable)], capture_output=True, text=True, timeout=90)
     output = result.stdout + result.stderr
@@ -114,7 +132,7 @@ def main():
     artifacts = [executable]
     if executable.suffix == '.js':
         artifacts.append(executable.with_suffix('.wasm'))
-    record.update(version=1, execution='node-wasm' if args.runner else 'native-process',
+    record.update(version=1, execution=args.execution,
                   qualification='partial; physical-device and six-platform acceptance pending',
                   cases=list(CASES), cook=cooked, inputs={str(p.relative_to(ROOT)): digest(p) for p in sorted(sources)},
                   artifacts={p.name: digest(p) for p in artifacts},
