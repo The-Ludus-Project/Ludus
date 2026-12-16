@@ -103,6 +103,11 @@ public:
     [[nodiscard]] QColor GetFieldFill(const QPalette& palette) const;
 
 private:
+    /// The edge of a field or button that does not have focus: the quiet subtle border at rest, the control edge
+    /// under the pointer and always in high contrast.
+    [[nodiscard]] QColor getRestingEdge(bool isHovered) const;
+    /// Whether scroll bars are drawn thin by this style: everywhere the platform's own do not float and fade.
+    [[nodiscard]] bool isThinScrollBar(const QStyleOption* optionOrNull, const QWidget* widgetOrNull) const;
     /// The size and the painting of one item of a menu with MENU_STATE_COLUMN_PROPERTY.
     [[nodiscard]] QSize measureStateColumnMenuItem(const QStyleOptionMenuItem& item, const QWidget* menuOrNull) const;
     void drawStateColumnMenuItem(const QStyleOptionMenuItem& item, QPainter* painter, const QWidget* menuOrNull) const;

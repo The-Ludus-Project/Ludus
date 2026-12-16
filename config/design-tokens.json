@@ -85,13 +85,13 @@
     "border.subtle": {
       "dark": "#343d47",
       "light": "#d3d0c8",
-      "use": "Decorative dividers and card edges",
-      "contrastExempt": "Decorative only: WCAG 1.4.11 does not apply; anything a user must find or operate has a border.control edge"
+      "use": "Quiet dividers, card edges, and the edge of fields, buttons and lists at rest",
+      "contrastExempt": "Decorative only: fields and buttons are told apart by their fill and label, take the border.control edge under the pointer, and keep it at all times in high contrast, where this token is not used for controls"
     },
     "border.control": {
       "dark": "#7a8794",
       "light": "#6d8387",
-      "use": "Field and button edges"
+      "use": "Field and button edges under the pointer and in high contrast; check boxes and switches"
     },
     "scroll.thumb": {
       "dark": "#4f5a66",

@@ -145,8 +145,13 @@ exposure and the view transform independent of the theme.
 | Selected row | `#284741` | `#ddefe9` |
 | Viewport surround / selection stroke | `#0b0f12` / `#ffd25a` | `#0b0f12` / `#ffd25a` |
 
-Reserve quiet dividers for decorative grouping and use the control edge where
-the outline identifies an interactive control. Use an explicit focus outline
+Reserve quiet dividers for decorative grouping. In the normal appearances a
+field or button is identified by its fill (the input or raised surface) and its
+label, with a quiet edge at rest; the control edge appears under the pointer and
+on check boxes and switches. High contrast keeps the control edge on every
+control at all times. Docks are separated by a workspace gap rather than a
+line, and scroll bars are a thin handle without arrow buttons wherever the
+platform's own do not float over the content. Use an explicit focus outline
 that remains visible over selected and hovered surfaces. Keep the viewport's
 dark casing around the amber selection stroke, particularly over bright geometry.
 Pair warning, error, success and progress colors with words or symbols. A mint
