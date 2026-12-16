@@ -153,8 +153,8 @@ def measurements(value, workload, instrumented, target):
 def paired(timing, counting):
     require(timing['contract'] == counting['contract'] and timing['package'] == counting['package'], 'counting/timing cook mismatch')
     for left, right in zip(timing['cases'], counting['cases']):
-        for key in ('name', 'ready', 'dormant', 'commands', 'interactions', 'opened', 'entity_checks',
-                    'boundary_live_max_bytes', 'vm_batch_peak_max_bytes', 'batches_above_boundaries'):
+        # VM byte figures are not compared: Luau paces its collector by elapsed time, so they vary between runs.
+        for key in ('name', 'ready', 'dormant', 'commands', 'interactions', 'opened', 'entity_checks'):
             require(left[key] == right[key], 'counting changed semantics: ' + key)
     for names in [('native.empty', 'luau.empty'), ('native.scalar', 'luau.scalar'), ('native.operation', 'luau.operation'),
                   ('native.encounter', 'luau.encounter', 'graph.encounter')]:
