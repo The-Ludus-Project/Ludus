@@ -1293,6 +1293,41 @@ if(NOT EMSCRIPTEN)
 endif()
 
 qt_add_executable(ludus_editor main.cpp src/main_window.cpp)
+# This opt-in reference viewer is private to native qualification builds.
+# Keep Metal compiler tools out of ordinary Editor builds and SDK exports.
+option(LUDUS_EDITOR_MOBILE_PREVIEW "Preview the M5 route pack in the native macOS Editor" OFF)
+if(LUDUS_EDITOR_MOBILE_PREVIEW)
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin" OR NOT TARGET ludus_mobile_play)
+        message(FATAL_ERROR "For the mobile route preview, use a macOS Editor preset with LUDUS_BUILD_TESTS=ON.")
+    endif()
+    set(route_shader "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/src/mobile/shaders")
+    set(route_library "${CMAKE_CURRENT_BINARY_DIR}/mobile-preview.metallib")
+    add_custom_command(OUTPUT "${route_library}"
+        COMMAND xcrun --sdk macosx metal -c "${route_shader}/play.metal" -o mobile-preview.air
+        COMMAND xcrun --sdk macosx metallib mobile-preview.air -o "${route_library}"
+        DEPENDS "${route_shader}/play.metal" "${route_shader}/play_layout.h"
+        VERBATIM)
+    add_library(ludus_editor_mobile_preview STATIC src/mobile_preview.mm "${route_library}")
+    set_target_properties(ludus_editor_mobile_preview PROPERTIES
+        OBJCXX_STANDARD 23 OBJCXX_STANDARD_REQUIRED ON OBJCXX_EXTENSIONS OFF)
+    target_compile_definitions(ludus_editor_mobile_preview PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII
+        LUDUS_ROUTE_LIBRARY="${route_library}")
+    target_compile_options(ludus_editor_mobile_preview PRIVATE -fobjc-arc -fno-objc-exceptions)
+    target_link_libraries(ludus_editor_mobile_preview PRIVATE Qt6::Widgets ludus_mobile_play
+        "-framework Foundation" "-framework Metal")
+    ludus_apply_project_defaults(ludus_editor_mobile_preview)
+    add_dependencies(ludus_editor_mobile_preview ludus_mobile_play_pack)
+    target_compile_definitions(ludus_editor PRIVATE LUDUS_EDITOR_MOBILE_PREVIEW=1)
+    target_link_libraries(ludus_editor PRIVATE ludus_editor_mobile_preview)
+
+    add_executable(ludus_mobile_preview_check tests/mobile_preview.cpp)
+    target_link_libraries(ludus_mobile_preview_check PRIVATE Qt6::Widgets ludus_editor_mobile_preview)
+    target_compile_definitions(ludus_mobile_preview_check PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII
+        LUDUS_ROUTE_DIRECTORY="${PROJECT_BINARY_DIR}/apps/mobile/assets")
+    ludus_apply_project_defaults(ludus_mobile_preview_check)
+    add_test(NAME ludus_editor_mobile_preview COMMAND ludus_mobile_preview_check)
+    set_tests_properties(ludus_editor_mobile_preview PROPERTIES LABELS "mobile;editor;gpu")
+endif()
 if(NOT EMSCRIPTEN)
     target_sources(ludus_editor PRIVATE src/startup_profile.cpp)
     target_link_libraries(ludus_editor PRIVATE Ludus::FoundationContainers Ludus::FoundationProfiling)

@@ -41,3 +41,8 @@ elseif(ANDROID)
     target_link_libraries(ludus_mobile_surface_fixture PRIVATE Ludus::FoundationTime android vulkan)
     set_target_properties(ludus_mobile_surface_fixture PROPERTIES LUDUS_ALLOW_PARTIAL_INITIALIZERS ON)
 endif()
+
+option(LUDUS_MOBILE_DRIVER_CHECKS "Check packaged mobile shader bytes at startup" OFF)
+if(LUDUS_MOBILE_DRIVER_CHECKS)
+    include(qualification/DriverChecks.cmake)
+endif()

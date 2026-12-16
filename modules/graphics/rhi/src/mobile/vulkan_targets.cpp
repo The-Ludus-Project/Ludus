@@ -121,6 +121,8 @@ VkResult CreatePipeline(VkDevice device,
     return vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, nullptr, &outPipeline);
 }
 
+} // namespace
+
 VkResult CreateFixturePipeline(VkDevice device,
                                VkRenderPass pass,
                                VkPipelineLayout layout,
@@ -146,8 +148,6 @@ VkResult CreateFixturePipeline(VkDevice device,
     vkDestroyShaderModule(device, vertex, nullptr);
     return result;
 }
-} // namespace
-
 VkResult CreateTrianglePipeline(VkDevice device,
                                 VkRenderPass pass,
                                 VkPipelineLayout layout,
