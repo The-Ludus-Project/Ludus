@@ -1189,17 +1189,18 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     QWidget* entityColumn = new QWidget(sections);
     QVBoxLayout* entityLayout = new QVBoxLayout(entityColumn);
     entityLayout->setContentsMargins(0, 0, 0, 0);
-    mEntities = new QTreeWidget(entityColumn);
+    WorldEntityTree* entityTree = new WorldEntityTree(entityColumn);
+    mEntities = entityTree;
     ConfigureItemSelection(*mEntities);
     mEntities->setHeaderHidden(true);
     mEntities->setExpandsOnDoubleClick(false);
     mEntities->setObjectName(QStringLiteral("worldEntities"));
     mEntities->setAccessibleName(QStringLiteral("World entities"));
-    mEntities->setToolTip(QStringLiteral("Double-click to frame a visible entity. "
-                                         "Right-click to add, duplicate, or delete entities."));
+    mEntities->setToolTip(QStringLiteral("Double-click a row or press F to frame it in the viewport. "
+                                         "Right-click to add, rename, duplicate, hide or delete entities."));
     mEntities->setMinimumHeight(ENTITY_LIST_MINIMUM_HEIGHT);
-    mEntitySearch = new WorldEntitySearch(*mEntities, entityColumn);
-    // Search, its count and the add button share one row above the list.
+    mEntitySearch = new WorldEntitySearch(*entityTree, entityColumn);
+    // Search, its count, the type filter, Frame Selected and the add button share one row above the list.
     QHBoxLayout* searchRow = new QHBoxLayout;
     searchRow->setSpacing(design::SPACING_EXTRA_SMALL);
     searchRow->addWidget(mEntitySearch, 1);
@@ -1207,6 +1208,23 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     entityLayout->addWidget(mEntities, 1);
     mEntityMenu = new QMenu(this);
     mEntityMenu->setObjectName(QStringLiteral("worldEntityContextMenu"));
+    // Framing and renaming lead the menu with their keys beside them, so the shortcuts are learnt from the menu. The
+    // keys are the list's own (eventFilter, bindCommand): the actions' shortcuts are shown here, never bound twice.
+    mFrameSelectedEntity =
+        mEntityMenu->addAction(GetEditorIcon(EditorIcon::FrameAll), QStringLiteral("Frame Selected"));
+    mFrameSelectedEntity->setObjectName(QStringLiteral("worldFrameSelected"));
+    mFrameSelectedEntity->setShortcut(QKeySequence(Qt::Key_F));
+    mFrameSelectedEntity->setShortcutContext(Qt::WidgetShortcut);
+    mFrameSelectedEntity->setShortcutVisibleInContextMenu(true);
+    mFrameSelectedEntity->setIconVisibleInMenu(false);
+    mFrameSelectedEntity->setToolTip(QStringLiteral("Frame Selected (F): move the viewport camera to the selected "
+                                                    "entity. Double-clicking its row does the same."));
+    mRenameEntity = mEntityMenu->addAction(QStringLiteral("Rename"));
+    mRenameEntity->setObjectName(QStringLiteral("worldRename"));
+    mRenameEntity->setShortcut(QKeySequence(Qt::Key_F2));
+    mRenameEntity->setShortcutContext(Qt::WidgetShortcut);
+    mRenameEntity->setShortcutVisibleInContextMenu(true);
+    mEntityMenu->addSeparator();
     mAddEntity = mEntityMenu->addAction(QStringLiteral("Add Entity"));
     mAddEntity->setObjectName(QStringLiteral("worldAdd"));
     mDuplicateEntities = mEntityMenu->addAction(QStringLiteral("Duplicate"));
@@ -1239,6 +1257,14 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     addObject->setMenu(objectMenu);
     // Presets exist only in a default World; a project schema adds entities from the context menu instead, so the
     // button and the submenu are hidden rather than offering a menu of disabled items (see Changed).
+    // Frame Selected sits beside the list so the selected entity can be found in the viewport without a shortcut.
+    QToolButton* frameSelected = new QToolButton(entityColumn);
+    frameSelected->setObjectName(QStringLiteral("worldFrameSelectedButton"));
+    frameSelected->setDefaultAction(mFrameSelectedEntity);
+    frameSelected->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    frameSelected->setAutoRaise(true);
+    frameSelected->setAccessibleName(QStringLiteral("Frame Selected"));
+    searchRow->addWidget(frameSelected);
     searchRow->addWidget(addObject);
     mExploreFirstPersonButton->setObjectName(QStringLiteral("worldExploreFirstPerson"));
     mExploreFirstPersonButton->setToolTip(
@@ -1557,6 +1583,13 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
         connect(shortcut, &QShortcut::activated, action, &QAction::trigger);
     };
     bindCommand(QKeySequence(Qt::CTRL | Qt::Key_D), mDuplicateEntities);
+    // The menu shows the list's keys; the action shortcuts only label it (a widget shortcut on a menu action).
+    for (QAction* action : {mDuplicateEntities, mDeleteEntities})
+    {
+        action->setShortcutContext(Qt::WidgetShortcut);
+        action->setShortcutVisibleInContextMenu(true);
+    }
+    mDuplicateEntities->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_D));
     QList<QKeySequence> deleteKeys = QKeySequence::keyBindings(QKeySequence::Delete);
 #if defined(Q_OS_MACOS)
     const QKeySequence backspace(Qt::Key_Backspace);
@@ -1569,6 +1602,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     {
         bindCommand(key, mDeleteEntities);
     }
+    mDeleteEntities->setShortcut(deleteKeys.value(0));
     const auto rename = [this]() {
         if (mEntities->isEnabled() == true && mSelectedEntities.size() == 1 && Name_ != nullptr)
         {
@@ -1579,6 +1613,13 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     QShortcut* renameShortcut = new QShortcut(QKeySequence(Qt::Key_F2), mEntities);
     renameShortcut->setContext(Qt::WidgetShortcut);
     connect(renameShortcut, &QShortcut::activated, this, rename);
+    connect(mRenameEntity, &QAction::triggered, this, rename);
+    connect(mFrameSelectedEntity, &QAction::triggered, this, [this]() {
+        if (mSelectedEntities.size() == 1)
+        {
+            frameEntity(mSelectedEntities.first());
+        }
+    });
 #if defined(Q_OS_MACOS)
     QShortcut* renameReturn = new QShortcut(QKeySequence(Qt::Key_Return), mEntities);
     renameReturn->setContext(Qt::WidgetShortcut);
@@ -5658,6 +5699,9 @@ void WorldWorkspace::Changed(const QString& message)
                                    entityCount + mSelectedEntities.size() <= WorldDocument::MAX_ENTITIES &&
                                    isBusy == false);
     mDeleteEntities->setEnabled(Selected_.isEmpty() == false && Pending_ == false && isBusy == false);
+    mRenameEntity->setEnabled(mSelectedEntities.size() == 1 && Pending_ == false && isBusy == false);
+    mFrameSelectedEntity->setEnabled(mSelectedEntities.size() == 1 && Pending_ == false && isBusy == false &&
+                                     IsPlayingInViewport() == false);
     updateEntityVisibilityAction();
     // World presets exist only in a default World; a project schema never offers a menu of disabled items.
     const bool hasPresets = Document_.Loaded() == false || IsBuiltInWorld(Document_) == true;
