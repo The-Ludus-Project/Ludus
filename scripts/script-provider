@@ -57,7 +57,8 @@ def main():
         if args.preset.startswith('web-'): extra += ['-DLUDUS_BUILD_SMOKE_APP=OFF','-DLUDUS_BUILD_WEB_PROBES=OFF']
         S1['run']([S1['host_tool']('cmake'),'--preset',args.preset,*extra])
         targets=['ludus_behavior_acceptance','ludus_behavior_safety','ludus_behavior_allocator_contract']
-        if not args.preset.startswith('web-'): targets += ['ludus_behavior_tests']
+        # Mobile hosts build no Catch2 tests; their executables run through the device runner.
+        if not args.preset.startswith(('web-','ios-','android-')): targets += ['ludus_behavior_tests']
         S1['run']([S1['host_tool']('cmake'),'--build','--preset',args.preset,'--target',*targets,'-j','2'])
         S1['run']([S1['host_tool']('ctest'),'--preset',args.preset,'-R','^ludus_behavior_','--output-on-failure','--no-tests=error'])
     else:
