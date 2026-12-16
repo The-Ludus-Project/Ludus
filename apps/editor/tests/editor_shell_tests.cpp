@@ -2325,7 +2325,7 @@ struct ViewportShareSample final
 };
 constexpr int32 PERCENT = 100;
 // Measured on the offscreen Fusion style, before (Project Explorer docked left) and after the viewport-first default:
-// 1280 x 720 30.5% -> 42.8%, 1440 x 900 32.3% -> 49.5%, 1920 x 1080 34.2% -> 55.8%, 2560 x 1440 41.9% -> 52.6% with
+// 1280 x 720 30.6% -> 43.2%, 1440 x 900 32.4% -> 49.8%, 1920 x 1080 34.2% -> 56.1%, 2560 x 1440 41.9% -> 52.9% with
 // the project resources open. The minimums leave room for other platform styles' toolbar and tab heights.
 constexpr int32 SMALL_WINDOW_VIEWPORT_PERCENT = 40;
 constexpr int32 MEDIUM_WINDOW_VIEWPORT_PERCENT = 45;
