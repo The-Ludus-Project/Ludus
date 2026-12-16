@@ -56,33 +56,29 @@ if(EMSCRIPTEN)
     target_compile_options(ludus_runtime_behavior PRIVATE -sSUPPORT_LONGJMP=wasm)
     target_link_options(ludus_runtime_behavior INTERFACE -sSUPPORT_LONGJMP=wasm)
 endif()
-# Mobile SDKs do not package Behavior yet (docs/architecture/behavior-s6.md); a mobile
-# build compiles the provider only for the in-tree qualification suite.
-if(NOT LUDUS_MOBILE_HOST)
-    install(TARGETS ludus_runtime_behavior EXPORT LudusTargets ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
-        FILE_SET public_headers DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
-    # Raw private link closure: no third-party target/include directory enters the SDK.
-    install(FILES "$<TARGET_FILE:ludus_runtime_scripting>" "$<TARGET_FILE:Luau.VM>" "$<TARGET_FILE:Luau.Common>"
-        DESTINATION "${CMAKE_INSTALL_LIBDIR}/Ludus/behavior")
-    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/profile.json"
-        "${PROJECT_SOURCE_DIR}/scripts/python/ludus_tools/behavior_cook.py"
-        "${PROJECT_SOURCE_DIR}/scripts/python/ludus_tools/behavior_graph.py"
-        "${PROJECT_SOURCE_DIR}/out/luau-probe/source/LICENSE.txt"
-        "${PROJECT_SOURCE_DIR}/out/luau-probe/source/lua_LICENSE.txt"
-        DESTINATION "${CMAKE_INSTALL_DATADIR}/Ludus/behavior")
-    install(PROGRAMS "${behavior_compile}" "${behavior_analyze}"
-        DESTINATION "${CMAKE_INSTALL_DATADIR}/Ludus/behavior/bin")
-    install(FILES "${PROJECT_SOURCE_DIR}/cmake/LudusBehavior.cmake"
-        "${PROJECT_SOURCE_DIR}/cmake/LudusBehaviorProfile.cmake"
-        DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Ludus")
-    install(FILES "${PROJECT_SOURCE_DIR}/config/behavior_profiles.json"
-        DESTINATION "${CMAKE_INSTALL_DATADIR}/Ludus/behavior" RENAME profiles.json)
-    # Player release helpers already copy share/Ludus/licenses recursively.
-    install(FILES "${PROJECT_SOURCE_DIR}/out/luau-probe/source/LICENSE.txt"
-        "${PROJECT_SOURCE_DIR}/out/luau-probe/source/lua_LICENSE.txt"
-        DESTINATION "${CMAKE_INSTALL_DATADIR}/Ludus/licenses/Luau")
+install(TARGETS ludus_runtime_behavior EXPORT LudusTargets ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+    FILE_SET public_headers DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+# Raw private link closure: no third-party target/include directory enters the SDK.
+install(FILES "$<TARGET_FILE:ludus_runtime_scripting>" "$<TARGET_FILE:Luau.VM>" "$<TARGET_FILE:Luau.Common>"
+    DESTINATION "${CMAKE_INSTALL_LIBDIR}/Ludus/behavior")
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/profile.json"
+    "${PROJECT_SOURCE_DIR}/scripts/python/ludus_tools/behavior_cook.py"
+    "${PROJECT_SOURCE_DIR}/scripts/python/ludus_tools/behavior_graph.py"
+    "${PROJECT_SOURCE_DIR}/out/luau-probe/source/LICENSE.txt"
+    "${PROJECT_SOURCE_DIR}/out/luau-probe/source/lua_LICENSE.txt"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/Ludus/behavior")
+install(PROGRAMS "${behavior_compile}" "${behavior_analyze}"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/Ludus/behavior/bin")
+install(FILES "${PROJECT_SOURCE_DIR}/cmake/LudusBehavior.cmake"
+    "${PROJECT_SOURCE_DIR}/cmake/LudusBehaviorProfile.cmake"
+    DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Ludus")
+install(FILES "${PROJECT_SOURCE_DIR}/config/behavior_profiles.json"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/Ludus/behavior" RENAME profiles.json)
+# Player release helpers already copy share/Ludus/licenses recursively.
+install(FILES "${PROJECT_SOURCE_DIR}/out/luau-probe/source/LICENSE.txt"
+    "${PROJECT_SOURCE_DIR}/out/luau-probe/source/lua_LICENSE.txt"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/Ludus/licenses/Luau")
 
-    # Use the same example in the wiki and in an offline behavior SDK install.
-    install(FILES "${PROJECT_SOURCE_DIR}/docs/architecture/behavior-s4.md"
-        DESTINATION "${CMAKE_INSTALL_DATADIR}/Ludus/docs/architecture" COMPONENT Behavior)
-endif()
+# Use the same example in the wiki and in an offline behavior SDK install.
+install(FILES "${PROJECT_SOURCE_DIR}/docs/architecture/behavior-s4.md"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/Ludus/docs/architecture" COMPONENT Behavior)
