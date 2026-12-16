@@ -72,7 +72,8 @@ ResampledLightContext MakeResampledLightContext(SceneContext scene)
 /// hasLightFrame also builds the receiver's frame and LTC, which only the light strategy and MIS need.
 /// TryLoadShadingPoint and SampleLightStrategy are not inlined, so the passes that share them share one copy in the
 /// generated artifact. SampleBsdfStrategy is inlined; see its comment.
-[noinline] bool TryLoadShadingPoint(SceneContext scene,
+[noinline] bool TryLoadShadingPoint(RWStructuredBuffer<uint4> inputWords,
+                                    SceneContext scene,
                                     RayLaunch launch,
                                     bool hasLightFrame,
                                     inout RayQueryContext queries,
@@ -81,7 +82,7 @@ ResampledLightContext MakeResampledLightContext(SceneContext scene)
 {
     outPoint = (ShadingPoint)0;
     outRadiance = float3(0);
-    const SceneQuery recordStatus = LoadPrimaryHitSurface(GraphBuffer0, scene, launch, queries, outPoint.Hit);
+    const SceneQuery recordStatus = LoadPrimaryHitSurface(inputWords, scene, launch, queries, outPoint.Hit);
     if (recordStatus == SceneQuery::Failure)
         return false;
     // The primary pass traced this exact ray: same launch, camera and stored jitter.
@@ -419,12 +420,15 @@ float3 SampleBsdfStrategy(SceneContext scene,
 // it back.
 
 /// Emission plus both strategies, MIS-weighted. Complementary MIS estimates are summed, not averaged.
-float3 ShadeMultipleImportance(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+float3 ShadeMultipleImportance(SceneContext scene,
+                               RayLaunch launch,
+                               inout RayQueryContext queries,
+                               ShadeMultipleImportanceResources resources)
 {
     RayQueryContext passQueries = queries;
     ShadingPoint shadingPoint;
     float3 radiance;
-    if (TryLoadShadingPoint(scene, launch, true, passQueries, shadingPoint, radiance) == true)
+    if (TryLoadShadingPoint(resources.Hits.Words, scene, launch, true, passQueries, shadingPoint, radiance) == true)
     {
         ResampledLightContext context = MakeResampledLightContext(scene);
         radiance +=
@@ -438,12 +442,15 @@ float3 ShadeMultipleImportance(SceneContext scene, RayLaunch launch, inout RayQu
 }
 
 /// Emission plus the light strategy alone: RIS and projected-solid-angle/LTC sampling for emissive triangles.
-float3 ShadeLightSampling(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+float3 ShadeLightSampling(SceneContext scene,
+                          RayLaunch launch,
+                          inout RayQueryContext queries,
+                          ShadeLightSamplingResources resources)
 {
     RayQueryContext passQueries = queries;
     ShadingPoint shadingPoint;
     float3 radiance;
-    if (TryLoadShadingPoint(scene, launch, true, passQueries, shadingPoint, radiance) == true)
+    if (TryLoadShadingPoint(resources.Hits.Words, scene, launch, true, passQueries, shadingPoint, radiance) == true)
     {
         ResampledLightContext context = MakeResampledLightContext(scene);
         radiance +=
@@ -455,12 +462,15 @@ float3 ShadeLightSampling(SceneContext scene, RayLaunch launch, inout RayQueryCo
 }
 
 /// Emission plus the BSDF strategy alone.
-float3 ShadeBsdfSampling(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+float3 ShadeBsdfSampling(SceneContext scene,
+                         RayLaunch launch,
+                         inout RayQueryContext queries,
+                         ShadeBsdfSamplingResources resources)
 {
     RayQueryContext passQueries = queries;
     ShadingPoint shadingPoint;
     float3 radiance;
-    if (TryLoadShadingPoint(scene, launch, false, passQueries, shadingPoint, radiance) == true)
+    if (TryLoadShadingPoint(resources.Hits.Words, scene, launch, false, passQueries, shadingPoint, radiance) == true)
     {
         ResampledLightContext context = MakeResampledLightContext(scene);
         radiance +=

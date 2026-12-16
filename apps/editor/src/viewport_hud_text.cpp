@@ -3,6 +3,7 @@
 #include "internal/overlay_widgets.h"
 #include "internal/theme_colour.h"
 #include "internal/theme_fonts.h"
+#include "internal/viewport_pass_bars.h"
 #include "internal/viewport_statistics.h"
 
 #include <QApplication>
@@ -129,6 +130,15 @@ QRectF GetViewportHudBarArea(const QRectF& area,
     return {area.left(), area.top(), width, area.height()};
 }
 
+qreal GetViewportHudLineHeight(const QFont& font)
+{
+    const QFontMetricsF metrics(font);
+    // Qt centres a line's whole-pixel text box in its row, so a strip on the row edge needs its thickness and a
+    // clearance on each side beyond that box.
+    const qreal textBox = std::ceil(metrics.ascent() + metrics.descent());
+    return std::max(metrics.lineSpacing(), textBox + VIEWPORT_PASS_BAR_THICKNESS + 2 * VIEWPORT_PASS_BAR_CLEARANCE);
+}
+
 QSizeF MeasureViewportHudGrid(const QString& text, const QFont& font)
 {
     if (text.isEmpty() == true)
@@ -137,7 +147,8 @@ QSizeF MeasureViewportHudGrid(const QString& text, const QFont& font)
     }
     const QFontMetricsF metrics(font);
     const QStringList lines = text.split(QLatin1Char('\n'));
-    return {GetGridWidth(MeasureColumns(lines, metrics)), metrics.lineSpacing() * static_cast<qreal>(lines.size())};
+    return {GetGridWidth(MeasureColumns(lines, metrics)),
+            GetViewportHudLineHeight(font) * static_cast<qreal>(lines.size())};
 }
 
 void PaintViewportHudGrid(QPainter& inoutPainter,
@@ -155,13 +166,14 @@ void PaintViewportHudGrid(QPainter& inoutPainter,
     const QStringList lines = text.split(QLatin1Char('\n'));
     const HudColumns columns = MeasureColumns(lines, metrics);
     const qreal width = std::max(GetGridWidth(columns), area.width());
+    const qreal lineHeight = GetViewportHudLineHeight(font);
     inoutPainter.save();
     inoutPainter.setFont(font);
     qreal top = area.top();
     for (const QString& line : lines)
     {
         const HudRow row = SplitRow(line);
-        const QRectF rowRect(area.left(), top, width, metrics.lineSpacing());
+        const QRectF rowRect(area.left(), top, width, lineHeight);
         if (row.Label.isEmpty() == true)
         {
             inoutPainter.setPen(QColor::fromRgb(valueColour));
@@ -174,7 +186,7 @@ void PaintViewportHudGrid(QPainter& inoutPainter,
             inoutPainter.setPen(QColor::fromRgb(valueColour));
             inoutPainter.drawText(rowRect, Qt::AlignRight | Qt::AlignVCenter, row.Value);
         }
-        top += metrics.lineSpacing();
+        top += lineHeight;
     }
     inoutPainter.restore();
 }

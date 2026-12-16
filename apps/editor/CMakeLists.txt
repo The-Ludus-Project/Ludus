@@ -426,6 +426,11 @@ function(ludus_editor_add_builtin_world target)
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/cube.mesh.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/plane.mesh.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/sphere.mesh.json")
+    if(NOT EMSCRIPTEN)
+        qt_add_resources(${target} ludus_terrain_geography
+            PREFIX "/terrain" BASE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/terrain"
+            FILES "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/terrain/copernicus.py")
+    endif()
     # Public-domain tzdb zone.tab: the time zone of a chosen Earth location (world_earth_time_zone.cpp).
     qt_add_resources(${target} ludus_earth_time_zones
         PREFIX "/time-zones" BASE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/time_zones"
@@ -932,6 +937,11 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_material_creation.cpp
     src/internal/world_materials_panel.h
     src/world_materials_panel.cpp
+    src/internal/world_map.h
+    src/world_map.cpp
+    src/internal/world_map_view.h
+    src/world_map_view.cpp
+    src/world_map_editing.cpp
     src/builtin_world.cpp
     src/internal/world_celestial_light.h src/world_celestial_light.cpp
     src/internal/world_light_flicker.h src/world_light_flicker.cpp
@@ -941,6 +951,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/world_earth_time_field.h src/world_earth_time_field.cpp
     src/internal/world_earth_time_zone.h src/world_earth_time_zone.cpp
     src/playable_world.cpp
+    src/internal/device_world_capture.h src/device_world_capture.cpp
     src/world_ambience.cpp
     src/internal/world_ambience_dialog.h
     src/world_ambience_dialog.cpp
@@ -958,8 +969,12 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_coverage.cpp
     src/world_probe_volume.cpp
     src/world_terrain.cpp
+    src/world_terrain_analysis.cpp
     src/world_terrain_sampled_heights.cpp
     src/world_terrain_editing.cpp
+    src/internal/world_terrain_geography.h
+    src/world_terrain_geography.cpp
+    src/internal/world_terrain_stroke.h
     src/internal/world_terrain_surface.h
     src/world_terrain_surface.cpp
     src/internal/world_terrain_cook.h
@@ -1089,6 +1104,8 @@ target_link_libraries(ludus_editor_application
         # Scene source apertures import as editable World aperture entities.
         Ludus::SceneSource
         Ludus::ContentTerrain
+        # The Terrain panel states the cooked revision's cost against the landscape budget table.
+        Ludus::WorldBudget
         # A World's authored climate is validated and cooked by the engine cooker, and the Environment tool
         # previews it with the weather runtime.
         Ludus::ContentWeather
@@ -1125,6 +1142,10 @@ endif()
 if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
     target_sources(ludus_editor_application PRIVATE
         src/reference_power_view.cpp
+        src/wave_power.cpp
+        src/wave_power_scene.cpp
+        src/wave_power_view.cpp
+        src/internal/wave_power.h
         src/world_power_budget.cpp
         src/world_power_budget_view.cpp
         src/internal/reference_power_view.h
@@ -1277,8 +1298,49 @@ if(NOT EMSCRIPTEN)
     ludus_apply_project_defaults(ludus_editor_problem_report)
     list(APPEND editor_application_objects ludus_editor_problem_report)
 endif()
+# Tools > Biome Definitions: EG1 biome sources checked, repaired and saved by Ludus::ProceduralBiome.
+if(NOT EMSCRIPTEN)
+    ludus_editor_add_objects(ludus_editor_biome src/internal/biome_workflow.h src/biome_workflow.cpp)
+    target_link_libraries(ludus_editor_biome PUBLIC Qt6::Widgets Ludus::ProceduralBiome Ludus::FoundationContainers)
+    list(APPEND editor_application_objects ludus_editor_biome)
+endif()
 
 qt_add_executable(ludus_editor main.cpp src/main_window.cpp)
+# This opt-in reference viewer is private to native qualification builds.
+# Keep Metal compiler tools out of ordinary Editor builds and SDK exports.
+option(LUDUS_EDITOR_MOBILE_PREVIEW "Preview the M5 route pack in the native macOS Editor" OFF)
+if(LUDUS_EDITOR_MOBILE_PREVIEW)
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin" OR NOT TARGET ludus_mobile_play)
+        message(FATAL_ERROR "For the mobile route preview, use a macOS Editor preset with LUDUS_BUILD_TESTS=ON.")
+    endif()
+    set(route_shader "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/src/mobile/shaders")
+    set(route_library "${CMAKE_CURRENT_BINARY_DIR}/mobile-preview.metallib")
+    add_custom_command(OUTPUT "${route_library}"
+        COMMAND xcrun --sdk macosx metal -c "${route_shader}/play.metal" -o mobile-preview.air
+        COMMAND xcrun --sdk macosx metallib mobile-preview.air -o "${route_library}"
+        DEPENDS "${route_shader}/play.metal" "${route_shader}/play_layout.h"
+        VERBATIM)
+    add_library(ludus_editor_mobile_preview STATIC src/mobile_preview.mm "${route_library}")
+    set_target_properties(ludus_editor_mobile_preview PROPERTIES
+        OBJCXX_STANDARD 23 OBJCXX_STANDARD_REQUIRED ON OBJCXX_EXTENSIONS OFF)
+    target_compile_definitions(ludus_editor_mobile_preview PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII
+        LUDUS_ROUTE_LIBRARY="${route_library}")
+    target_compile_options(ludus_editor_mobile_preview PRIVATE -fobjc-arc -fno-objc-exceptions)
+    target_link_libraries(ludus_editor_mobile_preview PRIVATE Qt6::Widgets ludus_mobile_play
+        "-framework Foundation" "-framework Metal")
+    ludus_apply_project_defaults(ludus_editor_mobile_preview)
+    add_dependencies(ludus_editor_mobile_preview ludus_mobile_play_pack)
+    target_compile_definitions(ludus_editor PRIVATE LUDUS_EDITOR_MOBILE_PREVIEW=1)
+    target_link_libraries(ludus_editor PRIVATE ludus_editor_mobile_preview)
+
+    add_executable(ludus_mobile_preview_check tests/mobile_preview.cpp)
+    target_link_libraries(ludus_mobile_preview_check PRIVATE Qt6::Widgets ludus_editor_mobile_preview)
+    target_compile_definitions(ludus_mobile_preview_check PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII
+        LUDUS_ROUTE_DIRECTORY="${PROJECT_BINARY_DIR}/apps/mobile/assets")
+    ludus_apply_project_defaults(ludus_mobile_preview_check)
+    add_test(NAME ludus_editor_mobile_preview COMMAND ludus_mobile_preview_check)
+    set_tests_properties(ludus_editor_mobile_preview PROPERTIES LABELS "mobile;editor;gpu")
+endif()
 if(NOT EMSCRIPTEN)
     target_sources(ludus_editor PRIVATE src/startup_profile.cpp)
     target_link_libraries(ludus_editor PRIVATE Ludus::FoundationContainers Ludus::FoundationProfiling)
@@ -1540,6 +1602,18 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         set_tests_properties(ludus_editor_cooked_content_recovery_tests PROPERTIES
             LABELS "unit;editor;native" TIMEOUT 20 ENVIRONMENT "${editor_test_environment}")
     endif()
+    if(TARGET ludus_editor_biome)
+        add_executable(ludus_editor_biome_tests tests/biome_workflow_tests.cpp)
+        target_include_directories(ludus_editor_biome_tests PRIVATE src)
+        target_compile_definitions(ludus_editor_biome_tests PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII
+            LUDUS_BIOME_FIXTURES_DIR="${PROJECT_SOURCE_DIR}/modules/content/procedural/biome/tests/data")
+        target_link_libraries(ludus_editor_biome_tests PRIVATE ludus_editor_biome ludus_editor_test_main Qt6::Test)
+        ludus_apply_project_defaults(ludus_editor_biome_tests)
+        ludus_enable_test_exceptions(ludus_editor_biome_tests)
+        add_test(NAME ludus_editor_biome_tests COMMAND ludus_editor_biome_tests)
+        set_tests_properties(ludus_editor_biome_tests PROPERTIES LABELS "unit;editor" TIMEOUT 60
+            ENVIRONMENT "${editor_test_environment}")
+    endif()
     add_executable(ludus_project_explorer_tests tests/project_explorer_tests.cpp)
     set_target_properties(ludus_project_explorer_tests PROPERTIES AUTOMOC ON)
     target_include_directories(ludus_project_explorer_tests PRIVATE src)
@@ -1562,18 +1636,25 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         add_test(NAME ludus_light_transformer_preview_setup_tests COMMAND ludus_light_transformer_preview_setup_tests)
         set_tests_properties(ludus_light_transformer_preview_setup_tests PROPERTIES LABELS "unit;editor;light-transformer" TIMEOUT 60)
     endif()
+    if(NOT EMSCRIPTEN)
+        add_test(NAME ludus_editor_copernicus
+            COMMAND "${Python3_EXECUTABLE}" -I -S -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_copernicus.py")
+        set_tests_properties(ludus_editor_copernicus PROPERTIES LABELS "unit;editor;terrain" TIMEOUT 30)
+    endif()
     add_executable(ludus_editor_tests
         tests/profiling_tests.cpp
         tests/graphics_capture_tests.cpp
         tests/viewport_trace_tests.cpp
         tests/import_report_tests.cpp
         tests/playable_world_tests.cpp
+        tests/device_world_capture_tests.cpp
         tests/world_ambience_picker_tests.cpp
         tests/world_workspace_tests.cpp
         tests/world_terrain_tests.cpp
         tests/world_coverage_tests.cpp
         tests/world_terrain_cook_tests.cpp
         tests/world_aperture_tests.cpp
+        tests/wave_power_tests.cpp
         tests/world_absorbing_medium_tests.cpp
         tests/material_inspection_tests.cpp
         tests/inspector_fields_tests.cpp
@@ -1640,6 +1721,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/play_setup_tests.cpp
         tests/play_sky_controls_tests.cpp
         tests/play_spawn_footing_tests.cpp
+        tests/world_map_tests.cpp
         tests/browser_folder_tests.cpp
         tests/engine_pin_tests.cpp
         tests/project_lifecycle_tests.cpp

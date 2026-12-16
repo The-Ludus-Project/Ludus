@@ -38,7 +38,8 @@ bool IsReferenceDielectricSupported(const format::MaterialScattering& scattering
     return scattering.Eta[0] == scattering.Eta[1] && scattering.Eta[0] == scattering.Eta[2] && scattering.K[1] == 0 &&
            scattering.K[2] == 0 &&
            format::IsDielectricDispersionValid(format::GetDielectricDispersion(scattering)) == true &&
-           math::Max(scattering.AlphaU, scattering.AlphaV) < format::LUDUS_SMOOTH_INTERFACE_ALPHA;
+           (math::Max(scattering.AlphaU, scattering.AlphaV) < format::LUDUS_SMOOTH_INTERFACE_ALPHA ||
+            (scattering.Model == format::MaterialModel::Dielectric && scattering.AlphaU == scattering.AlphaV));
 }
 float32 GetReferenceDielectricIndex(const ReferenceBsdf& bsdf) noexcept
 {

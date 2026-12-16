@@ -37,7 +37,7 @@ class WaveTracingTemplateTests(unittest.TestCase):
             # The shade program connects through the wave operators along a connection chain (#2534).
             shade = root.parent.joinpath('main_shaders/shade.lusl').read_text()
             self.assertIn('EvaluateWaveChainConnection', shade)
-            self.assertIn('EvaluateWaveEdgeChain', shade)
+            self.assertIn('EvaluateWaveEdgeBoundaryChain', shade)
 
     def test_comparison_configurations_select_one_transport_on_the_same_graph(self):
         with tempfile.TemporaryDirectory() as temporary:

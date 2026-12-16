@@ -63,6 +63,7 @@ ludus_apply_project_defaults(ludus_renderer_probe_volume)
 
 add_library(ludus_graphics_renderer STATIC src/light_transformer_graph.cpp src/light_transformer_encoded_queries.cpp src/light_transformer_encoder.cpp src/light_transformer_topology.cpp src/light_transformer.cpp src/point_neighbors.cpp src/surface_points.cpp src/gpu_denoiser.cpp src/render_graph.cpp src/render_graph_forward.cpp src/render_graph_deferred.cpp src/raster_mesh_lights.cpp src/raster_mesh_light_polygons.cpp src/raster_mesh_light_grid.cpp src/raster_mesh_light_shadows.cpp src/directional_near_cascade.cpp src/render_graph_scene_resources.cpp src/texture_mip_chain.cpp src/visibility_buffer.cpp src/render_graph_ray.cpp src/render_graph_ray_path.cpp src/render_graph_capture.cpp src/render_graph_failures.cpp src/render_graph_upscale.cpp src/render_graph_program_cache.cpp src/render_graph_metalfx.cpp src/render_graph_ray_scene.cpp src/gpu_preview_ray.cpp src/gpu_preview_camera.cpp src/gpu_preview_graph.cpp src/render_graph_storage.cpp src/scene_shader.cpp src/render_graph_activation.cpp src/render_graph_pool.cpp src/renderer.cpp src/world_grid.cpp src/uniform_set_table.cpp src/viewport.cpp src/views.cpp src/overlays.cpp src/selection_outline.cpp src/lighting.cpp src/hair_card.cpp src/skin_diffusion.cpp src/static_lighting.cpp src/static_lighting_corners.cpp "$<TARGET_OBJECTS:ludus_renderer_probe_grid>" "$<TARGET_OBJECTS:ludus_renderer_probe_volume>" src/environment.cpp src/atmosphere_environment.cpp src/sdr_compositor.cpp src/reference_bsdf.cpp src/reference_fiber.cpp src/reference_strand_intersection.cpp src/reference_strand_scene.cpp src/reference_strand_capture.cpp src/reference_coating.cpp src/reference_dielectric.cpp src/reference_medium.cpp src/reference_subsurface.cpp src/ltc_table.cpp "$<TARGET_OBJECTS:ludus_renderer_ltc_table_data>" src/ggx_albedo_table.cpp "${ludus_ggx_albedo_table_source}" src/reference_scene.cpp src/reference_path.cpp src/reference_light_sampling.cpp src/reference_compute.cpp src/metropolis.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/render_graph_browser_selection.cpp src/dynamic_diffuse.cpp src/render_graph_screen_space_gi.cpp src/render_graph_atmosphere.cpp src/voxel_cloud.cpp src/render_graph_clear_glass.cpp src/render_graph_world_features.cpp src/world_feature.cpp)
+target_sources(ludus_graphics_renderer PRIVATE src/terrain_normals.cpp src/terrain_levels.cpp)
 # The renderer binds the LUSL recipes its callers compile by the recipes' generated slot tables
 # (LUSL L5d wave 2). Lowering needs only luslc, so builds without offline shader tools keep them.
 ludus_generate_renderer_shader_slots(TARGET ludus_graphics_renderer SHADERS
@@ -83,7 +84,7 @@ if(LUDUS_SLANG_COMPILER)
     ludus_compile_renderer_shaders(TARGET ludus_graphics_renderer SHADERS
         renderer_atmosphere_transmittance renderer_atmosphere_multiple renderer_atmosphere_sky
         renderer_atmosphere_display renderer_atmosphere_cloud_shadow renderer_atmosphere_voxel_cloud_copy
-        renderer_atmosphere_deferred renderer_atmosphere_sky_visibility renderer_skin_deferred renderer_atmosphere_skin_deferred renderer_skin_blur
+        renderer_atmosphere_deferred renderer_atmosphere_sky_directions renderer_atmosphere_sky_visibility renderer_skin_deferred renderer_atmosphere_skin_deferred renderer_skin_blur
         renderer_skin_composite renderer_sdr_composite renderer_clear_glass renderer_clear_glass_background)
     target_compile_definitions(ludus_graphics_renderer PRIVATE LUDUS_RENDERER_ATMOSPHERE_SHADERS=1
         LUDUS_RENDERER_SKIN_SHADERS=1 LUDUS_RENDERER_SDR_COMPOSITE=1 LUDUS_RENDERER_CLEAR_GLASS_SHADERS=1)
@@ -407,6 +408,9 @@ if(LUDUS_BUILD_TESTS)
         tests/ltc_table_tests.cpp
         tests/reference_light_sampling_tests.cpp
         tests/raster_mesh_lights_tests.cpp
+        tests/terrain_normals_tests.cpp
+        tests/mesh_ranges_tests.cpp
+        tests/terrain_levels_tests.cpp
         tests/raster_mesh_light_grid_tests.cpp
         tests/raster_mesh_light_shadows_tests.cpp
         tests/reference_bvh_tests.cpp
@@ -494,7 +498,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         set(renderer_test_reference_cold_gpu_timeout_seconds 300)
         set(renderer_test_case_timeout_seconds 600)
     endif()
-    set_source_files_properties(tests/render_graph_ray_tests.cpp tests/wave_tracing_parity_tests.cpp
+    set_source_files_properties(tests/render_graph_ray_tests.cpp
         tests/large_world_sky_tests.cpp tests/render_graph_default_render_tests.cpp tests/render_graph_depth_separation_tests.cpp
         tests/render_graph_atmosphere_render_tests.cpp tests/render_graph_cloud_validation_tests.cpp
         tests/render_graph_voxel_cloud_tests.cpp tests/wave_tracing_graph_tests.cpp PROPERTIES COMPILE_DEFINITIONS
@@ -575,7 +579,9 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
     if(LUDUS_ENABLE_ASAN OR LUDUS_ENABLE_UBSAN)
         set(renderer_test_raster_timeout_seconds 180)
     endif()
+    # Lavapipe was still compiling or executing the first wave parity dispatch at the 120 s deadline.
     set_source_files_properties(tests/reference_compute_tests.cpp tests/render_graph_clear_glass_tests.cpp
+        tests/wave_tracing_parity_tests.cpp
         tests/metropolis_parity_tests.cpp tests/orthonormal_basis_gpu_tests.cpp tests/anisotropic_ggx_gpu_tests.cpp
         tests/restir_selection_tests.cpp tests/wave_polarization_sweep_gpu_tests.cpp
         tests/hybrid_shadow_tests.cpp tests/hybrid_area_shadow_tests.cpp tests/hybrid_reflection_tests.cpp tests/hybrid_indirect_diffuse_tests.cpp
@@ -2416,6 +2422,10 @@ if(TARGET ludus_renderer_render_tests)
         configure_file("${CMAKE_CURRENT_SOURCE_DIR}/tests/render_graph_query_count.luslh"
             "${benchmark_staged}/main_shaders/query_count.luslh" COPYONLY)
         file(READ "${benchmark_source}/main_shaders/shade.lusl" benchmark_shade)
+        # The whole module is type-checked. The replaced BSDF callback is no longer a manifest entry,
+        # so its unused body must accept the replacement callback's view of the same hits port.
+        string(REPLACE "ShadeBsdfSamplingResources" "CountMultipleImportanceQueriesResources"
+            benchmark_shade "${benchmark_shade}")
         file(WRITE "${benchmark_staged}.shade.lusl" "${benchmark_shade}\n#include \"query_count.luslh\"\n")
         file(COPY_FILE "${benchmark_staged}.shade.lusl" "${benchmark_staged}/main_shaders/shade.lusl"
             ONLY_IF_DIFFERENT)
@@ -2430,6 +2440,9 @@ if(TARGET ludus_renderer_render_tests)
                     programs ${program_index} source "\"main_shaders/shade.lusl\"")
                 string(JSON benchmark_manifest SET "${benchmark_manifest}"
                     programs ${program_index} function "\"CountMultipleImportanceQueries\"")
+                # The callback signature lives in the test include, outside entry-file signature discovery.
+                string(JSON benchmark_manifest SET "${benchmark_manifest}"
+                    programs ${program_index} graph_resources true)
                 set(benchmark_program_found ON)
             endif()
         endforeach()
@@ -2977,16 +2990,17 @@ if(LUDUS_BUILD_TESTS AND APPLE AND LUDUS_SLANG_COMPILER AND LUDUS_SPIRV_CROSS)
 endif()
 
 # Opt-in native Crossing Sheets benchmark, driven by scripts/python/benchmark_transparency.py.
+# Its Catch2 driver enables exceptions, so the target keeps the _tests suffix ludus_compile_policy requires.
 if(TARGET ludus_rhi_render_tests AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    add_executable(ludus_transparency_trial tests/transparency_trial.cpp)
-    target_link_libraries(ludus_transparency_trial PRIVATE Ludus::GraphicsRhi Ludus::FoundationThreading
+    add_executable(ludus_transparency_trial_tests tests/transparency_trial.cpp)
+    target_link_libraries(ludus_transparency_trial_tests PRIVATE Ludus::GraphicsRhi Ludus::FoundationThreading
         Ludus::FoundationTime Catch2::Catch2WithMain)
-    ludus_apply_project_defaults(ludus_transparency_trial)
-    ludus_enable_test_exceptions(ludus_transparency_trial)
-    target_compile_definitions(ludus_transparency_trial PRIVATE
+    ludus_apply_project_defaults(ludus_transparency_trial_tests)
+    ludus_enable_test_exceptions(ludus_transparency_trial_tests)
+    target_compile_definitions(ludus_transparency_trial_tests PRIVATE
         "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_cold_gpu_timeout_seconds}")
     foreach(stage IN ITEMS Object Count Build Sort Resolve Display Coverage Mask)
-        ludus_compile_shader(TARGET ludus_transparency_trial NAME "transparency_${stage}"
+        ludus_compile_shader(TARGET ludus_transparency_trial_tests NAME "transparency_${stage}"
             SOURCE tests/transparency_trial.slang VERTEX VertexMain FRAGMENT "${stage}Main" RASTER RASTER_STORAGE
             INCLUDES "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
             DEPENDS tests/transparency_layout.h)

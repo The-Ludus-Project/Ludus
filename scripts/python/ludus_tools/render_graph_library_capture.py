@@ -103,8 +103,8 @@ def write_capture_sources(sources, manifest, library, configuration, output):
     """Add the capture root and its build manifest beside a package's sources; return the manifest path.
 
     sources is a package root to write into, never a published generation. manifest is the package's
-    package-relative build manifest, copied as the capture root's sibling manifest so the build reads
-    the same programs, techniques and settings.
+    package-relative build manifest. Keep its techniques and settings, but only the shader modules
+    needed by those techniques and the selected library configuration.
     """
     sources = Path(sources)
     library_path = (sources / library).resolve()
@@ -112,8 +112,17 @@ def write_capture_sources(sources, manifest, library, configuration, output):
                   f'{library} is not part of the package')
     root = make_capture_root(build.document(build.read(library_path), library), library, configuration, output)
     capture_manifest = sources / (CAPTURE_ROOT_NAME + '.lushader.json')
-    shutil.copyfile(sources / manifest, capture_manifest)
-    (sources / (CAPTURE_ROOT_NAME + '.lurender.json')).write_bytes(graph.canonical_asset(root))
+    graph_path = sources / (CAPTURE_ROOT_NAME + '.lurender.json')
+    graph_path.write_bytes(graph.canonical_asset(root))
+    plan = graph.compile_graph(graph_path, root=sources, configuration=root['default'])
+    value = build.document(build.read(sources / manifest), str(manifest))
+    _, programs, techniques, _ = build.validate_manifest(value)
+    _, selected = build.select_graph_programs([plan], techniques)
+    # LUSL checks whole modules before linking. Keep sibling callbacks in shared sources, but
+    # exclude other libraries' modules whose resource declarations are absent from this root.
+    modules = {program['source'] for identity, program in programs.items() if identity in selected}
+    value['programs'] = [program for program in value['programs'] if program['source'] in modules]
+    capture_manifest.write_bytes(build.encoded(value))
     return capture_manifest
 
 

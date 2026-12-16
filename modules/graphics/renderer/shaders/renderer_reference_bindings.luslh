@@ -178,6 +178,11 @@ extern slang "renderer_reference_bindings.slang"
                                 inout uint32 inoutInside,
                                 out float32x3 outTransmittance);
     float32x3 ComputeConductorFresnelRgb(in float32 cosine, in float32x3 eta, in float32x3 extinction);
+    enum class WavePhaseModel : uint32
+    {
+        Depolarizing = 0,
+        Rayleigh = 1,
+    };
     bool FindMediumSpan(in float32x3 originWorld,
                         in float32x3 directionWorld,
                         in float32 lengthWorld,
@@ -188,6 +193,8 @@ extern slang "renderer_reference_bindings.slang"
                         inout uint32 inoutSpanStartInside);
     float32x3 GetMediumScatteringPerWorld();
     bool IsMediumScattering();
+    WavePhaseModel GetMediumPhaseModel();
+    float32 EvaluateWavePhase(in WavePhaseModel model, in float32 cosine);
     float32 ComputeDielectricIndex(in float32 indexD, in float32 abbeNumber, in float32 wavelengthNanometers);
     float32x3 ComputeDirectionalGgxWorld(in float32x2 widths,
                                          in float32x3 normalWorld,
@@ -276,12 +283,13 @@ extern slang "renderer_reference_bindings.slang"
                                 in float32x3 viewWorld,
                                 in float32x3 samples,
                                 in CoatingRandomContext random);
-    DielectricSample SampleDielectric(in MaterialModel model,
-                                      in float32 eta,
-                                      in bool isViewerInside,
-                                      in float32x3 normalWorld,
-                                      in float32x3 viewWorld,
-                                      in float32 lobeSample);
+    DielectricSample SampleGlassInterface(in MaterialModel model,
+                                          in float32 eta,
+                                          in bool isViewerInside,
+                                          in float32x3 normalWorld,
+                                          in float32x3 viewWorld,
+                                          in float32 alpha,
+                                          in float32x3 samples);
     float32x3 SampleMaterialProgramDirection(in uint32 offset,
                                              in MaterialProgramInputs inputs,
                                              in float32x3 normalWorld,

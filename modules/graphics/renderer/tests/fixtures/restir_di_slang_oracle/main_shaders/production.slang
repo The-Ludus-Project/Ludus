@@ -1,7 +1,10 @@
 #include "production_reservoir.slang"
 
-ProductionReservoir
-MakeProductionCandidate(SceneContext scene, RayLaunch launch, SurfaceHit receiver, inout RayQueryContext queries)
+ProductionReservoir MakeProductionCandidate(RWStructuredBuffer<uint4> inputWords,
+                                            SceneContext scene,
+                                            RayLaunch launch,
+                                            SurfaceHit receiver,
+                                            inout RayQueryContext queries)
 {
     ProductionReservoir result = (ProductionReservoir)0;
     result.Value = MakeReceiverReservoir(scene, launch, receiver);
@@ -18,7 +21,7 @@ MakeProductionCandidate(SceneContext scene, RayLaunch launch, SurfaceHit receive
         const uint pixel = launch.PositionPixel.y * launch.ExtentPixel.x + launch.PositionPixel.x;
         RandomAddress address = MakeRandomAddress(uint2(pixel, GetGraphPassIndex()), launch.SampleIndex, dimension);
         const uint offset = SampleProductionIndex(launch, address, PRODUCTION_POOL_SAMPLES, queries);
-        const uint4 encoded = GraphBuffer0[pool * PRODUCTION_POOL_SAMPLES + offset];
+        const uint4 encoded = inputWords[pool * PRODUCTION_POOL_SAMPLES + offset];
         const float inversePdfArea = asfloat(encoded.w);
         if (isfinite(inversePdfArea) == false || inversePdfArea < 0)
         {
@@ -74,8 +77,11 @@ void MergeProductionCandidate(SceneContext scene,
     }
 }
 
-ProductionReservoir
-MakeProductionSpatial(SceneContext scene, RayLaunch launch, SurfaceHit receiver, inout RayQueryContext queries)
+ProductionReservoir MakeProductionSpatial(RWStructuredBuffer<uint4> outputWords,
+                                          SceneContext scene,
+                                          RayLaunch launch,
+                                          SurfaceHit receiver,
+                                          inout RayQueryContext queries)
 {
     ProductionReservoir result = (ProductionReservoir)0;
     result.Value = MakeReceiverReservoir(scene, launch, receiver);
@@ -95,7 +101,9 @@ MakeProductionSpatial(SceneContext scene, RayLaunch launch, SurfaceHit receiver,
         if (any(positionPixel < 0) == true || any(positionPixel >= int2(launch.ExtentPixel)) == true)
             continue;
         ProductionReservoir neighbor =
-            LoadProductionHistory(launch, uint(positionPixel.y) * launch.ExtentPixel.x + uint(positionPixel.x));
+            LoadProductionHistory(outputWords,
+                                  launch,
+                                  uint(positionPixel.y) * launch.ExtentPixel.x + uint(positionPixel.x));
         if (HasProductionHistory(neighbor, scene, launch) == false ||
             CanReuseSpatialReceiver(scene, receiver, neighbor.Value) == false)
             continue;
@@ -127,9 +135,12 @@ MakeProductionSpatial(SceneContext scene, RayLaunch launch, SurfaceHit receiver,
 
 // Sections 6.2 and 7: one pixel kernel selects new candidates, reads last-frame history, shades all three groups,
 // and writes only its own new reservoir. Presampling is a separate coherent pass, independent of receiver reuse.
-float3 ShadeProductionDi(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+float3 ShadeProductionDi(SceneContext scene,
+                         RayLaunch launch,
+                         inout RayQueryContext queries,
+                         ShadeProductionDiResources resources)
 {
-    if (HasProductionCapacity(launch) == false)
+    if (HasProductionCapacity(resources.LightPools.Words, resources.History.Words, launch) == false)
     {
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_STORAGE_CAPACITY);
         return float3(0);
@@ -151,13 +162,15 @@ float3 ShadeProductionDi(SceneContext scene, RayLaunch launch, inout RayQueryCon
         radiance = EvaluateEmission(scene, receiver, result.Value.ViewDirectionWorld);
         if (any(radiance > 0) == false)
         {
-            ProductionReservoir candidate = MakeProductionCandidate(scene, launch, receiver, queries);
+            ProductionReservoir candidate =
+                MakeProductionCandidate(resources.LightPools.Words, scene, launch, receiver, queries);
             const uint pixel = launch.PositionPixel.y * launch.ExtentPixel.x + launch.PositionPixel.x;
-            ProductionReservoir temporal = LoadProductionHistory(launch, pixel);
+            ProductionReservoir temporal = LoadProductionHistory(resources.History.Words, launch, pixel);
             if (IS_RESTIR_TEMPORAL_ENABLED == false || HasProductionHistory(temporal, scene, launch) == false ||
                 HasMatchingTemporalReceiver(temporal.Value, result.Value) == false)
                 temporal = (ProductionReservoir)0;
-            ProductionReservoir spatial = MakeProductionSpatial(scene, launch, receiver, queries);
+            ProductionReservoir spatial =
+                MakeProductionSpatial(resources.History.Words, scene, launch, receiver, queries);
             // The conditional expectation of shading a resampled sample: its selection probability times the
             // finalized RIS estimate. With Z=sum(M), this simplifies to sum(f_i V_i W_i M_i)/sum(M_i).
             // It shades candidates even when the reservoir coin discards them, without an extra ray per input tap.
@@ -199,6 +212,6 @@ float3 ShadeProductionDi(SceneContext scene, RayLaunch launch, inout RayQueryCon
     }
     if (all(isfinite(radiance)) == false || any(radiance < 0) == true)
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_INVALID_RADIANCE);
-    StoreProductionHistory(launch, result, queries);
+    StoreProductionHistory(resources.History.Words, launch, result, queries);
     return radiance;
 }

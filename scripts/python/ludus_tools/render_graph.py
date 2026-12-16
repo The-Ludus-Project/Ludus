@@ -1095,7 +1095,7 @@ class _Compiler:
                               'stride' in self.resources[inputs['buffer:' + port['id']].resource]]
                 _require(not is_compute or not structured, 'Capability', where,
                          f"Scene compute input '{structured[0] if structured else ''}' is connected to a StructuredBuffer. "
-                         'Scene compute passes share render-graph Buffer nodes through GraphBuffer0/1; '
+                         'Scene compute passes share render-graph Buffer nodes through named Resources fields; '
                          'replace the StructuredBuffer with a Buffer node (bytes or bytes_per_pixel).',
                          port=structured[0] if structured else None, direction='input', expected='Buffer', actual='StructuredBuffer',
                          repair='Connect a Buffer node instead of a StructuredBuffer.')

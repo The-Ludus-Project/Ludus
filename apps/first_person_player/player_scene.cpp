@@ -59,6 +59,7 @@ bool PlayerScene::Build(const PlayableSnapshot& snapshot) noexcept
         material.IsEmissionTwoSided = source.IsEmissionTwoSided;
         material.IsEmissionDisplayOnly = source.IsEmissionDisplayOnly;
         material.NormalScale = source.NormalScale;
+        material.CliffRepeatMetres = source.CliffRepeatMetres;
         material.IsAlphaMasked = source.IsAlphaMasked;
         material.AlphaCutoff = source.AlphaCutoff;
         material.Sampler.Filter = rhi::RasterFilter::Linear;

@@ -1,10 +1,11 @@
+#include "graph_resources.luslh"
 #include "scene_shader.luslh"
 #include "graph_settings.luslh"
 #include "path_evaluation.luslh"
 
 // Streaming RIS of the photons inside a density estimate, preserving one full photon
 // and its original emission random key, UV cell and flux scale (paper section 4.3).
-void GatherFgPhotons(in SceneContext scene,
+void GatherFgPhotons(in RWStructuredBuffer<uint32x4> inputWords, in RWStructuredBuffer<uint32x4> outputWords, in SceneContext scene,
                      in RayLaunch launch,
                      in FgPoint receiver,
                      in FgPoint gather,
@@ -23,7 +24,7 @@ void GatherFgPhotons(in SceneContext scene,
     {
         int32x3 cellWorld = centerWorld + int32x3(x, y, z);
         uint32 bucket = ComputeFgBucket(cellWorld, GetFgPixelCount(launch));
-        uint32 index = GraphBuffer0[FG_HEAD_OFFSET + bucket].x;
+        uint32 index = inputWords[FG_HEAD_OFFSET + bucket].x;
         uint32 visits = 0;
         while (index != FG_INVALID)
         {
@@ -34,7 +35,7 @@ void GatherFgPhotons(in SceneContext scene,
             }
             visits += 1;
             uint32 photonIndex = index;
-            FgPhoton photon = LoadFgPhoton(false, FG_PHOTON_OFFSET + index * FG_PHOTON_WORDS);
+            FgPhoton photon = LoadFgPhoton(inputWords, outputWords, false, FG_PHOTON_OFFSET + index * FG_PHOTON_WORDS);
             index = photon.NextGrid;
             SurfaceHit hit = GetSurfaceHit(scene, photon.Triangle, photon.Barycentric);
             // Distinct queried cells may hash to the same bucket. Test the original
@@ -69,24 +70,24 @@ void GatherFgPhotons(in SceneContext scene,
         }
     }
 }
-float32x3 GeneratePathSamples(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 GeneratePathSamples(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in GeneratePathSamplesResources resources)
 {
     FgPathReservoir result = MakeFgPath(scene, launch);
-    uint32 count = GraphBuffer1.GetDimensions();
+    uint32 count = resources.InitialPaths.Words.GetDimensions();
     if (GetFgPixelCount(launch) > count / FG_PATH_WORDS)
     {
         FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
         return float32x3(0);
     }
-    if (HasCurrentFgPool(scene, launch, inout inoutQueries) == false)
+    if (HasCurrentFgPool(resources.Pool.Words, scene, launch, inout inoutQueries) == false)
     {
-        FinishFgPath(true, scene, launch, result, inout inoutQueries);
+        FinishFgPath(resources.Pool.Words, resources.InitialPaths.Words, true, scene, launch, result, inout inoutQueries);
         return float32x3(0);
     }
     if (launch.IsOrthographic == true)
     {
         FailSceneQuery(inout inoutQueries, SCENE_FAILURE_PHOTON_CAMERA);
-        FinishFgPath(true, scene, launch, result, inout inoutQueries);
+        FinishFgPath(resources.Pool.Words, resources.InitialPaths.Words, true, scene, launch, result, inout inoutQueries);
         return float32x3(0);
     }
     float32x3 emission = float32x3(0.0);
@@ -119,7 +120,7 @@ float32x3 GeneratePathSamples(in SceneContext scene, in RayLaunch launch, inout 
                 FgPoint gather = 0;
                 if (TryMakeFgPoint(scene, hit, -directionWorld, inout inoutQueries, out gather) == true &&
                     IsFgDiffuse(gather.Material) == true)
-                    GatherFgPhotons(scene,
+                    GatherFgPhotons(resources.Pool.Words, resources.InitialPaths.Words, scene,
                                     launch,
                                     receiver,
                                     gather,
@@ -134,11 +135,11 @@ float32x3 GeneratePathSamples(in SceneContext scene, in RayLaunch launch, inout 
         // A caustic behind a glossy camera prefix cannot project directly to the lens.
         // Its density estimate competes with the final gather in the path reservoir.
         if (receiver.Depth > 0)
-            GatherFgPhotons(scene, launch, receiver, receiver, true, 1, inout inoutQueries, inout result, inout weightSum, inout coin);
+            GatherFgPhotons(resources.Pool.Words, resources.InitialPaths.Words, scene, launch, receiver, receiver, true, 1, inout inoutQueries, inout result, inout weightSum, inout coin);
         float32 target =
             ComputeSceneLinearLuminance(EvaluateFgPath(scene, result, receiver, false, inout inoutQueries));
         result.Weight = target > 0 ? weightSum / target : 0;
     }
-    FinishFgPath(true, scene, launch, result, inout inoutQueries);
+    FinishFgPath(resources.Pool.Words, resources.InitialPaths.Words, true, scene, launch, result, inout inoutQueries);
     return float32x3(0);
 }

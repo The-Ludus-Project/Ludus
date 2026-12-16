@@ -1,12 +1,13 @@
+#include "graph_resources.luslh"
 #include "tile_table.luslh"
 
 // Pass 2 of 3: the tile's first invocation turns the scored weights into an inclusive CDF
 // in place, applies the relative floor, fills the overflow bin and publishes the header.
 // Invalid weights publish an untagged header, so the shade pass selects uniformly.
-float32x3 GenerateRay(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 GenerateRay(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in GenerateRayResources resources)
 {
     TileLocation tile = GetTileLocation(launch);
-    if (tile.LocalIndex != 0 || HasTileCapacity(tile.Index) == false)
+    if (tile.LocalIndex != 0 || HasTileCapacity(resources.Table.Words, tile.Index) == false)
     {
         return float32x3(0.0);
     }
@@ -18,7 +19,7 @@ float32x3 GenerateRay(in SceneContext scene, in RayLaunch launch, inout RayQuery
     bool isValid = scoredBinCount > 0;
     for (uint32 bin = 0; bin < scoredBinCount; ++bin)
     {
-        float32 weight = LoadTileBin(tile.Index, bin);
+        float32 weight = LoadTileBin(resources.Table.Words, tile.Index, bin);
         isValid = isValid == true && IsFiniteBits(weight) == true && weight >= 0.0;
         sum += weight;
     }
@@ -28,7 +29,7 @@ float32x3 GenerateRay(in SceneContext scene, in RayLaunch launch, inout RayQuery
     for (uint32 word = 0; isValid == true && word < wordCount; ++word)
     {
         uint32 address = GetTileWord(tile.Index, TILED_NEE_HEADER_WORDS + word);
-        uint32x4 bins = GraphBuffer0[address];
+        uint32x4 bins = resources.Table.Words[address];
         for (uint32 component = 0; component < TILED_NEE_BINS_PER_WORD; ++component)
         {
             uint32 bin = word * TILED_NEE_BINS_PER_WORD + component;
@@ -46,11 +47,11 @@ float32x3 GenerateRay(in SceneContext scene, in RayLaunch launch, inout RayQuery
             cumulative += weight;
             SetWordComponent(inout bins, component, asuint(cumulative));
         }
-        GraphBuffer0[address] = bins;
+        resources.Table.Words[address] = bins;
     }
     isValid = isValid == true && IsFiniteBits(cumulative) == true && cumulative > 0.0;
-    GraphBuffer0[GetTileWord(tile.Index, 1)] = uint32x4(scene.Generation, 0, 0);
-    GraphBuffer0[GetTileWord(tile.Index, 0)] =
+    resources.Table.Words[GetTileWord(tile.Index, 1)] = uint32x4(scene.Generation, 0, 0);
+    resources.Table.Words[GetTileWord(tile.Index, 0)] =
         uint32x4(binCount, emitterCount, asuint(cumulative), isValid == true ? TILED_NEE_LAYOUT_TAG : 0);
     return float32x3(0.0);
 }

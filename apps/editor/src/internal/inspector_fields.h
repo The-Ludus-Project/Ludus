@@ -14,6 +14,7 @@
 #include <functional>
 
 QT_BEGIN_NAMESPACE
+class QAbstractScrollArea;
 class QFontMetrics;
 class QFormLayout;
 class QLineEdit;
@@ -162,10 +163,8 @@ void ConfigureInspectorForm(QFormLayout& inoutForm);
 /// width, so a narrow panel grows taller instead of clipping a field. In a row, items without stretch grow to their
 /// size hint first and the rest of the width goes to stretched items. Hidden items take no space.
 ///
-/// Inside a scroll area whose vertical scroll bar takes room while shown, the choice always counts that room as
-/// taken, whether or not the bar is shown. Otherwise the bar could narrow the row just past the threshold and stack
-/// it, and the stacked rows, being taller, would keep the bar: the same panel width would then show one row or
-/// stacked rows depending on how tall the rest of the content is. GUI thread only.
+/// The choice follows the width the layout gets. Inside a scroll area, call ReserveVerticalScrollBar so that width
+/// does not depend on how tall the rest of the content is. GUI thread only.
 class WrappingRowLayout final : public QLayout
 {
 public:
@@ -196,8 +195,6 @@ public:
 
 private:
     [[nodiscard]] bool fitsInOneRow(foundation::int32 width) const;
-    /// Room a vertical scroll bar around this layout would take if shown while it is not, else 0.
-    [[nodiscard]] foundation::int32 getReservedScrollBarWidth() const;
     /// Places the items in area (when shouldPlace) and returns the height they need.
     [[nodiscard]] foundation::int32 arrange(const QRect& area, bool shouldPlace) const;
 
@@ -206,6 +203,15 @@ private:
     foundation::int32 mSpacingPixels = 0;
     bool mIsStacked = false;
 };
+
+/// Keeps scrollArea's vertical scroll bar shown while the style lays it beside the content, and shows it only when
+/// needed while it floats over the content (transient scroll bars). Content laid out by width, such as
+/// WrappingRowLayout rows, then gets one width at one panel width however tall it is. An as-needed bar beside the
+/// content narrows it only while shown, and QScrollArea also narrows resizable content by up to the bar's width to
+/// avoid showing the bar, so the same panel width could otherwise stack one entity's rows and not another's.
+/// Follows later style changes, such as the macOS "Show scroll bars" setting. GUI thread only.
+/// @param inoutScrollArea The scroll area; the policy follows it for the scroll area's lifetime.
+void ReserveVerticalScrollBar(QAbstractScrollArea& inoutScrollArea);
 
 /// A single-line label that shortens its text in the middle with an ellipsis when its width is too small, so a long
 /// reference keeps its start and end visible. text() stays the whole text; the owner sets the tooltip to it.

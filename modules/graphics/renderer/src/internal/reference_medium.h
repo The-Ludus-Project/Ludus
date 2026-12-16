@@ -8,6 +8,8 @@
 #include <ludus/graphics/renderer/reference.hpp>
 #include <ludus/graphics/rhi/raster.h>
 
+#include "wave_polarization.h"
+
 // Bounded homogeneous absorbing and single-scattering medium of the RT1 reference tracers. The CPU oracle and
 // shaders/reference_medium.slang evaluate the same ordered boundary crossings with the same
 // float32 arithmetic; see ReferenceMediumDescription for the declared contract.
@@ -22,6 +24,8 @@ struct ReferenceMediumData final
     foundation::math::Vector3 AbsorptionPerWorld{};
     /// Linear RGB scattering coefficient per world metre; zero for a purely absorbing medium.
     foundation::math::Vector3 ScatteringPerWorld{};
+    /// Phase model of the scattering events (ReferenceMediumDescription::Phase).
+    WavePhaseModel Phase = WavePhaseModel::Depolarizing;
 };
 /// The span of one segment over which single scattering draws its event: from the first boundary crossing, or the
 /// origin when it is inside, to the last crossing, or the segment end when that is inside.

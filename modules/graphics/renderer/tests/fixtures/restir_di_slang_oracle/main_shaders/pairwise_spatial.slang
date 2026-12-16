@@ -1,8 +1,12 @@
 #include "pairwise_common.slang"
 
-float3 ShadeStochasticReservoir(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+float3 ShadeStochasticReservoir(SceneContext scene,
+                                RayLaunch launch,
+                                inout RayQueryContext queries,
+                                ShadeStochasticReservoirResources resources)
 {
-    if (HasReservoirCapacity(launch) == false || HasPairwiseCellCapacity(launch) == false)
+    if (HasReservoirCapacity(resources.History.Words, resources.Reservoir.Words, launch) == false ||
+        HasPairwiseCellCapacity(resources.History.Words, launch) == false)
     {
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_STORAGE_CAPACITY);
         return float3(0);
@@ -23,11 +27,11 @@ float3 ShadeStochasticReservoir(SceneContext scene, RayLaunch launch, inout RayQ
         if (status == SceneQuery::Miss)
         {
             Reservoir empty = (Reservoir)0;
-            StoreReservoir(queries.RandomPixel, true, empty);
+            StoreReservoir(resources.History.Words, resources.Reservoir.Words, queries.RandomPixel, true, empty);
         }
         return float3(0);
     }
-    Reservoir current = LoadReservoir(queries.RandomPixel, false);
+    Reservoir current = LoadReservoir(resources.History.Words, resources.Reservoir.Words, queries.RandomPixel, false);
     Reservoir result = MakeReceiverReservoir(scene, launch, hit);
     if (HasMatchingIdentity(current, scene, launch) == false || HasMatchingTemporalReceiver(current, result) == false)
     {
@@ -37,13 +41,13 @@ float3 ShadeStochasticReservoir(SceneContext scene, RayLaunch launch, inout RayQ
     float3 radiance = EvaluateEmission(scene, hit, result.ViewDirectionWorld);
     if (current.CandidateCount == 0)
     {
-        StoreReservoir(queries.RandomPixel, true, result);
+        StoreReservoir(resources.History.Words, resources.Reservoir.Words, queries.RandomPixel, true, result);
         return chain.Radiance + chain.Throughput * radiance;
     }
     uint2 extentPixel = GetPairwiseTileExtent(launch);
     uint neighborCount = extentPixel.x * extentPixel.y - 1;
     uint canonicalSlot = GetPairwiseCanonicalSlot(launch);
-    uint4 cell = LoadPairwiseCell(launch, queries.RandomPixel);
+    uint4 cell = LoadPairwiseCell(resources.History.Words, launch, queries.RandomPixel);
     float canonicalTarget = asfloat(cell.y);
     if (cell.z < current.CandidateCount || isfinite(canonicalTarget) == false || canonicalTarget <= 0 ||
         isfinite(asfloat(cell.w)) == false || asfloat(cell.w) < 0)
@@ -65,7 +69,10 @@ float3 ShadeStochasticReservoir(SceneContext scene, RayLaunch launch, inout RayQ
         {
             uint slot = SamplePairwiseIndex(launch, draw, neighborCount, queries);
             slot += slot >= canonicalSlot ? 1 : 0;
-            Reservoir neighbor = LoadReservoir(GetPairwisePixel(launch, slot), false);
+            Reservoir neighbor = LoadReservoir(resources.History.Words,
+                                               resources.Reservoir.Words,
+                                               GetPairwisePixel(launch, slot),
+                                               false);
             if (HasMatchingIdentity(neighbor, scene, launch) == false || neighbor.CandidateCount == 0)
                 continue;
             SurfaceHit receiver = GetPairwiseReceiver(scene, neighbor);
@@ -99,19 +106,25 @@ float3 ShadeStochasticReservoir(SceneContext scene, RayLaunch launch, inout RayQ
     if (confidenceSum > 0)
     {
         // Subtract the actual CDF increment, matching the implemented distribution.
-        float totalMass = max(asfloat(cell.w) - GetPairwiseMass(launch, canonicalSlot), 0);
+        float totalMass = max(asfloat(cell.w) - GetPairwiseMass(resources.History.Words, launch, canonicalSlot), 0);
         const uint NEIGHBOR_RANDOM_BASE = 64;
         const uint DIMENSIONS_PER_DRAW = 4;
         [loop] for (uint draw = 0; draw < RESTIR_PAIRWISE_SAMPLES; ++draw)
         {
             uint dimension = NEIGHBOR_RANDOM_BASE + draw * DIMENSIONS_PER_DRAW;
             float probability;
-            uint slot = SamplePairwiseNeighbor(launch, dimension, canonicalSlot, totalMass, probability, queries);
+            uint slot = SamplePairwiseNeighbor(resources.History.Words,
+                                               launch,
+                                               dimension,
+                                               canonicalSlot,
+                                               totalMass,
+                                               probability,
+                                               queries);
             uint pixel = GetPairwisePixel(launch, slot);
-            Reservoir neighbor = LoadReservoir(pixel, false);
+            Reservoir neighbor = LoadReservoir(resources.History.Words, resources.Reservoir.Words, pixel, false);
             if (HasMatchingIdentity(neighbor, scene, launch) == false || neighbor.CandidateCount == 0)
                 continue;
-            float sourceTarget = asfloat(LoadPairwiseCell(launch, pixel).y);
+            float sourceTarget = asfloat(LoadPairwiseCell(resources.History.Words, launch, pixel).y);
             float destinationTarget = EvaluateSampleTarget(scene, hit, neighbor.TriangleIndex, neighbor.Barycentric);
             float mis = 0;
             float correctedMis = 0;
@@ -148,6 +161,6 @@ float3 ShadeStochasticReservoir(SceneContext scene, RayLaunch launch, inout RayQ
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_INVALID_WEIGHT);
     radiance += ShadeReservoir(scene, hit, result, queries);
     if (queries.HasFailed == false)
-        StoreReservoir(queries.RandomPixel, true, result);
+        StoreReservoir(resources.History.Words, resources.Reservoir.Words, queries.RandomPixel, true, result);
     return chain.Radiance + chain.Throughput * radiance;
 }

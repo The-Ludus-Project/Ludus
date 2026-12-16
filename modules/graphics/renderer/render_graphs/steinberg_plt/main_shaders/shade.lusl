@@ -1,3 +1,4 @@
+#include "graph_resources.luslh"
 #include "scene_shader.luslh"
 #include "graph_settings.luslh"
 #include "grating.luslh"
@@ -396,11 +397,11 @@ bool TryMakeGratingPoint(in PrimaryShadingPoint shadingPoint, out GratingPoint o
 }
 
 /// Wave optics: emission plus the grating's diffraction of delta and extended sources, or a classical light sample.
-float32x3 ShadeWave(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 ShadeWave(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeWaveResources resources)
 {
     PrimaryShadingPoint shadingPoint = 0;
     float32x3 radiance = float32x3(0.0);
-    if (TryLoadPrimaryShadingPoint(GraphBuffer0,
+    if (TryLoadPrimaryShadingPoint(resources.Hits.Words,
                                    scene,
                                    launch,
                                    SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST,
@@ -422,11 +423,11 @@ float32x3 ShadeWave(in SceneContext scene, in RayLaunch launch, inout RayQueryCo
 }
 
 /// Geometric optics: the same, with the grating's mirror facets instead of its diffraction orders.
-float32x3 ShadeGeometricOptics(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 ShadeGeometricOptics(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeGeometricOpticsResources resources)
 {
     PrimaryShadingPoint shadingPoint = 0;
     float32x3 radiance = float32x3(0.0);
-    if (TryLoadPrimaryShadingPoint(GraphBuffer0,
+    if (TryLoadPrimaryShadingPoint(resources.Hits.Words,
                                    scene,
                                    launch,
                                    SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST,
@@ -447,11 +448,11 @@ float32x3 ShadeGeometricOptics(in SceneContext scene, in RayLaunch launch, inout
 }
 
 /// Coherence radius of the selected light's natural source at the surface, per PLT_COHERENCE_DISPLAY_MICROMETERS.
-float32x3 MeasureCoherence(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 MeasureCoherence(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in MeasureCoherenceResources resources)
 {
     PrimaryShadingPoint shadingPoint = 0;
     float32x3 radiance = float32x3(0.0);
-    if (TryLoadPrimaryShadingPoint(GraphBuffer0,
+    if (TryLoadPrimaryShadingPoint(resources.Hits.Words,
                                    scene,
                                    launch,
                                    SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST,

@@ -652,12 +652,7 @@ void PreviewViewport::advanceNavigation()
     }
     if (math::LengthSquared(movementControls) > 0)
     {
-        constexpr float32 MINIMUM_EDITOR_SPEED = 0.001F;
-        constexpr float32 MAXIMUM_EDITOR_SPEED = 10000.0F;
-        const float32 speed =
-            math::Clamp(Preview_->GetFocusDistance() * 0.5F, MINIMUM_EDITOR_SPEED, MAXIMUM_EDITOR_SPEED) *
-            Preview_->GetFlySpeed() * boost;
-        Preview_->Fly(movementControls, deltaSeconds, speed);
+        Preview_->Fly(movementControls, deltaSeconds, Preview_->GetFlyMetresPerSecond() * boost);
     }
 }
 void PreviewViewport::recenterPointer()

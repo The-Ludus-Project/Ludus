@@ -1,29 +1,41 @@
 #include "reservoir.slang"
 
-// Pass 3 of 4 (scene compute), the paper's Algorithm 4: update the pixel's spatial reservoir (`spatial`,
-// GraphBuffer1) with temporal reservoirs (`temporal`, GraphBuffer0) of similar nearby pixels. This pass only reads
-// the temporal reservoirs, which the previous pass finished, and writes only its own spatial record, so no
-// double-buffering is needed. The candidates are the pixel's previous spatial reservoir (line 2), its own temporal
-// reservoir, then neighbours chosen uniformly in a disk whose radius adapts as in section 5. Each neighbour's sample is
-// shifted with the Jacobian of Equation 11 and, for the unbiased variant, tested for visibility (lines 12-13); the
-// count Z (lines 16-19) then keeps only candidates whose visible points could have proposed the selected sample.
-float3 ResampleSpatial(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+// Pass 3 of 4 (scene compute), the paper's Algorithm 4: update the pixel's spatial reservoir (`spatial`) with temporal
+// reservoirs (`temporal`) of similar nearby pixels. This pass only reads the temporal reservoirs, which the previous
+// pass finished, and writes only its own spatial record, so no double-buffering is needed. The candidates are the
+// pixel's previous spatial reservoir (line 2), its own temporal reservoir, then neighbours chosen uniformly in a disk
+// whose radius adapts as in section 5. Each neighbour's sample is shifted with the Jacobian of Equation 11 and, for the
+// unbiased variant, tested for visibility (lines 12-13); the count Z (lines 16-19) then keeps only candidates whose
+// visible points could have proposed the selected sample.
+float3
+ResampleSpatial(SceneContext scene, RayLaunch launch, inout RayQueryContext queries, ResampleSpatialResources resources)
 {
-    if (HasRecordCapacity(launch, RESERVOIR_RECORD_WORDS, RESERVOIR_RECORD_WORDS) == false)
+    if (HasRecordCapacity(resources.TemporalReservoirs.Words,
+                          resources.SpatialReservoirs.Words,
+                          launch,
+                          RESERVOIR_RECORD_WORDS,
+                          RESERVOIR_RECORD_WORDS) == false)
     {
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_STORAGE_CAPACITY);
         return float3(0);
     }
     const uint pixel = GetRayLaunchPixelIndex(launch);
-    Reservoir temporal = LoadReservoir(FIRST_BUFFER, pixel);
+    Reservoir temporal =
+        LoadReservoir(resources.TemporalReservoirs.Words, resources.SpatialReservoirs.Words, FIRST_BUFFER, pixel);
     Reservoir result = MakeEmptyReservoir(scene, launch);
     if (IsWrittenThisFrame(temporal, scene, launch, RESTIR_GI_TEMPORAL_MAX_M) == false)
     {
         FailFromStoredRecord(launch, temporal.SampleIndex, temporal.HasFailed, temporal.FailureReason, queries);
-        FinishReservoir(SECOND_BUFFER, launch, result, queries);
+        FinishReservoir(resources.TemporalReservoirs.Words,
+                        resources.SpatialReservoirs.Words,
+                        SECOND_BUFFER,
+                        launch,
+                        result,
+                        queries);
         return float3(0);
     }
-    Reservoir previous = LoadReservoir(SECOND_BUFFER, pixel);
+    Reservoir previous =
+        LoadReservoir(resources.TemporalReservoirs.Words, resources.SpatialReservoirs.Words, SECOND_BUFFER, pixel);
     Receiver receiver;
     TargetContext target;
     if (TryTraceReceiver(scene, launch, queries, receiver) == true &&
@@ -32,7 +44,12 @@ float3 ResampleSpatial(SceneContext scene, RayLaunch launch, inout RayQueryConte
         if (AreSameReceiver(temporal, receiver) == false)
         {
             FailSceneQuery(queries, LUDUS_SCENE_FAILURE_STORED_RECORD);
-            FinishReservoir(SECOND_BUFFER, launch, result, queries);
+            FinishReservoir(resources.TemporalReservoirs.Words,
+                            resources.SpatialReservoirs.Words,
+                            SECOND_BUFFER,
+                            launch,
+                            result,
+                            queries);
             return float3(0);
         }
         result.ReceiverTriangleIndex = receiver.Hit.TriangleIndex;
@@ -99,7 +116,10 @@ float3 ResampleSpatial(SceneContext scene, RayLaunch launch, inout RayQueryConte
                 continue;
             }
             const uint neighborPixel = uint(positionPixel.y) * launch.ExtentPixel.x + uint(positionPixel.x);
-            Reservoir neighbor = LoadReservoir(FIRST_BUFFER, neighborPixel);
+            Reservoir neighbor = LoadReservoir(resources.TemporalReservoirs.Words,
+                                               resources.SpatialReservoirs.Words,
+                                               FIRST_BUFFER,
+                                               neighborPixel);
             Receiver neighborReceiver =
                 LoadReceiver(scene, neighbor.ReceiverTriangleIndex, neighbor.ReceiverBarycentric);
             // Lines 6-8: the similarity test. A neighbour whose temporal pass failed is skipped, not propagated.
@@ -141,7 +161,10 @@ float3 ResampleSpatial(SceneContext scene, RayLaunch launch, inout RayQueryConte
             {
                 if (selected == CANDIDATE_FIRST_NEIGHBOR + k)
                     continue;
-                Reservoir neighbor = LoadReservoir(FIRST_BUFFER, neighborPixels[k]);
+                Reservoir neighbor = LoadReservoir(resources.TemporalReservoirs.Words,
+                                                   resources.SpatialReservoirs.Words,
+                                                   FIRST_BUFFER,
+                                                   neighborPixels[k]);
                 Receiver neighborReceiver =
                     LoadReceiver(scene, neighbor.ReceiverTriangleIndex, neighbor.ReceiverBarycentric);
                 if (CanGenerateSample(scene, neighborReceiver, samplePoint, true, queries) == false)
@@ -151,6 +174,11 @@ float3 ResampleSpatial(SceneContext scene, RayLaunch launch, inout RayQueryConte
         // Lines 20-21.
         FinalizeReservoir(scene, target, weightSum, normalizationCount, RESTIR_GI_SPATIAL_MAX_M, result, queries);
     }
-    FinishReservoir(SECOND_BUFFER, launch, result, queries);
+    FinishReservoir(resources.TemporalReservoirs.Words,
+                    resources.SpatialReservoirs.Words,
+                    SECOND_BUFFER,
+                    launch,
+                    result,
+                    queries);
     return float3(0);
 }

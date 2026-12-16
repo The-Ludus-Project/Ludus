@@ -33,7 +33,19 @@ QFont MakeTypeFont(const QFont& base, TypeRole role)
     {
         font.setPixelSize(static_cast<int>(base.pixelSize() * scale + 0.5));
     }
-    font.setBold(role == TypeRole::Title || role == TypeRole::Heading);
+    // Titles are semibold rather than bold, so section names lead without shouting; the Welcome heading stays bold.
+    if (role == TypeRole::Heading)
+    {
+        font.setWeight(QFont::Bold);
+    }
+    else if (role == TypeRole::Title)
+    {
+        font.setWeight(QFont::DemiBold);
+    }
+    else
+    {
+        font.setBold(false);
+    }
     return font;
 }
 

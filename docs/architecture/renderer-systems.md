@@ -2832,6 +2832,10 @@ and precomputed transfer.
 
 ## Clear-sky atmosphere design
 
+[ADR 0030](../decisions/0030-atmospheric-lighting.md) proposes sharing filtered
+sky lighting, caching directional visibility and resolving aerial perspective
+from a volume. The implementation below supplies the comparison baseline.
+
 Add an **Atmosphere** entity to the World to render a spherical Earth-like sky
 lit by an authored distant Sun. The first viewport milestone covers a clear
 sky, a resolved solar disk, sunsets and the sunlit portion of twilight for
@@ -2971,15 +2975,22 @@ locally averaged fraction of scattered radiance, using a black ground boundary.
 The sky-view integral adds this source to single scattering. Opaque materials
 use cosine quadrature for diffuse sky irradiance and a roughness-dependent GGX
 filter for specular sky radiance, both sampled from the observer's sky view.
-This replaces the authored environment contribution while the atmosphere is
+The GGX samples advance in order of decreasing projected cosine. The filter
+stops once that cosine reaches zero because all remaining weights are zero.
+The sky replaces the authored environment contribution while the atmosphere is
 active. The sky lighting table omits the solar disk, which is already represented
 by the linked direct light.
 
 The deferred resolve integrates extinction and in-scattering over the finite
-camera-to-surface segment, clipped to the shell or ground. It applies that
-result to lit surface radiance before exposure and tone mapping. The
-renderer-owned resolve reuses texture slots after the G-buffer pass and keeps
-the graph package interface intact. Transparent surfaces and other renderer
+camera-to-surface segment, clipped to the shell or ground. A short daylight
+ray can use fewer than the usual 16 midpoint samples. For segments up to
+4 km with solar zenith cosine at least 0.1 and no cloud shade, the shader
+bounds the change in altitude using radial travel and planetary curvature.
+It uses two samples within a quarter of the aerosol scale height and four
+within one scale height. Longer or steeper paths, low Sun and cloud shade
+retain 16 samples. The resolve applies the result to lit surface radiance
+before exposure and tone mapping. It reuses texture slots after the G-buffer
+pass and keeps the graph package interface intact. Transparent surfaces and other renderer
 profiles remain outside this integration. If the
 camera leaves the atmosphere shell, surfaces use the ordinary raster lighting.
 
@@ -3488,7 +3499,7 @@ alpha stays linear. The capture mip overrides per-material LOD/mip filtering
 and LOD clamps. Transmission is limited to the
 [smooth dielectric reference](#smooth-dielectric-reference), and participating
 media to the [homogeneous absorbing medium reference](#homogeneous-absorbing-medium-reference);
-there is no rough transmission, scattering medium, spectral transport, coat or
+solid glass includes [rough transmission](#rough-solid-glass). This profile omits scattering media, spectral transport, coats and
 shading-normal energy correction. Multiple-scattering energy compensation is the
 opt-in [multiple-scattering GGX profile](#multiple-scattering-ggx-profile).
 
@@ -4180,6 +4191,18 @@ light. The preferences were mixed across lighting conditions in this review.
 
 #### White furnace sphere scene
 
+Open `tests/scenes/materials/white-furnace/ludus.project.json` in the Editor.
+Choose **World → Open World…** and select `authoring/white-furnace.world.json`.
+Keep the project's `assets/` folder with the World. To use the same setup in
+another project, import `art/white-furnace.pbrt` into an empty version-1 World
+with **Import scene…**.
+
+The saved perspective camera frames one fully rough white metal sphere under
+unit white radiance. Use **Reference…** to inspect the result. Single-scattering
+GGX loses energy, so the sphere can appear darker than the background. The
+unit-radiance target applies to compensated GGX. The automated test below
+uses its own orthographic camera and sweeps roughness.
+
 The paired white furnace scene places one smooth-shaded triangle sphere in a
 constant linear RGB `(1, 1, 1)` environment. It has no other lights or geometry.
 A single orthographic view covers a range of viewing angles across the sphere.
@@ -4453,6 +4476,19 @@ Measure a large new compute kernel's compile peak, for example by sampling the
 compiler service's resident memory during a cold pipeline creation, before
 relying on the margin.
 
+Inlining a new path stage can take the geometric kernel there too. Homogeneous
+single scattering ([#1395](https://github.com/The-Ludus-Project/Ludus/issues/1395))
+inlined `TraceMediumScattering` into `TracePath`, with its own shadow traversal
+and light evaluations. On an Apple M5, the editor's LUSL kernel then compiled
+in 40-59 s at the size level and peaked at 422-482 MB in the compiler service,
+against 14-15 s and 250-291 MB before. The macOS ASan job, which runs the editor's
+reference capture cases under more memory pressure, lost pipelines in four of
+them (batch 49342031061). Keeping `TraceMediumScattering` out of line, with
+`[noinline]` in both the Slang and LUSL kernels, brought the compile back to
+9-14 s and 318-345 MB. To measure a kernel cold, add a random never-taken branch
+to its entry point, so neither cache serves it, and record the peak of the
+compiler-service process that compiles it, not of every one on the machine.
+
 ### Traversal capability and backend boundary
 
 Start with opaque triangle acceleration structures and shader ray queries on
@@ -4562,7 +4598,7 @@ transmission with Fresnel, inside/outside index tracking and total internal
 reflection ([smooth dielectric reference](#smooth-dielectric-reference)). One
 bounded homogeneous absorber attenuates every segment
 ([homogeneous absorbing medium reference](#homogeneous-absorbing-medium-reference));
-rough transmission, scattering media, subsurface scattering, hair and spectral
+[rough transmission](#rough-solid-glass), scattering media, subsurface scattering, hair and spectral
 transport are further features.
 Raster alpha blending is not a physically specified transmission model. Unsupported
 materials make a capture incomplete or fail its requested reference profile;
@@ -6709,10 +6745,11 @@ bounds the medium, and its oriented front side faces the outside. `ThinDielectri
 is an infinitesimally thin slab of that index. Reference admission accepts equal RGB
 indices, an admitted Abbe number or zero, zero extinction and GGX alpha below
 `LUDUS_SMOOTH_INTERFACE_ALPHA` (pbrt-v4's `EffectivelySmooth` threshold, 0.001).
-Channel-wise indices, absorption inside the medium and rough transmission are
-rejected.
+Solid glass also accepts equal GGX widths from that threshold through 1.
+Channel-wise indices, absorption inside the medium, rough thin slabs and anisotropic
+rough transmission remain unsupported.
 
-Both lobes are directional deltas. Sampling reflects with probability equal to the
+For smooth glass both lobes are directional deltas. Sampling reflects with probability equal to the
 unpolarized Fresnel reflectance and otherwise refracts by Snell's law; total
 internal reflection reflects every sample. Selecting a lobe with its own Fresnel
 probability cancels that factor, so a reflected sample carries weight one and a
@@ -6741,10 +6778,37 @@ colour, metallic and roughness keep the previous opaque approximation, a smooth
 dark reflector with base colour `DIELECTRIC_FALLBACK_REFLECTANCE` (0.04). Raster
 shading defaults to these legacy fields. The [clear-glass raster trial](#clear-glass-raster-trial)
 is an opt-in exception for clustered deferred views. The typed `pbrt-reference-materials-v2`
-cooker admits scalar `eta` and smooth roughness, and rejects rough dielectrics. The
-best-effort importer stores the typed model and imports a rough dielectric as a
-smooth one with `ROUGH_TRANSMISSION_APPROXIMATED`. `LIGHTING_PROFILE_VERSION` 8
+cooker and best-effort importer preserve isotropic roughness on solid glass.
+Only the best-effort path can replace unsupported widths with smooth glass,
+reporting `ROUGH_TRANSMISSION_APPROXIMATED`. `LIGHTING_PROFILE_VERSION` 8
 separates these captures from the opaque approximation.
+
+#### Rough solid glass
+
+RT1 samples the visible GGX normal with the same two random dimensions as
+the [coating](#non-scattering-coated-diffuse-reference) interface and uses the
+remaining draw to choose the Fresnel branch. The relative index inverts on exit.
+The single-boundary weight is the radiance BSDF times the absolute outgoing
+cosine divided by its directional density, including the transmission Jacobian.
+An equal-index boundary passes straight through. Rejected microfacet directions
+and geometric-side failures contribute zero without a retry.
+
+Both sides use continuation only. No shadow ray connects through the boundary.
+The public evaluation and MIS density are zero for this strategy, and
+`IsSpecular` signals that an emitter or environment hit receives full weight.
+This flag does not imply a delta distribution for rough glass. The render graph
+helper `FollowSpecularChain` stops before a rough boundary because it reserves
+only one random draw per event. Use `SampleDielectricTransport` with three draws
+there. Optical wave relay and polarimetric captures require smooth glass.
+
+The `[reference-compute][dielectric]` slab test compares the two paths with
+a white emitter behind solid glass, front and back GGX widths 0.3 and 0.6,
+index 1.5, 16 × 16 orthographic pixels, 64 samples per pixel, seed 23 and
+maximum depth six. On Apple M5 Metal, mean linear red radiance was
+0.5910894074 versus the CPU oracle’s 0.5910894631. Mean absolute pixel
+error was 6.98 × 10⁻⁸ against a tolerance of 0.01, with zero invalid
+contributions. This checks transport parity on the slab. The Flower
+import checks cover geometry, emission and material widths separately.
 
 #### Adjoint scattering conventions
 
@@ -7019,16 +7083,20 @@ triangle order. The CPU evaluates `exp` in float64 and rounds the result. Every
 segment tests every boundary triangle, so cost grows linearly with the boundary.
 The GPU kernel reads the medium after the packed scene words, at the offset and
 triangle count in `Parameters.Tile.yz`: two header words, the absorption and then
-the scattering coefficient, before the boundary corners.
+the scattering coefficient with the phase model in `w`, before the boundary corners.
 
 Supported traversals are `CpuOracle` and `GpuCompute`. `NativeQueries`, the GPU
-preview and positive `OpticalWavelengthWorld` report `Unsupported` for a capture
-with a medium, so an application selects one of the two supported paths
+preview and the optical combinations outside
+[Polarized medium scattering in optical captures](#polarized-medium-scattering-in-optical-captures)
+report `Unsupported` for a capture with a medium, so an application selects one of
+the two supported paths
 explicitly; there is no fallback. Every `ReferenceLightSampling` mode is
 supported, because transmittance only scales the visibility of each light sample.
 `EncodeReferenceHdr` sets LUHDR flag 512 and writes the absorption at bytes
-184–195, the boundary triangle count at byte 196 and the scattering coefficient at
-bytes 200–211, which earlier files and absorbing media leave zero.
+184–195, the boundary triangle count at byte 196, the scattering coefficient at
+bytes 200–211 and the phase model at bytes 212–215 (0 `Isotropic`, 1 `Rayleigh`).
+Earlier files and absorbing media leave the scattering coefficient zero, and
+files written before the phase models leave the phase zero.
 `scripts/reference-hdr` validates them and records `medium` in its manifest.
 
 Cooked scenes carry the medium as a LUSCN v12 `MediumInterface` material whose
@@ -7079,8 +7147,9 @@ scattering coefficient per world metre, finite and at most
 extinction `σ_t = σ_a + σ_s` on every segment. A zero coefficient keeps every
 absorbing capture bit for bit: the same samples, queries and scene fingerprint.
 
-The declared integral is first-order (single) scattering with a normalized
-isotropic phase function, after the first-order integrators of
+The declared integral is first-order (single) scattering with the normalized
+phase function of `ReferenceMediumDescription::Phase`, after the first-order
+integrators of
 [Fong et al., *Production Volume Rendering*, SIGGRAPH 2017 course](https://doi.org/10.1145/3084873.3084907).
 Each camera and continuation segment through the medium draws one event:
 
@@ -7089,7 +7158,9 @@ Each camera and continuation segment through the medium draws one event:
   origin is inside, and ends at the segment end when that is inside. The density
   is `1 / span`. An event in a gap between two disjoint pieces adds nothing.
 - **Estimate.** The event weighs the path throughput by the transmittance to it,
-  `σ_s`, `1 / (4π)` and the span. Next-event estimation then draws one light
+  `σ_s` and the span, and each light sample by the phase function at the angle
+  between the light's propagation and the path's. `Isotropic` (the default) is
+  `1 / (4π)`; `Rayleigh` is `3 (1 + cos² θ) / (16π)`. Next-event estimation then draws one light
   sample with the vertex light selection, and, under `SeparateDirectional`, one
   more directional sample. The resampled modes draw emissive triangles from the
   power CDF at a medium event, because their resampling needs a surface receiver.
@@ -7114,9 +7185,10 @@ Slang differential oracle) traces them in the same order. Both skip a shadow who
 contribution is zero, so their visibility query counts agree. Shared span and
 attenuation arithmetic lives in `reference_medium.cpp` and
 `shaders/reference_medium.slang`. The supported traversals are those of the
-absorbing profile. The Editor's Absorbing Medium box, the LUSCN medium interface
-and optical captures do not author or support scattering; optical media are the
-follow-up of #2958.
+absorbing profile. The Editor's Absorbing Medium box and the LUSCN medium
+interface do not author scattering. Optical captures support the medium as
+[Polarized medium scattering in optical captures](#polarized-medium-scattering-in-optical-captures)
+describes.
 
 **Evidence.** On Apple M5 Metal (macOS 26.6, debug build), the `[medium]` cases of
 the [renderer test](../../modules/graphics/renderer/tests/reference_compute_tests.cpp)
@@ -7178,6 +7250,67 @@ analytic solutions (Pegoraro et al., EGSR ’10), equiangular and product distan
 sampling (Kulla and Fajardo, EGSR ’12; Villeneuve et al., EGSR ’21), and the
 closed-form box difference estimator (Velinov and Mitchell, TVCG 29(7)). They
 need a punctual-light profile or a qualified variance comparison first.
+
+### Polarized medium scattering in optical captures
+
+An optical capture (`OpticalWavelengthWorld > 0`) carries the
+[single-scattering medium](#homogeneous-single-scattering-medium-reference) for
+monochromatic camera subpaths with `Classical` light sampling through the
+`AngularSpectrum` operator, on `CpuOracle` and `GpuCompute` (issue #2958). Every
+other optical combination with a medium reports `Unsupported`: edge diffraction
+operators, the visible spectrum, bidirectional subpaths and wave-aware light
+sampling.
+
+- **Connections.** A medium event ends coherence as a rough vertex does. Its light
+  sample connects optically, through `EvaluateOpticalLightConnection` or the
+  distant connection with the next-event coherence dimensions. The medium attenuates
+  the connection along its straight segment. A surface vertex's optical light
+  connection is attenuated in the same way, so absorbing media now also work in
+  optical captures.
+- **Polarization.** A polarimetric capture scatters the path's measurement
+  covector through the phase matrix of the event's `WavePhaseModel`, the
+  [declared Mueller matrix](../development/render-graph-authoring.md#phase-matrices-of-volume-events)
+  in the s/p frames of the plane that holds the light's propagation and the path's.
+  It then measures the light, with its polarizer, as at a surface vertex.
+  `Isotropic` is the `Depolarizing` model, and `Rayleigh` the `Rayleigh` model. The
+  scalar phase function stays in the throughput, so a scalar capture with a
+  `Rayleigh` medium estimates its phase function without the matrix.
+- **GPU.** The second medium header word's `w` holds the phase model.
+  `GetMediumPhaseModel` in `shaders/reference_medium.slang` reads it, and
+  `TraceMediumLight` evaluates the phase, the matrix and the optical connection in
+  the order of the CPU oracle's `QueueMediumLight` and `QueueMediumShadow`. The
+  scene fingerprint names the phase only for a scattering `Rayleigh` medium, so
+  every isotropic capture keeps its fingerprint.
+
+Skin subsurface scattering stays rejected for optical captures. Its diffusion
+profile and Lambertian exit have no individual volume events for a phase matrix to
+act on; issue #3525 tracks admitting skin to optical captures.
+
+**Evidence.** On Apple M5 Metal (debug build), with the slab, coefficients and
+12 × 8 samples per pixel of the
+[single-scattering evidence](#homogeneous-single-scattering-medium-reference)
+under a directional light at `α` = 30° and 60° from the slab normal, every capture
+checks CPU/GPU parity (equal query counts, per-pixel radiance within 1e-5). Each
+pixel's seed mean on each implementation matches its closed form within five
+standard errors plus a relative 1e-4. With `μ = −cos α` and
+`J = (1 − e^(−σ_t D (1 + 1/cos α))) / (σ_t (1 + 1/cos α))`:
+
+- **Rayleigh in RGB.** `Direct = σ_s E · 3 (1 + μ²) / (16π) · J`. The phase changes
+  the fingerprint.
+- **Rayleigh degree of polarization.** Following Strutt (1871) and Chandrasekhar,
+  *Radiative Transfer* (1950), section 17, an analyzer across the scattering plane
+  reads `σ_s E · 3 / (16π) · J` and one in the plane `σ_s E · 3 μ² / (16π) · J`. The
+  matched captures' per-pixel degree of polarization equals `(1 − μ²)/(1 + μ²)`
+  within 1e-4 on both implementations. A CPU mutation that skips the Rayleigh matrix
+  fails 2,242 of these checks.
+- **Depolarizing control.** A scalar optical capture of the isotropic medium matches
+  the isotropic closed form. Its polarimetric capture reproduces it bit for bit
+  without an analyzer, and gives exactly half with an analyzer along x or y.
+- **Kernel size.** The changes reach only the RT1 reference kernels, not the
+  render-graph ray kernels and their 2 MiB artifact cap, and add no `[noinline]`.
+  Compiled to SPIR-V with the build's own commands, `renderer_reference` grows from
+  2,522,480 to 2,523,380 bytes and `renderer_reference_optical` from 8,648,116 to
+  8,682,144 bytes (+0.39%).
 
 ### Reference skin subsurface scattering
 
@@ -9295,12 +9428,16 @@ Wireframe draws edges only when the program was prewarmed with
 `PrewarmLitProgram(..., rhi::RasterFillMode::Lines)`, which applies line fill to
 its colour and depth-prepass pipelines while its shadow pipeline keeps filling
 triangles; a solid program fills triangles in the wireframe colour.
+Opaque Wireframe uses solid fill. The editor expands indexed meshes and stores
+two barycentric weights per corner in the unused bake coordinates. Screen-space
+gradients mark a one-pixel band inside each edge. Black interiors write depth,
+so only the nearest surface contributes at each pixel.
 Only the debug recipes honour it: `renderer_lit_debug` and
 `renderer_clustered_authored_debug`, with matching shadow recipes. They compile
 the production sources with `LUDUS_DEBUG_VIEW`, keep the production binding and
 parameter layout, and read the mode from the reserved `Options.w`; the
 production recipes are unchanged and ignore it (it stays zero). Creation rejects
-values above `MaterialDebugView::Wireframe`.
+values above `MaterialDebugView::OpaqueWireframe`.
 
 `ViewDescription::DebugDepthRange` supplies the linear-depth `{near, far}` in
 world units: radial distance from the camera for perspective views and distance

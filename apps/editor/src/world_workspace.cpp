@@ -43,6 +43,7 @@
 #include "internal/world_demo_support.h"
 #include "internal/world_environment_panel.h"
 #include "internal/world_lights_panel.h"
+#include "internal/world_map_view.h"
 #include "internal/world_material_creation.h"
 #include "internal/world_material_document.h"
 #include "internal/world_materials_panel.h"
@@ -1363,6 +1364,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     connect(mLightsPanel, &WorldLightsPanel::LightSelected, this, &WorldWorkspace::selectLight);
 
     BoundViewport_ = Render_->TakeViewport(split);
+    mTerrainPython = tooling.PythonPath;
     Scene_ = new LevelWorkspace(tooling, this);
     Scene_->hide();
     Viewport_ = Scene_->TakeViewport(split);
@@ -1409,6 +1411,8 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     // The inspector follows the dock's width: rows wrap and stack rather than hide behind a horizontal scroll bar
     // (macOS draws none until scrolling, so the right edge just looked cut off).
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    // A vertical bar beside the content keeps its room, so the same dock width lays every entity's rows out alike.
+    ReserveVerticalScrollBar(*scroll);
     QWidget* inspector = new QWidget(scroll);
     QVBoxLayout* inspectorLayout = new QVBoxLayout(inspector);
     inspectorLayout->setSizeConstraint(QLayout::SetMinimumSize);
@@ -1426,6 +1430,8 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     split->setStretchFactor(2, 3);
     split->setStretchFactor(3, 1);
     split->setSizes({240, 520, 520, 300});
+    // After the inspector, so splitter states saved before the map existed keep every pane's size.
+    initializeWorldMap(*split, *files);
     // Every form in the inspector shares one label column, so Transform, Light and Material line up.
     mLabelColumn = new InspectorLabelColumn(*fields);
     mLabelColumn->SetViewport(*scroll->viewport());
@@ -3144,6 +3150,25 @@ void WorldWorkspace::addMaterialGroup()
         }
         rowLayout->addWidget(value, 1);
         addRow(*row);
+    }
+    if (scene.contains(QStringLiteral("cliff_repeat_metres")) == true ||
+        (materialOrNull != nullptr && materialOrNull->Repeat == true && materialOrNull->IsAlphaMasked == false &&
+         materialOrNull->SurfaceTexture != content::scene_format::NO_TEXTURE &&
+         materialOrNull->EmissionTexture == content::scene_format::NO_TEXTURE &&
+         materialOrNull->Scattering.Model == content::scene_format::MaterialModel::MetallicRoughness))
+    {
+        const QString key = QStringLiteral("scene/cliff_repeat_metres");
+        constexpr foundation::int32 FLOAT32_ROUND_TRIP_DIGITS = 9;
+        const QString text = QString::number(scene.value(QStringLiteral("cliff_repeat_metres")).toDouble(),
+                                             'g',
+                                             FLOAT32_ROUND_TRIP_DIGITS);
+        QLineEdit* field = new QLineEdit(text, group);
+        field->setObjectName(QStringLiteral("worldField:") + key);
+        field->setProperty("initialRepeat", text);
+        field->setToolTip(QStringLiteral("Raster only. Enter the tile width in World metres or zero for mesh UVs."));
+        Fields_.insert(key, field);
+        connect(field, &QLineEdit::textEdited, this, [this]() { markInspectorPending(false); });
+        AddInspectorRow(*rows, QStringLiteral("Cliff repeat (m)"), *field);
     }
     if (materialOrNull != nullptr &&
         materialOrNull->Scattering.Model != content::scene_format::MaterialModel::Unresolved &&
@@ -5722,6 +5747,7 @@ void WorldWorkspace::Changed(const QString& message)
                            GetWorldIntroduction());
     Render_->SetSelection(Selected_, Pending_);
     updateViewportInteraction();
+    updateWorldMap();
     updateTerrainActions();
     Q_EMIT DocumentChanged();
 }
@@ -6423,6 +6449,26 @@ bool WorldWorkspace::readDraft(WorldDocument& inoutDocument,
     }
     if (shouldReadMaterial == true)
     {
+        QLineEdit* repeatOrNull = qobject_cast<QLineEdit*>(Fields_.value(QStringLiteral("scene/cliff_repeat_metres")));
+        if (repeatOrNull != nullptr && repeatOrNull->text() != repeatOrNull->property("initialRepeat").toString())
+        {
+            bool isNumber = false;
+            const foundation::float64 width = repeatOrNull->text().toDouble(&isNumber);
+            if (isNumber == false || foundation::math::IsFinite(width) == false || width < 0)
+            {
+                outError = QStringLiteral("Enter a positive cliff repeat in metres or zero for mesh UVs.");
+                outInvalidOrNull = repeatOrNull;
+                return false;
+            }
+            if (width == 0)
+            {
+                scene.remove(QStringLiteral("cliff_repeat_metres"));
+            }
+            else
+            {
+                scene.insert(QStringLiteral("cliff_repeat_metres"), width);
+            }
+        }
         const QComboBox* emissionModeOrNull =
             qobject_cast<QComboBox*>(Fields_.value(QStringLiteral("scene/emission_mode")));
         if (emissionModeOrNull != nullptr)
@@ -6576,7 +6622,8 @@ QJsonObject WorldWorkspace::Session() const
             {QStringLiteral("selections"), QJsonArray::fromStringList(mSelectedEntities)},
             {QStringLiteral("splitter"), QString::fromLatin1(splitter.toBase64())},
             {QStringLiteral("boundCamera"), Render_->Preview().Navigation()},
-            {QStringLiteral("sceneCamera"), Scene_->Navigation()}};
+            {QStringLiteral("sceneCamera"), Scene_->Navigation()},
+            {QStringLiteral("map"), getMapSession()}};
 }
 void WorldWorkspace::RestoreSession(const QJsonObject& state)
 {
@@ -6617,6 +6664,7 @@ void WorldWorkspace::RestoreSession(const QJsonObject& state)
     Selected_ = mSelectedEntities.contains(selected) == true ? selected : mSelectedEntities.value(0);
     Render();
     Changed();
+    restoreMapSession(state.value(QStringLiteral("map")).toObject());
 }
 bool WorldWorkspace::SelectEntity(const QString& id)
 {

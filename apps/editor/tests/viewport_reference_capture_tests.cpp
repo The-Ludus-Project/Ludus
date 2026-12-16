@@ -3037,7 +3037,8 @@ TEST_CASE("Reference capture window keeps its settings in a column beside the im
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     QTabWidget* workflowsOrNull = window.findChild<QTabWidget*>(QStringLiteral("referenceWorkflows"));
     REQUIRE(workflowsOrNull != nullptr);
-    REQUIRE(workflowsOrNull->count() == 3);
+    REQUIRE(workflowsOrNull->count() == 4);
+    CHECK(workflowsOrNull->tabText(3) == QStringLiteral("Wave power"));
     CHECK(workflowsOrNull->tabText(0) == QStringLiteral("Capture images"));
     CHECK(workflowsOrNull->tabText(1) == QStringLiteral("Surface light comparison"));
     CHECK(workflowsOrNull->tabText(2) == QStringLiteral("World power"));

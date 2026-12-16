@@ -1,19 +1,28 @@
 #include "pairwise_common.slang"
 
-float3 ResamplePairwiseGi(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+float3 ResamplePairwiseGi(SceneContext scene,
+                          RayLaunch launch,
+                          inout RayQueryContext queries,
+                          ResamplePairwiseGiResources resources)
 {
-    if (HasGiPairwiseCapacity(launch) == false)
+    if (HasGiPairwiseCapacity(resources.InitialReservoirs.Words, resources.SpatialReservoirs.Words, launch) == false)
     {
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_STORAGE_CAPACITY);
         return float3(0);
     }
     uint pixel = GetRayLaunchPixelIndex(launch);
-    Reservoir current = LoadReservoir(FIRST_BUFFER, pixel);
+    Reservoir current =
+        LoadReservoir(resources.InitialReservoirs.Words, resources.SpatialReservoirs.Words, FIRST_BUFFER, pixel);
     Reservoir result = MakeEmptyReservoir(scene, launch);
     if (IsWrittenThisFrame(current, scene, launch, 1) == false)
     {
         FailFromStoredRecord(launch, current.SampleIndex, current.HasFailed, current.FailureReason, queries);
-        FinishReservoir(SECOND_BUFFER, launch, result, queries);
+        FinishReservoir(resources.InitialReservoirs.Words,
+                        resources.SpatialReservoirs.Words,
+                        SECOND_BUFFER,
+                        launch,
+                        result,
+                        queries);
         return float3(0);
     }
     Receiver receiver;
@@ -21,7 +30,7 @@ float3 ResamplePairwiseGi(SceneContext scene, RayLaunch launch, inout RayQueryCo
     if (TryTraceReceiver(scene, launch, queries, receiver) == true &&
         TryMakeTargetContext(scene, receiver, queries, target) == true)
     {
-        uint4 cell = LoadGiPairwiseCell(launch, pixel);
+        uint4 cell = LoadGiPairwiseCell(resources.SpatialReservoirs.Words, launch, pixel);
         if (AreSameReceiver(current, receiver) == false || cell.z < current.CandidateCount ||
             IsPairwiseFinite(asfloat(cell.w)) == false || asfloat(cell.w) < 0)
             FailSceneQuery(queries, LUDUS_SCENE_FAILURE_STORED_RECORD);
@@ -48,7 +57,10 @@ float3 ResamplePairwiseGi(SceneContext scene, RayLaunch launch, inout RayQueryCo
             {
                 uint slot = SampleReuseCellIndex(launch, GetGraphPassIndex(), draw, neighborCount, queries);
                 slot += slot >= canonicalSlot ? 1 : 0;
-                Reservoir neighbor = LoadReservoir(FIRST_BUFFER, GetReuseCellPixel(launch, slot));
+                Reservoir neighbor = LoadReservoir(resources.InitialReservoirs.Words,
+                                                   resources.SpatialReservoirs.Words,
+                                                   FIRST_BUFFER,
+                                                   GetReuseCellPixel(launch, slot));
                 if (neighbor.CandidateCount == 0)
                     continue;
                 Receiver other = LoadGiPairwiseReceiver(scene, launch, neighbor);
@@ -85,7 +97,7 @@ float3 ResamplePairwiseGi(SceneContext scene, RayLaunch launch, inout RayQueryCo
                             selected,
                             queries);
         }
-        GiPairwiseCellReader reader = MakeGiPairwiseCellReader(launch);
+        GiPairwiseCellReader reader = MakeGiPairwiseCellReader(resources.SpatialReservoirs.Words, launch);
         float totalMass = max(asfloat(cell.w) - ComputeReuseCellMass(launch, reader, canonicalSlot), 0);
         const uint NEIGHBOR_RANDOM_BASE = 64;
         const uint DIMENSIONS_PER_DRAW = 4;
@@ -102,7 +114,10 @@ float3 ResamplePairwiseGi(SceneContext scene, RayLaunch launch, inout RayQueryCo
                                                 probability,
                                                 queries);
             uint neighborPixel = GetReuseCellPixel(launch, slot);
-            Reservoir neighbor = LoadReservoir(FIRST_BUFFER, neighborPixel);
+            Reservoir neighbor = LoadReservoir(resources.InitialReservoirs.Words,
+                                               resources.SpatialReservoirs.Words,
+                                               FIRST_BUFFER,
+                                               neighborPixel);
             if (neighbor.CandidateCount == 0 || neighbor.Sample.TriangleIndex == SCENE_INVALID_INDEX ||
                 neighbor.Weight == 0)
                 continue;
@@ -118,9 +133,10 @@ float3 ResamplePairwiseGi(SceneContext scene, RayLaunch launch, inout RayQueryCo
             float mis = 0;
             float corrected = 0;
             float weight = 0;
-            if (TryComputePairwiseShiftedTarget(asfloat(LoadGiPairwiseCell(launch, neighborPixel).y),
-                                                jacobian,
-                                                proxy) == false ||
+            if (TryComputePairwiseShiftedTarget(
+                    asfloat(LoadGiPairwiseCell(resources.SpatialReservoirs.Words, launch, neighborPixel).y),
+                    jacobian,
+                    proxy) == false ||
                 TryComputePairwiseNeighborMis(float(neighbor.CandidateCount) * scale,
                                               confidenceSum,
                                               canonicalConfidence,
@@ -150,6 +166,11 @@ float3 ResamplePairwiseGi(SceneContext scene, RayLaunch launch, inout RayQueryCo
                 FailSceneQuery(queries, LUDUS_SCENE_FAILURE_INVALID_WEIGHT);
         }
     }
-    FinishReservoir(SECOND_BUFFER, launch, result, queries);
+    FinishReservoir(resources.InitialReservoirs.Words,
+                    resources.SpatialReservoirs.Words,
+                    SECOND_BUFFER,
+                    launch,
+                    result,
+                    queries);
     return float3(0);
 }

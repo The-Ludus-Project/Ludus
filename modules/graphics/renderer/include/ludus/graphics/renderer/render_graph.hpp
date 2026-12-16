@@ -893,9 +893,10 @@ struct RenderGraphAllocationReport final
     foundation::uint32 DeferredSkinAllocations = 0;
     /// Logical color plus private depth bytes of the skin allocations, 36 per pixel of the view.
     foundation::uint64 DeferredSkinAttachmentBytes = 0;
-    /// Live reduced-resolution sky lighting allocations: one RGBA16F target with private depth per deferred view of
-    /// an Atmosphere-lit scene, SKY_VISIBILITY_RESOLUTION_DIVISOR times smaller along each axis (rounded up) and
-    /// allocated on the view's first Atmosphere-lit resolve. Separate from the G-buffer and skin allocations above.
+    /// Live sky lighting allocations. A direction table and grid use RGBA16F and private depth per deferred view of
+    /// an Atmosphere-lit scene, allocated on first use. The grid rounds up each axis by
+    /// SKY_VISIBILITY_RESOLUTION_DIVISOR. The grid also copies the table of SKY_VISIBILITY_RADIANCE_ROWS rows with one
+    /// column per sky direction.
     foundation::uint32 DeferredSkyVisibilityAllocations = 0;
     /// Logical color plus private depth bytes of the sky lighting allocations, 12 per texel.
     foundation::uint64 DeferredSkyVisibilityAttachmentBytes = 0;

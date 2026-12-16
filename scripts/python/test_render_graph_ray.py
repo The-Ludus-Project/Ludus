@@ -1410,7 +1410,7 @@ class RayCompilerAcceptance(unittest.TestCase):
             self.assertNotIn('intersection_query<', metal)
             destination = root / 'custom.lurgrt'
             execution.cook_runtime(str(package), destination)
-            self.assertEqual(execution.PACKAGE_VERSION, struct.unpack_from('<I', destination.read_bytes(), 4)[0])
+            self.assertEqual(execution.PROGRAM_NAME_PACKAGE_VERSION, struct.unpack_from('<I', destination.read_bytes(), 4)[0])
             custom.write_text(custom.read_text() + '\n// Authored traversal revision.\n')
             rebuilt = build.build_package(manifest, root / 'build', **options)
             self.assertNotEqual(result['generation'], rebuilt['generation'])
@@ -1613,7 +1613,7 @@ class RayCompilerAcceptance(unittest.TestCase):
                 destination = root / f'{configuration}.lurgrd'
                 cooked = execution.cook_ray_path_capture(package, destination, configuration=configuration)
                 self.assertEqual(struct.unpack('<2I', destination.read_bytes()[:8]),
-                                 (execution.RAY_PATH_CAPTURE_PACKAGE_MAGIC, execution.PACKAGE_VERSION))
+                                 (execution.RAY_PATH_CAPTURE_PACKAGE_MAGIC, execution.PROGRAM_NAME_PACKAGE_VERSION))
                 self.assertEqual(configuration, cooked['configuration'])
 
     def test_capture_profile_links_the_capture_budget_and_cooks_only_as_a_capture_profile(self):
@@ -1743,7 +1743,7 @@ class RayCompilerAcceptance(unittest.TestCase):
                               for path in (capture / 'sources').rglob('*') if path.is_file()})
             data = destination.read_bytes()
             self.assertEqual(struct.unpack('<2I', data[:8]),
-                             (execution.RAY_PATH_CAPTURE_PACKAGE_MAGIC, execution.PACKAGE_VERSION))
+                             (execution.RAY_PATH_CAPTURE_PACKAGE_MAGIC, execution.PROGRAM_NAME_PACKAGE_VERSION))
             self.assertEqual(result['ray_path_capture']['interface_identity'], runtime['interface_identity'])
             self.assertEqual(result['ray_path_capture']['passes'], runtime['passes'])
             self.assertTrue(execution.resource_names_path(destination).is_file())

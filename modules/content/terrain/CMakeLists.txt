@@ -11,6 +11,7 @@ add_library(ludus_content_terrain STATIC
     src/terrain_surface.cpp
     src/terrain_noise.cpp
     src/terrain_fields.cpp
+    src/terrain_attributes.cpp
     src/terrain_materials.cpp
     src/terrain_rivers.cpp
     src/terrain_cook.cpp

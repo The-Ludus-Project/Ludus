@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "body": "ludus/neutral-adult/body",
+  "revision": 1,
+  "family": "ludus/neutral-adult",
+  "familyRevision": 1,
+  "trianglesSha256": "7bb82c27a63f39ba1672f3c0a0150767627862f8f6d379613043700b39cbd813",
+  "targetsSha256": "ff9847851488f83b256c5affaa8ee6f408967b389207dfcc81570ad65e5692c4",
+  "attribution": "Original Ludus mannequin shapes, Copyright (c) 2026 Alegruz",
+  "license": "MIT (retain copyright and permission notice from LICENSE)",
+  "controlOrder": ["height", "leg-length", "arm-length", "shoulder-breadth", "muscularity", "soft-tissue"],
+  "controls": {
+    "height": {"minimum": -1, "maximum": 1},
+    "leg-length": {"minimum": -1, "maximum": 1},
+    "arm-length": {"minimum": -1, "maximum": 1},
+    "shoulder-breadth": {"minimum": -1, "maximum": 1},
+    "muscularity": {"minimum": 0, "maximum": 1},
+    "soft-tissue": {"minimum": 0, "maximum": 1}
+  },
+  "targetOrder": ["stature", "long-legs", "long-arms", "broad-shoulders", "muscular", "full"],
+  "targets": {
+    "stature": {"control": "height", "response": [[-1, -1], [0, 0], [1, 1]]},
+    "long-legs": {"control": "leg-length", "response": [[-1, -1], [0, 0], [1, 1]]},
+    "long-arms": {"control": "arm-length", "response": [[-1, -1], [0, 0], [1, 1]]},
+    "broad-shoulders": {"control": "shoulder-breadth", "response": [[-1, -1], [0, 0], [1, 1]]},
+    "muscular": {"control": "muscularity", "response": [[0, 0], [1, 1]]},
+    "full": {"control": "soft-tissue", "response": [[0, 0], [0.5, 0.35], [1, 1]]}
+  },
+  "correctiveOrder": ["stature-long-legs", "stature-long-arms", "stature-broad-shoulders", "stature-muscular", "stature-full"],
+  "correctives": {
+    "stature-long-legs": {"targets": ["stature", "long-legs"]},
+    "stature-long-arms": {"targets": ["stature", "long-arms"]},
+    "stature-broad-shoulders": {"targets": ["stature", "broad-shoulders"]},
+    "stature-muscular": {"targets": ["stature", "muscular"]},
+    "stature-full": {"targets": ["stature", "full"]}
+  },
+  "exclusions": [
+    {"controls": ["muscularity", "soft-tissue"], "maximumSum": 1.5}
+  ],
+  "calibration": {
+    "stature": "height",
+    "shoulder-breadth": "shoulder-breadth",
+    "left-arm-length": "arm-length",
+    "left-leg-length": "leg-length"
+  },
+  "girths": {
+    "chest": [60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71],
+    "waist": [36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47],
+    "hip": [12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+  },
+  "tolerances": {
+    "maximumOffsetMetres": 0.25,
+    "minimumAreaRatio": 0.5,
+    "maximumAreaRatio": 2.5,
+    "minimumNormalAlignment": 0.8,
+    "maximumSeamStretch": 0.15,
+    "maximumGuideDriftMetres": 0.05,
+    "minimumBoneMetres": 0.05,
+    "measurementMetres": 0.0001
+  }
+}

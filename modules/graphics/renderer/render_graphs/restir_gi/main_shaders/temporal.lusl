@@ -1,30 +1,31 @@
+#include "graph_resources.luslh"
 #include "scene_shader.luslh"
 #include "graph_settings.luslh"
 #include "reservoir.luslh"
 
-// Pass 2 of 4 (scene compute), the paper's Algorithm 3: merge this frame's initial sample (`samples`, GraphBuffer0)
-// into the pixel's temporal reservoir (`temporal`, GraphBuffer1). Every invocation reads and writes only its own
+// Pass 2 of 4 (scene compute), the paper's Algorithm 3: merge this frame's initial sample (`samples`)
+// into the pixel's temporal reservoir (`temporal`). Every invocation reads and writes only its own
 // records, so no invocation races another. Without motion vectors the history is the same pixel's reservoir; it is
 // kept when its visible point passes the similarity test and is shifted to this frame's visible point with the
 // Jacobian of Equation 11 (exactly one for a still camera). Queries: the camera ray and, for the unbiased variant
 // after the visible point moved, one visibility ray for the shift and one for the count Z.
-float32x3 ResampleTemporal(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 ResampleTemporal(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ResampleTemporalResources resources)
 {
-    if (HasRecordCapacity(launch, SAMPLE_RECORD_WORDS, RESERVOIR_RECORD_WORDS) == false)
+    if (HasRecordCapacity(resources.Samples.Words, resources.TemporalReservoirs.Words, launch, SAMPLE_RECORD_WORDS, RESERVOIR_RECORD_WORDS) == false)
     {
         FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
         return float32x3(0);
     }
     uint32 pixel = GetRayLaunchPixelIndex(launch);
-    SampleRecord initial = LoadSampleRecord(pixel);
+    SampleRecord initial = LoadSampleRecord(resources.Samples.Words, pixel);
     Reservoir result = MakeEmptyReservoir(scene, launch);
     if (initial.SampleIndex != launch.SampleIndex || initial.HasFailed == true)
     {
         FailFromStoredRecord(launch, initial.SampleIndex, initial.HasFailed, initial.FailureReason, inout inoutQueries);
-        FinishReservoir(SECOND_BUFFER, launch, result, inoutQueries);
+        FinishReservoir(resources.Samples.Words, resources.TemporalReservoirs.Words, SECOND_BUFFER, launch, result, inoutQueries);
         return float32x3(0);
     }
-    Reservoir history = LoadReservoir(SECOND_BUFFER, pixel);
+    Reservoir history = LoadReservoir(resources.Samples.Words, resources.TemporalReservoirs.Words, SECOND_BUFFER, pixel);
     Receiver receiver = 0;
     TargetContext target = 0;
     if (TryTraceReceiver(scene, launch, inout inoutQueries, out receiver) == true &&
@@ -91,6 +92,6 @@ float32x3 ResampleTemporal(in SceneContext scene, in RayLaunch launch, inout Ray
         FinalizeReservoir(scene, target, weightSum, normalizationCount, RESTIR_GI_TEMPORAL_MAX_M, inout result, inout inoutQueries);
     }
     // Line 7; a camera miss stores an empty reservoir without a visible point.
-    FinishReservoir(SECOND_BUFFER, launch, result, inoutQueries);
+    FinishReservoir(resources.Samples.Words, resources.TemporalReservoirs.Words, SECOND_BUFFER, launch, result, inoutQueries);
     return float32x3(0);
 }

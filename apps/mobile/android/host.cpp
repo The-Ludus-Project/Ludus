@@ -6,6 +6,7 @@
 
 #if LUDUS_MOBILE_PLAYABLE
 #    include "play_host.hpp"
+#    include <android/choreographer.h>
 #endif
 
 #include <android/log.h>
@@ -30,6 +31,19 @@ mobile::Session gSession;
 uint64 gHostIdentity = 0;
 #if LUDUS_MOBILE_PLAYABLE
 mobile::PlaySession gPlay{mobile::WritePlayRecord, mobile::GetBuildStudy()};
+
+// The callback runs on the native looper. A pending wake can outlive
+// android_main, so it must never reference a stack object or a window.
+thread_local bool isFramePending = false;
+constexpr int DISPLAY_TIMEOUT_MILLISECONDS = 100;
+
+// Thanks to Google, Android NDK reference, "Choreographer", for the
+// single-shot native looper wake. Keep Vulkan presentation in the fixture.
+// https://developer.android.com/ndk/reference/group/choreographer
+void WakeFrame(foundation::int64, void*) noexcept
+{
+    isFramePending = false;
+}
 #endif
 
 void ReportGraphics(const graphics::rhi::mobile::GraphicsEvent& event) noexcept
@@ -256,16 +270,37 @@ extern "C" void android_main(android_app* application)
     }
     mobile::AndroidRuntime runtime;
     runtime.Attach(*application->activity);
+    AChoreographer* choreographerOrNull = nullptr;
+    bool hasTriedDisplayPacing = false;
 #endif
     gSession.Drain(ReportEvent);
     while (application->destroyRequested == 0)
     {
         void* sourceOrNull = nullptr;
-        const int result = ALooper_pollOnce(
-            (gSession.CanTick() == true || shouldPollRetired == true) ? ACTIVE_WAIT_MILLISECONDS : WAIT_FOR_COMMAND,
-            nullptr,
-            nullptr,
-            &sourceOrNull);
+        int wait =
+            (gSession.CanTick() == true || shouldPollRetired == true) ? ACTIVE_WAIT_MILLISECONDS : WAIT_FOR_COMMAND;
+#if LUDUS_MOBILE_PLAYABLE
+        if (gSession.CanTick() == true && runtime.ShouldPaceWithDisplay == true)
+        {
+            if (hasTriedDisplayPacing == false)
+            {
+                hasTriedDisplayPacing = true;
+                choreographerOrNull = AChoreographer_getInstance();
+                ReportGraphics(
+                    {"pacing", attachment.Generation, 0, choreographerOrNull == nullptr ? "poll" : "display"});
+            }
+            if (choreographerOrNull != nullptr)
+            {
+                if (isFramePending == false)
+                {
+                    isFramePending = true;
+                    AChoreographer_postFrameCallback64(choreographerOrNull, WakeFrame, nullptr);
+                }
+                wait = shouldPollRetired == true ? ACTIVE_WAIT_MILLISECONDS : DISPLAY_TIMEOUT_MILLISECONDS;
+            }
+        }
+#endif
+        const int result = ALooper_pollOnce(wait, nullptr, nullptr, &sourceOrNull);
         if (result == ALOOPER_POLL_ERROR)
         {
             __android_log_write(ANDROID_LOG_ERROR, "LudusM1", "Looper failed. Close and reopen the app.");
@@ -307,6 +342,19 @@ extern "C" void android_main(android_app* application)
 #endif
         gSession.Drain(ReportEvent);
         shouldPollRetired = gGraphics.CollectRetired();
+#if LUDUS_MOBILE_PLAYABLE
+        // Always service input and lifecycle commands. Only a display wake
+        // advances the measured frame unless display callbacks stop arriving.
+        if (isFramePending == true && choreographerOrNull != nullptr)
+        {
+            if (result != ALOOPER_POLL_TIMEOUT || wait != DISPLAY_TIMEOUT_MILLISECONDS)
+            {
+                continue;
+            }
+            choreographerOrNull = nullptr;
+            ReportGraphics({"pacing", attachment.Generation, 0, "timeout-poll"});
+        }
+#endif
         if (application->destroyRequested == 0 && gSession.CanTick() == true)
         {
 #if LUDUS_MOBILE_PLAYABLE
@@ -321,7 +369,16 @@ extern "C" void android_main(android_app* application)
 #if LUDUS_MOBILE_PLAYABLE
             runtime.Update(*application->activity, gPlay);
             gPlay.Advance(gSession.GetSnapshot().Ticks - previousTick);
-            gGraphics.Draw(&gPlay.BuildFrame());
+            if (runtime.IsMeasuring == true)
+            {
+                const uint64 start = foundation::time::Now().Nanoseconds;
+                const graphics::rhi::mobile::PlayFrame& frame = gPlay.BuildFrame();
+                gGraphics.Measure(frame, foundation::time::Now().Nanoseconds - start, runtime.ShouldRequestTwoImages);
+            }
+            else
+            {
+                gGraphics.Draw(&gPlay.BuildFrame());
+            }
 #else
             gGraphics.Draw();
 #endif

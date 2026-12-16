@@ -1322,6 +1322,66 @@ TEST_CASE("Empty orthographic views draw the facing Cartesian plane", "[editor][
     }
 }
 
+TEST_CASE("Selection preserves authored camera focus and framing preserves keyboard flight speed",
+          "[editor][viewport][navigation][grid]")
+{
+    RenderScene scene = MakeNavigationScene();
+    PreviewObject terrain = scene.Objects[0];
+    terrain.Id = QStringLiteral("terrain");
+    terrain.Transform.Translation = {0, 0, -1000};
+    terrain.Transform.Columns[0].X = 1000;
+    scene.Objects.push_back(terrain);
+    RenderPreview preview;
+    REQUIRE(preview.SetScene(scene) == true);
+    preview.Navigate(0, {25, 20}, 3, false);
+    preview.SetFlySpeed(2);
+    preview.SetSelection(terrain.Id);
+    const float32 focus = preview.GetFocusDistance();
+    QString error;
+    rr::ViewDescription before;
+    REQUIRE(preview.DescribeView(640, 480, before, error) == true);
+    preview.SetSelection(scene.Objects[0].Id);
+    CHECK(preview.GetFocusDistance() == focus);
+    rr::ViewDescription after;
+    REQUIRE(preview.DescribeGraphView(640, 480, after, error) == true);
+    CHECK(after.WorldGrid.FocusDistance == before.WorldGrid.FocusDistance);
+
+    REQUIRE(preview.FrameSelection() == true);
+    const float32 nearDistance = preview.GetFocusDistance();
+    const auto checkFlight = [&preview]() {
+        const math::Vector3d startWorld = preview.GetVisibleCameraSample().Pose.Position;
+        preview.Fly({1, 0, 0}, 0.05F, preview.GetFlyMetresPerSecond());
+        CHECK(math::Distance(preview.GetVisibleCameraSample().Pose.Position, startWorld) == Catch::Approx(0.3));
+    };
+    checkFlight();
+    REQUIRE(preview.FrameEntity(terrain.Id) == true);
+    REQUIRE(preview.GetFocusDistance() > nearDistance * 100);
+    checkFlight();
+}
+
+TEST_CASE("Perspective grid follows the eye independently of orbit depth", "[editor][viewport][grid]")
+{
+    RenderPreview preview;
+    REQUIRE(preview.SetScene(MakeNavigationScene()) == true);
+    QJsonObject state = preview.Navigation();
+    state.insert(QStringLiteral("eyeY"), 2);
+    state.insert(QStringLiteral("distance"), 1);
+    preview.RestoreNavigation(state);
+    rr::ViewDescription view;
+    QString error;
+    REQUIRE(preview.DescribeView(640, 480, view, error) == true);
+    const float32 gridDepth = view.WorldGrid.FocusDistance;
+    state.insert(QStringLiteral("distance"), 1000);
+    preview.RestoreNavigation(state);
+    REQUIRE(preview.GetFocusDistance() == 1000);
+    REQUIRE(preview.DescribeConventionalView(640, 480, view, error) == true);
+    CHECK(view.WorldGrid.FocusDistance == gridDepth);
+    state.insert(QStringLiteral("eyeY"), 200);
+    preview.RestoreNavigation(state);
+    REQUIRE(preview.DescribeView(640, 480, view, error) == true);
+    CHECK(view.WorldGrid.FocusDistance == Catch::Approx(gridDepth * 100));
+}
+
 TEST_CASE("Loaded editor cameras enable the world grid without adding scene objects", "[editor][viewport][grid]")
 {
     RenderPreview preview;
@@ -1332,9 +1392,11 @@ TEST_CASE("Loaded editor cameras enable the world grid without adding scene obje
     CHECK(view.WorldGrid.IsVisible == true);
     CHECK(view.WorldGrid.Width == 400);
     CHECK(view.WorldGrid.Height == 300);
-    CHECK(view.WorldGrid.FocusDistance == preview.GetFocusDistance());
+    const float32 gridDistance = view.WorldGrid.FocusDistance;
+    CHECK(gridDistance > 0);
     REQUIRE(preview.DescribeConventionalView(640, 480, view, error) == true);
     CHECK(view.WorldGrid.IsVisible == true);
+    CHECK(view.WorldGrid.FocusDistance == gridDistance);
     CHECK(view.WorldGrid.Width == 640);
     CHECK(view.WorldGrid.Height == 480);
     CHECK(view.Depth == rr::DepthConvention::Conventional);

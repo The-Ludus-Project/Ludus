@@ -3,7 +3,7 @@
 // Statistics over the viewport drawn as a two-column grid: each "label: value" line of the overlay text
 // (VIEWPORT_STATISTICS_VALUE_SEPARATOR) becomes a quiet label and a right-aligned value in body type with
 // tabular figures, so numbers line up without a monospace font. A line without the separator spans both
-// columns. Every row is one line spacing tall, so pass bars can be drawn behind rows by index. GUI or
+// columns. Every row is GetViewportHudLineHeight tall, so pass bars can be drawn between rows by index. GUI or
 // scene-graph render thread; nothing here allocates per frame beyond the text it lays out.
 
 #include "design_tokens.h"
@@ -54,6 +54,11 @@ inline constexpr int VIEWPORT_STATISTICS_PADDING = design::SPACING_EXTRA_SMALL;
                                            const QFont& font,
                                            qsizetype firstLine,
                                            qsizetype lineCount);
+
+/// Height of one grid row in font, in logical pixels: the font's line spacing, or more when its leading leaves too
+/// little room for a pass bar between two rows (see PaintViewportPassBars). Text is centred in its row, so the room
+/// beyond the text box is split evenly above and below it.
+[[nodiscard]] qreal GetViewportHudLineHeight(const QFont& font);
 
 /// Size of text laid out as the grid in font, without padding; empty text is empty.
 [[nodiscard]] QSizeF MeasureViewportHudGrid(const QString& text, const QFont& font);

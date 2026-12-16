@@ -4,7 +4,7 @@
 /// Terrain slice T2 static adapter: draw an all-resident cooked terrain revision through the portable raster
 /// profile (indexed 16-bit triangle lists, depth-tested pipelines and ordinary sampled textures). Each page
 /// becomes one vertex buffer of prepared patches; every patch shares one index buffer; each distinct patch palette
-/// binds four ordinary material textures. Visibility, detail cuts and streaming belong to later slices. Contracts:
+/// binds four ordinary material textures. An optional T3 hierarchy selects stitched index ranges. Contracts:
 /// the visibility section of docs/architecture/terrain.md and docs/modules/graphics/terrain.md.
 
 #include <ludus/foundation/base/core.h>
@@ -17,6 +17,7 @@
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/graphics/rhi/raster.h>
+#include <ludus/graphics/terrain/terrain_lod.h>
 #include <ludus/graphics/terrain/terrain_patch_mesh.h>
 
 namespace ludus::graphics::terrain
@@ -71,6 +72,14 @@ struct TerrainRevisionInput final
     foundation::BorrowedView<const content::terrain::TerrainPatchPalette> Palettes;
     /// Empty with empty Palettes; otherwise patch-major per-sample weights from the same call.
     foundation::BorrowedView<const content::terrain::TerrainMaterialWeights> SampleWeights;
+    /// Prepare all-resident detail cuts for even patch sizes. Requires Lod on each view.
+    bool ShouldSelectDetail = false;
+    /// Optional patch-major finest-cell masks as in TerrainLodHierarchy::TryBuild. Requires detail selection.
+    foundation::BorrowedView<const foundation::uint8> Holes{nullptr, 0};
+    /// Runtime admission: most bytes the candidate's vertex and index buffers may occupy, as the caller's World
+    /// budget allots (docs/architecture/world-budgets.md). Zero admits any size the device accepts. A larger
+    /// candidate returns CapacityExceeded; the fixed-detail check runs before any page is prepared or uploaded.
+    foundation::usize MaximumGpuBytes = 0;
 };
 
 /// Per-view constants.
@@ -85,6 +94,8 @@ struct TerrainView final
     foundation::math::Vector3 SunColor{};
     /// Ambient irradiance scale applied to albedo.
     foundation::math::Vector3 AmbientColor{1, 1, 1};
+    /// Detail budget and physical viewport size. Ignored for fixed-detail revisions.
+    TerrainLodView Lod{};
 };
 
 /// What the loaded revision costs to draw.
@@ -104,6 +115,8 @@ struct TerrainRenderStatistics final
     foundation::usize IndexBytes = 0;
     /// Largest height quantization error in metres over the loaded pages, from the manifest records.
     foundation::float32 MaximumHeightErrorMetres = 0;
+    /// Most recently published cut. Zero on the fixed-detail path.
+    TerrainLodStatistics Lod{};
 };
 
 /// Owner of the GPU resources that draw one static terrain revision. Owner-thread only, like the RHI.
@@ -165,10 +178,12 @@ public:
     /// between frames, once per frame before Record; native backends usually finish in the first call.
     /// @return Success when the published revision and view are drawable and nothing is pending; NotReady while
     ///         creation, a candidate or a view is pending, or before both a revision and a view exist; or a
-    ///         device status when a resource failed. A failed candidate is destroyed and the published state kept.
+    ///         device status when a resource failed. A T3 view can also return InvalidArgument for an invalid
+    ///         projection or CapacityExceeded for an impossible mandatory budget. A failed candidate is destroyed
+    ///         and the published state kept.
     [[nodiscard]] TerrainRenderStatus Poll(rhi::DeviceHandle device) noexcept;
 
-    /// @brief Record one indexed draw per patch, grouped by palette, into the open raster pass.
+    /// @brief Record one indexed draw per selected patch into the open raster pass.
     ///
     /// Draws the published revision with the published view. The pass must have a depth attachment and a color
     /// format matching the description's Target.
@@ -222,6 +237,8 @@ private:
         foundation::Array<Palette> Palettes;
         /// Patch draws, grouped by palette.
         foundation::Array<PatchDraw> Draws;
+        /// T3 uses row-major draws indexed by the selected cut. T2 retains palette order.
+        TerrainLodHierarchy Detail;
         /// The caller's materials, kept for binding-set rebuilds.
         foundation::Array<TerrainMaterialTexture> Materials;
         /// Indices per patch draw.
@@ -262,10 +279,14 @@ private:
         Revision Published;
         /// The drawable view uniform, or null before the first publication.
         rhi::BufferHandle PublishedView{};
+        /// CPU copy paired with PublishedView for replacement revisions.
+        TerrainView PublishedCamera{};
         /// The newest accepted revision awaiting publication; empty when none is pending.
         Revision Candidate;
         /// The newest view uniform awaiting publication, or null when none is pending.
         rhi::BufferHandle CandidateView{};
+        /// CPU copy paired with CandidateView. Used only after GPU resources are ready.
+        TerrainView CandidateCamera{};
         /// Binding sets for the revision and view Poll will publish next, one per palette.
         foundation::Array<rhi::BindingSetHandle> CandidateSets;
     };

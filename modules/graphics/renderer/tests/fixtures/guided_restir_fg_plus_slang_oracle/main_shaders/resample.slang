@@ -108,18 +108,21 @@ FgPathReservoir MergeFgPaths(SceneContext scene,
     return result;
 }
 
-float3 ResamplePathTemporal(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+float3 ResamplePathTemporal(SceneContext scene,
+                            RayLaunch launch,
+                            inout RayQueryContext queries,
+                            ResamplePathTemporalResources resources)
 {
-    if (HasFgPathCapacity(launch) == false)
+    if (HasFgPathCapacity(resources.InitialPaths.Words, resources.TemporalPaths.Words, launch) == false)
     {
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_STORAGE_CAPACITY);
         return float3(0);
     }
     uint pixel = GetFgPixel(launch);
-    FgPathReservoir result = LoadFgPath(false, pixel);
+    FgPathReservoir result = LoadFgPath(resources.InitialPaths.Words, resources.TemporalPaths.Words, false, pixel);
     if (IsCurrentFgPath(result, scene, launch, queries) == true && IS_FG_TEMPORAL_ENABLED == true)
     {
-        FgPathReservoir history = LoadFgPath(true, pixel);
+        FgPathReservoir history = LoadFgPath(resources.InitialPaths.Words, resources.TemporalPaths.Words, true, pixel);
         if (HasFgIdentity(history.Identity, scene, launch, true) == true && (history.Flags >> FG_FAILURE_SHIFT) == 0)
             result = MergeFgPaths(scene,
                                   launch,
@@ -128,18 +131,21 @@ float3 ResamplePathTemporal(SceneContext scene, RayLaunch launch, inout RayQuery
                                   SampleFgRandom(launch, FG_RESAMPLE_FIRST_DIMENSION),
                                   queries);
     }
-    FinishFgPath(true, scene, launch, result, queries);
+    FinishFgPath(resources.InitialPaths.Words, resources.TemporalPaths.Words, true, scene, launch, result, queries);
     return float3(0);
 }
-float3 ResamplePathSpatial(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
+float3 ResamplePathSpatial(SceneContext scene,
+                           RayLaunch launch,
+                           inout RayQueryContext queries,
+                           ResamplePathSpatialResources resources)
 {
-    if (HasFgPathCapacity(launch) == false)
+    if (HasFgPathCapacity(resources.TemporalPaths.Words, resources.SpatialPaths.Words, launch) == false)
     {
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_STORAGE_CAPACITY);
         return float3(0);
     }
     uint pixel = GetFgPixel(launch);
-    FgPathReservoir result = LoadFgPath(false, pixel);
+    FgPathReservoir result = LoadFgPath(resources.TemporalPaths.Words, resources.SpatialPaths.Words, false, pixel);
     if (IsCurrentFgPath(result, scene, launch, queries) == true && IS_FG_SPATIAL_ENABLED == true)
     {
         static const float NEIGHBOR_RADIUS_PIXEL = 8;
@@ -150,7 +156,8 @@ float3 ResamplePathSpatial(SceneContext scene, RayLaunch launch, inout RayQueryC
             all(neighborPixel < int2(launch.ExtentPixel)) == true)
         {
             uint neighbor = uint(neighborPixel.y) * launch.ExtentPixel.x + uint(neighborPixel.x);
-            FgPathReservoir candidate = LoadFgPath(false, neighbor);
+            FgPathReservoir candidate =
+                LoadFgPath(resources.TemporalPaths.Words, resources.SpatialPaths.Words, false, neighbor);
             if (IsCurrentFgPath(candidate, scene, launch, queries) == true)
                 result = MergeFgPaths(scene,
                                       launch,
@@ -160,6 +167,6 @@ float3 ResamplePathSpatial(SceneContext scene, RayLaunch launch, inout RayQueryC
                                       queries);
         }
     }
-    FinishFgPath(true, scene, launch, result, queries);
+    FinishFgPath(resources.TemporalPaths.Words, resources.SpatialPaths.Words, true, scene, launch, result, queries);
     return float3(0);
 }

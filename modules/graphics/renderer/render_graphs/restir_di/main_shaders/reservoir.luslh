@@ -34,10 +34,10 @@ struct Reservoir
     uint32x2 ExtentPixel;
 };
 
-bool HasReservoirCapacity(in RayLaunch launch)
+bool HasReservoirCapacity(in RWStructuredBuffer<uint32x4> inputWords, in RWStructuredBuffer<uint32x4> outputWords, in RayLaunch launch)
 {
-    uint32 historyWords = GraphBuffer0.GetDimensions();
-    uint32 scratchWords = GraphBuffer1.GetDimensions();
+    uint32 historyWords = inputWords.GetDimensions();
+    uint32 scratchWords = outputWords.GetDimensions();
     uint32 capacity = min(historyWords, scratchWords) / RESERVOIR_WORD_COUNT;
     return launch.ExtentPixel.y > 0 && launch.ExtentPixel.x > 0 &&
         launch.ExtentPixel.x <= capacity / launch.ExtentPixel.y;
@@ -65,14 +65,14 @@ Reservoir MakeReceiverReservoir(in SceneContext scene, in RayLaunch launch, in S
     return result;
 }
 
-Reservoir LoadReservoir(in uint32 pixel, in bool isHistory)
+Reservoir LoadReservoir(in RWStructuredBuffer<uint32x4> inputWords, in RWStructuredBuffer<uint32x4> outputWords, in uint32 pixel, in bool isHistory)
 {
     uint32 address = pixel * RESERVOIR_WORD_COUNT;
-    uint32x4 sample = isHistory == true ? GraphBuffer0[address] : GraphBuffer1[address];
-    uint32x4 receiver = isHistory == true ? GraphBuffer0[address + 1] : GraphBuffer1[address + 1];
-    uint32x4 view = isHistory == true ? GraphBuffer0[address + 2] : GraphBuffer1[address + 2];
+    uint32x4 sample = isHistory == true ? inputWords[address] : outputWords[address];
+    uint32x4 receiver = isHistory == true ? inputWords[address + 1] : outputWords[address + 1];
+    uint32x4 view = isHistory == true ? inputWords[address + 2] : outputWords[address + 2];
     uint32 identityWord = 3;
-    uint32x4 identity = isHistory == true ? GraphBuffer0[address + identityWord] : GraphBuffer1[address + identityWord];
+    uint32x4 identity = isHistory == true ? inputWords[address + identityWord] : outputWords[address + identityWord];
     Reservoir result = 0;
     result.TriangleIndex = sample.x;
     result.Barycentric = asfloat(sample.yz);
@@ -87,7 +87,7 @@ Reservoir LoadReservoir(in uint32 pixel, in bool isHistory)
     return result;
 }
 
-void StoreReservoir(in uint32 pixel, in bool isHistory, in Reservoir reservoir)
+void StoreReservoir(in RWStructuredBuffer<uint32x4> inputWords, in RWStructuredBuffer<uint32x4> outputWords, in uint32 pixel, in bool isHistory, in Reservoir reservoir)
 {
     uint32 address = pixel * RESERVOIR_WORD_COUNT;
     uint32x4 sample = uint32x4(reservoir.TriangleIndex, asuint(reservoir.Barycentric), asuint(reservoir.Weight));
@@ -98,17 +98,17 @@ void StoreReservoir(in uint32 pixel, in bool isHistory, in Reservoir reservoir)
     uint32 identityWord = 3;
     if (isHistory == true)
     {
-        GraphBuffer0[address] = sample;
-        GraphBuffer0[address + 1] = receiver;
-        GraphBuffer0[address + 2] = view;
-        GraphBuffer0[address + identityWord] = identity;
+        inputWords[address] = sample;
+        inputWords[address + 1] = receiver;
+        inputWords[address + 2] = view;
+        inputWords[address + identityWord] = identity;
     }
     else
     {
-        GraphBuffer1[address] = sample;
-        GraphBuffer1[address + 1] = receiver;
-        GraphBuffer1[address + 2] = view;
-        GraphBuffer1[address + identityWord] = identity;
+        outputWords[address] = sample;
+        outputWords[address + 1] = receiver;
+        outputWords[address + 2] = view;
+        outputWords[address + identityWord] = identity;
     }
 }
 

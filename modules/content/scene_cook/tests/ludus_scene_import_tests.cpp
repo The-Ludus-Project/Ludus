@@ -751,6 +751,48 @@ TEST_CASE("Ludus scene import cooks an absorbing medium boundary into LUSCN vers
     CHECK(GetReport(failed).find("is an unsupported medium type") != std::string_view::npos);
 }
 
+TEST_CASE("SSS scenes import with licensed geometry, lights and active diffusion", "[scene_cook][ludus-scene][skin]")
+{
+    constexpr usize SCENE_COUNT = 6;
+    constexpr ludus::foundation::StaticArray<ExpectedScene, SCENE_COUNT> SCENES{{
+        { .File = "sss/stanford/dragon.luscene.json", .Triangles = 46540 },
+        { .File = "sss/stanford/bunny.luscene.json", .Triangles = 69451 },
+        { .File = "sss/stanford/happy-buddha.luscene.json", .Triangles = 65590 },
+        { .File = "sss/infinite/head.luscene.json", .Triangles = 17684 },
+        { .File = "sss/infinite/ear.luscene.json", .Triangles = 17684 },
+        { .File = "sss/makehuman/hand.luscene.json", .Triangles = 13496 },
+    }};
+    for (const ExpectedScene& expected : SCENES)
+    {
+        INFO(expected.File);
+        BestEffortResult result;
+        CookError error;
+        REQUIRE(ImportSceneBestEffort(GetTestScene(expected.File), {}, result, error) == true);
+        INFO(GetReport(result));
+        REQUIRE(result.Summary.Errors == 0);
+        bool hasLicense = false;
+        for (const ludus::foundation::String& input : result.Inputs)
+        {
+            hasLicense = hasLicense == true || input.GetView() == "LICENSE.txt";
+        }
+        CHECK(hasLicense == true);
+
+        ludus::resources::SceneDefinition decoded;
+        REQUIRE(ludus::resources::SceneDefinition::Decode(result.Bundle.GetData(), result.Bundle.GetSize(), decoded) ==
+                ludus::resources::Status::Ok);
+        CHECK(decoded.VerticalFov > 0);
+        CHECK(decoded.Lights.GetSize() == 2);
+        REQUIRE(decoded.Objects.GetSize() == 1);
+        const ludus::resources::SceneObject& object = decoded.Objects[0];
+        CHECK(decoded.Meshes[object.Mesh].Indices.GetSize() == expected.Triangles * 3);
+        const ludus::resources::SceneMaterial& material = decoded.Materials[object.Material];
+        REQUIRE(material.Scattering.Model == ludus::content::scene_format::MaterialModel::Skin);
+        CHECK(material.Scattering.K[0] > 0);
+        CHECK(material.Scattering.K[1] > 0);
+        CHECK(material.Scattering.K[2] > 0);
+    }
+}
+
 TEST_CASE("Ludus scene import cooks the engine's skin bench into LUSCN version 14", "[scene_cook][ludus-scene][skin]")
 {
     namespace format = ludus::content::scene_format;
