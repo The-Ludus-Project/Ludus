@@ -18,9 +18,9 @@ Each encounter re-arms after 100 interactions. Execution uses the installed
 production transaction and provider APIs, generated project bindings, and paired
 offline cooker. The native handler independently implements the same effects.
 
-Twelve cases compare native and Luau empty, scalar and operation handlers;
-native, handwritten Luau and generated sequence encounters; and dormant versions
-of those three encounter paths. Equivalence checks include boundary input/state
+Thirteen cases compare native and Luau empty, scalar and operation handlers;
+a Luau heap-peak fixture; native, handwritten Luau and generated sequence
+encounters; and dormant versions of those three encounter paths. Equivalence checks include boundary input/state
 combinations, command contents, entity tokens and capabilities. Measured runs
 also validate expected aggregate state and command counts and inactive records.
 
@@ -30,9 +30,35 @@ are outside the measured interval. The separate counting executable replaces
 only FoundationMemory's aligned, nothrow allocation boundary. It records requests
 and requested bytes during the same batches, without failure injection or added
 allocation headers. These counts do not represent every process heap allocation.
-VM live bytes are sampled between batches; their maximum is neither a true
-within-invocation heap peak nor a GC-pause distribution. Both executables require
-zero provider-owned live bytes after close.
+
+Three memory quantities stay distinct:
+
+| Quantity | Field | Meaning |
+| --- | --- | --- |
+| VM-accounted live bytes between batches | `boundary_live_max_bytes` | `LuauProvider::LiveBytes` sampled before and after every measured batch. |
+| VM-accounted high water inside a batch | `vm_batch_peak_max_bytes`, `batches_above_boundaries` | `LuauProvider::PeakLiveBytes`, reset at each batch start. It uses the LiveBytes definition, headers and retained capacity included, and covers the moment a reallocation holds both its old and new storage. The second field counts batches whose peak exceeded both surrounding boundary samples. |
+| Cumulative allocation traffic | `aligned_requests`, `aligned_requested_bytes` | Requests through the aligned, nothrow boundary during the measured batches, counting executable only. |
+
+Process memory, such as resident set size or allocator retention, is not
+measured. The `luau.transient` fixture grows a 4,096-element local array in
+every invocation and drops it on return. Each batch therefore holds short-lived
+VM allocations that its boundary samples miss, and qualification requires that
+its peak exceeds both boundaries. The counting executable also keeps a
+test-owned ledger at the same boundary. It is a fixed pointer-to-size table that
+charges each block's requested bytes until release. For every batch it checks
+that the ledger's high water rose by exactly as much as the provider's, and it
+reports the count in `ledger_checked_batches`. Luau paces its incremental
+collector partly by elapsed time, so live bytes and peaks vary between runs, and
+the counting probe's slower allocations shift them further. Qualification
+therefore checks each run's byte figures on their own and does not compare the
+timing run's with the counting run's. These are reference-fixture peaks, not a GC-pause
+distribution or a game's heap budget. Thanks to Grzegorz Czajkowski and
+Thorsten von Eicken,
+[JRes: A Resource Accounting Interface for Java, OOPSLA 1998, "Accounting for Heap Memory"](https://www.cs.cornell.edu/slk/papers/oopsla98.pdf),
+for measuring memory at an explicit resource owner and separating live heap from
+allocation activity; Ludus applies the distinction at the provider's VM
+allocator. Both executables require zero
+provider-owned live bytes after close.
 
 The proposed 833,333 ns budget (5% of a 60 Hz tick) is **report-only**. Shared CI
 machines are not suitable for a deterministic timing gate. A report identifies
@@ -173,7 +199,7 @@ both to one small, enumerated corpus.
 ## Remaining S7 acceptance
 
 Production completion needs a named game's CPU and iteration budgets; actual
-scheduler and waiting-task scale; GC pauses and heap peaks; representative human
+scheduler and waiting-task scale; GC pauses and game-derived heap budgets; representative human
 designer author/review/debug/edit evidence, including timed door-task trials that
 use the fixture above as their oracle; and release qualification on each
 selected physical device and platform. S6's unimplemented backend/device gates

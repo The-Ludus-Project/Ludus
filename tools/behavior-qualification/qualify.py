@@ -24,7 +24,7 @@ from ludus_tools.package_verify import inventory
 from ludus_tools.errors import ToolingError
 
 CASES = ('native.empty', 'luau.empty', 'native.scalar', 'luau.scalar', 'native.operation', 'luau.operation',
-         'native.encounter', 'luau.encounter', 'graph.encounter', 'native.dormant', 'luau.dormant', 'graph.dormant')
+         'luau.transient', 'native.encounter', 'luau.encounter', 'graph.encounter', 'native.dormant', 'luau.dormant', 'graph.dormant')
 # Door replay fixture (examples/scripted-game/benchmarks/door_fixture.h). The
 # harness checks the fields of each report; the executables own the oracle.
 DOOR_EVENTS = ('idle', 'press', 'hold', 'release', 'focus-loss')
@@ -110,7 +110,8 @@ def measurements(value, workload, instrumented, target):
         require(type(value[field]) is str and len(value[field]) == 64 and all(c in '0123456789abcdef' for c in value[field]), 'invalid cook identity')
     require(type(value['cases']) is list and len(value['cases']) == len(CASES), 'case inventory')
     keys = {'name', 'ready', 'dormant', 'commands', 'interactions', 'opened', 'entity_checks', 'aligned_requests',
-            'aligned_requested_bytes', 'boundary_live_max_bytes', 'samples_ns', 'p50_ns', 'p95_ns', 'p99_ns', 'worst_ns'}
+            'aligned_requested_bytes', 'boundary_live_max_bytes', 'vm_batch_peak_max_bytes', 'batches_above_boundaries',
+            'ledger_checked_batches', 'samples_ns', 'p50_ns', 'p95_ns', 'p99_ns', 'worst_ns'}
     for item, expected in zip(value['cases'], CASES):
         require(type(item) is dict and set(item) == keys and item['name'] == expected, 'missing/duplicate/reordered case')
         ready = 0 if expected.endswith('.dormant') else workload['active_encounters'] if expected.endswith('.encounter') else 1
@@ -123,6 +124,19 @@ def measurements(value, workload, instrumented, target):
             require(item[f'p{percentile}_ns'] == samples[math.ceil(len(samples) * percentile / 100) - 1], 'incorrect percentile')
         require(item['worst_ns'] == samples[-1], 'incorrect maximum')
         require(item['boundary_live_max_bytes'] <= workload['heap_limit_bytes'], 'VM boundary bytes exceed cap')
+        # VM-accounted bytes: the in-batch high water covers every boundary sample.
+        require(item['boundary_live_max_bytes'] <= item['vm_batch_peak_max_bytes'] <= workload['heap_limit_bytes'],
+                'VM batch peak below its boundary samples or above the cap')
+        require(item['batches_above_boundaries'] <= workload['samples'], 'more peak batches than samples')
+        require(item['ledger_checked_batches'] == (workload['samples'] if instrumented else 0),
+                'allocation ledger did not cross-check every counted batch')
+        if expected.startswith('native.'):
+            require(item['vm_batch_peak_max_bytes'] == 0 and item['batches_above_boundaries'] == 0, 'native case charged VM bytes')
+        if ready == 0:
+            require(item['batches_above_boundaries'] == 0, 'dormant batch allocated')
+        if expected == 'luau.transient':
+            require(item['batches_above_boundaries'] > 0 and item['vm_batch_peak_max_bytes'] > item['boundary_live_max_bytes'],
+                    'transient fixture never peaked above its boundary samples')
         if expected.startswith('native.') or ready == 0:
             require(item['aligned_requests'] == 0 and item['aligned_requested_bytes'] == 0, 'native/dormant VM allocation')
         if not instrumented:
@@ -139,6 +153,7 @@ def measurements(value, workload, instrumented, target):
 def paired(timing, counting):
     require(timing['contract'] == counting['contract'] and timing['package'] == counting['package'], 'counting/timing cook mismatch')
     for left, right in zip(timing['cases'], counting['cases']):
+        # VM byte figures are not compared: Luau paces its collector by elapsed time, so they vary between runs.
         for key in ('name', 'ready', 'dormant', 'commands', 'interactions', 'opened', 'entity_checks'):
             require(left[key] == right[key], 'counting changed semantics: ' + key)
     for names in [('native.empty', 'luau.empty'), ('native.scalar', 'luau.scalar'), ('native.operation', 'luau.operation'),

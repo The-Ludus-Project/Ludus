@@ -20,6 +20,8 @@ class EvidenceTests(unittest.TestCase):
                           'interactions': 100 * ready if name.endswith(('.scalar', '.encounter')) else 0,
                           'opened': ready if name.endswith('.encounter') else 0, 'entity_checks': ready * 300,
                           'aligned_requests': 0, 'aligned_requested_bytes': 0, 'boundary_live_max_bytes': 0,
+                          'vm_batch_peak_max_bytes': 64 if name == 'luau.transient' else 0,
+                          'batches_above_boundaries': 300 if name == 'luau.transient' else 0, 'ledger_checked_batches': 0,
                           'samples_ns': list(range(300)), 'p50_ns': 149, 'p95_ns': 284, 'p99_ns': 296, 'worst_ns': 299})
         self.value = {'version': 1, 'instrumented': False, 'target': self.target, 'samples': 300, 'warmup': 30,
                       'active': 100, 'inactive': 1000, 'contract': 'a' * 64, 'package': 'b' * 64, 'cases': cases,
@@ -29,6 +31,8 @@ class EvidenceTests(unittest.TestCase):
         qualify.measurements(self.value, self.profile, False, self.target)
         counting = copy.deepcopy(self.value)
         counting['instrumented'] = True
+        for case in counting['cases']:
+            case['ledger_checked_batches'] = 300
         counting['cases'][1]['aligned_requests'] = 10
         counting['cases'][1]['aligned_requested_bytes'] = 160
         qualify.measurements(counting, self.profile, True, self.target)
@@ -54,6 +58,23 @@ class EvidenceTests(unittest.TestCase):
         with self.assertRaises(ValueError): qualify.measurements(value, self.profile, False, self.target)
         value = copy.deepcopy(self.value); value['cases'][-1]['entity_checks'] = 1
         with self.assertRaises(ValueError): qualify.measurements(value, self.profile, False, self.target)
+
+    def test_batch_peak_and_ledger_rejected_when_inconsistent(self):
+        transient = qualify.CASES.index('luau.transient')
+        for index, name, change in [(transient, 'batches_above_boundaries', 0), (transient, 'vm_batch_peak_max_bytes', 0),
+                                    (0, 'vm_batch_peak_max_bytes', 8), (1, 'ledger_checked_batches', 300),
+                                    (transient, 'vm_batch_peak_max_bytes', self.profile['heap_limit_bytes'] + 1)]:
+            value = copy.deepcopy(self.value); value['cases'][index][name] = change
+            with self.subTest(name=name, index=index), self.assertRaises(ValueError):
+                qualify.measurements(value, self.profile, False, self.target)
+        counting = copy.deepcopy(self.value); counting['instrumented'] = True
+        with self.assertRaises(ValueError):
+            qualify.measurements(counting, self.profile, True, self.target)
+        # Luau paces its collector by elapsed time, so the counting run's byte figures may differ from the timed run's.
+        counting = copy.deepcopy(self.value)
+        counting['cases'][transient]['vm_batch_peak_max_bytes'] += 1
+        counting['cases'][transient]['boundary_live_max_bytes'] += 1
+        qualify.paired(self.value, counting)
 
     def test_counting_mismatch_and_duplicate_json_rejected(self):
         counting = copy.deepcopy(self.value); counting['cases'][1]['entity_checks'] += 1
