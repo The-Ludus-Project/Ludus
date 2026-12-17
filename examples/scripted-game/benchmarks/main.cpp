@@ -432,6 +432,121 @@ bool StepProviderReplay(void* user,
     };
     return true;
 }
+namespace door = ludus::s7::door;
+/// Isolated provider replay of the two-instance variant: one VM per generation,
+/// one declared state and one door slot per instance, the same sequence asset.
+struct InstanceReplay
+{
+    ProviderReplay Vm;
+    /// Default-constructed: Record initializes its own items.
+    StaticArray<behavior::Record, door::INSTANCE_COUNT> States;
+    StaticArray<uint32, door::INSTANCE_COUNT> Commands = {};
+    StaticArray<StaticArray<uint8, MAX_CHECKPOINT_STATE_BYTES>, door::INSTANCE_COUNT> SavedStates = {};
+    StaticArray<usize, door::INSTANCE_COUNT> SavedStateBytes = {};
+    StaticArray<uint32, door::INSTANCE_COUNT> SavedCommands = {};
+};
+/// Door slot of a variant instance: the instance's index in the fixture.
+uint32 GetInstanceSlot(usize instance) noexcept
+{
+    return static_cast<uint32>(instance);
+}
+bool IsInstanceDoorAlive(void* user, behavior::EntityRef reference) noexcept
+{
+    const InstanceReplay& replay = *static_cast<const InstanceReplay*>(user);
+    return reference.World == 2 && reference.Session == 3 && reference.Execution == replay.Vm.Execution &&
+           reference.Slot < door::INSTANCE_COUNT && reference.Generation == 1;
+}
+bool BeginInstanceReplay(void* user) noexcept
+{
+    InstanceReplay& replay = *static_cast<InstanceReplay*>(user);
+    for (usize instance = 0; instance < door::INSTANCE_COUNT; ++instance)
+    {
+        replay.States[instance] = project::MakeState({});
+        replay.Commands[instance] = 0;
+    }
+    return LoadReplayGeneration(replay.Vm);
+}
+bool SaveInstanceReplay(void* user) noexcept
+{
+    InstanceReplay& replay = *static_cast<InstanceReplay*>(user);
+    bool isOk = true;
+    for (usize instance = 0; instance < door::INSTANCE_COUNT; ++instance)
+    {
+        replay.SavedCommands[instance] = replay.Commands[instance];
+        isOk = isOk == true &&
+               behavior::EncodeState(project::SCHEMA,
+                                     replay.States[instance],
+                                     {replay.SavedStates[instance].GetData(), replay.SavedStates[instance].GetSize()},
+                                     replay.SavedStateBytes[instance]) == true;
+    }
+    return isOk;
+}
+bool RestoreInstanceReplay(void* user) noexcept
+{
+    InstanceReplay& replay = *static_cast<InstanceReplay*>(user);
+    bool isOk = LoadReplayGeneration(replay.Vm);
+    for (usize instance = 0; instance < door::INSTANCE_COUNT; ++instance)
+    {
+        replay.Commands[instance] = replay.SavedCommands[instance];
+        isOk = isOk == true &&
+               behavior::DecodeState(project::SCHEMA,
+                                     {replay.SavedStates[instance].GetData(), replay.SavedStateBytes[instance]},
+                                     replay.States[instance]) == true;
+    }
+    return isOk;
+}
+bool InteractInstanceReplay(void* user,
+                            usize instance,
+                            door::InstanceObservations& outObservations,
+                            bool& outIsTargetOwn) noexcept
+{
+    InstanceReplay& replay = *static_cast<InstanceReplay*>(user);
+    if (instance >= door::INSTANCE_COUNT)
+    {
+        return false;
+    }
+    const uint32 slot = GetInstanceSlot(instance);
+    behavior::Invocation input = Input();
+    input.Asset = GAME_ASSET;
+    input.Instance = door::INSTANCE_IDS[instance];
+    input.Execution = replay.Vm.Execution;
+    input.Tick = ++replay.Vm.Tick;
+    input.State = replay.States[instance];
+    input.Event = project::MakeEvent({ .Target = {2, 3, replay.Vm.Execution, slot, 1}, .Amount = 1 });
+    behavior::Outcome outcome;
+    behavior::Diagnostic diagnostic;
+    if (replay.Vm.Provider.Invoke(input, {&replay, IsInstanceDoorAlive}, outcome, diagnostic) !=
+        behavior::Status::Completed)
+    {
+        return false;
+    }
+    replay.States[instance] = outcome.State;
+    replay.Commands[instance] += outcome.Count;
+    // The sequence's only phase-3 request is the door opening; its first argument names the door.
+    outIsTargetOwn = true;
+    for (uint32 i = 0; i < outcome.Count; ++i)
+    {
+        const behavior::Command& command = outcome.Commands[i];
+        outIsTargetOwn = outIsTargetOwn == true && command.Count != 0 &&
+                         command.Arguments[0].Type == behavior::Kind::Entity &&
+                         command.Arguments[0].Entity.Slot == slot;
+    }
+    for (usize index = 0; index < door::INSTANCE_COUNT; ++index)
+    {
+        project::State state;
+        if (project::TryReadState(replay.States[index], state) == false)
+        {
+            return false;
+        }
+        outObservations[index] =
+        {
+            .Interactions = state.Interactions,
+            .Commands = replay.Commands[index],
+            .IsDoorOpen = replay.Commands[index] != 0,
+        };
+    }
+    return true;
+}
 /// Exit status when a replay ran but differed from the reviewed fixture.
 constexpr int REPLAY_DIVERGED = 7;
 /// Replays the door fixture against a package, before it may replace an active
@@ -452,8 +567,22 @@ int ReplayPackage(std::span<const uint8> package, uint32 threshold) noexcept
     };
     ludus::s7::door::Report report;
     const bool isComplete = ludus::s7::door::RunReplays(driver, threshold, report);
+    InstanceReplay instances;
+    instances.Vm.Package = package;
+    const door::InstanceDriver instanceDriver
+    {
+        .User = &instances,
+        .Begin = BeginInstanceReplay,
+        .Save = SaveInstanceReplay,
+        .Restore = RestoreInstanceReplay,
+        .Interact = InteractInstanceReplay,
+    };
+    door::InstanceReport instanceReport;
+    const bool areInstancesComplete =
+        isComplete == true && door::RunInstanceReplays(instanceDriver, threshold, instanceReport) == true;
     if (replay.Provider.Close() != behavior::Status::Completed || replay.Provider.LiveBytes() != 0 ||
-        isComplete == false)
+        instances.Vm.Provider.Close() != behavior::Status::Completed || instances.Vm.Provider.LiveBytes() != 0 ||
+        areInstancesComplete == false)
     {
         return 3;
     }
@@ -461,12 +590,14 @@ int ReplayPackage(std::span<const uint8> package, uint32 threshold) noexcept
     Number(GAME_ASSET);
     Text(",\"report\":");
     ludus::s7::door::WriteReport(report);
+    Text(",\"instances\":");
+    door::WriteInstanceReport(instanceReport);
     Text(",\"live_after_close\":0}\n");
     if (std::ferror(stdout) != 0)
     {
         return 5;
     }
-    return report.HasPassed() == true ? 0 : REPLAY_DIVERGED;
+    return report.HasPassed() == true && instanceReport.HasPassed() == true ? 0 : REPLAY_DIVERGED;
 }
 /// Parses a single-digit threshold argument.
 bool TryParseThreshold(const char* text, uint32& outThreshold) noexcept

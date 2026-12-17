@@ -40,6 +40,15 @@ REQUESTED_THRESHOLD = 3
 ACCEPTED_OPEN_TICK = 5
 REQUESTED_OPEN_TICK = 7
 INVALID_THRESHOLD = 11
+# Two-instance variant (door_fixture.h): two doors share the sequence and a display label.
+DOOR_INSTANCE_IDS = [1, 2]
+DOOR_INSTANCE_LABEL = 'Door'
+DOOR_INSTANCE_ROWS = 5
+DOOR_INSTANCE_CHECKPOINT_ROW = 3
+# Rows where a package that is not the requested rule first differs: the accepted rule opens the first
+# instance on its second press, the narrow rule misses its third.
+DOOR_INSTANCE_EARLY_ROW = 2
+DOOR_INSTANCE_MISSED_ROW = 4
 # Why-cases ask why the door is closed at the requested opening tick (door_fixture.h).
 DOOR_QUESTION_TICK = REQUESTED_OPEN_TICK
 DOOR_WHY_CASES = ('journey', 'quiesced', 'rejected')
@@ -300,13 +309,49 @@ def door_report(value, threshold):
     return value
 
 
+def instance_divergence(value):
+    require(type(value) is dict, 'instance divergence must be an object')
+    row = integer(value.get('first_divergent_row'), 0, DOOR_INSTANCE_ROWS)
+    if row == 0:
+        require(set(value) == {'first_divergent_row'}, 'a matched instance replay reports no divergence detail')
+        return value
+    require(set(value) == {'first_divergent_row', 'target', 'instance', 'own_target', 'expected', 'observed'},
+            'instance divergence fields')
+    require(value['target'] in DOOR_INSTANCE_IDS and value['instance'] in DOOR_INSTANCE_IDS, 'unknown door instance')
+    require(type(value['own_target']) is bool, 'instance command target flag')
+    expected = observation(value['expected'])
+    observed = observation(value['observed'])
+    if value['own_target']:
+        require(observed != expected, 'an instance divergence must differ from the table')
+    else:
+        require(value['instance'] == value['target'], 'a foreign door command is reported on the receiving instance')
+    return value
+
+
+def instance_report(value, threshold):
+    """Validate the two-instance variant report of a provider replay."""
+    require(type(value) is dict and set(value) == {'threshold', 'label', 'ids', 'rows', 'checkpoint_row', 'uninterrupted',
+                                                   'restored', 'passed'}, 'instance report fields')
+    require(value['threshold'] == threshold, 'instance replay used another threshold')
+    require(value['label'] == DOOR_INSTANCE_LABEL and value['ids'] == DOOR_INSTANCE_IDS and value['rows'] == DOOR_INSTANCE_ROWS and
+            value['checkpoint_row'] == DOOR_INSTANCE_CHECKPOINT_ROW, 'two-instance variant changed')
+    uninterrupted = instance_divergence(value['uninterrupted'])
+    restored = instance_divergence(value['restored'])
+    passed = uninterrupted['first_divergent_row'] == 0 and restored['first_divergent_row'] == 0
+    require(value['passed'] is passed, 'instance replay verdict contradicts its divergences')
+    return value
+
+
 def provider_replay(text, threshold):
-    """Validate the isolated provider replay of a cooked candidate."""
+    """Validate the isolated provider replay of a cooked candidate: the door fixture and the two-instance variant."""
     value = parse(text)
-    require(type(value) is dict and set(value) == {'version', 'asset', 'report', 'live_after_close'}, 'provider replay fields')
+    require(type(value) is dict and set(value) == {'version', 'asset', 'report', 'instances', 'live_after_close'},
+            'provider replay fields')
     require(value['version'] == 1 and value['asset'] == DOOR_SEQUENCE_ASSET, 'provider replay asset changed')
     require(integer(value['live_after_close']) == 0, 'provider replay retained VM bytes')
-    return door_report(value['report'], threshold)
+    report = door_report(value['report'], threshold)
+    report['instances'] = instance_report(value['instances'], threshold)
+    return report
 
 
 def player_replay(text, threshold, manifest, package):
@@ -397,7 +442,8 @@ def replay(observer, package, threshold, work, label):
     (work / (label + '.log')).write_text(result.stdout + result.stderr)
     require(result.returncode in (0, REPLAY_DIVERGED), label + ' failed:\n' + (result.stdout + result.stderr)[-8192:])
     report = provider_replay(result.stdout, threshold)
-    require(report['passed'] is (result.returncode == 0), label + ' exit status contradicts its report')
+    require((report['passed'] and report['instances']['passed']) is (result.returncode == 0),
+            label + ' exit status contradicts its report')
     return report
 
 
@@ -477,6 +523,9 @@ def door_journey(work, source, sdk, python, observer):
     require(baseline['journey']['first_divergent_tick'] == ACCEPTED_OPEN_TICK and baseline['matrix']['seeded'] is False,
             'accepted two-interaction build no longer opens early against the requested outcome')
     explain_door(baseline, 'accepted', output, accepted)
+    require(baseline['instances']['uninterrupted']['first_divergent_row'] == DOOR_INSTANCE_EARLY_ROW and
+            baseline['instances']['restored']['first_divergent_row'] == DOOR_INSTANCE_EARLY_ROW,
+            'accepted build no longer opens the first instance early')
     # A strict-valid but too narrow rule misses the next legal fresh press.
     require(candidate(project, door, command, REQUESTED_THRESHOLD + 1, 'door-narrow-cook'), 'narrow candidate did not cook')
     narrow = cook_pointer(output)
@@ -485,6 +534,9 @@ def door_journey(work, source, sdk, python, observer):
             narrow_report['matrix']['shortest'] == ['press'], 'narrow candidate escaped the door oracle')
     narrow_rule = rule_link(output, narrow)
     narrow_why = explain_door(narrow_report, 'narrow', output, narrow)
+    require(all(narrow_report['instances'][run]['first_divergent_row'] == DOOR_INSTANCE_MISSED_ROW and
+                narrow_report['instances'][run]['own_target'] for run in ('uninterrupted', 'restored')),
+            'narrow candidate escaped the two-instance table')
     # An invalid edit publishes nothing; the last accepted candidate still runs.
     require(candidate(project, door, command, INVALID_THRESHOLD, 'door-invalid-cook') is False, 'invalid door threshold was accepted')
     require(cook_pointer(output) == narrow, 'invalid door candidate replaced the published cook')
@@ -495,6 +547,7 @@ def door_journey(work, source, sdk, python, observer):
     repaired_report = replay(observer, output / repaired / 'behavior.lupack', REQUESTED_THRESHOLD, door, 'door-repaired-replay')
     require(repaired_report['passed'] is True, 'repaired door rule failed the fixture')
     repaired_why = explain_door(repaired_report, 'repaired', output, repaired)
+    require(repaired_report['instances']['passed'] is True, 'repaired door rule failed the two-instance table')
     return {'fixture': 'examples/scripted-game/benchmarks/door_fixture.h', 'asset': DOOR_SEQUENCE_ASSET,
             'accepted': {'key': accepted, 'threshold': ACCEPTED_THRESHOLD, 'replay': baseline},
             'narrow': {'key': narrow, 'rule': narrow_rule, 'replay': narrow_report, 'why': narrow_why},

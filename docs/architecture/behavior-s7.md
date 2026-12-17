@@ -166,7 +166,8 @@ of a reload. Both print one JSON report:
 | `why` | Answers for each [why-case](#explain-a-missing-door-opening): whether it `run`, its `execution`, `nearest` and `earliest` decisions, the `rejection` status of a rejected request, and whether the answer is `consistent` with the reviewed one. |
 | `passed` | All replays matched, the matrix ran, and every why-case that ran is consistent. |
 
-The packaged report adds the SDK build `identity`, the embedded `package` key
+The provider report adds the [two-instance variant](#two-door-instances) as
+`instances`. The packaged report adds the SDK build `identity`, the embedded `package` key
 and the number of game `generations`. Exit status 7 means that the replay ran and
 differed from the fixture; other nonzero statuses are tool failures. The
 `scripted_game_door_replay` test replays the accepted build at threshold 2.
@@ -244,14 +245,43 @@ Both start from a missing output and walk back through recorded decisions to
 the conditions that prevented it. Ludus answers one fixed question about one
 door from a bounded trace, not from a full execution history.
 
+### Two door instances
+
+The two-instance variant checks which instance's state a shared rule evaluates.
+Two doors with stable instance IDs 1 and 2 share the `Door` label and the same
+structured sequence. Each has its own declared state and door slot. The
+interleaving leaves the first door one press short of the requested threshold
+and the second door two short. Then each receives one more press:
+
+| Row | Press on | Interactions (1, 2) | Requested rule opens | Accepted rule opens |
+| --- | --- | --- | --- | --- |
+| 1 | 1 | 1, 0 | none | none |
+| 2 | 1 | 2, 0 | none | door 1 |
+| 3 | 2 | 2, 1 | none | none |
+| 4 | 1 | 3, 1 | door 1 | none |
+| 5 | 2 | 3, 2 | none | door 2 |
+
+The provider replay runs the five rows in one generation. It then reruns them
+with a checkpoint after row 3 and finishes rows 4 and 5 in a restored
+generation. After every row it compares both doors' interaction counts,
+commands and door states with the table. Each admitted door command must name
+the receiving instance's own door slot. The report gives, for each run, the
+first divergent row, the receiving `target`, the differing `instance`,
+`own_target`, and the `expected` and `observed` values. The narrow rule misses
+door 1 at row 4. The accepted rule opens door 1 early at row 2.
+
+The packaged sample game has one door, so the extracted player runs only the
+single-instance journey, which stays as the control.
+
 ## Remaining S7 acceptance
 
 Production completion needs a named game's CPU and iteration budgets; actual
 scheduler and waiting-task scale; GC pauses and game-derived heap budgets; representative human
 designer author/review/debug/edit evidence, including timed door-task trials that
 use the fixture above as their oracle and authors' use of the
-[why-case answers](#explain-a-missing-door-opening); a receiver rejection in
-the packaged player; and release qualification on each
+[why-case answers](#explain-a-missing-door-opening) and
+[instance identities](#two-door-instances); a receiver rejection and a second
+door instance in the packaged player; and release qualification on each
 selected physical device and platform. S6's unimplemented backend/device gates
 remain dependencies. Further language providers, JIT and VM worker pools still
 require measured game needs. The first reference report establishes the tool and
