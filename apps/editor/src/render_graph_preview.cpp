@@ -2628,9 +2628,12 @@ bool RenderGraphPreview::StartRayPathCapture(const QString& packagePath,
         return false;
     }
     const QByteArray bytes = file.read(MAX_PACKAGE_BYTES);
+    QFile names(GetTargetNamesPath(packagePath));
+    const QByteArray metadata = names.open(QIODevice::ReadOnly) == true ? names.read(MAX_PACKAGE_BYTES) : QByteArray{};
     const bool isStarted = state.Capture.Start(state.Device,
                                                state.Surface,
                                                bytes,
+                                               metadata,
                                                state.Extraction,
                                                state.Freeze,
                                                pixel,

@@ -50,6 +50,7 @@ private:
     QCheckBox* mPrefilterStrokes;
     QComboBox* mColorMode;
     QComboBox* mSample;
+    QComboBox* mBounce;
     QPushButton* mCaptureAgain;
     QPushButton* mLeave;
     QTreeWidget* mEvents;

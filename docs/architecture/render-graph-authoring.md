@@ -1786,6 +1786,16 @@ A capture records each `Trace()` call made by a selected invocation:
 | `SourceId` | World extraction identity of the hit, read from the packed triangle words |
 | Rejected candidates | Count of candidates refused by the alpha test before the commit |
 
+Scene shaders can also [report estimator decisions](../development/render-graph-authoring.md#capture-ray-paths-for-inspection).
+The version 2 diagnostic buffer shares the six-word event prefix and the
+22-word record size across rays and decisions. The high bits of the kind word
+identify the active callback. The capture sidecar maps the expanded pass and
+that role to the authored manifest program, including merged kernels. The
+Editor checks the package digest and, for a rebuilt source snapshot, the
+frozen generation before accepting the mapping. A decision records its own
+bounce because a shadow query or a reconstructed surface need not advance
+the path. The overlay skips decision records when counting ray segments.
+
 Each selected invocation also writes one summary: the final sequence count,
 `HasFailed`, and the sample radiance passed to accumulation.
 

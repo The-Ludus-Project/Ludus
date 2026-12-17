@@ -68,12 +68,12 @@ role list. A field without sharp features can still block light.
 
 **Today.** Open a [compute ray graph](../development/render-graph-authoring.md#use-the-compute-ray-tracing-template),
 edit its shading program and [capture ray paths](../development/render-graph-authoring.md#capture-ray-paths-for-inspection)
-for a pixel.
+for a pixel. Select a sample and bounce to inspect the graph's recorded
+estimator terms, probabilities, weights and termination. The details identify
+the manifest program, expanded pass and frozen revision.
 
 **Proposed.** Bind the same path estimator to ray-only and hybrid primary
-visibility. Select a sample and bounce, inspect emission, throughput, next-event
-estimation, continuation probability, weighting and termination, then jump
-to the responsible call. Vary one sampling strategy and explain any changed
+visibility and jump directly to the responsible call. Vary one sampling strategy and explain any changed
 weight. Keep direct and indirect contributions in the same estimator.
 Deliver the estimator with a reproducible path and raw linear comparison.
 
