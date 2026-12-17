@@ -16,16 +16,6 @@ Ray MakeDownRay(float x, float y, float minimumWorld, float maximumWorld)
     ray.MaxDistanceWorld = maximumWorld;
     return ray;
 }
-// The covered triangle's interaction; charges one surface query.
-SceneInteraction TraceCovered(SceneContext scene, inout RayQueryContext queries)
-{
-    SceneInteraction interaction;
-    TraceClosestInteraction(scene,
-                            queries,
-                            MakeDownRay(SCENE_QUERY_COVERED_X, 0, 0, SCENE_QUERY_SPAWN_LENGTH),
-                            interaction);
-    return interaction;
-}
 IncidentLightSample MakePointLight(float3 receiverWorld, float3 lightWorld)
 {
     IncidentLightSample light = (IncidentLightSample)0;
@@ -46,22 +36,23 @@ bool AreInteractionsEqual(SceneInteraction first, SceneInteraction second)
            first.FeatureKey == second.FeatureKey && first.IsFrontFace == second.IsFrontFace &&
            first.MaterialIndex == second.MaterialIndex && first.Codec == second.Codec;
 }
-// Decode record as written for this case after mutating it, the way a later pass would read it.
-SceneQuery DecodeCase(SceneContext scene,
-                      inout RayQueryContext queries,
-                      SceneHitRecord record,
-                      uint sampleIndex,
-                      uint slot,
-                      out SceneInteraction outInteraction)
+bool IsRecordCase(uint index)
 {
-    return DecodeSceneHitRecord(scene,
-                                queries,
-                                record,
-                                sampleIndex,
-                                slot,
-                                MakeDownRay(SCENE_QUERY_COVERED_X, 0, 0, SCENE_QUERY_SPAWN_LENGTH),
-                                outInteraction);
+    return index >= SCENE_QUERY_CASE_RECORD_ROUND_TRIP && index <= SCENE_QUERY_CASE_RECORD_FAILURE;
 }
+
+// The query a case ends with. Every case reaches each query function through one call site: inlined into the linked
+// ray kernel, a call site per case put the SPIR-V kernel over the 2 MiB artifact limit.
+enum SceneQueryCaseOperation : uint
+{
+    None,
+    Closest,
+    Visibility,
+    InteractionVisibility,
+    DecodeRecord,
+    V1Closest,
+    V1Visibility,
+};
 
 float3 RunSceneQueryCases(SceneContext scene,
                           RayLaunch launch,
@@ -82,147 +73,192 @@ float3 RunSceneQueryCases(SceneContext scene,
     float holeX = SCENE_QUERY_HOLE_X;
     float wallDistance = SCENE_QUERY_RAY_TOP_Z - SCENE_QUERY_WALL_Z;
     float maskedDistance = SCENE_QUERY_RAY_TOP_Z - SCENE_QUERY_MASKED_Z;
+
+    // Setup: an optional first closest query (by default the covered triangle), then the case's operation.
+    SceneContext target = scene;
+    Ray firstRay = MakeDownRay(coveredX, 0, 0, SCENE_QUERY_SPAWN_LENGTH);
+    bool hasFirstQuery = false;
+    Ray ray = MakeDownRay(coveredX, 0, 0, wallDistance);
+    float3 lightWorld = float3(coveredX, 0, SCENE_QUERY_LIGHT_BELOW_Z);
+    SceneQueryCaseOperation operation = SceneQueryCaseOperation::Closest;
+    uint queryCount = 1;
     switch (index)
     {
         case SCENE_QUERY_CASE_MASK_COVERED:
-            status = TraceClosestInteraction(scene, queries, MakeDownRay(coveredX, 0, 0, wallDistance), interaction);
+        case SCENE_QUERY_CASE_ADAPTER:
+        case SCENE_QUERY_CASE_ADAPTER_UNKNOWN:
             break;
         case SCENE_QUERY_CASE_MASK_HOLE:
-            status = TraceClosestInteraction(scene, queries, MakeDownRay(holeX, 0, 0, wallDistance), interaction);
+            ray = MakeDownRay(holeX, 0, 0, wallDistance);
             break;
         case SCENE_QUERY_CASE_TIE:
-            status = TraceClosestInteraction(scene,
-                                             queries,
-                                             MakeDownRay(0, SCENE_QUERY_TIE_Y, 0, wallDistance),
-                                             interaction);
+            ray = MakeDownRay(0, SCENE_QUERY_TIE_Y, 0, wallDistance);
             break;
-        case SCENE_QUERY_CASE_TIE_EXCLUDED: {
-            Ray ray = MakeDownRay(0, SCENE_QUERY_TIE_Y, 0, wallDistance);
-            SceneInteraction winner;
-            TraceClosestInteraction(scene, queries, ray, winner);
-            status = TraceClosestInteraction(scene,
-                                             queries,
-                                             ray,
-                                             MakeScenePrimitiveExclusions(winner.Primitive),
-                                             interaction);
+        case SCENE_QUERY_CASE_TIE_EXCLUDED:
+            ray = MakeDownRay(0, SCENE_QUERY_TIE_Y, 0, wallDistance);
+            firstRay = ray;
+            hasFirstQuery = true;
             break;
-        }
         case SCENE_QUERY_CASE_MISS:
-            status = TraceClosestInteraction(scene,
-                                             queries,
-                                             MakeDownRay(SCENE_QUERY_MISS_X, 0, 0, SCENE_QUERY_SPAWN_LENGTH),
-                                             interaction);
+            ray = MakeDownRay(SCENE_QUERY_MISS_X, 0, 0, SCENE_QUERY_SPAWN_LENGTH);
             break;
         case SCENE_QUERY_CASE_INTERVAL_INCLUSIVE:
-            status = TraceClosestInteraction(scene, queries, MakeDownRay(coveredX, 0, 0, maskedDistance), interaction);
+            ray = MakeDownRay(coveredX, 0, 0, maskedDistance);
             break;
         case SCENE_QUERY_CASE_INTERVAL_BELOW:
-            status = TraceClosestInteraction(scene,
-                                             queries,
-                                             MakeDownRay(coveredX, 0, 0, asfloat(asuint(maskedDistance) - 1)),
-                                             interaction);
+            ray = MakeDownRay(coveredX, 0, 0, asfloat(asuint(maskedDistance) - 1));
             break;
         case SCENE_QUERY_CASE_INTERVAL_MINIMUM:
-            status = TraceClosestInteraction(scene,
-                                             queries,
-                                             MakeDownRay(coveredX, 0, SCENE_QUERY_PAST_MASK_DISTANCE, wallDistance),
-                                             interaction);
+            ray = MakeDownRay(coveredX, 0, SCENE_QUERY_PAST_MASK_DISTANCE, wallDistance);
             break;
         case SCENE_QUERY_CASE_SELF:
-        case SCENE_QUERY_CASE_SELF_EXCLUDED: {
-            Ray ray = MakeDownRay(coveredX, 0, 0, SCENE_QUERY_SPAWN_LENGTH);
+        case SCENE_QUERY_CASE_SELF_EXCLUDED:
+            ray = MakeDownRay(coveredX, 0, 0, SCENE_QUERY_SPAWN_LENGTH);
             ray.OriginWorld.z = SCENE_QUERY_MASKED_Z;
-            ScenePrimitiveExclusions exclusions = MakeScenePrimitiveExclusions();
-            if (index == SCENE_QUERY_CASE_SELF_EXCLUDED)
-                exclusions = MakeScenePrimitiveExclusions(TraceCovered(scene, queries).Primitive);
-            status = TraceClosestInteraction(scene, queries, ray, exclusions, interaction);
+            hasFirstQuery = index == SCENE_QUERY_CASE_SELF_EXCLUDED;
             break;
-        }
-        case SCENE_QUERY_CASE_SPAWN: {
-            SceneInteraction covered = TraceCovered(scene, queries);
-            Ray ray = SpawnInteractionRay(scene, queries, covered, DOWN_WORLD, SCENE_QUERY_SPAWN_LENGTH);
-            status = TraceClosestInteraction(scene, queries, ray, interaction);
+        case SCENE_QUERY_CASE_SPAWN:
+        case SCENE_QUERY_CASE_STALE_EXCLUSION:
+        case SCENE_QUERY_CASE_UNKNOWN_EXCLUSION:
+            hasFirstQuery = true;
             break;
-        }
+        case SCENE_QUERY_CASE_STALE_INTERACTION:
+            hasFirstQuery = true;
+            operation = SceneQueryCaseOperation::None;
+            break;
         case SCENE_QUERY_CASE_VISIBILITY_CLEAR:
-            status = TestRayVisibility(scene,
-                                       queries,
-                                       MakeDownRay(coveredX, 0, 0, SCENE_QUERY_CLEAR_LENGTH),
-                                       MakeScenePrimitiveExclusions());
+            ray = MakeDownRay(coveredX, 0, 0, SCENE_QUERY_CLEAR_LENGTH);
+            operation = SceneQueryCaseOperation::Visibility;
             break;
         case SCENE_QUERY_CASE_VISIBILITY_BLOCKED:
-            status = TestRayVisibility(scene,
-                                       queries,
-                                       MakeDownRay(coveredX, 0, 0, maskedDistance),
-                                       MakeScenePrimitiveExclusions());
+            ray = MakeDownRay(coveredX, 0, 0, maskedDistance);
+            operation = SceneQueryCaseOperation::Visibility;
             break;
         case SCENE_QUERY_CASE_VISIBILITY_HOLE:
-            status = TestRayVisibility(scene,
-                                       queries,
-                                       MakeDownRay(holeX, 0, 0, SCENE_QUERY_PAST_MASK_DISTANCE),
-                                       MakeScenePrimitiveExclusions());
+            ray = MakeDownRay(holeX, 0, 0, SCENE_QUERY_PAST_MASK_DISTANCE);
+            operation = SceneQueryCaseOperation::Visibility;
             break;
-        case SCENE_QUERY_CASE_VISIBILITY_EXCLUDED: {
-            ScenePrimitiveExclusions exclusions = MakeScenePrimitiveExclusions(TraceCovered(scene, queries).Primitive);
-            status = TestRayVisibility(scene,
-                                       queries,
-                                       MakeDownRay(coveredX, 0, 0, SCENE_QUERY_PAST_MASK_DISTANCE),
-                                       exclusions);
+        case SCENE_QUERY_CASE_VISIBILITY_EXCLUDED:
+            ray = MakeDownRay(coveredX, 0, 0, SCENE_QUERY_PAST_MASK_DISTANCE);
+            hasFirstQuery = true;
+            operation = SceneQueryCaseOperation::Visibility;
             break;
-        }
-        case SCENE_QUERY_CASE_INTERACTION_VISIBLE: {
-            SceneInteraction wall;
-            TraceClosestInteraction(scene, queries, MakeDownRay(holeX, 0, 0, wallDistance), wall);
-            IncidentLightSample light = MakePointLight(wall.PositionWorld, float3(holeX, 0, SCENE_QUERY_LIGHT_ABOVE_Z));
-            status = TestInteractionVisibility(scene, queries, wall, light, MakeScenePrimitiveExclusions());
+        case SCENE_QUERY_CASE_INTERACTION_VISIBLE:
+            firstRay = MakeDownRay(holeX, 0, 0, wallDistance);
+            lightWorld = float3(holeX, 0, SCENE_QUERY_LIGHT_ABOVE_Z);
+            hasFirstQuery = true;
+            operation = SceneQueryCaseOperation::InteractionVisibility;
             break;
-        }
-        case SCENE_QUERY_CASE_INTERACTION_BLOCKED: {
-            SceneInteraction covered = TraceCovered(scene, queries);
-            IncidentLightSample light =
-                MakePointLight(covered.PositionWorld, float3(coveredX, 0, SCENE_QUERY_LIGHT_BELOW_Z));
-            status = TestInteractionVisibility(scene, queries, covered, light, MakeScenePrimitiveExclusions());
+        case SCENE_QUERY_CASE_INTERACTION_BLOCKED:
+            hasFirstQuery = true;
+            operation = SceneQueryCaseOperation::InteractionVisibility;
             break;
-        }
         case SCENE_QUERY_CASE_SURFACE_BUDGET:
-            for (uint query = 0; query <= queries.MaximumSurfaceQueries; ++query)
-                status =
-                    TraceClosestInteraction(scene, queries, MakeDownRay(coveredX, 0, 0, wallDistance), interaction);
+            queryCount = queries.MaximumSurfaceQueries + 1;
             break;
         case SCENE_QUERY_CASE_VISIBILITY_BUDGET:
-            for (uint query = 0; query <= queries.MaximumVisibilityQueries; ++query)
-                status = TestRayVisibility(scene,
-                                           queries,
-                                           MakeDownRay(coveredX, 0, 0, wallDistance),
-                                           MakeScenePrimitiveExclusions());
+            queryCount = queries.MaximumVisibilityQueries + 1;
+            operation = SceneQueryCaseOperation::Visibility;
             break;
-        case SCENE_QUERY_CASE_RECORD_MISS: {
-            SceneInteraction missed;
-            SceneQuery traced = TraceClosestInteraction(scene,
-                                                        queries,
-                                                        MakeDownRay(SCENE_QUERY_MISS_X, 0, 0, SCENE_QUERY_SPAWN_LENGTH),
-                                                        missed);
-            stored = EncodeSceneHitRecord(scene, sampleIndex, index, traced, missed);
-            hasStoredRecord = true;
-            status = DecodeCase(scene, queries, stored, sampleIndex, index, interaction);
+        case SCENE_QUERY_CASE_RECORD_MISS:
+            firstRay = MakeDownRay(SCENE_QUERY_MISS_X, 0, 0, SCENE_QUERY_SPAWN_LENGTH);
+            hasFirstQuery = true;
+            operation = SceneQueryCaseOperation::DecodeRecord;
             break;
+        case SCENE_QUERY_CASE_V1_MIXED_CLOSEST:
+            target.Representations |= SCENE_QUERY_UNKNOWN_VIEW_BIT;
+            operation = SceneQueryCaseOperation::V1Closest;
+            break;
+        case SCENE_QUERY_CASE_V1_MIXED_VISIBILITY:
+            target.Representations |= SCENE_QUERY_UNKNOWN_VIEW_BIT;
+            operation = SceneQueryCaseOperation::V1Visibility;
+            break;
+        case SCENE_QUERY_CASE_V2_UNKNOWN_VIEW:
+            target.Representations |= SCENE_QUERY_UNKNOWN_VIEW_BIT;
+            break;
+        case SCENE_QUERY_CASE_EMPTY_VIEW:
+            target.Representations = 0;
+            break;
+        case SCENE_QUERY_CASE_V1_TIE:
+            ray = MakeDownRay(0, SCENE_QUERY_TIE_Y, 0, wallDistance);
+            operation = SceneQueryCaseOperation::V1Closest;
+            break;
+        default:
+            if (IsRecordCase(index) == true)
+            {
+                hasFirstQuery = true;
+                operation = SceneQueryCaseOperation::DecodeRecord;
+            }
+            else
+            {
+                operation = SceneQueryCaseOperation::None;
+            }
+            break;
+    }
+
+    SceneInteraction first = (SceneInteraction)0;
+    SceneQuery firstStatus = SceneQuery::Miss;
+    if (hasFirstQuery == true)
+        firstStatus = TraceClosestInteraction(scene, queries, firstRay, first);
+
+    // Inputs derived from the first interaction.
+    ScenePrimitiveExclusions exclusions = MakeScenePrimitiveExclusions();
+    if (index == SCENE_QUERY_CASE_TIE_EXCLUDED || index == SCENE_QUERY_CASE_SELF_EXCLUDED ||
+        index == SCENE_QUERY_CASE_VISIBILITY_EXCLUDED)
+    {
+        exclusions = MakeScenePrimitiveExclusions(first.Primitive);
+    }
+    else if (index == SCENE_QUERY_CASE_STALE_EXCLUSION || index == SCENE_QUERY_CASE_UNKNOWN_EXCLUSION)
+    {
+        ScenePrimitive excluded = first.Primitive;
+        if (index == SCENE_QUERY_CASE_STALE_EXCLUSION)
+            excluded.Generation.x ^= 1;
+        else
+            excluded.Kind = ScenePrimitiveKind(SCENE_QUERY_UNKNOWN_KIND);
+        exclusions = MakeScenePrimitiveExclusions(excluded);
+    }
+    if (index == SCENE_QUERY_CASE_SPAWN || index == SCENE_QUERY_CASE_STALE_INTERACTION)
+    {
+        SceneInteraction origin = first;
+        if (index == SCENE_QUERY_CASE_STALE_INTERACTION)
+            origin.Primitive.Generation.x ^= 1;
+        Ray spawned = SpawnInteractionRay(scene, queries, origin, DOWN_WORLD, SCENE_QUERY_SPAWN_LENGTH);
+        if (index == SCENE_QUERY_CASE_SPAWN)
+            ray = spawned;
+        else
+            status = queries.HasFailed == true ? SceneQuery::Failure : SceneQuery::Surface;
+    }
+    float3 receiverWorld =
+        operation == SceneQueryCaseOperation::InteractionVisibility ? first.PositionWorld : ray.OriginWorld;
+    IncidentLightSample light = MakePointLight(receiverWorld, lightWorld);
+
+    SurfaceHit v1Hit = (SurfaceHit)0;
+    for (uint query = 0; query < queryCount; ++query)
+    {
+        if (operation == SceneQueryCaseOperation::Closest)
+        {
+            status = TraceClosestInteraction(target, queries, ray, exclusions, interaction);
         }
-        case SCENE_QUERY_CASE_RECORD_ROUND_TRIP:
-        case SCENE_QUERY_CASE_RECORD_GENERATION:
-        case SCENE_QUERY_CASE_RECORD_SAMPLE:
-        case SCENE_QUERY_CASE_RECORD_SLOT:
-        case SCENE_QUERY_CASE_RECORD_ZERO:
-        case SCENE_QUERY_CASE_RECORD_CODEC:
-        case SCENE_QUERY_CASE_RECORD_PAYLOAD_COUNT:
-        case SCENE_QUERY_CASE_RECORD_PAYLOAD_WORD:
-        case SCENE_QUERY_CASE_RECORD_BARYCENTRIC:
-        case SCENE_QUERY_CASE_RECORD_RESERVED:
-        case SCENE_QUERY_CASE_RECORD_PRIMITIVE:
-        case SCENE_QUERY_CASE_RECORD_INSTANCE:
-        case SCENE_QUERY_CASE_RECORD_FAILURE: {
-            SceneInteraction covered = TraceCovered(scene, queries);
-            SceneQuery encoded = index == SCENE_QUERY_CASE_RECORD_FAILURE ? SceneQuery::Failure : SceneQuery::Surface;
-            stored = EncodeSceneHitRecord(scene, sampleIndex, index, encoded, covered);
+        else if (operation == SceneQueryCaseOperation::Visibility)
+        {
+            status = TestRayVisibility(target, queries, ray, exclusions);
+        }
+        else if (operation == SceneQueryCaseOperation::InteractionVisibility)
+        {
+            status = TestInteractionVisibility(scene, queries, first, light, exclusions);
+        }
+        else if (operation == SceneQueryCaseOperation::V1Closest)
+        {
+            status = TraceClosest(target, queries, ray, v1Hit);
+        }
+        else if (operation == SceneQueryCaseOperation::V1Visibility)
+        {
+            status = TestVisibility(target, queries, ray.OriginWorld, light);
+        }
+        else if (operation == SceneQueryCaseOperation::DecodeRecord)
+        {
+            SceneQuery encoded = index == SCENE_QUERY_CASE_RECORD_FAILURE ? SceneQuery::Failure : firstStatus;
+            stored = EncodeSceneHitRecord(scene, sampleIndex, index, encoded, first);
             hasStoredRecord = true;
             // Round trip through the graph buffer, as a later pass reads it.
             SceneQueryCaseRecord row = (SceneQueryCaseRecord)0;
@@ -261,114 +297,60 @@ float3 RunSceneQueryCases(SceneContext scene,
                 record.Identity.z = SCENE_INVALID_INDEX - 1;
             else if (index == SCENE_QUERY_CASE_RECORD_INSTANCE)
                 record.Identity.y += 1;
-            status = DecodeCase(scene, queries, record, decodeSample, decodeSlot, interaction);
+            // Decode the record as written for this case after mutating it, the way a later pass would read it.
+            Ray readerRay = MakeDownRay(coveredX, 0, 0, SCENE_QUERY_SPAWN_LENGTH);
+            status = DecodeSceneHitRecord(scene, queries, record, decodeSample, decodeSlot, readerRay, interaction);
             if (index == SCENE_QUERY_CASE_RECORD_ROUND_TRIP && status == SceneQuery::Surface)
             {
                 // The reader's ray is the producer's, so the whole interaction must survive the record.
-                interaction.IncomingRay = covered.IncomingRay;
-                extra.x |= AreInteractionsEqual(interaction, covered) == true ? SCENE_QUERY_FLAG_ROUND_TRIP_EQUAL : 0;
+                interaction.IncomingRay = first.IncomingRay;
+                extra.x |= AreInteractionsEqual(interaction, first) == true ? SCENE_QUERY_FLAG_ROUND_TRIP_EQUAL : 0;
             }
-            break;
         }
-        case SCENE_QUERY_CASE_STALE_EXCLUSION:
-        case SCENE_QUERY_CASE_UNKNOWN_EXCLUSION: {
-            SceneInteraction covered = TraceCovered(scene, queries);
-            ScenePrimitive excluded = covered.Primitive;
-            if (index == SCENE_QUERY_CASE_STALE_EXCLUSION)
-                excluded.Generation.x ^= 1;
-            else
-                excluded.Kind = ScenePrimitiveKind(SCENE_QUERY_UNKNOWN_KIND);
-            status = TraceClosestInteraction(scene,
-                                             queries,
-                                             MakeDownRay(coveredX, 0, 0, wallDistance),
-                                             MakeScenePrimitiveExclusions(excluded),
-                                             interaction);
-            break;
+    }
+
+    if (index == SCENE_QUERY_CASE_ADAPTER || index == SCENE_QUERY_CASE_ADAPTER_UNKNOWN)
+    {
+        SceneInteraction adapted = interaction;
+        if (index == SCENE_QUERY_CASE_ADAPTER_UNKNOWN)
+            adapted.Primitive.Kind = ScenePrimitiveKind(SCENE_QUERY_UNKNOWN_KIND);
+        SurfaceHit hit;
+        bool hasHit = TryGetSurfaceHit(scene, queries, adapted, hit);
+        if (index == SCENE_QUERY_CASE_ADAPTER_UNKNOWN && hasHit == false)
+        {
+            status = SceneQuery::Failure;
         }
-        case SCENE_QUERY_CASE_STALE_INTERACTION: {
-            SceneInteraction covered = TraceCovered(scene, queries);
-            covered.Primitive.Generation.x ^= 1;
-            SpawnInteractionRay(scene, queries, covered, DOWN_WORLD, SCENE_QUERY_SPAWN_LENGTH);
-            status = queries.HasFailed == true ? SceneQuery::Failure : SceneQuery::Surface;
-            break;
+        else if (index == SCENE_QUERY_CASE_ADAPTER && hasHit == true)
+        {
+            float3 awayWorld = -DOWN_WORLD;
+            MaterialSample adaptedMaterial = EvaluateInteractionMaterial(scene, queries, interaction);
+            MaterialSample direct = EvaluateMaterial(scene, hit);
+            float3 adaptedEmission = EvaluateInteractionEmission(scene, queries, interaction, awayWorld);
+            float3 directEmission = EvaluateEmission(scene, hit, awayWorld);
+            uint triangleIndex;
+            float2 barycentric;
+            bool hasTriangle = TryGetInteractionTriangle(scene, interaction, triangleIndex, barycentric);
+            extra.x |= hit.TriangleIndex == interaction.Primitive.PrimitiveIndex &&
+                               hit.InstanceIndex == interaction.Primitive.InstanceIndex &&
+                               hit.DistanceWorld == interaction.DistanceWorld
+                           ? SCENE_QUERY_FLAG_ADAPTER_TRIANGLE
+                           : 0;
+            extra.x |= adaptedMaterial.IsValid == true && direct.IsValid == true &&
+                               all(adaptedMaterial.BaseColor == direct.BaseColor) == true &&
+                               all(adaptedMaterial.ShadingNormalWorld == direct.ShadingNormalWorld) == true
+                           ? SCENE_QUERY_FLAG_ADAPTER_MATERIAL
+                           : 0;
+            extra.x |= all(adaptedEmission == directEmission) == true ? SCENE_QUERY_FLAG_ADAPTER_EMISSION : 0;
+            extra.x |= hasTriangle == true && triangleIndex == hit.TriangleIndex &&
+                               all(asuint(barycentric) == asuint(hit.Barycentric)) == true
+                           ? SCENE_QUERY_FLAG_TRIANGLE_ACCESS
+                           : 0;
         }
-        case SCENE_QUERY_CASE_ADAPTER: {
-            status = TraceClosestInteraction(scene, queries, MakeDownRay(coveredX, 0, 0, wallDistance), interaction);
-            SurfaceHit hit;
-            if (TryGetSurfaceHit(scene, queries, interaction, hit) == true)
-            {
-                float3 awayWorld = -DOWN_WORLD;
-                MaterialSample adapted = EvaluateInteractionMaterial(scene, queries, interaction);
-                MaterialSample direct = EvaluateMaterial(scene, hit);
-                float3 adaptedEmission = EvaluateInteractionEmission(scene, queries, interaction, awayWorld);
-                float3 directEmission = EvaluateEmission(scene, hit, awayWorld);
-                uint triangleIndex;
-                float2 barycentric;
-                bool hasTriangle = TryGetInteractionTriangle(scene, interaction, triangleIndex, barycentric);
-                extra.x |= hit.TriangleIndex == interaction.Primitive.PrimitiveIndex &&
-                                   hit.InstanceIndex == interaction.Primitive.InstanceIndex &&
-                                   hit.DistanceWorld == interaction.DistanceWorld
-                               ? SCENE_QUERY_FLAG_ADAPTER_TRIANGLE
-                               : 0;
-                extra.x |= adapted.IsValid == true && direct.IsValid == true &&
-                                   all(adapted.BaseColor == direct.BaseColor) == true &&
-                                   all(adapted.ShadingNormalWorld == direct.ShadingNormalWorld) == true
-                               ? SCENE_QUERY_FLAG_ADAPTER_MATERIAL
-                               : 0;
-                extra.x |= all(adaptedEmission == directEmission) == true ? SCENE_QUERY_FLAG_ADAPTER_EMISSION : 0;
-                extra.x |= hasTriangle == true && triangleIndex == hit.TriangleIndex &&
-                                   all(asuint(barycentric) == asuint(hit.Barycentric)) == true
-                               ? SCENE_QUERY_FLAG_TRIANGLE_ACCESS
-                               : 0;
-            }
-            break;
-        }
-        case SCENE_QUERY_CASE_ADAPTER_UNKNOWN: {
-            status = TraceClosestInteraction(scene, queries, MakeDownRay(coveredX, 0, 0, wallDistance), interaction);
-            SceneInteraction unknown = interaction;
-            unknown.Primitive.Kind = ScenePrimitiveKind(SCENE_QUERY_UNKNOWN_KIND);
-            SurfaceHit hit;
-            if (TryGetSurfaceHit(scene, queries, unknown, hit) == false)
-                status = SceneQuery::Failure;
-            break;
-        }
-        case SCENE_QUERY_CASE_V1_MIXED_CLOSEST:
-        case SCENE_QUERY_CASE_V1_MIXED_VISIBILITY:
-        case SCENE_QUERY_CASE_V2_UNKNOWN_VIEW: {
-            SceneContext mixed = scene;
-            mixed.Representations |= SCENE_QUERY_UNKNOWN_VIEW_BIT;
-            Ray ray = MakeDownRay(coveredX, 0, 0, wallDistance);
-            if (index == SCENE_QUERY_CASE_V1_MIXED_CLOSEST)
-            {
-                SurfaceHit hit;
-                status = TraceClosest(mixed, queries, ray, hit);
-            }
-            else if (index == SCENE_QUERY_CASE_V1_MIXED_VISIBILITY)
-            {
-                float3 lightWorld = float3(coveredX, 0, SCENE_QUERY_LIGHT_BELOW_Z);
-                status = TestVisibility(mixed, queries, ray.OriginWorld, MakePointLight(ray.OriginWorld, lightWorld));
-            }
-            else
-            {
-                status = TraceClosestInteraction(mixed, queries, ray, interaction);
-            }
-            break;
-        }
-        case SCENE_QUERY_CASE_EMPTY_VIEW: {
-            SceneContext empty = scene;
-            empty.Representations = 0;
-            status = TraceClosestInteraction(empty, queries, MakeDownRay(coveredX, 0, 0, wallDistance), interaction);
-            break;
-        }
-        case SCENE_QUERY_CASE_V1_TIE: {
-            SurfaceHit hit;
-            status = TraceClosest(scene, queries, MakeDownRay(0, SCENE_QUERY_TIE_Y, 0, wallDistance), hit);
-            extra.y = hit.TriangleIndex;
-            extra.z = hit.SourceId.x;
-            break;
-        }
-        default:
-            break;
+    }
+    if (index == SCENE_QUERY_CASE_V1_TIE)
+    {
+        extra.y = v1Hit.TriangleIndex;
+        extra.z = v1Hit.SourceId.x;
     }
     if (hasStoredRecord == false)
         stored = EncodeSceneHitRecord(scene, sampleIndex, index, status, interaction);
