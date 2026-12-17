@@ -46,6 +46,17 @@
 // quadrature of the clear air between the camera and the slab's entry.
 #define LUDUS_CLOUD_LAYER_STEPS 32
 #define LUDUS_CLOUD_LAYER_AIR_STEPS 16
+// A weather layer's view march takes more than LUDUS_CLOUD_LAYER_STEPS along a long path: enough that each step is at
+// most the map's feature size over this count (two steps per lattice cell of its finest octave), up to the maximum.
+// The maximum equals CloudLayerValidation::MAXIMUM_VIEW_STEPS, so a validation march can select the same count.
+#define LUDUS_CLOUD_WEATHER_STEPS_PER_FEATURE 8
+#define LUDUS_CLOUD_WEATHER_MAXIMUM_STEPS 128
+// A weather layer's step that reaches a cloud is split into parts of at most this optical depth at the layer's full
+// extinction, up to the maximum count, so each sample's Sun lighting stands for a fraction of a mean free path.
+#define LUDUS_CLOUD_WEATHER_PART_OPTICAL_DEPTH 0.5
+#define LUDUS_CLOUD_WEATHER_MAXIMUM_PARTS 16
+// A weather layer's view march stops once the transmittance falls below this; the rest adds under a thousandth.
+#define LUDUS_CLOUD_WEATHER_MINIMUM_TRANSMITTANCE 0.001
 // float4 rows of the packed layer in the sky and deferred uniforms (CloudLayerUniform).
 #define LUDUS_CLOUD_LAYER_UNIFORM_ROWS 13
 // Midpoint samples of procedural density along a ray toward the Sun. A receiver's shadow ray can cross

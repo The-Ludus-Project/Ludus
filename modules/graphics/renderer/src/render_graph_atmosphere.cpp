@@ -271,6 +271,9 @@ void PackCloudLayerWeather(const CloudLayerWeather& weather, CloudLayerUniform& 
     inoutUniform.Phase.W = 1 / weather.FeatureSizeMetres;
 }
 
+// A validation march can select the weather layer's largest adaptive step count.
+static_assert(LUDUS_CLOUD_WEATHER_MAXIMUM_STEPS == CloudLayerValidation::MAXIMUM_VIEW_STEPS);
+
 bool IsCloudLayerValidationValid(const CloudLayerDescription& clouds) noexcept
 {
     const CloudLayerValidation& validation = clouds.Validation;

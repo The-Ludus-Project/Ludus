@@ -29,6 +29,11 @@
 
 static const uint CLOUD_LAYER_STEPS = LUDUS_CLOUD_LAYER_STEPS;
 static const uint CLOUD_LAYER_AIR_STEPS = LUDUS_CLOUD_LAYER_AIR_STEPS;
+static const float CLOUD_WEATHER_STEPS_PER_FEATURE = LUDUS_CLOUD_WEATHER_STEPS_PER_FEATURE;
+static const uint CLOUD_WEATHER_MAXIMUM_STEPS = LUDUS_CLOUD_WEATHER_MAXIMUM_STEPS;
+static const float CLOUD_WEATHER_PART_OPTICAL_DEPTH = LUDUS_CLOUD_WEATHER_PART_OPTICAL_DEPTH;
+static const uint CLOUD_WEATHER_MAXIMUM_PARTS = LUDUS_CLOUD_WEATHER_MAXIMUM_PARTS;
+static const float CLOUD_WEATHER_MINIMUM_TRANSMITTANCE = LUDUS_CLOUD_WEATHER_MINIMUM_TRANSMITTANCE;
 static const float CLOUD_LAYER_MAXIMUM_PATH_METRES = LUDUS_CLOUD_LAYER_MAXIMUM_PATH_METRES;
 static const float CLOUD_LAYER_METRES_PER_KILOMETRE = LUDUS_ATMOSPHERE_METRES_PER_KILOMETRE;
 // A ray direction component below this is parallel to the slab faces normal to that axis.
@@ -932,10 +937,57 @@ void AccumulateCloudLayerPart(Texture2D<float4> transmittanceTable,
     inoutSegment.Transmittance *= partTransmittance;
 }
 
+// Steps of the view march over a clipped path of pathMetres: the validation override, or CLOUD_LAYER_STEPS. A weather
+// layer's grazing path can run for over a hundred kilometres through the slab, where 32 steps would each span several
+// of the map's features and leave its clouds as hashed grain, so it takes enough steps that none is longer than the
+// feature size over CLOUD_WEATHER_STEPS_PER_FEATURE, up to CLOUD_WEATHER_MAXIMUM_STEPS.
+uint GetCloudLayerViewStepCount(in CloudLayerParameters cloud, float pathMetres)
+{
+    if (cloud.Validation.x > 0)
+    {
+        return uint(cloud.Validation.x);
+    }
+    if (HasCloudLayerWeather(cloud) == false)
+    {
+        return CLOUD_LAYER_STEPS;
+    }
+    float steps = ceil(pathMetres * cloud.Phase.w * CLOUD_WEATHER_STEPS_PER_FEATURE);
+    return isfinite(steps) == true ? uint(clamp(steps, float(CLOUD_LAYER_STEPS), float(CLOUD_WEATHER_MAXIMUM_STEPS)))
+                                   : CLOUD_LAYER_STEPS;
+}
+
+// Weather and fade multiplier of the extinction at the sample of the view-march step [startMetres, startMetres +
+// stepLength]: zero where the step's sample is in clear air.
+float SampleCloudLayerStepDensity(in CloudLayerParameters cloud,
+                                  in CloudLayerRay ray,
+                                  float startMetres,
+                                  float stepLength)
+{
+    float3 positionLocal = cloud.CameraLocal.xyz + (startMetres + ray.SampleOffset * stepLength) * ray.RayLocal;
+    float profile = cloud.Validation.y > 0 ? EvaluateCloudDensityProfile(cloud, positionLocal) : 1;
+    return ComputeCloudLayerFade(cloud, positionLocal) * ComputeCloudWeatherFactor(cloud, positionLocal) * profile;
+}
+
+// Parts of a weather layer's view-march step of stepLength metres that reaches a cloud: enough that none has an
+// optical depth above CLOUD_WEATHER_PART_OPTICAL_DEPTH at the layer's full extinction, up to
+// CLOUD_WEATHER_MAXIMUM_PARTS. A cloud is opaque within a few hundred metres, so one sample per step of a long path
+// would light each pixel from a hashed depth anywhere in the step and leave grain.
+uint GetCloudLayerStepPartCount(in CloudLayerParameters cloud, float stepLength)
+{
+    float parts = ceil(stepLength * cloud.Medium.z / CLOUD_WEATHER_PART_OPTICAL_DEPTH);
+    return isfinite(parts) == true ? uint(clamp(parts, 1, float(CLOUD_WEATHER_MAXIMUM_PARTS))) : 1;
+}
+
 // Integrate the slab along a camera ray. height is the camera's altitude in kilometres and the cosines are measured
 // at the camera against its radial up; maximumMetres clips the ray at the first opaque surface or ground. The
-// clipped interval uses uniform steps. A test field's plane splits the step it crosses into two homogeneous parts,
-// so a piecewise-constant field is integrated exactly along the view. Skipping preserves these step locations.
+// clipped interval uses uniform steps, as many as GetCloudLayerViewStepCount selects. A test field's plane splits the
+// step it crosses into two homogeneous parts, so a piecewise-constant field is integrated exactly along the view.
+// Skipping preserves these step locations.
+// A weather layer without a validation step count marches in two levels: a step whose sample, or a neighbour's, is in
+// a cloud is split into GetCloudLayerStepPartCount parts, and a step whose three samples are all in clear air adds
+// nothing. The march stops once the transmittance falls below CLOUD_WEATHER_MINIMUM_TRANSMITTANCE.
+// Thanks to Andrew Schneider and Nathan Vos (cited above), whose ray march takes long steps until a sample finds a
+// cloud and shorter ones inside it; Ludus decides per step from its own and its neighbours' samples.
 CloudLayerSegment IntegrateCloudLayer(Texture2D<float4> transmittanceTable,
                                       Texture2D<float4> skyTable,
                                       in CloudLayerParameters cloud,
@@ -977,7 +1029,7 @@ CloudLayerSegment IntegrateCloudLayer(Texture2D<float4> transmittanceTable,
     const float MIDPOINT = 0.5;
     ray.SampleOffset = HasCloudLayerWeather(cloud) == true ? HashCloudWeatherStepOffset(ray.RayLocal) : MIDPOINT;
     float splitMetres = GetCloudLayerSplitDistance(cloud, cloud.CameraLocal.xyz, ray.RayLocal, exitMetres);
-    uint stepCount = cloud.Validation.x > 0 ? uint(cloud.Validation.x) : CLOUD_LAYER_STEPS;
+    uint stepCount = GetCloudLayerViewStepCount(cloud, exitMetres - entryMetres);
     float stepLength = (exitMetres - entryMetres) / stepCount;
     uint beginStep = 0;
     uint endStep = stepCount;
@@ -1004,10 +1056,42 @@ CloudLayerSegment IntegrateCloudLayer(Texture2D<float4> transmittanceTable,
                                 beginStep,
                                 endStep);
     }
+    bool isTwoLevel = HasCloudLayerWeather(cloud) == true && HasCloudLayerTestField(cloud) == false &&
+                      cloud.Validation.x <= 0 && stepLength > 0;
+    uint partCount = isTwoLevel == true ? GetCloudLayerStepPartCount(cloud, stepLength) : 1;
+    float previousDensity = 0;
+    float density = 0;
+    if (isTwoLevel == true && beginStep < endStep)
+    {
+        density = SampleCloudLayerStepDensity(cloud, ray, entryMetres + float(beginStep) * stepLength, stepLength);
+    }
     for (uint step = beginStep; step < endStep; ++step)
     {
         float startMetres = entryMetres + float(step) * stepLength;
         float endMetres = step + 1 == stepCount ? exitMetres : startMetres + stepLength;
+        if (isTwoLevel == true)
+        {
+            float nextDensity = step + 1 < endStep ? SampleCloudLayerStepDensity(cloud, ray, endMetres, stepLength) : 0;
+            bool isClear = previousDensity == 0 && density == 0 && nextDensity == 0;
+            previousDensity = density;
+            density = nextDensity;
+            if (isClear == true)
+            {
+                continue;
+            }
+            float partLength = (endMetres - startMetres) / float(partCount);
+            for (uint part = 0; part < partCount; ++part)
+            {
+                float partStartMetres = startMetres + float(part) * partLength;
+                float partEndMetres = part + 1 == partCount ? endMetres : partStartMetres + partLength;
+                AccumulateCloudLayerPart(transmittanceTable, cloud, ray, partStartMetres, partEndMetres, segment);
+            }
+            if (segment.Transmittance < CLOUD_WEATHER_MINIMUM_TRANSMITTANCE)
+            {
+                break;
+            }
+            continue;
+        }
         float middleMetres = clamp(splitMetres, startMetres, endMetres);
         AccumulateCloudLayerPart(transmittanceTable, cloud, ray, startMetres, middleMetres, segment);
         AccumulateCloudLayerPart(transmittanceTable, cloud, ray, middleMetres, endMetres, segment);
