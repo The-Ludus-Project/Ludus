@@ -62,6 +62,7 @@ setup. To capture your own scene, use
 - [public rendering contract](../../development/fullscreen-rendering.md)
 - [graphics debugging architecture and phased plan](../../architecture/graphics-debugging.md)
 - [runtime UI design](../../architecture/ui.md)
+- [Rendering research and authoring by contributor role](../../architecture/rendering-workflows.md) (proposal)
 - [Composing rendering algorithms across geometry representations](../../architecture/rendering-algorithms.md) (proposal)
 - [renderer systems proposal](../../architecture/renderer-systems.md)
 - [Render pipeline and pass resources](../../architecture/renderer-systems.md#render-pipeline-and-pass-resources)
