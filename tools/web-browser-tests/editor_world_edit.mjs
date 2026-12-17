@@ -374,6 +374,10 @@ export async function qualifyWorldEdits({browser, canvas, click, importScene, op
         await click(page, 100, 832); // Select the Worlds group.
         await page.keyboard.press('ArrowRight'); // Expand it if the project restored it collapsed.
         await page.mouse.dblclick(101, 854, {delay: 50});
+        // Collapse the bottom panel again, so the viewport keeps the full height the marker offsets assume (about
+        // 99 pixels per world unit with the panel open, too few for the final edit's window).
+        await click(page, 119, 124); // View menu.
+        await click(page, 176, 558); // Bottom Panel.
         await rendered(page);
         assert.equal(await canvas(page).getAttribute('data-api'), api);
         return {page, opening};
