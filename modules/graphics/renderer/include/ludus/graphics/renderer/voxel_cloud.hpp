@@ -6,8 +6,8 @@
 
 namespace ludus::graphics::renderer
 {
-/// Deterministic voxel density fields the renderer builds for a VoxelCloudDescription. A fixture is named rather than
-/// supplied as data, so the World viewport, Play and the tests replay the same cloud from its name.
+/// Selects the deterministic density field the renderer builds for a VoxelCloudDescription.
+/// The World editor and Play snapshots do not expose this renderer prototype.
 enum class VoxelCloudFixture : foundation::uint8
 {
     /// A cumulus tower of overlapping puffs with a flat base, eroded edges and a one-voxel-thick shelf near its top
