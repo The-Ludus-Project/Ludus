@@ -581,8 +581,13 @@ slice). Climate authoring is in
   leaving a band of clear sky under an overcast. The paraboloid stays within
   5 cm of the sphere 100 km out and about 30 m 500 km out, and the view and Sun paths solve its
   faces as quadratics in the cancellation-free form, which stays accurate in
-  float32. Where a ray from above dips through the base and out again, the
-  march keeps the first piece. The viewport shows the
+  float32. A ray from inside or above the slab that dips through the base
+  leaves it and, as the surface falls away, re-enters it about a couple of
+  hundred kilometres out, where the far deck lies beyond the horizon. The sky
+  and surface passes march both pieces and compose them back to front, each
+  with the air in front of its own entry. Keeping only the first piece made
+  the far deck vanish whenever the camera rose through the base height. The
+  view and Sun-shadow paths otherwise use the first piece. The viewport shows the
   authored weather at Play's first tick. Play advances the mounted climate on
   its fixed ticks and resolves the deck again every tick.
 - **Coverage map.** `CloudLayerWeather` multiplies the layer's extinction at
@@ -615,24 +620,35 @@ slice). Climate authoring is in
   Sunlight toward each step takes the mean factor of three midpoint samples
   along the path toward the Sun. It is exact for a field that is constant
   along that path, such as a stratiform column under a zenith Sun. A view
-  ray takes 32 uniform steps, or more along a long path: enough that no step
-  is longer than an eighth of the feature size (two steps per lattice cell of
-  the finest octave), up to 128. From near the base height a grazing ray
-  crosses over 100 km of the slab, and the far deck beyond the horizon lies
-  below the near clouds' bases, so even 128 steps are several hundred metres
-  long there. A cloud at the default extinction of 0.004 per metre is opaque
-  within a few hundred metres, and one sample per step would light each pixel
-  from a different depth inside it, which reads as grain. The march therefore
-  works in two levels, after Schneider and Vos's long steps until a sample
-  finds a cloud: a step whose sample, or a neighbour's, lies in a cloud is
-  split into parts of at most half a mean free path at full extinction, up to
-  16, and a step whose three samples lie in clear air adds nothing. The march
-  stops once the transmittance falls below a thousandth. A validation step
-  count turns these refinements off. Each view ray places its samples at one
-  hashed position within its steps and parts instead of their midpoints. The
-  position is lowbias32 of the direction's bits, so a frame is deterministic.
-  Where the uniform steps are still long, they would otherwise cut the map
-  into contour bands; the hash turns them into fine grain.
+  ray's steps grow with the distance from the camera: each is the longer of
+  a thirty-second of the feature size and a thirty-second of its distance,
+  but no longer than a thirty-second of a short path, up to 256 steps, the
+  last of which reaches the end of a longer path. A near cloud is therefore
+  sampled alike however far the path runs on behind it. From inside the slab
+  a grazing ray crosses over 100 km of it, and the far deck beyond the
+  horizon lies below the near clouds' bases. Steps of a fixed share of that
+  path would be several hundred metres long even beside the camera, so the
+  near clouds' silhouettes and faces would change with the clouds behind
+  them. A climate's cloud is opaque within about a hundred metres, and one
+  sample per step would light each pixel from a different depth inside it,
+  which reads as grain. The march therefore works in two levels, after
+  Schneider and Vos's long steps until a sample finds a cloud. A step whose
+  sample, or a neighbour's, lies in a cloud is marched in parts of half a
+  mean free path at the densest of those samples and the previous part's, or
+  at an eighth of full extinction where that is thinner. A ray marches at
+  most 128 parts in all; the last part takes the rest of its step, and any
+  later such step is one part. Parts of a fixed length would spend that
+  budget in the thin edges of the clouds in front, and the clouds behind
+  them would turn grainy again. A step whose three samples lie in clear air
+  adds nothing. The march stops once the transmittance falls below a
+  thousandth. A validation step count or a test field turns these
+  refinements off. The march then takes uniform steps: the validation count,
+  or else 32 or enough that none is longer than an eighth of the feature
+  size, up to 128. Each view ray places its samples at one hashed position
+  within its steps and parts instead of their midpoints. The position is
+  lowbias32 of the direction's bits, so a frame is deterministic. Where
+  steps are still long, they would otherwise cut the map into contour bands;
+  the hash turns them into fine grain.
 - **Limits.** One sample of the weather drives the whole layer, so regional
   weather does not yet vary across the sky. There are no Perlin–Worley shapes
   or erosion detail. The Editor

@@ -32,7 +32,11 @@ static const uint CLOUD_LAYER_AIR_STEPS = LUDUS_CLOUD_LAYER_AIR_STEPS;
 static const float CLOUD_WEATHER_STEPS_PER_FEATURE = LUDUS_CLOUD_WEATHER_STEPS_PER_FEATURE;
 static const uint CLOUD_WEATHER_MAXIMUM_STEPS = LUDUS_CLOUD_WEATHER_MAXIMUM_STEPS;
 static const float CLOUD_WEATHER_PART_OPTICAL_DEPTH = LUDUS_CLOUD_WEATHER_PART_OPTICAL_DEPTH;
-static const uint CLOUD_WEATHER_MAXIMUM_PARTS = LUDUS_CLOUD_WEATHER_MAXIMUM_PARTS;
+static const float CLOUD_WEATHER_FINE_STEPS_PER_FEATURE = LUDUS_CLOUD_WEATHER_FINE_STEPS_PER_FEATURE;
+static const float CLOUD_WEATHER_STEPS_PER_DISTANCE = LUDUS_CLOUD_WEATHER_STEPS_PER_DISTANCE;
+static const uint CLOUD_WEATHER_MAXIMUM_MARCH_STEPS = LUDUS_CLOUD_WEATHER_MAXIMUM_MARCH_STEPS;
+static const float CLOUD_WEATHER_PART_DENSITY_FLOOR = LUDUS_CLOUD_WEATHER_PART_DENSITY_FLOOR;
+static const uint CLOUD_WEATHER_PART_BUDGET = LUDUS_CLOUD_WEATHER_PART_BUDGET;
 static const float CLOUD_WEATHER_MINIMUM_TRANSMITTANCE = LUDUS_CLOUD_WEATHER_MINIMUM_TRANSMITTANCE;
 static const float CLOUD_LAYER_MAXIMUM_PATH_METRES = LUDUS_CLOUD_LAYER_MAXIMUM_PATH_METRES;
 static const float CLOUD_LAYER_METRES_PER_KILOMETRE = LUDUS_ATMOSPHERE_METRES_PER_KILOMETRE;
@@ -396,12 +400,27 @@ bool SolveCloudLayerBelow(float a, float b, float c, out float outFirst, out flo
     return true;
 }
 
-// Clip [inoutNear, inoutFar] to the curved layer between the base and top altitudes, where the altitude along the
-// ray is the quadratic a t^2 + b t + c. The part below the base splits the layer in two along a ray that dips
-// through it; the interval keeps the piece the ray reaches first.
+// The two pieces of a view ray inside a curved layer. A straight ray that dips below the base and rises out of it
+// again, as the planet's surface falls away under it, crosses the slab twice: a camera inside or above the slab
+// leaves it through the base and re-enters it about a couple of hundred kilometres away, where the far deck lies
+// beyond the horizon. A flat layer, and any ray that does not dip through the base, has only the Near piece.
+enum CloudLayerPiece : uint
+{
+    Near,
+    Far,
+};
+// Count of CloudLayerPiece values; a caller composes CloudLayerPiece(CLOUD_LAYER_PIECES - 1 - i) for i in [0, count),
+// back to front.
+static const uint CLOUD_LAYER_PIECES = 2;
+
+// Clip [inoutNear, inoutFar] to one piece of the curved layer between the base and top altitudes, where the altitude
+// along the ray is the quadratic a t^2 + b t + c. The part below the base splits the layer in two along a ray that
+// dips through it: Near keeps the piece the ray reaches first, and Far the one after the dip, empty when there is
+// none.
 void ClipCloudLayerCurvedAltitude(in CloudLayerParameters cloud,
                                   in float3 originLocal,
                                   in float3 directionLocal,
+                                  CloudLayerPiece piece,
                                   inout float inoutNear,
                                   inout float inoutFar)
 {
@@ -420,21 +439,65 @@ void ClipCloudLayerCurvedAltitude(in CloudLayerParameters cloud,
     }
     inoutNear = max(inoutNear, first);
     inoutFar = min(inoutFar, second);
-    if (SolveCloudLayerBelow(a, b, c - cloud.UpWorld.w, first, second) == true)
+    bool isBelowBase = SolveCloudLayerBelow(a, b, c - cloud.UpWorld.w, first, second);
+    bool hasDip = isBelowBase == true && inoutNear < first;
+    if (piece == CloudLayerPiece::Far)
     {
-        if (inoutNear < first)
-        {
-            inoutFar = min(inoutFar, first);
-        }
-        else
+        if (hasDip == true)
         {
             inoutNear = max(inoutNear, second);
         }
+        else
+        {
+            inoutNear = 1;
+            inoutFar = 0;
+        }
+        return;
+    }
+    if (hasDip == true)
+    {
+        inoutFar = min(inoutFar, first);
+    }
+    else if (isBelowBase == true)
+    {
+        inoutNear = max(inoutNear, second);
     }
 }
 
-// The part of [0, maximumMetres] along originLocal + t * directionLocal inside the layer: the footprint's box, and
-// between the base and top altitudes, flat or following the planet (GetCloudLayerCurvature).
+// One piece (CloudLayerPiece) of [0, maximumMetres] along originLocal + t * directionLocal inside the layer: the
+// footprint's box, and between the base and top altitudes, flat or following the planet (GetCloudLayerCurvature).
+bool IntersectCloudLayerPiece(in CloudLayerParameters cloud,
+                              in float3 originLocal,
+                              in float3 directionLocal,
+                              float maximumMetres,
+                              CloudLayerPiece piece,
+                              out float outNear,
+                              out float outFar)
+{
+    float near = 0;
+    float far = maximumMetres;
+    ClipCloudLayerAxis(originLocal.x, directionLocal.x, -cloud.Medium.x, cloud.Medium.x, near, far);
+    if (GetCloudLayerCurvature(cloud) > 0)
+    {
+        ClipCloudLayerCurvedAltitude(cloud, originLocal, directionLocal, piece, near, far);
+    }
+    else if (piece == CloudLayerPiece::Near)
+    {
+        ClipCloudLayerAxis(originLocal.y, directionLocal.y, cloud.UpWorld.w, cloud.AxisZWorld.w, near, far);
+    }
+    else
+    {
+        near = 1;
+        far = 0;
+    }
+    ClipCloudLayerAxis(originLocal.z, directionLocal.z, -cloud.Medium.y, cloud.Medium.y, near, far);
+    outNear = near;
+    outFar = far;
+    return near < far;
+}
+
+// The part of [0, maximumMetres] along originLocal + t * directionLocal inside the layer that the ray reaches first
+// (CloudLayerPiece::Near).
 bool IntersectCloudLayer(in CloudLayerParameters cloud,
                          in float3 originLocal,
                          in float3 directionLocal,
@@ -442,21 +505,13 @@ bool IntersectCloudLayer(in CloudLayerParameters cloud,
                          out float outNear,
                          out float outFar)
 {
-    float near = 0;
-    float far = maximumMetres;
-    ClipCloudLayerAxis(originLocal.x, directionLocal.x, -cloud.Medium.x, cloud.Medium.x, near, far);
-    if (GetCloudLayerCurvature(cloud) > 0)
-    {
-        ClipCloudLayerCurvedAltitude(cloud, originLocal, directionLocal, near, far);
-    }
-    else
-    {
-        ClipCloudLayerAxis(originLocal.y, directionLocal.y, cloud.UpWorld.w, cloud.AxisZWorld.w, near, far);
-    }
-    ClipCloudLayerAxis(originLocal.z, directionLocal.z, -cloud.Medium.y, cloud.Medium.y, near, far);
-    outNear = near;
-    outFar = far;
-    return near < far;
+    return IntersectCloudLayerPiece(cloud,
+                                    originLocal,
+                                    directionLocal,
+                                    maximumMetres,
+                                    CloudLayerPiece::Near,
+                                    outNear,
+                                    outFar);
 }
 
 // Density multiplier: one inside the footprint, falling smoothly to zero over the edge fade at each side.
@@ -1046,38 +1101,112 @@ float SampleCloudLayerStepDensity(in CloudLayerParameters cloud,
     return ComputeCloudLayerFade(cloud, positionLocal) * ComputeCloudWeatherFactor(cloud, positionLocal) * profile;
 }
 
-// Parts of a weather layer's view-march step of stepLength metres that reaches a cloud: enough that none has an
-// optical depth above CLOUD_WEATHER_PART_OPTICAL_DEPTH at the layer's full extinction, up to
-// CLOUD_WEATHER_MAXIMUM_PARTS. A cloud is opaque within a few hundred metres, so one sample per step of a long path
-// would light each pixel from a hashed depth anywhere in the step and leave grain.
-uint GetCloudLayerStepPartCount(in CloudLayerParameters cloud, float stepLength)
+// Length of a weather layer's view-march step that starts distanceMetres from the camera, on a piece that ends at
+// exitMetres after pathMetres: the longer of the map's feature size over CLOUD_WEATHER_FINE_STEPS_PER_FEATURE and the
+// distance over CLOUD_WEATHER_STEPS_PER_DISTANCE, so a step depends on where it is and not on how far the path runs on
+// behind it, but no longer than the path over CLOUD_LAYER_STEPS, so a short path keeps the homogeneous layer's
+// resolution. The last step, and a step that would pass exitMetres, ends there.
+float GetCloudWeatherStepLength(in CloudLayerParameters cloud,
+                                float distanceMetres,
+                                float exitMetres,
+                                float pathMetres,
+                                bool isLast)
 {
-    float parts = ceil(stepLength * cloud.Medium.z / CLOUD_WEATHER_PART_OPTICAL_DEPTH);
-    return isfinite(parts) == true ? uint(clamp(parts, 1, float(CLOUD_WEATHER_MAXIMUM_PARTS))) : 1;
+    float remainingMetres = exitMetres - distanceMetres;
+    float length = min(max(1 / (cloud.Phase.w * CLOUD_WEATHER_FINE_STEPS_PER_FEATURE),
+                           distanceMetres / CLOUD_WEATHER_STEPS_PER_DISTANCE),
+                       pathMetres / float(CLOUD_LAYER_STEPS));
+    return isLast == true || isfinite(length) == false || length <= 0 ? remainingMetres : min(length, remainingMetres);
 }
 
-// Integrate the slab along a camera ray. height is the camera's altitude in kilometres and the cosines are measured
-// at the camera against its radial up; maximumMetres clips the ray at the first opaque surface or ground. The
-// clipped interval uses uniform steps, as many as GetCloudLayerViewStepCount selects. A test field's plane splits the
-// step it crosses into two homogeneous parts, so a piecewise-constant field is integrated exactly along the view.
-// Skipping preserves these step locations.
-// A weather layer without a validation step count marches in two levels: a step whose sample, or a neighbour's, is in
-// a cloud is split into GetCloudLayerStepPartCount parts, and a step whose three samples are all in clear air adds
-// nothing. The march stops once the transmittance falls below CLOUD_WEATHER_MINIMUM_TRANSMITTANCE.
-// Thanks to Andrew Schneider and Nathan Vos (cited above), whose ray march takes long steps until a sample finds a
-// cloud and shorter ones inside it; Ludus decides per step from its own and its neighbours' samples.
-CloudLayerSegment IntegrateCloudLayer(Texture2D<float4> transmittanceTable,
-                                      Texture2D<float4> skyTable,
-                                      in CloudLayerParameters cloud,
-                                      in float3 directionWorld,
-                                      in float3 upWorld,
-                                      in float3 sunWorld,
-                                      in float3 solarIlluminance,
-                                      float height,
-                                      float zenithCosine,
-                                      float solarZenithCosine,
-                                      float maximumMetres)
+// March a weather layer's piece [entryMetres, exitMetres] in two levels into inoutSegment. Steps grow with the distance
+// (GetCloudWeatherStepLength). A step whose three samples (its own and its neighbours') are in clear air adds nothing;
+// one that reaches a cloud is marched in parts of CLOUD_WEATHER_PART_OPTICAL_DEPTH at the densest of those samples and
+// the previous part's (from its transmittance), or at CLOUD_WEATHER_PART_DENSITY_FLOOR where that is thinner. A cloud
+// is opaque within a few tens of metres, and one sample per long step would light each pixel from a hashed depth in it
+// and leave grain; parts of a fixed length would spend the ray's parts in the thin edges of the clouds in front. The
+// ray marches at most CLOUD_WEATHER_PART_BUDGET parts; the last takes the rest of its step, and a later step that
+// reaches a cloud is one part. The march stops once the transmittance falls below CLOUD_WEATHER_MINIMUM_TRANSMITTANCE.
+void MarchCloudWeatherPiece(Texture2D<float4> transmittanceTable,
+                            in CloudLayerParameters cloud,
+                            in CloudLayerRay ray,
+                            float entryMetres,
+                            float exitMetres,
+                            inout CloudLayerSegment inoutSegment)
 {
+    uint partBudget = CLOUD_WEATHER_PART_BUDGET;
+    float startMetres = entryMetres;
+    float pathMetres = exitMetres - entryMetres;
+    float stepLength = GetCloudWeatherStepLength(cloud, startMetres, exitMetres, pathMetres, false);
+    float previousDensity = 0;
+    float density = SampleCloudLayerStepDensity(cloud, ray, startMetres, stepLength);
+    for (uint step = 0; step < CLOUD_WEATHER_MAXIMUM_MARCH_STEPS && startMetres < exitMetres; ++step)
+    {
+        float endMetres = startMetres + stepLength;
+        float nextLength = 0;
+        float nextDensity = 0;
+        if (endMetres < exitMetres)
+        {
+            nextLength = GetCloudWeatherStepLength(cloud,
+                                                   endMetres,
+                                                   exitMetres,
+                                                   pathMetres,
+                                                   step + 2 == CLOUD_WEATHER_MAXIMUM_MARCH_STEPS);
+            nextDensity = SampleCloudLayerStepDensity(cloud, ray, endMetres, nextLength);
+        }
+        float densityBound = max(previousDensity, max(density, nextDensity));
+        float densityEstimate = densityBound;
+        float partStartMetres = startMetres;
+        while (densityBound > 0 && partStartMetres < endMetres)
+        {
+            float partLength = CLOUD_WEATHER_PART_OPTICAL_DEPTH /
+                               (cloud.Medium.z * max(densityEstimate, CLOUD_WEATHER_PART_DENSITY_FLOOR));
+            float partEndMetres = partBudget <= 1 || isfinite(partLength) == false
+                                      ? endMetres
+                                      : min(partStartMetres + partLength, endMetres);
+            float transmittanceBefore = inoutSegment.Transmittance;
+            AccumulateCloudLayerPart(transmittanceTable, cloud, ray, partStartMetres, partEndMetres, inoutSegment);
+            if (inoutSegment.Transmittance < CLOUD_WEATHER_MINIMUM_TRANSMITTANCE)
+            {
+                return;
+            }
+            float partDensity = -log(inoutSegment.Transmittance / transmittanceBefore) /
+                                (cloud.Medium.z * (partEndMetres - partStartMetres));
+            densityEstimate = isfinite(partDensity) == true ? max(densityBound, partDensity) : densityBound;
+            partBudget -= partBudget > 0 ? 1 : 0;
+            partStartMetres = partEndMetres;
+        }
+        previousDensity = density;
+        density = nextDensity;
+        startMetres = endMetres;
+        stepLength = nextLength;
+    }
+}
+
+// Integrate one piece of the slab along a camera ray, pieceIndex holding a CloudLayerPiece. A caller composes the
+// CLOUD_LAYER_PIECES pieces back to front, each with the air in front of its own entry, so the far deck beyond a dip
+// below the base does not vanish when the camera rises through the base height. height is the camera's altitude in
+// kilometres and the cosines are measured at the camera against its radial up; maximumMetres clips the ray at the first
+// opaque surface or ground. A weather layer without a validation step count or test field marches in two levels
+// (MarchCloudWeatherPiece). Otherwise the clipped interval uses uniform steps, as many as GetCloudLayerViewStepCount
+// selects; a test field's plane splits the step it crosses into two homogeneous parts, so a piecewise-constant field is
+// integrated exactly along the view, and skipping preserves these step locations. Thanks to Andrew Schneider and Nathan
+// Vos (cited above), whose ray march takes long steps until a sample finds a cloud and shorter ones inside it; Ludus
+// decides per step from its own and its neighbours' samples.
+CloudLayerSegment IntegrateCloudLayerPiece(Texture2D<float4> transmittanceTable,
+                                           Texture2D<float4> skyTable,
+                                           in CloudLayerParameters cloud,
+                                           in float3 directionWorld,
+                                           in float3 upWorld,
+                                           in float3 sunWorld,
+                                           in float3 solarIlluminance,
+                                           float height,
+                                           float zenithCosine,
+                                           float solarZenithCosine,
+                                           float maximumMetres,
+                                           uint pieceIndex)
+{
+    CloudLayerPiece piece = CloudLayerPiece(pieceIndex);
     CloudLayerSegment segment;
     segment.Radiance = 0;
     segment.Transmittance = 1;
@@ -1087,9 +1216,13 @@ CloudLayerSegment IntegrateCloudLayer(Texture2D<float4> transmittanceTable,
     ray.RayLocal = ToCloudLayerLocal(cloud, directionWorld);
     float entryMetres;
     float exitMetres;
-    if (cloud.AxisXWorld.w <= 0 ||
-        IntersectCloudLayer(cloud, cloud.CameraLocal.xyz, ray.RayLocal, maximumMetres, entryMetres, exitMetres) ==
-            false)
+    if (cloud.AxisXWorld.w <= 0 || IntersectCloudLayerPiece(cloud,
+                                                            cloud.CameraLocal.xyz,
+                                                            ray.RayLocal,
+                                                            maximumMetres,
+                                                            piece,
+                                                            entryMetres,
+                                                            exitMetres) == false)
     {
         return segment;
     }
@@ -1148,51 +1281,54 @@ CloudLayerSegment IntegrateCloudLayer(Texture2D<float4> transmittanceTable,
                                 beginStep,
                                 endStep);
     }
-    bool isTwoLevel = HasCloudLayerWeather(cloud) == true && HasCloudLayerTestField(cloud) == false &&
-                      cloud.Validation.x <= 0 && stepLength > 0;
-    uint partCount = isTwoLevel == true ? GetCloudLayerStepPartCount(cloud, stepLength) : 1;
-    float previousDensity = 0;
-    float density = 0;
-    if (isTwoLevel == true && beginStep < endStep)
+    if (HasCloudLayerWeather(cloud) == true && HasCloudLayerTestField(cloud) == false && cloud.Validation.x <= 0)
     {
-        density = SampleCloudLayerStepDensity(cloud, ray, entryMetres + float(beginStep) * stepLength, stepLength);
+        MarchCloudWeatherPiece(transmittanceTable, cloud, ray, entryMetres, exitMetres, segment);
     }
-    for (uint step = beginStep; step < endStep; ++step)
+    else
     {
-        float startMetres = entryMetres + float(step) * stepLength;
-        float endMetres = step + 1 == stepCount ? exitMetres : startMetres + stepLength;
-        if (isTwoLevel == true)
+        for (uint step = beginStep; step < endStep; ++step)
         {
-            float nextDensity = step + 1 < endStep ? SampleCloudLayerStepDensity(cloud, ray, endMetres, stepLength) : 0;
-            bool isClear = previousDensity == 0 && density == 0 && nextDensity == 0;
-            previousDensity = density;
-            density = nextDensity;
-            if (isClear == true)
-            {
-                continue;
-            }
-            float partLength = (endMetres - startMetres) / float(partCount);
-            for (uint part = 0; part < partCount; ++part)
-            {
-                float partStartMetres = startMetres + float(part) * partLength;
-                float partEndMetres = part + 1 == partCount ? endMetres : partStartMetres + partLength;
-                AccumulateCloudLayerPart(transmittanceTable, cloud, ray, partStartMetres, partEndMetres, segment);
-            }
-            if (segment.Transmittance < CLOUD_WEATHER_MINIMUM_TRANSMITTANCE)
-            {
-                break;
-            }
-            continue;
+            float startMetres = entryMetres + float(step) * stepLength;
+            float endMetres = step + 1 == stepCount ? exitMetres : startMetres + stepLength;
+            float middleMetres = clamp(splitMetres, startMetres, endMetres);
+            AccumulateCloudLayerPart(transmittanceTable, cloud, ray, startMetres, middleMetres, segment);
+            AccumulateCloudLayerPart(transmittanceTable, cloud, ray, middleMetres, endMetres, segment);
         }
-        float middleMetres = clamp(splitMetres, startMetres, endMetres);
-        AccumulateCloudLayerPart(transmittanceTable, cloud, ray, startMetres, middleMetres, segment);
-        AccumulateCloudLayerPart(transmittanceTable, cloud, ray, middleMetres, endMetres, segment);
     }
     if (segment.Transmittance == 1 && all(segment.Radiance == 0))
     {
         segment.ExitMetres = segment.EntryMetres;
     }
     return segment;
+}
+
+// The cloud layer along a camera ray up to maximumMetres, in the piece the ray reaches first
+// (IntegrateCloudLayerPiece).
+CloudLayerSegment IntegrateCloudLayer(Texture2D<float4> transmittanceTable,
+                                      Texture2D<float4> skyTable,
+                                      in CloudLayerParameters cloud,
+                                      in float3 directionWorld,
+                                      in float3 upWorld,
+                                      in float3 sunWorld,
+                                      in float3 solarIlluminance,
+                                      float height,
+                                      float zenithCosine,
+                                      float solarZenithCosine,
+                                      float maximumMetres)
+{
+    return IntegrateCloudLayerPiece(transmittanceTable,
+                                    skyTable,
+                                    cloud,
+                                    directionWorld,
+                                    upWorld,
+                                    sunWorld,
+                                    solarIlluminance,
+                                    height,
+                                    zenithCosine,
+                                    solarZenithCosine,
+                                    maximumMetres,
+                                    uint(CloudLayerPiece::Near));
 }
 
 // The clear-sky segment of the whole ray (clearRadiance) contains the air in front of the cloud's entry

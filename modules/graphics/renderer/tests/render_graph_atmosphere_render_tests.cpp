@@ -2258,11 +2258,11 @@ TEST_CASE("A weather layer's view march resolves clouds without grain on long gr
     constexpr uint32 MAXIMUM_STEPS = renderer::CloudLayerValidation::MAXIMUM_VIEW_STEPS;
 
     // A horizontal view from 10 m below the base: the curved layer's base meets the central rows' rays about 11 km
-    // out and its top about 80 km out, a path of about 69 km. That path takes the most steps, 128 of about 540 m,
-    // each over five mean free paths, so one sample per step would light each pixel from a hashed depth in the
+    // out and its top about 80 km out, a path of about 69 km. The uniform 128-step march takes steps of about 540 m
+    // there, each over five mean free paths, so one sample per step lights each pixel from a hashed depth in the
     // step. The Sun low behind the camera makes that lighting fall with depth into a cloud. The default march splits
-    // the steps that reach a cloud, so its neighbouring pixels differ by less than half as much as the uniform
-    // 128-step march's, and it differs from the 32-step one.
+    // the steps that reach a cloud into parts of half a mean free path, so its neighbouring pixels differ by less than
+    // half as much as the uniform 128-step march's, and it differs from the 32-step one.
     constexpr float32 BELOW_BASE_METRES = 10;
     constexpr float32 SUN_BEHIND = -0.8F;
     constexpr float32 SUN_UP = 0.6F;
@@ -2317,6 +2317,100 @@ TEST_CASE("A weather layer's view march resolves clouds without grain on long gr
     camera.CameraPosition = {0, CLOUD_BASE_METRES + CLOUD_THICKNESS_METRES + ABOVE_TOP_METRES, 0};
     SetCloudCamera(camera, {0, -1, 0}, {0, 0, -1});
     CHECK(draw(makeWeather(DEFAULT_STEPS)) == draw(makeWeather(BASE_STEPS)));
+}
+
+TEST_CASE("A curved layer keeps its far deck when the camera rises through the base",
+          "[render-graph][atmosphere][cloud-layer][gpu]")
+{
+    GraphGpuFixture fixture;
+    const core::UniquePtr<renderer::RenderGraphPackage> package =
+        LoadPackage({LUDUS_RG3_CLUSTERED_DEFAULT_DIRECTORY, "rg2_clustered_Default.lurgrt"});
+    const renderer::RenderGraphPrograms programs =
+        package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+    REQUIRE(PollAtmosphereGraph(
+                fixture,
+                fixture.Graph.Initialize(fixture.Device, package->GetPlan(), programs, nullptr, WIDTH, HEIGHT)) ==
+            rhi::RasterStatus::Ready);
+    renderer::ViewDescription& camera = fixture.Cameras[0];
+    camera.Atmosphere.IsEnabled = true;
+    camera.Atmosphere.ShouldLightScene = false;
+    camera.Atmosphere.DirectionToSunWorld = {0, 1, 0};
+    constexpr float32 SOLAR_ILLUMINANCE = 8;
+    camera.Atmosphere.SolarIlluminance = {SOLAR_ILLUMINANCE, SOLAR_ILLUMINANCE, SOLAR_ILLUMINANCE};
+    const renderer::SceneShaderInputs inputs;
+    uint64 revision = 0;
+    const auto draw = [&](const renderer::CloudLayerDescription& clouds) {
+        camera.Atmosphere.Clouds = clouds;
+        renderer::RenderGraphReport report;
+        REQUIRE(PollAtmosphereGraph(fixture,
+                                    fixture.Graph.Update({},
+                                                         {},
+                                                         {&camera, 1},
+                                                         ++revision,
+                                                         renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                                         report,
+                                                         &inputs)) == rhi::RasterStatus::Ready);
+        ReadAtmosphereFrame(fixture);
+        return fixture.Pixels;
+    };
+    // A fully covered curved deck, homogeneous like the layer without weather, wide enough for a ray that dips 10 mrad
+    // below the horizontal from the base height to re-enter its base about 127 km out.
+    constexpr float32 EXTINCTION_PER_METRE = 0.002F;
+    constexpr float32 FOOTPRINT_METRES = 400000;
+    constexpr float32 FEATURE_METRES = 3000;
+    constexpr float32 FULL_COVERAGE = 1;
+    renderer::CloudLayerDescription clouds = MakeCloudLayer(EXTINCTION_PER_METRE);
+    clouds.SizeXMetres = FOOTPRINT_METRES;
+    clouds.SizeZMetres = FOOTPRINT_METRES;
+    clouds.Weather =
+    {
+        .IsEnabled = true,
+        .Coverage = FULL_COVERAGE,
+        .FeatureSizeMetres = FEATURE_METRES,
+    };
+
+    // From 5 cm above the base a dipping ray leaves the slab within about 5 m, passes under it and re-enters the far
+    // deck; from 5 cm below the base it meets only the far deck. Both views must show that deck, so the frames agree
+    // to within the thin near piece's few per cent, and the centre pixel is cloud, not clear sky.
+    constexpr float32 BASE_OFFSET_METRES = 0.05F;
+    constexpr float32 DIP_RADIANS = 0.01F;
+    const auto drawFrom = [&](float32 heightMetres, const renderer::CloudLayerDescription& layer) {
+        camera.CameraPosition = {0, heightMetres, 0};
+        SetCloudCamera(camera, {1, -DIP_RADIANS, 0}, {0, 1, 0});
+        return draw(layer);
+    };
+    const StaticArray<uint8, PIXEL_BYTES> clear = drawFrom(CLOUD_BASE_METRES - BASE_OFFSET_METRES, {});
+    const StaticArray<uint8, PIXEL_BYTES> below = drawFrom(CLOUD_BASE_METRES - BASE_OFFSET_METRES, clouds);
+    const StaticArray<uint8, PIXEL_BYTES> above = drawFrom(CLOUD_BASE_METRES + BASE_OFFSET_METRES, clouds);
+    constexpr usize RGB_CHANNELS = 3;
+    constexpr int32 CHANNEL_TOLERANCE = 4;
+    const auto getDifference = [](uint8 left, uint8 right) {
+        return left > right ? static_cast<int32>(left - right) : static_cast<int32>(right - left);
+    };
+    int32 largestDifference = 0;
+    for (usize row = 0; row < HEIGHT; ++row)
+    {
+        for (usize column = 0; column < WIDTH; ++column)
+        {
+            for (usize channel = 0; channel < RGB_CHANNELS; ++channel)
+            {
+                const usize index = GetPixel(column, row) + channel;
+                const int32 difference = getDifference(below[index], above[index]);
+                largestDifference = difference > largestDifference ? difference : largestDifference;
+            }
+        }
+    }
+    CAPTURE(largestDifference);
+    CHECK(largestDifference <= CHANNEL_TOLERANCE);
+    const usize centre = GetPixel(WIDTH / 2, HEIGHT / 2);
+    int32 deckDifference = 0;
+    for (usize channel = 0; channel < RGB_CHANNELS; ++channel)
+    {
+        const int32 difference = getDifference(above[centre + channel], clear[centre + channel]);
+        deckDifference = difference > deckDifference ? difference : deckDifference;
+    }
+    CAPTURE(deckDifference);
+    CHECK(deckDifference > CHANNEL_TOLERANCE);
 }
 
 namespace
@@ -2382,6 +2476,92 @@ float64 ComputeCloudWeatherShadowReference(const renderer::CloudLayerDescription
     return std::exp(-extinction * factor * step);
 }
 } // namespace
+
+TEST_CASE("A weather layer's near clouds render alike however far the layer runs on behind them",
+          "[render-graph][atmosphere][cloud-layer][gpu]")
+{
+    GraphGpuFixture fixture;
+    const core::UniquePtr<renderer::RenderGraphPackage> package =
+        LoadPackage({LUDUS_RG3_CLUSTERED_DEFAULT_DIRECTORY, "rg2_clustered_Default.lurgrt"});
+    const renderer::RenderGraphPrograms programs =
+        package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+    REQUIRE(PollAtmosphereGraph(
+                fixture,
+                fixture.Graph.Initialize(fixture.Device, package->GetPlan(), programs, nullptr, WIDTH, HEIGHT)) ==
+            rhi::RasterStatus::Ready);
+    renderer::ViewDescription& camera = fixture.Cameras[0];
+    camera.Atmosphere.IsEnabled = true;
+    camera.Atmosphere.ShouldLightScene = false;
+    constexpr float32 SUN_BEHIND = -0.8F;
+    constexpr float32 SUN_UP = 0.6F;
+    camera.Atmosphere.DirectionToSunWorld = {SUN_BEHIND, SUN_UP, 0};
+    constexpr float32 SOLAR_ILLUMINANCE = 8;
+    camera.Atmosphere.SolarIlluminance = {SOLAR_ILLUMINANCE, SOLAR_ILLUMINANCE, SOLAR_ILLUMINANCE};
+    const renderer::SceneShaderInputs inputs;
+    uint64 revision = 0;
+    const auto draw = [&](const renderer::CloudLayerDescription& clouds) {
+        camera.Atmosphere.Clouds = clouds;
+        renderer::RenderGraphReport report;
+        REQUIRE(PollAtmosphereGraph(fixture,
+                                    fixture.Graph.Update({},
+                                                         {},
+                                                         {&camera, 1},
+                                                         ++revision,
+                                                         renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                                         report,
+                                                         &inputs)) == rhi::RasterStatus::Ready);
+        ReadAtmosphereFrame(fixture);
+        return fixture.Pixels;
+    };
+    // A fully covered 2 km deck as dense as a climate's (about 0.045 per metre, opaque within about 150 m), seen
+    // horizontally from its middle. The long layer's path runs about 113 km to its top; the short one's ends at its
+    // side 20 km out. Both views are opaque within the first few hundred metres, so they show the same near cloud.
+    // A march whose steps followed the path's length would take 128 steps of about 880 m on the long path and light
+    // each pixel from a hashed depth in parts of several mean free paths; steps that follow the distance from the
+    // camera are the same on both paths.
+    constexpr float32 EXTINCTION_PER_METRE = 0.045F;
+    constexpr float32 THICKNESS_METRES = 2000;
+    constexpr float32 LONG_SIZE_METRES = 400000;
+    constexpr float32 SHORT_SIZE_METRES = 40000;
+    constexpr float32 FEATURE_METRES = 3000;
+    constexpr float32 FULL_COVERAGE = 1;
+    const auto makeWeather = [&](float32 sizeXMetres) {
+        renderer::CloudLayerDescription clouds = MakeCloudLayer(EXTINCTION_PER_METRE);
+        clouds.ThicknessMetres = THICKNESS_METRES;
+        clouds.SizeXMetres = sizeXMetres;
+        clouds.SizeZMetres = LONG_SIZE_METRES;
+        clouds.Weather =
+        {
+            .IsEnabled = true,
+            .Coverage = FULL_COVERAGE,
+            .FeatureSizeMetres = FEATURE_METRES,
+        };
+        return clouds;
+    };
+    camera.CameraPosition = {0, CLOUD_BASE_METRES + THICKNESS_METRES / 2, 0};
+    SetCloudCamera(camera, {1, 0, 0}, {0, 1, 0});
+    const StaticArray<uint8, PIXEL_BYTES> clear = draw({});
+    const StaticArray<uint8, PIXEL_BYTES> longPath = draw(makeWeather(LONG_SIZE_METRES));
+    const StaticArray<uint8, PIXEL_BYTES> shortPath = draw(makeWeather(SHORT_SIZE_METRES));
+    constexpr usize RGB_CHANNELS = 3;
+    usize cloudyCount = 0;
+    usize differenceCount = 0;
+    for (usize row = 0; row < HEIGHT; ++row)
+    {
+        for (usize column = 0; column < WIDTH; ++column)
+        {
+            for (usize channel = 0; channel < RGB_CHANNELS; ++channel)
+            {
+                const usize index = GetPixel(column, row) + channel;
+                cloudyCount += longPath[index] != clear[index] ? 1 : 0;
+                differenceCount += longPath[index] != shortPath[index] ? 1 : 0;
+            }
+        }
+    }
+    CAPTURE(cloudyCount, differenceCount);
+    CHECK(cloudyCount > 0);
+    CHECK(differenceCount == 0);
+}
 
 TEST_CASE("Cloud layer shadows the linked Sun by the transmittance of independently marched light rays",
           "[render-graph][atmosphere][cloud-layer][cloud-shadow][gpu]")
