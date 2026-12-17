@@ -35,6 +35,7 @@ from . import render_graph_compute as compute
 from . import render_graph_forward as forward
 from . import render_graph_language as language
 from . import render_graph_buffers as buffers
+from . import render_graph_query_slots as query_slots
 
 VERSION = 1
 # DXIL (Direct3D 12) stages compile only on a Windows host with the pinned DXC (--dxc-path).
@@ -196,6 +197,10 @@ class Snapshot:
         self.named_resource_programs = {}
         self.pending_resource_programs = {}
         self.executable_language_programs = {}
+        # Query provider bindings (render_graph_query_slots): records, generated module resources and reports.
+        self.query_bindings = []
+        self.query_resources = {}
+        self.query_reports = {}
         self.total = 0
 
     def path(self, relative):
@@ -317,7 +322,8 @@ class Snapshot:
 
 
 def validate_manifest(value, *, check_ray_targets=True):
-    keys(value, ('version', 'id', 'profiles', 'schemas', 'programs', 'techniques', 'budgets'), 'build manifest', ('settings',))
+    keys(value, ('version', 'id', 'profiles', 'schemas', 'programs', 'techniques', 'budgets'), 'build manifest',
+         ('settings', query_slots.FIELD))
     from . import render_graph_settings
     render_graph_settings.validate(value.get('settings', []), sys.modules[__name__])
     require(type(value['version']) is int and value['version'] == VERSION, 'Schema', 'manifest', 'version 1 required')
@@ -326,6 +332,7 @@ def validate_manifest(value, *, check_ray_targets=True):
     for target in value['profiles']:
         enum(target, TARGETS, 'profile')
     require(value['profiles'] and len(set(value['profiles'])) == len(value['profiles']), 'Schema', 'profiles', 'nonempty unique targets required')
+    query_slots.validate(value, sys.modules[__name__])
     # Manifests written before the derived counts accepted their own budgets; those
     # legacy values are validated for type and otherwise ignored.
     keys(value['budgets'], AUTHORED_BUDGETS, 'budgets', DERIVED_BUDGETS + OPTIONAL_BUDGETS)
@@ -1271,6 +1278,9 @@ def capture_graph_shader_inputs(manifest, *, helper, root=None, compiler=None, c
         require(snapshot.load(label) == data, 'Stale', label, 'graph changed while capturing sources')
     plans = [graph.compile_graph(graph_path, root=snapshot.root, configuration=c['id'])
              for c in library.assets[graph_path]['configurations']]
+    # Provider passes become Custom traversals of generated, lowered entries before any variant is formed.
+    snapshot.query_bindings = query_slots.resolve(plans, value, snapshot, Path(helper).resolve(), sys.modules[__name__],
+                                                  luslc=luslc, style=lusl_style)
     declared = buffers.declared_word_ports(library.assets.values())
     snapshot.declared_word_ports = declared
     for identity, fields in declared.items():
@@ -1384,6 +1394,7 @@ def prepare_sources(manifest, helper, *, root=None, ray_path_capture=False, capt
         specialization_budget=value['budgets'].get('specializations'), schemas=schemas, bounds_checks=bounds_checks,
         techniques=techniques, settings=value.get('settings', []))
     snapshot.language_tool = program_language_tool or payload_language_tool or snapshot.language_tool
+    query_slots.check_specialization_total(snapshot, value['budgets'].get('specializations'), sys.modules[__name__])
     visibility_helper = helper / 'visibility_buffer.slang'
     if visibility_helper.is_file():
         snapshot.capture('_ludus_visibility.slang', read(visibility_helper, MAX_HELPER_FILE), external=visibility_helper)
@@ -1941,6 +1952,9 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
             # LUSL specializations and groupshared clears, recomputed by every build.
             if snapshot.language_reports:
                 report['lusl'] = snapshot.language_reports
+            # Resolved query slot bindings, their generated entries and the passes that use them.
+            if snapshot.query_bindings:
+                report['query_bindings'] = snapshot.query_bindings
             atomic(output / 'build-report.json', encoded(report))
             # The activation pointer is the sole last write. Failure to write
             # diagnostics cannot publish a partially successful build.

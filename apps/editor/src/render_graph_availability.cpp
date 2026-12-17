@@ -8,6 +8,8 @@
 #include <QSet>
 #include <QStringList>
 
+#include <utility>
+
 namespace ludus::editor
 {
 using namespace foundation;
@@ -18,6 +20,7 @@ constexpr int32 MAX_NESTED_DEPTH = 64;
 /// Nested node IDs named in a Subgraph explanation; the rest are counted.
 constexpr qsizetype MAX_NAMED_NESTED_NODES = 3;
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): graph file, then configuration ID
 QJsonObject FindConfiguration(const RenderGraphDocument& document, const QString& file, const QString& identity)
 {
     QJsonObject graph;
@@ -440,8 +443,10 @@ bool MakeComputeBvhRayNode(const QJsonObject& node, QJsonObject& outNode)
     invocation.insert(QStringLiteral("type"), QStringLiteral("Compute"));
     invocation.insert(QStringLiteral("traversal"), QStringLiteral("ComputeBvh"));
     invocation.remove(QStringLiteral("traversal_source"));
+    invocation.remove(QStringLiteral("query_slot"));
+    invocation.remove(QStringLiteral("query_provider"));
     candidate.insert(QStringLiteral("invocation"), invocation);
-    outNode = candidate;
+    outNode = std::move(candidate);
     return true;
 }
 } // namespace ludus::editor

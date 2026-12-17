@@ -112,6 +112,16 @@ and [LUSL constraints](../modules/tooling/shader-language.md#concepts-and-specia
 The package supplies concrete types. The compiler can emit calls for several
 providers in one wrapper. LUSL interface values do not need runtime dispatch.
 
+**Delivered first profile.** [Triangle query providers](../development/render-graph-authoring.md#bind-triangle-query-providers)
+([#3683](https://github.com/The-Ludus-Project/Ludus/issues/3683)) implement
+steps 1–5 below for one exclusive `SceneTraversal` slot over packed World
+triangles. A finite explicit tuple, or the slot default, binds one provider and
+its `Component` dependencies. The build generates and lowers one concrete LUSL
+entry per binding and checks conformance, role, stage, profiles, declared
+resources against reflected engine calls, and the specialization budget. The
+pass cooks as a `Custom` traversal, so the runtime format is unchanged. Collections with
+reducers, non-triangle hits and other stages remain proposed.
+
 Here is a proposed slot binding for the worked example. The names are local
 to the package. This is design notation, **not accepted JSON**.
 
