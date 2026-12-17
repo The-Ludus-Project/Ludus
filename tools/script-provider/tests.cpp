@@ -165,6 +165,55 @@ TEST_CASE("S4 native and Luau share copied state and ordered checked commands")
     REQUIRE(provider.Close() == Status::Completed);
     CHECK(provider.LiveBytes() == 0);
 }
+TEST_CASE("S7 peak live bytes cover an invocation and restart at the current live bytes")
+{
+    const Array<uint8> bytes = Package();
+    LuauProvider provider;
+    CHECK(provider.PeakLiveBytes() == 0);
+    provider.ResetPeakLiveBytes();
+    CHECK(provider.PeakLiveBytes() == 0);
+    REQUIRE(provider.Load(ludus::sample::SCHEMA, bytes) == Status::Completed);
+    CHECK(provider.PeakLiveBytes() >= provider.LiveBytes());
+    provider.ResetPeakLiveBytes();
+    const usize before = provider.LiveBytes();
+    CHECK(provider.PeakLiveBytes() == before);
+    Outcome outcome;
+    Diagnostic diagnostic;
+    REQUIRE(provider.Invoke(Input(), {nullptr, Alive}, outcome, diagnostic) == Status::Completed);
+    CHECK(provider.PeakLiveBytes() >= before);
+    CHECK(provider.PeakLiveBytes() >= provider.LiveBytes());
+    provider.ResetPeakLiveBytes();
+    CHECK(provider.PeakLiveBytes() == provider.LiveBytes());
+    REQUIRE(provider.Close() == Status::Completed);
+    CHECK(provider.LiveBytes() == 0);
+    CHECK(provider.PeakLiveBytes() == 0);
+}
+TEST_CASE("S7 collector pauses count completed steps and restart on reset")
+{
+    const Array<uint8> bytes = Package();
+    LuauProvider provider;
+    CHECK(provider.GetCollectorPauses().Steps == 0);
+    REQUIRE(provider.Load(ludus::sample::SCHEMA, bytes) == Status::Completed);
+    provider.ResetCollectorPauses();
+    CHECK(provider.GetCollectorPauses().Steps == 0);
+    CHECK(provider.GetCollectorPauses().TotalNanoseconds == 0);
+    // Every invocation builds its argument tables in the VM; their garbage drives incremental steps.
+    constexpr uint32 INVOCATIONS = 4096;
+    for (uint32 i = 0; i < INVOCATIONS; ++i)
+    {
+        Outcome outcome;
+        Diagnostic diagnostic;
+        REQUIRE(provider.Invoke(Input(), {nullptr, Alive}, outcome, diagnostic) == Status::Completed);
+    }
+    const CollectorPauses pauses = provider.GetCollectorPauses();
+    CHECK(pauses.Steps != 0);
+    CHECK(pauses.MaxStepNanoseconds <= pauses.TotalNanoseconds);
+    provider.ResetCollectorPauses();
+    CHECK(provider.GetCollectorPauses().Steps == 0);
+    CHECK(provider.GetCollectorPauses().MaxStepNanoseconds == 0);
+    REQUIRE(provider.Close() == Status::Completed);
+    CHECK(provider.GetCollectorPauses().Steps == 0);
+}
 TEST_CASE("S4 rejected candidates retain active VM and immutable caller records")
 {
     auto bytes = Package();

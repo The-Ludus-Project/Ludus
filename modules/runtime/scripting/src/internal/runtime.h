@@ -71,6 +71,12 @@ struct CallContext
     uint32 Operation = 0;
     uint32 NativeStatus = 0;
     void* DebugOwner = nullptr;
+    // Collector step accounting; Luau interrupts once before and once after each step.
+    bool IsInCollectorStep = false;
+    float64 CollectorStepStart = 0;
+    uint64 CollectorSteps = 0;
+    uint64 CollectorNanoseconds = 0;
+    uint64 CollectorMaxStepNanoseconds = 0;
 };
 using Setup = int32 (*)(lua_State*) noexcept;
 [[nodiscard]] CallContext& GetCallContext(lua_State* state) noexcept;
@@ -131,6 +137,23 @@ public:
     void SetSafepointLimit(uint32 count) noexcept
     {
         mContext.SafepointLimit = count;
+    }
+    // Starts a new high-water interval at the current live bytes.
+    void ResetPeak() noexcept
+    {
+        mMemory.Peak = mMemory.Live;
+    }
+    // Collector steps since the VM loaded or since ResetCollector.
+    [[nodiscard]] const CallContext& GetCollector() const noexcept
+    {
+        return mContext;
+    }
+    // Starts a new collector interval; a step in progress keeps its start time.
+    void ResetCollector() noexcept
+    {
+        mContext.CollectorSteps = 0;
+        mContext.CollectorNanoseconds = 0;
+        mContext.CollectorMaxStepNanoseconds = 0;
     }
 
 private:

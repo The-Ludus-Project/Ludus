@@ -549,7 +549,19 @@ slice). Climate authoring is in
   dew-point depression above the origin, with the Magnus dew point. It is
   clamped to [0, 8 km], so saturated air puts the base at the origin's height.
   Thickness grows linearly with cloud type, from 800 m for stratiform to 2400 m
-  for cumuliform. Coverage, type and the density multiplier pass through. The
+  for cumuliform. So does the liquid water content, from 0.25 g/m³ to
+  0.5 g/m³. With 10 µm droplets, Graeme L. Stephens's
+  [optical depth of water cloud](https://doi.org/10.1175/1520-0469(1978)035%3C2123:RPIEWC%3E2.0.CO;2),
+  `τ = 3 LWP / (2 ρ_w r_e)` (Journal of the Atmospheric Sciences 35, 1978),
+  gives an extinction of 0.0375 m⁻¹ to 0.075 m⁻¹ at unit density
+  (`ComputeCloudExtinctionPerMetre`). The droplet radius and water contents
+  are representative values, not a survey. A full stratiform deck then has an
+  optical depth of 30. Its direct transmittance, about 10⁻¹³, hides the Sun's
+  disk, whose radiance is about 1.5 × 10⁴ times the solar illuminance per
+  steradian. The layer's earlier default extinction, an optical depth of about
+  four, let the disk outshine the cloud around it. Thin columns of a partial
+  cover still pass a dimmed disk, as thin cloud does. Coverage, type and the
+  density multiplier pass through. The
   base is measured above the Atmosphere anchor's tangent plane, so a World whose
   Atmosphere anchor is sea level 2.75 km below the origin gets its cloud base
   2.75 km higher. Mark G. Lawrence's
@@ -559,7 +571,8 @@ slice). Climate authoring is in
   Atmosphere's manual cloud fields. The layer is 1000 km square, the largest
   admitted for a weather layer (`CloudLayerWeather::MAX_LAYER_SIZE_METRES`),
   with a 30 km edge fade, centred on the Atmosphere anchor. It uses
-  the default extinction, albedo and phase, with `CloudLayerWeather` enabled.
+  the deck's extinction and the default albedo and phase, with
+  `CloudLayerWeather` enabled.
   A weather layer follows the planet: its base and top are altitudes
   `y + (x² + z²)/(2R)` above the anchor's level surface, with `R` the ground
   radius. A deck 4 km up is visible about 400 km away from a 3 km summit, but a

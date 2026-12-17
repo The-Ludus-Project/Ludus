@@ -18,9 +18,9 @@ Each encounter re-arms after 100 interactions. Execution uses the installed
 production transaction and provider APIs, generated project bindings, and paired
 offline cooker. The native handler independently implements the same effects.
 
-Twelve cases compare native and Luau empty, scalar and operation handlers;
-native, handwritten Luau and generated sequence encounters; and dormant versions
-of those three encounter paths. Equivalence checks include boundary input/state
+Thirteen cases compare native and Luau empty, scalar and operation handlers;
+a Luau heap-peak fixture; native, handwritten Luau and generated sequence
+encounters; and dormant versions of those three encounter paths. Equivalence checks include boundary input/state
 combinations, command contents, entity tokens and capabilities. Measured runs
 also validate expected aggregate state and command counts and inactive records.
 
@@ -30,9 +30,63 @@ are outside the measured interval. The separate counting executable replaces
 only FoundationMemory's aligned, nothrow allocation boundary. It records requests
 and requested bytes during the same batches, without failure injection or added
 allocation headers. These counts do not represent every process heap allocation.
-VM live bytes are sampled between batches; their maximum is neither a true
-within-invocation heap peak nor a GC-pause distribution. Both executables require
-zero provider-owned live bytes after close.
+
+Three memory quantities stay distinct:
+
+| Quantity | Field | Meaning |
+| --- | --- | --- |
+| VM-accounted live bytes between batches | `boundary_live_max_bytes` | `LuauProvider::LiveBytes` sampled before and after every measured batch. |
+| VM-accounted high water inside a batch | `vm_batch_peak_max_bytes`, `batches_above_boundaries` | `LuauProvider::PeakLiveBytes`, reset at each batch start. It uses the LiveBytes definition, headers and retained capacity included, and covers the moment a reallocation holds both its old and new storage. The second field counts batches whose peak exceeded both surrounding boundary samples. |
+| Cumulative allocation traffic | `aligned_requests`, `aligned_requested_bytes` | Requests through the aligned, nothrow boundary during the measured batches, counting executable only. |
+
+Process memory, such as resident set size or allocator retention, is not
+measured. The `luau.transient` fixture grows a 4,096-element local array in
+every invocation and drops it on return. Each batch therefore holds short-lived
+VM allocations that its boundary samples miss, and qualification requires that
+its peak exceeds both boundaries. The counting executable also keeps a
+test-owned ledger at the same boundary. It is a fixed pointer-to-size table that
+charges each block's requested bytes until release. For every batch it checks
+that the ledger's high water rose by exactly as much as the provider's, and it
+reports the count in `ledger_checked_batches`. Luau paces its incremental
+collector partly by elapsed time, so live bytes and peaks vary between runs, and
+the counting probe's slower allocations shift them further. Qualification
+therefore checks each run's byte figures on their own and does not compare the
+timing run's with the counting run's. These are reference-fixture peaks, not a
+game's heap budget. Thanks to Grzegorz Czajkowski and Thorsten von Eicken,
+[JRes: A Resource Accounting Interface for Java, OOPSLA 1998, "Accounting for Heap Memory"](https://www.cs.cornell.edu/slk/papers/oopsla98.pdf),
+for measuring memory at an explicit resource owner and separating live heap from
+allocation activity; Ludus applies the distinction at the provider's VM
+allocator. Both executables require zero
+provider-owned live bytes after close.
+
+### Collector pauses
+
+Pause time is a fourth quantity, separate from the three memory fields above.
+Luau collects incrementally: an allocation can run one collector step, and the
+step's work counts against the batch that allocated. The scripting runtime times
+each step and `LuauProvider::GetCollectorPauses` reports the totals since the
+last `ResetCollectorPauses`. The benchmark resets it at each batch start.
+
+| Field | Meaning |
+| --- | --- |
+| `collector_steps` | Completed collector steps in all measured batches. |
+| `batches_with_collection` | Batches in which at least one step ran. |
+| `collector_step_max_ns` | Longest single step. |
+| `collector_batch_p99_ns`, `collector_batch_max_ns` | Nearest-rank p99 and maximum of each batch's total step time, over every measured batch. |
+
+Qualification requires that no step or batch pause exceeds its batch's measured
+time, that native and dormant cases run no step and that `luau.transient` runs at
+least one. Luau paces its collector partly by elapsed time, so step counts, like
+pause times, vary between runs and are not compared between the timed and
+counting runs. Thanks to the Luau
+authors at Roblox:
+[`luaC_step` in VM/src/lgc.cpp at the pinned revision](https://github.com/luau-lang/luau/blob/1eca9fda3e4753a1592000f6cfdf659aaa778b7d/VM/src/lgc.cpp)
+invokes the VM's interrupt callback once before and once after
+each step with a non-negative argument. The runtime times the pair with
+`lua_clock`, the clock Luau's own collector statistics use, so the VM is not
+patched. The pause covers mark, atomic and sweep work; allocator calls outside a
+step are not included. These are fixture pauses on the measuring host, not a
+game's pause budget.
 
 The proposed 833,333 ns budget (5% of a 60 Hz tick) is **report-only**. Shared CI
 machines are not suitable for a deterministic timing gate. A report identifies
@@ -137,10 +191,13 @@ of a reload. Both print one JSON report:
 | --- | --- |
 | `journey`, `restored` | `first_divergent_tick` (0 when matched) and, on a difference, the tick's `input` with `expected` and `observed` interactions, commands and door state. |
 | `matrix` | `seeded`, the number of `sequences` and `failures`, the `shortest` failing input and its first `divergence`. |
-| `passed` | All replays matched and the matrix ran. |
+| `why` | Answers for each [why-case](#explain-a-missing-door-opening): whether it `run`, its `execution`, `nearest` and `earliest` decisions, the `rejection` status of a rejected request, and whether the answer is `consistent` with the reviewed one. |
+| `passed` | All replays matched, the matrix ran, and every why-case that ran is consistent. |
 
-The packaged report adds the SDK build `identity`, the embedded `package` key
-and the number of game `generations`. Exit status 7 means that the replay ran and
+Both reports add the [two-instance variant](#two-door-instances) as
+`instances`. The packaged report also adds the SDK build `identity`, the embedded
+`package` key, the number of game `generations` and
+`single_door_checkpoint_restored`. Exit status 7 means that the replay ran and
 differed from the fixture; other nonzero statuses are tool failures. The
 `scripted_game_door_replay` test replays the accepted build at threshold 2.
 
@@ -158,9 +215,9 @@ Qualification checks each candidate before it replaces the qualified build:
    same package key that the replay checked before packaging and extracted-payload
    execution.
 
-Evidence records each candidate's key, report and rule link under `door`, and
-the packaged replay under `release.executions`. These are automated checks of
-the task's mechanics, not observations of a human author.
+Evidence records each candidate's key, report, rule link and why-case answers
+under `door`, and the packaged replay under `release.executions`. These are
+automated checks of the task's mechanics, not observations of a human author.
 
 Thanks to Martin Monperrus's
 [Bootstrapping Coding Agents, author preprint §4.2](https://arxiv.org/html/2603.17399v1#S4.SS2)
@@ -170,12 +227,111 @@ implementations, and to Porfirio et al.,
 for checking reachable interaction states against declared rules. Ludus applies
 both to one small, enumerated corpus.
 
+### Explain a missing door opening
+
+The why-cases ask one question: why is the door still closed at tick 7, where
+the requested rule opens it? Each replays the journey's first seven inputs in a
+fresh generation under host conditions that the fixture controls:
+
+| Case | Host condition | Requested rule (threshold 3) |
+| --- | --- | --- |
+| `journey` | None; the control. | Opens at tick 7. |
+| `quiesced` | The second press, at tick 5, arrives while the encounter is quiesced, as during an activation. The game consumes the input edge without invoking the rule. | Closed: the third press reaches the rule with two interactions. |
+| `rejected` | The door is locked at tick 7: the host invokes the rule without the door capability. | Closed: the rule requests the door and command admission rejects it with `MissingCapability`. |
+
+The replay records, per tick, whether the rule ran, and from the provider's
+diagnostic whether it requested the door and the admission status. The answer
+uses these records and the journey inputs only:
+
+- **Nearest decision.** The last evaluation at or before tick 7: `below-threshold`
+  (the rule ran and requested nothing), `rejected`, or `opened`.
+- **Earliest failed prerequisite.** The first fresh press that never reached the
+  rule (`not-evaluated`), else the first rejected request, else the threshold at
+  the nearest evaluation.
+
+Both carry the tick, the interaction count after it and the generation's
+execution. The narrow rule's `journey` case and the repaired rule's `quiesced`
+case show the same result: three presses and a closed door at tick 7. The
+narrow rule fails at the threshold at tick 7. The repaired rule's earliest
+failure is at tick 5, where the press never reached the rule. Qualification
+checks each candidate's answers against a reviewed table and links a
+`below-threshold` decision to the `If` node and a `rejected` one to the
+`DoorOpen` request line through the cook source map.
+
+The packaged player sees a rule run as an advance of its published invocation
+tick. The game publishes the last invocation's door request, its operation and
+admission status, in its checkpoint, so the player reports the same decisions
+as the provider. It runs `quiesced` through its own Quiesce and Resume. For
+`rejected` it holds the game's lock action (A or Left) with the tick 7 press;
+the game then invokes the rule without the door capability. Its answers must
+match the repaired provider's, including `rejected` with `MissingCapability`.
+Without a source map the player reports the rule path as unavailable. A
+replay target that records no request evidence would report `unrecorded`
+where the provider reports `below-threshold` or `rejected`, and `undetermined`
+for an earliest prerequisite that only request evidence could identify.
+
+Thanks to Andrew J. Ko and Brad A. Myers for
+[Designing the Whyline, CHI 2004](https://www.cs.cmu.edu/afs/cs.cmu.edu/Web/People/marmalade/papers/Ko2004Whyline.pdf) and
+[Finding Causes of Program Output with the Java Whyline, CHI 2009](https://faculty.washington.edu/ajko/papers/Ko2009JavaWhylineUI.pdf).
+Both start from a missing output and walk back through recorded decisions to
+the conditions that prevented it. Ludus answers one fixed question about one
+door from a bounded trace, not from a full execution history.
+
+### Two door instances
+
+The two-instance variant checks which instance's state a shared rule evaluates.
+Two doors with stable instance IDs 1 and 2 share the `Door` label and the same
+structured sequence. Each has its own declared state and door slot. The
+interleaving leaves the first door one press short of the requested threshold
+and the second door two short. Then each receives one more press:
+
+| Row | Press on | Interactions (1, 2) | Requested rule opens | Accepted rule opens |
+| --- | --- | --- | --- | --- |
+| 1 | 1 | 1, 0 | none | none |
+| 2 | 1 | 2, 0 | none | door 1 |
+| 3 | 2 | 2, 1 | none | none |
+| 4 | 1 | 3, 1 | door 1 | none |
+| 5 | 2 | 3, 2 | none | door 2 |
+
+The provider replay runs the five rows in one generation. It then reruns them
+with a checkpoint after row 3 and finishes rows 4 and 5 in a restored
+generation. After every row it compares both doors' interaction counts,
+commands and door states with the table. Each admitted door command must name
+the receiving instance's own door slot. The report gives, for each run, the
+first divergent row, the receiving `target`, the differing `instance`,
+`own_target`, and the `expected` and `observed` values. The narrow rule misses
+door 1 at row 4. The accepted rule opens door 1 early at row 2.
+
+The packaged sample game has both doors. Space interacts with door 1; holding D
+or Right while pressing Space selects door 2. The Release verifier runs the
+same table through the game API. Its restore goes through a schema 2
+checkpoint, created by the game's own candidate, validate and commit path.
+Each door's interaction count and door state come from that checkpoint; a
+command applies to the door its entity argument names, and `own_target` fails
+when another door's count changed. The single-door journeys, the Editor
+debugger journey, the browser player and the Windows consumer still use door 1
+and stay as the control.
+
+#### Sample checkpoint schema
+
+The game writes schema 2: tick, door 1 applied commands, previous held actions,
+execution, door 2 applied commands, the last door request's operation and
+status, and door 1's encoded state size, each a little-endian `uint64`. Both
+doors' encoded states follow. `examples/scripted-game/src/checkpoint_layout.h`
+owns the offsets. The game still restores a schema 1 checkpoint from the
+single-door game into door 1, with door 2 closed, so a reload from an older
+module keeps its progress. The Release verifier builds a schema 1 body and
+reports `single_door_checkpoint_restored`.
+
 ## Remaining S7 acceptance
 
 Production completion needs a named game's CPU and iteration budgets; actual
-scheduler and waiting-task scale; GC pauses and heap peaks; representative human
+scheduler and waiting-task scale; game-derived GC pause and heap budgets measured
+with the [collector fields](#collector-pauses); representative human
 designer author/review/debug/edit evidence, including timed door-task trials that
-use the fixture above as their oracle; and release qualification on each
+use the fixture above as their oracle and authors' use of the
+[why-case answers](#explain-a-missing-door-opening) and
+[instance identities](#two-door-instances); and release qualification on each
 selected physical device and platform. S6's unimplemented backend/device gates
 remain dependencies. Further language providers, JIT and VM worker pools still
 require measured game needs. The first reference report establishes the tool and

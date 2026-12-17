@@ -3,6 +3,7 @@
 // retires Destroy/VM callbacks before releasing the native module lease.
 #include <ludus/foundation/base/byte_order.hpp>
 #include <ludus/foundation/base/core.h>
+#include <ludus/foundation/containers/static_array.hpp>
 #if !defined(LUDUS_GAME_STATIC_DISPATCH)
 #    include <ludus/foundation/parsing/json.hpp>
 #endif
@@ -31,8 +32,25 @@ namespace behavior = ludus::runtime::behavior;
 namespace project = ludus::sample;
 using project::CHECKPOINT_APPLIED_OFFSET;
 using project::CHECKPOINT_EXECUTION_OFFSET;
+using project::CHECKPOINT_FIRST_STATE_BYTES_OFFSET;
 using project::CHECKPOINT_PREVIOUS_ACTIONS_OFFSET;
+using project::CHECKPOINT_REQUEST_OPERATION_OFFSET;
+using project::CHECKPOINT_REQUEST_STATUS_OFFSET;
+using project::CHECKPOINT_SECOND_APPLIED_OFFSET;
 using project::CHECKPOINT_STATE_OFFSET;
+using project::DOOR_COUNT;
+/// Behavior asset that a door interaction invokes.
+constexpr uint64 DOOR_ASSET = 0x100;
+/// Capability the contract's door request requires. The sample grants no other, so a locked door gets none.
+constexpr uint64 DOOR_CAPABILITY = 1;
+/// Simulation phase of door interactions.
+constexpr uint32 DOOR_PHASE = 3;
+/// Clear colour of the first door: red while closed, green once opened.
+constexpr float32 CLOSED_RED = 0.3F;
+constexpr float32 OPENED_GREEN = 0.6F;
+constexpr float32 DOOR_BLUE = 0.15F;
+/// Checkpoint container format the sample writes.
+constexpr uint32 CHECKPOINT_FORMAT_VERSION = 1;
 #if !defined(LUDUS_GAME_STATIC_DISPATCH)
 /// Highest script line a breakpoint request may name.
 constexpr uint64 MAX_BREAKPOINT_LINE = 65536;
@@ -43,12 +61,19 @@ struct Owner
 {
     behavior::LuauProvider Scripts;
     CreateInfo Info;
-    behavior::Record State;
+    /// Declared state of each door, indexed by door slot. Record initializes its own items.
+    StaticArray<behavior::Record, DOOR_COUNT> States;
     behavior::Diagnostic Last;
     uint64 Execution = 0;
     uint64 Tick = 0;
-    uint64 Applied = 0;
+    /// Door-open commands applied to each door.
+    StaticArray<uint64, DOOR_COUNT> Applied = {};
     uint64 PreviousActions = 0;
+    /// Door request of the last completed invocation: operation and CommandStatus, 0 when it made none.
+    uint64 RequestOperation = 0;
+    uint64 RequestStatus = 0;
+    /// Door that the running or paused invocation targets.
+    usize PendingDoor = 0;
     bool Quiesced = false;
 };
 Owner* AsOwner(GameInstance* instance) noexcept
@@ -57,7 +82,61 @@ Owner* AsOwner(GameInstance* instance) noexcept
 }
 bool Alive(void*, behavior::EntityRef ref) noexcept
 {
-    return ref.Slot == 0 && ref.Generation == 1;
+    return ref.Slot < DOOR_COUNT && ref.Generation == 1;
+}
+void ResetDoors(Owner& outOwner) noexcept
+{
+    for (usize door = 0; door < DOOR_COUNT; ++door)
+    {
+        outOwner.States[door] = project::MakeState({});
+        outOwner.Applied[door] = 0;
+    }
+    outOwner.RequestOperation = 0;
+    outOwner.RequestStatus = 0;
+}
+/// @brief Builds the invocation of one door interaction; a locked door gets no capability.
+behavior::Invocation
+MakeDoorInvocation(const Owner& owner, uint64 asset, usize door, bool isLocked, uint32 amount) noexcept
+{
+    behavior::Invocation call
+    {
+        .Asset = asset,
+        .Revision = 1,
+        .Instance = door + 1,
+        .World = owner.Info.ProjectId,
+        .Session = owner.Info.GameId,
+        .Execution = owner.Execution,
+        .Tick = owner.Tick + 1,
+        .Phase = DOOR_PHASE,
+        .Capabilities = isLocked == true ? 0 : DOOR_CAPABILITY,
+    };
+    call.Config = project::MakeConfig({});
+    call.State = owner.States[door];
+    call.Event = project::MakeEvent(
+    {
+        .Target = {call.World, call.Session, call.Execution, static_cast<uint32>(door), 1},
+        .Amount = amount,
+    });
+    return call;
+}
+/// @brief Publishes a completed invocation of the pending door.
+///
+/// Each admitted command applies to the door its entity argument names, so a rule that targets another door shows
+/// on that door's count.
+void PublishCompletion(Owner& inoutOwner, const behavior::Outcome& outcome) noexcept
+{
+    const usize door = inoutOwner.PendingDoor;
+    inoutOwner.States[door] = outcome.State;
+    for (uint32 i = 0; i < outcome.Count; ++i)
+    {
+        const behavior::Command& command = outcome.Commands[i];
+        const bool isDoorTarget = command.Count != 0 && command.Arguments[0].Type == behavior::Kind::Entity &&
+                                  command.Arguments[0].Entity.Slot < DOOR_COUNT;
+        ++inoutOwner.Applied[isDoorTarget == true ? command.Arguments[0].Entity.Slot : door];
+    }
+    inoutOwner.RequestOperation = inoutOwner.Last.Operation;
+    inoutOwner.RequestStatus = inoutOwner.Last.NativeStatus;
+    ++inoutOwner.Tick;
 }
 #if !defined(LUDUS_GAME_STATIC_DISPATCH)
 void Id(parsing::JsonWriter& writer, uint64 value) noexcept
@@ -118,7 +197,7 @@ Status Query(GameMetadata* out) noexcept
                         | static_cast<uint32>(Capability::ScriptDebug)
 #endif
             ,
-        .CheckpointSchemaVersion = 1,
+        .CheckpointSchemaVersion = project::CHECKPOINT_SCHEMA_VERSION,
         .IdentityLength = sizeof(LUDUS_EXAMPLE_IDENTITY) - 1,
     };
     std::memcpy(out->Identity, LUDUS_EXAMPLE_IDENTITY, out->IdentityLength);
@@ -146,7 +225,7 @@ Owner* Make(const CreateInfo* info) noexcept
         owner->Info.GameId = 1;
     }
     owner->Execution = info->ModuleGeneration;
-    owner->State = project::MakeState({});
+    ResetDoors(*owner);
     if (owner->Scripts.Load(project::SCHEMA, project::PACKAGE) != behavior::Status::Completed)
     {
         delete owner;
@@ -202,21 +281,9 @@ Status Update(GameInstance* instance, const FrameInput* input, RenderParams* out
     owner.PreviousActions = input->HeldActions;
     if (isFreshInteraction == true && owner.Quiesced == false)
     {
-        behavior::Invocation call
-        {
-            .Asset = 0x100,
-            .Revision = 1,
-            .Instance = 1,
-            .World = owner.Info.ProjectId == 0 ? 1 : owner.Info.ProjectId,
-            .Session = owner.Info.GameId == 0 ? 1 : owner.Info.GameId,
-            .Execution = owner.Execution,
-            .Tick = owner.Tick + 1,
-            .Phase = 3,
-            .Capabilities = 1,
-        };
-        call.Config = project::MakeConfig({});
-        call.State = owner.State;
-        call.Event = project::MakeEvent({ .Target = {call.World, call.Session, call.Execution, 0, 1}, .Amount = 1 });
+        owner.PendingDoor = project::GetInteractionDoor(input->HeldActions);
+        const behavior::Invocation call =
+            MakeDoorInvocation(owner, DOOR_ASSET, owner.PendingDoor, project::IsDoorLocked(input->HeldActions), 1);
         behavior::Outcome outcome;
         // The same input path uses real break/step in an editor generation and
         // the synchronous provider in the statically linked shipping player.
@@ -227,9 +294,7 @@ Status Update(GameInstance* instance, const FrameInput* input, RenderParams* out
 #endif
         if (result == behavior::Status::Completed)
         {
-            owner.State = outcome.State;
-            owner.Applied += outcome.Count;
-            ++owner.Tick;
+            PublishCompletion(owner, outcome);
         }
         else if (result == behavior::Status::Paused)
         {
@@ -243,9 +308,9 @@ Status Update(GameInstance* instance, const FrameInput* input, RenderParams* out
     }
     *out =
     {
-        .ClearRed = owner.Applied == 0 ? 0.3F : 0.0F,
-        .ClearGreen = owner.Applied == 0 ? 0.0F : 0.6F,
-        .ClearBlue = 0.15F,
+        .ClearRed = owner.Applied[0] == 0 ? CLOSED_RED : 0.0F,
+        .ClearGreen = owner.Applied[0] == 0 ? 0.0F : OPENED_GREEN,
+        .ClearBlue = DOOR_BLUE,
         .ClearAlpha = 1.0F,
     };
     return Status::Ok;
@@ -268,6 +333,35 @@ Status Resume(GameInstance* instance) noexcept
     AsOwner(instance)->Quiesced = false;
     return Status::Ok;
 }
+/// Sizes of the doors' encoded states, which follow the fixed checkpoint fields.
+struct EncodedDoors final
+{
+    /// Bytes of the first door's state.
+    usize FirstDoorBytes = 0;
+    /// Bytes of every door's state together.
+    usize TotalBytes = 0;
+};
+/// Encodes every door's state into outBytes and reports the sizes in outEncoded.
+bool EncodeDoors(const Owner& owner, std::span<uint8> outBytes, EncodedDoors& outEncoded) noexcept
+{
+    usize offset = 0;
+    for (usize door = 0; door < DOOR_COUNT; ++door)
+    {
+        usize encoded = 0;
+        if (offset > outBytes.size() ||
+            behavior::EncodeState(project::SCHEMA, owner.States[door], outBytes.subspan(offset), encoded) == false)
+        {
+            return false;
+        }
+        if (door == 0)
+        {
+            outEncoded.FirstDoorBytes = encoded;
+        }
+        offset += encoded;
+    }
+    outEncoded.TotalBytes = offset;
+    return true;
+}
 Status Size(GameInstance* instance, usize* out) noexcept
 {
     if (instance == nullptr || out == nullptr)
@@ -279,13 +373,13 @@ Status Size(GameInstance* instance, usize* out) noexcept
     {
         return Status::MigrationUnsupported;
     }
-    uint8 bytes[project::MAX_CHECKPOINT_BYTES] = {};
-    usize written = 0;
-    if (behavior::EncodeState(project::SCHEMA, AsOwner(instance)->State, bytes, written) == false)
+    StaticArray<uint8, DOOR_COUNT * project::MAX_DOOR_STATE_BYTES> bytes = {};
+    EncodedDoors encoded;
+    if (EncodeDoors(*AsOwner(instance), {bytes.GetData(), bytes.GetSize()}, encoded) == false)
     {
         return Status::Internal;
     }
-    *out = CHECKPOINT_STATE_OFFSET + written;
+    *out = CHECKPOINT_STATE_OFFSET + encoded.TotalBytes;
     return Status::Ok;
 }
 Status Write(GameInstance* instance, CheckpointHeader* header, ByteSpan body, usize* written) noexcept
@@ -296,22 +390,31 @@ Status Write(GameInstance* instance, CheckpointHeader* header, ByteSpan body, us
         return Status::InvalidArgument;
     }
     auto& owner = *AsOwner(instance);
-    usize encoded = 0;
+    EncodedDoors encoded;
     auto bytes = std::span<uint8>(body.Data, body.Capacity);
-    if (behavior::EncodeState(project::SCHEMA, owner.State, bytes.subspan(CHECKPOINT_STATE_OFFSET), encoded) == false)
+    if (EncodeDoors(owner, bytes.subspan(CHECKPOINT_STATE_OFFSET), encoded) == false)
     {
         return Status::Internal;
     }
-    (void)TryWriteLittleEndian(owner.Tick, {bytes.data(), bytes.size()});
-    (void)TryWriteLittleEndian(owner.Applied, {bytes.data() + CHECKPOINT_APPLIED_OFFSET, sizeof(uint64)});
-    (void)TryWriteLittleEndian(owner.PreviousActions,
-                               {bytes.data() + CHECKPOINT_PREVIOUS_ACTIONS_OFFSET, sizeof(uint64)});
-    (void)TryWriteLittleEndian(owner.Execution, {bytes.data() + CHECKPOINT_EXECUTION_OFFSET, sizeof(uint64)});
-    *written = encoded + CHECKPOINT_STATE_OFFSET;
+    const StaticArray<uint64, CHECKPOINT_STATE_OFFSET / sizeof(uint64)> fields = {{
+        owner.Tick,
+        owner.Applied[0],
+        owner.PreviousActions,
+        owner.Execution,
+        owner.Applied[1],
+        owner.RequestOperation,
+        owner.RequestStatus,
+        encoded.FirstDoorBytes,
+    }};
+    for (usize i = 0; i < fields.GetSize(); ++i)
+    {
+        (void)TryWriteLittleEndian(fields[i], {bytes.data() + i * sizeof(uint64), sizeof(uint64)});
+    }
+    *written = encoded.TotalBytes + CHECKPOINT_STATE_OFFSET;
     *header =
     {
-        .FormatVersion = 1,
-        .SchemaVersion = 1,
+        .FormatVersion = CHECKPOINT_FORMAT_VERSION,
+        .SchemaVersion = project::CHECKPOINT_SCHEMA_VERSION,
         .ProjectId = owner.Info.ProjectId,
         .GameId = owner.Info.GameId,
         .ModuleBuildId = owner.Info.ModuleGeneration,
@@ -320,10 +423,51 @@ Status Write(GameInstance* instance, CheckpointHeader* header, ByteSpan body, us
     };
     return Status::Ok;
 }
+bool ReadField(std::span<const uint8> bytes, usize offset, uint64& outValue) noexcept
+{
+    return TryReadLittleEndian({bytes.data() + offset, sizeof(uint64)}, outValue);
+}
+/// @brief Restores the fields both schemas share, then each schema's door states.
+///
+/// A schema 1 checkpoint has one door: it becomes the first door, and the second starts closed.
+bool ReadCheckpoint(uint32 schema, std::span<const uint8> bytes, Owner& outOwner, uint64& outPreviousExecution) noexcept
+{
+    if (ReadField(bytes, project::CHECKPOINT_TICK_OFFSET, outOwner.Tick) == false ||
+        ReadField(bytes, CHECKPOINT_APPLIED_OFFSET, outOwner.Applied[0]) == false ||
+        ReadField(bytes, CHECKPOINT_PREVIOUS_ACTIONS_OFFSET, outOwner.PreviousActions) == false ||
+        ReadField(bytes, CHECKPOINT_EXECUTION_OFFSET, outPreviousExecution) == false)
+    {
+        return false;
+    }
+    if (schema == project::SINGLE_DOOR_CHECKPOINT_SCHEMA_VERSION)
+    {
+        return behavior::DecodeState(project::SCHEMA,
+                                     bytes.subspan(project::SINGLE_DOOR_CHECKPOINT_STATE_OFFSET),
+                                     outOwner.States[0]) == true;
+    }
+    uint64 firstBytes = 0;
+    if (bytes.size() < CHECKPOINT_STATE_OFFSET ||
+        ReadField(bytes, CHECKPOINT_SECOND_APPLIED_OFFSET, outOwner.Applied[1]) == false ||
+        ReadField(bytes, CHECKPOINT_REQUEST_OPERATION_OFFSET, outOwner.RequestOperation) == false ||
+        ReadField(bytes, CHECKPOINT_REQUEST_STATUS_OFFSET, outOwner.RequestStatus) == false ||
+        ReadField(bytes, CHECKPOINT_FIRST_STATE_BYTES_OFFSET, firstBytes) == false ||
+        firstBytes > bytes.size() - CHECKPOINT_STATE_OFFSET)
+    {
+        return false;
+    }
+    const std::span<const uint8> states = bytes.subspan(CHECKPOINT_STATE_OFFSET);
+    return behavior::DecodeState(project::SCHEMA, states.first(static_cast<usize>(firstBytes)), outOwner.States[0]) ==
+               true &&
+           behavior::DecodeState(project::SCHEMA, states.subspan(static_cast<usize>(firstBytes)), outOwner.States[1]) ==
+               true;
+}
 Status Candidate(const CreateInfo* info, const CheckpointHeader* header, ByteView body, GameCandidate** out) noexcept
 {
     if (info == nullptr || header == nullptr || out == nullptr || body.Data == nullptr ||
-        body.Size < CHECKPOINT_STATE_OFFSET || header->FormatVersion != 1 || header->SchemaVersion != 1 ||
+        body.Size < project::SINGLE_DOOR_CHECKPOINT_STATE_OFFSET ||
+        header->FormatVersion != CHECKPOINT_FORMAT_VERSION ||
+        (header->SchemaVersion != project::CHECKPOINT_SCHEMA_VERSION &&
+         header->SchemaVersion != project::SINGLE_DOOR_CHECKPOINT_SCHEMA_VERSION) ||
         header->ProjectId != info->ProjectId || header->GameId != info->GameId || header->BodyLength != body.Size ||
         header->BodyDigest != Digest(body))
     {
@@ -334,25 +478,21 @@ Status Candidate(const CreateInfo* info, const CheckpointHeader* header, ByteVie
     {
         return Status::Internal;
     }
-    const auto bytes = std::span<const uint8>(body.Data, body.Size);
-    uint64 previous_execution = 0;
-    if (behavior::DecodeState(project::SCHEMA, bytes.subspan(CHECKPOINT_STATE_OFFSET), owner->State) == false ||
-        TryReadLittleEndian({bytes.data(), bytes.size()}, owner->Tick) == false ||
-        TryReadLittleEndian({bytes.data() + CHECKPOINT_APPLIED_OFFSET, sizeof(uint64)}, owner->Applied) == false ||
-        TryReadLittleEndian({bytes.data() + CHECKPOINT_PREVIOUS_ACTIONS_OFFSET, sizeof(uint64)},
-                            owner->PreviousActions) == false ||
-        TryReadLittleEndian({bytes.data() + CHECKPOINT_EXECUTION_OFFSET, sizeof(uint64)}, previous_execution) ==
-            false ||
-        previous_execution == ~uint64{0})
+    uint64 previousExecution = 0;
+    if (ReadCheckpoint(header->SchemaVersion,
+                       std::span<const uint8>(body.Data, body.Size),
+                       *owner,
+                       previousExecution) == false ||
+        previousExecution == ~uint64{0})
     {
         Destroy(reinterpret_cast<GameInstance*>(owner));
         return Status::MigrationUnsupported;
     }
     // Preserve the execution namespace across module replacement, including
     // earlier VM restarts, so their stale cursors cannot alias the candidate.
-    if (owner->Execution <= previous_execution)
+    if (owner->Execution <= previousExecution)
     {
-        owner->Execution = previous_execution + 1;
+        owner->Execution = previousExecution + 1;
     }
     owner->Quiesced = true;
     *out = reinterpret_cast<GameCandidate*>(owner);
@@ -461,8 +601,8 @@ Status Control(GameInstance* instance, ByteView bytes, ByteSpan response, usize*
             }
             (void)owner.Scripts.Close();
             ++owner.Execution;
-            owner.State = project::MakeState({});
-            owner.Tick = owner.Applied = owner.PreviousActions = 0;
+            ResetDoors(owner);
+            owner.Tick = owner.PreviousActions = 0;
             if (owner.Scripts.Load(project::SCHEMA, project::PACKAGE) != behavior::Status::Completed)
             {
                 return Status::Internal;
@@ -483,25 +623,10 @@ Status Control(GameInstance* instance, ByteView bytes, ByteSpan response, usize*
                 {
                     return Status::InvalidArgument;
                 }
-                behavior::Invocation input
-                {
-                    .Asset = asset,
-                    .Revision = 1,
-                    .Instance = 1,
-                    .World = owner.Info.ProjectId,
-                    .Session = owner.Info.GameId,
-                    .Execution = owner.Execution,
-                    .Tick = owner.Tick + 1,
-                    .Phase = 3,
-                    .Capabilities = 1,
-                };
-                input.Config = project::MakeConfig({});
-                input.State = owner.State;
-                input.Event = project::MakeEvent(
-                {
-                    .Target = {input.World, input.Session, input.Execution, 0, 1},
-                    .Amount = static_cast<uint32>(amount),
-                });
+                // The debugger's interact request keeps targeting the first, unlocked door.
+                owner.PendingDoor = 0;
+                const behavior::Invocation input =
+                    MakeDoorInvocation(owner, asset, owner.PendingDoor, false, static_cast<uint32>(amount));
                 status = owner.Scripts.BeginDebug(input, {nullptr, Alive}, outcome, owner.Last);
             }
             else
@@ -519,9 +644,7 @@ Status Control(GameInstance* instance, ByteView bytes, ByteSpan response, usize*
             }
             if (status == behavior::Status::Completed)
             {
-                owner.State = outcome.State;
-                owner.Applied += outcome.Count;
-                ++owner.Tick;
+                PublishCompletion(owner, outcome);
             }
             else if (status != behavior::Status::Paused && status != behavior::Status::ScriptFault &&
                      status != behavior::Status::Interrupted && status != behavior::Status::AllocationFailure)
@@ -553,16 +676,16 @@ Status Control(GameInstance* instance, ByteView bytes, ByteSpan response, usize*
         Id(writer, owner.Tick + 1);
     }
     writer.Raw(",\"applied\":");
-    writer.Integer(owner.Applied);
+    writer.Integer(owner.Applied[0]);
     writer.Raw(",\"door_open\":");
-    writer.Boolean(owner.Applied != 0);
+    writer.Boolean(owner.Applied[0] != 0);
     if (snapshot.Paused == true)
     {
         writer.Raw(",\"staged_commands\":");
         writer.Integer(snapshot.StagedCommandCount);
     }
     writer.Raw(",\"interactions\":");
-    writer.Integer(owner.State.Items[0].Data.Scalar);
+    writer.Integer(owner.States[0].Items[0].Data.Scalar);
     writer.Raw(",\"faulted\":");
     writer.Boolean(owner.Last.Code == behavior::Status::ScriptFault || owner.Scripts.LiveBytes() == 0);
     writer.Raw(",\"diagnostic\":");

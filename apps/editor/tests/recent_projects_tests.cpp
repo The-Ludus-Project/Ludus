@@ -470,6 +470,12 @@ TEST_CASE("With no project open, Project Explorer and Properties say so and offe
     MainWindow window(&controller, nullptr, directory.filePath(QStringLiteral("workspace.json")));
     window.show();
     QApplication::processEvents();
+    // Project Explorer shares the bottom panel, which the default layout (applied once the window is shown) closes
+    // in a window under 1300 pixels tall, as on every test desktop; open it the way View > Project Explorer does.
+    QAction* viewProjectExplorer = window.findChild<QAction*>(QStringLiteral("view.projectExplorer"));
+    REQUIRE(viewProjectExplorer != nullptr);
+    viewProjectExplorer->trigger();
+    QApplication::processEvents();
     QStackedWidget* explorerPages = window.findChild<QStackedWidget*>(QStringLiteral("projectExplorerPages"));
     QWidget* explorer = window.findChild<QWidget*>(QStringLiteral("projectExplorer"));
     QWidget* noProject = window.findChild<QWidget*>(QStringLiteral("projectExplorerNoProject"));

@@ -24,7 +24,7 @@ from ludus_tools.package_verify import inventory
 from ludus_tools.errors import ToolingError
 
 CASES = ('native.empty', 'luau.empty', 'native.scalar', 'luau.scalar', 'native.operation', 'luau.operation',
-         'native.encounter', 'luau.encounter', 'graph.encounter', 'native.dormant', 'luau.dormant', 'graph.dormant')
+         'luau.transient', 'native.encounter', 'luau.encounter', 'graph.encounter', 'native.dormant', 'luau.dormant', 'graph.dormant')
 # Door replay fixture (examples/scripted-game/benchmarks/door_fixture.h). The
 # harness checks the fields of each report; the executables own the oracle.
 DOOR_EVENTS = ('idle', 'press', 'hold', 'release', 'focus-loss')
@@ -40,6 +40,52 @@ REQUESTED_THRESHOLD = 3
 ACCEPTED_OPEN_TICK = 5
 REQUESTED_OPEN_TICK = 7
 INVALID_THRESHOLD = 11
+# Two-instance variant (door_fixture.h): two doors share the sequence and a display label.
+DOOR_INSTANCE_IDS = [1, 2]
+DOOR_INSTANCE_LABEL = 'Door'
+DOOR_INSTANCE_ROWS = 5
+DOOR_INSTANCE_CHECKPOINT_ROW = 3
+# Rows where a package that is not the requested rule first differs: the accepted rule opens the first
+# instance on its second press, the narrow rule misses its third.
+DOOR_INSTANCE_EARLY_ROW = 2
+DOOR_INSTANCE_MISSED_ROW = 4
+# Why-cases ask why the door is closed at the requested opening tick (door_fixture.h).
+DOOR_QUESTION_TICK = REQUESTED_OPEN_TICK
+DOOR_WHY_CASES = ('journey', 'quiesced', 'rejected')
+DOOR_DECISIONS = ('none', 'opened', 'not-evaluated', 'below-threshold', 'rejected', 'unrecorded', 'undetermined')
+DOOR_REJECTION = 'MissingCapability'
+DOOR_IF_NODE_DECISIONS = ('below-threshold',)
+DOOR_REQUEST_DECISIONS = ('rejected',)
+
+
+def explained(kind, tick, interactions):
+    return {'decision': kind, 'tick': tick, 'interactions': interactions}
+
+
+OPENED_AT_ACCEPTED = explained('opened', ACCEPTED_OPEN_TICK, ACCEPTED_THRESHOLD)
+OPENED_AT_REQUESTED = explained('opened', REQUESTED_OPEN_TICK, REQUESTED_THRESHOLD)
+# The quiesced second press never reaches the rule: one interaction after it, two after the third press.
+QUIESCED_TICK = ACCEPTED_OPEN_TICK
+QUIESCED_INTERACTIONS = 2
+QUIESCED_NEAREST = explained('below-threshold', DOOR_QUESTION_TICK, QUIESCED_INTERACTIONS)
+QUIESCED_EARLIEST = explained('not-evaluated', QUIESCED_TICK, QUIESCED_INTERACTIONS - 1)
+# Reviewed answers per package, independent of the C++ fixture tables: (nearest, earliest) per why-case.
+DOOR_WHY = {
+    'accepted': {'journey': (OPENED_AT_ACCEPTED, OPENED_AT_ACCEPTED),
+                 'quiesced': (explained('opened', DOOR_QUESTION_TICK, QUIESCED_INTERACTIONS),) * 2,
+                 'rejected': (OPENED_AT_ACCEPTED, OPENED_AT_ACCEPTED)},
+    'narrow': {'journey': (explained('below-threshold', DOOR_QUESTION_TICK, REQUESTED_THRESHOLD),) * 2,
+               'quiesced': (QUIESCED_NEAREST, QUIESCED_EARLIEST),
+               'rejected': (explained('below-threshold', DOOR_QUESTION_TICK, REQUESTED_THRESHOLD),) * 2},
+    'repaired': {'journey': (OPENED_AT_REQUESTED, OPENED_AT_REQUESTED),
+                 'quiesced': (QUIESCED_NEAREST, QUIESCED_EARLIEST),
+                 'rejected': (explained('rejected', DOOR_QUESTION_TICK, REQUESTED_THRESHOLD),) * 2},
+}
+# The packaged player publishes its last door request in its checkpoint and locks a door while A/Left is held, so it
+# answers every why-case like the repaired provider replay.
+DOOR_WHY['player'] = DOOR_WHY['repaired']
+# Generations the packaged player's two-door variant creates: two fresh runs and one restore.
+DOOR_PLAYER_INSTANCE_GENERATIONS = 3
 REPLAY_DIVERGED = 7
 TESTS = ['scripted_game_static', 'scripted_game_equivalence', 'scripted_game_allocations', 'scripted_game_door_replay',
          'scripted_game_release_semantics']
@@ -93,7 +139,7 @@ def profile(path):
     integer(value['safepoints'], 1, 4294967295)
     integer(value['proposed_tick_budget_ns'], 1)
     require(value['timing_policy'] == 'report-only', 'reference profile cannot assert a product timing budget')
-    require(value['unqualified'] == ['game-derived-budgets', '10000-waiting-tasks', 'gc-pause-distribution',
+    require(value['unqualified'] == ['game-derived-budgets', '10000-waiting-tasks',
                                     'human-designer-usability', 'physical-device-release'], 'qualification gaps changed')
     return value
 
@@ -110,7 +156,9 @@ def measurements(value, workload, instrumented, target):
         require(type(value[field]) is str and len(value[field]) == 64 and all(c in '0123456789abcdef' for c in value[field]), 'invalid cook identity')
     require(type(value['cases']) is list and len(value['cases']) == len(CASES), 'case inventory')
     keys = {'name', 'ready', 'dormant', 'commands', 'interactions', 'opened', 'entity_checks', 'aligned_requests',
-            'aligned_requested_bytes', 'boundary_live_max_bytes', 'samples_ns', 'p50_ns', 'p95_ns', 'p99_ns', 'worst_ns'}
+            'aligned_requested_bytes', 'boundary_live_max_bytes', 'vm_batch_peak_max_bytes', 'batches_above_boundaries',
+            'ledger_checked_batches', 'collector_steps', 'batches_with_collection', 'collector_step_max_ns',
+            'collector_batch_p99_ns', 'collector_batch_max_ns', 'samples_ns', 'p50_ns', 'p95_ns', 'p99_ns', 'worst_ns'}
     for item, expected in zip(value['cases'], CASES):
         require(type(item) is dict and set(item) == keys and item['name'] == expected, 'missing/duplicate/reordered case')
         ready = 0 if expected.endswith('.dormant') else workload['active_encounters'] if expected.endswith('.encounter') else 1
@@ -123,6 +171,30 @@ def measurements(value, workload, instrumented, target):
             require(item[f'p{percentile}_ns'] == samples[math.ceil(len(samples) * percentile / 100) - 1], 'incorrect percentile')
         require(item['worst_ns'] == samples[-1], 'incorrect maximum')
         require(item['boundary_live_max_bytes'] <= workload['heap_limit_bytes'], 'VM boundary bytes exceed cap')
+        # VM-accounted bytes: the in-batch high water covers every boundary sample.
+        require(item['boundary_live_max_bytes'] <= item['vm_batch_peak_max_bytes'] <= workload['heap_limit_bytes'],
+                'VM batch peak below its boundary samples or above the cap')
+        require(item['batches_above_boundaries'] <= workload['samples'], 'more peak batches than samples')
+        require(item['ledger_checked_batches'] == (workload['samples'] if instrumented else 0),
+                'allocation ledger did not cross-check every counted batch')
+        if expected.startswith('native.'):
+            require(item['vm_batch_peak_max_bytes'] == 0 and item['batches_above_boundaries'] == 0, 'native case charged VM bytes')
+        if ready == 0:
+            require(item['batches_above_boundaries'] == 0, 'dormant batch allocated')
+        if expected == 'luau.transient':
+            require(item['batches_above_boundaries'] > 0 and item['vm_batch_peak_max_bytes'] > item['boundary_live_max_bytes'],
+                    'transient fixture never peaked above its boundary samples')
+        # Collector pause time: Luau incremental steps inside the batch, distinct from live bytes and allocation traffic.
+        require(item['batches_with_collection'] <= min(workload['samples'], item['collector_steps']), 'more collecting batches than steps/samples')
+        require(item['collector_step_max_ns'] <= item['collector_batch_max_ns'] <= item['worst_ns'], 'collector step/batch pause exceeds its batch')
+        require(item['collector_batch_p99_ns'] <= item['collector_batch_max_ns'], 'collector pause percentile above its maximum')
+        require((item['collector_steps'] == 0) == (item['batches_with_collection'] == 0), 'collector steps without a collecting batch')
+        if item['collector_steps'] == 0:
+            require(item['collector_step_max_ns'] == item['collector_batch_max_ns'] == item['collector_batch_p99_ns'] == 0, 'pause without a collector step')
+        if expected.startswith('native.') or ready == 0:
+            require(item['collector_steps'] == 0, 'native/dormant case ran the collector')
+        if expected == 'luau.transient':
+            require(item['collector_steps'] > 0, 'transient fixture never ran the collector')
         if expected.startswith('native.') or ready == 0:
             require(item['aligned_requests'] == 0 and item['aligned_requested_bytes'] == 0, 'native/dormant VM allocation')
         if not instrumented:
@@ -139,6 +211,7 @@ def measurements(value, workload, instrumented, target):
 def paired(timing, counting):
     require(timing['contract'] == counting['contract'] and timing['package'] == counting['package'], 'counting/timing cook mismatch')
     for left, right in zip(timing['cases'], counting['cases']):
+        # VM byte figures are not compared: Luau paces its collector by elapsed time, so they vary between runs.
         for key in ('name', 'ready', 'dormant', 'commands', 'interactions', 'opened', 'entity_checks'):
             require(left[key] == right[key], 'counting changed semantics: ' + key)
     for names in [('native.empty', 'luau.empty'), ('native.scalar', 'luau.scalar'), ('native.operation', 'luau.operation'),
@@ -170,10 +243,55 @@ def divergence(value, ticks):
     return value
 
 
+def explanation(value):
+    require(type(value) is dict and set(value) == {'decision', 'tick', 'interactions'} and value['decision'] in DOOR_DECISIONS,
+            'door explanation fields')
+    integer(value['tick'], 0, DOOR_QUESTION_TICK)
+    integer(value['interactions'], 0, DOOR_QUESTION_TICK)
+    require((value['tick'] == 0) == (value['decision'] in ('none', 'undetermined')), 'door explanation tick')
+    return value
+
+
+def why(value):
+    """Validate the why-case answers; a case a target cannot apply reports only that it did not run."""
+    require(type(value) is dict and set(value) == {'question_tick', 'request_evidence', 'cases'}, 'door why fields')
+    require(value['question_tick'] == DOOR_QUESTION_TICK and type(value['request_evidence']) is bool, 'door why question changed')
+    cases = value['cases']
+    require(type(cases) is list and [item.get('name') for item in cases] == list(DOOR_WHY_CASES), 'door why cases changed')
+    for item in cases:
+        require(type(item.get('run')) is bool, 'door why run flag')
+        if not item['run']:
+            require(set(item) == {'name', 'run'}, 'a case that did not run reports no answer')
+            continue
+        nearest = explanation(item.get('nearest'))
+        earliest = explanation(item.get('earliest'))
+        expected = {'name', 'run', 'execution', 'nearest', 'earliest', 'consistent'}
+        if nearest['decision'] == 'rejected':
+            expected.add('rejection')
+            require(item.get('rejection') == DOOR_REJECTION, 'door rejection status')
+        require(set(item) == expected and type(item['consistent']) is bool, 'door why case fields')
+        integer(item['execution'], 1)
+        hidden = {'below-threshold', 'rejected'}
+        require(value['request_evidence'] or not ({nearest['decision'], earliest['decision']} & hidden),
+                'request decisions reported without request evidence')
+        require(not value['request_evidence'] or not ({nearest['decision'], earliest['decision']} & {'unrecorded', 'undetermined'}),
+                'request evidence reported as missing')
+        require((nearest['decision'] == 'opened') == (earliest['decision'] == 'opened') and
+                (nearest['decision'] != 'opened' or nearest == earliest), 'door opening explained inconsistently')
+        require(earliest['tick'] <= nearest['tick'] or earliest['decision'] == 'undetermined', 'earliest prerequisite after nearest decision')
+    require(any(item['run'] for item in cases), 'no why-case ran')
+    return value
+
+
+def why_answers(report):
+    """Map each run why-case to its (nearest, earliest) answer; None when the target did not run it."""
+    return {item['name']: (item['nearest'], item['earliest']) if item['run'] else None for item in report['why']['cases']}
+
+
 def door_report(value, threshold):
     """Validate one door replay report against the fixture's closed shape and the requested threshold."""
     require(type(value) is dict and set(value) == {'threshold', 'journey_ticks', 'checkpoint_tick', 'journey', 'restored',
-                                                   'matrix', 'passed'}, 'door replay report fields')
+                                                   'matrix', 'why', 'passed'}, 'door replay report fields')
     require(integer(value['threshold'], 1, 10) == threshold, 'door replay used another threshold')
     require(value['journey_ticks'] == DOOR_JOURNEY_TICKS and value['checkpoint_tick'] == DOOR_CHECKPOINT_TICK,
             'door fixture journey changed')
@@ -196,30 +314,74 @@ def door_report(value, threshold):
     # A matrix is seeded exactly when the checkpointed run reached the reviewed state.
     require(matrix['seeded'] == (restored['first_divergent_tick'] == 0 or restored['first_divergent_tick'] > DOOR_CHECKPOINT_TICK),
             'matrix seeding contradicts the checkpointed run')
-    passed = journey['first_divergent_tick'] == 0 and restored['first_divergent_tick'] == 0 and matrix['seeded'] and matrix['failures'] == 0
+    answers = why(value['why'])
+    consistent = all(item['consistent'] for item in answers['cases'] if item['run'])
+    passed = (journey['first_divergent_tick'] == 0 and restored['first_divergent_tick'] == 0 and matrix['seeded'] and
+              matrix['failures'] == 0 and consistent)
     require(value['passed'] is passed, 'door replay verdict contradicts its divergences')
     return value
 
 
+def instance_divergence(value):
+    require(type(value) is dict, 'instance divergence must be an object')
+    row = integer(value.get('first_divergent_row'), 0, DOOR_INSTANCE_ROWS)
+    if row == 0:
+        require(set(value) == {'first_divergent_row'}, 'a matched instance replay reports no divergence detail')
+        return value
+    require(set(value) == {'first_divergent_row', 'target', 'instance', 'own_target', 'expected', 'observed'},
+            'instance divergence fields')
+    require(value['target'] in DOOR_INSTANCE_IDS and value['instance'] in DOOR_INSTANCE_IDS, 'unknown door instance')
+    require(type(value['own_target']) is bool, 'instance command target flag')
+    expected = observation(value['expected'])
+    observed = observation(value['observed'])
+    if value['own_target']:
+        require(observed != expected, 'an instance divergence must differ from the table')
+    else:
+        require(value['instance'] == value['target'], 'a foreign door command is reported on the receiving instance')
+    return value
+
+
+def instance_report(value, threshold):
+    """Validate the two-instance variant report of a provider replay."""
+    require(type(value) is dict and set(value) == {'threshold', 'label', 'ids', 'rows', 'checkpoint_row', 'uninterrupted',
+                                                   'restored', 'passed'}, 'instance report fields')
+    require(value['threshold'] == threshold, 'instance replay used another threshold')
+    require(value['label'] == DOOR_INSTANCE_LABEL and value['ids'] == DOOR_INSTANCE_IDS and value['rows'] == DOOR_INSTANCE_ROWS and
+            value['checkpoint_row'] == DOOR_INSTANCE_CHECKPOINT_ROW, 'two-instance variant changed')
+    uninterrupted = instance_divergence(value['uninterrupted'])
+    restored = instance_divergence(value['restored'])
+    passed = uninterrupted['first_divergent_row'] == 0 and restored['first_divergent_row'] == 0
+    require(value['passed'] is passed, 'instance replay verdict contradicts its divergences')
+    return value
+
+
 def provider_replay(text, threshold):
-    """Validate the isolated provider replay of a cooked candidate."""
+    """Validate the isolated provider replay of a cooked candidate: the door fixture and the two-instance variant."""
     value = parse(text)
-    require(type(value) is dict and set(value) == {'version', 'asset', 'report', 'live_after_close'}, 'provider replay fields')
+    require(type(value) is dict and set(value) == {'version', 'asset', 'report', 'instances', 'live_after_close'},
+            'provider replay fields')
     require(value['version'] == 1 and value['asset'] == DOOR_SEQUENCE_ASSET, 'provider replay asset changed')
     require(integer(value['live_after_close']) == 0, 'provider replay retained VM bytes')
-    return door_report(value['report'], threshold)
+    report = door_report(value['report'], threshold)
+    report['instances'] = instance_report(value['instances'], threshold)
+    return report
 
 
 def player_replay(text, threshold, manifest, package):
     """Validate the packaged player's replay and its build and package identities."""
     value = parse(text)
-    require(type(value) is dict and set(value) == {'version', 'identity', 'package', 'generations', 'report'}, 'player replay fields')
+    require(type(value) is dict and set(value) == {'version', 'identity', 'package', 'generations', 'report', 'instances',
+                                                   'single_door_checkpoint_restored'}, 'player replay fields')
     require(value['version'] == 1 and type(value['identity']) is str and value['identity'].startswith(manifest['source_revision'] + '|'),
             'player built from another SDK')
     require(value['package'] == package, 'player embeds another behavior package')
     report = door_report(value['report'], threshold)
+    require(report['why']['request_evidence'] is True, 'packaged player published no door request evidence')
     seeded = report['matrix']['sequences']
-    require(integer(value['generations']) == 3 + seeded, 'player generation count')
+    cases = sum(1 for item in report['why']['cases'] if item['run'])
+    require(integer(value['generations']) == 3 + seeded + cases + DOOR_PLAYER_INSTANCE_GENERATIONS, 'player generation count')
+    instance_report(value['instances'], threshold)
+    require(value['single_door_checkpoint_restored'] is True, 'packaged player lost a single-door checkpoint')
     return value
 
 
@@ -297,7 +459,8 @@ def replay(observer, package, threshold, work, label):
     (work / (label + '.log')).write_text(result.stdout + result.stderr)
     require(result.returncode in (0, REPLAY_DIVERGED), label + ' failed:\n' + (result.stdout + result.stderr)[-8192:])
     report = provider_replay(result.stdout, threshold)
-    require(report['passed'] is (result.returncode == 0), label + ' exit status contradicts its report')
+    require((report['passed'] and report['instances']['passed']) is (result.returncode == 0),
+            label + ' exit status contradicts its report')
     return report
 
 
@@ -319,15 +482,46 @@ def candidate(project, work, command, threshold, label):
     return result.returncode == 0
 
 
-def rule_link(output, key):
-    """Link a replay to the authored rule through the candidate's paired cook source map."""
+def rule_link(output, key, node_id=None):
+    """Link a replay to an authored node, the door rule by default, through the candidate's paired cook source map.
+
+    The link names the node's first compiled line: for the door command, its request call.
+    """
     evidence = document(output / key / 'evidence.json')
     program = [item for item in evidence['programs'] if int(item['asset'], 16) == DOOR_SEQUENCE_ASSET]
     require(len(program) == 1, 'door sequence missing from the cook')
-    _, rule = door_rule(output.parent / 'project')
-    lines = [span['compiled_line'] for span in program[0]['maps'] if span['node'] == rule['id'] and span['port'] == rule['ports']['in']]
-    require(len(lines) == 1, 'door rule has no source map')
-    return {'node': rule['id'], 'threshold': rule['threshold'], 'compiled_line': lines[0], 'generated': program[0]['generated']}
+    graph, rule = door_rule(output.parent / 'project')
+    node = rule if node_id is None else next((item for item in graph['nodes'] if item['id'] == node_id), None)
+    require(node is not None, 'linked node missing from the graph')
+    lines = sorted(span['compiled_line'] for span in program[0]['maps'] if span['node'] == node['id'] and span['port'] == node['ports']['in'])
+    require(len(lines) == 1 or (node_id is not None and lines), node['kind'] + ' node has no source map')
+    link = {'node': node['id'], 'kind': node['kind'], 'compiled_line': lines[0], 'generated': program[0]['generated']}
+    if node is rule:
+        link['threshold'] = rule['threshold']
+    return link
+
+
+def explain_door(report, package, output, key):
+    """Check a package's why-case answers against the reviewed table and link each failed decision to its node."""
+    answers = why_answers(report)
+    expected = DOOR_WHY[package]
+    require(answers == expected, package + ' why-case answers differ from the reviewed table: ' + json.dumps(answers))
+    explanations = []
+    for item in report['why']['cases']:
+        if not item['run'] or item['nearest']['decision'] == 'opened':
+            continue
+        entry = {'case': item['name'], 'execution': item['execution'], 'nearest': item['nearest'], 'earliest': item['earliest']}
+        decision = item['nearest']['decision']
+        if output is not None and decision in DOOR_IF_NODE_DECISIONS:
+            entry['rule'] = rule_link(output, key)
+        elif output is not None and decision in DOOR_REQUEST_DECISIONS:
+            entry['rule'] = rule_link(output, key, DOOR_OPEN_NODE)
+            entry['rejection'] = item['rejection']
+        else:
+            # Without request evidence or a source map the rule path is unavailable, not guessed.
+            entry['rule'] = None
+        explanations.append(entry)
+    return explanations
 
 
 def door_journey(work, source, sdk, python, observer):
@@ -345,6 +539,10 @@ def door_journey(work, source, sdk, python, observer):
     baseline = replay(observer, output / accepted / 'behavior.lupack', REQUESTED_THRESHOLD, door, 'door-accepted-replay')
     require(baseline['journey']['first_divergent_tick'] == ACCEPTED_OPEN_TICK and baseline['matrix']['seeded'] is False,
             'accepted two-interaction build no longer opens early against the requested outcome')
+    explain_door(baseline, 'accepted', output, accepted)
+    require(baseline['instances']['uninterrupted']['first_divergent_row'] == DOOR_INSTANCE_EARLY_ROW and
+            baseline['instances']['restored']['first_divergent_row'] == DOOR_INSTANCE_EARLY_ROW,
+            'accepted build no longer opens the first instance early')
     # A strict-valid but too narrow rule misses the next legal fresh press.
     require(candidate(project, door, command, REQUESTED_THRESHOLD + 1, 'door-narrow-cook'), 'narrow candidate did not cook')
     narrow = cook_pointer(output)
@@ -352,6 +550,10 @@ def door_journey(work, source, sdk, python, observer):
     require(narrow_report['passed'] is False and narrow_report['journey']['first_divergent_tick'] == REQUESTED_OPEN_TICK and
             narrow_report['matrix']['shortest'] == ['press'], 'narrow candidate escaped the door oracle')
     narrow_rule = rule_link(output, narrow)
+    narrow_why = explain_door(narrow_report, 'narrow', output, narrow)
+    require(all(narrow_report['instances'][run]['first_divergent_row'] == DOOR_INSTANCE_MISSED_ROW and
+                narrow_report['instances'][run]['own_target'] for run in ('uninterrupted', 'restored')),
+            'narrow candidate escaped the two-instance table')
     # An invalid edit publishes nothing; the last accepted candidate still runs.
     require(candidate(project, door, command, INVALID_THRESHOLD, 'door-invalid-cook') is False, 'invalid door threshold was accepted')
     require(cook_pointer(output) == narrow, 'invalid door candidate replaced the published cook')
@@ -361,11 +563,13 @@ def door_journey(work, source, sdk, python, observer):
     repaired = cook_pointer(output)
     repaired_report = replay(observer, output / repaired / 'behavior.lupack', REQUESTED_THRESHOLD, door, 'door-repaired-replay')
     require(repaired_report['passed'] is True, 'repaired door rule failed the fixture')
+    repaired_why = explain_door(repaired_report, 'repaired', output, repaired)
+    require(repaired_report['instances']['passed'] is True, 'repaired door rule failed the two-instance table')
     return {'fixture': 'examples/scripted-game/benchmarks/door_fixture.h', 'asset': DOOR_SEQUENCE_ASSET,
             'accepted': {'key': accepted, 'threshold': ACCEPTED_THRESHOLD, 'replay': baseline},
-            'narrow': {'key': narrow, 'rule': narrow_rule, 'replay': narrow_report},
+            'narrow': {'key': narrow, 'rule': narrow_rule, 'replay': narrow_report, 'why': narrow_why},
             'invalid': {'threshold': INVALID_THRESHOLD, 'published': False, 'retained_key': narrow},
-            'repaired': {'key': repaired, 'rule': rule_link(output, repaired), 'replay': repaired_report},
+            'repaired': {'key': repaired, 'rule': rule_link(output, repaired), 'replay': repaired_report, 'why': repaired_why},
             'graph': document(project / 'behaviors/encounter.json')}
 
 
@@ -419,7 +623,9 @@ def release(work, source, cmake, build, manifest, door):
             require(result.returncode == 0, 'extracted player failed: ' + result.stderr[-8192:])
             executions.append({'entry': 'bin/' + args[0], 'arguments': list(args[1:]), 'exit_code': result.returncode})
             if args[0] == 'scripted_game_release_verify':
-                executions[-1]['replay'] = player_replay(result.stdout, REQUESTED_THRESHOLD, manifest, door['repaired']['key'])
+                player = player_replay(result.stdout, REQUESTED_THRESHOLD, manifest, door['repaired']['key'])
+                executions[-1]['replay'] = player
+                executions[-1]['why'] = explain_door(player['report'], 'player', None, None)
     finally:
         for path, moved in reversed(hidden):
             moved.rename(path)

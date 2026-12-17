@@ -1,18 +1,17 @@
-"""Download fallback contracts for the pinned shader tools in scripts/shader-probe."""
+"""Download fallback contracts for the pinned tools that scripts/shader-probe and scripts/bootstrap-spirv-cross fetch."""
 import hashlib
 import importlib.machinery
 import importlib.util
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest import mock
 import urllib.error
 
 ROOT = Path(__file__).resolve().parents[2]
-LOADER = importlib.machinery.SourceFileLoader("ludus_shader_probe", str(ROOT / "scripts/shader-probe"))
-SPEC = importlib.util.spec_from_loader("ludus_shader_probe", LOADER)
-PROBE = importlib.util.module_from_spec(SPEC)
-LOADER.exec_module(PROBE)
+sys.path.insert(0, str(ROOT / "scripts/python"))
+import pinned_download as PROBE
 
 PAYLOAD = b"pinned package bytes"
 PACKAGE = "spirv-tools_2025.1~rc1-1~ubuntu0.24.04.2_amd64.deb"
@@ -41,6 +40,10 @@ class Response:
 
 def forbidden(url: str) -> urllib.error.HTTPError:
     return urllib.error.HTTPError(url, 403, "Forbidden", {}, None)
+
+
+def bad_gateway(url: str) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError(url, 502, "Bad Gateway", {}, None)
 
 
 class ShaderProbeFetchTests(unittest.TestCase):
@@ -93,6 +96,27 @@ class ShaderProbeFetchTests(unittest.TestCase):
         self.fetch(serve)
         self.assertEqual(self.requested, [SECURITY_URL, SECURITY_URL])
         self.assertEqual(self.archive.read_bytes(), PAYLOAD)
+
+    def test_bad_gateway_from_a_single_source_archive_retries_it(self):
+        # Batch 49889487541: GitHub's archive service answered the SPIRV-Cross source download with one 502.
+        url = "https://github.com/KhronosGroup/SPIRV-Cross/archive/refs/tags/pinned.tar.gz"
+        self.pin = {"url": url, "sha256": hashlib.sha256(PAYLOAD).hexdigest()}
+        failures = [bad_gateway(url)]
+
+        def serve(requested):
+            if failures:
+                raise failures.pop()
+            return Response(PAYLOAD)
+        self.fetch(serve)
+        self.assertEqual(self.requested, [url, url])
+        self.assertEqual(self.sleeps, [PROBE.RETRY_DELAY_SECONDS])
+        self.assertEqual(self.archive.read_bytes(), PAYLOAD)
+
+    def test_shader_probe_uses_the_shared_fetch(self):
+        loader = importlib.machinery.SourceFileLoader("ludus_shader_probe", str(ROOT / "scripts/shader-probe"))
+        probe = importlib.util.module_from_spec(importlib.util.spec_from_loader("ludus_shader_probe", loader))
+        loader.exec_module(probe)
+        self.assertIs(probe.fetch, PROBE.fetch)
 
     def test_mismatched_bytes_move_to_the_next_source_and_are_never_kept(self):
         def serve(url):
