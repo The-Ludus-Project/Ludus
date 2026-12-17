@@ -7877,7 +7877,8 @@ The trial approximates sender materials with geometric normals, a repeating
 64 × 64 point-sampled base-color map and constant metallic weight. It omits
 mesh emitters, sky illumination and secondary specular transport. Thin
 partitions can leak and large exterior geometry can make probe spacing too
-coarse. The trial admits up to 262,144 opaque triangles and 64 MiB of packed
+coarse; [#3735](https://github.com/The-Ludus-Project/Ludus/issues/3735) tracks
+camera-centred probe cascades for large Worlds. The trial admits up to 262,144 opaque triangles and 64 MiB of packed
 lighting, triangle and texture data.
 
 SDK callers set `ViewDescription::DiffuseBounce` to

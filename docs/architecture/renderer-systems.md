@@ -5222,6 +5222,32 @@ Limits of the method:
   has been profiled. A device with expensive shading relative to traversal
   should repeat this measurement before reopening the queue question.
 
+#### Divergent paths in hybrid effects
+
+The decision above covers the reference transport kernel, where every path
+uses the same traversal and material loop. A hybrid effect can mix screen-space
+and ray-scene tracing, and several hit-lighting routes, in one dispatch. Eric
+Charpenay's GPC 2026 talk, *From Sakai to Havana: Efficient RTGI for Assassin's
+Creed Black Flag Resynced* (slides 40–41,
+[archive](https://graphicsprogrammingconference.com/archive/2026/)), describes
+that case. Its specular GI marched the depth buffer and traced the ray scene in
+one shader. A second shader lit on-screen hits, off-screen hits and misses, and
+its register use lowered occupancy. Writing per-path pixel lists and running
+each path as a separate indirect dispatch cut tracing time by up to 25%,
+depending on hardware, and halved lighting time on PS5. The talk's diffuse GI
+already used that structure.
+
+Each Ludus [hybrid template](#hybrid-and-real-time-transport) traces only the
+ray scene from raster first hits, and lights every hit the same way in one shade
+dispatch. On their small fixtures that dispatch takes 0.1–0.26 ms at the median,
+so no path is worth splitting yet. Revisit the split when one effect continues a
+screen-space trace with rays
+([#1509](https://github.com/The-Ludus-Project/Ludus/issues/1509)) or chooses
+between a probe lookup and full hit lighting
+([#2386](https://github.com/The-Ludus-Project/Ludus/issues/2386)). Measure it as
+above: keep the rays, scene and samples fixed, time list construction and every
+dispatch, and compare with the fused shader on the target GPU.
+
 ### Ray milestones and evidence
 
 These optional milestones depend on explicit compute/material/attachment and RHI
