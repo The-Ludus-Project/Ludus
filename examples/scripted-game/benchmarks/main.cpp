@@ -625,6 +625,16 @@ bool Batch(const Case& item, behavior::LuauProvider& provider, behavior::Record*
     }
     return true;
 }
+/// Percentiles the report publishes, out of PERCENT.
+constexpr uint32 PERCENT = 100;
+constexpr uint32 MEDIAN_PERCENTILE = 50;
+constexpr uint32 HIGH_PERCENTILE = 95;
+constexpr uint32 TAIL_PERCENTILE = 99;
+/// Nearest-rank percentile of SAMPLES sorted values, as qualify.py recomputes it.
+uint64 GetNearestRank(const uint64* sorted, uint32 percentile) noexcept
+{
+    return sorted[(SAMPLES * percentile + PERCENT - 1) / PERCENT - 1];
+}
 bool Measure(const Case& item) noexcept
 {
     behavior::LuauProvider provider;
@@ -662,17 +672,24 @@ bool Measure(const Case& item) noexcept
     usize batchPeakMaximum = liveMaximum;
     uint32 batchesAboveBoundaries = 0;
     uint32 ledgerCheckedBatches = 0;
+    // Collector pause time per batch, a third quantity beside live bytes and allocation traffic.
+    uint64 collectorPauses[SAMPLES] = {};
+    uint64 collectorSteps = 0;
+    uint64 collectorStepMaximum = 0;
+    uint32 batchesWithCollection = 0;
     ludus::s7::BeginAllocations();
     for (uint32 i = 0; i < SAMPLES; ++i)
     {
         const usize liveBefore = provider.LiveBytes();
         provider.ResetPeakLiveBytes();
+        provider.ResetCollectorPauses();
         ludus::s7::ResetLedgerPeak();
         const ludus::s7::Ledger ledgerBefore = ludus::s7::GetLedger();
         const uint64 begin = time::NowTicks();
         const bool isBatchComplete = Batch(item, provider, states, commands);
         const uint64 end = time::NowTicks();
         const usize peak = provider.PeakLiveBytes();
+        const behavior::CollectorPauses pauses = provider.GetCollectorPauses();
         const ludus::s7::Ledger ledgerAfter = ludus::s7::GetLedger();
         if (isBatchComplete == false || end < begin)
         {
@@ -681,6 +698,21 @@ bool Measure(const Case& item) noexcept
             return false;
         }
         timings[i] = end - begin;
+        // A batch cannot pause longer than it ran, and steps without time or time without steps are inconsistent.
+        if (pauses.TotalNanoseconds > timings[i] || pauses.MaxStepNanoseconds > pauses.TotalNanoseconds ||
+            (pauses.Steps == 0 && pauses.TotalNanoseconds != 0))
+        {
+            (void)ludus::s7::EndAllocations();
+            delete[] states;
+            return false;
+        }
+        collectorPauses[i] = pauses.TotalNanoseconds;
+        collectorSteps += pauses.Steps;
+        batchesWithCollection += pauses.Steps != 0 ? 1 : 0;
+        if (pauses.MaxStepNanoseconds > collectorStepMaximum)
+        {
+            collectorStepMaximum = pauses.MaxStepNanoseconds;
+        }
         const usize live = provider.LiveBytes();
         if (live > liveMaximum)
         {
@@ -732,7 +764,8 @@ bool Measure(const Case& item) noexcept
                                     : item.Handler == Role::Encounter ? uint64{(SAMPLES + 98) / 100} * item.Ready
                                                                       : 0;
     if (commands != expectedCommands || (item.Asset == 0 && allocations.Requests != 0) ||
-        (item.Asset == TRANSIENT_ASSET && batchesAboveBoundaries == 0) ||
+        (item.Asset == TRANSIENT_ASSET && (batchesAboveBoundaries == 0 || collectorSteps == 0)) ||
+        (item.Asset == 0 && collectorSteps != 0) ||
         (item.Ready == 0 && (allocations.Requests != 0 || entityChecks != 0)))
     {
         return false;
@@ -767,6 +800,17 @@ bool Measure(const Case& item) noexcept
     Number(batchesAboveBoundaries);
     Text(",\"ledger_checked_batches\":");
     Number(ledgerCheckedBatches);
+    std::sort(collectorPauses, collectorPauses + SAMPLES);
+    Text(",\"collector_steps\":");
+    Number(collectorSteps);
+    Text(",\"batches_with_collection\":");
+    Number(batchesWithCollection);
+    Text(",\"collector_step_max_ns\":");
+    Number(collectorStepMaximum);
+    Text(",\"collector_batch_p99_ns\":");
+    Number(GetNearestRank(collectorPauses, TAIL_PERCENTILE));
+    Text(",\"collector_batch_max_ns\":");
+    Number(collectorPauses[SAMPLES - 1]);
     Text(",\"samples_ns\":[");
     for (uint32 i = 0; i < SAMPLES; ++i)
     {
@@ -778,11 +822,11 @@ bool Measure(const Case& item) noexcept
     }
     std::sort(timings, timings + SAMPLES);
     Text("],\"p50_ns\":");
-    Number(timings[(SAMPLES * 50 + 99) / 100 - 1]);
+    Number(GetNearestRank(timings, MEDIAN_PERCENTILE));
     Text(",\"p95_ns\":");
-    Number(timings[(SAMPLES * 95 + 99) / 100 - 1]);
+    Number(GetNearestRank(timings, HIGH_PERCENTILE));
     Text(",\"p99_ns\":");
-    Number(timings[(SAMPLES * 99 + 99) / 100 - 1]);
+    Number(GetNearestRank(timings, TAIL_PERCENTILE));
     Text(",\"worst_ns\":");
     Number(timings[SAMPLES - 1]);
     Text("}");

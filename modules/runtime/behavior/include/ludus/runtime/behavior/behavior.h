@@ -162,6 +162,16 @@ struct Diagnostic
     uint32 NativeStatus = 0;         ///< Last CommandStatus representation.
     char Message[192] = {};          ///< Truncated null-terminated runtime error.
 };
+/// @brief Collector work an active Luau VM performed, measured at the boundaries of its incremental steps.
+///
+/// Steps run inside allocations, so they fall inside invocations and loads on the owner thread. Pause time is
+/// wall time on the monotonic clock Luau's own GC statistics use; it is not allocation traffic or live bytes.
+struct CollectorPauses
+{
+    uint64 Steps = 0;              ///< Completed collector steps.
+    uint64 TotalNanoseconds = 0;   ///< Time inside those steps.
+    uint64 MaxStepNanoseconds = 0; ///< Longest single step.
+};
 /// Shared native/Luau staged transaction; construction is reserved to the provider functions.
 class Transaction final
 {
@@ -308,6 +318,12 @@ public:
     /// @brief Starts a new high-water interval at the current LiveBytes; does nothing when unloaded.
     /// @note Owner thread only, outside an invocation; a paused debug invocation keeps its bytes in LiveBytes.
     void ResetPeakLiveBytes() noexcept;
+    /// @brief Returns collector steps since the active VM loaded or since ResetCollectorPauses.
+    /// @return All zero when unloaded.
+    [[nodiscard]] CollectorPauses GetCollectorPauses() const noexcept;
+    /// @brief Starts a new collector interval; does nothing when unloaded.
+    /// @note Owner thread only, outside an invocation.
+    void ResetCollectorPauses() noexcept;
 
 private:
     [[nodiscard]] Status FinishDebug(Diagnostic& diagnostic, Outcome& output) noexcept;

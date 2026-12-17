@@ -51,14 +51,42 @@ reports the count in `ledger_checked_batches`. Luau paces its incremental
 collector partly by elapsed time, so live bytes and peaks vary between runs, and
 the counting probe's slower allocations shift them further. Qualification
 therefore checks each run's byte figures on their own and does not compare the
-timing run's with the counting run's. These are reference-fixture peaks, not a GC-pause
-distribution or a game's heap budget. Thanks to Grzegorz Czajkowski and
-Thorsten von Eicken,
+timing run's with the counting run's. These are reference-fixture peaks, not a
+game's heap budget. Thanks to Grzegorz Czajkowski and Thorsten von Eicken,
 [JRes: A Resource Accounting Interface for Java, OOPSLA 1998, "Accounting for Heap Memory"](https://www.cs.cornell.edu/slk/papers/oopsla98.pdf),
 for measuring memory at an explicit resource owner and separating live heap from
 allocation activity; Ludus applies the distinction at the provider's VM
 allocator. Both executables require zero
 provider-owned live bytes after close.
+
+### Collector pauses
+
+Pause time is a fourth quantity, separate from the three memory fields above.
+Luau collects incrementally: an allocation can run one collector step, and the
+step's work counts against the batch that allocated. The scripting runtime times
+each step and `LuauProvider::GetCollectorPauses` reports the totals since the
+last `ResetCollectorPauses`. The benchmark resets it at each batch start.
+
+| Field | Meaning |
+| --- | --- |
+| `collector_steps` | Completed collector steps in all measured batches. |
+| `batches_with_collection` | Batches in which at least one step ran. |
+| `collector_step_max_ns` | Longest single step. |
+| `collector_batch_p99_ns`, `collector_batch_max_ns` | Nearest-rank p99 and maximum of each batch's total step time, over every measured batch. |
+
+Qualification requires that no step or batch pause exceeds its batch's measured
+time, that native and dormant cases run no step and that `luau.transient` runs at
+least one. Luau paces its collector partly by elapsed time, so step counts, like
+pause times, vary between runs and are not compared between the timed and
+counting runs. Thanks to the Luau
+authors at Roblox:
+[`luaC_step` in VM/src/lgc.cpp at the pinned revision](https://github.com/luau-lang/luau/blob/1eca9fda3e4753a1592000f6cfdf659aaa778b7d/VM/src/lgc.cpp)
+invokes the VM's interrupt callback once before and once after
+each step with a non-negative argument. The runtime times the pair with
+`lua_clock`, the clock Luau's own collector statistics use, so the VM is not
+patched. The pause covers mark, atomic and sweep work; allocator calls outside a
+step are not included. These are fixture pauses on the measuring host, not a
+game's pause budget.
 
 The proposed 833,333 ns budget (5% of a 60 Hz tick) is **report-only**. Shared CI
 machines are not suitable for a deterministic timing gate. A report identifies
@@ -298,7 +326,8 @@ reports `single_door_checkpoint_restored`.
 ## Remaining S7 acceptance
 
 Production completion needs a named game's CPU and iteration budgets; actual
-scheduler and waiting-task scale; GC pauses and game-derived heap budgets; representative human
+scheduler and waiting-task scale; game-derived GC pause and heap budgets measured
+with the [collector fields](#collector-pauses); representative human
 designer author/review/debug/edit evidence, including timed door-task trials that
 use the fixture above as their oracle and authors' use of the
 [why-case answers](#explain-a-missing-door-opening) and

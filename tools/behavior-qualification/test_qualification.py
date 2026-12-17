@@ -22,6 +22,11 @@ class EvidenceTests(unittest.TestCase):
                           'aligned_requests': 0, 'aligned_requested_bytes': 0, 'boundary_live_max_bytes': 0,
                           'vm_batch_peak_max_bytes': 64 if name == 'luau.transient' else 0,
                           'batches_above_boundaries': 300 if name == 'luau.transient' else 0, 'ledger_checked_batches': 0,
+                          'collector_steps': 900 if name == 'luau.transient' else 0,
+                          'batches_with_collection': 200 if name == 'luau.transient' else 0,
+                          'collector_step_max_ns': 40 if name == 'luau.transient' else 0,
+                          'collector_batch_p99_ns': 50 if name == 'luau.transient' else 0,
+                          'collector_batch_max_ns': 60 if name == 'luau.transient' else 0,
                           'samples_ns': list(range(300)), 'p50_ns': 149, 'p95_ns': 284, 'p99_ns': 296, 'worst_ns': 299})
         self.value = {'version': 1, 'instrumented': False, 'target': self.target, 'samples': 300, 'warmup': 30,
                       'active': 100, 'inactive': 1000, 'contract': 'a' * 64, 'package': 'b' * 64, 'cases': cases,
@@ -74,6 +79,23 @@ class EvidenceTests(unittest.TestCase):
         counting = copy.deepcopy(self.value)
         counting['cases'][transient]['vm_batch_peak_max_bytes'] += 1
         counting['cases'][transient]['boundary_live_max_bytes'] += 1
+        qualify.paired(self.value, counting)
+
+    def test_collector_pauses_rejected_when_inconsistent(self):
+        transient = qualify.CASES.index('luau.transient')
+        native = qualify.CASES.index('native.encounter')
+        dormant = qualify.CASES.index('luau.dormant')
+        for index, name, change in [(transient, 'collector_steps', 0), (transient, 'batches_with_collection', 301),
+                                    (transient, 'collector_step_max_ns', 61), (transient, 'collector_batch_max_ns', 300),
+                                    (transient, 'collector_batch_p99_ns', 61), (native, 'collector_steps', 1),
+                                    (dormant, 'collector_steps', 1), (0, 'collector_batch_max_ns', 1)]:
+            value = copy.deepcopy(self.value); value['cases'][index][name] = change
+            with self.subTest(name=name, index=index), self.assertRaises(ValueError):
+                qualify.measurements(value, self.profile, False, self.target)
+        # Luau paces its collector by elapsed time, so steps and pauses may differ between the timed and counting runs.
+        counting = copy.deepcopy(self.value)
+        counting['cases'][transient]['collector_steps'] += 1
+        counting['cases'][transient]['collector_batch_max_ns'] = 70
         qualify.paired(self.value, counting)
 
     def test_counting_mismatch_and_duplicate_json_rejected(self):

@@ -139,7 +139,7 @@ def profile(path):
     integer(value['safepoints'], 1, 4294967295)
     integer(value['proposed_tick_budget_ns'], 1)
     require(value['timing_policy'] == 'report-only', 'reference profile cannot assert a product timing budget')
-    require(value['unqualified'] == ['game-derived-budgets', '10000-waiting-tasks', 'gc-pause-distribution',
+    require(value['unqualified'] == ['game-derived-budgets', '10000-waiting-tasks',
                                     'human-designer-usability', 'physical-device-release'], 'qualification gaps changed')
     return value
 
@@ -157,7 +157,8 @@ def measurements(value, workload, instrumented, target):
     require(type(value['cases']) is list and len(value['cases']) == len(CASES), 'case inventory')
     keys = {'name', 'ready', 'dormant', 'commands', 'interactions', 'opened', 'entity_checks', 'aligned_requests',
             'aligned_requested_bytes', 'boundary_live_max_bytes', 'vm_batch_peak_max_bytes', 'batches_above_boundaries',
-            'ledger_checked_batches', 'samples_ns', 'p50_ns', 'p95_ns', 'p99_ns', 'worst_ns'}
+            'ledger_checked_batches', 'collector_steps', 'batches_with_collection', 'collector_step_max_ns',
+            'collector_batch_p99_ns', 'collector_batch_max_ns', 'samples_ns', 'p50_ns', 'p95_ns', 'p99_ns', 'worst_ns'}
     for item, expected in zip(value['cases'], CASES):
         require(type(item) is dict and set(item) == keys and item['name'] == expected, 'missing/duplicate/reordered case')
         ready = 0 if expected.endswith('.dormant') else workload['active_encounters'] if expected.endswith('.encounter') else 1
@@ -183,6 +184,17 @@ def measurements(value, workload, instrumented, target):
         if expected == 'luau.transient':
             require(item['batches_above_boundaries'] > 0 and item['vm_batch_peak_max_bytes'] > item['boundary_live_max_bytes'],
                     'transient fixture never peaked above its boundary samples')
+        # Collector pause time: Luau incremental steps inside the batch, distinct from live bytes and allocation traffic.
+        require(item['batches_with_collection'] <= min(workload['samples'], item['collector_steps']), 'more collecting batches than steps/samples')
+        require(item['collector_step_max_ns'] <= item['collector_batch_max_ns'] <= item['worst_ns'], 'collector step/batch pause exceeds its batch')
+        require(item['collector_batch_p99_ns'] <= item['collector_batch_max_ns'], 'collector pause percentile above its maximum')
+        require((item['collector_steps'] == 0) == (item['batches_with_collection'] == 0), 'collector steps without a collecting batch')
+        if item['collector_steps'] == 0:
+            require(item['collector_step_max_ns'] == item['collector_batch_max_ns'] == item['collector_batch_p99_ns'] == 0, 'pause without a collector step')
+        if expected.startswith('native.') or ready == 0:
+            require(item['collector_steps'] == 0, 'native/dormant case ran the collector')
+        if expected == 'luau.transient':
+            require(item['collector_steps'] > 0, 'transient fixture never ran the collector')
         if expected.startswith('native.') or ready == 0:
             require(item['aligned_requests'] == 0 and item['aligned_requested_bytes'] == 0, 'native/dormant VM allocation')
         if not instrumented:

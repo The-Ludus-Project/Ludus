@@ -1125,4 +1125,26 @@ void LuauProvider::ResetPeakLiveBytes() noexcept
         mImpl->Vm.ResetPeak();
     }
 }
+CollectorPauses LuauProvider::GetCollectorPauses() const noexcept
+{
+    if (mImpl == nullptr)
+    {
+        return {};
+    }
+    const scripting::CallContext& collector = mImpl->Vm.GetCollector();
+    const CollectorPauses pauses
+    {
+        .Steps = collector.CollectorSteps,
+        .TotalNanoseconds = collector.CollectorNanoseconds,
+        .MaxStepNanoseconds = collector.CollectorMaxStepNanoseconds,
+    };
+    return pauses;
+}
+void LuauProvider::ResetCollectorPauses() noexcept
+{
+    if (mImpl != nullptr && mImpl->Busy == false)
+    {
+        mImpl->Vm.ResetCollector();
+    }
+}
 } // namespace ludus::runtime::behavior

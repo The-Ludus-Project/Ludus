@@ -107,10 +107,44 @@ namespace
 static_assert(std::is_trivially_destructible_v<CallContext>);
 static_assert(std::is_trivially_destructible_v<Identity>);
 
+/// lua_clock reports seconds; collector accounting keeps integer nanoseconds.
+constexpr float64 NANOSECONDS_PER_SECOND = 1.0e9;
+
+// Thanks to the Luau authors at Roblox, VM/src/lgc.cpp luaC_step at the pinned revision
+// (https://github.com/luau-lang/luau/blob/1eca9fda3e4753a1592000f6cfdf659aaa778b7d/VM/src/lgc.cpp): the
+// interrupt callback runs with gc >= 0 exactly once before and once after each
+// collector step, and with gc < 0 at every other safepoint. Timing between the
+// two with lua_clock, the clock Luau's own GC statistics use, measures each
+// pause without patching the VM.
+void RecordCollectorInterrupt(CallContext& inoutContext) noexcept
+{
+    const float64 now = lua_clock();
+    if (inoutContext.IsInCollectorStep == false)
+    {
+        inoutContext.IsInCollectorStep = true;
+        inoutContext.CollectorStepStart = now;
+        return;
+    }
+    inoutContext.IsInCollectorStep = false;
+    const float64 seconds = now > inoutContext.CollectorStepStart ? now - inoutContext.CollectorStepStart : 0.0;
+    const uint64 nanoseconds = static_cast<uint64>(seconds * NANOSECONDS_PER_SECOND);
+    ++inoutContext.CollectorSteps;
+    inoutContext.CollectorNanoseconds += nanoseconds;
+    if (nanoseconds > inoutContext.CollectorMaxStepNanoseconds)
+    {
+        inoutContext.CollectorMaxStepNanoseconds = nanoseconds;
+    }
+}
+
 void Interrupt(lua_State* state, int32 gc) noexcept
 {
     CallContext& context = GetCallContext(state);
-    if (gc < 0 && ++context.Safepoints >= context.SafepointLimit)
+    if (gc >= 0)
+    {
+        RecordCollectorInterrupt(context);
+        return;
+    }
+    if (++context.Safepoints >= context.SafepointLimit)
     {
         context.Interrupted = true;
         luaL_error(state, "scripting safepoint limit exceeded");
@@ -564,6 +598,8 @@ Status Runtime::LoadPrograms(const Program* programs, usize count, Setup install
     mContext.Safepoints = 0;
     mContext.Interrupted = false;
     mContext.NativeStatus = 0;
+    mContext.IsInCollectorStep = false;
+    ResetCollector();
     mLoadAllocationFailure = false;
     mState = lua_newstate(AllocateVm, &mMemory);
     if (mState == nullptr)
