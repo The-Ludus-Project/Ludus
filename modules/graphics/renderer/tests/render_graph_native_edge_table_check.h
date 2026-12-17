@@ -110,6 +110,7 @@ InitializeEdgeTableGraph(Fixture& inoutFixture, const RenderGraphPlan& plan, con
 
 /// Wait for one rendered frame, then copy the exported color into inoutFixture.Pixels and the shared record into
 /// outRecord.
+// NOLINTBEGIN(bugprone-easily-swappable-parameters): frame extent, then two resource indices
 template <typename Fixture>
 void ReadEdgeTableFrame(Fixture& inoutFixture,
                         uint32 width,
@@ -117,6 +118,7 @@ void ReadEdgeTableFrame(Fixture& inoutFixture,
                         uint32 exportResource,
                         uint32 recordResource,
                         EdgeTableBytes& outRecord)
+// NOLINTEND(bugprone-easily-swappable-parameters)
 {
     constexpr uint64 TIMEOUT = 10 * time::NANOSECONDS_PER_SECOND;
     rhi::SubmissionToken completion;

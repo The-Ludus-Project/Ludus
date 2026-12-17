@@ -1961,7 +1961,7 @@ TEST_CASE("Scene compute clears one named shader texture per dispatch and preser
     for (uint32 frame = 0; frame < 2; ++frame)
     {
         ReadGraphFrame(fixture, plan.Passes[1].Color);
-        REQUIRE(fixture.Pixels.GetSize() == WIDTH * HEIGHT * CHANNEL_COUNT);
+        REQUIRE(fixture.Pixels.GetSize() == static_cast<usize>(WIDTH) * HEIGHT * CHANNEL_COUNT);
         for (usize y = 0; y < HEIGHT; ++y)
         {
             for (usize x = 0; x < WIDTH; ++x)
@@ -2035,8 +2035,8 @@ TEST_CASE("Both ray launch modes read and write a view-sized texture before scen
     ReadGraphFrame(fixture, plan.Passes[1].Color);
     constexpr usize CHANNEL_COUNT = 4;
     constexpr uint8 FULL_CHANNEL = 255;
-    REQUIRE(fixture.Pixels.GetSize() == WIDTH * HEIGHT * CHANNEL_COUNT);
-    for (usize pixel = 0; pixel < WIDTH * HEIGHT; ++pixel)
+    REQUIRE(fixture.Pixels.GetSize() == static_cast<usize>(WIDTH) * HEIGHT * CHANNEL_COUNT);
+    for (usize pixel = 0; pixel < static_cast<usize>(WIDTH) * HEIGHT; ++pixel)
     {
         const bool isEvenColumn = pixel % WIDTH % 2 == 0;
         const usize offset = pixel * CHANNEL_COUNT;
@@ -2681,6 +2681,7 @@ TEST_CASE("A masked visibility producer adds its covered fragments to an opaque 
         return result;
     };
     constexpr uint8 FULL = 255;
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): pixel column and row, then the expected RGB
     const auto checkColor = [&fixture](usize column, usize row, uint8 red, uint8 green, uint8 blue) {
         INFO("pixel (" << column << ", " << row << ")");
         const usize pixel = GetPixel(column, row);
@@ -3487,7 +3488,7 @@ TEST_CASE("An explicit image launch writes only the overlap with a resized targe
                                     revision));
         renderer::RenderGraphRayWorkload workload;
         REQUIRE(fixture.Graph.GetRayWorkload(workload) == rhi::RasterStatus::Ready);
-        CHECK(workload.Pixels == LAUNCH_SIDE * LAUNCH_SIDE);
+        CHECK(workload.Pixels == static_cast<uint64>(LAUNCH_SIDE) * LAUNCH_SIDE);
     };
 
     Array<uint8> pixels;
@@ -4694,12 +4695,12 @@ StaticArray<IdentitySample, IDENTITY_SAMPLE_COUNT> MakeIdentitySamples()
     for (uint32 item = 0; item < IDENTITY_ITEM_COUNT; ++item)
     {
         const float32 centerWorld = IDENTITY_OFFSETS_WORLD[item];
-        samples[item * 2] = {"upper-left",
-                             centerWorld - IDENTITY_SAMPLE_OFFSET,
-                             {false, false, item, IDENTITY_UPPER_LEFT_PRIMITIVE}};
-        samples[item * 2 + 1] = {"lower-right",
-                                 centerWorld + IDENTITY_SAMPLE_OFFSET,
-                                 {false, false, item, IDENTITY_LOWER_RIGHT_PRIMITIVE}};
+        samples[static_cast<usize>(item) * 2] = {"upper-left",
+                                                 centerWorld - IDENTITY_SAMPLE_OFFSET,
+                                                 {false, false, item, IDENTITY_UPPER_LEFT_PRIMITIVE}};
+        samples[(static_cast<usize>(item) * 2) + 1] = {"lower-right",
+                                                       centerWorld + IDENTITY_SAMPLE_OFFSET,
+                                                       {false, false, item, IDENTITY_LOWER_RIGHT_PRIMITIVE}};
     }
     samples[IDENTITY_SAMPLE_COUNT - 1] = {"background", 0, {true, false, 0, 0}};
     return samples;
@@ -4768,8 +4769,8 @@ struct IdentityScene final
         }
         for (usize corner = 0; corner < 3; ++corner)
         {
-            Indices[IDENTITY_LOWER_RIGHT_PRIMITIVE * 3 + corner] = LOWER_RIGHT[corner];
-            Indices[IDENTITY_UPPER_LEFT_PRIMITIVE * 3 + corner] = UPPER_LEFT[corner];
+            Indices[(static_cast<usize>(IDENTITY_LOWER_RIGHT_PRIMITIVE) * 3) + corner] = LOWER_RIGHT[corner];
+            Indices[(static_cast<usize>(IDENTITY_UPPER_LEFT_PRIMITIVE) * 3) + corner] = UPPER_LEFT[corner];
         }
         Meshes[0].Geometry = {Positions.GetData(), Positions.GetSize(), Indices.GetData(), Indices.GetSize()};
         Meshes[0].MaterialBindings = {&MaterialIndex, 1};
@@ -5463,6 +5464,7 @@ struct TiledEmitterProfileScene final
             item.SourceId = emitter + 2;
             item.MeshIndex = 1;
             item.MeshToWorld.Translation = {2 + static_cast<float32>(emitter % EMITTER_COLUMNS),
+                                            // NOLINTNEXTLINE(bugprone-integer-division): the emitter grid row index
                                             static_cast<float32>(emitter / EMITTER_COLUMNS),
                                             -.4F};
         }
@@ -5559,6 +5561,7 @@ TiledEmitterFrameTiming ReadTiledEmitterTiming(const PreparedGraph& graph, rhi::
     return result;
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the tile, then its expected emitter count
 void CheckTiledEmitterRecord(rhi::DeviceHandle device, rhi::BufferHandle table, usize tileIndex, usize emitterCount)
 {
     StaticArray<uint32, TILED_PROFILE_RECORD_UINTS> words{};
@@ -5643,8 +5646,8 @@ void ProfileTiledEmitters(const GraphGpuFixture& fixture, ExportExtent extent, u
     const uint32 groupHeight = graph.Programs.RayCompute.WorkgroupSize[1];
     REQUIRE(groupWidth > 0);
     REQUIRE(groupHeight > 0);
-    const uint64 lanes = ((extent.Width + groupWidth - 1) / groupWidth * groupWidth) *
-                         uint64{(extent.Height + groupHeight - 1) / groupHeight * groupHeight};
+    const uint64 lanes = (uint64{(extent.Width + groupWidth - 1) / groupWidth} * groupWidth) *
+                         (uint64{(extent.Height + groupHeight - 1) / groupHeight} * groupHeight);
     const BorrowedView<const char> sequence = graph.Plan.PassNames[1];
     const std::string_view scope{sequence.GetDataOrNull(), sequence.GetSize()};
     const StaticArray<uint32, TILED_PROFILE_KERNEL_COUNT>& ordinals = frames[0].Ordinals;
@@ -7038,8 +7041,10 @@ void AttachEmissionMap(const EmissionMap& map, CornellBox& inoutRoom)
                                                           rhi::RasterFormat::Rgba8Unorm};
 }
 
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization): string views of compile-time paths
 const PackageLocation RIS_PROJECTED_SOLID_ANGLE_TEMPLATE{LUDUS_RG3_RIS_PROJECTED_SOLID_ANGLE_TEMPLATE_DIRECTORY,
                                                          "rg2_ris_projected_solid_angle_template.lurgrt"};
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization): string views of compile-time paths
 const PackageLocation VEACH_GUIBAS_TRIANGLE_LOOP{LUDUS_RG3_VEACH_GUIBAS_MIS_TRIANGLE_LOOP_DIRECTORY,
                                                  "rg2_veach_guibas_mis_triangle_loop.lurgrt"};
 
@@ -7186,6 +7191,7 @@ constexpr usize POLYGONAL_LIGHT_CLAMPED_OPTIMAL_MIS = 0;
 constexpr usize POLYGONAL_LIGHT_BALANCE_HEURISTIC = 1;
 constexpr usize POLYGONAL_LIGHT_PROJECTED_SOLID_ANGLE = 2;
 constexpr usize POLYGONAL_LIGHT_LTC = 3;
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization): string views of compile-time paths
 const PackageLocation POLYGONAL_LIGHT_SAMPLING_TEMPLATE{LUDUS_RG3_POLYGONAL_LIGHT_SAMPLING_TEMPLATE_DIRECTORY,
                                                         "rg2_polygonal_light_sampling_template.lurgrt"};
 
@@ -7754,6 +7760,7 @@ struct WallPixelMap final
 };
 
 /// Pixel coordinates of a world point through a world-to-clip matrix, in float64.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the pixel column, then its row
 void ProjectToPixel(const math::Matrix4& worldToClip, math::Vector3d pointWorld, float64& outColumn, float64& outRow)
 {
     const StaticArray<float64, 4> point{{pointWorld.X, pointWorld.Y, pointWorld.Z, 1}};
@@ -7871,12 +7878,14 @@ testing::VisibleProjectedSolidAngle ComputeWallSolidAngle(const PartiallyOcclude
 
 /// The mean visible projected solid angle over a side x side midpoint grid of the pixel's footprint. Sets
 /// inoutIsPartial when a grid point does not see the whole emitter.
+// NOLINTBEGIN(bugprone-easily-swappable-parameters): pixel column and row, then the grid side
 float64 IntegrateFootprint(const PartiallyOccludedRoom& room,
                            const WallPixelMap& map,
                            usize column,
                            usize row,
                            usize side,
                            bool& inoutIsPartial)
+// NOLINTEND(bugprone-easily-swappable-parameters)
 {
     float64 sum = 0;
     for (usize j = 0; j < side; ++j)
@@ -7992,6 +8001,7 @@ struct DecodedMoments final
 /// it does for continuous estimates: at p = 0.01 and 64 frames the decoded mean exceeds p times the radiance by 0.5% to
 /// 0.8%, depending on the channel. Over the louvres' penumbrae that is +0.3% and +0.55%, about one standard error of
 /// the region test at 16 renders, and a bias that more renders would reveal.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the exact value, its channel, then the frame count
 DecodedMoments ComputeBsdfSamplingMoments(float64 visibleProjectedSolidAngle, usize channel, usize frameCount)
 {
     const float64 probability = visibleProjectedSolidAngle / math::kPi;
@@ -8078,6 +8088,7 @@ struct SummedError final
     float64 Quadrature = 0; ///< Summed footprint quadrature error bound.
 
     /// Add independent terms; rounding is the half-width of uniform rounding noise.
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): one pixel's named error terms, in report order
     void Add(float64 expected, float64 error, float64 standardError, float64 rounding, float64 quadrature)
     {
         Expected += expected;
@@ -8099,12 +8110,14 @@ constexpr usize ERROR_TILE_SIDE = 4;
 /// Compare one output's mean over renderCount independent renders of frameCount samples with the exact image.
 /// @param isBsdfSampling Compare with the exact distribution of BSDF sampling's decoded bytes instead of the exact
 /// radiance, the renders' spread and byte rounding.
+// NOLINTBEGIN(bugprone-easily-swappable-parameters): render count, then frames per render
 void CheckOutputAgainstExactImage(const OutputStatistics& statistics,
                                   const Array<ExactPixel>& exact,
                                   usize renderCount,
                                   usize frameCount,
                                   bool isBsdfSampling,
                                   bool shouldHaveUmbra)
+// NOLINTEND(bugprone-easily-swappable-parameters)
 {
     REQUIRE(renderCount > 1);
     const float64 count = static_cast<float64>(renderCount);
@@ -8548,8 +8561,10 @@ struct RisBenchmarkVariant final
     uint32 NormalizationCount = 0; ///< RIS_NORMALIZATION_CANDIDATE_COUNT, K.
 };
 constexpr usize RIS_BENCHMARK_VARIANT_COUNT = LUDUS_RG3_RIS_BENCHMARK_VARIANT_COUNT;
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization): string views of compile-time paths
 const StaticArray<RisBenchmarkVariant, RIS_BENCHMARK_VARIANT_COUNT> RIS_BENCHMARK_VARIANTS{
     {LUDUS_RG3_RIS_BENCHMARK_VARIANTS}};
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization): string views of compile-time paths
 const PackageLocation VEACH_GUIBAS_BENCHMARK{LUDUS_RG3_VEACH_GUIBAS_MIS_BENCHMARK_DIRECTORY,
                                              "rg2_veach_guibas_mis_benchmark.lurgrt"};
 /// The benchmark packages' third output, which counts the MIS program's queries.
@@ -11434,11 +11449,13 @@ constexpr PackageLocation VEACH_DEFAULT_PROPOSAL{LUDUS_RG3_VEACH_GUIBAS_MIS_TEMP
 constexpr PackageLocation VEACH_COSINE_PROPOSAL{LUDUS_RG3_VEACH_GUIBAS_MIS_COSINE_DIRECTORY,
                                                 "rg2_veach_guibas_mis_cosine.lurgrt"};
 
+// NOLINTBEGIN(bugprone-easily-swappable-parameters): output index, then frame count
 void ReadContinuationMean(const PreparedGraph& graph,
                           const GraphGpuFixture& fixture,
                           usize output,
                           uint32 frameCount,
                           Array<math::Vector3>& outPixels)
+// NOLINTEND(bugprone-easily-swappable-parameters)
 {
     Array<math::Vector4> records;
     ReadAccumulation(graph.Graph,
@@ -11461,6 +11478,7 @@ struct ContinuationTiming final
     float64 GpuNanoseconds = 0;
 };
 
+// NOLINTBEGIN(bugprone-easily-swappable-parameters): seed, frame limit, then GPU budget
 ContinuationTiming RenderTimedContinuation(const GraphGpuFixture& fixture,
                                            const PackageLocation& location,
                                            const CornellBox& room,
@@ -11468,6 +11486,7 @@ ContinuationTiming RenderTimedContinuation(const GraphGpuFixture& fixture,
                                            uint32 maximumFrames,
                                            float64 gpuBudgetNanoseconds,
                                            Array<math::Vector3>& outPixels)
+// NOLINTEND(bugprone-easily-swappable-parameters)
 {
     PreparedGraph graph(fixture, location, room, seed);
     ContinuationTiming result;
@@ -12332,6 +12351,7 @@ constexpr usize SLICE_SAMPLING_OUTPUT_COUNT = 3;
 constexpr usize SLICE_SAMPLING_DEFENSIVE = 0;
 constexpr usize SLICE_SAMPLING_ALONE = 1;
 constexpr usize SLICE_SAMPLING_UNIFORM_AREA = 2;
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization): string views of compile-time paths
 const PackageLocation SLICE_SAMPLING_LUMINAIRE_TEMPLATE{LUDUS_RG3_SLICE_SAMPLING_LUMINAIRE_TEMPLATE_DIRECTORY,
                                                         "rg2_slice_sampling_luminaire_template.lurgrt"};
 
@@ -13623,8 +13643,12 @@ float64 ComputeFgRegionRed(const Image& image, FgImageRegion region)
 {
     float64 sum = 0;
     for (uint32 y = region.Top; y < region.Bottom; ++y)
+    {
         for (uint32 x = region.Left; x < region.Right; ++x)
+        {
             sum += static_cast<float64>(image[usize{y} * FG_IMAGE_EXTENT.Width + x].X);
+        }
+    }
     return sum / ((region.Right - region.Left) * (region.Bottom - region.Top));
 }
 
@@ -13986,7 +14010,7 @@ TEST_CASE("Rough pair graph captures fresh and cached analytic transport in line
     REQUIRE(info.Height == CAPTURE_EXTENT);
     CHECK(info.MinimumSamples == SAMPLE_COUNT);
     const BorrowedView<const renderer::RenderGraphCapturePixel> pixels = capture.GetPixels();
-    REQUIRE(pixels.GetSize() == CAPTURE_EXTENT * CAPTURE_EXTENT);
+    REQUIRE(pixels.GetSize() == static_cast<usize>(CAPTURE_EXTENT) * CAPTURE_EXTENT);
     // Independent 34-point per-segment Gauss–Legendre quadrature in tools/sms-benchmark/rough_pair.py.
     // The bound allows Monte Carlo error at SAMPLE_COUNT and covers a pair and an unpaired receiver.
     constexpr uint32 MIDDLE = CAPTURE_EXTENT / 2;
