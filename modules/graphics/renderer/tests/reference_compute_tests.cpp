@@ -720,9 +720,9 @@ struct ReferenceRawAovCase final
     bool HasAtmosphereSky = false;
     /// Trace with a wavefront hit-shading diagnostic kernel instead of the production one.
     ReferenceDiagnostic Diagnostic = ReferenceDiagnostic::None;
-    /// One pixel may exceed the per-pixel bounds, up to OUTLIER_RADIANCE_TOLERANCE, while the others keep them, and
-    /// that path may trace one closest query more or fewer: a discrete operator decision that binary32 and float64
-    /// resolve differently on one path.
+    /// One pixel may exceed the per-pixel bounds, by up to one sample's radiance (OUTLIER_RADIANCE_TOLERANCE), while
+    /// the others keep them, and that path may trace one closest query more or fewer: a discrete operator decision
+    /// that binary32 and float64 resolve differently on one path.
     bool HasBoundaryOutlier = false;
 };
 
@@ -1003,8 +1003,15 @@ void CheckReferenceRawAovs(const ReferenceRawAovCase& test)
     constexpr float32 RMSE_TOLERANCE = 2e-4F;
     if (test.HasBoundaryOutlier == true)
     {
-        // The largest pixel is bounded on its own; every other pixel keeps the ordinary bounds.
-        constexpr float32 OUTLIER_RADIANCE_TOLERANCE = 1e-2F;
+        // The largest pixel is bounded on its own; every other pixel keeps the ordinary bounds. Its excess is one of
+        // the CAPTURE_SAMPLE_COUNT samples, whose connection one implementation resolves and the other does not, so
+        // the bound is one sample's radiance over the sample count. On the hosted macOS runner's Metal device, sample
+        // 44 of pixel 4 in the Fraunhofer case connected a light worth (0.41, 0.55, 0.69) on the GPU and nothing on
+        // the CPU, with the same query counts across the image: a distance of 0.97 in that sample and 0.0152 in the
+        // pixel's mean. One sample's radiance is bounded at that connection's distance with a quarter's margin.
+        constexpr float32 OUTLIER_SAMPLE_RADIANCE = 1.25F;
+        constexpr float32 OUTLIER_RADIANCE_TOLERANCE =
+            OUTLIER_SAMPLE_RADIANCE / static_cast<float32>(CAPTURE_SAMPLE_COUNT);
         usize largest = 0;
         for (usize pixel = 1; pixel < oracle.GetSize(); ++pixel)
         {
