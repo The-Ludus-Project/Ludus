@@ -771,7 +771,10 @@ the native World viewport, alternating the sign. For each stroke it reports two
 latencies. The first runs from the brush drag to the first presented frame of
 the live preview. The second runs from button release to the first presented
 frame after the stroke enters World history. It also reports the pages rebuilt
-and reused. Run it with a visible window from the repository root:
+and reused. Run it from the repository root and keep its window on screen and
+uncovered: the native viewport paints only an exposed window, so a covered
+window, a locked screen or another Space stalls every stroke. A failure that
+reports 0 exposed windows has this cause.
 
 ```bash
 LUDUS_LUSLC=out/build/macos-clang-debug/tools/luslc/luslc out/build/macos-clang-debug/apps/editor/ludus_editor_tests "[.terrain-stroke-timing]"

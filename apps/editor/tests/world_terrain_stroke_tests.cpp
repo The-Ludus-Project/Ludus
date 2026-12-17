@@ -36,6 +36,7 @@
 #include <QDoubleSpinBox>
 #include <QElapsedTimer>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -45,6 +46,7 @@
 #include <QString>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QWindow>
 
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -545,6 +547,18 @@ constexpr int32 TIMED_STROKES = 8;
 constexpr int32 QUIET_MILLISECONDS = 250;
 constexpr float64 NANOSECONDS_PER_MILLISECOND = 1e6;
 
+/// Visible windows that the platform reports exposed. The native viewport paints only an exposed window, so 0 means
+/// a covered window, a locked screen or another Space is holding frames back, not the editor.
+[[nodiscard]] int32 CountExposedWindows()
+{
+    int32 exposed = 0;
+    for (const QWindow* window : QGuiApplication::allWindows())
+    {
+        exposed += window->isVisible() == true && window->isExposed() == true ? 1 : 0;
+    }
+    return exposed;
+}
+
 /// Process events and service the project graph until the predicate holds, without Qt's 10 ms wait granularity.
 template <typename Predicate>
 [[nodiscard]] bool ServiceUntil(RendererWorkspace& inoutRenderer, Predicate predicate, int32 timeoutMilliseconds)
@@ -591,10 +605,16 @@ TEST_CASE("Seam-crossing terrain stroke latency on the native World viewport",
     world.SetProject(root, 1);
     world.resize(1000, 700);
     world.show();
+    world.raise();
+    world.activateWindow();
     REQUIRE(world.Create(QDir(root).filePath(QStringLiteral("terrain.world.json"))) == true);
     RenderPanel* renderOrNull = world.findChild<RenderPanel*>();
     REQUIRE(renderOrNull != nullptr);
     PreviewViewport& viewport = renderOrNull->GetViewport();
+    // The native viewport paints only an exposed window: a covered window, a locked screen or another Space holds
+    // every taken frame unpainted, which reads as a stalled preview rather than a slow one.
+    INFO("The World window must stay on screen and uncovered while the strokes run.");
+    REQUIRE(QTest::qWaitForWindowExposed(&world) == true);
     const TerrainPanelControls controls = FindTerrainPanelControls(world);
     viewport.GetAddTerrainAction().trigger();
     REQUIRE(ServiceUntil(
@@ -697,7 +717,8 @@ TEST_CASE("Seam-crossing terrain stroke latency on the native World viewport",
             },
             TERRAIN_WAIT_MILLISECONDS);
         INFO("Stroke " << stroke + 1 << ": dragging " << interaction.IsDragging() << ", presented frames "
-                       << viewport.PresentedFrames() << ", frames needed " << framesAtChange);
+                       << viewport.PresentedFrames() << ", frames needed " << framesAtChange << ", exposed windows "
+                       << CountExposedWindows());
         REQUIRE(isLiveShown == true);
         const float64 liveMs = GetMilliseconds(live);
         QElapsedTimer commit;
@@ -722,7 +743,8 @@ TEST_CASE("Seam-crossing terrain stroke latency on the native World viewport",
             },
             TERRAIN_WAIT_MILLISECONDS);
         INFO("Strokes " << CountSculptStrokes(world, key) << ", presented frames " << viewport.PresentedFrames()
-                        << " of " << framesForShown << ", scene changes after release " << sceneChanges);
+                        << " of " << framesForShown << ", scene changes after release " << sceneChanges
+                        << ", exposed windows " << CountExposedWindows());
         REQUIRE(isCommitted == true);
         const float64 commitMs = GetMilliseconds(commit);
         REQUIRE(ServiceUntil(
