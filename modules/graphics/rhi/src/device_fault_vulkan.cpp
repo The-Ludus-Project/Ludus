@@ -104,6 +104,7 @@ void ResetVulkanPassMarker(VulkanPassMarker& inoutMarker) noexcept
     {
         *inoutMarker.MappedOrNull = 0;
     }
+    inoutMarker.RunCount = 0;
     inoutMarker.Count = 0;
     inoutMarker.Submission = 0;
     inoutMarker.HasTruncated = false;
@@ -113,17 +114,28 @@ void WriteVulkanPassMarker(VkCommandBuffer command,
                            const GpuScopeDescription* scopeOrNull,
                            VulkanPassMarker& inoutMarker) noexcept
 {
-    if (inoutMarker.MappedOrNull == nullptr)
+    if (inoutMarker.MappedOrNull == nullptr || inoutMarker.HasTruncated == true)
     {
         return;
     }
-    if (inoutMarker.Count == MAX_VULKAN_FAULT_MARKERS)
+    // The Light Transformer encoder dispatches many consecutive passes under one label.
+    // Share only the label storage. Each transfer still identifies its physical pass.
+    const GpuDebugName label{ .Text = scopeOrNull == nullptr ? GpuDebugName{}.Text : scopeOrNull->Name };
+    const bool shouldStartRun =
+        inoutMarker.RunCount == 0 || inoutMarker.Runs[inoutMarker.RunCount - 1].Label.Text != label.Text;
+    if (inoutMarker.Count == UINT32_MAX ||
+        (shouldStartRun == true && inoutMarker.RunCount == MAX_VULKAN_FAULT_LABEL_RUNS))
     {
         inoutMarker.HasTruncated = true;
         return;
     }
-    inoutMarker.Labels[inoutMarker.Count].Text = scopeOrNull == nullptr ? GpuDebugName{}.Text : scopeOrNull->Name;
+    if (shouldStartRun == true)
+    {
+        inoutMarker.Runs[inoutMarker.RunCount].Label = label;
+        ++inoutMarker.RunCount;
+    }
     ++inoutMarker.Count;
+    inoutMarker.Runs[inoutMarker.RunCount - 1].LastPass = inoutMarker.Count;
 
     // Thanks to Khronos, Vulkan Specification, "Synchronization and Cache Control":
     // order the transfer write between physical passes, then make it visible to the host.
@@ -161,7 +173,7 @@ void WriteVulkanPassMarker(VkCommandBuffer command,
                          nullptr);
 }
 
-uint32 ReadVulkanPassMarker(const VulkanPassMarker& marker) noexcept
+uint32 ReadVulkanPassMarker(const VulkanPassMarker& marker, GpuDebugName& outLabel) noexcept
 {
     if (marker.Submission == 0 || marker.MappedOrNull == nullptr)
     {
@@ -169,7 +181,19 @@ uint32 ReadVulkanPassMarker(const VulkanPassMarker& marker) noexcept
     }
     // Vulkan does not define the contents of mapped device memory after device loss.
     const uint32 value = *marker.MappedOrNull;
-    return value <= marker.Count ? value : 0;
+    if (value == 0 || value > marker.Count)
+    {
+        return 0;
+    }
+    for (uint32 index = 0; index < marker.RunCount; ++index)
+    {
+        if (value <= marker.Runs[index].LastPass)
+        {
+            outLabel = marker.Runs[index].Label;
+            return value;
+        }
+    }
+    return 0;
 }
 
 bool SupportsVulkanDeviceFault(VkPhysicalDevice physical) noexcept

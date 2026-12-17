@@ -19,6 +19,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <volk.h>
 
+#include "internal/device_fault_vulkan.h"
 #include "internal/vulkan_diagnostics.h"
 
 using namespace ludus;
@@ -84,6 +85,37 @@ VKAPI_ATTR VkResult VKAPI_CALL SubmitThenReportDeviceLoss(VkQueue queue,
 }
 } // namespace
 
+TEST_CASE("Vulkan fault markers resolve the observed pass within a label run", "[rhi][gpu-fault]")
+{
+    rhi::backend::VulkanPassMarker marker;
+    uint32 word = 1;
+    marker.MappedOrNull = &word;
+    marker.RunCount = 2;
+    marker.Runs[0].Label.Text[0] = 'A';
+    marker.Runs[0].LastPass = rhi::backend::MAX_VULKAN_FAULT_LABEL_RUNS + 1;
+    marker.Runs[1].Label.Text[0] = 'B';
+    marker.Runs[1].LastPass = marker.Runs[0].LastPass + 1;
+    marker.Count = marker.Runs[1].LastPass;
+    rhi::GpuDebugName label;
+    CHECK(rhi::backend::ReadVulkanPassMarker(marker, label) == 0);
+    marker.Submission = 1;
+    CHECK(rhi::backend::ReadVulkanPassMarker(marker, label) == word);
+    CHECK(label.Text[0] == 'A');
+    word = marker.Runs[0].LastPass;
+    CHECK(rhi::backend::ReadVulkanPassMarker(marker, label) == word);
+    CHECK(label.Text[0] == 'A');
+    ++word;
+    CHECK(rhi::backend::ReadVulkanPassMarker(marker, label) == word);
+    CHECK(label.Text[0] == 'B');
+    ++word;
+    CHECK(rhi::backend::ReadVulkanPassMarker(marker, label) == 0);
+    rhi::backend::ResetVulkanPassMarker(marker);
+    CHECK(word == 0);
+    CHECK(marker.RunCount == 0);
+    CHECK(marker.Count == 0);
+    CHECK(marker.Submission == 0);
+}
+
 TEST_CASE("Vulkan publishes the last pass marker before teardown and clears it on recreation", "[rhi][gpu-fault]")
 {
     struct SessionCleanup final
@@ -134,6 +166,9 @@ TEST_CASE("Vulkan publishes the last pass marker before teardown and clears it o
     REQUIRE(rhi::MakeGpuScope(1, {"World/Geometry", sizeof("World/Geometry") - 1}, first) == true);
     REQUIRE(rhi::MakeGpuScope(2, {LAST_PASS, sizeof(LAST_PASS) - 1}, second) == true);
     REQUIRE(rhi::BeginFrame(device, surface) == rhi::DeviceStatus::Ready);
+    // Like the Light Transformer encoder, repeat one label beyond the entire label
+    // table. The following graph pass must still be observable after submission.
+    for (uint32 pass = 0; pass <= rhi::backend::MAX_VULKAN_FAULT_LABEL_RUNS; ++pass)
     {
         const rhi::GpuScope scope(device, first);
         REQUIRE(rhi::BeginRasterPass(device, { .Color = target }) == rhi::RasterStatus::Ready);
