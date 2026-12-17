@@ -73,6 +73,7 @@ class WorldMaterialsPanel;
 class WorldEnvironmentPanel;
 class WorldDemoScatterTab;
 class WorldTerrainPanel;
+struct TerrainCookedInspection;
 class WorldMapPanel;
 class FlowLayout;
 struct WorldLightChange;
@@ -123,6 +124,10 @@ public:
     /// render panel, which draws schema-bound and World-demo Worlds alike. RenderPreviewChanged reports a change of
     /// choice. The result is owned by this workspace; it never starts a device on the caller's behalf.
     [[nodiscard]] RenderPreview& GetRenderPreview() noexcept;
+    /// @brief The cooked page revision that Show cooked pages describes for the terrain being edited.
+    /// @return Null while terrain authoring is closed, Show cooked pages is off, or the last refresh failed or does
+    /// not match the ready terrain view. The inspection is owned by the Terrain panel and changes on its next refresh.
+    [[nodiscard]] const TerrainCookedInspection* GetTerrainCookedInspectionOrNull() const noexcept;
     /// Route both World extraction surfaces through the selected project renderer.
     void UseProjectGraph(RendererWorkspace& inoutWorkspace);
     void SetProject(const QString& root, foundation::uint64 epoch);

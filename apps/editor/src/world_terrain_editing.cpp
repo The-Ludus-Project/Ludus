@@ -995,6 +995,21 @@ bool WorldWorkspace::isTerrainAuthoringOpen() const
     return mTerrainPanelOrNull != nullptr && mTerrainPanelOrNull->IsOpen == true;
 }
 
+const TerrainCookedInspection* WorldWorkspace::GetTerrainCookedInspectionOrNull() const noexcept
+{
+    if (isTerrainAuthoringOpen() == false)
+    {
+        return nullptr;
+    }
+    const WorldTerrainPanel& panel = *mTerrainPanelOrNull;
+    if (panel.CookedPages->isChecked() == false || panel.CookedRecipe.isEmpty() == true ||
+        panel.CookedRecipe != panel.ReadyRecipe)
+    {
+        return nullptr;
+    }
+    return &panel.Cooked;
+}
+
 bool WorldWorkspace::isTerrainStrokeLive() const
 {
     return isTerrainAuthoringOpen() == true && mTerrainPanelOrNull->IsStrokeLive == true;

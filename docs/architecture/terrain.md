@@ -742,6 +742,69 @@ LOD/streaming, a single-job step, serial preparation, forced load failure and
 CPU/GPU decode comparison. Structured failure records include enough source
 identity to replay one cook or edit without a full editor session.
 
+### Measure a seam-crossing stroke
+
+`apps/editor/tests/world_terrain_stroke_tests.cpp` replays one **Raise / Lower**
+stroke through the World viewport with **Show cooked pages** on. The fixture is
+the default 32 m terrain: 33 × 33 samples cooked into 4 × 4 inspection pages of
+eight cells. The stroke has a 1 m radius and an offset of 2 m. It crosses the
+page seam at local X = 0 about 1.1 m inside a page row. The closure is four
+pages: the two pages the stroke edits and the two pages of the neighbouring
+row whose halo holds edited samples. The other 12 pages keep their revision.
+The ordinary Editor test checks the following:
+
+- The rebuilt pages are exactly those whose core or one-sample halo holds an
+  edited finest sample. That set is `TryCollectTerrainEditPages` of the
+  changed-sample rectangle. Every other page keeps its prepared content
+  revision and payload digest.
+- Every page payload, the decoded heights and the page borders equal a full
+  cook of the same recipe. Each normal is computed from one page's own core and
+  halo. It matches the neighbouring page at every seam sample and the full
+  rebuild exactly. It is within the codec's slope bound of the viewport's mesh
+  normal. The viewport mesh equals a full rebuild of the committed recipe.
+- Cancelling the drag restores the committed view and pages. A drag whose
+  later point supersedes its first live preview commits one stroke. Undo and
+  Redo rebuild the same pages and restore the previous heights and page digests.
+
+The hidden `[.terrain-stroke-timing]` case repeats the stroke eight times on
+the native World viewport, alternating the sign. For each stroke it reports two
+latencies. The first runs from the brush drag to the first presented frame of
+the live preview. The second runs from button release to the first presented
+frame after the stroke enters World history. It also reports the pages rebuilt
+and reused. Run it from the repository root and keep its window on screen and
+uncovered: the native viewport paints only an exposed window, so a covered
+window, a locked screen or another Space stalls every stroke. A failure that
+reports 0 exposed windows has this cause.
+
+```bash
+LUDUS_LUSLC=out/build/macos-clang-debug/tools/luslc/luslc out/build/macos-clang-debug/apps/editor/ludus_editor_tests "[.terrain-stroke-timing]"
+```
+
+Recorded on 2026-12-16 with the Debug `macos-clang-debug` build on a MacBook
+Air with an Apple M5 GPU (Metal 4) and 16 GB of memory, running macOS 26.6. The
+native World viewport used the default project-graph raster profile. Other
+builds loaded the machine (load average 11–40). Each stroke ran from local
+X = −7.06 m to 7.06 m, rebuilt 4 pages and reused 12.
+
+| Three runs, 24 strokes | Median | Maximum |
+| --- | --- | --- |
+| Drag to first presented live preview | 77 ms | 155 ms (first stroke of a run) |
+| Release to committed stroke presented | 49 ms | 127 ms (first stroke of a run) |
+
+These are Debug-build figures from a shared machine, not a release budget.
+
+Limits of this measurement:
+
+- Each preview rebuilds the whole bounded terrain mesh and surface image in
+  the viewport. Only the inspection revision reuses pages. Per-page viewport
+  preparation and replacement belong to streamed pages in
+  [T5](https://github.com/The-Ludus-Project/Ludus/issues/1202).
+- The inspection revision is not a physical revision. Committed collision
+  and the packaged runtime check are also T5.
+- Paint is a separate layer that leaves every height page unchanged. Its
+  near-to-far colour check needs the terrain texture palette in World. That
+  work is [layered terrain materials](https://github.com/The-Ludus-Project/Ludus/issues/3581).
+
 ## Performance and delivery gates
 
 Preallocate node cuts, draw records, request slots and query scratch. Use flat
