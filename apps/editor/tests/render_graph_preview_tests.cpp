@@ -5393,7 +5393,7 @@ TEST_CASE("DDGI resolves continuous bounce near a brightly lit floor", "[editor]
     DeviceFixture device(MakeViewportDeviceDescription().Storage, true);
     if (device.IsAvailable == false)
     {
-        SKIP("No GPU adapter on this host");
+        SKIP("[capability-unavailable:portable-raster] No GPU adapter on this host");
     }
     renderer::RenderGraphRenderer automatic;
     REQUIRE(renderer::SelectRenderGraphRenderer(device.Device, renderer::RenderGraphPreference::Automatic, automatic) ==
@@ -5468,6 +5468,45 @@ TEST_CASE("DDGI resolves continuous bounce near a brightly lit floor", "[editor]
     CAPTURE(peak, jump);
     CHECK(peak >= MIN_PEAK_CODE);
     CHECK(jump <= MAX_ADJACENT_STEP_CODES);
+
+    // Thanks to Rasmus Rønn Nielsen, Scaling Realtime Global Illumination Across Every Device,
+    // GPC 2026, slides 35–43 and 79–82 (https://graphicsprogrammingconference.com/archive/2026/).
+    // Projected patch coverage can change with the camera. Use our fixed world-space field as
+    // a control: changing magnification must preserve the bounce at matching wall points.
+    constexpr int32 ZOOM = 3;
+    constexpr int32 MAX_MATCH_ERROR_CODES = 1; // Allow rounding across an 8-bit display threshold.
+    renderer::ViewDescription zoomed = view;
+    zoomed.WorldToClip.Columns[0].X *= ZOOM;
+    zoomed.WorldToClip.Columns[1].Y *= ZOOM;
+    // Keep the bottom edge at clip y = -1 so the strip above the floor stays in view.
+    zoomed.WorldToClip.Columns[3].Y = ZOOM - 1;
+    zoomed.CameraPosition.Y = -zoomed.WorldToClip.Columns[3].Y / zoomed.WorldToClip.Columns[1].Y;
+    preview.SetCamera(zoomed, 2);
+    REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedRevision() == 2; }) == true);
+    REQUIRE(preview.GetStatus().contains(QStringLiteral("DDGI is active")) == true);
+    const QImage& detail = preview.GetImage();
+    REQUIRE(detail.size() == extent);
+
+    // An odd zoom puts each original pixel centre at the centre of its magnified block.
+    const int32 cropWidth = extent.width() / ZOOM;
+    const int32 leftPixel = (extent.width() - cropWidth) / 2;
+    const int32 topPixel = extent.height() - extent.height() / ZOOM;
+    int32 matchError = 0;
+    int32 screenChange = 0;
+    for (int32 y = TOP_PIXEL; y < BOTTOM_PIXEL; ++y)
+    {
+        const int32 detailY = (y - topPixel) * ZOOM + ZOOM / 2;
+        for (int32 x = leftPixel; x < leftPixel + cropWidth; ++x)
+        {
+            const int32 detailX = (x - leftPixel) * ZOOM + ZOOM / 2;
+            const int32 value = detail.pixelColor(detailX, detailY).red();
+            matchError = math::Max(matchError, qAbs(value - image.pixelColor(x, y).red()));
+            screenChange = math::Max(screenChange, qAbs(value - image.pixelColor(detailX, detailY).red()));
+        }
+    }
+    CAPTURE(matchError, screenChange);
+    CHECK(screenChange > MAX_MATCH_ERROR_CODES);
+    CHECK(matchError <= MAX_MATCH_ERROR_CODES);
     preview.Detach();
 }
 
