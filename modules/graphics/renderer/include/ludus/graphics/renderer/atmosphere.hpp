@@ -131,7 +131,11 @@ struct CloudLayerValidation final
 {
     /// Highest selectable view-march step count. Zero selects the renderer default.
     static constexpr foundation::uint32 MAXIMUM_VIEW_STEPS = 128;
-    /// Count of equally spaced view-march steps. Zero selects the renderer default.
+    /// Count of equally spaced view-march steps, one sample each. Zero selects the renderer default: 32, or for a
+    /// weather layer enough that no step is longer than an eighth of CloudLayerWeather::FeatureSizeMetres, from 32
+    /// up to MAXIMUM_VIEW_STEPS. The default weather march also splits each step that reaches a cloud into parts of
+    /// at most half a mean free path at the layer's full extinction, up to 16, skips steps in clear air and stops
+    /// once the transmittance falls below a thousandth; a nonzero count disables those refinements.
     foundation::uint32 ViewSteps = 0;
     /// Use a smooth, compact, deterministic 3D extinction profile in normalized layer coordinates.
     /// Requires a flat layer without a two-region or weather field.

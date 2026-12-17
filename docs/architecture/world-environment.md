@@ -600,11 +600,25 @@ slice). Climate authoring is in
   applied to extinction and scattering, including the two-stream field.
   Sunlight toward each step takes the mean factor of three midpoint samples
   along the path toward the Sun. It is exact for a field that is constant
-  along that path, such as a stratiform column under a zenith Sun. Each view
-  ray places its samples at one hashed position within its 32 steps instead of
-  their midpoints. The position is lowbias32 of the direction's bits, so a
-  frame is deterministic. On long grazing paths the uniform steps otherwise
-  cut the map into contour bands; the hash turns them into fine grain.
+  along that path, such as a stratiform column under a zenith Sun. A view
+  ray takes 32 uniform steps, or more along a long path: enough that no step
+  is longer than an eighth of the feature size (two steps per lattice cell of
+  the finest octave), up to 128. From near the base height a grazing ray
+  crosses over 100 km of the slab, and the far deck beyond the horizon lies
+  below the near clouds' bases, so even 128 steps are several hundred metres
+  long there. A cloud at the default extinction of 0.004 per metre is opaque
+  within a few hundred metres, and one sample per step would light each pixel
+  from a different depth inside it, which reads as grain. The march therefore
+  works in two levels, after Schneider and Vos's long steps until a sample
+  finds a cloud: a step whose sample, or a neighbour's, lies in a cloud is
+  split into parts of at most half a mean free path at full extinction, up to
+  16, and a step whose three samples lie in clear air adds nothing. The march
+  stops once the transmittance falls below a thousandth. A validation step
+  count turns these refinements off. Each view ray places its samples at one
+  hashed position within its steps and parts instead of their midpoints. The
+  position is lowbias32 of the direction's bits, so a frame is deterministic.
+  Where the uniform steps are still long, they would otherwise cut the map
+  into contour bands; the hash turns them into fine grain.
 - **Limits.** One sample of the weather drives the whole layer, so regional
   weather does not yet vary across the sky. There are no Perlin–Worley shapes
   or erosion detail. The Editor
