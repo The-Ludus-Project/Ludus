@@ -269,12 +269,26 @@ class SourceContractTests(unittest.TestCase):
             if cells[2] == "Gap":
                 self.assertRegex(cells[11], r"#\d+", f"a gap row links its follow-up issue: {row}")
 
+    def test_physical_device_loss_evidence(self) -> None:
+        text = LEDGER.read_text(encoding="utf-8")
+        section = text.split("## Ledger", 1)[1].split("\n## ", 1)[0]
+        rows = [line.strip("| ").split(" | ") for line in section.splitlines() if line.startswith("| ")]
+        # The evidence column must link the physical result. A follow-up link alone cannot prove a pass.
+        for capability in ("gpu-fault-diagnostics", "device-loss-recovery"):
+            expected = ["Vulkan", f"`{capability}`", "Passed", "physical"]
+            self.assertTrue(any(row[:4] == expected and "](" in row[10] for row in rows),
+                            f"missing linked physical Vulkan evidence for {capability}")
+        metal = [row for row in rows if row[:2] == ["Metal", "`gpu-fault-diagnostics`"]]
+        self.assertTrue(any((row[2:4] == ["Passed", "physical"] and "](" in row[10]) or
+                            (row[2:4] == ["Gap", "physical"] and "[#3193]" in row[11]) for row in metal),
+                        "Metal needs physical fault evidence or its hardware follow-up")
+
     def test_gap_rows_cover_the_hardware_bound_issues(self) -> None:
         text = LEDGER.read_text(encoding="utf-8")
         section = text.split("## Ledger", 1)[1].split("\n## ", 1)[0]
         # Issues that wait only on hardware the project does not have.
         # #2997 holds the Vulkan ray-query run that #1385 closed without.
-        for issue in (2997, 1236, 1273, 1301):
+        for issue in (2997, 1273, 1301):
             self.assertRegex(section, rf"\| Gap \|.*\[#{issue}\]", f"no gap row links #{issue}")
         checked = text.split("## Issues checked against the rule", 1)[1]
         for issue in (1385, 1236, 1273, 1275, 1298):
