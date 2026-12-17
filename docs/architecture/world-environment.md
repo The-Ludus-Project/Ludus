@@ -1010,8 +1010,11 @@ a precomputed voxel density field, ray-marched with a distance field that
 steps over empty space. The regional layer above remains the World's cloud
 system and the fallback on every other profile.
 
-**Field.** A `VoxelCloudFixture` names a deterministic field, so the same
-cloud replays in the World viewport, Play and the tests.
+**Field.** A `VoxelCloudFixture` selects a deterministic field for the
+native renderer tests and benchmark. The [decision on #3064](https://github.com/The-Ludus-Project/Ludus/issues/3064)
+ended the trial before World authoring or Play integration. The World
+viewport and the saved snapshot used by Play and the macOS Raster World
+package use the regional layer.
 `VoxelCloudFixture::Cumulus` is a tower of seven overlapping puffs on a flat
 base, eroded by two octaves of hashed value noise, with a one-voxel-thick
 shelf near its top as the thin feature. The grid has 64 × 32 × 64 voxels.
@@ -1139,6 +1142,31 @@ does not have. A next candidate needs these, before more field detail:
 
 The regional layer remains the World's cloud system, and the prototype stays
 opt-in for comparisons.
+
+**Check a light cache before replacing the Sun march.** The
+[cache comparison](https://github.com/The-Ludus-Project/Ludus/issues/3729)
+can use the same field and route. For one Sun direction, compare a scalar
+optical depth per voxel with the six-step march and a converged light ray.
+For skylight, measure the error of the current unoccluded source separately.
+A directional cache could serve both lights, but a good sky average can hide
+a large error toward the Sun.
+
+Thanks to Chris Lewin (EA SEED) for the first-order approximation of
+directional optical depth in
+[*Vaporwave: Scalable Real-Time Smoke Simulation & Rendering*, GPC 2025, slides 42–51](https://static.graphicsprogrammingconference.com/public/2025/slides/vaporwave/Lewin-vaporwave-scalable-real-time-smoke-simulation-rendering.pdf#page=44).
+The following control tests that approximation before any filtering or
+quantization. At the surface of a uniform sphere with unit optical depth
+along a radius, let `μ` be the cosine with the inward normal. The chord gives
+`τ = 2 max(μ, 0)`. Projecting onto a constant and a linear term gives
+`τ₁ = 0.5 + μ`. Looking straight out, `exp(−τ₁)` is 1.649 where the ray
+should transmit exactly 1.
+
+Averaging transmittance uniformly over directions gives 0.7162 for the
+sphere and 0.7128 for the fit. Clamping negative fitted depth to zero
+restores the physical bounds but lowers the mean to 0.6384. These values
+can be reproduced by averaging `exp(−τ)` at 4,096 evenly spaced midpoints
+in `μ` from −1 to 1. Check both directional bounds and mean error before
+timing a candidate.
 
 ## Rain, wetness and authoring
 
