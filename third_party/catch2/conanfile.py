@@ -43,6 +43,17 @@ class Catch2PinnedRecipe(ConanFile):
         helpers["prepare"](source / "src" / "catch2", source / "src")
         for name in ("catch_stream.hpp", "catch_stream.cpp"):
             copy(self, name, src=self.export_sources_folder, dst=str(source / "src" / "catch2" / "internal"))
+        # Catch2 3.4.0 exits with the failed-assertion count, so exactly four failures exit with 4, the code it also
+        # uses when every test case skipped, and CTest's SKIP_RETURN_CODE 4 reports that failure as Skipped. Backport
+        # Catch2's own fix: a failed run exits with 42. Thanks to Martin Hořeňovský, "Standardize exit codes for
+        # various failures", Catch2 commit ce22c0fe8a (first released in v3.7.1),
+        # https://github.com/catchorg/Catch2/commit/ce22c0fe8a.
+        session = source / "src" / "catch2" / "catch_session.cpp"
+        counted = "return (std::min) (MaxExitCode, static_cast<int>(totals.assertions.failed));"
+        text = session.read_text(encoding="utf-8")
+        if text.count(counted) != 1:
+            raise RuntimeError(f"{session} no longer returns the failed-assertion count")
+        session.write_text(text.replace(counted, "return totals.assertions.failed > 0 ? 42 : 0;"), encoding="utf-8")
         # Upstream .cpp files previously relied on the heavy transitive headers.
         # Keep their includes private while test consumers parse the lean API.
         (source / "src" / "catch2" / "internal" / "ludus_runtime_includes.hpp").write_text(

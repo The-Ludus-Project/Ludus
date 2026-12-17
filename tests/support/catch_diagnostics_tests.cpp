@@ -36,3 +36,8 @@ TEST_CASE("Test adapter failing diagnostics probe", "[.][test-diagnostics-probe]
     CHECK_THAT(std::string("probe-value"), Catch::Matchers::Equals("probe-other"));
     FAIL("probe failure message");
 }
+
+TEST_CASE("Test adapter skipped probe", "[.][test-diagnostics-skip-probe]")
+{
+    SKIP("probe skip");
+}

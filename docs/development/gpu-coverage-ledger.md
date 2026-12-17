@@ -84,6 +84,13 @@ are not capability gaps and keep their own wording.
 `scripts/python/test_gpu_coverage.py` rejects a tag that names an undeclared
 capability, and a ray-query skip in a test source without the tag.
 
+CTest reports a Catch2 test as Skipped through `SKIP_RETURN_CODE 4`, the code
+Catch2 returns when every selected test case skipped. Upstream Catch2 3.4.0 also
+exited with the number of failed assertions, so a case with exactly four
+failures was reported as Skipped. The pinned recipe in
+`third_party/catch2/conanfile.py` exits with 42 for any failure, as Catch2
+3.7.1 does; `ludus_test_diagnostics_failures` checks both exit codes.
+
 ## Generate rows from a ctest log
 
 `scripts/python/gpu_coverage.py` reads a ctest log and a JSON record of the
