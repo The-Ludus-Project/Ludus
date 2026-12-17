@@ -1060,6 +1060,13 @@ Limits of this profile:
   `QUERY_SLOT_<id>` macros.
 - No runtime package format changes: a provider pass cooks as `Custom`
   traversal, so runtimes that load custom traversal packages load these.
+- A merged kernel compiles every configuration's traversal at each query call
+  site, and each provider adds its entry to the merged custom traversal. A
+  package that binds several providers beside built-in strategies can exceed
+  the 2 MiB artifact limit on SPIR-V while the Metal kernel cooks. The fixture
+  below, with four configurations and three query sites, reaches 3.0 MB merged
+  and about 264 KB per program. Set `"kernel_linking": "PerProgram"`, as it
+  does (see [Link one kernel per ray program](#link-one-kernel-per-ray-program)).
 
 The `ludus_render_graph_ray_tests` query provider test cooks the
 [query provider fixture](../../tests/sdk_consumer/rg2/query_providers/main.lurender.json)

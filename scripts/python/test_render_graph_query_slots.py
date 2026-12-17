@@ -250,10 +250,13 @@ class QuerySlotBuildTests(QuerySlotFixture):
             traversals[configuration] = next(item['Traversal'] for item in passes if item['Program'] == 'RayTracing')
         self.assertEqual({'TriangleLoop': 'TriangleLoop', 'ComputeBvh': 'ComputeBvh', 'ProviderDefault': 'Custom',
                           'ProviderBvh': 'Custom'}, traversals)
-        software = next(recipe for recipe in descriptor['recipes']
-                        if recipe['technique'] == ray.TECHNIQUE and not recipe['native_ray_queries'])
-        self.assertIn(['Generate', 'Miss', 'Closest', ray.CUSTOM_TRAVERSAL_TAG + bindings['SceneTriangles.Bvh']['module']],
-                      software['ray_programs'])
+        # The fixture links one kernel per ray program, so each software recipe holds one program.
+        software = [program for recipe in descriptor['recipes']
+                    if recipe['technique'] == ray.TECHNIQUE and not recipe['native_ray_queries']
+                    for program in recipe['ray_programs']]
+        for binding in ('SceneTriangles.Bvh', 'SceneTriangles.Loop'):
+            self.assertIn(['Generate', 'Miss', 'Closest', ray.CUSTOM_TRAVERSAL_TAG + bindings[binding]['module']],
+                          software)
         for configuration in PROVIDER_CONFIGURATIONS:
             destination = self.root / f'{configuration}.lurgrt'
             execution.cook_runtime(str(package), destination, configuration=configuration)
