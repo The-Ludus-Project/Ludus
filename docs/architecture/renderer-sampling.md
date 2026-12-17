@@ -238,6 +238,47 @@ also measures the prepared and streaming frequency histograms against
 independent normalized weights, checks invalid and empty distributions, and
 verifies exact selection and PMF from CPU-uploaded words on Vulkan.
 
+#### Amortize emitter selection across receivers
+
+Above the prepared capacity, the receiver pays for selection. Every receiver
+evaluates the distance-weighted weight of every emitter triangle. It also draws
+one replacement coordinate per initial candidate for each positive emitter. The
+streaming path therefore scales with the World's emitter triangles: Sponza
+authors 8,098 emissive light-bulb triangles. Production avoids the scan only by
+drawing from uniform presampled pools, which drops the receiver-dependent
+weights.
+
+Lauri Aho (Remedy), *Ray Traced Direct Lighting in CONTROL Resonant*, Graphics
+Programming Conference 2026, amortizes the weights over space instead.
+Northlight's ReSTIR DI builds a CDF of up to 1,024 lights per froxel from each
+light's conservative power and a distance heuristic. Wave operations and an
+indirect compute pass build the CDF, and each of eight initial candidates is
+drawn with one binary search (slides 25–27). The design follows Jarkko Lempiäinen,
+[*Stochastic Tile-Based Lighting in HypeHype*](https://doi.org/10.1145/3721241.3744991),
+SIGGRAPH 2025 Advances in Real-Time Rendering. Ludus's
+[tiled vbuffer NEE](../development/render-graph-authoring.md#select-emitters-per-screen-tile)
+already builds an exact per-tile emitter CDF with support floors, but only its
+own estimator reads it. The per-receiver
+[proposal binding](#bind-restir-dis-initial-candidate-proposal) cannot add
+the passes that build the table. Sharing the table with ReSTIR DI's initial
+candidates is tracked in
+[#3731](https://github.com/The-Ludus-Project/Ludus/issues/3731), which first
+measures the current initial pass on a many-emitter World. A candidate's joint
+area density must come from the table that drew it: the tile bin's mass times
+the conditional triangle-area density.
+
+Other ideas from the talk already have owners. Its LTC importance sampling
+of rectangular lights (slides 28–29) follows the Peters paper behind the
+[polygonal-light comparison template](../development/render-graph-authoring.md#compare-brdf-importance-sampling-for-polygonal-lights).
+For ReSTIR, the same proposal can be supplied as a project provider through
+the binding. Its directional-light visibility guide (slides 30–31) reprojects
+last frame's visibility and averages it across a wave. It belongs to stochastic
+analytic-light selection in
+[#3719](https://github.com/The-Ludus-Project/Ludus/issues/3719). Its pipeline
+traces visibility for initial candidates before sharing them (slide 23).
+Ludus's Production configuration likewise lets only fresh-candidate visibility
+affect resampling weights.
+
 #### Weight ReSTIR's initial light candidates
 
 Consider an initial RIS pass with two discrete lights, A and B. At the
