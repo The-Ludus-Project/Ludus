@@ -285,8 +285,8 @@ TEST_CASE("Atmosphere Moon arrives through the same air as the Sun", "[atmospher
     CHECK(moon == math::Vector3{});
 
     // Without a Moon, or with invalid Moon fields, the output is preserved.
-    const math::Vector3 SENTINEL{-1, -1, -1};
-    moon = SENTINEL;
+    const math::Vector3 sentinel{-1, -1, -1};
+    moon = sentinel;
     renderer::AtmosphereDescription moonless = atmosphere;
     moonless.MoonSourceId = 0;
     CHECK(renderer::ResolveAtmosphereMoonIlluminance(moonless, {}, moon) ==
@@ -303,7 +303,7 @@ TEST_CASE("Atmosphere Moon arrives through the same air as the Sun", "[atmospher
     negative.LunarIlluminance.Y = -1;
     CHECK(renderer::ResolveAtmosphereMoonIlluminance(negative, {}, moon) ==
           renderer::AtmosphereEnvironmentStatus::InvalidDescription);
-    CHECK(moon == SENTINEL);
+    CHECK(moon == sentinel);
 }
 
 TEST_CASE("Atmosphere meter matches an independent integral of the resolved sky", "[atmosphere]")
