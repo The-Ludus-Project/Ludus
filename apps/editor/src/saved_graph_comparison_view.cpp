@@ -1,6 +1,7 @@
 #include "internal/saved_graph_comparison_view.h"
 
 #include "internal/graph_comparison_run.h"
+#include "internal/rendering_experiment.h"
 #include "internal/viewport_reference_capture.h"
 
 #include <ludus/foundation/base/types.h>
@@ -33,17 +34,30 @@ namespace ludus::editor
 namespace
 {
 using namespace foundation;
-constexpr qint64 MAXIMUM_MANIFEST_BYTES = 1024 * 1024;
+constexpr qint64 MAXIMUM_MANIFEST_BYTES = qint64{2} * 1024 * 1024;
 constexpr int32 VIEW_WIDTH = 1280;
 constexpr int32 VIEW_HEIGHT = 800;
 constexpr int32 PREVIEW_WIDTH = 300;
 constexpr int32 PREVIEW_HEIGHT = 260;
 constexpr int32 METRIC_PRECISION = 6;
+constexpr int32 TIMING_DECIMAL_PLACES = 1;
+constexpr int32 RATIO_DECIMAL_PLACES = 2;
+constexpr int32 DIGEST_PREVIEW_CHARS = 12;
+constexpr int32 RGB_CHANNEL_COUNT = 3;
 constexpr float64 PERCENT = 100;
 
-QLabel* AddText(QVBoxLayout& inoutLayout, const QString& text)
+QString ShortDigest(const QString& hex)
+{
+    return hex.size() > DIGEST_PREVIEW_CHARS ? hex.left(DIGEST_PREVIEW_CHARS) : hex;
+}
+
+QLabel* AddText(QVBoxLayout& inoutLayout, const QString& text, QLatin1StringView objectName = {})
 {
     QLabel* label = new QLabel(text);
+    if (objectName.isEmpty() == false)
+    {
+        label->setObjectName(QString::fromLatin1(objectName));
+    }
     label->setTextFormat(Qt::PlainText);
     label->setWordWrap(true);
     label->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -66,18 +80,21 @@ QJsonObject ReadManifest(const QString& path, QString& outError)
         return {};
     }
     QJsonParseError parseError;
-    const QJsonObject run = QJsonDocument::fromJson(bytes, &parseError).object();
+    QJsonObject run = QJsonDocument::fromJson(bytes, &parseError).object();
     if (parseError.error != QJsonParseError::NoError)
     {
         outError = QStringLiteral("The comparison file could not be read. %1. Choose an intact comparison.json.")
                        .arg(parseError.errorString());
         return {};
     }
+    const int32 schemaVersion = run.value(QStringLiteral("schemaVersion")).toInt(1);
+    const int32 maxRows = schemaVersion >= EXPERIMENT_RESULT_SCHEMA_VERSION ? MAXIMUM_EXPERIMENT_ROWS
+                                                                            : MAXIMUM_GRAPH_COMPARISON_CANDIDATES;
     const QJsonValue candidates = run.value(QStringLiteral("candidates"));
     const QJsonValue results = run.value(QStringLiteral("results"));
     const QSize extent(run.value(QStringLiteral("width")).toInt(), run.value(QStringLiteral("height")).toInt());
     if (run.value(QStringLiteral("baseline")).isObject() == false || candidates.isArray() == false ||
-        results.isArray() == false || candidates.toArray().size() > MAXIMUM_GRAPH_COMPARISON_CANDIDATES ||
+        results.isArray() == false || candidates.toArray().size() > maxRows ||
         results.toArray().size() > candidates.toArray().size() || extent.isEmpty() == true ||
         extent.width() > static_cast<int32>(MAXIMUM_REFERENCE_LONG_SIDE) ||
         extent.height() > static_cast<int32>(MAXIMUM_REFERENCE_LONG_SIDE))
@@ -142,6 +159,108 @@ void AddImage(QVBoxLayout& inoutLayout,
 
 void AddMetrics(QVBoxLayout& inoutLayout, const QJsonObject& row)
 {
+    const QString verdict = row.value(QStringLiteral("toleranceVerdict")).toString();
+    if (verdict.isEmpty() == false)
+    {
+        AddText(inoutLayout,
+                QStringLiteral("Verdict  %1").arg(verdict.toUpper()),
+                QLatin1StringView("savedComparisonVerdict"));
+    }
+    const QJsonArray toleranceFailures = row.value(QStringLiteral("toleranceFailures")).toArray();
+    for (const QJsonValueConstRef failure : toleranceFailures)
+    {
+        AddText(inoutLayout, QStringLiteral("Tolerance failed: %1").arg(failure.toString()));
+    }
+
+    const QJsonObject bindings = row.value(QStringLiteral("bindings")).toObject();
+    if (bindings.isEmpty() == false)
+    {
+        const QString traversal = bindings.value(QStringLiteral("rayTraversal")).toString();
+        const QString packageSha = ShortDigest(row.value(QStringLiteral("cookedPackageSha256")).toString());
+        QStringList bindingParts;
+        if (traversal.isEmpty() == false)
+        {
+            bindingParts.append(QStringLiteral("Traversal: %1").arg(traversal));
+        }
+        if (packageSha.isEmpty() == false)
+        {
+            bindingParts.append(QStringLiteral("Package: %1").arg(packageSha));
+        }
+        if (bindings.value(QStringLiteral("isCaptureProfile")).toBool(false) == true)
+        {
+            bindingParts.append(QStringLiteral("Capture profile"));
+        }
+        if (bindingParts.isEmpty() == false)
+        {
+            AddText(inoutLayout, bindingParts.join(QStringLiteral(" · ")));
+        }
+    }
+
+    if (row.contains(QStringLiteral("seed")) == true)
+    {
+        const QString seedPolicy = row.value(QStringLiteral("seedPolicy")).toString();
+        const QString policyLabel = seedPolicy == QStringLiteral("independent_repeats")
+                                        ? QStringLiteral("Independent stochastic repeat")
+                                        : QStringLiteral("Matched samples");
+        const int32 repeatIndex = row.value(QStringLiteral("repeatIndex")).toInt(0);
+        const int32 repeatCount = row.value(QStringLiteral("repeatCount")).toInt(1);
+        AddText(inoutLayout,
+                QStringLiteral("%1 · Repeat %2/%3 · Seed %4")
+                    .arg(policyLabel)
+                    .arg(repeatIndex + 1)
+                    .arg(repeatCount)
+                    .arg(row.value(QStringLiteral("seed")).toString()));
+    }
+
+    if (row.contains(QStringLiteral("warmupSamples")) == true ||
+        row.contains(QStringLiteral("minimumCommittedInvocations")) == true)
+    {
+        AddText(inoutLayout,
+                QStringLiteral("Samples  requested %1 · warm-up %2 · committed %3")
+                    .arg(row.value(QStringLiteral("requestedSamples")).toInteger(0))
+                    .arg(row.value(QStringLiteral("warmupSamples")).toInteger(0))
+                    .arg(row.value(QStringLiteral("minimumCommittedInvocations")).toInteger(0)));
+    }
+
+    const QJsonObject timings = row.value(QStringLiteral("timings")).toObject();
+    if (timings.isEmpty() == false)
+    {
+        AddText(
+            inoutLayout,
+            QStringLiteral("Timing  total %1 ms (prepare %2 ms, render %3 ms)")
+                .arg(timings.value(QStringLiteral("totalMilliseconds")).toDouble(0), 0, 'f', TIMING_DECIMAL_PLACES)
+                .arg(timings.value(QStringLiteral("prepareMilliseconds")).toDouble(0), 0, 'f', TIMING_DECIMAL_PLACES)
+                .arg(timings.value(QStringLiteral("renderMilliseconds")).toDouble(0), 0, 'f', TIMING_DECIMAL_PLACES));
+    }
+
+    const QJsonObject timeComparison = row.value(QStringLiteral("timeComparison")).toObject();
+    if (timeComparison.isEmpty() == false)
+    {
+        AddText(inoutLayout,
+                QStringLiteral("Equivalent timing  %1x vs baseline (%2 ms)")
+                    .arg(timeComparison.value(QStringLiteral("speedupRatio")).toDouble(0), 0, 'f', RATIO_DECIMAL_PLACES)
+                    .arg(timeComparison.value(QStringLiteral("baselineTotalMilliseconds")).toDouble(0),
+                         0,
+                         'f',
+                         TIMING_DECIMAL_PLACES));
+    }
+
+    const QJsonObject raw = row.value(QStringLiteral("rawObservations")).toObject();
+    if (raw.isEmpty() == false)
+    {
+        const QJsonArray mean = raw.value(QStringLiteral("meanRgb")).toArray();
+        if (mean.size() == RGB_CHANNEL_COUNT)
+        {
+            AddText(inoutLayout,
+                    QStringLiteral("Raw linear mean RGB (%1, %2, %3) · %4/%5 sampled")
+                        .arg(QString::number(mean.at(0).toDouble(), 'g', METRIC_PRECISION),
+                             QString::number(mean.at(1).toDouble(), 'g', METRIC_PRECISION),
+                             QString::number(mean.at(2).toDouble(), 'g', METRIC_PRECISION))
+                        .arg(raw.value(QStringLiteral("sampledPixels")).toInteger(0))
+                        .arg(raw.value(QStringLiteral("totalPixels")).toInteger(0)));
+        }
+    }
+
     const QJsonObject metrics = row.value(QStringLiteral("metrics")).toObject();
     if (metrics.isEmpty() == true)
     {
@@ -207,23 +326,53 @@ void AddMetrics(QVBoxLayout& inoutLayout, const QJsonObject& row)
     }
 }
 
-void AddCandidate(QVBoxLayout& inoutLayout,
+void AddCandidate(SavedGraphComparisonView& inoutWindow,
+                  QVBoxLayout& inoutLayout,
+                  const QString& manifestPath,
                   const QDir& directory,
                   const QSize& extent,
                   qsizetype index,
                   const QJsonObject& candidate,
                   const QJsonObject& row,
-                  const QString& runState)
+                  const QString& runState,
+                  bool canRepeatRows)
 {
     const QString label =
         row.value(QStringLiteral("label")).toString(candidate.value(QStringLiteral("label")).toString());
+    const QString poseName =
+        row.value(QStringLiteral("poseName")).toString(candidate.value(QStringLiteral("poseName")).toString());
+    const QString rowId =
+        row.value(QStringLiteral("rowId")).toString(candidate.value(QStringLiteral("rowId")).toString());
     const QString missingState =
         runState == QStringLiteral("running") ? QStringLiteral("pending at save") : QStringLiteral("skipped");
     const QString state = row.value(QStringLiteral("state")).toString(missingState);
     QGroupBox* card = new QGroupBox;
     card->setObjectName(QStringLiteral("savedComparisonCandidate"));
     QVBoxLayout* layout = new QVBoxLayout(card);
-    AddText(*layout, QStringLiteral("%1. %2 · %3").arg(index + 1).arg(label, state));
+    QString heading = QStringLiteral("%1. %2 · %3").arg(index + 1).arg(label, state);
+    if (poseName.isEmpty() == false)
+    {
+        heading = QStringLiteral("%1. %2 · %3 · %4").arg(index + 1).arg(poseName, label, state);
+    }
+    QHBoxLayout* header = new QHBoxLayout;
+    QLabel* titleLabel = new QLabel(heading);
+    titleLabel->setTextFormat(Qt::PlainText);
+    titleLabel->setWordWrap(true);
+    titleLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    header->addWidget(titleLabel, 1);
+    if (canRepeatRows == true && rowId.isEmpty() == false)
+    {
+        QPushButton* repeat = new QPushButton(QStringLiteral("Repeat row"));
+        repeat->setObjectName(QStringLiteral("savedComparisonRepeatRow"));
+        repeat->setProperty("rowId", rowId);
+        repeat->setAccessibleName(QStringLiteral("Repeat row %1").arg(heading));
+        QObject::connect(repeat, &QPushButton::clicked, &inoutWindow, [&inoutWindow, manifestPath, rowId]() {
+            Q_EMIT inoutWindow.RepeatRowRequested(manifestPath, rowId);
+        });
+        header->addWidget(repeat);
+    }
+    layout->addLayout(header);
+
     QHBoxLayout* columns = new QHBoxLayout;
     QVBoxLayout* render = new QVBoxLayout;
     QVBoxLayout* difference = new QVBoxLayout;
@@ -242,9 +391,144 @@ void AddCandidate(QVBoxLayout& inoutLayout,
     layout->addLayout(columns);
     inoutLayout.addWidget(card);
 }
+
+void AddExperimentHeader(QVBoxLayout& inoutLayout, const QJsonObject& run)
+{
+    const QJsonObject experiment = run.value(QStringLiteral("experiment")).toObject();
+    if (experiment.isEmpty() == true)
+    {
+        return;
+    }
+    const QString name = experiment.value(QStringLiteral("name")).toString();
+    const QString units = experiment.value(QStringLiteral("measurementUnits")).toString();
+    const QString seedPolicy = experiment.value(QStringLiteral("seedPolicyDescription")).toString();
+    const QString metrics = experiment.value(QStringLiteral("selectedMetrics")).toString();
+    QStringList lines;
+    if (name.isEmpty() == false)
+    {
+        lines.append(QStringLiteral("Experiment: %1").arg(name));
+    }
+    if (units.isEmpty() == false)
+    {
+        lines.append(QStringLiteral("Measurement space: %1").arg(units));
+    }
+    if (seedPolicy.isEmpty() == false)
+    {
+        lines.append(QStringLiteral("Seed policy: %1 (base seed %2, repetitions %3)")
+                         .arg(seedPolicy, experiment.value(QStringLiteral("baseSeed")).toString())
+                         .arg(experiment.value(QStringLiteral("repetitions")).toInteger(1)));
+    }
+    if (metrics.isEmpty() == false)
+    {
+        lines.append(QStringLiteral("Selected metrics: %1").arg(metrics));
+    }
+    const QJsonObject environment = run.value(QStringLiteral("environment")).toObject();
+    const QJsonObject device = environment.value(QStringLiteral("device")).toObject();
+    const QJsonObject tools = environment.value(QStringLiteral("tools")).toObject();
+    if (device.isEmpty() == false)
+    {
+        lines.append(QStringLiteral("Device: %1 · %2 (driver %3)")
+                         .arg(device.value(QStringLiteral("backend")).toString(),
+                              device.value(QStringLiteral("adapterName")).toString(),
+                              device.value(QStringLiteral("driverInfo")).toString().isEmpty() == false
+                                  ? device.value(QStringLiteral("driverInfo")).toString()
+                                  : QString::number(device.value(QStringLiteral("driverVersion")).toInteger(0))));
+    }
+    if (tools.isEmpty() == false)
+    {
+        lines.append(QStringLiteral("Tools: Ludus %1 · Qt %2 · %3")
+                         .arg(tools.value(QStringLiteral("editorVersion")).toString(),
+                              tools.value(QStringLiteral("qtVersion")).toString(),
+                              tools.value(QStringLiteral("operatingSystem")).toString()));
+    }
+    QStringList revisions;
+    const QString sceneDigest = ShortDigest(run.value(QStringLiteral("sceneIdentity")).toString());
+    const QString generationDigest = ShortDigest(run.value(QStringLiteral("graphGeneration")).toString());
+    const QString worldDigest = ShortDigest(run.value(QStringLiteral("worldFileSha256")).toString());
+    if (worldDigest.isEmpty() == false)
+    {
+        revisions.append(QStringLiteral("World %1").arg(worldDigest));
+    }
+    if (sceneDigest.isEmpty() == false)
+    {
+        revisions.append(QStringLiteral("Scene %1").arg(sceneDigest));
+    }
+    if (generationDigest.isEmpty() == false)
+    {
+        revisions.append(QStringLiteral("Graph %1").arg(generationDigest));
+    }
+    if (revisions.isEmpty() == false)
+    {
+        lines.append(QStringLiteral("Input revisions: %1").arg(revisions.join(QStringLiteral(" · "))));
+    }
+    AddText(inoutLayout, lines.join(QLatin1Char('\n')), QLatin1StringView("savedComparisonExperimentSummary"));
+
+    // Highlight single-row repeat linkage and changed inputs when present.
+    const QString parentManifest = run.value(QStringLiteral("parentManifest")).toString();
+    if (parentManifest.isEmpty() == false)
+    {
+        const QString repeatedRow = run.value(QStringLiteral("repeatedRowId")).toString();
+        const QJsonArray changes = run.value(QStringLiteral("inputChanges")).toArray();
+        QStringList changeLines;
+        changeLines.append(QStringLiteral("Single-row repeat of %1 from %2").arg(repeatedRow, parentManifest));
+        if (changes.isEmpty() == true)
+        {
+            changeLines.append(QStringLiteral("Inputs unchanged relative to parent run."));
+        }
+        else
+        {
+            changeLines.append(QStringLiteral("Changed inputs (%1):").arg(changes.size()));
+            for (const QJsonValueConstRef value : changes)
+            {
+                changeLines.append(
+                    QStringLiteral("  • %1").arg(value.toObject().value(QStringLiteral("summary")).toString()));
+            }
+        }
+        AddText(inoutLayout, changeLines.join(QLatin1Char('\n')), QLatin1StringView("savedComparisonInputChanges"));
+    }
+
+    // Show stochastic repeat uncertainty separately from matched-sample comparisons.
+    const QJsonArray repeatSummary = run.value(QStringLiteral("repeatSummary")).toArray();
+    QStringList uncertaintyLines;
+    for (const QJsonValueConstRef value : repeatSummary)
+    {
+        const QJsonObject group = value.toObject();
+        if (group.value(QStringLiteral("comparisonKind")).toString() !=
+            QStringLiteral("independent_stochastic_repeats"))
+        {
+            continue;
+        }
+        const QJsonObject rmse = group.value(QStringLiteral("rootMeanSquareError")).toObject();
+        if (rmse.contains(QStringLiteral("sampleStandardDeviation")) == true)
+        {
+            uncertaintyLines.append(
+                QStringLiteral("%1 · %2: RMSE mean %3 ± %4 (SE %5, n=%6)")
+                    .arg(group.value(QStringLiteral("poseName")).toString(),
+                         group.value(QStringLiteral("label")).toString(),
+                         QString::number(rmse.value(QStringLiteral("mean")).toDouble(), 'g', METRIC_PRECISION),
+                         QString::number(rmse.value(QStringLiteral("sampleStandardDeviation")).toDouble(),
+                                         'g',
+                                         METRIC_PRECISION),
+                         QString::number(rmse.value(QStringLiteral("standardError")).toDouble(), 'g', METRIC_PRECISION))
+                    .arg(rmse.value(QStringLiteral("count")).toInteger(0)));
+        }
+    }
+    if (uncertaintyLines.isEmpty() == false)
+    {
+        AddText(inoutLayout,
+                QStringLiteral("Independent stochastic repeat uncertainty:\n") +
+                    uncertaintyLines.join(QLatin1Char('\n')),
+                QLatin1StringView("savedComparisonRepeatUncertainty"));
+    }
+}
 } // namespace
 
-QWidget* CreateSavedGraphComparisonView(const QString& manifestPath, QWidget* parentOrNull, QString& outError)
+SavedGraphComparisonView::SavedGraphComparisonView(QWidget* parentOrNull) : QWidget(parentOrNull, Qt::Window) {}
+
+SavedGraphComparisonView* CreateSavedGraphComparisonView(const QString& manifestPath,
+                                                         QWidget* parentOrNull,
+                                                         QString& outError,
+                                                         bool canRepeatRows)
 {
     const QJsonObject run = ReadManifest(manifestPath, outError);
     if (run.isEmpty() == true)
@@ -254,9 +538,11 @@ QWidget* CreateSavedGraphComparisonView(const QString& manifestPath, QWidget* pa
     const QDir directory = QFileInfo(manifestPath).absoluteDir();
     const QSize extent(run.value(QStringLiteral("width")).toInt(), run.value(QStringLiteral("height")).toInt());
     const QString state = run.value(QStringLiteral("state")).toString();
-    QWidget* window = new QWidget(parentOrNull, Qt::Window);
+    SavedGraphComparisonView* window = new SavedGraphComparisonView(parentOrNull);
     window->setObjectName(QStringLiteral("savedGraphComparisonView"));
-    window->setWindowTitle(QStringLiteral("Saved graph comparison"));
+    window->setWindowTitle(run.value(QStringLiteral("isExperiment")).toBool(false) == true
+                               ? QStringLiteral("Saved rendering experiment")
+                               : QStringLiteral("Saved graph comparison"));
     window->setAttribute(Qt::WA_DeleteOnClose);
     window->resize(VIEW_WIDTH, VIEW_HEIGHT);
     QVBoxLayout* layout = new QVBoxLayout(window);
@@ -266,6 +552,7 @@ QWidget* CreateSavedGraphComparisonView(const QString& manifestPath, QWidget* pa
                 .arg(extent.width())
                 .arg(extent.height())
                 .arg(state));
+    AddExperimentHeader(*layout, run);
     AddText(*layout,
             QStringLiteral("Saved differences show per-pixel luminance changes. Red is brighter, blue is darker, "
                            "and grey marks pixels without a comparison."));
@@ -317,7 +604,16 @@ QWidget* CreateSavedGraphComparisonView(const QString& manifestPath, QWidget* pa
     for (qsizetype index = 0; index < candidates.size(); ++index)
     {
         const QJsonObject result = index < results.size() ? results.at(index).toObject() : QJsonObject{};
-        AddCandidate(*seriesLayout, directory, extent, index, candidates.at(index).toObject(), result, state);
+        AddCandidate(*window,
+                     *seriesLayout,
+                     manifestPath,
+                     directory,
+                     extent,
+                     index,
+                     candidates.at(index).toObject(),
+                     result,
+                     state,
+                     canRepeatRows);
     }
     seriesLayout->addStretch();
     scroll->setWidget(series);
@@ -326,7 +622,7 @@ QWidget* CreateSavedGraphComparisonView(const QString& manifestPath, QWidget* pa
     return window;
 }
 
-void OpenSavedGraphComparison(QWidget& inoutParent, const QString& directory)
+SavedGraphComparisonView* OpenSavedGraphComparison(QWidget& inoutParent, const QString& directory, bool canRepeatRows)
 {
     const QString path = QFileDialog::getOpenFileName(&inoutParent,
                                                       QStringLiteral("Open saved graph comparison"),
@@ -334,15 +630,16 @@ void OpenSavedGraphComparison(QWidget& inoutParent, const QString& directory)
                                                       QStringLiteral("Comparison files (*.json)"));
     if (path.isEmpty() == true)
     {
-        return;
+        return nullptr;
     }
     QString error;
-    QWidget* windowOrNull = CreateSavedGraphComparisonView(path, &inoutParent, error);
+    SavedGraphComparisonView* windowOrNull = CreateSavedGraphComparisonView(path, &inoutParent, error, canRepeatRows);
     if (windowOrNull == nullptr)
     {
         QMessageBox::warning(&inoutParent, QStringLiteral("Could not open comparison"), error);
-        return;
+        return nullptr;
     }
     windowOrNull->show();
+    return windowOrNull;
 }
 } // namespace ludus::editor

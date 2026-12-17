@@ -128,6 +128,9 @@ public:
     GetCompletedPowerCapturePair(QString& outWithMask, QString& outWithoutMask, QString& outError) const;
     /// Store the completed linear capture in the supplied directory. Failure leaves outPath unchanged.
     [[nodiscard]] bool SaveCompletedPowerCapture(const QString& directory, QString& outPath, QString& outError) const;
+    /// Repeat one row from an earlier saved experiment manifest into a new immutable results folder.
+    [[nodiscard]] bool
+    StartRepeatExperimentRow(const QString& parentManifestPath, const QString& rowId, QString& outError);
 #endif
     /// Write the current capture to hdrPath and a display PNG beside it: a LUHDR01 reference, or a `.lurgcap`
     /// graph capture for the Render graph source. With a comparison, also write `<base>.raster.png`,
@@ -242,6 +245,7 @@ private:
     /// Display transform of every image of the running or last capture, frozen when it started.
     ViewportDisplayTransform mDisplay{};
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    QPointer<WorldWorkspace> mWorldWorkspace;
     void expandGraphComparison();
     [[nodiscard]] bool isPairedComparisonConfigured() const;
     [[nodiscard]] bool startGraphComparison();

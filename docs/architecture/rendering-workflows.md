@@ -171,13 +171,13 @@ the object identity and failing role without having to read shader code.
 ### Rendering scientist and benchmark owner
 
 **Today.** In Capture images add graph outputs, choose a baseline, freeze
-the World and camera, and [reopen the comparison](../development/editor-workspace.md#reopen-a-saved-graph-comparison)
-from its saved manifest.
+the World and camera, [save and replay bounded rendering experiments](../development/editor-workspace.md#save-and-replay-bounded-rendering-experiments)
+with reusable `.luexperiment.json` recipes, multi-pose sweeps, cancellation and
+single-row replay, and [reopen the comparison](../development/editor-workspace.md#reopen-a-saved-graph-comparison)
+from its saved manifest without rebuilding.
 
-**Proposed.** Save a [repeatable experiment](#experiment-editor) that varies
-one choice while locking the others. Inspect individual runs behind a
-summary, including failures. Reproduce one row from a clean installed
-project and give the author the recipe, raw observations and verdict.
+**Proposed.** Extend experiment recipes with planar optical detectors and
+parameter sweeps from [#3700](https://github.com/The-Ludus-Project/Ludus/issues/3700).
 
 ## Algorithm Library
 
@@ -231,9 +231,11 @@ inspector must not alter accumulation or sampling order.
 
 ## Experiment Editor
 
-Extend the [capture workflow](render-graph-frame-capture.md) with a reusable
-recipe. Keep the editable recipe separate from each immutable result. A
-saved comparison remains readable without a build or the original GPU.
+The [bounded rendering experiment workflow](../development/editor-workspace.md#save-and-replay-bounded-rendering-experiments)
+extends the [capture workflow](render-graph-frame-capture.md) with a reusable
+`.luexperiment.json` recipe separate from each immutable result set. A saved
+comparison remains readable without a build or the original GPU. Planar
+detector sweeps remain proposed for [#3700](https://github.com/The-Ludus-Project/Ludus/issues/3700).
 
 | Recipe | Frozen result |
 | --- | --- |

@@ -24,6 +24,7 @@
 #    include "internal/viewport_raster_capture.h"
 #    include "internal/wave_power.h"
 #    include "internal/world_power_budget.h"
+#    include "internal/world_workspace.h"
 #endif
 
 #include <ludus/foundation/containers/array.hpp>
@@ -273,10 +274,13 @@ struct ReferenceCaptureWindow::PowerCapturePair final
 ReferenceCaptureWindow::ReferenceCaptureWindow(RenderPreview* preview,
                                                QWidget* parentOrNull,
                                                [[maybe_unused]] WorldWorkspace* workspaceOrNull)
-    : QWidget(parentOrNull, Qt::Window), mPreview(preview), mLongSide(new QSpinBox(this)), mSamples(new QSpinBox(this)),
-      mSamplePreset(new QComboBox(this)), mSamplePresetDescription(new QLabel(this)), mGraphSamples(new QSpinBox(this)),
-      mMaxDepth(new QSpinBox(this)), mTraversal(new QComboBox(this)),
-      mCenterRays(new QCheckBox(QStringLiteral("Trace pixel centres"), this)),
+    : QWidget(parentOrNull, Qt::Window), mPreview(preview),
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+      mWorldWorkspace(workspaceOrNull),
+#endif
+      mLongSide(new QSpinBox(this)), mSamples(new QSpinBox(this)), mSamplePreset(new QComboBox(this)),
+      mSamplePresetDescription(new QLabel(this)), mGraphSamples(new QSpinBox(this)), mMaxDepth(new QSpinBox(this)),
+      mTraversal(new QComboBox(this)), mCenterRays(new QCheckBox(QStringLiteral("Trace pixel centres"), this)),
       mCaptureButton(new QPushButton(QStringLiteral("Capture"), this)),
       mStopButton(new QPushButton(QStringLiteral("Stop"), this)),
       mSaveButton(new QPushButton(QStringLiteral("Save…"), this)), mProgress(new QProgressBar(this)),
@@ -370,6 +374,14 @@ ReferenceCaptureWindow::ReferenceCaptureWindow(RenderPreview* preview,
     form->addRow(comparisonSettings);
     connect(mCompareWith, &QPushButton::clicked, this, &ReferenceCaptureWindow::expandGraphComparison);
     connect(mComparisonPanel, &GraphComparisonPanel::ConfigurationChanged, this, [this]() {
+        mComparisonPanel->SetWorldContext(mPreview.data(),
+                                          mWorldWorkspace.isNull() == false ? mWorldWorkspace->Path() : QString{});
+        if (mComparisonPanel->IsExperimentMode() == true)
+        {
+            const QSize drawable = mPreview.isNull() == false ? mPreview->GetDrawableSize() : QSize{};
+            mComparisonPanel->RefreshExperimentPreview(getReferenceSettings(), drawable);
+            mResultLayout->setCurrentWidget(mComparisonPanel->GetResultView());
+        }
         requestCaptureProfile();
         updateControls();
         updateStatus();
@@ -384,6 +396,19 @@ ReferenceCaptureWindow::ReferenceCaptureWindow(RenderPreview* preview,
         updateStatus();
     });
     connect(mComparisonPanel, &GraphComparisonPanel::Finished, this, [this]() { Q_EMIT CaptureFinished(); });
+    connect(mComparisonPanel,
+            &GraphComparisonPanel::RepeatRowActivated,
+            this,
+            [this](const QString& manifestPath, const QString& rowId) {
+                QString error;
+                if (StartRepeatExperimentRow(manifestPath, rowId, error) == false)
+                {
+                    mMessage = Move(error);
+                    updateStatus();
+                }
+            });
+    mComparisonPanel->SetWorldContext(mPreview.data(),
+                                      mWorldWorkspace.isNull() == false ? mWorldWorkspace->Path() : QString{});
 #endif
     form->addRow(QStringLiteral("Long side"), mLongSide);
     form->addRow(QStringLiteral("Sample preset"), mSamplePreset);
@@ -548,7 +573,25 @@ ReferenceCaptureWindow::ReferenceCaptureWindow(RenderPreview* preview,
     connect(mSamplePreset, &QComboBox::currentIndexChanged, this, applySamplePreset);
     connect(mSamples, &QSpinBox::valueChanged, this, [this]() {
         mSamplePreset->setCurrentIndex(CUSTOM_SAMPLE_PRESET_INDEX);
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+        if (mComparisonPanel->IsExperimentMode() == true)
+        {
+            const QSize drawable = mPreview.isNull() == false ? mPreview->GetDrawableSize() : QSize{};
+            mComparisonPanel->RefreshExperimentPreview(getReferenceSettings(), drawable);
+            updateControls();
+        }
+#endif
     });
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    connect(mLongSide, &QSpinBox::valueChanged, this, [this]() {
+        if (mComparisonPanel->IsExperimentMode() == true)
+        {
+            const QSize drawable = mPreview.isNull() == false ? mPreview->GetDrawableSize() : QSize{};
+            mComparisonPanel->RefreshExperimentPreview(getReferenceSettings(), drawable);
+            updateControls();
+        }
+    });
+#endif
     applySamplePreset(mSamplePreset->currentIndex());
     connect(mSource, &QComboBox::currentIndexChanged, this, [this]() {
         requestCaptureProfile();
@@ -822,10 +865,43 @@ void ReferenceCaptureWindow::expandGraphComparison()
 {
     if (mProjectWorkspace.isNull() == false && mIsComparisonAvailable == true)
     {
+        mComparisonPanel->SetWorldContext(mPreview.data(),
+                                          mWorldWorkspace.isNull() == false ? mWorldWorkspace->Path() : QString{});
         RenderGraphCaptureTarget selected;
         const bool hasSelectedTarget = getLibraryTarget(selected);
         mComparisonPanel->Expand(*mProjectWorkspace, hasSelectedTarget == true ? &selected : nullptr);
     }
+}
+
+bool ReferenceCaptureWindow::StartRepeatExperimentRow(const QString& parentManifestPath,
+                                                      const QString& rowId,
+                                                      QString& outError)
+{
+    if (mPreview.isNull() == true || mProjectWorkspace.isNull() == true)
+    {
+        outError = QStringLiteral("Open a World with a ready project render graph before repeating a row.");
+        return false;
+    }
+    if (mComparisonPanel->IsRunning() == true || mTimeLapse.isNull() == false || mServiceTimer.isActive() == true)
+    {
+        outError = QStringLiteral("Wait for the active capture to finish or stop it before repeating a row.");
+        return false;
+    }
+    mComparisonPanel->SetWorldContext(mPreview.data(),
+                                      mWorldWorkspace.isNull() == false ? mWorldWorkspace->Path() : QString{});
+    if (mComparisonPanel->StartRepeatRow(*mPreview, *mProjectWorkspace, parentManifestPath, rowId, outError) == false)
+    {
+        return false;
+    }
+    mIsComparing = false;
+    mIsCapturingGraph = false;
+    resetCaptureResult();
+    mHasBatchComparisonResult = true;
+    mResultLayout->setCurrentWidget(mComparisonPanel->GetResultView());
+    mMessage = mComparisonPanel->GetStatus();
+    updateControls();
+    updateStatus();
+    return true;
 }
 
 bool ReferenceCaptureWindow::isPairedComparisonConfigured() const
@@ -2130,6 +2206,14 @@ void ReferenceCaptureWindow::updateControls()
         mTimeLapseButtonOrNull->setVisible(isComparisonConfigured == false);
         mTimeLapseButtonOrNull->setEnabled(isRunning == false && isAwaitingCaptureProfile() == false &&
                                            canCaptureSource == true);
+    }
+    if (mComparisonPanel->IsExperimentMode() == true && isRunning == false)
+    {
+        const QSize drawable = mPreview.isNull() == false ? mPreview->GetDrawableSize() : QSize{};
+        if (mComparisonPanel->ValidateRecipe(getReferenceSettings(), drawable).IsValid == false)
+        {
+            mCaptureButton->setEnabled(false);
+        }
     }
     if (mTimeLapse.isNull() == false)
     {
