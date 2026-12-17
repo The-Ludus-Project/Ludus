@@ -3,6 +3,7 @@
 #include "internal/code_editor.h"
 #include "internal/editor_file_write.h"
 #include "internal/item_selection.h"
+#include "internal/play_capture_panel.h"
 #include "internal/script_language_service.h"
 #include "internal/state_view.h"
 
@@ -224,6 +225,9 @@ ScriptWorkspace::ScriptWorkspace(EditorController* controller, QWidget* parent)
     connect(mRunToCursor, &QPushButton::clicked, this, &ScriptWorkspace::runToCursor);
     Break_->setToolTip(QStringLiteral(
         "Luau supports line and node breakpoints. Conditions, hit counts and logpoints are unavailable."));
+    mPlayCapture = new PlayCapturePanel(*Controller_, this);
+    mPlayCapture->setObjectName(QStringLiteral("playCapture"));
+    layout->addWidget(mPlayCapture);
     mDebugInspection = new DebugInspection(this);
     mDebugInspection->setObjectName(QStringLiteral("scriptDebug"));
     mDebugInspection->BindStackShortcut(*Text_);
@@ -899,6 +903,28 @@ QJsonObject ScriptWorkspace::Cursor(const QString& action) const
     }
     return command;
 }
+foundation::int64 ScriptWorkspace::getBookmarkLine() const
+{
+    if (Graph_ == false)
+    {
+        return Text_->textCursor().blockNumber() + 1;
+    }
+    const foundation::int32 row = Nodes_->currentRow();
+    const QJsonObject program = getCookedProgram(Program_.value(QStringLiteral("asset")));
+    if (row < 0 || Nodes_->item(row, 0) == nullptr)
+    {
+        return 0;
+    }
+    for (const QJsonValue entry : program.value(QStringLiteral("maps")).toArray())
+    {
+        const QJsonObject span = entry.toObject();
+        if (span.value(QStringLiteral("node")).toString() == Nodes_->item(row, 0)->text())
+        {
+            return span.value(QStringLiteral("compiled_line")).toInteger();
+        }
+    }
+    return 0;
+}
 void ScriptWorkspace::Send(const QString& action)
 {
     mNodeStep = {};
@@ -1149,6 +1175,14 @@ void ScriptWorkspace::Refresh()
     mShowGeneratedSource->setVisible(Graph_ == true);
     mShowGeneratedSource->setEnabled(Graph_ == true && Path_.isEmpty() == false);
     mStepOverNode->setVisible(Graph_ == true);
+    mPlayCapture->SetContext(
+    {
+        .Root = Root_,
+        .Package = Evidence_.value(QStringLiteral("key")).toString(),
+        .Asset = Program_.value(QStringLiteral("asset")).toString(),
+        .BookmarkLine = getBookmarkLine(),
+        .IsReady = Break_->isEnabled(),
+    });
     refreshDebugInspection();
     refreshGeneratedSource();
 #if defined(Q_OS_WASM)

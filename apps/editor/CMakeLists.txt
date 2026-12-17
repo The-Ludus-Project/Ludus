@@ -1011,6 +1011,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/script_workspace.h
     src/script_workspace.cpp
     src/script_debug_inspection.cpp
+    src/internal/play_capture.h src/play_capture.cpp
+    src/internal/play_capture_panel.h src/play_capture_panel.cpp
     src/internal/native_debug_workspace.h src/native_debug_workspace.cpp
     src/internal/renderer_workspace.h
     src/renderer_workspace.cpp
@@ -1739,6 +1741,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/recent_projects_tests.cpp
         tests/source_watch_tests.cpp
         tests/script_workspace_tests.cpp
+        tests/play_capture_tests.cpp
         tests/renderer_workspace_tests.cpp tests/render_graph_template_tests.cpp
         tests/render_graph_node_menu_tests.cpp
         tests/render_graph_rename_tests.cpp
