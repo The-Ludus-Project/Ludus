@@ -16,6 +16,7 @@
 
 #include <QByteArray>
 #include <QImage>
+#include <QJsonObject>
 #include <QSize>
 #include <QString>
 
@@ -68,8 +69,11 @@ public:
                             const QByteArray& sceneIdentity = {});
     /// Freeze the scene and camera; they are submitted once the private graph is ready.
     /// @param view From RenderPreview::DescribeConventionalView at the extent Load returned.
-    [[nodiscard]] bool
-    Begin(const RenderScene& scene, const graphics::renderer::ViewDescription& view, QString& outError);
+    /// @param seed Nonzero sampling revision passed to the graph extraction; defaults to 1.
+    [[nodiscard]] bool Begin(const RenderScene& scene,
+                             const graphics::renderer::ViewDescription& view,
+                             QString& outError,
+                             foundation::uint64 seed = 1);
     /// Advance the capture without waiting; returns the resulting phase.
     graphics::renderer::RenderGraphCapturePhase Service() noexcept;
     /// Submit no further frames and keep the committed samples.
@@ -121,6 +125,13 @@ public:
     {
         return mIsCaptureProfile;
     }
+    /// Hex-encoded SHA-256 of the cooked package or capture profile decoded by Load; empty before Load.
+    [[nodiscard]] LUDUS_INLINE const QString& GetPackageIdentityHex() const noexcept
+    {
+        return mPackageIdentityHex;
+    }
+    /// Compiled pass and ray-traversal bindings extracted from the decoded package plan; empty before Load.
+    [[nodiscard]] QJsonObject GetActiveBindings() const;
 
 private:
     void fail(const QString& message) noexcept;
@@ -130,6 +141,7 @@ private:
     /// Frozen World converted to graph records; kept until the private graph accepts it.
     foundation::core::UniquePtr<RenderGraphExtraction> mExtractionOrNull;
     QByteArray mExpectedSceneIdentity;
+    QString mPackageIdentityHex;
     QString mError;
     bool mIsCaptureProfile = false;
 };

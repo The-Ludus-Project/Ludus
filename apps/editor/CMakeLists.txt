@@ -263,6 +263,8 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
         src/internal/render_graph_device_profile.h src/render_graph_device_profile.cpp
         src/internal/viewport_raster_capture.h src/viewport_raster_capture.cpp
         src/internal/viewport_graph_capture.h src/viewport_graph_capture.cpp
+        src/internal/rendering_experiment.h src/rendering_experiment.cpp
+        src/internal/rendering_experiment_run.h src/rendering_experiment_run.cpp
         src/internal/graph_comparison_run.h src/graph_comparison_run.cpp
         src/internal/graph_comparison_panel.h src/graph_comparison_panel.cpp
         src/internal/saved_graph_comparison_view.h src/saved_graph_comparison_view.cpp
@@ -1864,7 +1866,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         # ludus_editor_application.
         target_sources(ludus_editor_tests PRIVATE tests/preview_shader_reload_tests.cpp)
         target_sources(ludus_editor_tests PRIVATE tests/viewport_reference_capture_tests.cpp
-            tests/reference_comparison_tests.cpp)
+            tests/reference_comparison_tests.cpp
+            tests/rendering_experiment_tests.cpp)
         if(APPLE)
             include("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/wave_fft/graph.cmake")
             ludus_compile_wave_fft_capture(ludus_editor_tests)
@@ -2020,9 +2023,22 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             MANIFEST "${compute_ray_staged}/main.lushader.json" RUNTIME_PACKAGE)
         ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_compute_bvh
             MANIFEST "${compute_ray_staged}/main.lushader.json" CONFIGURATION ComputeBvh RUNTIME_PACKAGE)
+        # Paired TriangleLoop variant of the exact same compute ray-tracing graph for bounded experiment tests.
+        set(compute_triangle_staged "${CMAKE_CURRENT_BINARY_DIR}/compute-triangle-loop-inputs")
+        ludus_stage_render_graph_fixture("${compute_ray_source}" "${compute_triangle_staged}")
+        file(READ "${compute_triangle_staged}/main.lurender.json" compute_triangle_graph)
+        string(REPLACE "\"id\": \"ComputeBvh\"" "\"id\": \"TriangleLoop\"" compute_triangle_graph "${compute_triangle_graph}")
+        string(REPLACE "\"PrimaryTraversal\": \"ComputeBvh\"" "\"PrimaryTraversal\": \"TriangleLoop\"" compute_triangle_graph "${compute_triangle_graph}")
+        string(REPLACE "\"ShadeTraversal\": \"ComputeBvh\"" "\"ShadeTraversal\": \"TriangleLoop\"" compute_triangle_graph "${compute_triangle_graph}")
+        file(WRITE "${compute_triangle_staged}/main.lurender.json.tmp" "${compute_triangle_graph}")
+        file(COPY_FILE "${compute_triangle_staged}/main.lurender.json.tmp"
+            "${compute_triangle_staged}/main.lurender.json" ONLY_IF_DIFFERENT)
+        ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_compute_triangle_loop
+            MANIFEST "${compute_triangle_staged}/main.lushader.json" CONFIGURATION TriangleLoop RUNTIME_PACKAGE)
         target_compile_definitions(ludus_editor_tests PRIVATE
             "LUDUS_EDITOR_COMPUTE_RAY_GRAPH_FIXTURE=\"${editor_compute_ray_tracing_RUNTIME_PACKAGE}\""
-            "LUDUS_EDITOR_COMPUTE_BVH_GRAPH_FIXTURE=\"${editor_compute_bvh_RUNTIME_PACKAGE}\"")
+            "LUDUS_EDITOR_COMPUTE_BVH_GRAPH_FIXTURE=\"${editor_compute_bvh_RUNTIME_PACKAGE}\""
+            "LUDUS_EDITOR_COMPUTE_TRIANGLE_LOOP_GRAPH_FIXTURE=\"${editor_compute_triangle_loop_RUNTIME_PACKAGE}\"")
         target_sources(ludus_editor_tests PRIVATE tests/project_material_provider_tests.cpp tests/guided_fg_world_tests.cpp)
         # The same sources' frame capture profile, as `render-graph capture-profile` cooks it.
         ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_progressive_ray_capture

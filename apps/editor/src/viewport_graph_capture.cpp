@@ -15,6 +15,8 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QSaveFile>
 
 #include <cstring>
@@ -70,6 +72,24 @@ QString DescribeForceRaster()
 QString DescribeAbsentOutput(const QString& outputTarget)
 {
     return QStringLiteral("The selected output %1 is not part of the active graph generation.").arg(outputTarget);
+}
+
+QString DescribeRayTraversal(format::RayTraversal traversal)
+{
+    switch (traversal)
+    {
+        case format::RayTraversal::NativeQuery:
+            return QStringLiteral("NativeQuery");
+        case format::RayTraversal::TriangleLoop:
+            return QStringLiteral("TriangleLoop");
+        case format::RayTraversal::Custom:
+            return QStringLiteral("Custom");
+        case format::RayTraversal::HardwarePipeline:
+            return QStringLiteral("HardwarePipeline");
+        case format::RayTraversal::ComputeBvh:
+            return QStringLiteral("ComputeBvh");
+    }
+    return QStringLiteral("Unknown");
 }
 
 /// Read a cooked package of at most RenderGraphPreview::MAX_PACKAGE_BYTES.
@@ -238,11 +258,15 @@ bool ViewportGraphCapture::Load(graphics::rhi::DeviceHandle device,
     }
     const renderer::RenderGraphCaptureInfo info = mCapture.GetInfo();
     mExpectedSceneIdentity = sceneIdentity;
+    mPackageIdentityHex = QString::fromLatin1(identity.toHex());
     outExtent = QSize(static_cast<int32>(info.Width), static_cast<int32>(info.Height));
     return true;
 }
 
-bool ViewportGraphCapture::Begin(const RenderScene& scene, const renderer::ViewDescription& view, QString& outError)
+bool ViewportGraphCapture::Begin(const RenderScene& scene,
+                                 const renderer::ViewDescription& view,
+                                 QString& outError,
+                                 uint64 seed)
 {
     if (mProgramsOrNull.Get() == nullptr || mExtractionOrNull.Get() != nullptr)
     {
@@ -258,10 +282,10 @@ bool ViewportGraphCapture::Begin(const RenderScene& scene, const renderer::ViewD
     RenderGraphExtraction* extractionOrNull = new (std::nothrow) RenderGraphExtraction;
     mExtractionOrNull.Reset(extractionOrNull);
     // A fixed nonzero revision identifies the frozen extraction and seeds the graph's sampling.
-    constexpr uint64 CAPTURE_REVISION = 1;
+    const uint64 captureRevision = seed == 0 ? static_cast<uint64>(1) : seed;
     QString error;
     if (mExtractionOrNull.Get() == nullptr ||
-        MakeRenderGraphExtraction(scene, view, CAPTURE_REVISION, *mExtractionOrNull, error) == false)
+        MakeRenderGraphExtraction(scene, view, captureRevision, *mExtractionOrNull, error) == false)
     {
         outError = QStringLiteral("The scene cannot be prepared for the graph capture: %1").arg(error);
         Release();
@@ -318,10 +342,55 @@ void ViewportGraphCapture::Release() noexcept
 {
     mCapture.Release();
     mExpectedSceneIdentity.clear();
+    mPackageIdentityHex.clear();
     mExtractionOrNull.Reset();
     mProgramsOrNull.Reset();
     mPackage.Reset();
     mIsCaptureProfile = false;
+}
+
+QJsonObject ViewportGraphCapture::GetActiveBindings() const
+{
+    if (mPackage.Get() == nullptr)
+    {
+        return {};
+    }
+    const renderer::RenderGraphPlan plan = mPackage->GetPlan();
+    const renderer::RenderGraphCaptureInfo info = mCapture.GetInfo();
+    QJsonArray passes;
+    QString primaryTraversal;
+    for (usize passIndex = 0; passIndex < plan.Passes.GetSize(); ++passIndex)
+    {
+        const format::Pass& pass = plan.Passes[passIndex];
+        const bool isRayPass = pass.Program == format::Technique::RayTracing;
+        const QString traversalName =
+            isRayPass == true ? DescribeRayTraversal(pass.Traversal) : QStringLiteral("Raster");
+        if (passIndex == static_cast<usize>(info.AccumulationPass) ||
+            (primaryTraversal.isEmpty() == true && isRayPass == true))
+        {
+            primaryTraversal = traversalName;
+        }
+        passes.append(QJsonObject{
+            {QStringLiteral("passIndex"), static_cast<qint64>(passIndex)},
+            {QStringLiteral("isRayPass"), isRayPass},
+            {QStringLiteral("rayTraversal"), traversalName},
+            {QStringLiteral("rayProgram"), static_cast<qint64>(pass.RayProgram)},
+            {QStringLiteral("accumulationSamples"), static_cast<qint64>(pass.AccumulationSamples)},
+            {QStringLiteral("toneMappingExposure"), static_cast<float64>(pass.ToneMappingExposure)},
+            {QStringLiteral("denoisingQuality"), static_cast<qint64>(pass.DenoisingQuality)},
+        });
+    }
+    return QJsonObject{
+        {QStringLiteral("cookedPackageSha256"), mPackageIdentityHex},
+        {QStringLiteral("isCaptureProfile"), mIsCaptureProfile},
+        {QStringLiteral("rayTraversal"),
+         primaryTraversal.isEmpty() == false ? primaryTraversal : QStringLiteral("Raster")},
+        {QStringLiteral("passCount"), static_cast<qint64>(plan.Passes.GetSize())},
+        {QStringLiteral("cameraCount"), static_cast<qint64>(plan.Description.CameraCount)},
+        {QStringLiteral("accumulationPass"), static_cast<qint64>(info.AccumulationPass)},
+        {QStringLiteral("outputResource"), static_cast<qint64>(info.Output)},
+        {QStringLiteral("passes"), passes},
+    };
 }
 
 bool ViewportGraphCapture::ReadGenerationIdentity(const ViewportRasterSource& source,

@@ -5336,6 +5336,69 @@ comparison viewer to see which graph produced each numbered candidate.
 A failed row leaves earlier results available. Incomplete results with available pixels are labelled as
 diagnostic. **Stop** keeps completed rows and the last readable partial capture.
 
+#### Save and replay bounded rendering experiments
+
+In **Capture images → Compare with…**, expand **Experiment recipe & sweep** to
+configure a reusable rendering experiment separately from its immutable result
+sets.
+
+1. **Author traversal configurations on the canvas.** In a project render graph,
+   you can configure `TriangleLoop` and `ComputeBvh` directly on the graph
+   canvas with **Properties** hidden: open a compute ray node's modal Details
+   from its canvas context menu, change **Ray traversal**, repair any invalid
+   selection locally in the dialog, use Undo/Redo, and save and build the graph.
+2. **Preview planned rows, controls, budgets and metrics before launch.** Add
+   camera poses with **Add camera** or **Add 3 World poses**, or choose
+   **TriangleLoop vs ComputeBvh (3 poses)** to populate the six-row sweep
+   (`TriangleLoop` baseline and `ComputeBvh` candidate across three camera poses
+   on the saved World). Open the **Planned rows** tab in the preview area to
+   verify every planned row, role, pose, repetition, seed, sample count,
+   measurement space and estimated storage before clicking **Capture**.
+3. **Configure measurement space, seed policy, tolerances and budgets.**
+   - **Space / units:** choose **Scene-linear radiance** (`W/(sr·m²)`) for
+     accumulating linear captures or **Display sRGB** (`[0, 1]`) for display
+     comparisons. Selecting incompatible units (such as **Relative power**,
+     mixing a display-frame output or display-image baseline into linear
+     radiance, or selecting PSNR in linear space / Relative MSE in display
+     space), a missing baseline, or a request exceeding **Max rows**,
+     **Max total spp**, or **Max storage** is rejected before GPU dispatch with
+     a repair message.
+   - **Seed policy and repetitions:** **Matched samples (fixed per pose)**
+     assigns the exact same deterministic seed to baseline and candidates at
+     each camera pose so pixel differences isolate algorithmic or traversal
+     changes rather than Monte Carlo noise. **Independent stochastic repeats**
+     assigns distinct deterministic seeds per repeat and variant and reports
+     repeat mean, sample standard deviation and standard error separately from
+     matched-sample comparisons.
+   - **Tolerances and timing:** optional **Max RMSE** and **Max error** bounds
+     produce explicit `PASS`, `FAIL` or `DIAGNOSTIC` verdicts per candidate row.
+     End-to-end timing ratios against the baseline are reported only when the
+     candidate row passes equivalence tolerances.
+   - **Save and load recipes:** **Save recipe…** writes an editable
+     `.luexperiment.json` file; **Load recipe…** reloads it into the panel
+     without touching earlier result folders.
+4. **Freeze inputs and preserve every row state.** Clicking **Capture** freezes
+   the current World extraction, World file SHA-256, all camera poses and the
+   published graph generation before dispatching isolated capture producers.
+   Editing the live World or navigating the viewport during a run does not
+   mutate the frozen trial. Each result folder writes `recipe.luexperiment.json`,
+   per-row `.png`, `.lurgcap`/`.luhdr`, `.difference.png`, and `comparison.json`
+   (schema version 2) containing input revisions, cooked package SHA-256,
+   compiled pass/traversal bindings, device/driver/tool versions, sample and
+   warm-up counts, raw linear pixel observations, prepare/render/total timings,
+   tolerance verdicts and repeat summaries. **Stop** cancels the active row
+   (preserving any partial readback), marks every unstarted row `skipped` and
+   keeps all completed rows intact.
+5. **Reopen and repeat a single row without rebuilding.** Use **Tools → Open
+   saved comparison…** (or **Open saved…** in the experiment panel) to inspect
+   either legacy v1 or v2 experiment manifests without rebuilding or requiring a
+   GPU. From a saved experiment, choose **Repeat row** on any completed,
+   cancelled, skipped or failed row to rerun just that row into a new immutable
+   results folder. The original results folder stays untouched, the new manifest
+   links back to its parent and explicitly lists every changed World, scene,
+   graph, package, device or tool revision, and unavailable devices are flagged
+   explicitly.
+
 #### Reopen a saved graph comparison
 
 Choose **Tools → Open saved comparison…** and select the `comparison.json` from
