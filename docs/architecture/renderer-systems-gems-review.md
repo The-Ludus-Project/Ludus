@@ -399,6 +399,28 @@ memory and image/temporal error; distinguish unavailable counters from zero.
 Thanks to the named authors and venue organizers for making these materials
 available. This plan imports no code/assets and establishes no new dependency.
 
+## Battlefield 3 DirectX 11 rendering review
+
+Johan Andersson, [“DirectX 11 Rendering in Battlefield 3,” GDC 2011](https://www.ea.com/frostbite/news/directx-11-rendering-in-battlefield-3),
+DICE, version 4 of the deck. All 56 slides were read; the speaker notes were
+not reviewed. The slides report techniques and some costs from one shipping
+DirectX 11 title. They are not measurements of Ludus's backends, and none of
+their timings transfer.
+Thanks to Johan Andersson and DICE for publishing the deck.
+
+| Technique (slides) | Ludus today | Decision |
+| --- | --- | --- |
+| Compute tile-based deferred shading: per-tile min/max depth, group-shared light lists, then shading in the same dispatch (10–17) | The default graph uses [clustered deferred](renderer-systems.md#clustered-lighting-and-inspection) lighting from a CPU-built 8×8×8 grid with up to 128 lights. Screen tiles with an opaque depth slab are already a candidate in [#2060](https://github.com/The-Ludus-Project/Ludus/issues/2060). | **Adapted as a measured variant:** #2060 now also compares fusing culling and shading in one compute resolve, which writes no list bytes. Tile depth bounds stay opaque-only ([transparent rule](renderer-systems.md#lighting-and-the-default-pass-sequence)). |
+| MSAA deferred lighting from a compacted edge-pixel list (18, 40) | The default graph is single-sample. [#1774](https://github.com/The-Ludus-Project/Ludus/issues/1774) gates 4× MSAA on a named World. | **Adopted as acceptance:** #1774 budgets the default G-buffer at about 221.5 MiB for 4× 1080p (28 bytes per sample) and compares per-sample lighting with an edge list. |
+| Displacement-mapped terrain with fixed tessellation factors (20–24) | The RHI has no hull or domain stages and WebGPU none. [Terrain](terrain.md) rejects hardware tessellation as a starting point and plans CDLOD in T6. | **Not adopted:** fixed edge factors need stages that the portable profile lacks. Height morphing belongs to T6's shared transition records. |
+| Explicit per-eye stereo for deferred shading (25) | Stereo World rendering is planned in [#1643](https://github.com/The-Ludus-Project/Ludus/issues/1643) and [#1942](https://github.com/The-Ludus-Project/Ludus/issues/1942). | **Covered** by those issues. |
+| Instance data in one buffer read by instance ID, including skinning palettes (27–32) | Per-instance rows travel in an instance vertex stream on every backend. Adjacent compatible items merge into one draw. | **Covered:** the [RHI/GDI review](rhi-gdi-gems-review.md) keeps instance streams. Per-instance skinning palettes are a hypothesis for crowds after [#1181](https://github.com/The-Ludus-Project/Ludus/issues/1181) and [#1715](https://github.com/The-Ludus-Project/Ludus/issues/1715). |
+| Parallel dispatch to deferred contexts in chunks of about 256 draws (33–34) | Recording is serial. [#1242](https://github.com/The-Ludus-Project/Ludus/issues/1242) gates worker recording on a measured trace. | **Covered:** the talk's caution that driver threads erased the expected gain supports #1242's measurement gate. |
+| Stall-free streaming: creation on a low-priority thread, deferred destruction (35–36) | Destruction already waits for GPU completion. Creation runs on the owner thread between frames. | **Adopted as acceptance:** [#1278](https://github.com/The-Ludus-Project/Ludus/issues/1278) measures owner-thread create and retire stalls before changing the threading contract. |
+| Alternate-frame multi-GPU (37) | The [RHI design](rhi-gdi.md) rejects alternate-frame rendering because history would cross devices. | **Not adopted.** |
+| MSAA, FXAA, SRAA and several methods together (39–49) | FXAA exists only in the earlier built-in preview and `RasterViewport`. The default World graph, Play and the game host apply none. SRAA is already a section of #1774. | **Gap tracked:** [#3716](https://github.com/The-Ludus-Project/Ludus/issues/3716) gives the default graph engine-owned antialiasing. SMAA, TAA and MSAA remain in [#1482](https://github.com/The-Ludus-Project/Ludus/issues/1482), [#1513](https://github.com/The-Ludus-Project/Ludus/issues/1513) and #1774. |
+| Transparency supersampling: alpha tested per sample, written as coverage (50–52) | Cutouts use a hard discard. [#1490](https://github.com/The-Ludus-Project/Ludus/issues/1490) plans a 4× alpha-to-coverage profile. | **Adapted as a measured variant** in #1490, using the backend's reported sample positions. |
+
 ## Other articles and current research
 
 The catalog also contains Cozzi's “A Framework for GLSL Engine Uniforms” and
