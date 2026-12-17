@@ -221,7 +221,6 @@ struct RenderScene final
     QVector<foundation::uint64> AlwaysOnLightIds;
     graphics::renderer::AtmosphereDescription Atmosphere{};
     bool IsAtmosphereSunSwitchedOff = false;
-    foundation::uint64 AtmosphereMoonSourceId = 0;
     bool IsAtmosphereMoonSwitchedOff = false;
     QString AtmosphereStatus;
     /// Enabled Earth lights, before the clock is applied. Imported and static lights are absent.

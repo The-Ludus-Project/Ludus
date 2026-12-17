@@ -158,11 +158,11 @@ struct CloudLayerValidation final
 /// of it scattering through a normalized Henyey-Greenstein phase function in inverse steradians. The renderer lights
 /// it by single scattering of the Atmosphere's Sun, attenuated by the air and by the slab towards the Sun, plus the
 /// slab's multiply scattered light from a conservative two-stream solution for a horizontally homogeneous slab, and
-/// composes it with the clear sky along each view ray. The layer also attenuates the linked Sun's direct light on
-/// lit surfaces by its transmittance along each receiver's ray toward the Sun (AtmosphereDescription::SunSourceId),
-/// and replaces the sky it hides in the environment that lights surfaces (diffuse sky light and reflections) with its
-/// two-stream base or top radiance, at the layer's mean cover. An enabled weather layer also shades the air's haze in
-/// front of surfaces and in the sky by that mean cover. Other lights are unchanged. See
+/// composes it with the clear sky along each view ray. The layer also attenuates the linked Sun's and Moon's direct
+/// light on lit surfaces by its transmittance along each receiver's ray toward them (AtmosphereDescription::SunSourceId
+/// and MoonSourceId), and replaces the sky it hides in the environment that lights surfaces (diffuse sky light and
+/// reflections) with its two-stream base or top radiance, at the layer's mean cover. An enabled weather layer also
+/// shades the air's haze in front of surfaces and in the sky by that mean cover. Other lights are unchanged. See
 /// docs/architecture/world-environment.md for the transport contract and its current limits.
 struct CloudLayerDescription final
 {
@@ -264,6 +264,15 @@ struct AtmosphereDescription final
     foundation::float32 SolarAngularRadiusRadians = DEFAULT_SOLAR_RADIUS_RADIANS;
     /// Stable source identity of the linked directional light in the scene. Zero supplies no direct light.
     foundation::uint64 SunSourceId = 0;
+    /// Stable source identity of the scene's directional Moon light, or zero for none. On the atmospheric deferred
+    /// resolves that light arrives with LunarIlluminance along Celestial.DirectionToMoonWorld, through the air's
+    /// transmittance and the cloud layer's, as the Sun does; its own colour, intensity and direction are ignored there.
+    /// Celestial.DirectionToMoonWorld must then be nonzero and finite, even when Celestial is disabled.
+    /// Must differ from a nonzero SunSourceId.
+    foundation::uint64 MoonSourceId = 0;
+    /// Finite nonnegative linear RGB illuminance in lux of the Moon on a plane perpendicular to it above the
+    /// atmosphere, for the light named by MoonSourceId. Ignored when MoonSourceId is zero.
+    foundation::math::Vector3 LunarIlluminance{};
     /// Enable multiple scattering, skylight and aerial perspective for opaque deferred surfaces.
     /// Only applies when the view is admitted to the atmosphere shell.
     bool ShouldLightScene = false;
@@ -271,7 +280,7 @@ struct AtmosphereDescription final
     CelestialBackgroundDescription Celestial{};
     /// Optional cloud slab. The clustered deferred graph draws it for perspective cameras inside the shell, in the
     /// sky and in front of opaque surfaces. Orthographic and orbital views, ray kernels and reference captures omit
-    /// it, and it casts no shadow on surfaces yet.
+    /// it. Where drawn, it also attenuates the Sun's and Moon's direct light on lit surfaces (CloudLayerDescription).
     CloudLayerDescription Clouds{};
     /// Optional view-ray emission between 100 and 300 km above the sphere. Applies to perspective cameras
     /// inside the clear-air shell on the native atmospheric deferred renderer. ShouldLightScene enables depth
@@ -333,6 +342,25 @@ ResolveAtmosphereEnvironment(const AtmosphereDescription& atmosphere,
                              foundation::uint32 height,
                              foundation::BorrowedView<foundation::math::Vector4> outPixels,
                              foundation::math::Vector3& outSunIlluminance) noexcept;
+
+/// Resolve the illuminance of the Atmosphere's Moon (AtmosphereDescription::MoonSourceId) at eyeWorld through the
+/// clear air, as the atmospheric deferred resolves light that Moon at the eye: LunarIlluminance times the raster's
+/// transmittance table (Hillaire 2020) toward Celestial.DirectionToMoonWorld, zero below the geometric horizon. The
+/// cloud layer is omitted, as reference captures omit it. Replace the Moon light's illuminance with the result to
+/// give a distant-lighting reference the raster's moonlight, as ResolveAtmosphereEnvironment's outSunIlluminance does
+/// for the Sun.
+/// @param atmosphere Validated as the render graph validates it. ShouldLightScene must be true.
+/// @param eyeWorld Observer position in world metres, normally the camera position.
+/// @param outMoonIlluminance Linear RGB illuminance in lux on a plane perpendicular to the Moon.
+/// @return Ready when outMoonIlluminance was written. NotLit for an Atmosphere without a Moon (MoonSourceId zero) and
+///         in ResolveAtmosphereEnvironment's NotLit cases; InvalidDescription and OutOfMemory as there. Every status
+///         but Ready preserves the output.
+/// @note Runs on the calling thread without device access. It builds only the transmittance table, a fraction of
+///       ResolveAtmosphereEnvironment's cost.
+[[nodiscard]] AtmosphereEnvironmentStatus
+ResolveAtmosphereMoonIlluminance(const AtmosphereDescription& atmosphere,
+                                 foundation::math::Vector3 eyeWorld,
+                                 foundation::math::Vector3& outMoonIlluminance) noexcept;
 
 /// @brief Measure the illuminance an Earth clear-sky Atmosphere delivers to level ground at its surface anchor.
 ///

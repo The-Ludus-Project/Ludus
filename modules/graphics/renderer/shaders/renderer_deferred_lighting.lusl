@@ -31,6 +31,8 @@ extern slang "renderer_deferred_lighting_bindings.slang"
         float32x4 AtmosphereSunWorld;
         float32x4 AtmosphereIlluminance;
         float32x4 AtmosphereCameraWorld;
+        float32x4 AtmosphereMoonWorld;
+        float32x4 AtmosphereLunarIlluminance;
         float32x4 AtmosphereCloudLayer[DEFERRED_VIEW_CLOUD_ROWS];
         float32x4 AtmosphereAuroraLayer[DEFERRED_VIEW_AURORA_ROWS];
         float32x4 AtmosphereVoxelCloud[DEFERRED_VIEW_VOXEL_CLOUD_ROWS];

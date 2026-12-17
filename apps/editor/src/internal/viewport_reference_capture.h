@@ -162,6 +162,11 @@ struct ViewportAtmosphereSky final
     foundation::Array<foundation::math::Vector4> Pixels;
     /// The linked Sun's illuminance after atmospheric transmittance when Ready.
     foundation::math::Vector3 SunIlluminance{};
+    /// The Atmosphere's Moon illuminance after atmospheric transmittance when Ready and HasMoon
+    /// (graphics::renderer::ResolveAtmosphereMoonIlluminance).
+    foundation::math::Vector3 MoonIlluminance{};
+    /// True when the Atmosphere names a Moon (AtmosphereDescription::MoonSourceId) and MoonIlluminance holds it.
+    bool HasMoon = false;
 };
 
 /// Resolve an Atmosphere's sky at eyeWorld with graphics::renderer::ResolveAtmosphereEnvironment. Thread-safe

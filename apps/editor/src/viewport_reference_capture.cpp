@@ -317,6 +317,17 @@ ViewportAtmosphereSky ResolveViewportAtmosphereSky(const renderer::AtmosphereDes
                                                         REFERENCE_ATMOSPHERE_HEIGHT,
                                                         {sky.Pixels.GetData(), sky.Pixels.GetSize()},
                                                         sky.SunIlluminance);
+    if (sky.Status == renderer::AtmosphereEnvironmentStatus::Ready)
+    {
+        const renderer::AtmosphereEnvironmentStatus moon =
+            renderer::ResolveAtmosphereMoonIlluminance(atmosphere, eyeWorld, sky.MoonIlluminance);
+        sky.HasMoon = moon == renderer::AtmosphereEnvironmentStatus::Ready;
+        if (moon != renderer::AtmosphereEnvironmentStatus::Ready &&
+            moon != renderer::AtmosphereEnvironmentStatus::NotLit)
+        {
+            sky.Status = moon;
+        }
+    }
     if (sky.Status != renderer::AtmosphereEnvironmentStatus::Ready)
     {
         sky.Pixels = Array<math::Vector4>{};
@@ -505,14 +516,17 @@ bool ViewportReferenceCapture::beginCapture() noexcept
     }
     if (mHasAtmosphereSky == true)
     {
-        // As renderer_lit.luslh does, the Atmosphere's sky replaces the imported environment and its Sun
-        // arrives with the illuminance transmitted to the observer.
+        // As renderer_lit.luslh does, the Atmosphere's sky replaces the imported environment and its Sun and Moon
+        // arrive with the illuminance transmitted to the observer.
         for (usize i = 0; i < mLightCount; ++i)
         {
             renderer::DirectLight& light = mLights[i];
-            if (light.Kind == renderer::LightKind::Directional && light.SourceId == mAtmosphere.SunSourceId)
+            const bool isSun = light.SourceId == mAtmosphere.SunSourceId;
+            const bool isMoon = mAtmosphereSky.HasMoon == true && light.SourceId == mAtmosphere.MoonSourceId;
+            if (light.Kind == renderer::LightKind::Directional && (isSun == true || isMoon == true))
             {
-                const math::Vector3 illuminance = mAtmosphereSky.SunIlluminance;
+                const math::Vector3 illuminance =
+                    isSun == true ? mAtmosphereSky.SunIlluminance : mAtmosphereSky.MoonIlluminance;
                 light.Intensity = math::Max(illuminance.X, math::Max(illuminance.Y, illuminance.Z));
                 light.Color = light.Intensity > 0 ? illuminance / light.Intensity : math::Vector3{1, 1, 1};
             }

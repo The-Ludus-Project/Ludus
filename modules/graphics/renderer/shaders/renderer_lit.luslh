@@ -136,7 +136,10 @@ extern slang "renderer_lit_bindings.slang"
 // The Atmosphere sky's surface lighting, which reads `deferredView`, the atmosphere tables and `material`.
 extern slang "renderer_atmosphere_surface.slang"
 {
-    float32x3 EvaluateAtmosphereSun(in float32x3 positionWorld);
+    float32x3 EvaluateAtmosphereDirectLight(in float32x3 positionWorld,
+                                            in float32x3 lightWorld,
+                                            in float32x3 illuminance,
+                                            in bool isMoon);
     float32x3 SampleAtmosphereEnvironment(in float32x3 directionWorld);
     void EvaluateAtmosphereEnvironment(in float32x3 normalWorld,
                                        in float32x3 viewDirectionWorld,
@@ -1810,10 +1813,19 @@ float32x4 ShadeMaterialTerms(in SurfaceSample surface,
             }
             float32x3 lightColor = color.rgb;
 #if LUDUS_ATMOSPHERE_SURFACE != 0
-            if (i + 1 == int32(deferredView.AtmosphereSunWorld.w) && color.w == 0)
+            // The Atmosphere's Sun and Moon arrive from above the air through it and the cloud layer.
+            const bool isAtmosphereSun = i + 1 == int32(deferredView.AtmosphereSunWorld.w);
+            const bool isAtmosphereMoon = i + 1 == int32(deferredView.AtmosphereMoonWorld.w);
+            if ((isAtmosphereSun == true || isAtmosphereMoon == true) && color.w == 0)
             {
-                lightColor = EvaluateAtmosphereSun(input.PositionWorld);
-                lightDirectionWorld = deferredView.AtmosphereSunWorld.xyz;
+                lightDirectionWorld = isAtmosphereSun == true ? deferredView.AtmosphereSunWorld.xyz
+                    : deferredView.AtmosphereMoonWorld.xyz;
+                lightColor = EvaluateAtmosphereDirectLight(input.PositionWorld,
+                                                           lightDirectionWorld,
+                                                           isAtmosphereSun == true
+                                                           ? deferredView.AtmosphereIlluminance.rgb
+                                                           : deferredView.AtmosphereLunarIlluminance.rgb,
+                                                           isAtmosphereSun == false);
             }
 #endif
 #if LUDUS_GRAPH_REALTIME != 0

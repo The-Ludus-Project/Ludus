@@ -29,10 +29,12 @@ struct DeferredViewParameters
     // X: DeferredLightingView code. Y: one-based isolated light index or zero. Z: work light enabled.
     float4 LightingView;
 #if LUDUS_ATMOSPHERE_SURFACE != 0
-    float4 AtmosphereRadialUpWorld; // xyz: unit radial up, w: altitude in kilometres.
-    float4 AtmosphereSunWorld;      // xyz: toward the Sun, w: one-based light index.
-    float4 AtmosphereIlluminance;   // xyz: linear RGB illuminance at the top boundary.
-    float4 AtmosphereCameraWorld;   // xyz: eye in metres, w: orthographic flag.
+    float4 AtmosphereRadialUpWorld;    // xyz: unit radial up, w: altitude in kilometres.
+    float4 AtmosphereSunWorld;         // xyz: toward the Sun, w: one-based light index.
+    float4 AtmosphereIlluminance;      // xyz: linear RGB illuminance at the top boundary.
+    float4 AtmosphereCameraWorld;      // xyz: eye in metres, w: orthographic flag.
+    float4 AtmosphereMoonWorld;        // xyz: toward the Moon, w: one-based light index.
+    float4 AtmosphereLunarIlluminance; // xyz: the Moon's linear RGB illuminance at the top boundary.
     float4 AtmosphereCloudLayer[CLOUD_LAYER_UNIFORM_ROWS];
     float4 AtmosphereAuroraLayer[AURORA_LAYER_UNIFORM_ROWS];
     float4 AtmosphereVoxelCloud[VOXEL_CLOUD_UNIFORM_ROWS];
