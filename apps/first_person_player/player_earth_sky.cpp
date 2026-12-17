@@ -81,6 +81,11 @@ bool PlayerScene::SampleEarthSky(const PlayerEarthSettings& earth,
         }
         if (light.SourceId == earth.MoonSourceId)
         {
+            // Like the Sun, the Moon's light reaches surfaces from above the air, through it and the cloud layer.
+            inoutAtmosphere.MoonSourceId = light.SourceId;
+            const math::Vector3 boundary =
+                binding.HasManualPhotometry == true ? binding.AuthoredIlluminance : sample.BoundaryIlluminance;
+            inoutAtmosphere.LunarIlluminance = state.IsEnabled == true ? boundary : math::Vector3{};
             background.DirectionToMoonWorld = directionToBodyWorld;
             background.DirectionToSunAtMoonWorld = sample.DirectionToSunAtMoonWorld;
             background.LunarAngularRadiusRadians = state.IsEnabled == true ? sample.AngularRadiusRadians : 0;

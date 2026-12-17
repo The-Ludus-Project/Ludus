@@ -338,6 +338,21 @@ bool ReadAuroraLayer(JsonValue aurora, graphics::renderer::AuroraLayerDescriptio
            ReadVector(aurora.Get("axisXWorld"), outAurora.AxisXWorld) == true;
 }
 
+/// The Atmosphere's optional Moon light: absent fields leave the Moon unlinked.
+bool ReadAtmosphereMoon(JsonValue sky, graphics::renderer::AtmosphereDescription& outSky) noexcept
+{
+    const JsonValue sourceId = sky.Get("moonSourceId");
+    const JsonValue illuminance = sky.Get("lunarIlluminance");
+    if (sourceId.Valid() == false && illuminance.Valid() == false)
+    {
+        outSky.MoonSourceId = 0;
+        outSky.LunarIlluminance = {};
+        return true;
+    }
+    return ReadSourceId(sourceId, outSky.MoonSourceId) == true &&
+           ReadVector(illuminance, outSky.LunarIlluminance) == true;
+}
+
 bool ReadAtmosphere(JsonValue sky, graphics::renderer::AtmosphereDescription& outSky) noexcept
 {
     graphics::renderer::CelestialBackgroundDescription& celestial = outSky.Celestial;
@@ -361,7 +376,7 @@ bool ReadAtmosphere(JsonValue sky, graphics::renderer::AtmosphereDescription& ou
            ReadVector(sky.Get("solarIlluminance"), outSky.SolarIlluminance) == true &&
            ReadScalar(sky.Get("solarRadiusRadians"), outSky.SolarAngularRadiusRadians) == true &&
            ReadSourceId(sky.Get("sunSourceId"), outSky.SunSourceId) == true &&
-           sky.Get("lightScene").Boolean(outSky.ShouldLightScene) == true &&
+           ReadAtmosphereMoon(sky, outSky) == true && sky.Get("lightScene").Boolean(outSky.ShouldLightScene) == true &&
            sky.Get("celestialEnabled").Boolean(celestial.IsEnabled) == true &&
            ReadScalar(sky.Get("starRadiance"), celestial.StarRadiance) == true &&
            ReadVector(sky.Get("toMoonWorld"), celestial.DirectionToMoonWorld) == true &&

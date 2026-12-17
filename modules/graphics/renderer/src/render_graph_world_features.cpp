@@ -75,7 +75,9 @@ bool AreRayAtmospheresEqual(const AtmosphereDescription& first, const Atmosphere
             first.DirectionToSunWorld == second.DirectionToSunWorld &&
             first.SolarIlluminance == second.SolarIlluminance &&
             first.SolarAngularRadiusRadians == second.SolarAngularRadiusRadians &&
-            first.SunSourceId == second.SunSourceId);
+            first.SunSourceId == second.SunSourceId && first.MoonSourceId == second.MoonSourceId &&
+            first.LunarIlluminance == second.LunarIlluminance &&
+            first.Celestial.DirectionToMoonWorld == second.Celestial.DirectionToMoonWorld);
 }
 
 Status RenderGraphWorldTables::Resolve(const AtmosphereDescription& atmosphere,
@@ -122,10 +124,18 @@ Status RenderGraphWorldTables::Resolve(const AtmosphereDescription& atmosphere,
     {
         return ToRasterStatus(resolved);
     }
+    math::Vector3 moonIlluminance{};
+    const AtmosphereEnvironmentStatus moon = ResolveAtmosphereMoonIlluminance(atmosphere, eyeWorld, moonIlluminance);
+    if (moon != AtmosphereEnvironmentStatus::Ready && moon != AtmosphereEnvironmentStatus::NotLit)
+    {
+        return ToRasterStatus(moon);
+    }
+    const bool hasMoon = moon == AtmosphereEnvironmentStatus::Ready;
     mSky[0] = {static_cast<float32>(WIDTH), static_cast<float32>(HEIGHT), 0, 0};
     mHasSky = true;
-    // As the raster and the RT1 reference do, the sky replaces the World environment and the linked Sun arrives with
-    // the illuminance transmitted to the observer. The constant keeps the environment light in the light list.
+    // As the raster and the RT1 reference do, the sky replaces the World environment and the linked Sun and Moon
+    // arrive with the illuminance transmitted to the observer. The constant keeps the environment light in the light
+    // list.
     if (mLights.TryResize(inputs.Lights.GetSize()) == false)
     {
         return Status::OutOfMemory;
@@ -133,10 +143,13 @@ Status RenderGraphWorldTables::Resolve(const AtmosphereDescription& atmosphere,
     for (usize i = 0; i < inputs.Lights.GetSize(); ++i)
     {
         DirectLight light = inputs.Lights[i];
-        if (light.Kind == LightKind::Directional && light.SourceId == atmosphere.SunSourceId)
+        const bool isSun = light.SourceId == atmosphere.SunSourceId;
+        const bool isMoon = hasMoon == true && light.SourceId == atmosphere.MoonSourceId;
+        if (light.Kind == LightKind::Directional && (isSun == true || isMoon == true))
         {
-            light.Intensity = math::Max(sunIlluminance.X, math::Max(sunIlluminance.Y, sunIlluminance.Z));
-            light.Color = light.Intensity > 0 ? sunIlluminance / light.Intensity : math::Vector3{1, 1, 1};
+            const math::Vector3 illuminance = isSun == true ? sunIlluminance : moonIlluminance;
+            light.Intensity = math::Max(illuminance.X, math::Max(illuminance.Y, illuminance.Z));
+            light.Color = light.Intensity > 0 ? illuminance / light.Intensity : math::Vector3{1, 1, 1};
         }
         mLights[i] = light;
     }

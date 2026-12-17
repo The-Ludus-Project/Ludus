@@ -72,6 +72,8 @@ struct ViewParameters final
     math::Vector4 AtmosphereSunWorld{};
     math::Vector4 AtmosphereIlluminance{};
     math::Vector4 AtmosphereCameraWorld{};
+    math::Vector4 AtmosphereMoonWorld{};
+    math::Vector4 AtmosphereLunarIlluminance{};
     CloudLayerUniform AtmosphereCloudLayer{};
     AuroraLayerUniform AtmosphereAuroraLayer{};
     VoxelCloudUniform AtmosphereVoxelCloud{};
@@ -908,9 +910,11 @@ Status RenderGraphDeferredPass::Initialize(RenderGraphDeferredTargets& inoutTarg
         constexpr float64 METRES_PER_KILOMETRE = LUDUS_ATMOSPHERE_METRES_PER_KILOMETRE;
         math::Vector3 upWorld;
         math::Vector3 sunWorld;
+        math::Vector3 moonWorld;
         float64 altitude = 0;
         if (TryGetAtmosphereObserver(atmosphere, camera.CameraPosition, altitude, upWorld) == false ||
-            math::TryNormalize(atmosphere.DirectionToSunWorld, sunWorld) != math::MathStatus::Success)
+            math::TryNormalize(atmosphere.DirectionToSunWorld, sunWorld) != math::MathStatus::Success ||
+            TryResolveAtmosphereMoon(atmosphere, moonWorld) == false)
         {
             return mStatus = Status::InvalidDescription;
         }
@@ -930,6 +934,15 @@ Status RenderGraphDeferredPass::Initialize(RenderGraphDeferredTargets& inoutTarg
                                             camera.CameraPosition.Y,
                                             camera.CameraPosition.Z,
                                             camera.OrthographicCamera == true ? 1.0F : 0.0F};
+        // The Moon's light, like the Sun's, arrives from above the air along the Atmosphere's direction.
+        parameters.AtmosphereMoonWorld = {moonWorld.X,
+                                          moonWorld.Y,
+                                          moonWorld.Z,
+                                          static_cast<float32>(lights.AtmosphereMoonIndex)};
+        parameters.AtmosphereLunarIlluminance = {atmosphere.LunarIlluminance.X,
+                                                 atmosphere.LunarIlluminance.Y,
+                                                 atmosphere.LunarIlluminance.Z,
+                                                 0};
         if (TryPackCloudLayer(atmosphere, camera, parameters.AtmosphereCloudLayer) == false ||
             TryPackAuroraLayer(atmosphere,
                                camera.OrthographicCamera,

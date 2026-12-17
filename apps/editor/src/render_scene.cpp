@@ -234,7 +234,6 @@ void AdoptAuthoredScene(const RenderScene& authored, RenderScene& inoutScene)
     inoutScene.Medium = authored.Medium;
     inoutScene.Atmosphere = authored.Atmosphere;
     inoutScene.IsAtmosphereSunSwitchedOff = authored.IsAtmosphereSunSwitchedOff;
-    inoutScene.AtmosphereMoonSourceId = authored.AtmosphereMoonSourceId;
     inoutScene.IsAtmosphereMoonSwitchedOff = authored.IsAtmosphereMoonSwitchedOff;
     inoutScene.AtmosphereStatus = authored.AtmosphereStatus;
     inoutScene.EarthLights = authored.EarthLights;
@@ -1096,7 +1095,10 @@ void ExtractWorldAtmosphere(const WorldDocument& world, const QJsonObject& trans
     SetAtmosphereMoon(moon, celestial);
     if (moon.IsEnabled == true)
     {
-        inoutScene.AtmosphereMoonSourceId = ComputeSourceId(moonId);
+        // Like the Sun, the Moon's light reaches surfaces from above the air, through it and the cloud layer.
+        inoutScene.Atmosphere.MoonSourceId = ComputeSourceId(moonId);
+        inoutScene.Atmosphere.LunarIlluminance =
+            moon.IsAutomatic == true ? moon.Earth.BoundaryIlluminance : moon.Illuminance;
     }
 }
 } // namespace
@@ -2089,6 +2091,7 @@ rr::AtmosphereDescription RenderScene::GetAtmosphereForView() const noexcept
     if (IsAtmosphereMoonSwitchedOff == true)
     {
         atmosphere.Celestial.LunarAngularRadiusRadians = 0;
+        atmosphere.LunarIlluminance = {};
     }
     return atmosphere;
 }
@@ -2133,8 +2136,9 @@ bool RenderScene::TrySampleEarthTime(float64 utcDays, QString& outError)
             atmosphere.SolarAngularRadiusRadians = earth.AngularRadiusRadians;
             hasNightSky = TrySetEarthNightSky(properties, atmosphere.Celestial);
         }
-        if (atmosphere.IsEnabled == true && light.SourceId == AtmosphereMoonSourceId)
+        if (atmosphere.IsEnabled == true && light.SourceId == atmosphere.MoonSourceId)
         {
+            atmosphere.LunarIlluminance = isAutomatic == true ? earth.BoundaryIlluminance : authoredIlluminance;
             const AtmosphereLight moon
             {
                 .DirectionWorld = -light.Direction,

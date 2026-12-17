@@ -251,6 +251,61 @@ TEST_CASE("Atmosphere environment holds the observer's sky and transmitted Sun",
     CHECK(pixels[0].Z > 0);
 }
 
+TEST_CASE("Atmosphere Moon arrives through the same air as the Sun", "[atmosphere]")
+{
+    // The Sun is up at thirty degrees; the Moon, a second light, shares that elevation on the other side.
+    constexpr float32 ELEVATION_SINE = 0.5F;
+    const float32 elevationCosine = std::sqrt(1 - ELEVATION_SINE * ELEVATION_SINE);
+    renderer::AtmosphereDescription atmosphere = MakeAtmosphere({elevationCosine, ELEVATION_SINE, 0});
+    atmosphere.SunSourceId = 1;
+    atmosphere.MoonSourceId = 2;
+    atmosphere.Celestial.DirectionToMoonWorld = {-elevationCosine, ELEVATION_SINE, 0};
+    atmosphere.LunarIlluminance = atmosphere.SolarIlluminance;
+    constexpr uint32 WIDTH = 8;
+    constexpr uint32 HEIGHT = WIDTH / 2;
+    StaticArray<math::Vector4, static_cast<usize>(WIDTH) * HEIGHT> pixels{};
+    math::Vector3 sun{};
+    REQUIRE(renderer::ResolveAtmosphereEnvironment(atmosphere,
+                                                   {},
+                                                   WIDTH,
+                                                   HEIGHT,
+                                                   {pixels.GetData(), pixels.GetSize()},
+                                                   sun) == renderer::AtmosphereEnvironmentStatus::Ready);
+    math::Vector3 moon{};
+    REQUIRE(renderer::ResolveAtmosphereMoonIlluminance(atmosphere, {}, moon) ==
+            renderer::AtmosphereEnvironmentStatus::Ready);
+    // Equal illuminance at equal elevation is transmitted identically: the Moon reads the Sun's table.
+    CHECK(moon == sun);
+    CHECK(moon.X < atmosphere.LunarIlluminance.X);
+
+    // Below the horizon the Moon supplies no direct light.
+    atmosphere.Celestial.DirectionToMoonWorld = {elevationCosine, -ELEVATION_SINE, 0};
+    REQUIRE(renderer::ResolveAtmosphereMoonIlluminance(atmosphere, {}, moon) ==
+            renderer::AtmosphereEnvironmentStatus::Ready);
+    CHECK(moon == math::Vector3{});
+
+    // Without a Moon, or with invalid Moon fields, the output is preserved.
+    const math::Vector3 sentinel{-1, -1, -1};
+    moon = sentinel;
+    renderer::AtmosphereDescription moonless = atmosphere;
+    moonless.MoonSourceId = 0;
+    CHECK(renderer::ResolveAtmosphereMoonIlluminance(moonless, {}, moon) ==
+          renderer::AtmosphereEnvironmentStatus::NotLit);
+    renderer::AtmosphereDescription shared = atmosphere;
+    shared.MoonSourceId = shared.SunSourceId;
+    CHECK(renderer::ResolveAtmosphereMoonIlluminance(shared, {}, moon) ==
+          renderer::AtmosphereEnvironmentStatus::InvalidDescription);
+    renderer::AtmosphereDescription undirected = atmosphere;
+    undirected.Celestial.DirectionToMoonWorld = {};
+    CHECK(renderer::ResolveAtmosphereMoonIlluminance(undirected, {}, moon) ==
+          renderer::AtmosphereEnvironmentStatus::InvalidDescription);
+    renderer::AtmosphereDescription negative = atmosphere;
+    negative.LunarIlluminance.Y = -1;
+    CHECK(renderer::ResolveAtmosphereMoonIlluminance(negative, {}, moon) ==
+          renderer::AtmosphereEnvironmentStatus::InvalidDescription);
+    CHECK(moon == sentinel);
+}
+
 TEST_CASE("Atmosphere meter matches an independent integral of the resolved sky", "[atmosphere]")
 {
     // The resolved latitude/longitude sky with +Y up, integrated by its texels' cosine-weighted solid angles.

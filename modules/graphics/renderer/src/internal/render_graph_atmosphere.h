@@ -41,12 +41,25 @@ struct CloudLayerUniform final
     foundation::math::Vector4 Validation{};
     /// Constant incident sky radiance and the weight of the atmosphere sky table.
     foundation::math::Vector4 IncidentSky{};
+    /// Unit world direction toward the light the cloud shadow map follows; w is one for the Moon, zero for the Sun.
+    foundation::math::Vector4 ShadowWorld{};
 };
+
+/// Validate the Atmosphere's Moon (AtmosphereDescription::MoonSourceId, LunarIlluminance and
+/// Celestial.DirectionToMoonWorld) and write the unit direction toward it. Without a Moon (MoonSourceId zero) it
+/// writes the zero vector.
+/// @return False for a Moon that shares the Sun's source, a nonfinite or negative illuminance, or a zero or nonfinite
+///         direction, preserving outMoonWorld; the caller rejects the description.
+[[nodiscard]] bool TryResolveAtmosphereMoon(const AtmosphereDescription& atmosphere,
+                                            foundation::math::Vector3& outMoonWorld) noexcept;
 
 /// Validate an Atmosphere's cloud layer (CloudLayerDescription) and pack it for one camera. A disabled layer, an
 /// orthographic camera, or an eye below the ground or above the shell writes the all-zero uniform, which omits the
-/// layer. The camera's position enters in binary64 relative to the surface anchor.
-/// @return False for invalid cloud fields or anchor, preserving outUniform; the caller rejects the description.
+/// layer. The camera's position enters in binary64 relative to the surface anchor. The cloud shadow map follows the
+/// Sun unless the Sun is below the camera's geometric horizon and the Atmosphere's Moon is above it: the night's
+/// only direct light then takes the map, and the other body the map's mean-cover estimate (SampleCloudShadowMap).
+/// @return False for invalid cloud fields, anchor, Sun direction or Moon (TryResolveAtmosphereMoon), preserving
+///         outUniform; the caller rejects the description.
 [[nodiscard]] bool TryPackCloudLayer(const AtmosphereDescription& atmosphere,
                                      const ViewDescription& camera,
                                      CloudLayerUniform& outUniform) noexcept;

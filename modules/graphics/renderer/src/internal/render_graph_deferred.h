@@ -191,6 +191,8 @@ struct DeferredResolveLights final
 {
     /// The directional light an Atmosphere lights as its Sun.
     foundation::uint32 AtmosphereSunIndex = 0;
+    /// The directional light an Atmosphere lights as its Moon (AtmosphereDescription::MoonSourceId).
+    foundation::uint32 AtmosphereMoonIndex = 0;
     /// The light ViewDescription::LightingView isolates.
     foundation::uint32 LightingViewLightIndex = 0;
     foundation::uint32 NearTableWord = 0; ///< Zero or the first per-light near record in the scene storage buffer.

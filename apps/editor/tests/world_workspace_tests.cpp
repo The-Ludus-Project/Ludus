@@ -10482,6 +10482,9 @@ TEST_CASE("Atmosphere entities retain their Sun across deletion, undo and reopen
     CHECK(sampled.Atmosphere.Celestial.GalacticCenterWorld == scene.Atmosphere.Celestial.GalacticCenterWorld);
     CHECK(sampled.Atmosphere.Celestial.DirectionToMoonWorld == scene.Atmosphere.Celestial.DirectionToMoonWorld);
     CHECK(sampled.Atmosphere.Celestial.LunarPeakRadiance == scene.Atmosphere.Celestial.LunarPeakRadiance);
+    // The Earth Moon lights surfaces from its illuminance above the air, in the extraction and in Time-lapse.
+    CHECK(scene.Atmosphere.MoonSourceId == ComputeEntitySourceId(moonId));
+    CHECK(sampled.Atmosphere.LunarIlluminance == scene.Atmosphere.LunarIlluminance);
     values.insert(QStringLiteral("stars"), false);
     components.insert(atmosphereComponent, values);
     REQUIRE(reopened.Edit(atmosphereId, components, atmosphere.value(QStringLiteral("name")).toString(), error) ==
@@ -10492,7 +10495,9 @@ TEST_CASE("Atmosphere entities retain their Sun across deletion, undo and reopen
     moonComponents.insert(lightComponent, staticMoon);
     REQUIRE(reopened.Edit(moonId, moonComponents, moonName, error) == true);
     REQUIRE(RenderScene::Load(directory.path(), reopened, scene, error) == true);
-    CHECK(scene.AtmosphereMoonSourceId == ComputeEntitySourceId(moonId));
+    CHECK(scene.Atmosphere.MoonSourceId == ComputeEntitySourceId(moonId));
+    // A static Moon's authored illuminance is its light above the air, as a static Sun's is.
+    CHECK(scene.Atmosphere.LunarIlluminance.X == Catch::Approx(10));
     CHECK(scene.Atmosphere.Celestial.DirectionToMoonWorld.Y == Catch::Approx(1));
     CHECK(scene.Atmosphere.Celestial.LunarPeakRadiance.X > 0);
     CHECK(scene.Atmosphere.Celestial.StarRadiance == 0);
@@ -10501,6 +10506,7 @@ TEST_CASE("Atmosphere entities retain their Sun across deletion, undo and reopen
     CHECK(scene.Atmosphere.IsEnabled == true);
     CHECK(scene.AtmosphereStatus.contains(QStringLiteral("Moon")) == true);
     CHECK(scene.Atmosphere.Celestial.LunarAngularRadiusRadians == 0);
+    CHECK(scene.Atmosphere.MoonSourceId == 0);
     REQUIRE(reopened.Undo() == true);
     REQUIRE(RenderScene::Load(directory.path(), reopened, scene, error) == true);
     CHECK(scene.Atmosphere.Celestial.LunarAngularRadiusRadians > 0);

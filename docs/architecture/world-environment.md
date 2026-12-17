@@ -315,7 +315,8 @@ lighting work builds on it. The editor workflow is in
   orbital views, forward and ray-traced graphs, and RT1 reference captures
   omit the layer. Ray graphs do not report it as a World feature yet. The
   layer shadows the matched direct Sun
-  ([Cloud shadows](#cloud-shadows-on-the-direct-sun)) and replaces the sky it
+  ([Cloud shadows](#cloud-shadows-on-the-direct-sun)) and Moon
+  ([Moonlight](#moonlight-through-the-air-and-clouds)) and replaces the sky it
   hides in surfaces' diffuse sky light and reflections
   ([Light under clouds](#light-under-clouds)). Skylight
   scattered within the cloud is an opt-in validation control. The cloud's
@@ -663,12 +664,14 @@ slice marched the light ray at every lit pixel, the design's non-temporal
 comparison path. The resolve now reads a bounded cloud shadow map instead, and
 the per-pixel march remains as the map's texel function and its reference.
 
-- **Where it applies.** `EvaluateAtmosphereSun` gives the matched direct Sun's
-  illuminance at a receiver. It is the only place the clustered deferred
-  resolve, its skin resolve and the LUSL lit recipes take the Sun's colour. It
-  multiplies three visibility terms once each: the solar illuminance, the air's
-  transmittance table toward the Sun, and the cloud layer's transmittance.
-  Geometric shadowing stays with the light's shadow map. Unlinked directional
+- **Where it applies.** `EvaluateAtmosphereDirectLight` gives the matched
+  direct Sun's illuminance at a receiver. It is the only place the clustered
+  deferred resolve, its skin resolve and the LUSL lit recipes take the Sun's
+  colour. It multiplies three visibility terms once each: the solar
+  illuminance, the air's transmittance table toward the Sun, and the cloud
+  layer's transmittance. Geometric shadowing stays with the light's shadow
+  map. The Atmosphere's Moon takes the same function
+  ([Moonlight](#moonlight-through-the-air-and-clouds)). Other directional
   lights, local lights, the sky's diffuse light and the specular environment
   are unchanged. The solar disk still follows the view ray. The World viewport
   and the SDK player draw the same graph, so both show the shadow.
@@ -757,6 +760,55 @@ map is redrawn. The green control must not change. Moving the camera along
 its view re-anchors the layer frame and the map without moving the shadow. The cloud also changes
 the receiver's sky light, so each case draws its sky-only frame under the same
 layer, and the tolerance is two readback codes.
+
+### Moonlight through the air and clouds
+
+The Atmosphere's Moon reaches lit surfaces through the same air and cloud as
+the Sun ([#3666](https://github.com/The-Ludus-Project/Ludus/issues/3666)).
+Before, only the Sun's light was replaced, so a full overcast at night still
+left the ground in full moonlight.
+
+- **Description.** `AtmosphereDescription::MoonSourceId` names the scene's
+  directional Moon light and `LunarIlluminance` its illuminance above the air.
+  The Moon's direction is `Celestial.DirectionToMoonWorld`, which also places
+  its disk. The World extraction and Time-lapse take them from Atmosphere →
+  Moon: an Earth Moon's boundary illuminance, or a static Moon's authored
+  illuminance, as for the Sun. Play's day–night cycle updates them each tick,
+  and the playable snapshot carries them for a fixed sky. A Moon switched off
+  in the viewport's Lights list drops out with its light.
+- **Where it applies.** The resolves call `EvaluateAtmosphereDirectLight` for
+  the Moon's light with its lunar illuminance and direction, exactly as for
+  the Sun. The air's transmittance table applies per receiver, and the light
+  is zero below the receiver's horizon. The Moon light's own colour, the
+  Celestial drivers' sea-level estimate, is ignored there.
+- **Which body the map follows.** One cloud shadow map serves both bodies.
+  It follows the Sun unless the Sun is below the camera's geometric horizon
+  and the Moon is above it (`TryPackCloudLayer`, the layer uniform's
+  `ShadowWorld` row). At night the Sun sends the view's neighbourhood no direct
+  light, so the Moon takes the map at no extra cost and its shadows move with
+  the weather. The other body takes the map's mean-cover estimate, exact under
+  a homogeneous deck. A daytime Moon is a few millionths of the Sun's
+  light, and only a receiver on high ground could still see a Sun below the
+  camera's horizon. A second map would cost another 512 × 512 pass each frame
+  and 2 MiB of texture; a per-pixel march for the Moon would bring back the
+  5 ms march the map replaced. The skin resolve marches both bodies'
+  light rays exactly, as before.
+- **Reference captures.** Reference captures and ray graphs omit the layer.
+  Their light lists replace the Moon's light with
+  `ResolveAtmosphereMoonIlluminance`, the lunar illuminance through the air
+  at the observer, as they do for the Sun. CPU and GPU reference transport
+  read the same list.
+
+The `[cloud-shadow]` Moon test lights the same grey receiver with a linked red
+Moon 30° up and an unlinked green control light. Under a full deck at night
+its red radiance must equal the sky-only radiance plus the clear Moon's direct
+term times `e^(−τ/μ)`. Two wind displacements of a weather deck at night must
+match a 1024-step march of the map along the Moon's ray, which the mean-cover
+estimate cannot. A daytime Moon under a homogeneous deck must match its exact
+light ray through the fallback. The linked Moon must arrive dimmer than the
+same light unlinked, and the green control must not change. CPU tests check
+that the resolved Moon equals the resolved Sun at the same elevation and
+illuminance, and the Editor and player tests check the source plumbing.
 
 ### Light under clouds
 
