@@ -2,8 +2,9 @@
 // game.cpp/static-dispatch path as the shipping player, not a model handler.
 // It replays the reviewed door fixture (door_fixture.h) through the game API:
 // the uninterrupted journey, the journey restored from a checkpoint into a new
-// generation, and the bounded input matrix. The expected threshold is test
-// input, so the same check covers the saved and the edited project.
+// generation, the bounded input matrix and the why-cases it can apply. The
+// expected threshold is test input, so the same check covers the saved and the
+// edited project.
 #include <ludus/foundation/base/core.h>
 
 #include <ludus/foundation/base/byte_order.hpp>
@@ -124,44 +125,77 @@ bool RestoreGameReplay(void* user) noexcept
     return replay.Table->Resume(replay.InstanceOrNull) == game::Status::Ok;
 }
 
-bool StepGameReplay(void* user, uint32 heldActions, door::Observation& outObservation) noexcept
+/// Published game values the host would save in a checkpoint.
+struct Published
+{
+    uint64 Tick = 0;
+    uint64 Applied = 0;
+    uint64 Execution = 0;
+    project::State State;
+};
+
+/// Reads the published values through the checkpoint the host would save.
+bool ReadPublished(const GameReplay& replay, Published& outPublished) noexcept
+{
+    StaticArray<uint8, project::MAX_CHECKPOINT_BYTES> bytes = {};
+    game::CheckpointHeader header;
+    usize written = 0;
+    ludus::runtime::behavior::Record record;
+    return replay.InstanceOrNull != nullptr &&
+           WriteCheckpoint(*replay.Table, replay.InstanceOrNull, {bytes.GetData(), bytes.GetSize()}, header, written) ==
+               true &&
+           TryReadLittleEndian({bytes.GetData() + project::CHECKPOINT_TICK_OFFSET, sizeof(uint64)},
+                               outPublished.Tick) == true &&
+           TryReadLittleEndian({bytes.GetData() + project::CHECKPOINT_APPLIED_OFFSET, sizeof(uint64)},
+                               outPublished.Applied) == true &&
+           TryReadLittleEndian({bytes.GetData() + project::CHECKPOINT_EXECUTION_OFFSET, sizeof(uint64)},
+                               outPublished.Execution) == true &&
+           ludus::runtime::behavior::DecodeState(
+               project::SCHEMA,
+               std::span<const uint8>(bytes.GetData(), written).subspan(project::CHECKPOINT_STATE_OFFSET),
+               record) == true &&
+           project::TryReadState(record, outPublished.State) == true;
+}
+
+/// @brief Delivers one Update. A quiesced tick runs between the game's own Quiesce and Resume.
+///
+/// The player records no request evidence: a tick counts as evaluated when the published invocation tick advanced.
+bool StepGameReplay(void* user,
+                    uint32 heldActions,
+                    const door::Conditions& conditions,
+                    door::TickRecord& outRecord) noexcept
 {
     GameReplay& replay = *static_cast<GameReplay*>(user);
+    Published before;
+    if (conditions.IsDoorLocked == true || ReadPublished(replay, before) == false ||
+        (conditions.IsQuiesced == true && replay.Table->Quiesce(replay.InstanceOrNull) != game::Status::Ok))
+    {
+        return false;
+    }
     game::FrameInput input;
     input.FrameIndex = replay.FrameIndex++;
     input.DeltaSeconds = FRAME_SECONDS;
     input.HeldActions = heldActions;
     game::RenderParams output;
-    if (replay.InstanceOrNull == nullptr ||
-        replay.Table->Update(replay.InstanceOrNull, &input, &output) != game::Status::Ok)
-    {
-        return false;
-    }
-    // Observe the published state through the checkpoint the host would save.
-    StaticArray<uint8, project::MAX_CHECKPOINT_BYTES> bytes = {};
-    game::CheckpointHeader header;
-    usize written = 0;
-    uint64 applied = 0;
-    ludus::runtime::behavior::Record record;
-    project::State state;
-    if (WriteCheckpoint(*replay.Table, replay.InstanceOrNull, {bytes.GetData(), bytes.GetSize()}, header, written) ==
-            false ||
-        TryReadLittleEndian({bytes.GetData() + project::CHECKPOINT_APPLIED_OFFSET, sizeof(applied)}, applied) ==
-            false ||
-        ludus::runtime::behavior::DecodeState(
-            project::SCHEMA,
-            std::span<const uint8>(bytes.GetData(), written).subspan(project::CHECKPOINT_STATE_OFFSET),
-            record) == false ||
-        project::TryReadState(record, state) == false)
+    Published after;
+    if (replay.Table->Update(replay.InstanceOrNull, &input, &output) != game::Status::Ok ||
+        (conditions.IsQuiesced == true && replay.Table->Resume(replay.InstanceOrNull) != game::Status::Ok) ||
+        ReadPublished(replay, after) == false)
     {
         return false;
     }
     // The sample renders an opened door as a green clear colour.
-    outObservation =
+    outRecord =
     {
-        .Interactions = state.Interactions,
-        .Commands = static_cast<uint32>(applied),
-        .IsDoorOpen = output.ClearGreen > 0.0F && output.ClearRed == 0.0F,
+        .Observed =
+        {
+            .Interactions = after.State.Interactions,
+            .Commands = static_cast<uint32>(after.Applied),
+            .IsDoorOpen = output.ClearGreen > 0.0F && output.ClearRed == 0.0F,
+        },
+        .IsEvaluated = after.Tick != before.Tick,
+        .Request = door::RequestEvidence::Unrecorded,
+        .Execution = after.Execution,
     };
     return true;
 }
@@ -218,6 +252,8 @@ int main(int argc, char** argv)
             .Save = SaveGameReplay,
             .Restore = RestoreGameReplay,
             .Step = StepGameReplay,
+            .HasRequestEvidence = false,
+            .CanLockDoor = false,
         };
         if (door::RunReplays(driver, threshold, report) == false)
         {

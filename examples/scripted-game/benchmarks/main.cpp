@@ -322,6 +322,18 @@ bool IsReplayEntityAlive(void* user, behavior::EntityRef reference) noexcept
     return reference.World == 2 && reference.Session == 3 && reference.Execution == replay.Execution &&
            reference.Slot == 0 && reference.Generation == 1;
 }
+/// The contract's door request; nullptr when the contract has none.
+const behavior::Operation* FindDoorOperationOrNull() noexcept
+{
+    for (const behavior::Operation& operation : project::SCHEMA.Operations)
+    {
+        if (std::strcmp(operation.Name, "RequestDoorOpen") == 0)
+        {
+            return &operation;
+        }
+    }
+    return nullptr;
+}
 bool LoadReplayGeneration(ProviderReplay& inoutReplay) noexcept
 {
     if (inoutReplay.Provider.Close() != behavior::Status::Completed || inoutReplay.Provider.LiveBytes() != 0)
@@ -359,10 +371,23 @@ bool RestoreProviderReplay(void* user) noexcept
     return LoadReplayGeneration(replay) &&
            behavior::DecodeState(project::SCHEMA, {replay.SavedState.GetData(), replay.SavedStateBytes}, replay.State);
 }
-bool StepProviderReplay(void* user, uint32 heldActions, ludus::s7::door::Observation& outObservation) noexcept
+bool StepProviderReplay(void* user,
+                        uint32 heldActions,
+                        const ludus::s7::door::Conditions& conditions,
+                        ludus::s7::door::TickRecord& outRecord) noexcept
 {
     ProviderReplay& replay = *static_cast<ProviderReplay*>(user);
-    if (ludus::sample::IsFreshInteraction(heldActions, replay.PreviousActions) == true)
+    const behavior::Operation* doorOrNull = FindDoorOperationOrNull();
+    if (doorOrNull == nullptr)
+    {
+        return false;
+    }
+    outRecord = {};
+    outRecord.Request = ludus::s7::door::RequestEvidence::None;
+    outRecord.Execution = replay.Execution;
+    // Like the game, a quiesced encounter consumes the input edge without invoking the rule.
+    if (ludus::sample::IsFreshInteraction(heldActions, replay.PreviousActions) == true &&
+        conditions.IsQuiesced == false)
     {
         behavior::Invocation input = Input();
         input.Asset = GAME_ASSET;
@@ -370,6 +395,11 @@ bool StepProviderReplay(void* user, uint32 heldActions, ludus::s7::door::Observa
         input.Tick = ++replay.Tick;
         input.State = replay.State;
         input.Event = project::MakeEvent({ .Target = {2, 3, replay.Execution, 0, 1}, .Amount = 1 });
+        // A locked door withholds the capability the door request requires.
+        if (conditions.IsDoorLocked == true)
+        {
+            input.Capabilities &= ~doorOrNull->Capability;
+        }
         behavior::Outcome outcome;
         behavior::Diagnostic diagnostic;
         if (replay.Provider.Invoke(input, {&replay, IsReplayEntityAlive}, outcome, diagnostic) !=
@@ -381,6 +411,12 @@ bool StepProviderReplay(void* user, uint32 heldActions, ludus::s7::door::Observa
         // phase-3 operation that the sequence requests is the door opening.
         replay.State = outcome.State;
         replay.Commands += outcome.Count;
+        outRecord.IsEvaluated = true;
+        if (diagnostic.Operation == doorOrNull->Id)
+        {
+            outRecord.Request = ludus::s7::door::RequestEvidence::Requested;
+            outRecord.RequestStatus = static_cast<behavior::CommandStatus>(diagnostic.NativeStatus);
+        }
     }
     replay.PreviousActions = heldActions;
     project::State state;
@@ -388,7 +424,7 @@ bool StepProviderReplay(void* user, uint32 heldActions, ludus::s7::door::Observa
     {
         return false;
     }
-    outObservation =
+    outRecord.Observed =
     {
         .Interactions = state.Interactions,
         .Commands = replay.Commands,
@@ -411,6 +447,8 @@ int ReplayPackage(std::span<const uint8> package, uint32 threshold) noexcept
         .Save = SaveProviderReplay,
         .Restore = RestoreProviderReplay,
         .Step = StepProviderReplay,
+        .HasRequestEvidence = true,
+        .CanLockDoor = true,
     };
     ludus::s7::door::Report report;
     const bool isComplete = ludus::s7::door::RunReplays(driver, threshold, report);
