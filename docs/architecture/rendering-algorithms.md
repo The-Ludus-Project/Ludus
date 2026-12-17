@@ -1,0 +1,329 @@
+# Composing rendering algorithms across geometry representations
+
+**Proposed architecture** · [Design issue and delivery plan](https://github.com/The-Ludus-Project/Ludus/issues/3681)
+
+A developer should be able to add a surface representation once and reuse an
+existing path tracer wherever that representation can answer its queries.
+A developer changing the tracer should get every compatible representation,
+including several in the same World. The first test is a mesh room, an
+analytic sphere, an infinite plane and a bounded signed distance field (SDF)
+that can move behind the camera and still cast a shadow.
+
+This page owns the composition and planning decisions. Names and examples
+below describe proposed contracts. For shipping syntax use the
+[authoring guide](../development/render-graph-authoring.md#author-scene-aware-ray-shaders).
+The current [custom traversal](../development/render-graph-authoring.md#reuse-ray-callbacks-in-compute-pipelines)
+still returns a packed World triangle. Adding a new traversal flag alone
+cannot represent this scene.
+
+## Where an algorithm belongs
+
+| Author decision | Expression | When it is resolved |
+| --- | --- | --- |
+| Share work across passes, order writes or persist results | Subgraph, resource ports, uses and explicit effects in `.lurender.json` | Graph build and execution planning |
+| Exchange an implementation within a program | Named, typed slot and finite choices in `.lushader.json`, concrete LUSL functions | Offline package build |
+| Select participating objects and interactions | Named domain per role, explicit inclusions, exclusions and quality policy | Scene preparation, then view or query selection |
+| Pick a cheaper way to visit eligible candidates | Declared full scan, acceleration or conservative culling strategy | Prepared resources and bounded per-frame work |
+| Change a value without changing code or layout | Material, instance or graph setting | Runtime data update |
+
+Use an operation as the unit of reuse. One graph can combine forward light
+subpaths, sensor-driven paths and a raster first hit. One call has a particular
+input measure, material response, transport quantity and result. One scene can
+supply many implementations of that call. Avoid a global Cartesian product of
+direction, visibility method, carrier, geometry, transport, material and sampling.
+
+A path integrator owns path construction, termination, emission, next-event
+estimation (NEE), continuation and multiple importance sampling (MIS). A light
+connection at a later vertex can contribute indirect illumination. Splitting
+execution into queues must preserve the same path probabilities, random
+addresses and weights. A render graph never adds another direct-light estimate
+merely because the first hit came from rasterization. Thanks to Matt Pharr,
+Wenzel Jakob and Greg Humphreys, *Physically Based Rendering*, fourth edition,
+[§13.4, A Better Path Tracer](https://www.pbr-book.org/4ed/Light_Transport_I_Surface_Reflection/A_Better_Path_Tracer),
+for the example of integrating light sampling and continuation in one loop.
+
+## Work through one World
+
+The root graph composes reusable subgraphs. Arrows below carry values from
+one immutable generation. Names identify logical ports, not new GPU pipeline
+stages. The primary pass can be replaced by a full scene ray query.
+
+```text
+World extraction
+  +-- primary domain + view --> conservative candidates
+  |                               +-- mesh raster hits -----+
+  |                               +-- procedural hits ------+--> nearest interaction
+  |                                                                  |
+  +-- transport domain --> prepare scene queries -------------------> path tracer
+  |                              |                                   |
+  +-- optical receivers ---------+--> optical connections             |
+                                     |                               |
+                                  measured result ---- ownership --> output
+```
+
+1. **Select.** The view admits all four representations. The optical
+   measurement targets a selected detector. Emitters, blockers, scattering
+   surfaces and diffraction boundaries each have their own membership.
+   A mesh without optical material data can still block an optical segment.
+2. **Prepare.** Bind a triangle BVH, sphere bounds, bounded field and an
+   unbounded plane list. Start with separate providers and a full-scan control.
+   A common hierarchy is an optimization with its own evidence.
+3. **Resolve visibility.** The mesh raster pass covers only its declared
+   subset. The procedural pass traces the same camera samples. Reduce their
+   hits in a shared space with the [v2 query rules](shared-scene-shader-contract.md#mixed-geometry-queries-proposed-v2).
+   Match projection, clipping, sample position, time, lens, sidedness, opacity
+   and coverage. A pinhole visibility buffer cannot serve arbitrary thin-lens
+   or shutter samples. Select an authored ray route for those samples or
+   reject the configuration. A light-driven pass can bypass camera hits.
+4. **Trace.** Feed one primary interaction per sensor sample and a separate
+   transport query view to the integrator. Moving the SDF behind the camera
+   removes its primary work only when safe. It still blocks shadow rays and
+   appears in reflected paths. Removing it from the World empties both roles.
+5. **Measure.** Start with a separate optical export. In a combined camera
+   output, choose one estimator for each declared contribution, as described
+   [below](#combining-transport-results). A missing optical implementation
+   cannot silently switch the measurement to RGB.
+
+### Domains and candidate selection
+
+For a query family, define the **domain** from author intent before checking
+provider compatibility. For query `q`, let `A(q)` contain every eligible
+primitive that can change the requested answer. An exact candidate set
+`C(q)` must satisfy `A(q) ⊆ C(q) ⊆ domain`. The full domain is a valid first
+implementation. Record the view, pose, origin, interval, masks and sample
+envelope that make a tighter bound valid. Reuse across views requires a proof
+that the retained set covers both.
+
+An approximate range limit, proxy, LOD or diffraction envelope belongs to
+the declared model or quality policy. Compare against a full scan under that
+same policy. Report approximation error against the unrestricted case
+separately. Classification by representation does not define visibility.
+One source with both a proxy and a full representation needs an explicit
+selection or disjoint partition per role.
+
+## Bind implementations at build time
+
+Keep [typed shader extension points](render-graph-authoring.md#typed-shader-extension-points-proposed)
+and [LUSL constraints](../modules/tooling/shader-language.md#concepts-and-specialization).
+The package supplies concrete types. The compiler can emit calls for several
+providers in one wrapper. LUSL interface values do not need runtime dispatch.
+
+Here is a proposed slot binding for the worked example. The names are local
+to the package. This is design notation, **not accepted JSON**.
+
+```text
+Program      TracePaths
+Input        primary : InteractionBuffer<SurfaceV2>
+Input        queries : SceneQueries<Transport>
+Slot         continuation : DirectionProposal = SampleBsdf
+Slot         scene : SurfaceQueries = MixedWorld
+Provider     MixedWorld.Closest = Nearest(MeshBvh, Analytic, BoundedField)
+Provider     MixedWorld.Opaque = AnyBlocker(MeshBvh, Analytic, BoundedField)
+Requires     MeshBvh -> TriangleData, BvhNodes, MaskCoverage
+Requires     Analytic -> Spheres, UnboundedPlanes
+Requires     BoundedField -> FieldBounds, DistanceEvaluator
+Output       camera : LinearRadiance<Rec709>
+```
+
+Here is the corresponding LUSL call shape. The interface syntax exists.
+`SurfaceQueries`, `Interaction` and the adapter are proposed library definitions.
+
+```cpp
+interface SurfaceQueries
+{
+    SceneQuery Trace(in Ray ray, inout RayQueryContext inoutQueries,
+                     out Interaction outHit);
+};
+
+template <SurfaceQueries Geometry>
+SceneQuery TraceContinuation(in Geometry geometry, in Ray ray,
+                             inout RayQueryContext inoutQueries,
+                             out Interaction outHit)
+{
+    return geometry.Trace(ray, inout inoutQueries, out outHit);
+}
+```
+
+The generated concrete entry binds a `MixedWorld` adapter and calls the
+template. The adapter validates once, forwards the same invocation state,
+visits participating providers and applies the named reduction. The
+integrator switches on surface, miss or failure. A second provider for
+triangles is an alternative to `MeshBvh`, not another copy of that domain.
+
+### Resolution procedure
+
+1. Starting from exported results and required effects, expand subgraphs
+   and the selected legal technique tuple. Retain source paths and program
+   IDs. Resolve any finite choices before instantiating shader calls.
+2. For each required operation, resolve one implementation per admitted
+   representation and role. An exclusive slot needs a unique binding.
+   A collection needs an explicit reducer with identity, overlap, ordering
+   and failure rules. Follow declared data, stage, effect and capability
+   dependencies recursively. Reject cycles with the dependency path.
+   Iterative transport belongs inside a bounded algorithm or declared history.
+3. Bind explicit choices, then declared defaults where allowed. Use LUSL
+   overload ordering within the bound implementation. Reject ambiguity,
+   incompatible signatures and missing obligations. A pair-specific adapter
+   can implement one operation without forking a whole graph. Reflection
+   checks actual resource access and stage layout. Tests establish physical
+   equivalence, which signature checks cannot prove.
+4. Materialize each reachable specialization once per compatible build
+   identity. Include resolved bindings, implementation source closure, layouts,
+   stage, target profile, settings that affect code and tool versions in
+   cache keys. Enforce existing specialization, binding, query, memory and
+   program budgets. Report the chain that exceeds a limit. Changing a binding
+   layout or required capability requires its own admitted recipe.
+5. Cook resolved artifacts, resource uses, domain descriptors, coverage
+   obligations and source mappings. Validate versions, ranges and references
+   on load. Object counts, camera motion and empty lists are runtime data.
+   Never compile shaders or resolve new types while drawing.
+
+An optional representation absent from a scene can bind an empty list.
+An unsupported mandatory device feature fails package admission even if that
+list happens to be empty. To run without the feature, supply a separately
+qualified configuration whose closure excludes it.
+
+### Graph resources and owners
+
+Extend the existing [connection domains](render-graph-authoring.md#connection-domains-and-supporting-operations)
+with logical schemas as each consumer lands. Reuse buffers and existing
+bindings when their profiles suffice. Resource edges declare versions,
+read/write access, size source, lifetime and initialization.
+
+| Proposed resource | Producer and consumer | Required metadata |
+| --- | --- | --- |
+| Geometry selection | World adapter or selection pass → preparation | Generation, domain, role, representation, bound and live count |
+| Prepared queries | Renderer or authored preparation → shader adapter | Provider set, revision, supported query families, bound resources |
+| Interaction buffer | Visibility → integrator | Hit codec, source domain, view and sample identity |
+| Measurement | Estimator → export or composition | Quantity, units, space or spectrum, measure, normalization and ownership |
+
+LUSL owns callable types and conformance. Host shader tooling owns the closed
+implementation inventory, adapter generation, diagnostics and reflection
+checks. Use the same generated declarations for builds and language services.
+Keep shared reusable functions in their engine owners and expose them to the
+installed SDK and Shader API panel. Templates own the chosen technique.
+
+The graph compiler lowers resource uses through the shared execution planner.
+Extend the neutral RenderGraphFormat plan and runtime package together.
+Version any new serialized records, encode explicit fixed-width fields and
+validate old and new readers. Renderer owns scene extraction adapters,
+prepared bindings and coverage. GDI orders work and RHI retains native
+resources through completion. The Editor and packaged game consume the same
+validated plan. No editor-only resolver or parallel shader language is needed.
+
+## Prepare, validate and prune
+
+Check [scene coverage](render-graph-authoring.md#cameras-reusable-raster-graphs-and-scene-coverage)
+before visibility culling. Extend its key to include generation, view or
+detector, source instance and material slot, role, operation and route.
+Allow overlap across roles. Require an owner or declared reducer within
+a role. An authored exclusion remains visible in the report. Keep unresolved
+dynamic coverage unknown until checked. Never infer success from zero pixels.
+
+| Situation | Required behavior |
+| --- | --- |
+| SDF is eligible for shadow queries but has no occlusion provider | Reject required coverage. Identify the source, role, graph path and missing operation. Offer to bind a provider or change the explicit domain. |
+| Two routes own one light connection | Reject the conflict unless an explicit combination rule accounts for both. |
+| SDF is outside this camera envelope | Skip only the proved-empty primary work. Retain other query roles. |
+| No SDF is resident because streaming is pending | Distinguish pending input from an empty authored domain. Wait for required data or use an explicitly admitted proxy policy. |
+| Last SDF was deleted | Remove work with no remaining observable effects. Supply defined empty results and invalidate dependent history. |
+| An export, debug preview, readback or history still consumes an empty pass | Preserve its required effect, including clearing a previous frame's output. Unknown effects keep the work live. |
+
+A zero-count dispatch, eliminating a graph branch and deleting its shader
+from a package are three different decisions. Keep source nodes and wires
+intact. Record the reason and saved work for each skipped operation. In the
+Editor expose the dependency path, covered and excluded counts, active
+provider and suggested repair at the affected node, including modal Details.
+Canvas and Properties share validation, undo and save. Preserve the accepted
+draft on error. See the [World feature disclosure](../development/render-graph-authoring.md#world-features).
+
+### Updating a prepared generation
+
+- Reuse static geometry by revision. Transform changes refresh instance
+  bounds and affected views. Topology, displacement or opacity changes
+  invalidate incompatible structures, coverage and history. Refit only when
+  build flags and bounds permit it. A camera edit alone can reuse a compatible
+  full-scene structure. Track view-dependent candidate sets separately.
+- For programmable preparation, start with a bounded candidate buffer,
+  explicit count and overflow status. Order producer writes before traversal.
+  A zero count has a defined empty value. On overflow use a declared complete
+  scan if available or fail visibly. Never truncate eligible work. Native
+  builds and refits require device operations and capability checks. See
+  [acceleration ownership](renderer-systems.md#scene-and-acceleration-structure-ownership).
+- Prepare an immutable candidate. Publish bindings, tables, coverage and
+  compatible histories atomically when ready. Pending, rejected, cancelled
+  or superseded work leaves the last drawable generation intact. Label its
+  diagnostics separately. Retire old resources after all producers and
+  consumers complete. Reinsert the first SDF without rebuilding shader source.
+
+## Combining transport results
+
+Declare the target measurement and who estimates each contribution. For a
+mixed RGB and wave experiment define a disjoint set of eligible connections
+by receiver, emitter and path event. One implementation evaluates the
+complement. The other replaces the selected terms, including any competing
+way of generating the same path. If this partition cannot be established,
+keep the outputs separate. Overlapping estimates of the same integral need
+an explicit estimator with common measures, support and weights.
+[Proposal and estimator contracts](renderer-sampling.md#proposal-and-estimator-contracts)
+own the probability rules. A texture format cannot establish compatibility.
+
+For example, place a virtual detector behind a zero-thickness half-plane.
+Generate points from a finite measurement window and pixel footprint. There
+is no receiver BSDF. A point sample of relative field power differs from
+integrated flux. Label the quantity. Use the same screen for direct blocking
+and diffraction. Within a coherence group, sum the complex direct and
+diffracted fields before measuring power. Add powers across independent
+groups. Convert to a common sensor response, units and linear color space
+before any image combination. Apply display conversion once.
+
+For Uniform Theory of Diffraction (UTD), a mesh supplies adjacency and an
+analytic half-plane supplies one unbounded line. A finite wedge and an
+infinite line have different admissible stationary points. Share the
+coefficient only for matching boundary conditions. A bounded SDF with no
+feature model may occlude without contributing edges when the author
+explicitly selects that model.
+
+For [slice sampling](../development/render-graph-authoring.md#sample-a-directional-luminaire-with-slice-sampling),
+first choose the random variable and measure. Sampling the emitter point
+for an incoherent extended source can leave all coherent edge terms inside
+one deterministic connection. Sampling one edge and squaring its weighted
+field generally loses interference or introduces bias. Require a derived
+estimator before admitting that alternative. Specialize only the auxiliary
+map, root enumeration, branch weights or Jacobian that depend on the
+geometry and transport pair. Account for null outcomes and verify density
+replay. An unavailable map rejects that proposal. Ordinary integration can
+remain a separate authored choice.
+
+## Delivery and evidence
+
+Track implementation and dependency edges on the
+[design issue](https://github.com/The-Ludus-Project/Ludus/issues/3681)
+and [Ludus Kanban](https://github.com/orgs/The-Ludus-Project/projects/1).
+Start with a compute full scan and one reusable integrator. Defer native
+procedural intersections, arbitrary device-side code selection and a
+general-purpose scheduling optimizer. Require a second real implementation
+before generalizing a slot.
+
+| Decision to qualify | Evidence that permits the next use |
+| --- | --- |
+| Change the hit contract | Load the same v1 package unchanged. Compare v2 triangle queries and reconstructed primary hits. Reject mismatched codecs and generations. |
+| Bind mixed geometry | Add analytic and bounded SDF providers without editing the tracer. Compare closest, visibility, material and raw linear path results to independent controls. Remove one provider and verify the diagnosed obligation. |
+| Share primary work | Compare ray-only and raster plus procedural visibility for identical camera samples. Include occlusion in both orders, cutouts, a mirror, an off-camera blocker and a lens mismatch. |
+| Optimize preparation | Compare full scan, shared structure and camera candidates over a fixed edit and navigation sequence. Exercise empty, added, moved and deleted objects, overflow, resize, failed reload and frames in flight. |
+| Admit optical combinations | Verify screen visibility, field phase, interference and sensor units against independent fixtures. Test disjoint ownership, missing terms and duplication. Compare a sampled integral with deterministic quadrature. |
+
+Run the same saved World and cooked graph from a clean checkout and an
+installed SDK consumer. Report the selected plan and invalidation reasons,
+cold and warm preparation, build/refit and traversal times, CPU submission,
+GPU frame distribution, candidate and query counts, peak live bytes and
+shader variant costs. Include camera motion and scene edits. Keep the
+control available. Enable an optimization only after repeatable end-to-end
+benefit on its named workload at equivalent results.
+
+Every reference change follows the [paired CPU and GPU requirement](renderer-systems.md#cpu-and-gpu-reference-implementation-requirement).
+Set numerical or statistical tolerances before comparison. Use matched raw
+linear data without denoising or history. Record qualification by backend
+and capability in the [GPU ledger](../development/gpu-coverage-ledger.md).
+An unavailable device is a reported gap. A successful shader build alone
+cannot qualify transport or performance.

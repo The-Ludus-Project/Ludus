@@ -30,6 +30,11 @@ The existing [Renderer](renderer-systems.md), [RHI/GDI](rhi-gdi.md),
 [editor](editor-architecture.md) and [game reload](project-live-reload.md) retain
 their implementation and lifetime contracts.
 
+The proposed [composition of rendering algorithms](rendering-algorithms.md)
+applies the typed extension points and coverage rules to a World with
+multiple geometry representations. It separates package choices from
+scene preparation and per-view work.
+
 ## Decision and scope
 
 Author rendering through reusable typed graphs. GPU work is authored through

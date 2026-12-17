@@ -133,6 +133,7 @@ for content changes. Module/sample/tool READMEs link to these owners.
 - [Building an inhabited World](architecture/world-building.md)
 - [Camera systems architecture](architecture/camera-systems.md)
 - [Code editor architecture: shaders, scripts and project text](architecture/code-editor.md)
+- [Composing rendering algorithms across geometry representations](architecture/rendering-algorithms.md)
 - [Container systems](architecture/container-systems.md)
 - [Content resources and loading](architecture/content-resources.md)
 - [CPU shallow-water field](architecture/fluid-field.md)
