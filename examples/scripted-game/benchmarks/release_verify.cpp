@@ -2,9 +2,9 @@
 // game.cpp/static-dispatch path as the shipping player, not a model handler.
 // It replays the reviewed door fixture (door_fixture.h) through the game API:
 // the uninterrupted journey, the journey restored from a checkpoint into a new
-// generation, the bounded input matrix and the why-cases it can apply. The
-// expected threshold is test input, so the same check covers the saved and the
-// edited project.
+// generation, the bounded input matrix, every why-case and the two-door variant.
+// The expected threshold is test input, so the same check covers the saved and
+// the edited project.
 #include <ludus/foundation/base/core.h>
 
 #include <ludus/foundation/base/byte_order.hpp>
@@ -18,6 +18,7 @@
 
 #include "checkpoint_layout.h"
 #include "contract.h"
+#include "door_input.h"
 #include "door_replay.h"
 #include "package.h"
 
@@ -129,75 +130,216 @@ bool RestoreGameReplay(void* user) noexcept
 struct Published
 {
     uint64 Tick = 0;
-    uint64 Applied = 0;
     uint64 Execution = 0;
-    project::State State;
+    /// Door request of the last completed invocation, 0 when it made none.
+    uint64 RequestOperation = 0;
+    uint64 RequestStatus = 0;
+    /// Per door, indexed by slot.
+    StaticArray<uint64, project::DOOR_COUNT> Applied = {};
+    StaticArray<project::State, project::DOOR_COUNT> States = {};
 };
+
+bool ReadField(std::span<const uint8> bytes, usize offset, uint64& outValue) noexcept
+{
+    return TryReadLittleEndian({bytes.data() + offset, sizeof(uint64)}, outValue);
+}
+
+bool DecodeDoor(std::span<const uint8> bytes, project::State& outState) noexcept
+{
+    ludus::runtime::behavior::Record record;
+    return ludus::runtime::behavior::DecodeState(project::SCHEMA, bytes, record) == true &&
+           project::TryReadState(record, outState) == true;
+}
 
 /// Reads the published values through the checkpoint the host would save.
 bool ReadPublished(const GameReplay& replay, Published& outPublished) noexcept
 {
-    StaticArray<uint8, project::MAX_CHECKPOINT_BYTES> bytes = {};
+    StaticArray<uint8, project::MAX_CHECKPOINT_BYTES> storage = {};
     game::CheckpointHeader header;
     usize written = 0;
-    ludus::runtime::behavior::Record record;
-    return replay.InstanceOrNull != nullptr &&
-           WriteCheckpoint(*replay.Table, replay.InstanceOrNull, {bytes.GetData(), bytes.GetSize()}, header, written) ==
-               true &&
-           TryReadLittleEndian({bytes.GetData() + project::CHECKPOINT_TICK_OFFSET, sizeof(uint64)},
-                               outPublished.Tick) == true &&
-           TryReadLittleEndian({bytes.GetData() + project::CHECKPOINT_APPLIED_OFFSET, sizeof(uint64)},
-                               outPublished.Applied) == true &&
-           TryReadLittleEndian({bytes.GetData() + project::CHECKPOINT_EXECUTION_OFFSET, sizeof(uint64)},
-                               outPublished.Execution) == true &&
-           ludus::runtime::behavior::DecodeState(
-               project::SCHEMA,
-               std::span<const uint8>(bytes.GetData(), written).subspan(project::CHECKPOINT_STATE_OFFSET),
-               record) == true &&
-           project::TryReadState(record, outPublished.State) == true;
+    uint64 firstBytes = 0;
+    if (replay.InstanceOrNull == nullptr ||
+        WriteCheckpoint(*replay.Table,
+                        replay.InstanceOrNull,
+                        {storage.GetData(), storage.GetSize()},
+                        header,
+                        written) == false ||
+        header.SchemaVersion != project::CHECKPOINT_SCHEMA_VERSION)
+    {
+        return false;
+    }
+    const std::span<const uint8> bytes(storage.GetData(), written);
+    if (ReadField(bytes, project::CHECKPOINT_TICK_OFFSET, outPublished.Tick) == false ||
+        ReadField(bytes, project::CHECKPOINT_APPLIED_OFFSET, outPublished.Applied[0]) == false ||
+        ReadField(bytes, project::CHECKPOINT_EXECUTION_OFFSET, outPublished.Execution) == false ||
+        ReadField(bytes, project::CHECKPOINT_SECOND_APPLIED_OFFSET, outPublished.Applied[1]) == false ||
+        ReadField(bytes, project::CHECKPOINT_REQUEST_OPERATION_OFFSET, outPublished.RequestOperation) == false ||
+        ReadField(bytes, project::CHECKPOINT_REQUEST_STATUS_OFFSET, outPublished.RequestStatus) == false ||
+        ReadField(bytes, project::CHECKPOINT_FIRST_STATE_BYTES_OFFSET, firstBytes) == false ||
+        firstBytes > written - project::CHECKPOINT_STATE_OFFSET)
+    {
+        return false;
+    }
+    const std::span<const uint8> states = bytes.subspan(project::CHECKPOINT_STATE_OFFSET);
+    return DecodeDoor(states.first(static_cast<usize>(firstBytes)), outPublished.States[0]) == true &&
+           DecodeDoor(states.subspan(static_cast<usize>(firstBytes)), outPublished.States[1]) == true;
 }
 
-/// @brief Delivers one Update. A quiesced tick runs between the game's own Quiesce and Resume.
+/// Delivers one Update with the given held actions.
+bool UpdateGame(GameReplay& inoutReplay, uint32 heldActions, game::RenderParams& outRender) noexcept
+{
+    game::FrameInput input;
+    input.FrameIndex = inoutReplay.FrameIndex++;
+    input.DeltaSeconds = FRAME_SECONDS;
+    input.HeldActions = heldActions;
+    return inoutReplay.Table->Update(inoutReplay.InstanceOrNull, &input, &outRender) == game::Status::Ok;
+}
+
+/// @brief Delivers one Update to the first door. A quiesced tick runs between the game's own Quiesce and Resume;
+/// a locked tick holds the game's lock action.
 ///
-/// The player records no request evidence: a tick counts as evaluated when the published invocation tick advanced.
+/// A tick counts as evaluated when the published invocation tick advanced. The request evidence is the door
+/// request the game published for that invocation.
 bool StepGameReplay(void* user,
                     uint32 heldActions,
                     const door::Conditions& conditions,
                     door::TickRecord& outRecord) noexcept
 {
     GameReplay& replay = *static_cast<GameReplay*>(user);
+    const ludus::runtime::behavior::Operation* doorOrNull = door::FindDoorOperationOrNull(project::SCHEMA);
     Published before;
-    if (conditions.IsDoorLocked == true || ReadPublished(replay, before) == false ||
+    if (doorOrNull == nullptr || ReadPublished(replay, before) == false ||
         (conditions.IsQuiesced == true && replay.Table->Quiesce(replay.InstanceOrNull) != game::Status::Ok))
     {
         return false;
     }
-    game::FrameInput input;
-    input.FrameIndex = replay.FrameIndex++;
-    input.DeltaSeconds = FRAME_SECONDS;
-    input.HeldActions = heldActions;
     game::RenderParams output;
     Published after;
-    if (replay.Table->Update(replay.InstanceOrNull, &input, &output) != game::Status::Ok ||
+    if (UpdateGame(replay, heldActions | (conditions.IsDoorLocked == true ? project::LOCK_ACTION : 0), output) ==
+            false ||
         (conditions.IsQuiesced == true && replay.Table->Resume(replay.InstanceOrNull) != game::Status::Ok) ||
         ReadPublished(replay, after) == false)
     {
         return false;
     }
-    // The sample renders an opened door as a green clear colour.
-    outRecord =
+    const bool isEvaluated = after.Tick != before.Tick;
+    const bool isRequested = isEvaluated == true && after.RequestOperation == doorOrNull->Id;
+    // The sample renders an opened first door as a green clear colour.
+    outRecord = {};
+    outRecord.Observed =
     {
-        .Observed =
-        {
-            .Interactions = after.State.Interactions,
-            .Commands = static_cast<uint32>(after.Applied),
-            .IsDoorOpen = output.ClearGreen > 0.0F && output.ClearRed == 0.0F,
-        },
-        .IsEvaluated = after.Tick != before.Tick,
-        .Request = door::RequestEvidence::Unrecorded,
-        .Execution = after.Execution,
+        .Interactions = after.States[0].Interactions,
+        .Commands = static_cast<uint32>(after.Applied[0]),
+        .IsDoorOpen = output.ClearGreen > 0.0F && output.ClearRed == 0.0F,
     };
+    outRecord.IsEvaluated = isEvaluated;
+    outRecord.Request = isRequested == true ? door::RequestEvidence::Requested : door::RequestEvidence::None;
+    outRecord.RequestStatus = static_cast<ludus::runtime::behavior::CommandStatus>(after.RequestStatus);
+    outRecord.Execution = after.Execution;
     return true;
+}
+
+/// @brief Presses and releases the interact action at one door, then reads both doors.
+///
+/// The second door is selected by holding its action at the press. A command counts as targeting its own door when
+/// no other door's applied count changed.
+bool InteractGameReplay(void* user,
+                        usize instance,
+                        door::InstanceObservations& outObservations,
+                        bool& outIsTargetOwn) noexcept
+{
+    GameReplay& replay = *static_cast<GameReplay*>(user);
+    if (instance >= project::DOOR_COUNT)
+    {
+        return false;
+    }
+    const uint32 selection = instance == 1 ? project::SECOND_DOOR_ACTION : 0;
+    Published before;
+    Published after;
+    game::RenderParams output;
+    if (ReadPublished(replay, before) == false ||
+        UpdateGame(replay, project::INTERACT_ACTION | selection, output) == false ||
+        UpdateGame(replay, 0, output) == false || ReadPublished(replay, after) == false ||
+        after.Tick != before.Tick + 1)
+    {
+        return false;
+    }
+    outIsTargetOwn = true;
+    for (usize index = 0; index < project::DOOR_COUNT; ++index)
+    {
+        outIsTargetOwn = outIsTargetOwn == true && (index == instance || after.Applied[index] == before.Applied[index]);
+        outObservations[index] =
+        {
+            .Interactions = after.States[index].Interactions,
+            .Commands = static_cast<uint32>(after.Applied[index]),
+            .IsDoorOpen = after.Applied[index] != 0,
+        };
+    }
+    return true;
+}
+
+// Thanks to Glenn Fowler, Landon Curt Noll and Phong Vo, "FNV Hash", "FNV-1a alternate algorithm":
+// https://www.isthe.com/chongo/tech/comp/fnv/ . The same 64-bit FNV-1a digest the game writes into checkpoint
+// headers, so the verifier can build a schema 1 body.
+constexpr uint64 FNV_OFFSET_BASIS = 14695981039346656037ULL;
+constexpr uint64 FNV_PRIME = 1099511628211ULL;
+uint64 ComputeDigest(std::span<const uint8> bytes) noexcept
+{
+    uint64 value = FNV_OFFSET_BASIS;
+    for (const uint8 byte : bytes)
+    {
+        value = (value ^ byte) * FNV_PRIME;
+    }
+    return value;
+}
+
+/// @brief Restores a checkpoint written by the single-door game (schema 1) into the current game.
+///
+/// The schema 1 body is the schema 2 body's shared fields followed by the first door's state. The restored game
+/// must keep the first door's interactions and opening and start the second door closed.
+bool IsSingleDoorCheckpointRestored(const game::GameApiTable& table, const game::CreateInfo& info) noexcept
+{
+    GameReplay replay(table, info);
+    game::RenderParams output;
+    if (BeginGameReplay(&replay) == false)
+    {
+        return false;
+    }
+    for (uint32 press = 0; press < door::REQUESTED_THRESHOLD; ++press)
+    {
+        if (UpdateGame(replay, project::INTERACT_ACTION, output) == false || UpdateGame(replay, 0, output) == false)
+        {
+            return false;
+        }
+    }
+    StaticArray<uint8, project::MAX_CHECKPOINT_BYTES> current = {};
+    game::CheckpointHeader header;
+    usize written = 0;
+    uint64 firstBytes = 0;
+    Published expected;
+    if (WriteCheckpoint(table, replay.InstanceOrNull, {current.GetData(), current.GetSize()}, header, written) ==
+            false ||
+        ReadField({current.GetData(), written}, project::CHECKPOINT_FIRST_STATE_BYTES_OFFSET, firstBytes) == false ||
+        ReadPublished(replay, expected) == false)
+    {
+        return false;
+    }
+    const usize singleBytes = project::SINGLE_DOOR_CHECKPOINT_STATE_OFFSET + static_cast<usize>(firstBytes);
+    replay.SavedBytes = singleBytes;
+    std::memcpy(replay.Saved.GetData(), current.GetData(), project::SINGLE_DOOR_CHECKPOINT_STATE_OFFSET);
+    std::memcpy(replay.Saved.GetData() + project::SINGLE_DOOR_CHECKPOINT_STATE_OFFSET,
+                current.GetData() + project::CHECKPOINT_STATE_OFFSET,
+                static_cast<usize>(firstBytes));
+    replay.SavedHeader = header;
+    replay.SavedHeader.SchemaVersion = project::SINGLE_DOOR_CHECKPOINT_SCHEMA_VERSION;
+    replay.SavedHeader.BodyLength = singleBytes;
+    replay.SavedHeader.BodyDigest = ComputeDigest({replay.Saved.GetData(), singleBytes});
+    Published restored;
+    return RestoreGameReplay(&replay) == true && ReadPublished(replay, restored) == true &&
+           restored.Tick == expected.Tick && restored.Applied[0] == expected.Applied[0] &&
+           restored.States[0].Interactions == expected.States[0].Interactions &&
+           expected.States[0].Interactions == door::REQUESTED_THRESHOLD && restored.Applied[1] == 0 &&
+           restored.States[1].Interactions == 0;
 }
 
 /// Parses `--threshold <digit>`, the expected number of fresh interactions before the door opens.
@@ -227,6 +369,7 @@ int main(int argc, char** argv)
     }
     game::GameMetadata metadata{ .StructSize = sizeof(game::GameMetadata) };
     if (table.Query(&metadata) != game::Status::Ok ||
+        metadata.CheckpointSchemaVersion != project::CHECKPOINT_SCHEMA_VERSION ||
         (metadata.Capabilities & static_cast<uint32>(game::Capability::ScriptDebug)) != 0 ||
         metadata.IdentityLength != std::strlen(LUDUS_EXAMPLE_IDENTITY) ||
         std::memcmp(metadata.Identity, LUDUS_EXAMPLE_IDENTITY, metadata.IdentityLength) != 0)
@@ -252,8 +395,8 @@ int main(int argc, char** argv)
             .Save = SaveGameReplay,
             .Restore = RestoreGameReplay,
             .Step = StepGameReplay,
-            .HasRequestEvidence = false,
-            .CanLockDoor = false,
+            .HasRequestEvidence = true,
+            .CanLockDoor = true,
         };
         if (door::RunReplays(driver, threshold, report) == false)
         {
@@ -261,6 +404,24 @@ int main(int argc, char** argv)
         }
         generations = replay.Generations;
     }
+    door::InstanceReport instanceReport;
+    {
+        GameReplay replay(table, info);
+        const door::InstanceDriver instanceDriver
+        {
+            .User = &replay,
+            .Begin = BeginGameReplay,
+            .Save = SaveGameReplay,
+            .Restore = RestoreGameReplay,
+            .Interact = InteractGameReplay,
+        };
+        if (door::RunInstanceReplays(instanceDriver, threshold, instanceReport) == false)
+        {
+            return 3;
+        }
+        generations += replay.Generations;
+    }
+    const bool isSingleDoorRestored = IsSingleDoorCheckpointRestored(table, info);
     // Build and package identities for the evidence report.
     door::WriteText("{\"version\":1,\"identity\":\"");
     door::WriteText(LUDUS_EXAMPLE_IDENTITY);
@@ -270,10 +431,16 @@ int main(int argc, char** argv)
     door::WriteNumber(generations);
     door::WriteText(",\"report\":");
     door::WriteReport(report);
+    door::WriteText(",\"instances\":");
+    door::WriteInstanceReport(instanceReport);
+    door::WriteText(",\"single_door_checkpoint_restored\":");
+    door::WriteText(isSingleDoorRestored == true ? "true" : "false");
     door::WriteText("}\n");
     if (std::ferror(stdout) != 0)
     {
         return 4;
     }
-    return report.HasPassed() == true ? 0 : REPLAY_DIVERGED;
+    return report.HasPassed() == true && instanceReport.HasPassed() == true && isSingleDoorRestored == true
+               ? 0
+               : REPLAY_DIVERGED;
 }
