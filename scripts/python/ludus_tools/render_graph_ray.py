@@ -38,6 +38,9 @@ TRIANGLE_LOOP_TAG = '@TriangleLoop'
 COMPUTE_BVH_TAG = '@ComputeBvh'
 HARDWARE_PIPELINE_TAG = '@RayTracing'
 CUSTOM_TRAVERSAL_TAG = '@Custom:'
+# A Provider pass before its query slot is resolved. The build replaces it with the generated entry's
+# Custom tag (render_graph_query_slots.resolve); plans read without the manifest keep this tag.
+PROVIDER_TRAVERSAL_TAG = '@Provider:'
 # Runtime RayTraversal names, in pass-word code order (LUDUS_GRAPH_TRAVERSAL_* in
 # renderer_gpu_preview_layout.h). Cooking and the linked kernel's per-pass table read this.
 TRAVERSAL_CODES = ('NativeQuery', 'TriangleLoop', 'Custom', 'HardwarePipeline', 'ComputeBvh')
@@ -56,7 +59,7 @@ def get_traversal(variant):
     """Return the runtime RayTraversal name a cooked callback/strategy variant selects."""
     if variant[-1] == HARDWARE_PIPELINE_TAG:
         return 'HardwarePipeline'
-    if get_custom_traversal_source(variant):
+    if get_custom_traversal_source(variant) or variant[-1].startswith(PROVIDER_TRAVERSAL_TAG):
         return 'Custom'
     return {TRIANGLE_LOOP_TAG: 'TriangleLoop', COMPUTE_BVH_TAG: 'ComputeBvh'}.get(variant[-1], 'NativeQuery')
 
@@ -80,6 +83,9 @@ def program_tuple(node):
         variant += (COMPUTE_BVH_TAG,)
     elif traversal == invocation.CUSTOM_QUERY:
         variant += (CUSTOM_TRAVERSAL_TAG + node['invocation']['traversal_source'],)
+    elif traversal == invocation.PROVIDER_QUERY:
+        variant += (PROVIDER_TRAVERSAL_TAG + node['invocation']['query_slot'] + '.' +
+                    node['invocation'].get('query_provider', ''),)
     return variant
 
 
@@ -549,7 +555,8 @@ def group_profiles(plans, technique, build):
         # LudusPrivateGraphBuffer0/1 and GetGraphPassIndex exist only in the persistent wrapper, so a
         # single scene compute pass needs it as well (compute ray tracing design, section 3.3).
         has_shader_traversal = any(invocation.resolve_traversal(operation['pipeline']) in
-                                   (invocation.TRIANGLE_LOOP, invocation.CUSTOM_QUERY, invocation.COMPUTE_BVH)
+                                   (invocation.TRIANGLE_LOOP, invocation.CUSTOM_QUERY, invocation.COMPUTE_BVH,
+                                    invocation.PROVIDER_QUERY)
                                    for operation in operations)
         group['persistent'] |= bool(named_texture_count) or has_storage_texture or has_shader_traversal or len(operations) > 1 or any(
             resource['type'] == 'Buffer' and 'stride' not in resource
@@ -1169,8 +1176,12 @@ def persistent_wrapper(programs, technique, variants, snapshot, build, recipe, c
                             f'return {STRATEGY_MACROS.get(strategy, STRATEGY_MACROS["NativeQuery"])}; '
                             for variant, strategy in zip(variants, strategies))
             traversal = f'    switch (index) {{ {cases}default: return LUDUS_GRAPH_TRAVERSAL_NATIVE_QUERY; }}\n'
+        # A query provider that declares BvhNodes calls TraceComputeBvh from its generated entry.
+        provider_resources = getattr(snapshot, 'query_resources', {})
+        needs_bvh = 'ComputeBvh' in strategies or any(
+            'BvhNodes' in provider_resources.get(get_custom_traversal_source(variant), ()) for variant in variants)
         prefix = ('#define LUDUS_GRAPH_TRAVERSAL_STRATEGIES 1\n' +
-                  ('#define LUDUS_GRAPH_COMPUTE_BVH_TRAVERSAL 1\n' if 'ComputeBvh' in strategies else '') +
+                  ('#define LUDUS_GRAPH_COMPUTE_BVH_TRAVERSAL 1\n' if needs_bvh else '') +
                   'uint GetGraphTraversalStrategy();\n' + prefix)
         prefix += ('uint GetGraphTraversalStrategy() {\n'
                    '    uint index = (Sampling.z >> LUDUS_GRAPH_PASS_INDEX_SHIFT) & LUDUS_GRAPH_PASS_INDEX_MASK;\n'

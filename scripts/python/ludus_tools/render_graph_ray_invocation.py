@@ -12,8 +12,13 @@ NATIVE_QUERY = 'NativeQuery'
 TRIANGLE_LOOP = 'TriangleLoop'
 CUSTOM_QUERY = 'Custom'
 COMPUTE_BVH = 'ComputeBvh'
+# A manifest query slot's provider, resolved offline into a generated LUSL entry (render_graph_query_slots).
+PROVIDER_QUERY = 'Provider'
 EXECUTION_TYPES = (HARDWARE_PIPELINE, COMPUTE_PIPELINE)
-TRAVERSAL_TYPES = (NATIVE_QUERY, TRIANGLE_LOOP, CUSTOM_QUERY, COMPUTE_BVH)
+TRAVERSAL_TYPES = (NATIVE_QUERY, TRIANGLE_LOOP, CUSTOM_QUERY, COMPUTE_BVH, PROVIDER_QUERY)
+# Optional invocation fields that select the ray execution model and its query implementation.
+FIELDS = ('type', 'traversal', 'traversal_source', 'query_slot', 'query_provider')
+PROVIDER_FIELDS = ('query_slot', 'query_provider')
 
 
 def resolve_type(node):
@@ -42,7 +47,7 @@ def validate(node, where, graph):
     graph._require(node['kind'] == 'RayTracingPipeline' or execution == COMPUTE_PIPELINE,
                    'Capability', where, 'hardware ray-stage invocation requires a logical RayTracingPipeline node')
     if execution == HARDWARE_PIPELINE:
-        graph._require('traversal' not in invocation and 'traversal_source' not in invocation,
+        graph._require(all(field not in invocation for field in ('traversal', 'traversal_source', *PROVIDER_FIELDS)),
                        'Capability', where,
                        'hardware ray-stage invocation owns native traversal; choose Compute to customize queries')
         return
@@ -51,6 +56,13 @@ def validate(node, where, graph):
     is_custom = resolve_traversal(node) == CUSTOM_QUERY
     graph._require(('traversal_source' in invocation) == is_custom, 'Schema', where,
                    'Custom compute traversal requires traversal_source; other strategies do not accept it')
+    is_provider = resolve_traversal(node) == PROVIDER_QUERY
+    graph._require('query_slot' in invocation if is_provider else
+                   all(field not in invocation for field in PROVIDER_FIELDS), 'Schema', where,
+                   'Provider traversal requires query_slot and accepts query_provider; other strategies accept neither')
+    for field in PROVIDER_FIELDS:
+        if field in invocation:
+            graph._identifier(invocation[field], where)
     if is_custom:
         source = invocation['traversal_source']
         graph._require(type(source) is str and source != '' and '\\' not in source and

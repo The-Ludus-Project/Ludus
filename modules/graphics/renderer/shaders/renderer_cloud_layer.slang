@@ -88,6 +88,8 @@ struct CloudLayerParameters
     float4 Validation;  // View steps override, smooth density, exact skipping, single scattering only.
     float4 IncidentSky; // RGB: constant incident radiance; w: atmosphere sky table weight.
     float4 ShadowWorld; // xyz: unit world direction the cloud shadow map follows; w: one toward the Moon, zero the Sun.
+    float4 MoonWorld;   // xyz: unit world direction toward the Moon; w: one when the Moon lights the layer.
+    float4 LunarIlluminance; // xyz: the Moon's linear RGB illuminance above the air in lux; w: unused.
 };
 
 // The coefficients of the layer at one point before the edge fade: extinction per metre and the test source
@@ -124,10 +126,21 @@ CloudLayerParameters UnpackCloudLayer(in float4 rows[CLOUD_LAYER_UNIFORM_ROWS])
     const uint VALIDATION_ROW = 10;
     const uint INCIDENT_SKY_ROW = 11;
     const uint SHADOW_ROW = 12;
+    const uint MOON_ROW = 13;
+    const uint LUNAR_ILLUMINANCE_ROW = 14;
     cloud.Validation = rows[VALIDATION_ROW];
     cloud.IncidentSky = rows[INCIDENT_SKY_ROW];
     cloud.ShadowWorld = rows[SHADOW_ROW];
+    cloud.MoonWorld = rows[MOON_ROW];
+    cloud.LunarIlluminance = rows[LUNAR_ILLUMINANCE_ROW];
     return cloud;
+}
+
+// The layer scatters moonlight as a second distant light only while TryPackCloudLayer admits it: an Atmosphere Moon
+// with the Sun below the camera's geometric horizon. By day the Moon's few millionths of the Sun's light are left out.
+bool HasCloudLayerMoon(in CloudLayerParameters cloud)
+{
+    return cloud.MoonWorld.w > 0;
 }
 
 bool HasCloudLayerTestField(in CloudLayerParameters cloud)
@@ -874,12 +887,62 @@ struct CloudLayerRay
     float ZenithCosine;
     float SolarZenithCosine;
     float SampleOffset; // Position of each part's sample within the part: one half (the midpoint) or a hash.
+    // The Moon's counterparts of the Sun's fields, read only when HasCloudLayerMoon.
+    float3 MoonLocal;
+    float3 LunarIlluminance;
+    float LunarPhase;
+    float LunarScatteringCosine;
+    float LunarZenithCosine;
 };
+
+// One distant light (the Sun or the Moon) at a sample of the view march, at altitude kilometres and distance
+// kilometres from the camera. lightLocal, illuminance (above the air), phase, scatteringCosine (view to light) and
+// zenithCosine (the light's at the camera) describe the light. Returns in w the scattered radiance per unit
+// scattering coefficient and unit illuminance at the sample, phase * T + diffuse, where T is the layer's
+// transmittance toward the light and diffuse the slab's multiply scattered light (ComputeCloudLayerDiffuseRadiance),
+// and in xyz the light's illuminance through the air at the sample. All zero when the light is below the sample's
+// horizon, has no illuminance or misses the layer.
+float4 EvaluateCloudLayerLight(Texture2D<float4> transmittanceTable,
+                               in CloudLayerParameters cloud,
+                               in CloudLayerRay ray,
+                               in float3 positionLocal,
+                               float extinction,
+                               float fade,
+                               float altitude,
+                               float distance,
+                               in float3 lightLocal,
+                               in float3 illuminance,
+                               float phase,
+                               float scatteringCosine,
+                               float zenithCosine)
+{
+    float radius = GROUND_RADIUS + ray.Height;
+    float sampleCosine =
+        clamp((radius * zenithCosine + distance * scatteringCosine) / (GROUND_RADIUS + altitude), -1, 1);
+    float lightNear;
+    float lightFar;
+    if (any(illuminance > 0) == false || sampleCosine < ComputeHorizonCosine(altitude) ||
+        IntersectCloudLayer(cloud, positionLocal, lightLocal, CLOUD_LAYER_MAXIMUM_PATH_METRES, lightNear, lightFar) ==
+            false)
+    {
+        return 0;
+    }
+    float lightDepth =
+        ComputeCloudLayerLightDepth(cloud, positionLocal, lightLocal, lightFar, fade, CLOUD_LAYER_SUN_STEPS);
+    float3 air = illuminance * SampleTransmittance(transmittanceTable, altitude, sampleCosine);
+    float lightTransmittance = exp(-lightDepth);
+    float diffuse =
+        cloud.Validation.w > 0
+            ? 0
+            : ComputeCloudLayerDiffuseRadiance(cloud, positionLocal, extinction, lightLocal.y, lightTransmittance);
+    return float4(air, phase * lightTransmittance + diffuse);
+}
 
 // Add one homogeneous part [startMetres, endMetres] of the view ray, sampled at ray.SampleOffset, to inoutSegment. Its
 // transmittance is exact for the part's constant density. The source can include test emission, single scattering
 // of the optional incident sky, direct Sun scattering attenuated by the air and the slab, and the slab's
-// multiply scattered solar light (ComputeCloudLayerDiffuseRadiance).
+// multiply scattered solar light (ComputeCloudLayerDiffuseRadiance); with HasCloudLayerMoon, the same two terms of
+// the Moon (EvaluateCloudLayerLight).
 void AccumulateCloudLayerPart(Texture2D<float4> transmittanceTable,
                               in CloudLayerParameters cloud,
                               in CloudLayerRay ray,
@@ -915,24 +978,39 @@ void AccumulateCloudLayerPart(Texture2D<float4> transmittanceTable,
                              (viewWeight * scattering) * ray.IncidentSkyRadiance;
     float distance = distanceMetres / CLOUD_LAYER_METRES_PER_KILOMETRE;
     float altitude = ComputeAltitude(ray.Height, ray.ZenithCosine, distance);
-    float radius = GROUND_RADIUS + ray.Height;
-    float sampleSolarCosine =
-        clamp((radius * ray.SolarZenithCosine + distance * ray.ScatteringCosine) / (GROUND_RADIUS + altitude), -1, 1);
-    float sunNear;
-    float sunFar;
-    if (scattering > 0 && any(ray.SolarIlluminance > 0) && sampleSolarCosine >= ComputeHorizonCosine(altitude) &&
-        IntersectCloudLayer(cloud, positionLocal, ray.SunLocal, CLOUD_LAYER_MAXIMUM_PATH_METRES, sunNear, sunFar) ==
-            true)
+    if (scattering > 0)
     {
-        float sunDepth =
-            ComputeCloudLayerLightDepth(cloud, positionLocal, ray.SunLocal, sunFar, fade, CLOUD_LAYER_SUN_STEPS);
-        float3 solarAir = ray.SolarIlluminance * SampleTransmittance(transmittanceTable, altitude, sampleSolarCosine);
-        float sunTransmittance = exp(-sunDepth);
-        float diffuse =
-            cloud.Validation.w > 0
-                ? 0
-                : ComputeCloudLayerDiffuseRadiance(cloud, positionLocal, extinction, ray.SunLocal.y, sunTransmittance);
-        inoutSegment.Radiance += (viewWeight * scattering * (ray.Phase * sunTransmittance + diffuse)) * solarAir;
+        float4 sun = EvaluateCloudLayerLight(transmittanceTable,
+                                             cloud,
+                                             ray,
+                                             positionLocal,
+                                             extinction,
+                                             fade,
+                                             altitude,
+                                             distance,
+                                             ray.SunLocal,
+                                             ray.SolarIlluminance,
+                                             ray.Phase,
+                                             ray.ScatteringCosine,
+                                             ray.SolarZenithCosine);
+        inoutSegment.Radiance += (viewWeight * scattering * sun.w) * sun.xyz;
+        if (HasCloudLayerMoon(cloud) == true)
+        {
+            float4 moon = EvaluateCloudLayerLight(transmittanceTable,
+                                                  cloud,
+                                                  ray,
+                                                  positionLocal,
+                                                  extinction,
+                                                  fade,
+                                                  altitude,
+                                                  distance,
+                                                  ray.MoonLocal,
+                                                  ray.LunarIlluminance,
+                                                  ray.LunarPhase,
+                                                  ray.LunarScatteringCosine,
+                                                  ray.LunarZenithCosine);
+            inoutSegment.Radiance += (viewWeight * scattering * moon.w) * moon.xyz;
+        }
     }
     inoutSegment.Transmittance *= partTransmittance;
 }
@@ -1026,6 +1104,20 @@ CloudLayerSegment IntegrateCloudLayer(Texture2D<float4> transmittanceTable,
     ray.Height = height;
     ray.ZenithCosine = zenithCosine;
     ray.SolarZenithCosine = solarZenithCosine;
+    ray.MoonLocal = 0;
+    ray.LunarIlluminance = 0;
+    ray.LunarPhase = 0;
+    ray.LunarScatteringCosine = 0;
+    ray.LunarZenithCosine = 0;
+    if (HasCloudLayerMoon(cloud) == true)
+    {
+        float3 moonWorld = cloud.MoonWorld.xyz;
+        ray.MoonLocal = ToCloudLayerLocal(cloud, moonWorld);
+        ray.LunarIlluminance = cloud.LunarIlluminance.xyz;
+        ray.LunarScatteringCosine = clamp(dot(directionWorld, moonWorld), -1, 1);
+        ray.LunarPhase = EvaluateCloudLayerPhase(cloud.Phase.x, ray.LunarScatteringCosine);
+        ray.LunarZenithCosine = clamp(dot(moonWorld, upWorld), -1, 1);
+    }
     const float MIDPOINT = 0.5;
     ray.SampleOffset = HasCloudLayerWeather(cloud) == true ? HashCloudWeatherStepOffset(ray.RayLocal) : MIDPOINT;
     float splitMetres = GetCloudLayerSplitDistance(cloud, cloud.CameraLocal.xyz, ray.RayLocal, exitMetres);

@@ -1,0 +1,63 @@
+// Generated from scene_triangle_queries.luslh.in by cmake/shaders/generate_luslh.py from Slang reflection;
+// edit the template, not this file.
+// LUSL declarations of the triangle query slot that render-graph query providers implement
+// (docs/development/render-graph-authoring.md#bind-triangle-query-providers). The scene ray wrapper
+// defines Hit and the engine traversals before it includes a generated query entry, so the block
+// names no file and a lowered provider includes nothing. A provider that calls TraceComputeBvh
+// declares the BvhNodes resource; the build then defines the BVH walk in the wrapper.
+#pragma once
+
+/// Hit.Triangle of a query that found no accepted triangle in its interval.
+static const uint32 QUERY_MISS_TRIANGLE = 4294967295;
+/// Hit.Triangle of a query that failed, such as a traversal stack overflow. The pass reports it as a
+/// traversal failure; the engine never substitutes another query.
+static const uint32 QUERY_FAILED_TRIANGLE = 4294967294;
+
+extern slang
+{
+    /// A packed World triangle hit: the triangle index, the distance in world meters along the unit
+    /// direction, and the barycentrics of corners one and two.
+    struct Hit
+    {
+        uint32 Triangle;
+        float32 DistanceWorld;
+        float32x2 Barycentric;
+    };
+    /// Scan every packed World triangle with a two-sided ray/triangle test and the fixed-mip material
+    /// alpha test. With isVisibility, return the first accepted triangle in the interval; otherwise the
+    /// nearest. excludedTriangles names up to two triangles the query skips; LUSL has no default
+    /// arguments, so pass uint32x2(QUERY_MISS_TRIANGLE, QUERY_MISS_TRIANGLE) to skip none. Reads the
+    /// Triangles resource.
+    Hit TraceTriangleLoop(in float32x3 originWorld,
+                          in float32x3 directionWorld,
+                          in float32 nearDistanceWorld,
+                          in float32 farDistanceWorld,
+                          in bool isVisibility,
+                          in uint32x2 excludedTriangles);
+    /// Walk the renderer's packed binned-SAH BVH with the watertight triangle test and the same alpha
+    /// test, skipping excludedTriangles like TraceTriangleLoop. A stack overflow returns
+    /// QUERY_FAILED_TRIANGLE. Reads the Triangles and BvhNodes resources.
+    Hit TraceComputeBvh(in float32x3 originWorld,
+                        in float32x3 directionWorld,
+                        in float32 nearDistanceWorld,
+                        in float32 farDistanceWorld,
+                        in bool isVisibility,
+                        in uint32x2 excludedTriangles);
+};
+
+/// The closest and opaque triangle queries of one scene traversal. A SceneTraversal query slot binds a
+/// struct that implements it. Both methods take a world-space origin, a unit world direction and the
+/// interval [nearDistanceWorld, farDistanceWorld) in meters, and return a Hit.
+interface TriangleQueries
+{
+    /// The nearest accepted triangle in the interval, or QUERY_MISS_TRIANGLE.
+    Hit Closest(in float32x3 originWorld,
+                in float32x3 directionWorld,
+                in float32 nearDistanceWorld,
+                in float32 farDistanceWorld);
+    /// Any accepted triangle in the interval, or QUERY_MISS_TRIANGLE when it is unoccluded.
+    Hit Opaque(in float32x3 originWorld,
+               in float32x3 directionWorld,
+               in float32 nearDistanceWorld,
+               in float32 farDistanceWorld);
+};

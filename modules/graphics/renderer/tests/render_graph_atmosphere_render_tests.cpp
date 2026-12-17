@@ -2867,6 +2867,144 @@ TEST_CASE("Cloud layer and air dim the Atmosphere's Moon on surfaces as they dim
     }
 }
 
+TEST_CASE("Cloud layer scatters the Atmosphere's Moon at night as it scatters the Sun in the sky and before surfaces",
+          "[render-graph][atmosphere][cloud-layer][gpu][reference-compute]")
+{
+    // The Sun is at the nadir, so neither the air nor the layer sees it, and the Atmosphere's Moon stands where the
+    // Sun of the composition test stands by day. The layer's moonlit radiance then follows the same independent
+    // reference with the Moon's direction and illuminance in place of the Sun's: the air in front of the layer
+    // only attenuates it.
+    CloudBackdropScene scene;
+    renderer::ViewDescription& camera = scene.GetCamera();
+    constexpr float32 DIAGONAL_COMPONENT = 0.70710678F;
+    const math::Vector3 moonWorld{DIAGONAL_COMPONENT, DIAGONAL_COMPONENT, 0};
+    const math::Vector3 nightSunWorld{0, -1, 0};
+    // Bright enough for the moonlit probes to sit well above the readback's quantization, like the Sun's.
+    constexpr float32 LUNAR_ILLUMINANCE = 8;
+    constexpr uint64 SUN_SOURCE_ID = 1;
+    constexpr uint64 MOON_SOURCE_ID = 2;
+    camera.Atmosphere.SunSourceId = SUN_SOURCE_ID;
+    camera.Atmosphere.SolarIlluminance = {LUNAR_ILLUMINANCE, LUNAR_ILLUMINANCE, LUNAR_ILLUMINANCE};
+    camera.Atmosphere.DirectionToSunWorld = nightSunWorld;
+    camera.Atmosphere.LunarIlluminance = {LUNAR_ILLUMINANCE, LUNAR_ILLUMINANCE, LUNAR_ILLUMINANCE};
+    camera.Atmosphere.Celestial.DirectionToMoonWorld = moonWorld;
+    struct MoonProbe final
+    {
+        const char* Name;
+        math::Vector3 EyeWorld;
+        math::Vector3 TargetWorld;
+        float32 ExtinctionPerMetre;
+        bool HasSurface;
+    };
+    constexpr float32 CLOUD_MIDDLE_METRES = CLOUD_BASE_METRES + CLOUD_THICKNESS_METRES / 2;
+    constexpr float32 HORIZON_METRES = 30000;
+    constexpr StaticArray<MoonProbe, 3> PROBES{{
+        {"zenith", {0, CLOUD_CAMERA_HEIGHT_METRES, 0}, {0, CLOUD_MIDDLE_METRES, 0}, 0.001F, false},
+        {"oblique", {0, CLOUD_CAMERA_HEIGHT_METRES, 0}, {0, CLOUD_MIDDLE_METRES, -CLOUD_MIDDLE_METRES}, 0.001F, false},
+        // The deferred resolve composes the layer in front of a black surface beyond it instead of the sky's display.
+        {"horizon at 30 km before a surface",
+         {0, CLOUD_CAMERA_HEIGHT_METRES, CLOUD_HALF_SIZE_METRES + HORIZON_METRES},
+         {0, CLOUD_MIDDLE_METRES, 0},
+         0.0002F,
+         true},
+    }};
+    // Beyond the layer's exit along the horizon probe, about 60 km away, and well inside the far plane.
+    constexpr float32 SURFACE_METRES = 65000;
+    constexpr float32 BEHIND_METRES = 100;
+    constexpr usize RGB_CHANNELS = 3;
+    constexpr float64 READBACK_STEP = 1.0 / 255;
+    constexpr usize AIR_STEPS = 2048;
+    constexpr usize AIR_SOLAR_STEPS = 256;
+    // Codes by which a moonlit probe must exceed the same layer without the Moon.
+    constexpr int32 SMALLEST_MOONLIT_CODES = 20;
+    const usize pixel = GetPixel(WIDTH / 2, HEIGHT / 2);
+    for (const MoonProbe& probe : PROBES)
+    {
+        camera.CameraPosition = probe.EyeWorld;
+        math::Vector3 directionWorld;
+        REQUIRE(math::TryNormalize(probe.TargetWorld - probe.EyeWorld, directionWorld) == math::MathStatus::Success);
+        SetCloudCamera(camera,
+                       directionWorld,
+                       math::Abs(directionWorld.Y) > 0.9F ? math::Vector3{0, 0, -1} : math::Vector3{0, 1, 0});
+        // A sky probe keeps the black surface behind the camera.
+        scene.SetBackdrop(probe.HasSurface == true ? directionWorld : -directionWorld,
+                          probe.HasSurface == true ? SURFACE_METRES : BEHIND_METRES,
+                          {});
+        camera.Atmosphere.MoonSourceId = MOON_SOURCE_ID;
+        const StaticArray<uint8, PIXEL_BYTES> clear = scene.Draw({});
+        const renderer::CloudLayerDescription clouds = MakeCloudLayer(probe.ExtinctionPerMetre);
+        camera.Atmosphere.MoonSourceId = 0;
+        const StaticArray<uint8, PIXEL_BYTES> moonless = scene.Draw(clouds);
+        camera.Atmosphere.MoonSourceId = MOON_SOURCE_ID;
+        const StaticArray<uint8, PIXEL_BYTES>& moonlit = scene.Draw(clouds);
+        const math::Vector3d eyeWorld = ToDouble(probe.EyeWorld);
+        const math::Vector3d rayWorld = ToDouble(directionWorld) * (1 / math::Length(ToDouble(directionWorld)));
+        const math::Vector3d moonDirectionWorld = ToDouble(moonWorld) * (1 / math::Length(ToDouble(moonWorld)));
+        const math::Vector3d eyeKilometres{eyeWorld.X / CLOUD_METRES_PER_KILOMETRE,
+                                           EARTH_GROUND_RADIUS_KILOMETRES + eyeWorld.Y / CLOUD_METRES_PER_KILOMETRE,
+                                           eyeWorld.Z / CLOUD_METRES_PER_KILOMETRE};
+        for (usize channel = 0; channel < RGB_CHANNELS; ++channel)
+        {
+            const CloudReference cloud =
+                IntegrateCloudReference(clouds, eyeWorld, rayWorld, moonDirectionWorld, channel);
+            REQUIRE(cloud.IsHit == true);
+            const EarthSkyIntegral air = IntegrateEarthSkySegment(eyeKilometres,
+                                                                  rayWorld,
+                                                                  ToDouble(nightSunWorld),
+                                                                  channel,
+                                                                  cloud.EntryMetres / CLOUD_METRES_PER_KILOMETRE,
+                                                                  AIR_STEPS,
+                                                                  AIR_SOLAR_STEPS);
+            // The Sun and the Moon have the same illuminance, so it scales both the air's and the layer's light.
+            const float64 illuminance = static_cast<float64>(LUNAR_ILLUMINANCE);
+            const float64 clearRadiance = clear[pixel + channel] * READBACK_STEP;
+            const float64 airRadiance = illuminance * air.Radiance;
+            const float64 cloudRadiance = illuminance * cloud.Radiance;
+            const float64 expected = airRadiance + air.Transmittance * cloudRadiance +
+                                     cloud.Transmittance * math::Max(clearRadiance - airRadiance, 0.0);
+            const float64 actual = moonlit[pixel + channel] * READBACK_STEP;
+            const float64 absoluteError = math::Abs(actual - expected);
+            CAPTURE(probe.Name,
+                    channel,
+                    clearRadiance,
+                    airRadiance,
+                    air.Transmittance,
+                    cloudRadiance,
+                    cloud.Transmittance,
+                    expected,
+                    actual,
+                    absoluteError,
+                    moonless[pixel + channel]);
+            // The nadir Sun leaves the air in front of the layer dark.
+            CHECK(airRadiance < READBACK_STEP);
+            REQUIRE(expected < 1);
+            // Half a code of rounding in each of the two readbacks, plus the shader's 32 view steps, the
+            // transmittance table's interpolation and its 16-step air segment in front of the layer, as for the Sun.
+            CHECK(absoluteError <= READBACK_STEP + 0.03 * expected);
+            CHECK(static_cast<int32>(moonlit[pixel + channel]) >
+                  static_cast<int32>(moonless[pixel + channel]) + SMALLEST_MOONLIT_CODES);
+        }
+    }
+
+    // By day the layer leaves the Moon out, so its pixels are the Moon-free frame's.
+    {
+        const MoonProbe& probe = PROBES[1];
+        camera.CameraPosition = probe.EyeWorld;
+        math::Vector3 directionWorld;
+        REQUIRE(math::TryNormalize(probe.TargetWorld - probe.EyeWorld, directionWorld) == math::MathStatus::Success);
+        SetCloudCamera(camera, directionWorld, {0, 1, 0});
+        scene.SetBackdrop(-directionWorld, BEHIND_METRES, {});
+        // The Sun is up behind the Moon's half of the sky; the Moon still stands above the layer.
+        camera.Atmosphere.DirectionToSunWorld = {-DIAGONAL_COMPONENT, DIAGONAL_COMPONENT, 0};
+        const renderer::CloudLayerDescription clouds = MakeCloudLayer(probe.ExtinctionPerMetre);
+        camera.Atmosphere.MoonSourceId = 0;
+        const StaticArray<uint8, PIXEL_BYTES> moonless = scene.Draw(clouds);
+        REQUIRE(moonless[pixel] > 0);
+        camera.Atmosphere.MoonSourceId = MOON_SOURCE_ID;
+        CHECK(scene.Draw(clouds) == moonless);
+    }
+}
+
 TEST_CASE("Cloud shadow cost on a sunlit ground that fills a 1080p view",
           "[render-graph][atmosphere][cloud-shadow][gpu][benchmark]")
 {

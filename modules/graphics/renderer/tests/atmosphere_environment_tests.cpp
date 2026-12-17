@@ -559,6 +559,62 @@ TEST_CASE("Cloud layer packing validates its fields and places the eye in the la
     CHECK(uniform.Phase.Y == 0);
 }
 
+TEST_CASE("Cloud layer packing admits the Atmosphere's Moon as a second light only at night",
+          "[atmosphere][cloud-layer]")
+{
+    renderer::AtmosphereDescription atmosphere;
+    atmosphere.IsEnabled = true;
+    atmosphere.Clouds.IsEnabled = true;
+    atmosphere.SunSourceId = 1;
+    atmosphere.MoonSourceId = 2;
+    atmosphere.LunarIlluminance = {0.25F, 0.5F, 0.75F};
+    atmosphere.Celestial.DirectionToMoonWorld = {0, 3, 4};
+    renderer::ViewDescription camera;
+    camera.CameraPosition = {0, 2, 0};
+    math::Vector3 moonWorld;
+    REQUIRE(math::TryNormalize(atmosphere.Celestial.DirectionToMoonWorld, moonWorld) == math::MathStatus::Success);
+    const math::Vector4 moonRow{moonWorld.X, moonWorld.Y, moonWorld.Z, 1};
+    const math::Vector4 lunarRow{0.25F, 0.5F, 0.75F, 0};
+    const auto pack = [&]() {
+        renderer::internal::CloudLayerUniform uniform;
+        REQUIRE(renderer::internal::TryPackCloudLayer(atmosphere, camera, uniform) == true);
+        return uniform;
+    };
+
+    // At night the layer takes the Moon's direction and its illuminance above the air.
+    atmosphere.DirectionToSunWorld = {0, -1, 0};
+    renderer::internal::CloudLayerUniform night = pack();
+    CHECK(night.MoonWorld == moonRow);
+    CHECK(night.LunarIlluminance == lunarRow);
+    // A Moon below the camera's horizon still lights high cloud; the shaders test each sample's horizon.
+    atmosphere.Celestial.DirectionToMoonWorld = {0, -3, 4};
+    night = pack();
+    CHECK(night.MoonWorld == math::Vector4{moonWorld.X, -moonWorld.Y, moonWorld.Z, 1});
+    atmosphere.Celestial.DirectionToMoonWorld = {0, 3, 4};
+
+    // By day, without an Atmosphere Moon, or with a dark Moon, the rows stay zero.
+    atmosphere.DirectionToSunWorld = {0, 1, 0};
+    renderer::internal::CloudLayerUniform omitted = pack();
+    CHECK(omitted.MoonWorld == math::Vector4{});
+    CHECK(omitted.LunarIlluminance == math::Vector4{});
+    atmosphere.DirectionToSunWorld = {0, -1, 0};
+    atmosphere.MoonSourceId = 0;
+    omitted = pack();
+    CHECK(omitted.MoonWorld == math::Vector4{});
+    CHECK(omitted.LunarIlluminance == math::Vector4{});
+    atmosphere.MoonSourceId = 2;
+    atmosphere.LunarIlluminance = {};
+    omitted = pack();
+    CHECK(omitted.MoonWorld == math::Vector4{});
+    CHECK(omitted.LunarIlluminance == math::Vector4{});
+
+    // Just below the camera's geometric horizon, the Sun still lights high cloud and the Moon joins it.
+    atmosphere.LunarIlluminance = {0.25F, 0.5F, 0.75F};
+    constexpr float32 TWILIGHT_SINE = -0.01F;
+    atmosphere.DirectionToSunWorld = {std::sqrt(1 - TWILIGHT_SINE * TWILIGHT_SINE), TWILIGHT_SINE, 0};
+    CHECK(pack().MoonWorld == moonRow);
+}
+
 TEST_CASE("Cloud layer weather packs its coverage threshold and reduces the wind displacement in binary64",
           "[atmosphere][cloud-layer]")
 {

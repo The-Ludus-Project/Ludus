@@ -58,8 +58,8 @@
 // A weather layer's view march stops once the transmittance falls below this; the rest adds under a thousandth.
 #define LUDUS_CLOUD_WEATHER_MINIMUM_TRANSMITTANCE 0.001
 // float4 rows of the packed layer in the sky and deferred uniforms (CloudLayerUniform).
-#define LUDUS_CLOUD_LAYER_UNIFORM_ROWS 13
-// Midpoint samples of procedural density along a ray toward the Sun. A receiver's shadow ray can cross
+#define LUDUS_CLOUD_LAYER_UNIFORM_ROWS 15
+// Midpoint samples of procedural density along a ray toward the Sun, or the Moon. A receiver's shadow ray can cross
 // more of the layer than a ray from a scattering point, so it uses a larger step budget.
 #define LUDUS_CLOUD_LAYER_SUN_STEPS 3
 #define LUDUS_CLOUD_LAYER_SHADOW_STEPS 16

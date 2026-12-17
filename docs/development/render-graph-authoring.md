@@ -910,6 +910,176 @@ them through a compute encoder, so physical encoder type alone does not identify
 the traversal or callback execution model. The final image copy remains raster. Any-hit, procedural intersection and callable stages
 remain outside this triangle callback profile.
 
+### Bind triangle query providers
+
+A **query slot** names a typed LUSL interface in the build manifest. A
+**provider** is a concrete struct that implements it. A compute ray pass binds
+one provider of a slot, and the offline build generates the pass's traversal
+entry from it. Several implementations of the same closest and opaque triangle
+queries can therefore share one package and one set of callbacks. The choice is
+a finite, explicit build tuple. No type is resolved, and no shader is linked,
+while drawing. This delivers the first slot role of the
+[build-time binding design](../architecture/rendering-algorithms.md#bind-implementations-at-build-time)
+([#3683](https://github.com/The-Ludus-Project/Ludus/issues/3683)).
+
+Declare slots in the build manifest's optional `query_slots` list:
+
+```json
+"query_slots": [{
+  "id": "SceneTriangles",
+  "interface": "TriangleQueries",
+  "role": "SceneTraversal",
+  "stage": "compute",
+  "resources": ["Triangles", "BvhNodes"],
+  "default": "Loop",
+  "providers": [
+    {"id": "Loop", "type": "LoopTriangleQueries",
+     "source": "main_shaders/loop_queries.luslh", "resources": ["Triangles"]},
+    {"id": "Bvh", "type": "BvhTriangleQueries",
+     "source": "main_shaders/bvh_queries.luslh", "resources": ["Triangles", "BvhNodes"]}
+  ]
+}]
+```
+
+| Field | Contract |
+| --- | --- |
+| `id` | Unique slot name. The generated entry defines `QUERY_SLOT_<id>` as the bound provider type. |
+| `interface` | The LUSL interface each provider implements. A `SceneTraversal` slot uses `TriangleQueries` from the SDK header `scene_triangle_queries.luslh`. Any other interface needs `interface_source`, a package-relative `.luslh` that declares it. |
+| `role` | `SceneTraversal` slots are bound by a pass. `Component` slots are bound by another provider through `requires`. |
+| `stage` | `compute`, the only stage of this profile. |
+| `resources` | The prepared resources the slot admits: `Triangles` and `BvhNodes`. Each provider lists the subset it reads. |
+| `profiles` | Optional subset of the manifest profiles. A provider may narrow it further. |
+| `default` | Optional provider used when a pass names none. |
+| `providers` | At most 8 per slot, each with an `id`, a unique LUSL `type`, a package-relative `.luslh` `source`, its `resources` and optional `requires` (up to 4 `Component` slot IDs) and `profiles`. |
+
+A provider header includes `scene_triangle_queries.luslh` and implements both
+queries. This one wraps the engine triangle loop:
+
+```cpp
+#pragma once
+#include "scene_triangle_queries.luslh"
+
+struct LoopTriangleQueries : TriangleQueries
+{
+    Hit Closest(in float32x3 originWorld,
+                in float32x3 directionWorld,
+                in float32 nearDistanceWorld,
+                in float32 farDistanceWorld)
+    {
+        return TraceTriangleLoop(originWorld, directionWorld, nearDistanceWorld, farDistanceWorld, false,
+                                 uint32x2(QUERY_MISS_TRIANGLE, QUERY_MISS_TRIANGLE));
+    }
+    Hit Opaque(in float32x3 originWorld,
+               in float32x3 directionWorld,
+               in float32 nearDistanceWorld,
+               in float32 farDistanceWorld)
+    {
+        return TraceTriangleLoop(originWorld, directionWorld, nearDistanceWorld, farDistanceWorld, true,
+                                 uint32x2(QUERY_MISS_TRIANGLE, QUERY_MISS_TRIANGLE));
+    }
+};
+```
+
+The header declares `Hit`, `QUERY_MISS_TRIANGLE`, `QUERY_FAILED_TRIANGLE`,
+`TraceTriangleLoop` (reads `Triangles`) and `TraceComputeBvh` (reads `Triangles`
+and `BvhNodes`). It is generated from the renderer's Slang reflection like the
+other [SDK declarations](../modules/tooling/shader-language.md#sdk-declarations).
+`Closest` returns the nearest accepted triangle in the interval; `Opaque` returns
+any accepted triangle, or a miss when the segment is unoccluded. A provider can
+call its own code instead of an engine traversal, under the same packed-triangle
+contract as a [custom traversal](#reuse-ray-callbacks-in-compute-pipelines).
+
+Bind a provider on a compute ray pass with **Invocation → Ray traversal → Query
+provider**, then set **Query slot** and, optionally, **Query provider**. Both the
+Properties panel and the canvas pipeline editor show these fields. In JSON:
+
+```json
+"invocation": {"type": "Compute", "dimensions": "ColorTarget",
+               "traversal": "Provider", "query_slot": "SceneTriangles", "query_provider": "Bvh"}
+```
+
+An omitted `query_provider` selects the slot `default`, or the slot's only
+provider. To choose per use, expose the field as a node
+[option](#expose-finite-choices-on-reusable-nodes) with
+`"target": "invocation.query_provider"`; each configuration's override then
+selects one provider for that configuration.
+
+The build resolves every provider pass before compiling anything:
+
+1. Find the slot and check that it is a `SceneTraversal` slot.
+2. Bind the explicit choice, else the default, else the only provider. Then
+   bind each `requires` slot the same way, recursively. A repeated slot on the
+   path is a cycle.
+3. Check that each bound provider admits every manifest profile and that its
+   source exists.
+4. Generate `_ludus_query/<slot>/<provider>.lusl`. It defines the `QUERY_SLOT_`
+   macros, includes the provider sources in dependency order, checks each type
+   against its interface with `static_assert`, and defines `TraceWorld` through
+   the slot's provider. A pass then uses it as its `Custom` traversal source.
+5. Lower the entry with `luslc` under the package's style and specialization
+   budget. Compare the engine queries that the lowered entry calls with the
+   provider's declared `resources`.
+
+The generated entry, its lowered Slang module and the provider sources enter the
+build snapshot and cache identity. Equal declarations produce the same entry
+bytes. Changing one provider rebuilds only the kernels that bind it; with
+`"kernel_linking": "PerProgram"` the other programs keep their artifact keys. A
+comment-only change keeps every key, since comments do not reach the lowered
+entry. `build-report.json` lists each binding under `query_bindings`: its ID,
+slot, provider, type, generated entry and module, resources, reflected uses,
+specializations and the configuration and graph path of each pass.
+
+A failure stops the build before publication, so the active generation remains.
+Each diagnostic names the graph file, configuration, node path and field
+(`invocation.query_slot` or `invocation.query_provider`), and the repair:
+
+| Failure | Message and repair |
+| --- | --- |
+| Unknown slot | Lists the declared slots. Declare the slot or correct the name. |
+| Missing provider | Lists the slot's providers. Choose one of them. |
+| Ambiguous choice | Names the matching providers. Set the slot `default`, or choose one with `invocation.query_provider`. |
+| Dependency cycle | Prints the path, for example `A.p -> B.q -> A`. Remove one `requires` entry. |
+| Profile mismatch | Names the provider's profiles and the package profile it lacks. Bind another provider, or remove the profile. |
+| Non-conforming type | The `static_assert` text, with the generated entry as its source. Implement the interface. |
+| Undeclared resource | Names the resource that the provider's engine calls read. Add it to the provider and slot, or call another query. |
+| Specialization overflow | The `luslc` budget error. Increase `budgets.specializations` or reduce the provider's template uses. |
+
+Limits of this profile:
+
+- `TriangleQueries` takes no excluded triangles. Callback queries that exclude
+  triangles, such as a visibility test that skips its own surface, use the
+  engine triangle loop under any `Custom` traversal, including a provider.
+- `Custom` traversal validation reports a hit at or beyond the interval's far
+  end as a traversal failure. `TraceComputeBvh` accepts a hit exactly at the far
+  end, so a provider that wraps it can fail where the `ComputeBvh` strategy does
+  not. Shorten the interval or clamp the distance in the provider.
+- The resource vocabulary is closed (`Triangles`, `BvhNodes`), and the
+  reflected-use check recognizes calls to the engine queries only.
+- At most 8 slots per manifest and 8 providers per slot. `Component` slots bind
+  through `requires` only; their providers reach each other through the
+  `QUERY_SLOT_<id>` macros.
+- No runtime package format changes: a provider pass cooks as `Custom`
+  traversal, so runtimes that load custom traversal packages load these.
+- A merged kernel compiles every configuration's traversal at each query call
+  site, and each provider adds its entry to the merged custom traversal. A
+  package that binds several providers beside built-in strategies can exceed
+  the 2 MiB artifact limit on SPIR-V while the Metal kernel cooks. The fixture
+  below, with four configurations and three query sites, reaches 3.0 MB merged
+  and about 264 KB per program. Set `"kernel_linking": "PerProgram"`, as it
+  does (see [Link one kernel per ray program](#link-one-kernel-per-ray-program)).
+
+The `ludus_render_graph_ray_tests` query provider test cooks the
+[query provider fixture](../../tests/sdk_consumer/rg2/query_providers/main.lurender.json)
+with the slot default (`Loop`), an explicit option choice (`Bvh`), and the
+`TriangleLoop` and `ComputeBvh` strategies as controls over the same callbacks.
+Each provider's image must equal its control's byte for byte, with surface
+hits, secondary hits and both visibility outcomes present.
+`scripts/python/test_render_graph_query_slots.py` covers declarations,
+resolution failures and, with compilers, artifact identity and generation
+preservation. The installed SDK consumer cooks both choices through the
+installed helper. Results by backend are in the
+[GPU coverage ledger](gpu-coverage-ledger.md).
+
 ### Qualify dedicated ray stages
 
 The Metal triangle pipeline uses three visible function records for generation,

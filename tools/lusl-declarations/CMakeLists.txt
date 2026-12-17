@@ -17,6 +17,7 @@ set(lusl_declaration_templates
     "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/ray_shader.luslh.in"
     "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_shader.luslh.in"
     "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_payload.luslh.in"
+    "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_triangle_queries.luslh.in"
     "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/renderer_reference_bindings.luslh.in"
     "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/renderer_reference_optical_bindings.luslh.in")
 find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)

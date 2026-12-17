@@ -79,11 +79,11 @@ public:
     {
         mItems.append(item);
     }
-    int count() const override
+    [[nodiscard]] int count() const override
     {
         return static_cast<int>(mItems.size());
     }
-    QLayoutItem* itemAt(int index) const override
+    [[nodiscard]] QLayoutItem* itemAt(int index) const override
     {
         return mItems.value(index, nullptr);
     }
@@ -91,28 +91,28 @@ public:
     {
         return index >= 0 && index < mItems.size() ? mItems.takeAt(index) : nullptr;
     }
-    Qt::Orientations expandingDirections() const override
+    [[nodiscard]] Qt::Orientations expandingDirections() const override
     {
         return {};
     }
-    bool hasHeightForWidth() const override
+    [[nodiscard]] bool hasHeightForWidth() const override
     {
         return true;
     }
-    int heightForWidth(int width) const override
+    [[nodiscard]] int heightForWidth(int width) const override
     {
         return arrange(QRect(0, 0, width, 0), true);
     }
     void setGeometry(const QRect& rect) override
     {
         QLayout::setGeometry(rect);
-        arrange(rect, false);
+        static_cast<void>(arrange(rect, false));
     }
-    QSize sizeHint() const override
+    [[nodiscard]] QSize sizeHint() const override
     {
         return minimumSize();
     }
-    QSize minimumSize() const override
+    [[nodiscard]] QSize minimumSize() const override
     {
         QSize size;
         for (const QLayoutItem* item : mItems)
@@ -125,7 +125,7 @@ public:
 
 private:
     /// Place every item, or only measure when isTestOnly, and return the height used.
-    int arrange(const QRect& rect, bool isTestOnly) const
+    [[nodiscard]] int arrange(const QRect& rect, bool isTestOnly) const
     {
         const QMargins margins = contentsMargins();
         const QRect inner = rect.adjusted(margins.left(), margins.top(), -margins.right(), -margins.bottom());
@@ -160,11 +160,11 @@ class PartTabs final : public QTabWidget
 {
 public:
     using QTabWidget::QTabWidget;
-    QSize sizeHint() const override
+    [[nodiscard]] QSize sizeHint() const override
     {
         return QSize(QTabWidget::sizeHint().width(), fitCurrentPage(-1));
     }
-    int heightForWidth(int width) const override
+    [[nodiscard]] int heightForWidth(int width) const override
     {
         return fitCurrentPage(width);
     }
@@ -235,7 +235,7 @@ QJsonArray ReadRows(const QTableWidget& table, const QStringList& fields)
 
 QString GetPairedInput(const QJsonObject& node, const QJsonObject& resource)
 {
-    const QString target = resource.value(QStringLiteral("target")).toString();
+    QString target = resource.value(QStringLiteral("target")).toString();
     for (const QJsonValueConstRef input : node.value(QStringLiteral("inputs")).toArray())
     {
         if (input.toObject().value(QStringLiteral("id")).toString() == target &&
@@ -325,6 +325,7 @@ QString ValidatePorts(const QJsonArray& ports, const QString& direction)
     return {};
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): field, node kind and table name of one cell
 QStringList GetCellChoices(const QString& field, const QString& kind, const QString& table)
 {
     if (field == QStringLiteral("type"))
@@ -393,12 +394,14 @@ QString GetNextShaderStage(const QTableWidget& table, const QString& kind)
     return stages.value(0);
 }
 
+// NOLINTBEGIN(bugprone-easily-swappable-parameters): a cell's field name, authored value and node kind
 void AddCell(QTableWidget& inoutTable,
              int32 row,
              int32 column,
              const QString& field,
              const QString& value,
              const QString& kind)
+// NOLINTEND(bugprone-easily-swappable-parameters)
 {
     if (field == QStringLiteral("access"))
     {
@@ -1195,13 +1198,14 @@ void RenderGraphPipelineEditor::addProperties(QFormLayout& outForm, const QStrin
         traversal->addItem(QStringLiteral("Compute BVH"), QStringLiteral("ComputeBvh"));
         traversal->addItem(QStringLiteral("Native ray query"), QStringLiteral("NativeQuery"));
         traversal->addItem(QStringLiteral("Custom traversal"), QStringLiteral("Custom"));
+        traversal->addItem(QStringLiteral("Query provider"), QStringLiteral("Provider"));
         const QString selection = mNode.value(name).toObject().value(QStringLiteral("traversal")).toString();
         traversal->setCurrentIndex(traversal->findData(selection));
         traversal->setToolTip(QStringLiteral(
             "Compute invocation uses native hardware BVH queries, the engine triangle loop, the renderer's BVH in "
-            "ordinary compute (Compute BVH, for larger scenes without ray hardware), or your traversal source. "
-            "Automatic on an explicit Compute invocation uses the triangle loop. Legacy graphs retain their prior "
-            "default. Hardware RT invocation owns its traversal."));
+            "ordinary compute (Compute BVH, for larger scenes without ray hardware), your traversal source, or a "
+            "provider of a query slot in the build manifest. Automatic on an explicit Compute invocation uses the "
+            "triangle loop. Legacy graphs retain their prior default. Hardware RT invocation owns its traversal."));
         QLineEdit* source = new QLineEdit(invocation.value(QStringLiteral("traversal_source")).toString(), this);
         source->setObjectName(QStringLiteral("renderGraphTraversalSource"));
         source->setProperty("renderGraphField", QStringLiteral("invocation.traversal_source"));
@@ -1209,53 +1213,90 @@ void RenderGraphPipelineEditor::addProperties(QFormLayout& outForm, const QStrin
         source->setToolTip(QStringLiteral("Defines Hit TraceWorld(float3 originWorld, float3 directionWorld, "
                                           "float nearDistanceWorld, float farDistanceWorld, bool isVisibility). "
                                           "The same source handles closest and visibility queries."));
+        QLineEdit* slot = new QLineEdit(invocation.value(QStringLiteral("query_slot")).toString(), this);
+        slot->setObjectName(QStringLiteral("renderGraphQuerySlot"));
+        slot->setProperty("renderGraphField", QStringLiteral("invocation.query_slot"));
+        slot->setPlaceholderText(QStringLiteral("Query slot ID from the build manifest"));
+        slot->setToolTip(QStringLiteral("A SceneTraversal slot in the build manifest's query_slots. The build binds "
+                                        "one of its providers and generates the LUSL entry for this pass."));
+        QLineEdit* provider = new QLineEdit(invocation.value(QStringLiteral("query_provider")).toString(), this);
+        provider->setObjectName(QStringLiteral("renderGraphQueryProvider"));
+        provider->setProperty("renderGraphField", QStringLiteral("invocation.query_provider"));
+        provider->setPlaceholderText(QStringLiteral("Slot default"));
+        provider->setToolTip(QStringLiteral("A provider ID of the slot. Leave empty for the slot's default, or its "
+                                            "only provider. Expose this field as a public option to choose per use."));
         traversal->setEnabled(execution->currentData().toString() == QStringLiteral("Compute"));
         source->setEnabled(traversal->isEnabled() == true && selection == QStringLiteral("Custom"));
-        connect(execution, &QComboBox::currentIndexChanged, this, [this, execution, traversal, source]() {
-            QJsonObject candidate = mNode.value(QStringLiteral("invocation")).toObject();
-            const bool isCompute = execution->currentData().toString() == QStringLiteral("Compute");
-            candidate.insert(QStringLiteral("type"), execution->currentData().toString());
-            if (isCompute == false)
-            {
-                candidate.remove(QStringLiteral("traversal"));
-                candidate.remove(QStringLiteral("traversal_source"));
-            }
-            else
-            {
-                candidate.insert(QStringLiteral("traversal"), QStringLiteral("TriangleLoop"));
-            }
-            const QSignalBlocker blocker(traversal);
-            traversal->setCurrentIndex(
-                traversal->findData(isCompute == true ? QStringLiteral("TriangleLoop") : QString()));
-            traversal->setEnabled(isCompute);
-            source->setEnabled(false);
-            mNode.insert(QStringLiteral("invocation"), candidate);
-            publishEdit();
-        });
-        connect(traversal, &QComboBox::currentIndexChanged, this, [this, traversal, source](int32 index) {
-            QJsonObject invocation = mNode.value(QStringLiteral("invocation")).toObject();
-            const QString strategy = traversal->itemData(index).toString();
-            if (strategy.isEmpty() == true)
-            {
-                invocation.remove(QStringLiteral("traversal"));
-            }
-            else
-            {
-                invocation.insert(QStringLiteral("traversal"), strategy);
-            }
-            const bool isCustom = strategy == QStringLiteral("Custom");
-            source->setEnabled(isCustom);
-            if (isCustom == true)
-            {
-                invocation.insert(QStringLiteral("traversal_source"), source->text().trimmed());
-            }
-            else
-            {
-                invocation.remove(QStringLiteral("traversal_source"));
-            }
-            mNode.insert(QStringLiteral("invocation"), invocation);
-            publishEdit();
-        });
+        slot->setEnabled(traversal->isEnabled() == true && selection == QStringLiteral("Provider"));
+        provider->setEnabled(slot->isEnabled());
+        connect(execution,
+                &QComboBox::currentIndexChanged,
+                this,
+                [this, execution, traversal, source, slot, provider]() {
+                    QJsonObject candidate = mNode.value(QStringLiteral("invocation")).toObject();
+                    const bool isCompute = execution->currentData().toString() == QStringLiteral("Compute");
+                    candidate.insert(QStringLiteral("type"), execution->currentData().toString());
+                    candidate.remove(QStringLiteral("traversal_source"));
+                    candidate.remove(QStringLiteral("query_slot"));
+                    candidate.remove(QStringLiteral("query_provider"));
+                    if (isCompute == false)
+                    {
+                        candidate.remove(QStringLiteral("traversal"));
+                    }
+                    else
+                    {
+                        candidate.insert(QStringLiteral("traversal"), QStringLiteral("TriangleLoop"));
+                    }
+                    const QSignalBlocker blocker(traversal);
+                    traversal->setCurrentIndex(
+                        traversal->findData(isCompute == true ? QStringLiteral("TriangleLoop") : QString()));
+                    traversal->setEnabled(isCompute);
+                    source->setEnabled(false);
+                    slot->setEnabled(false);
+                    provider->setEnabled(false);
+                    mNode.insert(QStringLiteral("invocation"), candidate);
+                    publishEdit();
+                });
+        connect(traversal,
+                &QComboBox::currentIndexChanged,
+                this,
+                [this, traversal, source, slot, provider](int32 index) {
+                    QJsonObject invocation = mNode.value(QStringLiteral("invocation")).toObject();
+                    const QString strategy = traversal->itemData(index).toString();
+                    if (strategy.isEmpty() == true)
+                    {
+                        invocation.remove(QStringLiteral("traversal"));
+                    }
+                    else
+                    {
+                        invocation.insert(QStringLiteral("traversal"), strategy);
+                    }
+                    const bool isCustom = strategy == QStringLiteral("Custom");
+                    source->setEnabled(isCustom);
+                    if (isCustom == true)
+                    {
+                        invocation.insert(QStringLiteral("traversal_source"), source->text().trimmed());
+                    }
+                    else
+                    {
+                        invocation.remove(QStringLiteral("traversal_source"));
+                    }
+                    const bool isProvider = strategy == QStringLiteral("Provider");
+                    slot->setEnabled(isProvider);
+                    provider->setEnabled(isProvider);
+                    invocation.remove(QStringLiteral("query_slot"));
+                    invocation.remove(QStringLiteral("query_provider"));
+                    if (isProvider == true)
+                    {
+                        invocation.insert(QStringLiteral("query_slot"), slot->text().trimmed());
+                        if (provider->text().trimmed().isEmpty() == false)
+                        {
+                            invocation.insert(QStringLiteral("query_provider"), provider->text().trimmed());
+                        }
+                    }
+                    mNode.insert(QStringLiteral("invocation"), invocation);
+                    publishEdit();
+                });
         outForm.addRow(QStringLiteral("Ray traversal"), traversal);
         connect(source, &QLineEdit::editingFinished, this, [this, source]() {
             if (source->isEnabled() == false)
@@ -1268,6 +1309,36 @@ void RenderGraphPipelineEditor::addProperties(QFormLayout& outForm, const QStrin
             publishEdit();
         });
         outForm.addRow(QStringLiteral("Traversal source"), source);
+        connect(slot, &QLineEdit::editingFinished, this, [this, slot]() {
+            if (slot->isEnabled() == false)
+            {
+                return;
+            }
+            QJsonObject candidate = mNode.value(QStringLiteral("invocation")).toObject();
+            candidate.insert(QStringLiteral("query_slot"), slot->text().trimmed());
+            mNode.insert(QStringLiteral("invocation"), candidate);
+            publishEdit();
+        });
+        outForm.addRow(QStringLiteral("Query slot"), slot);
+        connect(provider, &QLineEdit::editingFinished, this, [this, provider]() {
+            if (provider->isEnabled() == false)
+            {
+                return;
+            }
+            QJsonObject candidate = mNode.value(QStringLiteral("invocation")).toObject();
+            const QString choice = provider->text().trimmed();
+            if (choice.isEmpty() == true)
+            {
+                candidate.remove(QStringLiteral("query_provider"));
+            }
+            else
+            {
+                candidate.insert(QStringLiteral("query_provider"), choice);
+            }
+            mNode.insert(QStringLiteral("invocation"), candidate);
+            publishEdit();
+        });
+        outForm.addRow(QStringLiteral("Query provider"), provider);
     }
     const bool isDraw = name == QStringLiteral("invocation") &&
                         mNode.value(QStringLiteral("kind")) == QStringLiteral("GraphicsPipeline");
@@ -1285,7 +1356,8 @@ void RenderGraphPipelineEditor::addProperties(QFormLayout& outForm, const QStrin
         }
         if (name == QStringLiteral("invocation") && UsesRayLaunch(mNode) == true &&
             (key == QStringLiteral("type") || key == QStringLiteral("traversal") ||
-             key == QStringLiteral("traversal_source") || key == QStringLiteral("storage_texture")))
+             key == QStringLiteral("traversal_source") || key == QStringLiteral("query_slot") ||
+             key == QStringLiteral("query_provider") || key == QStringLiteral("storage_texture")))
         {
             continue;
         }
@@ -1579,8 +1651,12 @@ void RenderGraphPipelineEditor::addSceneComputeStateProperties(QFormLayout& outF
         advanced->setChecked(authored.isUndefined() == false);
         foundation::int32 index = authored.isUndefined() == true ? 0 : -1;
         for (foundation::int32 candidate = 0; candidate < supported.size(); ++candidate)
+        {
             if (supported.at(candidate) == authored)
+            {
                 index = candidate;
+            }
+        }
         groupSize->setCurrentIndex(index);
         warning->setVisible(index < 0);
         warning->setText(QStringLiteral("Authored group size %1 is unsupported and the build rejects it. "
@@ -1590,7 +1666,9 @@ void RenderGraphPipelineEditor::addSceneComputeStateProperties(QFormLayout& outF
     showState();
     connect(groupSize, &QComboBox::currentIndexChanged, this, [this, supported, showState](foundation::int32 index) {
         if (index < 0 || index >= supported.size())
+        {
             return;
+        }
         QJsonObject state = mNode.value(QStringLiteral("state")).toObject();
         state.insert(QStringLiteral("group_size"), supported.at(index));
         mNode.insert(QStringLiteral("state"), state);
@@ -1600,9 +1678,13 @@ void RenderGraphPipelineEditor::addSceneComputeStateProperties(QFormLayout& outF
     connect(advanced, &QGroupBox::toggled, this, [this, defaultGroupSize, showState](bool isChecked) {
         QJsonObject state = mNode.value(QStringLiteral("state")).toObject();
         if (isChecked == true)
+        {
             state.insert(QStringLiteral("group_size"), defaultGroupSize);
+        }
         else
+        {
             state.remove(QStringLiteral("group_size"));
+        }
         mNode.insert(QStringLiteral("state"), state);
         showState();
         publishEdit();
