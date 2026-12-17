@@ -1,0 +1,278 @@
+# Rendering research and authoring in the Ludus Editor
+
+**Proposed Editor workflows** · [Design and implementation issues](https://github.com/The-Ludus-Project/Ludus/issues/3693)
+
+A geometry author adds a sphere. A transport researcher wants to rerun an
+unchanged tracer on it. A technical artist wants to know why its reflection
+vanished. All three should be able to select the same object, follow the
+same graph connection and inspect the implementation that produced the
+displayed frame.
+
+This page defines that collaboration. **Today** links to delivered controls.
+**Proposed** describes the additions to qualify, including the Algorithm
+Library and Experiment Editor. The [composition design](rendering-algorithms.md)
+owns resolution and [scene queries](shared-scene-shader-contract.md#mixed-geometry-queries-proposed-v2)
+own mixed intersections. A persona describes a task. People can move between
+tasks without changing projects, permissions or editing modes.
+
+## Start with a control
+
+**Today.** Save a World and choose a graph configuration and output. Use
+[Open Source and Shader API](../development/render-graph-authoring.md#edit-shader-sources-inside-ludus)
+to inspect the selected program. [Validate or build the draft](../development/render-graph-authoring.md#validate-build-and-cook-a-draft)
+without replacing the saved sources. Save and preview the intended version
+before [comparing graph outputs](../development/editor-workspace.md#compare-several-render-graphs).
+Keep the baseline, camera and original result.
+
+**Proposed.** Open a second configuration for a single change. From a graph
+node, inspect what it consumes, what implementation is bound and which other
+configurations share it. From an object, inspect its participation in each
+role. From a saved result, return to the exact configuration and source
+revision or read the frozen evidence if the source is unavailable.
+
+Use two small projects for acceptance. In the mixed room a mesh mirror faces
+an analytic sphere and a moving bounded signed distance field (SDF). A
+separate optical bench has a source, a screen, a detector and an ordinary
+mesh blocker. Keep these fixtures separate so that a change in the transport
+model cannot be mistaken for an acceleration speedup.
+
+## Workflows by contributor
+
+### Visibility and scene optimization
+
+**Today.** Select a compute pass and use
+[Invocation → Ray traversal](../development/render-graph-authoring.md#reuse-ray-callbacks-in-compute-pipelines)
+to compare TriangleLoop and ComputeBvh. Record [CPU and GPU profiling](../development/editor-workspace.md#recording-cpu-and-gpu-profiling).
+
+**Proposed.** Replace only the camera candidate selection in the preparation
+subgraph. Color the viewport by retained candidates or traversal visits.
+Pick a discrepant pixel to see the rejected instance, bounds, view and
+decision. Move the blocker behind the camera. Its primary work can disappear
+while its shadow remains. Hand the integrator owner the full-scan comparison,
+false negatives, peak memory and total frame cost including build and refit.
+
+### Geometry
+
+**Today.** [Add an aperture slit](../development/editor-workspace.md#apertures)
+and change its opening. This produces finite mesh geometry. The current
+custom traversal still requires a World triangle.
+
+**Proposed.** Register a bounded field or an analytic primitive, declare
+bounds and implement intersection, occlusion and reconstruction. Add the
+object to the World and inspect its normal, hit distance and source identity
+from a selected sample. Check two transformed instances and force a failed
+march. A failure must remain visible. Publish the provider with a supported
+role list. A field without sharp features can still block light.
+
+### Light transport
+
+**Today.** Open a [compute ray graph](../development/render-graph-authoring.md#use-the-compute-ray-tracing-template),
+edit its shading program and [capture ray paths](../development/render-graph-authoring.md#capture-ray-paths-for-inspection)
+for a pixel.
+
+**Proposed.** Bind the same path estimator to ray-only and hybrid primary
+visibility. Select a sample and bounce, inspect emission, throughput, next-event
+estimation, continuation probability, weighting and termination, then jump
+to the responsible call. Vary one sampling strategy and explain any changed
+weight. Keep direct and indirect contributions in the same estimator.
+Deliver the estimator with a reproducible path and raw linear comparison.
+
+### Wave optics
+
+**Today.** Use the [RGB and Wave modes](../development/render-graph-authoring.md#switch-between-rgb-and-wave-rendering)
+on the finite slit. [Wave power](../development/editor-workspace.md#measure-wave-power-around-a-pec-screen)
+is a separate CPU conducting-screen diagnostic with its own assumptions.
+
+**Proposed.** On the bench, swap only the optical connection. Inspect the
+straight path, admitted boundaries and both legs of a diffracted path.
+Plot real and imaginary field, phase and relative power along the same
+detector row. Move the mesh blocker into one leg and inspect the rejected
+term. Give the sensor researcher the complex field, wavelength, boundary
+condition, phase convention and coherence groups before display conversion.
+
+### Materials
+
+**Today.** [Assign a project BRDF](../development/editor-workspace.md#assign-and-edit-a-project-brdf)
+to one of two boards. Keep the inherited material on the other. The raster
+preview can approximate an authored response.
+
+**Proposed.** Open a scattering implementation from the selected slot.
+Inspect its parameters, evaluation, sampling and matching density together.
+Compare a grazing direction and a uniform illumination test with the control.
+Check reciprocity only where the model claims it. Label approximations and
+missing optical responses per consumer. Hand off the parameter schema,
+supported lobes and numerical checks with the material.
+
+### Sampling and estimation
+
+**Today.** Compare light, BSDF and combined outputs in the
+[MIS template](../development/render-graph-authoring.md#compare-light-and-bsdf-sampling-with-mis).
+Inspect the [slice proposal](../development/render-graph-authoring.md#sample-a-directional-luminaire-with-slice-sampling)
+for a directional panel.
+
+**Proposed.** Select the proposal role, outcome and probability measure.
+Bind a compatible mapping and inspect a seed, roots, branch probabilities,
+Jacobian and replayed density. Distinguish a null draw from solver failure.
+A missing wedge mapping should identify that operation alone. Return the
+proposal and its evaluator together with support, bias, variance and cost
+against a full-support baseline. Preserve interference within each sampled
+connection on the optical bench.
+
+### Sensors and measurement
+
+**Today.** [Capture a graph output](../development/editor-workspace.md#capture-the-render-graph)
+or [export solver fields](../development/editor-workspace.md#export-fields-from-a-wave-solver)
+where supported.
+
+**Proposed.** Place a virtual planar detector, choose axes, window in metres,
+resolution, footprint and response. Move the inspection camera without
+moving the detector. Compare a point measurement with area integration
+under a uniform field, then halve the pixel spacing at fixed extent. Report
+the measured quantity, units, normalization, coordinate frame and sample
+positions. Refuse to combine relative power with camera radiance without
+a defined response and conversion.
+
+### Reconstruction
+
+**Today.** Compare a raw accumulated output with a supported
+[Denoise route](../development/render-graph-authoring.md#denoise-ray-output-with-oidn)
+or exercise a [spatial upscale](../development/render-graph-authoring.md#upscaling-presets).
+
+**Proposed.** Lock one source buffer and compare reconstructions of those
+same samples. Inspect input, result and residual at a shared pixel, with
+resolution and conversion order visible. For a temporal provider require
+its declared history inputs and test a cut and a resize. Keep the raw
+baseline immutable. Deliver quality and cost with the processing chain.
+A filtered image cannot establish transport parity.
+
+### Rendering engineer and technical director
+
+**Today.** [Compose subgraphs](../development/render-graph-authoring.md#create-a-subgraph-without-leaving-the-editor)
+and inspect the [Execution Plan and Resources](../development/render-graph-authoring.md#inspect-the-execution-plan-on-the-canvas).
+
+**Proposed.** Bind providers for each supported target configuration.
+Follow a logical role through nested calls to a prepared provider. Inspect
+coverage, duplicate ownership, budget, resource lifetime and why a pass
+ran or was skipped. Remove an occlusion provider and verify that the
+diagnostic names the affected object. Repair the binding and cook the
+selected configuration. Hand the applied plan and limits to the SDK consumer.
+
+### Technical artist
+
+**Today.** Use [World Lists → Materials](../development/editor-workspace.md#browse-a-worlds-material-resources)
+to find shared assignments and [World features](../development/render-graph-authoring.md#world-features)
+to understand a preview limitation.
+
+**Proposed.** Select the sphere in the viewport and follow its primary,
+shadow and reflection participation. Distinguish an intentionally excluded
+object, an approximation, a culled primary and an unsupported role. Preview
+the scope of a shared material change. Choose a compatible published route
+or explicitly change participation, undo, save and reopen. Send the engineer
+the object identity and failing role without having to read shader code.
+
+### Rendering scientist and benchmark owner
+
+**Today.** In Capture images add graph outputs, choose a baseline, freeze
+the World and camera, and [reopen the comparison](../development/editor-workspace.md#reopen-a-saved-graph-comparison)
+from its saved manifest.
+
+**Proposed.** Save a [repeatable experiment](#experiment-editor) that varies
+one choice while locking the others. Inspect individual runs behind a
+summary, including failures. Reproduce one row from a clean installed
+project and give the author the recipe, raw observations and verdict.
+
+## Algorithm Library
+
+The proposed Library is a searchable view of the project package and
+installed SDK. Start at a selected graph slot or browse by operation.
+Offer compatible choices first. Keep rejected choices discoverable with
+the missing interface, role, resource or target requirement and the shortest
+dependency path to it.
+
+1. **Inspect.** Show package, stable implementation ID, source revision,
+   consumers, declared capabilities, result measure, stage, target limits,
+   fixture and evidence. Distinguish declared support, successful compilation
+   and measured qualification for the selected backend.
+2. **Create or bind.** Reference an existing implementation or create a
+   project-owned draft from an example. Keep installed sources read-only.
+   Show affected callers before editing a shared definition. A new adapter
+   fills the missing operation. Incomplete implementations remain drafts.
+3. **Validate.** Use the same compiler and finite provider inventory as the
+   CLI. Follow a diagnostic to the slot, program and source line. Reject
+   ambiguous bindings, unsupported effects and wrong measures. Preserve the
+   draft and the last drawable generation.
+4. **Share.** Save, cook and consciously select the new revision in another
+   configuration. Verify the same binding after reopening and from an
+   installed SDK. Publication here means a reusable project asset. It
+   requires no remote registry and never rewrites other projects.
+
+Graph operations share one document history across canvas, Properties and
+Code. Every graph action has a canvas path with Properties hidden. Keep
+rejection and repair in the initiating surface, including modal Details.
+Cancel a destructive repair without altering the draft. A confirmed repair
+is one undoable edit. Use the existing [Editor ownership and publication
+rules](editor-architecture.md#asynchronous-work-and-publication).
+
+## Inspection and recovery
+
+Extend the existing inspectors. Preserve the selected World instance,
+nested graph caller, role, implementation and sample when navigating
+between tools. Show which of the following a value describes.
+
+| Evidence | Owner and identity | Example recovery |
+| --- | --- | --- |
+| Draft validation | Document revision, root configuration and target | Jump to the missing binding. Mark a result stale after further editing. |
+| Drawing plan | Accepted generation, view, role and source identity | Show the provider that drew the current frame while a replacement is pending. |
+| Attempted replacement | Candidate generation and failure path | Explain why activation failed. Repair and retry without clearing the previous view. |
+| Captured sample | Frozen generation, pass, pixel or detector cell, sample and event | Replay the recorded selection. Label unavailable or truncated data. Never navigate silently to unrelated current code. |
+
+Detailed recording is opt-in and bounded. Report capacity and captured count.
+Selecting a debug output can keep an otherwise unused pass alive. Identify
+that change and exclude instrumentation from baseline timings. A passive
+inspector must not alter accumulation or sampling order.
+
+## Experiment Editor
+
+Extend the [capture workflow](render-graph-frame-capture.md) with a reusable
+recipe. Keep the editable recipe separate from each immutable result. A
+saved comparison remains readable without a build or the original GPU.
+
+| Recipe | Frozen result |
+| --- | --- |
+| World, camera or detector, frame or motion sequence | Resolved asset revisions, transforms, sensor frame, extent and units |
+| Baseline and candidates by graph, configuration and output | Cooked identities, active providers, profile, device, driver and tool versions |
+| Explicit finite values to vary and fixed controls | Actual values, seeds, sample counts, warm-up, time and memory by row |
+| Comparison space, metric, tolerance and repetition policy | Raw artifacts, summary, differences and complete, failed, skipped or cancelled status |
+
+Example first run. Freeze the mixed room. Compare a full scan and the
+candidate selector at three saved camera poses using identical per-pose
+sample addresses. Show six rows before launching. Inspect the first
+incorrect primitive and compare end-to-end time only for equivalent results.
+For stochastic estimator trials use independent repeats and report uncertainty.
+For the optical bench, vary slit width at fixed wavelength and inspect the
+same physical detector coordinate across resolutions.
+
+Validate work and storage bounds before dispatch. Reject incompatible
+units or sample footprints unless an explicit conversion exists. Never
+silently replace a baseline. Run through isolated capture producers.
+Cancelling stops new rows and retains completed artifacts and outstanding
+statuses. An edited World cannot change a running trial. Rerunning a row
+creates a new result linked to its inputs. Mark changed inputs and
+unavailable devices explicitly. Preserve older comparison manifests.
+
+## First end-to-end review
+
+| Exercise | Evidence to keep |
+| --- | --- |
+| Bind two triangle traversals from the Library, break one binding and repair it on the canvas. | Full IDs, dependency path, undo and redo, saved source, retained frame on failure and matching installed selection. |
+| Move the field behind the camera, delete it, then insert it again. | Primary work drops while the shadow remains. Empty work clears defined outputs. Reinsertion restores coverage without compiling a new shader. |
+| Replace a material on one board, inspect a path and compare reconstructed and raw views. | Caller scope, probability and lobe at the selected event, unchanged raw buffer and explicit approximation labels. |
+| Swap optical connections and orbit the inspection camera. | Stable detector samples, visible blocker attribution, documented coherence and a rejected incompatible unit conversion. |
+| Cancel a sweep, reopen its evidence, change one input and rerun a row. | Complete and incomplete rows remain distinct. The previous result stays readable and the changed revision is visible. |
+
+Run each delivered route with the shared controls, keyboard navigation
+and Properties hidden for graph edits. Test controller and host input-method
+behavior where applicable. Qualify the actual interactive World viewport for
+navigation and live replacement. Use saved captures for numerical comparisons.
+Follow the [delivery and evidence contract](rendering-algorithms.md#delivery-and-evidence)
+for paired reference implementations and hardware coverage.
