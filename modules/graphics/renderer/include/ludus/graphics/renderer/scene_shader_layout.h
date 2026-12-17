@@ -24,9 +24,11 @@
 // docs/development/render-graph-authoring.md, "Explain failed pixels". Reasons below
 // LUDUS_SCENE_FAILURE_AUTHORED_FIRST are the scene interface's; authored shaders may report their own in
 // [LUDUS_SCENE_FAILURE_AUTHORED_FIRST, LUDUS_SCENE_FAILURE_REASON_COUNT).
-#define LUDUS_SCENE_FAILURE_UNSPECIFIED 0       // A shader set queries.HasFailed without a reason.
-#define LUDUS_SCENE_FAILURE_INVALID_RADIANCE 1  // A sample returned non-finite or negative radiance.
-#define LUDUS_SCENE_FAILURE_INTERFACE_VERSION 2 // The package was compiled for another scene interface or kernel.
+#define LUDUS_SCENE_FAILURE_UNSPECIFIED 0      // A shader set queries.HasFailed without a reason.
+#define LUDUS_SCENE_FAILURE_INVALID_RADIANCE 1 // A sample returned non-finite or negative radiance.
+// The package was compiled for another scene interface or kernel, or a triangle-only (v1) query or adapter met a
+// non-triangle primitive or query view.
+#define LUDUS_SCENE_FAILURE_INTERFACE_VERSION 2
 #define LUDUS_SCENE_FAILURE_SURFACE_BUDGET 3    // More surface queries than scene_interface.surface_queries.
 #define LUDUS_SCENE_FAILURE_VISIBILITY_BUDGET 4 // More visibility queries than scene_interface.visibility_queries.
 #define LUDUS_SCENE_FAILURE_LINE_BUDGET 5       // More line queries than scene_interface.line_queries.
@@ -39,5 +41,10 @@
 #define LUDUS_SCENE_FAILURE_STORED_RECORD 12    // Per-pixel data an earlier pass did not write for this pixel or frame.
 #define LUDUS_SCENE_FAILURE_SCENE_DATA 13       // An invalid triangle, surface or material from a scene lookup.
 #define LUDUS_SCENE_FAILURE_INVALID_WEIGHT 14   // A non-finite or negative sampling weight, probability or PDF.
+// Reasons 15 to 30 belong to the layouts that include this header (metropolis_layout.h, photon_layout.h,
+// geometry_sampling_layout.h, wave_scene_layout.h, renderer_gpu_preview_layout.h).
+// A scene query v2 hit record or interaction from another scene generation, with an unknown representation or
+// codec, or with a malformed payload (scene_query.slang).
+#define LUDUS_SCENE_FAILURE_HIT_RECORD 31
 #define LUDUS_SCENE_FAILURE_AUTHORED_FIRST 32
 #define LUDUS_SCENE_FAILURE_REASON_COUNT 64

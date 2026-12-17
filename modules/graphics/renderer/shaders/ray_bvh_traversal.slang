@@ -98,11 +98,33 @@ bool IntersectBvhTriangle(uint triangle,
     outBarycentric = float2(second, third);
     return true;
 }
+/// How TraceBvhInTieOrder chooses between two accepted hits at exactly the same distance.
+interface IBvhTieOrder
+{
+    /// True when candidate, a packed triangle index, comes before chosen, a packed triangle index or
+    /// LUDUS_GPU_PREVIEW_INVALID_TRIANGLE before any hit was accepted.
+    bool IsBefore(uint candidate, uint chosen);
+};
+/// The oracle's order: the lowest packed triangle wins.
+struct BvhPackedTieOrder : IBvhTieOrder
+{
+    bool IsBefore(uint candidate, uint chosen)
+    {
+        return candidate < chosen;
+    }
+};
 /// Trace the ray interval [MinimumDistanceWorld, MaximumDistanceWorld] through the packed BVH.
 /// Return the nearest accepted hit, preferring the lowest triangle at equal distances, or the
 /// first accepted hit for visibility. A miss keeps the invalid-triangle sentinel. A stack
 /// overflow sets HasExceededStack; callers must then ignore Triangle and report failure.
 BvhHit TraceBvh(BvhRay ray, bool isVisibility, uint2 excludedTriangles = uint2(LUDUS_GPU_PREVIEW_INVALID_TRIANGLE))
+{
+    BvhPackedTieOrder order;
+    return TraceBvhInTieOrder(ray, isVisibility, excludedTriangles, order);
+}
+/// TraceBvh with the order that breaks exact distance ties; the order is specialized at compile time, so TraceBvh
+/// keeps its code.
+BvhHit TraceBvhInTieOrder<Order : IBvhTieOrder>(BvhRay ray, bool isVisibility, uint2 excludedTriangles, Order order)
 {
     BvhHit result;
     result.Triangle = LUDUS_GPU_PREVIEW_INVALID_TRIANGLE;
@@ -144,7 +166,7 @@ BvhHit TraceBvh(BvhRay ray, bool isVisibility, uint2 excludedTriangles = uint2(L
             float distanceWorld;
             float2 barycentric;
             if (IntersectBvhTriangle(triangle, ray, closestWorld, distanceWorld, barycentric) == false ||
-                (distanceWorld == closestWorld && triangle >= chosen))
+                (distanceWorld == closestWorld && order.IsBefore(triangle, chosen) == false))
                 continue;
             if (IsBvhCandidateAccepted(triangle, barycentric) == false)
                 continue;

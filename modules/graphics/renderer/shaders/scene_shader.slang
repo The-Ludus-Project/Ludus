@@ -16,8 +16,11 @@
 // separate discrete source choice from incident-light proposals and solid-angle PDFs.
 // No integrator, MIS weighting or bounce decision is performed in this module.
 #include "scene_data.h"
+#include "scene_query_layout.h"
 #include "scene_shader_layout.h"
 static const uint SCENE_INTERFACE_VERSION = LUDUS_SCENE_SHADER_INTERFACE_VERSION;
+/// SceneContext.Representations bit of the renderer's triangle meshes (scene_query_layout.h).
+static const uint SCENE_REPRESENTATION_TRIANGLES = LUDUS_SCENE_REPRESENTATION_TRIANGLES;
 static const uint SCENE_INVALID_INDEX = LUDUS_GPU_PREVIEW_INVALID_TRIANGLE;
 /// Outcome of TraceClosest, TestVisibility, FindVisibleLineIntervals and TraceAndShade. Scoped Slang enums
 /// keep a plain number or another enumeration from standing in for a result; values are 32-bit and stable.
@@ -100,6 +103,9 @@ struct SceneContext
 {
     uint Version;
     uint2 Generation;
+    /// Representations the pass's query view admits, a mask of SCENE_REPRESENTATION_* bits (scene_query_layout.h).
+    /// Triangle-only (interface v1) queries fail with LUDUS_SCENE_FAILURE_INTERFACE_VERSION when another bit is set.
+    uint Representations;
 };
 /// Renderer-initialized invocation state; forward the same value through all callbacks.
 /// Query budgets and automatic sampling advance together; do not reset or copy this state.
@@ -700,6 +706,12 @@ bool IsSceneRayValid(Ray ray)
            ray.MaxDistanceWorld >= ray.MinDistanceWorld &&
            abs(dot(ray.DirectionWorld, ray.DirectionWorld) - 1) <= SCENE_UNIT_TOLERANCE;
 }
+/// True when the pass's query view admits only triangles, the domain of the interface v1 queries. A zero mask, as a
+/// value-initialized SceneContext carries, admits triangles only.
+bool IsSceneViewTriangleOnly(SceneContext scene)
+{
+    return (scene.Representations & ~SCENE_REPRESENTATION_TRIANGLES) == 0;
+}
 static bool AreSceneTriangleExclusionsValid(in uint2 excludedTriangles)
 {
     return all((excludedTriangles < uint2(Counts.x)) | (excludedTriangles == uint2(SCENE_INVALID_INDEX)));
@@ -716,7 +728,7 @@ SceneQuery TraceClosestExcludingTriangles(in SceneContext scene,
     outHit = (SurfaceHit)0;
     if (queries.HasFailed == true)
         return SceneQuery::Failure;
-    if (scene.Version != SCENE_INTERFACE_VERSION)
+    if (scene.Version != SCENE_INTERFACE_VERSION || IsSceneViewTriangleOnly(scene) == false)
     {
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_INTERFACE_VERSION);
         return SceneQuery::Failure;
@@ -1142,36 +1154,16 @@ LightSample SampleIncidentLight(SceneContext scene, SelectedLight selected, Surf
     result.HasSample = incident.HasSample;
     return result;
 }
-/// Trace visibility from the supplied world-space ray origin in metres to an incident light sample.
-/// The ray starts at originWorld. For a finite light, aim at the sampled endpoint and offset a mesh
-/// endpoint against the sample's direction, toward the position it was sampled from. For an infinite
-/// light, use the sampled direction and the scene's shadow range. Uses the invocation's visibility query
-/// budget. Returns Miss for a clear connection, Surface for an occluder, or Failure with queries.HasFailed latched.
-/// Skip up to two packed triangle indices from GetTriangle. Use SCENE_INVALID_INDEX for an unused slot.
-SceneQuery TestVisibilityExcludingTriangles(in SceneContext scene,
-                                            inout RayQueryContext queries,
-                                            in float3 originWorld,
-                                            in IncidentLightSample light,
-                                            in uint2 excludedTriangles)
+/// Corners of the scene's axis-aligned bounds that bound an infinite light's shadow range.
+static const uint SCENE_BOUNDS_CORNER_COUNT = 8;
+/// Relative margin, unitless, past the farthest bounds corner of an infinite light's shadow range; one more metre
+/// follows it.
+static const float SCENE_SHADOW_RANGE_MARGIN = 1.000001;
+/// The shadow segment from originWorld to a sampled light: toward a finite endpoint, offset against the sample's
+/// direction when a triangle carries it and shortened by one ulp; or, for an infinite light, along its direction past
+/// the scene bounds. Its interval starts at zero. The caller validates it with IsSceneRayValid.
+Ray MakeSceneShadowRay(in float3 originWorld, in IncidentLightSample light)
 {
-    if (queries.HasFailed == true)
-        return SceneQuery::Failure;
-    if (light.HasSample == false)
-    {
-        FailSceneQuery(queries, LUDUS_SCENE_FAILURE_LIGHT_SAMPLE);
-        return SceneQuery::Failure;
-    }
-    if (queries.VisibilityQueries >= queries.MaximumVisibilityQueries)
-    {
-        FailSceneQuery(queries, LUDUS_SCENE_FAILURE_VISIBILITY_BUDGET);
-        return SceneQuery::Failure;
-    }
-    if (AreSceneTriangleExclusionsValid(excludedTriangles) == false)
-    {
-        FailSceneQuery(queries, LUDUS_SCENE_FAILURE_INVALID_ARGUMENT);
-        return SceneQuery::Failure;
-    }
-    queries.VisibilityQueries += 1;
     Ray shadow;
     shadow.OriginWorld = originWorld;
     shadow.MinDistanceWorld = 0;
@@ -1195,15 +1187,53 @@ SceneQuery TestVisibilityExcludingTriangles(in SceneContext scene,
     }
     else
     {
-        for (uint corner = 0; corner < 8; ++corner)
+        for (uint corner = 0; corner < SCENE_BOUNDS_CORNER_COUNT; ++corner)
         {
             float3 cornerWorld = float3((corner & 1) != 0 ? BoundsMaximumWorld.x : BoundsMinimumWorld.x,
                                         (corner & 2) != 0 ? BoundsMaximumWorld.y : BoundsMinimumWorld.y,
                                         (corner & 4) != 0 ? BoundsMaximumWorld.z : BoundsMinimumWorld.z);
             shadow.MaxDistanceWorld = max(shadow.MaxDistanceWorld, length(cornerWorld - shadow.OriginWorld));
         }
-        shadow.MaxDistanceWorld = shadow.MaxDistanceWorld * 1.000001 + 1;
+        shadow.MaxDistanceWorld = shadow.MaxDistanceWorld * SCENE_SHADOW_RANGE_MARGIN + 1;
     }
+    return shadow;
+}
+/// Trace visibility from the supplied world-space ray origin in metres to an incident light sample.
+/// The ray starts at originWorld. For a finite light, aim at the sampled endpoint and offset a mesh
+/// endpoint against the sample's direction, toward the position it was sampled from. For an infinite
+/// light, use the sampled direction and the scene's shadow range. Uses the invocation's visibility query
+/// budget. Returns Miss for a clear connection, Surface for an occluder, or Failure with queries.HasFailed latched.
+/// Skip up to two packed triangle indices from GetTriangle. Use SCENE_INVALID_INDEX for an unused slot.
+SceneQuery TestVisibilityExcludingTriangles(in SceneContext scene,
+                                            inout RayQueryContext queries,
+                                            in float3 originWorld,
+                                            in IncidentLightSample light,
+                                            in uint2 excludedTriangles)
+{
+    if (queries.HasFailed == true)
+        return SceneQuery::Failure;
+    if (IsSceneViewTriangleOnly(scene) == false)
+    {
+        FailSceneQuery(queries, LUDUS_SCENE_FAILURE_INTERFACE_VERSION);
+        return SceneQuery::Failure;
+    }
+    if (light.HasSample == false)
+    {
+        FailSceneQuery(queries, LUDUS_SCENE_FAILURE_LIGHT_SAMPLE);
+        return SceneQuery::Failure;
+    }
+    if (queries.VisibilityQueries >= queries.MaximumVisibilityQueries)
+    {
+        FailSceneQuery(queries, LUDUS_SCENE_FAILURE_VISIBILITY_BUDGET);
+        return SceneQuery::Failure;
+    }
+    if (AreSceneTriangleExclusionsValid(excludedTriangles) == false)
+    {
+        FailSceneQuery(queries, LUDUS_SCENE_FAILURE_INVALID_ARGUMENT);
+        return SceneQuery::Failure;
+    }
+    queries.VisibilityQueries += 1;
+    Ray shadow = MakeSceneShadowRay(originWorld, light);
     if (IsSceneRayValid(shadow) == false)
     {
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_INVALID_RAY);
@@ -1303,7 +1333,7 @@ SceneQuery FindVisibleLineIntervals(SceneContext scene,
     ClearLineVisibility(outVisibility);
     if (queries.HasFailed == true)
         return SceneQuery::Failure;
-    if (scene.Version != SCENE_INTERFACE_VERSION)
+    if (scene.Version != SCENE_INTERFACE_VERSION || IsSceneViewTriangleOnly(scene) == false)
     {
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_INTERFACE_VERSION);
         return SceneQuery::Failure;
@@ -2375,6 +2405,8 @@ float4 SampleMaterialTexture(SceneContext scene, SurfaceHit hit, float2 texcoord
 #include "stochastic_reuse.slang"
 // Per-pixel primary hit records that later scene compute passes reload.
 #include "primary_hit_record.slang"
+// Scene query interface v2: primitive references, interactions and hit records over a query view.
+#include "scene_query.slang"
 // Chords of emissive triangles for line sampling.
 #include "emitter_chord.slang"
 // The spectral camera of the spectral templates and the wave-tracing template's spectral profile.

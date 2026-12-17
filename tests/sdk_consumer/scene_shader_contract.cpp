@@ -1,9 +1,11 @@
 #include "rg2_line_visibility_loop.h"
 #include "rg2_salesin_jarosz_lines.h"
 #include "rg2_scene_compute.h"
+#include "rg2_scene_query_v2.h"
 #include "rg2_scene_ray.h"
 
 #include <ludus/graphics/renderer/render_graph_activation.hpp>
+#include <ludus/graphics/renderer/scene_query_layout.h>
 #include <ludus/graphics/renderer/scene_shader.hpp>
 
 namespace renderer = ludus::graphics::renderer;
@@ -21,6 +23,12 @@ int main()
     // triangle loop, so the package needs no native ray profile.
     const renderer::RenderGraphPrograms pointLine =
         ludus::render_graph_packages::rg2_salesin_jarosz_lines::MakePrograms({}, {});
+    // Scene query interface v2 (scene_query.slang) through the installed helper: a buffer-only compute pass.
+    const renderer::RenderGraphPrograms sceneQuery =
+        ludus::render_graph_packages::rg2_scene_query_v2::MakePrograms({}, {});
+    const bool isSceneQueryValid = sceneQuery.HasSceneShaderInterface == true &&
+                                   sceneQuery.HasPersistentRayBuffers == true &&
+                                   sceneQuery.RayCompute.Artifact.Stage == ludus::graphics::rhi::ShaderStage::Compute;
     const renderer::RenderGraphPlan pointLinePlan = ludus::render_graph_packages::rg2_salesin_jarosz_lines::MakePlan();
     constexpr ludus::foundation::usize POINT_LINE_PASS_COUNT = 4;
     const bool isPointLineValid =
@@ -29,6 +37,9 @@ int main()
         pointLinePlan.Passes.GetSize() == POINT_LINE_PASS_COUNT && renderer::UsesRayTracing(pointLinePlan) == true &&
         renderer::RequiresHardwareRayTracing(pointLinePlan) == false;
     static_assert(renderer::SCENE_LINE_INTERVAL_CAPACITY == LUDUS_SCENE_LINE_INTERVAL_CAPACITY);
+    // The installed v2 hit record layout: three uint4 words.
+    constexpr ludus::foundation::uint32 HIT_RECORD_WORD_BYTES = 16;
+    static_assert(LUDUS_SCENE_HIT_RECORD_BYTES == LUDUS_SCENE_HIT_RECORD_WORDS * HIT_RECORD_WORD_BYTES);
     static_assert(renderer::SCENE_LINE_INTERVAL_MERGE_TOLERANCE > 0 &&
                   renderer::SCENE_LINE_INTERVAL_MERGE_TOLERANCE < 1);
     return programs.HasSceneShaderInterface == true && lines.HasSceneShaderInterface == true &&
@@ -37,7 +48,7 @@ int main()
                    programs.RayCompute.Artifact.Stage == ludus::graphics::rhi::ShaderStage::Compute &&
                    compute.HasSceneShaderInterface == true && compute.HasPersistentRayBuffers == true &&
                    compute.RayCompute.Artifact.Stage == ludus::graphics::rhi::ShaderStage::Compute &&
-                   isPointLineValid == true
+                   isPointLineValid == true && isSceneQueryValid == true
                ? 0
                : 1;
 }

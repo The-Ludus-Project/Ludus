@@ -564,8 +564,11 @@ void TraceNativeQuery(float3 originWorld,
     defined(LUDUS_SCENE_RAY_INTERFACE)
 #    include "ray_triangle_loop.slang"
 #endif
-#ifdef LUDUS_GRAPH_COMPUTE_BVH_TRAVERSAL
+// Scene interface kernels walk the packed BVH for scene query v2 (scene_query.slang) whatever their strategy.
+#if defined(LUDUS_GRAPH_COMPUTE_BVH_TRAVERSAL) || defined(LUDUS_SCENE_RAY_INTERFACE)
 #    include "ray_bvh_traversal.slang"
+// scene_query.slang serves v2 queries only where the packed BVH traversal is compiled in.
+#    define LUDUS_SCENE_QUERY_BVH_PROVIDER 1
 // Graph passes accept BVH candidates with the same fixed-mip masked coverage as the other strategies.
 bool IsBvhCandidateAccepted(uint triangle, float2 barycentric)
 {
@@ -581,6 +584,8 @@ bool IsBvhCandidateAccepted(uint triangle, float2 barycentric)
 #    endif
     return isAccepted;
 }
+#endif
+#ifdef LUDUS_GRAPH_COMPUTE_BVH_TRAVERSAL
 /// Trace the renderer's packed BVH in ordinary compute. A miss retains farDistanceWorld and the
 /// invalid-triangle sentinel; a traversal stack overflow reports the failed-triangle sentinel.
 Hit TraceComputeBvh(float3 originWorld,

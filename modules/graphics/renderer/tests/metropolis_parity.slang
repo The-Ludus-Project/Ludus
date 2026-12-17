@@ -30,6 +30,7 @@ float3 EvaluateGraphRay(uint pixel)
     SceneContext scene;
     scene.Version = SCENE_INTERFACE_VERSION;
     scene.Generation = uint2(1, 0);
+    scene.Representations = SCENE_REPRESENTATION_TRIANGLES;
     RayLaunch launch = (RayLaunch)0;
     launch.PositionPixel = uint2(pixel, 0);
     launch.ExtentPixel = uint2(LUDUS_MH_PARITY_INVOCATIONS, 1);
