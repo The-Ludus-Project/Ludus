@@ -128,7 +128,7 @@ PlayRuleActivity SummarizePlayTrace(const QJsonObject& trace)
         const bool isAdmitted = door >= 0 && door < applied.size() && count > applied.at(door).toInteger();
         if (door >= 0 && door < applied.size())
         {
-            applied.replace(door, count);
+            applied.replace(door, static_cast<qint64>(count));
         }
         if (event.at(DECISION_REQUEST).toInteger() == 0)
         {
