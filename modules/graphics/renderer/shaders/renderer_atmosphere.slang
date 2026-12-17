@@ -238,6 +238,8 @@ float3 EvaluateNightSky(in float3 directionWorld, float angularFootprint)
 }
 
 // The background ray continues to the ground or the top of the shell; the material resolve redraws covered pixels.
+// The layer's pieces (IntegrateCloudLayerPiece) are composed back to front, each with the air in front of its entry,
+// so a far deck beyond a dip below the base sits behind the piece the ray reaches first.
 float3 ComposeSkyCloudLayer(in float3 directionWorld, in float3 clearRadiance)
 {
     float height = atmosphereView.RadialUpWorld.w;
@@ -247,36 +249,42 @@ float3 ComposeSkyCloudLayer(in float3 directionWorld, in float3 clearRadiance)
     float solarZenithCosine = atmosphereView.DirectionToSunWorld.w;
     bool hitsGround = zenithCosine < ComputeHorizonCosine(height);
     float boundary = hitsGround ? GetDistanceToGround(height, zenithCosine) : GetDistanceToTop(height, zenithCosine);
-    CloudLayerSegment cloud = IntegrateCloudLayer(atmosphereTransmittance,
-                                                  atmosphereSky,
-                                                  UnpackCloudLayer(atmosphereView.CloudLayer),
-                                                  directionWorld,
-                                                  upWorld,
-                                                  sunWorld,
-                                                  atmosphereView.SolarIlluminance.xyz,
-                                                  height,
-                                                  zenithCosine,
-                                                  solarZenithCosine,
-                                                  boundary * CLOUD_LAYER_METRES_PER_KILOMETRE);
-    if (cloud.ExitMetres <= cloud.EntryMetres)
+    float3 radiance = clearRadiance;
+    [loop] for (uint order = 0; order < CLOUD_LAYER_PIECES; ++order)
     {
-        return clearRadiance;
+        CloudLayerSegment cloud = IntegrateCloudLayerPiece(atmosphereTransmittance,
+                                                           atmosphereSky,
+                                                           UnpackCloudLayer(atmosphereView.CloudLayer),
+                                                           directionWorld,
+                                                           upWorld,
+                                                           sunWorld,
+                                                           atmosphereView.SolarIlluminance.xyz,
+                                                           height,
+                                                           zenithCosine,
+                                                           solarZenithCosine,
+                                                           boundary * CLOUD_LAYER_METRES_PER_KILOMETRE,
+                                                           CLOUD_LAYER_PIECES - 1 - order);
+        if (cloud.ExitMetres <= cloud.EntryMetres)
+        {
+            continue;
+        }
+        AtmosphereSegment air =
+            IntegrateShadedAtmosphere(atmosphereTransmittance,
+                                      atmosphereMultiple,
+                                      height,
+                                      zenithCosine,
+                                      solarZenithCosine,
+                                      clamp(dot(directionWorld, sunWorld), -1, 1),
+                                      cloud.EntryMetres / CLOUD_LAYER_METRES_PER_KILOMETRE,
+                                      CLOUD_LAYER_AIR_STEPS,
+                                      atmosphereView.Lighting.x > 0,
+                                      PrepareAtmosphereCloudShade(UnpackCloudLayer(atmosphereView.CloudLayer),
+                                                                  atmosphereTransmittance,
+                                                                  sunWorld));
+        radiance =
+            ComposeCloudLayer(cloud, air.Radiance * atmosphereView.SolarIlluminance.xyz, air.Transmittance, radiance);
     }
-    AtmosphereSegment air = IntegrateShadedAtmosphere(
-        atmosphereTransmittance,
-        atmosphereMultiple,
-        height,
-        zenithCosine,
-        solarZenithCosine,
-        clamp(dot(directionWorld, sunWorld), -1, 1),
-        cloud.EntryMetres / CLOUD_LAYER_METRES_PER_KILOMETRE,
-        CLOUD_LAYER_AIR_STEPS,
-        atmosphereView.Lighting.x > 0,
-        PrepareAtmosphereCloudShade(UnpackCloudLayer(atmosphereView.CloudLayer), atmosphereTransmittance, sunWorld));
-    return ComposeCloudLayer(cloud,
-                             air.Radiance * atmosphereView.SolarIlluminance.xyz,
-                             air.Transmittance,
-                             clearRadiance);
+    return radiance;
 }
 
 [shader("fragment")] float4 AtmosphereDisplayMain(in DeferredVarying input) : SV_Target0

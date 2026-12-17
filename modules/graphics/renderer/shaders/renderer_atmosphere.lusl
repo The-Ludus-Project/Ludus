@@ -114,6 +114,7 @@ extern slang "renderer_cloud_layer.slang"
 {
     static const uint32 CLOUD_LAYER_AIR_STEPS;
     static const float32 CLOUD_LAYER_METRES_PER_KILOMETRE;
+    static const uint32 CLOUD_LAYER_PIECES;
 
     struct CloudLayerParameters;
 
@@ -141,6 +142,18 @@ extern slang "renderer_cloud_layer.slang"
                                           in float32 zenithCosine,
                                           in float32 solarZenithCosine,
                                           in float32 maximumMetres);
+    CloudLayerSegment IntegrateCloudLayerPiece(in Texture2D<float32x4> transmittanceTable,
+                                               in Texture2D<float32x4> skyTable,
+                                               in CloudLayerParameters cloud,
+                                               in float32x3 directionWorld,
+                                               in float32x3 upWorld,
+                                               in float32x3 sunWorld,
+                                               in float32x3 solarIlluminance,
+                                               in float32 height,
+                                               in float32 zenithCosine,
+                                               in float32 solarZenithCosine,
+                                               in float32 maximumMetres,
+                                               in uint32 pieceIndex);
     float32x3 ComposeCloudLayer(in CloudLayerSegment cloud,
                                 in float32x3 airRadiance,
                                 in float32x3 airTransmittance,
@@ -419,6 +432,8 @@ float32x3 EvaluateNightSky(in float32x3 directionWorld, in float32 angularFootpr
 }
 
 // The background ray continues to the ground or the top of the shell; the material resolve redraws covered pixels.
+// The layer's pieces (IntegrateCloudLayerPiece) are composed back to front, each with the air in front of its entry,
+// so a far deck beyond a dip below the base sits behind the piece the ray reaches first.
 float32x3 ComposeSkyCloudLayer(in float32x3 directionWorld, in float32x3 clearRadiance)
 {
     float32 height = atmosphereView.RadialUpWorld.w;
@@ -429,38 +444,44 @@ float32x3 ComposeSkyCloudLayer(in float32x3 directionWorld, in float32x3 clearRa
     bool isGroundHit = zenithCosine < ComputeHorizonCosine(height);
     float32 boundary =
         isGroundHit == true ? GetDistanceToGround(height, zenithCosine) : GetDistanceToTop(height, zenithCosine);
-    CloudLayerSegment cloud = IntegrateCloudLayer(atmosphereTransmittance,
-                                                  atmosphereSky,
-                                                  UnpackCloudLayer(atmosphereView.CloudLayer),
-                                                  directionWorld,
-                                                  upWorld,
-                                                  sunWorld,
-                                                  atmosphereView.SolarIlluminance.xyz,
-                                                  height,
-                                                  zenithCosine,
-                                                  solarZenithCosine,
-                                                  boundary * CLOUD_LAYER_METRES_PER_KILOMETRE);
-    if (cloud.ExitMetres <= cloud.EntryMetres)
+    float32x3 radiance = clearRadiance;
+    [loop] for (uint32 order = 0; order < CLOUD_LAYER_PIECES; ++order)
     {
-        return clearRadiance;
+        CloudLayerSegment cloud = IntegrateCloudLayerPiece(atmosphereTransmittance,
+                                                           atmosphereSky,
+                                                           UnpackCloudLayer(atmosphereView.CloudLayer),
+                                                           directionWorld,
+                                                           upWorld,
+                                                           sunWorld,
+                                                           atmosphereView.SolarIlluminance.xyz,
+                                                           height,
+                                                           zenithCosine,
+                                                           solarZenithCosine,
+                                                           boundary * CLOUD_LAYER_METRES_PER_KILOMETRE,
+                                                           CLOUD_LAYER_PIECES - 1 - order);
+        if (cloud.ExitMetres <= cloud.EntryMetres)
+        {
+            continue;
+        }
+        AtmosphereCloudShade shade = PrepareAtmosphereCloudShade(UnpackCloudLayer(atmosphereView.CloudLayer),
+                                                                 atmosphereTransmittance,
+                                                                 sunWorld);
+        AtmosphereSegment air = IntegrateShadedAtmosphere(atmosphereTransmittance,
+                                                          atmosphereMultiple,
+                                                          height,
+                                                          zenithCosine,
+                                                          solarZenithCosine,
+                                                          clamp(dot(directionWorld, sunWorld), -1.0, 1.0),
+                                                          cloud.EntryMetres / CLOUD_LAYER_METRES_PER_KILOMETRE,
+                                                          CLOUD_LAYER_AIR_STEPS,
+                                                          atmosphereView.Lighting.x > 0.0,
+                                                          shade);
+        radiance = ComposeCloudLayer(cloud,
+                                     air.Radiance * atmosphereView.SolarIlluminance.xyz,
+                                     air.Transmittance,
+                                     radiance);
     }
-    AtmosphereCloudShade shade = PrepareAtmosphereCloudShade(UnpackCloudLayer(atmosphereView.CloudLayer),
-                                                             atmosphereTransmittance,
-                                                             sunWorld);
-    AtmosphereSegment air = IntegrateShadedAtmosphere(atmosphereTransmittance,
-                                                      atmosphereMultiple,
-                                                      height,
-                                                      zenithCosine,
-                                                      solarZenithCosine,
-                                                      clamp(dot(directionWorld, sunWorld), -1.0, 1.0),
-                                                      cloud.EntryMetres / CLOUD_LAYER_METRES_PER_KILOMETRE,
-                                                      CLOUD_LAYER_AIR_STEPS,
-                                                      atmosphereView.Lighting.x > 0.0,
-                                                      shade);
-    return ComposeCloudLayer(cloud,
-                             air.Radiance * atmosphereView.SolarIlluminance.xyz,
-                             air.Transmittance,
-                             clearRadiance);
+    return radiance;
 }
 
 // The voxel cloud in front of the sky composed so far, which includes the cloud layer. Like the layer, the ray continues
