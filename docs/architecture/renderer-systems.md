@@ -7178,9 +7178,11 @@ the [renderer test](../../modules/graphics/renderer/tests/reference_compute_test
 capture 16×16-pixel matched scenes with both implementations:
 
 - **Different segment lengths and RGB coefficients.** Orthographic center rays
-  see an emitter through two disjoint boxes, one and a quarter metre thick, with
-  `σ_a = (0.5, 1, 2)`. Each pixel's emission matches `L_e exp(-σ_a d)` within a
-  relative 1e-4 plus 1e-7.
+  see an emitter through 1 m or 0.25 m of absorber with `σ_a = (0.5, 1, 2)`.
+  Each pixel's emission matches `L_e exp(-σ_a d)` within a relative 1e-4 plus
+  1e-7. The extended fixture also checks a ray through 0.25 m of absorber,
+  0.5 m of vacuum and another 0.75 m of absorber. It must match the solid
+  1 m control even when the farther box comes first in the triangle list.
 - **Vacuum.** Zero absorption, and no medium at all, both reproduce the
   unattenuated emitter bit for bit on both implementations.
 - **Camera inside the medium.** Orthographic origins inside a box match
