@@ -2559,6 +2559,9 @@ PreviewViewport::PreviewViewport(RenderPreview* preview,
     objectTool->setObjectName(QStringLiteral("viewportObjectTool"));
     objectTool->setProperty("visualRole", QStringLiteral("ghost"));
     objectTool->setAccessibleName(QStringLiteral("Object interaction tool"));
+    // Like the size choice, recompute the width whenever the font or style changes: on Windows the default
+    // first-show size came out 2 pixels narrower than "Move (W)" needs.
+    objectTool->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     objectTool->addItems({QStringLiteral("Select (Q)"),
                           QStringLiteral("Move (W)"),
                           QStringLiteral("Rotate (E)"),
