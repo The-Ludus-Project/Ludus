@@ -4,10 +4,13 @@
 #include "internal/editor_icons.h"
 #include "internal/inspector_section.h"
 #include "internal/theme_colour.h"
+#include "internal/theme_fonts.h"
 
+#include <ludus/foundation/base/assert.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 
 #include <QAbstractScrollArea>
+#include <QAction>
 #include <QApplication>
 #include <QClipboard>
 #include <QColorDialog>
@@ -18,6 +21,7 @@
 #include <QHBoxLayout>
 #include <QLineEdit>
 #include <QLocale>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QScrollBar>
@@ -63,6 +67,18 @@ constexpr int32 ELIDED_KEPT_CHARACTERS = 3;
 /// plus one is never shortened there, so a World's name stays whole beside "… ›".
 constexpr int32 BREADCRUMB_KEPT_CHARACTERS = 4;
 constexpr int32 AXIS_WIDTH = design::SPACING_MEDIUM;
+/// A scrub label that shows its letter: the letter's room and a little air around it.
+constexpr int32 LETTER_HANDLE_WIDTH = AXIS_WIDTH + design::SPACING_EXTRA_SMALL;
+/// A compact scrub label: a strip beside its field, wide enough to grab, that draws only the axis bar.
+constexpr int32 COMPACT_HANDLE_WIDTH = design::SPACING_SMALL;
+/// Width of the axis colour bar a tinted scrub label draws.
+constexpr int32 AXIS_BAR_WIDTH = 2;
+/// Gap between a letter and its field, and between a grid's field columns.
+constexpr int32 GRID_CELL_SPACING = design::SPACING_EXTRA_SMALL;
+/// Gap between a transform grid's rows, as between inspector form rows.
+constexpr int32 GRID_ROW_SPACING = design::SPACING_SMALL;
+/// A transform grid has X, Y and Z columns.
+constexpr qsizetype GRID_AXIS_COUNT = 3;
 /// Significant digits a compact vector row shows from one up, and decimals it shows below one.
 constexpr int32 COMPACT_SIGNIFICANT_DIGITS = 4;
 constexpr int32 COMPACT_FRACTION_DECIMALS = 3;
@@ -931,7 +947,7 @@ ScrubLabel::ScrubLabel(const QString& text, QLineEdit& inoutField, const ScrubSe
     : QLabel(text, parentOrNull), mField(inoutField), mSettings(settings)
 {
     setCursor(Qt::SizeHorCursor);
-    setFixedWidth(AXIS_WIDTH + design::SPACING_EXTRA_SMALL);
+    setFixedWidth(LETTER_HANDLE_WIDTH);
     setAlignment(Qt::AlignCenter);
     setToolTip(QStringLiteral("Drag left or right to change the value. Shift is fine, Control is coarse."));
     setObjectName(QStringLiteral("inspectorScrub:") + text);
@@ -1008,6 +1024,51 @@ void ScrubLabel::mouseReleaseEvent(QMouseEvent* event)
     event->accept();
 }
 
+void ScrubLabel::SetAxisTint(const QColor& tint)
+{
+    mTint = tint;
+    update();
+}
+
+void ScrubLabel::SetIsCompact(bool isCompact)
+{
+    if (mIsCompact == isCompact)
+    {
+        return;
+    }
+    mIsCompact = isCompact;
+    setFixedWidth(isCompact == true ? COMPACT_HANDLE_WIDTH : LETTER_HANDLE_WIDTH);
+    update();
+}
+
+QSize ScrubLabel::sizeHint() const
+{
+    const QSize natural = QLabel::sizeHint();
+    return mIsCompact == true ? QSize(COMPACT_HANDLE_WIDTH, natural.height()) : natural;
+}
+
+QSize ScrubLabel::minimumSizeHint() const
+{
+    const QSize natural = QLabel::minimumSizeHint();
+    return mIsCompact == true ? QSize(COMPACT_HANDLE_WIDTH, natural.height()) : natural;
+}
+
+void ScrubLabel::paintEvent(QPaintEvent* event)
+{
+    if (mTint.isValid() == true)
+    {
+        // A short bar in the axis colour: centred in a compact strip, at the left of a lettered label.
+        QPainter painter(this);
+        const QRect area = rect().adjusted(0, design::SPACING_EXTRA_SMALL, 0, -design::SPACING_EXTRA_SMALL);
+        const int32 left = mIsCompact == true ? (width() - AXIS_BAR_WIDTH) / 2 : 0;
+        painter.fillRect(QRect(left, area.top(), AXIS_BAR_WIDTH, area.height()), mTint);
+    }
+    if (mIsCompact == false)
+    {
+        QLabel::paintEvent(event);
+    }
+}
+
 QWidget* MakeVectorRow(const QVector<VectorComponent>& components,
                        const QString& unit,
                        QWidget* parentOrNull,
@@ -1043,6 +1104,381 @@ QWidget* MakeVectorRow(const QVector<VectorComponent>& components,
         layout->AddWidget(*pair, 1);
     }
     return row;
+}
+
+namespace
+{
+/// The axis colour token for a transform grid column.
+design::ThemeColour GetAxisColour(qsizetype axis)
+{
+    if (axis == 0)
+    {
+        return design::ThemeColour::AxisX;
+    }
+    return axis == 1 ? design::ThemeColour::AxisY : design::ThemeColour::AxisZ;
+}
+} // namespace
+
+TransformGrid::TransformGrid(QWidget* parentOrNull, const std::function<void()>& onEdited)
+    : QWidget(parentOrNull), mOnEdited(onEdited)
+{
+    setObjectName(QStringLiteral("inspectorTransformGrid"));
+    QSizePolicy policy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+    policy.setHeightForWidth(true);
+    setSizePolicy(policy);
+}
+
+void TransformGrid::AddRow(const TransformGridRow& row)
+{
+    LUDUS_ASSERT(row.Components.size() == GRID_AXIS_COUNT);
+    if (mHeaders.isEmpty() == true)
+    {
+        for (const VectorComponent& component : row.Components)
+        {
+            // The column header names the axis in words a screen shows; the strips below carry only its colour.
+            QLabel* header = new QLabel(component.Name, this);
+            header->setObjectName(QStringLiteral("inspectorTransformHeader:") + component.Name);
+            header->setAlignment(Qt::AlignCenter);
+            header->setForegroundRole(QPalette::PlaceholderText);
+            header->setFont(MakeTypeFont(font(), TypeRole::Caption));
+            mHeaders.append(header);
+        }
+    }
+    Row added;
+    added.DefaultTexts = row.DefaultTexts.size() == GRID_AXIS_COUNT ? row.DefaultTexts : QStringList();
+    const QString titleText =
+        row.Unit.isEmpty() == true ? row.Title : QStringLiteral("%1 (%2)").arg(row.Title, row.Unit);
+    InspectorLabel* title = new InspectorLabel(titleText, this);
+    title->setObjectName(QStringLiteral("inspectorTransformTitle:") + row.Title);
+    title->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    added.Name = row.Title;
+    added.TitleOrNull = title;
+    const qsizetype rowIndex = mRows.size();
+    if (added.DefaultTexts.isEmpty() == false)
+    {
+        title->setToolTip(QStringLiteral("%1\nRight-click to reset to %2.")
+                              .arg(titleText, added.DefaultTexts.join(QStringLiteral(", "))));
+        title->setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(title, &QWidget::customContextMenuRequested, this, [this, rowIndex](const QPoint& position) {
+            showTitleMenu(rowIndex, position);
+        });
+    }
+    QLineEdit* previousOrNull = mRows.isEmpty() == true ? nullptr : mRows.last().Fields.last();
+    for (qsizetype axis = 0; axis < row.Components.size(); ++axis)
+    {
+        const VectorComponent& component = row.Components[axis];
+        LUDUS_ASSERT(component.FieldOrNull != nullptr);
+        // The letter stays beside its field (shown while stacked), so "inspectorScrub:X" next to a field still scrubs
+        // that field.
+        QWidget* cell = new QWidget(this);
+        cell->setObjectName(QStringLiteral("inspectorVectorPair:") + component.Name);
+        QHBoxLayout* cellLayout = new QHBoxLayout(cell);
+        cellLayout->setContentsMargins(0, 0, 0, 0);
+        // The strip sits a little apart from its number, as a letter does.
+        cellLayout->setSpacing(GRID_CELL_SPACING);
+        ScrubLabel* handle = new ScrubLabel(component.Name, *component.FieldOrNull, component.Settings, cell);
+        handle->SetAxisTint(GetThemeQColour(GetAxisColour(axis)));
+        handle->SetIsCompact(true);
+        handle->setAccessibleName(QStringLiteral("%1 %2").arg(row.Title, component.Name));
+        handle->setToolTip(QStringLiteral("%1 %2: drag left or right to change the value. Shift is fine, Control is "
+                                          "coarse.")
+                               .arg(row.Title, component.Name));
+        connect(handle, &ScrubLabel::Scrubbed, this, [this]() {
+            if (mOnEdited != nullptr)
+            {
+                mOnEdited();
+            }
+        });
+        component.FieldOrNull->setParent(cell);
+        component.FieldOrNull->setProperty("density", QStringLiteral("compact"));
+        SetNumberFieldMinimumWidth(*component.FieldOrNull);
+        component.FieldOrNull->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        cellLayout->addWidget(handle);
+        cellLayout->addWidget(component.FieldOrNull, 1);
+        if (previousOrNull != nullptr)
+        {
+            // Tab runs across the row, then on to the next row's X.
+            QWidget::setTabOrder(previousOrNull, component.FieldOrNull);
+        }
+        previousOrNull = component.FieldOrNull;
+        added.Cells.append(cell);
+        added.Handles.append(handle);
+        added.Fields.append(component.FieldOrNull);
+    }
+    mRows.append(added);
+    updateGeometry();
+    place();
+}
+
+QString TransformGrid::GetRowTitle(qsizetype row) const
+{
+    return row >= 0 && row < mRows.size() ? mRows[row].Name : QString();
+}
+
+bool TransformGrid::CanResetRow(qsizetype row) const
+{
+    return row >= 0 && row < mRows.size() && mRows[row].DefaultTexts.isEmpty() == false;
+}
+
+void TransformGrid::ResetRow(qsizetype row)
+{
+    if (CanResetRow(row) == false)
+    {
+        return;
+    }
+    const Row& target = mRows[row];
+    bool hasChanged = false;
+    for (qsizetype axis = 0; axis < target.Fields.size(); ++axis)
+    {
+        QLineEdit* field = target.Fields[axis];
+        const QString& text = target.DefaultTexts[axis];
+        if (field->text() != text)
+        {
+            field->setText(text);
+            Q_EMIT field->textEdited(text);
+            hasChanged = true;
+        }
+    }
+    if (hasChanged == true && mOnEdited != nullptr)
+    {
+        mOnEdited();
+    }
+}
+
+void TransformGrid::showTitleMenu(qsizetype row, const QPoint& position)
+{
+    QMenu* menu = new QMenu(this);
+    menu->setObjectName(QStringLiteral("inspectorTransformMenu"));
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    QAction* reset = menu->addAction(QStringLiteral("Reset %1").arg(GetRowTitle(row)));
+    reset->setObjectName(QStringLiteral("inspectorTransformReset"));
+    connect(reset, &QAction::triggered, this, [this, row]() { ResetRow(row); });
+    menu->popup(mRows[row].TitleOrNull->mapToGlobal(position));
+}
+
+int32 TransformGrid::getTitleColumnWidth() const
+{
+    const InspectorLabelColumn* columnOrNull = InspectorLabelColumn::FindOrNull(*this);
+    if (columnOrNull != nullptr)
+    {
+        // In the Properties dock the titles share every form's label column, or move above their rows with them.
+        return columnOrNull->IsStacked() == true ? 0 : columnOrNull->GetLabelWidth();
+    }
+    int32 widest = 0;
+    for (const Row& row : mRows)
+    {
+        widest = std::max(widest, row.TitleOrNull->sizeHint().width());
+    }
+    return widest;
+}
+
+int32 TransformGrid::getFieldMinimumWidth() const
+{
+    // Each field already keeps itself as wide as its number, and never narrower than a short one such as "-0.000"
+    // (SetNumberFieldMinimumWidth).
+    int32 widest = 0;
+    for (const Row& row : mRows)
+    {
+        for (const QLineEdit* field : row.Fields)
+        {
+            widest = std::max({widest, field->minimumWidth(), field->minimumSizeHint().width()});
+        }
+    }
+    return widest;
+}
+
+TransformGridArrangement TransformGrid::ComputeArrangement(int32 width) const
+{
+    const int32 room = width;
+    // A compact cell holds the strip, the gap after it and the field.
+    const int32 cell = COMPACT_HANDLE_WIDTH + GRID_CELL_SPACING + getFieldMinimumWidth();
+    const int32 fields =
+        static_cast<int32>(GRID_AXIS_COUNT) * cell + static_cast<int32>(GRID_AXIS_COUNT - 1) * GRID_CELL_SPACING;
+    const int32 titleColumn = getTitleColumnWidth();
+    if (titleColumn > 0 && titleColumn + design::SPACING_SMALL + fields <= room)
+    {
+        return TransformGridArrangement::Columns;
+    }
+    if (fields <= room)
+    {
+        return TransformGridArrangement::Rows;
+    }
+    return TransformGridArrangement::Stacked;
+}
+
+int32 TransformGrid::arrange(TransformGridArrangement arrangement, int32 width, bool shouldPlace) const
+{
+    if (mRows.isEmpty() == true)
+    {
+        return 0;
+    }
+    const bool isStacked = arrangement == TransformGridArrangement::Stacked;
+    const int32 cellHeight = mRows.first().Cells.first()->sizeHint().height();
+    const int32 titleHeight = mRows.first().TitleOrNull->sizeHint().height();
+    int32 y = 0;
+    int32 fieldsLeft = 0;
+    if (arrangement == TransformGridArrangement::Columns)
+    {
+        fieldsLeft = getTitleColumnWidth() + design::SPACING_SMALL;
+    }
+    const int32 fieldsWidth = std::max(width - fieldsLeft, 0);
+    const int32 columnWidth = std::max((fieldsWidth - static_cast<int32>(GRID_AXIS_COUNT - 1) * GRID_CELL_SPACING) /
+                                           static_cast<int32>(GRID_AXIS_COUNT),
+                                       0);
+    const auto getColumnLeft = [fieldsLeft, columnWidth](qsizetype axis) {
+        return fieldsLeft + static_cast<int32>(axis) * (columnWidth + GRID_CELL_SPACING);
+    };
+    if (isStacked == false)
+    {
+        const int32 headerHeight = mHeaders.first()->sizeHint().height();
+        if (shouldPlace == true)
+        {
+            for (qsizetype axis = 0; axis < mHeaders.size(); ++axis)
+            {
+                // The letter sits over the number, past the strip.
+                mHeaders[axis]->setGeometry(getColumnLeft(axis) + COMPACT_HANDLE_WIDTH + GRID_CELL_SPACING,
+                                            y,
+                                            columnWidth - COMPACT_HANDLE_WIDTH - GRID_CELL_SPACING,
+                                            headerHeight);
+            }
+        }
+        y += headerHeight + GRID_CELL_SPACING;
+    }
+    for (const Row& row : mRows)
+    {
+        if (arrangement == TransformGridArrangement::Columns)
+        {
+            if (shouldPlace == true)
+            {
+                row.TitleOrNull->setGeometry(0, y, getTitleColumnWidth(), cellHeight);
+                for (qsizetype axis = 0; axis < row.Cells.size(); ++axis)
+                {
+                    row.Cells[axis]->setGeometry(getColumnLeft(axis), y, columnWidth, cellHeight);
+                }
+            }
+            y += cellHeight + GRID_ROW_SPACING;
+            continue;
+        }
+        if (shouldPlace == true)
+        {
+            row.TitleOrNull->setGeometry(0, y, width, titleHeight);
+        }
+        y += titleHeight + GRID_CELL_SPACING;
+        for (qsizetype axis = 0; axis < row.Cells.size(); ++axis)
+        {
+            if (shouldPlace == true)
+            {
+                const QRect cell = isStacked == true ? QRect(0, y, width, cellHeight)
+                                                     : QRect(getColumnLeft(axis), y, columnWidth, cellHeight);
+                row.Cells[axis]->setGeometry(cell);
+            }
+            if (isStacked == true)
+            {
+                y += cellHeight + GRID_CELL_SPACING;
+            }
+        }
+        y += isStacked == true ? GRID_ROW_SPACING - GRID_CELL_SPACING : cellHeight + GRID_ROW_SPACING;
+    }
+    return y - GRID_ROW_SPACING;
+}
+
+void TransformGrid::place()
+{
+    if (mIsPlacing == true || mRows.isEmpty() == true)
+    {
+        return;
+    }
+    mIsPlacing = true;
+    const TransformGridArrangement arrangement = ComputeArrangement(width());
+    mArrangement = arrangement;
+    const bool isStacked = arrangement == TransformGridArrangement::Stacked;
+    const QPalette::ColorRole titleRole =
+        arrangement == TransformGridArrangement::Columns ? QPalette::WindowText : QPalette::PlaceholderText;
+    for (QLabel* header : mHeaders)
+    {
+        if (header->isHidden() != isStacked)
+        {
+            header->setVisible(isStacked == false);
+        }
+    }
+    for (const Row& row : mRows)
+    {
+        if (row.TitleOrNull->foregroundRole() != titleRole)
+        {
+            row.TitleOrNull->setForegroundRole(titleRole);
+        }
+        for (ScrubLabel* handle : row.Handles)
+        {
+            handle->SetIsCompact(isStacked == false);
+        }
+    }
+    static_cast<void>(arrange(arrangement, width(), true));
+    // The form can give the grid the height of its size hint, which is the Columns height, even where the grid is
+    // narrower and shows titles above their rows or stacks each field. Holding the height the current width needs as
+    // the minimum keeps every row, Scale included, inside the grid.
+    const int32 neededHeight = arrange(arrangement, width(), false);
+    if (minimumHeight() != neededHeight)
+    {
+        setMinimumHeight(neededHeight);
+    }
+    if (InspectorLabelColumn::FindOrNull(*this) != nullptr)
+    {
+        mFollowedLabelWidth = getTitleColumnWidth();
+    }
+    mIsPlacing = false;
+}
+
+void TransformGrid::FollowLabelColumn()
+{
+    if (getTitleColumnWidth() == mFollowedLabelWidth)
+    {
+        return;
+    }
+    updateGeometry();
+    place();
+}
+
+QSize TransformGrid::sizeHint() const
+{
+    const int32 cell = COMPACT_HANDLE_WIDTH + GRID_CELL_SPACING + getFieldMinimumWidth();
+    const int32 fields =
+        static_cast<int32>(GRID_AXIS_COUNT) * cell + static_cast<int32>(GRID_AXIS_COUNT - 1) * GRID_CELL_SPACING;
+    const int32 width = getTitleColumnWidth() + design::SPACING_SMALL + fields;
+    return QSize(width, arrange(ComputeArrangement(width), width, false));
+}
+
+QSize TransformGrid::minimumSizeHint() const
+{
+    // Stacked, the grid is as narrow as one lettered field.
+    const int32 width = LETTER_HANDLE_WIDTH + GRID_CELL_SPACING + getFieldMinimumWidth();
+    return QSize(width, arrange(TransformGridArrangement::Stacked, width, false));
+}
+
+bool TransformGrid::hasHeightForWidth() const
+{
+    return true;
+}
+
+int TransformGrid::heightForWidth(int width) const
+{
+    return arrange(ComputeArrangement(width), width, false);
+}
+
+bool TransformGrid::event(QEvent* event)
+{
+    if (event->type() == QEvent::LayoutRequest)
+    {
+        // A field grew or shrank with its number: the form measures the grid again and the rows are placed anew.
+        updateGeometry();
+        place();
+    }
+    return QWidget::event(event);
+}
+
+void TransformGrid::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    place();
 }
 
 // The sRGB transfer is FoundationMath's exact IEC 61966-2-1 piecewise curve (DecodeSrgb/EncodeSrgb), so the result
@@ -1188,6 +1624,8 @@ IdentifierRow::IdentifierRow(const QString& identifier, QWidget* parentOrNull)
     mText->SetIsFlexibleWidth(true);
     mText->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     mText->setToolTip(identifier);
+    // Read-only: the secondary text colour, as MarkReadOnlyValue draws values, sets it apart from editable fields.
+    mText->setForegroundRole(QPalette::PlaceholderText);
     mCopy->setObjectName(QStringLiteral("inspectorIdentifierCopy"));
     // An icon rather than the word "Copy", so the identifier keeps the row's width; the text stays for accessibility
     // and shows beside the icon as "Copied" for a moment after a copy.
