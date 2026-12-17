@@ -9029,13 +9029,24 @@ TEST_CASE("A bounded absorbing medium attenuates camera rays by Beer-Lambert tra
     const QuadItem emitter = MakeMediumEmitter();
     BuildMediumScene(devices, &emitter, 1);
     const math::Vector3 absorption{.5F, 1, 2};
-    // Two disjoint boxes form one medium: unit thickness at negative x and a quarter at positive x. Their face
-    // diagonals pass through pixel centres, which the crossing tie rule must count once.
+    // Thanks to Jakub Kolesik, "Advances & Volumetric Media in Enshrouded's Dynamic Global Illumination",
+    // GPC 2026, slides 88 and 129–143 (https://graphicsprogrammingconference.com/archive/2026/). Check occupied
+    // length deterministically here. The upper right rays must match the solid left slab despite the vacuum gap.
     constexpr float32 THICK_WORLD = 1;
     constexpr float32 THIN_WORLD = .25F;
+    constexpr float32 GAP_WORLD = .5F;
+    constexpr float32 OUTER_X_WORLD = .75F;
+    constexpr float32 INNER_X_WORLD = .05F;
+    constexpr float32 HALF_HEIGHT_WORLD = .5F;
     Array<math::Vector3> corners;
-    AppendMediumBox({-.75F, -.5F, -.5F}, {-.05F, .5F, .5F}, corners);
-    AppendMediumBox({.05F, -.5F, 0}, {.75F, .5F, THIN_WORLD}, corners);
+    AppendMediumBox({-OUTER_X_WORLD, -HALF_HEIGHT_WORLD, -THICK_WORLD / 2},
+                    {-INNER_X_WORLD, HALF_HEIGHT_WORLD, THICK_WORLD / 2},
+                    corners);
+    // Submit the far piece first so the test also exercises crossings out of ray order.
+    AppendMediumBox({INNER_X_WORLD, 0, THIN_WORLD + GAP_WORLD},
+                    {OUTER_X_WORLD, HALF_HEIGHT_WORLD, THICK_WORLD + GAP_WORLD},
+                    corners);
+    AppendMediumBox({INNER_X_WORLD, -HALF_HEIGHT_WORLD, 0}, {OUTER_X_WORLD, HALF_HEIGHT_WORLD, THIN_WORLD}, corners);
     const rr::ReferenceMediumDescription medium = MakeMedium(corners, absorption);
     rr::ReferenceCaptureDescription capture = MakeMediumCapture();
     capture.MediumOrNull = &medium;
@@ -9051,15 +9062,12 @@ TEST_CASE("A bounded absorbing medium attenuates camera rays by Beer-Lambert tra
         for (usize pixel = 0; pixel < pixels->GetSize(); ++pixel)
         {
             const math::Vector2 center = GetMediumPixelCenter(pixel);
-            const bool isInsideFootprintY = math::Abs(center.Y) < .5F;
+            const float32 absoluteXWorld = math::Abs(center.X);
             float64 inside = 0;
-            if (isInsideFootprintY == true && center.X > -.75F && center.X < -.05F)
+            if (absoluteXWorld > INNER_X_WORLD && absoluteXWorld < OUTER_X_WORLD &&
+                math::Abs(center.Y) < HALF_HEIGHT_WORLD)
             {
-                inside = Widen(THICK_WORLD);
-            }
-            else if (isInsideFootprintY == true && center.X > .05F && center.X < .75F)
-            {
-                inside = Widen(THIN_WORLD);
+                inside = Widen(center.X > 0 && center.Y < 0 ? THIN_WORLD : THICK_WORLD);
             }
             CAPTURE(pixel, center.X, center.Y, inside);
             const rr::ReferencePixel& value = (*pixels)[pixel];
