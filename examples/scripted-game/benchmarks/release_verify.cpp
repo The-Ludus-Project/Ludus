@@ -20,6 +20,7 @@
 #include "contract.h"
 #include "door_input.h"
 #include "door_replay.h"
+#include "door_trace.h"
 #include "package.h"
 
 namespace
@@ -342,6 +343,50 @@ bool IsSingleDoorCheckpointRestored(const game::GameApiTable& table, const game:
            restored.States[1].Interactions == 0;
 }
 
+/// @brief Delivers a captured trace's frames to a fresh game and records every completed door invocation.
+///
+/// The decided door is the one the frame's HeldActions select; its counts and the request come from the checkpoint.
+bool ReplayCapturedTrace(const game::GameApiTable& table,
+                         const game::CreateInfo& info,
+                         const door::TraceFrames& frames,
+                         door::TraceReplay& outReplay) noexcept
+{
+    GameReplay replay(table, info);
+    Published before;
+    if (BeginGameReplay(&replay) == false || ReadPublished(replay, before) == false)
+    {
+        return false;
+    }
+    for (usize frame = 0; frame < frames.Count; ++frame)
+    {
+        game::RenderParams output;
+        Published after;
+        if (UpdateGame(replay, frames.HeldActions[frame], output) == false || ReadPublished(replay, after) == false)
+        {
+            return false;
+        }
+        if (after.Tick != before.Tick)
+        {
+            const usize door = project::GetInteractionDoor(frames.HeldActions[frame]);
+            const door::TraceDecision decision
+            {
+                .Tick = after.Tick,
+                .Door = door,
+                .Interactions = after.States[door].Interactions,
+                .Applied = after.Applied[door],
+                .RequestOperation = after.RequestOperation,
+                .RequestStatus = after.RequestStatus,
+            };
+            if (outReplay.Append(decision) == false)
+            {
+                return false;
+            }
+        }
+        before = after;
+    }
+    return true;
+}
+
 /// Parses `--threshold <digit>`, the expected number of fresh interactions before the door opens.
 bool TryParseArguments(int argc, char** argv, uint32& outThreshold) noexcept
 {
@@ -357,7 +402,11 @@ bool TryParseArguments(int argc, char** argv, uint32& outThreshold) noexcept
 int main(int argc, char** argv)
 {
     uint32 threshold = 0;
-    if (TryParseArguments(argc, argv, threshold) == false)
+    // `--trace <frames>` replays a captured Play trace instead of the fixture; qualify.py compares its decisions.
+    door::TraceFrames frames;
+    const bool isTrace = argc == 3 && std::strcmp(argv[1], "--trace") == 0;
+    if ((isTrace == true && door::TryParseTraceFrames(argv[2], frames) == false) ||
+        (isTrace == false && TryParseArguments(argc, argv, threshold) == false))
     {
         return 1;
     }
@@ -384,6 +433,22 @@ int main(int argc, char** argv)
         .ModuleGeneration = 3,
         .AuthoredDocument = {},
     };
+    if (isTrace == true)
+    {
+        door::TraceReplay traceReplay;
+        if (ReplayCapturedTrace(table, info, frames, traceReplay) == false)
+        {
+            return 3;
+        }
+        door::WriteText("{\"version\":1,\"identity\":\"");
+        door::WriteText(LUDUS_EXAMPLE_IDENTITY);
+        door::WriteText("\",\"package\":\"");
+        door::WriteText(project::PACKAGE_KEY);
+        door::WriteText("\",\"trace\":");
+        door::WriteTraceReplay(frames, traceReplay);
+        door::WriteText("}\n");
+        return std::ferror(stdout) == 0 ? 0 : 4;
+    }
     door::Report report;
     uint64 generations = 0;
     {

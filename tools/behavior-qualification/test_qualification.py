@@ -5,6 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
+import play_capture
 import qualify
 
 
@@ -247,6 +248,60 @@ class DoorReplayTests(unittest.TestCase):
         for index, value in enumerate(variants):
             with self.subTest(index=index), self.assertRaises(ValueError):
                 qualify.door_report(value, 3)
+
+
+
+class PlayCaptureTests(unittest.TestCase):
+    """Capture checks on the trace that the scripted-game debug module returns for three presses."""
+
+    def setUp(self):
+        self.trace = {'version': 1, 'action': 'trace', 'provider': 'luau', 'session': '0000000000000003',
+                      'package': 'a' * 64, 'execution': '0000000000000001', 'restored': False, 'pending': False,
+                      'initial': {'tick': 0, 'interactions': [0, 0], 'applied': [0, 0]}, 'last_frame': 4, 'dropped': 0,
+                      'events': [['interact', 1, 1], ['decision', 1, 0, 1, 0, 0, 0],
+                                 ['interact', 2, 1], ['decision', 2, 0, 2, 0, 0, 0],
+                                 ['interact', 3, 1], ['decision', 3, 0, 3, 1, 200, 0]]}
+        self.capture = play_capture.make_capture(self.trace, qualify.CAPTURE_EXPECTED,
+                                                 {'interaction': 3, 'asset': play_capture.DOOR_ASSET, 'line': 21})
+
+    def test_complete_capture_is_accepted(self):
+        self.assertEqual(play_capture.check_capture(self.capture, 'a' * 64), self.capture)
+        rows = play_capture.decisions(self.capture)
+        self.assertEqual(play_capture.commands(rows), [3])
+        self.assertTrue(play_capture.meets_expectation(self.capture, rows))
+        self.assertEqual(play_capture.frames(self.capture), '040040040')
+
+    def test_incomplete_capture_names_each_missing_input(self):
+        for field, value, reason in (('pending', True, 'stopped in the debugger'), ('dropped', 3, 'were not recorded'),
+                                     ('expected', None, 'expected command count'), ('bookmark', None, 'no bookmark')):
+            capture = copy.deepcopy(self.capture)
+            capture[field] = value
+            with self.assertRaises(play_capture.CaptureError) as raised:
+                play_capture.check_capture(capture, 'a' * 64)
+            self.assertEqual(raised.exception.kind, 'incomplete')
+            self.assertTrue(any(reason in item for item in raised.exception.reasons), raised.exception.reasons)
+        restored = copy.deepcopy(self.capture)
+        restored['initial']['restored'] = True
+        self.assertIn('restored checkpoint', ' '.join(play_capture.missing_inputs(restored)))
+
+    def test_revision_mismatch_requires_a_fresh_capture(self):
+        for package, provider in (('b' * 64, 'luau'), ('a' * 64, 'native')):
+            with self.assertRaises(play_capture.CaptureError) as raised:
+                play_capture.check_capture(self.capture, package, provider)
+            self.assertEqual(raised.exception.kind, 'mismatch')
+            self.assertIn('capture Play again', raised.exception.reasons[0])
+
+    def test_input_edges_replay_as_held_frames(self):
+        capture = copy.deepcopy(self.capture)
+        # Interact on the second door while the lock is held, then a debugger press while the lock stays held.
+        capture['events'] = [['edge', 4, 1], ['edge', 5, 7], ['edge', 6, 1], ['interact', 6, 1],
+                             ['decision', 1, 1, 1, 0, 200, 5], ['decision', 2, 0, 1, 0, 0, 0]]
+        self.assertEqual(play_capture.frames(capture), '171041')
+        self.assertEqual(play_capture.count_interactions(capture), 2)
+
+    def test_narrow_replay_misses_the_stated_command(self):
+        rows = [[1, 0, 1, 0, 0, 0], [2, 0, 2, 0, 0, 0], [3, 0, 3, 0, 0, 0]]
+        self.assertFalse(play_capture.meets_expectation(self.capture, rows))
 
 
 if __name__ == '__main__':

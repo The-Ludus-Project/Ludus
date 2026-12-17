@@ -1,0 +1,159 @@
+#include "internal/play_capture.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <QDir>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QTemporaryDir>
+
+using namespace ludus::editor;
+
+namespace
+{
+const QString PACKAGE = QStringLiteral("c442eedec67742d0bb51894c9fe77b7e654b3fbdfe2f6ba8955e6b58ee223abe");
+const QString OTHER_PACKAGE = QStringLiteral("8ef61ab14c13547ad4f65c8a8d47153a1c09b29712cc2113330ddc6c32e20fd9");
+const QString PROVIDER = QStringLiteral("luau");
+const QString DOOR_ASSET = QStringLiteral("0000000000000100");
+constexpr ludus::foundation::int64 RULE_LINE = 21;
+constexpr ludus::foundation::int64 THIRD_INTERACTION = 3;
+
+QJsonArray Event(const QString& kind, std::initializer_list<ludus::foundation::int64> values)
+{
+    QJsonArray event{kind};
+    for (const ludus::foundation::int64 value : values)
+    {
+        event.append(value);
+    }
+    return event;
+}
+
+// The repaired door's `trace` reply after three debugger presses: the third opens the door.
+QJsonObject MakeTrace()
+{
+    return {
+        {QStringLiteral("version"), 1},
+        {QStringLiteral("action"), QStringLiteral("trace")},
+        {QStringLiteral("provider"), PROVIDER},
+        {QStringLiteral("session"), QStringLiteral("0000000000000003")},
+        {QStringLiteral("package"), PACKAGE},
+        {QStringLiteral("execution"), QStringLiteral("0000000000000001")},
+        {QStringLiteral("restored"), false},
+        {QStringLiteral("pending"), false},
+        {QStringLiteral("initial"),
+         QJsonObject{{QStringLiteral("tick"), 0},
+                     {QStringLiteral("interactions"), QJsonArray{0, 0}},
+                     {QStringLiteral("applied"), QJsonArray{0, 0}}}},
+        {QStringLiteral("last_frame"), 4},
+        {QStringLiteral("dropped"), 0},
+        {QStringLiteral("events"),
+         QJsonArray{Event(QStringLiteral("interact"), {1, 1}),
+                    Event(QStringLiteral("decision"), {1, 0, 1, 0, 0, 0}),
+                    Event(QStringLiteral("interact"), {2, 1}),
+                    Event(QStringLiteral("decision"), {2, 0, 2, 0, 0, 0}),
+                    Event(QStringLiteral("interact"), {3, 1}),
+                    Event(QStringLiteral("decision"), {3, 0, 3, 1, 200, 0})}},
+    };
+}
+
+const PlayCaptureExpectation STATED{ .Commands = 1, .Tick = 3 };
+const PlayCaptureBookmark BOOKMARK{ .Interaction = THIRD_INTERACTION, .Asset = DOOR_ASSET, .Line = RULE_LINE };
+
+bool HasReason(const PlayCaptureCheck& check, const QString& text)
+{
+    for (const QString& reason : check.Reasons)
+    {
+        if (reason.contains(text) == true)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+} // namespace
+
+TEST_CASE("Play capture of three presses is complete and round-trips its file", "[editor][play-capture]")
+{
+    const QJsonObject trace = MakeTrace();
+    REQUIRE(IsPlayTraceReply(trace) == true);
+    CHECK(CountPlayInteractions(trace) == THIRD_INTERACTION);
+    const QJsonObject capture = MakePlayCapture(trace, STATED, BOOKMARK);
+    const PlayCaptureCheck check = CheckPlayCapture(capture, PACKAGE, PROVIDER);
+    CHECK(check.State == PlayCaptureState::Complete);
+    CHECK(check.Reasons.isEmpty() == true);
+    CHECK(GetPlayCaptureBookmark(capture).Line == RULE_LINE);
+
+    QTemporaryDir root;
+    REQUIRE(root.isValid() == true);
+    const QString path = GetPlayCapturePath(root.path());
+    CHECK(path.startsWith(QDir(root.path()).filePath(QStringLiteral("out/"))) == true);
+    QString message;
+    REQUIRE(WritePlayCapture(path, capture, message) == true);
+    QJsonObject read;
+    REQUIRE(ReadPlayCapture(path, read, message) == true);
+    CHECK(read == capture);
+}
+
+TEST_CASE("Play capture is marked incomplete until its missing inputs are supplied", "[editor][play-capture]")
+{
+    QJsonObject trace = MakeTrace();
+    trace.insert(QStringLiteral("pending"), true);
+    trace.insert(QStringLiteral("dropped"), 2);
+    const PlayCaptureCheck paused = CheckPlayCapture(MakePlayCapture(trace, {}, {}), PACKAGE, PROVIDER);
+    CHECK(paused.State == PlayCaptureState::Incomplete);
+    CHECK(HasReason(paused, QStringLiteral("stopped in the debugger")) == true);
+    CHECK(HasReason(paused, QStringLiteral("were not recorded")) == true);
+    CHECK(HasReason(paused, QStringLiteral("expected command count")) == true);
+    CHECK(HasReason(paused, QStringLiteral("rule or line")) == true);
+
+    QJsonObject restored = MakeTrace();
+    restored.insert(QStringLiteral("restored"), true);
+    CHECK(HasReason(CheckPlayCapture(MakePlayCapture(restored, STATED, BOOKMARK), PACKAGE, PROVIDER),
+                    QStringLiteral("restored checkpoint")) == true);
+
+    const PlayCaptureBookmark beyond{ .Interaction = THIRD_INTERACTION + 1, .Asset = DOOR_ASSET, .Line = RULE_LINE };
+    CHECK(HasReason(CheckPlayCapture(MakePlayCapture(MakeTrace(), STATED, beyond), PACKAGE, PROVIDER),
+                    QStringLiteral("does not contain")) == true);
+
+    // Supplying the expectation and bookmark to a full capture of the same run completes it.
+    CHECK(CheckPlayCapture(MakePlayCapture(MakeTrace(), STATED, BOOKMARK), PACKAGE, PROVIDER).State ==
+          PlayCaptureState::Complete);
+}
+
+TEST_CASE("Play capture of another package or provider requires a fresh capture", "[editor][play-capture]")
+{
+    const QJsonObject capture = MakePlayCapture(MakeTrace(), STATED, BOOKMARK);
+    const PlayCaptureCheck package = CheckPlayCapture(capture, OTHER_PACKAGE, PROVIDER);
+    CHECK(package.State == PlayCaptureState::Mismatch);
+    CHECK(HasReason(package, QStringLiteral("Capture Play again")) == true);
+    CHECK(CheckPlayCapture(capture, PACKAGE, QStringLiteral("native")).State == PlayCaptureState::Mismatch);
+
+    // A mismatch is reported even when inputs are also missing: no repair makes it evidence.
+    QJsonObject trace = MakeTrace();
+    trace.insert(QStringLiteral("pending"), true);
+    CHECK(CheckPlayCapture(MakePlayCapture(trace, {}, {}), OTHER_PACKAGE, PROVIDER).State ==
+          PlayCaptureState::Mismatch);
+}
+
+TEST_CASE("Play capture rejects malformed trace replies and oversized files", "[editor][play-capture]")
+{
+    QJsonObject trace = MakeTrace();
+    QJsonArray events = trace.value(QStringLiteral("events")).toArray();
+    events.append(QJsonArray{QStringLiteral("decision"), 1});
+    trace.insert(QStringLiteral("events"), events);
+    CHECK(IsPlayTraceReply(trace) == false);
+
+    QTemporaryDir root;
+    REQUIRE(root.isValid() == true);
+    const QString path = QDir(root.path()).filePath(QStringLiteral("large.json"));
+    QFile file(path);
+    REQUIRE(file.open(QIODevice::WriteOnly) == true);
+    REQUIRE(file.write(QByteArray(MAX_PLAY_CAPTURE_BYTES + 1, ' ')) == MAX_PLAY_CAPTURE_BYTES + 1);
+    file.close();
+    QJsonObject read{{QStringLiteral("kept"), true}};
+    QString message;
+    CHECK(ReadPlayCapture(path, read, message) == false);
+    CHECK(message.contains(QStringLiteral("capture Play again")) == true);
+    CHECK(read.value(QStringLiteral("kept")).toBool() == true);
+}

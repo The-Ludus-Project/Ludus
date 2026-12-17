@@ -22,6 +22,7 @@ from ludus_tools import behavior_workspace
 from ludus_tools.package_native import validate_native
 from ludus_tools.package_verify import inventory
 from ludus_tools.errors import ToolingError
+import play_capture
 
 CASES = ('native.empty', 'luau.empty', 'native.scalar', 'luau.scalar', 'native.operation', 'luau.operation',
          'luau.transient', 'native.encounter', 'luau.encounter', 'graph.encounter', 'native.dormant', 'luau.dormant', 'graph.dormant')
@@ -56,6 +57,12 @@ DOOR_DECISIONS = ('none', 'opened', 'not-evaluated', 'below-threshold', 'rejecte
 DOOR_REJECTION = 'MissingCapability'
 DOOR_IF_NODE_DECISIONS = ('below-threshold',)
 DOOR_REQUEST_DECISIONS = ('rejected',)
+# Play capture (play_capture.py): three debugger presses of the repaired build. The reviewer
+# states independently that the door opens once, on the third interaction's tick.
+CAPTURE_INTERACTIONS = 3
+CAPTURE_EXPECTED = {'commands': 1, 'tick': 3}
+# The bookmark stops the third press at the door rule, before its decision.
+CAPTURE_STOP_INTERACTIONS = CAPTURE_INTERACTIONS - 1
 
 
 def explained(kind, tick, interactions):
@@ -568,7 +575,7 @@ def apply_door_edit(source, door, cmake, build):
     require(cook_pointer(build / 'encounter') == door['repaired']['key'], 'packaged build cooked another candidate than the replay')
 
 
-def release(work, source, cmake, build, manifest, door):
+def release(work, source, cmake, build, manifest, door, play):
     payload = work / 'payload'
     run([cmake, '--install', build, '--prefix', payload, '--component', 'GameRelease', '--strip'], work, 'install-player')
     require(manifest['build_flavor'] == 'Release' and not any(manifest['sanitizers'].values()), 'release must use a nonsanitized Release SDK')
@@ -605,12 +612,17 @@ def release(work, source, cmake, build, manifest, door):
         env['PATH'] = '/usr/bin:/bin'
         executions = []
         for args in [('scripted_game', '--headless', '--max-frames', '2'),
-                     ('scripted_game_release_verify', '--threshold', str(REQUESTED_THRESHOLD))]:
+                     ('scripted_game_release_verify', '--threshold', str(REQUESTED_THRESHOLD)),
+                     ('scripted_game_release_verify', '--trace', play['frames'])]:
             result = subprocess.run([str(extracted / 'bin' / args[0]), *args[1:]], cwd=extracted,
                                     env=env, capture_output=True, text=True, timeout=60)
             require(result.returncode == 0, 'extracted player failed: ' + result.stderr[-8192:])
             executions.append({'entry': 'bin/' + args[0], 'arguments': list(args[1:]), 'exit_code': result.returncode})
-            if args[0] == 'scripted_game_release_verify':
+            if args[1] == '--trace':
+                rows = play_capture.replay_rows(result.stdout)
+                require(rows == play_capture.decisions(play['capture']), 'extracted player diverged from the captured Play run')
+                executions[-1]['decisions'] = rows
+            elif args[0] == 'scripted_game_release_verify':
                 player = player_replay(result.stdout, REQUESTED_THRESHOLD, manifest, door['repaired']['key'])
                 executions[-1]['replay'] = player
                 executions[-1]['why'] = explain_door(player['report'], 'player', None, None)
@@ -620,6 +632,50 @@ def release(work, source, cmake, build, manifest, door):
     return {'policy': 'linux-x64-headless-reference-release-1', 'archive_sha256': digest(archive),
             'archive_bytes': archive.stat().st_size, 'files': records, 'system_libraries': external,
             'executions': executions, 'game_state_verified': True}
+
+
+def trace_replay(command, cwd, label):
+    """Run one `--trace`/`--replay-trace` replay and return its decision rows."""
+    text, _ = run(command, cwd, label)
+    return play_capture.replay_rows(text)
+
+
+def play_journey(work, source, cmake, build, door, observer):
+    """Capture Play of the repaired build, check it, replay it in the provider and return to its bookmark."""
+    run([cmake, '--build', build, '--target', 'scripted_game_module', 'scripted_game_host'], source, 'play-build')
+    output = work / 'door' / 'encounter'
+    line = rule_link(output, door['repaired']['key'])['compiled_line']
+    capture, incomplete = play_capture.capture_play(build, 'scripted_game', work, CAPTURE_INTERACTIONS,
+                                                    CAPTURE_EXPECTED, line)
+    play_capture.write_capture(work / 'play-capture.json', capture)
+    play_capture.check_capture(capture, door['repaired']['key'])
+    rows = play_capture.decisions(capture)
+    require(play_capture.meets_expectation(capture, rows), 'captured Play run differs from the stated expectation')
+    refusals = {}
+    for kind, value, package in (('incomplete', incomplete, door['repaired']['key']), ('mismatch', capture, door['narrow']['key'])):
+        try:
+            play_capture.check_capture(value, package)
+            raise ValueError(kind + ' capture was accepted as evidence')
+        except play_capture.CaptureError as error:
+            require(error.kind == kind, kind + ' capture refused as ' + error.kind)
+            refusals[kind] = error.reasons
+    frames = play_capture.frames(capture)
+    replays = {}
+    for name in ('repaired', 'narrow'):
+        package = output / door[name]['key'] / 'behavior.lupack'
+        replayed = trace_replay([observer, '--replay-trace', package, frames], work, 'play-replay-' + name)
+        replays[name] = {'decisions': replayed, 'commands': play_capture.commands(replayed),
+                         'passed': replayed == rows and play_capture.meets_expectation(capture, replayed)}
+    require(replays['repaired']['passed'] is True, 'captured Play run failed against the accepted script')
+    require(replays['narrow']['passed'] is False, 'narrow candidate passed the captured Play run')
+    stops, resumed = play_capture.replay_to_bookmark(build, 'scripted_game', work, capture)
+    require(stops[0] == stops[1], 'bookmark replay stopped in different states')
+    require(stops[0]['line'] == line and stops[0]['partial'] is True and
+            stops[0]['interactions'] == CAPTURE_STOP_INTERACTIONS and stops[0]['staged_commands'] == 0 and
+            int(stops[0]['invocation_tick'], 16) == CAPTURE_INTERACTIONS, 'bookmark replay stopped elsewhere')
+    require(resumed == rows, 'resumed bookmark replay differs from the uninterrupted capture')
+    return {'capture': capture, 'capture_sha256': digest(work / 'play-capture.json'), 'frames': frames,
+            'refused': refusals, 'replays': replays, 'bookmark': {'stops': stops, 'resumed': resumed}}
 
 
 def check_sources(source, tools, work):
@@ -725,7 +781,9 @@ def qualify(args):
             (build / 'benchmarks/scripted_game_qualification', build / 'benchmarks/scripted_game_allocations', build / 'scripted_game')}
         report['door'] = door_journey(work, source, copied_sdk, python, build / 'benchmarks/scripted_game_qualification')
         apply_door_edit(source, report['door'], cmake, build)
-        report['release'] = release(work, source, cmake, build, manifest, report['door'])
+        report['play'] = play_journey(work, source, cmake, build, report['door'],
+                                      build / 'benchmarks/scripted_game_qualification')
+        report['release'] = release(work, source, cmake, build, manifest, report['door'], report['play'])
         report['iteration'] = iteration(work, source, copied_sdk, python, build / 'benchmarks/scripted_game_qualification')
     atomic(evidence, json.dumps(report, sort_keys=True, indent=2) + '\n')
     atomic(output / 'current.json', json.dumps({'version': 1, 'run': work.name, 'evidence_sha256': digest(evidence)}) + '\n')

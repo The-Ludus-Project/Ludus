@@ -23,6 +23,9 @@
 #endif
 #include "door_input.h"
 #include "package.h"
+#if !defined(LUDUS_GAME_STATIC_DISPATCH)
+#    include "play_trace.h"
+#endif
 
 namespace
 {
@@ -75,6 +78,10 @@ struct Owner
     /// Door that the running or paused invocation targets.
     usize PendingDoor = 0;
     bool Quiesced = false;
+#if !defined(LUDUS_GAME_STATIC_DISPATCH)
+    /// Inputs and door decisions since the door state began, for an editor's Play capture.
+    project::PlayTrace Trace;
+#endif
 };
 Owner* AsOwner(GameInstance* instance) noexcept
 {
@@ -84,6 +91,20 @@ bool Alive(void*, behavior::EntityRef ref) noexcept
 {
     return ref.Slot < DOOR_COUNT && ref.Generation == 1;
 }
+#if !defined(LUDUS_GAME_STATIC_DISPATCH)
+/// @brief Starts a new Play trace at the owner's current door state.
+void BeginTrace(Owner& inoutOwner, bool isRestored) noexcept
+{
+    inoutOwner.Trace = {};
+    inoutOwner.Trace.IsRestored = isRestored;
+    inoutOwner.Trace.InitialTick = inoutOwner.Tick;
+    for (usize door = 0; door < DOOR_COUNT; ++door)
+    {
+        inoutOwner.Trace.InitialInteractions[door] = inoutOwner.States[door].Items[0].Data.Scalar;
+        inoutOwner.Trace.InitialApplied[door] = inoutOwner.Applied[door];
+    }
+}
+#endif
 void ResetDoors(Owner& outOwner) noexcept
 {
     for (usize door = 0; door < DOOR_COUNT; ++door)
@@ -137,6 +158,18 @@ void PublishCompletion(Owner& inoutOwner, const behavior::Outcome& outcome) noex
     inoutOwner.RequestOperation = inoutOwner.Last.Operation;
     inoutOwner.RequestStatus = inoutOwner.Last.NativeStatus;
     ++inoutOwner.Tick;
+#if !defined(LUDUS_GAME_STATIC_DISPATCH)
+    inoutOwner.Trace.Append(
+    {
+        .Kind = project::TraceKind::Decision,
+        .Tick = inoutOwner.Tick,
+        .Door = door,
+        .Interactions = inoutOwner.States[door].Items[0].Data.Scalar,
+        .Applied = inoutOwner.Applied[door],
+        .RequestOperation = inoutOwner.RequestOperation,
+        .RequestStatus = inoutOwner.RequestStatus,
+    });
+#endif
 }
 #if !defined(LUDUS_GAME_STATIC_DISPATCH)
 void Id(parsing::JsonWriter& writer, uint64 value) noexcept
@@ -226,6 +259,9 @@ Owner* Make(const CreateInfo* info) noexcept
     }
     owner->Execution = info->ModuleGeneration;
     ResetDoors(*owner);
+#if !defined(LUDUS_GAME_STATIC_DISPATCH)
+    BeginTrace(*owner, false);
+#endif
     if (owner->Scripts.Load(project::SCHEMA, project::PACKAGE) != behavior::Status::Completed)
     {
         delete owner;
@@ -278,6 +314,14 @@ Status Update(GameInstance* instance, const FrameInput* input, RenderParams* out
     }
     const bool isFreshInteraction =
         project::IsFreshInteraction(input->HeldActions, static_cast<uint32>(owner.PreviousActions));
+#if !defined(LUDUS_GAME_STATIC_DISPATCH)
+    if (input->HeldActions != owner.PreviousActions)
+    {
+        owner.Trace.Append(
+            { .Kind = project::TraceKind::Edge, .Frame = input->FrameIndex, .HeldActions = input->HeldActions });
+    }
+    owner.Trace.LastFrame = input->FrameIndex;
+#endif
     owner.PreviousActions = input->HeldActions;
     if (isFreshInteraction == true && owner.Quiesced == false)
     {
@@ -488,6 +532,9 @@ Status Candidate(const CreateInfo* info, const CheckpointHeader* header, ByteVie
     {
         owner->Execution = previousExecution + 1;
     }
+#if !defined(LUDUS_GAME_STATIC_DISPATCH)
+    BeginTrace(*owner, true);
+#endif
     owner->Quiesced = true;
     *out = reinterpret_cast<GameCandidate*>(owner);
     return Status::Ok;
@@ -510,6 +557,94 @@ void Discard(GameCandidate* candidate) noexcept
     Destroy(reinterpret_cast<GameInstance*>(candidate));
 }
 #if !defined(LUDUS_GAME_STATIC_DISPATCH)
+/// Writes comma-separated unsigned values without brackets.
+void WriteUnsignedList(parsing::JsonWriter& inoutWriter, std::span<const uint64> values) noexcept
+{
+    for (usize i = 0; i < values.size(); ++i)
+    {
+        if (i != 0)
+        {
+            inoutWriter.Raw(",");
+        }
+        inoutWriter.Integer(values[i]);
+    }
+}
+void WriteUnsignedArray(parsing::JsonWriter& inoutWriter, std::span<const uint64> values) noexcept
+{
+    inoutWriter.Raw("[");
+    WriteUnsignedList(inoutWriter, values);
+    inoutWriter.Raw("]");
+}
+/// @brief Writes the Play trace reply: identities, the initial door state and every kept entry.
+///
+/// `pending` is true while an invocation is stopped in the debugger; its decision is not yet recorded.
+/// Entries are arrays: `["edge", frame, held]`, `["interact", frame, amount]` and
+/// `["decision", tick, door, interactions, applied, request, status]`.
+Status WriteTrace(const Owner& owner, bool isPending, ByteSpan response, usize* written) noexcept
+{
+    const project::PlayTrace& trace = owner.Trace;
+    parsing::JsonWriter writer({response.Data, response.Capacity});
+    writer.Raw("{\"version\":1,\"action\":\"trace\",\"provider\":\"luau\",\"session\":");
+    Id(writer, owner.Info.GameId);
+    writer.Raw(",\"package\":");
+    writer.String(project::PACKAGE_KEY);
+    writer.Raw(",\"execution\":");
+    Id(writer, owner.Execution);
+    writer.Raw(",\"restored\":");
+    writer.Boolean(trace.IsRestored);
+    writer.Raw(",\"pending\":");
+    writer.Boolean(isPending);
+    writer.Raw(",\"initial\":{\"tick\":");
+    writer.Integer(trace.InitialTick);
+    writer.Raw(",\"interactions\":");
+    WriteUnsignedArray(writer, {trace.InitialInteractions.GetData(), trace.InitialInteractions.GetSize()});
+    writer.Raw(",\"applied\":");
+    WriteUnsignedArray(writer, {trace.InitialApplied.GetData(), trace.InitialApplied.GetSize()});
+    writer.Raw("},\"last_frame\":");
+    writer.Integer(trace.LastFrame);
+    writer.Raw(",\"dropped\":");
+    writer.Integer(trace.Dropped);
+    writer.Raw(",\"events\":[");
+    for (usize i = 0; i < trace.Count; ++i)
+    {
+        const project::TraceEvent& event = trace.Events[i];
+        writer.Raw(i == 0 ? "[" : ",[");
+        if (event.Kind == project::TraceKind::Edge)
+        {
+            writer.Raw("\"edge\",");
+            const StaticArray<uint64, 2> values = {{event.Frame, event.HeldActions}};
+            WriteUnsignedList(writer, {values.GetData(), values.GetSize()});
+        }
+        else if (event.Kind == project::TraceKind::Interact)
+        {
+            writer.Raw("\"interact\",");
+            const StaticArray<uint64, 2> values = {{event.Frame, event.Amount}};
+            WriteUnsignedList(writer, {values.GetData(), values.GetSize()});
+        }
+        else
+        {
+            writer.Raw("\"decision\",");
+            const StaticArray<uint64, project::TRACE_DECISION_FIELDS> values = {{
+                event.Tick,
+                event.Door,
+                event.Interactions,
+                event.Applied,
+                event.RequestOperation,
+                event.RequestStatus,
+            }};
+            WriteUnsignedList(writer, {values.GetData(), values.GetSize()});
+        }
+        writer.Raw("]");
+    }
+    writer.Raw("]}");
+    std::span<const uint8> reply;
+    if (writer.Finish(reply) != parsing::ParseStatus::Ok)
+    {
+        return Status::Internal;
+    }
+    *written = reply.size();
+    return Status::Ok;
+}
 // Closed ABI 1.1 debugger vocabulary. Bytecode/source are never accepted here;
 // code and node maps belong to the leased, paired-cooked native generation.
 Status Control(GameInstance* instance, ByteView bytes, ByteSpan response, usize* written, uint32* paused) noexcept
@@ -549,6 +684,15 @@ Status Control(GameInstance* instance, ByteView bytes, ByteSpan response, usize*
         request.Get("action").String(action) == false)
     {
         return Status::InvalidArgument;
+    }
+    if (action == "trace")
+    {
+        if (request.Fields({"version", "action"}) == false)
+        {
+            return Status::InvalidArgument;
+        }
+        *paused = snapshot.Paused ? 1U : 0U;
+        return WriteTrace(owner, snapshot.Paused, response, written);
     }
     int32 resolvedLine = 0;
     if (action == "inspect")
@@ -597,6 +741,7 @@ Status Control(GameInstance* instance, ByteView bytes, ByteSpan response, usize*
             ++owner.Execution;
             ResetDoors(owner);
             owner.Tick = owner.PreviousActions = 0;
+            BeginTrace(owner, false);
             if (owner.Scripts.Load(project::SCHEMA, project::PACKAGE) != behavior::Status::Completed)
             {
                 return Status::Internal;
@@ -619,6 +764,12 @@ Status Control(GameInstance* instance, ByteView bytes, ByteSpan response, usize*
                 }
                 // The debugger's interact request keeps targeting the first, unlocked door.
                 owner.PendingDoor = 0;
+                owner.Trace.Append(
+                {
+                    .Kind = project::TraceKind::Interact,
+                    .Frame = owner.Trace.LastFrame,
+                    .Amount = amount,
+                });
                 const behavior::Invocation input =
                     MakeDoorInvocation(owner, asset, owner.PendingDoor, false, static_cast<uint32>(amount));
                 status = owner.Scripts.BeginDebug(input, {nullptr, Alive}, outcome, owner.Last);

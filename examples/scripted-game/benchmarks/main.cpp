@@ -17,6 +17,7 @@
 
 #include "contract.h"
 #include "door_replay.h"
+#include "door_trace.h"
 #include "package.h"
 #include "probe.h"
 
@@ -537,6 +538,85 @@ bool InteractInstanceReplay(void* user,
 }
 /// Exit status when a replay ran but differed from the reviewed fixture.
 constexpr int REPLAY_DIVERGED = 7;
+/// @brief Replays a captured trace's frames in an isolated provider, as the game delivers them.
+///
+/// A fresh edge of the interact action invokes the door its frame selects, without the door capability while
+/// the lock action is held. Each admitted command counts on the door its entity argument names.
+int ReplayTrace(std::span<const uint8> package, const char* text) noexcept
+{
+    door::TraceFrames frames;
+    if (door::TryParseTraceFrames(text, frames) == false)
+    {
+        return 2;
+    }
+    const behavior::Operation* doorOrNull = door::FindDoorOperationOrNull(project::SCHEMA);
+    InstanceReplay replay;
+    replay.Vm.Package = package;
+    door::TraceReplay result;
+    uint32 previousActions = 0;
+    bool isComplete = doorOrNull != nullptr && BeginInstanceReplay(&replay) == true;
+    for (usize frame = 0; frame < frames.Count && isComplete == true; ++frame)
+    {
+        const uint32 heldActions = frames.HeldActions[frame];
+        const bool isFresh = project::IsFreshInteraction(heldActions, previousActions);
+        previousActions = heldActions;
+        if (isFresh == false)
+        {
+            continue;
+        }
+        const usize doorIndex = project::GetInteractionDoor(heldActions);
+        behavior::Invocation input = Input();
+        input.Asset = GAME_ASSET;
+        input.Instance = door::INSTANCE_IDS[doorIndex];
+        input.Execution = replay.Vm.Execution;
+        input.Tick = ++replay.Vm.Tick;
+        input.State = replay.States[doorIndex];
+        input.Event =
+            project::MakeEvent({ .Target = {2, 3, replay.Vm.Execution, GetInstanceSlot(doorIndex), 1}, .Amount = 1 });
+        if (project::IsDoorLocked(heldActions) == true)
+        {
+            input.Capabilities &= ~doorOrNull->Capability;
+        }
+        behavior::Outcome outcome;
+        behavior::Diagnostic diagnostic;
+        if (replay.Vm.Provider.Invoke(input, {&replay, IsInstanceDoorAlive}, outcome, diagnostic) !=
+            behavior::Status::Completed)
+        {
+            isComplete = false;
+            break;
+        }
+        replay.States[doorIndex] = outcome.State;
+        for (uint32 i = 0; i < outcome.Count; ++i)
+        {
+            const behavior::Command& command = outcome.Commands[i];
+            const bool isDoorTarget = command.Count != 0 && command.Arguments[0].Type == behavior::Kind::Entity &&
+                                      command.Arguments[0].Entity.Slot < door::INSTANCE_COUNT;
+            ++replay.Commands[isDoorTarget == true ? command.Arguments[0].Entity.Slot : doorIndex];
+        }
+        project::State state;
+        isComplete = project::TryReadState(replay.States[doorIndex], state) == true &&
+                     result.Append(
+                     {
+                         .Tick = replay.Vm.Tick,
+                         .Door = doorIndex,
+                         .Interactions = state.Interactions,
+                         .Applied = replay.Commands[doorIndex],
+                         .RequestOperation = diagnostic.Operation,
+                         .RequestStatus = diagnostic.NativeStatus,
+                     }) == true;
+    }
+    if (replay.Vm.Provider.Close() != behavior::Status::Completed || replay.Vm.Provider.LiveBytes() != 0 ||
+        isComplete == false)
+    {
+        return 3;
+    }
+    Text("{\"version\":1,\"asset\":");
+    Number(GAME_ASSET);
+    Text(",\"trace\":");
+    door::WriteTraceReplay(frames, result);
+    Text("}\n");
+    return std::ferror(stdout) == 0 ? 0 : 4;
+}
 /// Replays the door fixture against a package, before it may replace an active
 /// generation, and prints the report; returns REPLAY_DIVERGED on a difference.
 int ReplayPackage(std::span<const uint8> package, uint32 threshold) noexcept
@@ -807,6 +887,18 @@ int main(int argc, char** argv)
             return 2;
         }
         const int status = ReplayPackage({bytesOrNull, size}, threshold);
+        delete[] bytesOrNull;
+        return status;
+    }
+    if (argc == 4 && std::strcmp(argv[1], "--replay-trace") == 0)
+    {
+        uint8* bytesOrNull = nullptr;
+        usize size = 0;
+        if (ReadPackage(argv[2], bytesOrNull, size) == false)
+        {
+            return 2;
+        }
+        const int status = ReplayTrace({bytesOrNull, size}, argv[3]);
         delete[] bytesOrNull;
         return status;
     }
