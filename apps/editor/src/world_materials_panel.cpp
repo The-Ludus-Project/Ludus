@@ -14,6 +14,8 @@
 
 #include <QApplication>
 #include <QClipboard>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QEvent>
 #include <QHBoxLayout>
 #include <QHash>
@@ -24,6 +26,7 @@
 #include <QJsonValue>
 #include <QKeyEvent>
 #include <QLayout>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSet>
 #include <QShowEvent>
@@ -153,7 +156,8 @@ QVector<WorldMaterialRow> CollectWorldMaterialRows(const WorldDocument& world,
 
 WorldMaterialsPanel::WorldMaterialsPanel(QWidget* parent)
     : QWidget(parent), mTree(new QTreeWidget(this)), mCopy(new QPushButton(QStringLiteral("Copy ID"), this)),
-      mEdit(new QPushButton(QStringLiteral("Edit Material…"), this)), mStatus(new CaptionLabel(this))
+      mEdit(new QPushButton(QStringLiteral("Edit Material…"), this)),
+      mCheck(new QPushButton(QStringLiteral("Check Scattering…"), this)), mStatus(new CaptionLabel(this))
 {
     QVBoxLayout* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -196,6 +200,18 @@ WorldMaterialsPanel::WorldMaterialsPanel(QWidget* parent)
         {
             mStatus->hide();
             Q_EMIT MaterialEditRequested(GetItemId(*itemOrNull));
+        }
+    });
+
+    mCheck->setObjectName(QStringLiteral("worldCheckScattering"));
+    mCheck->setProperty("density", QStringLiteral("compact"));
+    layout->addWidget(mCheck);
+    connect(mCheck, &QPushButton::clicked, this, [this]() {
+        const QTreeWidgetItem* itemOrNull = mTree->currentItem();
+        if (itemOrNull != nullptr && itemOrNull->parent() != nullptr)
+        {
+            mStatus->hide();
+            Q_EMIT ScatteringCheckRequested(GetItemId(*itemOrNull));
         }
     });
 
@@ -334,6 +350,30 @@ void WorldMaterialsPanel::RevealResource(const QString& id)
     mStatus->show();
 }
 
+void WorldMaterialsPanel::ShowScatteringReport(const QString& report)
+{
+    QDialog* dialog = new QDialog(this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(QStringLiteral("Scattering check · applied snapshot"));
+    QVBoxLayout* layout = new QVBoxLayout(dialog);
+    QPlainTextEdit* text = new QPlainTextEdit(report, dialog);
+    text->setObjectName(QStringLiteral("worldScatteringReport"));
+    text->setAccessibleName(dialog->windowTitle());
+    text->setReadOnly(true);
+    layout->addWidget(text);
+    QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
+    QPushButton* copy = buttons->addButton(QStringLiteral("Copy Report"), QDialogButtonBox::ActionRole);
+    copy->setObjectName(QStringLiteral("copyScatteringReport"));
+    connect(copy, &QPushButton::clicked, dialog, [text]() { QApplication::clipboard()->setText(text->toPlainText()); });
+    connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    constexpr foundation::int32 REPORT_COLUMNS = 108;
+    constexpr foundation::int32 REPORT_LINES = 32;
+    dialog->resize(text->fontMetrics().averageCharWidth() * REPORT_COLUMNS,
+                   text->fontMetrics().lineSpacing() * REPORT_LINES);
+    dialog->show();
+}
+
 void WorldMaterialsPanel::ShowMissingRenderable()
 {
     ShowStatus(QStringLiteral("This renderable is no longer in the World. Choose another renderable."));
@@ -375,11 +415,16 @@ void WorldMaterialsPanel::updateActions()
 {
     const QTreeWidgetItem* itemOrNull = mTree->currentItem();
     mCopy->setEnabled(itemOrNull != nullptr);
-    mEdit->setEnabled(itemOrNull != nullptr && itemOrNull->parent() != nullptr);
+    const bool hasSlot = itemOrNull != nullptr && itemOrNull->parent() != nullptr;
+    mEdit->setEnabled(hasSlot);
+    mCheck->setEnabled(hasSlot);
+    mCheck->setToolTip(hasSlot == true
+                           ? QStringLiteral("Check the applied reflection and sampling density for this slot.")
+                           : QStringLiteral("Expand a material and select a renderable to check its response."));
     // A disabled action says what it needs instead of a hint drawn elsewhere.
     mCopy->setToolTip(mCopy->isEnabled() == true ? QStringLiteral("Copy the selected material's resource ID.")
                                                  : QStringLiteral("Select a material to copy its resource ID."));
-    mEdit->setToolTip(mEdit->isEnabled() == true
+    mEdit->setToolTip(hasSlot == true
                           ? QStringLiteral("Open the material used by the selected renderable.")
                           : QStringLiteral("Expand a material and select a renderable to edit its material."));
 }

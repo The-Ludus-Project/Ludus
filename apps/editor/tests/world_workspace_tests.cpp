@@ -11,6 +11,7 @@
 #include "internal/level_workspace.h"
 #include "internal/main_window.h"
 #include "internal/material_inspection.h"
+#include "internal/material_scattering_check.h"
 #include "internal/playable_world.h"
 #include "internal/preview_lighting.h"
 #include "internal/preview_viewport.h"
@@ -7719,16 +7720,31 @@ TEST_CASE("World assigns a project BRDF and saves a slot roughness edit", "[edit
     REQUIRE(entitiesOrNull->currentItem()->data(0, Qt::UserRole).toString() == recipient);
     propertiesOrNull->show();
 
+    const auto checkResponse = [&recipient](const WorldWorkspace& view) {
+        const ludus::resources::SceneMaterial* materialOrNull =
+            GetSceneObjectMaterialOrNull(GetLevel(view).GetPresentedScene(), recipient);
+        REQUIRE(materialOrNull != nullptr);
+        const QString report = CheckMaterialScattering(*materialOrNull);
+        INFO(report.toStdString());
+        CHECK(report.contains(QStringLiteral("PASS")) == true);
+        return report;
+    };
+    const QString initialResponse = checkResponse(workspace);
     const QString roughnessField = QStringLiteral("scene/project_brdf/roughness");
     Type(Field(workspace, roughnessField), QStringLiteral("0"));
     CHECK(workspace.Apply() == false);
     checkMaterial(workspace, recipient, 0.35F);
+    CHECK(checkResponse(workspace) == initialResponse);
     Type(Field(workspace, roughnessField), QStringLiteral("0.75"));
     REQUIRE(workspace.Apply() == true);
     WaitForValidatedScene(workspace);
     checkMaterial(workspace, recipient, 0.75F);
     checkMaterial(workspace, donor, 0.35F);
     CHECK(GetLevel(workspace).PreviewScene().Definition->Materials.GetSize() == 2);
+    const QString editedResponse = checkResponse(workspace);
+    CHECK(editedResponse != initialResponse);
+    CHECK(DescribeMaterialConsumers(document, donorMaterial).contains(QStringLiteral("slot roughness override")) ==
+          true);
     REQUIRE(materialsOrNull->topLevelItemCount() == 1);
     CHECK(materialsOrNull->topLevelItem(0)->childCount() == 2);
 
@@ -7755,6 +7771,7 @@ TEST_CASE("World assigns a project BRDF and saves a slot roughness edit", "[edit
     WaitForValidatedScene(reopened);
     REQUIRE(reopened.SelectEntity(recipient) == true);
     checkMaterial(reopened, recipient, 0.75F);
+    CHECK(checkResponse(reopened) == editedResponse);
     checkMaterial(reopened, donor, 0.35F);
     CHECK(Field(reopened, roughnessField)->text() == QStringLiteral("0.75"));
     reopened.StopPreview();
