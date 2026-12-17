@@ -5583,52 +5583,56 @@ TEST_CASE("A dispersive prism separates white light by each wavelength's refract
     }
 }
 
-TEST_CASE("Polarimetric captures obey Malus's law and Brewster's angle on CPU and GPU",
-          "[renderer][gpu][reference-compute][wave-polarization]")
+namespace
 {
-    // Issue #2282's analytic controls (render-graph-authoring.md, "Polarimetric wave tracing"). An orthographic camera
-    // looks along +z. Malus: a white panel faces it through a polarizer along world x and an analyzer at theta, so the
-    // emission is (1/2) cos^2(theta) of the scalar capture's. Brewster: the camera instead sees the panel reflected
-    // by solid glass of index 1.5 tilted by the incidence angle; an analyzer in the plane of incidence passes
-    // R_p / (R_p + R_s) of the unpolarized reflection and one across it R_s / (R_p + R_s), so the in-plane analyzer
-    // extinguishes the reflection at Brewster's angle. Polarization draws no random numbers: the captures follow the
-    // same paths, so every pixel keeps its ratio to the scalar capture. Without polarizers each capture's single
-    // event reproduces the scalar capture.
-    namespace format = ludus::content::scene_format;
-    rhi::Shutdown();
-    struct Guard final
+// Issue #2282's analytic controls (render-graph-authoring.md, "Polarimetric wave tracing"), with issue #2954's and
+// #2957's additions. An orthographic camera looks along +z. Malus: a white panel faces it through a polarizer along
+// world x and an analyzer at theta, so the emission is (1/2) cos^2(theta) of the scalar capture's. Brewster: the camera
+// instead sees the panel reflected by solid glass of index 1.5 tilted by the incidence angle; an analyzer in the plane
+// of incidence passes R_p / (R_p + R_s) of the unpolarized reflection and one across it R_s / (R_p + R_s), so the
+// in-plane analyzer extinguishes the reflection at Brewster's angle. Polarization draws no random numbers: the captures
+// follow the same paths, so every pixel keeps its ratio to the scalar capture. Without polarizers each capture's single
+// event reproduces the scalar capture. The groups below are separate test cases, so each has its own CTest deadline:
+// in one case their 74 ratio checks, four captures each, took the whole 300 s on a hosted macOS runner.
+constexpr float64 POLARIMETRIC_GLASS_INDEX = 1.5;
+constexpr float32 POLARIMETRIC_GLASS_ETA = static_cast<float32>(POLARIMETRIC_GLASS_INDEX);
+constexpr float32 POLARIMETRIC_PANEL_HALF_EXTENT_WORLD = 2;
+/// Paired CPU-oracle and GPU-compute sessions with the optical kernels, on one compute device.
+struct PolarimetricControls final
+{
+    rhi::DeviceHandle Device;
+    rhi::SurfaceHandle Surface;
+    Session Cpu;
+    Session Gpu;
+};
+/// Starts both sessions; returns the skip reason on a device that cannot run them, otherwise null.
+const char* StartPolarimetricControls(PolarimetricControls& outControls)
+{
+    if (StartComputeDevice(outControls.Device, outControls.Surface) == false)
     {
-        ~Guard()
-        {
-            rhi::Shutdown();
-        }
-    } guard;
-    rhi::DeviceHandle device;
-    rhi::SurfaceHandle surface;
-    if (StartComputeDevice(device, surface) == false)
-    {
-        SKIP("No Metal adapter");
+        return "No Metal adapter";
     }
-    Session gpu;
-    const S enabled = Prepare(device, rr::ReferenceTraversal::GpuCompute, gpu, false, TraceKernels::WithOptical);
+    const S enabled = Prepare(outControls.Device,
+                              rr::ReferenceTraversal::GpuCompute,
+                              outControls.Gpu,
+                              false,
+                              TraceKernels::WithOptical);
     if (enabled == S::Unsupported)
     {
-        SKIP("[capability-unavailable:compute-storage] Compute storage is unavailable on this device");
+        return "[capability-unavailable:compute-storage] Compute storage is unavailable on this device";
     }
     REQUIRE(enabled == S::Ready);
-    Session cpu;
-    REQUIRE(Prepare(device, rr::ReferenceTraversal::CpuOracle, cpu) == S::Ready);
-    constexpr float64 GLASS_INDEX = 1.5;
-    constexpr float32 GLASS_ETA = static_cast<float32>(GLASS_INDEX);
-    constexpr float32 PANEL_HALF_EXTENT_WORLD = 2;
-    constexpr float32 PANEL_DISTANCE_WORLD = 1;
+    REQUIRE(Prepare(outControls.Device, rr::ReferenceTraversal::CpuOracle, outControls.Cpu) == S::Ready);
+    return nullptr;
+}
+/// The orthographic 550 nm capture every polarimetric control starts from.
+rr::ReferenceCaptureDescription MakePolarimetricCapture()
+{
     constexpr uint32 WIDTH = 8;
     constexpr uint32 HEIGHT = 4;
     constexpr uint32 SAMPLES = 64;
     constexpr float32 HALF_EXTENT_WORLD = 0.05F;
     constexpr float32 CAMERA_DEPTH_WORLD = -0.5F;
-    // Binary32 Fresnel evaluation and the analyzer's projection on either implementation.
-    constexpr float64 RATIO_TOLERANCE = 2e-5;
     rr::ReferenceCaptureDescription capture;
     capture.Width = WIDTH;
     capture.Height = HEIGHT;
@@ -5645,70 +5649,96 @@ TEST_CASE("Polarimetric captures obey Malus's law and Brewster's angle on CPU an
     capture.CameraPosition = {0, 0, CAMERA_DEPTH_WORLD};
     // 550 nm light at metre scale leaves the unobstructed relayed chain's power at one.
     capture.OpticalWavelengthWorld = 550e-9F;
-    const auto setScene = [&](const QuadItem* quads, usize count) {
-        for (Session* session : {&cpu, &gpu})
+    return capture;
+}
+/// Replaces both sessions' scene with @p count quads.
+void SetPolarimetricScene(PolarimetricControls& inoutControls, const QuadItem* quads, usize count)
+{
+    for (Session* session : {&inoutControls.Cpu, &inoutControls.Gpu})
+    {
+        REQUIRE(session->Renderer.Release(session->Snapshot) == S::Ready);
+        REQUIRE(BuildQuadSnapshot(session->Renderer, session->Program, quads, count, session->Snapshot) == S::Ready);
+    }
+}
+/// Checks on both implementations that every pixel of @p polarimetric is @p expectedRatio of its scalar capture.
+void CheckPolarimetricRatio(PolarimetricControls& inoutControls,
+                            const rr::ReferenceCaptureDescription& polarimetric,
+                            float64 expectedRatio,
+                            const char* name)
+{
+    // Binary32 Fresnel evaluation and the analyzer's projection on either implementation.
+    constexpr float64 RATIO_TOLERANCE = 2e-5;
+    CAPTURE(name, expectedRatio);
+    rr::ReferenceCaptureDescription scalar = polarimetric;
+    scalar.OpticalPolarization = rr::ReferenceOpticalPolarization::Scalar;
+    scalar.HasOpticalAnalyzer = false;
+    scalar.HasOpticalLightPolarizer = false;
+    for (Session* session : {&inoutControls.Cpu, &inoutControls.Gpu})
+    {
+        CAPTURE(session == &inoutControls.Gpu);
+        Array<rr::ReferencePixel> reference;
+        Array<rr::ReferencePixel> measured;
+        rr::ReferenceCaptureInfo referenceInfo;
+        rr::ReferenceCaptureInfo measuredInfo;
+        Capture(*session, scalar, inoutControls.Surface, reference, referenceInfo);
+        Capture(*session, polarimetric, inoutControls.Surface, measured, measuredInfo);
+        CHECK(referenceInfo.InvalidContributions == 0);
+        CHECK(measuredInfo.InvalidContributions == 0);
+        REQUIRE(reference.GetSize() == measured.GetSize());
+        float64 referenceSum = 0;
+        float64 measuredSum = 0;
+        for (usize pixel = 0; pixel < reference.GetSize(); ++pixel)
         {
-            REQUIRE(session->Renderer.Release(session->Snapshot) == S::Ready);
-            REQUIRE(BuildQuadSnapshot(session->Renderer, session->Program, quads, count, session->Snapshot) ==
-                    S::Ready);
+            const float64 referenceRadiance = static_cast<float64>(reference[pixel].Radiance.X);
+            const float64 measuredRadiance = static_cast<float64>(measured[pixel].Radiance.X);
+            CAPTURE(pixel, referenceRadiance, measuredRadiance);
+            CHECK(math::Abs(measuredRadiance - referenceRadiance * expectedRatio) <=
+                  RATIO_TOLERANCE * math::Max(referenceRadiance, 1.0));
+            referenceSum += referenceRadiance;
+            measuredSum += measuredRadiance;
         }
-    };
-    // The summed radiance of each implementation, and the per-pixel ratios to its scalar capture.
-    const auto captureRatio =
-        [&](const rr::ReferenceCaptureDescription& polarimetric, float64 expectedRatio, const char* name) {
-            CAPTURE(name, expectedRatio);
-            rr::ReferenceCaptureDescription scalar = polarimetric;
-            scalar.OpticalPolarization = rr::ReferenceOpticalPolarization::Scalar;
-            scalar.HasOpticalAnalyzer = false;
-            scalar.HasOpticalLightPolarizer = false;
-            for (Session* session : {&cpu, &gpu})
-            {
-                CAPTURE(session == &gpu);
-                Array<rr::ReferencePixel> reference;
-                Array<rr::ReferencePixel> measured;
-                rr::ReferenceCaptureInfo referenceInfo;
-                rr::ReferenceCaptureInfo measuredInfo;
-                Capture(*session, scalar, surface, reference, referenceInfo);
-                Capture(*session, polarimetric, surface, measured, measuredInfo);
-                CHECK(referenceInfo.InvalidContributions == 0);
-                CHECK(measuredInfo.InvalidContributions == 0);
-                REQUIRE(reference.GetSize() == measured.GetSize());
-                float64 referenceSum = 0;
-                float64 measuredSum = 0;
-                for (usize pixel = 0; pixel < reference.GetSize(); ++pixel)
-                {
-                    const float64 referenceRadiance = static_cast<float64>(reference[pixel].Radiance.X);
-                    const float64 measuredRadiance = static_cast<float64>(measured[pixel].Radiance.X);
-                    CAPTURE(pixel, referenceRadiance, measuredRadiance);
-                    CHECK(math::Abs(measuredRadiance - referenceRadiance * expectedRatio) <=
-                          RATIO_TOLERANCE * math::Max(referenceRadiance, 1.0));
-                    referenceSum += referenceRadiance;
-                    measuredSum += measuredRadiance;
-                }
-                CAPTURE(referenceSum, measuredSum);
-                // The camera sees the panel, directly or by reflection.
-                CHECK(referenceSum > 0.01 * static_cast<float64>(reference.GetSize()));
-            }
-        };
+        CAPTURE(referenceSum, measuredSum);
+        // The camera sees the panel, directly or by reflection.
+        CHECK(referenceSum > 0.01 * static_cast<float64>(reference.GetSize()));
+    }
+}
+} // namespace
 
-    // Malus's law: the panel at z = 0 faces the camera.
+TEST_CASE("Polarimetric captures obey Malus's law and pass circular and elliptical states on CPU and GPU",
+          "[renderer][gpu][reference-compute][wave-polarization]")
+{
+    namespace format = ludus::content::scene_format;
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    PolarimetricControls controls;
+    if (const char* skipReasonOrNull = StartPolarimetricControls(controls); skipReasonOrNull != nullptr)
+    {
+        SKIP(skipReasonOrNull);
+    }
+    // The panel at z = 0 faces the camera.
     {
         StaticArray<QuadItem, 1> panel{};
-        panel[0].CornersWorld = {{{-PANEL_HALF_EXTENT_WORLD, -PANEL_HALF_EXTENT_WORLD, 0},
-                                  {PANEL_HALF_EXTENT_WORLD, -PANEL_HALF_EXTENT_WORLD, 0},
-                                  {PANEL_HALF_EXTENT_WORLD, PANEL_HALF_EXTENT_WORLD, 0},
-                                  {-PANEL_HALF_EXTENT_WORLD, PANEL_HALF_EXTENT_WORLD, 0}}};
+        panel[0].CornersWorld = {{{-POLARIMETRIC_PANEL_HALF_EXTENT_WORLD, -POLARIMETRIC_PANEL_HALF_EXTENT_WORLD, 0},
+                                  {POLARIMETRIC_PANEL_HALF_EXTENT_WORLD, -POLARIMETRIC_PANEL_HALF_EXTENT_WORLD, 0},
+                                  {POLARIMETRIC_PANEL_HALF_EXTENT_WORLD, POLARIMETRIC_PANEL_HALF_EXTENT_WORLD, 0},
+                                  {-POLARIMETRIC_PANEL_HALF_EXTENT_WORLD, POLARIMETRIC_PANEL_HALF_EXTENT_WORLD, 0}}};
         panel[0].Emission = {1, 1, 1};
         panel[0].IsEmissionTwoSided = true;
         panel[0].BaseColor = {};
         panel[0].Model = format::MaterialModel::Diffuse;
-        setScene(panel.GetData(), panel.GetSize());
-        rr::ReferenceCaptureDescription malus = capture;
+        SetPolarimetricScene(controls, panel.GetData(), panel.GetSize());
+        rr::ReferenceCaptureDescription malus = MakePolarimetricCapture();
         malus.OpticalPolarization = rr::ReferenceOpticalPolarization::Polarimetric;
-        captureRatio(malus, 1, "Malus: no polarizers");
+        CheckPolarimetricRatio(controls, malus, 1, "Malus: no polarizers");
         malus.HasOpticalLightPolarizer = true;
         malus.OpticalLightPolarizerAxisWorld = {1, 0, 0};
-        captureRatio(malus, 0.5, "Malus: light polarizer only");
+        CheckPolarimetricRatio(controls, malus, 0.5, "Malus: light polarizer only");
         malus.HasOpticalAnalyzer = true;
         constexpr int32 ANALYZER_DEGREES[]{0, 30, 60, 90};
         for (const int32 degrees : ANALYZER_DEGREES)
@@ -5717,7 +5747,10 @@ TEST_CASE("Polarimetric captures obey Malus's law and Brewster's angle on CPU an
             malus.OpticalAnalyzerAxisWorld = {static_cast<float32>(math::Cos(theta)),
                                               static_cast<float32>(math::Sin(theta)),
                                               0};
-            captureRatio(malus, 0.5 * math::Cos(theta) * math::Cos(theta), "Malus: analyzer at theta");
+            CheckPolarimetricRatio(controls,
+                                   malus,
+                                   0.5 * math::Cos(theta) * math::Cos(theta),
+                                   "Malus: analyzer at theta");
         }
         // Ellipticity angles beyond a quarter turn, or not finite, are rejected.
         {
@@ -5725,10 +5758,12 @@ TEST_CASE("Polarimetric captures obey Malus's law and Brewster's angle on CPU an
             rr::ReferenceCaptureDescription rejected = malus;
             rr::ReferenceCapture attempt;
             rejected.OpticalAnalyzerEllipticity = BEYOND_CIRCULAR;
-            CHECK(cpu.Renderer.BeginReferenceCapture(cpu.Snapshot, rejected, attempt) == S::InvalidDescription);
+            CHECK(controls.Cpu.Renderer.BeginReferenceCapture(controls.Cpu.Snapshot, rejected, attempt) ==
+                  S::InvalidDescription);
             rejected.OpticalAnalyzerEllipticity = 0;
             rejected.OpticalLightPolarizerEllipticity = __builtin_nanf("");
-            CHECK(cpu.Renderer.BeginReferenceCapture(cpu.Snapshot, rejected, attempt) == S::InvalidDescription);
+            CHECK(controls.Cpu.Renderer.BeginReferenceCapture(controls.Cpu.Snapshot, rejected, attempt) ==
+                  S::InvalidDescription);
         }
         // Issue #2957 (render-graph-authoring.md, "Circular and elliptical polarization"). Elliptical polarizers
         // (psi_s, chi_s) and analyzers (psi_a, chi_a) measure (1/4) (1 + u_a . u_s) of their Stokes directions.
@@ -5747,13 +5782,13 @@ TEST_CASE("Polarimetric captures obey Malus's law and Brewster's angle on CPU an
         // A circular analyzer extinguishes circular light of the opposite handedness and passes all of its own.
         malus.OpticalAnalyzerAxisWorld = {1, 0, 0};
         setEllipticities(quarterTurn, quarterTurn);
-        captureRatio(malus, 0.5, "Circular: same handedness");
+        CheckPolarimetricRatio(controls, malus, 0.5, "Circular: same handedness");
         setEllipticities(-quarterTurn, quarterTurn);
-        captureRatio(malus, 0, "Circular: right light, left analyzer");
+        CheckPolarimetricRatio(controls, malus, 0, "Circular: right light, left analyzer");
         setEllipticities(quarterTurn, -quarterTurn);
-        captureRatio(malus, 0, "Circular: left light, right analyzer");
+        CheckPolarimetricRatio(controls, malus, 0, "Circular: left light, right analyzer");
         setEllipticities(0, quarterTurn);
-        captureRatio(malus, 0.25, "Circular: linear analyzer");
+        CheckPolarimetricRatio(controls, malus, 0.25, "Circular: linear analyzer");
         // The analyzer's quarter-wave retarder turns linear light at 45 degrees from its fast axis into circular
         // light, which its linear polarizer passes by half at every ellipticity; light along the fast axis stays
         // linear, so the polarizer follows Malus's law at the ellipticity angle.
@@ -5763,9 +5798,12 @@ TEST_CASE("Polarimetric captures obey Malus's law and Brewster's angle on CPU an
             const float64 chi = math::DegreesToRadians(static_cast<float64>(degrees));
             setEllipticities(chi, 0);
             malus.OpticalLightPolarizerAxisWorld = {1, 1, 0};
-            captureRatio(malus, 0.25, "Quarter-wave: linear light at 45 degrees");
+            CheckPolarimetricRatio(controls, malus, 0.25, "Quarter-wave: linear light at 45 degrees");
             malus.OpticalLightPolarizerAxisWorld = {1, 0, 0};
-            captureRatio(malus, 0.5 * math::Cos(chi) * math::Cos(chi), "Quarter-wave: light along the fast axis");
+            CheckPolarimetricRatio(controls,
+                                   malus,
+                                   0.5 * math::Cos(chi) * math::Cos(chi),
+                                   "Quarter-wave: light along the fast axis");
         }
         // General elliptical states.
         const float64 lightAngle = math::DegreesToRadians(30.0);
@@ -5782,12 +5820,32 @@ TEST_CASE("Polarimetric captures obey Malus's law and Brewster's angle on CPU an
                                               static_cast<float32>(math::Sin(analyzerAngle)),
                                               0};
             setEllipticities(analyzerEllipticity, lightEllipticity);
-            captureRatio(malus,
-                         ellipticalRatio(analyzerAngle, analyzerEllipticity, lightAngle, lightEllipticity),
-                         "Elliptical polarizers");
+            CheckPolarimetricRatio(controls,
+                                   malus,
+                                   ellipticalRatio(analyzerAngle, analyzerEllipticity, lightAngle, lightEllipticity),
+                                   "Elliptical polarizers");
         }
     }
+}
 
+TEST_CASE("Polarimetric captures obey Brewster's angle and reflect circular light on CPU and GPU",
+          "[renderer][gpu][reference-compute][wave-polarization]")
+{
+    namespace format = ludus::content::scene_format;
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    PolarimetricControls controls;
+    if (const char* skipReasonOrNull = StartPolarimetricControls(controls); skipReasonOrNull != nullptr)
+    {
+        SKIP(skipReasonOrNull);
+    }
+    constexpr float32 PANEL_DISTANCE_WORLD = 1;
     // Brewster: glass through the origin, tilted about y so that the camera's rays meet it at `incident`, reflects
     // them towards a panel that faces the glass one metre away; transmitted rays leave towards +x into black.
     const auto checkReflection = [&](float64 incident, const char* name) {
@@ -5799,7 +5857,8 @@ TEST_CASE("Polarimetric captures obey Malus's law and Brewster's angle on CPU an
         const math::Vector3 tangentWorld{cosine, 0, -sine};
         const math::Vector3 bitangentWorld{0, 1, 0};
         const auto corner = [&](math::Vector3 centerWorld, math::Vector3 u, math::Vector3 v, float32 a, float32 b) {
-            return centerWorld + u * (a * PANEL_HALF_EXTENT_WORLD) + v * (b * PANEL_HALF_EXTENT_WORLD);
+            return centerWorld + u * (a * POLARIMETRIC_PANEL_HALF_EXTENT_WORLD) +
+                   v * (b * POLARIMETRIC_PANEL_HALF_EXTENT_WORLD);
         };
         // Wound so that cross(c1 - c0, c3 - c0) = cross(v, u) points along the normal.
         quads[0].CornersWorld = {{corner({}, tangentWorld, bitangentWorld, -1, -1),
@@ -5807,7 +5866,7 @@ TEST_CASE("Polarimetric captures obey Malus's law and Brewster's angle on CPU an
                                   corner({}, tangentWorld, bitangentWorld, 1, 1),
                                   corner({}, tangentWorld, bitangentWorld, 1, -1)}};
         quads[0].Model = format::MaterialModel::Dielectric;
-        quads[0].Eta = GLASS_ETA;
+        quads[0].Eta = POLARIMETRIC_GLASS_ETA;
         // The mirror image of +z about the glass: (-sin 2i, 0, -cos 2i).
         const float32 doubleSine = static_cast<float32>(math::Sin(2 * incident));
         const float32 doubleCosine = static_cast<float32>(math::Cos(2 * incident));
@@ -5822,25 +5881,31 @@ TEST_CASE("Polarimetric captures obey Malus's law and Brewster's angle on CPU an
         quads[1].IsEmissionTwoSided = true;
         quads[1].BaseColor = {};
         quads[1].Model = format::MaterialModel::Diffuse;
-        setScene(quads.GetData(), quads.GetSize());
+        SetPolarimetricScene(controls, quads.GetData(), quads.GetSize());
         // Binary64 Fresnel reflectances of the glass at `incident`.
-        const float64 transmittedCosine =
-            math::Sqrt(1 - math::Sin(incident) * math::Sin(incident) / (GLASS_INDEX * GLASS_INDEX));
-        const float64 amplitudeS = (math::Cos(incident) - GLASS_INDEX * transmittedCosine) /
-                                   (math::Cos(incident) + GLASS_INDEX * transmittedCosine);
-        const float64 amplitudeP = (GLASS_INDEX * math::Cos(incident) - transmittedCosine) /
-                                   (GLASS_INDEX * math::Cos(incident) + transmittedCosine);
+        const float64 transmittedCosine = math::Sqrt(1 - math::Sin(incident) * math::Sin(incident) /
+                                                             (POLARIMETRIC_GLASS_INDEX * POLARIMETRIC_GLASS_INDEX));
+        const float64 amplitudeS = (math::Cos(incident) - POLARIMETRIC_GLASS_INDEX * transmittedCosine) /
+                                   (math::Cos(incident) + POLARIMETRIC_GLASS_INDEX * transmittedCosine);
+        const float64 amplitudeP = (POLARIMETRIC_GLASS_INDEX * math::Cos(incident) - transmittedCosine) /
+                                   (POLARIMETRIC_GLASS_INDEX * math::Cos(incident) + transmittedCosine);
         const float64 reflectanceS = amplitudeS * amplitudeS;
         const float64 reflectanceP = amplitudeP * amplitudeP;
-        rr::ReferenceCaptureDescription brewster = capture;
+        rr::ReferenceCaptureDescription brewster = MakePolarimetricCapture();
         brewster.OpticalPolarization = rr::ReferenceOpticalPolarization::Polarimetric;
-        captureRatio(brewster, 1, "Brewster: no polarizers");
+        CheckPolarimetricRatio(controls, brewster, 1, "Brewster: no polarizers");
         brewster.HasOpticalAnalyzer = true;
         // The reflected light travels along -z; the plane of incidence is xz.
         brewster.OpticalAnalyzerAxisWorld = {1, 0, 0};
-        captureRatio(brewster, reflectanceP / (reflectanceP + reflectanceS), "Brewster: analyzer in the plane");
+        CheckPolarimetricRatio(controls,
+                               brewster,
+                               reflectanceP / (reflectanceP + reflectanceS),
+                               "Brewster: analyzer in the plane");
         brewster.OpticalAnalyzerAxisWorld = {0, 1, 0};
-        captureRatio(brewster, reflectanceS / (reflectanceP + reflectanceS), "Brewster: analyzer across the plane");
+        CheckPolarimetricRatio(controls,
+                               brewster,
+                               reflectanceS / (reflectanceP + reflectanceS),
+                               "Brewster: analyzer across the plane");
         // Issue #2957: right-circular light reflects with the normalized retardance term c = 2 r_s r_p / (R_s + R_p)
         // into the state (1, b, 0, c), so a right-circular analyzer reads (1 + c) / 4 and a left-circular one
         // (1 - c) / 4. At normal incidence c = -1: the reflection flips the handedness.
@@ -5850,20 +5915,39 @@ TEST_CASE("Polarimetric captures obey Malus's law and Brewster's angle on CPU an
         brewster.OpticalLightPolarizerAxisWorld = {1, 0, 0};
         brewster.OpticalLightPolarizerEllipticity = static_cast<float32>(quarterTurn);
         brewster.OpticalAnalyzerEllipticity = static_cast<float32>(quarterTurn);
-        captureRatio(brewster, 0.25 * (1 + retardance), "Circular: right light, right analyzer");
+        CheckPolarimetricRatio(controls, brewster, 0.25 * (1 + retardance), "Circular: right light, right analyzer");
         brewster.OpticalAnalyzerEllipticity = static_cast<float32>(-quarterTurn);
-        captureRatio(brewster, 0.25 * (1 - retardance), "Circular: right light, left analyzer");
+        CheckPolarimetricRatio(controls, brewster, 0.25 * (1 - retardance), "Circular: right light, left analyzer");
     };
-    checkReflection(math::Atan2(GLASS_INDEX, 1.0), "Brewster's angle");
+    checkReflection(math::Atan2(POLARIMETRIC_GLASS_INDEX, 1.0), "Brewster's angle");
     checkReflection(math::DegreesToRadians(30.0), "thirty degrees");
     checkReflection(0, "normal incidence");
+}
 
-    // Issue #2954: Malus's law through glass at and near normal incidence, where the plane of incidence is undefined
-    // and ScatterWavePolarization falls back from i x n to i x P and then to the frame's y axis. Glass tilted about y
-    // by `tilt` either relays the camera's rays through a slab to a panel behind it, or reflects them to a panel behind
-    // the camera. Near normal incidence both keep linear polarization (to second order in the tilt), so every pixel
-    // reads (1/2) cos^2(theta) of the scalar capture between a light polarizer along x and an analyzer at theta. The
-    // tilts straddle the switches at sine 5e-6 (i x P of a reflection) and 1e-5 (i x n).
+namespace
+{
+// Issue #2954: Malus's law through glass at and near normal incidence, where the plane of incidence is undefined and
+// ScatterWavePolarization falls back from i x n to i x P and then to the frame's y axis. Glass tilted about y by `tilt`
+// either relays the camera's rays through a slab to a panel behind it (@p isRelay), or reflects them to a panel behind
+// the camera. Near normal incidence both keep linear polarization (to second order in the tilt), so every pixel reads
+// (1/2) cos^2(theta) of the scalar capture between a light polarizer along x and an analyzer at theta. The tilts
+// straddle the switches at sine 5e-6 (i x P of a reflection) and 1e-5 (i x n).
+void CheckPolarimetricNormalIncidence(bool isRelay)
+{
+    namespace format = ludus::content::scene_format;
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    PolarimetricControls controls;
+    if (const char* skipReasonOrNull = StartPolarimetricControls(controls); skipReasonOrNull != nullptr)
+    {
+        SKIP(skipReasonOrNull);
+    }
     const auto checkNormalIncidence = [&](float64 tilt, bool isRelay) {
         CAPTURE(tilt, isRelay);
         const float32 sine = static_cast<float32>(math::Sin(tilt));
@@ -5872,7 +5956,8 @@ TEST_CASE("Polarimetric captures obey Malus's law and Brewster's angle on CPU an
         const math::Vector3 bitangentWorld{0, 1, 0};
         const math::Vector3 normalWorld{-sine, 0, -cosine};
         const auto corner = [&](math::Vector3 centerWorld, math::Vector3 u, math::Vector3 v, float32 a, float32 b) {
-            return centerWorld + u * (a * PANEL_HALF_EXTENT_WORLD) + v * (b * PANEL_HALF_EXTENT_WORLD);
+            return centerWorld + u * (a * POLARIMETRIC_PANEL_HALF_EXTENT_WORLD) +
+                   v * (b * POLARIMETRIC_PANEL_HALF_EXTENT_WORLD);
         };
         constexpr float32 SLAB_THICKNESS_WORLD = 0.1F;
         constexpr float32 RELAY_PANEL_DEPTH_WORLD = 1;
@@ -5885,7 +5970,7 @@ TEST_CASE("Polarimetric captures obey Malus's law and Brewster's angle on CPU an
                                           corner({}, tangentWorld, bitangentWorld, 1, 1),
                                           corner({}, tangentWorld, bitangentWorld, 1, -1)}};
         quads[quadCount].Model = format::MaterialModel::Dielectric;
-        quads[quadCount].Eta = GLASS_ETA;
+        quads[quadCount].Eta = POLARIMETRIC_GLASS_ETA;
         ++quadCount;
         if (isRelay == true)
         {
@@ -5896,7 +5981,7 @@ TEST_CASE("Polarimetric captures obey Malus's law and Brewster's angle on CPU an
                                               corner(backWorld, tangentWorld, bitangentWorld, 1, 1),
                                               corner(backWorld, tangentWorld, bitangentWorld, -1, 1)}};
             quads[quadCount].Model = format::MaterialModel::Dielectric;
-            quads[quadCount].Eta = GLASS_ETA;
+            quads[quadCount].Eta = POLARIMETRIC_GLASS_ETA;
             ++quadCount;
         }
         const float32 panelDepthWorld = isRelay == true ? RELAY_PANEL_DEPTH_WORLD : REFLECTED_PANEL_DEPTH_WORLD;
@@ -5910,8 +5995,8 @@ TEST_CASE("Polarimetric captures obey Malus's law and Brewster's angle on CPU an
         quads[quadCount].BaseColor = {};
         quads[quadCount].Model = format::MaterialModel::Diffuse;
         ++quadCount;
-        setScene(quads.GetData(), quadCount);
-        rr::ReferenceCaptureDescription normal = capture;
+        SetPolarimetricScene(controls, quads.GetData(), quadCount);
+        rr::ReferenceCaptureDescription normal = MakePolarimetricCapture();
         // Relayed paths may also reflect inside the slab before they leave it.
         constexpr uint32 RELAY_MAX_DEPTH = 6;
         normal.MaxDepth = isRelay == true ? RELAY_MAX_DEPTH : 2;
@@ -5926,15 +6011,30 @@ TEST_CASE("Polarimetric captures obey Malus's law and Brewster's angle on CPU an
             normal.OpticalAnalyzerAxisWorld = {static_cast<float32>(math::Cos(theta)),
                                                static_cast<float32>(math::Sin(theta)),
                                                0};
-            captureRatio(normal, 0.5 * math::Cos(theta) * math::Cos(theta), "Malus through glass near normal");
+            CheckPolarimetricRatio(controls,
+                                   normal,
+                                   0.5 * math::Cos(theta) * math::Cos(theta),
+                                   "Malus through glass near normal");
         }
     };
     constexpr float64 NORMAL_TILTS_RADIANS[]{0, 4.9e-6, 5.1e-6, 9.9e-6, 1.01e-5, 1e-3};
     for (const float64 tilt : NORMAL_TILTS_RADIANS)
     {
-        checkNormalIncidence(tilt, true);
-        checkNormalIncidence(tilt, false);
+        checkNormalIncidence(tilt, isRelay);
     }
+}
+} // namespace
+
+TEST_CASE("Polarimetric captures keep Malus's law relayed through glass at and near normal incidence on CPU and GPU",
+          "[renderer][gpu][reference-compute][wave-polarization]")
+{
+    CheckPolarimetricNormalIncidence(true);
+}
+
+TEST_CASE("Polarimetric captures keep Malus's law reflected by glass at and near normal incidence on CPU and GPU",
+          "[renderer][gpu][reference-compute][wave-polarization]")
+{
+    CheckPolarimetricNormalIncidence(false);
 }
 
 TEST_CASE("A smooth copper mirror reflects the amplitude ratio and relative phase of r_p / r_s on CPU and GPU",
