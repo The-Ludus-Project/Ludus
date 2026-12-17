@@ -117,6 +117,48 @@ and water on a different surface.
   frames locally. Measure ridge and gully curvature from local relief so the body
   itself never counts as a landform. Keep stable placement keys through camera changes.
 
+**View-anchored detail.** Cosmetic detail that nothing reads back, such as
+ripple normals, foam, caustics and cloud texture, may use a flat grid that
+travels with the viewer. Keep it in
+[per-view renderer state](renderer-systems.md#view-dependent-ocean-rendering).
+On a sphere, set `y` to the viewer's local up, then
+`x = normalize(cross(y, zPrevious))` and `z = cross(x, y)`. With a
+right-handed cross product an unchanged `y` leaves this frame fixed. Swapping
+the operands to `cross(zPrevious, y)` reverses `x` and `z` on every update.
+Reinitialize after a teleport, where `zPrevious` can lie almost along the new
+`y`. Around a closed route the frame turns by the solid angle the route
+encloses. An offline replay of a loop at 45° colatitude ended 105.4° from
+its start. Two viewers, or one viewer returning by another route, therefore
+see different grids. Never save, network or answer gameplay queries in grid
+coordinates.
+
+To bend the grid onto the sphere, map a unit-plane point at radius `r` by
+inverse stereographic projection, with the viewer's surface point at the
+origin. Compute the drop below the tangent plane as `−2r² / (1 + r²)` times
+the radius. The equal expression `(1 − r²) / (1 + r²) − 1` cancels in
+binary32. At the 6,360 km profile radius, an offline binary32 replay lost
+up to 0.38 m of height with it, more than the whole 0.31 m drop at 2 km.
+The first form stayed within 0.14 mm out to 100 km.
+
+Waves that must agree wherever they are sampled need a body-frame wave
+vector `V` and a phase computed from `dot(V, positionBody)`. At a point with
+local up `n`, the tangent component of `V` sets the local wave vector. Its
+length falls by `cos θ`, where `sin θ = dot(n, V)`, so the wavelength
+stretches near the wave's axis. Scaling the amplitude by the same `cos θ`
+fades the wave there. Evaluate buoyancy, contact and saved heights from that
+body-frame function, never from a projection made at the viewer's anchor.
+Such a projection serves only the per-view grid.
+
+Thanks to **Tom Winter and Salvatore Giuffrida** (Hello Games), *The Changing
+Tides of NMS: Crying Saltwater Tears Trying to Implement Dynamic Water on a
+Sphere*, [Graphics Programming Conference 2026](https://graphicsprogrammingconference.com/archive/2026/),
+slides 23–30 and 37–46 and Appendix A. They moved a flat water grid with the
+viewer by re-deriving its tangent frame, bent it by stereographic projection
+and projected 3D Gerstner waves onto the local plane. Ludus adds the
+right-handed operand order, the cancellation-free drop and body-frame
+evaluation for queries. The checks above are Ludus replays, not results from
+the talk.
+
 ## Streaming and the sky
 
 **Multiple charts** [PC6](https://github.com/The-Ludus-Project/Ludus/issues/3503). A chart maps a bounded surface region to tile
