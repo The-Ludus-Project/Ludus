@@ -814,7 +814,8 @@ This division of obligations applies the cooperating-participant contract from
 [Helm, Holland and Gangopadhyay, *Contracts: Specifying Behavioral Compositions
 in Object-Oriented Systems*](https://d3ccyth396mz21.cloudfront.net/publications/contracts-specifying-behavioral-compositions-in-object-oriented-systems--1).
 Both actors share the goal of opening the door. A's unlock costs 2, B's costs
-1, and waiting costs 3 for either actor. The replay uses the action preconditions
+1, and waiting costs 3 by default. Each actor waits on a tie.
+The replay uses the action preconditions
 and cost distinction in sections 2.1–2.2 of
 [Kapadia et al., *A Behavior Authoring Framework for Multi-Actor
 Simulations*](https://people.cs.rutgers.edu/~mk1353/pdfs/2011-cga-behavior.pdf).
@@ -834,6 +835,16 @@ Inventories are shown as (A, B). All unlocks in the trace have provider token 1.
 | Eligible actor follows the rejection | 2 | A unlocks, B waits | A applied | (0, 0), open |
 | A applied at tick 2 | 3 | B sees tick 2's success and waits | None | (0, 0), open |
 | Both actors have a key | 1 | A and B propose unlock | A applied, B rejected for changed door | (0, 1), open |
+| Both have a key, waiting costs 1 | 1 | A prefers waiting, B waits on a tie | None | (1, 1), locked |
+| Waiting rises to 2 | 2 | A waits on a tie, B unlocks | B applied | (1, 0), open |
+| Waiting returns to 3 | 3 | Both see tick 2's success and wait | None | (1, 0), open |
+
+The last three rows form a separate run. Changing only the shared cost while
+the door is locked tests whether eligible actors use their individual costs.
+Thanks to Youichiro Miyake, [*The History of Game AI: From Rule-Based to Deep
+Learning*, GDC 2025 Game AI Summit](https://gdcvault.com/play/1035586/Game-AI-Summit-The-History),
+slides 8, 23 and 50, for the example of a shared schedule with distinct
+character responses. The replay uses the existing game-owned costs.
 
 The replay also checks a staged fault at attempted tick 2, cancellation after
 capture at tick 1, and late delivery into replacement tick 1 followed by a

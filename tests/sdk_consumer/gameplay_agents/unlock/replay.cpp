@@ -52,7 +52,7 @@ enum class Application : uint8
 constexpr usize ACTOR_COUNT = 2;
 constexpr uint32 ENTITY_CAPACITY = ACTOR_COUNT + 1;
 constexpr usize COMMAND_CAPACITY = ACTOR_COUNT;
-constexpr uint32 WAIT_COST = 3;
+constexpr uint32 DEFAULT_WAIT_COST = 3;
 constexpr uint64 SESSION = 1;
 constexpr uint64 FIRST_EXECUTION = 1;
 constexpr uint64 ASSET = 1;
@@ -112,6 +112,7 @@ struct TickInput
     bool ShouldRunB = true;
     bool ShouldForceB = false;
     bool ShouldFault = false;
+    uint32 WaitCost = DEFAULT_WAIT_COST;
 };
 
 // Thanks to Kapadia, Singh, Reinman and Faloutsos, "A Behavior Authoring
@@ -382,7 +383,7 @@ private:
             .Tick = mTick + 1,
             .Phase = UNLOCK_OPERATION.Phase,
             .Capabilities = UNLOCK_OPERATION.Capability,
-            .Config = contract::MakeConfig({ .UnlockCost = actor.UnlockCost, .WaitCost = WAIT_COST }),
+            .Config = contract::MakeConfig({ .UnlockCost = actor.UnlockCost, .WaitCost = tickInput.WaitCost }),
             .State = contract::MakeState(actor.State),
             .Event = contract::MakeEvent(
             {
@@ -628,6 +629,43 @@ void VerifyContestedDoor(Provider provider, bool shouldReverseInsertion) noexcep
                   {ActorId::B, Application::DoorChanged, FIRST_EXECUTION, FIRST_TICK, REQUEST_TOKEN, FIRST_TICK});
 }
 
+// Thanks to Youichiro Miyake, The History of Game AI: From Rule-Based to Deep Learning,
+// GDC 2025 Game AI Summit, slides 8, 23 and 50. Vary a shared cost across ticks to
+// separate encounter timing from each actor's choice under the same conditions.
+// https://gdcvault.com/play/1035586/Game-AI-Summit-The-History
+void VerifyChangingWaitCost(Provider provider, bool shouldReverseInsertion) noexcept
+{
+    Encounter encounter;
+    encounter.Initialize(provider, {1, 1}, shouldReverseInsertion);
+
+    // Waiting is cheaper for A and ties for B. Both still have keys.
+    LUDUS_REQUIRE(encounter.StageTick({ .WaitCost = 1 }) == behavior::Status::Completed);
+    encounter.CommitTick();
+    ExpectState(encounter, FIRST_TICK, {1, 1}, false);
+    LUDUS_REQUIRE(encounter.GetDecisions().GetSize() == ACTOR_COUNT && encounter.GetOutcomes().GetSize() == 0);
+    ExpectDecision(encounter, 0, {ActorId::A, false, false, false});
+    ExpectDecision(encounter, 1, {ActorId::B, false, false, false});
+
+    // A now ties. Only B prefers unlocking, despite being dispatched second.
+    LUDUS_REQUIRE(encounter.StageTick({ .WaitCost = 2 }) == behavior::Status::Completed);
+    encounter.CommitTick();
+    ExpectState(encounter, SECOND_TICK, {1, 0}, true);
+    LUDUS_REQUIRE(encounter.GetDecisions().GetSize() == ACTOR_COUNT && encounter.GetOutcomes().GetSize() == 1);
+    ExpectDecision(encounter, 0, {ActorId::A, false, false, false});
+    ExpectDecision(encounter, 1, {ActorId::B, true, false, false});
+    ExpectOutcome(encounter,
+                  0,
+                  {ActorId::B, Application::Applied, FIRST_EXECUTION, SECOND_TICK, REQUEST_TOKEN, SECOND_TICK});
+
+    // At the default cost A would prefer unlocking, but the door is already open.
+    LUDUS_REQUIRE(encounter.StageTick({}) == behavior::Status::Completed);
+    encounter.CommitTick();
+    ExpectState(encounter, THIRD_TICK, {1, 0}, true);
+    LUDUS_REQUIRE(encounter.GetDecisions().GetSize() == ACTOR_COUNT && encounter.GetOutcomes().GetSize() == 0);
+    ExpectDecision(encounter, 0, {ActorId::A, false, true, true});
+    ExpectDecision(encounter, 1, {ActorId::B, false, true, true});
+}
+
 void VerifyFault(Provider provider) noexcept
 {
     Encounter encounter;
@@ -719,6 +757,7 @@ int main()
             VerifyKeyOwnership(provider, shouldReverseInsertion);
             VerifyForcedProposal(provider, shouldReverseInsertion);
             VerifyContestedDoor(provider, shouldReverseInsertion);
+            VerifyChangingWaitCost(provider, shouldReverseInsertion);
         }
         VerifyFault(provider);
         VerifyCancellation(provider);
