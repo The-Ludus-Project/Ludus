@@ -385,6 +385,21 @@ QWidget* MakeVectorBlock(const QString& title, const QString& unit, QWidget& ino
     blockLayout->addWidget(&inoutRow);
     return block;
 }
+/// Offers each transform grid row's Reset in its section's "⋯" menu as well as in the row title's context menu, so
+/// the keyboard reaches it too.
+void AddTransformResetActions(InspectorSection& inoutSection, TransformGrid& inoutGrid)
+{
+    for (qsizetype row = 0; row < inoutGrid.GetRowCount(); ++row)
+    {
+        if (inoutGrid.CanResetRow(row) == false)
+        {
+            continue;
+        }
+        QAction& reset = inoutSection.AddMenuAction(QStringLiteral("Reset %1").arg(inoutGrid.GetRowTitle(row)),
+                                                    QStringLiteral("worldResetVector:") + inoutGrid.GetRowTitle(row));
+        QObject::connect(&reset, &QAction::triggered, &inoutGrid, [grid = &inoutGrid, row]() { grid->ResetRow(row); });
+    }
+}
 /// The widget that holds field's row in rows: field itself, or the row a slider wraps it in.
 QWidget* GetFormRowWidget(const QFormLayout& rows, QWidget* field)
 {
@@ -1533,7 +1548,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
                                         design::SPACING_SMALL,
                                         design::SPACING_SMALL,
                                         design::SPACING_SMALL);
-    // Add Component sits under the entity's name and identifier; RenderInspector places it there.
+    // Add Component sits under the entity's name; RenderInspector places it there.
     mAttachRow = new QWidget(fields);
     mAttachRow->setObjectName(QStringLiteral("worldAttachRow"));
     QHBoxLayout* attachLayout = new QHBoxLayout(mAttachRow);
@@ -4706,25 +4721,32 @@ void WorldWorkspace::addImportedRenderableRows(InspectorSection& inoutSection,
             QString StepUnit;
             foundation::float64 Minimum;
             foundation::float64 Maximum;
+            foundation::float64 Default; ///< Zero rotation and unit scale preserve the source geometry.
         };
         const QVector<SceneVector> vectors{{QStringLiteral("position"),
                                             QStringLiteral("Position"),
                                             QStringLiteral("m"),
                                             QStringLiteral("m"),
                                             -SCENE_POSITION_LIMIT,
-                                            SCENE_POSITION_LIMIT},
+                                            SCENE_POSITION_LIMIT,
+                                            0},
                                            {QStringLiteral("rotation"),
                                             QStringLiteral("Rotation"),
                                             QStringLiteral("°"),
                                             QStringLiteral("°"),
                                             -SCENE_ROTATION_LIMIT,
-                                            SCENE_ROTATION_LIMIT},
+                                            SCENE_ROTATION_LIMIT,
+                                            0},
                                            {QStringLiteral("scale"),
                                             QStringLiteral("Scale"),
                                             QString(),
                                             QStringLiteral("×"),
                                             SCENE_SCALE_MINIMUM,
-                                            SCENE_POSITION_LIMIT}};
+                                            SCENE_POSITION_LIMIT,
+                                            1}};
+        // One grid: X, Y and Z head the columns, and Position, Rotation and Scale each take one row of three fields.
+        TransformGrid* grid = new TransformGrid(group, [this]() { markInspectorPending(); });
+        inoutRows.addRow(grid);
         for (const SceneVector& vector : vectors)
         {
             const QJsonArray values = scene.value(vector.Key).toArray();
@@ -4758,15 +4780,26 @@ void WorldWorkspace::addImportedRenderableRows(InspectorSection& inoutSection,
                     },
                 });
             }
-            QWidget* vectorRow = MakeVectorRow(components, QString(), group, [this]() { markInspectorPending(); });
-            inoutRows.addRow(MakeVectorBlock(vector.Title, vector.Unit, *vectorRow));
+            const QString defaultText = FormatCompactInspectorNumber(vector.Default);
+            grid->AddRow(
+            {
+                .Title = vector.Title,
+                .Unit = vector.Unit,
+                .Components = components,
+                .DefaultTexts = {defaultText, defaultText, defaultText},
+            });
         }
+        AddTransformResetActions(inoutSection, *grid);
     }
-    AddInspectorRow(inoutRows, QStringLiteral("Mesh"), *new IdentifierRow(meshSlot.GetMesh(), group));
+    // The mesh and material identifiers are details most edits never need: they join the Stable ID in the Metadata
+    // section at the end, where their short labels read whole.
+    QFormLayout& identifierRows = mMetadataRowsOrNull != nullptr ? *mMetadataRowsOrNull : inoutRows;
+    QWidget* identifierParent = identifierRows.parentWidget();
+    AddInspectorRow(identifierRows, QStringLiteral("Mesh"), *new IdentifierRow(meshSlot.GetMesh(), identifierParent));
     const QString material = Document_.GetMaterialResourceId(scene);
     // The shortcut to the Materials list sits beside the identifier it opens, as a small icon like Copy, not on a
     // row of its own.
-    QWidget* materialRow = new QWidget(group);
+    QWidget* materialRow = new QWidget(identifierParent);
     QHBoxLayout* materialRowLayout = new QHBoxLayout(materialRow);
     materialRowLayout->setContentsMargins(0, 0, 0, 0);
     materialRowLayout->setSpacing(design::SPACING_SMALL);
@@ -4786,11 +4819,16 @@ void WorldWorkspace::addImportedRenderableRows(InspectorSection& inoutSection,
         Q_EMIT WorldListsRequested();
     });
     materialRowLayout->addWidget(showMaterial);
-    AddInspectorRow(inoutRows, QStringLiteral("Material resource"), *materialRow);
+    // "Material" rather than "Material resource", which the label column cut to "Material resou…" at usual widths.
+    InspectorLabel& materialLabel = AddInspectorRow(identifierRows, QStringLiteral("Material"), *materialRow);
+    materialLabel.setToolTip(QStringLiteral("Material resource: the World material this mesh draws with"));
+    materialRow->setAccessibleName(QStringLiteral("Material resource"));
     const QString sourceMaterial = scene.value(QStringLiteral("material")).toString();
     if (material != sourceMaterial)
     {
-        AddInspectorRow(inoutRows, QStringLiteral("Source material"), *new IdentifierRow(sourceMaterial, group));
+        AddInspectorRow(identifierRows,
+                        QStringLiteral("Source material"),
+                        *new IdentifierRow(sourceMaterial, identifierParent));
     }
 }
 void WorldWorkspace::RenderInspector()
@@ -4891,17 +4929,21 @@ void WorldWorkspace::RenderInspector()
         label->setWordWrap(true);
         Inspector_->addWidget(label);
     }
-    // A widget, not a bare layout, so RenderInspector's clean-up deletes the rows with it.
-    QWidget* identifierBlock = new QWidget;
-    QFormLayout* identifierForm = new QFormLayout(identifierBlock);
-    ConfigureInspectorForm(*identifierForm);
-    identifierForm->setContentsMargins(0, 0, 0, 0);
-    IdentifierRow* identifier = new IdentifierRow(Selected_, nullptr);
+    // The Stable ID, and a mesh's resource identifiers, are details most edits never need: a compact Metadata section
+    // after the components holds them, each with a copy button and its whole value in the tooltip. It joins the
+    // layout now, so the clean-up deletes it on every path, and moves to the end once the components are in.
+    InspectorSection* metadata = new InspectorSection(QStringLiteral("Metadata"), QStringLiteral("metadata"), nullptr);
+    metadata->setObjectName(QStringLiteral("worldMetadata"));
+    metadata->SetIcon(EditorIcon::Information);
+    QFormLayout* metadataRows = new QFormLayout(&metadata->GetFields());
+    ConfigureInspectorForm(*metadataRows);
+    IdentifierRow* identifier = new IdentifierRow(Selected_, &metadata->GetFields());
     identifier->setObjectName(QStringLiteral("worldEntityIdentifier"));
-    AddInspectorRow(*identifierForm,
+    AddInspectorRow(*metadataRows,
                     Document_.HasUuidRecords() == true ? QStringLiteral("UUID") : QStringLiteral("Stable ID"),
                     *identifier);
-    Inspector_->addWidget(identifierBlock);
+    Inspector_->addWidget(metadata);
+    mMetadataRowsOrNull = metadataRows;
     Inspector_->addWidget(mAttachRow);
     mAttachRow->show();
     const WorldRenderable meshSlot = ReadWorldRenderable(entity);
@@ -4999,9 +5041,12 @@ void WorldWorkspace::RenderInspector()
             QStringList Members;
             QVector<VectorComponent> Components;
             QVector<QString> AxisNames;
+            QStringList DefaultTexts; ///< The schema defaults as the fields show them; incomplete when one is missing.
             bool IsColour = false;
         };
         QVector<VectorGroup> vectorGroups;
+        // Position, Rotation and Scale share one grid, which takes the place of the first of them to complete.
+        TransformGrid* transformGridOrNull = nullptr;
         const QJsonObject binding = Document_.Schema().value(QStringLiteral("scene_transform")).toObject();
         if (binding.value(QStringLiteral("component")).toString() == cid)
         {
@@ -5024,6 +5069,7 @@ void WorldWorkspace::RenderInspector()
                     .Members = {ids[0].toString(), ids[1].toString(), ids[2].toString()},
                     .Components = {},
                     .AxisNames = {QStringLiteral("X"), QStringLiteral("Y"), QStringLiteral("Z")},
+                    .DefaultTexts = {},
                 });
             }
         }
@@ -5069,6 +5115,7 @@ void WorldWorkspace::RenderInspector()
                     .Members = members,
                     .Components = {},
                     .AxisNames = {QStringLiteral("X"), QStringLiteral("Y"), QStringLiteral("Z")},
+                    .DefaultTexts = {},
                 });
             }
         }
@@ -5095,6 +5142,7 @@ void WorldWorkspace::RenderInspector()
                 .Members = colourMembers,
                 .Components = {},
                 .AxisNames = {QStringLiteral("R"), QStringLiteral("G"), QStringLiteral("B")},
+                .DefaultTexts = {},
                 .IsColour = true,
             });
         }
@@ -5310,6 +5358,11 @@ void WorldWorkspace::RenderInspector()
                 // Position, Rotation and Scale read like a scene instance's: short numbers, X, Y and Z on one line.
                 ShowCompactNumber(*textFieldOrNull, current, textFieldOrNull->toolTip());
             }
+            const QJsonValue fallback = p.value(QStringLiteral("default"));
+            if (fallback.isDouble() == true)
+            {
+                groupOrNull->DefaultTexts.append(FormatCompactInspectorNumber(fallback.toDouble()));
+            }
             groupOrNull->Components.append(
             {
                 .Name = groupOrNull->AxisNames.at(axis),
@@ -5323,6 +5376,24 @@ void WorldWorkspace::RenderInspector()
             });
             if (groupOrNull->Components.size() < groupOrNull->Members.size())
             {
+                continue;
+            }
+            if (groupOrNull->IsColour == false)
+            {
+                if (transformGridOrNull == nullptr)
+                {
+                    transformGridOrNull = new TransformGrid(group, [this]() { markInspectorPending(); });
+                    rows->addRow(transformGridOrNull);
+                }
+                transformGridOrNull->AddRow(
+                {
+                    .Title = groupOrNull->Title,
+                    .Unit = groupOrNull->Unit,
+                    .Components = groupOrNull->Components,
+                    .DefaultTexts = groupOrNull->DefaultTexts.size() == groupOrNull->Members.size()
+                                        ? groupOrNull->DefaultTexts
+                                        : QStringList(),
+                });
                 continue;
             }
             QWidget* vectorRow =
@@ -5434,6 +5505,10 @@ void WorldWorkspace::RenderInspector()
             configureAbsorbingMediumFields(*group, *rows, cid);
         }
         addComponentActions(*section, component);
+        if (transformGridOrNull != nullptr)
+        {
+            AddTransformResetActions(*section, *transformGridOrNull);
+        }
         if (Document_.HasBuiltInSchema() == true && cid == QStringLiteral("light"))
         {
             QStringList otherEarthLights;
@@ -5497,6 +5572,9 @@ void WorldWorkspace::RenderInspector()
         });
         Inspector_->addWidget(section);
     }
+    mMetadataRowsOrNull = nullptr;
+    Inspector_->removeWidget(metadata);
+    Inspector_->addWidget(metadata);
     finishComponentMenu();
     addPropertyEditor();
     Inspector_->addStretch();

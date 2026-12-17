@@ -1268,7 +1268,8 @@ TEST_CASE("The viewport toolbar maximizes the World viewport and its button brin
 "source_dir":".","preset":"linux-clang-debug","target":"app","run":{"cwd":".","args":[]}})json"));
     descriptor.close();
     MainWindow window(&controller, nullptr, directory.filePath(QStringLiteral("workspace.json")));
-    window.resize(1470, 920);
+    const QSize macBookAir(1470, 920);
+    window.resize(macBookAir);
     window.show();
     controller.OpenProject(descriptor.fileName());
     REQUIRE(controller.State().Document == DocumentState::ProjectLoaded);
@@ -1282,7 +1283,13 @@ TEST_CASE("The viewport toolbar maximizes the World viewport and its button brin
     QAction* focus = window.findChild<QAction*>(QStringLiteral("view.focusViewport"));
     REQUIRE(focus != nullptr);
     REQUIRE(focus->isChecked() == false);
-    CHECK(button->isVisibleTo(viewportWidget) == true);
+    // A desktop platform shrinks a window larger than its screen after show, and a hosted Windows runner has a
+    // 1024-pixel desktop. There the viewport row overflows before Maximize and its overflow menu offers it, so the
+    // on-row check needs the MacBook Air width; the button still works, and shows once the panels are hidden.
+    if (window.size() == macBookAir)
+    {
+        CHECK(button->isVisibleTo(viewportWidget) == true);
+    }
     CHECK(button->toolTip().startsWith(QStringLiteral("Maximize viewport")) == true);
     CHECK(button->toolTip().contains(QStringLiteral("Shift+Alt+Return")) == true);
     const QIcon maximize = button->icon();

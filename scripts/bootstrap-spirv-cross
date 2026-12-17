@@ -8,7 +8,6 @@ from pathlib import Path
 import subprocess
 import sys
 import tarfile
-import urllib.request
 
 def digest(path): return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -45,11 +44,12 @@ def main() -> None:
     archive = tools / 'spirv-cross-src/spirv-cross.tar.gz'
     archive.parent.mkdir(parents=True, exist_ok=True)
     if not archive.exists() or digest(archive) != pin['source_sha256']:
-        temporary = archive.with_suffix('.download')
-        urllib.request.urlretrieve(pin['source_url'], temporary)
-        if digest(temporary) != pin['source_sha256']:
-            raise SystemExit('SPIRV-Cross source archive integrity failure')
-        temporary.replace(archive)
+        # Retried like the other pinned tools: one 502 from GitHub's archive service ended batch 49889487541.
+        from pinned_download import fetch
+        try:
+            fetch('SPIRV-Cross source', {'url': pin['source_url'], 'sha256': pin['source_sha256']}, archive)
+        except RuntimeError as failure:
+            raise SystemExit(str(failure))
     if cached_translator(destination, pin, compiler):
         print(destination / 'bin/spirv-cross')
         return

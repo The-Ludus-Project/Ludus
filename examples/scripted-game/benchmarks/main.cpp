@@ -35,6 +35,8 @@ static_assert(ACTIVE >= 1 && TOTAL <= 4096);
 static_assert(LUDUS_S7_HEAP >= 65536 && LUDUS_S7_HEAP <= 64 * 1024 * 1024);
 static_assert(LUDUS_S7_SAFEPOINTS > 0);
 uint64 entityChecks = 0;
+/// Heap-peak fixture: no effects, short-lived VM allocations within each invocation.
+constexpr uint64 TRANSIENT_ASSET = 0x105;
 enum class Role : uint8
 {
     Empty,
@@ -56,6 +58,7 @@ constexpr Case CASES[] = {
     {"luau.scalar", Role::Scalar, 0x103, 1},
     {"native.operation", Role::Operation, 0, 1},
     {"luau.operation", Role::Operation, 0x104, 1},
+    {"luau.transient", Role::Empty, TRANSIENT_ASSET, 1},
     {"native.encounter", Role::Encounter, 0, ACTIVE},
     {"luau.encounter", Role::Encounter, 0x101, ACTIVE},
     {"graph.encounter", Role::Encounter, 0x100, ACTIVE},
@@ -204,7 +207,10 @@ bool Verify() noexcept
                                              : role == Role::Scalar    ? 0x103
                                              : role == Role::Operation ? 0x104
                                                                        : 0x101;
-                        for (const uint64 candidate : {asset, role == Role::Encounter ? uint64{0x100} : asset})
+                        const uint64 alternate = role == Role::Encounter ? uint64{0x100}
+                                                 : role == Role::Empty   ? TRANSIENT_ASSET
+                                                                         : asset;
+                        for (const uint64 candidate : {asset, alternate})
                         {
                             input.Asset = candidate;
                             behavior::Outcome actual;
@@ -353,10 +359,23 @@ bool RestoreProviderReplay(void* user) noexcept
     return LoadReplayGeneration(replay) &&
            behavior::DecodeState(project::SCHEMA, {replay.SavedState.GetData(), replay.SavedStateBytes}, replay.State);
 }
-bool StepProviderReplay(void* user, uint32 heldActions, ludus::s7::door::Observation& outObservation) noexcept
+bool StepProviderReplay(void* user,
+                        uint32 heldActions,
+                        const ludus::s7::door::Conditions& conditions,
+                        ludus::s7::door::TickRecord& outRecord) noexcept
 {
     ProviderReplay& replay = *static_cast<ProviderReplay*>(user);
-    if (ludus::sample::IsFreshInteraction(heldActions, replay.PreviousActions) == true)
+    const behavior::Operation* doorOrNull = ludus::s7::door::FindDoorOperationOrNull(project::SCHEMA);
+    if (doorOrNull == nullptr)
+    {
+        return false;
+    }
+    outRecord = {};
+    outRecord.Request = ludus::s7::door::RequestEvidence::None;
+    outRecord.Execution = replay.Execution;
+    // Like the game, a quiesced encounter consumes the input edge without invoking the rule.
+    if (ludus::sample::IsFreshInteraction(heldActions, replay.PreviousActions) == true &&
+        conditions.IsQuiesced == false)
     {
         behavior::Invocation input = Input();
         input.Asset = GAME_ASSET;
@@ -364,6 +383,11 @@ bool StepProviderReplay(void* user, uint32 heldActions, ludus::s7::door::Observa
         input.Tick = ++replay.Tick;
         input.State = replay.State;
         input.Event = project::MakeEvent({ .Target = {2, 3, replay.Execution, 0, 1}, .Amount = 1 });
+        // A locked door withholds the capability the door request requires.
+        if (conditions.IsDoorLocked == true)
+        {
+            input.Capabilities &= ~doorOrNull->Capability;
+        }
         behavior::Outcome outcome;
         behavior::Diagnostic diagnostic;
         if (replay.Provider.Invoke(input, {&replay, IsReplayEntityAlive}, outcome, diagnostic) !=
@@ -375,6 +399,12 @@ bool StepProviderReplay(void* user, uint32 heldActions, ludus::s7::door::Observa
         // phase-3 operation that the sequence requests is the door opening.
         replay.State = outcome.State;
         replay.Commands += outcome.Count;
+        outRecord.IsEvaluated = true;
+        if (diagnostic.Operation == doorOrNull->Id)
+        {
+            outRecord.Request = ludus::s7::door::RequestEvidence::Requested;
+            outRecord.RequestStatus = static_cast<behavior::CommandStatus>(diagnostic.NativeStatus);
+        }
     }
     replay.PreviousActions = heldActions;
     project::State state;
@@ -382,12 +412,127 @@ bool StepProviderReplay(void* user, uint32 heldActions, ludus::s7::door::Observa
     {
         return false;
     }
-    outObservation =
+    outRecord.Observed =
     {
         .Interactions = state.Interactions,
         .Commands = replay.Commands,
         .IsDoorOpen = replay.Commands != 0,
     };
+    return true;
+}
+namespace door = ludus::s7::door;
+/// Isolated provider replay of the two-instance variant: one VM per generation,
+/// one declared state and one door slot per instance, the same sequence asset.
+struct InstanceReplay
+{
+    ProviderReplay Vm;
+    /// Default-constructed: Record initializes its own items.
+    StaticArray<behavior::Record, door::INSTANCE_COUNT> States;
+    StaticArray<uint32, door::INSTANCE_COUNT> Commands = {};
+    StaticArray<StaticArray<uint8, MAX_CHECKPOINT_STATE_BYTES>, door::INSTANCE_COUNT> SavedStates = {};
+    StaticArray<usize, door::INSTANCE_COUNT> SavedStateBytes = {};
+    StaticArray<uint32, door::INSTANCE_COUNT> SavedCommands = {};
+};
+/// Door slot of a variant instance: the instance's index in the fixture.
+uint32 GetInstanceSlot(usize instance) noexcept
+{
+    return static_cast<uint32>(instance);
+}
+bool IsInstanceDoorAlive(void* user, behavior::EntityRef reference) noexcept
+{
+    const InstanceReplay& replay = *static_cast<const InstanceReplay*>(user);
+    return reference.World == 2 && reference.Session == 3 && reference.Execution == replay.Vm.Execution &&
+           reference.Slot < door::INSTANCE_COUNT && reference.Generation == 1;
+}
+bool BeginInstanceReplay(void* user) noexcept
+{
+    InstanceReplay& replay = *static_cast<InstanceReplay*>(user);
+    for (usize instance = 0; instance < door::INSTANCE_COUNT; ++instance)
+    {
+        replay.States[instance] = project::MakeState({});
+        replay.Commands[instance] = 0;
+    }
+    return LoadReplayGeneration(replay.Vm);
+}
+bool SaveInstanceReplay(void* user) noexcept
+{
+    InstanceReplay& replay = *static_cast<InstanceReplay*>(user);
+    bool isOk = true;
+    for (usize instance = 0; instance < door::INSTANCE_COUNT; ++instance)
+    {
+        replay.SavedCommands[instance] = replay.Commands[instance];
+        isOk = isOk == true &&
+               behavior::EncodeState(project::SCHEMA,
+                                     replay.States[instance],
+                                     {replay.SavedStates[instance].GetData(), replay.SavedStates[instance].GetSize()},
+                                     replay.SavedStateBytes[instance]) == true;
+    }
+    return isOk;
+}
+bool RestoreInstanceReplay(void* user) noexcept
+{
+    InstanceReplay& replay = *static_cast<InstanceReplay*>(user);
+    bool isOk = LoadReplayGeneration(replay.Vm);
+    for (usize instance = 0; instance < door::INSTANCE_COUNT; ++instance)
+    {
+        replay.Commands[instance] = replay.SavedCommands[instance];
+        isOk = isOk == true &&
+               behavior::DecodeState(project::SCHEMA,
+                                     {replay.SavedStates[instance].GetData(), replay.SavedStateBytes[instance]},
+                                     replay.States[instance]) == true;
+    }
+    return isOk;
+}
+bool InteractInstanceReplay(void* user,
+                            usize instance,
+                            door::InstanceObservations& outObservations,
+                            bool& outIsTargetOwn) noexcept
+{
+    InstanceReplay& replay = *static_cast<InstanceReplay*>(user);
+    if (instance >= door::INSTANCE_COUNT)
+    {
+        return false;
+    }
+    const uint32 slot = GetInstanceSlot(instance);
+    behavior::Invocation input = Input();
+    input.Asset = GAME_ASSET;
+    input.Instance = door::INSTANCE_IDS[instance];
+    input.Execution = replay.Vm.Execution;
+    input.Tick = ++replay.Vm.Tick;
+    input.State = replay.States[instance];
+    input.Event = project::MakeEvent({ .Target = {2, 3, replay.Vm.Execution, slot, 1}, .Amount = 1 });
+    behavior::Outcome outcome;
+    behavior::Diagnostic diagnostic;
+    if (replay.Vm.Provider.Invoke(input, {&replay, IsInstanceDoorAlive}, outcome, diagnostic) !=
+        behavior::Status::Completed)
+    {
+        return false;
+    }
+    replay.States[instance] = outcome.State;
+    replay.Commands[instance] += outcome.Count;
+    // The sequence's only phase-3 request is the door opening; its first argument names the door.
+    outIsTargetOwn = true;
+    for (uint32 i = 0; i < outcome.Count; ++i)
+    {
+        const behavior::Command& command = outcome.Commands[i];
+        outIsTargetOwn = outIsTargetOwn == true && command.Count != 0 &&
+                         command.Arguments[0].Type == behavior::Kind::Entity &&
+                         command.Arguments[0].Entity.Slot == slot;
+    }
+    for (usize index = 0; index < door::INSTANCE_COUNT; ++index)
+    {
+        project::State state;
+        if (project::TryReadState(replay.States[index], state) == false)
+        {
+            return false;
+        }
+        outObservations[index] =
+        {
+            .Interactions = state.Interactions,
+            .Commands = replay.Commands[index],
+            .IsDoorOpen = replay.Commands[index] != 0,
+        };
+    }
     return true;
 }
 /// Exit status when a replay ran but differed from the reviewed fixture.
@@ -405,11 +550,27 @@ int ReplayPackage(std::span<const uint8> package, uint32 threshold) noexcept
         .Save = SaveProviderReplay,
         .Restore = RestoreProviderReplay,
         .Step = StepProviderReplay,
+        .HasRequestEvidence = true,
+        .CanLockDoor = true,
     };
     ludus::s7::door::Report report;
     const bool isComplete = ludus::s7::door::RunReplays(driver, threshold, report);
+    InstanceReplay instances;
+    instances.Vm.Package = package;
+    const door::InstanceDriver instanceDriver
+    {
+        .User = &instances,
+        .Begin = BeginInstanceReplay,
+        .Save = SaveInstanceReplay,
+        .Restore = RestoreInstanceReplay,
+        .Interact = InteractInstanceReplay,
+    };
+    door::InstanceReport instanceReport;
+    const bool areInstancesComplete =
+        isComplete == true && door::RunInstanceReplays(instanceDriver, threshold, instanceReport) == true;
     if (replay.Provider.Close() != behavior::Status::Completed || replay.Provider.LiveBytes() != 0 ||
-        isComplete == false)
+        instances.Vm.Provider.Close() != behavior::Status::Completed || instances.Vm.Provider.LiveBytes() != 0 ||
+        areInstancesComplete == false)
     {
         return 3;
     }
@@ -417,12 +578,14 @@ int ReplayPackage(std::span<const uint8> package, uint32 threshold) noexcept
     Number(GAME_ASSET);
     Text(",\"report\":");
     ludus::s7::door::WriteReport(report);
+    Text(",\"instances\":");
+    door::WriteInstanceReport(instanceReport);
     Text(",\"live_after_close\":0}\n");
     if (std::ferror(stdout) != 0)
     {
         return 5;
     }
-    return report.HasPassed() == true ? 0 : REPLAY_DIVERGED;
+    return report.HasPassed() == true && instanceReport.HasPassed() == true ? 0 : REPLAY_DIVERGED;
 }
 /// Parses a single-digit threshold argument.
 bool TryParseThreshold(const char* text, uint32& outThreshold) noexcept
@@ -462,6 +625,16 @@ bool Batch(const Case& item, behavior::LuauProvider& provider, behavior::Record*
     }
     return true;
 }
+/// Percentiles the report publishes, out of PERCENT.
+constexpr uint32 PERCENT = 100;
+constexpr uint32 MEDIAN_PERCENTILE = 50;
+constexpr uint32 HIGH_PERCENTILE = 95;
+constexpr uint32 TAIL_PERCENTILE = 99;
+/// Nearest-rank percentile of SAMPLES sorted values, as qualify.py recomputes it.
+uint64 GetNearestRank(const uint64* sorted, uint32 percentile) noexcept
+{
+    return sorted[(SAMPLES * percentile + PERCENT - 1) / PERCENT - 1];
+}
 bool Measure(const Case& item) noexcept
 {
     behavior::LuauProvider provider;
@@ -494,23 +667,77 @@ bool Measure(const Case& item) noexcept
     commands = entityChecks = 0;
     uint64 timings[SAMPLES] = {};
     usize liveMaximum = provider.LiveBytes();
+    // VM-accounted bytes only: the high water inside each batch, separate from
+    // the between-batch samples. Process memory is not measured here.
+    usize batchPeakMaximum = liveMaximum;
+    uint32 batchesAboveBoundaries = 0;
+    uint32 ledgerCheckedBatches = 0;
+    // Collector pause time per batch, a third quantity beside live bytes and allocation traffic.
+    uint64 collectorPauses[SAMPLES] = {};
+    uint64 collectorSteps = 0;
+    uint64 collectorStepMaximum = 0;
+    uint32 batchesWithCollection = 0;
     ludus::s7::BeginAllocations();
     for (uint32 i = 0; i < SAMPLES; ++i)
     {
+        const usize liveBefore = provider.LiveBytes();
+        provider.ResetPeakLiveBytes();
+        provider.ResetCollectorPauses();
+        ludus::s7::ResetLedgerPeak();
+        const ludus::s7::Ledger ledgerBefore = ludus::s7::GetLedger();
         const uint64 begin = time::NowTicks();
-        const bool ok = Batch(item, provider, states, commands);
+        const bool isBatchComplete = Batch(item, provider, states, commands);
         const uint64 end = time::NowTicks();
-        if (ok == false || end < begin)
+        const usize peak = provider.PeakLiveBytes();
+        const behavior::CollectorPauses pauses = provider.GetCollectorPauses();
+        const ludus::s7::Ledger ledgerAfter = ludus::s7::GetLedger();
+        if (isBatchComplete == false || end < begin)
         {
             (void)ludus::s7::EndAllocations();
             delete[] states;
             return false;
         }
         timings[i] = end - begin;
+        // A batch cannot pause longer than it ran, and steps without time or time without steps are inconsistent.
+        if (pauses.TotalNanoseconds > timings[i] || pauses.MaxStepNanoseconds > pauses.TotalNanoseconds ||
+            (pauses.Steps == 0 && pauses.TotalNanoseconds != 0))
+        {
+            (void)ludus::s7::EndAllocations();
+            delete[] states;
+            return false;
+        }
+        collectorPauses[i] = pauses.TotalNanoseconds;
+        collectorSteps += pauses.Steps;
+        batchesWithCollection += pauses.Steps != 0 ? 1 : 0;
+        if (pauses.MaxStepNanoseconds > collectorStepMaximum)
+        {
+            collectorStepMaximum = pauses.MaxStepNanoseconds;
+        }
         const usize live = provider.LiveBytes();
         if (live > liveMaximum)
         {
             liveMaximum = live;
+        }
+        if (peak > batchPeakMaximum)
+        {
+            batchPeakMaximum = peak;
+        }
+        if (peak > liveBefore && peak > live)
+        {
+            ++batchesAboveBoundaries;
+        }
+        // The ledger charges the same bytes at the same boundary; only VM
+        // allocations happen inside a batch, so both high waters rise equally.
+        if constexpr (ludus::s7::HAS_LEDGER == true)
+        {
+            if (ledgerAfter.IsOverflowed == true || peak < liveBefore ||
+                ledgerAfter.PeakBytes - ledgerBefore.LiveBytes != peak - liveBefore)
+            {
+                (void)ludus::s7::EndAllocations();
+                delete[] states;
+                return false;
+            }
+            ++ledgerCheckedBatches;
         }
     }
     const auto allocations = ludus::s7::EndAllocations();
@@ -537,6 +764,8 @@ bool Measure(const Case& item) noexcept
                                     : item.Handler == Role::Encounter ? uint64{(SAMPLES + 98) / 100} * item.Ready
                                                                       : 0;
     if (commands != expectedCommands || (item.Asset == 0 && allocations.Requests != 0) ||
+        (item.Asset == TRANSIENT_ASSET && (batchesAboveBoundaries == 0 || collectorSteps == 0)) ||
+        (item.Asset == 0 && collectorSteps != 0) ||
         (item.Ready == 0 && (allocations.Requests != 0 || entityChecks != 0)))
     {
         return false;
@@ -565,6 +794,23 @@ bool Measure(const Case& item) noexcept
     Number(allocations.RequestedBytes);
     Text(",\"boundary_live_max_bytes\":");
     Number(liveMaximum);
+    Text(",\"vm_batch_peak_max_bytes\":");
+    Number(batchPeakMaximum);
+    Text(",\"batches_above_boundaries\":");
+    Number(batchesAboveBoundaries);
+    Text(",\"ledger_checked_batches\":");
+    Number(ledgerCheckedBatches);
+    std::sort(collectorPauses, collectorPauses + SAMPLES);
+    Text(",\"collector_steps\":");
+    Number(collectorSteps);
+    Text(",\"batches_with_collection\":");
+    Number(batchesWithCollection);
+    Text(",\"collector_step_max_ns\":");
+    Number(collectorStepMaximum);
+    Text(",\"collector_batch_p99_ns\":");
+    Number(GetNearestRank(collectorPauses, TAIL_PERCENTILE));
+    Text(",\"collector_batch_max_ns\":");
+    Number(collectorPauses[SAMPLES - 1]);
     Text(",\"samples_ns\":[");
     for (uint32 i = 0; i < SAMPLES; ++i)
     {
@@ -576,11 +822,11 @@ bool Measure(const Case& item) noexcept
     }
     std::sort(timings, timings + SAMPLES);
     Text("],\"p50_ns\":");
-    Number(timings[(SAMPLES * 50 + 99) / 100 - 1]);
+    Number(GetNearestRank(timings, MEDIAN_PERCENTILE));
     Text(",\"p95_ns\":");
-    Number(timings[(SAMPLES * 95 + 99) / 100 - 1]);
+    Number(GetNearestRank(timings, HIGH_PERCENTILE));
     Text(",\"p99_ns\":");
-    Number(timings[(SAMPLES * 99 + 99) / 100 - 1]);
+    Number(GetNearestRank(timings, TAIL_PERCENTILE));
     Text(",\"worst_ns\":");
     Number(timings[SAMPLES - 1]);
     Text("}");

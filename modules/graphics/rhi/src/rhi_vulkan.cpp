@@ -276,33 +276,35 @@ void ReportDeviceFault() noexcept
     LUDUS_LOG_ERROR(LOG_RHI, "VK_EXT_device_fault unavailable: {}", state.FaultUnavailableReason);
     uint64 newest = 0;
     uint32 observed = 0;
-    const VulkanPassMarker* markerOrNull = nullptr;
+    GpuDebugName label;
+    bool hasTruncated = false;
     bool hasMarkers = false;
     for (const Frame& frame : state.Frames)
     {
         hasMarkers = hasMarkers == true || frame.FaultMarker.MappedOrNull != nullptr;
-        const uint32 index = ReadVulkanPassMarker(frame.FaultMarker);
+        GpuDebugName candidate;
+        const uint32 index = ReadVulkanPassMarker(frame.FaultMarker, candidate);
         if (index != 0 && frame.FaultMarker.Submission > newest)
         {
             newest = frame.FaultMarker.Submission;
             observed = index;
-            markerOrNull = &frame.FaultMarker;
+            label = candidate;
+            hasTruncated = frame.FaultMarker.HasTruncated;
         }
     }
-    if (markerOrNull == nullptr)
+    if (observed == 0)
     {
         LUDUS_LOG_ERROR(LOG_RHI,
                         "Vulkan pass markers: {}",
                         hasMarkers == true ? "no usable marker survived the loss" : "marker storage unavailable");
         return;
     }
-    const GpuDebugName& label = markerOrNull->Labels[observed - 1];
     LUDUS_LOG_ERROR(LOG_RHI,
                     "Vulkan last pass marker (approximate): '{}' (frame submission {}, pass {}, truncated: {})",
                     label.Text[0] == '\0' ? "<unlabeled>" : label.Text.GetData(),
                     newest,
                     observed,
-                    markerOrNull->HasTruncated);
+                    hasTruncated);
     internal::RecordGpuFaultPass(state.Session, { .Name = label, .IsApproximate = true });
 }
 #endif

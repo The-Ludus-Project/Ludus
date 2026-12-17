@@ -2,6 +2,7 @@
 #include "internal/editor_style.h"
 #include "internal/inspector_fields.h"
 #include "internal/inspector_section.h"
+#include "internal/theme_colour.h"
 #include "internal/workspace_style.h"
 #include "internal/world_renderable.h"
 #include "internal/world_workspace.h"
@@ -18,6 +19,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QHash>
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -30,6 +32,7 @@
 #include <QRegularExpression>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSet>
 #include <QSettings>
 #include <QString>
 #include <QStyle>
@@ -986,7 +989,7 @@ void TypeInto(QWidget& inoutDock, const QString& key, const QString& text)
     QTest::keyClicks(fieldOrNull, text);
 }
 
-/// Each of the Transform's vectors is one shared vector row, X, Y and Z side by side on one line.
+/// Each of the Transform's vectors is one row of the shared transform grid, X, Y and Z side by side on one line.
 void CheckCompactTransform(QWidget& inoutDock, const TransformFieldKeys& keys)
 {
     INFO(keys.Name);
@@ -999,12 +1002,11 @@ void CheckCompactTransform(QWidget& inoutDock, const TransformFieldKeys& keys)
             const QLineEdit* fieldOrNull = inoutDock.findChild<QLineEdit*>(QStringLiteral("worldField:") + key);
             REQUIRE(fieldOrNull != nullptr);
             REQUIRE(fieldOrNull->parentWidget() != nullptr);
-            const QWidget* rowOrNull = fieldOrNull->parentWidget()->parentWidget();
-            REQUIRE(rowOrNull != nullptr);
-            CHECK(rowOrNull->objectName() == QStringLiteral("inspectorVectorRow"));
-            const WrappingRowLayout* layoutOrNull = dynamic_cast<const WrappingRowLayout*>(rowOrNull->layout());
-            REQUIRE(layoutOrNull != nullptr);
-            CHECK(layoutOrNull->IsStacked() == false);
+            // Position, Rotation and Scale are rows of one transform grid, which keeps X, Y and Z on one line here.
+            const TransformGrid* gridOrNull =
+                qobject_cast<const TransformGrid*>(fieldOrNull->parentWidget()->parentWidget());
+            REQUIRE(gridOrNull != nullptr);
+            CHECK(gridOrNull->GetArrangement() != TransformGridArrangement::Stacked);
             // The whole shown number fits its field.
             CHECK(fieldOrNull->width() >= ComputeLineEditWidth(*fieldOrNull, fieldOrNull->text()));
             fields.append(fieldOrNull);
@@ -1200,6 +1202,31 @@ constexpr int32 TRANSFORM_VECTOR_COUNT = 3;
 /// Time for the dock to lay out again after a resize or a change of entity, in milliseconds.
 constexpr int32 LAYOUT_SETTLE_MILLISECONDS = 30;
 
+/// The grid that holds the World field with key, or null when it is not in one.
+const TransformGrid* FindTransformGrid(const QWidget& dock, const QString& key)
+{
+    const QLineEdit* fieldOrNull = dock.findChild<QLineEdit*>(QStringLiteral("worldField:") + key);
+    if (fieldOrNull == nullptr || fieldOrNull->parentWidget() == nullptr)
+    {
+        return nullptr;
+    }
+    return qobject_cast<const TransformGrid*>(fieldOrNull->parentWidget()->parentWidget());
+}
+
+/// The World field keys under dock, for failure messages.
+QStringList GetWorldFieldKeys(const QWidget& dock)
+{
+    QStringList keys;
+    for (const QLineEdit* field : dock.findChildren<QLineEdit*>())
+    {
+        if (field->objectName().startsWith(QStringLiteral("worldField:")) == true)
+        {
+            keys.append(field->objectName().mid(QStringLiteral("worldField:").size()));
+        }
+    }
+    return keys;
+}
+
 /// Whether each of the selected entity's Transform vectors (Position, Rotation, Scale) stacks its axes, read from
 /// the axes' positions: stacked when the second axis sits below the first.
 QVector<bool> GetTransformStacking(const QWidget& dock)
@@ -1296,6 +1323,7 @@ TEST_CASE("Transform vector rows keep one layout at a dock width whether or not 
     struct Sample
     {
         QVector<bool> Stacked;
+        TransformGridArrangement Arrangement = TransformGridArrangement::Columns;
         bool IsScrollable = false;
         bool HasScrollBar = false;
     };
@@ -1309,6 +1337,14 @@ TEST_CASE("Transform vector rows keep one layout at a dock width whether or not 
         result.Stacked = GetTransformStacking(dock);
         result.IsScrollable = bar->maximum() > 0;
         result.HasScrollBar = bar->isVisible();
+        // An imported mesh's Renderable holds its transform as scene/position, rotation and scale.
+        const TransformGrid* gridOrNull = FindTransformGrid(dock, QStringLiteral("transform/x")) != nullptr
+                                              ? FindTransformGrid(dock, QStringLiteral("transform/x"))
+                                              : FindTransformGrid(dock, QStringLiteral("scene/position0"));
+        INFO("Entity " << entity.toStdString() << " fields "
+                       << QStringList(GetWorldFieldKeys(dock)).join(QStringLiteral(", ")).toStdString());
+        REQUIRE(gridOrNull != nullptr);
+        result.Arrangement = gridOrNull->GetArrangement();
         REQUIRE(result.Stacked.size() == TRANSFORM_VECTOR_COUNT);
         if (isBarTransient == false)
         {
@@ -1321,12 +1357,13 @@ TEST_CASE("Transform vector rows keep one layout at a dock width whether or not 
     };
 
     bool hasScrollingDiffered = false;
-    bool hasStacked = false;
-    bool hasInline = false;
+    QSet<int32> arrangements;
     for (int32 width = SWEEP_FIRST_WIDTH; width <= SWEEP_LAST_WIDTH; width += SWEEP_STEP_WIDTH)
     {
         INFO("Dock width " << width);
-        std::optional<bool> expected;
+        // Every entity, at both heights, shows the same arrangement: it follows the dock's width, never whether
+        // Properties needs to scroll.
+        std::optional<TransformGridArrangement> expected;
         QString expectedSample;
         bool isAnyScrollable = false;
         bool isAnyUnscrollable = false;
@@ -1342,23 +1379,501 @@ TEST_CASE("Transform vector rows keep one layout at a dock width whether or not 
                                                 .arg(current.HasScrollBar == true ? 1 : 0);
                 if (expected.has_value() == false)
                 {
-                    expected = current.Stacked[0];
+                    expected = current.Arrangement;
                     expectedSample = description;
                 }
                 INFO("Sample " << description.toStdString() << ", first sample " << expectedSample.toStdString());
-                CHECK(current.Stacked[0] == expected.value());
+                CHECK(current.Arrangement == expected.value());
+                CHECK(current.Stacked[0] == (current.Arrangement == TransformGridArrangement::Stacked));
                 isAnyScrollable = isAnyScrollable || current.IsScrollable == true;
                 isAnyUnscrollable = isAnyUnscrollable || current.IsScrollable == false;
             }
         }
         REQUIRE(expected.has_value() == true);
-        hasStacked = hasStacked || expected.value() == true;
-        hasInline = hasInline || expected.value() == false;
+        arrangements.insert(static_cast<int32>(expected.value()));
         hasScrollingDiffered = hasScrollingDiffered || (isAnyScrollable == true && isAnyUnscrollable == true);
     }
-    // The sweep covers both arrangements and a width where Properties scrolls for one sample and not another.
-    CHECK(hasStacked == true);
-    CHECK(hasInline == true);
+    // The sweep crosses at least one change of arrangement (titles beside the fields, above them, or every field
+    // stacked) and a width where Properties scrolls for one sample and not another.
+    CHECK(arrangements.size() >= 2);
     CHECK(hasScrollingDiffered == true);
+    workspace.StopPreview();
+}
+
+namespace
+{
+/// A transform grid with Position, Rotation and Scale rows under a Name row, in one section of a root that shares
+/// one label column, as the Properties dock does.
+struct GridFixture final
+{
+    QWidget Root;
+    InspectorLabelColumn* ColumnOrNull = nullptr;
+    QLineEdit* NameOrNull = nullptr;
+    InspectorLabel* NameLabelOrNull = nullptr;
+    TransformGrid* GridOrNull = nullptr;
+    QVector<QLineEdit*> Fields;
+    int32 EditCount = 0;
+};
+
+/// Grid widths swept from wide to narrow, in logical pixels.
+constexpr int32 GRID_SWEEP_NARROWEST = 120;
+constexpr int32 GRID_SWEEP_WIDEST = WIDE_DOCK_WIDTH;
+/// A typed rotation that Reset returns to zero.
+constexpr const char* TYPED_ROTATION = "45";
+
+void MakeGridFixture(GridFixture& outFixture)
+{
+    QVBoxLayout* rootLayout = new QVBoxLayout(&outFixture.Root);
+    rootLayout->setContentsMargins(0, 0, 0, 0);
+    rootLayout->setSizeConstraint(QLayout::SetNoConstraint);
+    outFixture.ColumnOrNull = new InspectorLabelColumn(outFixture.Root);
+    InspectorSection* section = new InspectorSection(QStringLiteral("Transform"), QString(), &outFixture.Root);
+    QWidget* fields = &section->GetFields();
+    QFormLayout* rows = new QFormLayout(fields);
+    ConfigureInspectorForm(*rows);
+    outFixture.NameOrNull = new QLineEdit(QStringLiteral("Bag · canvas bag 1"), fields);
+    outFixture.NameLabelOrNull = &AddInspectorRow(*rows, QStringLiteral("Name"), *outFixture.NameOrNull);
+    outFixture.GridOrNull = new TransformGrid(fields, [&outFixture]() { ++outFixture.EditCount; });
+    rows->addRow(outFixture.GridOrNull);
+    struct Vector final
+    {
+        const char* Title;
+        const char* Unit;
+        float64 Value;
+        float64 Default;
+    };
+    // Long stored numbers, as the Mac capture's Sun showed them, shown in the compact form.
+    constexpr Vector VECTORS[] = {
+        {"Position", "m", 18.757229, 0},
+        {"Rotation", "°", -100.82808, 0},
+        {"Scale", "", 1, 1},
+    };
+    for (const Vector& vector : VECTORS)
+    {
+        QVector<VectorComponent> components;
+        for (const QString& axis : {QStringLiteral("X"), QStringLiteral("Y"), QStringLiteral("Z")})
+        {
+            QLineEdit* field = new QLineEdit(FormatCompactInspectorNumber(vector.Value), fields);
+            field->setObjectName(QStringLiteral("gridField:%1%2").arg(QString::fromUtf8(vector.Title), axis));
+            MarkCompactNumberField(*field);
+            outFixture.Fields.append(field);
+            components.append(
+            {
+                .Name = axis,
+                .FieldOrNull = field,
+                .Settings =
+                {
+                    .Minimum = -1000,
+                    .Maximum = 1000,
+                },
+            });
+        }
+        const QString fallback = FormatCompactInspectorNumber(vector.Default);
+        outFixture.GridOrNull->AddRow(
+        {
+            .Title = QString::fromUtf8(vector.Title),
+            .Unit = QString::fromUtf8(vector.Unit),
+            .Components = components,
+            .DefaultTexts = {fallback, fallback, fallback},
+        });
+    }
+    rootLayout->addWidget(section);
+    rootLayout->addStretch();
+}
+
+/// Resizes the fixture's root and lets the label column and the grid place their rows at the new width.
+void ResizeGrid(GridFixture& inoutFixture, int32 width)
+{
+    inoutFixture.Root.resize(width, DOCK_HEIGHT);
+    inoutFixture.ColumnOrNull->Update();
+    QTest::qWait(0);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+}
+
+} // namespace
+
+TEST_CASE("The transform grid heads X, Y and Z once and lines its titles up with the label column",
+          "[editor][inspector][layout]")
+{
+    GridFixture fixture;
+    MakeGridFixture(fixture);
+    TransformGrid& grid = *fixture.GridOrNull;
+    fixture.Root.show();
+    ResizeGrid(fixture, WIDE_DOCK_WIDTH);
+    REQUIRE(grid.GetRowCount() == 3);
+
+    // Wide: one header row over three field columns; the row titles take the shared label column.
+    CHECK(grid.GetArrangement() == TransformGridArrangement::Columns);
+    QVector<const QLabel*> headers;
+    for (const char* axis : {"X", "Y", "Z"})
+    {
+        const QLabel* headerOrNull =
+            grid.findChild<QLabel*>(QStringLiteral("inspectorTransformHeader:") + QString::fromLatin1(axis));
+        REQUIRE(headerOrNull != nullptr);
+        CHECK(headerOrNull->isVisible() == true);
+        headers.append(headerOrNull);
+    }
+    const QLabel* positionTitleOrNull = grid.findChild<QLabel*>(QStringLiteral("inspectorTransformTitle:Position"));
+    REQUIRE(positionTitleOrNull != nullptr);
+    // The unit shows once, in the title, not after every field.
+    CHECK(positionTitleOrNull->text() == QStringLiteral("Position (m)"));
+    CHECK(grid.findChildren<QLabel*>(QStringLiteral("inspectorUnit")).isEmpty() == true);
+    CHECK(GetRectangleIn(fixture.Root, *positionTitleOrNull).left() ==
+          GetRectangleIn(fixture.Root, *fixture.NameLabelOrNull).left());
+    CHECK(positionTitleOrNull->width() == fixture.ColumnOrNull->GetLabelWidth());
+    const QLineEdit& positionX = *fixture.Fields[0];
+    // The first column starts where every other value does, and each header sits over its own column.
+    CHECK(GetRectangleIn(fixture.Root, *positionX.parentWidget()).left() ==
+          GetRectangleIn(fixture.Root, *fixture.NameOrNull).left());
+    for (qsizetype axis = 0; axis < headers.size(); ++axis)
+    {
+        const QRect header = GetRectangleIn(fixture.Root, *headers[axis]);
+        const QRect field = GetRectangleIn(fixture.Root, *fixture.Fields[axis]);
+        CHECK(header.bottom() < field.top());
+        CHECK(header.center().x() >= field.left());
+        CHECK(header.center().x() <= field.right());
+    }
+    for (qsizetype row = 0; row < grid.GetRowCount(); ++row)
+    {
+        const QRect x = GetRectangleIn(fixture.Root, *fixture.Fields[row * 3]);
+        const QRect y = GetRectangleIn(fixture.Root, *fixture.Fields[row * 3 + 1]);
+        const QRect z = GetRectangleIn(fixture.Root, *fixture.Fields[row * 3 + 2]);
+        CHECK(x.top() == y.top());
+        CHECK(y.top() == z.top());
+        CHECK(x.right() < y.left());
+        CHECK(y.right() < z.left());
+    }
+    // Each field carries its axis colour on a strip that scrubs it; the header names the axis, so the colour is
+    // never the only cue.
+    const QList<ScrubLabel*> handles = grid.findChildren<ScrubLabel*>();
+    REQUIRE(handles.size() == 9);
+    for (qsizetype i = 0; i < handles.size(); ++i)
+    {
+        const ScrubLabel& handle = *handles[i];
+        CHECK(handle.IsCompact() == true);
+        const design::ThemeColour expected = i % 3 == 0   ? design::ThemeColour::AxisX
+                                             : i % 3 == 1 ? design::ThemeColour::AxisY
+                                                          : design::ThemeColour::AxisZ;
+        CHECK(handle.GetAxisTint() == GetThemeQColour(expected));
+        CHECK(handle.accessibleName().endsWith(handle.text()) == true);
+    }
+
+    // Narrowing the panel moves the titles above their rows, then puts each field on its own line with its letter;
+    // it never jumps back on the way down, and every number stays whole.
+    TransformGridArrangement previous = TransformGridArrangement::Columns;
+    bool hasRows = false;
+    bool hasStacked = false;
+    for (int32 width = GRID_SWEEP_WIDEST; width >= GRID_SWEEP_NARROWEST; --width)
+    {
+        INFO("Width " << width);
+        ResizeGrid(fixture, width);
+        const TransformGridArrangement arrangement = grid.GetArrangement();
+        CHECK(static_cast<int32>(arrangement) >= static_cast<int32>(previous));
+        previous = arrangement;
+        for (const QLineEdit* field : fixture.Fields)
+        {
+            CHECK(field->width() >= ComputeLineEditWidth(*field, field->text()));
+        }
+        const QRect x = GetRectangleIn(fixture.Root, positionX);
+        const QRect y = GetRectangleIn(fixture.Root, *fixture.Fields[1]);
+        const QRect title = GetRectangleIn(fixture.Root, *positionTitleOrNull);
+        if (arrangement == TransformGridArrangement::Rows && hasRows == false)
+        {
+            hasRows = true;
+            CHECK(headers[0]->isVisible() == true);
+            CHECK(title.bottom() < x.top());
+            CHECK(x.top() == y.top());
+        }
+        if (arrangement == TransformGridArrangement::Stacked && hasStacked == false)
+        {
+            hasStacked = true;
+            CHECK(headers[0]->isVisible() == false);
+            CHECK(y.top() > x.bottom());
+            for (const ScrubLabel* handle : handles)
+            {
+                CHECK(handle->IsCompact() == false);
+            }
+        }
+    }
+    CHECK(hasRows == true);
+    CHECK(hasStacked == true);
+    ResizeGrid(fixture, WIDE_DOCK_WIDTH);
+    CHECK(grid.GetArrangement() == TransformGridArrangement::Columns);
+    for (const ScrubLabel* handle : handles)
+    {
+        CHECK(handle->IsCompact() == true);
+    }
+}
+
+TEST_CASE("The transform grid tabs across each row and resets a row to its defaults", "[editor][inspector][layout]")
+{
+    GridFixture fixture;
+    MakeGridFixture(fixture);
+    fixture.Root.show();
+    ResizeGrid(fixture, WIDE_DOCK_WIDTH);
+    static_cast<void>(QTest::qWaitForWindowExposed(&fixture.Root));
+
+    // Tab runs Position X, Y, Z, then Rotation X, Y, Z, then Scale.
+    fixture.NameOrNull->setFocus();
+    for (const QLineEdit* expected : fixture.Fields)
+    {
+        INFO(expected->objectName().toStdString());
+        QWidget* focusedOrNull = fixture.Root.focusWidget();
+        REQUIRE(focusedOrNull != nullptr);
+        QTest::keyClick(focusedOrNull, Qt::Key_Tab);
+        CHECK(fixture.Root.focusWidget() == expected);
+    }
+
+    // Reset writes the defaults as typing does, so the owner sees an edit it can apply or reset.
+    TransformGrid& grid = *fixture.GridOrNull;
+    QLineEdit& rotationY = *fixture.Fields[4];
+    QStringList edited;
+    for (QLineEdit* field : fixture.Fields)
+    {
+        QObject::connect(field, &QLineEdit::textEdited, field, [&edited, field]() {
+            edited.append(field->objectName());
+        });
+    }
+    rotationY.setText(QString::fromLatin1(TYPED_ROTATION));
+    REQUIRE(grid.CanResetRow(1) == true);
+    CHECK(grid.GetRowTitle(1) == QStringLiteral("Rotation"));
+    const QLabel* titleOrNull = grid.findChild<QLabel*>(QStringLiteral("inspectorTransformTitle:Rotation"));
+    REQUIRE(titleOrNull != nullptr);
+    CHECK(titleOrNull->contextMenuPolicy() == Qt::CustomContextMenu);
+    CHECK(titleOrNull->toolTip().startsWith(QStringLiteral("Rotation (°)")) == true);
+    CHECK(titleOrNull->toolTip().contains(QStringLiteral("reset to 0, 0, 0")) == true);
+    grid.ResetRow(1);
+    for (qsizetype axis = 3; axis < 6; ++axis)
+    {
+        CHECK(fixture.Fields[axis]->text() == QStringLiteral("0"));
+    }
+    CHECK(edited.contains(rotationY.objectName()) == true);
+    CHECK(fixture.EditCount == 1);
+    // Position and Scale were not touched.
+    CHECK(fixture.Fields[0]->text() == FormatCompactInspectorNumber(18.757229));
+    CHECK(fixture.Fields[6]->text() == QStringLiteral("1"));
+    // Resetting a row already at its defaults is not an edit.
+    grid.ResetRow(1);
+    CHECK(fixture.EditCount == 1);
+}
+
+TEST_CASE("Properties shows Transform as one grid, identifiers in Metadata, and undoes a numeric edit",
+          "[editor][world][inspector][layout]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString projectPath = QDir(directory.path()).filePath(QStringLiteral("project"));
+    REQUIRE(QDir().mkpath(projectPath) == true);
+    const QString root = QFileInfo(projectPath).canonicalFilePath();
+    const QString source = directory.filePath(QStringLiteral("source/textured.pbrt"));
+    WriteTexturedSource(source);
+    const QString path = QDir(root).filePath(QStringLiteral("grid.world.json"));
+    CreateImportedWorld(root, path, source);
+
+    WorldWorkspace workspace(MakeSceneTools(), nullptr);
+    workspace.SetProject(root, 1);
+    QWidget dock;
+    QVBoxLayout* dockLayout = new QVBoxLayout(&dock);
+    dockLayout->setContentsMargins(0, 0, 0, 0);
+    QWidget* panelOrNull = workspace.TakePropertiesPanel(&dock);
+    REQUIRE(panelOrNull != nullptr);
+    dockLayout->addWidget(panelOrNull);
+    ApplyWorkspaceStyle(&dock);
+    REQUIRE(workspace.Open(path) == true);
+    WaitForWorld(workspace);
+    dock.resize(WIDE_DOCK_WIDTH, DOCK_HEIGHT);
+    dock.show();
+    const QScrollArea* scrollOrNull = dock.findChild<QScrollArea*>(QStringLiteral("worldInspectorScroll"));
+    REQUIRE(scrollOrNull != nullptr);
+    const QString captures = qEnvironmentVariable("LUDUS_PROPERTIES_SCREENSHOT_DIRECTORY");
+
+    // An imported mesh: its Stable ID, mesh and material identifiers sit together in Metadata, after the components.
+    QString floor;
+    for (const QJsonValue value : workspace.Document().Draft().value(QStringLiteral("entities")).toArray())
+    {
+        if (HasWorldSceneSlot(value.toObject()) == true && floor.isEmpty() == true)
+        {
+            floor = workspace.Document().GetEntityKey(value.toObject());
+        }
+    }
+    REQUIRE(floor.isEmpty() == false);
+    REQUIRE(workspace.SelectEntity(floor) == true);
+    // The rebuilt rows show once the event loop runs.
+    QTest::qWait(0);
+    for (const int32 width : {WORLD_PROPERTIES_MINIMUM_WIDTH, NARROW_DOCK_WIDTH, MEDIUM_DOCK_WIDTH, WIDE_DOCK_WIDTH})
+    {
+        INFO("Imported mesh, dock width " << width);
+        WaitForDockWidth(dock, *panelOrNull, *scrollOrNull, width);
+        CheckNothingClipped(*panelOrNull);
+        const InspectorSection* metadataOrNull = dock.findChild<InspectorSection*>(QStringLiteral("worldMetadata"));
+        REQUIRE(metadataOrNull != nullptr);
+        CHECK(metadataOrNull->GetTitle() == QStringLiteral("Metadata"));
+        const QWidget* identifierOrNull = dock.findChild<QWidget*>(QStringLiteral("worldEntityIdentifier"));
+        REQUIRE(identifierOrNull != nullptr);
+        CHECK(metadataOrNull->isAncestorOf(identifierOrNull) == true);
+        const QList<IdentifierRow*> identifiers = metadataOrNull->findChildren<IdentifierRow*>();
+        CHECK(identifiers.size() == dock.findChildren<IdentifierRow*>().size());
+        bool hasMesh = false;
+        bool hasMaterial = false;
+        for (const IdentifierRow* row : identifiers)
+        {
+            hasMesh = hasMesh || row->GetIdentifier().startsWith(QStringLiteral("mesh/")) == true;
+            hasMaterial = hasMaterial || row->GetIdentifier().startsWith(QStringLiteral("material/")) == true;
+            // Read-only values read as values, not as fields.
+            const ElidedLabel* textOrNull = row->findChild<ElidedLabel*>(QStringLiteral("inspectorIdentifierText"));
+            REQUIRE(textOrNull != nullptr);
+            CHECK(textOrNull->foregroundRole() == QPalette::PlaceholderText);
+            CHECK(textOrNull->toolTip().contains(row->GetIdentifier()) == true);
+        }
+        CHECK(hasMesh == true);
+        CHECK(hasMaterial == true);
+        // Its labels read whole at usual widths: "Material", not "Material resou…".
+        for (const InspectorLabel* label : metadataOrNull->findChildren<InspectorLabel*>())
+        {
+            if (label->objectName() == QStringLiteral("inspectorSectionHelp"))
+            {
+                continue;
+            }
+            INFO(label->text().toStdString());
+            CHECK((label->isVisible() == false || label->IsElided() == false));
+        }
+        for (const InspectorSection* section : dock.findChildren<InspectorSection*>())
+        {
+            if (section != metadataOrNull && section->isVisible() == true)
+            {
+                CHECK(GetRectangleIn(dock, *section).top() < GetRectangleIn(dock, *metadataOrNull).top());
+            }
+        }
+        // The imported Transform is one grid: a header row and three rows, titles beside the fields when there is
+        // room and above them otherwise.
+        const TransformGrid* gridOrNull = FindTransformGrid(dock, QStringLiteral("scene/position0"));
+        REQUIRE(gridOrNull != nullptr);
+        CHECK(gridOrNull->GetRowCount() == 3);
+        // At the narrowest dock width the grid may stack each field on its own line.
+        CHECK((width == WORLD_PROPERTIES_MINIMUM_WIDTH ||
+               gridOrNull->GetArrangement() != TransformGridArrangement::Stacked));
+        CHECK((width < WIDE_DOCK_WIDTH || gridOrNull->GetArrangement() == TransformGridArrangement::Columns));
+        CHECK(FindTransformGrid(dock, QStringLiteral("scene/scale2")) == gridOrNull);
+        // Every row, Scale included, stays inside the grid whichever arrangement the width gives it: the form must
+        // give the grid the height its arrangement needs, not the height of the Columns arrangement.
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+        QTest::qWait(LAYOUT_SETTLE_MILLISECONDS);
+        INFO("Grid " << Describe(*gridOrNull).toStdString() << " arrangement "
+                     << static_cast<int>(gridOrNull->GetArrangement()));
+        CHECK(gridOrNull->height() >= gridOrNull->heightForWidth(gridOrNull->width()));
+        for (const QWidget* child : gridOrNull->findChildren<QWidget*>())
+        {
+            if (child->isVisible() == true)
+            {
+                INFO("Child " << Describe(*child).toStdString());
+                CHECK(gridOrNull->rect().contains(QRect(child->mapTo(gridOrNull, QPoint(0, 0)), child->size())) ==
+                      true);
+            }
+        }
+        if (captures.isEmpty() == false)
+        {
+            REQUIRE(scrollOrNull->widget()->grab().save(
+                QDir(captures).filePath(QStringLiteral("grid-imported-%1.png").arg(width))));
+        }
+    }
+    // Add Component sits right under the name now that the Stable ID moved to Metadata.
+    const QWidget* attachOrNull = dock.findChild<QWidget*>(QStringLiteral("worldAttach"));
+    const QWidget* nameOrNull = dock.findChild<QWidget*>(QStringLiteral("worldEntityName"));
+    REQUIRE(attachOrNull != nullptr);
+    REQUIRE(nameOrNull != nullptr);
+    CHECK(GetRectangleIn(dock, *attachOrNull).top() > GetRectangleIn(dock, *nameOrNull).bottom());
+
+    // A World-created cube's Transform component uses the same grid.
+    QAction* createCubeOrNull = workspace.findChild<QAction*>(QStringLiteral("worldCreateCube"));
+    REQUIRE(createCubeOrNull != nullptr);
+    createCubeOrNull->trigger();
+    WaitForWorld(workspace);
+    const QString cube = workspace.GetSelectedEntity();
+    REQUIRE(cube != floor);
+    QTest::qWait(0);
+    WaitForDockWidth(dock, *panelOrNull, *scrollOrNull, WIDE_DOCK_WIDTH);
+    const TransformGrid* gridOrNull = FindTransformGrid(dock, QStringLiteral("transform/x"));
+    REQUIRE(gridOrNull != nullptr);
+    CHECK(FindTransformGrid(dock, QStringLiteral("transform/rz")) == gridOrNull);
+    CHECK(FindTransformGrid(dock, QStringLiteral("transform/sz")) == gridOrNull);
+    // Reset Position, Rotation and Scale are in the Transform section's menu, where the keyboard reaches them.
+    for (const char* name : {"worldResetVector:Position", "worldResetVector:Rotation", "worldResetVector:Scale"})
+    {
+        CHECK(dock.findChild<QAction*>(QString::fromLatin1(name)) != nullptr);
+    }
+
+    // Keyboard: Tab goes across Position, then down to Rotation and Scale.
+    static_cast<void>(QTest::qWaitForWindowExposed(&dock));
+    const QStringList order{QStringLiteral("x"),
+                            QStringLiteral("y"),
+                            QStringLiteral("z"),
+                            QStringLiteral("rx"),
+                            QStringLiteral("ry"),
+                            QStringLiteral("rz"),
+                            QStringLiteral("sx"),
+                            QStringLiteral("sy"),
+                            QStringLiteral("sz")};
+    QLineEdit* firstOrNull = dock.findChild<QLineEdit*>(QStringLiteral("worldField:transform/x"));
+    REQUIRE(firstOrNull != nullptr);
+    firstOrNull->setFocus();
+    for (qsizetype i = 1; i < order.size(); ++i)
+    {
+        INFO(order[i].toStdString());
+        QWidget* focusedOrNull = dock.focusWidget();
+        REQUIRE(focusedOrNull != nullptr);
+        QTest::keyClick(focusedOrNull, Qt::Key_Tab);
+        REQUIRE(dock.focusWidget() != nullptr);
+        INFO("Focused " << Describe(*dock.focusWidget()).toStdString());
+        CHECK(dock.focusWidget() == dock.findChild<QLineEdit*>(QStringLiteral("worldField:transform/") + order[i]));
+    }
+
+    // A typed number applies as one undoable edit, and Undo brings back the stored value and the field's text.
+    const auto getStoredX = [&workspace, &cube]() {
+        return workspace.Document()
+            .Entity(cube)
+            .value(QStringLiteral("components"))
+            .toObject()
+            .value(QStringLiteral("transform"))
+            .toObject()
+            .value(QStringLiteral("x"));
+    };
+    const QJsonValue originalX = getStoredX();
+    const QString originalText = firstOrNull->text();
+    TypeInto(dock, QStringLiteral("transform/x"), QStringLiteral("2.5"));
+    ApplyChanges(dock, workspace);
+    CHECK(getStoredX().toDouble() == 2.5);
+    REQUIRE(QTest::qWaitFor([&workspace]() { return workspace.CanUndo() == true; }, SETTLE_TIMEOUT_MILLISECONDS));
+    workspace.Undo();
+    WaitForWorld(workspace);
+    CHECK(getStoredX() == originalX);
+    const QLineEdit* restoredOrNull = dock.findChild<QLineEdit*>(QStringLiteral("worldField:transform/x"));
+    REQUIRE(restoredOrNull != nullptr);
+    CHECK(restoredOrNull->text() == originalText);
+    workspace.Redo();
+    WaitForWorld(workspace);
+    CHECK(getStoredX().toDouble() == 2.5);
+
+    // The section menu's Reset Position stages zeros as an unapplied edit, like typing them.
+    QAction* resetPositionOrNull = dock.findChild<QAction*>(QStringLiteral("worldResetVector:Position"));
+    REQUIRE(resetPositionOrNull != nullptr);
+    resetPositionOrNull->trigger();
+    const QLineEdit* resetXOrNull = dock.findChild<QLineEdit*>(QStringLiteral("worldField:transform/x"));
+    REQUIRE(resetXOrNull != nullptr);
+    CHECK(resetXOrNull->text() == QStringLiteral("0"));
+    const QWidget* footerOrNull = dock.findChild<QWidget*>(QStringLiteral("worldCommitFooter"));
+    REQUIRE(footerOrNull != nullptr);
+    CHECK(footerOrNull->isVisible() == true);
+    ApplyChanges(dock, workspace);
+    CHECK(getStoredX().toDouble() == 0);
+    if (captures.isEmpty() == false)
+    {
+        for (const int32 width :
+             {WORLD_PROPERTIES_MINIMUM_WIDTH, NARROW_DOCK_WIDTH, MEDIUM_DOCK_WIDTH, WIDE_DOCK_WIDTH})
+        {
+            WaitForDockWidth(dock, *panelOrNull, *scrollOrNull, width);
+            REQUIRE(scrollOrNull->widget()->grab().save(
+                QDir(captures).filePath(QStringLiteral("grid-cube-%1.png").arg(width))));
+        }
+    }
     workspace.StopPreview();
 }

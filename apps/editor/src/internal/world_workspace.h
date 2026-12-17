@@ -755,6 +755,8 @@ private:
     QString Root_;
     QString Path_;
     WorldPropertyEditor* mPropertyEditorOrNull = nullptr;
+    /// While RenderInspector builds one entity's rows: the Metadata section's form, which takes identifier rows.
+    QFormLayout* mMetadataRowsOrNull = nullptr;
     WorldLightFlickerEditor* mLightFlickerEditorOrNull = nullptr;
     QString Selected_;
     WorldSwitchInspector mSwitchInspector;

@@ -484,6 +484,11 @@ void InspectorLabelColumn::Update()
         // Lay the rows out against the new column now, so no frame shows fields beside a column of the old width.
         form->activate();
     }
+    // A transform grid puts its row titles in the same column, so it follows a change of the column's width too.
+    for (TransformGrid* grid : mRoot.findChildren<TransformGrid*>())
+    {
+        grid->FollowLabelColumn();
+    }
     mIsUpdating = false;
 }
 
