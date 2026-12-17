@@ -115,7 +115,7 @@ PlayRuleActivity SummarizePlayTrace(const QJsonObject& trace)
     };
     // Applied door commands per door, starting from the trace's initial state.
     QJsonArray applied = trace.value(QStringLiteral("initial")).toObject().value(QStringLiteral("applied")).toArray();
-    for (const QJsonValue& value : trace.value(QStringLiteral("events")).toArray())
+    for (const QJsonValue value : trace.value(QStringLiteral("events")).toArray())
     {
         const QJsonArray event = value.toArray();
         if (event.at(0).toString() != QStringLiteral("decision"))
