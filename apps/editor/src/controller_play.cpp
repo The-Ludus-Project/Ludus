@@ -1,5 +1,6 @@
 #include "internal/browser_player.h"
 #include "internal/controller.h"
+#include "internal/play_capture.h"
 
 #include <ludus/foundation/base/types.h>
 
@@ -451,6 +452,7 @@ void EditorController::OnPlayEvent(const QJsonObject& event)
         mFastForwardRequest.clear();
         PlayState_.DebuggerStopped = false;
         PlayState_.ScriptStatus = {};
+        PlayState_.ScriptTrace = {};
         PlayState_.ScriptPaused = false;
         PlayState_.ScriptBusy = false;
         PlayState_.ScriptMessage.clear();
@@ -546,7 +548,20 @@ void EditorController::OnPlayEvent(const QJsonObject& event)
                 QJsonParseError error{};
                 const auto reply =
                     QJsonDocument::fromJson(host.value(QStringLiteral("message")).toString().toUtf8(), &error);
-                if (error.error == QJsonParseError::NoError && reply.isObject() && DebugReply(reply.object()))
+                if (error.error == QJsonParseError::NoError && reply.isObject() &&
+                    PlayState_.ScriptAction == QStringLiteral("trace"))
+                {
+                    // A trace leaves the debugger cursor as it was.
+                    if (IsPlayTraceReply(reply.object()) == true)
+                    {
+                        PlayState_.ScriptTrace = reply.object();
+                    }
+                    else
+                    {
+                        PlayState_.ScriptMessage = QStringLiteral("Invalid Play trace reply; capture again");
+                    }
+                }
+                else if (error.error == QJsonParseError::NoError && reply.isObject() && DebugReply(reply.object()))
                 {
                     PlayState_.ScriptStatus = reply.object();
                     PlayState_.ScriptPaused = reply.object().value(QStringLiteral("partial")).toBool();
@@ -602,6 +617,7 @@ void EditorController::OnPlayEvent(const QJsonObject& event)
             {
                 PlayState_.Generation = generation;
                 PlayState_.ScriptStatus = {};
+                PlayState_.ScriptTrace = {};
                 PlayState_.ScriptPaused = false;
                 PlayState_.ScriptBusy = false;
                 PlayState_.ScriptMessage.clear();

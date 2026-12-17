@@ -90,6 +90,20 @@ revision paired with the running build.
   takes a single compiled step. **Show Generated Luau** shows the exact cooked
   source and the selected frame's compiled line, including lines without an
   authored node. Save and cook the graph to refresh that preview.
+- **Play capture.** After a short Live Play run, select the rule node or
+  source line to stop at, state the expected command count and tick, and choose
+  **Capture Play**. The Editor saves the run's inputs, decisions, package and
+  provider to `out/play-captures/play-capture.json`, with a bookmark before the
+  last captured interaction. A capture without a stated expectation or
+  bookmark, taken while stopped, or with more inputs than the game records is
+  saved but marked incomplete, and the status names each missing input.
+  **Replay to Bookmark** restarts behavior, replays the presses before the
+  bookmark and stops at its line. **Continue** then compares the resumed
+  decisions with the capture. A capture of another package or provider is
+  refused: capture Play again. **Summarize Rule Activity** counts the
+  execution's fresh inputs, rule evaluations and admitted or rejected door
+  commands, keeping earlier executions' counts beside their identity. See
+  [Seed a replay from Play](../architecture/behavior-s7.md#seed-a-replay-from-play).
 - **Native C/C++.** Install `lldb-dap` from the pinned LLVM toolchain and
   open **View → Native Debugger**. Choose **Attach to Live Play** or
   **Start Live Play and Attach**. The latter builds and starts the GameHost

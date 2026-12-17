@@ -87,6 +87,82 @@ Declare limits once in the owning schema and expose device-admitted limits in th
 build/runtime report. Initial numeric limits require the implementation's packing
 and platform evidence; this proposal does not invent unverified new capacities.
 
+## Mixed geometry queries (proposed v2)
+
+The [rendering algorithm composition proposal](rendering-algorithms.md)
+uses this opt-in interface. Version 1 retains its triangle identity, callbacks,
+primary records, budgets and exclusion rules. A v1 implementation can serve a
+declared triangle subset through an adapter. Reject a v1 pass that claims an
+entire mixed domain and would lose an instance. Never invent a triangle for a
+procedural hit. A program must request triangle access explicitly to read corners
+or barycentrics.
+
+### Identity and reconstruction
+
+The following are logical values. Version the query API, hit codec and package
+reader independently. Do not reinterpret an existing 32-byte primary hit record.
+
+| Value | Contract |
+| --- | --- |
+| Query view | Immutable scene generation, role, domain revision, prepared provider bindings and supported operations. Camera candidates also identify the view and supported ray family. |
+| Primitive reference | Representation tag, instance index and representation-local primitive index, unique within the generation. Carry a stable source identity and local feature key for diagnostics and tie resolution across repacking. |
+| Hit record | Result kind, primitive reference, distance along a unit world ray in metres, provider codec and bounded reconstruction data. Bind the buffer to the scene, view, sample, time, extent and codec revision. |
+| Interaction | Reconstruct the incoming ray, position and conservative error, geometric and shading frames, sidedness, material slot, optional emitter and available texture coordinates. Missing required attributes fail admission. |
+| Boundary reference | Owning primitive references, stable feature identity, oriented tangent, face directions, boundary response and valid parameter interval. Represent a line or ray with an explicit interval kind. |
+
+A triangle codec can store barycentrics. A sphere can recover its local normal
+from the ray, transform and distance. A signed distance field (SDF) must supply
+a reproducible surface location, error bound and normal rule. Declare how many
+payload words each codec needs and reject layouts beyond the selected profile.
+A consumer validates the record against its bound generation and sample before
+dereferencing it. A stale or failed record cannot become environment emission.
+Use the same reconstruction for material, emission, offsets, picking and path
+identity checks. Exclusions name actual primitives or incident faces, never all
+instances using a material.
+
+### Query behavior
+
+Validate the ray interval and charge the shared invocation budget once per
+logical query. Bound provider work separately, including traversal stacks,
+candidate lists, marching steps and root counts. A provider returns a certified
+result, an empty result or a failure. Preserve the first failure and invalidate
+the sample. A renderer may skip work only when the answer is already proved.
+
+- **Closest surface.** Use a common closed distance interval and coverage policy.
+  Consider the nearest accepted hit from each eligible provider. A masked-out
+  front hit must allow a farther hit in the same provider. Reduce by world
+  distance, then stable source, instance and local feature identity for exact
+  ties. Keep the far bound inclusive when tightening it. Compare raster depth
+  only after reconstructing the same ray parameter. Refine ambiguous numerical
+  intervals or reject the unsupported case.
+- **Opaque visibility.** A certified blocker suffices. A clear answer requires
+  every eligible provider to clear the segment. Ordered transmission through
+  partially transparent boundaries needs a separate traversal contract.
+- **Boundary enumeration.** Visit every distinct admitted feature once per
+  connection in deterministic order. Coalesce shared mesh edges by declared
+  topology and instance. Two coincident instances may be distinct. A proxy
+  and its source need one declared owner. Visibility on both legs excludes
+  only the incident faces under the endpoint rule. An empty set is valid.
+  Unavailable boundary data and storage exhaustion are failures.
+
+Keep finite representations in bounded structures. An unbounded plane or
+half-plane can use a separate list with exact plane and local-domain tests.
+Specify front/back behavior, parallel and coplanar cases and the rule on the
+edge. Do not encode infinity with large proxy coordinates or nonfinite bounds.
+For a bounded SDF require a conservative stepping bound under the actual
+transform, including nonuniform scale, a declared tolerance in world metres,
+and inside, tangent and degenerate-gradient tests. An exhausted march without
+a certified answer fails. A distance evaluator alone cannot enumerate sharp
+edges. An infinite surface also needs an explicit sampling domain or a
+normalizable conditional distribution before it can be an area proposal.
+
+The first v2 profile covers opaque surfaces and the existing masked triangle
+policy. Compare mixed closest, occlusion and reconstruction queries with an
+independent full scan. Include reversed provider order, identical distances,
+two instances, clips, masked holes, mirrors, stale records, invalid intervals,
+a forced failure and an empty representation. Reuse the
+[scene and acceleration structure lifetime rules](renderer-systems.md#scene-and-acceleration-structure-ownership).
+
 ## Surface and material values
 
 The following are logical records. Generate physical C++/Slang layouts from one

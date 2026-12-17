@@ -323,6 +323,72 @@ single-door game into door 1, with door 2 closed, so a reload from an older
 module keeps its progress. The Release verifier builds a schema 1 body and
 reports `single_door_checkpoint_restored`.
 
+### Seed a replay from Play
+
+An author's Play run can seed the door replay. The sample's debug module keeps
+a bounded trace for each generation: the initial tick and both doors' counts,
+then up to 48 entries. Each held-action change at an Update is an `edge`
+entry with its frame. Each Script Debug press is an `interact` entry. Each
+completed invocation is a `decision` entry with its tick, door, interaction
+count, applied commands and door request. The trace restarts when behavior
+restarts or a checkpoint is restored. The Script Debug `trace` action returns
+it with the session, execution, package key and provider.
+
+A capture, `ludus.play-capture` version 1, adds the reviewer's expected
+command count and tick and a bookmark: the interaction to stop before, the
+asset and the line. **Capture Play** in the Editor and `play_capture.py` in
+qualification write the same file. A capture is incomplete while it misses
+the expectation or bookmark, was taken with an invocation stopped, starts
+from a restored checkpoint, dropped entries past 48 or pressed more than once
+in one request. An incomplete capture is saved and marked, but it is not
+evidence. A capture of another package or provider is a mismatch and needs a
+fresh capture; no repair applies.
+
+Replay turns the entries into held-action frames: each edge is a frame, and a
+Script Debug press becomes a release, an interact press and the held state
+again. `scripted_game_qualification --replay-trace <package> <frames>` replays
+them in an isolated provider, and `scripted_game_release_verify --trace
+<frames>` replays them through the packaged game. Both print the decisions in
+the trace's row form, so they compare directly with the capture.
+
+The Linux qualification job captures three Script Debug presses of the
+repaired build through its headless GameHost, with a bookmark at the door rule
+before the third. The reviewer's statement is one command, on tick 3. The job
+checks:
+
+- the capture's decisions meet the statement, and the provider replay of the
+  repaired package reproduces them exactly;
+- the narrow candidate's provider replay applies no command, so it fails;
+- a capture taken while the next press is stopped is refused as incomplete,
+  and a capture checked against the narrow package is a mismatch;
+- two bookmark replays stop at the rule line with the same tick, two
+  interactions and no staged command, and resuming the second reproduces the
+  captured decisions;
+- the extracted Release player's trace replay reproduces them too.
+
+The report's `play` object holds the capture, its digest, the frames, the
+refusals, both provider replays and the bookmark stops. A hidden Editor
+journey runs **Capture Play**, the refusal of an incomplete capture, two
+bookmark replays and the mismatch after a reload. Its regressions for the
+capture file run with the Editor tests.
+
+#### Show whether the door rule ran
+
+**Summarize Rule Activity** in Script Debug is opt-in and reads the same
+trace; it does not change the game. For the running execution it counts fresh
+interact presses, rule evaluations, evaluations that requested no door
+command, admitted door commands and rejected door requests. Those answers
+separate no fresh input, an evaluated rule that did not request the command
+and a rule that produced it. The receiver's rejection of a locked door counts
+as rejected, not admitted. The panel keeps the last four executions' counts
+beside their execution identity, so counts from before a reload or restart are
+not merged with the new execution. Truncated, restored or pending evidence is
+named in the line. The Editor regressions check each category; the hidden
+journey checks the counts after three presses and after a reload. Replay and
+Linux Release expectations do not read the summary. Whether a summary beside
+the rule is worth separate work is a question for the supervised authoring
+trial.
+
 ## Remaining S7 acceptance
 
 Production completion needs a named game's CPU and iteration budgets; actual

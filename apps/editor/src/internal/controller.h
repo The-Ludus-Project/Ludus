@@ -101,6 +101,8 @@ struct PlaySnapshot
     /// Why the latest timing record was rejected; empty when it was accepted.
     QString TimingMessage;
     QJsonObject ScriptStatus;
+    /// Latest `trace` reply of the Script Debug channel (see play_capture.h); empty until one arrives.
+    QJsonObject ScriptTrace;
     bool ScriptPaused = false;
     bool ScriptBusy = false;
     QString ScriptMessage;

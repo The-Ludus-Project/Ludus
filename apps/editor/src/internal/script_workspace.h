@@ -32,6 +32,7 @@ namespace ludus::editor
 class CodeEditor;
 class ScriptLanguageService;
 class CodeDocumentController;
+class PlayCapturePanel;
 class StateView;
 // Project-owned source/sequence drafts. Process and play ownership stay in the
 // controller. Loading only reads bounded files; cooking/activation are explicit.
@@ -94,6 +95,8 @@ private:
     void queueBreakpoint(const QString& path, foundation::int32 requestedLine, bool isTemporaryRemoval);
     void retireTemporaryBreakpoint(const QString& stop);
     [[nodiscard]] QJsonObject Cursor(const QString& action) const;
+    /// Line a Play capture bookmark stops at: the selected node's compiled line, or the source cursor's line.
+    [[nodiscard]] foundation::int64 getBookmarkLine() const;
     EditorController* Controller_;
     QString Root_;
     QString Source_;
@@ -180,5 +183,6 @@ private:
     QString mCookDirectory;
     QString mPreviewPath;
     QSpinBox* Amount_;
+    PlayCapturePanel* mPlayCapture;
 };
 } // namespace ludus::editor

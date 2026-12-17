@@ -2199,6 +2199,126 @@ TEST_CASE("Cloud layer weather reproduces clear sky and the homogeneous layer an
     CHECK(draw() == carried);
 }
 
+TEST_CASE("A weather layer's view march resolves clouds without grain on long grazing paths",
+          "[render-graph][atmosphere][cloud-layer][gpu]")
+{
+    GraphGpuFixture fixture;
+    const core::UniquePtr<renderer::RenderGraphPackage> package =
+        LoadPackage({LUDUS_RG3_CLUSTERED_DEFAULT_DIRECTORY, "rg2_clustered_Default.lurgrt"});
+    const renderer::RenderGraphPrograms programs =
+        package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+    REQUIRE(PollAtmosphereGraph(
+                fixture,
+                fixture.Graph.Initialize(fixture.Device, package->GetPlan(), programs, nullptr, WIDTH, HEIGHT)) ==
+            rhi::RasterStatus::Ready);
+    renderer::ViewDescription& camera = fixture.Cameras[0];
+    camera.Atmosphere.IsEnabled = true;
+    camera.Atmosphere.ShouldLightScene = false;
+    camera.Atmosphere.DirectionToSunWorld = {0, 1, 0};
+    constexpr float32 SOLAR_ILLUMINANCE = 8;
+    camera.Atmosphere.SolarIlluminance = {SOLAR_ILLUMINANCE, SOLAR_ILLUMINANCE, SOLAR_ILLUMINANCE};
+    const renderer::SceneShaderInputs inputs;
+    uint64 revision = 0;
+    const auto draw = [&](const renderer::CloudLayerDescription& clouds) {
+        camera.Atmosphere.Clouds = clouds;
+        renderer::RenderGraphReport report;
+        REQUIRE(PollAtmosphereGraph(fixture,
+                                    fixture.Graph.Update({},
+                                                         {},
+                                                         {&camera, 1},
+                                                         ++revision,
+                                                         renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                                         report,
+                                                         &inputs)) == rhi::RasterStatus::Ready);
+        ReadAtmosphereFrame(fixture);
+        return fixture.Pixels;
+    };
+    // A wide, half-covered deck whose 3 km features want steps of at most 375 m, opaque within about 100 m.
+    constexpr float32 EXTINCTION_PER_METRE = 0.01F;
+    constexpr float32 FOOTPRINT_METRES = 400000;
+    constexpr float32 FEATURE_METRES = 3000;
+    constexpr float32 COVERAGE = 0.5F;
+    constexpr float32 TYPE = 0.5F;
+    const auto makeWeather = [&](uint32 viewSteps) {
+        renderer::CloudLayerDescription clouds = MakeCloudLayer(EXTINCTION_PER_METRE);
+        clouds.SizeXMetres = FOOTPRINT_METRES;
+        clouds.SizeZMetres = FOOTPRINT_METRES;
+        clouds.Weather =
+        {
+            .IsEnabled = true,
+            .Coverage = COVERAGE,
+            .Type = TYPE,
+            .FeatureSizeMetres = FEATURE_METRES,
+        };
+        clouds.Validation.ViewSteps = viewSteps;
+        return clouds;
+    };
+    constexpr uint32 DEFAULT_STEPS = 0;
+    constexpr uint32 BASE_STEPS = LUDUS_CLOUD_LAYER_STEPS;
+    constexpr uint32 MAXIMUM_STEPS = renderer::CloudLayerValidation::MAXIMUM_VIEW_STEPS;
+
+    // A horizontal view from 10 m below the base: the curved layer's base meets the central rows' rays about 11 km
+    // out and its top about 80 km out, a path of about 69 km. That path takes the most steps, 128 of about 540 m,
+    // each over five mean free paths, so one sample per step would light each pixel from a hashed depth in the
+    // step. The Sun low behind the camera makes that lighting fall with depth into a cloud. The default march splits
+    // the steps that reach a cloud, so its neighbouring pixels differ by less than half as much as the uniform
+    // 128-step march's, and it differs from the 32-step one.
+    constexpr float32 BELOW_BASE_METRES = 10;
+    constexpr float32 SUN_BEHIND = -0.8F;
+    constexpr float32 SUN_UP = 0.6F;
+    camera.Atmosphere.DirectionToSunWorld = {SUN_BEHIND, SUN_UP, 0};
+    camera.CameraPosition = {0, CLOUD_BASE_METRES - BELOW_BASE_METRES, 0};
+    SetCloudCamera(camera, {1, 0, 0}, {0, 1, 0});
+    const StaticArray<uint8, PIXEL_BYTES> clear = draw({});
+    const StaticArray<uint8, PIXEL_BYTES> grazing = draw(makeWeather(DEFAULT_STEPS));
+    const StaticArray<uint8, PIXEL_BYTES> uniform = draw(makeWeather(MAXIMUM_STEPS));
+    const StaticArray<uint8, PIXEL_BYTES> coarse = draw(makeWeather(BASE_STEPS));
+    constexpr usize RGB_CHANNELS = 3;
+    constexpr usize BAND_HALF_ROWS = 4;
+    const auto measureGrain = [&](const StaticArray<uint8, PIXEL_BYTES>& pixels) {
+        uint64 grain = 0;
+        for (usize row = HEIGHT / 2 - BAND_HALF_ROWS; row <= HEIGHT / 2 + BAND_HALF_ROWS; ++row)
+        {
+            for (usize column = 0; column + 1 < WIDTH; ++column)
+            {
+                for (usize channel = 0; channel < RGB_CHANNELS; ++channel)
+                {
+                    const int32 left = pixels[GetPixel(column, row) + channel];
+                    const int32 right = pixels[GetPixel(column + 1, row) + channel];
+                    grain += static_cast<uint64>(left > right ? left - right : right - left);
+                }
+            }
+        }
+        return grain;
+    };
+    usize cloudyCount = 0;
+    usize coarseDifferenceCount = 0;
+    for (usize column = 0; column < WIDTH; ++column)
+    {
+        const usize pixel = GetPixel(column, HEIGHT / 2);
+        for (usize channel = 0; channel < RGB_CHANNELS; ++channel)
+        {
+            cloudyCount += grazing[pixel + channel] != clear[pixel + channel] ? 1 : 0;
+            coarseDifferenceCount += grazing[pixel + channel] != coarse[pixel + channel] ? 1 : 0;
+        }
+    }
+    CHECK(cloudyCount > 0);
+    CHECK(coarseDifferenceCount > 0);
+    const uint64 grazingGrain = measureGrain(grazing);
+    const uint64 uniformGrain = measureGrain(uniform);
+    CAPTURE(grazingGrain, uniformGrain);
+    CHECK(uniformGrain > 0);
+    CHECK(grazingGrain * 2 < uniformGrain);
+
+    // A nadir view from above the layer crosses it in 500 m, which needs fewer than 32 steps of at most one part
+    // each: the default march is the 32-step one over the whole frame.
+    camera.Atmosphere.DirectionToSunWorld = {0, 1, 0};
+    constexpr float32 ABOVE_TOP_METRES = 1000;
+    camera.CameraPosition = {0, CLOUD_BASE_METRES + CLOUD_THICKNESS_METRES + ABOVE_TOP_METRES, 0};
+    SetCloudCamera(camera, {0, -1, 0}, {0, 0, -1});
+    CHECK(draw(makeWeather(DEFAULT_STEPS)) == draw(makeWeather(BASE_STEPS)));
+}
+
 namespace
 {
 /// Binary64 transmittance of a homogeneous slab with sharp sides from pointWorld toward the Sun: the box-clipped path

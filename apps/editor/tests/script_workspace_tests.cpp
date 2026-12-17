@@ -7,6 +7,7 @@
 #include "internal/document_well.h"
 #include "internal/main_window.h"
 #include "internal/native_debug_workspace.h"
+#include "internal/play_capture.h"
 #include "internal/script_workspace.h"
 #include "internal/state_view.h"
 
@@ -103,6 +104,38 @@ QPushButton* Button(const QWidget& workspace, const QString& text)
         }
     }
     return nullptr;
+}
+/// Copies the installed-SDK scripted-game sample into `project` and runs it headless.
+void CopyScriptedGame(const QString& root, const QTemporaryDir& project)
+{
+    REQUIRE(QDir(project.path()).mkdir(QStringLiteral("src")));
+    REQUIRE(QDir(project.path()).mkdir(QStringLiteral("behaviors")));
+    const QDir sample(QDir(root).filePath(QStringLiteral("examples/scripted-game")));
+    for (const auto& name : {QStringLiteral("CMakeLists.txt"),
+                             QStringLiteral("CMakePresets.json"),
+                             QStringLiteral("ludus.project.json"),
+                             QStringLiteral("ludus.lock.json"),
+                             QStringLiteral("ludus.play.json"),
+                             QStringLiteral("ludus.scripts.json"),
+                             QStringLiteral("src/game.cpp"),
+                             QStringLiteral("src/checkpoint_layout.h"),
+                             QStringLiteral("src/door_input.h"),
+                             QStringLiteral("src/play_trace.h"),
+                             QStringLiteral("behaviors/contract.json"),
+                             QStringLiteral("behaviors/package.json"),
+                             QStringLiteral("behaviors/encounter.json"),
+                             QStringLiteral("behaviors/encounter.luau")})
+    {
+        REQUIRE(QFile::copy(sample.filePath(name), project.filePath(name)));
+    }
+}
+void RunHeadless(const QString& descriptor)
+{
+    auto settings = QJsonDocument::fromJson(ReadScript(descriptor)).object();
+    settings.insert(QStringLiteral("run"),
+                    QJsonObject{{QStringLiteral("cwd"), QStringLiteral(".")},
+                                {QStringLiteral("args"), QJsonArray{QStringLiteral("--headless")}}});
+    WriteScript(descriptor, QJsonDocument(settings).toJson());
 }
 } // namespace
 TEST_CASE("script assets retain drafts and reject external overwrite", "[editor][scripts]")
@@ -357,26 +390,8 @@ TEST_CASE("editor cooks debugs and reloads installed SDK behavior generations", 
     REQUIRE(qEnvironmentVariable("LUDUS_SDK_PREFIX").isEmpty() == false);
     QTemporaryDir project;
     REQUIRE(project.isValid());
-    REQUIRE(QDir(project.path()).mkdir(QStringLiteral("src")));
-    REQUIRE(QDir(project.path()).mkdir(QStringLiteral("behaviors")));
     const auto root = QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT);
-    const QDir sample(QDir(root).filePath(QStringLiteral("examples/scripted-game")));
-    for (const auto& name : {QStringLiteral("CMakeLists.txt"),
-                             QStringLiteral("CMakePresets.json"),
-                             QStringLiteral("ludus.project.json"),
-                             QStringLiteral("ludus.lock.json"),
-                             QStringLiteral("ludus.play.json"),
-                             QStringLiteral("ludus.scripts.json"),
-                             QStringLiteral("src/game.cpp"),
-                             QStringLiteral("src/checkpoint_layout.h"),
-                             QStringLiteral("src/door_input.h"),
-                             QStringLiteral("behaviors/contract.json"),
-                             QStringLiteral("behaviors/package.json"),
-                             QStringLiteral("behaviors/encounter.json"),
-                             QStringLiteral("behaviors/encounter.luau")})
-    {
-        REQUIRE(QFile::copy(sample.filePath(name), project.filePath(name)));
-    }
+    CopyScriptedGame(root, project);
     const QString nativeJourney = qEnvironmentVariable("LUDUS_TEST_NATIVE_DEBUG_JOURNEY");
     if (nativeJourney == QStringLiteral("unoptimized"))
     {
@@ -385,11 +400,7 @@ TEST_CASE("editor cooks debugs and reloads installed SDK behavior generations", 
         WriteScript(definition, ReadScript(definition) + options);
     }
     const auto descriptor = project.filePath(QStringLiteral("ludus.project.json"));
-    auto settings = QJsonDocument::fromJson(ReadScript(descriptor)).object();
-    settings.insert(QStringLiteral("run"),
-                    QJsonObject{{QStringLiteral("cwd"), QStringLiteral(".")},
-                                {QStringLiteral("args"), QJsonArray{QStringLiteral("--headless")}}});
-    WriteScript(descriptor, QJsonDocument(settings).toJson());
+    RunHeadless(descriptor);
     EditorController controller({QString::fromUtf8(LUDUS_TEST_PYTHON),
                                  QDir(root).filePath(QStringLiteral("scripts/python/editor_tool.py")),
                                  root});
@@ -841,6 +852,147 @@ TEST_CASE("editor cooks debugs and reloads installed SDK behavior generations", 
     REQUIRE(controller.PlayState().ScriptStatus.isEmpty());
     REQUIRE(
         controller.Log().Text().contains(QStringLiteral("S5 behavior VM retired before native module lease release")));
+}
+
+TEST_CASE("editor captures Play and returns to its debugger bookmark", "[.script-journey]")
+{
+    REQUIRE(qEnvironmentVariable("LUDUS_SDK_PREFIX").isEmpty() == false);
+    QTemporaryDir project;
+    REQUIRE(project.isValid());
+    const auto root = QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT);
+    CopyScriptedGame(root, project);
+    const auto descriptor = project.filePath(QStringLiteral("ludus.project.json"));
+    RunHeadless(descriptor);
+    EditorController controller({QString::fromUtf8(LUDUS_TEST_PYTHON),
+                                 QDir(root).filePath(QStringLiteral("scripts/python/editor_tool.py")),
+                                 root});
+    PlayCleanup cleanup{controller, project.path()};
+    ScriptWorkspace workspace(&controller);
+    workspace.resize(1100, 850);
+    workspace.show();
+    controller.OpenProject(descriptor);
+    REQUIRE(Await([&]() { return controller.State().Busy() == false && controller.Caps().CanProjectSetup; }));
+    controller.SetupProject(qEnvironmentVariable("LUDUS_SDK_PREFIX"), {}, false);
+    REQUIRE(Await([&]() { return controller.State().Busy() == false && controller.Caps().CanProjectSetup; }));
+    INFO(controller.JobDetails().toStdString());
+    REQUIRE(controller.State().Result.Kind == Outcome::Success);
+    workspace.SetProject(project.path(), project.path(), QStringLiteral("linux-clang-development"));
+    controller.CookScripts();
+    REQUIRE(Await([&]() { return controller.State().Busy() == false && controller.CanPlay(); }));
+    REQUIRE(controller.State().Result.Kind == Outcome::Success);
+    controller.Play();
+    REQUIRE(Await([&]() { return controller.PlayState().Phase == PlayPhase::Running; }));
+    workspace.Send(QStringLiteral("inspect"));
+    REQUIRE(Await([&]() { return controller.PlayState().ScriptStatus.isEmpty() == false; }));
+
+    const auto getStatus = [&controller]() { return controller.PlayState().ScriptStatus; };
+    auto* nodes = workspace.findChild<QTableWidget*>(QStringLiteral("scriptNodes"));
+    REQUIRE(nodes != nullptr);
+    const QString conditionNode = QStringLiteral("0000000000000030");
+    ludus::foundation::int32 conditionRow = -1;
+    for (ludus::foundation::int32 i = 0; i < nodes->rowCount(); ++i)
+    {
+        if (nodes->item(i, 0)->text() == conditionNode)
+        {
+            conditionRow = i;
+        }
+    }
+    REQUIRE(conditionRow >= 0);
+    nodes->setCurrentCell(conditionRow, 0);
+    // The saved sample opens the door on the second of three presses.
+    constexpr int CAPTURED_INTERACTIONS = 3;
+    for (int i = 1; i <= CAPTURED_INTERACTIONS; ++i)
+    {
+        workspace.Send(QStringLiteral("interact"));
+        REQUIRE(Await([&]() { return getStatus().value(QStringLiteral("interactions")).toInt() == i; }));
+    }
+    QPushButton* capture = Button(workspace, QStringLiteral("Capture Play"));
+    QPushButton* replay = Button(workspace, QStringLiteral("Replay to Bookmark"));
+    QLabel* status = workspace.findChild<QLabel*>(QStringLiteral("playCaptureStatus"));
+    REQUIRE(capture != nullptr);
+    REQUIRE(replay != nullptr);
+    REQUIRE(status != nullptr);
+    REQUIRE(Await([&]() { return capture->isEnabled(); }));
+
+    // The opt-in summary counts this execution's inputs and door decisions without changing the game.
+    QPushButton* summarize = Button(workspace, QStringLiteral("Summarize Rule Activity"));
+    QLabel* activity = workspace.findChild<QLabel*>(QStringLiteral("playRuleActivity"));
+    REQUIRE(summarize != nullptr);
+    REQUIRE(activity != nullptr);
+    const QString capturedExecution = getStatus().value(QStringLiteral("execution")).toString();
+    summarize->click();
+    REQUIRE(Await([&]() { return activity->text().isEmpty() == false && capture->isEnabled(); }));
+    CHECK(activity->text().startsWith(QStringLiteral("Execution %1: 3 fresh inputs").arg(capturedExecution)));
+    CHECK(activity->text().contains(QStringLiteral("1 door commands admitted")));
+    CHECK(getStatus().value(QStringLiteral("interactions")).toInt() == CAPTURED_INTERACTIONS);
+
+    // Without the reviewer's statement the capture is saved but marked incomplete and refused.
+    capture->click();
+    REQUIRE(Await([&]() { return status->text().startsWith(QStringLiteral("Play capture saved")); }));
+    CHECK(status->text().contains(QStringLiteral("marked incomplete")));
+    CHECK(status->text().contains(QStringLiteral("expected command count")));
+    REQUIRE(QFile::exists(GetPlayCapturePath(project.path())));
+    replay->click();
+    CHECK(status->text().startsWith(QStringLiteral("Capture is incomplete")));
+    CHECK(getStatus().value(QStringLiteral("interactions")).toInt() == CAPTURED_INTERACTIONS);
+
+    QSpinBox* commands = workspace.findChild<QSpinBox*>(QStringLiteral("playCaptureCommands"));
+    QSpinBox* tick = workspace.findChild<QSpinBox*>(QStringLiteral("playCaptureTick"));
+    REQUIRE(commands != nullptr);
+    REQUIRE(tick != nullptr);
+    commands->setValue(1);
+    tick->setValue(2);
+    capture->click();
+    REQUIRE(Await([&]() { return status->text().endsWith(QStringLiteral("complete.")); }));
+    QJsonObject saved;
+    QString message;
+    REQUIRE(ReadPlayCapture(GetPlayCapturePath(project.path()), saved, message));
+    const PlayCaptureBookmark bookmark = GetPlayCaptureBookmark(saved);
+    CHECK(bookmark.Interaction == CAPTURED_INTERACTIONS);
+    REQUIRE(bookmark.Line > 0);
+
+    // Two replays reach the same stop; resuming each matches the uninterrupted run.
+    QList<QJsonObject> stops;
+    for (int attempt = 0; attempt < 2; ++attempt)
+    {
+        REQUIRE(Await([&]() { return replay->isEnabled(); }));
+        replay->click();
+        REQUIRE(Await([&]() { return status->text().startsWith(QStringLiteral("Stopped at the bookmark")); }));
+        const QJsonObject stop = getStatus();
+        CHECK(controller.PlayState().ScriptPaused == true);
+        CHECK(
+            stop.value(QStringLiteral("frames")).toArray().at(0).toObject().value(QStringLiteral("line")).toInteger() ==
+            bookmark.Line);
+        CHECK(stop.value(QStringLiteral("interactions")).toInt() == CAPTURED_INTERACTIONS - 1);
+        CHECK(stop.value(QStringLiteral("invocation_tick")).toString().endsWith(QLatin1Char('3')));
+        CHECK(stop.value(QStringLiteral("staged_commands")).toInt(-1) == 0);
+        stops.append(QJsonObject{{QStringLiteral("frames"), stop.value(QStringLiteral("frames"))},
+                                 {QStringLiteral("tick"), stop.value(QStringLiteral("tick"))},
+                                 {QStringLiteral("interactions"), stop.value(QStringLiteral("interactions"))},
+                                 {QStringLiteral("applied"), stop.value(QStringLiteral("applied"))}});
+        workspace.Send(QStringLiteral("continue"));
+        REQUIRE(Await([&]() { return status->text().startsWith(QStringLiteral("Resumed replay matches")); }));
+    }
+    CHECK(stops.at(0) == stops.at(1));
+
+    // A reloaded package no longer matches the capture: replay reports it and asks for a new capture.
+    nodes->item(conditionRow, 2)->setText(QStringLiteral("3"));
+    REQUIRE(workspace.Save());
+    controller.CookScripts();
+    REQUIRE(Await([&]() { return controller.State().Busy() == false && controller.CanBuildReload(); }));
+    REQUIRE(controller.State().Result.Kind == Outcome::Success);
+    const auto generation = controller.PlayState().Generation;
+    controller.BuildReload();
+    REQUIRE(Await([&]() { return controller.PlayState().Generation != generation && controller.CanBuildReload(); }));
+    workspace.Send(QStringLiteral("inspect"));
+    REQUIRE(Await([&]() { return replay->isEnabled(); }));
+    replay->click();
+    CHECK(status->text().startsWith(QStringLiteral("Capture does not match this package")));
+    CHECK(status->text().contains(QStringLiteral("Capture Play again")));
+    // After the reload the summary starts a new execution and keeps the earlier one's counts beside its identity.
+    summarize->click();
+    REQUIRE(Await([&]() { return activity->text().count(QLatin1Char('\n')) == 1 && summarize->isEnabled(); }));
+    CHECK(activity->text().contains(QStringLiteral("Execution %1: 3 fresh inputs").arg(capturedExecution)));
 }
 
 TEST_CASE("Luau completes the hosted binding and formats the authored draft", "[editor][luau-lsp]")
