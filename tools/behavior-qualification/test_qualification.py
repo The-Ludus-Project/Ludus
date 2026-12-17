@@ -2,6 +2,8 @@
 import copy
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -324,6 +326,17 @@ class PlayCaptureTests(unittest.TestCase):
     def test_narrow_replay_misses_the_stated_command(self):
         rows = [[1, 0, 1, 0, 0, 0], [2, 0, 2, 0, 0, 0], [3, 0, 3, 0, 0, 0]]
         self.assertFalse(play_capture.meets_expectation(self.capture, rows))
+
+
+class LauncherTests(unittest.TestCase):
+    def test_launcher_imports_the_harness_modules_from_any_directory(self):
+        # CI runs scripts/script-qualification from the repository root, where play_capture is not importable.
+        launcher = qualify.ROOT / 'scripts/script-qualification'
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run([sys.executable, str(launcher), '--help'], cwd=directory, capture_output=True,
+                                    text=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('--sdk', result.stdout)
 
 
 if __name__ == '__main__':

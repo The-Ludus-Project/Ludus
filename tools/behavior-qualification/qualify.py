@@ -18,6 +18,8 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts/python'))
+# scripts/script-qualification runs this file with runpy, which leaves its directory off sys.path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ludus_tools import behavior_workspace
 from ludus_tools.package_native import validate_native
 from ludus_tools.package_verify import inventory
