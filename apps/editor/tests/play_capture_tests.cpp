@@ -181,3 +181,44 @@ TEST_CASE("Play capture rejects malformed trace replies and oversized files", "[
     CHECK(message.contains(QStringLiteral("capture Play again")) == true);
     CHECK(read.value(QStringLiteral("kept")).toBool() == true);
 }
+
+TEST_CASE("Rule activity separates no input, no request, admitted and rejected door commands", "[editor][play-capture]")
+{
+    const PlayRuleActivity repaired = SummarizePlayTrace(MakeTrace());
+    CHECK(repaired.Execution == QStringLiteral("0000000000000001"));
+    CHECK(repaired.FreshInputs == THIRD_INTERACTION);
+    CHECK(repaired.Evaluations == THIRD_INTERACTION);
+    CHECK(repaired.WithoutRequest == 2);
+    CHECK(repaired.AdmittedCommands == 1);
+    CHECK(repaired.RejectedRequests == 0);
+    CHECK(DescribePlayRuleActivity(repaired).contains(QStringLiteral("1 door commands admitted")) == true);
+
+    // A press on the locked second door: the rule requests the command and the receiver rejects it.
+    constexpr ludus::foundation::int64 DOOR_OPERATION = 200;
+    constexpr ludus::foundation::int64 MISSING_CAPABILITY = 5;
+    constexpr ludus::foundation::int64 LOCKED_SECOND_DOOR = 7;
+    QJsonObject locked = MakeTrace();
+    locked.insert(QStringLiteral("events"),
+                  QJsonArray{Event(QStringLiteral("edge"), {4, LOCKED_SECOND_DOOR}),
+                             Event(QStringLiteral("decision"), {1, 1, 3, 0, DOOR_OPERATION, MISSING_CAPABILITY})});
+    const PlayRuleActivity rejected = SummarizePlayTrace(locked);
+    CHECK(rejected.FreshInputs == 1);
+    CHECK(rejected.RejectedRequests == 1);
+    CHECK(rejected.AdmittedCommands == 0);
+
+    // No fresh input: nothing was evaluated.
+    QJsonObject idle = MakeTrace();
+    idle.insert(QStringLiteral("events"), QJsonArray{Event(QStringLiteral("edge"), {4, 2})});
+    const PlayRuleActivity none = SummarizePlayTrace(idle);
+    CHECK(none.FreshInputs == 0);
+    CHECK(none.Evaluations == 0);
+
+    QJsonObject partial = MakeTrace();
+    partial.insert(QStringLiteral("dropped"), 3);
+    partial.insert(QStringLiteral("restored"), true);
+    partial.insert(QStringLiteral("pending"), true);
+    const QString text = DescribePlayRuleActivity(SummarizePlayTrace(partial));
+    CHECK(text.contains(QStringLiteral("Truncated: 3")) == true);
+    CHECK(text.contains(QStringLiteral("earlier inputs are missing")) == true);
+    CHECK(text.contains(QStringLiteral("not yet counted")) == true);
+}

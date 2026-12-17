@@ -100,7 +100,9 @@ revision paired with the running build.
   **Replay to Bookmark** restarts behavior, replays the presses before the
   bookmark and stops at its line. **Continue** then compares the resumed
   decisions with the capture. A capture of another package or provider is
-  refused: capture Play again. See
+  refused: capture Play again. **Summarize Rule Activity** counts the
+  execution's fresh inputs, rule evaluations and admitted or rejected door
+  commands, keeping earlier executions' counts beside their identity. See
   [Seed a replay from Play](../architecture/behavior-s7.md#seed-a-replay-from-play).
 - **Native C/C++.** Install `lldb-dap` from the pinned LLVM toolchain and
   open **View → Native Debugger**. Choose **Attach to Live Play** or

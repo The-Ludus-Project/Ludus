@@ -81,6 +81,39 @@ CheckPlayCapture(const QJsonObject& capture, const QString& package, const QStri
 /// Reads the bookmark of a capture; zero fields when it has none.
 [[nodiscard]] PlayCaptureBookmark GetPlayCaptureBookmark(const QJsonObject& capture);
 
+/// @brief Activity of the door rule in one execution, summarized from a `trace` reply.
+///
+/// Thanks to Tom Lieber, Joel R. Brandt and Robert C. Miller, "Addressing Misconceptions About Code
+/// with Always-On Programming Visualizations", CHI 2014, for showing execution counts so authors can
+/// tell an unreached rule from one that ran. This summary counts one execution's door decisions only.
+struct PlayRuleActivity
+{
+    /// Execution the counts belong to; a reload or restart starts another.
+    QString Execution;
+    /// Fresh presses of the interact action, from input edges or Script Debug.
+    foundation::int64 FreshInputs = 0;
+    /// Completed invocations: each evaluated the door rule.
+    foundation::int64 Evaluations = 0;
+    /// Evaluations that requested no door command, for example below the rule's threshold.
+    foundation::int64 WithoutRequest = 0;
+    /// Door commands the game applied.
+    foundation::int64 AdmittedCommands = 0;
+    /// Door requests the receiver rejected, for example a locked door's missing capability.
+    foundation::int64 RejectedRequests = 0;
+    /// Trace entries past the bound that were not recorded; the counts are then incomplete.
+    foundation::int64 DroppedEntries = 0;
+    /// Whether the execution resumed from a checkpoint; inputs before it are not in the counts.
+    bool IsRestored = false;
+    /// Whether an invocation is stopped in the debugger; its decision is not yet counted.
+    bool IsPending = false;
+};
+
+/// Counts a trace reply's fresh inputs, rule evaluations and door command outcomes.
+[[nodiscard]] PlayRuleActivity SummarizePlayTrace(const QJsonObject& trace);
+
+/// One-line description of a summary, naming missing or truncated evidence.
+[[nodiscard]] QString DescribePlayRuleActivity(const PlayRuleActivity& activity);
+
 /// Project-local capture file: `<root>/out/play-captures/play-capture.json`.
 [[nodiscard]] QString GetPlayCapturePath(const QString& root);
 

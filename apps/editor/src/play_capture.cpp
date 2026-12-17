@@ -18,6 +18,11 @@ constexpr foundation::int64 INTERACT_ACTION = 4;
 // Entry layouts of the trace reply: kind, then these values.
 constexpr qsizetype EDGE_FIELDS = 3;
 constexpr qsizetype DECISION_FIELDS = 7;
+// Positions of a decision entry's door, applied count, request operation and status.
+constexpr qsizetype DECISION_DOOR = 2;
+constexpr qsizetype DECISION_APPLIED = 4;
+constexpr qsizetype DECISION_REQUEST = 5;
+constexpr qsizetype DECISION_STATUS = 6;
 // Leading hexadecimal digits of a package key that a message shows.
 constexpr qsizetype SHOWN_PACKAGE_DIGITS = 12;
 
@@ -96,6 +101,74 @@ foundation::int64 CountPlayInteractions(const QJsonObject& traceOrCapture)
         }
     }
     return count;
+}
+
+PlayRuleActivity SummarizePlayTrace(const QJsonObject& trace)
+{
+    PlayRuleActivity activity
+    {
+        .Execution = trace.value(QStringLiteral("execution")).toString(),
+        .FreshInputs = CountPlayInteractions(trace),
+        .DroppedEntries = trace.value(QStringLiteral("dropped")).toInteger(),
+        .IsRestored = trace.value(QStringLiteral("restored")).toBool(),
+        .IsPending = trace.value(QStringLiteral("pending")).toBool(),
+    };
+    // Applied door commands per door, starting from the trace's initial state.
+    QJsonArray applied = trace.value(QStringLiteral("initial")).toObject().value(QStringLiteral("applied")).toArray();
+    for (const QJsonValue value : trace.value(QStringLiteral("events")).toArray())
+    {
+        const QJsonArray event = value.toArray();
+        if (event.at(0).toString() != QStringLiteral("decision"))
+        {
+            continue;
+        }
+        ++activity.Evaluations;
+        const qsizetype door = event.at(DECISION_DOOR).toInteger();
+        const foundation::int64 count = event.at(DECISION_APPLIED).toInteger();
+        const bool isAdmitted = door >= 0 && door < applied.size() && count > applied.at(door).toInteger();
+        if (door >= 0 && door < applied.size())
+        {
+            applied.replace(door, static_cast<qint64>(count));
+        }
+        if (event.at(DECISION_REQUEST).toInteger() == 0)
+        {
+            ++activity.WithoutRequest;
+        }
+        else if (isAdmitted == true)
+        {
+            ++activity.AdmittedCommands;
+        }
+        else if (event.at(DECISION_STATUS).toInteger() != 0)
+        {
+            ++activity.RejectedRequests;
+        }
+    }
+    return activity;
+}
+
+QString DescribePlayRuleActivity(const PlayRuleActivity& activity)
+{
+    QString text = QStringLiteral("Execution %1: %2 fresh inputs, %3 rule evaluations (%4 without a door request), "
+                                  "%5 door commands admitted, %6 door requests rejected.")
+                       .arg(activity.Execution)
+                       .arg(activity.FreshInputs)
+                       .arg(activity.Evaluations)
+                       .arg(activity.WithoutRequest)
+                       .arg(activity.AdmittedCommands)
+                       .arg(activity.RejectedRequests);
+    if (activity.DroppedEntries != 0)
+    {
+        text += QStringLiteral(" Truncated: %1 later entries were not recorded.").arg(activity.DroppedEntries);
+    }
+    if (activity.IsRestored == true)
+    {
+        text += QStringLiteral(" Restored from a checkpoint: earlier inputs are missing.");
+    }
+    if (activity.IsPending == true)
+    {
+        text += QStringLiteral(" One invocation is stopped in the debugger and not yet counted.");
+    }
+    return text;
 }
 
 QJsonObject MakePlayCapture(const QJsonObject& trace,

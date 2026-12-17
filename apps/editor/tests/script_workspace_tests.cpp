@@ -914,6 +914,18 @@ TEST_CASE("editor captures Play and returns to its debugger bookmark", "[.script
     REQUIRE(status != nullptr);
     REQUIRE(Await([&]() { return capture->isEnabled(); }));
 
+    // The opt-in summary counts this execution's inputs and door decisions without changing the game.
+    QPushButton* summarize = Button(workspace, QStringLiteral("Summarize Rule Activity"));
+    QLabel* activity = workspace.findChild<QLabel*>(QStringLiteral("playRuleActivity"));
+    REQUIRE(summarize != nullptr);
+    REQUIRE(activity != nullptr);
+    const QString capturedExecution = getStatus().value(QStringLiteral("execution")).toString();
+    summarize->click();
+    REQUIRE(Await([&]() { return activity->text().isEmpty() == false && capture->isEnabled(); }));
+    CHECK(activity->text().startsWith(QStringLiteral("Execution %1: 3 fresh inputs").arg(capturedExecution)));
+    CHECK(activity->text().contains(QStringLiteral("1 door commands admitted")));
+    CHECK(getStatus().value(QStringLiteral("interactions")).toInt() == CAPTURED_INTERACTIONS);
+
     // Without the reviewer's statement the capture is saved but marked incomplete and refused.
     capture->click();
     REQUIRE(Await([&]() { return status->text().startsWith(QStringLiteral("Play capture saved")); }));
@@ -977,6 +989,10 @@ TEST_CASE("editor captures Play and returns to its debugger bookmark", "[.script
     replay->click();
     CHECK(status->text().startsWith(QStringLiteral("Capture does not match this package")));
     CHECK(status->text().contains(QStringLiteral("Capture Play again")));
+    // After the reload the summary starts a new execution and keeps the earlier one's counts beside its identity.
+    summarize->click();
+    REQUIRE(Await([&]() { return activity->text().count(QLatin1Char('\n')) == 1 && summarize->isEnabled(); }));
+    CHECK(activity->text().contains(QStringLiteral("Execution %1: 3 fresh inputs").arg(capturedExecution)));
 }
 
 TEST_CASE("Luau completes the hosted binding and formats the authored draft", "[editor][luau-lsp]")

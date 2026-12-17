@@ -6,6 +6,7 @@
 
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QList>
 #include <QString>
 #include <QWidget>
 
@@ -40,7 +41,9 @@ struct PlayCaptureContext
 /// and a bookmark at the selected line before the last captured interaction. **Replay to Bookmark**
 /// refuses an incomplete or mismatched capture; otherwise it restarts behavior, replays the captured
 /// presses before the bookmark and stops at its line. After Continue it compares the resumed
-/// decisions with the capture. Requests go through EditorController::ScriptCommand, one at a time.
+/// decisions with the capture. **Summarize Rule Activity** is opt-in: each click reads the trace and shows
+/// the execution's fresh inputs, rule evaluations and door command outcomes, keeping earlier executions'
+/// counts beside their identity. Requests go through EditorController::ScriptCommand, one at a time.
 class PlayCapturePanel final : public QWidget
 {
     Q_OBJECT
@@ -50,12 +53,18 @@ public:
     void SetContext(const PlayCaptureContext& context);
     /// Status of the last capture or replay, as the label shows it.
     [[nodiscard]] QString GetStatus() const;
+    /// Rule activity summaries shown, newest first, one per execution.
+    [[nodiscard]] const QList<PlayRuleActivity>& GetRuleActivity() const noexcept
+    {
+        return mActivity;
+    }
 
 private:
     enum class Step : foundation::uint8
     {
         Idle,
         Capture,
+        Summary,
         Inspect,
         Restart,
         Interact,
@@ -78,7 +87,11 @@ private:
     QSpinBox* mTick;
     QPushButton* mCapture;
     QPushButton* mReplay;
+    QPushButton* mSummarize;
     QLabel* mStatus;
+    QLabel* mActivityText;
+    /// Summaries kept for the executions seen, newest first and at most MAX_RULE_ACTIVITY.
+    QList<PlayRuleActivity> mActivity;
     Step mStep = Step::Idle;
     bool mIsAwaiting = false;
     QJsonObject mCaptureFile;
