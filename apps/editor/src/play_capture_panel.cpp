@@ -27,7 +27,7 @@ constexpr int HEXADECIMAL = 16;
 QJsonArray GetDecisions(const QJsonObject& traceOrCapture)
 {
     QJsonArray decisions;
-    for (const QJsonValue& value : traceOrCapture.value(QStringLiteral("events")).toArray())
+    for (const QJsonValue value : traceOrCapture.value(QStringLiteral("events")).toArray())
     {
         if (value.toArray().at(0).toString() == QStringLiteral("decision"))
         {

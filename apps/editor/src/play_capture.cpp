@@ -63,7 +63,7 @@ bool IsPlayTraceReply(const QJsonObject& reply)
     {
         return false;
     }
-    for (const QJsonValue& event : events)
+    for (const QJsonValue event : events)
     {
         if (IsTraceEvent(event) == false)
         {
@@ -77,7 +77,7 @@ foundation::int64 CountPlayInteractions(const QJsonObject& traceOrCapture)
 {
     foundation::int64 held = 0;
     foundation::int64 count = 0;
-    for (const QJsonValue& value : traceOrCapture.value(QStringLiteral("events")).toArray())
+    for (const QJsonValue value : traceOrCapture.value(QStringLiteral("events")).toArray())
     {
         const QJsonArray event = value.toArray();
         const QString kind = event.at(0).toString();
@@ -174,7 +174,7 @@ PlayCaptureCheck CheckPlayCapture(const QJsonObject& capture, const QString& pac
         reasons.append(QStringLiteral("The run starts from a restored checkpoint; restart behavior, then capture."));
     }
     bool hasDecision = false;
-    for (const QJsonValue& value : capture.value(QStringLiteral("events")).toArray())
+    for (const QJsonValue value : capture.value(QStringLiteral("events")).toArray())
     {
         const QJsonArray event = value.toArray();
         if (event.at(0).toString() == QStringLiteral("interact") && event.at(2).toInteger() != 1)

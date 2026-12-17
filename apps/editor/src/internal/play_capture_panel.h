@@ -52,7 +52,7 @@ public:
     [[nodiscard]] QString GetStatus() const;
 
 private:
-    enum class Step
+    enum class Step : foundation::uint8
     {
         Idle,
         Capture,
