@@ -92,16 +92,14 @@ condition, phase convention and coherence groups before display conversion.
 
 ### Materials
 
-**Today.** [Assign a project BRDF](../development/editor-workspace.md#assign-and-edit-a-project-brdf)
-to one of two boards. Keep the inherited material on the other. The raster
-preview can approximate an authored response.
+**Today.** [Check scattering on two boards](../development/editor-workspace.md#check-scattering-on-two-boards)
+from World Lists → Materials. Inspect the applied CPU response, sampling
+density and assignment scope and copy the numerical controls with the
+material revision. The guide lists the supported reflective models and
+distinguishes the raster approximation.
 
-**Proposed.** Open a scattering implementation from the selected slot.
-Inspect its parameters, evaluation, sampling and matching density together.
-Compare a grazing direction and a uniform illumination test with the control.
-Check reciprocity only where the model claims it. Label approximations and
-missing optical responses per consumer. Hand off the parameter schema,
-supported lobes and numerical checks with the material.
+**Proposed.** Navigate from the slot to an implementation, inspect computed
+parameter programs and label missing optical responses per consumer.
 
 ### Sampling and estimation
 

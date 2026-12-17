@@ -339,6 +339,10 @@ struct BaseColourRange final
     foundation::usize TransitionCount = 0;
 };
 
+/// True when the base colour factor is unchanged by texturing, including a white import swatch.
+[[nodiscard]] bool HasNeutralBaseTexture(const resources::SceneDefinition& definition,
+                                         const resources::SceneMaterial& material) noexcept;
+
 /// Sample a metallic/roughness material's base colour (reflectance times the decoded base colour map) and metallic
 /// (factor times the surface map's alpha), and sort the samples by the PBR Guide's authoring ranges. Samples follow
 /// the base colour map's texels, or the surface map's without one, at most BASE_COLOUR_RANGE_SAMPLE_EXTENT along

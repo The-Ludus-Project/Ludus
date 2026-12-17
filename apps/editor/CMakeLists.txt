@@ -987,6 +987,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_demo_support.cpp
     src/internal/material_inspection.h
     src/material_inspection.cpp
+    src/internal/material_scattering_check.h
+    src/material_scattering_check.cpp
     src/internal/inspector_fields.h
     src/inspector_fields.cpp
     src/internal/inspector_section.h

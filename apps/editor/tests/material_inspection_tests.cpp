@@ -1,6 +1,7 @@
 // The World inspector's read-only Material rows describe the decoded material a scene object uses.
 
 #include "internal/material_inspection.h"
+#include "internal/material_scattering_check.h"
 #include "internal/render_scene.h"
 
 #include <ludus/foundation/base/types.h>
@@ -505,4 +506,31 @@ TEST_CASE("Base colour range preserves output for other models and malformed tex
     QVector<MaterialPropertyRow> rows;
     REQUIRE(DescribeSceneObjectMaterial(other, QString(CONDUCTOR_ID), rows) == true);
     CHECK(FindRowOrNull(rows, QStringLiteral("Colour range")) == nullptr);
+}
+
+TEST_CASE("The sharpest white project BRDF stays within the scattering integral tolerance",
+          "[editor][scattering-check]")
+{
+    ludus::resources::SceneMaterial white;
+    white.HasSourceMaterial = true;
+    white.Scattering.Model = format::MaterialModel::ProjectBrdf;
+    white.Scattering.CoatingThickness = 1;
+    white.Roughness = format::MIN_ROUGHNESS;
+    for (ludus::foundation::float32& power : white.Scattering.K)
+    {
+        power = format::LUDUS_PROJECT_BRDF_MAX_POWER;
+    }
+    ludus::resources::SceneDefinition definition;
+    const QString report = CheckMaterialScattering(definition, white);
+    INFO(report.toStdString());
+    CHECK(report.startsWith(QStringLiteral("PASS")) == true);
+    CHECK(report.count(QStringLiteral("uniform pass")) == 3);
+    CHECK(report.count(QStringLiteral("reciprocity pass")) == 3);
+
+    white.Texture = AppendRangeTexture(definition, {255, 255}, {255, 255}, false);
+    CHECK(CheckMaterialScattering(definition, white) == report);
+    definition.Textures[white.Texture].Pixels[format::TEXEL_BYTES] = 0;
+    CHECK(CheckMaterialScattering(definition, white).contains(QStringLiteral("unavailable")) == true);
+    white.Texture = 1;
+    CHECK(CheckMaterialScattering(definition, white).contains(QStringLiteral("unavailable")) == true);
 }

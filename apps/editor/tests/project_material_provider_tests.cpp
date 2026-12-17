@@ -16,6 +16,7 @@
 #include "internal/level_workspace.h"
 #include "internal/light_switches.h"
 #include "internal/material_inspection.h"
+#include "internal/material_scattering_check.h"
 #include "internal/playable_world.h"
 #include "internal/render_graph_preview.h"
 #include "internal/render_preview.h"
@@ -51,6 +52,7 @@
 #include <ludus/runtime/resources/scene.h>
 
 #include <QApplication>
+#include <QClipboard>
 #include <QComboBox>
 #include <QDebug>
 #include <QDir>
@@ -62,11 +64,15 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
+#include <QList>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSaveFile>
+#include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QThread>
+#include <QTreeWidget>
 
 #include <cstring>
 
@@ -315,6 +321,9 @@ void ImportAndAssignProvider(WorldWorkspace& inoutWorld,
     const int32 choice = choicesOrNull->findText(QStringLiteral("project/oren-nayar"), Qt::MatchStartsWith);
     REQUIRE(choice >= 0);
     choicesOrNull->setCurrentIndex(choice);
+    const QPlainTextEdit* scopeOrNull = inoutWorld.findChild<QPlainTextEdit*>(QStringLiteral("worldProjectBrdfScope"));
+    REQUIRE(scopeOrNull != nullptr);
+    CHECK(scopeOrNull->toPlainText().contains(QStringLiteral("project/oren-nayar")) == true);
     QPushButton* assignOrNull = inoutWorld.findChild<QPushButton*>(QStringLiteral("worldAssignProjectBrdf"));
     REQUIRE(assignOrNull != nullptr);
     REQUIRE(assignOrNull->isEnabled() == true);
@@ -1006,6 +1015,123 @@ QByteArray EncodeView(const renderer::ViewDescription& view)
 }
 } // namespace
 
+TEST_CASE("Materials checks the selected board and retains a copyable response across World edits",
+          "[editor][world][scattering-check]")
+{
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    const QDir root(QFileInfo(project.path()).canonicalFilePath());
+    const QString boards = CopyMaterialScene(root, QStringLiteral("oren-nayar-two-light-boards.luscene.json"));
+    const QString provider = CopyMaterialScene(root, QStringLiteral("oren-nayar-provider.luscene.json"));
+    const QString path = AuthorTwoLightWorld(root);
+    WorldWorkspace world;
+    world.SetProject(root.path(), 1);
+    REQUIRE(world.Open(path) == true);
+    ImportAndAssignProvider(world, boards, provider);
+    const RenderScene& scene = GetLevel(world).GetPresentedScene();
+    const QString selected = FindObject(scene, QStringLiteral("Project board"));
+    const QString control = FindObject(scene, QStringLiteral("Control board"));
+    const QJsonObject untouched = world.Document().Entity(control);
+    REQUIRE(world.SelectEntity(control) == true);
+    QTreeWidget* treeOrNull = world.findChild<QTreeWidget*>(QStringLiteral("worldMaterials"));
+    QPushButton* checkOrNull = world.findChild<QPushButton*>(QStringLiteral("worldCheckScattering"));
+    QTabWidget* listsOrNull = world.findChild<QTabWidget*>(QStringLiteral("worldSidebarLists"));
+    REQUIRE(treeOrNull != nullptr);
+    REQUIRE(checkOrNull != nullptr);
+    REQUIRE(listsOrNull != nullptr);
+    listsOrNull->setCurrentWidget(treeOrNull->parentWidget());
+    REQUIRE(listsOrNull->currentWidget()->isAncestorOf(treeOrNull) == true);
+    const QList<QTreeWidgetItem*> rows =
+        treeOrNull->findItems(QStringLiteral("Project board"), Qt::MatchExactly | Qt::MatchRecursive);
+    REQUIRE(rows.size() == 1);
+    QTreeWidgetItem* row = rows.first();
+    REQUIRE(row->parent() != nullptr);
+    treeOrNull->setCurrentItem(row->parent());
+    CHECK(checkOrNull->isEnabled() == false);
+    row->parent()->setExpanded(true);
+    treeOrNull->setCurrentItem(row);
+    REQUIRE(checkOrNull->isEnabled() == true);
+    const QByteArray before = world.Document().Encode();
+    QTest::keyClick(checkOrNull, Qt::Key_Space);
+    QPlainTextEdit* reportOrNull = world.findChild<QPlainTextEdit*>(QStringLiteral("worldScatteringReport"));
+    REQUIRE(reportOrNull != nullptr);
+    const QString report = reportOrNull->toPlainText();
+    INFO(report.toStdString());
+    CHECK(report.contains(QStringLiteral("boards.world.json")) == true);
+    CHECK(report.contains(selected) == true);
+    CHECK(report.contains(QStringLiteral("World imports · scene/")) == true);
+    CHECK(report.contains(QStringLiteral("project/oren-nayar · shared, inherited")) == true);
+    CHECK(report.contains(QStringLiteral("Project board · explicit assignment")) == true);
+    CHECK(report.contains(QStringLiteral("project/oren-nayar")) == true);
+    CHECK(report.contains(QStringLiteral("sigma 0.5 rad")) == true);
+    CHECK(report.contains(QStringLiteral("SampleMaterialProgram")) == true);
+    CHECK(report.contains(QStringLiteral("CPU reference")) == true);
+    CHECK(report.contains(QStringLiteral("Raster preview")) == true);
+    CHECK(report.contains(QStringLiteral("PASS")) == true);
+    CHECK(report.count(QStringLiteral("density pass")) == 3);
+    CHECK(report.count(QStringLiteral("Light cosine")) == 9);
+    QPushButton* copyOrNull = world.findChild<QPushButton*>(QStringLiteral("copyScatteringReport"));
+    REQUIRE(copyOrNull != nullptr);
+    QTest::keyClick(copyOrNull, Qt::Key_Space);
+    CHECK(QApplication::clipboard()->text() == report);
+    CHECK(world.Document().Encode() == before);
+
+    const auto readResponse = [](const RenderScene& presented, const QString& id) {
+        const resources::SceneMaterial* materialOrNull = GetSceneObjectMaterialOrNull(presented, id);
+        REQUIRE(materialOrNull != nullptr);
+        return CheckMaterialScattering(*presented.Definition, *materialOrNull);
+    };
+    const QString baseline = readResponse(scene, control);
+    CHECK(baseline.contains(QStringLiteral("Lambertian")) == true);
+    CHECK(baseline.contains(QStringLiteral("PASS")) == true);
+    const QString response = readResponse(scene, selected);
+    REQUIRE(world.CanUndo() == true);
+    world.Undo();
+    WaitForValidatedScene(world);
+    CHECK(readResponse(scene, selected) == baseline);
+    CHECK(reportOrNull->toPlainText() == report);
+    REQUIRE(world.CanRedo() == true);
+    world.Redo();
+    WaitForValidatedScene(world);
+    CHECK(readResponse(scene, selected) == response);
+    CHECK(world.Document().Entity(control) == untouched);
+    REQUIRE(world.Save() == true);
+    WaitForValidatedScene(world);
+    world.StopPreview();
+
+    WorldWorkspace reopened;
+    reopened.SetProject(root.path(), 2);
+    REQUIRE(reopened.Open(path) == true);
+    WaitForValidatedScene(reopened);
+    const RenderScene& saved = GetLevel(reopened).GetPresentedScene();
+    CHECK(readResponse(saved, selected) == response);
+    CHECK(readResponse(saved, control) == baseline);
+    CHECK(reopened.Document().Entity(control) == untouched);
+
+    // A legal provider can still claim more reflected energy than it receives.
+    const resources::SceneMaterial* originalOrNull = GetSceneObjectMaterialOrNull(saved, selected);
+    REQUIRE(originalOrNull != nullptr);
+    resources::SceneMaterial inconsistent = *originalOrNull;
+    format::MaterialProgram& program = inconsistent.Program;
+    REQUIRE(program.ConstantCount < format::MAX_MATERIAL_PROGRAM_CONSTANTS);
+    const uint32 extra = program.ConstantCount++;
+    program.Constants[extra] = {{2, 1, 1, 0}};
+    for (usize index = 0; index < program.InstructionCount; ++index)
+    {
+        format::MaterialProgramInstruction& instruction = program.Instructions[index];
+        if (instruction.Destination == program.Lobes[0].WeightRegister)
+        {
+            instruction.Opcode = format::MaterialProgramOpcode::Constant;
+            instruction.OperandA = static_cast<uint8>(extra);
+        }
+    }
+    REQUIRE(format::IsMaterialProgramValid(program) == true);
+    CHECK(CheckMaterialScattering(*saved.Definition, inconsistent).contains(QStringLiteral("energy FAIL")) == true);
+    inconsistent.SurfaceTexture = 0;
+    CHECK(CheckMaterialScattering(*saved.Definition, inconsistent).contains(QStringLiteral("unavailable")) == true);
+    reopened.StopPreview();
+}
+
 TEST_CASE("World registers a project Oren-Nayar provider and renders it beside a built-in control under two lights",
           "[editor][world][project-provider][gpu][reference-compute]")
 {
@@ -1127,6 +1253,18 @@ TEST_CASE("World names an unavailable project material provider and keeps the la
     CHECK(status.contains(QStringLiteral("Import its provider scene and Assign Project BRDF again")) == true);
     CHECK(status.contains(QStringLiteral("Use Inherited Material")) == true);
     // The rejected replacement keeps the last drawable World: its scene, image and presented revision.
+    // Even a still-matching slot cannot be checked against this failed World revision.
+    QTreeWidget* materialsOrNull = world.findChild<QTreeWidget*>(QStringLiteral("worldMaterials"));
+    QPushButton* checkOrNull = world.findChild<QPushButton*>(QStringLiteral("worldCheckScattering"));
+    REQUIRE(materialsOrNull != nullptr);
+    REQUIRE(checkOrNull != nullptr);
+    const QList<QTreeWidgetItem*> matches =
+        materialsOrNull->findItems(QStringLiteral("Project board"), Qt::MatchExactly | Qt::MatchRecursive);
+    REQUIRE(matches.size() == 1);
+    materialsOrNull->setCurrentItem(matches.first());
+    REQUIRE(checkOrNull->isEnabled() == true);
+    checkOrNull->click();
+    CHECK(world.findChild<QPlainTextEdit*>(QStringLiteral("worldScatteringReport")) == nullptr);
     CHECK(level.GetPresentedScene().Identity == drawnIdentity);
     CheckAssignedMaterials(level.GetPresentedScene());
     CHECK(previewOrNull->GetPresentedRevision() == drawnRevision);

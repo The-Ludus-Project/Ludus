@@ -33,6 +33,7 @@
 #include "internal/editor_identity.h"
 #include "internal/level_workspace.h"
 #include "internal/material_inspection.h"
+#include "internal/material_scattering_check.h"
 #include "internal/render_panel.h"
 #include "internal/render_preview.h"
 #include "internal/state_view.h"
@@ -61,6 +62,7 @@
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/runtime/resources/scene.h>
+#include <string_view>
 
 #include <QAbstractButton>
 #include <QCheckBox>
@@ -85,6 +87,7 @@
 #include <QHBoxLayout>
 #include <QHash>
 #include <QItemSelectionModel>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QKeySequence>
 #include <QLabel>
@@ -1456,6 +1459,41 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
         {
             mMaterialsPanel->ShowMissingRenderable();
         }
+    });
+    connect(mMaterialsPanel, &WorldMaterialsPanel::ScatteringCheckRequested, this, [this](const QString& id) {
+        const QJsonObject entity = Document_.Entity(id);
+        const QString resource = Document_.GetMaterialResourceId(ReadWorldSceneSlot(entity));
+        const RenderScene& scene = Scene_->GetPresentedScene();
+        const resources::SceneMaterial* materialOrNull = GetSceneObjectMaterialOrNull(scene, id);
+        if (Pending_ == true || SceneBusy() == true || Scene_->GetPlacementValidation() != PlacementValidation::Ready ||
+            isPresentingAppliedWorld() == false || materialOrNull == nullptr || resource.isEmpty() == true ||
+            GetPresentedMaterialSlot(Scene_->GetPresentedLevel(), id, resource).isEmpty() == true)
+        {
+            mMaterialsPanel->ShowStatus(
+                QStringLiteral("No validated response for this slot. Apply or reset pending fields, "
+                               "show the object and wait for preparation. Undo a failed edit and retry."));
+            return;
+        }
+        const std::string_view name = materialOrNull->Name.View();
+        const QJsonArray imports = Scene_->GetPresentedLevel().value(QStringLiteral("imports")).toArray();
+        QStringList sources;
+        for (const QJsonValue source : imports)
+        {
+            sources.append(source.toString());
+        }
+        const QString identity = QStringLiteral("World %1 · scene revision %2\nSlot %3 · %4\nMaterial %5 · %6\n")
+                                     .arg(QFileInfo(Path()).fileName(),
+                                          QString::fromLatin1(scene.Identity.toHex()),
+                                          entity.value(QStringLiteral("name")).toString(),
+                                          id,
+                                          QString::fromUtf8(name.data(), static_cast<qsizetype>(name.size())),
+                                          resource);
+        const QString scope =
+            QStringLiteral("\n\nAssignment and roughness edits affect this slot only.\n%1\n"
+                           "World imports · %2")
+                .arg(DescribeMaterialConsumers(Document_, resource), sources.join(QStringLiteral(", ")));
+        mMaterialsPanel->ShowScatteringReport(identity + CheckMaterialScattering(*scene.Definition, *materialOrNull) +
+                                              scope);
     });
     connect(mMaterialsPanel, &WorldMaterialsPanel::MaterialEditRequested, this, [this](const QString& id) {
         QString error;
@@ -4102,6 +4140,20 @@ void WorldWorkspace::addProjectBrdfControls(QFormLayout& inoutRows,
     if (choices->count() > 0)
     {
         AddInspectorRow(inoutRows, QStringLiteral("Project BRDF"), *choices);
+        QPlainTextEdit* scope = new QPlainTextEdit(group);
+        scope->setObjectName(QStringLiteral("worldProjectBrdfScope"));
+        scope->setAccessibleName(QStringLiteral("Existing users of the proposed project BRDF"));
+        scope->setReadOnly(true);
+        scope->setTabChangesFocus(true);
+        constexpr foundation::int32 SCOPE_LINES = 5;
+        scope->setFixedHeight(scope->fontMetrics().lineSpacing() * SCOPE_LINES);
+        const auto updateScope = [this, choices, scope]() {
+            const QString consumers = DescribeMaterialConsumers(Document_, choices->currentData().toString());
+            scope->setPlainText(QStringLiteral("Assign to this slot only. Unchanged users:\n") + consumers);
+        };
+        connect(choices, &QComboBox::currentIndexChanged, scope, updateScope);
+        updateScope();
+        inoutRows.addRow(scope);
         QPushButton* assign = new QPushButton(QStringLiteral("Assign Project BRDF"), group);
         assign->setObjectName(QStringLiteral("worldAssignProjectBrdf"));
         connect(assign, &QPushButton::clicked, this, [this, choices]() {

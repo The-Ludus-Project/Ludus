@@ -3028,6 +3028,55 @@ slot. Import its provider scene again to restore it under the same resource
 ID, or select the slot and choose **Use Inherited Material**. Until a World
 prepares, the viewport keeps the last drawable view.
 
+### Check scattering on two boards
+
+Start with a new World in a clean project. Import the provider and the two-light
+boards from [Assign and edit a project BRDF](#assign-and-edit-a-project-brdf).
+In **World Lists → Materials**, expand **Control board**, select its renderable
+and choose **Check Scattering…**. Tab to the button and press Space to run it
+from the keyboard. Keep that Lambertian report open.
+
+Select the **Project board** renderable and press Enter to open its Properties.
+Choose **project/oren-nayar**. Review the existing users below the choice,
+then **Assign Project BRDF**. Only the selected slot changes. Expand
+**project/oren-nayar** in Materials and check **Project board**. The report
+identifies the slot, provider, shared users and overrides. It shows the cooked
+parameters, evaluation and sampling functions and the matching probability
+density. The raster preview approximates this response. Its pixels do not
+enter the check.
+
+Compare the normal and grazing rows on the two boards. For the same linear
+base colour the Lambertian value stays constant. The rough board uses a
+facet slope deviation of 0.5 radians and brightens toward aligned grazing
+directions. Both sample the cosine hemisphere. **Undo** restores the
+inherited response. **Redo**, **Save World**, reopen and rerun the check.
+Use **Copy Report** to keep the World, scene and slot IDs, response revision,
+backend, assumptions and numerical results together. Each window keeps its
+original snapshot. Rerun after an edit or reimport.
+
+The CPU check accepts untextured, opaque Diffuse and version-1 project BRDFs
+and a single Oren–Nayar program lobe with direct base colour or constant
+weight and constant sigma. Computed parameters, other mixtures and surfaces
+that need texture coordinates are unavailable. In a version-1 project BRDF,
+a roughness override changes the effective powers on that slot. A rejected
+roughness leaves the applied response intact. Correct the value in Properties
+or reset the fields before checking again.
+
+The direction sweep uses view and light cosines 1, 0.5 and 0.1 at equal
+azimuth. Compare linear RGB reflection and solid-angle density in inverse
+steradians to independent double-precision values. Reciprocity swaps view
+and light for the reflection value. For unit incident radiance the control
+integrates the cosine powers directly, or integrates the rough diffuse
+azimuth term and splits the polar integral at the view angle. A 256 × 32
+midpoint grid in cosine and azimuth estimates the cosine-weighted reflected
+RGB and the unweighted probability mass. Compare each channel with the
+energy bound of one and the mass with one. Another 8,192 stratified draws
+check the sampler's mean cosine and both returned densities against evaluation.
+Absolute tolerances are 0.00001 for point values and 0.004 for integrals
+and mean cosine, using Euclidean distance for RGB differences. These tests
+cover the listed directions. They do not certify arbitrary materials, the
+full lighting environment or a GPU backend.
+
 ### Make a slot a hair card
 
 Import a hair card mesh. The engine's

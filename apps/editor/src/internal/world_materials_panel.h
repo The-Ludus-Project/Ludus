@@ -53,6 +53,7 @@ public:
     void SetRows(const QVector<WorldMaterialRow>& rows);
     void RevealResource(const QString& id);
     void ShowMissingRenderable();
+    void ShowScatteringReport(const QString& report);
     void ShowStatus(const QString& message);
     /// The height this panel wants at its current width: its list fitted to its visible rows (WorldListFit), plus
     /// its actions and caption. The World sidebar sizes the divider above its tabs from it.
@@ -62,6 +63,7 @@ Q_SIGNALS:
     /// The rows or the expanded materials changed, so the height GetPreferredHeight reports may have too.
     void PreferredHeightChanged();
     void RenderableActivated(const QString& entityId);
+    void ScatteringCheckRequested(const QString& entityId);
     void MaterialEditRequested(const QString& entityId);
 
 private:
@@ -76,6 +78,7 @@ private:
     WorldListFit mListFit;
     QPushButton* mCopy;
     QPushButton* mEdit;
+    QPushButton* mCheck;
     CaptionLabel* mStatus;
     QVector<WorldMaterialRow> mRows;
 };
