@@ -397,7 +397,8 @@ private:
     /// Narrowest width that still shows every field's number whole.
     [[nodiscard]] foundation::int32 getFieldMinimumWidth() const;
     /// Places the children for arrangement in width (when shouldPlace) and returns the height they need.
-    foundation::int32 arrange(TransformGridArrangement arrangement, foundation::int32 width, bool shouldPlace) const;
+    [[nodiscard]] foundation::int32
+    arrange(TransformGridArrangement arrangement, foundation::int32 width, bool shouldPlace) const;
     void place();
     void showTitleMenu(qsizetype row, const QPoint& position);
 
