@@ -586,3 +586,18 @@ contracts. Its performance targets require new measurements.
   publishes no frame times or memory counts, so Ludus budgets remain governed by
   the measured targets above.
   [Showcase video](https://www.youtube.com/watch?v=qlyzo9ll9Vw).
+- Thanks to **Waylon Brinck and Andrew Maximov** (Naughty Dog), *The Technical
+  Art of Uncharted 4*, SIGGRAPH 2016 Talks, slides 84–102. Their wind rotates
+  each vertex about the object pivot, then two pivots baked per sub-object into
+  vertex data, then adds normal-based tip flutter. This gives hierarchical
+  motion without stored hierarchy. Vertices farther from a pivot lag in phase,
+  normals rotate with the same axis and angle, and one world-anchored gust
+  function feeds every wind consumer. Ludus already shares the gust phase
+  ([#1705](https://github.com/The-Ludus-Project/Ludus/issues/1705)) and
+  transforms the shading frame with the deformed geometry. A baked pivot chain
+  is a candidate for [#1697](https://github.com/The-Ludus-Project/Ludus/issues/1697)
+  when weighted motion moves a named species' sub-branches too uniformly. Their
+  particle-written world-space influence target, read once per vertex at
+  constant cost for any number of movers, is a control for contact bend in
+  [#2379](https://github.com/The-Ludus-Project/Ludus/issues/2379).
+  [Talk page](https://advances.realtimerendering.com/other/2016/naughty_dog/index.html)
