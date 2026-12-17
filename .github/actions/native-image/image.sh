@@ -4,7 +4,7 @@ set -euo pipefail
 recipe=.github/actions/native-image/Dockerfile
 inputs=("$recipe" .github/actions/native-image/use-tools.sh .github/actions/native-setup/install-packages.sh
         config/tool_versions.json config/apt/apt.llvm.org.asc scripts/python/llvm_apt_source.py
-        config/shader_toolchain.json scripts/shader-probe)
+        config/shader_toolchain.json scripts/shader-probe scripts/python/pinned_download.py)
 recipe_key() {
     # Include Git paths, contents and executable bits. Build exactly these files.
     git ls-tree -r "$1" -- "${inputs[@]}" | sha256sum | cut -d' ' -f1

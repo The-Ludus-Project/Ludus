@@ -21,6 +21,7 @@ RUN DEBIAN_FRONTEND=noninteractive WITH_EDITOR=true bash install-packages.sh && 
 
 # Keep only archives. The normal shader bootstrap verifies hashes before extraction.
 COPY scripts/shader-probe scripts/shader-probe
+COPY scripts/python/pinned_download.py scripts/python/pinned_download.py
 COPY config/shader_toolchain.json config/shader_toolchain.json
 RUN ./scripts/shader-probe bootstrap && mkdir shader-archives && \
     mv out/shader-tools/slang.tar.gz out/shader-tools/spirv-tools.deb shader-archives/ && rm -rf out
