@@ -5359,6 +5359,24 @@ required before implementation.
 | Hybrid ray tracing / real-time path tracing | Dynamic scenes need quality beyond bake/probe/direct-light approximations | RT0–RT4: shared ray scene, retained structures, independent reference, reviewed estimators and reconstruction budgets |
 | Virtual textures/shadows | Measured working set exceeds conventional residency | Page-table versions, feedback latency, initialization, eviction proof and coarse fallback |
 | Async compute | Actual queue overlap improves total time without excessive bandwidth contention | Cross-queue dependencies, ownership and completion proof in RHI |
+| Frame interpolation | A GPU-bound packaged target misses its frame-rate budget at an accepted render scale, and the game accepts the added display latency | Motion for geometry and for non-geometric appearance such as shadows, disocclusion from both rendered frames, UI composed after interpolation, paced presentation and measured input-to-display latency |
+
+Jessica Hansen's GPC 2026 talk on Arm's *Neural Dawn* bears on three of these rows.
+Its Android pipeline runs Unreal Engine's MegaLights at 720p with one light sample
+per pixel and no stock denoiser. A learned joint denoiser and upscaler produces
+1440p, and frame interpolation doubles 30 FPS to 60 (slides 13, 16, 38–47 and 72).
+Spatial filtering follows temporal accumulation, because accumulating at render
+resolution before upscaling left aliased shadow edges (bonus slides 79–80). Its
+interpolated frames warp with both motion vectors and optical flow, because motion
+vectors miss moving shadows (slides 59–62). Paced presentation adds latency in
+exchange for even intervals (slide 68). Ludus's
+[hybrid shadows](../development/render-graph-authoring.md#shadow-analytic-lights-with-rays)
+ray-shadow only the first 16 contributing analytic lights. The stochastic alternative is
+[#3719](https://github.com/The-Ludus-Project/Ludus/issues/3719), and the joint
+reconstruction comparison is [#2480](https://github.com/The-Ludus-Project/Ludus/issues/2480).
+The talk's networks run through the Vulkan-only `VK_ARM_tensors` and
+`VK_ARM_data_graph` extensions (slide 4), and the RHI has no tensor dispatch. A
+learned comparator is therefore an optional Vulkan route beside a portable fallback.
 
 Optional advanced features must preserve scene/view/material identities and expose
 their own diagnostic data. A tiny scene, simple UI or limited GPU should not pay

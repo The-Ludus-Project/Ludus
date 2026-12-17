@@ -282,6 +282,14 @@ ballot/arithmetic stream-compaction example that motivates the compaction
 trigger. The tutorial predates subgroup size control and WebGPU subgroups.
 Ludus adds the size-range and fallback rules above.
 
+A fixed width can also reject a capable device. In Jessica Hansen's account,
+Unreal Engine 5.6.1's MegaLights required 32-lane waves, while Arm Mali GPUs
+support 16. No part of the algorithm depended on 32 lanes, so lowering the
+requirement to 16 was enough to run it on Mali. Admission therefore checks the
+operations and widths that an algorithm actually uses, not one vendor's width.
+Thanks to Jessica Hansen (Arm), *Enabling MegaLights on Mobile with Neural
+Graphics*, Graphics Programming Conference 2026, slide 15 and its speaker notes.
+
 ## Resource and command contracts
 
 Expose only the concepts needed by real consumers. This table describes target
