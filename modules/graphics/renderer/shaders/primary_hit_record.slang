@@ -189,6 +189,7 @@ struct PrimaryShadingPoint
     float3 ShadingNormalWorld; ///< Material.ShadingNormalWorld normalized.
     float3 ViewDirectionWorld; ///< Unit direction from Hit back along the ray that reached it.
     float3 Throughput;         ///< Smooth-glass chain weight from the camera to Hit.
+    uint Bounce;               ///< Number of delta events between the camera and Hit.
 };
 
 /// Rebuild the surface this pixel's primary pass recorded in hits (LoadPrimaryHitSurface), follow smooth glass to
@@ -215,6 +216,30 @@ bool TryLoadPrimaryShadingPoint(RWStructuredBuffer<uint4> hits,
     {
         // The primary pass traced this exact ray: same launch, camera and stored jitter.
         outRadiance = EvaluateEnvironment(scene, outPoint.Hit.IncomingRay.DirectionWorld);
+        RecordPathDecision(0,
+                           RayPathTerm::Environment,
+                           RayPathDecision::Accepted,
+                           float3(1),
+                           outRadiance,
+                           RayPathLobe::Unavailable,
+                           RayPathMeasure::Unavailable,
+                           -1,
+                           -1,
+                           -1,
+                           SCENE_INVALID_INDEX,
+                           -1);
+        RecordPathDecision(0,
+                           RayPathTerm::Termination,
+                           RayPathDecision::Miss,
+                           float3(1),
+                           float3(-1),
+                           RayPathLobe::Unavailable,
+                           RayPathMeasure::Unavailable,
+                           -1,
+                           -1,
+                           -1,
+                           SCENE_INVALID_INDEX,
+                           -1);
         return false;
     }
     SpecularChain chain = FollowSpecularChain(scene, launch, inoutQueries, outPoint.Hit, specularChainDimensionFirst);
@@ -223,6 +248,7 @@ bool TryLoadPrimaryShadingPoint(RWStructuredBuffer<uint4> hits,
         return false;
     outPoint.Hit = chain.Hit;
     outPoint.Throughput = chain.Throughput;
+    outPoint.Bounce = chain.Events;
     outPoint.ViewDirectionWorld = chain.ViewDirectionWorld;
     outPoint.Material = EvaluateMaterial(scene, outPoint.Hit);
     float normalLengthSquared = dot(outPoint.Material.ShadingNormalWorld, outPoint.Material.ShadingNormalWorld);
@@ -232,6 +258,19 @@ bool TryLoadPrimaryShadingPoint(RWStructuredBuffer<uint4> hits,
         return false;
     }
     outPoint.ShadingNormalWorld = outPoint.Material.ShadingNormalWorld * rsqrt(normalLengthSquared);
-    outRadiance += outPoint.Throughput * EvaluateEmission(scene, outPoint.Hit, outPoint.ViewDirectionWorld);
+    float3 emission = outPoint.Throughput * EvaluateEmission(scene, outPoint.Hit, outPoint.ViewDirectionWorld);
+    outRadiance += emission;
+    RecordPathDecision(chain.Events,
+                       RayPathTerm::Emission,
+                       RayPathDecision::Accepted,
+                       chain.Throughput,
+                       emission,
+                       RayPathLobe::Unavailable,
+                       RayPathMeasure::Unavailable,
+                       -1,
+                       -1,
+                       -1,
+                       SCENE_INVALID_INDEX,
+                       -1);
     return true;
 }

@@ -21,6 +21,36 @@ using foundation::uint8;
 using foundation::usize;
 using Status = rhi::RasterStatus;
 
+static_assert(static_cast<uint32>(RayPathTerm::Emission) == LUDUS_RAY_PATH_TERM_EMISSION);
+static_assert(static_cast<uint32>(RayPathTerm::NextEvent) == LUDUS_RAY_PATH_TERM_NEXT_EVENT);
+static_assert(static_cast<uint32>(RayPathTerm::Continuation) == LUDUS_RAY_PATH_TERM_CONTINUATION);
+static_assert(static_cast<uint32>(RayPathTerm::EmitterHit) == LUDUS_RAY_PATH_TERM_EMITTER_HIT);
+static_assert(static_cast<uint32>(RayPathTerm::Environment) == LUDUS_RAY_PATH_TERM_ENVIRONMENT);
+static_assert(static_cast<uint32>(RayPathTerm::Termination) == LUDUS_RAY_PATH_TERM_TERMINATION);
+static_assert(static_cast<uint32>(RayPathMeasure::Unavailable) == LUDUS_RAY_PATH_MEASURE_UNAVAILABLE);
+static_assert(static_cast<uint32>(RayPathMeasure::SolidAngle) == LUDUS_RAY_PATH_MEASURE_SOLID_ANGLE);
+static_assert(static_cast<uint32>(RayPathMeasure::Discrete) == LUDUS_RAY_PATH_MEASURE_DISCRETE);
+static_assert(static_cast<uint32>(RayPathMeasure::Area) == LUDUS_RAY_PATH_MEASURE_AREA);
+static_assert(static_cast<uint32>(RayPathLobe::Unavailable) == LUDUS_RAY_PATH_LOBE_UNAVAILABLE);
+static_assert(static_cast<uint32>(RayPathLobe::Diffuse) == LUDUS_RAY_PATH_LOBE_DIFFUSE);
+static_assert(static_cast<uint32>(RayPathLobe::Glossy) == LUDUS_RAY_PATH_LOBE_GLOSSY);
+static_assert(static_cast<uint32>(RayPathLobe::Reflection) == LUDUS_RAY_PATH_LOBE_REFLECTION);
+static_assert(static_cast<uint32>(RayPathLobe::Transmission) == LUDUS_RAY_PATH_LOBE_TRANSMISSION);
+static_assert(static_cast<uint32>(RayPathLobe::Mixture) == LUDUS_RAY_PATH_LOBE_MIXTURE);
+static_assert(static_cast<uint32>(RayPathDecision::Unavailable) == LUDUS_RAY_PATH_DECISION_UNAVAILABLE);
+static_assert(static_cast<uint32>(RayPathDecision::Accepted) == LUDUS_RAY_PATH_DECISION_ACCEPTED);
+static_assert(static_cast<uint32>(RayPathDecision::Occluded) == LUDUS_RAY_PATH_DECISION_OCCLUDED);
+static_assert(static_cast<uint32>(RayPathDecision::ZeroDensity) == LUDUS_RAY_PATH_DECISION_ZERO_DENSITY);
+static_assert(static_cast<uint32>(RayPathDecision::Rejected) == LUDUS_RAY_PATH_DECISION_REJECTED);
+static_assert(static_cast<uint32>(RayPathDecision::DepthLimit) == LUDUS_RAY_PATH_DECISION_DEPTH_LIMIT);
+static_assert(static_cast<uint32>(RayPathDecision::Miss) == LUDUS_RAY_PATH_DECISION_MISS);
+static_assert(static_cast<uint32>(RayPathDecision::Failure) == LUDUS_RAY_PATH_DECISION_FAILURE);
+static_assert(static_cast<uint32>(RayPathDecision::Roulette) == LUDUS_RAY_PATH_DECISION_ROULETTE);
+static_assert(static_cast<uint32>(RayPathDecision::Complete) == LUDUS_RAY_PATH_DECISION_COMPLETE);
+static_assert(static_cast<uint32>(RayPathCallback::Entry) == LUDUS_RAY_PATH_CALLBACK_ENTRY);
+static_assert(static_cast<uint32>(RayPathCallback::Miss) == LUDUS_RAY_PATH_CALLBACK_MISS);
+static_assert(static_cast<uint32>(RayPathCallback::ClosestHit) == LUDUS_RAY_PATH_CALLBACK_CLOSEST_HIT);
+static_assert(static_cast<uint32>(RayPathEventKind::Estimator) == LUDUS_RAY_PATH_KIND_ESTIMATOR);
 static_assert(LUDUS_RAY_PATH_CAPTURE_PASS_COUNT == format::MAX_RAY_PROGRAMS);
 static_assert(((LUDUS_GRAPH_PROGRAM_COUNT - 1) << LUDUS_GRAPH_PASS_INDEX_SHIFT) <
               (1U << LUDUS_GPU_PREVIEW_HISTORY_SHIFT));
@@ -56,6 +86,31 @@ foundation::float32 ReadFloat(std::span<const uint8> bytes, usize word) noexcept
 foundation::math::Vector3 ReadVector(std::span<const uint8> bytes, usize word) noexcept
 {
     return {ReadFloat(bytes, word), ReadFloat(bytes, word + 1), ReadFloat(bytes, word + 2)};
+}
+bool DecodeEstimator(std::span<const uint8> bytes, usize base, RayPathEstimator& outEstimator) noexcept
+{
+    const uint32 term = ReadWord(bytes, base + LUDUS_RAY_PATH_ESTIMATOR_TERM_WORD);
+    const uint32 measure = ReadWord(bytes, base + LUDUS_RAY_PATH_ESTIMATOR_MEASURE_WORD);
+    const uint32 lobe = ReadWord(bytes, base + LUDUS_RAY_PATH_ESTIMATOR_LOBE_WORD);
+    const uint32 decision = ReadWord(bytes, base + LUDUS_RAY_PATH_ESTIMATOR_DECISION_WORD);
+    if (term > LUDUS_RAY_PATH_TERM_TERMINATION || measure > LUDUS_RAY_PATH_MEASURE_AREA ||
+        lobe > LUDUS_RAY_PATH_LOBE_MIXTURE || decision > LUDUS_RAY_PATH_DECISION_COMPLETE)
+    {
+        return false;
+    }
+    outEstimator.Bounce = ReadWord(bytes, base + LUDUS_RAY_PATH_ESTIMATOR_BOUNCE_WORD);
+    outEstimator.Term = static_cast<RayPathTerm>(term);
+    outEstimator.Measure = static_cast<RayPathMeasure>(measure);
+    outEstimator.Lobe = static_cast<RayPathLobe>(lobe);
+    outEstimator.Decision = static_cast<RayPathDecision>(decision);
+    outEstimator.Probability = ReadFloat(bytes, base + LUDUS_RAY_PATH_ESTIMATOR_PROBABILITY_WORD);
+    outEstimator.Competitor = ReadFloat(bytes, base + LUDUS_RAY_PATH_ESTIMATOR_COMPETITOR_WORD);
+    outEstimator.Weight = ReadFloat(bytes, base + LUDUS_RAY_PATH_ESTIMATOR_WEIGHT_WORD);
+    outEstimator.Throughput = ReadVector(bytes, base + LUDUS_RAY_PATH_ESTIMATOR_THROUGHPUT_WORD);
+    outEstimator.Contribution = ReadVector(bytes, base + LUDUS_RAY_PATH_ESTIMATOR_CONTRIBUTION_WORD);
+    outEstimator.Dimension = ReadWord(bytes, base + LUDUS_RAY_PATH_ESTIMATOR_DIMENSION_WORD);
+    outEstimator.RandomValue = ReadFloat(bytes, base + LUDUS_RAY_PATH_ESTIMATOR_RANDOM_WORD);
+    return true;
 }
 /// Order by pixel row, pixel column, sample and pass; events then by sequence.
 bool IsBefore(const RayPathSummary& left, const RayPathSummary& right) noexcept
@@ -197,10 +252,13 @@ Status DecodeRayPathCapture(std::span<const uint8> bytes,
     {
         const usize base = recordsWord + record * LUDUS_RAY_PATH_RECORD_WORDS;
         const uint32 program = ReadWord(bytes, base + LUDUS_RAY_PATH_RECORD_PASS_WORD);
-        const uint32 kind = ReadWord(bytes, base + LUDUS_RAY_PATH_RECORD_KIND_WORD);
+        const uint32 packed = ReadWord(bytes, base + LUDUS_RAY_PATH_RECORD_KIND_WORD);
+        const uint32 kind = packed & LUDUS_RAY_PATH_KIND_MASK;
+        const uint32 callback = packed >> LUDUS_RAY_PATH_CALLBACK_SHIFT;
         const uint32 outcome = ReadWord(bytes, base + LUDUS_RAY_PATH_RECORD_OUTCOME_WORD);
-        if (program >= passes.GetSize() || passes[program] == format::ABSENT ||
-            kind > LUDUS_RAY_PATH_KIND_RASTER_FIRST_HIT || outcome > LUDUS_RAY_PATH_OUTCOME_FAILURE)
+        if (program >= passes.GetSize() || passes[program] == format::ABSENT || kind > LUDUS_RAY_PATH_KIND_ESTIMATOR ||
+            callback > LUDUS_RAY_PATH_CALLBACK_CLOSEST_HIT ||
+            (kind != LUDUS_RAY_PATH_KIND_ESTIMATOR && outcome > LUDUS_RAY_PATH_OUTCOME_FAILURE))
         {
             return Status::InvalidDescription;
         }
@@ -211,6 +269,15 @@ Status DecodeRayPathCapture(std::span<const uint8> bytes,
         event.Pass = passes[program];
         event.Sequence = ReadWord(bytes, base + LUDUS_RAY_PATH_RECORD_SEQUENCE_WORD);
         event.Kind = static_cast<RayPathEventKind>(kind);
+        event.Callback = static_cast<RayPathCallback>(callback);
+        if (event.Kind == RayPathEventKind::Estimator)
+        {
+            if (DecodeEstimator(bytes, base, event.Estimator) == false)
+            {
+                return Status::InvalidDescription;
+            }
+            continue;
+        }
         event.Outcome = static_cast<RayPathOutcome>(outcome);
         event.RejectedCandidates = ReadWord(bytes, base + LUDUS_RAY_PATH_RECORD_REJECTED_WORD);
         event.OriginWorld = ReadVector(bytes, base + LUDUS_RAY_PATH_RECORD_ORIGIN_WORD);

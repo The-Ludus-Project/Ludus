@@ -30,8 +30,8 @@ constexpr int32 EVENT_ROLE = Qt::UserRole;
 constexpr int32 EVENT_COLUMN = 0;
 constexpr int32 SAMPLE_ROLE = EVENT_ROLE + 1;
 constexpr int32 PASS_ROLE = SAMPLE_ROLE + 1;
-/// Significant digits of world-space values in the inspector.
-constexpr int32 VALUE_PRECISION = 4;
+/// Nine significant digits allow copying a binary32 decision without losing precision.
+constexpr int32 VALUE_PRECISION = 9;
 /// Keep the hierarchy compact enough for the shared inspector dock.
 constexpr int32 TREE_INDENT_PIXELS = 12;
 constexpr int32 MINIMUM_PANEL_WIDTH = 280;
@@ -51,6 +51,147 @@ QString FormatVector(math::Vector3 value)
         .arg(static_cast<float64>(value.X), 0, 'g', VALUE_PRECISION)
         .arg(static_cast<float64>(value.Y), 0, 'g', VALUE_PRECISION)
         .arg(static_cast<float64>(value.Z), 0, 'g', VALUE_PRECISION);
+}
+
+QString DescribeRayPathMeasure(renderer::RayPathMeasure value)
+{
+    switch (value)
+    {
+        case renderer::RayPathMeasure::Unavailable:
+            return QStringLiteral("Unavailable");
+        case renderer::RayPathMeasure::SolidAngle:
+            return QStringLiteral("Solid angle (1/sr)");
+        case renderer::RayPathMeasure::Discrete:
+            return QStringLiteral("Discrete (mass)");
+        case renderer::RayPathMeasure::Area:
+            return QStringLiteral("Area (1/m²)");
+    }
+    return QStringLiteral("Unavailable");
+}
+
+QString DescribeRayPathLobe(renderer::RayPathLobe value)
+{
+    switch (value)
+    {
+        case renderer::RayPathLobe::Unavailable:
+            return QStringLiteral("Unavailable");
+        case renderer::RayPathLobe::Diffuse:
+            return QStringLiteral("Diffuse");
+        case renderer::RayPathLobe::Glossy:
+            return QStringLiteral("Glossy");
+        case renderer::RayPathLobe::Reflection:
+            return QStringLiteral("Reflection");
+        case renderer::RayPathLobe::Transmission:
+            return QStringLiteral("Transmission");
+        case renderer::RayPathLobe::Mixture:
+            return QStringLiteral("Mixture");
+    }
+    return QStringLiteral("Unavailable");
+}
+
+QString DescribeRayPathDecision(renderer::RayPathDecision value)
+{
+    switch (value)
+    {
+        case renderer::RayPathDecision::Unavailable:
+            return QStringLiteral("Unavailable");
+        case renderer::RayPathDecision::Accepted:
+            return QStringLiteral("Accepted");
+        case renderer::RayPathDecision::Occluded:
+            return QStringLiteral("Occluded");
+        case renderer::RayPathDecision::ZeroDensity:
+            return QStringLiteral("Zero density");
+        case renderer::RayPathDecision::Rejected:
+            return QStringLiteral("Rejected");
+        case renderer::RayPathDecision::DepthLimit:
+            return QStringLiteral("Depth limit");
+        case renderer::RayPathDecision::Miss:
+            return QStringLiteral("Miss");
+        case renderer::RayPathDecision::Failure:
+            return QStringLiteral("Failure");
+        case renderer::RayPathDecision::Roulette:
+            return QStringLiteral("Russian roulette");
+        case renderer::RayPathDecision::Complete:
+            return QStringLiteral("Complete");
+    }
+    return QStringLiteral("Unavailable");
+}
+
+QString FormatTerm(float32 value)
+{
+    return value < 0 ? QStringLiteral("Unavailable")
+                     : QString::number(static_cast<float64>(value), 'g', VALUE_PRECISION);
+}
+
+QString FormatTerm(math::Vector3 value)
+{
+    return value.X < 0 && value.Y < 0 && value.Z < 0 ? QStringLiteral("Unavailable") : FormatVector(value);
+}
+
+QStringList DescribeVertex(const RayPathCapture& capture, const renderer::RayPathEvent& selected)
+{
+    QStringList lines;
+    bool hasEmission = false;
+    bool hasConnection = false;
+    bool hasContinuation = false;
+    bool hasTermination = false;
+    for (const renderer::RayPathEvent& event : capture.GetEvents())
+    {
+        const renderer::RayPathEstimator& value = event.Estimator;
+        if (event.Kind != renderer::RayPathEventKind::Estimator || event.Pass != selected.Pass ||
+            event.Sample != selected.Sample || value.Bounce != selected.Estimator.Bounce)
+        {
+            continue;
+        }
+        hasEmission = hasEmission == true || value.Term == renderer::RayPathTerm::Emission;
+        hasConnection = hasConnection == true || value.Term == renderer::RayPathTerm::NextEvent;
+        hasContinuation = hasContinuation == true || value.Term == renderer::RayPathTerm::Continuation;
+        hasTermination = hasTermination == true || value.Term == renderer::RayPathTerm::Termination;
+        QStringList terms;
+        terms.append(QStringLiteral("#%1 %2 · %3")
+                         .arg(event.Sequence)
+                         .arg(DescribeRayPathEvent(event), DescribeRayPathDecision(value.Decision)));
+        const QString program = capture.GetProgram(event);
+        terms.append(QStringLiteral("Manifest program: %1")
+                         .arg(program.isEmpty() == true ? QStringLiteral("Unavailable") : program));
+        terms.append(QStringLiteral("Throughput: %1").arg(FormatTerm(value.Throughput)));
+        terms.append(QStringLiteral("Contribution (linear RGB): %1").arg(FormatTerm(value.Contribution)));
+        terms.append(QStringLiteral("Lobe: %1 · Measure: %2")
+                         .arg(DescribeRayPathLobe(value.Lobe), DescribeRayPathMeasure(value.Measure)));
+        terms.append(QStringLiteral("Probability: %1 · Competitor: %2 · MIS weight: %3")
+                         .arg(FormatTerm(value.Probability), FormatTerm(value.Competitor), FormatTerm(value.Weight)));
+        terms.append(value.Dimension == renderer::RAY_PATH_INVALID_INDEX
+                         ? QStringLiteral("Random dimension: Unavailable")
+                         : QStringLiteral("Random dimension: %1 · Draw: %2")
+                               .arg(value.Dimension)
+                               .arg(FormatTerm(value.RandomValue)));
+        const QString text = terms.join(QLatin1Char('\n'));
+        if (event.Sequence == selected.Sequence)
+        {
+            lines.prepend(text);
+        }
+        else
+        {
+            lines.append(text);
+        }
+    }
+    if (hasEmission == false)
+    {
+        lines.append(QStringLiteral("Emission: Unavailable"));
+    }
+    if (hasConnection == false)
+    {
+        lines.append(QStringLiteral("Next-event connection: Unavailable"));
+    }
+    if (hasContinuation == false)
+    {
+        lines.append(QStringLiteral("Continuation: Unavailable"));
+    }
+    if (hasTermination == false)
+    {
+        lines.append(QStringLiteral("Termination: Unavailable"));
+    }
+    return lines;
 }
 
 const renderer::RayPathSummary*
@@ -78,7 +219,8 @@ RayPathInspector::RayPathInspector(RayPathInspection& inoutInspection, QWidget* 
     : QWidget(parentOrNull), mInspection(inoutInspection), mStatus(new QLabel(this)),
       mXRay(new QCheckBox(QStringLiteral("X-ray"), this)),
       mPrefilterStrokes(new QCheckBox(QStringLiteral("Prefilter strokes"), this)), mColorMode(new QComboBox(this)),
-      mSample(new QComboBox(this)), mCaptureAgain(new QPushButton(QStringLiteral("Capture Again"), this)),
+      mSample(new QComboBox(this)), mBounce(new QComboBox(this)),
+      mCaptureAgain(new QPushButton(QStringLiteral("Capture Again"), this)),
       mLeave(new QPushButton(QStringLiteral("Leave Inspection"), this)), mEvents(new QTreeWidget(this)),
       mDetails(new QPlainTextEdit(this))
 {
@@ -105,6 +247,11 @@ RayPathInspector::RayPathInspector(RayPathInspection& inoutInspection, QWidget* 
     mSample->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     mSample->setMinimumContentsLength(1);
     mSample->setToolTip(QStringLiteral("Show all samples or one sample in both the event list and viewport."));
+    mBounce->setObjectName(QStringLiteral("rayPathBounce"));
+    mBounce->setAccessibleName(QStringLiteral("Estimator bounce and decision"));
+    mBounce->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    mBounce->setMinimumContentsLength(1);
+    mBounce->setToolTip(QStringLiteral("Jump to a recorded decision. Details include the other terms at this vertex."));
     mCaptureAgain->setObjectName(QStringLiteral("rayPathCaptureAgain"));
     mCaptureAgain->setToolTip(QStringLiteral("Pick another pixel and trace the same target again."));
     mLeave->setObjectName(QStringLiteral("rayPathLeave"));
@@ -133,6 +280,7 @@ RayPathInspector::RayPathInspector(RayPathInspection& inoutInspection, QWidget* 
     controls->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     controls->addRow(QStringLiteral("Color by"), mColorMode);
     controls->addRow(QStringLiteral("Sample"), mSample);
+    controls->addRow(QStringLiteral("Bounce"), mBounce);
     controls->addRow(QString{}, mXRay);
     controls->addRow(QString{}, mPrefilterStrokes);
     QPushButton* expand = new QPushButton(QStringLiteral("Expand all"), this);
@@ -170,7 +318,8 @@ RayPathInspector::RayPathInspector(RayPathInspection& inoutInspection, QWidget* 
     setTabOrder(mCaptureAgain, mLeave);
     setTabOrder(mLeave, mColorMode);
     setTabOrder(mColorMode, mSample);
-    setTabOrder(mSample, mXRay);
+    setTabOrder(mSample, mBounce);
+    setTabOrder(mBounce, mXRay);
     setTabOrder(mXRay, mPrefilterStrokes);
     setTabOrder(mPrefilterStrokes, expand);
     setTabOrder(expand, collapse);
@@ -187,6 +336,12 @@ RayPathInspector::RayPathInspector(RayPathInspection& inoutInspection, QWidget* 
     });
     connect(mSample, &QComboBox::currentIndexChanged, this, [this]() {
         mInspection.SetSampleFilter(mSample->currentData().isValid() == true ? mSample->currentData().toInt() : -1);
+    });
+    connect(mBounce, &QComboBox::currentIndexChanged, this, [this](int32 index) {
+        if (index >= 0)
+        {
+            static_cast<void>(SelectEventRow(mBounce->itemData(index).toInt()));
+        }
     });
     connect(mCaptureAgain, &QPushButton::clicked, this, [this]() {
         const RayPathTarget target =
@@ -392,6 +547,7 @@ void RayPathInspector::rebuildTree()
 
 void RayPathInspector::syncPresentation()
 {
+    const QSignalBlocker bounceBlocker(mBounce);
     const QSignalBlocker xRayBlocker(mXRay);
     const QSignalBlocker strokeBlocker(mPrefilterStrokes);
     const QSignalBlocker colorBlocker(mColorMode);
@@ -405,6 +561,31 @@ void RayPathInspector::syncPresentation()
     if (mShownSampleFilter != filter)
     {
         mShownSampleFilter = filter;
+        mBounce->clear();
+        const RenderGraphPreview* previewOrNull = mInspection.GetPreviewOrNull();
+        if (previewOrNull != nullptr && mShownState == RayPathCaptureState::Ready)
+        {
+            const RayPathCapture& capture = previewOrNull->GetRayPathCapture();
+            const QVector<renderer::RayPathEvent>& events = capture.GetEvents();
+            for (qsizetype index = 0; index < events.size(); ++index)
+            {
+                const renderer::RayPathEvent& event = events.at(index);
+                if (event.Kind == renderer::RayPathEventKind::Estimator &&
+                    (filter < 0 || event.Sample == static_cast<uint32>(filter)) &&
+                    (capture.GetTargetPass() < 0 || event.Pass == static_cast<uint32>(capture.GetTargetPass())))
+                {
+                    mBounce->addItem(QStringLiteral("%1 · Sample %2 · %3 · #%4")
+                                         .arg(DescribeRayPathEvent(event))
+                                         .arg(event.Sample)
+                                         .arg(GetPassName(capture.GetPassNames(), event.Pass))
+                                         .arg(event.Sequence),
+                                     static_cast<int32>(index));
+                }
+            }
+        }
+        mBounce->setEnabled(mBounce->count() > 0);
+        mBounce->setPlaceholderText(mBounce->count() > 0 ? QStringLiteral("Select a decision")
+                                                         : QStringLiteral("Unavailable"));
         for (QTreeWidgetItemIterator iterator(mEvents); *iterator != nullptr; ++iterator)
         {
             QTreeWidgetItem* row = *iterator;
@@ -423,6 +604,7 @@ void RayPathInspector::syncPresentation()
         }
     }
     const int32 selectedEvent = mInspection.GetSelectedEvent();
+    mBounce->setCurrentIndex(mBounce->findData(selectedEvent));
     QTreeWidgetItem* currentOrNull = mEvents->currentItem();
     if (selectedEvent < 0 && currentOrNull != nullptr && currentOrNull->data(EVENT_COLUMN, EVENT_ROLE).toInt() >= 0)
     {
@@ -484,25 +666,41 @@ void RayPathInspector::showDetails(int32 event)
             .arg(value.Sample)
             .arg(GetPassName(capture.GetPassNames(), value.Pass))
             .arg(value.Sequence),
-        QStringLiteral("Origin (world, m): %1\nDirection (world): %2")
-            .arg(FormatVector(value.OriginWorld), FormatVector(value.DirectionWorld)),
-        QStringLiteral("Interval [%1, %2] m")
-            .arg(static_cast<float64>(value.MinDistanceWorld), 0, 'g', VALUE_PRECISION)
-            .arg(static_cast<float64>(value.MaxDistanceWorld), 0, 'g', VALUE_PRECISION),
     };
-    if (value.Outcome == renderer::RayPathOutcome::Hit)
+    const RayPathFreeze& freeze = previewOrNull->GetRayPathFreeze();
+    lines.append(QStringLiteral("World revision: %1 · Generation: %2")
+                     .arg(freeze.SceneRevision)
+                     .arg(QString::fromLatin1(freeze.GenerationIdentity.toHex())));
+    if (value.Kind == renderer::RayPathEventKind::Estimator)
     {
-        const QString object = capture.GetObjectId(value.SourceId);
-        lines.insert(1,
-                     QStringLiteral("Object: %1\nHit distance: %2 m")
-                         .arg(object.isEmpty() == true ? QStringLiteral("source %1").arg(value.SourceId) : object,
-                              QString::number(static_cast<float64>(value.HitDistanceWorld), 'g', VALUE_PRECISION)));
-        lines.append(QStringLiteral("Triangle: %1\nInstance: %2\nPrimitive: %3")
-                         .arg(value.Triangle)
-                         .arg(value.Instance)
-                         .arg(value.Primitive));
+        lines.append(DescribeVertex(capture, value));
     }
-    lines.append(QStringLiteral("Alpha-rejected candidates: %1").arg(value.RejectedCandidates));
+    else
+    {
+        const QString program = capture.GetProgram(value);
+        lines.append(QStringLiteral("Manifest program: %1")
+                         .arg(program.isEmpty() == true ? QStringLiteral("Unavailable") : program));
+        lines.append(QStringLiteral(
+            "Estimator: Unavailable for a ray query. Select a recorded bounce to inspect its decisions."));
+        lines.append(QStringLiteral("Origin (world, m): %1\nDirection (world): %2")
+                         .arg(FormatVector(value.OriginWorld), FormatVector(value.DirectionWorld)));
+        lines.append(QStringLiteral("Interval [%1, %2] m")
+                         .arg(static_cast<float64>(value.MinDistanceWorld), 0, 'g', VALUE_PRECISION)
+                         .arg(static_cast<float64>(value.MaxDistanceWorld), 0, 'g', VALUE_PRECISION));
+        if (value.Outcome == renderer::RayPathOutcome::Hit)
+        {
+            const QString object = capture.GetObjectId(value.SourceId);
+            lines.insert(1,
+                         QStringLiteral("Object: %1\nHit distance: %2 m")
+                             .arg(object.isEmpty() == true ? QStringLiteral("source %1").arg(value.SourceId) : object,
+                                  QString::number(static_cast<float64>(value.HitDistanceWorld), 'g', VALUE_PRECISION)));
+            lines.append(QStringLiteral("Triangle: %1\nInstance: %2\nPrimitive: %3")
+                             .arg(value.Triangle)
+                             .arg(value.Instance)
+                             .arg(value.Primitive));
+        }
+        lines.append(QStringLiteral("Alpha-rejected candidates: %1").arg(value.RejectedCandidates));
+    }
     const renderer::RayPathSummary* summaryOrNull = FindSummaryOrNull(capture.GetSummaries(), value.Sample, value.Pass);
     if (summaryOrNull != nullptr)
     {

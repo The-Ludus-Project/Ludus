@@ -7234,7 +7234,14 @@ explore with the free camera. It is not a GPU frame debugger.
    list and viewport, clearing a selection hidden by the filter. **Color by**
    and **X-ray** control the viewport overlay. These are event counts and ray
    distances; capture does not report GPU invocation timings.
-7. Choose **Leave Inspection** to return to the live graph from the current editor
+7. Choose **Sample**, then **Bounce** to jump to a recorded estimator decision.
+   Use Tab and the arrow keys to move between the controls. Each choice includes
+   its pass and sequence number. The selected term appears first in **Selection
+   details**, followed by the other terms for that sample, pass and vertex.
+   Copy the expanded pass, manifest program ID, generation hash and World revision
+   with the values. A decision has no segment of its own. Select a ray row to
+   highlight the corresponding query.
+8. Choose **Leave Inspection** to return to the live graph from the current editor
    camera. **Capture Again** picks another pixel for the same target.
 
 While frozen, navigation never moves the graph camera, and the live graph renders
@@ -7246,6 +7253,45 @@ complete path. One overlay draws at most 512 segments; the frustum always fits,
 and later segments are dropped. A capture of the engine's prebuilt default
 renderer is unavailable because it has no build package in the project: Build &
 Preview the project's graph first.
+
+**Inspect a contribution.** Create a [Veach & Guibas MIS graph](#compare-light-and-bsdf-sampling-with-mis)
+in a fresh project, assign it to a World with a lit mesh and an emissive mesh,
+and choose **Build & Preview**. Capture all ray passes over a receiver pixel.
+In the same sample compare `shade`, `shadeLight` and `shadeBsdf`.
+The first surface after any glass chain reports its incoming throughput and
+weighted emission. The combined pass adds one weighted light connection and
+one weighted continuation result. A continuation draw alone adds no radiance.
+The emitter hit or environment entry reports its contribution. Do not add
+the two single-strategy comparison images to that estimate.
+
+Check the proposal probability, competing probability and MIS multiplier for
+each sampled direction. A discrete light has no continuous competitor. Its
+mass cannot be compared with a density per steradian. An occluded connection
+contributes zero. **Unavailable** means the graph supplied no value, including
+when a continuation provider returns only a direction and exposes no lobe.
+After changing a proposal, build and capture again. Compare the same pixel,
+sample, bounce and random dimension with the same World revision. A new build
+leaves the previous inspection marked stale until you leave it. **Leave
+Inspection** also discards a pending capture.
+
+**Record a choice in a scene shader.** In LUSL include `scene_shader.luslh`.
+Call `RecordPathDecision` where the graph has already computed the values.
+For example, after evaluating a visible connection, pass its existing draw
+and weighted linear RGB estimate.
+
+```cpp
+RecordPathDecision(bounce, RayPathTerm::NextEvent, RayPathDecision::Accepted,
+                   throughput, estimate, RayPathLobe::Diffuse, RayPathMeasure::SolidAngle,
+                   lightDensity, continuationDensity, weight, dimension, draw);
+```
+
+Use a zero-based vertex depth. Pass `-1` for an absent scalar, a vector of
+`-1` for an absent RGB value, `SCENE_INVALID_INDEX` for an absent dimension
+and `Unavailable` for an unknown measure, lobe or disposition. Preserve actual
+zeros. Record termination explicitly. Do not take another sample or issue a
+query to fill a field. The ordinary variant has an empty recording function.
+The diagnostic variant shares the bounded event stream with ray queries.
+A graph without decision calls still shows its rays and sample radiance.
 
 **How the editor gets the capture variant.** Runtime packages never carry the
 variant. The editor runs
@@ -7313,7 +7359,9 @@ graph whose `RayCompute` is not the capture variant returns `Unsupported`.
 completes and the bounded readback arrives. Calling it again starts a new
 readback, so you can poll while more samples render.
 
-Each `RayPathEvent` is one `Trace()` call: a camera ray, bounce, `TraceClosest`,
+Check `RayPathEvent::Kind` before reading the payload. An `Estimator` event
+carries `RayPathEstimator` fields instead of ray geometry. A query records one
+`Trace()` call, a camera ray, bounce, `TraceClosest`,
 or `TestVisibility` shadow ray. A visibility-buffer launch also records one
 `RasterFirstHit` event, which has no traversal. Events contain the submitted
 origin, direction and interval, the outcome (`Miss`, `Hit` or `Failure`), the
@@ -7340,7 +7388,7 @@ Current limits:
 - Two ray passes that share one cooked callback set cannot be told apart, so the
   request returns `Unsupported`.
 - Box tests, node visits and traversal order are not recorded for any strategy;
-  each event is one submitted ray and its committed result. With native queries
+  each traversal event is one submitted ray and its committed result. With native queries
   the driver owns that traversal. The built-in GPU preview integrator is not
   instrumented.
 - Rejected-candidate counts come from the engine's alpha test. `TriangleLoop`
@@ -7361,7 +7409,13 @@ The capture keeps the plain kernel's output. The
 [capture GPU tests](../../modules/graphics/renderer/tests/render_graph_ray_path_tests.cpp)
 compare the exported image of the plain and capture graphs byte for byte on every
 frame. They also check known hits, misses, occluded and unoccluded visibility
-rays, raster first hits, pass mapping and overflow truncation for each node form.
+rays, raster first hits, pass mapping and overflow truncation. The `[estimator]`
+case uses a mesh receiver, blocker, second receiver and two-sided emitter.
+Its first connection is blocked. At the second vertex a discrete connection
+has probability `p` and the continuation always reaches the emitter. With
+throughput 0.5 and unit red emission, each successful strategy contributes
+`0.5 / (1 + p)` in red. The CPU check reconstructs the draw at dimension 7,
+tests `p` of 1, 0.5 and 0, and checks the raw sample and uninstrumented replay.
 
 ## Start customizing the renderer
 

@@ -8,6 +8,11 @@
 
 #include <new>
 
+#include <QCryptographicHash>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+
 namespace ludus::editor
 {
 using namespace foundation;
@@ -95,6 +100,7 @@ struct RayPathCapture::State final
     QVector<renderer::RayPathSummary> Summaries;
     renderer::RayPathCaptureReport Report{};
     QStringList PassNames;
+    QJsonObject Programs;
 
     void ReleaseGraph() noexcept
     {
@@ -108,6 +114,7 @@ struct RayPathCapture::State final
         Summaries.clear();
         Report = {};
         PassNames.clear();
+        Programs = {};
         PixelX = 0;
         PixelY = 0;
         LaunchExtent = {};
@@ -156,6 +163,7 @@ void RayPathCapture::fail(const QString& reason) noexcept
 bool RayPathCapture::Start(rhi::DeviceHandle device,
                            rhi::SurfaceHandle surface,
                            const QByteArray& package,
+                           const QByteArray& names,
                            const RenderGraphExtraction& extraction,
                            const RayPathFreeze& freeze,
                            math::Vector2 pixel,
@@ -190,6 +198,17 @@ bool RayPathCapture::Start(rhi::DeviceHandle device,
         fail(QStringLiteral("The capture variant does not match the frozen generation's CPU interface."));
         return false;
     }
+    const QJsonObject metadata = QJsonDocument::fromJson(names).object();
+    const QByteArray sourceGeneration = metadata.value(QStringLiteral("source_generation")).toString().toLatin1();
+    if (metadata.value(QStringLiteral("runtime_sha256")).toString().toLatin1() !=
+            QCryptographicHash::hash(package, QCryptographicHash::Sha256).toHex() ||
+        (sourceGeneration.isEmpty() == false && sourceGeneration != freeze.GenerationIdentity.toHex()))
+    {
+        fail(QStringLiteral(
+            "Capture metadata is missing or stale. Leave Inspection and capture again from the drawing generation."));
+        return false;
+    }
+    state.Programs = metadata.value(QStringLiteral("ray_programs")).toObject();
     const renderer::RenderGraphPlan plan = state.PackageOrNull->GetPlan();
     if (renderer::UsesRayTracing(plan) == false)
     {
@@ -527,6 +546,13 @@ const renderer::RayPathCaptureReport& RayPathCapture::GetReport() const noexcept
 const QStringList& RayPathCapture::GetPassNames() const noexcept
 {
     return mState->PassNames;
+}
+QString RayPathCapture::GetProgram(const renderer::RayPathEvent& event) const
+{
+    const QString pass = mState->PassNames.value(static_cast<qsizetype>(event.Pass));
+    const QJsonArray callbacks = mState->Programs.value(pass).toArray();
+    const qsizetype index = static_cast<qsizetype>(event.Callback);
+    return index < callbacks.size() ? callbacks.at(index).toString() : QString{};
 }
 int32 RayPathCapture::GetTargetPass() const noexcept
 {

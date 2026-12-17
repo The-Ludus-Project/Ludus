@@ -121,7 +121,8 @@ def rebuild_ray_path_capture(generation, output, destination, *, configuration='
     report = build.build_package(manifest, output, root=sources, ray_path_capture=True,
                                  saved_buffer_layouts=saved_buffer_layouts, **options)
     build.checkpoint(options.get('cancel'))
-    cooked = execution.cook_ray_path_capture(report['package'], destination, configuration=configuration)
+    cooked = execution.cook_ray_path_capture(report['package'], destination, configuration=configuration,
+                                             source_generation=generation.name)
     return {'build': report, 'ray_path_capture': cooked, 'source_generation': generation.name}
 
 

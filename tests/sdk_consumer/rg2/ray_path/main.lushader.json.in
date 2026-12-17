@@ -153,7 +153,7 @@
       ],
       "scene_interface": {
         "version": 1,
-        "surface_queries": 1,
+        "surface_queries": 3,
         "visibility_queries": 2
       }
     }

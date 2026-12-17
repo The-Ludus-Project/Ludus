@@ -108,6 +108,8 @@ math::Vector4 GetKindColor(const renderer::RayPathEvent& event) noexcept
             return event.Outcome == renderer::RayPathOutcome::Hit ? OCCLUDED_COLOR : UNOCCLUDED_COLOR;
         case renderer::RayPathEventKind::RasterFirstHit:
             return RASTER_FIRST_HIT_COLOR;
+        case renderer::RayPathEventKind::Estimator:
+            return {};
     }
     return FAILURE_COLOR;
 }
@@ -212,7 +214,11 @@ QVector<uint32> ComputeRayPathBounceDepths(BorrowedView<const renderer::RayPathE
         {
             closest = 0;
         }
-        if (events[i].Kind == renderer::RayPathEventKind::Visibility)
+        if (events[i].Kind == renderer::RayPathEventKind::Estimator)
+        {
+            depths.append(events[i].Estimator.Bounce);
+        }
+        else if (events[i].Kind == renderer::RayPathEventKind::Visibility)
         {
             depths.append(closest == 0 ? 0 : closest - 1);
         }
@@ -262,7 +268,8 @@ RayPathOverlay BuildRayPathOverlay(const RayPathCamera& camera,
     for (usize i = 0; i < events.GetSize(); ++i)
     {
         const renderer::RayPathEvent& event = events[i];
-        if ((options.PassFilter >= 0 && event.Pass != static_cast<uint32>(options.PassFilter)) ||
+        if (event.Kind == renderer::RayPathEventKind::Estimator ||
+            (options.PassFilter >= 0 && event.Pass != static_cast<uint32>(options.PassFilter)) ||
             (options.SampleFilter >= 0 && event.Sample != static_cast<uint32>(options.SampleFilter)))
         {
             continue;
@@ -323,6 +330,26 @@ RayPathOverlay BuildRayPathOverlay(const RayPathCamera& camera,
     return overlay;
 }
 
+QString DescribeRayPathTerm(renderer::RayPathTerm value)
+{
+    switch (value)
+    {
+        case renderer::RayPathTerm::Emission:
+            return QStringLiteral("Emission");
+        case renderer::RayPathTerm::NextEvent:
+            return QStringLiteral("Next-event connection");
+        case renderer::RayPathTerm::Continuation:
+            return QStringLiteral("Continuation");
+        case renderer::RayPathTerm::EmitterHit:
+            return QStringLiteral("Emitter hit");
+        case renderer::RayPathTerm::Environment:
+            return QStringLiteral("Environment");
+        case renderer::RayPathTerm::Termination:
+            return QStringLiteral("Termination");
+    }
+    return QStringLiteral("Unavailable");
+}
+
 QString DescribeRayPathEvent(const renderer::RayPathEvent& event)
 {
     QString kind;
@@ -337,6 +364,10 @@ QString DescribeRayPathEvent(const renderer::RayPathEvent& event)
         case renderer::RayPathEventKind::RasterFirstHit:
             kind = QStringLiteral("Raster first hit");
             break;
+        case renderer::RayPathEventKind::Estimator:
+            return QStringLiteral("Bounce %1 · %2")
+                .arg(event.Estimator.Bounce)
+                .arg(DescribeRayPathTerm(event.Estimator.Term));
     }
     QString outcome;
     switch (event.Outcome)

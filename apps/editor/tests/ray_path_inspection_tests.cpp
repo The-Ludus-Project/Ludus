@@ -39,6 +39,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFontMetrics>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QMenu>
 #include <QObject>
@@ -328,6 +329,9 @@ TEST_CASE("Canvas nodes and background name capture targets and report unavailab
             actionOrNull->trigger();
         }
     };
+    QWidget* propertiesOrNull = workspace.findChild<QWidget*>(QStringLiteral("renderGraphProperties"));
+    REQUIRE(propertiesOrNull != nullptr);
+    propertiesOrNull->hide();
     RenderGraphCanvas& canvas = workspace.GetCanvas();
     bool hasGraphAction = false;
     QTimer::singleShot(0, &workspace, [&]() {
@@ -650,9 +654,43 @@ TEST_CASE("A software traversal graph captures ray paths on a device without nat
     CHECK(preview.DescribeRayPathCaptureProblem().isEmpty() == true);
     RayPathInspection inspection;
     inspection.SetPreview(&preview);
+    RayPathInspector inspector(inspection);
     REQUIRE(inspection.Begin(GetTraceTarget()) == true);
     REQUIRE(inspection.PickPixel({.5F, .5F}) == true);
     REQUIRE(preview.IsRayPathFrozen() == true);
+    SECTION("Cancelling the build discards a late result")
+    {
+        inspection.Leave();
+        inspection.AcceptBuild(QStringLiteral(LUDUS_EDITOR_SOFTWARE_RAY_CAPTURE_FIXTURE));
+        CHECK(preview.IsRayPathFrozen() == false);
+        CHECK(preview.GetRayPathCapture().GetState() == RayPathCaptureState::Idle);
+        preview.Detach();
+        return;
+    }
+    SECTION("A stale source sidecar cannot relabel an event")
+    {
+        QTemporaryDir directory;
+        REQUIRE(directory.isValid() == true);
+        const QString path = directory.filePath(QStringLiteral("stale.lurgrd"));
+        const QString original = QStringLiteral(LUDUS_EDITOR_SOFTWARE_RAY_CAPTURE_FIXTURE);
+        REQUIRE(QFile::copy(original, path) == true);
+        QFile names(original + QStringLiteral(".resources.json"));
+        REQUIRE(names.open(QIODevice::ReadOnly) == true);
+        QJsonObject metadata = QJsonDocument::fromJson(names.readAll()).object();
+        metadata.insert(QStringLiteral("source_generation"), QStringLiteral("stale"));
+        QFile stale(path + QStringLiteral(".resources.json"));
+        REQUIRE(stale.open(QIODevice::WriteOnly) == true);
+        REQUIRE(stale.write(QJsonDocument(metadata).toJson()) > 0);
+        stale.close();
+        inspection.AcceptBuild(path);
+        CHECK(preview.GetRayPathCapture().GetState() == RayPathCaptureState::Failed);
+        CHECK(inspector.GetStatusText().contains(QStringLiteral("stale")) == true);
+        CHECK(inspector.GetEventRowCount() == 0);
+        inspection.Leave();
+        preview.Detach();
+        return;
+    }
+    SECTION("Inspecting a recorded term") {}
     inspection.AcceptBuild(QStringLiteral(LUDUS_EDITOR_SOFTWARE_RAY_CAPTURE_FIXTURE));
     const bool isSettled = TickUntil(preview, [&]() { return IsSettled(preview.GetRayPathCapture().GetState()); });
     INFO(preview.GetRayPathCapture().GetMessage().toStdString());
@@ -672,6 +710,24 @@ TEST_CASE("A software traversal graph captures ray paths on a device without nat
         hasVisibility = hasVisibility == true || event.Kind == renderer::RayPathEventKind::Visibility;
     }
     CHECK(hasVisibility == true);
+    REQUIRE(inspector.SelectEventRow(0) == true);
+    CHECK(inspector.GetDetailsText().contains(QStringLiteral("Estimator: Unavailable")) == true);
+    QComboBox* bounceOrNull = inspector.findChild<QComboBox*>(QStringLiteral("rayPathBounce"));
+    REQUIRE(bounceOrNull != nullptr);
+    REQUIRE(bounceOrNull->count() > 0);
+    QTest::keyClick(bounceOrNull, Qt::Key_Home);
+    REQUIRE(inspection.GetSelectedEvent() >= 0);
+    const renderer::RayPathEvent& selected = capture.GetEvents().at(inspection.GetSelectedEvent());
+    CHECK(selected.Kind == renderer::RayPathEventKind::Estimator);
+    CHECK(selected.Callback == renderer::RayPathCallback::ClosestHit);
+    const QString details = inspector.GetDetailsText();
+    CHECK(details.contains(QStringLiteral("Bounce 0")) == true);
+    CHECK(details.contains(QStringLiteral("Main/trace")) == true);
+    CHECK(details.contains(QStringLiteral("Manifest program: Closest")) == true);
+    CHECK(details.contains(QString::fromLatin1(preview.GetRayPathFreeze().GenerationIdentity.toHex())) == true);
+    CHECK(details.contains(QStringLiteral("Emission: Unavailable")) == true);
+    CHECK(details.contains(QStringLiteral("Probability: 1 · Competitor: 0 · MIS weight: 1")) == true);
+    CHECK(details.contains(QStringLiteral("Discrete (mass)")) == true);
     CHECK(capture.GetSummaries().isEmpty() == false);
     inspection.Leave();
     CHECK(preview.IsRayPathFrozen() == false);

@@ -93,6 +93,7 @@ public:
     /// @param device Viewport device; outlives this run until Reset.
     /// @param surface Headless surface of that device, used for the capture graph's frames.
     /// @param package Diagnostic `.lurgrd` bytes, copied during the call.
+    /// @param names Diagnostic sidecar with generation and per-pass callback identities.
     /// @param extraction Frozen World extraction, copied (its geometry storage is shared).
     /// @param freeze Frozen camera and identities; the package must match its interface identity
     /// and the frozen plan's pass count.
@@ -107,6 +108,7 @@ public:
     [[nodiscard]] bool Start(graphics::rhi::DeviceHandle device,
                              graphics::rhi::SurfaceHandle surface,
                              const QByteArray& package,
+                             const QByteArray& names,
                              const RenderGraphExtraction& extraction,
                              const RayPathFreeze& freeze,
                              foundation::math::Vector2 pixel,
@@ -138,6 +140,8 @@ public:
     /// Authored pass names of the capture plan, indexed like RayPathEvent::Pass; empty strings
     /// for passes without names.
     [[nodiscard]] const QStringList& GetPassNames() const noexcept;
+    /// Frozen manifest program for a recorded callback. Empty if the sidecar lacks that role.
+    [[nodiscard]] QString GetProgram(const graphics::renderer::RayPathEvent& event) const;
     /// Plan pass of the target node; -1 for a whole graph target or before Start resolved it.
     [[nodiscard]] foundation::int32 GetTargetPass() const noexcept;
     /// Launch pixel and extent of the traced pass; zero before preparation selected them.

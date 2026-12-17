@@ -73,7 +73,8 @@ bool RayPathInspection::PickPixel(math::Vector2 pixel)
 
 void RayPathInspection::AcceptBuild(const QString& packagePath)
 {
-    if (mStage != RayPathInspectionStage::Inspecting || mPreview.isNull() == true)
+    if (mStage != RayPathInspectionStage::Inspecting || mPreview.isNull() == true ||
+        mPreview->GetRayPathCapture().GetState() != RayPathCaptureState::Building)
     {
         return;
     }
@@ -82,7 +83,8 @@ void RayPathInspection::AcceptBuild(const QString& packagePath)
 
 void RayPathInspection::RejectBuild(const QString& reason)
 {
-    if (mStage != RayPathInspectionStage::Inspecting || mPreview.isNull() == true)
+    if (mStage != RayPathInspectionStage::Inspecting || mPreview.isNull() == true ||
+        mPreview->GetRayPathCapture().GetState() != RayPathCaptureState::Building)
     {
         return;
     }
