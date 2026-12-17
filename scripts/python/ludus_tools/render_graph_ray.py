@@ -224,7 +224,7 @@ IMAGE_FRAGMENT_ID = 'GraphRayImageFragment'
 # stage_helpers adds every helper file they include, so a new engine include needs no entry here.
 HELPERS = ('scene_data.h', 'renderer_gpu_preview_layout.h', 'renderer_surface_functions.slang', 'recipes.json',
            'native_metal_ray.slang', 'metal_ray_pipeline_layout.h',
-           'ray_triangle_loop.slang', 'ray_line_visibility.slang', 'ray_bvh_nodes.slang', 'ray_bvh_traversal.slang', 'renderer_reference_layout.h', 'lighting_layout.h', 'math.slang', 'raster_bindings.slang', 'scene_shader.slang', 'scene_payload.slang', 'scene_shader_layout.h', 'ray_shader.slang', 'visibility_buffer.slang')
+           'ray_triangle_loop.slang', 'ray_line_visibility.slang', 'ray_bvh_nodes.slang', 'ray_bvh_traversal.slang', 'renderer_reference_layout.h', 'lighting_layout.h', 'math.slang', 'raster_bindings.slang', 'scene_shader.slang', 'scene_payload.slang', 'scene_shader_layout.h', 'scene_query_layout.h', 'scene_query.slang', 'ray_shader.slang', 'visibility_buffer.slang')
 # Staged and included only for scene_interface.polygonal_light_sampling: FoundationMath's projected-solid-angle,
 # LTC, weighted-reservoir and shading-normal primitives and the renderer's LTC table lookup, in include order, so
 # packages that do not request them keep their snapshot and cache identity. The table itself is a renderer-bound buffer.
@@ -1022,6 +1022,7 @@ float3 EvaluateGraphRay(uint pixel)
     SceneContext scene;
     scene.Version = SCENE_INTERFACE_VERSION;
     scene.Generation = uint2(asuint(BoundsMinimumWorld.w), asuint(BoundsMaximumWorld.w));
+    scene.Representations = SCENE_REPRESENTATION_TRIANGLES;
     RayQueryContext queries = (RayQueryContext)0;
     queries.MaximumSurfaceQueries = MAX_SURFACE_QUERIES;
     queries.MaximumVisibilityQueries = MAX_VISIBILITY_QUERIES;

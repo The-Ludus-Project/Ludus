@@ -59,6 +59,7 @@
 @macro uint32 SCENE_FAILURE_WAVE_PROPAGATION_CAPACITY = LUDUS_SCENE_FAILURE_WAVE_PROPAGATION_CAPACITY from "wave_scene_layout.h"
 @macro uint32 SCENE_FAILURE_WAVE_INTERFACE = LUDUS_SCENE_FAILURE_WAVE_INTERFACE from "wave_scene_layout.h"
 @macro uint32 SCENE_FAILURE_WAVE_OPERATOR_SETTINGS = LUDUS_SCENE_FAILURE_WAVE_OPERATOR_SETTINGS from "wave_scene_layout.h"
+@macro uint32 SCENE_FAILURE_HIT_RECORD = LUDUS_SCENE_FAILURE_HIT_RECORD from "scene_shader.slang"
 @macro uint32 SCENE_FAILURE_AUTHORED_FIRST = LUDUS_SCENE_FAILURE_AUTHORED_FIRST from "scene_shader.slang"
 @macro uint32 SCENE_FAILURE_REASON_COUNT = LUDUS_SCENE_FAILURE_REASON_COUNT from "scene_shader.slang"
 /// Line visibility capacity (scene_shader_layout.h).
@@ -385,4 +386,15 @@ static const uint32 PROJECTED_POLYGON_VERTEX_CAPACITY = 8;
                                     inout RayQueryContext inoutQueries,
                                     out PrimaryShadingPoint outPoint,
                                     out float32x3 outRadiance);
+
+/// Scene query interface v2 (scene_query.slang): generation-scoped primitive references and exclusions,
+/// reconstructed interactions, the hit record codec and the adapter to the v1 SurfaceHit.
+@declare SCENE_QUERY_API_VERSION SCENE_REPRESENTATION_TRIANGLES SCENE_PRIMITIVE_EXCLUSION_CAPACITY
+@declare SCENE_HIT_RECORD_WORDS SCENE_HIT_RECORD_BYTES SCENE_HIT_RECORD_REVISION
+@declare ScenePrimitiveKind SceneHitCodec ScenePrimitive ScenePrimitiveExclusions SceneInteraction SceneHitRecord
+@declare MakeEmptyScenePrimitive AreScenePrimitivesEqual MakeScenePrimitiveExclusions GetSurfaceHitPrimitive
+@declare IsSceneViewTriangleOnly MakeSceneShadowRay
+@declare TraceClosestInteraction TestRayVisibility TestInteractionVisibility SpawnInteractionRay
+@declare TryGetInteractionTriangle TryGetSurfaceHit EvaluateInteractionMaterial EvaluateInteractionEmission
+@declare EncodeSceneHitRecord DecodeSceneHitRecord
 @end

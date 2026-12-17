@@ -5879,6 +5879,89 @@ environment, and for a failure, with `radiance` 0. An invalid material fails wit
 `SceneData`. The Veach-Guibas MIS, Salesin-Jarosz lines, Steinberg PLT and slice
 sampling templates use it.
 
+### Query scenes through interface v2
+
+Scene query interface v2 (`scene_query.slang`) names every hit by a primitive
+reference that stays valid only within one scene generation, and stores hits in a
+versioned record that later passes validate before they read it. It is opt-in per
+shader: the scene interface includes it, a v1 package keeps compiling and running
+unchanged, and one shader can mix v1 and v2 calls. The
+[contract](../architecture/shared-scene-shader-contract.md#mixed-geometry-queries-proposed-v2)
+explains the design; this release ships its triangle provider.
+
+```slang
+SceneInteraction interaction;
+SceneQuery status = TraceClosestInteraction(scene, queries, ray, interaction);
+if (status == SceneQuery::Miss)
+    return EvaluateEnvironment(scene, ray.DirectionWorld);
+if (status != SceneQuery::Surface)
+    return float3(0); // Failure: queries.HasFailed is latched
+
+MaterialSample material = EvaluateInteractionMaterial(scene, queries, interaction);
+float3 emission = EvaluateInteractionEmission(scene, queries, interaction, -ray.DirectionWorld);
+
+// Leave the surface without hitting it again; exclude it from the shadow ray.
+Ray next = SpawnInteractionRay(scene, queries, interaction, directionWorld, maximumWorld);
+SceneQuery shadow = TestInteractionVisibility(scene, queries, interaction, light,
+                                              MakeScenePrimitiveExclusions(interaction.Primitive));
+```
+
+| Operation | Result |
+| --- | --- |
+| `TraceClosestInteraction(scene, queries, ray[, exclusions], out interaction)` | The closest accepted primitive over the closed interval `[MinDistanceWorld, MaxDistanceWorld]`. Masked holes let the ray continue. Exact distance ties go to the lower stable source identity, then instance, then mesh-local primitive, however the scene was packed. Charges one surface query. |
+| `TestRayVisibility(scene, queries, segment, exclusions)` | `Miss` when the closed segment is clear and `Surface` at the first certified blocker. Charges one visibility query. |
+| `TestInteractionVisibility(scene, queries, receiver, light, exclusions)` | The v1 shadow segment (`TestVisibility`) from a receiver interaction to an `IncidentLightSample`. |
+| `SpawnInteractionRay(scene, queries, interaction, direction, maximum)` | A ray from the interaction's conservatively offset position. |
+| `TryGetSurfaceHit`, `TryGetInteractionTriangle`, `GetSurfaceHitPrimitive` | The adapter to v1 `SurfaceHit` values and explicit triangle access (packed index and barycentrics). |
+| `EvaluateInteractionMaterial`, `EvaluateInteractionEmission` | v1 material and emission at a v2 interaction. |
+| `EncodeSceneHitRecord`, `DecodeSceneHitRecord` | The 48-byte `SceneHitRecord` codec. Decoding charges no query. |
+
+`MakeScenePrimitiveExclusions` takes zero, one or two `ScenePrimitive` values, for
+example the receiver and the emitter of a shadow ray. An exclusion skips that one
+primitive of that instance; a coincident instance of the same mesh still blocks.
+
+A hit record has three `uint4` words (`scene_query_layout.h`): a header with the
+codec revision, result, codec tag, payload word count, front-face bit, the
+producing view and the scene generation and sample index; the slot, instance,
+primitive and distance; and the codec payload (barycentrics for triangles). Store
+records in a render-graph `Buffer`, one per slot, and decode them in a later pass
+with the slot and sample they were written for. Reading fails instead of returning
+a wrong surface:
+
+| Record or input | Failure reason |
+| --- | --- |
+| Never written, another sample or slot, or a stored failure | `StoredRecord` |
+| Another scene generation or view, an unknown revision, codec or reserved bit, an unused payload word, a barycentric outside the triangle, or a primitive the scene does not own | `HitRecord` |
+| An exclusion or interaction from another generation, or with an unknown representation tag | `HitRecord` |
+| A v1 query or `TryGetSurfaceHit` on a non-triangle primitive or a view with another representation | `InterfaceVersion` |
+| A v2 query in a kernel compiled without the scene ray interface (no packed BVH) | `InterfaceVersion` |
+| A v2 query on a view with a representation no provider serves | `InvalidArgument` |
+
+A scene view that admits no representation answers every query with `Miss`; the
+query is still charged. `scene_interface.surface_queries` and
+`visibility_queries` bound v2 queries exactly as they bound v1 queries.
+
+Limits of this release:
+
+- The only provider is the triangle one. Analytic and SDF providers, boundary
+  enumeration and time-bound records remain proposed.
+- v2 queries always traverse the scene's compute BVH, whatever traversal the
+  pass selects (`TriangleLoop`, `ComputeBvh` or `NativeQuery`), so every strategy
+  returns the same records. Native hardware traversal for v2 is not implemented
+  ([#3707](https://github.com/The-Ludus-Project/Ludus/issues/3707)).
+- [Ray path capture](#capture-ray-paths-for-inspection) does not record v2 queries
+  ([#3707](https://github.com/The-Ludus-Project/Ludus/issues/3707)).
+- GPU parity is proven on Metal; Vulkan, D3D12 and WebGPU runs are pending
+  ([#3706](https://github.com/The-Ludus-Project/Ludus/issues/3706), see the
+  [GPU coverage ledger](gpu-coverage-ledger.md)).
+- The v1 primary hit record (`primary_hit_record.slang`) keeps its 32-byte layout;
+  v2 records do not replace it.
+
+The `scene_query_v2` fixture (`tests/sdk_consumer/rg2/scene_query_v2`) compares
+raw records with an independent float64 CPU full scan over masked holes,
+coincident instances, ties, intervals, misses, self-intersections, budgets and
+every record rejection, and cooks against the installed SDK in the SDK consumer.
+
 ### Reuse engine shader functions
 
 Templates are starting points that users copy and edit, so a function that more
@@ -5889,6 +5972,7 @@ already includes `scene_shader.slang`, FoundationMath's
 [stochastic pairwise MIS](../modules/foundation/math.md#stochastic-pairwise-mis),
 the [reusable cell sampler](#use-stochastic-pairwise-mis-for-large-spatial-kernels),
 [primary hit records and shading points](#share-primary-hit-records-between-passes),
+[scene query interface v2](#query-scenes-through-interface-v2),
 FoundationMath's [ray-triangle intersection](../modules/foundation/math.md#ray-triangle-intersection),
 the [emitter chords](#sample-lights-along-lines) of line sampling and the default
 `ScenePayload` (`scene_payload.slang`, see

@@ -163,6 +163,28 @@ two instances, clips, masked holes, mirrors, stale records, invalid intervals,
 a forced failure and an empty representation. Reuse the
 [scene and acceleration structure lifetime rules](renderer-systems.md#scene-and-acceleration-structure-ownership).
 
+### Triangle provider status
+
+The triangle provider and its v1 adapter ship as `scene_query.slang`
+([issue 3682](https://github.com/The-Ludus-Project/Ludus/issues/3682)); usage is in
+[Query scenes through interface v2](../development/render-graph-authoring.md#query-scenes-through-interface-v2).
+
+| Contract value | Shipped triangle form |
+| --- | --- |
+| Query view | `SceneContext.Generation` and the `Representations` bit set (`LUDUS_SCENE_REPRESENTATION_TRIANGLES`). No role, domain revision or time binding yet. |
+| Primitive reference | `ScenePrimitive`: kind, instance, packed triangle and generation. The interaction carries the stable source identity and the mesh-local primitive as feature key. |
+| Hit record | `SceneHitRecord`, three `uint4` words in `scene_query_layout.h`, codec revision 1, triangle codec with two payload words. |
+| Exact ties | World distance, then source identity, instance, mesh-local primitive and packed index (`SceneStableTieOrder`). v1 keeps its packed-order rule. |
+| Mixed input | A v1 query on a view with another representation fails with `InterfaceVersion`; a v2 query on a view no provider serves fails with `InvalidArgument`. |
+
+Every v2 query traverses the compute BVH, whatever the pass's traversal
+strategy, so the GPU records match the independent float64 full scan in
+`scene_query_oracle.cpp` on each strategy. Native hardware traversal and ray path
+capture of v2 queries ([#3707](https://github.com/The-Ludus-Project/Ludus/issues/3707)),
+Vulkan, D3D12 and WebGPU qualification
+([#3706](https://github.com/The-Ludus-Project/Ludus/issues/3706)), other providers
+and boundary references remain open.
+
 ## Surface and material values
 
 The following are logical records. Generate physical C++/Slang layouts from one

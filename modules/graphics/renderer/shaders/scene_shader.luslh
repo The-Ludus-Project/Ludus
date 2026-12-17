@@ -39,6 +39,7 @@ static const uint32 SCENE_FAILURE_WAVE_CONNECTION = 25;
 static const uint32 SCENE_FAILURE_WAVE_PROPAGATION_CAPACITY = 26;
 static const uint32 SCENE_FAILURE_WAVE_INTERFACE = 29;
 static const uint32 SCENE_FAILURE_WAVE_OPERATOR_SETTINGS = 30;
+static const uint32 SCENE_FAILURE_HIT_RECORD = 31;
 static const uint32 SCENE_FAILURE_AUTHORED_FIRST = 32;
 static const uint32 SCENE_FAILURE_REASON_COUNT = 64;
 /// Line visibility capacity (scene_shader_layout.h).
@@ -215,6 +216,7 @@ extern slang
     {
         uint32 Version;
         uint32x2 Generation;
+        uint32 Representations;
     };
     /// Renderer-initialized invocation state; forward the same value through all callbacks.
     struct RayQueryContext
@@ -1302,4 +1304,122 @@ extern slang
                                     inout RayQueryContext inoutQueries,
                                     out PrimaryShadingPoint outPoint,
                                     out float32x3 outRadiance);
+
+    /// Scene query interface v2 (scene_query.slang): generation-scoped primitive references and exclusions,
+    /// reconstructed interactions, the hit record codec and the adapter to the v1 SurfaceHit.
+    static const uint32 SCENE_QUERY_API_VERSION;
+    static const uint32 SCENE_REPRESENTATION_TRIANGLES;
+    static const uint32 SCENE_PRIMITIVE_EXCLUSION_CAPACITY;
+    static const uint32 SCENE_HIT_RECORD_WORDS;
+    static const uint32 SCENE_HIT_RECORD_BYTES;
+    static const uint32 SCENE_HIT_RECORD_REVISION;
+    enum class ScenePrimitiveKind : uint32
+    {
+        None = 0,
+        Triangle = 1,
+    };
+    enum class SceneHitCodec : uint32
+    {
+        None = 0,
+        Triangle = 1,
+    };
+    struct ScenePrimitive
+    {
+        ScenePrimitiveKind Kind;
+        uint32 InstanceIndex;
+        uint32 PrimitiveIndex;
+        uint32x2 Generation;
+    };
+    struct ScenePrimitiveExclusions
+    {
+        ScenePrimitive First;
+        ScenePrimitive Second;
+    };
+    struct SceneInteraction
+    {
+        Ray IncomingRay;
+        ScenePrimitive Primitive;
+        uint32x2 SourceId;
+        uint32 FeatureKey;
+        float32 DistanceWorld;
+        float32x3 PositionWorld;
+        float32x3 PositionErrorWorld;
+        float32x3 GeometricNormalWorld;
+        float32x3 ShadingNormalWorld;
+        float32x4 TangentWorld;
+        float32x2 TexcoordUv;
+        uint32 MaterialIndex;
+        uint32 SourceMaterialIndex;
+        uint32 MaterialSlot;
+        SceneMaterialKind MaterialKind;
+        uint32 EmitterIndex;
+        SceneHitCodec Codec;
+        uint32x4 Payload;
+        bool IsFrontFace;
+        bool IsValid;
+    };
+    struct SceneHitRecord
+    {
+        uint32x4 Header;
+        uint32x4 Identity;
+        uint32x4 Payload;
+    };
+    ScenePrimitive MakeEmptyScenePrimitive();
+    bool AreScenePrimitivesEqual(in ScenePrimitive first, in ScenePrimitive second);
+    ScenePrimitiveExclusions MakeScenePrimitiveExclusions();
+    ScenePrimitiveExclusions MakeScenePrimitiveExclusions(in ScenePrimitive first);
+    ScenePrimitiveExclusions MakeScenePrimitiveExclusions(in ScenePrimitive first, in ScenePrimitive second);
+    ScenePrimitive GetSurfaceHitPrimitive(in SceneContext scene, in SurfaceHit hit);
+    bool IsSceneViewTriangleOnly(in SceneContext scene);
+    Ray MakeSceneShadowRay(in float32x3 originWorld, in IncidentLightSample light);
+    SceneQuery TraceClosestInteraction(in SceneContext scene,
+                                       inout RayQueryContext queries,
+                                       in Ray ray,
+                                       in ScenePrimitiveExclusions exclusions,
+                                       out SceneInteraction outInteraction);
+    SceneQuery TraceClosestInteraction(in SceneContext scene,
+                                       inout RayQueryContext queries,
+                                       in Ray ray,
+                                       out SceneInteraction outInteraction);
+    SceneQuery TestRayVisibility(in SceneContext scene,
+                                 inout RayQueryContext queries,
+                                 in Ray segment,
+                                 in ScenePrimitiveExclusions exclusions);
+    SceneQuery TestInteractionVisibility(in SceneContext scene,
+                                         inout RayQueryContext queries,
+                                         in SceneInteraction receiver,
+                                         in IncidentLightSample light,
+                                         in ScenePrimitiveExclusions exclusions);
+    Ray SpawnInteractionRay(in SceneContext scene,
+                            inout RayQueryContext queries,
+                            in SceneInteraction interaction,
+                            in float32x3 directionWorld,
+                            in float32 maximumDistanceWorld);
+    bool TryGetInteractionTriangle(in SceneContext scene,
+                                   in SceneInteraction interaction,
+                                   out uint32 outTriangleIndex,
+                                   out float32x2 outBarycentric);
+    bool TryGetSurfaceHit(in SceneContext scene,
+                          inout RayQueryContext queries,
+                          in SceneInteraction interaction,
+                          out SurfaceHit outHit);
+    MaterialSample EvaluateInteractionMaterial(in SceneContext scene,
+                                               inout RayQueryContext queries,
+                                               in SceneInteraction interaction);
+    float32x3 EvaluateInteractionEmission(in SceneContext scene,
+                                          inout RayQueryContext queries,
+                                          in SceneInteraction interaction,
+                                          in float32x3 directionAwayWorld);
+    SceneHitRecord EncodeSceneHitRecord(in SceneContext scene,
+                                        in uint32 sampleIndex,
+                                        in uint32 slot,
+                                        in SceneQuery result,
+                                        in SceneInteraction interaction);
+    SceneQuery DecodeSceneHitRecord(in SceneContext scene,
+                                    inout RayQueryContext queries,
+                                    in SceneHitRecord record,
+                                    in uint32 sampleIndex,
+                                    in uint32 slot,
+                                    in Ray incomingRay,
+                                    out SceneInteraction outInteraction);
 };

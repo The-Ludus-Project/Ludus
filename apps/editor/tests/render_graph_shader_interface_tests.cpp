@@ -229,6 +229,10 @@ TEST_CASE("Scene shader API exposes the engine functions templates share", "[edi
     CHECK(reference.contains(QStringLiteral("TryMakeSceneEmitterChord")) == true);
     CHECK(reference.contains(QStringLiteral("struct EmitterLineProposal")) == true);
     CHECK(reference.contains(QStringLiteral("TryIntersectRayTriangle")) == true);
+    // Scene query interface v2 (scene_query.slang).
+    CHECK(reference.contains(QStringLiteral("TraceClosestInteraction")) == true);
+    CHECK(reference.contains(QStringLiteral("struct SceneHitRecord")) == true);
+    CHECK(reference.contains(QStringLiteral("DecodeSceneHitRecord")) == true);
     // Coherent single-wavelength connections for custom wave shading.
     CHECK(reference.contains(QStringLiteral("struct WaveConnectionField")) == true);
     CHECK(reference.contains(QStringLiteral("TryMakeUtdEdge")) == true);

@@ -55,6 +55,7 @@ static_assert(MAX_RENDER_GRAPH_FAILURE_REASONS == LUDUS_SCENE_FAILURE_REASON_COU
 static_assert(ToCode(RenderGraphFailureReason::LuslBounds) == LUDUS_SCENE_FAILURE_LUSL_BOUNDS);
 static_assert(ToCode(RenderGraphFailureReason::WaveInterface) == LUDUS_SCENE_FAILURE_WAVE_INTERFACE);
 static_assert(ToCode(RenderGraphFailureReason::WaveOperatorSettings) == LUDUS_SCENE_FAILURE_WAVE_OPERATOR_SETTINGS);
+static_assert(ToCode(RenderGraphFailureReason::HitRecord) == LUDUS_SCENE_FAILURE_HIT_RECORD);
 static_assert(LUDUS_GRAPH_FAILURE_WORDS == MAX_RENDER_GRAPH_FAILURE_REASONS + 1);
 
 const char* DescribeRenderGraphFailureReason(uint32 reason) noexcept
@@ -137,8 +138,9 @@ const char* DescribeRenderGraphFailureReason(uint32 reason) noexcept
             return "A sample returned non-finite or negative radiance, such as a division by a zero probability.";
         case RenderGraphFailureReason::InterfaceVersion:
             return "The graph's ray shader package was compiled for another scene interface or scene kernel version "
-                   "than this renderer packs. Rebuild the graph to recompile its package against the installed "
-                   "renderer.";
+                   "than this renderer packs, or a triangle-only (interface v1) query or adapter met a non-triangle "
+                   "primitive or query view. Rebuild the graph against the installed renderer, and use the v2 "
+                   "TraceClosestInteraction and TestRayVisibility queries for scenes with other representations.";
         case RenderGraphFailureReason::SurfaceBudget:
             return "A shader traced more surface rays than scene_interface.surface_queries allows. Raise the budget "
                    "or trace fewer rays per sample.";
@@ -169,6 +171,10 @@ const char* DescribeRenderGraphFailureReason(uint32 reason) noexcept
         case RenderGraphFailureReason::SceneData:
             return "A scene lookup returned an invalid triangle, surface or material, such as a degenerate triangle "
                    "or a zero shading normal.";
+        case RenderGraphFailureReason::HitRecord:
+            return "A scene query v2 hit record or interaction came from another scene generation, named an unknown "
+                   "representation or codec, or held a malformed payload. Store records with EncodeSceneHitRecord "
+                   "in the same frame that decodes them, and keep the producer and reader passes in one graph.";
         case RenderGraphFailureReason::InvalidWeight:
             return "A sampling weight, probability or PDF was non-finite or negative, or zero where it must be "
                    "positive.";

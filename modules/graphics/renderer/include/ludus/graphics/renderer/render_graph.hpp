@@ -288,6 +288,7 @@ enum class RenderGraphFailureReason : foundation::uint8
     LuslBounds,                 ///< A development LUSL callback indexed outside its declared bounds.
     WaveInterface,              ///< A relayed optical connection's dielectric media disagree or exceed its legs.
     WaveOperatorSettings,       ///< The wave settings select an optical operator the kernel does not compile.
+    HitRecord, ///< A scene query v2 hit record or interaction from another generation, codec or malformed.
 };
 /// First failure reason an authored shader may report with FailSceneQuery.
 inline constexpr foundation::uint32 RENDER_GRAPH_FAILURE_AUTHORED_FIRST = 32;

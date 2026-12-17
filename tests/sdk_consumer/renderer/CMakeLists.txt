@@ -180,6 +180,13 @@ if(NOT EMSCRIPTEN)
     configure_file("${line_visibility_source}/main.lushader.json.in" "${line_visibility_staged}/main.lushader.json" @ONLY)
     ludus_compile_render_graph(TARGET ludus_sdk_scene_shader_contract_consumer NAME rg2_line_visibility_loop
         MANIFEST "${line_visibility_staged}/main.lushader.json" CONFIGURATION Loop RUNTIME_PACKAGE)
+    # Scene query interface v2 (scene_query.slang) cooks against the installed scene helper.
+    set(scene_query_v2_source "${CMAKE_CURRENT_SOURCE_DIR}/../rg2/scene_query_v2")
+    set(scene_query_v2_staged "${CMAKE_CURRENT_BINARY_DIR}/rg3-inputs/scene_query_v2")
+    file(COPY "${scene_query_v2_source}/" DESTINATION "${scene_query_v2_staged}" PATTERN "*.in" EXCLUDE)
+    configure_file("${scene_query_v2_source}/main.lushader.json.in" "${scene_query_v2_staged}/main.lushader.json" @ONLY)
+    ludus_compile_render_graph(TARGET ludus_sdk_scene_shader_contract_consumer NAME rg2_scene_query_v2
+        MANIFEST "${scene_query_v2_staged}/main.lushader.json" CONFIGURATION Bvh RUNTIME_PACKAGE)
     # Typed LUSL query providers (issue 3683) resolved through the installed helper: the slot default
     # and an explicit public-option choice each lower into a generated entry with a Custom traversal.
     set(query_providers_source "${CMAKE_CURRENT_SOURCE_DIR}/../rg2/query_providers")
