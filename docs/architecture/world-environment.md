@@ -1307,3 +1307,16 @@ weather, cloud density authoring, coupled lighting and procedural winds.
   from field resolution and receivers. Start with the direct analytic
   provider. Evaluate a grid when a named obstruction or wake justifies it.
   [Talk slides](https://media.gdcvault.com/gdc2019/presentations/Renard_Rupert_Wind_Simulation.pdf)
+- Thanks to **Waylon Brinck** (Naughty Dog), *The Technical Art of Uncharted
+  4*, SIGGRAPH 2016 Talks, slides 59–66. One wetness value drives staggered
+  ramps: porous albedo darkens toward its square first, roughness and specular
+  then approach water's values, and only a nearly saturated surface flattens
+  its normal map and finally its geometric normal into a standing puddle.
+  Porosity is the only other input. This is the candidate material response to
+  accumulated wetness in [#1707](https://github.com/The-Ludus-Project/Ludus/issues/1707),
+  compared with the [coated-diffuse reference](renderer-systems.md#non-scattering-coated-diffuse-reference).
+  The talk's distance-mipped fog texture (slides 18–27) approximates
+  in-scattering by blurring an authored sky image toward the camera. Ludus
+  does not adopt it: aerial perspective and haze come from the same
+  Atmosphere and weather inputs as the sky.
+  [Talk page](https://advances.realtimerendering.com/other/2016/naughty_dog/index.html)

@@ -907,6 +907,18 @@ renderer's photometric proxy and luminance weights already assume:
    now Reinhard or Khronos PBR Neutral.
 5. Output encoding: sRGB for SDR now; HDR output is separate work ([#2005](https://github.com/The-Ludus-Project/Ludus/issues/2005)).
 
+Grading before the display transform keeps a strong tint from saturating
+highlights. Thanks to **Waylon Brinck** (Naughty Dog), *The Technical Art of
+Uncharted 4*, SIGGRAPH 2016 Talks, slides 7–17: a cyan multiply before the tone
+curve left some white in overexposed clouds. Their 32³ table baked the grade
+and the tone curve together over sRGB inputs 0 to 2, and a compositing tool
+rewrote it while the game refreshed about five times a second. Ludus keeps
+stages 3 and 4 separate in its contract. A combined table is an implementation
+choice that [#2654](https://github.com/The-Ludus-Project/Ludus/issues/2654)
+must compare with the separate stages over a declared input domain, together
+with live reimport while navigating the World viewport.
+[Talk page](https://advances.realtimerendering.com/other/2016/naughty_dog/index.html)
+
 Interchange with film pipelines, such as ACES or OpenColorIO configurations,
 is an import/export boundary for captures, not the realtime path. Add it when a
 named pipeline needs it, and record the encoding of every exported image.

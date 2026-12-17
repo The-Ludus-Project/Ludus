@@ -175,6 +175,8 @@ If the World Import Report shows `TEXTURE_DROPPED` for a glTF
 `occlusionTexture`, LUSCN v6 omits the texture and its strength. The World
 viewport and apps that load the cooked scene shade the material without that
 map. Check the cooked appearance under the project's lighting before packaging.
+Storing the map, and an optional direct-light micro-shadow derived from it,
+is tracked in [#3738](https://github.com/The-Ludus-Project/Ludus/issues/3738).
 
 For a file without a `scenes` array, Ludus imports every root node. A cyclic
 group of nodes cannot reach a root, so the import fails with `MALFORMED_INPUT`
