@@ -24,7 +24,7 @@ QJsonArray Event(const QString& kind, std::initializer_list<ludus::foundation::i
     QJsonArray event{kind};
     for (const ludus::foundation::int64 value : values)
     {
-        event.append(value);
+        event.append(static_cast<qint64>(value));
     }
     return event;
 }

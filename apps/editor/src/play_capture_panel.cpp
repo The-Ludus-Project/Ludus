@@ -183,10 +183,11 @@ void PlayCapturePanel::send(Step step)
             };
             break;
         case Step::Breakpoint:
-            command = LuauDebugAdapter::MakeBreakpointChange(mBookmark.Asset,
-                                                             QJsonObject{{QStringLiteral("line"), mBookmark.Line}},
-                                                             true,
-                                                             status);
+            command = LuauDebugAdapter::MakeBreakpointChange(
+                mBookmark.Asset,
+                QJsonObject{{QStringLiteral("line"), static_cast<qint64>(mBookmark.Line)}},
+                true,
+                status);
             break;
         case Step::Idle:
         case Step::AwaitResume:
@@ -303,7 +304,8 @@ void PlayCapturePanel::finishStep(Step step)
             send(Step::Restart);
             return;
         case Step::Restart:
-            if (status.value(QStringLiteral("package")).toString() != mCaptureFile.value(QStringLiteral("package")))
+            if (status.value(QStringLiteral("package")).toString() !=
+                mCaptureFile.value(QStringLiteral("package")).toString())
             {
                 fail(QStringLiteral("Play runs package %1, but the capture recorded %2. Capture Play again.")
                          .arg(status.value(QStringLiteral("package")).toString().left(SHOWN_PACKAGE_DIGITS),
