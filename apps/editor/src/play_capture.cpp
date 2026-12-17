@@ -120,14 +120,15 @@ QJsonObject MakePlayCapture(const QJsonObject& trace,
     capture.insert(QStringLiteral("expected"),
                    expectation.Commands < 0 || expectation.Tick < 0
                        ? QJsonValue()
-                       : QJsonValue(QJsonObject{{QStringLiteral("commands"), expectation.Commands},
-                                                {QStringLiteral("tick"), expectation.Tick}}));
-    capture.insert(QStringLiteral("bookmark"),
-                   bookmark.Interaction < 1 || bookmark.Line < 1 || bookmark.Asset.isEmpty() == true
-                       ? QJsonValue()
-                       : QJsonValue(QJsonObject{{QStringLiteral("interaction"), bookmark.Interaction},
-                                                {QStringLiteral("asset"), bookmark.Asset},
-                                                {QStringLiteral("line"), bookmark.Line}}));
+                       : QJsonValue(QJsonObject{{QStringLiteral("commands"), static_cast<qint64>(expectation.Commands)},
+                                                {QStringLiteral("tick"), static_cast<qint64>(expectation.Tick)}}));
+    capture.insert(
+        QStringLiteral("bookmark"),
+        bookmark.Interaction < 1 || bookmark.Line < 1 || bookmark.Asset.isEmpty() == true
+            ? QJsonValue()
+            : QJsonValue(QJsonObject{{QStringLiteral("interaction"), static_cast<qint64>(bookmark.Interaction)},
+                                     {QStringLiteral("asset"), bookmark.Asset},
+                                     {QStringLiteral("line"), static_cast<qint64>(bookmark.Line)}}));
     return capture;
 }
 
