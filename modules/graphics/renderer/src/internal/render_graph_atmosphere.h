@@ -43,6 +43,12 @@ struct CloudLayerUniform final
     foundation::math::Vector4 IncidentSky{};
     /// Unit world direction toward the light the cloud shadow map follows; w is one for the Moon, zero for the Sun.
     foundation::math::Vector4 ShadowWorld{};
+    /// Unit world direction toward the Moon; w is one when the layer scatters moonlight. All zero by day, without an
+    /// Atmosphere Moon or without lunar illuminance.
+    foundation::math::Vector4 MoonWorld{};
+    /// The Moon's linear RGB illuminance above the air (AtmosphereDescription::LunarIlluminance) when MoonWorld.w is
+    /// one; w is unused.
+    foundation::math::Vector4 LunarIlluminance{};
 };
 
 /// Validate the Atmosphere's Moon (AtmosphereDescription::MoonSourceId, LunarIlluminance and

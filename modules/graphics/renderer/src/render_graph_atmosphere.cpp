@@ -522,6 +522,18 @@ bool TryPackCloudLayer(const AtmosphereDescription& atmosphere,
                                   static_cast<float64>(math::Dot(moonWorld, radialUpWorld)) >= horizonCosine;
     const math::Vector3 shadowWorld = shouldFollowMoon == true ? moonWorld : sunWorld;
     uniform.ShadowWorld = {shadowWorld.X, shadowWorld.Y, shadowWorld.Z, shouldFollowMoon == true ? 1.0F : 0.0F};
+    // At night the layer also scatters the Moon's light, a second distant light with its own illuminance above the
+    // air. By day the Moon's few millionths of the Sun's light are left out, so a daytime layer keeps the Sun's cost
+    // and pixels. A Moon below the camera's horizon can still light high cloud; the shaders test each sample's horizon.
+    const math::Vector3 lunarIlluminance = atmosphere.LunarIlluminance;
+    const bool hasLunarIlluminance = lunarIlluminance.X > 0 || lunarIlluminance.Y > 0 || lunarIlluminance.Z > 0;
+    const bool shouldLightMoon = atmosphere.MoonSourceId != 0 && hasLunarIlluminance == true &&
+                                 static_cast<float64>(math::Dot(sunWorld, radialUpWorld)) < horizonCosine;
+    if (shouldLightMoon == true)
+    {
+        uniform.MoonWorld = {moonWorld.X, moonWorld.Y, moonWorld.Z, 1};
+        uniform.LunarIlluminance = {lunarIlluminance.X, lunarIlluminance.Y, lunarIlluminance.Z, 0};
+    }
     if (math::IsFinite(uniform.Medium) == false || math::IsFinite(uniform.CameraLocal) == false ||
         math::IsFinite(uniform.TestRegions[0]) == false || math::IsFinite(uniform.TestRegions[1]) == false ||
         math::IsFinite(uniform.Weather) == false)
