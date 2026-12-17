@@ -184,7 +184,9 @@ that clock arrive with the Play session controls of
 clouds. The cloud coverage, type and density of the weather at the World
 origin shape one cloud layer over the World. Cloud wind carries it during Play.
 Temperature and humidity set its base: about 125 m above the World origin for
-every degree Celsius between the temperature and the dew point. The layer
+every degree Celsius between the temperature and the dew point. Cloud type
+also sets the cloud's thickness and water content, so a full deck hides the
+Sun's disk and thin cloud only dims it. The layer
 replaces the Atmosphere's manual cloud fields. The viewport shows the weather
 at Play's first tick. The deck rules, the coverage map and the current limits
 are in

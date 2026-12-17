@@ -11,9 +11,9 @@
 /// Cloud deck geometry resolved from presentation weather conditions (Ludus::GameplayWeather).
 ///
 /// A World climate states temperature, humidity and cloud channels; it does not state where the cloud sits. This
-/// header derives the deck's base and thickness from those channels so every consumer (the Editor viewport, Play and
-/// SDK apps) draws the same layer. It is presentation only: gameplay compares weather codes, never these heights.
-/// See the "Weather-driven cloud layer" section of docs/architecture/world-environment.md.
+/// header derives the deck's base, thickness and extinction from those channels so every consumer (the Editor viewport,
+/// Play and SDK apps) draws the same layer. It is presentation only: gameplay compares weather codes, never these
+/// heights. See the "Weather-driven cloud layer" section of docs/architecture/world-environment.md.
 namespace ludus::gameplay::weather
 {
 /// Cloud layer inputs in natural units, in the order a renderer's weather-driven cloud layer takes them.
@@ -28,8 +28,11 @@ struct CloudDeck final
     float64 Coverage = 0;
     /// Stratiform (0) to cumuliform (1).
     float64 Type = 0;
-    /// Dimensionless multiplier of the layer's extinction, finite and nonnegative.
+    /// Dimensionless multiplier of ExtinctionPerMetre, finite and nonnegative.
     float64 DensityScale = 0;
+    /// Extinction of the deck's cloud at unit density, in inverse metres: finite and positive, from
+    /// ComputeCloudExtinctionPerMetre with the type's liquid water content.
+    float64 ExtinctionPerMetre = 0;
 };
 
 /// Metres of lifting condensation level per kelvin of dew-point depression (Lawrence 2005; see cloud_deck.cpp).
@@ -41,6 +44,14 @@ inline constexpr float64 MAXIMUM_CLOUD_BASE_METRES = 8000;
 inline constexpr float64 STRATIFORM_CLOUD_THICKNESS_METRES = 800;
 /// Deck thickness of cumuliform cloud (Type 1), in metres: moderate cumulus congestus.
 inline constexpr float64 CUMULIFORM_CLOUD_THICKNESS_METRES = 2400;
+/// Liquid water content of stratiform cloud (Type 0), in kilograms per cubic metre: a stratocumulus sheet.
+inline constexpr float64 STRATIFORM_CLOUD_LIQUID_WATER_KILOGRAMS_PER_CUBIC_METRE = 0.00025;
+/// Liquid water content of cumuliform cloud (Type 1), in kilograms per cubic metre: the core of a cumulus.
+inline constexpr float64 CUMULIFORM_CLOUD_LIQUID_WATER_KILOGRAMS_PER_CUBIC_METRE = 0.0005;
+/// Effective radius of cloud droplets of either type, in metres.
+inline constexpr float64 CLOUD_DROPLET_EFFECTIVE_RADIUS_METRES = 0.00001;
+/// Density of liquid water, in kilograms per cubic metre.
+inline constexpr float64 LIQUID_WATER_DENSITY_KILOGRAMS_PER_CUBIC_METRE = 1000;
 /// Smallest relative humidity used for the dew point. Drier air is treated as this dry, which already places the
 /// base at MAXIMUM_CLOUD_BASE_METRES.
 inline constexpr float64 MINIMUM_CLOUD_RELATIVE_HUMIDITY = 0.01;
@@ -52,11 +63,21 @@ inline constexpr float64 MINIMUM_CLOUD_RELATIVE_HUMIDITY = 0.01;
 /// @return Dew point in degrees Celsius, at most temperatureCelsius.
 [[nodiscard]] float64 ComputeDewPointCelsius(float64 temperatureCelsius, float64 relativeHumidity) noexcept;
 
+/// Visible extinction of water cloud: 3 LWC / (2 rho_w r_e), the per-metre form of Stephens's optical depth for
+/// droplets much larger than the wavelength (extinction efficiency 2).
+/// @param liquidWaterKilogramsPerCubicMetre Liquid water content; finite and nonnegative.
+/// @param effectiveRadiusMetres Droplet effective radius; finite and positive.
+/// @return Extinction in inverse metres. A stratiform deck (0.25 g/m^3, 10 um) gives 0.0375, an optical depth of 30
+/// through STRATIFORM_CLOUD_THICKNESS_METRES, which hides the Sun's disk.
+[[nodiscard]] float64 ComputeCloudExtinctionPerMetre(float64 liquidWaterKilogramsPerCubicMetre,
+                                                     float64 effectiveRadiusMetres) noexcept;
+
 /// Resolve the cloud deck for weather conditions sampled at the climate's reference height. The base is the
 /// lifting condensation level 125 m per kelvin of dew-point depression above that height, clamped to
 /// [0, MAXIMUM_CLOUD_BASE_METRES]; saturated air puts the base at the reference. The thickness grows linearly with
-/// CloudType from STRATIFORM_CLOUD_THICKNESS_METRES to CUMULIFORM_CLOUD_THICKNESS_METRES. Coverage, type and density
-/// pass through, clamped to their ranges.
+/// CloudType from STRATIFORM_CLOUD_THICKNESS_METRES to CUMULIFORM_CLOUD_THICKNESS_METRES, and so does the liquid water
+/// content whose extinction (ComputeCloudExtinctionPerMetre) the deck carries. Coverage, type and density pass
+/// through, clamped to their ranges.
 /// @param conditions Conditions from ConvertWeatherChannels; nonfinite channels resolve to an empty deck.
 [[nodiscard]] CloudDeck ResolveCloudDeck(const WeatherConditions& conditions) noexcept;
 
