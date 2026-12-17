@@ -12,14 +12,21 @@
 
 namespace ludus::graphics::rhi::backend
 {
-inline constexpr foundation::uint32 MAX_VULKAN_FAULT_MARKERS = 64;
+inline constexpr foundation::uint32 MAX_VULKAN_FAULT_LABEL_RUNS = 64;
+
+struct VulkanPassLabelRun final
+{
+    GpuDebugName Label;
+    foundation::uint32 LastPass = 0;
+};
 
 struct VulkanPassMarker final
 {
     VkBuffer Buffer = VK_NULL_HANDLE;
     VkDeviceMemory Memory = VK_NULL_HANDLE;
     volatile foundation::uint32* MappedOrNull = nullptr;
-    foundation::StaticArray<GpuDebugName, MAX_VULKAN_FAULT_MARKERS> Labels{};
+    foundation::StaticArray<VulkanPassLabelRun, MAX_VULKAN_FAULT_LABEL_RUNS> Runs{};
+    foundation::uint32 RunCount = 0;
     foundation::uint32 Count = 0;
     foundation::uint64 Submission = 0;
     bool HasTruncated = false;
@@ -34,7 +41,7 @@ void WriteVulkanPassMarker(VkCommandBuffer command,
                            const GpuScopeDescription* scopeOrNull,
                            VulkanPassMarker& inoutMarker) noexcept;
 /// Only after a native VK_ERROR_DEVICE_LOST. A zero or out-of-range word has no evidence.
-[[nodiscard]] foundation::uint32 ReadVulkanPassMarker(const VulkanPassMarker& marker) noexcept;
+[[nodiscard]] foundation::uint32 ReadVulkanPassMarker(const VulkanPassMarker& marker, GpuDebugName& outLabel) noexcept;
 
 [[nodiscard]] bool SupportsVulkanDeviceFault(VkPhysicalDevice physical) noexcept;
 void LogVulkanDeviceFault(VkDevice device, PFN_vkGetDeviceFaultInfoEXT getFaultInfo) noexcept;

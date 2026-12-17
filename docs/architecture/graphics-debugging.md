@@ -855,9 +855,13 @@ if the physical adapter is still usable.
   extension reports fault data without graph labels. Driver-specific binaries
   are omitted. [Khronos device-fault query](https://docs.vulkan.org/refpages/latest/refpages/source/vkGetDeviceFaultInfoEXT.html)
 - **Vulkan marker fallback.** A core Vulkan transfer writes an index before
-  each recorded physical raster or compute pass, up to 64 per frame. The
-  transfer works without `VK_AMD_buffer_marker` and uses the Vulkan 1.1 device contract. It uses host-visible coherent storage and adds ordering between
-  passes, which can change their timing. The log reports the last observed
+  each recorded physical raster or compute pass. Consecutive passes with the
+  same label share one of 64 label entries per frame. Each pass keeps its own
+  index. If another label would exceed the table, marker writes stop and the
+  log flags truncation. The transfer works without `VK_AMD_buffer_marker` and
+  uses the Vulkan 1.1 device contract. It uses host-visible coherent storage
+  and adds ordering between passes, which can change their timing. The log
+  reports the last observed
   marker as approximate. Vulkan leaves mapped memory contents undefined
   after device loss. A surviving index can name earlier or unrelated work,
   and a missing index gives no attribution. [Khronos lost-device rules](https://docs.vulkan.org/spec/latest/chapters/devsandqueues.html#devsandqueues-lost-device)
