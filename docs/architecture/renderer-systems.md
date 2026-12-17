@@ -5355,11 +5355,11 @@ required before implementation.
 | Deferred/visibility buffer | Expensive opaque shading/overdraw dominates and bandwidth/material indirection wins in comparison | Separate transparent path, material reconstruction, derivative/MSAA rules |
 | GPU visibility/indirect | CPU submission/culling dominates after ordinary batching | Stable object IDs, output capacity, conservative occlusion, direct reference mode |
 | Bindless/mesh shaders | Verified target limits and workload justify reduced binding or geometry work | Descriptor/version retirement and authored portable shader variants |
-| Temporal upscaling/TAA | Shading cost or image quality warrants history complexity | Motion vectors for camera/object/deformation, disocclusion, exposure and jitter conventions |
+| Temporal upscaling/TAA | Shading cost or image quality warrants history complexity | Motion vectors for camera/object/deformation, disocclusion, exposure and jitter conventions; per-pixel reactive weights for surfaces without motion; resolve placed before depth- and motion-dependent post-processing |
 | Hybrid ray tracing / real-time path tracing | Dynamic scenes need quality beyond bake/probe/direct-light approximations | RT0–RT4: shared ray scene, retained structures, independent reference, reviewed estimators and reconstruction budgets |
 | Virtual textures/shadows | Measured working set exceeds conventional residency | Page-table versions, feedback latency, initialization, eviction proof and coarse fallback |
 | Async compute | Actual queue overlap improves total time without excessive bandwidth contention | Cross-queue dependencies, ownership and completion proof in RHI |
-| Frame interpolation | A GPU-bound packaged target misses its frame-rate budget at an accepted render scale, and the game accepts the added display latency | Motion for geometry and for non-geometric appearance such as shadows, disocclusion from both rendered frames, UI composed after interpolation, paced presentation and measured input-to-display latency |
+| Frame interpolation | A GPU-bound packaged target misses its frame-rate budget at an accepted render scale, and the game accepts the added display latency | Motion for geometry and for non-geometric appearance such as shadows, disocclusion from both rendered frames, UI composed after interpolation, screen-space distortion and edge effects after interpolation or described to it, physical motion only, paced presentation and measured input-to-display latency |
 
 Jessica Hansen's GPC 2026 talk on Arm's *Neural Dawn* bears on three of these rows.
 Its Android pipeline runs Unreal Engine's MegaLights at 720p with one light sample
@@ -5377,6 +5377,28 @@ reconstruction comparison is [#2480](https://github.com/The-Ludus-Project/Ludus/
 The talk's networks run through the Vulkan-only `VK_ARM_tensors` and
 `VK_ARM_data_graph` extensions (slide 4), and the RHI has no tensor dispatch. A
 learned comparator is therefore an optional Vulkan route beside a portable fallback.
+
+Alekseenko and Kutdusov's GPC 2025 talk on *Warhammer 40,000: Space Marine 2*
+and *RoadCraft* reports how the same temporal input shipped across FSR, DLSS,
+XeSS and PS5 Pro MFSR, with TAA and FSR 1 as the fallback. Moving upscaling from
+the end of the frame to before post-processing removed ghosting under motion
+blur, depth of field, bloom and barrel distortion. Post-processing then ran at
+output resolution, and its cost rose from 1.12 to 2.15 ms on Xbox Series X
+(slides 6–13). A later spatial upscale after post-processing lost quality
+beyond about 1.1× and saved nothing below it (slide 14). Per-material reactive
+and transparency masks, tuned by artists, handled particles, transparency and
+trails. The same masks gave a soft history reset on an equipment swap, because a
+full reset converged visibly (slides 16–26 and 42–45). Jittered depth made
+large-footprint effects such as light shafts, the bloom mask and depth of field
+flicker. Each of those inputs received its own reduced TAA (slides 33–37).
+Frame generation also needed distortion vectors, physical-only motion and an
+attenuated vignette (slides 47–62). Ludus has no temporal resolve yet. The
+render-graph [upscaling presets](../development/render-graph-authoring.md#upscaling-presets)
+are authoring-only and declare no reactive input. The resolve-side cases are in
+[#1513](https://github.com/The-Ludus-Project/Ludus/issues/1513). The secondary
+spatial ratio is in [#3224](https://github.com/The-Ludus-Project/Ludus/issues/3224),
+and interpolation is in [#3727](https://github.com/The-Ludus-Project/Ludus/issues/3727).
+[GPC 2025 archive](https://graphicsprogrammingconference.com/archive/2025/)
 
 Optional advanced features must preserve scene/view/material identities and expose
 their own diagnostic data. A tiny scene, simple UI or limited GPU should not pay

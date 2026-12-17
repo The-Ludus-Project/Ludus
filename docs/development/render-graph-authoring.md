@@ -359,6 +359,12 @@ adapter must qualify texture formats, color/exposure and depth conventions,
 initialization, resource aliasing, dynamic extents, jitter/motion producers and
 history lifetime before execution is admitted. The current raster profile does
 not manufacture these temporal inputs. There is no automatic algorithm fallback.
+The draft also declares no reactive, responsive or transparency-and-composition
+mask. FSR, XeSS and MetalFX accept such masks, and DLSS does not. Without one, an
+adapter cannot weight surfaces that have no motion, such as particles and
+transparency. An adapter that admits that content must first define a portable
+mask input and its mapping to each algorithm. See
+[temporal technique selection](../architecture/renderer-systems.md#modern-technique-selection).
 Frame generation, ray reconstruction, driver overrides and SDK version selection
 are separate work and are not represented by these super-resolution presets.
 
