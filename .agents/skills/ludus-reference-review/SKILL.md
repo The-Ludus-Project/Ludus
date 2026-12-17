@@ -1,73 +1,110 @@
 ---
 name: ludus-reference-review
-description: Evaluate a publication, talk, PDF, link, tip, coding convention, or anecdote against current Ludus behavior and planned engine, editor, and app work. Use when the user asks how an idea applies to Ludus or wants to carry it through implementation, validation, and follow-up tracking.
+description: Assess how a paper, PDF, talk, link, tip, coding convention, or anecdote applies to Ludus today or to planned engine, editor, and app work. Use for reference reviews, adoption decisions, and carrying supported ideas through implementation, validation, and Kanban follow-up.
 ---
 
 # Review a reference for Ludus
 
-Follow the repository's [reference review workflow](../../../docs/wiki/contribute/index.md#turn-a-reference-or-tip-into-a-ludus-change)
-and [contributor rules](../../../AGENTS.md).
+Read the [reference review workflow](../../../docs/wiki/contribute/index.md#turn-a-reference-or-tip-into-a-ludus-change)
+and [contributor rules](../../../AGENTS.md). Start with the Ludus problem or
+decision the user cares about. If none is given, look for one in current
+behavior and upcoming work.
 
-When a user shares an input as part of this workflow, take it through the
-decision and any supported, in-scope implementation in the same task. Honor
-an explicit review-only request. If the source is partly accessible, work
-from the portions you can verify. Ask for the missing material only when
-it would change the decision and you cannot resolve the gap another way.
+For **review only**, give the assessment and decision without editing files
+or GitHub. Otherwise carry supported, in-scope work through validation in
+the same task. Respect limits on implementation, publication and tracking
+independently. For local-only changes, report follow-ups in the response.
 
-## Assess the engine, editor, and apps
+## Establish what the source supports
 
-For each area, establish what works today and ask which upcoming decision the
-reference could change. Look for that decision in an owning design, roadmap
-milestone, issue, or named consumer's requirements. A technique that offers
-little benefit today may matter when a planned change alters its assumptions.
+- Open the primary material. Identify the author, title, version and stable
+  link when available. Pin each consequential claim to a page, section,
+  slide, timestamp or supplied excerpt. Inspect figures, equations and demos
+  directly when they carry the argument.
+- Separate the proposed technique, the evidence under its original conditions
+  and your prediction for Ludus. For tips and anecdotes, state the symptom,
+  proposed practice and a case that could disprove it.
+- Say which portions you could verify. A catalog entry or abstract supports
+  only what it says. Continue with independent findings and ask for missing
+  material only if it could change the decision and cannot be recovered.
 
-- **Engine.** Inspect the owning subsystem, current behavior, and tests.
-  Check whether a planned workload, subsystem, or architecture change creates
-  a use for the idea or changes its tradeoffs.
-- **Editor.** Trace the relevant authoring and preview workflow. Check where
-  users get feedback and where the workflow still requires manual work. Ask
-  how a planned authoring task would change what users need to edit, preview,
-  or diagnose.
-- **Apps built with Ludus.** Check what a game or app built with the SDK or
-  authored in the editor can use. Where relevant, trace the feature through
-  Play, build, and packaging on a named target. Check the app's behavior and
-  fallbacks independently of the editor preview. Identify any planned app,
-  SDK use case, or target whose runtime requirements change the decision.
+## Test the fit against Ludus
 
-For each area, report the current finding and the future decision it informs.
-Cite the plan or consumer, label inferred uses as hypotheses, and say when
-you found no relevant future use. If the value comes later, name the earliest
-design choice where revisiting the idea would matter and what comparison or
-acceptance evidence would settle it.
+For a broad source, group ideas that share a decision. For each material
+idea, check the assumption most likely to change the verdict. Search by
+behavior as well as source terminology. Trace a real caller to the owner
+and look for a test that exercises the claim. Cite paths and symbols or test
+names. Distinguish code inspected, behavior observed and work only planned.
 
-Implement supported work within the current scope, record its validation,
-and track concrete remaining work. When an idea is already covered, name
-the existing owner.
+| Area | What to check now | What could change the decision |
+| --- | --- | --- |
+| Engine | Active implementation, existing equivalents, costs and constraints such as determinism or portability | A workload, subsystem or architecture change |
+| Editor | Follow an authoring action through feedback, preview and any manual workaround | A planned task that changes what users must edit, preview or diagnose |
+| Apps built with Ludus | Trace an SDK or editor-authored app through the relevant Play, build and packaging steps on a named target. Check runtime behavior and fallbacks independently of preview | A named consumer, SDK requirement or new target |
 
-## Track follow-up work
+For each area, cite the design, milestone, issue or consumer behind the
+future decision. Label inferred uses as hypotheses. Say briefly when an area
+is unaffected or no relevant plan surfaced. For example, finding a filter
+in a legacy preview leaves its availability in the default World graph and
+packaged game unproven. Check which graph each caller selects.
 
-As part of the review, track concrete remaining implementation, validation,
-or prerequisite work in [Ludus Kanban](https://github.com/orgs/The-Ludus-Project/projects/1).
-Honor review-only requests and any limits the user sets on GitHub changes.
+## Decide per idea and act
 
-1. Search the board and repository issues for the same deliverable. Reuse a
-   matching issue or create one, then add it to the board if needed. Give new
-   cards **Backlog** status and preserve the status of existing cards unless
-   their work has advanced.
-2. Describe the Ludus gap, the deliverable, and acceptance criteria that tell a
-   reviewer what evidence will establish completion. Link the relevant source
-   passage, the owning roadmap or design, and the implementation PR when
-   applicable. Use GitHub's **Blocked by** relationship for actual prerequisites.
-   Never make live screen-reader runs part of the acceptance criteria; see
-   "Screen-reader evidence is not required" in `AGENTS.md`.
-3. Set **Priority** and a one-sentence **Priority rationale** using the
-   [roadmap priority rules](../../../docs/wiki/contribute/index.md#prioritize-roadmap-work).
-   For conditional work, name the trigger. If the evidence is insufficient,
-   leave **Priority** blank and record what is missing in the rationale for triage.
-   Verify the card and its fields on the board.
+- **Adopt or adapt** when a demonstrated gap and benefit justify the cost.
+  Explain departures from the source. Implement the smallest useful,
+  verifiable change in the owner using the repository's issue, worktree
+  and PR workflow. For conventions, inspect representative call sites,
+  update the owning guidance and add enforcement with regressions where
+  a reliable mechanical check is warranted.
+- **Prototype** when a bounded comparison can resolve a decision. Choose
+  a representative fixture, current baseline, success criterion and
+  unacceptable regressions before running it. Use the result to decide.
+- **Defer** when a prerequisite or evidence is missing. Name the earliest
+  decision affected, the trigger for revisiting it and the check that would
+  settle it.
+- **Already covered or unsuitable** — cite the equivalent behavior and
+  its owner, or the conflicting requirement. An open issue establishes
+  tracking only. Identify any remaining gap separately.
 
-Report the source and the decisions for all three areas, including what
-changed and the validation results or remaining gaps. Include the pull
-request and worktree for implemented changes, and link any follow-up cards
-you added or updated with their priorities. If a board update is blocked,
-report what remains and why.
+Match validation to the claim. Reproduce a behavior change at the affected
+user boundary and add a regression where practical. For performance, compare
+matched workloads and quality on the same target. Keep source timings,
+offline experiments and Ludus measurements separate. Apply the repository's
+platform, GPU capability and CPU/GPU parity rules where relevant. Report
+what ran, what it showed and what remains untested.
+
+Check licenses before incorporating code or assets. Follow the
+[attribution rule](../../../AGENTS.md#reference-comments-and-attribution)
+beside influenced code. Keep private material out of published records.
+Use the response or PR for short reviews and the existing design owner for
+durable decisions. Create a page only for a distinct reader need.
+
+## Track concrete remaining work
+
+Track remaining implementation, validation or prerequisites in
+[Ludus Kanban](https://github.com/orgs/The-Ludus-Project/projects/1)
+when GitHub updates are in scope.
+
+1. Search the board and issues by deliverable before creating anything.
+   Read matching acceptance criteria, status, dependencies and linked PRs.
+   Reuse a matching issue or create one if none covers the gap. Add it to
+   the board if missing. Start new follow-ups in **Backlog** and preserve
+   existing status unless work has advanced.
+2. Describe the gap, deliverable and observable acceptance evidence. Link
+   the relevant public passage, owning plan and implementation PR as
+   applicable. Use **Blocked by** for actual prerequisites. Exclude live
+   screen-reader runs from acceptance.
+3. Apply the [roadmap priority rules](../../../docs/wiki/contribute/index.md#prioritize-roadmap-work)
+   to new and reused cards. Set **Priority** and write one sentence in
+   **Priority rationale**. Include the trigger for conditional work. If evidence is
+   insufficient, leave priority blank and say what is missing. Verify the
+   saved fields and dependencies.
+
+## Report the decision first
+
+Lead with what Ludus should do and why. For multiple ideas, a compact table
+can pair each source passage with Ludus evidence, the decision and its
+decisive check. Cover current and future findings for all three areas without
+repeating shared evidence. Separate recommendations, changes made and
+verified outcomes. Include the branch, worktree and PR for implemented work.
+Link new or updated cards with priorities. Name any blocked update and cause.
