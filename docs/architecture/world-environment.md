@@ -316,9 +316,9 @@ lighting work builds on it. The editor workflow is in
   omit the layer. Ray graphs do not report it as a World feature yet. The
   layer shadows the matched direct Sun
   ([Cloud shadows](#cloud-shadows-on-the-direct-sun)) and Moon
-  ([Moonlight](#moonlight-through-the-air-and-clouds)) and replaces the sky it
-  hides in surfaces' diffuse sky light and reflections
-  ([Light under clouds](#light-under-clouds)). Skylight
+  ([Moonlight](#moonlight-through-the-air-and-clouds)), scatters the Moon's
+  light at night, and replaces the sky it hides in surfaces' diffuse sky
+  light and reflections ([Light under clouds](#light-under-clouds)). Skylight
   scattered within the cloud is an opt-in validation control. The cloud's
   multiply scattered solar light uses the horizontally homogeneous estimate
   above, so cloud sides and gaps get the light of an infinite deck of the same
@@ -779,6 +779,24 @@ left the ground in full moonlight.
   and 2 MiB of texture; a per-pixel march for the Moon would bring back the
   5 ms march the map replaced. The skin resolve marches both bodies'
   light rays exactly, as before.
+- **The clouds themselves.** At night the cloud layer scatters the Moon's
+  light as it scatters the Sun's. Without this, a night layer was lit only by
+  the Sun below the horizon and drew as a black shape against the stars.
+  `TryPackCloudLayer` writes the Moon's direction and `LunarIlluminance` into
+  the layer uniform's `MoonWorld` and `LunarIlluminance` rows when the World
+  has an Atmosphere Moon with illuminance and the Sun is below the camera's
+  geometric horizon. The sky display and the deferred resolves read those
+  rows through the same uniform, so both draw moonlit clouds. Each view-march
+  sample then evaluates the Moon with `EvaluateCloudLayerLight`, the same code
+  the Sun uses: single scattering over a 3-step light march through the
+  layer, the slab's two-stream multiply scattered light, and the air's
+  transmittance toward the Moon, zero below the sample's horizon. In
+  twilight both bodies light the layer, and the light march runs twice per
+  sample. By day the rows stay zero: the Moon's few millionths of the Sun's
+  light are left out, so a daytime layer keeps its cost and its pixels.
+  The air does not scatter moonlight yet: the clear sky, the haze in front
+  of the layer and the incident sky on the cloud are still the Sun's only
+  ([#3692](https://github.com/The-Ludus-Project/Ludus/issues/3692)).
 - **Reference captures.** Reference captures and ray graphs omit the layer.
   Their light lists replace the Moon's light with
   `ResolveAtmosphereMoonIlluminance`, the lunar illuminance through the air
@@ -795,6 +813,18 @@ light ray through the fallback. The linked Moon must arrive dimmer than the
 same light unlinked, and the green control must not change. CPU tests check
 that the resolved Moon equals the resolved Sun at the same elevation and
 illuminance, and the Editor and player tests check the source plumbing.
+
+The `[cloud-layer]` moonlit-cloud test puts the Sun at the nadir and the Moon
+where the composition test's daytime Sun stands, 45° up. It probes the zenith
+and an oblique view in the sky display, and a 30 km horizon view in front of
+a black surface beyond the layer, which the deferred resolve composes. Each
+probe's central pixel must match the composition test's binary64 reference
+with the Moon's direction and illuminance in place of the Sun's, within the
+same tolerance. Each must also exceed the same layer without its Moon by 20
+codes. By day the same Moon must leave the frame byte-identical to the
+Moon-free frame. A CPU test checks that `TryPackCloudLayer` fills the Moon
+rows at night and in twilight, and leaves them zero by day, without a Moon
+or with a dark one.
 
 ### Light under clouds
 
