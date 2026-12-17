@@ -109,7 +109,7 @@ struct CaseRecord final
         return Words[usize{word} * 4 + component];
     }
 };
-enum class RecordWord : uint32
+enum class RecordWord : uint8
 {
     Diagnostics = 0,
     Header = 1,
@@ -223,6 +223,12 @@ Array<CaseRecord> RunCases(const PackageLocation& location, bool isNative, const
     return records;
 }
 
+// Surface and visibility queries a case charged.
+struct QueryCounts final
+{
+    uint32 Surface = 0;
+    uint32 Visibility = 0;
+};
 // What the oracle expects of one case.
 enum class RecordKind : uint8
 {
@@ -352,12 +358,12 @@ void CheckSceneQueryParity(const PackageLocation& location, bool isNative, bool 
         expected.Record = isOccluded == true ? RecordKind::Failure : RecordKind::Miss;
         return expected;
     };
-    const auto failed = [](uint32 reason, uint32 surfaceQueries, uint32 visibilityQueries) {
+    const auto failed = [](uint32 reason, QueryCounts counts) {
         Expectation expected;
         expected.Status = RESULT_FAILURE;
         expected.Failure = reason;
-        expected.SurfaceQueries = surfaceQueries;
-        expected.VisibilityQueries = visibilityQueries;
+        expected.SurfaceQueries = counts.Surface;
+        expected.VisibilityQueries = counts.Visibility;
         expected.Record = RecordKind::Failure;
         return expected;
     };
@@ -421,8 +427,9 @@ void CheckSceneQueryParity(const PackageLocation& location, bool isNative, bool 
     // The fixture manifest's scene_interface budgets: four surface and two visibility queries.
     constexpr uint32 SURFACE_BUDGET = 4;
     constexpr uint32 VISIBILITY_BUDGET = 2;
-    expected[SCENE_QUERY_CASE_SURFACE_BUDGET] = failed(LUDUS_SCENE_FAILURE_SURFACE_BUDGET, SURFACE_BUDGET, 0);
-    expected[SCENE_QUERY_CASE_VISIBILITY_BUDGET] = failed(LUDUS_SCENE_FAILURE_VISIBILITY_BUDGET, 0, VISIBILITY_BUDGET);
+    expected[SCENE_QUERY_CASE_SURFACE_BUDGET] = failed(LUDUS_SCENE_FAILURE_SURFACE_BUDGET, {SURFACE_BUDGET, 0});
+    expected[SCENE_QUERY_CASE_VISIBILITY_BUDGET] =
+        failed(LUDUS_SCENE_FAILURE_VISIBILITY_BUDGET, {0, VISIBILITY_BUDGET});
     expected[SCENE_QUERY_CASE_RECORD_ROUND_TRIP] = closest(covered, 1);
     expected[SCENE_QUERY_CASE_RECORD_ROUND_TRIP].Flags = SCENE_QUERY_FLAG_ROUND_TRIP_EQUAL;
     expected[SCENE_QUERY_CASE_RECORD_MISS] = closest({}, 1);
@@ -436,29 +443,29 @@ void CheckSceneQueryParity(const PackageLocation& location, bool isNative, bool 
                                SCENE_QUERY_CASE_RECORD_INSTANCE})
     {
         // The row keeps the record as written; the reader's mutation of it fails with HitRecord.
-        expected[index] = failed(LUDUS_SCENE_FAILURE_HIT_RECORD, 1, 0);
+        expected[index] = failed(LUDUS_SCENE_FAILURE_HIT_RECORD, {1, 0});
         expected[index].Record = RecordKind::Surface;
         expected[index].Hit = covered;
     }
     for (const uint32 index :
          {SCENE_QUERY_CASE_RECORD_SAMPLE, SCENE_QUERY_CASE_RECORD_SLOT, SCENE_QUERY_CASE_RECORD_ZERO})
     {
-        expected[index] = failed(LUDUS_SCENE_FAILURE_STORED_RECORD, 1, 0);
+        expected[index] = failed(LUDUS_SCENE_FAILURE_STORED_RECORD, {1, 0});
         expected[index].Record = RecordKind::Surface;
         expected[index].Hit = covered;
     }
-    expected[SCENE_QUERY_CASE_RECORD_FAILURE] = failed(LUDUS_SCENE_FAILURE_STORED_RECORD, 1, 0);
-    expected[SCENE_QUERY_CASE_STALE_EXCLUSION] = failed(LUDUS_SCENE_FAILURE_HIT_RECORD, 1, 0);
-    expected[SCENE_QUERY_CASE_UNKNOWN_EXCLUSION] = failed(LUDUS_SCENE_FAILURE_HIT_RECORD, 1, 0);
-    expected[SCENE_QUERY_CASE_STALE_INTERACTION] = failed(LUDUS_SCENE_FAILURE_HIT_RECORD, 1, 0);
+    expected[SCENE_QUERY_CASE_RECORD_FAILURE] = failed(LUDUS_SCENE_FAILURE_STORED_RECORD, {1, 0});
+    expected[SCENE_QUERY_CASE_STALE_EXCLUSION] = failed(LUDUS_SCENE_FAILURE_HIT_RECORD, {1, 0});
+    expected[SCENE_QUERY_CASE_UNKNOWN_EXCLUSION] = failed(LUDUS_SCENE_FAILURE_HIT_RECORD, {1, 0});
+    expected[SCENE_QUERY_CASE_STALE_INTERACTION] = failed(LUDUS_SCENE_FAILURE_HIT_RECORD, {1, 0});
     expected[SCENE_QUERY_CASE_ADAPTER] = closest(covered, 1);
     expected[SCENE_QUERY_CASE_ADAPTER].Flags = SCENE_QUERY_FLAG_ADAPTER_TRIANGLE | SCENE_QUERY_FLAG_ADAPTER_MATERIAL |
                                                SCENE_QUERY_FLAG_ADAPTER_EMISSION | SCENE_QUERY_FLAG_TRIANGLE_ACCESS;
-    expected[SCENE_QUERY_CASE_ADAPTER_UNKNOWN] = failed(LUDUS_SCENE_FAILURE_INTERFACE_VERSION, 1, 0);
+    expected[SCENE_QUERY_CASE_ADAPTER_UNKNOWN] = failed(LUDUS_SCENE_FAILURE_INTERFACE_VERSION, {1, 0});
     // A v1 query on a view that admits another representation could lose its instances: it fails before charging.
-    expected[SCENE_QUERY_CASE_V1_MIXED_CLOSEST] = failed(LUDUS_SCENE_FAILURE_INTERFACE_VERSION, 0, 0);
-    expected[SCENE_QUERY_CASE_V1_MIXED_VISIBILITY] = failed(LUDUS_SCENE_FAILURE_INTERFACE_VERSION, 0, 0);
-    expected[SCENE_QUERY_CASE_V2_UNKNOWN_VIEW] = failed(LUDUS_SCENE_FAILURE_INVALID_ARGUMENT, 0, 0);
+    expected[SCENE_QUERY_CASE_V1_MIXED_CLOSEST] = failed(LUDUS_SCENE_FAILURE_INTERFACE_VERSION, {0, 0});
+    expected[SCENE_QUERY_CASE_V1_MIXED_VISIBILITY] = failed(LUDUS_SCENE_FAILURE_INTERFACE_VERSION, {0, 0});
+    expected[SCENE_QUERY_CASE_V2_UNKNOWN_VIEW] = failed(LUDUS_SCENE_FAILURE_INVALID_ARGUMENT, {0, 0});
     expected[SCENE_QUERY_CASE_EMPTY_VIEW] = closest({}, 1);
     expected[SCENE_QUERY_CASE_V1_TIE] = closest({}, 1);
     expected[SCENE_QUERY_CASE_V1_TIE].Status = RESULT_SURFACE;

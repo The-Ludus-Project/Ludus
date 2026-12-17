@@ -85,11 +85,10 @@ bool IntersectTriangle(const internal::ReferenceTriangle& triangle,
 }
 bool IsCovered(const internal::ReferenceSceneData& scene,
                const internal::ReferenceTriangle& triangle,
-               float64 u,
-               float64 v) noexcept
+               const TriangleIntersection& intersection) noexcept
 {
-    const float32 u32 = static_cast<float32>(u);
-    const float32 v32 = static_cast<float32>(v);
+    const float32 u32 = static_cast<float32>(intersection.U);
+    const float32 v32 = static_cast<float32>(intersection.V);
     const math::Vector2 uv = triangle.Uvs[0] * (1 - u32 - v32) + triangle.Uvs[1] * u32 + triangle.Uvs[2] * v32;
     return internal::ReferenceOpacity(scene.Instances[triangle.Instance],
                                       uv,
@@ -143,7 +142,7 @@ TraceSceneQueryOracle(const internal::ReferenceSceneData& scene,
         if (IntersectTriangle(triangle, ray, closestWorld, intersection) == false ||
             (intersection.DistanceWorld == closestWorld &&
              IsSceneQueryTieBefore(scene, triangleIndex, result.Triangle) == false) ||
-            IsCovered(scene, triangle, intersection.U, intersection.V) == false)
+            IsCovered(scene, triangle, intersection) == false)
         {
             continue;
         }
