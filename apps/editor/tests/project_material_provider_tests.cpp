@@ -323,7 +323,7 @@ void ImportAndAssignProvider(WorldWorkspace& inoutWorld,
     choicesOrNull->setCurrentIndex(choice);
     const QPlainTextEdit* scopeOrNull = inoutWorld.findChild<QPlainTextEdit*>(QStringLiteral("worldProjectBrdfScope"));
     REQUIRE(scopeOrNull != nullptr);
-    CHECK(scopeOrNull->toPlainText().contains(QStringLiteral("Provider swatch")) == true);
+    CHECK(scopeOrNull->toPlainText().contains(QStringLiteral("project/oren-nayar")) == true);
     QPushButton* assignOrNull = inoutWorld.findChild<QPushButton*>(QStringLiteral("worldAssignProjectBrdf"));
     REQUIRE(assignOrNull != nullptr);
     REQUIRE(assignOrNull->isEnabled() == true);
@@ -1060,7 +1060,7 @@ TEST_CASE("Materials checks the selected board and retains a copyable response a
     CHECK(report.contains(QStringLiteral("boards.world.json")) == true);
     CHECK(report.contains(selected) == true);
     CHECK(report.contains(QStringLiteral("World imports · scene/")) == true);
-    CHECK(report.contains(QStringLiteral("Provider swatch · shared, inherited")) == true);
+    CHECK(report.contains(QStringLiteral("project/oren-nayar · shared, inherited")) == true);
     CHECK(report.contains(QStringLiteral("Project board · explicit assignment")) == true);
     CHECK(report.contains(QStringLiteral("project/oren-nayar")) == true);
     CHECK(report.contains(QStringLiteral("sigma 0.5 rad")) == true);
@@ -1079,7 +1079,7 @@ TEST_CASE("Materials checks the selected board and retains a copyable response a
     const auto readResponse = [](const RenderScene& presented, const QString& id) {
         const resources::SceneMaterial* materialOrNull = GetSceneObjectMaterialOrNull(presented, id);
         REQUIRE(materialOrNull != nullptr);
-        return CheckMaterialScattering(*materialOrNull);
+        return CheckMaterialScattering(*presented.Definition, *materialOrNull);
     };
     const QString baseline = readResponse(scene, control);
     CHECK(baseline.contains(QStringLiteral("Lambertian")) == true);
@@ -1126,9 +1126,9 @@ TEST_CASE("Materials checks the selected board and retains a copyable response a
         }
     }
     REQUIRE(format::IsMaterialProgramValid(program) == true);
-    CHECK(CheckMaterialScattering(inconsistent).contains(QStringLiteral("energy FAIL")) == true);
+    CHECK(CheckMaterialScattering(*saved.Definition, inconsistent).contains(QStringLiteral("energy FAIL")) == true);
     inconsistent.SurfaceTexture = 0;
-    CHECK(CheckMaterialScattering(inconsistent).contains(QStringLiteral("unavailable")) == true);
+    CHECK(CheckMaterialScattering(*saved.Definition, inconsistent).contains(QStringLiteral("unavailable")) == true);
     reopened.StopPreview();
 }
 

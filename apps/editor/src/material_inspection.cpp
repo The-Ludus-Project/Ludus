@@ -364,6 +364,32 @@ MaterialPropertyRow MakeColourRow(const QString& label, const foundation::math::
             detail};
 }
 
+/// Recognize small, uniform sRGB maps such as the importer's white stand-in without scanning large images.
+bool IsConstantColour(const resources::SceneTexture& source) noexcept
+{
+    const usize texelCount = static_cast<usize>(source.Width) * source.Height;
+    if (source.IsLinear == true || texelCount == 0 || texelCount > MAX_CONSTANT_TEXTURE_TEXELS ||
+        source.Pixels.GetSize() != texelCount * format::TEXEL_BYTES)
+    {
+        return false;
+    }
+    for (usize i = format::TEXEL_BYTES; i < source.Pixels.GetSize(); ++i)
+    {
+        if (source.Pixels[i] != source.Pixels[i % format::TEXEL_BYTES])
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// Read the RGB of a verified constant colour.
+bool IsWhite(const resources::SceneTexture& source) noexcept
+{
+    constexpr foundation::uint8 WHITE = std::numeric_limits<foundation::uint8>::max();
+    return source.Pixels[0] == WHITE && source.Pixels[1] == WHITE && source.Pixels[2] == WHITE;
+}
+
 /// What a texture is, readably: "1024 × 512 · sRGB", "Constant white" for an importer's one-texel stand-in, "None"
 /// for format::NO_TEXTURE or "Missing" for an index past the scene's textures. A cooked scene keeps no texture
 /// names, so its size and encoding (with the thumbnail beside them) say which texture it is; the scene's own texture
@@ -380,27 +406,12 @@ QString DescribeTexture(const resources::SceneDefinition& definition, uint32 tex
     }
     const resources::SceneTexture& source = definition.Textures[texture];
     const QString encoding = source.IsLinear == true ? QStringLiteral("linear") : QStringLiteral("sRGB");
-    // A tiny texture of one texel value is a constant, such as an importer's 4 × 4 white stand-in: name the constant.
-    constexpr usize BYTES_PER_TEXEL = 4;
-    const usize texelCount = static_cast<usize>(source.Width) * source.Height;
-    if (source.IsLinear == false && texelCount > 0 && texelCount <= MAX_CONSTANT_TEXTURE_TEXELS &&
-        source.Pixels.GetSize() == texelCount * BYTES_PER_TEXEL)
+    if (IsConstantColour(source) == true)
     {
-        bool isUniform = true;
-        for (usize i = BYTES_PER_TEXEL; i < source.Pixels.GetSize(); ++i)
-        {
-            isUniform = isUniform == true && source.Pixels[i] == source.Pixels[i % BYTES_PER_TEXEL];
-        }
-        if (isUniform == true)
-        {
-            const bool isWhite = source.Pixels[0] == std::numeric_limits<foundation::uint8>::max() &&
-                                 source.Pixels[1] == std::numeric_limits<foundation::uint8>::max() &&
-                                 source.Pixels[2] == std::numeric_limits<foundation::uint8>::max();
-            const bool isBlack = source.Pixels[0] == 0 && source.Pixels[1] == 0 && source.Pixels[2] == 0;
-            return isWhite == true   ? QStringLiteral("Constant white")
-                   : isBlack == true ? QStringLiteral("Constant black")
-                                     : QStringLiteral("Constant colour");
-        }
+        const bool isBlack = source.Pixels[0] == 0 && source.Pixels[1] == 0 && source.Pixels[2] == 0;
+        return IsWhite(source) == true ? QStringLiteral("Constant white")
+               : isBlack == true       ? QStringLiteral("Constant black")
+                                       : QStringLiteral("Constant colour");
     }
     return QStringLiteral("%1 × %2 · %3").arg(source.Width).arg(source.Height).arg(encoding);
 }
@@ -437,6 +448,14 @@ MakeTextureRow(const QString& label, const QString& role, const resources::Scene
             DescribeTextureDetail(role, definition, texture)};
 }
 } // namespace
+
+bool HasNeutralBaseTexture(const resources::SceneDefinition& definition,
+                           const resources::SceneMaterial& material) noexcept
+{
+    const resources::SceneTexture* baseOrNull = nullptr;
+    return TryGetTexture(definition, material.Texture, baseOrNull) == true &&
+           (baseOrNull == nullptr || (IsConstantColour(*baseOrNull) == true && IsWhite(*baseOrNull) == true));
+}
 
 bool AssessBaseColourRange(const resources::SceneDefinition& definition,
                            const resources::SceneMaterial& material,

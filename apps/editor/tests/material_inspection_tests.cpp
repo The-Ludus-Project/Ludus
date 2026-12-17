@@ -520,9 +520,17 @@ TEST_CASE("The sharpest white project BRDF stays within the scattering integral 
     {
         power = format::LUDUS_PROJECT_BRDF_MAX_POWER;
     }
-    const QString report = CheckMaterialScattering(white);
+    ludus::resources::SceneDefinition definition;
+    const QString report = CheckMaterialScattering(definition, white);
     INFO(report.toStdString());
     CHECK(report.startsWith(QStringLiteral("PASS")) == true);
     CHECK(report.count(QStringLiteral("uniform pass")) == 3);
     CHECK(report.count(QStringLiteral("reciprocity pass")) == 3);
+
+    white.Texture = AppendRangeTexture(definition, {255, 255}, {255, 255}, false);
+    CHECK(CheckMaterialScattering(definition, white) == report);
+    definition.Textures[white.Texture].Pixels[format::TEXEL_BYTES] = 0;
+    CHECK(CheckMaterialScattering(definition, white).contains(QStringLiteral("unavailable")) == true);
+    white.Texture = 1;
+    CHECK(CheckMaterialScattering(definition, white).contains(QStringLiteral("unavailable")) == true);
 }

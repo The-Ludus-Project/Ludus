@@ -96,8 +96,8 @@ const format::MaterialProgramInstruction* FindWriterOrNull(const format::Materia
 
 bool ReadControl(const resources::SceneMaterial& material, ReflectionControl& outControl) noexcept
 {
-    if (material.HasSourceMaterial == false || material.Texture != format::NO_TEXTURE ||
-        material.SurfaceTexture != format::NO_TEXTURE || material.IsAlphaMasked == true)
+    if (material.HasSourceMaterial == false || material.SurfaceTexture != format::NO_TEXTURE ||
+        material.IsAlphaMasked == true)
     {
         return false;
     }
@@ -346,12 +346,12 @@ QString ComputeResponseRevision(const renderer::ReferenceBsdf& surface)
 }
 } // namespace
 
-QString CheckMaterialScattering(const resources::SceneMaterial& material)
+QString CheckMaterialScattering(const resources::SceneDefinition& definition, const resources::SceneMaterial& material)
 {
     const format::MaterialModel model = material.Scattering.Model;
     QStringList lines{QStringLiteral("Authored model · %1").arg(DescribeMaterialModel(model))};
     ReflectionControl control;
-    if (ReadControl(material, control) == false)
+    if (HasNeutralBaseTexture(definition, material) == false || ReadControl(material, control) == false)
     {
         lines.append(QStringLiteral("Evaluation, sampling and PDF unavailable in this check. Choose an opaque, "
                                     "untextured Diffuse, project BRDF v1 or single Oren–Nayar lobe with positive "

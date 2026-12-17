@@ -7724,7 +7724,7 @@ TEST_CASE("World assigns a project BRDF and saves a slot roughness edit", "[edit
         const ludus::resources::SceneMaterial* materialOrNull =
             GetSceneObjectMaterialOrNull(GetLevel(view).GetPresentedScene(), recipient);
         REQUIRE(materialOrNull != nullptr);
-        const QString report = CheckMaterialScattering(*materialOrNull);
+        const QString report = CheckMaterialScattering(*GetLevel(view).GetPresentedScene().Definition, *materialOrNull);
         INFO(report.toStdString());
         CHECK(report.contains(QStringLiteral("PASS")) == true);
         return report;

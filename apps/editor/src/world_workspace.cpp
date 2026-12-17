@@ -1492,7 +1492,8 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
             QStringLiteral("\n\nAssignment and roughness edits affect this slot only.\n%1\n"
                            "World imports · %2")
                 .arg(DescribeMaterialConsumers(Document_, resource), sources.join(QStringLiteral(", ")));
-        mMaterialsPanel->ShowScatteringReport(identity + CheckMaterialScattering(*materialOrNull) + scope);
+        mMaterialsPanel->ShowScatteringReport(identity + CheckMaterialScattering(*scene.Definition, *materialOrNull) +
+                                              scope);
     });
     connect(mMaterialsPanel, &WorldMaterialsPanel::MaterialEditRequested, this, [this](const QString& id) {
         QString error;
