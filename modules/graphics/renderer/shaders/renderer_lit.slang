@@ -1537,10 +1537,19 @@ float4 ShadeMaterialTerms(in SurfaceSample surface,
         }
         float3 lightColor = color.rgb;
 #ifdef LUDUS_ATMOSPHERE_SURFACE
-        if (i + 1 == int(deferredView.AtmosphereSunWorld.w) && color.w == 0)
+        // The Atmosphere's Sun and Moon arrive from above the air through it and the cloud layer.
+        const bool isAtmosphereSun = i + 1 == int(deferredView.AtmosphereSunWorld.w);
+        const bool isAtmosphereMoon = i + 1 == int(deferredView.AtmosphereMoonWorld.w);
+        if ((isAtmosphereSun == true || isAtmosphereMoon == true) && color.w == 0)
         {
-            lightColor = EvaluateAtmosphereSun(input.PositionWorld);
-            lightDirectionWorld = deferredView.AtmosphereSunWorld.xyz;
+            lightDirectionWorld =
+                isAtmosphereSun == true ? deferredView.AtmosphereSunWorld.xyz : deferredView.AtmosphereMoonWorld.xyz;
+            lightColor =
+                EvaluateAtmosphereDirectLight(input.PositionWorld,
+                                              lightDirectionWorld,
+                                              isAtmosphereSun == true ? deferredView.AtmosphereIlluminance.rgb
+                                                                      : deferredView.AtmosphereLunarIlluminance.rgb,
+                                              isAtmosphereSun == false);
         }
 #endif
 #if defined(LUDUS_GRAPH_REALTIME)

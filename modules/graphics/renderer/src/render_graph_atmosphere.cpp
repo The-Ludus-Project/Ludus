@@ -420,6 +420,25 @@ bool TryPackCelestial(const CelestialBackgroundDescription& celestial, Atmospher
 }
 } // namespace
 
+bool TryResolveAtmosphereMoon(const AtmosphereDescription& atmosphere, math::Vector3& outMoonWorld) noexcept
+{
+    if (atmosphere.MoonSourceId == 0)
+    {
+        outMoonWorld = {};
+        return true;
+    }
+    const math::Vector3 illuminance = atmosphere.LunarIlluminance;
+    math::Vector3 moonWorld;
+    if (atmosphere.MoonSourceId == atmosphere.SunSourceId || math::IsFinite(illuminance) == false ||
+        illuminance.X < 0 || illuminance.Y < 0 || illuminance.Z < 0 ||
+        math::TryNormalize(atmosphere.Celestial.DirectionToMoonWorld, moonWorld) != math::MathStatus::Success)
+    {
+        return false;
+    }
+    outMoonWorld = moonWorld;
+    return true;
+}
+
 bool TryPackCloudLayer(const AtmosphereDescription& atmosphere,
                        const ViewDescription& camera,
                        CloudLayerUniform& outUniform) noexcept
@@ -431,8 +450,12 @@ bool TryPackCloudLayer(const AtmosphereDescription& atmosphere,
         return true;
     }
     math::Vector3 upWorld;
+    math::Vector3 sunWorld;
+    math::Vector3 moonWorld;
     if (IsCloudLayerValid(clouds) == false ||
-        math::TryNormalize(atmosphere.SurfaceUpWorld, upWorld) != math::MathStatus::Success)
+        math::TryNormalize(atmosphere.SurfaceUpWorld, upWorld) != math::MathStatus::Success ||
+        math::TryNormalize(atmosphere.DirectionToSunWorld, sunWorld) != math::MathStatus::Success ||
+        TryResolveAtmosphereMoon(atmosphere, moonWorld) == false)
     {
         return false;
     }
@@ -487,6 +510,15 @@ bool TryPackCloudLayer(const AtmosphereDescription& atmosphere,
                            validation.ConstantSkyRadiance.Y,
                            validation.ConstantSkyRadiance.Z,
                            validation.AtmosphereSkyStrength};
+    // The geometric horizon's zenith cosine at the camera (ComputeHorizonCosine): a light below it sends the view's
+    // neighbourhood no direct beam, so at night the Moon takes the map the Sun no longer needs.
+    const float64 radiusRatio = GROUND_RADIUS_METRES / (GROUND_RADIUS_METRES + altitudeMetres);
+    const float64 horizonCosine = -math::Sqrt(math::Max(1 - radiusRatio * radiusRatio, 0.0));
+    const bool shouldFollowMoon = atmosphere.MoonSourceId != 0 &&
+                                  static_cast<float64>(math::Dot(sunWorld, radialUpWorld)) < horizonCosine &&
+                                  static_cast<float64>(math::Dot(moonWorld, radialUpWorld)) >= horizonCosine;
+    const math::Vector3 shadowWorld = shouldFollowMoon == true ? moonWorld : sunWorld;
+    uniform.ShadowWorld = {shadowWorld.X, shadowWorld.Y, shadowWorld.Z, shouldFollowMoon == true ? 1.0F : 0.0F};
     if (math::IsFinite(uniform.Medium) == false || math::IsFinite(uniform.CameraLocal) == false ||
         math::IsFinite(uniform.TestRegions[0]) == false || math::IsFinite(uniform.TestRegions[1]) == false ||
         math::IsFinite(uniform.Weather) == false)

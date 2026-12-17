@@ -47,7 +47,7 @@
 #define LUDUS_CLOUD_LAYER_STEPS 32
 #define LUDUS_CLOUD_LAYER_AIR_STEPS 16
 // float4 rows of the packed layer in the sky and deferred uniforms (CloudLayerUniform).
-#define LUDUS_CLOUD_LAYER_UNIFORM_ROWS 12
+#define LUDUS_CLOUD_LAYER_UNIFORM_ROWS 13
 // Midpoint samples of procedural density along a ray toward the Sun. A receiver's shadow ray can cross
 // more of the layer than a ray from a scattering point, so it uses a larger step budget.
 #define LUDUS_CLOUD_LAYER_SUN_STEPS 3
@@ -61,7 +61,8 @@
 #define LUDUS_CLOUD_WEATHER_COVERAGE_EDGE 0.15
 #define LUDUS_CLOUD_WEATHER_TOP_ROUNDING 0.1
 // Cloud shadow map (renderer_cloud_layer.slang, ComputeCloudShadowMapTexel): texels per side and metres per texel of
-// the square, camera-centred map of the layer's transmittance toward the Sun from its base, the base tolerance in
+// the square, camera-centred map of the layer's transmittance from its base toward the light the layer's uniform
+// names (the Sun, or the Moon while the Sun is below the camera's horizon), the base tolerance in
 // metres within which a light ray counts as entering through the base, and how far below the base a texel's light
 // ray starts. The map occupies the rows of the transmittance table's texture after the table itself, from
 // LUDUS_CLOUD_SHADOW_MAP_ROW, so every pass that reads the table can read the map without another binding.

@@ -125,6 +125,8 @@ QJsonObject EncodeAtmosphere(const graphics::renderer::AtmosphereDescription& sk
             {"solarIlluminance"_L1, MakeVector(sky.SolarIlluminance)},
             {"solarRadiusRadians"_L1, sky.SolarAngularRadiusRadians},
             {"sunSourceId"_L1, QString::number(sky.SunSourceId)},
+            {"moonSourceId"_L1, QString::number(sky.MoonSourceId)},
+            {"lunarIlluminance"_L1, MakeVector(sky.LunarIlluminance)},
             {"lightScene"_L1, sky.ShouldLightScene},
             {"celestialEnabled"_L1, celestial.IsEnabled},
             {"starRadiance"_L1, celestial.StarRadiance},
@@ -286,7 +288,7 @@ bool EncodeDayNight(const RenderScene& scene, QJsonObject& inoutObserver, QStrin
         return false;
     }
     inoutObserver.insert("cycleLights"_L1, lights);
-    inoutObserver.insert("moonSourceId"_L1, QString::number(scene.AtmosphereMoonSourceId));
+    inoutObserver.insert("moonSourceId"_L1, QString::number(scene.Atmosphere.MoonSourceId));
     return true;
 }
 } // namespace

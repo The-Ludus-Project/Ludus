@@ -110,6 +110,13 @@ TEST_CASE("Player Earth directions agree with a Dubrovnik ephemeris across midni
         CHECK((scene.Lights[1].Intensity > 0) == (observation.MoonElevation > 0));
         CHECK(sky.SolarIlluminance.X > 0);
         CHECK(sky.Celestial.LunarAngularRadiusRadians > 0);
+        // The Moon lights surfaces from above the air, so its renderer illuminance is not the light's ground value.
+        CHECK(sky.MoonSourceId == 2);
+        CHECK(sky.LunarIlluminance.X > 0);
+        if (observation.MoonElevation > 0)
+        {
+            CHECK(sky.LunarIlluminance.X > scene.Lights[1].Color.X * scene.Lights[1].Intensity);
+        }
         gameplay::world::EarthNightSkySample background;
         REQUIRE(gameplay::world::TrySampleEarthNightSky(observation.UtcDays,
                                                         earth.LatitudeDegrees,

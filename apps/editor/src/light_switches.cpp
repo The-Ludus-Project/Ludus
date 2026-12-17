@@ -248,8 +248,8 @@ bool ApplyLightSwitches(const LightSwitchSet& switches, RenderScene& inoutScene,
         inoutScene.Atmosphere.SunSourceId != 0 &&
         normalized.IsDisabled({LightSourceKind::Light, inoutScene.Atmosphere.SunSourceId}) == true;
     inoutScene.IsAtmosphereMoonSwitchedOff =
-        inoutScene.AtmosphereMoonSourceId != 0 &&
-        normalized.IsDisabled({LightSourceKind::Light, inoutScene.AtmosphereMoonSourceId}) == true;
+        inoutScene.Atmosphere.MoonSourceId != 0 &&
+        normalized.IsDisabled({LightSourceKind::Light, inoutScene.Atmosphere.MoonSourceId}) == true;
     if (applied.isEmpty() == true)
     {
         inoutScene.Identity = unswitchedIdentity;

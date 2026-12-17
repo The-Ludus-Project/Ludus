@@ -477,11 +477,14 @@ TEST_CASE("Playable World freezes an applied glTF placement and admits only a co
     sunLight.insert(WORLD_RASTER_SHADOWS, false);
     sunComponents.insert("light"_L1, sunLight);
     REQUIRE(world.Edit(sun, sunComponents, sunEntity.value("name"_L1).toString(), error) == true);
+    QString moon;
+    REQUIRE(CreateWorldObject(world, entropy, QStringLiteral("Directional Light"), moon, error) == true);
     REQUIRE(CreateWorldObject(world, entropy, QStringLiteral("Atmosphere"), sky, error) == true);
     const QJsonObject skyEntity = world.Entity(sky);
     QJsonObject components = skyEntity.value("components"_L1).toObject();
     QJsonObject atmosphere = components.value("atmosphere"_L1).toObject();
     atmosphere.insert("sun"_L1, sun);
+    atmosphere.insert("moon"_L1, moon);
     // The cloud layer travels with the Atmosphere into the player.
     constexpr foundation::float64 CLOUD_BASE_METRES = 2500;
     atmosphere.insert("clouds"_L1, true);
@@ -515,6 +518,9 @@ TEST_CASE("Playable World freezes an applied glTF placement and admits only a co
     CHECK(material.EmissionTexture < accepted.Scene.Textures.GetSize());
     CHECK(accepted.Atmosphere.IsEnabled == true);
     CHECK(accepted.Atmosphere.SunSourceId == ComputeEntitySourceId(sun));
+    // The Moon's light travels too, so the player lights surfaces with it through the air and the cloud layer.
+    CHECK(accepted.Atmosphere.MoonSourceId == ComputeEntitySourceId(moon));
+    CHECK(accepted.Atmosphere.LunarIlluminance.X > 0);
     REQUIRE(accepted.RasterUnshadowedLightIds.GetSize() == 1);
     CHECK(accepted.RasterUnshadowedLightIds[0] == accepted.Atmosphere.SunSourceId);
     CHECK(accepted.Atmosphere.Clouds.IsEnabled == true);

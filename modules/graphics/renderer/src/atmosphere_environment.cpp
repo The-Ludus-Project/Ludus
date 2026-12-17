@@ -653,7 +653,7 @@ AtmosphereEnvironmentStatus ResolveAtmosphereEnvironment(const AtmosphereDescrip
                                                             1};
         }
     }
-    // Mirrors EvaluateAtmosphereSun at the observer, inside the shell.
+    // Mirrors EvaluateAtmosphereDirectLight for the Sun at the observer, inside the shell.
     math::Vector3 sunIlluminance{};
     if (solarZenithCosine >= ComputeHorizonCosine(heightKilometres))
     {
@@ -664,6 +664,49 @@ AtmosphereEnvironmentStatus ResolveAtmosphereEnvironment(const AtmosphereDescrip
                           static_cast<float32>(attenuated.Z)};
     }
     outSunIlluminance = sunIlluminance;
+    return AtmosphereEnvironmentStatus::Ready;
+}
+
+AtmosphereEnvironmentStatus ResolveAtmosphereMoonIlluminance(const AtmosphereDescription& atmosphere,
+                                                             math::Vector3 eyeWorld,
+                                                             math::Vector3& outMoonIlluminance) noexcept
+{
+    AtmosphereObserver observer;
+    const AtmosphereEnvironmentStatus placed = ResolveObserver(atmosphere, eyeWorld, observer);
+    if (placed != AtmosphereEnvironmentStatus::Ready)
+    {
+        return placed;
+    }
+    math::Vector3 moonWorld;
+    if (internal::TryResolveAtmosphereMoon(atmosphere, moonWorld) == false)
+    {
+        return AtmosphereEnvironmentStatus::InvalidDescription;
+    }
+    if (atmosphere.MoonSourceId == 0)
+    {
+        return AtmosphereEnvironmentStatus::NotLit;
+    }
+    // Mirrors EvaluateAtmosphereDirectLight for the Moon at the observer, inside the shell, without the cloud layer.
+    const float64 heightKilometres = observer.HeightKilometres;
+    const float64 lunarZenithCosine =
+        static_cast<float64>(math::Clamp(math::Dot(observer.UpWorld, moonWorld), -1.0F, 1.0F));
+    math::Vector3 moonIlluminance{};
+    if (lunarZenithCosine >= ComputeHorizonCosine(heightKilometres))
+    {
+        Table transmittance;
+        if (transmittance.TryAllocate(TRANSMITTANCE_WIDTH, TRANSMITTANCE_HEIGHT) == false)
+        {
+            return AtmosphereEnvironmentStatus::OutOfMemory;
+        }
+        BuildTransmittance(transmittance);
+        const math::Vector3d attenuated =
+            math::Hadamard(Widen(atmosphere.LunarIlluminance),
+                           SampleTransmittance(transmittance, heightKilometres, lunarZenithCosine));
+        moonIlluminance = {static_cast<float32>(attenuated.X),
+                           static_cast<float32>(attenuated.Y),
+                           static_cast<float32>(attenuated.Z)};
+    }
+    outMoonIlluminance = moonIlluminance;
     return AtmosphereEnvironmentStatus::Ready;
 }
 
@@ -723,7 +766,7 @@ AtmosphereEnvironmentStatus MeterAtmosphereIlluminance(const AtmosphereDescripti
     }
     const math::Vector3d solar = Widen(illuminance);
     math::Vector3d total = math::Hadamard(skyIlluminance, solar);
-    // Mirrors EvaluateAtmosphereSun: the transmitted Sun, projected onto the level plane.
+    // Mirrors EvaluateAtmosphereDirectLight: the transmitted Sun, projected onto the level plane.
     if (solarZenithCosine > 0 && solarZenithCosine >= ComputeHorizonCosine(heightKilometres))
     {
         total = total + math::Hadamard(solar, tables.SampleTransmittance(heightKilometres, solarZenithCosine)) *

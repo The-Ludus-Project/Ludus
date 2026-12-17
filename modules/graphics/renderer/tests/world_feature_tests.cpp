@@ -224,6 +224,32 @@ TEST_CASE("Ray kernels see the Atmosphere sky in place of the World environment 
     CHECK(substituted.Environment != inputs.Environment);
     CHECK(tables.GetAerialPerspectiveTable()[0].X == 1);
 
+    // The Atmosphere's Moon, a directional light of its own, also arrives with its transmitted illuminance.
+    renderer::AtmosphereDescription moonlit = atmosphere;
+    moonlit.MoonSourceId = lights[1].SourceId + 1;
+    moonlit.Celestial.DirectionToMoonWorld = {0, 1, 0};
+    constexpr float32 LUNAR_ILLUMINANCE = 0.25F;
+    moonlit.LunarIlluminance = {LUNAR_ILLUMINANCE, LUNAR_ILLUMINANCE, LUNAR_ILLUMINANCE};
+    StaticArray<renderer::DirectLight, 3> moonLights{};
+    moonLights[0] = lights[0];
+    moonLights[1] = lights[1];
+    moonLights[2].SourceId = moonlit.MoonSourceId;
+    moonLights[2].Kind = renderer::LightKind::Directional;
+    moonLights[2].Intensity = 1;
+    renderer::SceneShaderInputs moonInputs = inputs;
+    moonInputs.Lights = {moonLights.GetData(), moonLights.GetSize()};
+    CHECK(renderer::internal::AreRayAtmospheresEqual(atmosphere, moonlit) == false);
+    REQUIRE(tables.Resolve(moonlit, eyeWorld, true, false, moonInputs) == rhi::RasterStatus::Ready);
+    math::Vector3 moonIlluminance;
+    REQUIRE(renderer::ResolveAtmosphereMoonIlluminance(moonlit, eyeWorld, moonIlluminance) ==
+            renderer::AtmosphereEnvironmentStatus::Ready);
+    const renderer::DirectLight& moon = tables.GetInputs().Lights[2];
+    CHECK(moon.Intensity == math::Max(moonIlluminance.X, math::Max(moonIlluminance.Y, moonIlluminance.Z)));
+    CHECK(moon.Intensity < LUNAR_ILLUMINANCE);
+    CHECK(std::abs(moon.Color.Z * moon.Intensity - moonIlluminance.Z) < 1e-5F);
+    CHECK(tables.GetInputs().Lights[0].Intensity ==
+          math::Max(sunIlluminance.X, math::Max(sunIlluminance.Y, sunIlluminance.Z)));
+
     // A camera above the shell keeps the World environment and an undimmed Sun, as the raster does.
     const math::Vector3 orbitWorld{0, static_cast<float32>(renderer::GetAtmosphereTopAltitude() * 2), 0};
     REQUIRE(tables.Resolve(atmosphere, orbitWorld, true, true, inputs) == rhi::RasterStatus::Ready);

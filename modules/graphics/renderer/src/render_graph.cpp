@@ -1458,6 +1458,7 @@ struct RenderGraph::State final
                 operation,
                 {
                     .AtmosphereSunIndex = lighting.FindDirectionalLightIndex(camera.Atmosphere.SunSourceId),
+                    .AtmosphereMoonIndex = lighting.FindDirectionalLightIndex(camera.Atmosphere.MoonSourceId),
                     .LightingViewLightIndex = lighting.FindLightIndex(camera.LightingViewSourceId),
                     .NearTableWord = shadows.NearTableWord,
                     .DynamicProbes = probes.GetField(),

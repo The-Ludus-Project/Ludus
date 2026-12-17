@@ -21,10 +21,12 @@ AtmosphereLocalFrame GetAtmosphereLocalFrame(in float3 positionWorld)
     return frame;
 }
 
-// The cloud layer's transmittance from positionWorld toward the Sun, read from the view's cloud shadow map
+// The cloud layer's transmittance from positionWorld toward a distant body (unit lightWorld; the Moon when isMoon,
+// else the Sun). The body the view's cloud shadow map follows (CloudLayerParameters::ShadowWorld) reads the map
 // (SampleCloudShadowMap) in the transmittance table's texture, which the atmosphere's table passes draw from the same
-// layer before this resolve. The layer frame is anchored at the view's camera.
-float EvaluateAtmosphereSunCloudTransmittance(in float3 positionWorld)
+// layer before this resolve; the other takes the map's mean-cover estimate. The layer frame is anchored at the view's
+// camera.
+float EvaluateAtmosphereCloudTransmittance(in float3 positionWorld, in float3 lightWorld, bool isMoon)
 {
     CloudLayerParameters cloud = UnpackCloudLayer(deferredView.AtmosphereCloudLayer);
     if (cloud.AxisXWorld.w <= 0)
@@ -33,42 +35,41 @@ float EvaluateAtmosphereSunCloudTransmittance(in float3 positionWorld)
     }
     float3 positionLocal =
         cloud.CameraLocal.xyz + ToCloudLayerLocal(cloud, positionWorld - deferredView.AtmosphereCameraWorld.xyz);
-    float3 sunLocal = ToCloudLayerLocal(cloud, deferredView.AtmosphereSunWorld.xyz);
+    float3 lightLocal = ToCloudLayerLocal(cloud, lightWorld);
 #if defined(LUDUS_DEFERRED_SKIN) && LUDUS_DEFERRED_SKIN != 0
     // The skin resolve keeps the exact per-pixel light ray. Apple's GPU compiler service fails (its connection is
     // interrupted on every retry) building this largest resolve with the map lookup, though it builds the exact march.
-    return ComputeCloudLayerSunTransmittance(cloud, positionLocal, sunLocal);
+    return ComputeCloudLayerSunTransmittance(cloud, positionLocal, lightLocal);
 #else
-    return SampleCloudShadowMap(atmosphereTransmittanceTexture, cloud, positionLocal, sunLocal);
+    bool hasMap = (cloud.ShadowWorld.w > 0) == isMoon;
+    return SampleCloudShadowMap(atmosphereTransmittanceTexture, cloud, positionLocal, lightLocal, hasMap);
 #endif
 }
 
-// The matched direct Sun's illuminance at positionWorld: the Atmosphere's solar illuminance through the air
-// (transmittance table, zero below the horizon) and through the cloud layer. Geometric shadowing stays with the
-// light's shadow map, so each visibility term applies once to this one light.
-float3 EvaluateAtmosphereSun(in float3 positionWorld)
+// The matched direct light of the Atmosphere's Sun or Moon (isMoon) at positionWorld: its illuminance above the air
+// along unit lightWorld, through the air (transmittance table, zero below the horizon) and through the cloud layer.
+// Geometric shadowing stays with the light's shadow map, so each visibility term applies once to this one light.
+float3 EvaluateAtmosphereDirectLight(in float3 positionWorld, in float3 lightWorld, in float3 illuminance, bool isMoon)
 {
     AtmosphereLocalFrame frame = GetAtmosphereLocalFrame(positionWorld);
-    float3 sunWorld = deferredView.AtmosphereSunWorld.xyz;
-    float sunCosine = clamp(dot(frame.UpWorld, sunWorld), -1, 1);
-    if (frame.Height < 0 || sunCosine < ComputeHorizonCosine(frame.Height))
+    float lightCosine = clamp(dot(frame.UpWorld, lightWorld), -1, 1);
+    if (frame.Height < 0 || lightCosine < ComputeHorizonCosine(frame.Height))
     {
         return 0;
     }
     if (frame.Height > SHELL_HEIGHT)
     {
         float radius = GROUND_RADIUS + frame.Height;
-        float impactSquared = radius * radius * saturate(1 - sunCosine * sunCosine);
-        if (sunCosine >= 0 || impactSquared >= TOP_RADIUS * TOP_RADIUS)
+        float impactSquared = radius * radius * saturate(1 - lightCosine * lightCosine);
+        if (lightCosine >= 0 || impactSquared >= TOP_RADIUS * TOP_RADIUS)
         {
-            return deferredView.AtmosphereIlluminance.rgb * EvaluateAtmosphereSunCloudTransmittance(positionWorld);
+            return illuminance * EvaluateAtmosphereCloudTransmittance(positionWorld, lightWorld, isMoon);
         }
-        sunCosine = -sqrt(saturate(1 - impactSquared / (TOP_RADIUS * TOP_RADIUS)));
+        lightCosine = -sqrt(saturate(1 - impactSquared / (TOP_RADIUS * TOP_RADIUS)));
         frame.Height = SHELL_HEIGHT;
     }
-    return deferredView.AtmosphereIlluminance.rgb *
-           SampleTransmittance(atmosphereTransmittanceTexture, frame.Height, sunCosine) *
-           EvaluateAtmosphereSunCloudTransmittance(positionWorld);
+    return illuminance * SampleTransmittance(atmosphereTransmittanceTexture, frame.Height, lightCosine) *
+           EvaluateAtmosphereCloudTransmittance(positionWorld, lightWorld, isMoon);
 }
 
 // What every environment direction of a pixel shares: the cloud layer's environment terms and the solar

@@ -2534,6 +2534,219 @@ TEST_CASE("Cloud layer shadows the linked Sun by the transmittance of independen
     }
 }
 
+TEST_CASE("Cloud layer and air dim the Atmosphere's Moon on surfaces as they dim the Sun",
+          "[render-graph][atmosphere][cloud-layer][cloud-shadow][gpu]")
+{
+    GraphGpuFixture fixture;
+    const core::UniquePtr<renderer::RenderGraphPackage> package =
+        LoadPackage({LUDUS_RG3_CLUSTERED_DEFAULT_DIRECTORY, "rg2_clustered_Default.lurgrt"});
+    const renderer::RenderGraphPrograms programs =
+        package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+    REQUIRE(PollAtmosphereGraph(
+                fixture,
+                fixture.Graph.Initialize(fixture.Device, package->GetPlan(), programs, nullptr, WIDTH, HEIGHT)) ==
+            rhi::RasterStatus::Ready);
+    // The Sun case's grey receiver facing +Z below the layer, seen horizontally from 20 m.
+    constexpr float32 TRIANGLE_HALF_SIZE_METRES = 50;
+    fixture.Positions = {{{-TRIANGLE_HALF_SIZE_METRES, -TRIANGLE_HALF_SIZE_METRES, 0},
+                          {TRIANGLE_HALF_SIZE_METRES, -TRIANGLE_HALF_SIZE_METRES, 0},
+                          {0, TRIANGLE_HALF_SIZE_METRES, 0}}};
+    const StaticArray<math::Vector3, VERTEX_COUNT> normals{{{0, 0, 1}, {0, 0, 1}, {0, 0, 1}}};
+    fixture.Meshes[0].Geometry.Normals = normals.GetData();
+    const uint32 materialIndex = 0;
+    fixture.Meshes[0].MaterialBindings = {&materialIndex, 1};
+    renderer::SceneShaderMaterial material;
+    material.BaseColor = {0.5F, 0.5F, 0.5F};
+    material.Emission = {};
+    material.ShouldRegisterRasterMeshLight = false;
+    // The Atmosphere's Moon lights red from above the air; an unlinked green light from the same direction is the
+    // control that the cloud must leave alone. The Sun has no light in the scene.
+    constexpr float32 LUNAR_ILLUMINANCE = 6;
+    constexpr usize LIGHT_COUNT = 2;
+    StaticArray<renderer::DirectLight, LIGHT_COUNT> lights{};
+    lights[0].SourceId = 1;
+    lights[0].Color = {1, 0, 0};
+    lights[0].Intensity = LUNAR_ILLUMINANCE;
+    lights[1].SourceId = 2;
+    lights[1].Color = {0, 1, 0};
+    lights[1].Intensity = 1;
+    renderer::SceneShaderInputs inputs;
+    inputs.Materials = {&material, 1};
+    inputs.Lights = {lights.GetData(), lights.GetSize()};
+    renderer::ViewDescription& camera = fixture.Cameras[0];
+    camera.Atmosphere.IsEnabled = true;
+    camera.Atmosphere.ShouldLightScene = true;
+    camera.Atmosphere.SolarIlluminance = {LUNAR_ILLUMINANCE, 0, 0};
+    camera.Atmosphere.SunSourceId = 3;
+    camera.Atmosphere.LunarIlluminance = {LUNAR_ILLUMINANCE, 0, 0};
+    uint64 revision = 0;
+    uint64 contentRevision = 1;
+    const auto draw = [&]() {
+        renderer::RenderGraphReport report;
+        REQUIRE(PollAtmosphereGraph(fixture,
+                                    fixture.Graph.Update({fixture.Meshes.GetData(), fixture.Meshes.GetSize()},
+                                                         {fixture.Items.GetData(), fixture.Items.GetSize()},
+                                                         {&camera, 1},
+                                                         ++revision,
+                                                         renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                                         report,
+                                                         &inputs,
+                                                         contentRevision)) == rhi::RasterStatus::Ready);
+        ReadAtmosphereFrame(fixture);
+        Array<uint8> pixels;
+        REQUIRE(pixels.TryAddRange({fixture.Pixels.GetData(), fixture.Pixels.GetSize()}) == true);
+        return pixels;
+    };
+    constexpr float32 RECEIVER_HEIGHT_METRES = 2;
+    constexpr float32 VIEW_DISTANCE_METRES = 20;
+    constexpr float32 MOON_SINE = 0.5F;
+    const float32 moonCosine = std::sqrt(1 - MOON_SINE * MOON_SINE);
+    const math::Vector3 moonWorld{0, MOON_SINE, moonCosine};
+    const math::Vector3d receiverWorld{0, static_cast<float64>(RECEIVER_HEIGHT_METRES), 0};
+    const math::Vector3d wideMoonWorld{0, static_cast<float64>(MOON_SINE), static_cast<float64>(moonCosine)};
+    lights[0].Direction = -moonWorld;
+    lights[1].Direction = -moonWorld;
+    camera.Atmosphere.Celestial.DirectionToMoonWorld = moonWorld;
+    fixture.Items[0].MeshToWorld.Translation = {0, RECEIVER_HEIGHT_METRES, 0};
+    camera.CameraPosition = {0, RECEIVER_HEIGHT_METRES, VIEW_DISTANCE_METRES};
+    SetCloudCamera(camera, {0, 0, -1}, {0, 1, 0});
+    const usize pixel = GetPixel(WIDTH / 2, HEIGHT / 2);
+    constexpr usize RED = 0;
+    constexpr usize GREEN = 1;
+    // The frames without the Moon's direct light (sky only) and with the linked Moon under a layer.
+    const auto drawAmbient = [&]() {
+        camera.Atmosphere.MoonSourceId = 0;
+        lights[0].Intensity = 0;
+        ++contentRevision;
+        Array<uint8> ambient = draw();
+        lights[0].Intensity = LUNAR_ILLUMINANCE;
+        camera.Atmosphere.MoonSourceId = lights[0].SourceId;
+        ++contentRevision;
+        return ambient;
+    };
+    // Place the Sun and return the clear sky's frames: sky only and with the linked Moon.
+    struct MoonSetup final
+    {
+        Array<uint8> Ambient;
+        Array<uint8> Clear;
+    };
+    const auto setUp = [&](math::Vector3 sunWorld) {
+        camera.Atmosphere.DirectionToSunWorld = sunWorld;
+        camera.Atmosphere.Clouds = {};
+        MoonSetup setup;
+        setup.Ambient = drawAmbient();
+        setup.Clear = draw();
+        constexpr int32 SMALLEST_DIRECT_CODES = 50;
+        REQUIRE(setup.Clear[pixel + RED] > setup.Ambient[pixel + RED] + SMALLEST_DIRECT_CODES);
+        REQUIRE(setup.Clear[pixel + RED] < 250);
+        return setup;
+    };
+    // The receiver's red radiance is ambient + direct * T, as in the Sun case.
+    const auto checkShadow = [&](const MoonSetup& setup,
+                                 const Array<uint8>& shadowed,
+                                 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the value, then its tolerance.
+                                 float64 expectedTransmittance,
+                                 float64 relativeTolerance) {
+        const float64 ambient = drawAmbient()[pixel + RED];
+        const float64 direct =
+            static_cast<float64>(setup.Clear[pixel + RED]) - static_cast<float64>(setup.Ambient[pixel + RED]);
+        const float64 expected = ambient + direct * expectedTransmittance;
+        const float64 actual = shadowed[pixel + RED];
+        CAPTURE(ambient, direct, expectedTransmittance, expected, actual);
+        constexpr float64 READBACK_CODES = 2;
+        CHECK(math::Abs(actual - expected) <= READBACK_CODES + relativeTolerance * direct);
+        CHECK(shadowed[pixel + GREEN] == setup.Clear[pixel + GREEN]);
+    };
+    constexpr float64 EXACT_TOLERANCE = 0.01;
+    // Thirty degrees below the horizon the Sun lights neither the receiver nor the sky noticeably.
+    const math::Vector3 nightSunWorld{0, -MOON_SINE, moonCosine};
+
+    SECTION("a full deck at night leaves exp(-tau / mu) of the moonlight")
+    {
+        const MoonSetup night = setUp(nightSunWorld);
+        // The air dims the linked Moon as it dims the Sun: the unlinked light arrives with its own, larger value.
+        camera.Atmosphere.MoonSourceId = 0;
+        ++contentRevision;
+        const Array<uint8> unlinked = draw();
+        CHECK(unlinked[pixel + RED] > night.Clear[pixel + RED]);
+        camera.Atmosphere.MoonSourceId = lights[0].SourceId;
+        ++contentRevision;
+        // A 1 km light path at 1 / km: tau = 0.5 through the deck's thickness, over mu = 0.5.
+        const renderer::CloudLayerDescription clouds = MakeCloudLayer(0.001F);
+        camera.Atmosphere.Clouds = clouds;
+        const Array<uint8> overcast = draw();
+        const float64 transmittance =
+            std::exp(-static_cast<float64>(clouds.ExtinctionPerMetre) * static_cast<float64>(CLOUD_THICKNESS_METRES) /
+                     static_cast<float64>(MOON_SINE));
+        CHECK(math::Abs(ComputeCloudShadowReference(clouds, receiverWorld, wideMoonWorld) - transmittance) < 1e-12);
+        checkShadow(night, overcast, transmittance, EXACT_TOLERANCE);
+        // Without its Moon the deck leaves the unlinked light whole, as it leaves the green control light.
+        camera.Atmosphere.MoonSourceId = 0;
+        ++contentRevision;
+        CHECK(draw()[pixel + RED] > unlinked[pixel + RED] - 2);
+    }
+
+    SECTION("a weather deck's moonlit shadow at night follows the cloud shadow map")
+    {
+        // At night the cloud shadow map follows the Moon, so a broken deck's shadow matches each light ray, not the
+        // mean cover.
+        const MoonSetup night = setUp(nightSunWorld);
+        constexpr float32 FEATURE_METRES = 3000;
+        constexpr float32 COVERAGE = 0.5F;
+        renderer::CloudLayerDescription clouds = MakeCloudLayer(0.002F);
+        clouds.Weather =
+        {
+            .IsEnabled = true,
+            .Coverage = COVERAGE,
+            .Type = 0,
+            .FeatureSizeMetres = FEATURE_METRES,
+            .DisplacementXMetres = 0,
+            .DisplacementZMetres = 0,
+        };
+        constexpr float64 SEARCH_STEP_METRES = 0.173 * static_cast<float64>(FEATURE_METRES);
+        constexpr usize SEARCH_LIMIT = 4096;
+        constexpr float64 DISTINCT_TRANSMITTANCE = 0.15;
+        float64 firstTransmittance = -1;
+        float64 firstDisplacement = 0;
+        float64 secondTransmittance = -1;
+        float64 secondDisplacement = 0;
+        for (usize i = 0; i < SEARCH_LIMIT && secondTransmittance < 0; ++i)
+        {
+            clouds.Weather.DisplacementXMetres = static_cast<float64>(i) * SEARCH_STEP_METRES;
+            const float64 transmittance = ComputeCloudWeatherShadowReference(clouds, receiverWorld, wideMoonWorld);
+            if (firstTransmittance < 0 && transmittance > 0.25 && transmittance < 0.75)
+            {
+                firstTransmittance = transmittance;
+                firstDisplacement = clouds.Weather.DisplacementXMetres;
+            }
+            else if (firstTransmittance >= 0 && math::Abs(transmittance - firstTransmittance) > DISTINCT_TRANSMITTANCE)
+            {
+                secondTransmittance = transmittance;
+                secondDisplacement = clouds.Weather.DisplacementXMetres;
+            }
+        }
+        REQUIRE(secondTransmittance >= 0);
+        constexpr float64 WEATHER_TOLERANCE = 0.005;
+        clouds.Weather.DisplacementXMetres = firstDisplacement;
+        camera.Atmosphere.Clouds = clouds;
+        checkShadow(night, draw(), firstTransmittance, WEATHER_TOLERANCE);
+        clouds.Weather.DisplacementXMetres = secondDisplacement;
+        camera.Atmosphere.Clouds = clouds;
+        checkShadow(night, draw(), secondTransmittance, WEATHER_TOLERANCE);
+    }
+
+    SECTION("a daytime Moon takes the map's mean-cover estimate, exact under a homogeneous deck")
+    {
+        // The Sun, up on the other side, keeps the map; the Moon's ray still crosses the full deck.
+        const MoonSetup day = setUp({0, MOON_SINE, -moonCosine});
+        const renderer::CloudLayerDescription clouds = MakeCloudLayer(0.001F);
+        camera.Atmosphere.Clouds = clouds;
+        const float64 transmittance = ComputeCloudShadowReference(clouds, receiverWorld, wideMoonWorld);
+        REQUIRE(transmittance < 0.5);
+        checkShadow(day, draw(), transmittance, EXACT_TOLERANCE);
+    }
+}
+
 TEST_CASE("Cloud shadow cost on a sunlit ground that fills a 1080p view",
           "[render-graph][atmosphere][cloud-shadow][gpu][benchmark]")
 {
