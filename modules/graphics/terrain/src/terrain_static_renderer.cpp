@@ -213,6 +213,29 @@ HasInput(const rhi::RasterShaderDescription& vertex, uint32 location, rhi::Raste
     return true;
 }
 
+// Thanks to Stephane Etienne, Large Scale Terrain Rendering in Call of Duty, SIGGRAPH 2023, slide 56
+// (https://advances.realtimerendering.com/s2023/index.html). His index and colour samples stay paired.
+// Here every nonzero weight must refer to a material in this patch, never the white fallback.
+[[nodiscard]] bool HasUnusedChannelWeight(BorrowedView<const content_terrain::TerrainMaterialWeights> weights,
+                                          usize activeChannels) noexcept
+{
+    if (activeChannels == CHANNELS)
+    {
+        return false;
+    }
+    for (const content_terrain::TerrainMaterialWeights& sample : weights)
+    {
+        for (usize channel = activeChannels; channel < CHANNELS; ++channel)
+        {
+            if (sample.Channels[channel] != 0)
+            {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 [[nodiscard]] uint32 FindMaterial(BorrowedView<const TerrainMaterialTexture> materials, uint16 materialId) noexcept
 {
     for (usize index = 0; index < materials.GetSize(); ++index)
@@ -739,6 +762,10 @@ TerrainRenderStatus TerrainStaticRenderer::TryLoadRevision(rhi::DeviceHandle dev
                 {
                     weights = {input.SampleWeights.GetDataOrNull() + revisionPatch * grid.VerticesPerPatch,
                                grid.VerticesPerPatch};
+                    if (HasUnusedChannelWeight(weights, input.Palettes[revisionPatch].Count) == true)
+                    {
+                        return fail(TerrainRenderStatus::PaletteMismatch);
+                    }
                 }
                 const TerrainRenderStatus prepared = TryPrepareTerrainPatchVertices(
                     layout,
