@@ -4177,6 +4177,72 @@ TEST_CASE("LUSL scene-interface callbacks report the same query outcomes as thei
     CHECK(secondaryHits > 0);
 }
 
+TEST_CASE("Query providers bound at build time report the same outcomes as the traversals they wrap",
+          "[render-graph][gpu][ray-traversal]")
+{
+    // rg2_query_providers binds two TriangleQueries providers to one SceneTraversal query slot. The
+    // offline build lowers each choice into a generated LUSL entry, which the pass runs as its Custom
+    // traversal. Each provider calls one engine traversal, so its encoded hits and visibility must
+    // equal that traversal's package over the same rays.
+    PackageLocation provider{LUDUS_RG3_QUERY_PROVIDERS_PROVIDERDEFAULT_DIRECTORY,
+                             "rg2_query_providers_providerdefault.lurgrt"};
+    PackageLocation control{LUDUS_RG3_QUERY_PROVIDERS_TRIANGLELOOP_DIRECTORY,
+                            "rg2_query_providers_triangleloop.lurgrt"};
+    format::RayTraversal controlTraversal = format::RayTraversal::TriangleLoop;
+    SECTION("slot default: the triangle loop provider") {}
+    SECTION("explicit choice: the BVH provider")
+    {
+        provider = {LUDUS_RG3_QUERY_PROVIDERS_PROVIDERBVH_DIRECTORY, "rg2_query_providers_providerbvh.lurgrt"};
+        control = {LUDUS_RG3_QUERY_PROVIDERS_COMPUTEBVH_DIRECTORY, "rg2_query_providers_computebvh.lurgrt"};
+        controlTraversal = format::RayTraversal::ComputeBvh;
+    }
+    GraphGpuFixture fixture(false, false);
+    const core::UniquePtr<renderer::RenderGraphPackage> providerPackage = LoadPackage(provider);
+    const core::UniquePtr<renderer::RenderGraphPackage> controlPackage = LoadPackage(control);
+    REQUIRE(providerPackage->GetPlan().Passes[0].Traversal == format::RayTraversal::Custom);
+    REQUIRE(controlPackage->GetPlan().Passes[0].Traversal == controlTraversal);
+    CHECK(renderer::RequiresHardwareRayTracing(providerPackage->GetPlan()) == false);
+
+    const CornellBox room;
+    const StaticArray<renderer::RenderGraphItem, TRAVERSAL_ITEM_COUNT> items = MakeTraversalItems(room);
+    renderer::RenderGraph controlGraph;
+    const uint32 providerOutput =
+        PrepareRoomGraph(fixture.Graph, fixture, *providerPackage, room, items, TRAVERSAL_ITEM_COUNT);
+    const uint32 controlOutput =
+        PrepareRoomGraph(controlGraph, fixture, *controlPackage, room, items, TRAVERSAL_ITEM_COUNT);
+    Array<uint8> providerPixels;
+    Array<uint8> controlPixels;
+    RenderExport(fixture.Graph, fixture, providerOutput, {}, providerPixels);
+    RenderExport(controlGraph, fixture, controlOutput, {}, controlPixels);
+    REQUIRE(providerPixels.GetSize() == controlPixels.GetSize());
+    // Custom traversal validation shows a rejected provider hit as magenta.
+    REQUIRE(CountFailurePixels(providerPixels) == 0);
+    REQUIRE(CountFailurePixels(controlPixels) == 0);
+    constexpr uint8 VISIBLE_LEVEL = 255;
+    constexpr uint8 OCCLUDED_LEVEL = 128;
+    usize primaryHits = 0;
+    usize secondaryHits = 0;
+    usize visible = 0;
+    usize occluded = 0;
+    for (usize address = 0; address + 3 < providerPixels.GetSize(); address += 4)
+    {
+        primaryHits += providerPixels[address] != 0 ? 1 : 0;
+        secondaryHits += providerPixels[address + 1] != 0 ? 1 : 0;
+        visible += providerPixels[address] != 0 && providerPixels[address + 2] == VISIBLE_LEVEL ? 1 : 0;
+        occluded += providerPixels[address] != 0 && providerPixels[address + 2] == OCCLUDED_LEVEL ? 1 : 0;
+    }
+    const usize differences = CountDifferentPixels(providerPixels, controlPixels, 0);
+    INFO("primary hits=" << primaryHits << ", secondary hits=" << secondaryHits << ", visible=" << visible
+                         << ", occluded=" << occluded << ", different pixels=" << differences);
+    // Both closest and opaque queries run: surface hits, secondary hits and both visibility outcomes.
+    CHECK(primaryHits > providerPixels.GetSize() / 8);
+    CHECK(secondaryHits > 0);
+    CHECK(visible > 0);
+    CHECK(occluded > 0);
+    // A provider calls the same engine query as its control, so every encoded outcome is identical.
+    CHECK(differences == 0);
+}
+
 #if defined(LUDUS_RG3_TRAVERSAL_PARITY_LUSL_NATIVE_DIRECTORY)
 TEST_CASE("LUSL keeps a native Metal ray-query helper out of line", "[render-graph][gpu][ray-traversal]")
 {

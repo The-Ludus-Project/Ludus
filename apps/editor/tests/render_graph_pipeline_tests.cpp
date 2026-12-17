@@ -2997,6 +2997,64 @@ TEST_CASE("logical ray nodes select execution independently in the canvas editor
     CHECK(applied.value(QStringLiteral("invocation")).toObject().contains(QStringLiteral("traversal_source")) == false);
 }
 
+TEST_CASE("compute ray nodes bind a query slot provider in the canvas editor",
+          "[editor][render-graph][pipeline][ray-invocation]")
+{
+    QJsonObject node = MakePipelineNode(QStringLiteral("RayTracingPipeline"), QStringLiteral("trace"));
+    node.insert(QStringLiteral("invocation"),
+                QJsonObject{{QStringLiteral("type"), QStringLiteral("Compute")},
+                            {QStringLiteral("traversal"), QStringLiteral("Provider")},
+                            {QStringLiteral("query_slot"), QStringLiteral("SceneTriangles")},
+                            {QStringLiteral("query_provider"), QStringLiteral("Loop")}});
+    RenderGraphPipelineEditor editor(node);
+    editor.ShowParts();
+    QComboBox* execution = editor.findChild<QComboBox*>(QStringLiteral("renderGraphRayInvocationType"));
+    QComboBox* traversal = editor.findChild<QComboBox*>(QStringLiteral("renderGraphTraversal"));
+    QLineEdit* slot = editor.findChild<QLineEdit*>(QStringLiteral("renderGraphQuerySlot"));
+    QLineEdit* provider = editor.findChild<QLineEdit*>(QStringLiteral("renderGraphQueryProvider"));
+    REQUIRE(execution != nullptr);
+    REQUIRE(traversal != nullptr);
+    REQUIRE(slot != nullptr);
+    REQUIRE(provider != nullptr);
+    // An authored binding loads into enabled fields.
+    CHECK(traversal->currentData() == QStringLiteral("Provider"));
+    CHECK(slot->text() == QStringLiteral("SceneTriangles"));
+    CHECK(provider->text() == QStringLiteral("Loop"));
+    CHECK(slot->isEnabled() == true);
+    CHECK(provider->isEnabled() == true);
+    QJsonObject applied;
+    QObject::connect(&editor, &RenderGraphPipelineEditor::Edited, &editor, [&applied](const QJsonObject& candidate) {
+        applied = candidate;
+    });
+    const auto getInvocation = [&applied]() { return applied.value(QStringLiteral("invocation")).toObject(); };
+    provider->setText(QStringLiteral("Bvh"));
+    Q_EMIT provider->editingFinished();
+    CHECK(getInvocation().value(QStringLiteral("query_provider")) == QStringLiteral("Bvh"));
+    CHECK(getInvocation().value(QStringLiteral("query_slot")) == QStringLiteral("SceneTriangles"));
+    // An empty provider leaves the choice to the slot default.
+    provider->clear();
+    Q_EMIT provider->editingFinished();
+    CHECK(getInvocation().contains(QStringLiteral("query_provider")) == false);
+    CHECK(getInvocation().value(QStringLiteral("traversal")) == QStringLiteral("Provider"));
+    // Another strategy drops the binding fields and disables them.
+    traversal->setCurrentIndex(traversal->findData(QStringLiteral("ComputeBvh")));
+    CHECK(getInvocation().value(QStringLiteral("traversal")) == QStringLiteral("ComputeBvh"));
+    CHECK(getInvocation().contains(QStringLiteral("query_slot")) == false);
+    CHECK(slot->isEnabled() == false);
+    CHECK(provider->isEnabled() == false);
+    // Selecting the provider strategy again restores the slot typed in the field.
+    provider->setText(QStringLiteral("Loop"));
+    traversal->setCurrentIndex(traversal->findData(QStringLiteral("Provider")));
+    CHECK(getInvocation().value(QStringLiteral("query_slot")) == QStringLiteral("SceneTriangles"));
+    CHECK(getInvocation().value(QStringLiteral("query_provider")) == QStringLiteral("Loop"));
+    // Hardware RT owns its traversal, so the binding fields leave with it.
+    execution->setCurrentIndex(execution->findData(QStringLiteral("RayTracing")));
+    CHECK(getInvocation().contains(QStringLiteral("traversal")) == false);
+    CHECK(getInvocation().contains(QStringLiteral("query_slot")) == false);
+    CHECK(getInvocation().contains(QStringLiteral("query_provider")) == false);
+    CHECK(slot->isEnabled() == false);
+}
+
 TEST_CASE("scene compute callback programs use scene stubs and survive document save and undo",
           "[editor][render-graph][pipeline][scene-compute]")
 {

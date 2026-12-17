@@ -1195,13 +1195,14 @@ void RenderGraphPipelineEditor::addProperties(QFormLayout& outForm, const QStrin
         traversal->addItem(QStringLiteral("Compute BVH"), QStringLiteral("ComputeBvh"));
         traversal->addItem(QStringLiteral("Native ray query"), QStringLiteral("NativeQuery"));
         traversal->addItem(QStringLiteral("Custom traversal"), QStringLiteral("Custom"));
+        traversal->addItem(QStringLiteral("Query provider"), QStringLiteral("Provider"));
         const QString selection = mNode.value(name).toObject().value(QStringLiteral("traversal")).toString();
         traversal->setCurrentIndex(traversal->findData(selection));
         traversal->setToolTip(QStringLiteral(
             "Compute invocation uses native hardware BVH queries, the engine triangle loop, the renderer's BVH in "
-            "ordinary compute (Compute BVH, for larger scenes without ray hardware), or your traversal source. "
-            "Automatic on an explicit Compute invocation uses the triangle loop. Legacy graphs retain their prior "
-            "default. Hardware RT invocation owns its traversal."));
+            "ordinary compute (Compute BVH, for larger scenes without ray hardware), your traversal source, or a "
+            "provider of a query slot in the build manifest. Automatic on an explicit Compute invocation uses the "
+            "triangle loop. Legacy graphs retain their prior default. Hardware RT invocation owns its traversal."));
         QLineEdit* source = new QLineEdit(invocation.value(QStringLiteral("traversal_source")).toString(), this);
         source->setObjectName(QStringLiteral("renderGraphTraversalSource"));
         source->setProperty("renderGraphField", QStringLiteral("invocation.traversal_source"));
@@ -1209,53 +1210,90 @@ void RenderGraphPipelineEditor::addProperties(QFormLayout& outForm, const QStrin
         source->setToolTip(QStringLiteral("Defines Hit TraceWorld(float3 originWorld, float3 directionWorld, "
                                           "float nearDistanceWorld, float farDistanceWorld, bool isVisibility). "
                                           "The same source handles closest and visibility queries."));
+        QLineEdit* slot = new QLineEdit(invocation.value(QStringLiteral("query_slot")).toString(), this);
+        slot->setObjectName(QStringLiteral("renderGraphQuerySlot"));
+        slot->setProperty("renderGraphField", QStringLiteral("invocation.query_slot"));
+        slot->setPlaceholderText(QStringLiteral("Query slot ID from the build manifest"));
+        slot->setToolTip(QStringLiteral("A SceneTraversal slot in the build manifest's query_slots. The build binds "
+                                        "one of its providers and generates the LUSL entry for this pass."));
+        QLineEdit* provider = new QLineEdit(invocation.value(QStringLiteral("query_provider")).toString(), this);
+        provider->setObjectName(QStringLiteral("renderGraphQueryProvider"));
+        provider->setProperty("renderGraphField", QStringLiteral("invocation.query_provider"));
+        provider->setPlaceholderText(QStringLiteral("Slot default"));
+        provider->setToolTip(QStringLiteral("A provider ID of the slot. Leave empty for the slot's default, or its "
+                                            "only provider. Expose this field as a public option to choose per use."));
         traversal->setEnabled(execution->currentData().toString() == QStringLiteral("Compute"));
         source->setEnabled(traversal->isEnabled() == true && selection == QStringLiteral("Custom"));
-        connect(execution, &QComboBox::currentIndexChanged, this, [this, execution, traversal, source]() {
-            QJsonObject candidate = mNode.value(QStringLiteral("invocation")).toObject();
-            const bool isCompute = execution->currentData().toString() == QStringLiteral("Compute");
-            candidate.insert(QStringLiteral("type"), execution->currentData().toString());
-            if (isCompute == false)
-            {
-                candidate.remove(QStringLiteral("traversal"));
-                candidate.remove(QStringLiteral("traversal_source"));
-            }
-            else
-            {
-                candidate.insert(QStringLiteral("traversal"), QStringLiteral("TriangleLoop"));
-            }
-            const QSignalBlocker blocker(traversal);
-            traversal->setCurrentIndex(
-                traversal->findData(isCompute == true ? QStringLiteral("TriangleLoop") : QString()));
-            traversal->setEnabled(isCompute);
-            source->setEnabled(false);
-            mNode.insert(QStringLiteral("invocation"), candidate);
-            publishEdit();
-        });
-        connect(traversal, &QComboBox::currentIndexChanged, this, [this, traversal, source](int32 index) {
-            QJsonObject invocation = mNode.value(QStringLiteral("invocation")).toObject();
-            const QString strategy = traversal->itemData(index).toString();
-            if (strategy.isEmpty() == true)
-            {
-                invocation.remove(QStringLiteral("traversal"));
-            }
-            else
-            {
-                invocation.insert(QStringLiteral("traversal"), strategy);
-            }
-            const bool isCustom = strategy == QStringLiteral("Custom");
-            source->setEnabled(isCustom);
-            if (isCustom == true)
-            {
-                invocation.insert(QStringLiteral("traversal_source"), source->text().trimmed());
-            }
-            else
-            {
-                invocation.remove(QStringLiteral("traversal_source"));
-            }
-            mNode.insert(QStringLiteral("invocation"), invocation);
-            publishEdit();
-        });
+        slot->setEnabled(traversal->isEnabled() == true && selection == QStringLiteral("Provider"));
+        provider->setEnabled(slot->isEnabled());
+        connect(execution,
+                &QComboBox::currentIndexChanged,
+                this,
+                [this, execution, traversal, source, slot, provider]() {
+                    QJsonObject candidate = mNode.value(QStringLiteral("invocation")).toObject();
+                    const bool isCompute = execution->currentData().toString() == QStringLiteral("Compute");
+                    candidate.insert(QStringLiteral("type"), execution->currentData().toString());
+                    candidate.remove(QStringLiteral("traversal_source"));
+                    candidate.remove(QStringLiteral("query_slot"));
+                    candidate.remove(QStringLiteral("query_provider"));
+                    if (isCompute == false)
+                    {
+                        candidate.remove(QStringLiteral("traversal"));
+                    }
+                    else
+                    {
+                        candidate.insert(QStringLiteral("traversal"), QStringLiteral("TriangleLoop"));
+                    }
+                    const QSignalBlocker blocker(traversal);
+                    traversal->setCurrentIndex(
+                        traversal->findData(isCompute == true ? QStringLiteral("TriangleLoop") : QString()));
+                    traversal->setEnabled(isCompute);
+                    source->setEnabled(false);
+                    slot->setEnabled(false);
+                    provider->setEnabled(false);
+                    mNode.insert(QStringLiteral("invocation"), candidate);
+                    publishEdit();
+                });
+        connect(traversal,
+                &QComboBox::currentIndexChanged,
+                this,
+                [this, traversal, source, slot, provider](int32 index) {
+                    QJsonObject invocation = mNode.value(QStringLiteral("invocation")).toObject();
+                    const QString strategy = traversal->itemData(index).toString();
+                    if (strategy.isEmpty() == true)
+                    {
+                        invocation.remove(QStringLiteral("traversal"));
+                    }
+                    else
+                    {
+                        invocation.insert(QStringLiteral("traversal"), strategy);
+                    }
+                    const bool isCustom = strategy == QStringLiteral("Custom");
+                    source->setEnabled(isCustom);
+                    if (isCustom == true)
+                    {
+                        invocation.insert(QStringLiteral("traversal_source"), source->text().trimmed());
+                    }
+                    else
+                    {
+                        invocation.remove(QStringLiteral("traversal_source"));
+                    }
+                    const bool isProvider = strategy == QStringLiteral("Provider");
+                    slot->setEnabled(isProvider);
+                    provider->setEnabled(isProvider);
+                    invocation.remove(QStringLiteral("query_slot"));
+                    invocation.remove(QStringLiteral("query_provider"));
+                    if (isProvider == true)
+                    {
+                        invocation.insert(QStringLiteral("query_slot"), slot->text().trimmed());
+                        if (provider->text().trimmed().isEmpty() == false)
+                        {
+                            invocation.insert(QStringLiteral("query_provider"), provider->text().trimmed());
+                        }
+                    }
+                    mNode.insert(QStringLiteral("invocation"), invocation);
+                    publishEdit();
+                });
         outForm.addRow(QStringLiteral("Ray traversal"), traversal);
         connect(source, &QLineEdit::editingFinished, this, [this, source]() {
             if (source->isEnabled() == false)
@@ -1268,6 +1306,36 @@ void RenderGraphPipelineEditor::addProperties(QFormLayout& outForm, const QStrin
             publishEdit();
         });
         outForm.addRow(QStringLiteral("Traversal source"), source);
+        connect(slot, &QLineEdit::editingFinished, this, [this, slot]() {
+            if (slot->isEnabled() == false)
+            {
+                return;
+            }
+            QJsonObject candidate = mNode.value(QStringLiteral("invocation")).toObject();
+            candidate.insert(QStringLiteral("query_slot"), slot->text().trimmed());
+            mNode.insert(QStringLiteral("invocation"), candidate);
+            publishEdit();
+        });
+        outForm.addRow(QStringLiteral("Query slot"), slot);
+        connect(provider, &QLineEdit::editingFinished, this, [this, provider]() {
+            if (provider->isEnabled() == false)
+            {
+                return;
+            }
+            QJsonObject candidate = mNode.value(QStringLiteral("invocation")).toObject();
+            const QString choice = provider->text().trimmed();
+            if (choice.isEmpty() == true)
+            {
+                candidate.remove(QStringLiteral("query_provider"));
+            }
+            else
+            {
+                candidate.insert(QStringLiteral("query_provider"), choice);
+            }
+            mNode.insert(QStringLiteral("invocation"), candidate);
+            publishEdit();
+        });
+        outForm.addRow(QStringLiteral("Query provider"), provider);
     }
     const bool isDraw = name == QStringLiteral("invocation") &&
                         mNode.value(QStringLiteral("kind")) == QStringLiteral("GraphicsPipeline");
@@ -1285,7 +1353,8 @@ void RenderGraphPipelineEditor::addProperties(QFormLayout& outForm, const QStrin
         }
         if (name == QStringLiteral("invocation") && UsesRayLaunch(mNode) == true &&
             (key == QStringLiteral("type") || key == QStringLiteral("traversal") ||
-             key == QStringLiteral("traversal_source") || key == QStringLiteral("storage_texture")))
+             key == QStringLiteral("traversal_source") || key == QStringLiteral("query_slot") ||
+             key == QStringLiteral("query_provider") || key == QStringLiteral("storage_texture")))
         {
             continue;
         }

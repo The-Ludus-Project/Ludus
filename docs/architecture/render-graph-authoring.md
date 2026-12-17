@@ -634,6 +634,11 @@ fragment and masked draws use the shadow coverage fragment with color writes
 disabled. A replacement must preserve the same holes in depth and color.
 [Check masked coverage in the built-in graph](../development/render-graph-authoring.md#check-masked-coverage-with-zprepass).
 
+The first manifest slot shipped for scene traversal:
+[triangle query providers](../development/render-graph-authoring.md#bind-triangle-query-providers)
+bind one of several `TriangleQueries` implementations per pass through a
+generated LUSL entry, with the diagnostics and identity rules above.
+
 Add a manifest slot when a second concrete implementation needs to be selectable
 under the same contract. Cross-stage interpolation, stage placement and effect
 inference remain separate design questions.

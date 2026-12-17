@@ -1531,6 +1531,14 @@ void ShadeMiss(in SceneContext scene, in Ray ray, inout RayQueryContext inoutQue
 }
 ```
 
+`scene_triangle_queries.luslh` declares the `TriangleQueries` interface that
+[triangle query providers](../../development/render-graph-authoring.md#bind-triangle-query-providers)
+implement, with `Hit`, `QUERY_MISS_TRIANGLE`, `QUERY_FAILED_TRIANGLE` and the
+engine queries `TraceTriangleLoop` and `TraceComputeBvh` in a path-less block.
+The scene ray wrapper defines them before it includes the build's generated
+query entry. LUSL has no default arguments, so a provider passes the
+`excludedTriangles` argument explicitly.
+
 **How the headers are generated.** Each header has a template beside it,
 `<name>.luslh.in`: the header with its `extern slang` blocks written as
 directives.

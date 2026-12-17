@@ -440,6 +440,8 @@ bool MakeComputeBvhRayNode(const QJsonObject& node, QJsonObject& outNode)
     invocation.insert(QStringLiteral("type"), QStringLiteral("Compute"));
     invocation.insert(QStringLiteral("traversal"), QStringLiteral("ComputeBvh"));
     invocation.remove(QStringLiteral("traversal_source"));
+    invocation.remove(QStringLiteral("query_slot"));
+    invocation.remove(QStringLiteral("query_provider"));
     candidate.insert(QStringLiteral("invocation"), invocation);
     outNode = candidate;
     return true;

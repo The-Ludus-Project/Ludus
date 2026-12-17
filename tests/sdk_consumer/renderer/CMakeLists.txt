@@ -180,6 +180,18 @@ if(NOT EMSCRIPTEN)
     configure_file("${line_visibility_source}/main.lushader.json.in" "${line_visibility_staged}/main.lushader.json" @ONLY)
     ludus_compile_render_graph(TARGET ludus_sdk_scene_shader_contract_consumer NAME rg2_line_visibility_loop
         MANIFEST "${line_visibility_staged}/main.lushader.json" CONFIGURATION Loop RUNTIME_PACKAGE)
+    # Typed LUSL query providers (issue 3683) resolved through the installed helper: the slot default
+    # and an explicit public-option choice each lower into a generated entry with a Custom traversal.
+    set(query_providers_source "${CMAKE_CURRENT_SOURCE_DIR}/../rg2/query_providers")
+    set(query_providers_staged "${CMAKE_CURRENT_BINARY_DIR}/rg3-inputs/query_providers")
+    file(COPY "${query_providers_source}/" DESTINATION "${query_providers_staged}" PATTERN "*.in" EXCLUDE)
+    configure_file("${query_providers_source}/main.lushader.json.in" "${query_providers_staged}/main.lushader.json" @ONLY)
+    foreach(configuration IN ITEMS ProviderDefault ProviderBvh)
+        string(TOLOWER "${configuration}" configuration_suffix)
+        ludus_compile_render_graph(TARGET ludus_sdk_scene_shader_contract_consumer
+            NAME rg2_query_providers_${configuration_suffix} MANIFEST "${query_providers_staged}/main.lushader.json"
+            CONFIGURATION "${configuration}" RUNTIME_PACKAGE)
+    endforeach()
     # The installed salesin-jarosz-lines template (point-line PL2), cooked as a project would copy it:
     # four triangle-loop scene compute passes through the installed helper, with no native ray profile.
     set(point_line_source "${Ludus_DIR}/render_graph/templates/salesin_jarosz_lines")
