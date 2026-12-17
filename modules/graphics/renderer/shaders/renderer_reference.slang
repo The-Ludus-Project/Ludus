@@ -281,7 +281,10 @@ int AddressTexel(int coordinate, bool isRepeated, uint extent)
     int remainder = coordinate % size;
     return remainder < 0 ? remainder + size : remainder;
 }
-float4 ReadTexel(ImageLayout image, int x, int y)
+// Out of line: inlined at every bilinear and image-sampling site, its copies were the reference kernels' largest
+// duplicated code and took the Metal compiler service past its memory limit (see "Metal compute compile memory" in
+// docs/architecture/renderer-systems.md).
+[noinline] float4 ReadTexel(ImageLayout image, int x, int y)
 {
     uint column = uint(AddressTexel(x, (image.Flags & REPEAT_U_FLAG) != 0, image.Width));
     uint row = uint(AddressTexel(y, (image.Flags & REPEAT_V_FLAG) != 0, image.Height));
@@ -963,12 +966,14 @@ float GetVisibleNormalProbability(Bsdf bsdf, float viewCosine)
 }
 // Value and full mixture density, without the cosine. outSpecularValue receives the single-scattering GGX lobe's part
 // of the value (EvaluateReferenceSpecularLobe in reference_bsdf.cpp), which polarimetric captures scatter.
-float4 EvaluateBsdfAndSpecularLobe(Bsdf bsdf,
-                                   float3 normalWorld,
-                                   float3 viewWorld,
-                                   float3 lightWorld,
-                                   CoatingRandomContext random,
-                                   out float3 outSpecularValue)
+// Out of line like ReadTexel: its inlined copies at every connection and next-event site were the next-largest
+// duplicated code in the optical kernels.
+[noinline] float4 EvaluateBsdfAndSpecularLobe(Bsdf bsdf,
+                                              float3 normalWorld,
+                                              float3 viewWorld,
+                                              float3 lightWorld,
+                                              CoatingRandomContext random,
+                                              out float3 outSpecularValue)
 {
     outSpecularValue = 0;
     if (IsCoatedModel(bsdf.Model) == true)

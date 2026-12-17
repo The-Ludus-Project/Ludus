@@ -129,7 +129,8 @@ try {
 
   // Edit the project name in the Project tab and save (Ctrl+S): the save must reach the folder.
   const edited = 'Edited in the browser';
-  await click(page, 302, 195); // Project Settings tab.
+  // Project Settings, the first tab, spans about x 16-150 now that nothing docks left of the documents (#3647).
+  await click(page, 80, 195);
   await page.waitForTimeout(500);
   await page.screenshot({path: resolve(output, 'settings.png')});
   // Centre of the Project section's Name field on the 1280x800 page (settings.png).
