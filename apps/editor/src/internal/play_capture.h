@@ -24,7 +24,7 @@ inline constexpr foundation::int64 MAX_PLAY_CAPTURE_BYTES = 65536;
 inline constexpr foundation::int32 MAX_PLAY_TRACE_EVENTS = 48;
 
 /// Outcome of checking a capture against the running package.
-enum class PlayCaptureState
+enum class PlayCaptureState : foundation::uint8
 {
     /// Every input is present and the capture matches the package and provider.
     Complete,
