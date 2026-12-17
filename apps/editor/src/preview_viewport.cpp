@@ -2559,14 +2559,16 @@ PreviewViewport::PreviewViewport(RenderPreview* preview,
     objectTool->setObjectName(QStringLiteral("viewportObjectTool"));
     objectTool->setProperty("visualRole", QStringLiteral("ghost"));
     objectTool->setAccessibleName(QStringLiteral("Object interaction tool"));
-    // Like the size choice, recompute the width whenever the font or style changes: on Windows the default
-    // first-show size came out 2 pixels narrower than "Move (W)" needs.
-    objectTool->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     objectTool->addItems({QStringLiteral("Select (Q)"),
                           QStringLiteral("Move (W)"),
                           QStringLiteral("Rotate (E)"),
                           QStringLiteral("Scale (R)")});
     objectTool->setCurrentIndex(static_cast<int32>(ViewportObjectInteraction::Tool::Move));
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    // QComboBox sizes itself by its items' ink bounds, which leave out the glyphs' side bearings. The items are
+    // nearly equal in width, so on Windows that size came out 2 pixels narrower than "Move (W)" advances.
+    FitComboBoxToCurrentText(*objectTool);
+#endif
     objectTool->setToolTip(QStringLiteral("Click an object to select it. Drag an axis handle to transform it. "
                                           "Shift snaps; Escape cancels. Alt-drag or right-drag navigates."));
     mState->ObjectToolActionOrNull = controls->addWidget(objectTool);
