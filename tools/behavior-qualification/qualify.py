@@ -80,11 +80,12 @@ DOOR_WHY = {
     'repaired': {'journey': (OPENED_AT_REQUESTED, OPENED_AT_REQUESTED),
                  'quiesced': (QUIESCED_NEAREST, QUIESCED_EARLIEST),
                  'rejected': (explained('rejected', DOOR_QUESTION_TICK, REQUESTED_THRESHOLD),) * 2},
-    # The packaged player records no request evidence and cannot lock the door.
-    'player': {'journey': (OPENED_AT_REQUESTED, OPENED_AT_REQUESTED),
-               'quiesced': (explained('unrecorded', DOOR_QUESTION_TICK, QUIESCED_INTERACTIONS), QUIESCED_EARLIEST),
-               'rejected': None},
 }
+# The packaged player publishes its last door request in its checkpoint and locks a door while A/Left is held, so it
+# answers every why-case like the repaired provider replay.
+DOOR_WHY['player'] = DOOR_WHY['repaired']
+# Generations the packaged player's two-door variant creates: two fresh runs and one restore.
+DOOR_PLAYER_INSTANCE_GENERATIONS = 3
 REPLAY_DIVERGED = 7
 TESTS = ['scripted_game_static', 'scripted_game_equivalence', 'scripted_game_allocations', 'scripted_game_door_replay',
          'scripted_game_release_semantics']
@@ -357,14 +358,18 @@ def provider_replay(text, threshold):
 def player_replay(text, threshold, manifest, package):
     """Validate the packaged player's replay and its build and package identities."""
     value = parse(text)
-    require(type(value) is dict and set(value) == {'version', 'identity', 'package', 'generations', 'report'}, 'player replay fields')
+    require(type(value) is dict and set(value) == {'version', 'identity', 'package', 'generations', 'report', 'instances',
+                                                   'single_door_checkpoint_restored'}, 'player replay fields')
     require(value['version'] == 1 and type(value['identity']) is str and value['identity'].startswith(manifest['source_revision'] + '|'),
             'player built from another SDK')
     require(value['package'] == package, 'player embeds another behavior package')
     report = door_report(value['report'], threshold)
+    require(report['why']['request_evidence'] is True, 'packaged player published no door request evidence')
     seeded = report['matrix']['sequences']
     cases = sum(1 for item in report['why']['cases'] if item['run'])
-    require(integer(value['generations']) == 3 + seeded + cases, 'player generation count')
+    require(integer(value['generations']) == 3 + seeded + cases + DOOR_PLAYER_INSTANCE_GENERATIONS, 'player generation count')
+    instance_report(value['instances'], threshold)
+    require(value['single_door_checkpoint_restored'] is True, 'packaged player lost a single-door checkpoint')
     return value
 
 

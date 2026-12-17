@@ -166,9 +166,10 @@ of a reload. Both print one JSON report:
 | `why` | Answers for each [why-case](#explain-a-missing-door-opening): whether it `run`, its `execution`, `nearest` and `earliest` decisions, the `rejection` status of a rejected request, and whether the answer is `consistent` with the reviewed one. |
 | `passed` | All replays matched, the matrix ran, and every why-case that ran is consistent. |
 
-The provider report adds the [two-instance variant](#two-door-instances) as
-`instances`. The packaged report adds the SDK build `identity`, the embedded `package` key
-and the number of game `generations`. Exit status 7 means that the replay ran and
+Both reports add the [two-instance variant](#two-door-instances) as
+`instances`. The packaged report also adds the SDK build `identity`, the embedded
+`package` key, the number of game `generations` and
+`single_door_checkpoint_restored`. Exit status 7 means that the replay ran and
 differed from the fixture; other nonzero statuses are tool failures. The
 `scripted_game_door_replay` test replays the accepted build at threshold 2.
 
@@ -229,14 +230,17 @@ checks each candidate's answers against a reviewed table and links a
 `below-threshold` decision to the `If` node and a `rejected` one to the
 `DoorOpen` request line through the cook source map.
 
-The packaged player sees a rule run only as an advance of its published
-invocation tick. It records no request evidence, so it reports `unrecorded`
-where the provider reports `below-threshold` or `rejected`. An earliest
-prerequisite that only request evidence could identify is `undetermined`, and
-the rule path is reported as unavailable. The shipping game always grants the
-door capability, so the player does not run the `rejected` case. It does run
-`quiesced` through its own Quiesce and Resume and finds the same unevaluated
-press at tick 5.
+The packaged player sees a rule run as an advance of its published invocation
+tick. The game publishes the last invocation's door request, its operation and
+admission status, in its checkpoint, so the player reports the same decisions
+as the provider. It runs `quiesced` through its own Quiesce and Resume. For
+`rejected` it holds the game's lock action (A or Left) with the tick 7 press;
+the game then invokes the rule without the door capability. Its answers must
+match the repaired provider's, including `rejected` with `MissingCapability`.
+Without a source map the player reports the rule path as unavailable. A
+replay target that records no request evidence would report `unrecorded`
+where the provider reports `below-threshold` or `rejected`, and `undetermined`
+for an earliest prerequisite that only request evidence could identify.
 
 Thanks to Andrew J. Ko and Brad A. Myers for
 [Designing the Whyline, CHI 2004](https://www.cs.cmu.edu/afs/cs.cmu.edu/Web/People/marmalade/papers/Ko2004Whyline.pdf) and
@@ -270,8 +274,26 @@ first divergent row, the receiving `target`, the differing `instance`,
 `own_target`, and the `expected` and `observed` values. The narrow rule misses
 door 1 at row 4. The accepted rule opens door 1 early at row 2.
 
-The packaged sample game has one door, so the extracted player runs only the
-single-instance journey, which stays as the control.
+The packaged sample game has both doors. Space interacts with door 1; holding D
+or Right while pressing Space selects door 2. The Release verifier runs the
+same table through the game API. Its restore goes through a schema 2
+checkpoint, created by the game's own candidate, validate and commit path.
+Each door's interaction count and door state come from that checkpoint; a
+command applies to the door its entity argument names, and `own_target` fails
+when another door's count changed. The single-door journeys, the Editor
+debugger journey, the browser player and the Windows consumer still use door 1
+and stay as the control.
+
+#### Sample checkpoint schema
+
+The game writes schema 2: tick, door 1 applied commands, previous held actions,
+execution, door 2 applied commands, the last door request's operation and
+status, and door 1's encoded state size, each a little-endian `uint64`. Both
+doors' encoded states follow. `examples/scripted-game/src/checkpoint_layout.h`
+owns the offsets. The game still restores a schema 1 checkpoint from the
+single-door game into door 1, with door 2 closed, so a reload from an older
+module keeps its progress. The Release verifier builds a schema 1 body and
+reports `single_door_checkpoint_restored`.
 
 ## Remaining S7 acceptance
 
@@ -280,8 +302,7 @@ scheduler and waiting-task scale; GC pauses and game-derived heap budgets; repre
 designer author/review/debug/edit evidence, including timed door-task trials that
 use the fixture above as their oracle and authors' use of the
 [why-case answers](#explain-a-missing-door-opening) and
-[instance identities](#two-door-instances); a receiver rejection and a second
-door instance in the packaged player; and release qualification on each
+[instance identities](#two-door-instances); and release qualification on each
 selected physical device and platform. S6's unimplemented backend/device gates
 remain dependencies. Further language providers, JIT and VM worker pools still
 require measured game needs. The first reference report establishes the tool and

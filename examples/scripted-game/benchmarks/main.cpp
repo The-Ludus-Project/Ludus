@@ -322,18 +322,6 @@ bool IsReplayEntityAlive(void* user, behavior::EntityRef reference) noexcept
     return reference.World == 2 && reference.Session == 3 && reference.Execution == replay.Execution &&
            reference.Slot == 0 && reference.Generation == 1;
 }
-/// The contract's door request; nullptr when the contract has none.
-const behavior::Operation* FindDoorOperationOrNull() noexcept
-{
-    for (const behavior::Operation& operation : project::SCHEMA.Operations)
-    {
-        if (std::strcmp(operation.Name, "RequestDoorOpen") == 0)
-        {
-            return &operation;
-        }
-    }
-    return nullptr;
-}
 bool LoadReplayGeneration(ProviderReplay& inoutReplay) noexcept
 {
     if (inoutReplay.Provider.Close() != behavior::Status::Completed || inoutReplay.Provider.LiveBytes() != 0)
@@ -377,7 +365,7 @@ bool StepProviderReplay(void* user,
                         ludus::s7::door::TickRecord& outRecord) noexcept
 {
     ProviderReplay& replay = *static_cast<ProviderReplay*>(user);
-    const behavior::Operation* doorOrNull = FindDoorOperationOrNull();
+    const behavior::Operation* doorOrNull = ludus::s7::door::FindDoorOperationOrNull(project::SCHEMA);
     if (doorOrNull == nullptr)
     {
         return false;

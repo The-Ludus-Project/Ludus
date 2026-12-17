@@ -15,6 +15,20 @@
 
 namespace ludus::s7::door
 {
+/// @brief Returns the contract's door request operation, `RequestDoorOpen`, or nullptr when it has none.
+[[nodiscard]] inline const runtime::behavior::Operation*
+FindDoorOperationOrNull(const runtime::behavior::Contract& contract) noexcept
+{
+    for (const runtime::behavior::Operation& operation : contract.Operations)
+    {
+        if (std::strcmp(operation.Name, "RequestDoorOpen") == 0)
+        {
+            return &operation;
+        }
+    }
+    return nullptr;
+}
+
 /// Door request evidence a target recorded for one tick.
 enum class RequestEvidence : foundation::uint8
 {

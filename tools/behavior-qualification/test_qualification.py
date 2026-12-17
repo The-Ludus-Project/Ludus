@@ -136,7 +136,13 @@ class DoorReplayTests(unittest.TestCase):
         self.narrow['matrix'].update({'failures': 90, 'shortest': ['press'], 'divergence': dict(missed, first_divergent_tick=1)})
         self.narrow['why'] = why_section('narrow', (False, True, False))
         self.player = copy.deepcopy(self.passed)
-        self.player['why'] = why_section('player', (True, True, True), request_evidence=False)
+        self.player['why'] = why_section('player', (True, True, True))
+        # A replay target without request evidence, such as a player that publishes no door request.
+        self.unrecorded = copy.deepcopy(self.passed)
+        self.unrecorded['why'] = why_section('repaired', (True, True, True), request_evidence=False)
+        quiesced = self.unrecorded['why']['cases'][1]
+        quiesced['nearest'] = qualify.explained('unrecorded', 7, 2)
+        self.unrecorded['why']['cases'][2] = {'name': 'rejected', 'run': False}
         self.manifest = {'source_revision': 'f' * 40}
         self.instances = {'threshold': 3, 'label': 'Door', 'ids': [1, 2], 'rows': 5, 'checkpoint_row': 3,
                           'uninterrupted': {'first_divergent_row': 0}, 'restored': {'first_divergent_row': 0}, 'passed': True}
@@ -157,6 +163,7 @@ class DoorReplayTests(unittest.TestCase):
         early['why'] = why_section('accepted', (False, False, False))
         qualify.door_report(early, 3)
         qualify.door_report(self.player, 3)
+        qualify.door_report(self.unrecorded, 3)
 
     def test_fabricated_verdicts_and_corpus_rejected(self):
         variants = []
@@ -181,9 +188,12 @@ class DoorReplayTests(unittest.TestCase):
         for key, change in [('asset', 257), ('live_after_close', 64), ('instances', None)]:
             with self.subTest(key=key), self.assertRaises(ValueError):
                 qualify.provider_replay(json.dumps(dict(provider, **{key: change})), 3)
-        player = {'version': 1, 'identity': 'f' * 40 + '|Release', 'package': 'c' * 64, 'generations': 125, 'report': self.player}
+        player = {'version': 1, 'identity': 'f' * 40 + '|Release', 'package': 'c' * 64, 'generations': 129, 'report': self.player,
+                  'instances': self.instances, 'single_door_checkpoint_restored': True}
         qualify.player_replay(json.dumps(player), 3, self.manifest, 'c' * 64)
-        for key, change in [('identity', 'e' * 40 + '|Release'), ('package', 'd' * 64), ('generations', 123)]:
+        for key, change in [('identity', 'e' * 40 + '|Release'), ('package', 'd' * 64), ('generations', 126),
+                            ('report', self.unrecorded), ('instances', dict(self.instances, ids=[1, 1])),
+                            ('single_door_checkpoint_restored', False)]:
             with self.subTest(key=key), self.assertRaises(ValueError):
                 qualify.player_replay(json.dumps(dict(player, **{key: change})), 3, self.manifest, 'c' * 64)
 
@@ -213,9 +223,9 @@ class DoorReplayTests(unittest.TestCase):
         self.assertEqual([item['case'] for item in qualify.explain_door(self.passed, 'repaired', None, None)], ['quiesced', 'rejected'])
         self.assertEqual(len(qualify.explain_door(self.narrow, 'narrow', None, None)), 3)
         player = qualify.explain_door(self.player, 'player', None, None)
-        self.assertEqual(player[0]['nearest']['decision'], 'unrecorded')
-        self.assertIsNone(player[0]['rule'])
-        for report, package in [(self.passed, 'narrow'), (self.narrow, 'repaired'), (self.player, 'repaired')]:
+        self.assertEqual([item['nearest']['decision'] for item in player], ['below-threshold', 'rejected'])
+        self.assertIsNone(player[1]['rule'])
+        for report, package in [(self.passed, 'narrow'), (self.narrow, 'repaired'), (self.unrecorded, 'player')]:
             with self.subTest(package=package), self.assertRaises(ValueError):
                 qualify.explain_door(report, package, None, None)
 
@@ -227,7 +237,7 @@ class DoorReplayTests(unittest.TestCase):
         value = copy.deepcopy(self.passed); del case(value, 'rejected')['rejection']; variants.append(value)
         value = copy.deepcopy(self.passed); case(value, 'rejected')['rejection'] = 'InvalidEntity'; variants.append(value)
         value = copy.deepcopy(self.passed); value['why']['request_evidence'] = False; variants.append(value)
-        value = copy.deepcopy(self.player); value['why']['request_evidence'] = True; variants.append(value)
+        value = copy.deepcopy(self.unrecorded); value['why']['request_evidence'] = True; variants.append(value)
         value = copy.deepcopy(self.passed); case(value, 'quiesced')['earliest']['tick'] = 8; variants.append(value)
         value = copy.deepcopy(self.passed); case(value, 'quiesced')['earliest']['decision'] = 'undetermined'; variants.append(value)
         value = copy.deepcopy(self.passed); case(value, 'journey')['earliest'] = case(value, 'quiesced')['earliest']; variants.append(value)
