@@ -109,6 +109,10 @@ TEST_CASE("Play's cloud weather follows the climate's schedule and carries the m
         ANCHOR_DEPTH_METRES + weather::CLOUD_BASE_METRES_PER_KELVIN * (20 - weather::ComputeDewPointCelsius(20, 0.5));
     CHECK(atmosphere.Clouds.BaseHeightMetres == Catch::Approx(expectedBase).epsilon(1e-6));
     CHECK(atmosphere.Clouds.ThicknessMetres == Catch::Approx(weather::STRATIFORM_CLOUD_THICKNESS_METRES));
+    const float64 stratiformExtinction =
+        weather::ComputeCloudExtinctionPerMetre(weather::STRATIFORM_CLOUD_LIQUID_WATER_KILOGRAMS_PER_CUBIC_METRE,
+                                                weather::CLOUD_DROPLET_EFFECTIVE_RADIUS_METRES);
+    CHECK(atmosphere.Clouds.ExtinctionPerMetre == Catch::Approx(stratiformExtinction).epsilon(1e-6));
     CHECK(atmosphere.Clouds.Weather.Coverage == Catch::Approx(0.3));
     CHECK(atmosphere.Clouds.Weather.DisplacementXMetres == 0);
 
@@ -122,6 +126,11 @@ TEST_CASE("Play's cloud weather follows the climate's schedule and carries the m
     CHECK(atmosphere.Clouds.Weather.Type == Catch::Approx(1));
     CHECK(atmosphere.Clouds.Density == Catch::Approx(2));
     CHECK(atmosphere.Clouds.ThicknessMetres == Catch::Approx(weather::CUMULIFORM_CLOUD_THICKNESS_METRES));
+    // Each tick carries the new type's water-cloud extinction, not the extinction the layer started with.
+    const float64 cumuliformExtinction =
+        weather::ComputeCloudExtinctionPerMetre(weather::CUMULIFORM_CLOUD_LIQUID_WATER_KILOGRAMS_PER_CUBIC_METRE,
+                                                weather::CLOUD_DROPLET_EFFECTIVE_RADIUS_METRES);
+    CHECK(atmosphere.Clouds.ExtinctionPerMetre == Catch::Approx(cumuliformExtinction).epsilon(1e-6));
 
     // The reversed wind carries the map back without a jump.
     REQUIRE(clouds.Advance(0.5) == true);

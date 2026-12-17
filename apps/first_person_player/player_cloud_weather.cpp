@@ -97,6 +97,7 @@ void PlayerCloudWeather::Apply(rr::AtmosphereDescription& inoutAtmosphere) const
                                                                         mDeck));
     clouds.ThicknessMetres = static_cast<float32>(mDeck.ThicknessMetres);
     clouds.Density = static_cast<float32>(mDeck.DensityScale);
+    clouds.ExtinctionPerMetre = static_cast<float32>(mDeck.ExtinctionPerMetre);
     clouds.Weather.Coverage = static_cast<float32>(mDeck.Coverage);
     clouds.Weather.Type = static_cast<float32>(mDeck.Type);
     clouds.Weather.DisplacementXMetres = mDisplacementXMetres;

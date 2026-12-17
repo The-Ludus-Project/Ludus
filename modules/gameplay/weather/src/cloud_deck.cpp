@@ -9,6 +9,11 @@
 // Thanks to Oleg A. Alduchov and Robert E. Eskridge, Improved Magnus Form Approximation of Saturation Vapor Pressure,
 // Journal of Applied Meteorology 35(4), 1996, pp. 601-609, for the coefficients.
 // https://doi.org/10.1175/1520-0450(1996)035%3C0601:IMFAOS%3E2.0.CO;2
+// Thanks to Graeme L. Stephens, Radiation Profiles in Extended Water Clouds. II: Parameterization Schemes, Journal of
+// the Atmospheric Sciences 35(11), 1978, pp. 2123-2132, for the visible optical depth of water cloud,
+// tau = 3 LWP / (2 rho_w r_e), applied here per metre to the deck's liquid water content. The droplet radius and the
+// two liquid water contents are representative values chosen for Ludus, not a cited survey.
+// https://doi.org/10.1175/1520-0469(1978)035%3C2123:RPIEWC%3E2.0.CO;2
 namespace ludus::gameplay::weather
 {
 namespace
@@ -16,7 +21,17 @@ namespace
 /// Magnus coefficients over water (Alduchov and Eskridge): dimensionless and degrees Celsius.
 constexpr float64 MAGNUS_COEFFICIENT = 17.625;
 constexpr float64 MAGNUS_OFFSET_CELSIUS = 243.04;
+/// Factor of Stephens's optical depth for droplets whose extinction efficiency is 2.
+constexpr float64 CLOUD_OPTICAL_DEPTH_FACTOR = 1.5;
 } // namespace
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): water content then droplet radius, as in Stephens's formula.
+float64 ComputeCloudExtinctionPerMetre(float64 liquidWaterKilogramsPerCubicMetre,
+                                       float64 effectiveRadiusMetres) noexcept
+{
+    return CLOUD_OPTICAL_DEPTH_FACTOR * liquidWaterKilogramsPerCubicMetre /
+           (LIQUID_WATER_DENSITY_KILOGRAMS_PER_CUBIC_METRE * effectiveRadiusMetres);
+}
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): air temperature then humidity, as in the dew-point formula.
 float64 ComputeDewPointCelsius(float64 temperatureCelsius, float64 relativeHumidity) noexcept
@@ -39,6 +54,9 @@ CloudDeck ResolveCloudDeck(const WeatherConditions& conditions) noexcept
         {
             .BaseAboveReferenceMetres = 0,
             .ThicknessMetres = STRATIFORM_CLOUD_THICKNESS_METRES,
+            .ExtinctionPerMetre =
+                ComputeCloudExtinctionPerMetre(STRATIFORM_CLOUD_LIQUID_WATER_KILOGRAMS_PER_CUBIC_METRE,
+                                               CLOUD_DROPLET_EFFECTIVE_RADIUS_METRES),
         };
     }
     const float64 depression = conditions.TemperatureCelsius -
@@ -53,6 +71,11 @@ CloudDeck ResolveCloudDeck(const WeatherConditions& conditions) noexcept
         .Coverage = math::Clamp(conditions.CloudCoverage, 0.0, 1.0),
         .Type = type,
         .DensityScale = math::Max(conditions.CloudDensityScale, 0.0),
+        .ExtinctionPerMetre =
+            ComputeCloudExtinctionPerMetre(math::Lerp(STRATIFORM_CLOUD_LIQUID_WATER_KILOGRAMS_PER_CUBIC_METRE,
+                                                      CUMULIFORM_CLOUD_LIQUID_WATER_KILOGRAMS_PER_CUBIC_METRE,
+                                                      type),
+                                           CLOUD_DROPLET_EFFECTIVE_RADIUS_METRES),
     };
 }
 
