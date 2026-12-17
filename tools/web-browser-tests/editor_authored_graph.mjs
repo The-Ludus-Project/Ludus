@@ -124,9 +124,14 @@ export async function qualifyAuthoredGraph({browser, click, open, output, report
       await click(page, 54, 157); // Open Project through the browser folder picker.
       await page.waitForFunction(path => window.qaEditor?.FS?.analyzePath(path).exists,
         '/browser-folders/1/' + folderName + '/' + worldFile);
-      await click(page, 100, 301); // Worlds group in Project Explorer.
-      await page.keyboard.press('ArrowRight');
-      await page.mouse.dblclick(101, 322, {delay: 50});
+      // Project Explorer docks in the bottom panel (#3647), collapsed in a window under 1300 pixels
+      // tall. View > Project Explorer opens it; the Worlds group follows the project and Project
+      // Settings, 531 pixels lower than in the old left dock.
+      await click(page, 119, 124); // View menu.
+      await click(page, 185, 150); // Project Explorer, its first item.
+      await click(page, 100, 832); // Select the Worlds group.
+      await page.keyboard.press('ArrowRight'); // Expand it if the project restored it collapsed.
+      await page.mouse.dblclick(101, 854, {delay: 50});
       const isCompute = backend === 'webgpu';
       const isUnsupported = choices.length === 1 && !isCompute;
       const expected = isUnsupported ? /Effective none.*No compatible authored configuration.*Cook a compatible raster fallback/
@@ -141,7 +146,9 @@ export async function qualifyAuthoredGraph({browser, click, open, output, report
       samples.push(captured);
       if (!shouldEdit) return {...captured, saved: worldBytes};
 
-      await click(page, 415, 371); // Select the fixture's renderable in the World hierarchy.
+      // The World hierarchy is the World document's left column (about x 25-270) now that nothing docks left of
+      // the documents; its first row sits under the viewport toolbar.
+      await click(page, 140, 368); // Select the fixture's renderable in the World hierarchy.
       // The schema's transform fields precede the renderable's tint in the scrollable inspector.
       await page.mouse.move(1320, 620);
       for (let attempt = 0; attempt < 8; ++attempt) {
