@@ -366,9 +366,14 @@ export async function qualifyWorldEdits({browser, canvas, click, importScene, op
         await open(page, query, {shouldCreateWorld: false});
         await mountProject(page, false);
         const opening = await page.evaluate(() => performance.now());
-        await click(page, 100, 301); // Select the Worlds group.
+        // Project Explorer docks in the bottom panel (#3647), collapsed in a window under 1300 pixels
+        // tall. View > Project Explorer opens it; the Worlds group follows the project and Project
+        // Settings, 531 pixels lower than in the old left dock.
+        await click(page, 119, 124); // View menu.
+        await click(page, 185, 150); // Project Explorer, its first item.
+        await click(page, 100, 832); // Select the Worlds group.
         await page.keyboard.press('ArrowRight'); // Expand it if the project restored it collapsed.
-        await page.mouse.dblclick(101, 322, {delay: 50});
+        await page.mouse.dblclick(101, 854, {delay: 50});
         await rendered(page);
         assert.equal(await canvas(page).getAttribute('data-api'), api);
         return {page, opening};

@@ -4,6 +4,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <cmath>
 #include <limits>
 
 namespace
@@ -84,4 +85,50 @@ TEST_CASE("Cloud deck thickness follows the cloud type and the channels pass thr
     const CloudDeck empty = ResolveCloudDeck(conditions);
     CHECK(empty.Coverage == 0);
     CHECK(empty.ThicknessMetres > 0);
+    CHECK(empty.ExtinctionPerMetre > 0);
+}
+
+TEST_CASE("Cloud deck extinction follows the liquid water content of its type", "[weather][clouds]")
+{
+    // 3 LWC / (2 rho_w r_e) by hand: 1.5 * 0.00025 / (1000 * 0.00001) = 0.0375 per metre, and twice that for
+    // the cumuliform water content.
+    constexpr float64 STRATIFORM_EXTINCTION_PER_METRE = 0.0375;
+    constexpr float64 CUMULIFORM_EXTINCTION_PER_METRE = 0.075;
+    constexpr float64 EXTINCTION_TOLERANCE_PER_METRE = 1e-12;
+    WeatherConditions conditions = MakeConditions(10, 0.7);
+    conditions.CloudType = 0;
+    CHECK(ResolveCloudDeck(conditions).ExtinctionPerMetre ==
+          Catch::Approx(STRATIFORM_EXTINCTION_PER_METRE).margin(EXTINCTION_TOLERANCE_PER_METRE));
+    conditions.CloudType = 1;
+    CHECK(ResolveCloudDeck(conditions).ExtinctionPerMetre ==
+          Catch::Approx(CUMULIFORM_EXTINCTION_PER_METRE).margin(EXTINCTION_TOLERANCE_PER_METRE));
+    conditions.CloudType = 0.5;
+    CHECK(ResolveCloudDeck(conditions).ExtinctionPerMetre ==
+          Catch::Approx((STRATIFORM_EXTINCTION_PER_METRE + CUMULIFORM_EXTINCTION_PER_METRE) / 2)
+              .margin(EXTINCTION_TOLERANCE_PER_METRE));
+}
+
+TEST_CASE("A full cloud deck hides the Sun's disk behind its own base radiance", "[weather][clouds]")
+{
+    // Regression: the deck once used an optical depth of four, so the Sun's disk, about 1.5e4 times its
+    // illuminance per steradian, still outshone the cloud around it. Compare the disk's radiance after the
+    // deck's direct transmittance at a vertical Sun with the slab's two-stream base radiance,
+    // E / (2 pi (1 + (1 - g) tau)), for the renderer's default asymmetry g = 0.6 and solar radius 0.004675 rad.
+    constexpr float64 SOLAR_RADIUS_RADIANS = 0.004675;
+    constexpr float64 PHASE_ASYMMETRY = 0.6;
+    constexpr float64 PI = 3.14159265358979323846;
+    // The disk must be dimmer than a hundredth of the cloud beside it: invisible after display mapping.
+    constexpr float64 VISIBLE_DISK_FRACTION = 0.01;
+    const float64 diskSolidAngle = PI * SOLAR_RADIUS_RADIANS * SOLAR_RADIUS_RADIANS;
+    for (const float64 type : {0.0, 0.5, 1.0})
+    {
+        WeatherConditions conditions = MakeConditions(10, 0.7);
+        conditions.CloudType = type;
+        const CloudDeck deck = ResolveCloudDeck(conditions);
+        const float64 opticalDepth = deck.ExtinctionPerMetre * deck.ThicknessMetres;
+        const float64 diskRadiance = std::exp(-opticalDepth) / diskSolidAngle;
+        const float64 baseRadiance = 1 / (2 * PI * (1 + (1 - PHASE_ASYMMETRY) * opticalDepth));
+        CAPTURE(type, opticalDepth, diskRadiance, baseRadiance);
+        CHECK(diskRadiance < VISIBLE_DISK_FRACTION * baseRadiance);
+    }
 }
