@@ -1,3 +1,4 @@
+#include "../src/internal/reference_data.h"
 #include "renderer_composite.h"
 #include "rg2_ordered_ray_capture.h"
 #include "rg2_ordered_ray_plain.h"
@@ -18,6 +19,7 @@
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/math/addressed_random.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
@@ -65,7 +67,9 @@ struct RhiGuard final
         rhi::Shutdown();
     }
 };
-/// One device, the plain and capture graphs, and a World of up to two copies of one triangle.
+constexpr usize ESTIMATOR_ITEMS = 4;
+constexpr usize ESTIMATOR_MATERIALS = 3;
+/// One device, the plain and capture graphs, and transformed copies of one triangle.
 struct CaptureFixture final
 {
     RhiGuard Session;
@@ -78,10 +82,10 @@ struct CaptureFixture final
     StaticArray<uint32, INDEX_COUNT> Indices{{0, 1, 2}};
     StaticArray<uint32, 1> MaterialBinding{{0}};
     StaticArray<renderer::RenderGraphMesh, 1> Meshes{};
-    StaticArray<renderer::RenderGraphItem, 2> Items{};
+    StaticArray<renderer::RenderGraphItem, ESTIMATOR_ITEMS> Items{};
     usize ItemCount = 1;
     StaticArray<renderer::ViewDescription, 1> Cameras{};
-    StaticArray<renderer::SceneShaderMaterial, 1> Materials{};
+    StaticArray<renderer::SceneShaderMaterial, ESTIMATOR_MATERIALS> Materials{};
     StaticArray<renderer::DirectLight, 1> Lights{};
     renderer::SceneShaderInputs Inputs{};
     StaticArray<uint8, PIXEL_BYTES> PlainPixels{};
@@ -120,7 +124,7 @@ struct CaptureFixture final
         Lights[0].SourceId = 1;
         Lights[0].Kind = renderer::LightKind::Point;
         Lights[0].Position = {0, 0, -1};
-        Inputs.Materials = {Materials.GetData(), Materials.GetSize()};
+        Inputs.Materials = {Materials.GetData(), 1};
         Inputs.Lights = {Lights.GetData(), Lights.GetSize()};
         Inputs.Environment = {0, 0, 1};
     }
@@ -584,9 +588,20 @@ TEST_CASE("Scene-callback capture records contiguous paths for every sample", "[
     usize event = 0;
     for (const renderer::RayPathSummary& summary : result.Summaries)
     {
-        REQUIRE(summary.EventCount != 0);
+        // GenerateRay validates a world-origin connection at the center pixel
+        // before dispatching the camera ray to ShadeClosest.
+        constexpr usize CAMERA_INDEX = 2;
+        REQUIRE(summary.EventCount > CAMERA_INDEX + 1);
         REQUIRE(event + summary.EventCount <= result.Events.GetSize());
-        const renderer::RayPathEvent& camera = result.Events[event];
+        const renderer::RayPathEvent& probe = result.Events[event];
+        CHECK(probe.Kind == renderer::RayPathEventKind::Closest);
+        CHECK(probe.OriginWorld.Z == 2);
+        CHECK(probe.DirectionWorld.Z == -1);
+        CHECK(result.Events[event + 1].Kind == renderer::RayPathEventKind::Visibility);
+        CHECK(result.Events[event + 1].Outcome == probe.Outcome);
+        const renderer::RayPathEvent& camera = result.Events[event + CAMERA_INDEX];
+        CHECK(camera.Callback == renderer::RayPathCallback::Entry);
+        CHECK(result.Events[event + CAMERA_INDEX + 1].Callback == renderer::RayPathCallback::ClosestHit);
         CHECK(camera.Sample == summary.Sample);
         CHECK(camera.Kind == renderer::RayPathEventKind::Closest);
         CHECK(camera.Outcome == renderer::RayPathOutcome::Hit);
@@ -642,4 +657,149 @@ TEST_CASE("An ordered ray sequence reports each record under its own plan pass",
     {
         CHECK(event.Pass < RAY_PASSES);
     }
+}
+
+namespace
+{
+void CheckEstimatorDecisions(const renderer::RenderGraphPlan& plan,
+                             const renderer::RenderGraphPrograms& plain,
+                             const renderer::RenderGraphPrograms& capture,
+                             bool shouldUseNativeRays)
+{
+    CaptureFixture fixture(shouldUseNativeRays);
+    float32 probability = 1;
+    SECTION("both proposals reach the emitter") {}
+    SECTION("the connection sometimes proposes a null sample")
+    {
+        probability = 0.5F;
+    }
+    SECTION("only the continuation has support")
+    {
+        probability = 0;
+    }
+    constexpr uint32 SAMPLES = 4;
+    constexpr uint16 DIMENSION = 7;
+    constexpr usize SECOND = 2;
+    constexpr usize EMITTER = 3;
+    const StaticArray<uint32, 1> secondMaterial{{1}};
+    const StaticArray<uint32, 1> emitterMaterial{{2}};
+    fixture.ItemCount = ESTIMATOR_ITEMS;
+    fixture.Items[SECOND] = fixture.Items[1];
+    fixture.Items[SECOND].SourceId = 3;
+    fixture.Items[SECOND].MeshToWorld.Translation.X = 0.75F;
+    fixture.Items[SECOND].MaterialOverrides = {secondMaterial.GetData(), 1};
+    fixture.Items[EMITTER] = fixture.Items[0];
+    fixture.Items[EMITTER].SourceId = 4;
+    fixture.Items[EMITTER].MeshToWorld.Translation.Z = 1;
+    fixture.Items[EMITTER].MaterialOverrides = {emitterMaterial.GetData(), 1};
+    fixture.Materials[0].BaseColor = {0.5F, 0.5F, 0.5F};
+    fixture.Materials[0].IsEmissionTwoSided = true;
+    fixture.Materials[0].Emission = {0, 0.25F, 0};
+    fixture.Materials[1].BaseColor = {probability, 0, 0};
+    fixture.Materials[2].Emission = {1, 0, 0};
+    fixture.Materials[2].IsEmissionTwoSided = true;
+    fixture.Inputs.Materials = {fixture.Materials.GetData(), fixture.Materials.GetSize()};
+    CaptureResult result;
+    RunCapture(fixture,
+               plan,
+               plain,
+               capture,
+               { .PixelX = CENTER_X, .PixelY = CENTER_Y, .SampleCount = SAMPLES },
+               SAMPLES,
+               result);
+    CheckCompleteSummaries(result, SAMPLES);
+    math::RandomKey key;
+    REQUIRE(math::TryMakeRandomKey(1, renderer::internal::REFERENCE_RANDOM_DOMAIN, key) == math::MathStatus::Success);
+    usize index = 0;
+    for (uint32 sample = 0; sample < SAMPLES; ++sample)
+    {
+        // Independently enumerate the two possible light draws. A selected connection and
+        // the unit-mass continuation each carry half throughput divided by total mass.
+        const float32 draw = math::SampleFloat01(key, {CENTER_Y * WIDTH + CENTER_X, sample, DIMENSION});
+        const bool isConnected = draw < probability;
+        const float32 expectedHit = 0.5F / (1 + probability);
+        const float32 expectedConnection = isConnected == true ? expectedHit : 0;
+        const renderer::RayPathSummary& summary = result.Summaries[sample];
+        REQUIRE(summary.EventCount == (isConnected == true ? 11U : 10U));
+        REQUIRE(index + summary.EventCount <= result.Events.GetSize());
+        CHECK(result.Events[index++].SourceId == 1);
+        const renderer::RayPathEstimator& emission = result.Events[index++].Estimator;
+        CHECK(emission.Term == renderer::RayPathTerm::Emission);
+        CHECK(emission.Contribution.Y == 0.25F);
+        CHECK(result.Events[index++].SourceId == 2);
+        const renderer::RayPathEstimator& blocked = result.Events[index++].Estimator;
+        CHECK(blocked.Bounce == 0);
+        CHECK(blocked.Decision == renderer::RayPathDecision::Occluded);
+        CHECK(blocked.Contribution.X == 0);
+        const renderer::RayPathEstimator& continuation = result.Events[index++].Estimator;
+        CHECK(continuation.Term == renderer::RayPathTerm::Continuation);
+        CHECK(continuation.Lobe == renderer::RayPathLobe::Transmission);
+        CHECK(result.Events[index++].SourceId == 3);
+        if (isConnected == true)
+        {
+            CHECK(result.Events[index++].Outcome == renderer::RayPathOutcome::Miss);
+        }
+        const renderer::RayPathEvent& event = result.Events[index++];
+        REQUIRE(event.Kind == renderer::RayPathEventKind::Estimator);
+        const renderer::RayPathEstimator& connection = event.Estimator;
+        CHECK(connection.Bounce == 1);
+        CHECK(connection.Term == renderer::RayPathTerm::NextEvent);
+        CHECK(connection.Measure == renderer::RayPathMeasure::Discrete);
+        CHECK(connection.Probability == probability);
+        CHECK(connection.Competitor == 1);
+        CHECK(connection.Throughput.X == 0.5F);
+        CHECK(connection.Dimension == DIMENSION);
+        CHECK(connection.RandomValue == draw);
+        CHECK(IsNear(connection.Contribution.X, expectedConnection) == true);
+        if (probability == 0)
+        {
+            CHECK(connection.Decision == renderer::RayPathDecision::ZeroDensity);
+        }
+        CHECK(result.Events[index++].SourceId == 4);
+        const renderer::RayPathEstimator& hit = result.Events[index++].Estimator;
+        CHECK(hit.Term == renderer::RayPathTerm::EmitterHit);
+        CHECK(IsNear(hit.Weight + connection.Weight, 1) == true);
+        CHECK(IsNear(hit.Contribution.X, expectedHit) == true);
+        CHECK(result.Events[index++].Estimator.Decision == renderer::RayPathDecision::DepthLimit);
+        CHECK(IsNear(summary.Radiance.X, expectedHit + expectedConnection) == true);
+        CHECK(summary.Radiance.Y == 0.25F);
+    }
+    // Restart only the uninstrumented graph after readback. Replay its original random stream.
+    fixture.Plain.Reset();
+    Finish(fixture.Plain, fixture.Plain.Initialize(fixture.Device, plan, plain));
+    UpdateScene(fixture, fixture.Plain, true);
+    for (uint32 sample = 0; sample < SAMPLES; ++sample)
+    {
+        ReadFrame(fixture, fixture.Plain, FindExport(plan), fixture.PlainPixels);
+    }
+    usize differences = 0;
+    for (usize byte = 0; byte < PIXEL_BYTES; ++byte)
+    {
+        differences += fixture.PlainPixels[byte] != fixture.CapturePixels[byte] ? 1 : 0;
+    }
+    CHECK(differences == 0);
+}
+} // namespace
+
+TEST_CASE("Software traversal partitions emitter hits and connections without changing random addresses",
+          "[render-graph][gpu][ray-path][compute-ray-tracing][estimator]")
+{
+    CheckEstimatorDecisions(
+        packages::rg2_ray_path_triangleloop_plain::MakePlan(),
+        packages::rg2_ray_path_triangleloop_plain::MakePrograms(shaders::renderer_composite::Vertex(),
+                                                                shaders::renderer_composite::Fragment()),
+        packages::rg2_ray_path_triangleloop_capture::MakePrograms(shaders::renderer_composite::Vertex(),
+                                                                  shaders::renderer_composite::Fragment()),
+        false);
+}
+
+TEST_CASE("Native traversal partitions emitter hits and connections without changing random addresses",
+          "[render-graph][gpu][ray-path][compute-ray-tracing][estimator]")
+{
+    CheckEstimatorDecisions(packages::rg2_ray_path_plain::MakePlan(),
+                            packages::rg2_ray_path_plain::MakePrograms(shaders::renderer_composite::Vertex(),
+                                                                       shaders::renderer_composite::Fragment()),
+                            packages::rg2_ray_path_capture::MakePrograms(shaders::renderer_composite::Vertex(),
+                                                                         shaders::renderer_composite::Fragment()),
+                            true);
 }

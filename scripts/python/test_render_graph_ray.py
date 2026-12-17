@@ -1539,6 +1539,11 @@ class RayCompilerAcceptance(unittest.TestCase):
                            spirv_cross=os.environ['LUDUS_RG1_CROSS'])
             plain = build.build_package(manifest, root / 'build', **options)
             plain_descriptor = json.loads((Path(plain['package']) / 'package.json').read_text())
+            ordinary = execution._runtime_contents(plain['package'], 'Default')
+            for (role, stage, _), artifact in ordinary['artifacts'].items():
+                if role == 'RayTracing' and stage == 'compute':
+                    self.assertNotIn(ray.RAY_PATH_CAPTURE_SLOT,
+                                     [entry['binding'] for entry in artifact['descriptor']['interface']['entries']])
             capture = build.build_package(manifest, root / 'build', ray_path_capture=True, **options)
             package = Path(capture['package'])
             descriptor = json.loads((package / 'package.json').read_text())
@@ -1746,7 +1751,10 @@ class RayCompilerAcceptance(unittest.TestCase):
                              (execution.RAY_PATH_CAPTURE_PACKAGE_MAGIC, execution.PROGRAM_NAME_PACKAGE_VERSION))
             self.assertEqual(result['ray_path_capture']['interface_identity'], runtime['interface_identity'])
             self.assertEqual(result['ray_path_capture']['passes'], runtime['passes'])
-            self.assertTrue(execution.resource_names_path(destination).is_file())
+            names = json.loads(execution.resource_names_path(destination).read_bytes())
+            self.assertEqual(names['source_generation'], plain['generation'])
+            self.assertEqual(names['runtime_sha256'], build.digest(data))
+            self.assertEqual(list(names['ray_programs'].values()), [['RayPathFixture']])
             # A plain build is never cooked as a capture, as cook_runtime refuses capture builds.
             with self.assertRaises(ToolingError):
                 execution.cook_ray_path_capture(plain['package'], root / 'refused.lurgrd')
@@ -1764,6 +1772,12 @@ class RayCompilerAcceptance(unittest.TestCase):
             binding = project.parent / 'main_shaders/continuation_proposal.slang'
             stock = binding.read_text()
             default = build.build_package(manifest, output, **options)
+            destination = root / 'mis.lurgrd'
+            reload.rebuild_ray_path_capture(output, root / 'capture', destination, **options)
+            names = json.loads(execution.resource_names_path(destination).read_bytes())
+            self.assertEqual(names['source_generation'], default['generation'])
+            for identity in ('ShadeMultipleImportance', 'ShadeLightSampling', 'ShadeBsdfSampling'):
+                self.assertIn([identity], names['ray_programs'].values())
             provider = binding.with_name('cosine_hemisphere_proposal.slang')
             shutil.copyfile(ROOT / 'tests/sdk_consumer/rg2/veach_guibas_reference' / provider.name, provider)
             custom = stock.replace('typealias ContinuationProposal = StandardBsdfContinuationProposal;',

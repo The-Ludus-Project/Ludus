@@ -84,6 +84,57 @@ extern slang
         Surface = 1,
         Failure = 2,
     };
+    /// Diagnostic estimator terms. The recording function is empty in ordinary variants.
+    enum class RayPathTerm : uint32
+    {
+        Emission = 0,
+        NextEvent = 1,
+        Continuation = 2,
+        EmitterHit = 3,
+        Environment = 4,
+        Termination = 5,
+    };
+    enum class RayPathMeasure : uint32
+    {
+        Unavailable = 0,
+        SolidAngle = 1,
+        Discrete = 2,
+        Area = 3,
+    };
+    enum class RayPathLobe : uint32
+    {
+        Unavailable = 0,
+        Diffuse = 1,
+        Glossy = 2,
+        Reflection = 3,
+        Transmission = 4,
+        Mixture = 5,
+    };
+    enum class RayPathDecision : uint32
+    {
+        Unavailable = 0,
+        Accepted = 1,
+        Occluded = 2,
+        ZeroDensity = 3,
+        Rejected = 4,
+        DepthLimit = 5,
+        Miss = 6,
+        Failure = 7,
+        Roulette = 8,
+        Complete = 9,
+    };
+    void RecordPathDecision(in uint32 bounce,
+                            in RayPathTerm term,
+                            in RayPathDecision decision,
+                            in float32x3 throughput,
+                            in float32x3 contribution,
+                            in RayPathLobe lobe,
+                            in RayPathMeasure measure,
+                            in float32 probability,
+                            in float32 competitor,
+                            in float32 weight,
+                            in uint32 dimension,
+                            in float32 randomValue);
     enum class SceneLightKind : uint32
     {
         Directional = 0,
@@ -1221,6 +1272,7 @@ extern slang
         float32x3 ShadingNormalWorld;
         float32x3 ViewDirectionWorld;
         float32x3 Throughput;
+        uint32 Bounce;
     };
     void CompareExchangeGraphWord(in RWStructuredBuffer<uint32x4> words, in uint32 index, in uint32 component,
                                   in uint32 expected, in uint32 value, out uint32 outPrevious);

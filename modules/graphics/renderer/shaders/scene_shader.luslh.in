@@ -97,6 +97,8 @@ static const uint32 PROJECTED_POLYGON_VERTEX_CAPACITY = 8;
 
 /// Outcome of TraceClosest, TestVisibility and TraceAndShade.
 @declare SceneQuery
+/// Diagnostic estimator terms. The recording function is empty in ordinary variants.
+@declare RayPathTerm RayPathMeasure RayPathLobe RayPathDecision RecordPathDecision
 @declare SceneLightKind SceneMaterialKind MaterialModel IncidentLightMeasure LightSelectionPolicy
 @declare ConductorSpectrum
 

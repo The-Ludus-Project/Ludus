@@ -926,10 +926,17 @@ VISIBILITY_SHADE = '''SceneQuery LoadVisibilityAndShade(SceneContext scene, inou
     SurfaceHit hit;
     Ray ray = launch.CameraRay;
     SceneQuery status = LoadVisibilitySurface(scene, launch, queries, hit);
+#ifdef LUDUS_RAY_PATH_CAPTURE
+    RayPathCallback parentCallback = rayPathCallback;
+    rayPathCallback = status == SceneQuery::Surface ? RayPathCallback::ClosestHit : RayPathCallback::Miss;
+#endif
     if (status == SceneQuery::Surface)
         RAY_CLOSEST_HIT(scene, hit, queries, payload);
     else if (status == SceneQuery::Miss)
         RAY_MISS(scene, ray, queries, payload);
+#ifdef LUDUS_RAY_PATH_CAPTURE
+    rayPathCallback = parentCallback;
+#endif
     return queries.HasFailed ? SceneQuery::Failure : status;
 }
 '''
@@ -990,10 +997,17 @@ def scene_wrapper(selected, interface, snapshot, build, recipe, storage_source='
 {
     SurfaceHit hit;
     SceneQuery status = TraceClosest(scene, queries, ray, hit);
+#ifdef LUDUS_RAY_PATH_CAPTURE
+    RayPathCallback parentCallback = rayPathCallback;
+    rayPathCallback = status == SceneQuery::Surface ? RayPathCallback::ClosestHit : RayPathCallback::Miss;
+#endif
     if (status == SceneQuery::Surface)
         RAY_CLOSEST_HIT(scene, hit, queries, payload);
     else if (status == SceneQuery::Miss)
         RAY_MISS(scene, ray, queries, payload);
+#ifdef LUDUS_RAY_PATH_CAPTURE
+    rayPathCallback = parentCallback;
+#endif
     return queries.HasFailed ? SceneQuery::Failure : status;
 }
 float3 EvaluateGraphRay(uint pixel)

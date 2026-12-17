@@ -205,8 +205,18 @@ TEST_CASE("Ray path decoding rejects malformed buffers and preserves outputs", "
     }
     SECTION("unknown event kind")
     {
+        capture.SetWord(capture.GetRecordWord(0) + LUDUS_RAY_PATH_RECORD_KIND_WORD, LUDUS_RAY_PATH_KIND_ESTIMATOR + 1);
+    }
+    SECTION("unknown decision tag")
+    {
+        const usize base = capture.GetRecordWord(0);
+        capture.SetWord(base + LUDUS_RAY_PATH_RECORD_KIND_WORD, LUDUS_RAY_PATH_KIND_ESTIMATOR);
+        capture.SetWord(base + LUDUS_RAY_PATH_ESTIMATOR_DECISION_WORD, LUDUS_RAY_PATH_DECISION_COMPLETE + 1);
+    }
+    SECTION("unknown callback")
+    {
         capture.SetWord(capture.GetRecordWord(0) + LUDUS_RAY_PATH_RECORD_KIND_WORD,
-                        LUDUS_RAY_PATH_KIND_RASTER_FIRST_HIT + 1);
+                        (LUDUS_RAY_PATH_CALLBACK_CLOSEST_HIT + 1) << LUDUS_RAY_PATH_CALLBACK_SHIFT);
     }
     SECTION("record capacity differing from the buffer size")
     {
@@ -239,4 +249,36 @@ TEST_CASE("Ray path decoding accepts callback sets beyond the active invocation 
     capture.SetWord(capture.GetRecordWord(0) + LUDUS_RAY_PATH_RECORD_PASS_WORD,
                     static_cast<uint32>(format::MAX_RAY_PROGRAMS));
     CHECK(capture.Decode(events, summaries, report) == rhi::RasterStatus::InvalidDescription);
+}
+
+TEST_CASE("A truncated estimator record retains a real zero and a missing competitor", "[render-graph][ray-path]")
+{
+    CaptureBytes capture({ .SampleCount = 1, .RecordCapacity = 1 });
+    capture.WriteSummary(0, 1, 2);
+    capture.SetWord(LUDUS_RAY_PATH_HEADER_APPENDED_WORD, 2);
+    capture.SetWord(LUDUS_RAY_PATH_HEADER_DROPPED_WORD, 1);
+    const usize base = capture.GetRecordWord(0);
+    capture.SetWord(base + LUDUS_RAY_PATH_RECORD_PASS_WORD, 1);
+    capture.SetWord(base + LUDUS_RAY_PATH_RECORD_KIND_WORD,
+                    LUDUS_RAY_PATH_KIND_ESTIMATOR |
+                        (LUDUS_RAY_PATH_CALLBACK_CLOSEST_HIT << LUDUS_RAY_PATH_CALLBACK_SHIFT));
+    capture.SetWord(base + LUDUS_RAY_PATH_ESTIMATOR_BOUNCE_WORD, 3);
+    capture.SetWord(base + LUDUS_RAY_PATH_ESTIMATOR_TERM_WORD, LUDUS_RAY_PATH_TERM_CONTINUATION);
+    capture.SetWord(base + LUDUS_RAY_PATH_ESTIMATOR_MEASURE_WORD, LUDUS_RAY_PATH_MEASURE_SOLID_ANGLE);
+    capture.SetWord(base + LUDUS_RAY_PATH_ESTIMATOR_DECISION_WORD, LUDUS_RAY_PATH_DECISION_ZERO_DENSITY);
+    capture.SetFloat(base + LUDUS_RAY_PATH_ESTIMATOR_COMPETITOR_WORD, -1);
+    Array<renderer::RayPathEvent> events;
+    Array<renderer::RayPathSummary> summaries;
+    renderer::RayPathCaptureReport report;
+    REQUIRE(capture.Decode(events, summaries, report) == rhi::RasterStatus::Ready);
+    REQUIRE(events.GetSize() == 1);
+    CHECK(events[0].Callback == renderer::RayPathCallback::ClosestHit);
+    CHECK(events[0].Kind == renderer::RayPathEventKind::Estimator);
+    CHECK(events[0].Estimator.Bounce == 3);
+    CHECK(events[0].Estimator.Probability == 0);
+    CHECK(events[0].Estimator.Competitor == -1);
+    CHECK(events[0].Estimator.Measure == renderer::RayPathMeasure::SolidAngle);
+    CHECK(events[0].Estimator.Decision == renderer::RayPathDecision::ZeroDensity);
+    CHECK(report.TruncatedSummaries == 1);
+    CHECK(report.DroppedRecords == 1);
 }

@@ -38,7 +38,20 @@ void ShadeClosest(SceneContext scene, SurfaceHit hit, inout RayQueryContext quer
     light.HasSample = true;
     light.DirectionWorld = VISIBILITY_DIRECTION_WORLD;
     SceneQuery visibility = TestVisibility(scene, queries, hit, light);
-    payload.Radiance = float3(EncodeIdentity(SceneQuery::Surface, hit),
-                              EncodeIdentity(secondaryStatus, secondary),
-                              (visibility == SceneQuery::Miss ? VISIBLE_LEVEL : OCCLUDED_LEVEL) / CHANNEL_MAXIMUM);
+    // This diagnostic estimator encodes visibility in blue. It never samples a BSDF.
+    float visibilityValue = (visibility == SceneQuery::Miss ? VISIBLE_LEVEL : OCCLUDED_LEVEL) / CHANNEL_MAXIMUM;
+    RecordPathDecision(0,
+                       RayPathTerm::NextEvent,
+                       visibility == SceneQuery::Miss ? RayPathDecision::Accepted : RayPathDecision::Occluded,
+                       float3(1),
+                       float3(0, 0, visibilityValue),
+                       RayPathLobe::Unavailable,
+                       RayPathMeasure::Discrete,
+                       1,
+                       0,
+                       1,
+                       SCENE_INVALID_INDEX,
+                       -1);
+    payload.Radiance =
+        float3(EncodeIdentity(SceneQuery::Surface, hit), EncodeIdentity(secondaryStatus, secondary), visibilityValue);
 }

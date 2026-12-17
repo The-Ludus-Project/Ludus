@@ -1398,6 +1398,14 @@ def encode_resource_names(contents, *, runtime_identity=""):
     vertex_identity = contents.get('vertex_interface_identity', contents.get('interface_identity'))
     if vertex_identity is not None:
         document['vertex_interface_identity'] = vertex_identity
+    if contents.get('ray_path_capture'):
+        # Keep the authored program IDs, not the merged kernel's generated entry point.
+        document['ray_programs'] = {
+            operation['id']: ray.callback_programs(ray.program_tuple(operation['pipeline']))
+            for operation in runtime_operations(plan) if operation['kind'] == 'RayTracing'
+        }
+        if contents.get('source_generation'):
+            document['source_generation'] = contents['source_generation']
     if runtime_identity:
         document['runtime_sha256'] = runtime_identity
         # RenderGraph scopes each cooked pass by its one-based ordinal. A scope
@@ -1449,10 +1457,11 @@ def cook_runtime(path, destination, *, configuration='Default', is_raster_fallba
         build.fail('Package', str(path), 'malformed execution metadata: ' + str(error))
 
 
-def _cook_ray_path_capture(path, destination, *, configuration='Default'):
+def _cook_ray_path_capture(path, destination, *, configuration='Default', source_generation=None):
     contents = _runtime_contents(path, configuration)
     build.require(contents['ray_path_capture'], 'Capability', 'ray path capture',
                   'the build was not linked with the ray path capture variant')
+    contents['source_generation'] = source_generation
     data = encode_runtime_package(contents, magic=RAY_PATH_CAPTURE_PACKAGE_MAGIC)
     destination = Path(destination).absolute()
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -1494,7 +1503,7 @@ def cook_capture_profile(path, destination, *, configuration='Default'):
         build.fail('Package', str(path), 'malformed execution metadata: ' + str(error))
 
 
-def cook_ray_path_capture(path, destination, *, configuration='Default'):
+def cook_ray_path_capture(path, destination, *, configuration='Default', source_generation=None):
     """Write the editor-only diagnostic generation of a ray path capture build.
 
     The layout is cook_runtime's, with RAY_PATH_CAPTURE_PACKAGE_MAGIC in place of
@@ -1504,7 +1513,7 @@ def cook_ray_path_capture(path, destination, *, configuration='Default'):
     cook_runtime rejects a capture build. The destination is replaced atomically.
     """
     try:
-        return _cook_ray_path_capture(path, destination, configuration=configuration)
+        return _cook_ray_path_capture(path, destination, configuration=configuration, source_generation=source_generation)
     except (KeyError, TypeError, ValueError, IndexError, UnicodeError, struct.error) as error:
         build.fail('Package', str(path), 'malformed execution metadata: ' + str(error))
 

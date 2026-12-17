@@ -19,6 +19,82 @@
 #include "scene_shader_layout.h"
 static const uint SCENE_INTERFACE_VERSION = LUDUS_SCENE_SHADER_INTERFACE_VERSION;
 static const uint SCENE_INVALID_INDEX = LUDUS_GPU_PREVIEW_INVALID_TRIANGLE;
+enum RayPathTerm : uint
+{
+    Emission = LUDUS_RAY_PATH_TERM_EMISSION,
+    NextEvent = LUDUS_RAY_PATH_TERM_NEXT_EVENT,
+    Continuation = LUDUS_RAY_PATH_TERM_CONTINUATION,
+    EmitterHit = LUDUS_RAY_PATH_TERM_EMITTER_HIT,
+    Environment = LUDUS_RAY_PATH_TERM_ENVIRONMENT,
+    Termination = LUDUS_RAY_PATH_TERM_TERMINATION,
+};
+enum RayPathMeasure : uint
+{
+    Unavailable = LUDUS_RAY_PATH_MEASURE_UNAVAILABLE,
+    SolidAngle = LUDUS_RAY_PATH_MEASURE_SOLID_ANGLE,
+    Discrete = LUDUS_RAY_PATH_MEASURE_DISCRETE,
+    Area = LUDUS_RAY_PATH_MEASURE_AREA,
+};
+enum RayPathLobe : uint
+{
+    Unavailable = LUDUS_RAY_PATH_LOBE_UNAVAILABLE,
+    Diffuse = LUDUS_RAY_PATH_LOBE_DIFFUSE,
+    Glossy = LUDUS_RAY_PATH_LOBE_GLOSSY,
+    Reflection = LUDUS_RAY_PATH_LOBE_REFLECTION,
+    Transmission = LUDUS_RAY_PATH_LOBE_TRANSMISSION,
+    Mixture = LUDUS_RAY_PATH_LOBE_MIXTURE,
+};
+enum RayPathDecision : uint
+{
+    Unavailable = LUDUS_RAY_PATH_DECISION_UNAVAILABLE,
+    Accepted = LUDUS_RAY_PATH_DECISION_ACCEPTED,
+    Occluded = LUDUS_RAY_PATH_DECISION_OCCLUDED,
+    ZeroDensity = LUDUS_RAY_PATH_DECISION_ZERO_DENSITY,
+    Rejected = LUDUS_RAY_PATH_DECISION_REJECTED,
+    DepthLimit = LUDUS_RAY_PATH_DECISION_DEPTH_LIMIT,
+    Miss = LUDUS_RAY_PATH_DECISION_MISS,
+    Failure = LUDUS_RAY_PATH_DECISION_FAILURE,
+    Roulette = LUDUS_RAY_PATH_DECISION_ROULETTE,
+    Complete = LUDUS_RAY_PATH_DECISION_COMPLETE,
+};
+/// Report already evaluated terms. No random draws, queries or ordinary-kernel writes.
+/// Use -1 for absent values, SCENE_INVALID_INDEX for an absent dimension.
+void RecordPathDecision(uint bounce,
+                        RayPathTerm term,
+                        RayPathDecision decision,
+                        float3 throughput,
+                        float3 contribution,
+                        RayPathLobe lobe,
+                        RayPathMeasure measure,
+                        float probability,
+                        float competitor,
+                        float weight,
+                        uint dimension,
+                        float randomValue)
+{
+#ifdef LUDUS_RAY_PATH_CAPTURE
+    uint base = ReserveRayPathEvent(LUDUS_RAY_PATH_KIND_ESTIMATOR,
+                                    decision == RayPathDecision::Failure ? LUDUS_RAY_PATH_OUTCOME_FAILURE
+                                                                         : LUDUS_RAY_PATH_OUTCOME_MISS);
+    if (base == 0)
+        return;
+    rayPathCapture[base + LUDUS_RAY_PATH_ESTIMATOR_BOUNCE_WORD] = bounce;
+    rayPathCapture[base + LUDUS_RAY_PATH_ESTIMATOR_TERM_WORD] = uint(term);
+    rayPathCapture[base + LUDUS_RAY_PATH_ESTIMATOR_MEASURE_WORD] = uint(measure);
+    rayPathCapture[base + LUDUS_RAY_PATH_ESTIMATOR_LOBE_WORD] = uint(lobe);
+    rayPathCapture[base + LUDUS_RAY_PATH_ESTIMATOR_DECISION_WORD] = uint(decision);
+    rayPathCapture[base + LUDUS_RAY_PATH_ESTIMATOR_PROBABILITY_WORD] = asuint(probability);
+    rayPathCapture[base + LUDUS_RAY_PATH_ESTIMATOR_COMPETITOR_WORD] = asuint(competitor);
+    rayPathCapture[base + LUDUS_RAY_PATH_ESTIMATOR_WEIGHT_WORD] = asuint(weight);
+    rayPathCapture[base + LUDUS_RAY_PATH_ESTIMATOR_DIMENSION_WORD] = dimension;
+    rayPathCapture[base + LUDUS_RAY_PATH_ESTIMATOR_RANDOM_WORD] = asuint(randomValue);
+    for (uint axis = 0; axis < 3; ++axis)
+    {
+        rayPathCapture[base + LUDUS_RAY_PATH_ESTIMATOR_THROUGHPUT_WORD + axis] = asuint(throughput[axis]);
+        rayPathCapture[base + LUDUS_RAY_PATH_ESTIMATOR_CONTRIBUTION_WORD + axis] = asuint(contribution[axis]);
+    }
+#endif
+}
 /// Outcome of TraceClosest, TestVisibility, FindVisibleLineIntervals and TraceAndShade. Scoped Slang enums
 /// keep a plain number or another enumeration from standing in for a result; values are 32-bit and stable.
 enum SceneQuery : uint
@@ -2213,22 +2289,75 @@ SpecularChain FollowSpecularChain(SceneContext scene,
         MaterialSample material = EvaluateMaterial(scene, chain.Hit);
         if (material.IsValid == false || IsSpecularMaterial(material) == false)
             return chain;
-        chain.Radiance += chain.Throughput * EvaluateEmission(scene, chain.Hit, chain.ViewDirectionWorld);
+        float3 emission = chain.Throughput * EvaluateEmission(scene, chain.Hit, chain.ViewDirectionWorld);
+        chain.Radiance += emission;
+        RecordPathDecision(chain.Events,
+                           RayPathTerm::Emission,
+                           RayPathDecision::Accepted,
+                           chain.Throughput,
+                           emission,
+                           RayPathLobe::Unavailable,
+                           RayPathMeasure::Unavailable,
+                           -1,
+                           -1,
+                           -1,
+                           SCENE_INVALID_INDEX,
+                           -1);
         chain.IsSurface = false;
         if (chain.Events >= SCENE_SPECULAR_CHAIN_EVENTS)
+        {
+            RecordPathDecision(chain.Events,
+                               RayPathTerm::Termination,
+                               RayPathDecision::DepthLimit,
+                               chain.Throughput,
+                               float3(-1),
+                               RayPathLobe::Unavailable,
+                               RayPathMeasure::Unavailable,
+                               -1,
+                               -1,
+                               -1,
+                               SCENE_INVALID_INDEX,
+                               -1);
             return chain;
+        }
         // As in the reference tracers: a viewer behind the geometric front side is inside the glass, a reflection
         // stays on the viewer's side and a refraction leaves through the other one, or the sample is null.
         float3 geometricNormalWorld = chain.Hit.GeometricNormalWorld;
         bool isViewerInside = dot(geometricNormalWorld, chain.ViewDirectionWorld) < 0;
+        uint dimension = firstDimension + chain.Events;
+        float draw = SampleUniformFloat01(launch, dimension);
         StandardBsdfTransportSample sampled =
-            SampleDielectricTransport(material,
-                                      chain.ViewDirectionWorld,
-                                      float3(SampleUniformFloat01(launch, firstDimension + chain.Events), 0, 0),
-                                      isViewerInside);
+            SampleDielectricTransport(material, chain.ViewDirectionWorld, float3(draw, 0, 0), isViewerInside);
         bool isOnViewerSide = (dot(geometricNormalWorld, sampled.DirectionWorld) > 0) == (isViewerInside == false);
         if (sampled.HasSample == false || isOnViewerSide == sampled.IsTransmission)
+        {
+            RecordPathDecision(chain.Events,
+                               RayPathTerm::Termination,
+                               RayPathDecision::Rejected,
+                               chain.Throughput,
+                               float3(-1),
+                               RayPathLobe::Unavailable,
+                               RayPathMeasure::Discrete,
+                               -1,
+                               -1,
+                               -1,
+                               dimension,
+                               draw);
             return chain;
+        }
+        // The sampler folds Fresnel selection into Weight. Its Pdf field is not the branch mass.
+        RecordPathDecision(chain.Events,
+                           RayPathTerm::Continuation,
+                           RayPathDecision::Accepted,
+                           chain.Throughput,
+                           float3(-1),
+                           sampled.IsTransmission == true ? RayPathLobe::Transmission : RayPathLobe::Reflection,
+                           RayPathMeasure::Discrete,
+                           -1,
+                           -1,
+                           -1,
+                           dimension,
+                           draw);
         chain.Throughput *= sampled.Weight;
         SurfaceHit next;
         SceneQuery status =
@@ -2238,9 +2367,38 @@ SpecularChain FollowSpecularChain(SceneContext scene,
                          next);
         chain.Events += 1;
         if (status == SceneQuery::Miss)
-            chain.Radiance += chain.Throughput * EvaluateEnvironment(scene, sampled.DirectionWorld);
+        {
+            float3 sky = chain.Throughput * EvaluateEnvironment(scene, sampled.DirectionWorld);
+            chain.Radiance += sky;
+            RecordPathDecision(chain.Events,
+                               RayPathTerm::Environment,
+                               RayPathDecision::Accepted,
+                               chain.Throughput,
+                               sky,
+                               RayPathLobe::Unavailable,
+                               RayPathMeasure::Unavailable,
+                               -1,
+                               -1,
+                               -1,
+                               SCENE_INVALID_INDEX,
+                               -1);
+        }
         if (status != SceneQuery::Surface)
+        {
+            RecordPathDecision(chain.Events,
+                               RayPathTerm::Termination,
+                               status == SceneQuery::Miss ? RayPathDecision::Miss : RayPathDecision::Failure,
+                               chain.Throughput,
+                               float3(-1),
+                               RayPathLobe::Unavailable,
+                               RayPathMeasure::Unavailable,
+                               -1,
+                               -1,
+                               -1,
+                               SCENE_INVALID_INDEX,
+                               -1);
             return chain;
+        }
         chain.Hit = next;
         chain.ViewDirectionWorld = -sampled.DirectionWorld;
         chain.IsSurface = true;

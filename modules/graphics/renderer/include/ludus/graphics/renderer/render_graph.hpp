@@ -381,15 +381,82 @@ enum class RayPathEventKind : foundation::uint8
     Closest,        ///< A closest-hit query: camera ray, bounce or authored TraceClosest.
     Visibility,     ///< An any-hit visibility (shadow) query; Hit means occluded.
     RasterFirstHit, ///< A visibility-buffer first hit replacing the camera query; no traversal.
+    Estimator,      ///< Authored estimator decision, with no ray segment or query outcome.
 };
-/// Result of one ray path event.
+/// Which estimator operation produced this record.
+enum class RayPathTerm : foundation::uint8
+{
+    Emission,     ///< Emission at the current vertex.
+    NextEvent,    ///< Explicit light connection.
+    Continuation, ///< Sample a direction to extend the path.
+    EmitterHit,   ///< Emission reached via a sampled direction.
+    Environment,  ///< Environment reached on a miss.
+    Termination,  ///< Reason the estimator stopped.
+};
+/// Measure shared by the proposal and its competitor.
+enum class RayPathMeasure : foundation::uint8
+{
+    Unavailable, ///< No probability measure recorded.
+    SolidAngle,  ///< Density per steradian.
+    Discrete,    ///< Probability mass, including delta events.
+    Area,        ///< Density per square world meter.
+};
+/// Scattering lobe reported by the graph.
+enum class RayPathLobe : foundation::uint8
+{
+    Unavailable,  ///< No lobe reported.
+    Diffuse,      ///< Diffuse scattering.
+    Glossy,       ///< Glossy scattering.
+    Reflection,   ///< Specular reflection.
+    Transmission, ///< Specular transmission.
+    Mixture,      ///< Mixture of lobes.
+};
+/// Disposition of this term, independent of ray query outcomes.
+enum class RayPathDecision : foundation::uint8
+{
+    Unavailable, ///< No disposition recorded.
+    Accepted,    ///< The graph used this term.
+    Occluded,    ///< A blocker rejected this connection.
+    ZeroDensity, ///< The proposal had zero support.
+    Rejected,    ///< The proposal was rejected.
+    DepthLimit,  ///< The estimator reached its path length limit.
+    Miss,        ///< The path escaped the scene.
+    Failure,     ///< An operation failed.
+    Roulette,    ///< Russian roulette ended the path.
+    Complete,    ///< All requested strategies finished.
+};
+/// Active callback within the pass. Entry denotes compute or ray generation.
+enum class RayPathCallback : foundation::uint8
+{
+    Entry,      ///< Entry point.
+    Miss,       ///< Miss callback.
+    ClosestHit, ///< Closest-hit callback.
+};
+/// One graph-reported estimator decision at a vertex. Negative scalar values or all-negative
+/// vectors denote unavailable terms. Zero is a measured value. No terms are reconstructed.
+struct RayPathEstimator final
+{
+    foundation::uint32 Bounce = 0;                           ///< Graph-defined vertex depth, starting at zero.
+    RayPathTerm Term = RayPathTerm::Emission;                ///< Operation evaluated at this vertex.
+    RayPathMeasure Measure = RayPathMeasure::Unavailable;    ///< Units of both probabilities.
+    RayPathLobe Lobe = RayPathLobe::Unavailable;             ///< Scattering choice when known.
+    RayPathDecision Decision = RayPathDecision::Unavailable; ///< Result or termination reason.
+    foundation::float32 Probability = -1;                    ///< Proposal density or mass, including source selection.
+    foundation::float32 Competitor = -1;                     ///< Competing proposal for the same event and measure.
+    foundation::float32 Weight = -1;                         ///< MIS multiplier applied by the estimator.
+    foundation::math::Vector3 Throughput{-1, -1, -1};        ///< Linear RGB path weight entering the decision.
+    foundation::math::Vector3 Contribution{-1, -1, -1};      ///< Weighted linear RGB added to radiance.
+    foundation::uint32 Dimension = RAY_PATH_INVALID_INDEX;   ///< Sample dimension or RAY_PATH_INVALID_INDEX.
+    foundation::float32 RandomValue = -1;                    ///< Draw used at Dimension, if supplied.
+};
+/// Result of one ray query.
 enum class RayPathOutcome : foundation::uint8
 {
     Miss,    ///< No accepted triangle in the submitted interval.
     Hit,     ///< A committed triangle; its identity fields are valid.
     Failure, ///< The failed-triangle sentinel, an invalid submitted ray or a failed raster reconstruction.
 };
-/// One decoded Trace() call, or raster first hit, of a captured invocation. Values are exactly
+/// A query, raster first hit or estimator decision in a captured invocation. Values are exactly
 /// what the kernel submitted and committed; driver BVH traversal is not observable.
 struct RayPathEvent final
 {
@@ -399,7 +466,7 @@ struct RayPathEvent final
     foundation::uint32 Pass = 0;     ///< Index into the plan's Passes of the ray pass that traced it.
     foundation::uint32 Sequence = 0; ///< Zero-based order within the invocation of that pixel, sample and pass.
     RayPathEventKind Kind = RayPathEventKind::Closest;     ///< Query kind.
-    RayPathOutcome Outcome = RayPathOutcome::Miss;         ///< Query result.
+    RayPathOutcome Outcome = RayPathOutcome::Miss;         ///< Query result, ignored for Estimator.
     foundation::math::Vector3 OriginWorld{};               ///< Submitted origin, world meters.
     foundation::math::Vector3 DirectionWorld{};            ///< Submitted direction as passed to the query.
     foundation::float32 MinDistanceWorld = 0;              ///< Submitted interval start, world meters.
@@ -410,6 +477,8 @@ struct RayPathEvent final
     foundation::uint32 Primitive = RAY_PATH_INVALID_INDEX; ///< Mesh-local primitive of a hit.
     foundation::uint64 SourceId = 0;                       ///< RenderGraphItem::SourceId of a hit, otherwise zero.
     foundation::uint32 RejectedCandidates = 0;             ///< Candidates refused by the alpha test before the commit.
+    RayPathCallback Callback = RayPathCallback::Entry;     ///< Program role within Pass.
+    RayPathEstimator Estimator{}; ///< Only valid for Kind == Estimator. Other kinds carry ray fields.
 };
 /// End state of one captured invocation (pixel, sample and pass).
 struct RayPathSummary final

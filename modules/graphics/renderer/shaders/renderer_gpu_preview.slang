@@ -325,6 +325,13 @@ float3 ReportGraphBoundsFailure(uint line)
 // and never changes a transport value, so color and accumulation match the plain kernel.
 LUDUS_SHADER_BINDING(LUDUS_RAY_PATH_CAPTURE_BINDING)
 RWStructuredBuffer<uint> rayPathCapture LUDUS_SHADER_DXIL_STORAGE_REGISTER(LUDUS_RAY_PATH_CAPTURE_BINDING);
+enum RayPathCallback : uint
+{
+    Entry = LUDUS_RAY_PATH_CALLBACK_ENTRY,
+    Miss = LUDUS_RAY_PATH_CALLBACK_MISS,
+    ClosestHit = LUDUS_RAY_PATH_CALLBACK_CLOSEST_HIT,
+};
+static RayPathCallback rayPathCallback = RayPathCallback::Entry;
 static bool isRayPathSelected = false;
 static bool hasRayPathFailure = false;
 static uint rayPathSummary = 0;
@@ -337,6 +344,7 @@ static uint rayPathRejected = 0;
 void BeginRayPathCapture(uint2 positionPixel, uint sampleIndex)
 {
     isRayPathSelected = false;
+    rayPathCallback = RayPathCallback::Entry;
     hasRayPathFailure = false;
     rayPathSequence = 0;
     rayPathRejected = 0;
@@ -360,7 +368,36 @@ void BeginRayPathCapture(uint2 positionPixel, uint sampleIndex)
                      rayPathPass;
     isRayPathSelected = true;
 }
-/// Reserve and write one event record; a full buffer keeps earlier records and counts the drop.
+/// Zero is inside the header, never a record. Count dropped decisions and rays identically.
+uint ReserveRayPathEvent(uint kind, uint outcome)
+{
+    if (isRayPathSelected == false)
+        return 0;
+    uint sequence = rayPathSequence;
+    rayPathSequence += 1;
+    if (outcome == LUDUS_RAY_PATH_OUTCOME_FAILURE)
+        hasRayPathFailure = true;
+    uint record = 0;
+    InterlockedAdd(rayPathCapture[LUDUS_RAY_PATH_HEADER_APPENDED_WORD], 1, record);
+    if (record >= rayPathCapture[LUDUS_RAY_PATH_HEADER_RECORD_CAPACITY_WORD])
+    {
+        InterlockedAdd(rayPathCapture[LUDUS_RAY_PATH_HEADER_DROPPED_WORD], 1);
+        return 0;
+    }
+    uint summaryCount = rayPathCapture[LUDUS_RAY_PATH_HEADER_WIDTH_WORD] *
+                        rayPathCapture[LUDUS_RAY_PATH_HEADER_HEIGHT_WORD] *
+                        rayPathCapture[LUDUS_RAY_PATH_HEADER_SAMPLE_COUNT_WORD] * LUDUS_RAY_PATH_CAPTURE_PASS_COUNT;
+    uint base = LUDUS_RAY_PATH_HEADER_WORDS + summaryCount * LUDUS_RAY_PATH_SUMMARY_WORDS +
+                record * LUDUS_RAY_PATH_RECORD_WORDS;
+    rayPathCapture[base + LUDUS_RAY_PATH_RECORD_PIXEL_X_WORD] = rayPathPixel.x;
+    rayPathCapture[base + LUDUS_RAY_PATH_RECORD_PIXEL_Y_WORD] = rayPathPixel.y;
+    rayPathCapture[base + LUDUS_RAY_PATH_RECORD_SAMPLE_WORD] = rayPathSample;
+    rayPathCapture[base + LUDUS_RAY_PATH_RECORD_PASS_WORD] = rayPathPass;
+    rayPathCapture[base + LUDUS_RAY_PATH_RECORD_SEQUENCE_WORD] = sequence;
+    rayPathCapture[base + LUDUS_RAY_PATH_RECORD_KIND_WORD] =
+        kind | (uint(rayPathCallback) << LUDUS_RAY_PATH_CALLBACK_SHIFT);
+    return base;
+}
 void AppendRayPathEvent(uint kind,
                         float3 originWorld,
                         float3 directionWorld,
@@ -372,32 +409,11 @@ void AppendRayPathEvent(uint kind,
 {
     uint rejected = rayPathRejected;
     rayPathRejected = 0;
-    if (isRayPathSelected == false)
+    uint base = ReserveRayPathEvent(kind, outcome);
+    if (base == 0)
         return;
-    uint sequence = rayPathSequence;
-    rayPathSequence += 1;
-    if (outcome == LUDUS_RAY_PATH_OUTCOME_FAILURE)
-        hasRayPathFailure = true;
-    uint record = 0;
-    InterlockedAdd(rayPathCapture[LUDUS_RAY_PATH_HEADER_APPENDED_WORD], 1, record);
-    if (record >= rayPathCapture[LUDUS_RAY_PATH_HEADER_RECORD_CAPACITY_WORD])
-    {
-        InterlockedAdd(rayPathCapture[LUDUS_RAY_PATH_HEADER_DROPPED_WORD], 1);
-        return;
-    }
-    uint summaryCount = rayPathCapture[LUDUS_RAY_PATH_HEADER_WIDTH_WORD] *
-                        rayPathCapture[LUDUS_RAY_PATH_HEADER_HEIGHT_WORD] *
-                        rayPathCapture[LUDUS_RAY_PATH_HEADER_SAMPLE_COUNT_WORD] * LUDUS_RAY_PATH_CAPTURE_PASS_COUNT;
-    uint base = LUDUS_RAY_PATH_HEADER_WORDS + summaryCount * LUDUS_RAY_PATH_SUMMARY_WORDS +
-                record * LUDUS_RAY_PATH_RECORD_WORDS;
     bool isHit = outcome == LUDUS_RAY_PATH_OUTCOME_HIT && triangle < Counts.x;
     uint triangleWord = triangle * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS;
-    rayPathCapture[base + LUDUS_RAY_PATH_RECORD_PIXEL_X_WORD] = rayPathPixel.x;
-    rayPathCapture[base + LUDUS_RAY_PATH_RECORD_PIXEL_Y_WORD] = rayPathPixel.y;
-    rayPathCapture[base + LUDUS_RAY_PATH_RECORD_SAMPLE_WORD] = rayPathSample;
-    rayPathCapture[base + LUDUS_RAY_PATH_RECORD_PASS_WORD] = rayPathPass;
-    rayPathCapture[base + LUDUS_RAY_PATH_RECORD_SEQUENCE_WORD] = sequence;
-    rayPathCapture[base + LUDUS_RAY_PATH_RECORD_KIND_WORD] = kind;
     rayPathCapture[base + LUDUS_RAY_PATH_RECORD_OUTCOME_WORD] = outcome;
     rayPathCapture[base + LUDUS_RAY_PATH_RECORD_REJECTED_WORD] = rejected;
     for (uint axis = 0; axis < 3; ++axis)

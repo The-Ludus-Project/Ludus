@@ -54,8 +54,16 @@ float32x3 SampleLightStrategy(in SceneContext scene,
                                           inout inoutQueries);
     IncidentLightSample light = sample.Incident;
     float32 lightDensity = sample.Selection.SelectionPmf * light.ConditionalProbability;
+    RayPathMeasure measure = light.HasSample == false ? RayPathMeasure::Unavailable :
+        (light.Measure == IncidentLightMeasure::SolidAngle ? RayPathMeasure::SolidAngle : RayPathMeasure::Discrete);
     if (light.HasSample == false || lightDensity <= 0 || any(light.IncidentCoefficient > float32x3(0.0)) == false)
+    {
+        RecordPathDecision(shadingPoint.Bounce, RayPathTerm::NextEvent,
+                           light.HasSample == true && lightDensity == 0 ? RayPathDecision::ZeroDensity : RayPathDecision::Rejected,
+                           shadingPoint.Throughput, float32x3(0), RayPathLobe::Unavailable, measure,
+                           light.HasSample == true ? lightDensity : -1.0, -1.0, -1.0, SHADE_LIGHT_SELECTION_DIMENSION, -1.0);
         return float32x3(0);
+    }
     float32 cosSurface =
         ComputeStandardBsdfCosine(shadingPoint.Material, shadingPoint.ViewDirectionWorld, light.DirectionWorld);
     float32x3 bsdfValue = float32x3(0.0);
@@ -66,17 +74,36 @@ float32x3 SampleLightStrategy(in SceneContext scene,
                          out bsdfValue,
                          out unusedBsdfPdf);
     if (cosSurface <= 0 || any(bsdfValue > float32x3(0.0)) == false)
+    {
+        RecordPathDecision(shadingPoint.Bounce, RayPathTerm::NextEvent, RayPathDecision::Rejected,
+                           shadingPoint.Throughput, float32x3(0), RayPathLobe::Unavailable, measure,
+                           lightDensity, -1.0, -1.0, SHADE_LIGHT_SELECTION_DIMENSION, -1.0);
         return float32x3(0);
+    }
     float32 weight = 1;
+    float32 continuationDensity = isMisWeighted == true ? 0.0 : -1.0;
     if (isMisWeighted == true && light.Measure == IncidentLightMeasure::SolidAngle)
     {
-        float32 continuationDensity = EvaluateContinuationPdfSolidAngle(shadingPoint, light.DirectionWorld);
+        continuationDensity = EvaluateContinuationPdfSolidAngle(shadingPoint, light.DirectionWorld);
         weight = ComputeMisWeight(lightDensity, continuationDensity);
     }
     // Skip the shadow ray when the sample cannot contribute; an occluded or failed query adds nothing.
-    if (weight <= 0 || TestVisibility(scene, inout inoutQueries, shadingPoint.Hit, light) != SceneQuery::Miss)
-        return float32x3(0);
-    return shadingPoint.Throughput * bsdfValue * light.IncidentCoefficient * (cosSurface * weight / lightDensity);
+    float32x3 estimate = float32x3(0);
+    RayPathDecision decision = RayPathDecision::Rejected;
+    if (weight > 0)
+    {
+        SceneQuery visibility = TestVisibility(scene, inout inoutQueries, shadingPoint.Hit, light);
+        decision = visibility == SceneQuery::Failure ? RayPathDecision::Failure : RayPathDecision::Occluded;
+        if (visibility == SceneQuery::Miss)
+        {
+            decision = RayPathDecision::Accepted;
+            estimate = shadingPoint.Throughput * bsdfValue * light.IncidentCoefficient * (cosSurface * weight / lightDensity);
+        }
+    }
+    RecordPathDecision(shadingPoint.Bounce, RayPathTerm::NextEvent, decision, shadingPoint.Throughput,
+                       estimate, RayPathLobe::Unavailable, measure, lightDensity, continuationDensity, weight,
+                       SHADE_LIGHT_SELECTION_DIMENSION, -1.0);
+    return estimate;
 }
 
 /// Continuation strategy: one proposal-sampled ray and the emitter or environment it reaches. With
@@ -92,10 +119,20 @@ float32x3 SampleBsdfStrategy(in SceneContext scene,
                                           SampleUniformFloat01(launch, SHADE_BSDF_DIMENSION_FIRST + 2));
     float32x3 sampledDirectionWorld = float32x3(0);
     if (TrySampleContinuationDirection(shadingPoint, directionSample, out sampledDirectionWorld) == false)
+    {
+        RecordPathDecision(shadingPoint.Bounce, RayPathTerm::Continuation, RayPathDecision::Rejected,
+                           shadingPoint.Throughput, float32x3(0), RayPathLobe::Unavailable, RayPathMeasure::SolidAngle,
+                           -1.0, -1.0, -1.0, SHADE_BSDF_DIMENSION_FIRST, directionSample.x);
         return float32x3(0);
+    }
     float32 sampledLengthSquared = dot(sampledDirectionWorld, sampledDirectionWorld);
     if (IsFiniteBits(sampledDirectionWorld) == false || sampledLengthSquared <= 0)
+    {
+        RecordPathDecision(shadingPoint.Bounce, RayPathTerm::Continuation, RayPathDecision::Rejected,
+                           shadingPoint.Throughput, float32x3(0), RayPathLobe::Unavailable, RayPathMeasure::SolidAngle,
+                           -1.0, -1.0, -1.0, SHADE_BSDF_DIMENSION_FIRST, directionSample.x);
         return float32x3(0);
+    }
     float32x3 directionWorld = sampledDirectionWorld * rsqrt(sampledLengthSquared);
     float32 cosSurface =
         ComputeStandardBsdfCosine(shadingPoint.Material, shadingPoint.ViewDirectionWorld, directionWorld);
@@ -107,10 +144,24 @@ float32x3 SampleBsdfStrategy(in SceneContext scene,
                          out bsdfValue,
                          out unusedBsdfPdf);
     if (cosSurface <= 0 || any(bsdfValue > float32x3(0.0)) == false)
+    {
+        RecordPathDecision(shadingPoint.Bounce, RayPathTerm::Continuation, RayPathDecision::Rejected,
+                           shadingPoint.Throughput, float32x3(0), RayPathLobe::Unavailable, RayPathMeasure::SolidAngle,
+                           -1.0, -1.0, -1.0, SHADE_BSDF_DIMENSION_FIRST, directionSample.x);
         return float32x3(0);
+    }
     float32 continuationDensity = EvaluateContinuationPdfSolidAngle(shadingPoint, directionWorld);
     if (IsFiniteBits(continuationDensity) == false || continuationDensity <= 0)
+    {
+        RecordPathDecision(shadingPoint.Bounce, RayPathTerm::Continuation, continuationDensity == 0 ? RayPathDecision::ZeroDensity : RayPathDecision::Rejected,
+                           shadingPoint.Throughput, float32x3(0), RayPathLobe::Unavailable, RayPathMeasure::SolidAngle,
+                           continuationDensity, -1.0, -1.0, SHADE_BSDF_DIMENSION_FIRST, directionSample.x);
         return float32x3(0);
+    }
+    // A bound proposal returns only a direction. It cannot identify a sampled lobe.
+    RecordPathDecision(shadingPoint.Bounce, RayPathTerm::Continuation, RayPathDecision::Accepted,
+                       shadingPoint.Throughput, float32x3(-1), RayPathLobe::Unavailable, RayPathMeasure::SolidAngle,
+                       continuationDensity, -1.0, -1.0, SHADE_BSDF_DIMENSION_FIRST, directionSample.x);
     SurfaceHit endpoint = 0;
     SceneQuery status =
         TraceClosest(scene,
@@ -126,10 +177,32 @@ float32x3 SampleBsdfStrategy(in SceneContext scene,
     float32x3 incidentRadiance = light.Radiance;
     float32 lightDensity = light.SelectionPmf * light.ConditionalPdfSolidAngle;
     // A failed query has latched queries.HasFailed; zero radiance adds nothing.
-    if (any(incidentRadiance > float32x3(0.0)) == false)
-        return float32x3(0);
-    float32 weight = isMisWeighted == true ? ComputeMisWeight(continuationDensity, lightDensity) : 1;
-    return shadingPoint.Throughput * bsdfValue * incidentRadiance * (cosSurface * weight / continuationDensity);
+    float32 weight = -1.0;
+    float32x3 estimate = float32x3(0);
+    if (any(incidentRadiance > float32x3(0.0)) == true)
+    {
+        weight = isMisWeighted == true ? ComputeMisWeight(continuationDensity, lightDensity) : 1;
+        estimate = shadingPoint.Throughput * bsdfValue * incidentRadiance * (cosSurface * weight / continuationDensity);
+    }
+    if (status == SceneQuery::Miss || any(incidentRadiance > float32x3(0.0)) == true)
+    {
+        RecordPathDecision(shadingPoint.Bounce, status == SceneQuery::Miss ? RayPathTerm::Environment : RayPathTerm::EmitterHit,
+                           weight < 0 ? RayPathDecision::Rejected : RayPathDecision::Accepted,
+                           shadingPoint.Throughput, estimate, RayPathLobe::Unavailable, RayPathMeasure::SolidAngle,
+                           continuationDensity, lightDensity, weight, SHADE_BSDF_DIMENSION_FIRST, directionSample.x);
+    }
+    return estimate;
+}
+
+/// Common end of the combined and single-strategy estimates at this shading point.
+float32x3 FinishMisEstimate(in PrimaryShadingPoint shadingPoint, in float32x3 radiance, inout RayQueryContext inoutQueries)
+{
+    float32x3 result = ValidateSceneRadiance(radiance, inout inoutQueries);
+    RecordPathDecision(shadingPoint.Bounce, RayPathTerm::Termination,
+                       inoutQueries.HasFailed == true ? RayPathDecision::Failure : RayPathDecision::Complete,
+                       shadingPoint.Throughput, float32x3(-1), RayPathLobe::Unavailable, RayPathMeasure::Unavailable,
+                       -1.0, -1.0, -1.0, SCENE_INVALID_INDEX, -1.0);
+    return result;
 }
 
 /// Emission plus both strategies, MIS-weighted. Complementary MIS estimates are summed, not averaged.
@@ -147,7 +220,7 @@ float32x3 ShadeMultipleImportance(in SceneContext scene, in RayLaunch launch, in
         return radiance;
     radiance += SampleLightStrategy(scene, launch, shadingPoint, true, inout inoutQueries);
     radiance += SampleBsdfStrategy(scene, launch, shadingPoint, true, inout inoutQueries);
-    return ValidateSceneRadiance(radiance, inout inoutQueries);
+    return FinishMisEstimate(shadingPoint, radiance, inout inoutQueries);
 }
 
 /// Emission plus the light strategy alone.
@@ -164,7 +237,7 @@ float32x3 ShadeLightSampling(in SceneContext scene, in RayLaunch launch, inout R
                                    out radiance) == false)
         return radiance;
     radiance += SampleLightStrategy(scene, launch, shadingPoint, false, inout inoutQueries);
-    return ValidateSceneRadiance(radiance, inout inoutQueries);
+    return FinishMisEstimate(shadingPoint, radiance, inout inoutQueries);
 }
 
 /// Emission plus the BSDF strategy alone.
@@ -181,5 +254,5 @@ float32x3 ShadeBsdfSampling(in SceneContext scene, in RayLaunch launch, inout Ra
                                    out radiance) == false)
         return radiance;
     radiance += SampleBsdfStrategy(scene, launch, shadingPoint, false, inout inoutQueries);
-    return ValidateSceneRadiance(radiance, inout inoutQueries);
+    return FinishMisEstimate(shadingPoint, radiance, inout inoutQueries);
 }
