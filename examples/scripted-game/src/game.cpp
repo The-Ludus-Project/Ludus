@@ -333,8 +333,16 @@ Status Resume(GameInstance* instance) noexcept
     AsOwner(instance)->Quiesced = false;
     return Status::Ok;
 }
-/// Encodes every door's state after the fixed checkpoint fields; outFirstBytes is the first door's encoded size.
-bool EncodeDoors(const Owner& owner, std::span<uint8> outBytes, usize& outFirstBytes, usize& outWritten) noexcept
+/// Sizes of the doors' encoded states, which follow the fixed checkpoint fields.
+struct EncodedDoors final
+{
+    /// Bytes of the first door's state.
+    usize FirstDoorBytes = 0;
+    /// Bytes of every door's state together.
+    usize TotalBytes = 0;
+};
+/// Encodes every door's state into outBytes and reports the sizes in outEncoded.
+bool EncodeDoors(const Owner& owner, std::span<uint8> outBytes, EncodedDoors& outEncoded) noexcept
 {
     usize offset = 0;
     for (usize door = 0; door < DOOR_COUNT; ++door)
@@ -347,11 +355,11 @@ bool EncodeDoors(const Owner& owner, std::span<uint8> outBytes, usize& outFirstB
         }
         if (door == 0)
         {
-            outFirstBytes = encoded;
+            outEncoded.FirstDoorBytes = encoded;
         }
         offset += encoded;
     }
-    outWritten = offset;
+    outEncoded.TotalBytes = offset;
     return true;
 }
 Status Size(GameInstance* instance, usize* out) noexcept
@@ -366,13 +374,12 @@ Status Size(GameInstance* instance, usize* out) noexcept
         return Status::MigrationUnsupported;
     }
     StaticArray<uint8, DOOR_COUNT * project::MAX_DOOR_STATE_BYTES> bytes = {};
-    usize firstBytes = 0;
-    usize written = 0;
-    if (EncodeDoors(*AsOwner(instance), {bytes.GetData(), bytes.GetSize()}, firstBytes, written) == false)
+    EncodedDoors encoded;
+    if (EncodeDoors(*AsOwner(instance), {bytes.GetData(), bytes.GetSize()}, encoded) == false)
     {
         return Status::Internal;
     }
-    *out = CHECKPOINT_STATE_OFFSET + written;
+    *out = CHECKPOINT_STATE_OFFSET + encoded.TotalBytes;
     return Status::Ok;
 }
 Status Write(GameInstance* instance, CheckpointHeader* header, ByteSpan body, usize* written) noexcept
@@ -383,10 +390,9 @@ Status Write(GameInstance* instance, CheckpointHeader* header, ByteSpan body, us
         return Status::InvalidArgument;
     }
     auto& owner = *AsOwner(instance);
-    usize firstBytes = 0;
-    usize encoded = 0;
+    EncodedDoors encoded;
     auto bytes = std::span<uint8>(body.Data, body.Capacity);
-    if (EncodeDoors(owner, bytes.subspan(CHECKPOINT_STATE_OFFSET), firstBytes, encoded) == false)
+    if (EncodeDoors(owner, bytes.subspan(CHECKPOINT_STATE_OFFSET), encoded) == false)
     {
         return Status::Internal;
     }
@@ -398,13 +404,13 @@ Status Write(GameInstance* instance, CheckpointHeader* header, ByteSpan body, us
         owner.Applied[1],
         owner.RequestOperation,
         owner.RequestStatus,
-        firstBytes,
+        encoded.FirstDoorBytes,
     }};
     for (usize i = 0; i < fields.GetSize(); ++i)
     {
         (void)TryWriteLittleEndian(fields[i], {bytes.data() + i * sizeof(uint64), sizeof(uint64)});
     }
-    *written = encoded + CHECKPOINT_STATE_OFFSET;
+    *written = encoded.TotalBytes + CHECKPOINT_STATE_OFFSET;
     *header =
     {
         .FormatVersion = CHECKPOINT_FORMAT_VERSION,
