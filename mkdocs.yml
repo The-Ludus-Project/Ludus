@@ -106,6 +106,7 @@ nav:
       - Graphics debugging architecture and plan: architecture/graphics-debugging.md
       - Save, validate and build render graphs: development/render-graph-authoring.md
       - Render graph authoring proposal: architecture/render-graph-authoring.md
+      - Rendering contributor workflows: architecture/rendering-workflows.md
       - Composing rendering algorithms: architecture/rendering-algorithms.md
       - Shared scene shader contract proposal: architecture/shared-scene-shader-contract.md
       - Renderer sampling architecture: architecture/renderer-sampling.md

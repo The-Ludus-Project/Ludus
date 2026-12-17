@@ -16,6 +16,10 @@ The current [custom traversal](../development/render-graph-authoring.md#reuse-ra
 still returns a packed World triangle. Adding a new traversal flag alone
 cannot represent this scene.
 
+Follow the [proposed Editor workflows](rendering-workflows.md) to see
+how contributors author an implementation, inspect its consumers and hand
+a reproducible comparison to another developer.
+
 ## Where an algorithm belongs
 
 | Author decision | Expression | When it is resolved |

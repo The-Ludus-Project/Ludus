@@ -167,6 +167,12 @@ shader tools from the project's selected SDK. See
 [edit and reload graphs](../development/render-graph-authoring.md#edit-and-reload-graphs-rg3)
 and [node canvas and preview](../development/render-graph-authoring.md#node-canvas-and-preview-rg3b).
 
+The [proposed rendering contributor workflows](rendering-workflows.md)
+connect World selection, shader authoring, plan inspection and repeatable
+comparisons. The Algorithm Library would expose the implementations admitted
+by a package. The Experiment Editor would keep editable recipes separate
+from the results produced by a frozen generation.
+
 ## Performance and observability
 
 Use budgets as targets to measure on a named reference machine, not unverified

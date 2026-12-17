@@ -197,6 +197,7 @@ for content changes. Module/sample/tool READMEs link to these owners.
 - [Render graph authoring, shader builds and pipeline management](architecture/render-graph-authoring.md)
 - [Render graph frame capture](architecture/render-graph-frame-capture.md)
 - [Renderer Sampling Architecture](architecture/renderer-sampling.md)
+- [Rendering research and authoring in the Ludus Editor](architecture/rendering-workflows.md)
 - [Resource manager architecture](architecture/resource-management.md)
 - [Runtime UI architecture](architecture/ui.md)
 - [S2: dependency cook, source debugging and transactional replacement](architecture/luau-s2.md)
