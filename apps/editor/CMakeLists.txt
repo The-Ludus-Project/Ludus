@@ -1658,6 +1658,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_terrain_tests.cpp
         tests/world_coverage_tests.cpp
         tests/world_terrain_cook_tests.cpp
+        tests/world_terrain_stroke_tests.cpp
         tests/world_aperture_tests.cpp
         tests/wave_power_tests.cpp
         tests/world_absorbing_medium_tests.cpp
