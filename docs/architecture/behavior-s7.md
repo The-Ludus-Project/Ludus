@@ -344,6 +344,23 @@ journey runs **Capture Play**, the refusal of an incomplete capture, two
 bookmark replays and the mismatch after a reload. Its regressions for the
 capture file run with the Editor tests.
 
+#### Show whether the door rule ran
+
+**Summarize Rule Activity** in Script Debug is opt-in and reads the same
+trace; it does not change the game. For the running execution it counts fresh
+interact presses, rule evaluations, evaluations that requested no door
+command, admitted door commands and rejected door requests. Those answers
+separate no fresh input, an evaluated rule that did not request the command
+and a rule that produced it. The receiver's rejection of a locked door counts
+as rejected, not admitted. The panel keeps the last four executions' counts
+beside their execution identity, so counts from before a reload or restart are
+not merged with the new execution. Truncated, restored or pending evidence is
+named in the line. The Editor regressions check each category; the hidden
+journey checks the counts after three presses and after a reload. Replay and
+Linux Release expectations do not read the summary. Whether a summary beside
+the rule is worth separate work is a question for the supervised authoring
+trial.
+
 ## Remaining S7 acceptance
 
 Production completion needs a named game's CPU and iteration budgets; actual

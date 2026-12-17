@@ -23,6 +23,8 @@ constexpr int MAX_EXPECTED_TICK = 4096;
 constexpr qsizetype SHOWN_PACKAGE_DIGITS = 12;
 // Script Debug identifiers are hexadecimal text.
 constexpr int HEXADECIMAL = 16;
+// Executions whose rule activity the panel keeps.
+constexpr qsizetype MAX_RULE_ACTIVITY = 4;
 
 QJsonArray GetDecisions(const QJsonObject& traceOrCapture)
 {
@@ -69,14 +71,25 @@ PlayCapturePanel::PlayCapturePanel(EditorController& inoutController, QWidget* p
     mReplay->setToolTip(QStringLiteral("Restart behavior, replay the captured interactions before the bookmark and "
                                        "stop at its line."));
     row->addWidget(mReplay);
+    mSummarize = new QPushButton(QStringLiteral("Summarize Rule Activity"), this);
+    mSummarize->setToolTip(QStringLiteral("Count this execution's fresh inputs, door rule evaluations and admitted "
+                                          "door commands. Reading the trace does not change the game."));
+    row->addWidget(mSummarize);
     row->addStretch();
     mStatus = new QLabel(this);
     mStatus->setObjectName(QStringLiteral("playCaptureStatus"));
     mStatus->setWordWrap(true);
     mStatus->setTextInteractionFlags(Qt::TextSelectableByMouse);
     layout->addWidget(mStatus);
+    mActivityText = new QLabel(this);
+    mActivityText->setObjectName(QStringLiteral("playRuleActivity"));
+    mActivityText->setWordWrap(true);
+    mActivityText->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    mActivityText->hide();
+    layout->addWidget(mActivityText);
     connect(mCapture, &QPushButton::clicked, this, &PlayCapturePanel::capture);
     connect(mReplay, &QPushButton::clicked, this, &PlayCapturePanel::replay);
+    connect(mSummarize, &QPushButton::clicked, this, [this]() { send(Step::Summary); });
     connect(&mController, &EditorController::StateChanged, this, &PlayCapturePanel::advance);
     refreshButtons();
 }
@@ -97,6 +110,7 @@ void PlayCapturePanel::refreshButtons()
     const bool isIdle = mStep == Step::Idle || mStep == Step::AwaitResume;
     mCapture->setEnabled(mContext.IsReady == true && isIdle == true && mContext.Root.isEmpty() == false);
     mReplay->setEnabled(mCapture->isEnabled() == true);
+    mSummarize->setEnabled(mCapture->isEnabled() == true);
 }
 
 void PlayCapturePanel::setStatus(const QString& message)
@@ -146,6 +160,7 @@ void PlayCapturePanel::send(Step step)
     switch (step)
     {
         case Step::Capture:
+        case Step::Summary:
         case Step::Compare:
             command = {{QStringLiteral("version"), 1}, {QStringLiteral("action"), QStringLiteral("trace")}};
             break;
@@ -257,6 +272,31 @@ void PlayCapturePanel::finishStep(Step step)
                                 .arg(CountPlayInteractions(capture))
                           : QStringLiteral("Play capture saved to %1 but marked incomplete; it is not evidence. %2")
                                 .arg(path, check.Reasons.join(QLatin1Char(' '))));
+            break;
+        }
+        case Step::Summary: {
+            const PlayRuleActivity activity = SummarizePlayTrace(play.ScriptTrace);
+            for (qsizetype i = 0; i < mActivity.size(); ++i)
+            {
+                if (mActivity.at(i).Execution == activity.Execution)
+                {
+                    mActivity.removeAt(i);
+                    break;
+                }
+            }
+            mActivity.prepend(activity);
+            if (mActivity.size() > MAX_RULE_ACTIVITY)
+            {
+                mActivity.removeLast();
+            }
+            QStringList lines;
+            for (const PlayRuleActivity& entry : mActivity)
+            {
+                lines.append(DescribePlayRuleActivity(entry));
+            }
+            mActivityText->setText(lines.join(QLatin1Char('\n')));
+            mActivityText->show();
+            mStep = Step::Idle;
             break;
         }
         case Step::Inspect:
