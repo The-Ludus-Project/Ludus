@@ -79,11 +79,11 @@ public:
     {
         mItems.append(item);
     }
-    int count() const override
+    [[nodiscard]] int count() const override
     {
         return static_cast<int>(mItems.size());
     }
-    QLayoutItem* itemAt(int index) const override
+    [[nodiscard]] QLayoutItem* itemAt(int index) const override
     {
         return mItems.value(index, nullptr);
     }
@@ -91,28 +91,28 @@ public:
     {
         return index >= 0 && index < mItems.size() ? mItems.takeAt(index) : nullptr;
     }
-    Qt::Orientations expandingDirections() const override
+    [[nodiscard]] Qt::Orientations expandingDirections() const override
     {
         return {};
     }
-    bool hasHeightForWidth() const override
+    [[nodiscard]] bool hasHeightForWidth() const override
     {
         return true;
     }
-    int heightForWidth(int width) const override
+    [[nodiscard]] int heightForWidth(int width) const override
     {
         return arrange(QRect(0, 0, width, 0), true);
     }
     void setGeometry(const QRect& rect) override
     {
         QLayout::setGeometry(rect);
-        arrange(rect, false);
+        static_cast<void>(arrange(rect, false));
     }
-    QSize sizeHint() const override
+    [[nodiscard]] QSize sizeHint() const override
     {
         return minimumSize();
     }
-    QSize minimumSize() const override
+    [[nodiscard]] QSize minimumSize() const override
     {
         QSize size;
         for (const QLayoutItem* item : mItems)
@@ -125,7 +125,7 @@ public:
 
 private:
     /// Place every item, or only measure when isTestOnly, and return the height used.
-    int arrange(const QRect& rect, bool isTestOnly) const
+    [[nodiscard]] int arrange(const QRect& rect, bool isTestOnly) const
     {
         const QMargins margins = contentsMargins();
         const QRect inner = rect.adjusted(margins.left(), margins.top(), -margins.right(), -margins.bottom());
@@ -160,11 +160,11 @@ class PartTabs final : public QTabWidget
 {
 public:
     using QTabWidget::QTabWidget;
-    QSize sizeHint() const override
+    [[nodiscard]] QSize sizeHint() const override
     {
         return QSize(QTabWidget::sizeHint().width(), fitCurrentPage(-1));
     }
-    int heightForWidth(int width) const override
+    [[nodiscard]] int heightForWidth(int width) const override
     {
         return fitCurrentPage(width);
     }
@@ -235,7 +235,7 @@ QJsonArray ReadRows(const QTableWidget& table, const QStringList& fields)
 
 QString GetPairedInput(const QJsonObject& node, const QJsonObject& resource)
 {
-    const QString target = resource.value(QStringLiteral("target")).toString();
+    QString target = resource.value(QStringLiteral("target")).toString();
     for (const QJsonValueConstRef input : node.value(QStringLiteral("inputs")).toArray())
     {
         if (input.toObject().value(QStringLiteral("id")).toString() == target &&
@@ -325,6 +325,7 @@ QString ValidatePorts(const QJsonArray& ports, const QString& direction)
     return {};
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): field, node kind and table name of one cell
 QStringList GetCellChoices(const QString& field, const QString& kind, const QString& table)
 {
     if (field == QStringLiteral("type"))
@@ -393,12 +394,14 @@ QString GetNextShaderStage(const QTableWidget& table, const QString& kind)
     return stages.value(0);
 }
 
+// NOLINTBEGIN(bugprone-easily-swappable-parameters): a cell's field name, authored value and node kind
 void AddCell(QTableWidget& inoutTable,
              int32 row,
              int32 column,
              const QString& field,
              const QString& value,
              const QString& kind)
+// NOLINTEND(bugprone-easily-swappable-parameters)
 {
     if (field == QStringLiteral("access"))
     {
@@ -1648,8 +1651,12 @@ void RenderGraphPipelineEditor::addSceneComputeStateProperties(QFormLayout& outF
         advanced->setChecked(authored.isUndefined() == false);
         foundation::int32 index = authored.isUndefined() == true ? 0 : -1;
         for (foundation::int32 candidate = 0; candidate < supported.size(); ++candidate)
+        {
             if (supported.at(candidate) == authored)
+            {
                 index = candidate;
+            }
+        }
         groupSize->setCurrentIndex(index);
         warning->setVisible(index < 0);
         warning->setText(QStringLiteral("Authored group size %1 is unsupported and the build rejects it. "
@@ -1659,7 +1666,9 @@ void RenderGraphPipelineEditor::addSceneComputeStateProperties(QFormLayout& outF
     showState();
     connect(groupSize, &QComboBox::currentIndexChanged, this, [this, supported, showState](foundation::int32 index) {
         if (index < 0 || index >= supported.size())
+        {
             return;
+        }
         QJsonObject state = mNode.value(QStringLiteral("state")).toObject();
         state.insert(QStringLiteral("group_size"), supported.at(index));
         mNode.insert(QStringLiteral("state"), state);
@@ -1669,9 +1678,13 @@ void RenderGraphPipelineEditor::addSceneComputeStateProperties(QFormLayout& outF
     connect(advanced, &QGroupBox::toggled, this, [this, defaultGroupSize, showState](bool isChecked) {
         QJsonObject state = mNode.value(QStringLiteral("state")).toObject();
         if (isChecked == true)
+        {
             state.insert(QStringLiteral("group_size"), defaultGroupSize);
+        }
         else
+        {
             state.remove(QStringLiteral("group_size"));
+        }
         mNode.insert(QStringLiteral("state"), state);
         showState();
         publishEdit();

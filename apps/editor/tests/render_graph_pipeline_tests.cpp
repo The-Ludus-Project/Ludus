@@ -40,9 +40,11 @@ using namespace ludus::editor;
 using namespace ludus::foundation;
 namespace
 {
+// NOLINTBEGIN(bugprone-throwing-static-initialization): QStringLiteral data is static; the tests run after startup
 const QString ROOT_GRAPH = QStringLiteral("main.lurender.json");
 const QString LIBRARY = QStringLiteral("rasterize.lurender.json");
 const QString DEFAULT_CONFIGURATION = QStringLiteral("Default");
+// NOLINTEND(bugprone-throwing-static-initialization)
 QString MakePackage(const QTemporaryDir& project)
 {
     const QDir source(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/tests/sdk_consumer/rg2/offscreen"));
@@ -65,6 +67,7 @@ QString MakePackage(const QTemporaryDir& project)
     }
     return package;
 }
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): graph file, then configuration ID
 QJsonObject GetConfiguration(const RenderGraphDocument& document, const QString& file, const QString& configuration)
 {
     QJsonObject graph;
