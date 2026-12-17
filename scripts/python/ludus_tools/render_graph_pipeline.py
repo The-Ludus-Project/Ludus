@@ -198,11 +198,11 @@ def validate(node, where, graph):
         if 'group_size' in state:
             _dimensions(state['group_size'], where, graph, 'Pipeline State → group_size')
         if 'work_items' in invocation:
-            graph._keys(invocation, ('work_items',), where, ('type', 'traversal', 'traversal_source'))
+            graph._keys(invocation, ('work_items',), where, ray_invocation.FIELDS)
             _check_field(graph._integer, invocation['work_items'], 'Invocation → work_items', where, graph, 1,
                          ray.MAX_SCENE_WORK_ITEMS)
         else:
-            graph._keys(invocation, ('dimensions',), where, ('type', 'traversal', 'traversal_source', 'storage_texture'))
+            graph._keys(invocation, ('dimensions',), where, (*ray_invocation.FIELDS, 'storage_texture'))
             if invocation['dimensions'] != 'ColorTarget':
                 _dimensions(invocation['dimensions'], where, graph, 'Invocation → dimensions')
     elif node['kind'] == 'ComputePipeline':
@@ -217,7 +217,7 @@ def validate(node, where, graph):
         for field in ('payload_bytes', 'attribute_bytes'):
             if field in state:
                 _check_field(graph._integer, state[field], f'Pipeline State → {field} (bytes)', where, graph, 0, 4096)
-        graph._keys(invocation, ('dimensions',), where, ('type', 'traversal', 'traversal_source', 'storage_texture'))
+        graph._keys(invocation, ('dimensions',), where, (*ray_invocation.FIELDS, 'storage_texture'))
         if invocation['dimensions'] != 'ColorTarget':
             _dimensions(invocation['dimensions'], where, graph, 'Invocation → dimensions')
 
@@ -231,7 +231,7 @@ def validate(node, where, graph):
                            field='invocation.dimensions', actual=dimensions,
                            repair=f'Use depth 1 and a width × height of at most {ray.MAX_SCENE_WORK_ITEMS} invocations.')
 
-    if any(field in invocation for field in ('type', 'traversal', 'traversal_source')):
+    if any(field in invocation for field in ray_invocation.FIELDS):
         graph._require(node['kind'] == 'RayTracingPipeline' or is_scene_compute(node),
                        'Capability', where, 'ray invocation requires a ray pipeline or scene compute pass')
         ray_invocation.validate(node, where + '/Invocation → traversal', graph)
