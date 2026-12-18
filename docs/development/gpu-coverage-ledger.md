@@ -154,6 +154,7 @@ missing evidence.
 
 | Backend | Capability | Status | Adapter | Device | Driver | OS | Source | Commit | Date | Evidence | Follow-up |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Metal | `portable-raster` | Passed | physical | Apple M5, Rendering Workspace | Metal (25G72) | macOS 26.6 | manual | `dde71379e` | 2026-12-18 | [#3749 World readback and Cocoa presentation through shader failure and recovery](https://github.com/The-Ludus-Project/Ludus/issues/3749#issuecomment-7855880154) | |
 | Metal | `compute-storage` | Passed | physical | Apple M5, RT1 disjoint absorber | Metal (25G72) | macOS 26.6 | manual | `9bc143291` | 2026-12-17 | [#3718 CPU and Metal transmission across a vacuum gap](https://github.com/The-Ludus-Project/Ludus/issues/3718#issuecomment-7822963929) | |
 | Metal | `compute-storage` | Passed | physical | Apple M5, authored ray decisions | Metal (25G72) | macOS 26.6 | manual | `2894d9be9` | 2026-12-17 | [#3696 four-mesh estimator, TriangleLoop](render-graph-authoring.md#capture-ray-paths-for-inspection), proposal masses 1, 0.5 and 0 with byte-identical replay | |
 | Vulkan | `compute-storage` | Gap | physical | Authored ray decisions pending a physical Vulkan adapter | — | — | manual | `2894d9be9` | 2026-12-17 | [#3696 four-mesh estimator, TriangleLoop](render-graph-authoring.md#capture-ray-paths-for-inspection) | [#3710](https://github.com/The-Ludus-Project/Ludus/issues/3710) |
