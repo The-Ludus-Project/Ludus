@@ -8,6 +8,7 @@
 
 #include <ludus/foundation/base/core.h>
 
+#include <ludus/content/terrain/terrain_materials.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/logging/log_format.hpp>
@@ -37,6 +38,7 @@ using namespace ludus::graphics::terrain;
 using namespace ludus::graphics::terrain::testing;
 namespace rhi = ludus::graphics::rhi;
 
+constexpr usize BLEND_CASE = 1;
 constexpr usize STITCH_CASE = 2;
 constexpr usize MOTION_NEAR_CASE = 3;
 constexpr usize MOTION_FAR_CASE = 4;
@@ -433,6 +435,21 @@ void Advance() noexcept
                 .ShouldSelectDetail = gCase == STITCH_CASE,
                 .Holes = gScene.Holes.AsView(),
             };
+            if (gCase == BLEND_CASE)
+            {
+                // Move a blue contribution to the unused last channel without changing the weight sum.
+                ludus::content::terrain::TerrainMaterialWeights& last = gScene.Weights.GetLast();
+                const ludus::content::terrain::TerrainMaterialWeights original = last;
+                last.Channels.GetLast() = last.Channels[1];
+                last.Channels[1] = 0;
+                gLastStatus = gRenderer.TryLoadRevision(gDevice, input);
+                last = original;
+                if (gLastStatus != TerrainRenderStatus::PaletteMismatch)
+                {
+                    Stop(Failure::Load);
+                    return;
+                }
+            }
             gLastStatus = gRenderer.TryLoadRevision(gDevice, input);
             if (gLastStatus != TerrainRenderStatus::Success)
             {

@@ -312,8 +312,12 @@ revision's whole field with `CellsPerPatch` equal to the mesh's. Each distinct
 palette gets one binding set that binds its four materials. Unused channels
 bind a white fallback with zero weight. The fragment shader blends the four
 albedo samples by the interpolated weights and lights them with an ambient term
-and one directional sun. Weights that do not sum to one, or a palette that
-names a material without a texture, return `PaletteMismatch`.
+and one directional sun. `TryLoadRevision` returns `PaletteMismatch` if a
+palette names a material without a texture, a sample's weights do not sum
+to one, or any weight outside that patch's active channels is nonzero.
+For example, a one-material patch accepts `(255, 0, 0, 0)` and rejects
+`(254, 1, 0, 0)`. Rebuild the palettes and weights together and supply a
+texture for each active ID. The previous drawable revision stays available.
 
 T4 layers and paint, and rule-derived material weights, feed the same
 palettes and weights.
