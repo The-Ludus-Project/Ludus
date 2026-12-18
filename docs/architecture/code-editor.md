@@ -771,6 +771,10 @@ These features are what VS Code cannot offer:
   context switch discards an open list or a pending reply. The pinned `slangd`
   does not rank by expected type; the recorded baseline is in the
   [M7 batch 7 decision-log entry](code-editor-decision-log.md#m7-batch-7-completion-in-the-selected-shader-context-ce14-2026-12-06).
+  At a call argument the editor ranks the context's bindings by the
+  parameter's type and access, and marks a binding that other contexts of a
+  shared source lack
+  ([decision-log entry](code-editor-decision-log.md#m7-completion-ranked-by-expected-type-and-context-ce14-2026-12-17)).
 - **Target code view.** Show the generated SPIR-V, MSL or WGSL for the selected
   context side by side, with source-line mapping in both directions: selecting
   a source line highlights its generated lines. Add instruction or register

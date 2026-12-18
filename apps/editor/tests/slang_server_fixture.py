@@ -7,6 +7,7 @@ import time
 
 text = ''
 held = None
+held_signature = None
 uri = ''
 
 def send(value):
@@ -97,6 +98,11 @@ while True:
             sys.stdout.buffer.flush()
             continue
         response = {'id': message['id'], 'result': [item]}
+        # Like slangd at an argument: kind Variable, no detail, in the order the prefix names.
+        listed = re.search(r'completion-items: ([A-Za-z0-9_ ]+)', text)
+        if listed:
+            response['result'] = [{'label': name, 'kind': 6, 'textEdit': dict(edit, newText=name)}
+                                  for name in listed[1].split()]
         if held is not None:
             send(held)
             held = None
@@ -105,6 +111,25 @@ while True:
         else:
             send(response)
     elif method == 'textDocument/signatureHelp':
+        # A prefix may name the one signature at the caret, with UTF-16 parameter offsets.
+        named = re.search(r'signature: ([A-Za-z_][A-Za-z0-9_]*)\((.*)\)', text)
+        if named:
+            label = named[0][len('signature: '):]
+            parameters = []
+            cursor = len(named[1]) + 1
+            for parameter in named[2].split(', '):
+                parameters.append({'label': [cursor, cursor + len(parameter)]})
+                cursor += len(parameter) + 2
+            response = {'id': message['id'], 'result': {
+                'signatures': [{'label': label, 'parameters': parameters}], 'activeSignature': 0, 'activeParameter': 0}}
+            if held_signature is not None:
+                send(held_signature)
+                held_signature = None
+            if 'hold-signature' in text:
+                held_signature = response
+            else:
+                send(response)
+            continue
         label = 'EvaluateMaterial(SceneContext scene, SurfaceHit hit)'
         send({'id': message['id'], 'result': {'signatures': [
             {'label': label, 'parameters': [{'label': [17, 35]}, {'label': [37, 51]}],

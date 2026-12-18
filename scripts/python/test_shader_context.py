@@ -147,6 +147,17 @@ class ShaderContextTests(unittest.TestCase):
         self.assertNotIn(' surface', color['prefix'])
         self.assertIn('ConstantBuffer<Material> surface;', highlight['prefix'])
         self.assertNotIn(' material;', highlight['prefix'])
+        # The operands every context declares, for ranking and marking (#3039), come from the
+        # same bindings as the generated surroundings the server reads.
+        def operand(name, schema):
+            return {'name': name, 'type': 'ConstantBuffer<' + schema + '>', 'value_type': schema, 'writable': False}
+        expected = {'Color': [operand('material', 'Material'), operand('materialSettings', 'MaterialSettings')],
+                    'Highlight': [operand('surface', 'Material'), operand('surfaceSettings', 'MaterialSettings')]}
+        self.assertEqual(expected, color['operands'])
+        self.assertEqual(expected, highlight['operands'])
+        for unit, context in ((color, 'Color'), (highlight, 'Highlight')):
+            for item in unit['operands'][context]:
+                self.assertIn(item['type'] + ' ' + item['name'] + ';', unit['prefix'])
 
     def test_repeated_editable_include_fails_without_guessing_a_span(self):
         parent = self.manifest.parent / self.source
@@ -398,6 +409,28 @@ def make_shared_source_contexts(root):
     return manifest
 
 
+def read_expected_type(help):
+    """The active parameter's type in a signatureHelp reply, as the editor reads it
+    (ReadCodeExpectedParameter): modifiers and the parameter name dropped."""
+    signature = help['signatures'][help.get('activeSignature', 0)]
+    parameter = signature['parameters'][signature.get('activeParameter', help.get('activeParameter', 0))]['label']
+    text = signature['label'][parameter[0]:parameter[1]] if isinstance(parameter, list) else parameter
+    words = [word for word in text.split() if word not in ('in', 'out', 'inout', 'ref', 'const', 'uniform', 'constref')]
+    return ' '.join(words[:-1])
+
+
+def rank_by_expected_type(labels, operands, expected):
+    """The editor's order at a call argument (CodeAssistance::showCompletions): operands of the
+    expected type first, everything else after in its previous order, none removed."""
+    fitting = {item['name'] for item in operands if expected in (item['type'], item['value_type'])}
+    return sorted(labels, key=lambda label: label not in fitting)
+
+
+def find_contexts_lacking(name, operands_by_context):
+    """The contexts compiling the source that do not declare `name`, as the editor marks it."""
+    return [context for context, items in operands_by_context.items() if name not in {item['name'] for item in items}]
+
+
 def position_after(text):
     """The LSP position (UTF-16 columns) at the end of `text`."""
     return {'line': text.count('\n'), 'character': len(text.rsplit('\n', 1)[-1].encode('utf-16-le')) // 2}
@@ -445,11 +478,13 @@ class SlangSemanticAcceptance(unittest.TestCase):
 
     def test_completion_offers_the_selected_contexts_operand_and_the_edit_compiles_there(self):
         """PLDI '12 fixture (code editor M7): an incomplete resource argument in a helper call in
-        a source two contexts share. Records the provider's current behavior before any ranking:
-        each context lists its own compatible operand and never the other context's; ranking is
-        not type-directed, so the wrong-type operand is still offered. The accepted edit compiles
-        in the selected context only, so the normal cook of the shared source rejects it in the
-        other context. Warm completion stays within the editor budget."""
+        a source two contexts share. Each context lists its own compatible operand and never the
+        other context's. The server's order is not type-directed, so the editor ranks by the
+        parameter type signature help reports and the operands the export lists (#3039): the
+        compatible operand comes first, the wrong-type one stays, and both are marked as missing
+        from the other context. The accepted edit compiles in the selected context only, so the
+        normal cook of the shared source rejects it in the other context. Warm completion with
+        its signature help stays within the editor budget."""
         slangd = Path(os.environ['LUDUS_TEST_SLANGD'])
         slangc = slangd.with_name('slangc' + slangd.suffix)
         if slangc.is_file() == False:
@@ -473,21 +508,44 @@ class SlangSemanticAcceptance(unittest.TestCase):
                     version += 1
                     peer.notify('textDocument/didOpen', {'textDocument': {'uri': unit['uri'], 'languageId': 'slang', 'version': version, 'text': text}})
                     timings = []
+                    completion_timings = []
                     labels = []
-                    # The first request is cold; the budget is for warm completion.
+                    expected = ''
+                    # The first request is cold; the budget is for warm completion. The editor asks
+                    # for signature help beside completion, so a sample times both.
                     for sample in range(WARM_COMPLETION_SAMPLES + 1):
                         start = time.perf_counter()
-                        result = peer.call('textDocument/completion', {'textDocument': {'uri': unit['uri']}, 'position': position})
+                        parameters = {'textDocument': {'uri': unit['uri']}, 'position': position}
+                        result = peer.call('textDocument/completion', parameters)
+                        completed = time.perf_counter()
+                        expected = read_expected_type(peer.call('textDocument/signatureHelp', parameters))
                         if sample > 0:
                             timings.append(time.perf_counter() - start)
+                            completion_timings.append(completed - start)
                         items = result if isinstance(result, list) else result.get('items', [])
                         labels = [item['label'] for item in items]
                     peer.notify('textDocument/didClose', {'textDocument': {'uri': unit['uri']}})
                     self.assertIn(compatible, labels, context)
                     self.assertNotIn(foreign, labels, context)
-                    # Current behavior, recorded before ranking work: not filtered by type.
+                    # The server is not type-directed: the wrong-type operand follows the compatible one.
                     self.assertIn(wrong_type, labels, context)
+                    self.assertEqual('Material', expected, context)
+                    operands = unit['operands']
+                    ranked = rank_by_expected_type(labels, operands[context], expected)
+                    self.assertEqual(compatible, ranked[0], context)
+                    self.assertGreater(ranked.index(wrong_type), 0, context)
+                    self.assertEqual(len(labels), len(ranked), 'ranking hides nothing')
+                    other = 'Highlight' if context == 'Color' else 'Color'
+                    self.assertEqual([other], find_contexts_lacking(compatible, operands), context)
+                    self.assertEqual([other], find_contexts_lacking(wrong_type, operands), context)
                     timings.sort()
+                    completion_timings.sort()
+                    if os.environ.get('LUDUS_REPORT_COMPLETION_TIMING'):
+                        print(context, 'items', len(labels), 'server index', labels.index(compatible), labels.index(wrong_type),
+                              'ranked index', ranked.index(compatible), ranked.index(wrong_type),
+                              'completion p95 ms', round(completion_timings[WARM_COMPLETION_P95_INDEX] * 1000, 2),
+                              'with signature help p95 ms', round(timings[WARM_COMPLETION_P95_INDEX] * 1000, 2),
+                              'max ms', round(timings[-1] * 1000, 2))
                     self.assertLessEqual(timings[WARM_COMPLETION_P95_INDEX], WARM_COMPLETION_BUDGET_SECONDS, (context, timings))
                     # Accepting the suggestion: the edited unit compiles for this context only.
                     for operand, should_compile in ((compatible, True), (foreign, False), (wrong_type, False)):
