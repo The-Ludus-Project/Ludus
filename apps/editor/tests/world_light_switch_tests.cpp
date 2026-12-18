@@ -40,6 +40,7 @@
 #include <QTest>
 #include <QTreeWidget>
 #include <QVBoxLayout>
+#include <QVector>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -875,6 +876,32 @@ TEST_CASE("Selecting a light shows its properties", "[editor][world][lighting][l
     REQUIRE(workspace.SelectEntity(floorKey) == true);
     CHECK(panelOrNull->GetSelectedRowOrNull() == nullptr);
     REQUIRE(findName() != nullptr);
+    workspace.StopPreview();
+}
+
+TEST_CASE("Opening Lighting Room lists its authored lights without an edit",
+          "[editor][world][lighting][light-switches]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString root = QFileInfo(directory.path()).canonicalFilePath();
+    const QString path = QDir(root).filePath(QStringLiteral("lighting.world.json"));
+    REQUIRE(QFile::copy(QFINDTESTDATA("../../../examples/lighting-room/authoring/lighting.world.json"), path) == true);
+    WorldWorkspace workspace;
+    workspace.SetProject(root, 1);
+    REQUIRE(workspace.Open(path) == true);
+    const WorldLightsPanel* panelOrNull = workspace.findChild<WorldLightsPanel*>();
+    REQUIRE(panelOrNull != nullptr);
+    REQUIRE(
+        QTest::qWaitFor([&workspace]() { return workspace.GetRenderPreview().Scene().LightBinding.isEmpty() == false; },
+                        SETTLE_TIMEOUT_MILLISECONDS) == true);
+    const QVector<WorldLightRow>& rows = panelOrNull->GetRows();
+    REQUIRE(rows.size() == 2);
+    CHECK(rows[0].Label == QStringLiteral("Always On"));
+    CHECK(rows[0].IsBakedAlwaysOn == true);
+    CHECK(rows[1].Label == QStringLiteral("Switchable"));
+    CHECK(rows[1].IsBakedAlwaysOn == false);
+    CHECK(workspace.Dirty() == false);
     workspace.StopPreview();
 }
 
