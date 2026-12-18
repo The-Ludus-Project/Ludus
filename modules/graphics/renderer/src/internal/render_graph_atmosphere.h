@@ -152,15 +152,25 @@ struct AtmosphereEnvironmentKey final
     [[nodiscard]] bool operator==(const AtmosphereEnvironmentKey& other) const noexcept = default;
 };
 
+/// The deferred view uniform rows an environment generation is evaluated from.
+struct AtmosphereEnvironmentInputs final
+{
+    /// Unit radial up at the observer; w is the altitude in kilometres.
+    foundation::math::Vector4 RadialUpWorld{};
+    /// Unit direction toward the Sun; w is ignored.
+    foundation::math::Vector4 SunWorld{};
+    /// Linear RGB solar illuminance above the air; w is ignored.
+    foundation::math::Vector4 Illuminance{};
+    /// The view's packed cloud layer (TryPackCloudLayer).
+    CloudLayerUniform Cloud{};
+};
+
 /// Key the environment of a deferred view from the rows its uniform passes the environment pass: radial up and
 /// altitude, the Sun, the illuminance and the cloud layer (TryPackCloudLayer). Only the rows the environment's cloud
 /// model reads enter the key, with the camera reduced to its height in the layer; wind and position on the deck do
 /// not rebuild it.
 /// @return False for a nonfinite row, preserving outKey.
-[[nodiscard]] bool TryMakeAtmosphereEnvironmentKey(foundation::math::Vector4 radialUpWorld,
-                                                   foundation::math::Vector4 sunWorld,
-                                                   foundation::math::Vector4 illuminance,
-                                                   const CloudLayerUniform& cloud,
+[[nodiscard]] bool TryMakeAtmosphereEnvironmentKey(const AtmosphereEnvironmentInputs& inputs,
                                                    AtmosphereEnvironmentKey& outKey) noexcept;
 
 /// Logical colour plus private depth bytes of one environment generation: an RGBA16F texel, like the voxel cloud

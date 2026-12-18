@@ -98,7 +98,7 @@ struct EnvironmentScene final
                                               ENVIRONMENT_SKY_ILLUMINANCE};
         camera.Atmosphere.DirectionToSunWorld = MakeSunDirection(ENVIRONMENT_NOON_SINE);
     }
-    renderer::ViewDescription& GetCamera() noexcept
+    [[nodiscard]] renderer::ViewDescription& GetCamera() noexcept
     {
         return Fixture.Cameras[0];
     }
@@ -116,7 +116,7 @@ struct EnvironmentScene final
                                                         &Inputs,
                                                         1));
     }
-    renderer::RenderGraphAtmosphereEnvironmentReport GetReport() const noexcept
+    [[nodiscard]] renderer::RenderGraphAtmosphereEnvironmentReport GetReport() const noexcept
     {
         return Fixture.Graph.GetAtmosphereEnvironmentReport();
     }
@@ -206,29 +206,35 @@ bool IsScopeNamed(const rhi::GpuScopeDescription& scope, const char* name) noexc
 TEST_CASE("Atmosphere environment keys hold every evaluated input and ignore the view's orientation",
           "[render-graph][atmosphere]")
 {
-    const math::Vector4 up{0, 1, 0, .002F};
-    const math::Vector4 sun{.6F, .8F, 0, 0};
-    const math::Vector4 illuminance{8, 8, 8, 0};
-    internal::CloudLayerUniform cloud{};
-    internal::AtmosphereEnvironmentKey clear;
-    REQUIRE(internal::TryMakeAtmosphereEnvironmentKey(up, sun, illuminance, cloud, clear) == true);
-    internal::AtmosphereEnvironmentKey same;
-    REQUIRE(internal::TryMakeAtmosphereEnvironmentKey(up, sun, illuminance, cloud, same) == true);
-    CHECK(same == clear);
+    const internal::AtmosphereEnvironmentInputs clearInputs
+    {
+        .RadialUpWorld = {0, 1, 0, .002F},
+        .SunWorld = {.6F, .8F, 0, 0},
+        .Illuminance = {8, 8, 8, 0},
+    };
+    const auto makeKey = [](const internal::AtmosphereEnvironmentInputs& inputs) {
+        internal::AtmosphereEnvironmentKey key;
+        REQUIRE(internal::TryMakeAtmosphereEnvironmentKey(inputs, key) == true);
+        return key;
+    };
+    const internal::AtmosphereEnvironmentKey clear = makeKey(clearInputs);
+    CHECK(makeKey(clearInputs) == clear);
     CHECK(clear.Format.X == static_cast<float32>(LUDUS_ATMOSPHERE_ENVIRONMENT_WIDTH));
     CHECK(clear.Format.Z == static_cast<float32>(LUDUS_ATMOSPHERE_ENVIRONMENT_VERSION));
 
     // Each radiance input rebuilds: altitude, local up, the Sun, the illuminance.
-    const auto differs = [&](math::Vector4 changedUp, math::Vector4 changedSun, math::Vector4 changedIlluminance) {
-        internal::AtmosphereEnvironmentKey key;
-        REQUIRE(internal::TryMakeAtmosphereEnvironmentKey(changedUp, changedSun, changedIlluminance, cloud, key) ==
-                true);
-        return (key == clear) == false;
-    };
-    CHECK(differs({0, 1, 0, .5F}, sun, illuminance) == true);
-    CHECK(differs({.6F, .8F, 0, .002F}, sun, illuminance) == true);
-    CHECK(differs(up, {.8F, .6F, 0, 0}, illuminance) == true);
-    CHECK(differs(up, sun, {8, 7, 8, 0}) == true);
+    internal::AtmosphereEnvironmentInputs changedInputs = clearInputs;
+    changedInputs.RadialUpWorld.W = .5F;
+    CHECK((makeKey(changedInputs) == clear) == false);
+    changedInputs = clearInputs;
+    changedInputs.RadialUpWorld = {.6F, .8F, 0, .002F};
+    CHECK((makeKey(changedInputs) == clear) == false);
+    changedInputs = clearInputs;
+    changedInputs.SunWorld = {.8F, .6F, 0, 0};
+    CHECK((makeKey(changedInputs) == clear) == false);
+    changedInputs = clearInputs;
+    changedInputs.Illuminance.Y = 7;
+    CHECK((makeKey(changedInputs) == clear) == false);
 
     // A drawn layer enters through its frame, medium, cover and the camera's height in it.
     constexpr float32 BASE_METRES = 1000;
@@ -236,19 +242,20 @@ TEST_CASE("Atmosphere environment keys hold every evaluated input and ignore the
     constexpr float32 EXTINCTION_PER_METRE = .02F;
     constexpr float32 ASYMMETRY = .6F;
     constexpr float32 EYE_METRES = 2;
+    internal::AtmosphereEnvironmentInputs overcastInputs = clearInputs;
+    internal::CloudLayerUniform& cloud = overcastInputs.Cloud;
     cloud.AxisXWorld = {1, 0, 0, 1};
     cloud.UpWorld = {0, 1, 0, BASE_METRES};
     cloud.AxisZWorld = {0, 0, 1, TOP_METRES};
     cloud.Medium = {0, 0, EXTINCTION_PER_METRE, 0};
     cloud.Phase = {ASYMMETRY, 0, 0, 0};
     cloud.CameraLocal = {0, EYE_METRES, 0, 0};
-    internal::AtmosphereEnvironmentKey overcast;
-    REQUIRE(internal::TryMakeAtmosphereEnvironmentKey(up, sun, illuminance, cloud, overcast) == true);
+    const internal::AtmosphereEnvironmentKey overcast = makeKey(overcastInputs);
     CHECK((overcast == clear) == false);
     const auto cloudDiffers = [&](const internal::CloudLayerUniform& changed) {
-        internal::AtmosphereEnvironmentKey key;
-        REQUIRE(internal::TryMakeAtmosphereEnvironmentKey(up, sun, illuminance, changed, key) == true);
-        return (key == overcast) == false;
+        internal::AtmosphereEnvironmentInputs inputs = overcastInputs;
+        inputs.Cloud = changed;
+        return (makeKey(inputs) == overcast) == false;
     };
     internal::CloudLayerUniform changed = cloud;
     changed.Medium.Z = EXTINCTION_PER_METRE / 2;
@@ -274,22 +281,21 @@ TEST_CASE("Atmosphere environment keys hold every evaluated input and ignore the
     changed = cloud;
     changed.Phase.W = 1;
     CHECK(cloudDiffers(changed) == true);
-    internal::CloudLayerUniform weather = changed;
-    internal::AtmosphereEnvironmentKey weatherKey;
-    REQUIRE(internal::TryMakeAtmosphereEnvironmentKey(up, sun, illuminance, weather, weatherKey) == true);
-    weather.Weather.X = .5F;
-    internal::AtmosphereEnvironmentKey covered;
-    REQUIRE(internal::TryMakeAtmosphereEnvironmentKey(up, sun, illuminance, weather, covered) == true);
+    internal::AtmosphereEnvironmentInputs weatherInputs = overcastInputs;
+    weatherInputs.Cloud = changed;
+    const internal::AtmosphereEnvironmentKey weatherKey = makeKey(weatherInputs);
+    weatherInputs.Cloud.Weather.X = .5F;
+    const internal::AtmosphereEnvironmentKey covered = makeKey(weatherInputs);
     CHECK((covered == weatherKey) == false);
     // The weather map's drift (Weather.zw) moves cells over the observer but not the environment's mean cover.
-    weather.Weather.Z = BASE_METRES;
-    internal::AtmosphereEnvironmentKey drifted;
-    REQUIRE(internal::TryMakeAtmosphereEnvironmentKey(up, sun, illuminance, weather, drifted) == true);
-    CHECK(drifted == covered);
+    weatherInputs.Cloud.Weather.Z = BASE_METRES;
+    CHECK(makeKey(weatherInputs) == covered);
 
     // A nonfinite input preserves the previous key.
+    internal::AtmosphereEnvironmentInputs nonfinite = clearInputs;
+    nonfinite.SunWorld.X = NAN;
     internal::AtmosphereEnvironmentKey preserved = clear;
-    CHECK(internal::TryMakeAtmosphereEnvironmentKey(up, {NAN, 0, 0, 0}, illuminance, {}, preserved) == false);
+    CHECK(internal::TryMakeAtmosphereEnvironmentKey(nonfinite, preserved) == false);
     CHECK(preserved == clear);
 }
 
@@ -459,6 +465,7 @@ TEST_CASE("Atmosphere environment lookups match the per-pixel sky evaluator at t
     constexpr float32 ABSOLUTE_FLOOR_FRACTION = 1e-3F;
     constexpr uint32 HORIZON_ELEVATION_LOW = LUDUS_ATMOSPHERE_ENVIRONMENT_PROBE_ELEVATIONS / 2 - 1;
     constexpr uint32 HORIZON_ELEVATION_HIGH = LUDUS_ATMOSPHERE_ENVIRONMENT_PROBE_ELEVATIONS / 2;
+    constexpr float32 UPPER_PROBE_COUNT = static_cast<float32>(PROBE_COUNT) / 2;
 
     EnvironmentScene scene;
     renderer::ViewDescription& camera = scene.GetCamera();
@@ -499,7 +506,7 @@ TEST_CASE("Atmosphere environment lookups match the per-pixel sky evaluator at t
                 CAPTURE(channel, probe, elevation, direct, lookup, relative);
                 if (channel == 0 && elevation >= HORIZON_ELEVATION_HIGH)
                 {
-                    skyMeans[skyIndex] += direct / (PROBE_COUNT / 2);
+                    skyMeans[skyIndex] += direct / UPPER_PROBE_COUNT;
                 }
                 if (isHorizon == true)
                 {

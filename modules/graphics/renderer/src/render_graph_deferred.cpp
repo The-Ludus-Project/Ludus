@@ -982,11 +982,14 @@ Status RenderGraphDeferredPass::Initialize(RenderGraphDeferredTargets& inoutTarg
                                altitude > GetAtmosphereTopAltitude(),
                                parameters.AtmosphereAuroraLayer) == false ||
             TryPackVoxelCloud(atmosphere, camera, parameters.AtmosphereVoxelCloud) == false ||
-            TryMakeAtmosphereEnvironmentKey(parameters.AtmosphereRadialUpWorld,
-                                            parameters.AtmosphereSunWorld,
-                                            parameters.AtmosphereIlluminance,
-                                            parameters.AtmosphereCloudLayer,
-                                            mEnvironmentKey) == false)
+            TryMakeAtmosphereEnvironmentKey(
+                {
+                    .RadialUpWorld = parameters.AtmosphereRadialUpWorld,
+                    .SunWorld = parameters.AtmosphereSunWorld,
+                    .Illuminance = parameters.AtmosphereIlluminance,
+                    .Cloud = parameters.AtmosphereCloudLayer,
+                },
+                mEnvironmentKey) == false)
         {
             return mStatus = Status::InvalidDescription;
         }

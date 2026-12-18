@@ -747,14 +747,14 @@ struct AtmosphereEnvironmentGeneration final
     bool HasView = false;
 };
 
-bool TryMakeAtmosphereEnvironmentKey(math::Vector4 radialUpWorld,
-                                     math::Vector4 sunWorld,
-                                     math::Vector4 illuminance,
-                                     const CloudLayerUniform& cloud,
+bool TryMakeAtmosphereEnvironmentKey(const AtmosphereEnvironmentInputs& inputs,
                                      AtmosphereEnvironmentKey& outKey) noexcept
 {
+    const math::Vector4& sunWorld = inputs.SunWorld;
+    const math::Vector4& illuminance = inputs.Illuminance;
+    const CloudLayerUniform& cloud = inputs.Cloud;
     AtmosphereEnvironmentKey key;
-    key.RadialUpWorld = radialUpWorld;
+    key.RadialUpWorld = inputs.RadialUpWorld;
     key.SunWorld = {sunWorld.X, sunWorld.Y, sunWorld.Z, 0};
     key.Illuminance = {illuminance.X, illuminance.Y, illuminance.Z, 0};
     // PrepareCloudLayerEnvironment reads only these rows of a drawn layer. The camera enters through its height
@@ -778,9 +778,9 @@ bool TryMakeAtmosphereEnvironmentKey(math::Vector4 radialUpWorld,
                   static_cast<float32>(LUDUS_ATMOSPHERE_ENVIRONMENT_HEIGHT),
                   static_cast<float32>(LUDUS_ATMOSPHERE_ENVIRONMENT_VERSION),
                   1};
-    const StaticArray<math::Vector4, ATMOSPHERE_ENVIRONMENT_KEY_INPUT_ROWS> inputs{
+    const StaticArray<math::Vector4, ATMOSPHERE_ENVIRONMENT_KEY_INPUT_ROWS> rows{
         {key.RadialUpWorld, key.SunWorld, key.Illuminance, key.CloudUpWorld, key.CloudMedium, key.CloudCover}};
-    for (const math::Vector4& row : inputs)
+    for (const math::Vector4& row : rows)
     {
         if (math::IsFinite(row) == false)
         {
