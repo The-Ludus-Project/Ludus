@@ -254,6 +254,35 @@ WaveQuery AddFraunhoferRegionFields(SceneContext scene,
             }
             if (isVisitedElsewhere == true)
                 continue;
+            if (faceCount == 1)
+            {
+                // The edge's other face may lie beyond the region's slab: without it the diagonal of a flat quad
+                // that the slab cuts would bound an obstacle and diffract light through the quad.
+                uint outsideTriangle;
+                uint outsideBegin;
+                uint outsideEnd;
+                uint outsideCount;
+                WaveQuery searched = FindWaveEdgeFacesOutsideRegion(scene,
+                                                                    region,
+                                                                    beginWorld,
+                                                                    endWorld,
+                                                                    outsideTriangle,
+                                                                    outsideBegin,
+                                                                    outsideEnd,
+                                                                    outsideCount);
+                if (searched != WaveQuery::Ready)
+                    return searched;
+                // Three or more faces make a non-manifold edge, which is not diffracted.
+                if (outsideCount == WAVE_UTD_MAX_EDGE_FACES)
+                    continue;
+                if (outsideCount == 1)
+                {
+                    faceTriangles[faceCount] = outsideTriangle;
+                    faceBegins[faceCount] = outsideBegin;
+                    faceEnds[faceCount] = outsideEnd;
+                    ++faceCount;
+                }
+            }
             float3 beginOffsetWorld = beginWorld - connection.SourceWorld;
             float3 endOffsetWorld = endWorld - connection.SourceWorld;
             float beginDepthWorld = dot(beginOffsetWorld, connection.DirectionWorld);

@@ -135,6 +135,25 @@ using AddWaveEdgeRegionFields = rhi::RasterStatus (*)(const ReferenceSceneData& 
                                                    bool& outIsClear) noexcept;
 /// Corner of `triangle` whose position equals `position` bit for bit, or WAVE_NO_TRIANGLE_CORNER.
 [[nodiscard]] uint32 FindWaveTriangleCorner(const ReferenceTriangle& triangle, math::Vector3 position) noexcept;
+/// A scene triangle that has an edge's two endpoints as corners.
+struct WaveEdgeFace final
+{
+    uint32 TriangleIndex = 0;
+    uint32 BeginCorner = 0;
+    uint32 EndCorner = 0;
+};
+/// The faces of the edge from `begin` to `end` outside `region`: the scene triangles that are not in the region and
+/// have both endpoints as corners, bit for bit. A region holds the triangles within its depth slab, so the other face
+/// of an edge can lie beyond it, as for the diagonal of a quad that the slab cuts. Ready publishes up to
+/// WAVE_MAX_EXCLUDED_TRIANGLES faces in outFaces and their count in outCount; a count of WAVE_MAX_EXCLUDED_TRIANGLES
+/// means at least that many. A malformed hierarchy returns InvalidDescription and preserves both outputs.
+[[nodiscard]] rhi::RasterStatus
+FindWaveEdgeFacesOutsideRegion(const ReferenceSceneData& scene,
+                               const WaveInteractionRegion& region,
+                               math::Vector3 begin,
+                               math::Vector3 end,
+                               StaticArray<WaveEdgeFace, WAVE_MAX_EXCLUDED_TRIANGLES>& outFaces,
+                               uint32& outCount) noexcept;
 /// Coverage of `triangle` at barycentric `weights` of its corners, as ordinary visibility sees it. Geometry-only
 /// scenes without instances are opaque.
 [[nodiscard]] bool IsWaveTriangleCovered(const ReferenceSceneData& scene,

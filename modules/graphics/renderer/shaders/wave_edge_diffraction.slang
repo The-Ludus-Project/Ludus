@@ -266,6 +266,75 @@ float3 GetUtdCorner(TriangleData triangle, uint corner)
 {
     return corner == 0 ? triangle.Position0World : (corner == 1 ? triangle.Position1World : triangle.Position2World);
 }
+/// Faces of the edge from `beginWorld` to `endWorld` outside `region`; mirrors FindWaveEdgeFacesOutsideRegion. Ready
+/// publishes the first face found and the count, capped at two: a count of two means at least two.
+[noinline] WaveQuery FindWaveEdgeFacesOutsideRegion(SceneContext scene,
+                                                    WaveInteractionRegion region,
+                                                    float3 beginWorld,
+                                                    float3 endWorld,
+                                                    out uint outTriangle,
+                                                    out uint outBeginCorner,
+                                                    out uint outEndCorner,
+                                                    out uint outCount)
+{
+    outTriangle = WAVE_UTD_NO_TRIANGLE;
+    outBeginCorner = 0;
+    outEndCorner = 0;
+    outCount = 0;
+    uint nodeCount = GetGeometryHierarchyNodeCount(scene);
+    uint stack[LUDUS_REFERENCE_STACK_SIZE];
+    uint stackCount = nodeCount == 0 ? 0 : 1;
+    stack[0] = 0;
+    while (stackCount > 0 && outCount < WAVE_UTD_MAX_EDGE_FACES)
+    {
+        uint nodeIndex = stack[--stackCount];
+        GeometryHierarchyNode node = GetGeometryHierarchyNode(scene, nodeIndex);
+        if (nodeIndex >= nodeCount || node.IsValid == false)
+            return WaveQuery::Invalid;
+        // A face's bounds, and so every node above it, contain both of its corners exactly.
+        if (any(beginWorld < node.MinimumWorld) == true || any(beginWorld > node.MaximumWorld) == true ||
+            any(endWorld < node.MinimumWorld) == true || any(endWorld > node.MaximumWorld) == true)
+            continue;
+        if (node.TriangleCount == 0)
+        {
+            if (stackCount > LUDUS_REFERENCE_STACK_SIZE - 2)
+                return WaveQuery::Invalid;
+            stack[stackCount++] = node.Right;
+            stack[stackCount++] = node.Left;
+            continue;
+        }
+        for (uint slot = 0; slot < node.TriangleCount && outCount < WAVE_UTD_MAX_EDGE_FACES; ++slot)
+        {
+            uint triangleIndex = GetGeometryHierarchyTriangle(scene, node.FirstTriangle + slot);
+            TriangleData candidate = GetTriangle(scene, triangleIndex);
+            if (candidate.IsValid == false)
+                return WaveQuery::Invalid;
+            bool isInRegion = false;
+            for (uint member = 0; member < region.TriangleCount; ++member)
+            {
+                if (region.Triangles[member] == triangleIndex)
+                {
+                    isInRegion = true;
+                    break;
+                }
+            }
+            if (isInRegion == true)
+                continue;
+            uint candidateBegin = FindUtdCorner(candidate, beginWorld);
+            uint candidateEnd = FindUtdCorner(candidate, endWorld);
+            if (candidateBegin == WAVE_UTD_NO_CORNER || candidateEnd == WAVE_UTD_NO_CORNER)
+                continue;
+            if (outCount == 0)
+            {
+                outTriangle = triangleIndex;
+                outBeginCorner = candidateBegin;
+                outEndCorner = candidateEnd;
+            }
+            ++outCount;
+        }
+    }
+    return WaveQuery::Ready;
+}
 static const uint WAVE_UTD_MAX_CHAIN_EDGES = LUDUS_WAVE_UTD_MAX_CHAIN_EDGES;
 /// Bits of UtdChainCandidates.Corners: two bits per corner index, the face count, then the region ordinal.
 static const uint WAVE_UTD_CORNER_BITS = 2;
