@@ -8523,11 +8523,20 @@ struct EmitterFieldRoom final
         constexpr float32 TILE_HALF_SIDE_WORLD = .015F;
         const float32 tileHalfSideWorld =
             TILE_HALF_SIDE_WORLD * (static_cast<float32>(EMITTER_FIELD_GRID) / static_cast<float32>(grid));
+        // Each center is rounded to binary32 once. The scene files hold the centers an arm64 build computes, where the
+        // compiler contracts first + spacing * index into one fused multiply-add; an x86-64 build without FMA rounds
+        // the product and the sum separately and differs in the last bit for most tiles. In binary64 the product and
+        // the sum are exact for these binary32 operands and small indices, so one narrowing gives the fused result on
+        // every target.
+        const auto computeTileCenterWorld = [tileFirstCenterWorld, tileSpacingWorld](usize index) {
+            return static_cast<float32>(static_cast<float64>(tileFirstCenterWorld) +
+                                        static_cast<float64>(tileSpacingWorld) * static_cast<float64>(index));
+        };
         for (usize tile = 0; tile < tileCount; ++tile)
         {
-            const float32 centerX = tileFirstCenterWorld + tileSpacingWorld * static_cast<float32>(tile % grid);
+            const float32 centerX = computeTileCenterWorld(tile % grid);
             const usize tileRow = tile / grid;
-            const float32 centerZ = tileFirstCenterWorld + tileSpacingWorld * static_cast<float32>(tileRow);
+            const float32 centerZ = computeTileCenterWorld(tileRow);
             const usize quad = MANY_EMITTER_ROOM_QUAD_COUNT + tile;
             const usize first = quad * MANY_EMITTER_QUAD_CORNERS;
             Positions[first] = {centerX - tileHalfSideWorld, TILE_HEIGHT_WORLD, centerZ - tileHalfSideWorld};

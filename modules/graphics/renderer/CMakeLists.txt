@@ -2950,7 +2950,12 @@ if(TARGET ludus_renderer_render_tests)
             NAME rg2_ray_path_${configuration_suffix}_capture
             MANIFEST "${ray_path_staged}/main.lushader.json" CONFIGURATION "${configuration}" RAY_PATH_CAPTURE)
     endforeach()
-    add_test(NAME ludus_render_graph_ray_path_capture COMMAND ludus_render_graph_ray_path_tests)
+    # The estimator cases prepare two more software-traversal graphs; they run as their own test so that their
+    # pipeline preparation on a software Vulkan device does not share the capture cases' deadline.
+    add_test(NAME ludus_render_graph_ray_path_capture COMMAND ludus_render_graph_ray_path_tests "~[estimator]"
+             --durations yes)
+    add_test(NAME ludus_render_graph_ray_path_estimators COMMAND ludus_render_graph_ray_path_tests "[estimator]"
+             --durations yes)
     # Native-query cases skip on a device without hardware ray queries; the software
     # traversal cases still run there. Catch2 3.4 returns 4 only when every case skipped.
     # Thanks to Catch2, Session::runInternal (v3.4.0 src/catch2/catch_session.cpp), and
@@ -2958,6 +2963,9 @@ if(TARGET ludus_renderer_render_tests)
     # https://cmake.org/cmake/help/v3.29/prop_test/SKIP_RETURN_CODE.html
     set_tests_properties(ludus_render_graph_ray_path_capture PROPERTIES
         LABELS "renderer;gpu;ray" TIMEOUT 60 SKIP_RETURN_CODE 4)
+    # MEASUREMENT ONLY: a generous deadline to time the estimator cases on the Linux ASan runner.
+    set_tests_properties(ludus_render_graph_ray_path_estimators PROPERTIES
+        LABELS "renderer;gpu;ray" TIMEOUT 600 SKIP_RETURN_CODE 4)
 endif()
 
 if(LUDUS_BUILD_TESTS)
