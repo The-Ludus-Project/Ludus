@@ -311,6 +311,17 @@ to verify a measured zero, and the 65th pass still draws while its query is
 dropped. The next frame disables counters and checks that prior results do
 not leak.
 
+On macOS, save the output of `ludus_rhi_render_tests '[pass-statistics]' -s`
+alongside `sw_vers` and `git rev-parse HEAD`. The fixture lists the active
+Metal adapter, stage-boundary support, counter sets and their members. It
+checks that the RHI admits each advertised statistic on the measured frame.
+A passing timestamps-only run verifies overflow and reuse but leaves
+[physical statistics coverage](../development/gpu-coverage-ledger.md#ledger)
+open. For a partial set, report each missing count as unavailable. Compare a
+named raster slice in Perfetto with the corresponding pass in the
+[hair-bust benchmark](../development/benchmark-scenes.md#measure-raster-hair-on-the-character-bust)
+before attributing any paired timing difference to counter collection.
+
 Thanks to Elizabeth Baumel, [*Tightening Up the Graphics: Tools and Techniques
 for Debugging and Optimization*](https://docs.google.com/presentation/d/1LQUMIld4SGoQVthnhT1scoA3k4Sg0as14G4NeSiSgFU/edit),
 slides “GPU PerfStudio — Lots of counters!” and “Draw Calls”, for comparing

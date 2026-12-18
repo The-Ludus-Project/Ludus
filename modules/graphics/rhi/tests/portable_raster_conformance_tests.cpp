@@ -29,7 +29,9 @@
 #include <ludus/graphics/rhi/graph.h>
 #include <ludus/graphics/rhi/lifetime.h>
 
-#if defined(_WIN32)
+#if defined(LUDUS_TEST_METAL)
+#    include "metal_pass_counters.h"
+#elif defined(_WIN32)
 #    include "internal/d3d12_device.h"
 #    include <d3d12sdklayers.h>
 #    include <string_view>
@@ -185,14 +187,15 @@ TEST_CASE("Layered triangles count physical raster work with and without depth",
     constexpr usize CORNERS = 3;
     constexpr usize VERTICES = LAYERS * CORNERS;
     constexpr usize VALUES = 5;
-    constexpr uint64 PIXELS = WIDTH * HEIGHT;
+    constexpr uint64 PIXELS = uint64{WIDTH} * HEIGHT;
     StaticArray<float32, VERTICES * VALUES> points{};
     StaticArray<uint16, VERTICES> indexData{};
     for (usize index = 0; index < VERTICES; ++index)
     {
         points[index * VALUES] = index % CORNERS == 2 ? 3.0F : -1.0F;
         points[index * VALUES + 1] = index % CORNERS == 1 ? 3.0F : -1.0F;
-        points[index * VALUES + 2] = static_cast<float32>(1 + index / CORNERS) / static_cast<float32>(LAYERS + 1);
+        const usize layer = index / CORNERS;
+        points[index * VALUES + 2] = static_cast<float32>(1 + layer) / static_cast<float32>(LAYERS + 1);
         indexData[index] = static_cast<uint16>(index);
     }
     const StaticArray<float32, FLOAT2_VALUES> center{0, 0};
@@ -210,10 +213,17 @@ TEST_CASE("Layered triangles count physical raster work with and without depth",
         {{vertices, 0, sizeof(points)}, {instances, 0, sizeof(center)}}};
     rhi::GpuScopeDescription scope;
     REQUIRE(rhi::MakeGpuScope(1, {"Layers", sizeof("Layers") - 1}, scope) == true);
+#if defined(LUDUS_TEST_METAL)
+    const rhi::testing::MetalPassCounters counters = rhi::testing::ReadMetalPassCounters(owner.Device);
+#endif
     constexpr usize COVERAGE_PASSES = 2;
     for (const bool shouldMeasure : {true, false})
     {
         const rhi::RasterStatus status = rhi::ArmGpuPassTimings(owner.Device, shouldMeasure);
+#if defined(LUDUS_TEST_METAL)
+        const bool canTimePasses = counters.HasStageSampling == true && counters.HasTimestamps == true;
+        REQUIRE(status == (canTimePasses == true ? rhi::RasterStatus::Ready : rhi::RasterStatus::Unsupported));
+#endif
         if (status == rhi::RasterStatus::Unsupported)
         {
             SKIP("[capability-unavailable:timestamp-queries] Pass timestamps unavailable");
@@ -256,7 +266,14 @@ TEST_CASE("Layered triangles count physical raster work with and without depth",
             CHECK(batch.HasFragmentQueries == false);
             CHECK(batch.HasOcclusionQueries == false);
         }
-#if defined(_WIN32)
+#if defined(LUDUS_TEST_METAL)
+        if (shouldMeasure == true)
+        {
+            CHECK(batch.HasVertexQueries == counters.HasVertexInvocations);
+            CHECK(batch.HasFragmentQueries == counters.HasFragmentInvocations);
+            CHECK(batch.HasOcclusionQueries == counters.HasFragmentsPassed);
+        }
+#elif defined(_WIN32)
         CHECK(batch.HasVertexQueries == shouldMeasure);
         CHECK(batch.HasFragmentQueries == shouldMeasure);
         CHECK(batch.HasOcclusionQueries == shouldMeasure);
@@ -292,7 +309,8 @@ TEST_CASE("Layered triangles count physical raster work with and without depth",
             if (counts.HasFragmentInvocations == true)
             {
                 // Late tests may shade every layer. Allow helper quads along clipped edges.
-                constexpr uint64 HELPER_BUDGET = 4 * (WIDTH + HEIGHT);
+                constexpr uint64 HELPER_LANES_PER_EDGE_PIXEL = 4;
+                constexpr uint64 HELPER_BUDGET = HELPER_LANES_PER_EDGE_PIXEL * (WIDTH + HEIGHT);
                 CHECK(counts.FragmentInvocations >= expected);
                 CHECK(counts.FragmentInvocations <= LAYERS * (PIXELS + HELPER_BUDGET));
             }
