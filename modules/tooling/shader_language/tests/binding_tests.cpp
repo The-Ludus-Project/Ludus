@@ -1,6 +1,9 @@
 #include "checker_test_support.hpp"
 #include "preprocessor_test_support.hpp"
 
+#include <ludus/foundation/base/types.h>
+
+#include <ludus/tooling/shader_language/limits.hpp>
 #include <ludus/tooling/shader_language/pipeline.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -67,6 +70,93 @@ language::LoweringResult Lower(std::string_view text, std::string& outSlang)
 bool Contains(const std::string& text, std::string_view part)
 {
     return text.find(part) != std::string::npos;
+}
+
+/// `count` fields of `type` named `<prefix>0`, `<prefix>1`, ..., one per line.
+std::string MakeFields(std::string_view type, std::string_view prefix, ludus::foundation::uint32 count)
+{
+    std::string fields;
+    for (ludus::foundation::uint32 i = 0; i < count; ++i)
+    {
+        fields += "    ";
+        fields += type;
+        fields += ' ';
+        fields += prefix;
+        fields += std::to_string(i);
+        fields += ";\n";
+    }
+    return fields;
+}
+
+/// First line of the fields MakeFields writes after a two-line struct head and one fixed field.
+constexpr ludus::foundation::uint32 FIRST_FIELD_LINE = 4;
+
+/// A module whose stage interface carries `count` float32 varyings after its clip position; its
+/// fragment entry point also reads `: FrontFacing` when `shouldReadFrontFacing` is true.
+std::string MakeVaryingModule(ludus::foundation::uint32 count, bool shouldReadFrontFacing)
+{
+    return "struct Varying\n{\n    float32x4 Position : ClipPosition;\n" + MakeFields("float32", "Value", count) +
+           R"(};
+[stage(vertex)]
+Varying VertexMain(in float32x4 position)
+{
+    Varying output = 0;
+    output.Position = position;
+    return output;
+}
+[stage(fragment)]
+float32x4 FragmentMain(in Varying input)" +
+           std::string(shouldReadFrontFacing == true ? ", in bool isFrontFacing : FrontFacing" : "") + R"()
+{
+    return input.Position;
+}
+)";
+}
+
+/// A module whose vertex entry point reads a struct of `count` float32 attributes.
+std::string MakeVertexInputModule(ludus::foundation::uint32 count)
+{
+    return "struct Input\n{\n    float32x4 PositionMesh;\n" + MakeFields("float32", "Value", count - 1) + R"(};
+struct Varying
+{
+    float32x4 Position : ClipPosition;
+};
+[stage(vertex)]
+Varying VertexMain(in Input input)
+{
+    Varying output = { .Position = input.PositionMesh };
+    return output;
+}
+)";
+}
+
+/// A module whose fragment entry point writes `count` color targets.
+std::string MakeTargetModule(ludus::foundation::uint32 count)
+{
+    return "struct Output\n{\n    float32 Depth : Depth;\n" + MakeFields("float32x4", "Color", count) + R"(};
+struct Varying
+{
+    float32x4 Position : ClipPosition;
+};
+[stage(fragment)]
+Output FragmentMain(in Varying input)
+{
+    Output output = 0;
+    return output;
+}
+)";
+}
+
+/// The one invalid-stage-interface diagnostic of `checked`, which must be on `line` and say `text`.
+void CheckLimitDiagnostic(const CheckedSource& checked, ludus::foundation::uint32 line, std::string_view text)
+{
+    INFO(checked.DescribeDiagnostics());
+    CHECK(checked.GetStatus() == language::Status::Failed);
+    CHECK(checked.CountDiagnostics(DiagnosticCode::InvalidStageInterface) == 1);
+    const language::Diagnostic* diagnosticOrNull = checked.FindDiagnosticOrNull(DiagnosticCode::InvalidStageInterface);
+    REQUIRE(diagnosticOrNull != nullptr);
+    CHECK(diagnosticOrNull->Location.Line == line);
+    CHECK(diagnosticOrNull->Message.GetView().find(text) != std::string_view::npos);
 }
 
 /// Check `body` after a struct and bindings that most rule cases use.
@@ -430,6 +520,71 @@ void Other()
         CheckedSource(std::string("[stage(fragment)]\nfloat32x4 Main(in SamplerState state)\n{\n    return "
                                   "float32x4(0.0);\n}\n"));
     CHECK(resourceParameter.FindDiagnosticOrNull(DiagnosticCode::TypeMismatch) != nullptr);
+}
+
+TEST_CASE("LUSL rejects stage layouts that portable targets cannot create", "[shader-language][bindings]")
+{
+    using ludus::foundation::uint32;
+    constexpr uint32 VARYINGS = static_cast<uint32>(language::MAX_INTER_STAGE_VARIABLES);
+    constexpr uint32 ATTRIBUTES = static_cast<uint32>(language::MAX_VERTEX_ATTRIBUTES);
+    constexpr uint32 TARGETS = static_cast<uint32>(language::MAX_COLOR_TARGETS);
+    // The portable limits the issue names: WebGPU's default maxInterStageShaderVariables and
+    // maxVertexAttributes, and Vulkan's guaranteed maxColorAttachments.
+    STATIC_CHECK(VARYINGS == 16);
+    STATIC_CHECK(ATTRIBUTES == 16);
+    STATIC_CHECK(TARGETS == 4);
+
+    SECTION("Varyings")
+    {
+        const std::string fits = MakeVaryingModule(VARYINGS, false);
+        const CheckedSource accepted{fits};
+        INFO(accepted.DescribeDiagnostics());
+        CHECK(accepted.GetStatus() == language::Status::Ready);
+        std::string slang;
+        (void)Lower(fits, slang);
+        CHECK(Contains(slang, "[[vk::location(15)]] float Value15 : TEXCOORD15;"));
+
+        // The first varying past the limit is the 17th field after the clip position.
+        CheckLimitDiagnostic(CheckedSource{MakeVaryingModule(VARYINGS + 1, false)},
+                             FIRST_FIELD_LINE + VARYINGS,
+                             "'VertexMain' passes 17 stage-interface varyings, but portable targets admit 16 "
+                             "(MAX_INTER_STAGE_VARIABLES)");
+    }
+    SECTION("FrontFacing counts as one more inter-stage variable")
+    {
+        const CheckedSource accepted{MakeVaryingModule(VARYINGS - 1, true)};
+        INFO(accepted.DescribeDiagnostics());
+        CHECK(accepted.GetStatus() == language::Status::Ready);
+        // Decided count: 16 varyings and FrontFacing are 17 inter-stage variables, like WebGPU's
+        // front_facing input. The diagnostic is on the fragment entry point's parameter line.
+        constexpr uint32 FRAGMENT_LINE_AFTER_FIELDS = 9;
+        CheckLimitDiagnostic(CheckedSource{MakeVaryingModule(VARYINGS, true)},
+                             FIRST_FIELD_LINE + VARYINGS + FRAGMENT_LINE_AFTER_FIELDS,
+                             "'FragmentMain' reads 16 varyings and ': FrontFacing', which WebGPU counts as one "
+                             "more: 17, but portable targets admit 16 (MAX_INTER_STAGE_VARIABLES)");
+    }
+    SECTION("Vertex inputs")
+    {
+        const CheckedSource accepted{MakeVertexInputModule(ATTRIBUTES)};
+        INFO(accepted.DescribeDiagnostics());
+        CHECK(accepted.GetStatus() == language::Status::Ready);
+        // PositionMesh is attribute 0 on line 3, so the 17th attribute is on line 3 + 16.
+        CheckLimitDiagnostic(CheckedSource{MakeVertexInputModule(ATTRIBUTES + 1)},
+                             FIRST_FIELD_LINE - 1 + ATTRIBUTES,
+                             "'VertexMain' reads 17 vertex attributes, but portable targets admit 16 "
+                             "(MAX_VERTEX_ATTRIBUTES)");
+    }
+    SECTION("Color targets")
+    {
+        const CheckedSource accepted{MakeTargetModule(TARGETS)};
+        INFO(accepted.DescribeDiagnostics());
+        CHECK(accepted.GetStatus() == language::Status::Ready);
+        // `: Depth` is not a color target, so the fifth target is the fifth field after it.
+        CheckLimitDiagnostic(CheckedSource{MakeTargetModule(TARGETS + 1)},
+                             FIRST_FIELD_LINE + TARGETS,
+                             "'FragmentMain' writes 5 color targets, but portable targets admit 4 "
+                             "(MAX_COLOR_TARGETS)");
+    }
 }
 
 TEST_CASE("LUSL records texture kinds and reserves contiguous native array registers", "[shader-language][bindings]")

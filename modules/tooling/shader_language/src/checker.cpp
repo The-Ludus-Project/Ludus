@@ -3856,18 +3856,98 @@ private:
         return true;
     }
 
-    /// Give `symbol` the next location, reporting when MAX_STAGE_LOCATIONS are taken.
-    [[nodiscard]] bool assignLocation(uint32 symbol, StageValue value, uint32& inoutNext, uint32 node) noexcept
+    /// Locations laid out against one portable limit (limits.hpp). Fields past the limit are
+    /// counted but take no location, so one diagnostic can name the total.
+    struct LocationBudget final
     {
-        if (inoutNext >= MAX_STAGE_LOCATIONS)
+        /// The next location, which is also the number of fields counted so far.
+        uint32 Next = 0;
+        /// MAX_VERTEX_ATTRIBUTES, MAX_INTER_STAGE_VARIABLES or MAX_COLOR_TARGETS.
+        uint32 Limit = 0;
+        /// The declaration of the first field past Limit, or NO_NODE.
+        uint32 FirstExcess = NO_NODE;
+    };
+
+    [[nodiscard]] static LocationBudget makeBudget(foundation::usize limit) noexcept
+    {
+        LocationBudget budget;
+        budget.Limit = static_cast<uint32>(limit);
+        return budget;
+    }
+
+    /// What a LocationBudget counts, for reportExcess: "'Main' <Verb> 17 <Noun>, but portable
+    /// targets admit 16 (<Constant>); ... <Repair>".
+    struct LocationKind final
+    {
+        std::string_view Verb;
+        std::string_view Noun;
+        std::string_view Constant;
+        std::string_view Repair;
+    };
+
+    static constexpr LocationKind VERTEX_ATTRIBUTES =
+    {
+        .Verb = "reads",
+        .Noun = "vertex attributes",
+        .Constant = "MAX_VERTEX_ATTRIBUTES",
+        .Repair = "pack scalars into vectors, or read the rest from a buffer",
+    };
+    static constexpr LocationKind STAGE_VARYINGS =
+    {
+        .Verb = "passes",
+        .Noun = "stage-interface varyings",
+        .Constant = "MAX_INTER_STAGE_VARIABLES",
+        .Repair = "pack scalars into vectors of their type, or compute values in the fragment stage",
+    };
+    static constexpr LocationKind COLOR_TARGETS =
+    {
+        .Verb = "writes",
+        .Noun = "color targets",
+        .Constant = "MAX_COLOR_TARGETS",
+        .Repair = "write the rest in another pass",
+    };
+
+    /// Report a layout that counted more than `budget.Limit` locations, at the first field past it.
+    void reportExcess(const LocationBudget& budget, uint32 function, const LocationKind& kind) noexcept
+    {
+        if (budget.FirstExcess == NO_NODE)
         {
-            report(DiagnosticCode::InvalidStageInterface,
-                   node,
-                   ComposeMessage("more than ", uint64{MAX_STAGE_LOCATIONS}, " locations in one stage interface"));
+            return;
+        }
+        report(DiagnosticCode::InvalidStageInterface,
+               budget.FirstExcess,
+               ComposeMessage("'",
+                              getSymbolName(function),
+                              "' ",
+                              kind.Verb,
+                              " ",
+                              uint64{budget.Next},
+                              " ",
+                              kind.Noun,
+                              ", but portable targets admit ",
+                              uint64{budget.Limit},
+                              " (",
+                              kind.Constant,
+                              "); this is the first past the limit; ",
+                              kind.Repair));
+    }
+
+    /// Give `symbol` the next location of `inoutBudget`; past its limit, count the field and
+    /// remember the first one for reportExcess.
+    [[nodiscard]] bool
+    assignLocation(uint32 symbol, StageValue value, LocationBudget& inoutBudget, uint32 node) noexcept
+    {
+        if (inoutBudget.Next >= inoutBudget.Limit)
+        {
+            if (inoutBudget.FirstExcess == NO_NODE)
+            {
+                inoutBudget.FirstExcess = node;
+            }
+            ++inoutBudget.Next;
             return false;
         }
         Symbol& declared = getSymbol(symbol);
-        if (declared.Location != NO_LOCATION && declared.Location != inoutNext)
+        if (declared.Location != NO_LOCATION && declared.Location != inoutBudget.Next)
         {
             report(DiagnosticCode::InvalidStageInterface,
                    node,
@@ -3878,17 +3958,17 @@ private:
             return false;
         }
         declared.Value = value;
-        declared.Location = inoutNext;
-        ++inoutNext;
+        declared.Location = inoutBudget.Next;
+        ++inoutBudget.Next;
         return true;
     }
 
     /// Lay out the vertex inputs of vertex entry point `function`: attributes take locations from 0
-    /// in declaration order, struct fields flattened.
+    /// in declaration order, struct fields flattened, at most MAX_VERTEX_ATTRIBUTES of them.
     void layoutVertexInputs(uint32 function) noexcept
     {
         const Symbol& declared = mModel.Symbols[function];
-        uint32 next = 0;
+        LocationBudget budget = makeBudget(MAX_VERTEX_ATTRIBUTES);
         for (uint32 i = 0; i < declared.MemberCount && mIsFatal == false; ++i)
         {
             const uint32 parameter = mModel.Members[declared.FirstMember + i];
@@ -3900,7 +3980,7 @@ private:
             const SemanticType& shape = getType(input.Type);
             if (isStageValueType(input.Type) == true)
             {
-                (void)assignLocation(parameter, StageValue::Attribute, next, input.Declaration);
+                (void)assignLocation(parameter, StageValue::Attribute, budget, input.Declaration);
                 continue;
             }
             bool isNew = false;
@@ -3937,14 +4017,16 @@ private:
                                           "semantics"));
                     continue;
                 }
-                (void)assignLocation(field, StageValue::Attribute, next, input.Declaration);
+                (void)assignLocation(field, StageValue::Attribute, budget, member.Declaration);
             }
         }
+        reportExcess(budget, function, VERTEX_ATTRIBUTES);
     }
 
-    /// Lay out stage-interface struct `type`: one `: ClipPosition` field, and varyings from 0 in
-    /// field order. Returns false when `type` is not a valid stage interface.
-    [[nodiscard]] bool layoutInterface(uint32 type, uint32 node) noexcept
+    /// Lay out stage-interface struct `type` of entry point `function`: one `: ClipPosition` field,
+    /// and at most MAX_INTER_STAGE_VARIABLES varyings from 0 in field order. Returns false when
+    /// `type` is not a valid stage interface.
+    [[nodiscard]] bool layoutInterface(uint32 type, uint32 function, uint32 node) noexcept
     {
         const SemanticType& shape = getType(type);
         if (shape.Kind != TypeKind::Struct || isOpaque(type) == true || mModel.Symbols[shape.Symbol].IsExtern == true)
@@ -3967,7 +4049,7 @@ private:
             return true;
         }
         const Symbol& structure = mModel.Symbols[shape.Symbol];
-        uint32 next = 0;
+        LocationBudget budget = makeBudget(MAX_INTER_STAGE_VARIABLES);
         uint32 positionCount = 0;
         for (uint32 k = 0; k < structure.MemberCount; ++k)
         {
@@ -3990,8 +4072,9 @@ private:
                                       "belongs to a fragment output"));
                 continue;
             }
-            (void)assignLocation(field, StageValue::Varying, next, member.Declaration);
+            (void)assignLocation(field, StageValue::Varying, budget, member.Declaration);
         }
+        reportExcess(budget, function, STAGE_VARYINGS);
         if (positionCount != 1)
         {
             report(DiagnosticCode::InvalidStageInterface,
@@ -4004,7 +4087,8 @@ private:
     }
 
     /// Lay out the output of fragment entry point `function`: a scalar or vector is target 0; a
-    /// struct writes targets from 0 in field order and at most one `: Depth` field.
+    /// struct writes at most MAX_COLOR_TARGETS targets from 0 in field order and at most one
+    /// `: Depth` field.
     void layoutFragmentOutput(uint32 function) noexcept
     {
         const Symbol& declared = mModel.Symbols[function];
@@ -4031,7 +4115,7 @@ private:
             return;
         }
         const Symbol& structure = mModel.Symbols[shape.Symbol];
-        uint32 next = 0;
+        LocationBudget budget = makeBudget(MAX_COLOR_TARGETS);
         uint32 depthCount = 0;
         for (uint32 k = 0; k < structure.MemberCount; ++k)
         {
@@ -4054,14 +4138,71 @@ private:
                                       "one 'float32 name : Depth'"));
                 continue;
             }
-            (void)assignLocation(field, StageValue::Target, next, member.Declaration);
+            (void)assignLocation(field, StageValue::Target, budget, member.Declaration);
         }
+        reportExcess(budget, function, COLOR_TARGETS);
         if (depthCount > 1)
         {
             report(DiagnosticCode::InvalidStageInterface,
                    structure.Declaration,
                    ComposeMessage("a fragment output has at most one ': Depth' field"));
         }
+    }
+
+    /// Number of varyings stage-interface struct `type` declares, whether or not they fit
+    /// MAX_INTER_STAGE_VARIABLES; zero when `type` is not a LUSL struct.
+    [[nodiscard]] uint32 countVaryings(uint32 type) const noexcept
+    {
+        if (type == NO_TYPE || isError(type) == true || getType(type).Kind != TypeKind::Struct ||
+            isOpaque(type) == true)
+        {
+            return 0;
+        }
+        const Symbol& structure = mModel.Symbols[getType(type).Symbol];
+        uint32 count = 0;
+        for (uint32 k = 0; k < structure.MemberCount; ++k)
+        {
+            const Symbol& member = mModel.Symbols[mModel.Members[structure.FirstMember + k]];
+            if (member.Kind == SymbolKind::Field && member.Value != StageValue::ClipPosition &&
+                member.Value != StageValue::Depth && isStageValueType(member.Type) == true)
+            {
+                ++count;
+            }
+        }
+        return count;
+    }
+
+    /// WebGPU counts fragment system-value inputs such as `front_facing` against
+    /// `maxInterStageShaderVariables`, so `: FrontFacing` takes one of the
+    /// MAX_INTER_STAGE_VARIABLES that fragment entry point `function` reads with `interfaceType`.
+    /// `systemValue` is the counted parameter, or NO_NODE. A stage interface already over the limit
+    /// has been reported by layoutInterface.
+    ///
+    /// Thanks to the W3C GPU for the Web Working Group, WebGPU, "Validating inter-stage interfaces"
+    /// and "Inter-Stage Builtins": https://www.w3.org/TR/webgpu/#abstract-opdef-validating-inter-stage-interfaces
+    void checkCountedSystemValues(uint32 function, uint32 interfaceType, uint32 systemValue) noexcept
+    {
+        if (systemValue == NO_NODE)
+        {
+            return;
+        }
+        const uint32 varyings = countVaryings(interfaceType);
+        const uint32 total = varyings + 1;
+        if (varyings > MAX_INTER_STAGE_VARIABLES || total <= MAX_INTER_STAGE_VARIABLES)
+        {
+            return;
+        }
+        report(DiagnosticCode::InvalidStageInterface,
+               systemValue,
+               ComposeMessage("'",
+                              getSymbolName(function),
+                              "' reads ",
+                              uint64{varyings},
+                              " varyings and ': FrontFacing', which WebGPU counts as one more: ",
+                              uint64{total},
+                              ", but portable targets admit ",
+                              uint64{MAX_INTER_STAGE_VARIABLES},
+                              " (MAX_INTER_STAGE_VARIABLES); remove a varying or pack scalars into vectors"));
     }
 
     /// Lay out every vertex and fragment entry point's interface, and require one stage-interface
@@ -4071,8 +4212,9 @@ private:
     {
         uint32 moduleInterface = NO_TYPE;
         const auto useInterface = [this, &moduleInterface](uint32 type,
+                                                           uint32 function,
                                                            uint32 node) { // ludus-style: inferred-type: lambda closure
-            if (layoutInterface(type, node) == false)
+            if (layoutInterface(type, function, node) == false)
             {
                 return;
             }
@@ -4108,14 +4250,20 @@ private:
                 layoutVertexInputs(symbol);
                 if (isError(declared.Type) == false)
                 {
-                    useInterface(declared.Type, returnNode);
+                    useInterface(declared.Type, symbol, returnNode);
                 }
                 continue;
             }
             uint32 interfaceCount = 0;
+            uint32 interfaceType = NO_TYPE;
+            uint32 countedSystemValue = NO_NODE;
             for (uint32 i = 0; i < declared.MemberCount; ++i)
             {
                 const Symbol& input = mModel.Symbols[mModel.Members[declared.FirstMember + i]];
+                if (input.Value == StageValue::FrontFacing)
+                {
+                    countedSystemValue = input.Declaration;
+                }
                 if (input.Value != StageValue::None || isError(input.Type) == true)
                 {
                     continue;
@@ -4129,8 +4277,10 @@ private:
                                           "values such as ': FrontFacing'"));
                     continue;
                 }
-                useInterface(input.Type, input.Declaration);
+                interfaceType = input.Type;
+                useInterface(input.Type, symbol, input.Declaration);
             }
+            checkCountedSystemValues(symbol, interfaceType, countedSystemValue);
             layoutFragmentOutput(symbol);
         }
     }

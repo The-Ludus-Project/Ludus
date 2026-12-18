@@ -602,6 +602,11 @@ float32x3 ShadeWithFog(in M material, in SurfaceHit hit, in FogParameters fog)
     name : Depth` field. `void` writes no color. A `bool` parameter with
     `: FrontFacing` is a system value.
   - A struct has one role: vertex input, stage interface or fragment output.
+  - Each layout is checked against the portable limits: 16 vertex attributes,
+    16 inter-stage variables (varyings, plus one for `: FrontFacing` in a
+    fragment entry point) and 4 color targets. A module that passes LUSL can
+    create its pipeline on every portable target; the limits table is in
+    [the LUSL guide](../modules/tooling/shader-language.md#limits).
 - **Ray tracing** uses the shared scene shader API (`TraceClosest`,
   `TestVisibility`, ...) through its LUSL declarations. Native ray queries keep
   their existing out-of-line requirements on Metal.
