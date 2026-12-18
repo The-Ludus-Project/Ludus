@@ -5421,7 +5421,7 @@ required before implementation.
 | Hybrid ray tracing / real-time path tracing | Dynamic scenes need quality beyond bake/probe/direct-light approximations | RT0–RT4: shared ray scene, retained structures, independent reference, reviewed estimators and reconstruction budgets |
 | Virtual textures/shadows | Measured working set exceeds conventional residency | Page-table versions, feedback latency, initialization, eviction proof and coarse fallback |
 | Async compute | Actual queue overlap improves total time without excessive bandwidth contention | Cross-queue dependencies, ownership and completion proof in RHI |
-| Frame interpolation | A GPU-bound packaged target misses its frame-rate budget at an accepted render scale, and the game accepts the added display latency | Motion for geometry and for non-geometric appearance such as shadows, disocclusion from both rendered frames, UI composed after interpolation, screen-space distortion and edge effects after interpolation or described to it, physical motion only, paced presentation and measured input-to-display latency |
+| Frame interpolation or extrapolation | A GPU-bound packaged target misses its frame-rate budget at an accepted render scale. Interpolation requires the game to accept added display latency; extrapolation requires it to accept errors from predicted motion and camera | Motion for geometry and for non-geometric appearance such as shadows, disocclusion from both rendered frames (from past frames and an enlarged render window for extrapolation), UI composed after interpolation, screen-space distortion and edge effects after interpolation or described to it, physical motion only, paced presentation and measured input-to-display latency |
 
 Jessica Hansen's GPC 2026 talk on Arm's *Neural Dawn* bears on three of these rows.
 Its Android pipeline runs Unreal Engine's MegaLights at 720p with one light sample
@@ -5461,6 +5461,28 @@ are authoring-only and declare no reactive input. The resolve-side cases are in
 spatial ratio is in [#3224](https://github.com/The-Ludus-Project/Ludus/issues/3224),
 and interpolation is in [#3727](https://github.com/The-Ludus-Project/Ludus/issues/3727).
 [GPC 2025 archive](https://graphicsprogrammingconference.com/archive/2025/)
+
+Wu et al.'s *GFFE: G-buffer Free Frame Extrapolation for Low-latency Real-time
+Rendering* (arXiv:2406.18551v1, 2024) predicts frames from the two latest rendered
+frames, so a generated frame does not wait for the next rendered one (§3.1). It
+reads only color, depth, motion vectors and camera matrices. A per-pixel history of
+world positions separates static from moving fragments, which move linearly in
+world space; higher-order fits did worse (§4.1, Eq. 1, §6.1). A layered background
+buffer fills disocclusions with surfaces seen in earlier frames (§4.2). The
+rendered viewport grows to cover the area that a linearly predicted camera will
+reveal (§4.3, Eq. 5). A small network then corrects shading. Removing it cost
+0.27 dB PSNR and slightly improved LPIPS (Table 7). The full pipeline took 6.62 ms
+at 1080p on an RTX 4070 Ti Super with TensorRT FP16 (Table 5). The paper measures
+no input-to-display latency, memory use or camera-cut handling. Its generated frame
+shows a predicted camera, not newly sampled input. It names unseen disocclusions,
+effects without depth such as UI and particles, and shading changes inside
+disocclusions as failure cases (§7.3). For Ludus, extrapolation changes the latency
+condition of the row above, not its prerequisites. It needs the same physical
+motion, depth and history resets as [#1513](https://github.com/The-Ludus-Project/Ludus/issues/1513),
+and none of them exist yet. Its geometric stages are ordinary compute, without the
+tensor dispatch that the RHI lacks, and RHI presentation feedback can measure the
+latency it saves. [#3727](https://github.com/The-Ludus-Project/Ludus/issues/3727) compares it with interpolation when a named target cannot
+accept added latency. [arXiv:2406.18551](https://arxiv.org/abs/2406.18551)
 
 Optional advanced features must preserve scene/view/material identities and expose
 their own diagnostic data. A tiny scene, simple UI or limited GPU should not pay
