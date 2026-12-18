@@ -108,6 +108,7 @@ nav:
       - Render graph authoring proposal: architecture/render-graph-authoring.md
       - Rendering contributor workflows: architecture/rendering-workflows.md
       - Composing rendering algorithms: architecture/rendering-algorithms.md
+      - Voxel worlds proposal: architecture/voxel-worlds.md
       - Shared scene shader contract proposal: architecture/shared-scene-shader-contract.md
       - Renderer sampling architecture: architecture/renderer-sampling.md
       - Ludus Shading Language (LUSL) proposal: architecture/shading-language.md

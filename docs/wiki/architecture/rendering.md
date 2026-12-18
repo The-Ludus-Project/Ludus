@@ -64,6 +64,7 @@ setup. To capture your own scene, use
 - [runtime UI design](../../architecture/ui.md)
 - [Rendering research and authoring by contributor role](../../architecture/rendering-workflows.md) (proposal)
 - [Composing rendering algorithms across geometry representations](../../architecture/rendering-algorithms.md) (proposal)
+- [Voxel worlds for rendering research, illumination and games](../../architecture/voxel-worlds.md) (proposal)
 - [renderer systems proposal](../../architecture/renderer-systems.md)
 - [Render pipeline and pass resources](../../architecture/renderer-systems.md#render-pipeline-and-pass-resources)
 - [Material system design](../../architecture/renderer-systems.md#material-system-design)
