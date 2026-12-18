@@ -1777,6 +1777,127 @@ TEST_CASE("Closure programs reject a missing program and stay finite", "[rendere
 
 namespace
 {
+/// Normal-incidence reflectance of a conductor with complex index eta + ik per channel, from the closed form
+/// ((eta - 1)^2 + k^2) / ((eta + 1)^2 + k^2), independently of the renderer.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the real then imaginary index, as in MaterialProgramLobe.
+math::Vector3 GetNormalConductorReflectance(const StaticArray<float32, program_format::MATERIAL_RGB_CHANNELS>& eta,
+                                            const StaticArray<float32, program_format::MATERIAL_RGB_CHANNELS>& k)
+{
+    StaticArray<float32, program_format::MATERIAL_RGB_CHANNELS> reflectance{};
+    for (usize channel = 0; channel < program_format::MATERIAL_RGB_CHANNELS; ++channel)
+    {
+        const float32 below = eta[channel] - 1;
+        const float32 above = eta[channel] + 1;
+        const float32 extinction = k[channel] * k[channel];
+        reflectance[channel] = (below * below + extinction) / (above * above + extinction);
+    }
+    return {reflectance[0], reflectance[1], reflectance[2]};
+}
+} // namespace
+
+// Hillaire and de Rousiers, "Unreal Engine Substrate: Authoring Materials That Matter", SIGGRAPH 2023 Advances,
+// slide 59: a mix collapses by lerping diffuse albedo, F0 and roughness with the mix weight.
+TEST_CASE("A closure program collapses to one slab by blending its lobe parameters",
+          "[renderer][rt1][materials][program]")
+{
+    namespace fixtures = ludus::renderer_tests;
+    constexpr float32 TOLERANCE = 1e-5F;
+    // The weathered gold of closure-program-block.luscene.json: a rust diffuse lobe, a gold conductor weighted by
+    // metallic and a cosine-power sheen weighted by lerp((0.3, 0.2, 0.1), rust, 0.5).
+    const MaterialProgram parity = fixtures::MakeParityProgram();
+    REQUIRE(program_format::IsMaterialProgramValid(parity) == true);
+    rr::ReferenceBsdf weathered;
+    weathered.Scattering.Model = program_format::MaterialModel::Program;
+    weathered.ProgramOrNull = &parity;
+    weathered.BaseColor = {0.6F, 0.3F, 0.1F};
+    weathered.Metallic = 0.7F;
+    weathered.Roughness = 0.35F;
+    rr::ReferenceSurfaceSlab slab;
+    REQUIRE(rr::CollapseReferenceProgram(weathered, slab) == rhi::RasterStatus::Ready);
+    const math::Vector3 rust = weathered.BaseColor * (1 - weathered.Metallic);
+    const math::Vector3 sheen = (math::Vector3{0.3F, 0.2F, 0.1F} + rust) * 0.5F;
+    const math::Vector3 gold = GetNormalConductorReflectance(fixtures::GOLD_ETA, fixtures::GOLD_K);
+    CHECK(math::Distance(slab.DiffuseReflectance, rust) < TOLERANCE);
+    CHECK(math::Distance(slab.SpecularReflectance, gold * weathered.Metallic + sheen) < TOLERANCE);
+    CHECK(slab.SpecularRoughness == Catch::Approx(weathered.Roughness));
+
+    // The metallic-roughness approximation of the same inputs keeps the rust diffuse but loses most of the gold.
+    const rr::ReferenceSurfaceSlab drawn =
+        rr::ComputeMetallicRoughnessSlab(weathered.BaseColor, weathered.Metallic, weathered.Roughness);
+    CHECK(math::Distance(drawn.DiffuseReflectance, rust) < TOLERANCE);
+    CHECK(drawn.SpecularReflectance.X == Catch::Approx(0.04F * 0.3F + 0.6F * 0.7F));
+    CHECK(drawn.SpecularReflectance.Z == Catch::Approx(0.04F * 0.3F + 0.1F * 0.7F));
+    CHECK(drawn.SpecularRoughness == weathered.Roughness);
+    CHECK(slab.SpecularReflectance.X - drawn.SpecularReflectance.X > 0.4F);
+
+    // Cosine-power lobes with a nonzero exponent are specular; the roughness blend weights each by its contribution,
+    // (0.6 * 0.2 + 0.2 * 0.6) / 0.8 = 0.3. A cosine-power lobe at roughness 1 has exponent zero, so it is diffuse,
+    // like the Oren-Nayar lobe.
+    MaterialProgram blend;
+    AddConstant(blend, 0, {0.6F, 0.6F, 0.6F});
+    AddConstant(blend, 1, {0.2F, 0.2F, 0.2F});
+    AddConstant(blend, 2, {1, 1, 1});
+    AddConstant(blend, 3, {0.1F, 0.1F, 0.1F});
+    AddConstant(blend, 4, {0.05F, 0.05F, 0.05F});
+    constexpr float32 POWER = 16;
+    AddLobe(blend,
+            {
+                .Operation = MaterialLobeOperation::CosinePower,
+                .WeightRegister = 0,
+                .RoughnessRegister = 1,
+                .Power = POWER,
+            });
+    AddLobe(blend,
+            {
+                .Operation = MaterialLobeOperation::CosinePower,
+                .WeightRegister = 1,
+                .RoughnessRegister = 0,
+                .Power = POWER,
+            });
+    AddLobe(blend,
+            {
+                .Operation = MaterialLobeOperation::CosinePower,
+                .WeightRegister = 3,
+                .RoughnessRegister = 2,
+                .Power = POWER,
+            });
+    AddLobe(blend, { .Operation = MaterialLobeOperation::OrenNayar, .WeightRegister = 4, .RoughnessRegister = 1 });
+    REQUIRE(program_format::IsMaterialProgramValid(blend) == true);
+    rr::ReferenceBsdf blended;
+    blended.Scattering.Model = program_format::MaterialModel::Program;
+    blended.ProgramOrNull = &blend;
+    REQUIRE(rr::CollapseReferenceProgram(blended, slab) == rhi::RasterStatus::Ready);
+    CHECK(math::Distance(slab.DiffuseReflectance, math::Vector3{0.15F, 0.15F, 0.15F}) < TOLERANCE);
+    CHECK(math::Distance(slab.SpecularReflectance, math::Vector3{0.8F, 0.8F, 0.8F}) < TOLERANCE);
+    CHECK(slab.SpecularRoughness == Catch::Approx(0.3F));
+
+    // A program without a specular lobe keeps the default specular roughness of 1.
+    const MaterialProgram orenNayar = fixtures::MakeOrenNayarProgram(fixtures::OREN_NAYAR_SIGMA_RADIANS);
+    rr::ReferenceBsdf matte;
+    matte.Scattering.Model = program_format::MaterialModel::Program;
+    matte.ProgramOrNull = &orenNayar;
+    matte.BaseColor = {0.2F, 0.4F, 0.6F};
+    REQUIRE(rr::CollapseReferenceProgram(matte, slab) == rhi::RasterStatus::Ready);
+    CHECK(math::Distance(slab.DiffuseReflectance, matte.BaseColor) < TOLERANCE);
+    CHECK(slab.SpecularReflectance == math::Vector3{});
+    CHECK(slab.SpecularRoughness == 1);
+
+    // Other models, a missing program and invalid inputs fail and preserve the output.
+    const rr::ReferenceSurfaceSlab kept = slab;
+    rr::ReferenceBsdf diffuse;
+    diffuse.Scattering.Model = program_format::MaterialModel::Diffuse;
+    CHECK(rr::CollapseReferenceProgram(diffuse, slab) == rhi::RasterStatus::InvalidDescription);
+    matte.ProgramOrNull = nullptr;
+    CHECK(rr::CollapseReferenceProgram(matte, slab) == rhi::RasterStatus::InvalidDescription);
+    weathered.Metallic = 2;
+    CHECK(rr::CollapseReferenceProgram(weathered, slab) == rhi::RasterStatus::InvalidDescription);
+    CHECK(slab.DiffuseReflectance == kept.DiffuseReflectance);
+    CHECK(slab.SpecularReflectance == kept.SpecularReflectance);
+    CHECK(slab.SpecularRoughness == kept.SpecularRoughness);
+}
+
+namespace
+{
 /// The published A coefficient, the reflectance at normal view for unit albedo.
 float64 GetPublishedOrenNayarA(float64 sigma)
 {

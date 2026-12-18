@@ -853,4 +853,73 @@ rhi::RasterStatus SampleReferenceBsdf(const ReferenceBsdf& b,
     outSample = result;
     return rhi::RasterStatus::Ready;
 }
+ReferenceSurfaceSlab ComputeMetallicRoughnessSlab(math::Vector3 baseColor, float32 metallic, float32 roughness) noexcept
+{
+    const math::Vector3 dielectric{DIELECTRIC_REFLECTANCE, DIELECTRIC_REFLECTANCE, DIELECTRIC_REFLECTANCE};
+    return
+    {
+        .DiffuseReflectance = baseColor * (1 - metallic),
+        .SpecularReflectance = dielectric + (baseColor - dielectric) * metallic,
+        .SpecularRoughness = roughness,
+    };
+}
+// Parameter blending after Hillaire and de Rousiers, "Unreal Engine Substrate: Authoring Materials That Matter",
+// SIGGRAPH 2023 Advances in Real-Time Rendering, slides 58-62 and 75; see the declaration in reference.hpp.
+rhi::RasterStatus CollapseReferenceProgram(const ReferenceBsdf& bsdf, ReferenceSurfaceSlab& outSlab) noexcept
+{
+    if (bsdf.Scattering.Model != format::MaterialModel::Program || Valid(bsdf) == false)
+    {
+        return rhi::RasterStatus::InvalidDescription;
+    }
+    const format::MaterialProgram& program = *bsdf.ProgramOrNull;
+    const ProgramMixture mixture = RunMaterialProgram(bsdf);
+    ReferenceSurfaceSlab slab;
+    float32 roughnessWeight = 0;
+    float32 weightedRoughness = 0;
+    for (usize lobe = 0; lobe < program.LobeCount; ++lobe)
+    {
+        const format::MaterialProgramLobe& source = program.Lobes[lobe];
+        const math::Vector3 weight = mixture.Weights[lobe];
+        const float32 roughness = mixture.Roughness[lobe];
+        math::Vector3 specular{};
+        switch (source.Operation)
+        {
+            case format::MaterialLobeOperation::Diffuse:
+            case format::MaterialLobeOperation::OrenNayar:
+                slab.DiffuseReflectance = slab.DiffuseReflectance + weight;
+                continue;
+            case format::MaterialLobeOperation::CosinePower:
+                if ((1 - roughness) * source.Power == 0)
+                {
+                    slab.DiffuseReflectance = slab.DiffuseReflectance + weight;
+                    continue;
+                }
+                specular = weight;
+                break;
+            case format::MaterialLobeOperation::Conductor:
+                specular = math::Hadamard(weight,
+                                          {internal::ComputeReferenceConductorFresnel(1, source.Eta[0], source.K[0]),
+                                           internal::ComputeReferenceConductorFresnel(1, source.Eta[1], source.K[1]),
+                                           internal::ComputeReferenceConductorFresnel(1, source.Eta[2], source.K[2])});
+                break;
+            case format::MaterialLobeOperation::None:
+                continue;
+        }
+        slab.SpecularReflectance = slab.SpecularReflectance + specular;
+        const float32 contribution = (specular.X + specular.Y + specular.Z) * CHANNEL_MEAN_WEIGHT;
+        roughnessWeight += contribution;
+        weightedRoughness += contribution * roughness;
+    }
+    if (roughnessWeight > 0)
+    {
+        slab.SpecularRoughness = weightedRoughness / roughnessWeight;
+    }
+    if (math::IsFinite(slab.DiffuseReflectance) == false || math::IsFinite(slab.SpecularReflectance) == false ||
+        math::IsFinite(slab.SpecularRoughness) == false)
+    {
+        return rhi::RasterStatus::Failed;
+    }
+    outSlab = slab;
+    return rhi::RasterStatus::Ready;
+}
 } // namespace ludus::graphics::renderer

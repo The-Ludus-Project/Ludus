@@ -8475,6 +8475,13 @@ Shape "trianglemesh" "point3 P" [-1.7 -0.7 0 -0.5 -0.7 0 -1.1 0.7 0] "integer in
     CHECK(label(QStringLiteral("Lobe 2")).startsWith(QStringLiteral("Conductor")) == true);
     CHECK(label(QStringLiteral("Lobe 3")) == QStringLiteral("Cosine power 12"));
     CHECK(label(QStringLiteral("Capabilities")) == QStringLiteral("Continuous reflection, fixed three-value sampler"));
+    // The raster draws metallic-roughness from the inputs; the lobes collapse to the rust diffuse and the gold plus
+    // sheen specular, so the raster view loses about half of the specular reflectance.
+    CHECK(label(QStringLiteral("Raster approximation")) ==
+          QStringLiteral("Diffuse 0.18, 0.09, 0.03 · specular 0.432, 0.222, 0.082 · roughness 0.35"));
+    CHECK(label(QStringLiteral("Lobes as one slab")) ==
+          QStringLiteral("Diffuse 0.18, 0.09, 0.03 · specular 0.917, 0.707, 0.292 · roughness 0.35"));
+    CHECK(label(QStringLiteral("Raster difference")) == QStringLiteral("0.485"));
     CHECK(label(QStringLiteral("Metallic")) == QStringLiteral("0.7"));
     // The short label leaves its qualifier to the tooltip.
     const QLabel* metallicOrNull = workspace.findChild<QLabel*>(QStringLiteral("worldMaterial:Metallic"));

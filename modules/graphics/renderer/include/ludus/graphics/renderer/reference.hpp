@@ -262,6 +262,47 @@ struct ReferenceBsdfSample final
                                                     ludus::foundation::math::Vector3 samples,
                                                     ReferenceBsdfSample&,
                                                     ReferenceBsdfRandomContext random = {}) noexcept;
+/// One diffuse and one specular layer that stand in for a whole surface: the parameters a
+/// metallic-roughness raster profile shades with. Values are parameters, not responses: raster shading
+/// still applies its own Fresnel to the specular reflectance and attenuates the diffuse by (1 - Fresnel).
+struct ReferenceSurfaceSlab final
+{
+    /// Linear RGB diffuse albedo. Channels can exceed 1 when blended lobe weights do.
+    foundation::math::Vector3 DiffuseReflectance{};
+    /// Linear RGB specular reflectance at normal incidence (F0).
+    foundation::math::Vector3 SpecularReflectance{};
+    /// Roughness of the specular layer in [0, 1]; 1 when the surface has no specular layer.
+    foundation::float32 SpecularRoughness = 1;
+};
+/// The slab that the legacy metallic-roughness model, and so every raster profile drawing a material's
+/// metallic-roughness approximation, shades with: diffuse albedo baseColor * (1 - metallic), specular
+/// reflectance lerp(0.04, baseColor, metallic) and the given perceptual roughness. Inputs are not validated.
+[[nodiscard]] ReferenceSurfaceSlab ComputeMetallicRoughnessSlab(foundation::math::Vector3 baseColor,
+                                                                foundation::float32 metallic,
+                                                                foundation::float32 roughness) noexcept;
+/// Collapse a closure program, at the surface inputs BaseColor, Metallic and Roughness of bsdf, into one
+/// slab by blending its lobes' parameters. Diffuse and Oren-Nayar lobes, and cosine-power lobes whose
+/// exponent is zero (exactly Lambertian), add their RGB weight to the diffuse albedo. Conductor lobes add
+/// their weight times the conductor's normal-incidence Fresnel reflectance, and other cosine-power lobes
+/// add their weight (their normal-view reflectance), to the specular reflectance. The specular roughness
+/// averages the specular lobes' roughness operands, each weighted by the mean of its specular
+/// contribution; a cosine-power lobe's operand sets its exponent rather than a GGX width, so a blend that
+/// includes one is indicative. The program runs on the CPU oracle's interpreter, so the lobe weights
+/// equal the ones EvaluateReferenceBsdf uses.
+///
+/// This summarizes the program; it is not used by transport. It lets a raster approximation be compared
+/// with the program it stands in for.
+/// Thanks to Sébastien Hillaire and Charles de Rousiers, "Unreal Engine Substrate: Authoring Materials That
+/// Matter", Advances in Real-Time Rendering in Games, SIGGRAPH 2023, slides 58-62 and 75: a principled
+/// slab lets a material tree collapse by parameter blending (lerping diffuse albedo, F0 and roughness by
+/// the mix weight) into the single closure a cheaper path can afford. Ludus applies that rule to the
+/// already flat lobe mixture of a closure program.
+/// @param bsdf A Program material with a program accepted by IsMaterialProgramValid and surface inputs
+///             EvaluateReferenceBsdf admits.
+/// @param outSlab Receives the collapsed slab; preserved on failure.
+/// @return Ready, or InvalidDescription for any other model or invalid input. No allocation.
+[[nodiscard]] rhi::RasterStatus CollapseReferenceProgram(const ReferenceBsdf& bsdf,
+                                                         ReferenceSurfaceSlab& outSlab) noexcept;
 /// Selected traversal implementation, recorded in capture metadata.
 enum class ReferenceTraversal : ludus::foundation::uint8
 {
