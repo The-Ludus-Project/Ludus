@@ -886,7 +886,9 @@ TEST_CASE("Opening Lighting Room lists its authored lights without an edit",
     REQUIRE(directory.isValid() == true);
     const QString root = QFileInfo(directory.path()).canonicalFilePath();
     const QString path = QDir(root).filePath(QStringLiteral("lighting.world.json"));
-    REQUIRE(QFile::copy(QFINDTESTDATA("../../../examples/lighting-room/authoring/lighting.world.json"), path) == true);
+    REQUIRE(
+        QFile::copy(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/examples/lighting-room/authoring/lighting.world.json"),
+                    path) == true);
     WorldWorkspace workspace;
     workspace.SetProject(root, 1);
     REQUIRE(workspace.Open(path) == true);
