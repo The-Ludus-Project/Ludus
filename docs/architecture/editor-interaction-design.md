@@ -50,6 +50,139 @@ Qt layout restoration. Do not load layout blobs from project files. A preference
 write failure leaves document saves independent. Browser multiwindow behavior
 requires its own acceptance; floating native docks are not assumed there.
 
+## Rendering workspace
+
+**Proposed interaction.** An artist tuning one coat, a developer repairing a
+shared shader and an engineer adding a pass should be able to start from the
+thing they want to change. Keep the image they are evaluating in sight as they
+work. Layouts change the space given to each view. They confer no permissions
+and do not change the renderer, World, camera, configuration or build settings.
+
+The [Material document](../development/editor-workspace.md#edit-a-coated-diffuse-material-from-world),
+[canvas and shader navigation](../development/render-graph-authoring.md#author-pipeline-nodes),
+[Code](../development/code-editor.md) and
+[resource inspection](../development/render-graph-authoring.md#inspect-a-resource-from-the-canvas)
+are existing entry points. The arrangements and interactions below are targets.
+[GUI systems](editor-gui-systems.md#rendering-workspace-composition) owns their
+implementation boundaries and delivery order.
+
+### Start from the work
+
+| Entry or intent | Suggested layout | Keep visible | Reveal on demand |
+| --- | --- | --- | --- |
+| Edit Material on a mesh slot | Material Authoring | Material controls, affected slots and World | Isolated preview, textures and supported definition editing |
+| Open a package shader, include or diagnostic | Shader Development | Source and World or chosen output | Shader Explorer, Used By, Shader API and graph location |
+| Open a graph for development or add a stage | Pipeline Development | Canvas, source and World together | Bindings, node Details, diagnostics and intermediates |
+| Assemble existing passes and subgraphs | Graph Composition | Large canvas and World | Quick Add, exposed settings, plan and resource inspector |
+| Investigate an unexpected image | Graphics Debugging | Passes, reference and selected output | Probe, channels, producer, consumers, source and capture |
+| Explain a frame cost | Performance Analysis | Recording, timings and corresponding plan | Qualified graph locations, shaders and capture tools |
+
+Use the suggestion on first explicit entry into Rendering. Remember the user's
+last choice per project. Opening a file, following a diagnostic or changing
+selection inside an arrangement never forces a preset switch. A direct file open
+outside Rendering still works in Code. Offer **Show in Rendering** there.
+The layout menu also offers **Save Layout As**, **Restore Preset** and a way
+back to the previous arrangement. Distinguish resetting a layout from discarding
+an edit. No onboarding question about profession is needed.
+
+### Pipeline Development at a glance
+
+```text
+Rendering / Pipeline Development     Main / Default     Live   Build & Preview
++-----------------------------------------+--------------------------------+
+| Graph    transport > trace              | World             Final output v |
+|                                         |                                  |
+|  raster ----> trace ----> outputs       |       Current project camera     |
+|    |            |                       |                                  |
+|    +-- depth ---+                       |                                  |
++-----------------------------------------+                                  |
+| Generate*    Miss    Closest     Pin    |                                  |
+| generate.lusl > GenerateRay             +----------------------------------+
+|                                         | Showing last good frame          |
+|         Editable shader source          | Draft failed    Go to error      |
+|                                         +----------------------------------+
+|                                         | Inputs / Outputs     Shader API  |
++-----------------------------------------+----------------------------------+
+  Problems (1)     Used By     Resources     Plan     Timing           Unsaved
+```
+
+Give the canvas and Code a resizable vertical split beside the World. The image
+takes the full right column when detail is collapsed. Render Preview's feature
+matrix, program inventory, backend details, generation numbers and advice belong
+behind **Preview details**. Surface a relevant limitation beside the image with
+a link to its explanation. Keep a single row of build actions. Show source text
+and stage names before file paths, layout coordinates or query budgets.
+
+On a laptop, collapse the outline, inspector and lower tools first. Keep the
+three working surfaces whenever their usable minima fit. Then stack Graph and
+Code as tabs beside the image, or above it in a narrow window. Preserve both
+visits. **Focus** temporarily enlarges any pane and restores the split, focus
+and scroll positions. Provide menu and keyboard access to every pane, including
+a floated one. Restore off-screen panes to the primary display on disconnect.
+
+### Work across views
+
+**Tune a material.** Open a coated slot from World. Start with the actual object
+and its lighting. Name the slot, inherited value, overrides and affected users.
+Make **Apply to Slot** distinct from a reviewed shared edit. Keep the target
+fixed while inspecting another object. Compare against the inherited appearance,
+undo, then save World. Where supported, offer an isolated sphere, plane or mesh
+with labelled light, environment, exposure and preview profile. Return to the
+same World camera. A preview rig never adds lights to the World. Indicate where
+raster approximates a layer. Keep graph, shader and manifest concepts optional.
+A future material composition graph edits material definitions and has different
+semantics from the pass scheduling canvas.
+
+**Repair an existing shader.** Open a file directly or browse the Shader Explorer
+by configuration, instance, pass and stage. Search entry functions, programs,
+files and includes. Distinguish authored, generated read-only and engine sources.
+A shared include may have several compile contexts. Show the current one and
+**Used By** before a shared change. Let the user choose a context without
+reassigning the pass. Mark inactive uses and explain when a file has no preview
+route. Edit, scrub a literal, inspect an error inline, repair and save without
+opening the graph. Offer pinned experimental controls with reset and explicit
+promotion to an authored option only where its type and range are supported.
+
+**Change a pipeline and its shaders together.** In the visibility and secondary
+rays template, enter the transport subgraph and select `trace`. Show **Generate**,
+**Miss** and **Closest** as direct stage actions. **Generate** opens
+`generate.lusl` at `GenerateRay` beside the canvas. Keep double-click on the node
+body for Details and on a subgraph for entry. At low zoom use the same stage
+actions in the context menu. With Properties closed, add a compute pass, connect
+its input and writable target, then create a shader or assign a compatible one.
+Reveal the generated entry and available resources. Move from a binding to the
+corresponding port and back. Preview the combined draft, correct a mismatch
+where reported, undo across source and graph, and save the package once.
+
+**Compose and investigate.** Connect two existing passes without opening Code.
+Inspect a wire and follow its producer through a nested instance. Pin the
+downstream source and final output, then select an upstream pass. Only following
+panes move. Show what each pin holds and offer **Unpin**. Explicit navigation
+may reveal another tab without replacing the pinned source. Back restores the
+caller, canvas framing and caret. A missing binding offers **Choose resource**.
+Never substitute an identically named resource from a different instance.
+
+**Compare and profile.** Freeze a labelled reference without stopping the live
+view. Compare input and output side by side with linked zoom and pixel position
+when extents match. Show raw values, channels, exposure and non-finite values.
+Offer a wipe or linear difference only for comparable images. Explain mismatched
+spaces, cameras, extents or sample histories. From a recorded scope reveal its
+plan operation and all contributing passes. Keep the recording fixed during
+navigation. Offer external capture when the question needs execution history.
+A list of configured programs cannot establish which shader ran at a pixel.
+
+### Evaluate the journeys
+
+Run the above tasks against the existing layout and the proposed arrangement
+with an artist and a rendering engineer. Alternate equivalent tasks. Record
+completion, time to first meaningful image, forced view changes, wrong-target
+edits and loss of context. Include keyboard navigation and host IME composition.
+Exercise a laptop, a wide display and removal of a second display. A required
+trip through Properties, lost draft, silent retarget or stale image labelled
+current fails the relevant task regardless of speed. Record preview latency
+separately from navigation time. Keep measured results in the
+[workspace evidence](../development/editor-workspace-evidence.md).
+
 ## Existing project workflow
 
 Creation asks for Name and a parent Location with Browse, previews the new folder,

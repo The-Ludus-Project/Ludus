@@ -1005,7 +1005,7 @@ reject illegal links with actionable reasons. Double-click a subgraph to navigat
 its source; edits create a draft/new asset version rather than secretly mutating
 all imported runtime instances. Expose configuration choices and their count/cost
 before build. Create GPU Work offers the three pipeline types. The selected node's
-inspector owns Inputs, Outputs, Shaders, Pipeline State and Invocation editing;
+canvas Details and inspector share Inputs, Outputs, Shaders, Pipeline State and Invocation editing;
 adding/removing/retyping ports is a semantic edit with stable IDs, undo and
 mapped validation diagnostics. Diagnostics carry stable node/port/direction or
 field keys, independently of human-readable labels. The shared validator collects
@@ -1019,9 +1019,29 @@ for payload fields and limits. Removing a connected port reports the affected
 links and requires an explicit draft edit rather than silently retargeting them.
 Shader assignments open their source in the existing source editor. Stage
 interfaces remain inside the pipeline node instead of appearing as independently
-scheduled passes on the execution canvas. The editor provides explicit Apply
-Pipeline and Convert to Graphics Pipeline actions; Save publishes the draft. Layout-only edits do not compile; parameter edits
-follow declared runtime update paths; configuration/source edits build a candidate.
+scheduled passes on the execution canvas. Completed edits enter the undoable
+package draft directly. **Convert to Graphics Pipeline** is an explicit legacy
+conversion. **Save** publishes the draft. Layout-only edits do not compile.
+Parameters follow their declared runtime update paths. See the
+[current pipeline controls](../development/render-graph-authoring.md#author-pipeline-nodes).
+
+For the proposed [rendering workspace](editor-gui-systems.md#rendering-workspace-composition),
+derive Shader API, completion and binding navigation from the same accepted
+draft, caller and program context. Invalidate affected results on port, link,
+variant, include or assignment changes. While analysis catches up, mark prior
+results stale and reject completions from the previous context. Distinguish
+draft declarations from reflection verified for a particular compiled artifact.
+Only offer navigation when a binding maps unambiguously in that context.
+
+Adding a stage can create a manifest program and source or explicitly reuse a
+compatible assignment. Check generated IDs and paths across the whole package
+on creation and rename. Show all affected users before changing shared code.
+Preserve authored bytes when an interface changes. Preview a required repair
+as a diff, name the affected files and links, and default to Cancel. Commit an
+accepted repair and initiating edit as one undo step. On rejection keep the
+accepted draft, report the cause and repair in the initiating control (including
+modal Details), and clear it after success. An incomplete but admitted draft
+can still fail validation. Keep its diagnostics separate from the visible frame.
 
 Configuration-interface editing prepares a bounded package snapshot before
 publication. Existing row identities supply explicit input/output rename maps;
