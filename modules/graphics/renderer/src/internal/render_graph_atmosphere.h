@@ -129,6 +129,69 @@ static_assert(LUDUS_VOXEL_CLOUD_COUNT_Y % LUDUS_VOXEL_CLOUD_ATLAS_SLICES_PER_ROW
 [[nodiscard]] bool TryEncodeVoxelCloudAtlas(VoxelCloudFixture fixture,
                                             foundation::BorrowedView<foundation::uint8> outBytes) noexcept;
 
+/// Every input of the shared atmospheric lighting environment's texels (renderer_atmosphere_surface.slang,
+/// EvaluateAtmosphereEnvironmentTexel; ADR 0030), as the deferred view uniform holds them. Two views with equal keys
+/// read identical environments; any change rebuilds it. Turning the camera keeps every field.
+struct AtmosphereEnvironmentKey final
+{
+    /// Unit radial up at the observer, which also fixes the azimuth frame; w is the altitude in kilometres.
+    foundation::math::Vector4 RadialUpWorld{};
+    /// Unit direction toward the Sun; w is zero.
+    foundation::math::Vector4 SunWorld{};
+    /// Linear RGB solar illuminance above the air; w is zero.
+    foundation::math::Vector4 Illuminance{};
+    /// The cloud layer's unit up and base in metres, all zero without a drawn layer.
+    foundation::math::Vector4 CloudUpWorld{};
+    /// The layer's top in metres, extinction per metre, phase asymmetry and the camera's height in the layer frame.
+    foundation::math::Vector4 CloudMedium{};
+    /// The layer's weather coverage threshold, one for a weather layer, one for a drawn layer; w is zero.
+    foundation::math::Vector4 CloudCover{};
+    /// Texel width and height, LUDUS_ATMOSPHERE_ENVIRONMENT_VERSION and one when the tables are filtered.
+    foundation::math::Vector4 Format{};
+
+    [[nodiscard]] bool operator==(const AtmosphereEnvironmentKey& other) const noexcept = default;
+};
+
+/// Key the environment of a deferred view from the rows its uniform passes the environment pass: radial up and
+/// altitude, the Sun, the illuminance and the cloud layer (TryPackCloudLayer). Only the rows the environment's cloud
+/// model reads enter the key, with the camera reduced to its height in the layer; wind and position on the deck do
+/// not rebuild it.
+/// @return False for a nonfinite row, preserving outKey.
+[[nodiscard]] bool TryMakeAtmosphereEnvironmentKey(foundation::math::Vector4 radialUpWorld,
+                                                   foundation::math::Vector4 sunWorld,
+                                                   foundation::math::Vector4 illuminance,
+                                                   const CloudLayerUniform& cloud,
+                                                   AtmosphereEnvironmentKey& outKey) noexcept;
+
+/// Logical colour plus private depth bytes of one environment generation: an RGBA16F texel, like the voxel cloud
+/// atlas's, and Depth32Float.
+inline constexpr foundation::uint64 ATMOSPHERE_ENVIRONMENT_BYTES =
+    foundation::uint64{LUDUS_ATMOSPHERE_ENVIRONMENT_WIDTH} * LUDUS_ATMOSPHERE_ENVIRONMENT_HEIGHT *
+    (VOXEL_CLOUD_ATLAS_TEXEL_BYTES + sizeof(foundation::float32));
+
+/// Cumulative and live state of one program's environment generations (RenderGraphAtmosphereEnvironmentReport).
+struct AtmosphereEnvironmentCounters final
+{
+    foundation::uint32 LiveGenerations = 0;
+    foundation::uint32 PeakGenerations = 0;
+    foundation::uint64 Hits = 0;
+    foundation::uint64 Builds = 0;
+    foundation::uint64 Draws = 0;
+    foundation::uint64 Retirements = 0;
+    foundation::uint64 Failures = 0;
+};
+
+/// The environment generation a view holds: the texture its pass draws while undefined, the sampled view, and whether
+/// an accepted submission has defined it.
+struct AtmosphereEnvironmentTarget final
+{
+    rhi::TextureHandle Texture{};
+    rhi::TextureViewHandle View{};
+    /// Program-unique, nonzero identity of the generation.
+    foundation::uint64 Generation = 0;
+    bool IsPublished = false;
+};
+
 struct AtmosphereLightingResources final
 {
     rhi::BindingLayoutHandle Layout{};
@@ -142,12 +205,21 @@ struct AtmosphereLightingResources final
     rhi::BindingLayoutHandle SkyVisibilityLayout{};
     rhi::RasterPipelineHandle SkyVisibilityPipeline{};
     foundation::BorrowedView<const rhi::RasterBinding> SkyVisibilityBindings;
+    /// The shared lighting environment's pass (renderer_atmosphere_environment), which draws into RGBA16F.
+    rhi::BindingLayoutHandle EnvironmentLayout{};
+    rhi::RasterPipelineHandle EnvironmentPipeline{};
+    foundation::BorrowedView<const rhi::RasterBinding> EnvironmentBindings;
+    /// The environment validation probe (renderer_atmosphere_environment_probe), which draws into RGBA8.
+    rhi::BindingLayoutHandle EnvironmentProbeLayout{};
+    rhi::RasterPipelineHandle EnvironmentProbePipeline{};
+    foundation::BorrowedView<const rhi::RasterBinding> EnvironmentProbeBindings;
     rhi::TextureViewHandle Transmittance{};
     rhi::TextureViewHandle Multiple{};
     rhi::TextureViewHandle Sky{};
 };
 
 struct AtmosphereSkyTable;
+struct AtmosphereEnvironmentGeneration;
 struct AtmosphereViewUniform;
 class RenderGraphAtmosphereView;
 
@@ -172,6 +244,9 @@ struct AtmosphereTableShaders final
 /// borrow must outlive the programs. Owner thread only, between graph preparations. Without offline shader tools
 /// (LUDUS_RENDERER_ATMOSPHERE_SHADERS undefined) the renderer has no atmosphere programs and the call does nothing.
 void SetAtmosphereTableShadersForTesting(const AtmosphereTableShaders* shadersOrNull) noexcept;
+/// Test builds only (LUDUS_RENDERER_TEST_READBACK): while shouldFail is true, every environment generation a program
+/// would create fails as if out of memory, so views fall back to the per-pixel evaluator. Owner thread only.
+void SetAtmosphereEnvironmentFailureForTesting(bool shouldFail) noexcept;
 
 class RenderGraphAtmosphereProgram final
 {
@@ -182,6 +257,9 @@ public:
     RenderGraphAtmosphereProgram& operator=(const RenderGraphAtmosphereProgram&) = delete;
 
     [[nodiscard]] rhi::RasterStatus Prepare(rhi::DeviceHandle device) noexcept;
+    /// Live generations and bytes, peak generations, and the hits, builds, draws, retirements and failures since the
+    /// program was created.
+    [[nodiscard]] const AtmosphereEnvironmentCounters& GetEnvironmentCounters() const noexcept;
 
 private:
     friend class RenderGraphAtmosphereView;
@@ -194,6 +272,8 @@ private:
         Surface,
         SkyDirections,
         SkyVisibility,
+        Environment,
+        EnvironmentProbe,
         CloudShadow,
         VoxelCloudCopy,
         Count,
@@ -221,6 +301,11 @@ private:
     [[nodiscard]] rhi::RasterStatus acquireSky(const AtmosphereViewUniform& uniform,
                                                AtmosphereSkyTable*& outTableOrNull) noexcept;
     void releaseSky(AtmosphereSkyTable& inoutTable) noexcept;
+    /// Share the live generation of key, or create one; a failure leaves outGenerationOrNull unchanged.
+    [[nodiscard]] rhi::RasterStatus acquireEnvironment(const AtmosphereEnvironmentKey& key,
+                                                       AtmosphereEnvironmentGeneration*& outGenerationOrNull) noexcept;
+    /// Drop one reference; the last retires the generation. RHI keeps it for submitted readers.
+    void releaseEnvironment(AtmosphereEnvironmentGeneration& inoutGeneration) noexcept;
     /// Create the voxel cloud atlas source texture and its view on first use; Ready once both are.
     [[nodiscard]] rhi::RasterStatus prepareVoxelCloudSource() noexcept;
 
@@ -243,6 +328,9 @@ private:
     rhi::TextureHandle mVoxelCloudSource{};
     rhi::TextureViewHandle mVoxelCloudSourceView{};
     AtmosphereSkyTable* mSkyTablesOrNull = nullptr;
+    AtmosphereEnvironmentGeneration* mEnvironmentsOrNull = nullptr;
+    AtmosphereEnvironmentCounters mEnvironmentCounters{};
+    foundation::uint64 mNextEnvironmentGeneration = 1;
     bool mHasVoxelCloudSource = false;
     bool mHasVoxelCloudSourceView = false;
     Phase mPhase = Phase::Empty;
@@ -271,10 +359,20 @@ public:
                                                  rhi::BufferHandle indices) const noexcept;
     [[nodiscard]] rhi::RasterStatus RecordSky(const rhi::RasterVertexSlice& vertices,
                                               rhi::BufferHandle indices) const noexcept;
+    /// Hold the shared lighting environment of key for this Atmosphere-lit view, once, after Prepare is Ready. A
+    /// failure to create a generation is counted and leaves the view without one: consumers keep the per-pixel
+    /// evaluator. Returns Ready once a held generation's sampled view is, or with none held.
+    [[nodiscard]] rhi::RasterStatus PrepareEnvironment(const AtmosphereEnvironmentKey& key) noexcept;
+    /// The held generation; false without one or before its views are ready.
+    [[nodiscard]] bool TryGetEnvironment(AtmosphereEnvironmentTarget& outTarget) const noexcept;
+    /// Count a recorded draw of the held generation.
+    void NoteEnvironmentDrawn() noexcept;
 
 private:
     RenderGraphAtmosphereProgram* mProgramOrNull = nullptr;
     AtmosphereSkyTable* mSkyOrNull = nullptr;
+    AtmosphereEnvironmentGeneration* mEnvironmentOrNull = nullptr;
+    bool mHasEnvironmentRequest = false;
     rhi::BufferHandle mUniform{};
     rhi::BindingSetHandle mSkyBindings{};
     rhi::BindingSetHandle mDisplayBindings{};
