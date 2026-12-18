@@ -6709,7 +6709,7 @@ void RendererWorkspace::ServicePreview()
     }
     if (mPreviewSourceOrNull != nullptr)
     {
-        preview.SetReferenceSize(mPreviewSourceOrNull->GetDrawableSize());
+        preview.SetViewportSize(mPreviewSourceOrNull->GetDrawableSize());
     }
     const QSize target = preview.GetTargetSize();
     const bool shouldUseDynamicGi = preview.IsDynamicGiEnabled() == true && preview.CanShowWorkLight() == true;

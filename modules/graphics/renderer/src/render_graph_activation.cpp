@@ -2343,6 +2343,17 @@ Status RenderGraphActivation::Stage(core::UniquePtr<RenderGraphPackage> package,
     {
         return Status::InvalidState;
     }
+    return StageAtSize(core::Move(package), mState->ReferenceWidth, mState->ReferenceHeight, modelOrNull);
+}
+Status RenderGraphActivation::StageAtSize(core::UniquePtr<RenderGraphPackage> package,
+                                          uint32 referenceWidth,
+                                          uint32 referenceHeight,
+                                          const LightTransformerModelDescription* modelOrNull) noexcept
+{
+    if (mState.Get() == nullptr)
+    {
+        return Status::InvalidState;
+    }
     State& state = *mState;
     // Diagnostic and capture profile generations run only in their own RenderGraph, never as drawing output.
     if (package.Get() == nullptr || package->IsLoaded() == false || package->IsRayPathCapture() == true ||
@@ -2394,8 +2405,8 @@ Status RenderGraphActivation::Stage(core::UniquePtr<RenderGraphPackage> package,
                                                        generation->Package->GetPlan(),
                                                        *programs,
                                                        state.IsPooled == true ? &state.Pool : nullptr,
-                                                       state.ReferenceWidth,
-                                                       state.ReferenceHeight,
+                                                       referenceWidth,
+                                                       referenceHeight,
                                                        modelOrNull,
                                                        &state.ProgramCache);
     if (IsAccepted(status) == false)

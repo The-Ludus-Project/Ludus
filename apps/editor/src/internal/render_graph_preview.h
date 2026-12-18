@@ -204,6 +204,9 @@ public:
     /// Queue the owning viewport's drawable size (physical pixels before rendering scale).
     /// Applied between output consumers; zero suspends new submissions and keeps the image.
     void SetReferenceSize(const QSize& size);
+    /// As SetReferenceSize, but allow a live viewport to fit oversized per-pixel ray buffers.
+    /// Captures keep their exact requested reference through SetReferenceSize.
+    void SetViewportSize(const QSize& drawable);
     /// Export extent of the generation the next frame will show (candidate first), or 0x0.
     [[nodiscard]] QSize GetTargetSize() const noexcept;
     /// Advance activation, preparation, rendering and the asynchronous copy without waiting.

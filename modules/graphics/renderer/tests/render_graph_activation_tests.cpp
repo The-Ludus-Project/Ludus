@@ -1530,6 +1530,39 @@ TEST_CASE("activation resizes a relative generation without staging another shad
     CHECK(fixture.Activation.Resize(0, 0) == rhi::RasterStatus::NotReady);
 }
 
+TEST_CASE("a candidate can use a smaller reference without resizing the drawing graph or later stages",
+          "[render-graph][activation][size]")
+{
+    ActivationFixture fixture;
+    PackageOptions options;
+    options.ViewNumerator = 1;
+    REQUIRE(fixture.Activation.Resize(WIDTH, HEIGHT) == rhi::RasterStatus::Ready);
+    REQUIRE(fixture.Activation.Stage(MakePackage(options)) == rhi::RasterStatus::Ready);
+    REQUIRE(fixture.Activation.Poll() == rhi::RasterStatus::Ready);
+    renderer::RenderGraphReport report;
+    REQUIRE(fixture.Update(report) == rhi::RasterStatus::Ready);
+    fixture.Render();
+    rhi::reference::Completed = rhi::reference::Submitted;
+
+    REQUIRE(fixture.Activation.StageAtSize(MakePackage(options), WIDTH / 2, HEIGHT / 2) == rhi::RasterStatus::Ready);
+    REQUIRE(fixture.Activation.Poll() == rhi::RasterStatus::Ready);
+    REQUIRE(fixture.Activation.GetReport().ActiveGeneration == 1);
+    CHECK(fixture.Activation.GetActiveOrNull()->HasPendingResize() == false);
+    CHECK(fixture.Activation.GetActiveOrNull()->GetOutputSceneRevision() == 1);
+    REQUIRE(fixture.Update(report, 2) == rhi::RasterStatus::Ready);
+    REQUIRE(fixture.Activation.Poll() == rhi::RasterStatus::Ready);
+    REQUIRE(fixture.Activation.GetReport().ActiveGeneration == 2);
+    format::Resource resource{};
+    REQUIRE(fixture.Activation.GetActiveOrNull()->GetResourceDescription(0, resource) == true);
+    CHECK(resource.Width == WIDTH / 2);
+    CHECK(resource.Height == HEIGHT / 2);
+
+    fixture.Reload(MakePackage(options), 3);
+    REQUIRE(fixture.Activation.GetActiveOrNull()->GetResourceDescription(0, resource) == true);
+    CHECK(resource.Width == WIDTH);
+    CHECK(resource.Height == HEIGHT);
+}
+
 TEST_CASE("resizing a staged generation requests its first extraction before activation",
           "[render-graph][activation][size]")
 {

@@ -1,11 +1,13 @@
 #include "internal/render_graph_preview.h"
 #include "internal/gpu_fault_message.h"
+#include "internal/graph_preview_size.h"
 #include "internal/light_transformer_preview_setup.h"
 #include "internal/preview_lighting.h"
 
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
 #    include "renderer_light_transformer_encoder.h"
 #endif
+#include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/profiling/profiling.hpp>
 #include <ludus/foundation/time/time.hpp>
 
@@ -558,6 +560,11 @@ struct RenderGraphPreview::State final
         QByteArray RuntimeIdentity;
         RenderGraphPreviewSource Source;
         StaticArray<format::Resource, format::MAX_RESOURCES> Descriptions{};
+        usize ResourceCount = 0;
+        LUDUS_INLINE QSize FitReference(QSize drawable) const noexcept
+        {
+            return FitGraphPreviewSize(drawable, {Descriptions.GetData(), ResourceCount});
+        }
         /// FindRenderGraphCaptureProblem of every logical resource, for the reference capture window.
         StaticArray<renderer::RenderGraphCaptureProblem, format::MAX_RESOURCES> CaptureProblems{};
         /// Plan indices of the ray passes, whose failure summaries the viewport explains.
@@ -608,16 +615,34 @@ struct RenderGraphPreview::State final
     rhi::SurfaceHandle Surface{};
     bool IsAttached = false;
     QSize ReferenceSize{DEFAULT_RENDER_WIDTH, DEFAULT_RENDER_HEIGHT};
-    QSize AppliedReference;
+    QSize AppliedReference{0, 0};
+    bool CanFitViewport = false;
+    LUDUS_INLINE QSize GetReference(const Target& target) const noexcept
+    {
+        return CanFitViewport == true ? target.FitReference(ReferenceSize) : ReferenceSize;
+    }
+    const Target& GetNextTarget() const noexcept
+    {
+        if (WaitingOrNull.Get() != nullptr)
+        {
+            return Waiting;
+        }
+        const renderer::RenderGraphCandidateState candidate = Activation.GetReport().Candidate;
+        return candidate == renderer::RenderGraphCandidateState::Preparing ||
+                       candidate == renderer::RenderGraphCandidateState::NeedsUpdate
+                   ? Candidate
+                   : Active;
+    }
     bool IsResizeRejected = false;
     void ResolveTarget(Target& inoutTarget) const
     {
+        const QSize reference = GetReference(inoutTarget);
         for (RenderGraphTarget& texture : inoutTarget.Catalogue.Targets)
         {
             format::Resource resolved{};
             if (renderer::ResolveRenderGraphResource(inoutTarget.Descriptions[texture.Resource],
-                                                     static_cast<uint32>(ReferenceSize.width()),
-                                                     static_cast<uint32>(ReferenceSize.height()),
+                                                     static_cast<uint32>(reference.width()),
+                                                     static_cast<uint32>(reference.height()),
                                                      resolved) == rhi::RasterStatus::Ready)
             {
                 texture.Width = resolved.Width;
@@ -1125,6 +1150,7 @@ RenderGraphPreviewLoad RenderGraphPreview::Load(const QString& runtimePackagePat
     // The editor shows an exported color result; presentation surfaces belong to the game host.
     const renderer::RenderGraphPlan plan = package->GetPlan();
     State::Target target;
+    target.ResourceCount = plan.Resources.GetSize();
     target.RendererStatus = rendererStatus;
     target.CanUseRasterFallback = canUseRasterFallback;
     bool hasTarget = false;
@@ -1222,7 +1248,6 @@ RenderGraphPreviewLoad RenderGraphPreview::Load(const QString& runtimePackagePat
     state.WaitingModel = Move(model);
     state.WaitingModel.BindAssets();
     state.HasWaitingModel = hasModel;
-    state.ResolveTarget(target);
     state.Waiting = target;
     state.WaitingOrNull.Swap(package);
     if (state.IsAttached == false)
@@ -1231,7 +1256,8 @@ RenderGraphPreviewLoad RenderGraphPreview::Load(const QString& runtimePackagePat
                                  "device."));
         return RenderGraphPreviewLoad::Waiting;
     }
-    if (state.Reader.IsBusy() == true || state.Inspector.IsSourcePending() == true || state.IsAwaitingProducer == true)
+    if (state.ReferenceSize.isEmpty() == true || state.Reader.IsBusy() == true ||
+        state.Inspector.IsSourcePending() == true || state.IsAwaitingProducer == true)
     {
         return RenderGraphPreviewLoad::Staged;
     }
@@ -1252,9 +1278,20 @@ RenderGraphPreviewLoad RenderGraphPreview::stage()
     state.CandidateActivationTrace = {};
     state.CandidatePreparationTrace =
         BeginGraphEditStage(state.Waiting.Source.EditTrace, "Prepare graph pipelines (observed)");
-    const rhi::RasterStatus staged =
-        state.Activation.Stage(Move(state.WaitingOrNull),
-                               state.HasWaitingModel == true ? &state.WaitingModel.Description : nullptr);
+    // Stage can precede the next resize tick. Use the incoming plan's reference without resizing the
+    // drawing graph, even when switching between two graphs with different per-pixel storage needs.
+    state.ResolveTarget(state.Waiting);
+    const QSize reference = state.GetReference(state.Waiting);
+    const renderer::LightTransformerModelDescription* modelOrNull =
+        hasModel == true ? &state.WaitingModel.Description : nullptr;
+    const rhi::RasterStatus staged = state.Activation.StageAtSize(Move(state.WaitingOrNull),
+                                                                  static_cast<uint32>(reference.width()),
+                                                                  static_cast<uint32>(reference.height()),
+                                                                  modelOrNull);
+    if (IsAccepted(staged) == true)
+    {
+        state.AppliedReference = reference;
+    }
     state.WaitingModel = {};
     state.HasWaitingModel = false;
     state.WaitingOrNull.Reset();
@@ -1517,6 +1554,7 @@ void RenderGraphPreview::SetCamera(const renderer::ViewDescription& view, uint64
 void RenderGraphPreview::SetReferenceSize(const QSize& size)
 {
     State& state = *mState;
+    state.CanFitViewport = false;
     if (state.IsFrozen == true && size != state.Freeze.ReferenceSize)
     {
         markRayPathStale(QStringLiteral("The viewport was resized after this capture; capture again at the new size."));
@@ -1524,18 +1562,27 @@ void RenderGraphPreview::SetReferenceSize(const QSize& size)
     state.ReferenceSize = size;
 }
 
+void RenderGraphPreview::SetViewportSize(const QSize& drawable)
+{
+    State& state = *mState;
+    state.CanFitViewport = true;
+    state.ReferenceSize = drawable;
+    if (state.IsFrozen == true && state.GetReference(state.Active) != state.Freeze.ReferenceSize)
+    {
+        markRayPathStale(QStringLiteral("The viewport was resized after this capture; capture again at the new size."));
+    }
+}
+
 QSize RenderGraphPreview::GetTargetSize() const noexcept
 {
     const State& state = *mState;
-    const State::Target& target = state.WaitingOrNull.Get() != nullptr ? state.Waiting
-                                  : state.Candidate.Serial != 0        ? state.Candidate
-                                                                       : state.Active;
+    const State::Target& target = state.GetNextTarget();
+    const QSize reference = state.GetReference(target);
     format::Resource resolved{};
-    if (state.ReferenceSize.isEmpty() == false &&
-        renderer::ResolveRenderGraphResource(target.Descriptions[target.Resource],
-                                             static_cast<uint32>(state.ReferenceSize.width()),
-                                             static_cast<uint32>(state.ReferenceSize.height()),
-                                             resolved) == rhi::RasterStatus::Ready)
+    if (reference.isEmpty() == false && renderer::ResolveRenderGraphResource(target.Descriptions[target.Resource],
+                                                                             static_cast<uint32>(reference.width()),
+                                                                             static_cast<uint32>(reference.height()),
+                                                                             resolved) == rhi::RasterStatus::Ready)
     {
         return {static_cast<int32>(resolved.Width), static_cast<int32>(resolved.Height)};
     }
@@ -1834,7 +1881,7 @@ void RenderGraphPreview::tick(RenderGraphPreviewWork work)
     {
         static_cast<void>(Load(state.RequestedPath, state.RasterFallbackPath, state.RequestedSource));
     }
-    else if (state.WaitingOrNull.Get() != nullptr)
+    else if (state.WaitingOrNull.Get() != nullptr && state.ReferenceSize.isEmpty() == false)
     {
         static_cast<void>(stage());
     }
@@ -2000,11 +2047,15 @@ void RenderGraphPreview::advance(bool shouldSubmitFrame)
     {
         return;
     }
-    if (state.AppliedReference != state.ReferenceSize)
+    const QSize reference = state.GetReference(state.GetNextTarget());
+    // Resize acts on both generations. If the outgoing graph cannot fit the new reference, let the
+    // replacement finish at its staged size and apply the resize once it owns the view.
+    if (state.AppliedReference != reference &&
+        (state.CanFitViewport == false || state.Active.FitReference(reference) == reference))
     {
-        const rhi::RasterStatus resized = state.Activation.Resize(static_cast<uint32>(state.ReferenceSize.width()),
-                                                                  static_cast<uint32>(state.ReferenceSize.height()));
-        state.AppliedReference = state.ReferenceSize;
+        const rhi::RasterStatus resized =
+            state.Activation.Resize(static_cast<uint32>(reference.width()), static_cast<uint32>(reference.height()));
+        state.AppliedReference = reference;
         state.IsResizeRejected = IsAccepted(resized) == false;
         if (IsAccepted(resized) == false)
         {
@@ -2528,7 +2579,7 @@ bool RenderGraphPreview::FreezeRayPaths(QString& outError)
     }
     RayPathFreeze freeze;
     freeze.View = state.Extraction.View;
-    freeze.ReferenceSize = state.ReferenceSize;
+    freeze.ReferenceSize = state.GetReference(state.Active);
     freeze.OutputSize = {static_cast<int32>(state.Active.Width), static_cast<int32>(state.Active.Height)};
     freeze.SceneRevision = state.Extraction.Revision;
     freeze.ContentRevision = state.Extraction.ContentRevision;
@@ -2840,6 +2891,16 @@ QString RenderGraphPreview::GetStatus() const
     if (state.Active.Serial != 0 && mPresentedGeneration == state.Active.Serial && mPresentedSession == state.Session)
     {
         parts.append(state.Active.RendererStatus);
+        const QSize reference = state.GetReference(state.Active);
+        if (reference != state.ReferenceSize)
+        {
+            parts.append(QStringLiteral("Live Preview reduced the viewport from %3 × %4 to %1 × %2 pixels to "
+                                        "fit the ray buffer limit. The saved graph is unchanged.")
+                             .arg(reference.width())
+                             .arg(reference.height())
+                             .arg(state.ReferenceSize.width())
+                             .arg(state.ReferenceSize.height()));
+        }
     }
     if (state.Candidate.Serial != 0)
     {
