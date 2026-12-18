@@ -879,6 +879,7 @@ One record drives every effect; no consumer declares its own camera parameters.
 | Consumer | Reads | Issue |
 | --- | --- | --- |
 | Reference thin-lens capture, CPU oracle and GPU path tracer | Aperture diameter, blade shape, focus distance | [#1423](https://github.com/The-Ludus-Project/Ludus/issues/1423) |
+| [Camera aperture diffraction in Wave Tracing](rendering-algorithms.md#camera-aperture-diffraction-in-wave-tracing) | Pupil diameter, blade count and rotation, focal length, focus distance and fitted sensor dimensions | [#3803](https://github.com/The-Ludus-Project/Ludus/issues/3803) |
 | Realtime raster defocus and bokeh | Blur circle in pixels, blade shape | [#1474](https://github.com/The-Ludus-Project/Ludus/issues/1474), [#1478](https://github.com/The-Ludus-Project/Ludus/issues/1478) |
 | Interactive ray-traced defocus | Film and lens domains | [#2470](https://github.com/The-Ludus-Project/Ludus/issues/2470) |
 | Offline shutter capture | Shutter interval and offset | [#1426](https://github.com/The-Ludus-Project/Ludus/issues/1426) |
@@ -891,6 +892,12 @@ Reference consumers follow the
 both paths estimate the same lens and shutter integral from the same resolved
 values. Capture output records the settings record, its resolved values and the
 world unit scale beside each image.
+
+For diffraction, extend the resolved optics with the pupil shape, focal
+length and fitted sensor dimensions needed by the renderer. Derive the
+physical pixel pitch from that gate and the actual capture extent. Resizing
+changes the sampling of a fixed optical pattern. Changing the f-number
+changes the pattern itself. Keep the pinhole default as an explicit bypass.
 
 ### Colour stage order
 
