@@ -152,6 +152,16 @@ public:
         return mIsGraphComparison;
     }
 #endif
+    /// True when the running or last capture used the Render graph source rather than RT1 reference.
+    [[nodiscard]] LUDUS_INLINE bool IsCapturingGraph() const noexcept
+    {
+        return mIsCapturingGraph;
+    }
+    /// Display transform frozen for the running or last capture.
+    [[nodiscard]] LUDUS_INLINE const ViewportDisplayTransform& GetDisplayTransform() const noexcept
+    {
+        return mDisplay;
+    }
     /// Most recent progressive display image; null before the first samples.
     [[nodiscard]] LUDUS_INLINE const QImage& GetImage() const noexcept
     {

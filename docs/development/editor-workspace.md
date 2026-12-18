@@ -5460,6 +5460,63 @@ sets.
    graph, package, device or tool revision, and unavailable devices are flagged
    explicitly.
 
+#### Replay one raw input through two reconstruction routes
+
+Open **Capture images** and select the **Reconstruction comparison** tab to
+replay a single immutable raw input through two reconstruction routes without
+re-tracing the scene or changing random samples.
+
+1. **Freeze one raw input buffer.** Click **Freeze current capture** after
+   completing or stopping a linear **Render graph** or **RT1 reference** capture,
+   or click **Load raw capture…** to load a saved `.lurgcap`, `.luhdr` or
+   display `.png` file. The frozen summary exposes the cryptographic input
+   SHA-256 identity, resolution, sample count (min, max and target samples per
+   pixel), color space (**Scene-linear radiance** vs **Display sRGB**), display
+   conversion order (`Scene-linear float32 RGB → Exposure → ToneCurve → Clamp →
+   sRGB`), raw buffer size and freeze time.
+2. **Choose two reconstruction routes and verify admission.** Select **Route A**
+   and **Route B** from **Raw accumulation (unfiltered)**, admitted **OIDN RT
+   HDR** quality modes (**Fast**, **Balanced** or **High**), or **Temporal
+   history (EMA)**.
+   - **Immutability and validation:** the runner hashes the frozen source bytes
+     before and after each route to verify the raw buffer stays unchanged.
+     Mismatched extents, mismatched spaces (for example passing a tone-mapped
+     display `.png` to a linear HDR filter) and unavailable filters (such as
+     OIDN on non-OIDN builds or unsupported devices) are rejected or reported
+     explicitly with next-step guidance.
+   - **Failure isolation and evidence boundary:** when a filter fails or is
+     unavailable, the frozen raw input and raw passthrough comparison remain
+     available. Every filtered output is explicitly marked as a reconstruction
+     result and is never reported as reference transport evidence.
+3. **Inspect the same pixel across input, outputs and residuals.** Click or drag
+   in any tile, use the **Selected pixel X** and **Y** controls, or focus any
+   image tile and use the arrow keys (`Shift` + arrow for 10-pixel steps). A
+   synchronized crosshair marks the same `(x, y)` coordinate across the frozen
+   input, Route A output and residual (`A − Input`), Route B output and residual
+   (`B − Input`), and cross-route difference (`B − A`), with linear RGB,
+   luminance, sRGB and sample-count readouts.
+4. **Measure processing cost separately and exercise temporal history resets.**
+   Each route reports preparation time, execution time and total processing time
+   separately from scene capture, alongside host working bytes, device buffer
+   bytes, OIDN's external 256 MiB scratch target and temporal history bytes. For
+   **Temporal history (EMA)**, declared history inputs (`previous_color`,
+   `motion_vectors`, `depth` and `camera_cut_flag`) are validated before
+   execution; missing or extent-mismatched inputs are rejected. Use **Mark next
+   step as camera cut**, **Reset history now**, or load a resized frozen buffer
+   to verify that prior history resets cleanly with zero ghosting.
+5. **Save and reopen the processing chain.** Click **Save processing chain…** to
+   write `reconstruction_chain.lurecon.json` alongside immutable frozen raw,
+   reconstructed linear, display PNG and residual PNG artifacts. Click **Reopen
+   processing chain…** to reload and inspect a saved chain without a live GPU or
+   OIDN runtime; reopening verifies the frozen raw SHA-256 before restoring the
+   outputs, separate cost measurements and selected pixel.
+6. **Author Denoise nodes on the canvas.** In a project render graph, edit a
+   **Denoise** node's quality, disable/enable state, local validation/repair,
+   undo and save directly from the graph canvas context menu and modal Details
+   with **Properties** hidden. The cubic upscale benchmark in
+   [#1436](https://github.com/The-Ludus-Project/Ludus/issues/1436) remains
+   separate.
+
 #### Reopen a saved graph comparison
 
 Choose **Tools → Open saved comparison…** and select the `comparison.json` from

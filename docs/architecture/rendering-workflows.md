@@ -133,15 +133,20 @@ a defined response and conversion.
 ### Reconstruction
 
 **Today.** Compare a raw accumulated output with a supported
-[Denoise route](../development/render-graph-authoring.md#denoise-ray-output-with-oidn)
+[Denoise route](../development/render-graph-authoring.md#denoise-ray-output-with-oidn),
+[replay one frozen raw input through two reconstruction routes](../development/editor-workspace.md#replay-one-raw-input-through-two-reconstruction-routes)
+in Capture images → **Reconstruction comparison** (with synchronized pixel
+inspection across input, output and residual, SHA-256 source-byte verification,
+separate timing and memory readouts, declared history-input validation with cut
+and resize resets, and offline save/reopen of `.lurecon.json` processing chains),
 or exercise a [spatial upscale](../development/render-graph-authoring.md#upscaling-presets).
 
-**Proposed.** Lock one source buffer and compare reconstructions of those
-same samples. Inspect input, result and residual at a shared pixel, with
-resolution and conversion order visible. For a temporal provider require
-its declared history inputs and test a cut and a resize. Keep the raw
-baseline immutable. Deliver quality and cost with the processing chain.
-A filtered image cannot establish transport parity.
+**Proposed.** Extend frozen-input reconstruction with auxiliary albedo/normal
+guide ports and native GPU temporal reprojection providers once those engine
+inputs are delivered. Keep the raw baseline immutable and separate from
+reference transport parity. The cubic upscale benchmark in
+[#1436](https://github.com/The-Ludus-Project/Ludus/issues/1436) remains
+separate.
 
 ### Rendering engineer and technical director
 

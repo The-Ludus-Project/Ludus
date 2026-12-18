@@ -266,6 +266,9 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
         src/internal/viewport_graph_capture.h src/viewport_graph_capture.cpp
         src/internal/rendering_experiment.h src/rendering_experiment.cpp
         src/internal/rendering_experiment_run.h src/rendering_experiment_run.cpp
+        src/internal/reconstruction_comparison.h src/reconstruction_comparison.cpp
+        src/internal/reconstruction_comparison_run.h src/reconstruction_comparison_run.cpp
+        src/internal/reconstruction_comparison_view.h src/reconstruction_comparison_view.cpp
         src/internal/graph_comparison_run.h src/graph_comparison_run.cpp
         src/internal/graph_comparison_panel.h src/graph_comparison_panel.cpp
         src/internal/saved_graph_comparison_view.h src/saved_graph_comparison_view.cpp
@@ -1874,7 +1877,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         target_sources(ludus_editor_tests PRIVATE tests/preview_shader_reload_tests.cpp)
         target_sources(ludus_editor_tests PRIVATE tests/viewport_reference_capture_tests.cpp
             tests/reference_comparison_tests.cpp
-            tests/rendering_experiment_tests.cpp)
+            tests/rendering_experiment_tests.cpp
+            tests/reconstruction_comparison_tests.cpp)
         if(APPLE)
             include("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/wave_fft/graph.cmake")
             ludus_compile_wave_fft_capture(ludus_editor_tests)
