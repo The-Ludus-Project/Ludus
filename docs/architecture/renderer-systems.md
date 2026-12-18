@@ -7622,6 +7622,35 @@ changes the lateral profile. Ludus uses the measured slab fractions with its
 existing lateral kernel. [*Light Diffusion in Multi-Layered Translucent
 Materials*, SIGGRAPH 2005, §3](https://cseweb.ucsd.edu/~henrik/papers/layered/).
 
+**Validity range.** Three albedos and three thicknesses calibrate the fit.
+An offline sweep mapped its error over a grid of albedo `a` ∈ {0.1, 0.3, 0.5,
+0.7, 0.8, 0.9, 0.95, 0.98, 0.99} and optical depth τ ∈ {0.25, 0.5, 1, 2, 3, 5,
+10, 15, 20, 25, 32, 64}. Each cell ran 2²⁰ walks of the plane-parallel
+comparator above, which reproduced its documented means within about three
+standard errors. The fit's prediction is `0.96 a` times the near-face or
+far-face scale for one channel with `d_c = d_max`. Errors are in the radiance
+factor `πL/E` and have the sign fit minus comparator.
+
+| Region | Largest reflected error | Largest transmitted error |
+| --- | ---: | ---: |
+| `a` ≤ 0.8, τ ≤ 10 (calibration span) | 0.007 | 0.009 |
+| `a` ≥ 0.9, τ ≤ 10 | −0.140 (`a` 0.99, τ 10) | −0.075 (`a` 0.99, τ 3) |
+| 10 < τ ≤ 32, every `a` | +0.512 (`a` 0.8, τ 32) | −0.038 (`a` 0.99, τ 15) |
+
+The thin branch reads base colour as the single-scattering albedo, matching
+its calibration. The half-space profile that `w` restores reads it as the total
+diffuse albedo. For `a = 0.8` the slab therefore reflects 0.26 of the radiance
+factor at τ = 10 and 0.77 from τ = 32. The comparator stays at 0.26 throughout.
+Thin features reflect about a third of the same material's thick response.
+Treat reference skin outside the calibration span as unvalidated until
+[issue #3793](https://github.com/The-Ludus-Project/Ludus/issues/3793)
+recalibrates it.
+The sweep follows the diaphaneity diagrams of F. Lefaucher, J. R. Frisvad and
+M. Hébert: grid albedo and optical depth, then compare an analytic slab model
+with a Monte Carlo reference in reflectance/transmittance space. [*Diaphaneity
+diagrams for analyzing the validity range of analytic optical models*, MAM 2026,
+§§2–3, Fig. 2](https://www.imm.dtu.dk/~jerf/papers/diaphdiag.pdf).
+
 #### Baseline diffusion and parity evidence
 
 **Evidence.** On Apple M5 Metal (macOS 26.6, `macos-clang-profile`), the
