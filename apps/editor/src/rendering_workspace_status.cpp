@@ -1,0 +1,135 @@
+#include "internal/rendering_workspace_status.h"
+
+#include "internal/render_graph_document.h"
+#include "internal/render_graph_live_build.h"
+#include "internal/renderer_workspace.h"
+
+#include <ludus/foundation/base/core.h>
+#include <ludus/graphics/renderer/render_graph_activation.hpp>
+
+#include <QFileInfo>
+#include <QFontMetrics>
+#include <QSizePolicy>
+#include <QString>
+
+namespace ludus::editor
+{
+RenderingWorkspaceStatus::RenderingWorkspaceStatus(RendererWorkspace& inoutWorkspace, QWidget* parent)
+    : QLabel(parent), mWorkspaceOrNull(&inoutWorkspace)
+{
+    LUDUS_REQUIRE(parent != nullptr && inoutWorkspace.GetPreviewOrNull() != nullptr);
+    setObjectName(QStringLiteral("renderingWorkspaceStatus"));
+    setTextFormat(Qt::PlainText);
+    setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    setFixedHeight(fontMetrics().lineSpacing() * 2);
+    hide();
+    mRefresh.setSingleShot(true);
+    connect(&mRefresh, &QTimer::timeout, this, &RenderingWorkspaceStatus::refresh);
+    connect(&inoutWorkspace, &RendererWorkspace::RenderingWorkspaceVisibilityChanged, this, [this](bool isVisible) {
+        setVisible(isVisible);
+        refreshDraft();
+    });
+    connect(&inoutWorkspace, &RendererWorkspace::DocumentChanged, this, &RenderingWorkspaceStatus::refreshDraft);
+    connect(&inoutWorkspace, &RendererWorkspace::CommandsChanged, this, [this]() {
+        if (isHidden() == false && mWorkspaceOrNull.isNull() == false)
+        {
+            mIsDirty = mWorkspaceOrNull->IsDirty();
+            refresh();
+        }
+    });
+    connect(&inoutWorkspace, &RendererWorkspace::JobFinished, this, &RenderingWorkspaceStatus::refresh);
+    connect(&inoutWorkspace, &RendererWorkspace::RenderProblemChanged, this, &RenderingWorkspaceStatus::refresh);
+    connect(inoutWorkspace.GetPreviewOrNull(), &RenderGraphPreview::Changed, this, &RenderingWorkspaceStatus::refresh);
+}
+
+void RenderingWorkspaceStatus::SetPresentedFrame(const GraphFrameOrigin& frame)
+{
+    mFrame = frame;
+    if (isHidden() == false)
+    {
+        mRefresh.start();
+    }
+}
+
+void RenderingWorkspaceStatus::refreshDraft()
+{
+    if (isHidden() == true || mWorkspaceOrNull.isNull() == true)
+    {
+        return;
+    }
+    // Only edits and entry into the layout need to hash the draft. Camera motion never does.
+    const RenderGraphDocument& document = mWorkspaceOrNull->GetDocument();
+    mIsDirty = document.IsDirty();
+    mDraftIdentity =
+        ComputeRenderGraphBuildIdentity(document, mWorkspaceOrNull->GetConfiguration(), RenderGraphSource::Draft);
+    refresh();
+}
+
+void RenderingWorkspaceStatus::refresh()
+{
+    if (isHidden() == true || mWorkspaceOrNull.isNull() == true)
+    {
+        return;
+    }
+    using graphics::renderer::RenderGraphCandidateState;
+    RendererWorkspace& workspace = *mWorkspaceOrNull;
+    const RenderGraphPreview& preview = *mWorkspaceOrNull->GetPreviewOrNull();
+    const graphics::renderer::RenderGraphActivationReport report = preview.GetReport();
+    const bool hasFrame = mFrame.Generation != 0;
+    QString state;
+    if (workspace.IsBuildPending() == true)
+    {
+        state = QStringLiteral("Building…");
+    }
+    else if (workspace.GetRenderProblem().isEmpty() == false)
+    {
+        state = QStringLiteral("Preview failed · see Error List");
+    }
+    else if (report.Candidate == RenderGraphCandidateState::Preparing ||
+             report.Candidate == RenderGraphCandidateState::NeedsUpdate ||
+             (report.ActiveGeneration != 0 && report.ActiveGeneration != mFrame.Generation))
+    {
+        state = QStringLiteral("Preparing preview…");
+    }
+    else if ((mIsDirty == true || (hasFrame == true && workspace.IsBuiltIn() == false)) &&
+             mDraftIdentity != mFrame.InputIdentity)
+    {
+        state = QStringLiteral("Graph changes await preview");
+    }
+    else if (preview.IsAttached() == false)
+    {
+        state = QStringLiteral("Open a World to preview");
+    }
+    else if (hasFrame == false)
+    {
+        state = QStringLiteral("Use Build & Preview");
+    }
+    else
+    {
+        state = QStringLiteral("Presented");
+    }
+    const QString draft = QStringLiteral("%1 r%2 · %3")
+                              .arg(mIsDirty == true ? QStringLiteral("Unsaved") : QStringLiteral("Saved"))
+                              .arg(workspace.GetDocument().GetRevision())
+                              .arg(state);
+    QString origin = QStringLiteral("No graph frame presented");
+    if (hasFrame == true)
+    {
+        const QString graph =
+            mFrame.InputIdentity.isEmpty() == true
+                ? QFileInfo(mFrame.Graph).fileName()
+                : QStringLiteral("%1 / %2 r%3").arg(mFrame.Graph, mFrame.Configuration).arg(mFrame.SourceRevision);
+        origin = QStringLiteral("Showing G%1 · World r%2 · %3 · %4")
+                     .arg(mFrame.Generation)
+                     .arg(mFrame.WorldRevision)
+                     .arg(mFrame.Output, graph);
+    }
+    const QString caption = draft + QLatin1Char('\n') + origin;
+    if (text() != caption)
+    {
+        setText(caption);
+        setToolTip(QStringLiteral("<p>%1</p>")
+                       .arg(caption.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>"))));
+    }
+}
+} // namespace ludus::editor

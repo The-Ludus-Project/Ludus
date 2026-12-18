@@ -1789,9 +1789,23 @@ void RendererWorkspace::SetChromeVisible(bool isVisible)
     updateChromeVisibility();
 }
 
+void RendererWorkspace::SetRenderingWorkspaceVisible(bool isVisible)
+{
+    if (mIsRenderingWorkspaceVisible == isVisible)
+    {
+        return;
+    }
+    mIsRenderingWorkspaceVisible = isVisible;
+    mReturnToGraph->setVisible(isVisible == false);
+    mSourceFocusToggle->setVisible(isVisible == false);
+    updateChromeVisibility();
+    renderSourceStatus();
+    Q_EMIT RenderingWorkspaceVisibilityChanged(isVisible);
+}
+
 void RendererWorkspace::updateChromeVisibility()
 {
-    const bool shouldShowNavigation = mIsChromeVisible;
+    const bool shouldShowNavigation = mIsChromeVisible == true && mIsRenderingWorkspaceVisible == false;
     updateSourceInterfaceVisibility();
     const bool isSourceView = mViews->currentIndex() == SOURCE_VIEW;
     mNavigation->setVisible(shouldShowNavigation);
@@ -3493,6 +3507,11 @@ void RendererWorkspace::CancelJob()
     }
 }
 
+bool RendererWorkspace::IsBuildPending() const
+{
+    return mJob.IsActive() == true || mHasPendingWorkerBuild == true;
+}
+
 bool RendererWorkspace::IsJobActive() const
 {
     return mJob.IsActive() == true || mCreation.IsActive() == true;
@@ -3552,14 +3571,18 @@ void RendererWorkspace::AcceptResult(const RenderGraphJobResult& result)
     {
         QDir(result.Request.SnapshotDirectory).removeRecursively();
     }
-    mLiveBuild.SetBusy(false);
-    // A result for another project, request or closed document never publishes.
+    // A late reply must not unblock a newer job or replace its diagnostics, even when a
+    // shader compiler supplied no source sites. Saved builds still compare against saved inputs.
+    mLiveBuild.SetBusy(mJob.IsActive());
+    const bool isCurrentRequest = result.Request.ProjectEpoch == mEpoch && result.Request.Request == mActiveRequest &&
+                                  mDocument.IsLoaded() == true;
+    const bool shouldCheckRevision = result.Request.Action == QStringLiteral("dump") || result.HasSourceSites() == true;
     const bool isSupersededRevision =
-        (result.Request.Action == QStringLiteral("dump") || result.HasSourceSites() == true) &&
-        (isCurrentDiagnosticRevision(result.Request) == false ||
-         result.Request.InputIdentity != getBuildIdentity(result.Request.Source));
-    if (isSupersededRevision == true || result.Request.Request != mActiveRequest ||
-        result.Request.ProjectEpoch != mEpoch || mDocument.IsLoaded() == false)
+        isCurrentRequest == true &&
+        ((shouldCheckRevision == true && isCurrentDiagnosticRevision(result.Request) == false) ||
+         ((shouldCheckRevision == true || result.Request.ShouldPreview == true) &&
+          result.Request.InputIdentity != getBuildIdentity(result.Request.Source)));
+    if (isCurrentRequest == false || isSupersededRevision == true)
     {
         EndViewportTrace(result.Request.EditTrace.Lifetime, "superseded request");
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
@@ -3582,8 +3605,7 @@ void RendererWorkspace::AcceptResult(const RenderGraphJobResult& result)
                                                               "capture compiled; capture again."));
         }
 #endif
-        if (isSupersededRevision == true && result.Request.ProjectEpoch == mEpoch &&
-            result.Request.Request == mActiveRequest)
+        if (isSupersededRevision == true)
         {
             mHasPendingSourceChange = true;
             refreshWatchedSources();
@@ -4771,7 +4793,7 @@ void RendererWorkspace::renderSourceStatus()
         state = mDocument.IsDirty() == true ? QStringLiteral("Unsaved · Save creates a project copy.")
                                             : QStringLiteral("Engine default · edits start a project copy.");
     }
-    if (mJob.IsActive() == true || mHasPendingWorkerBuild == true)
+    if (IsBuildPending() == true)
     {
         state += QStringLiteral(" Compiling / validating; preview retained.");
     }
@@ -4816,7 +4838,12 @@ void RendererWorkspace::renderSourceStatus()
             state += QStringLiteral(" Preparing preview; last drawable view retained.");
         }
     }
-    if (mPreviewOrNull != nullptr && mPreviewOrNull->GetPresentedGeneration() != 0)
+    if (mIsRenderingWorkspaceVisible == true)
+    {
+        // Only the World consumer knows which frame its surface has taken.
+        state += QStringLiteral(" See World for the displayed frame.");
+    }
+    else if (mPreviewOrNull != nullptr && mPreviewOrNull->GetPresentedGeneration() != 0)
     {
         state += QStringLiteral(" Showing generation %1.").arg(mPreviewOrNull->GetPresentedGeneration());
         if (mPreviewOrNull->HasPresentedCatalogue() == true)

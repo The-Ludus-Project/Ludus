@@ -242,6 +242,9 @@ private:
     void setViewportFocused(bool isFocused);
     /// Arrange the existing Source and World documents together; never creates a viewport/device.
     void showCodeAndViewport();
+    void showRenderingWorkspace();
+    [[nodiscard]] bool isRenderingWorkspaceVisible() const;
+    [[nodiscard]] bool isEditablePackageCodeActive() const;
     /// The arrangement to persist: the one Focus Viewport returns to while it is active.
     [[nodiscard]] QByteArray getPersistentLayoutState() const;
     /// Show and raise dock without focusing it; a reopened bottom tool window gets the default height.
@@ -465,6 +468,7 @@ private:
     /// Bottom tool windows View > Bottom Panel hid, the one that was in front last; empty when it hid none.
     QList<QDockWidget*> mHiddenBottomToolWindows;
     QAction* mCodeViewportAction;
+    QAction* mRenderingWorkspaceAction;
     /// Main-window state captured when Focus Viewport started; empty otherwise.
     QByteArray mFocusRestoreState;
     /// Document that was active when Focus Viewport started; reactivated on exit.

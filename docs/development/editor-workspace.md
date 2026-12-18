@@ -566,6 +566,13 @@ The layout follows Visual Studio, built on Qt Widgets' own docking:
   **New Horizontal Tab Group** puts it below. **Move to Next/Previous Tab
   Group**, **Merge All Tab Groups** and the tab context menu move documents
   between groups. Groups share one direction at a time, up to four groups.
+- **View → Rendering Workspace** shows the graph canvas, Code and World side
+  by side in the native editor. It hides Properties and collapses the graph
+  outline and World hierarchy. Drag either divider to resize the panes.
+  **Window → Merge All Tab Groups** returns to one group. The command reuses
+  the current package, World and camera. It starts no build. Follow the
+  [raster editing walkthrough](render-graph-authoring.md#edit-a-graph-and-shader-beside-world)
+  to edit, preview and save a package.
 - **View → Code and Viewport** (Ctrl+Alt+V; Command+Option+V on macOS), also in
   Code workspace's **Source** menu, opens the graph's Code tabs beside the
   existing interactive World document. It reuses the World's viewport, camera

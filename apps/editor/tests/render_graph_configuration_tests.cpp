@@ -1764,6 +1764,18 @@ TEST_CASE("Source status separates dirty files live preview and failed revisions
     obsolete.Message = QStringLiteral("Obsolete result");
     workspace.AcceptResult(obsolete);
     CHECK(status->text().contains(QStringLiteral("Obsolete")) == false);
+    // No source locations: even a successful preview reply must match the current inputs.
+    RenderGraphJobResult superseded = failure;
+    superseded.Request.ShouldPreview = true;
+    superseded.Request.InputIdentity = QByteArrayLiteral("superseded");
+    superseded.IsSuccessful = true;
+    workspace.AcceptResult(superseded);
+    CHECK(workspace.GetLastResult().Code == failure.Code);
+    CHECK(workspace.GetLastResult().IsSuccessful == false);
+    superseded.IsSuccessful = false;
+    superseded.Code = QStringLiteral("StaleFailure");
+    workspace.AcceptResult(superseded);
+    CHECK(workspace.GetLastResult().Code == failure.Code);
     CodeEditor* source = workspace.findChild<CodeEditor*>(QStringLiteral("renderGraphSource"));
     QComboBox* files = workspace.findChild<QComboBox*>(QStringLiteral("renderGraphSourceFile"));
     REQUIRE(source != nullptr);

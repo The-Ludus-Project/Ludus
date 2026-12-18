@@ -1324,6 +1324,25 @@ void MainWindow::hideIdleRayPaths()
 }
 #endif
 
+void MainWindow::showRenderingWorkspace()
+{
+    setViewportFocused(false);
+    if (Renderer_->ShowCanvasAndShader() == false ||
+        mDocuments->ShowDocumentsSideBySide(mCodeArea, World_, Renderer_) == false)
+    {
+        statusBar()->showMessage(
+            QStringLiteral("Open a graph with a package shader, then choose Rendering Workspace."));
+        return;
+    }
+    mPropertiesDock->hide();
+    CodeDocumentTab* tabOrNull = mCodeArea->GetActiveTabOrNull();
+    if (tabOrNull != nullptr)
+    {
+        tabOrNull->GetEditor().setFocus(Qt::ShortcutFocusReason);
+    }
+    updateContextStrip();
+}
+
 void MainWindow::showCodeAndViewport()
 {
     setViewportFocused(false);

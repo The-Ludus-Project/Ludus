@@ -446,6 +446,16 @@ inline constexpr EditorCommand VIEW_FOCUS_VIEWPORT_COMMAND
     .IsCheckable = true,
 };
 
+inline constexpr EditorCommand VIEW_RENDERING_WORKSPACE_COMMAND
+{
+    .Id = "view.renderingWorkspace",
+    .Text = "&Rendering Workspace",
+    .ToolbarText = "Graph + Code + World",
+    .Shortcut = "",
+    .Help = "Show the current graph canvas, package shader and interactive World side by side.",
+    .IsCheckable = false,
+};
+
 inline constexpr EditorCommand VIEW_CODE_VIEWPORT_COMMAND
 {
     .Id = "view.codeAndViewport",
