@@ -3250,6 +3250,10 @@ void PreviewViewport::applyBuiltInPresentation(bool wasShowing)
 {
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     const bool isShowing = isShowingBuiltInView();
+    if (mState->GraphStatusOrNull != nullptr)
+    {
+        mState->GraphStatusOrNull->SetBuiltInView(isShowing, mIsShowingEmptyWorld);
+    }
     mObjectInteraction->SetImageSize(isShowing == true ? QSize{} : mState->ProjectGraph->GetTargetSize());
     applyPresentedView();
     if (isShowing == wasShowing)

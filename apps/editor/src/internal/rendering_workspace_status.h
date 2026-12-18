@@ -20,6 +20,8 @@ public:
     /// Called on the GUI thread, including inside Qt Quick synchronization. Defer widget
     /// changes until after painting. An empty origin means the image was cleared.
     void SetPresentedFrame(const GraphFrameOrigin& frame);
+    /// An empty World or a debug view uses its own image instead of the graph.
+    void SetBuiltInView(bool isShowing, bool isEmptyWorld);
 
 private:
     void refresh();
@@ -30,5 +32,7 @@ private:
     GraphFrameOrigin mFrame;
     QByteArray mDraftIdentity;
     bool mIsDirty = false;
+    bool mIsShowingBuiltInView = false;
+    bool mIsEmptyWorld = false;
 };
 } // namespace ludus::editor
