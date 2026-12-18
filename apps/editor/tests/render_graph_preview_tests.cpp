@@ -49,6 +49,7 @@
 #include "internal/world_graph_view.h"
 #include "internal/world_lighting_coverage.h"
 #include "internal/world_lights_panel.h"
+#include "internal/world_surface_bake.h"
 #include "internal/world_workspace.h"
 #include "orbital_atmosphere_probes.hpp"
 #include "renderer_composite.h"
@@ -140,6 +141,7 @@
 #include <QQuickWindow>
 #include <QSaveFile>
 #include <QScopeGuard>
+#include <QSharedPointer>
 #include <QSignalSpy>
 #include <QSpinBox>
 #include <QStandardItemModel>
@@ -5442,8 +5444,8 @@ TEST_CASE("DDGI resolves continuous bounce near a brightly lit floor", "[editor]
     preview.SetExtraction(extraction);
     REQUIRE(preview.Load(GetDefaultRenderGraphRuntime()) == RenderGraphPreviewLoad::Staged);
     REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedRevision() == 1; }) == true);
-    INFO(preview.GetStatus().toStdString());
-    REQUIRE(preview.GetStatus().contains(QStringLiteral("DDGI is active")) == true);
+    INFO(preview.GetPresentedIndirectDiffuseStatus().toStdString());
+    REQUIRE(preview.GetPresentedIndirectDiffuseStatus().contains(QStringLiteral("DDGI is active")) == true);
     const QImage image = preview.GetImage();
     REQUIRE(image.size() == extent);
 
@@ -5483,7 +5485,7 @@ TEST_CASE("DDGI resolves continuous bounce near a brightly lit floor", "[editor]
     zoomed.CameraPosition.Y = -zoomed.WorldToClip.Columns[3].Y / zoomed.WorldToClip.Columns[1].Y;
     preview.SetCamera(zoomed, 2);
     REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedRevision() == 2; }) == true);
-    REQUIRE(preview.GetStatus().contains(QStringLiteral("DDGI is active")) == true);
+    REQUIRE(preview.GetPresentedIndirectDiffuseStatus().contains(QStringLiteral("DDGI is active")) == true);
     const QImage& detail = preview.GetImage();
     REQUIRE(detail.size() == extent);
 
@@ -5536,8 +5538,19 @@ TEST_CASE("DDGI presents a selected World through the editor viewport", "[.ddgi-
     world.ResumePreview();
     RenderGraphPreview* previewOrNull = workspace.GetPreviewOrNull();
     REQUIRE(previewOrNull != nullptr);
-    QComboBox* targetsOrNull = world.findChild<QComboBox*>(QStringLiteral("worldGraphTargets"));
-    QAction* trialOrNull = world.findChild<QAction*>(QStringLiteral("viewportDynamicGiAction"));
+    // Both viewports share the graph, but each output picker changes only its own camera.
+    PreviewViewport* viewportOrNull = nullptr;
+    for (PreviewViewport* viewport : world.findChildren<PreviewViewport*>())
+    {
+        if (viewport->isVisible() == true)
+        {
+            REQUIRE(viewportOrNull == nullptr);
+            viewportOrNull = viewport;
+        }
+    }
+    REQUIRE(viewportOrNull != nullptr);
+    QComboBox* targetsOrNull = viewportOrNull->findChild<QComboBox*>(QStringLiteral("worldGraphTargets"));
+    QAction* trialOrNull = viewportOrNull->findChild<QAction*>(QStringLiteral("viewportDynamicGiAction"));
     REQUIRE(targetsOrNull != nullptr);
     REQUIRE(trialOrNull != nullptr);
     uint64 revision = 0;
@@ -5554,6 +5567,19 @@ TEST_CASE("DDGI presents a selected World through the editor viewport", "[.ddgi-
             QTest::qWait(1);
             workspace.ServicePreview();
             const uint64 presentedRevision = previewOrNull->GetPresentedRevision();
+            // Both ordinary frames must include the current probe bake, even if the
+            // first drawable frame after opening or relighting arrived before it.
+            if (bounce == renderer::ScreenSpaceDiffuse::Off)
+            {
+                const WorldProbeBakeStatus status = world.GetRenderPreview().GetProbeBakeStatus();
+                const QSharedPointer<const WorldSurfaceBake> bake = world.GetRenderPreview().GetSurfaceBake();
+                if (status == WorldProbeBakeStatus::Queued || status == WorldProbeBakeStatus::Baking ||
+                    (status == WorldProbeBakeStatus::Ready &&
+                     (bake.isNull() == true || previewOrNull->GetPublishedLighting().BakeKey != bake->LightingKey)))
+                {
+                    continue;
+                }
+            }
             // Scene assembly can expose an intermediate redraw of the previous light list.
             if (presentedRevision > revision && presentedRevision == previewOrNull->GetReport().LatestSceneRevision &&
                 (expectedLights < 0 || previewOrNull->GetExtractionLights().size() == expectedLights) &&
@@ -5581,10 +5607,11 @@ TEST_CASE("DDGI presents a selected World through the editor viewport", "[.ddgi-
     const int32 indirect = targetsOrNull->findText(QStringLiteral("Lighting: DDGI"));
     REQUIRE(indirect >= 0);
     targetsOrNull->setCurrentIndex(indirect);
+    REQUIRE(world.GetRenderPreview().GetLightingView() == renderer::DeferredLightingView::IndirectDiffuse);
     const QImage bounce = capture(QStringLiteral("indirect"),
                                   renderer::ScreenSpaceDiffuse::DynamicProbes,
                                   renderer::DeferredLightingView::IndirectDiffuse);
-    REQUIRE(previewOrNull->GetStatus().contains(QStringLiteral("DDGI is active")) == true);
+    REQUIRE(previewOrNull->GetPresentedIndirectDiffuseStatus().contains(QStringLiteral("DDGI is active")) == true);
     REQUIRE(bounce != combined);
     QTreeWidget* lightsOrNull = world.findChild<QTreeWidget*>(QStringLiteral("worldLights"));
     REQUIRE(lightsOrNull != nullptr);

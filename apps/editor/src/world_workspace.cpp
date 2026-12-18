@@ -1240,6 +1240,15 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
         Q_EMIT PreviewStarting();
     });
     connect(Render_, &RenderPanel::TintRequested, this, &WorldWorkspace::PickTint);
+    // On open the first light list precedes the bound viewport's asynchronous extraction.
+    // Only the accepted World supplies the light binding and the locked bake participants.
+    connect(Render_, &RenderPanel::Loaded, this, [this](bool isAccepted) {
+        if (isAccepted == true && Document_.Draft().contains(QStringLiteral("scene")) == false &&
+            Render_->IsPresentingWorld() == true)
+        {
+            renderLights();
+        }
+    });
     // The viewport's pauses, Play states and failures reach the window's status bar like the World's own messages.
     connect(Render_, &RenderPanel::StatusAnnounced, this, &WorldWorkspace::StatusMessage);
     connect(Render_, &RenderPanel::PlayStateChanged, this, [this]() {
