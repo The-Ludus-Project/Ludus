@@ -68,7 +68,7 @@ struct Fixture final
     Fixture()
     {
         REQUIRE(Directory.isValid() == true);
-        QFile file(QFINDTESTDATA("../../../examples/lighting-room/authoring/lighting.world.json"));
+        QFile file(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/examples/lighting-room/authoring/lighting.world.json"));
         REQUIRE(file.open(QIODevice::ReadOnly) == true);
         Original = QJsonDocument::fromJson(file.readAll()).object();
         REQUIRE(ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), Schema, Error) == true);
