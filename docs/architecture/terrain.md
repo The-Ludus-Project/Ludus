@@ -63,6 +63,7 @@ uses complete stitched patches; neither source specifies the full system below.
 | Mostly static, art-directed cliffs or canyon | Imported meshes, shared terrain material vocabulary, ordinary mesh LOD | Mesh editing/collision cooking; less direct sculpting |
 | Cave entrances and local overhangs | Heightfield holes plus independently cooked cave/cliff meshes | Entrance geometry, collision and material joins need validation |
 | Extensive destruction or digging | Separate sparse density bricks and a validated isosurface/transition mesher | 3D storage, topology ambiguity, LOD transitions, collision and persistence |
+| Blocky, cell-by-cell editable worlds | [Voxel worlds](voxel-worlds.md): a chunk mesh product and native voxel traversal from one source | Cells are axis-aligned blocks; smooth ground stays a heightfield or density option |
 | Flight over a continuous heightfield | Benchmark geometry clipmaps against the patch renderer | Per-view moving caches, holes, edits and multiple views complicate ownership |
 | Planet surface | [Optional reference surface and local frames](planetary-terrain.md) | Require measured need before adding curvature, local gravity or multiple surface charts |
 

@@ -1830,12 +1830,20 @@ if(TARGET ludus_renderer_render_tests)
         if(guided_fg_component STREQUAL "frozen")
             configure_file(tests/guided_fg_frozen_histogram.luslh
                 "${guided_fg_component_staged}/main_shaders/frozen_histogram.luslh" COPYONLY)
-            file(READ "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/guided_restir_fg_plus/main_shaders/guiding.lusl"
-                guided_fg_guide_source)
-            string(REPLACE
-                "GraphBuffer0[address + 1 + cell] = uint32x4(asuint(probability), 0, 0, 0);"
-                "probability = GetFgFrozenTestProbability(cell);\n            GraphBuffer0[address + 1 + cell] = uint32x4(asuint(probability), 0, 0, 0);"
+            # Override only the staged directional probability. A renamed buffer must not
+            # silently turn the frozen CPU/GPU comparison into an adaptive run.
+            file(READ "${guided_fg_component_staged}/main_shaders/guiding.lusl" guided_fg_guide_source)
+            set(guided_fg_direction_store
+                "resources.Pool.Words[address + 1 + cell] = uint32x4(asuint(probability), 0, 0, 0);")
+            string(REPLACE "${guided_fg_direction_store}"
+                "probability = GetFgFrozenTestProbability(cell);\n            ${guided_fg_direction_store}"
                 guided_fg_guide_source "${guided_fg_guide_source}")
+            string(REGEX MATCHALL "GetFgFrozenTestProbability[(]cell[)]" guided_fg_overrides "${guided_fg_guide_source}")
+            list(LENGTH guided_fg_overrides guided_fg_override_count)
+            if(NOT guided_fg_override_count EQUAL 1)
+                message(FATAL_ERROR "Expected one frozen Guided FG direction override, found ${guided_fg_override_count}. "
+                    "Update guided_fg_direction_store to match the direction write in guiding.lusl.")
+            endif()
             file(WRITE "${guided_fg_component_staged}/main_shaders/guiding.lusl"
                 "#include \"frozen_histogram.luslh\"\n${guided_fg_guide_source}")
         endif()

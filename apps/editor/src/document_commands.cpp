@@ -81,6 +81,13 @@ void MainWindow::CommitProjectFields()
     LastEditedField_ = nullptr;
 }
 
+bool MainWindow::isEditablePackageCodeActive() const
+{
+    const CodeDocumentTab* tabOrNull =
+        getActiveWorkspaceOrNull() == mCodeArea ? mCodeArea->GetActiveTabOrNull() : nullptr;
+    return tabOrNull != nullptr && tabOrNull->GetSessionKey().isEmpty() == false && tabOrNull->IsReadOnly() == false;
+}
+
 void MainWindow::RenderDocumentActions()
 {
     if (SaveAction_ == nullptr || UndoAction_ == nullptr)
@@ -95,33 +102,29 @@ void MainWindow::RenderDocumentActions()
     const bool isConfiguration = areaOrNull == Configuration_;
     const bool isScripts = areaOrNull == Scripts_;
     const bool isWorld = areaOrNull == World_;
-    const bool isRenderer = areaOrNull == Renderer_;
     const bool isCode = areaOrNull == mCodeArea;
-    const CodeDocumentTab* tabOrNull = isCode == true ? mCodeArea->GetActiveTabOrNull() : nullptr;
-    const bool isShaderTab =
-        tabOrNull != nullptr && tabOrNull->GetSessionKey().isEmpty() == false && tabOrNull->IsReadOnly() == false;
-    const bool isGraphSave = isRenderer == true || isShaderTab == true;
-    SaveAction_->setText(isProject         ? QStringLiteral("&Save Project Settings")
-                         : isAudio         ? QStringLiteral("&Save Audio")
-                         : isWorld         ? QStringLiteral("&Save World")
-                         : isScripts       ? QStringLiteral("&Save Script Asset")
-                         : isGraphSave     ? QStringLiteral("&Save Render Graph")
-                         : isConfiguration ? QStringLiteral("&Save Preferences")
-                         : isCode          ? QStringLiteral("&Save File")
-                                           : QStringLiteral("&Save"));
+    const bool isGraphDocument = areaOrNull == Renderer_ || isEditablePackageCodeActive() == true;
+    SaveAction_->setText(isProject == true         ? QStringLiteral("&Save Project Settings")
+                         : isAudio == true         ? QStringLiteral("&Save Audio")
+                         : isWorld == true         ? QStringLiteral("&Save World")
+                         : isScripts == true       ? QStringLiteral("&Save Script Asset")
+                         : isGraphDocument == true ? QStringLiteral("&Save Render Graph")
+                         : isConfiguration == true ? QStringLiteral("&Save Preferences")
+                         : isCode == true          ? QStringLiteral("&Save File")
+                                                   : QStringLiteral("&Save"));
     // Clean project saves are available too: the focused argument delegate may
     // contain pending text that has not yet made the document dirty.
     const bool isRootBlocked = isProject && Content_->Importing() &&
                                Controller_->State().Draft.SourceDir != Controller_->State().Saved.SourceDir;
     SaveAction_->setToolTip(isRootBlocked ? QStringLiteral("Finish or cancel content work before changing its root.")
                                           : QString());
-    SaveAction_->setEnabled(isProject     ? Controller_->Caps().CanEdit && isRootBlocked == false
-                            : isAudio     ? Audio_->CanSave()
-                            : isWorld     ? World_->CanSave()
-                            : isScripts   ? Scripts_->CanSave()
-                            : isGraphSave ? Renderer_->CanSave()
-                            : isCode      ? mCodeArea->CanSaveActiveTab()
-                                          : isConfiguration && Configuration_->Preview() != nullptr);
+    SaveAction_->setEnabled(isProject == true         ? Controller_->Caps().CanEdit == true && isRootBlocked == false
+                            : isAudio == true         ? Audio_->CanSave()
+                            : isWorld == true         ? World_->CanSave()
+                            : isScripts == true       ? Scripts_->CanSave()
+                            : isGraphDocument == true ? Renderer_->CanSave()
+                            : isCode == true ? mCodeArea->CanSaveActiveTab()
+                                             : isConfiguration == true && Configuration_->Preview() != nullptr);
 #if defined(Q_OS_WASM)
     if (Audio_->IsDirty() == true || World_->Dirty() == true || Scripts_->Dirty() == true ||
         Renderer_->IsDirty() == true)
@@ -167,14 +170,14 @@ void MainWindow::RenderDocumentActions()
         const bool isHistoryFocus = mHistoryDockOrNull != nullptr && mHistoryDockOrNull->isAncestorOf(focus);
         const bool isInProject =
             isProject && (focus == nullptr || isHistoryFocus == true || ProjectSettings_->isAncestorOf(focus));
-        UndoAction_->setEnabled(isWorld      ? World_->CanUndo()
-                                : isScripts  ? Scripts_->CanUndo()
-                                : isRenderer ? Renderer_->CanUndo()
-                                             : isInProject && Controller_->CanUndoProject());
-        RedoAction_->setEnabled(isWorld      ? World_->CanRedo()
-                                : isScripts  ? Scripts_->CanRedo()
-                                : isRenderer ? Renderer_->CanRedo()
-                                             : isInProject && Controller_->CanRedoProject());
+        UndoAction_->setEnabled(isWorld == true           ? World_->CanUndo()
+                                : isScripts == true       ? Scripts_->CanUndo()
+                                : isGraphDocument == true ? Renderer_->CanUndo()
+                                                          : isInProject == true && Controller_->CanUndoProject());
+        RedoAction_->setEnabled(isWorld == true           ? World_->CanRedo()
+                                : isScripts == true       ? Scripts_->CanRedo()
+                                : isGraphDocument == true ? Renderer_->CanRedo()
+                                                          : isInProject == true && Controller_->CanRedoProject());
     }
     // Name the command each action will act on ("Undo Rename Entity"). A name is a pointer read per history;
     // QAction ignores an unchanged text, so this costs nothing when focus moves within one document.
@@ -227,7 +230,7 @@ MainWindow::HistoryTarget MainWindow::getHistoryTarget() const
     {
         return HistoryTarget::Script;
     }
-    if (areaOrNull == Renderer_)
+    if (areaOrNull == Renderer_ || isEditablePackageCodeActive() == true)
     {
         return HistoryTarget::Renderer;
     }
@@ -417,7 +420,7 @@ void MainWindow::OnUndoRequested()
     {
         Scripts_->Undo();
     }
-    else if (getActiveWorkspaceOrNull() == Renderer_)
+    else if (getActiveWorkspaceOrNull() == Renderer_ || isEditablePackageCodeActive() == true)
     {
         Renderer_->Undo();
     }
@@ -479,7 +482,7 @@ void MainWindow::OnRedoRequested()
     {
         Scripts_->Redo();
     }
-    else if (getActiveWorkspaceOrNull() == Renderer_)
+    else if (getActiveWorkspaceOrNull() == Renderer_ || isEditablePackageCodeActive() == true)
     {
         Renderer_->Redo();
     }

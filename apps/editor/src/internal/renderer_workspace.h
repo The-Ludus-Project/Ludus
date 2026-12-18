@@ -124,11 +124,15 @@ public:
     /// Canvas breadcrumbs and Back/Forward remain available. Restoring chrome preserves
     /// the user's source-tree visibility preference and selection.
     void SetChromeVisible(bool isVisible);
+    /// Compact the existing views while Graph, Code and World share the well.
+    void SetRenderingWorkspaceVisible(bool isVisible);
     /// Focus the active Source editor or graph canvas, preserving the selected view.
     void FocusActiveView();
     /// Select Source without changing its accepted text/history, preferring a selected shader
     /// when opening from the canvas. False when no source is available. GUI thread only.
     [[nodiscard]] bool ShowSourceView();
+    /// Reveal the canvas and an editable package shader, keeping an existing shader visit intact.
+    [[nodiscard]] bool ShowCanvasAndShader();
     /// Local view preferences only: project-relative graph, source selection and selected view.
     /// Never serializes draft bytes. Empty when no graph is loaded.
     [[nodiscard]] QJsonObject GetSourceViewState() const;
@@ -355,6 +359,8 @@ public:
     /// Cancel the running job or graph creation, and turn Live Preview off.
     void CancelJob();
     [[nodiscard]] bool IsJobActive() const;
+    /// Includes waiting for the shader worker to start.
+    [[nodiscard]] bool IsBuildPending() const;
     /// Turn background rebuilds of saved sources on or off. Turning it on schedules the
     /// saved version; successful saves and external refreshes coalesce into the newest
     /// saved build. Unsaved edits never trigger a build. Failures keep the working view.
@@ -588,6 +594,7 @@ public:
     void ServicePreview();
 
 Q_SIGNALS:
+    void RenderingWorkspaceVisibilityChanged(bool isVisible);
     void ShaderCodeWorkspaceRequested();
     void GraphWorkspaceRequested();
     /// Ask the shell to show this Source editor beside the existing World document.
@@ -820,6 +827,7 @@ private:
     bool mIsGraphSettingsSectionExpanded = false;
     bool mIsRenderModesSectionExpanded = true;
     bool mIsChromeVisible = true;
+    bool mIsRenderingWorkspaceVisible = false;
     /// The outline was open when the Source view hid it, and comes back with the next view.
     bool mIsOutlineRestoredAfterSource = false;
     foundation::int32 mFocusRestoreView = 0;

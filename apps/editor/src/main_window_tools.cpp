@@ -472,6 +472,13 @@ void MainWindow::renderActivity()
                                   hasProblemReport);
 }
 
+bool MainWindow::isRenderingWorkspaceVisible() const
+{
+    return mDocuments->IsDocumentCurrent(Renderer_) == true && mDocuments->IsDocumentCurrent(World_) == true &&
+           mDocuments->IsDocumentCurrent(mCodeArea) == true && Renderer_->IsGraphCodeActive() == true &&
+           mDocuments->GetSplitOrientation() == Qt::Horizontal;
+}
+
 void MainWindow::updateContextStrip()
 {
     const bool isCodeCurrent =
@@ -479,6 +486,7 @@ void MainWindow::updateContextStrip()
     const bool isPaired = isCodeCurrent == true && mDocuments->IsDocumentCurrent(World_) == true &&
                           mDocuments->GetGroupIndex(mCodeArea) != mDocuments->GetGroupIndex(World_) &&
                           mDocuments->GetSplitOrientation() == Qt::Horizontal;
+    Renderer_->SetRenderingWorkspaceVisible(isRenderingWorkspaceVisible());
     World_->SetChromeVisible(mIsViewportFocused == false && isPaired == false);
     // The render-graph group stays in place whichever document is active, so switching tabs never reflows the
     // toolbar row; only Focus Viewport hides it, with every other toolbar.
@@ -518,6 +526,8 @@ void MainWindow::renderGraphCommands()
     mCodeViewportAction->setEnabled(Renderer_->GetDocument().IsLoaded() == true &&
                                     mDocuments->IsDocumentAvailable(mCodeArea) == true &&
                                     mDocuments->IsDocumentAvailable(World_) == true);
+    mRenderingWorkspaceAction->setEnabled(mCodeViewportAction->isEnabled() == true &&
+                                          mDocuments->IsDocumentAvailable(Renderer_) == true);
     mRemoveUnusedShadersAction->setEnabled(Renderer_->CanRemoveUnusedShaders());
     const bool canBuild = Renderer_->CanBuild();
     for (QAction* action : {mValidateGraphAction, mBuildGraphAction, mBuildPreviewGraphAction, mCookGraphAction})

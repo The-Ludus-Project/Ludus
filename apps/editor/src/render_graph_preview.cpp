@@ -556,6 +556,7 @@ struct RenderGraphPreview::State final
         bool CanUseRasterFallback = false;
         /// Runtime package and generation identity, for ray path capture of this generation.
         QString PackagePath;
+        QString OriginName;
         QByteArray GenerationIdentity;
         QByteArray RuntimeIdentity;
         RenderGraphPreviewSource Source;
@@ -1211,6 +1212,8 @@ RenderGraphPreviewLoad RenderGraphPreview::Load(const QString& runtimePackagePat
         names.open(QIODevice::ReadOnly) == true ? names.read(MAX_PACKAGE_BYTES) : QByteArray();
     target.Catalogue =
         MakeTargetCatalogue(plan, package->GetGenerationIdentity(), namesDocument, decodedRuntimeIdentity);
+    target.OriginName =
+        selectedPath == GetDefaultRenderGraphRuntime() ? QStringLiteral("Engine default") : selectedPath;
     target.PackagePath = Move(selectedPath);
     target.RuntimeIdentity = decodedRuntimeIdentity;
     const BorrowedView<const uint8> generationIdentity = package->GetGenerationIdentity();
@@ -1924,6 +1927,16 @@ void RenderGraphPreview::finishCopy()
     }
 }
 
+const GraphFrameOrigin& RenderGraphPreview::GetPublishedOrigin() const noexcept
+{
+    return mPublishedOrigin;
+}
+
+const GraphFrameOrigin& RenderGraphPreview::GetImageOrigin() const noexcept
+{
+    return mImageOrigin;
+}
+
 void RenderGraphPreview::publishFrame(bool isGpuFrame)
 {
     State& state = *mState;
@@ -1934,6 +1947,21 @@ void RenderGraphPreview::publishFrame(bool isGpuFrame)
         state.Display.PublishCopy(state.PublishedLighting);
     }
     state.Trace.Publish();
+    const RenderGraphPreviewSource& source = state.Active.Source;
+    mPublishedOrigin =
+    {
+        .Generation = state.RenderedGeneration,
+        .WorldRevision = state.RenderedRevision,
+        .SourceRevision = source.SourceRevision,
+        .Graph = source.RootFile.isEmpty() == false ? source.RootFile : state.Active.OriginName,
+        .Configuration = source.Configuration,
+        .Output = state.OutputName.isEmpty() == true ? QStringLiteral("Final") : state.OutputName,
+        .InputIdentity = source.InputIdentity,
+    };
+    if (isGpuFrame == false)
+    {
+        mImageOrigin = mPublishedOrigin;
+    }
     mPresentedGeneration = state.RenderedGeneration;
     mPresentedRevision = state.RenderedRevision;
     mPresentedView = state.RenderedView;

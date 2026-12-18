@@ -152,6 +152,7 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
       mFocusViewportAction(CreateEditorCommand(VIEW_FOCUS_VIEWPORT_COMMAND, this)),
       mBottomPanelAction(CreateEditorCommand(VIEW_BOTTOM_PANEL_COMMAND, this)),
       mCodeViewportAction(CreateEditorCommand(VIEW_CODE_VIEWPORT_COMMAND, this)),
+      mRenderingWorkspaceAction(CreateEditorCommand(VIEW_RENDERING_WORKSPACE_COMMAND, this)),
       mFastForwardAction(new QAction(QStringLiteral("Fast-forward"), this)),
       mPlaySettingsAction(new QAction(QStringLiteral("Play Settings..."), this)),
       mPlaySelectedSpawnAction(new QAction(QStringLiteral("Play From Selected Spawn"), this))
@@ -641,9 +642,12 @@ void MainWindow::BuildMenus()
         renderGraphCommands();
     });
     connect(mBuildPreviewGraphAction, &QAction::triggered, this, [this]() {
-        // The explicit gesture shows its result; Live Preview rebuilds never raise the window.
-        mRenderPreviewDock->show();
-        mRenderPreviewDock->raise();
+        // The rendering split already shows the result beside the edits.
+        if (isRenderingWorkspaceVisible() == false)
+        {
+            mRenderPreviewDock->show();
+            mRenderPreviewDock->raise();
+        }
         static_cast<void>(Renderer_->BuildAndPreview());
         renderGraphCommands();
     });
@@ -1013,6 +1017,8 @@ void MainWindow::BuildMenus()
         connect(dock, &QDockWidget::visibilityChanged, this, &MainWindow::syncBottomPanelAction);
         connect(dock, &QDockWidget::dockLocationChanged, this, &MainWindow::syncBottomPanelAction);
     }
+    viewMenu->addAction(mRenderingWorkspaceAction);
+    connect(mRenderingWorkspaceAction, &QAction::triggered, this, &MainWindow::showRenderingWorkspace);
     viewMenu->addAction(mCodeViewportAction);
     connect(mCodeViewportAction, &QAction::triggered, this, &MainWindow::showCodeAndViewport);
     viewMenu->addAction(mFocusViewportAction);

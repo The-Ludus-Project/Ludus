@@ -650,37 +650,49 @@ bool DocumentWell::IsDocumentCurrent(const QWidget* document) const
     return groupOrNull != nullptr && groupOrNull->currentWidget() == document;
 }
 
-bool DocumentWell::ShowDocumentsSideBySide(QWidget* firstDocument, QWidget* secondDocument)
+bool DocumentWell::ShowDocumentsSideBySide(QWidget* firstDocument, QWidget* secondDocument, QWidget* leadingOrNull)
 {
     LUDUS_REQUIRE(firstDocument != nullptr && secondDocument != nullptr);
     if (firstDocument == secondDocument || IsDocumentAvailable(firstDocument) == false ||
-        IsDocumentAvailable(secondDocument) == false)
+        IsDocumentAvailable(secondDocument) == false ||
+        (leadingOrNull != nullptr && (leadingOrNull == firstDocument || leadingOrNull == secondDocument ||
+                                      IsDocumentAvailable(leadingOrNull) == false)))
     {
         return false;
     }
-    static_cast<void>(OpenDocument(secondDocument));
-    static_cast<void>(OpenDocument(firstDocument));
-    QTabWidget* firstGroupOrNull = groupOfOrNull(firstDocument);
-    QTabWidget* secondGroupOrNull = groupOfOrNull(secondDocument);
-    LUDUS_REQUIRE(firstGroupOrNull != nullptr && secondGroupOrNull != nullptr);
-    const bool shouldBalance = GetGroupCount() == 1;
-    if (firstGroupOrNull == secondGroupOrNull)
-    {
-        QTabWidget* destination =
-            shouldBalance == true
-                ? createGroup(0)
-                : mGroups.at(mGroups.indexOf(secondGroupOrNull) == 0 ? 1 : mGroups.indexOf(secondGroupOrNull) - 1);
-        // The second view (the World in the shader layout) stays in its existing parent.
-        detach(firstDocument);
-        insertInto(destination, firstDocument, destination->count());
-    }
+
+    // Reserve the live surface first. Move only conflicting tabs, never its native host.
+    const foundation::int32 previousCount = GetGroupCount();
     mSplitter->setOrientation(Qt::Horizontal);
-    if (shouldBalance == true)
-    {
-        const foundation::int32 half = qMax(1, mSplitter->width() / 2);
-        mSplitter->setSizes({half, half});
-    }
     static_cast<void>(OpenDocument(secondDocument));
+    QList<QTabWidget*> available = mGroups;
+    available.removeOne(groupOfOrNull(secondDocument));
+    for (QWidget* documentOrNull : {firstDocument, leadingOrNull})
+    {
+        if (documentOrNull == nullptr)
+        {
+            continue;
+        }
+        QTabWidget* groupOrNull = groupOfOrNull(documentOrNull);
+        if (available.removeOne(groupOrNull) == false)
+        {
+            // Prefer an unused group over displacing the other requested view.
+            if (documentOrNull == firstDocument && leadingOrNull != nullptr && available.size() > 1 &&
+                available.first() == groupOfOrNull(leadingOrNull))
+            {
+                available.swapItemsAt(0, 1);
+            }
+            groupOrNull = available.isEmpty() == true ? createGroup(0) : available.takeFirst();
+            detach(documentOrNull);
+            insertInto(groupOrNull, documentOrNull, groupOrNull->count());
+        }
+        groupOrNull->setCurrentWidget(documentOrNull);
+    }
+    if (GetGroupCount() != previousCount)
+    {
+        const foundation::int32 share = qMax(1, mSplitter->width() / GetGroupCount());
+        mSplitter->setSizes(QList<foundation::int32>(GetGroupCount(), share));
+    }
     static_cast<void>(OpenDocument(firstDocument));
     Q_EMIT LayoutChanged();
     return true;

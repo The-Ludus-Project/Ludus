@@ -21,6 +21,38 @@ Renderer/RHI integration. `DefaultOpaque`, `DefaultMasked` and `RendererStatic`
 identify the qualified static profile described below; arbitrary mesh/material
 compatibility is never inferred from those labels.
 
+## Edit a graph and shader beside World
+
+1. Open a project in the native editor with [3D preview](editor-workspace.md#enable-the-rendered-authoring-surface).
+   Open or create a World. For an empty World, add a cube and a Sun, then save
+   World. Start with the shipped **Default** raster configuration. It works
+   without ray tracing.
+2. Choose **View → Rendering Workspace**. The editor keeps the active package
+   shader. If none is active, it opens a shader from the selected pass or the
+   first available program in the package manifest. Use the source picker to
+   change files. Drag a node on the canvas, edit the shader and orbit the
+   World. Drag either divider to adjust the split.
+3. With Graph or the package shader active, Undo and Redo follow the same
+   package history. **Save Render Graph** writes both edits. The first save
+   of the engine default creates the project's `graphs/Main/` package.
+   With World active, Save writes World. Moving focus to a tool keeps the
+   last editing document active.
+4. **Build & Preview** always targets the current graph, even from World.
+   It builds the draft without saving it. With Live Preview enabled, pausing
+   after a shader edit also builds accepted graph changes. Use **Build &
+   Preview** for graph-only changes. Moving panes or nodes needs no compile.
+5. Read the two lines below World. The first describes the draft and any
+   build, preparation or failure. The second identifies the image that reached
+   the viewport by generation, World revision and output. It names the engine
+   default or the verified package graph, configuration and source revision.
+   Hover for the full text. A successful build can still be preparing while
+   you see the previous image. If a shader fails, open **Error List**, repair
+   the source and rebuild. Until a frame arrives the second line says that
+   no graph frame has been presented.
+6. Save with the shader active and reopen the project. The canvas layout and
+   shader come from the same saved package. Closing a pane leaves its draft
+   available through the [document well](editor-workspace.md#workspace-layout).
+
 ## Author pipeline nodes
 
 The node type picker offers **GraphicsPipeline**, **ComputePipeline** and
@@ -14793,18 +14825,35 @@ a ballistic connection through the remaining interval; it does not simulate
 near-wall guided modes. The optical kernel requires positive finite distances,
 unit directions and `lambda/L <= 1/32`. Invalid inputs and exhaustion of the
 256-triangle region or 64-region connection limit reject the contribution
-with an actionable diagnostic, preserving the last accepted image.
+with an actionable diagnostic, preserving the last accepted image. The escape
+adapts the ballistic propagation of Steinberg and Pharr's Section 5.1, whose
+renderer starts at 10 wavelengths and doubles up to 2^10 wavelengths each time the
+cone meets geometry at once. This profile starts at two wavelengths, grows by four
+and stops at 65536.
 
 This is a scene-capable **scalar paraxial connection profile**, with classical
 scattering of uplifted spectra at rough surfaces and coherent relays through glass.
 [Polarimetric wave tracing](#polarimetric-wave-tracing) adds Stokes transport through
-the surface events and keeps this scalar connection for both polarizations. It is not
-the paper's full bidirectional cone path tracer: UTD corner diffraction,
-interference-aware material-direction rejection sampling, diffraction by the edges of
-glass and mirrors, polarization-dependent edge diffraction and absorbing glass are not
-implemented here. The [UTD](#utd-edge-diffraction-connections) and
-[Fraunhofer](#fraunhofer-edge-diffraction-connections) connections cover single
-edge diffraction.
+the surface events and keeps this scalar connection for both polarizations. Compared
+with the paper's cone path tracer:
+
+- **Implemented.** An elliptical cone around every optical connection, including
+  [astigmatic relays](#astigmatic-relays) through glass; other path segments carry
+  binary visibility. [Bidirectional connections](#bidirectional-optical-connections)
+  and [deeper light subpaths](#deeper-light-subpaths) under one declared integral.
+  Single-edge [UTD](#utd-edge-diffraction-connections) and
+  [Fraunhofer](#fraunhofer-edge-diffraction-connections) diffraction, and UTD
+  diffraction by [two or three edges in a row](#multiple-edge-diffraction).
+  [Conducting edges](#conducting-edges), whose UTD diffraction depends on
+  polarization at conductor edges, mirrors included. Section 5.2.1's
+  interference-aware rejection sampling, applied to next-event estimation's point on
+  the light ([wave-aware light sampling](#wave-aware-light-sampling)).
+- **Not implemented.** UTD corner diffraction at edge endpoints; diffraction by glass
+  edges, which stay absorbing; polarization in the Fraunhofer and angular-spectrum
+  lattice operators; and absorbing glass. Rough materials scatter through their
+  classical BSDFs, as Section 3 admits for statistically stationary surfaces, so
+  coherence ends at a rough vertex and continuation directions keep the material's
+  BSDF proposal instead of Section 5.2.1's rejection sampling.
 
 ### Qualify the angular-spectrum FFT
 

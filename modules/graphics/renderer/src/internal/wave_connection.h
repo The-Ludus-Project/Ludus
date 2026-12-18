@@ -101,6 +101,11 @@ struct WaveMode final
                                                    math::EllipticalCone rayCone,
                                                    const WaveExcludedTriangles& excluded,
                                                    bool& outIsBlocked) noexcept;
+// Adapts the ballistic propagation of Shlomi Steinberg and Matt Pharr, "Wave Tracing: Generalizing The Path Integral
+// To Wave Optics", Computer Graphics Forum 45(2), e70322 (2026), Section 5.1, https://doi.org/10.1111/cgf.70322.
+// Their renderer starts at 10 wavelengths and doubles up to 2^10; this profile starts at
+// LUDUS_WAVE_CONNECTION_BALLISTIC_WAVELENGTHS, grows by LUDUS_WAVE_CONNECTION_BALLISTIC_SCALE and keeps a
+// binary32 rounding guard (render-graph-authoring.md, "Declared scalar connection integral").
 /// Grow the distance from cone.NearWorld by LUDUS_WAVE_CONNECTION_BALLISTIC_SCALE until the envelope over the
 /// next cone.NearWorld is clear of geometry, up to LUDUS_WAVE_CONNECTION_MAX_BALLISTIC_WAVELENGTHS wavelengths.
 /// shouldTraceBallistic also tests the centre ray across the skipped span and stops when it is blocked.

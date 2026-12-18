@@ -559,6 +559,7 @@ void WorldGraphView::ClearFrame()
 {
     mPaintTrace.Cancel();
     mImage = {};
+    Q_EMIT ImageChanged();
     update();
 }
 const QImage& WorldGraphView::GetImage() const noexcept
@@ -773,6 +774,7 @@ void WorldGraphView::refreshFrame()
                               trace.GetPublishedReadyTicks());
             mImage = mPreview.GetImage();
             ++mPresentedFrames;
+            Q_EMIT ImageChanged();
         }
     }
     refreshStatus();

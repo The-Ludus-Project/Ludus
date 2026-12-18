@@ -21,6 +21,8 @@
 #include <QDir>
 #include <QFileDialog>
 #include <QHBoxLayout>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
 #include <QPushButton>
@@ -227,6 +229,39 @@ void RendererWorkspace::updateGraphCodeContext()
 void RendererWorkspace::rememberGraphCodeOrigin()
 {
     mGraphCodeOrigin = {mSelectedFile, mSelectedConfiguration, mSelectedNode};
+}
+
+bool RendererWorkspace::ShowCanvasAndShader()
+{
+    const CodeDocumentTab* activeOrNull = activeGraphCodeTab();
+    if (activeOrNull == nullptr || activeOrNull->GetSessionKey().startsWith(SHADER_TAB_PREFIX) == false ||
+        IsRenderGraphShaderSource(activeOrNull->GetPath()) == false)
+    {
+        QStringList sources = GetSelectedShaderSources();
+        if (sources.isEmpty() == true)
+        {
+            // Start with an authored program, never an arbitrary include or graph JSON.
+            const QJsonArray programs = QJsonDocument::fromJson(mDocument.GetDraft(manifestFile()))
+                                            .object()
+                                            .value(QStringLiteral("programs"))
+                                            .toArray();
+            for (const QJsonValueConstRef program : programs)
+            {
+                const QString file = program.toObject().value(QStringLiteral("source")).toString();
+                if (IsRenderGraphShaderSource(file) == true && mDocument.GetFiles().contains(file) == true)
+                {
+                    sources.append(file);
+                    break;
+                }
+            }
+        }
+        if (sources.isEmpty() == true || OpenGraphSource(sources.constFirst()) == false)
+        {
+            return false;
+        }
+    }
+    mViews->setCurrentWidget(mCanvas);
+    return true;
 }
 
 bool RendererWorkspace::OpenGraphSource(const QString& file, bool isPreview)

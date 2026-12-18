@@ -91,6 +91,19 @@ struct RenderGraphPreviewSource final
     foundation::uint64 SourceRevision = 0; ///< Document revision captured by the build; 0 when unverified.
 };
 
+/// Immutable metadata carried with a completed image until the viewport accepts that image.
+/// No device, draft or edit-trace lifetime is retained.
+struct GraphFrameOrigin final
+{
+    foundation::uint64 Generation = 0;
+    foundation::uint64 WorldRevision = 0;
+    foundation::uint64 SourceRevision = 0;
+    QString Graph;
+    QString Configuration;
+    QString Output;
+    QByteArray InputIdentity;
+};
+
 /// Result of an explicit request to preview a cooked runtime generation.
 enum class RenderGraphPreviewLoad : foundation::uint8
 {
@@ -233,6 +246,10 @@ public:
     [[nodiscard]] GraphDisplayFrames& GetDisplayFrames() noexcept;
     /// Lighting provenance of the last published graph image, including the readback route.
     [[nodiscard]] const WorldLightingFrame& GetPublishedLighting() const noexcept;
+    /// Copy alongside the latest image or GPU read lease, before another frame can publish.
+    [[nodiscard]] const GraphFrameOrigin& GetPublishedOrigin() const noexcept;
+    /// The retained CPU image may predate the latest GPU publication.
+    [[nodiscard]] const GraphFrameOrigin& GetImageOrigin() const noexcept;
 
     /// Last complete CPU fallback frame; direct presentation publishes through GetDisplayFrames.
     [[nodiscard]] const QImage& GetImage() const noexcept
@@ -455,6 +472,8 @@ private:
 
     foundation::UniquePtr<State> mState;
     QImage mImage;
+    GraphFrameOrigin mPublishedOrigin;
+    GraphFrameOrigin mImageOrigin;
     InspectedTexture mOutputTexture;
     foundation::uint64 mPresentedGeneration = 0;
     foundation::uint64 mPresentedRevision = 0;
