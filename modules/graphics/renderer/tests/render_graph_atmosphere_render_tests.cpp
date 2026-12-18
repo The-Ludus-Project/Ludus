@@ -2563,6 +2563,82 @@ TEST_CASE("A weather layer's near clouds render alike however far the layer runs
     CHECK(differenceCount == 0);
 }
 
+TEST_CASE("A weather layer that stops its march in an opaque cloud hides the Sun's disk behind it",
+          "[render-graph][atmosphere][cloud-layer][gpu]")
+{
+    GraphGpuFixture fixture;
+    const core::UniquePtr<renderer::RenderGraphPackage> package =
+        LoadPackage({LUDUS_RG3_CLUSTERED_DEFAULT_DIRECTORY, "rg2_clustered_Default.lurgrt"});
+    const renderer::RenderGraphPrograms programs =
+        package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+    REQUIRE(PollAtmosphereGraph(
+                fixture,
+                fixture.Graph.Initialize(fixture.Device, package->GetPlan(), programs, nullptr, WIDTH, HEIGHT)) ==
+            rhi::RasterStatus::Ready);
+    renderer::ViewDescription& camera = fixture.Cameras[0];
+    camera.Atmosphere.IsEnabled = true;
+    camera.Atmosphere.ShouldLightScene = false;
+    camera.Atmosphere.Celestial.IsEnabled = true;
+    camera.Atmosphere.DirectionToSunWorld = {0, 1, 0};
+    // Dim enough that the cloud stays below the 8-bit white point, while the disk, about 1.5e4 times brighter, still
+    // saturates through a thousandth of it.
+    constexpr float32 SOLAR_ILLUMINANCE = 0.25F;
+    camera.Atmosphere.SolarIlluminance = {SOLAR_ILLUMINANCE, SOLAR_ILLUMINANCE, SOLAR_ILLUMINANCE};
+    const renderer::SceneShaderInputs inputs;
+    uint64 revision = 0;
+    const auto draw = [&](const renderer::CloudLayerDescription& clouds) {
+        camera.Atmosphere.Clouds = clouds;
+        renderer::RenderGraphReport report;
+        REQUIRE(PollAtmosphereGraph(fixture,
+                                    fixture.Graph.Update({},
+                                                         {},
+                                                         {&camera, 1},
+                                                         ++revision,
+                                                         renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                                         report,
+                                                         &inputs)) == rhi::RasterStatus::Ready);
+        ReadAtmosphereFrame(fixture);
+        return fixture.Pixels;
+    };
+    // A fully covered deck as dense as a climate's, about 22 optical depths through its 500 m, seen straight up from
+    // below with the Sun's disk filling the centre of the 3-degree view. The march stops inside it once the
+    // transmittance falls below a thousandth. The disk must not show through: the centre is no brighter than the
+    // cloud at the frame's edge, which lies within 1.5 degrees of the Sun, while the clear sky shows the disk there.
+    // The weather map leaves the cloud a little uneven across the frame, and a leak only adds light.
+    constexpr float32 EXTINCTION_PER_METRE = 0.045F;
+    constexpr float32 FEATURE_METRES = 3000;
+    constexpr float32 FULL_COVERAGE = 1;
+    renderer::CloudLayerDescription clouds = MakeCloudLayer(EXTINCTION_PER_METRE);
+    clouds.Weather =
+    {
+        .IsEnabled = true,
+        .Coverage = FULL_COVERAGE,
+        .FeatureSizeMetres = FEATURE_METRES,
+    };
+    constexpr float32 BELOW_BASE_METRES = 500;
+    camera.CameraPosition = {0, CLOUD_BASE_METRES - BELOW_BASE_METRES, 0};
+    SetCloudCamera(camera, {0, 1, 0}, {0, 0, 1});
+    const StaticArray<uint8, PIXEL_BYTES> clear = draw({});
+    const StaticArray<uint8, PIXEL_BYTES> cloudy = draw(clouds);
+    constexpr usize RGB_CHANNELS = 3;
+    constexpr int32 DISK_CODE_STEP = 32;
+    constexpr int32 CLOUD_CODE_TOLERANCE = 4;
+    const usize centre = GetPixel(WIDTH / 2, HEIGHT / 2);
+    const usize edge = GetPixel(0, HEIGHT / 2);
+    for (usize channel = 0; channel < RGB_CHANNELS; ++channel)
+    {
+        CAPTURE(channel,
+                clear[centre + channel],
+                clear[edge + channel],
+                cloudy[centre + channel],
+                cloudy[edge + channel]);
+        CHECK(static_cast<int32>(clear[centre + channel]) - static_cast<int32>(clear[edge + channel]) > DISK_CODE_STEP);
+        const int32 difference =
+            static_cast<int32>(cloudy[centre + channel]) - static_cast<int32>(cloudy[edge + channel]);
+        CHECK(difference <= CLOUD_CODE_TOLERANCE);
+    }
+}
+
 TEST_CASE("Cloud layer shadows the linked Sun by the transmittance of independently marched light rays",
           "[render-graph][atmosphere][cloud-layer][cloud-shadow][gpu]")
 {

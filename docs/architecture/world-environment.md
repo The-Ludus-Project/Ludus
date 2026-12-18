@@ -641,14 +641,17 @@ slice). Climate authoring is in
   budget in the thin edges of the clouds in front, and the clouds behind
   them would turn grainy again. A step whose three samples lie in clear air
   adds nothing. The march stops once the transmittance falls below a
-  thousandth. A validation step count or a test field turns these
-  refinements off. The march then takes uniform steps: the validation count,
-  or else 32 or enough that none is longer than an eighth of the feature
-  size, up to 128. Each view ray places its samples at one hashed position
-  within its steps and parts instead of their midpoints. The position is
-  lowbias32 of the direction's bits, so a frame is deterministic. Where
-  steps are still long, they would otherwise cut the map into contour bands;
-  the hash turns them into fine grain.
+  thousandth and counts the rest of the piece as opaque. The Sun's disk is
+  about 10⁴ times brighter than the sky, so the thousandth left would show
+  it through a cloud whose true transmittance is far smaller. A validation
+  step count or a test field turns these refinements off. The march then
+  takes uniform steps: the validation count, or else 32 or enough that none
+  is longer than an eighth of the feature size, up to 128. Each view ray
+  places its samples at one hashed position within its steps and parts
+  instead of their midpoints. The position is lowbias32 of the direction's
+  bits, so a frame is deterministic. Where steps are still long, they would
+  otherwise cut the map into contour bands; the hash turns them into fine
+  grain.
 - **Limits.** One sample of the weather drives the whole layer, so regional
   weather does not yet vary across the sky. There are no Perlin–Worley shapes
   or erosion detail. The Editor
