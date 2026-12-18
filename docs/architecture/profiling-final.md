@@ -287,7 +287,7 @@ count can be zero. Compute, ray and frame samples have no raster counts.
 | --- | --- |
 | Vulkan | Enable supported `pipelineStatisticsQuery` and `occlusionQueryPrecise` independently on timed devices. Borrowed devices must declare enabled features. Use the VS and FS bits and precise occlusion only. A binary visibility result cannot supply a sample count. |
 | Direct3D 12 | Resolve `D3D12_QUERY_TYPE_PIPELINE_STATISTICS` (VS and PS invocations) and `D3D12_QUERY_TYPE_OCCLUSION` into the pass batch's readback storage. |
-| Metal | Requires stage-boundary sampling and a listed `MTLCommonCounterSetStatistic`. Difference the vertex and fragment counters over their own stages. Fragments passed represent samples for the single-sample raster target. The Apple M5 tested in [#2918](https://github.com/The-Ludus-Project/Ludus/issues/2918) exposes timestamps only. |
+| Metal | Requires stage-boundary sampling and a listed `MTLCommonCounterSetStatistic`. Difference the vertex and fragment counters over their own stages. Fragments passed represent samples for the single-sample raster target. |
 | WebGPU and WebGL 2 | Unavailable. |
 
 The 64 timing slots also bound counts. The backend reads only after the same
@@ -315,12 +315,19 @@ On macOS, save the output of `ludus_rhi_render_tests '[pass-statistics]' -s`
 alongside `sw_vers` and `git rev-parse HEAD`. The fixture lists the active
 Metal adapter, stage-boundary support, counter sets and their members. It
 checks that the RHI admits each advertised statistic on the measured frame.
-A passing timestamps-only run verifies overflow and reuse but leaves
-[physical statistics coverage](../development/gpu-coverage-ledger.md#ledger)
-open. For a partial set, report each missing count as unavailable. Compare a
-named raster slice in Perfetto with the corresponding pass in the
-[hair-bust benchmark](../development/benchmark-scenes.md#measure-raster-hair-on-the-character-bust)
-before attributing any paired timing difference to counter collection.
+For a partial set, report each missing count as unavailable. Check the named
+raster slice and identity event in Perfetto against the pass name in the
+[hair-bust benchmark](../development/benchmark-scenes.md#measure-raster-hair-on-the-character-bust).
+
+On the [Apple M5 tested in #3202](https://github.com/The-Ludus-Project/Ludus/issues/3202#issuecomment-7852235727),
+Metal exposed stage-boundary sampling and only `GPUTimestamp`. The fixture
+can verify query overflow and reuse on this device. Perfetto reports
+`unavailable` for each missing count and the benchmark writes JSON `null`.
+With no statistics queries admitted, the paired timing differences measure
+run variation. Keep [physical statistics coverage](../development/gpu-coverage-ledger.md#ledger)
+open until hardware counts can be checked against the fixture and compared
+with the isolated hair masks. [#3772](https://github.com/The-Ludus-Project/Ludus/issues/3772)
+also tracks draw-boundary sampling on Intel and AMD Macs.
 
 Thanks to Elizabeth Baumel, [*Tightening Up the Graphics: Tools and Techniques
 for Debugging and Optimization*](https://docs.google.com/presentation/d/1LQUMIld4SGoQVthnhT1scoA3k4Sg0as14G4NeSiSgFU/edit),
