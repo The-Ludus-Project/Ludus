@@ -66,7 +66,8 @@
 #define LUDUS_CLOUD_WEATHER_PART_OPTICAL_DEPTH 0.5
 #define LUDUS_CLOUD_WEATHER_PART_DENSITY_FLOOR 0.125
 #define LUDUS_CLOUD_WEATHER_PART_BUDGET 128
-// A weather layer's view march stops once the transmittance falls below this; the rest adds under a thousandth.
+// A weather layer's view march stops once the transmittance falls below this and counts the rest of the piece as
+// opaque: what lies behind would add under a thousandth, except the Sun's disk, which a cloud must hide.
 #define LUDUS_CLOUD_WEATHER_MINIMUM_TRANSMITTANCE 0.001
 // float4 rows of the packed layer in the sky and deferred uniforms (CloudLayerUniform).
 #define LUDUS_CLOUD_LAYER_UNIFORM_ROWS 15

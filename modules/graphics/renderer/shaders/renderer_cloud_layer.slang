@@ -1126,7 +1126,9 @@ float GetCloudWeatherStepLength(in CloudLayerParameters cloud,
 // is opaque within a few tens of metres, and one sample per long step would light each pixel from a hashed depth in it
 // and leave grain; parts of a fixed length would spend the ray's parts in the thin edges of the clouds in front. The
 // ray marches at most CLOUD_WEATHER_PART_BUDGET parts; the last takes the rest of its step, and a later step that
-// reaches a cloud is one part. The march stops once the transmittance falls below CLOUD_WEATHER_MINIMUM_TRANSMITTANCE.
+// reaches a cloud is one part. The march stops once the transmittance falls below CLOUD_WEATHER_MINIMUM_TRANSMITTANCE
+// and counts the rest of the piece as opaque: the Sun's disk is about 10^4 times brighter than the sky, so the
+// thousandth left would show it through a cloud whose true transmittance is far smaller.
 void MarchCloudWeatherPiece(Texture2D<float4> transmittanceTable,
                             in CloudLayerParameters cloud,
                             in CloudLayerRay ray,
@@ -1168,6 +1170,7 @@ void MarchCloudWeatherPiece(Texture2D<float4> transmittanceTable,
             AccumulateCloudLayerPart(transmittanceTable, cloud, ray, partStartMetres, partEndMetres, inoutSegment);
             if (inoutSegment.Transmittance < CLOUD_WEATHER_MINIMUM_TRANSMITTANCE)
             {
+                inoutSegment.Transmittance = 0;
                 return;
             }
             float partDensity = -log(inoutSegment.Transmittance / transmittanceBefore) /
