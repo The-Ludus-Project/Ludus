@@ -614,6 +614,13 @@ attachment limit reject. Zero/minimized view sizes suspend new work and retain t
 last view. Fixed targets ignore the reference, so a 1920 × 1080 export stays fixed
 while the window changes. Independent graph instances supply independent references.
 
+If a view-relative ray buffer would exceed 256 MiB, **Live Preview** reduces
+the viewport reference proportionally until all such buffers fit. The Render
+Preview panel shows the adjusted and original dimensions. Shrinking the window
+restores full resolution as soon as the buffers fit. The saved graph, fixed
+targets and explicit capture sizes stay unchanged. For an oversized capture,
+reduce the requested resolution or the connected **RenderSize** scale.
+
 The compiler normalizes scale fractions, propagates them through texture metadata
 and subgraph bindings, and retains them in generated plans/runtime packages.
 Attachment compatibility compares policies as well as nominal dimensions: a fixed
@@ -624,7 +631,10 @@ can use a fixed launch with a view-relative texture.
 
 For direct SDK use, pass the drawable width/height after the optional pool argument
 to `RenderGraph::Initialize`. For `RenderGraphActivation`, call `Resize(width, height)`
-before `Stage`. Supply an explicit reference for an offscreen export that uses a
+before `Stage`. To prepare a replacement at a different resolution while the
+current graph keeps drawing, use `StageAtSize`. It sets only the candidate's
+initial reference. The next `Resize` applies to both graphs.
+Supply an explicit reference for an offscreen export that uses a
 relative policy; no global window is inferred. On a later view change, finish
 outstanding export/readback consumers, call `Resize`, then `Update` with the current
 World/camera extraction (even if the scene revision did not change), and `Poll`

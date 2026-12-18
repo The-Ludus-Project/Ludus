@@ -301,6 +301,16 @@ public:
     /// assets are consumed/copied during this call, encoder artifact storage survives Poll.
     [[nodiscard]] rhi::RasterStatus Stage(foundation::core::UniquePtr<RenderGraphPackage> package,
                                           const LightTransformerModelDescription* modelOrNull = nullptr) noexcept;
+    /// Stage a candidate at its own drawable reference size, leaving the active graph and the reference for
+    /// subsequent Stage calls unchanged. A later Resize applies to both graphs. Ownership and status follow Stage.
+    /// @param package Cooked candidate consumed even on failure.
+    /// @param referenceWidth Candidate reference width in physical pixels, positive for relative resources.
+    /// @param referenceHeight Candidate reference height in physical pixels, positive for relative resources.
+    /// @param modelOrNull Optional model setup with the same lifetime as for Stage.
+    [[nodiscard]] rhi::RasterStatus StageAtSize(foundation::core::UniquePtr<RenderGraphPackage> package,
+                                                foundation::uint32 referenceWidth,
+                                                foundation::uint32 referenceHeight,
+                                                const LightTransformerModelDescription* modelOrNull = nullptr) noexcept;
     /// Select and stage an authored renderer, taking ownership of both packages.
     /// @param rasterPackage Loaded raster-only graph; mandatory on every device.
     /// @param rayPackageOrNull Optional loaded graph containing software or native triangle ray passes.

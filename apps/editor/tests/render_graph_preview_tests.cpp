@@ -18,6 +18,7 @@
 #include "internal/graph_comparison_panel.h"
 #include "internal/graph_comparison_run.h"
 #include "internal/graph_display_frames.h"
+#include "internal/graph_preview_size.h"
 #include "internal/level_workspace.h"
 #include "internal/main_window.h"
 #include "internal/material_inspection.h"
@@ -67,6 +68,7 @@
 #include <ludus/content/render_graph_format/runtime_package.h>
 #include <ludus/content/scene_cook/scene_assets.h>
 #include <ludus/foundation/containers/array.hpp>
+#include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/identity/uuid.hpp>
 #include <ludus/foundation/math/projection.hpp>
@@ -8112,6 +8114,73 @@ TEST_CASE("World grid uses scene depth without writing it in the project graph",
         REQUIRE(behindGrid.save(capture + QStringLiteral("-behind.png")) == true);
     }
     preview.Detach();
+}
+
+TEST_CASE("Live preview fits the tightest ray buffer at the runtime's rounded extent",
+          "[editor][render-graph][preview][size]")
+{
+    // A 96-byte hit record at full size, plus a second buffer at half scale.
+    StaticArray<format::Resource, 2> buffers{};
+    format::Resource& hits = buffers[0];
+    hits.Kind = format::Aspect::Buffer;
+    hits.Width = 96;
+    hits.Height = 1;
+    hits.ViewNumerator = 1;
+    hits.BytesPerPixel = hits.Width;
+    format::Resource& history = buffers[1];
+    history = hits;
+    history.ViewDenominator = 2;
+    history.Width = 512;
+    history.BytesPerPixel = history.Width;
+    const BorrowedView<const format::Resource> resources{buffers.GetData(), buffers.GetSize()};
+    const QSize drawable(3840, 2160);
+    const QSize fitted = FitGraphPreviewSize(drawable, resources);
+    CHECK(fitted.width() < drawable.width());
+    CHECK(fitted.height() < drawable.height());
+    CHECK(fitted == drawable.scaled(fitted.width(), fitted.width(), Qt::KeepAspectRatio));
+    format::Resource resolved{};
+    for (const format::Resource& buffer : resources)
+    {
+        REQUIRE(renderer::ResolveRenderGraphResource(buffer,
+                                                     static_cast<uint32>(fitted.width()),
+                                                     static_cast<uint32>(fitted.height()),
+                                                     resolved) == rhi::RasterStatus::Ready);
+    }
+    const QSize next = drawable.scaled(fitted.width() + 1, fitted.width() + 1, Qt::KeepAspectRatio);
+    CHECK(renderer::ResolveRenderGraphResource(history,
+                                               static_cast<uint32>(next.width()),
+                                               static_cast<uint32>(next.height()),
+                                               resolved) == rhi::RasterStatus::CapacityExceeded);
+    history.ViewNumerator = 0;
+    CHECK(FitGraphPreviewSize(drawable, resources).width() > fitted.width());
+    CHECK(FitGraphPreviewSize({1920, 1080}, resources) == QSize(1920, 1080));
+    CHECK(FitGraphPreviewSize({0, 0}, resources) == QSize(0, 0));
+    hits.ViewNumerator = 0;
+    CHECK(FitGraphPreviewSize(drawable, resources) == drawable);
+}
+
+TEST_CASE("Live preview sizes the incoming compute graph independently of exact requests and raster",
+          "[editor][render-graph][preview][size]")
+{
+    // Decode the shipped compute graph without allocating a large GPU buffer. Its 32-byte hit records fit
+    // a 4K viewport, but a larger drawable needs a smaller reference before the first Stage.
+    const QSize large(5120, 2880);
+    const QSize smaller(3840, 2160);
+    RenderGraphPreview preview = MakePreview();
+    preview.SetViewportSize(large);
+    REQUIRE(preview.Load(QStringLiteral(LUDUS_EDITOR_COMPUTE_BVH_GRAPH_FIXTURE)) == RenderGraphPreviewLoad::Waiting);
+    const QSize fitted = preview.GetTargetSize();
+    CHECK(fitted.width() < large.width());
+    CHECK(fitted.height() < large.height());
+    CHECK(fitted.width() >= smaller.width());
+    preview.SetViewportSize(smaller);
+    CHECK(preview.GetTargetSize() == smaller);
+    preview.SetReferenceSize(large);
+    CHECK(preview.GetTargetSize() == large);
+    preview.SetViewportSize(large);
+    CHECK(preview.GetTargetSize() == fitted);
+    REQUIRE(preview.Load(GetDefaultRenderGraphRuntime()) == RenderGraphPreviewLoad::Waiting);
+    CHECK(preview.GetTargetSize() == large);
 }
 
 TEST_CASE("view-relative preview resizes without losing its last completed image",
