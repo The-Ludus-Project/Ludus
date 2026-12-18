@@ -1838,6 +1838,12 @@ textured base colour, under the existing RMS bound. Wave Tracing renders a
 program through the transport interface with unchanged graph source.
 Rao-Blackwellized Metropolis admits it under the fixed-dimension requirement.
 
+The lobe set has no microfibre term for fuzzy surfaces such as moss or velvet,
+which Brinck's moss shader (*The Technical Art of Uncharted 4*, SIGGRAPH 2016
+Talks, slides 42–58) layers over its microfacet base. A paired CPU and GPU
+lobe waits for a named material that the current lobes cannot match
+([#3739](https://github.com/The-Ludus-Project/Ludus/issues/3739)).
+
 #### Compare the raster approximation with the program
 
 The authored base colour, metallic and roughness are both the program's surface
@@ -7083,6 +7089,17 @@ views and adapters.
 Retain the prototype as opt-in. Promotion depends on the packaged Metal
 measurement and an authored-shot tolerance for overlap and screen-edge fallback.
 See [the Staircase2 qualification workflow](../examples/reference-scene.md#try-clear-glass-in-the-world-viewport-and-sdk).
+
+Brinck's glass (*The Technical Art of Uncharted 4*, SIGGRAPH 2016 Talks,
+slides 67–81) has the same solid and thin-shell split. It adds a medium tint,
+an opaque surface layer for labels and grime, and an environment lookup for a
+second refractive layer such as wine in a glass. For alpha-blended windows it
+divides specular by transparency, so that only diffuse fades. These are
+candidates after the promotion decision in
+[#1387](https://github.com/The-Ludus-Project/Ludus/issues/1387). A tint would
+derive from the [absorbing medium reference](#homogeneous-absorbing-medium-reference)
+and the declared thickness. The blending rule applies once the deferred profile
+admits lit blended materials. [Talk page](https://advances.realtimerendering.com/other/2016/naughty_dog/index.html)
 
 #### Dispersive dielectrics
 

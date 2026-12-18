@@ -51,10 +51,21 @@
 // The maximum equals CloudLayerValidation::MAXIMUM_VIEW_STEPS, so a validation march can select the same count.
 #define LUDUS_CLOUD_WEATHER_STEPS_PER_FEATURE 8
 #define LUDUS_CLOUD_WEATHER_MAXIMUM_STEPS 128
-// A weather layer's step that reaches a cloud is split into parts of at most this optical depth at the layer's full
-// extinction, up to the maximum count, so each sample's Sun lighting stands for a fraction of a mean free path.
+// A weather layer's view march without a validation step count takes steps that grow with the distance from the
+// camera: each the longer of the map's feature size over the first count and the distance over the second, so a near
+// cloud is sampled alike however far the path runs on behind it, but no longer than a LUDUS_CLOUD_LAYER_STEPS share of
+// a short path. From the camera, 160 steps reach about 50 feature sizes and 256 about 1000; the last of the at most
+// LUDUS_CLOUD_WEATHER_MAXIMUM_MARCH_STEPS steps reaches the end of a longer path.
+#define LUDUS_CLOUD_WEATHER_FINE_STEPS_PER_FEATURE 32
+#define LUDUS_CLOUD_WEATHER_STEPS_PER_DISTANCE 32
+#define LUDUS_CLOUD_WEATHER_MAXIMUM_MARCH_STEPS 256
+// A weather layer's step that reaches a cloud is marched in parts of this optical depth at the densest of its own,
+// its neighbours' and the previous part's samples, or at the floor's density where that is thinner, so each sample's
+// Sun lighting stands for a fraction of a mean free path while thin cloud takes few parts. A ray marches at most the
+// budget's parts in all; the last takes the rest of its step, and any later step that reaches a cloud is one part.
 #define LUDUS_CLOUD_WEATHER_PART_OPTICAL_DEPTH 0.5
-#define LUDUS_CLOUD_WEATHER_MAXIMUM_PARTS 16
+#define LUDUS_CLOUD_WEATHER_PART_DENSITY_FLOOR 0.125
+#define LUDUS_CLOUD_WEATHER_PART_BUDGET 128
 // A weather layer's view march stops once the transmittance falls below this; the rest adds under a thousandth.
 #define LUDUS_CLOUD_WEATHER_MINIMUM_TRANSMITTANCE 0.001
 // float4 rows of the packed layer in the sky and deferred uniforms (CloudLayerUniform).

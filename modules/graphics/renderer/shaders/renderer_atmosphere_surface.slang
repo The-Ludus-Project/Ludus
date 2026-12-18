@@ -513,18 +513,24 @@ void IntegrateAtmosphereViewSegment(in float3 positionWorld, out float3 outTrans
     }
     if (cloud.AxisXWorld.w > 0)
     {
-        CloudLayerSegment segment = IntegrateCloudLayer(atmosphereTransmittanceTexture,
-                                                        atmosphereSkyTexture,
-                                                        cloud,
-                                                        rayWorld,
-                                                        upWorld,
-                                                        sunWorld,
-                                                        deferredView.AtmosphereIlluminance.rgb,
-                                                        deferredView.AtmosphereRadialUpWorld.w,
-                                                        clamp(dot(rayWorld, upWorld), -1, 1),
-                                                        clamp(dot(sunWorld, upWorld), -1, 1),
-                                                        distanceMetres);
-        ComposeAtmosphereCloudSegment(segment, originWorld, rayWorld, outTransmittance, outInscattered);
+        // The pieces compose back to front, so a far deck beyond a dip below the base sits behind the piece the ray
+        // reaches first.
+        [loop] for (uint order = 0; order < CLOUD_LAYER_PIECES; ++order)
+        {
+            CloudLayerSegment segment = IntegrateCloudLayerPiece(atmosphereTransmittanceTexture,
+                                                                 atmosphereSkyTexture,
+                                                                 cloud,
+                                                                 rayWorld,
+                                                                 upWorld,
+                                                                 sunWorld,
+                                                                 deferredView.AtmosphereIlluminance.rgb,
+                                                                 deferredView.AtmosphereRadialUpWorld.w,
+                                                                 clamp(dot(rayWorld, upWorld), -1, 1),
+                                                                 clamp(dot(sunWorld, upWorld), -1, 1),
+                                                                 distanceMetres,
+                                                                 CLOUD_LAYER_PIECES - 1 - order);
+            ComposeAtmosphereCloudSegment(segment, originWorld, rayWorld, outTransmittance, outInscattered);
+        }
     }
 #if !defined(LUDUS_DEFERRED_SKIN) || LUDUS_DEFERRED_SKIN == 0
     if (hasVoxelCloud == true)

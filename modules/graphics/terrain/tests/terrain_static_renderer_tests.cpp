@@ -291,6 +291,16 @@ TEST_CASE("Static terrain draws the cooked Lagazuoi crop like a CPU ray cast", "
                                     .AmbientColor = {1, 1, 1},
                                 }) == TerrainRenderStatus::Success);
     PollUntilReady(owner.Device, renderer);
+
+    // The last patch has one material. Keep the sum exact but give the white fallback a contribution.
+    content_terrain::TerrainMaterialWeights& last = scene.Weights.GetLast();
+    const content_terrain::TerrainMaterialWeights original = last;
+    REQUIRE(scene.Palettes.GetLast().Count == 1);
+    --last.Channels[0];
+    last.Channels[1] = 1;
+    CHECK(renderer.TryLoadRevision(owner.Device, input) == TerrainRenderStatus::PaletteMismatch);
+    last = original;
+    PollUntilReady(owner.Device, renderer);
     const Array<uint8> pixels = RenderAndRead(owner, renderer);
     Array<uint8> classes;
     REQUIRE(TryCastLagazuoiOracle(scene, classes) == true);
