@@ -131,11 +131,10 @@ public:
     /// Move the active document into the neighbouring group (offset +1 or -1).
     /// @return False when there is no such group or document.
     bool MoveActiveDocument(foundation::int32 offset);
-    /// Show two distinct registered, available views in horizontal tab groups, focusing firstDocument.
-    /// Reuses existing groups and their sizes; a one-group well gets an equal split. Other tabs,
-    /// drafts and widget identities survive. Only firstDocument may move to another group.
-    /// False for unavailable/unregistered views or the same view, without changing the arrangement.
-    bool ShowDocumentsSideBySide(QWidget* firstDocument, QWidget* secondDocument);
+    /// Show distinct available views, focusing the first and keeping the second in its group.
+    /// An optional leading view gets its own group too. Preserve existing dividers unless adding
+    /// groups. Invalid requests leave the arrangement unchanged.
+    bool ShowDocumentsSideBySide(QWidget* firstDocument, QWidget* secondDocument, QWidget* leadingOrNull = nullptr);
     /// Move every open document into the first group and remove the others.
     void MergeGroups();
 

@@ -15,6 +15,7 @@
 #include "internal/viewport_size.h"
 #include "internal/viewport_statistics.h"
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+#    include "internal/rendering_workspace_status.h"
 #    include "internal/world_workspace.h"
 #endif
 
@@ -1093,6 +1094,7 @@ struct PreviewViewport::State final
         ViewportFrameRead Read{};
         ViewportTraceIdentity TraceIdentity;
         WorldLightingFrame WorldLighting;
+        GraphFrameOrigin GraphOrigin;
         uint64 FrameBeginTicks = 0;
         uint64 ImageReadyTicks = 0;
         QSGTexture* Wrapper = nullptr;
@@ -1149,6 +1151,7 @@ struct PreviewViewport::State final
                     QSizeF(mState.ProjectGraph->GetImage().size()).scaled(boundingRect().size(), Qt::KeepAspectRatio);
                 node->setRect(QRectF(QPointF((width() - size.width()) / 2, (height() - size.height()) / 2), size));
                 mState.PresentedCpuImageKey = mState.ProjectGraph->GetImage().cacheKey();
+                mState.GraphStatusOrNull->SetPresentedFrame(mState.ProjectGraph->GetImageOrigin());
                 mState.NotePresentedImage(mState.ProjectGraph->GetPublishedLighting());
                 return node;
             }
@@ -1192,6 +1195,7 @@ struct PreviewViewport::State final
                 node->setTexture(next.Wrapper);
                 if (mState.ProjectGraph.isNull() == false && mState.Source == &mState.ProjectGraph->GetDisplayFrames())
                 {
+                    mState.GraphStatusOrNull->SetPresentedFrame(next.GraphOrigin);
                     mState.PaintTrace.Queue(next.TraceIdentity, next.FrameBeginTicks, next.ImageReadyTicks);
                     mState.PaintTrace.BeginPaint();
                 }
@@ -1242,6 +1246,7 @@ struct PreviewViewport::State final
     PreviewShaderReload* ShaderReloadOrNull = nullptr;
     QWidget* Container = nullptr;
     FrameCanvas* CanvasOrNull = nullptr;
+    RenderingWorkspaceStatus* GraphStatusOrNull = nullptr;
     WorldGraphView* GraphViewOrNull = nullptr;
     QPointer<RenderGraphPreview> ProjectGraph;
     /// Renderer that owns ProjectGraph and the toolbar's configuration choice.
@@ -1867,6 +1872,10 @@ private:
         delete CpuWrapperOrNull;
         CpuWrapperOrNull = nullptr;
         PresentedCpuImageKey = 0;
+        if (GraphStatusOrNull != nullptr)
+        {
+            GraphStatusOrNull->SetPresentedFrame({});
+        }
         PaintTrace.Cancel();
         Active = Pending = -1;
         PendingPaint.invalidate();
@@ -2026,6 +2035,8 @@ private:
             frame.HasLease = true;
             if (ProjectGraph.isNull() == false && Source == &ProjectGraph->GetDisplayFrames())
             {
+                // Capture at acquisition. The producer may publish a newer image before Qt takes this lease.
+                frame.GraphOrigin = ProjectGraph->GetPublishedOrigin();
                 frame.WorldLighting = frame.Read.Lighting;
                 const ViewportFrameTrace& trace = ProjectGraph->GetFrameTrace();
                 frame.TraceIdentity = trace.GetPublishedIdentity();
@@ -2993,6 +3004,16 @@ void PreviewViewport::UseProjectGraph(RendererWorkspace& inoutWorkspace)
                 static_cast<void>(SuggestRasterFallback(*this, *Preview_, frameMilliseconds));
             });
     mState->GraphViewOrNull = new WorldGraphView(inoutWorkspace, this);
+    mState->GraphStatusOrNull = new RenderingWorkspaceStatus(inoutWorkspace, this);
+    mState->Layout->addWidget(mState->GraphStatusOrNull);
+    connect(mState->GraphViewOrNull, &WorldGraphView::ImageChanged, this, [this]() {
+        if (mState->Window == nullptr && mState->ProjectGraph.isNull() == false && isShowingBuiltInView() == false)
+        {
+            mState->GraphStatusOrNull->SetPresentedFrame(mState->GraphViewOrNull->GetImage().isNull() == true
+                                                             ? GraphFrameOrigin{}
+                                                             : mState->ProjectGraph->GetImageOrigin());
+        }
+    });
     mState->GraphViewOrNull->installEventFilter(this);
     mState->GraphViewOrNull->SetObjectInteraction(*mObjectInteraction);
     mState->GraphViewOrNull->setVisible(Preview_->Scene().Identity.isEmpty() == false);
@@ -3242,6 +3263,10 @@ void PreviewViewport::applyBuiltInPresentation(bool wasShowing)
     else if (mState->GraphViewOrNull != nullptr)
     {
         mState->GraphViewOrNull->setVisible(isShowing == false && Preview_->Scene().Identity.isEmpty() == false);
+        mState->GraphStatusOrNull->SetPresentedFrame(isShowing == true ||
+                                                             mState->GraphViewOrNull->GetImage().isNull() == true
+                                                         ? GraphFrameOrigin{}
+                                                         : mState->ProjectGraph->GetImageOrigin());
     }
 #else
     static_cast<void>(wasShowing);

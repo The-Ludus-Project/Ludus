@@ -273,6 +273,7 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
         src/internal/render_graph_library_capture.h src/render_graph_library_capture.cpp
         src/internal/graph_display_frames.h src/graph_display_frames.cpp
         src/internal/world_graph_view.h src/world_graph_view.cpp
+        src/internal/rendering_workspace_status.h src/rendering_workspace_status.cpp
         src/internal/viewport_render_recovery.h src/viewport_render_recovery.cpp
         src/internal/render_graph_worker.h src/render_graph_worker.cpp)
     # Ray path inspection: the diagnostic capture run, its workflow, the inspector panel and its dock.
@@ -2220,6 +2221,9 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT WIN32)
         # Give each cold GPU capture its own deadline, independent of the editor shard's other tests.
         get_target_property(editor_reference_case_timeout Ludus::GraphicsRenderer LUDUS_REFERENCE_TEST_CASE_TIMEOUT_SECONDS)
+        add_test(NAME ludus_editor_rendering_workspace COMMAND ludus_editor_tests "[.rendering-workspace-gpu]")
+        set_tests_properties(ludus_editor_rendering_workspace PROPERTIES LABELS "editor;gpu"
+            ENVIRONMENT "${editor_test_environment}" TIMEOUT 300 RESOURCE_LOCK ludus_editor)
         add_test(NAME ludus_editor_world_depth_separation COMMAND ludus_editor_tests "[world-depth-separation]")
         set_tests_properties(ludus_editor_world_depth_separation PROPERTIES LABELS "editor;gpu"
             ENVIRONMENT "${editor_test_environment}" TIMEOUT 300 SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)

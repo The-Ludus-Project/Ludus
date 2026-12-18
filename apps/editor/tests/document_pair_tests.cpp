@@ -123,6 +123,54 @@ TEST_CASE("A paired layout reuses full tab groups and round trips through existi
     CHECK(well.IsDocumentCurrent(documents.at(1)) == true);
 }
 
+TEST_CASE("Three document groups keep the live host and unrelated tabs even in a full well",
+          "[editor][rendering-workspace]")
+{
+    DocumentWell well;
+    QWidget* graph = new QWidget;
+    QWidget* code = new QWidget;
+    QWidget* world = new QWidget;
+    graph->setObjectName(QStringLiteral("graph"));
+    code->setObjectName(QStringLiteral("code"));
+    world->setObjectName(QStringLiteral("world"));
+    for (QWidget* document : {graph, code, world})
+    {
+        well.AddDocument(document, document->objectName());
+    }
+    REQUIRE(well.OpenDocument(world) == true);
+    QWidget* parent = world->parentWidget();
+    REQUIRE(parent != nullptr);
+    const QJsonObject original = well.SaveState();
+    CHECK(well.ShowDocumentsSideBySide(code, world, code) == false);
+    well.SetDocumentAvailable(graph, false);
+    CHECK(well.ShowDocumentsSideBySide(code, world, graph) == false);
+    CHECK(well.SaveState() == original);
+    well.SetDocumentAvailable(graph, true);
+    REQUIRE(well.ShowDocumentsSideBySide(code, world, graph) == true);
+    CHECK(well.GetGroupIndex(graph) == 0);
+    CHECK(well.GetGroupIndex(code) == 1);
+    CHECK(well.GetGroupIndex(world) == 2);
+    CHECK(well.GetActiveDocumentOrNull() == code);
+    CHECK(world->parentWidget() == parent);
+    const QJsonObject split = well.SaveState();
+    well.MergeGroups();
+    REQUIRE(well.RestoreState(split) == true);
+    REQUIRE(well.OpenDocument(world) == true);
+    parent = world->parentWidget();
+    QWidget* other = new QWidget;
+    other->setObjectName(QStringLiteral("other"));
+    well.AddDocument(other, other->objectName());
+    REQUIRE(well.OpenDocument(other) == true);
+    REQUIRE(well.SplitActiveDocument(Qt::Horizontal) == true);
+    REQUIRE(well.ShowDocumentsSideBySide(code, world, graph) == true);
+    CHECK(well.GetGroupCount() == MAX_DOCUMENT_GROUPS);
+    CHECK(well.IsDocumentCurrent(other) == true);
+    CHECK(well.IsDocumentCurrent(graph) == true);
+    CHECK(well.IsDocumentCurrent(code) == true);
+    CHECK(well.IsDocumentCurrent(world) == true);
+    CHECK(world->parentWidget() == parent);
+}
+
 TEST_CASE("Invalid document pair requests preserve the accepted arrangement", "[editor][code-viewport]")
 {
     DocumentWell well;

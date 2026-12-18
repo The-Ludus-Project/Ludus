@@ -14,6 +14,12 @@
 #include "internal/options_dialog.h"
 #include "internal/project_explorer.h"
 #include "internal/render_graph_canvas.h"
+#include "internal/render_graph_document.h"
+#include "internal/render_graph_job.h"
+#include "internal/render_graph_shader_language.h"
+#if defined(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE)
+#    include "internal/render_graph_preview.h"
+#endif
 #include "internal/render_preview.h"
 #include "internal/renderer_workspace.h"
 #include "internal/status_readiness.h"
@@ -141,6 +147,15 @@ void WriteBytes(const QString& path, const QByteArray& bytes)
     REQUIRE(file.write(bytes) == bytes.size());
 }
 
+QString WriteCleanProject(const QTemporaryDir& directory)
+{
+    const QString root = QFileInfo(directory.path()).canonicalFilePath();
+    const QString descriptor = QDir(root).filePath(QStringLiteral("ludus.project.json"));
+    WriteBytes(descriptor, QByteArrayLiteral(R"json({"version":1,"name":"demo","provider":"cmake",
+"source_dir":".","preset":"linux-clang-debug","target":"app","run":{"cwd":".","args":[]}})json"));
+    return descriptor;
+}
+
 /// Version-1 project whose source root is the temporary directory, with the RG2 offscreen
 /// render-graph package under renderer/.
 QString WriteProject(const QTemporaryDir& directory)
@@ -158,10 +173,7 @@ QString WriteProject(const QTemporaryDir& directory)
     QByteArray manifest = ReadBytes(source.filePath(QStringLiteral("main.lushader.json.in")));
     manifest.replace("@RG2_TEST_PROFILES@", "[\"metal\", \"wgsl\"]");
     WriteBytes(QDir(root).filePath(QStringLiteral("renderer/main.lushader.json")), manifest);
-    const QString descriptor = QDir(root).filePath(QStringLiteral("ludus.project.json"));
-    WriteBytes(descriptor, QByteArrayLiteral(R"json({"version":1,"name":"demo","provider":"cmake",
-"source_dir":".","preset":"linux-clang-debug","target":"app","run":{"cwd":".","args":[]}})json"));
-    return descriptor;
+    return WriteCleanProject(directory);
 }
 
 DocumentWell& Well(const MainWindow& window)
@@ -685,6 +697,284 @@ TEST_CASE("Tool windows and document groups restore and corrupt layouts fall bac
         CloseWindow(window);
     }
 }
+
+TEST_CASE("Rendering Workspace keeps a single editable package beside its World",
+          "[editor][layout][shell][rendering-workspace]")
+{
+    QTemporaryDir project;
+    QTemporaryDir settings;
+    EditorController controller(ToolingPaths{}, nullptr, settings.filePath(QStringLiteral("recent.json")));
+    MainWindow window(&controller, nullptr, settings.filePath(QStringLiteral("workspace.json")));
+    window.resize(WINDOW_WIDTH_WXGA_PLUS, WINDOW_HEIGHT_WXGA_PLUS);
+    window.show();
+    window.activateWindow();
+    QAction* compose = Action(window, QStringLiteral("view.renderingWorkspace"));
+    REQUIRE(compose->isEnabled() == false);
+    const QString descriptor = WriteCleanProject(project);
+    controller.OpenProject(descriptor);
+    RendererWorkspace* renderer = window.findChild<RendererWorkspace*>();
+    WorldWorkspace* world = window.findChild<WorldWorkspace*>();
+    CodeEditorArea* code = window.findChild<CodeEditorArea*>();
+    REQUIRE(renderer != nullptr);
+    REQUIRE(world != nullptr);
+    REQUIRE(code != nullptr);
+    renderer->SetLivePreview(false);
+    REQUIRE(renderer->IsBuiltIn() == true);
+    REQUIRE(world->Create(project.filePath(QStringLiteral("workspace.world.json"))) == true);
+    Settle();
+    DocumentWell& well = Well(window);
+    REQUIRE(well.OpenDocument(world) == true);
+    QWidget* worldParent = world->parentWidget();
+    REQUIRE(worldParent != nullptr);
+    RenderPreview& preview = world->GetRenderPreview();
+    RenderGraphDocument& document = renderer->GetDocument();
+    const ludus::foundation::uint64 revision = document.GetRevision();
+    QSignalSpy jobs(renderer, &RendererWorkspace::JobFinished);
+    REQUIRE(compose->isEnabled() == true);
+    compose->trigger();
+    Settle();
+    REQUIRE(well.GetGroupCount() == 3);
+    CHECK(well.IsDocumentCurrent(renderer) == true);
+    CHECK(well.IsDocumentCurrent(code) == true);
+    CHECK(well.IsDocumentCurrent(world) == true);
+    CHECK(Dock(window, QStringLiteral("propertiesDock"))->isHidden() == true);
+    CHECK(world->parentWidget() == worldParent);
+    CHECK(&world->GetRenderPreview() == &preview);
+#if defined(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE)
+    QWidget* viewport = world->findChild<QWidget*>(QStringLiteral("worldViewport"));
+    REQUIRE(viewport != nullptr);
+    QLabel* caption = viewport->findChild<QLabel*>(QStringLiteral("renderingWorkspaceStatus"));
+    REQUIRE(caption != nullptr);
+    CHECK(caption->text().contains(QStringLiteral("No graph frame presented")) == true);
+#endif
+    RenderGraphCanvas& canvas = renderer->GetCanvas();
+    REQUIRE(canvas.isVisible() == true);
+    REQUIRE(world->isVisible() == true);
+    CodeDocumentTab* shaderOrNull = code->GetActiveTabOrNull();
+    REQUIRE(shaderOrNull != nullptr);
+    CodeEditor& editor = shaderOrNull->GetEditor();
+    REQUIRE(editor.isVisible() == true);
+    const QString file = shaderOrNull->GetPath();
+    REQUIRE(IsRenderGraphShaderSource(file) == true);
+    const QByteArray original = document.GetDraft(file);
+    REQUIRE(original.isEmpty() == false);
+    const QString root = document.GetRootGraph();
+    const QByteArray graph = document.GetDraft(root);
+    CHECK(document.GetRevision() == revision);
+    const QString capture = qEnvironmentVariable("LUDUS_EDITOR_LAYOUT_CAPTURE");
+    if (capture.isEmpty() == false)
+    {
+        REQUIRE(window.grab().save(capture + QStringLiteral("-rendering.png")) == true);
+    }
+
+    // Layout changes must not open a second editor, disturb its caret or queue a build.
+    editor.moveCursor(QTextCursor::End);
+    const int32 end = editor.textCursor().position();
+    const QJsonObject arrangement = well.SaveState();
+    compose->trigger();
+    Settle();
+    CHECK(well.SaveState() == arrangement);
+    CHECK(code->GetActiveTabOrNull() == shaderOrNull);
+    CHECK(editor.textCursor().position() == end);
+    window.resize(WINDOW_WIDTH_FULL_HD, WINDOW_HEIGHT_FULL_HD);
+    Settle();
+    CHECK(&world->GetRenderPreview() == &preview);
+    CHECK(renderer->IsJobActive() == false);
+    CHECK(jobs.isEmpty() == true);
+
+    canvas.setFocus();
+    canvas.BeginDrag({QStringLiteral("scene")});
+    canvas.UpdateDrag(QPointF(40, 25));
+    canvas.EndDrag();
+    const QByteArray moved = document.GetDraft(root);
+    REQUIRE(moved != graph);
+    editor.setFocus();
+    QTest::keyClicks(&editor, QStringLiteral("// shared draft"));
+    const QByteArray edited = document.GetDraft(file);
+    REQUIRE(edited != original);
+    QAction* undo = Action(window, QStringLiteral("document.undo"));
+    QAction* redo = Action(window, QStringLiteral("document.redo"));
+    REQUIRE(undo->isEnabled() == true);
+    undo->trigger();
+    CHECK(document.GetDraft(file) == original);
+    CHECK(document.GetDraft(root) == moved);
+    canvas.setFocus();
+    undo->trigger();
+    CHECK(document.GetDraft(root) == graph);
+    redo->trigger();
+    redo->trigger();
+    CHECK(document.GetDraft(root) == moved);
+    CHECK(document.GetDraft(file) == edited);
+    CHECK(editor.toPlainText().toUtf8() == edited);
+
+    QAction* save = Action(window, QStringLiteral("document.save"));
+    REQUIRE(well.OpenDocument(world) == true);
+    Action(window, QStringLiteral("worldAdd"))->trigger();
+    Settle();
+    CHECK(save->text() == QStringLiteral("&Save World"));
+    save->trigger();
+    CHECK(world->Dirty() == false);
+    CHECK(document.IsDirty() == true);
+    CHECK(renderer->IsBuiltIn() == true);
+    REQUIRE(well.OpenDocument(code) == true);
+    editor.setFocus();
+    QDockWidget* explorer = Dock(window, QStringLiteral("projectExplorerDock"));
+    explorer->show();
+    explorer->raise();
+    explorer->setFocus();
+    Settle();
+    REQUIRE(explorer->hasFocus() == true);
+    CHECK(well.GetActiveDocumentOrNull() == code);
+    CHECK(save->text() == QStringLiteral("&Save Render Graph"));
+    REQUIRE(undo->isEnabled() == true);
+    undo->trigger();
+    CHECK(document.GetDraft(file) == original);
+    redo->trigger();
+    CHECK(document.GetDraft(file) == edited);
+    save->trigger();
+    REQUIRE(document.IsDirty() == false);
+    REQUIRE(renderer->IsBuiltIn() == false);
+    const QString directory = document.GetPackageRoot();
+    CHECK(ReadBytes(QDir(directory).filePath(file)) == edited);
+    CHECK(ReadBytes(QDir(directory).filePath(root)) == moved);
+    REQUIRE(controller.CloseProject() == true);
+    Settle();
+    CHECK(compose->isEnabled() == false);
+    CHECK(document.IsLoaded() == false);
+    controller.OpenProject(descriptor);
+    renderer->SetLivePreview(false);
+    Settle();
+    CHECK(document.GetPackageRoot() == directory);
+    CHECK(document.GetDraft(file) == edited);
+    CHECK(document.GetDraft(root) == moved);
+    CHECK(document.IsDirty() == false);
+}
+
+#if defined(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE)
+TEST_CASE("Rendering Workspace labels only frames taken by the selected World through failure and recovery",
+          "[.rendering-workspace-gpu]")
+{
+    constexpr int32 TIMEOUT_MILLISECONDS = 120000;
+    QTemporaryDir project;
+    QTemporaryDir settings;
+    const ToolingPaths tooling{QString::fromUtf8(LUDUS_TEST_PYTHON), {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)};
+    EditorController controller(tooling, nullptr, settings.filePath(QStringLiteral("recent.json")));
+    MainWindow window(&controller, nullptr, settings.filePath(QStringLiteral("workspace.json")));
+    window.resize(WINDOW_WIDTH_WXGA_PLUS, WINDOW_HEIGHT_WXGA_PLUS);
+    window.show();
+    window.raise();
+    window.activateWindow();
+    controller.OpenProject(WriteCleanProject(project));
+    RendererWorkspace* renderer = window.findChild<RendererWorkspace*>();
+    WorldWorkspace* world = window.findChild<WorldWorkspace*>();
+    CodeEditorArea* code = window.findChild<CodeEditorArea*>();
+    REQUIRE(renderer != nullptr);
+    REQUIRE(world != nullptr);
+    REQUIRE(code != nullptr);
+    renderer->SetLivePreview(false);
+    REQUIRE(world->Create(project.filePath(QStringLiteral("render.world.json"))) == true);
+    Action(window, QStringLiteral("worldCreateCube"))->trigger();
+    Action(window, QStringLiteral("worldCreateSun"))->trigger();
+    REQUIRE(world->Save() == true);
+    world->ResumePreview();
+    Action(window, QStringLiteral("view.renderingWorkspace"))->trigger();
+    Settle();
+    REQUIRE(renderer->GetCanvas().isVisible() == true);
+    REQUIRE(code->GetActiveTabOrNull() != nullptr);
+    QWidget* viewport = world->findChild<QWidget*>(QStringLiteral("worldViewport"));
+    REQUIRE(viewport != nullptr);
+    QLabel* caption = viewport->findChild<QLabel*>(QStringLiteral("renderingWorkspaceStatus"));
+    REQUIRE(caption != nullptr);
+    REQUIRE(caption->isVisible() == true);
+    RenderGraphPreview* previewOrNull = renderer->GetPreviewOrNull();
+    REQUIRE(previewOrNull != nullptr);
+    const auto waitFor = [&](const auto& isReady) {
+        const bool hasFinished = QTest::qWaitFor(
+            [&]() {
+                renderer->ServicePreview();
+                return isReady();
+            },
+            TIMEOUT_MILLISECONDS);
+        INFO(caption->text().toStdString());
+        INFO(renderer->GetStatusText().toStdString());
+        INFO(renderer->GetRenderProblem().toStdString());
+        INFO(previewOrNull->GetStatus().toStdString());
+        REQUIRE(hasFinished == true);
+    };
+    waitFor([&]() { return caption->text().contains(QStringLiteral("Engine default")); });
+    const ludus::foundation::uint64 generation = previewOrNull->GetPresentedGeneration();
+    const ludus::foundation::uint64 revision = previewOrNull->GetPresentedRevision();
+    const QString shown = QStringLiteral("Showing G%1 ·").arg(generation);
+    REQUIRE(caption->text().contains(shown) == true);
+    RenderPreview& camera = world->GetRenderPreview();
+    const ludus::foundation::uint64 cameraRevision = camera.GetCameraRevision();
+    camera.Orbit(35, 10);
+    CHECK(camera.GetCameraRevision() > cameraRevision);
+    window.resize(WINDOW_WIDTH_FULL_HD, WINDOW_HEIGHT_FULL_HD);
+    waitFor([&]() { return previewOrNull->GetPresentedRevision() > revision; });
+    CHECK(renderer->GetLastResult().Request.Request == 0);
+
+    REQUIRE(renderer->CustomizeBuiltIn() == true);
+    renderer->SetBuildTools(QDir(QFileInfo(QStringLiteral(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE)).absolutePath())
+                                .filePath(QStringLiteral("helper")),
+                            QStringLiteral(LUDUS_EDITOR_TEST_SLANG));
+    CodeEditor& editor = code->GetActiveTabOrNull()->GetEditor();
+    editor.moveCursor(QTextCursor::End);
+    editor.insertPlainText(QStringLiteral("\ninvalid shader syntax\n"));
+    REQUIRE(renderer->IsDirty() == true);
+    CHECK(caption->text().contains(QStringLiteral("Unsaved")) == true);
+    REQUIRE(Well(window).OpenDocument(world) == true);
+    QAction* build = Action(window, QStringLiteral("renderGraph.buildPreview"));
+    REQUIRE(build->isEnabled() == true);
+    build->trigger();
+    CHECK(caption->text().contains(QStringLiteral("Building")) == true);
+    CHECK(Action(window, QStringLiteral("document.save"))->text() == QStringLiteral("&Save World"));
+    CHECK(Dock(window, QStringLiteral("renderPreviewDock"))->visibleRegion().isEmpty() == true);
+    waitFor([&]() { return caption->text().contains(QStringLiteral("Preview failed")); });
+    REQUIRE(renderer->GetLastResult().IsSuccessful == false);
+    REQUIRE(renderer->GetLastResult().Request.ShouldPreview == true);
+    CHECK(caption->text().contains(shown) == true);
+    CHECK(previewOrNull->GetPresentedGeneration() == generation);
+    RenderGraphJobResult failed = renderer->GetLastResult();
+    failed.Request.SnapshotDirectory.clear();
+    editor.setFocus();
+    Action(window, QStringLiteral("document.undo"))->trigger();
+    REQUIRE(renderer->IsDirty() == false);
+    QDockWidget* explorer = Dock(window, QStringLiteral("projectExplorerDock"));
+    explorer->show();
+    explorer->raise();
+    explorer->setFocus();
+    Settle();
+    REQUIRE(explorer->hasFocus() == true);
+    CHECK(Action(window, QStringLiteral("document.save"))->text() == QStringLiteral("&Save Render Graph"));
+    bool hasPreparedWithPriorFrame = false;
+    QObject observation;
+    QObject::connect(previewOrNull, &RenderGraphPreview::Changed, &observation, [&]() {
+        if (caption->text().contains(QStringLiteral("Preparing preview")) == true &&
+            caption->text().contains(shown) == true)
+        {
+            hasPreparedWithPriorFrame = true;
+        }
+    });
+    build->trigger();
+    waitFor([&]() { return renderer->IsJobActive() == false && renderer->GetLastResult().IsSuccessful == true; });
+    CHECK(hasPreparedWithPriorFrame == true);
+    waitFor([&]() {
+        return caption->text().contains(QStringLiteral("main.lurender.json")) &&
+               caption->text().contains(shown) == false;
+    });
+    CHECK(previewOrNull->GetPresentedGeneration() > generation);
+    renderer->AcceptResult(failed);
+    CHECK(renderer->GetLastResult().IsSuccessful == true);
+    CHECK(caption->text().contains(QStringLiteral("Preview failed")) == false);
+    world->StopPreview();
+    CHECK(previewOrNull->IsAttached() == false);
+    REQUIRE(controller.CloseProject() == true);
+    renderer->AcceptResult(failed);
+    CHECK(renderer->GetDocument().IsLoaded() == false);
+    CHECK(caption->isVisible() == false);
+}
+#endif
 
 TEST_CASE("Save and Undo follow the active document tab", "[editor][layout][shell][document]")
 {

@@ -105,6 +105,8 @@ Q_SIGNALS:
     void StatisticsChanged();
     /// Current authoring/progress diagnostic, shared with the GPU viewport overlay.
     void StatusChanged(const QString& text);
+    /// The delegated readback view took a new image or explicitly cleared it.
+    void ImageChanged();
     /// The output menu switched to, from or between built-in debug views; read TryGetDebugView.
     void DebugViewChanged();
 
