@@ -309,6 +309,73 @@ geometry and transport pair. Account for null outcomes and verify density
 replay. An unavailable map rejects that proposal. Ordinary integration can
 remain a separate authored choice.
 
+### Camera aperture diffraction in Wave Tracing
+
+**Proposed** · [Design #3802](https://github.com/The-Ludus-Project/Ludus/issues/3802)
+· [First implementation #3803](https://github.com/The-Ludus-Project/Ludus/issues/3803)
+
+What changes when the camera pupil turns while the scene stays still?
+Keep diffraction by scene edges in Wave Tracing. Give the camera a separate,
+optional sensor output. Preserve the original optical, geometric and
+transmission images for comparison. A World slit remains scene geometry.
+[Presentation glare](https://github.com/The-Ludus-Project/Ludus/issues/1457)
+has its own brightness and contrast tests.
+
+Start with a single in-focus plane, a small field of view, spatially
+independent emitters and one physical wavelength. Use the
+[physical camera](camera-systems.md#physical-camera-model) to map the
+pupil response to sensor pixels. Record wavelength in metres independently
+of any scene wavelength scale used to make edge diffraction visible.
+
+1. Retain a floating-point image of the pinhole samples. Specify the
+   conversion from scene radiance to the linear input energy per cell,
+   including the pixel footprint and the chosen exposure convention.
+   The current ray dispatch fuses [accumulation](../development/render-graph-authoring.md#accumulate-ray-samples-explicitly)
+   and [tone mapping](../development/render-graph-authoring.md#tone-map-ray-output-explicitly).
+   A spatial pass needs an explicit resource before display conversion.
+2. Sum complex amplitudes across the pupil for **one** input point, then
+   square the magnitude to obtain its intensity point-spread function.
+   Normalize to unit energy before cropping so the camera accounts for
+   throughput once. Integrate over sensor pixels and add the intensities
+   from independent points. Pad for linear convolution and report energy
+   outside the frame.
+3. Accumulate the resulting linear sensor samples once. With a fixed
+   linear response, filtering the converged input gives the same mean.
+   For a future spectral mode, apply each wavelength's response before
+   combining wavelengths into RGB. Apply the [colour stage](camera-systems.md#colour-stage-order)
+   once. Reject unavailable profiles with a reason and an explicit bypass.
+
+**Why the mean suffices.** Let `E[j]` be the input energy in cell `j` and
+`H[p,j]` its complex propagation coefficient to sensor sample `p`. Assign
+each cell amplitude `sqrt(E[j])` and an independent uniform phase per
+realization. Average the squared magnitude of the propagated sum. Cross
+terms between cells vanish in expectation, leaving
+`sum_j E[j] |H[p,j]|²`. Only when the response is shift invariant can
+one kernel represent that sum by convolution.
+
+Thanks to Yuxiang Sun, Gladimir V. G. Baranoski, Frank Fan and Scott
+Steinfield, [*A Phasor-based Camera-Space Construction for Making Radiometric
+Accumulation Assumptions Explicit*](https://doi.org/10.2312/sr.20261012),
+EGSR 2026, §§3.4 and 4.3, Eqs. 8–9, §§8.4–8.5 and Fig. 10. Use their
+randomized fields as a statistical check on the mean. If an experiment
+needs [individual realizations](https://github.com/The-Ludus-Project/Ludus/issues/3805),
+propagate depth layers coherently
+through the pupil and lens within each realization, then average sensor
+intensities. The assigned phases cannot recover source coherence. A pinhole
+depth image also omits surfaces visible only from another part of the pupil.
+Keep [aperture visibility](https://github.com/The-Ludus-Project/Ludus/issues/1423)
+as a separate test before extending this model to defocus.
+
+**Acceptance.** Check the circular pupil against the Airy profile at two
+f-numbers. Rotate a regular hexagon by 30° and compare the spike directions
+with direct pupil integration. Render two unequal points independently and
+together. Their overlapping intensities must add, while deliberately adding
+the fields at equal phase must fail the same test. Compare the seeded
+ensemble and deterministic mean on identical inputs as sampling increases.
+Require [paired CPU and GPU evidence](renderer-systems.md#cpu-and-gpu-reference-implementation-requirement)
+on raw linear output and repeat the capture with the saved Editor graph and
+its independently cooked SDK counterpart.
+
 ## Delivery and evidence
 
 Track implementation and dependency edges on the
