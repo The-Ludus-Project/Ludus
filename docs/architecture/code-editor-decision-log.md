@@ -1902,3 +1902,67 @@ so the annotation is a type, not a comment.
     submitted build (`RenderGraphLiveBuild::IsLatestRequest`). A draft equal
     to the build the preview shows, or is about to show, still starts nothing.
 
+
+### M7: completion ranked by expected type and context (CE14, 2026-12-17)
+
+Batch 7 recorded two gaps with the pinned `slangd`. At a missing `Material`
+argument, the wrong-type `MaterialSettings` operand is listed right after the
+compatible one. A name only the selected context declares still breaks the
+package, because the cook compiles a shared source in every context. #3039
+closes both in the editor, after Perelman, Gulwani, Ball and Grossman, who rank
+completions of a partial expression by its expected type
+([*Type-Directed Completion of Partial Expressions*](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/12/pldi12.pdf),
+PLDI 2012, pp. 275–286, introduction and §2). Ludus uses only the first rung of
+their ranking, an exact type match. It does not search for chains of members
+or calls.
+
+- **Types from the generated context.** The context export lists the operands
+  each context declares (`operands`, by context ID). These are the Raster
+  wrapper's bindings, the same `ConstantBuffer<Schema> name` declarations that
+  `slangd` reads in the prefix: name, declared type, the schema it passes as,
+  and read-only access. Ray and forward wrappers reach resources through
+  context structures, and LUSL sources have no generated surroundings, so their
+  contexts are left out. A context that is left out declares unknown names and
+  marks nothing.
+- **Expected type from signature help.** When the selected context has
+  operands, a completion request also sends `textDocument/signatureHelp` at the
+  same position, and the list waits for both replies. The active parameter's
+  label gives the type and access: `in`, `const` and `uniform` are dropped, and
+  `out`, `inout` and `ref` require a writable operand.
+- **Order.** An operand whose declared or value type equals the parameter type,
+  with the access it needs, comes first. Every other suggestion keeps its
+  fuzzy score and source order. Nothing is removed, so a wrong-type operand
+  stays in the list, labelled `parameter expects Material` (or `read-only` for
+  an `out`/`inout` parameter). Locals and functions are not typed. `slangd`
+  sends no detail for them, and resolving 1,523 items would cost more than the
+  budget allows.
+- **The mark.** An operand that some known contexts compiling the source do
+  not declare is labelled `not declared in Highlight` (those contexts' IDs).
+  Its tooltip says the build would reject it there and gives the repair: add
+  the binding to those programs, or use a name every context declares. The
+  mark applies wherever the name is suggested, not only at an argument.
+- **Guards.** The signature help reply passes the same checks as the
+  completion reply: request, context generation, document identity and caret.
+  Cancelling, a context switch or a new request cancels it too. A held reply
+  from the previous context therefore never ranks or opens the new context's
+  list. A failed signature help shows the list in fuzzy order.
+- **Measured.** Apple M5 (10 cores, 16 GiB), macOS 26.6, pinned `slangd`, the
+  batch 7 fixture. In both contexts the provider still returns 1,523 items,
+  with the compatible operand at index 4 and the wrong-type one at 5. Ranked, the
+  compatible operand is at index 0 and the wrong-type one stays at 5, still
+  listed. Both are marked as missing from the other context. The acceptance
+  sends completion and signature help one after the other. The editor
+  pipelines them, so this is an upper bound. With the machine's load average
+  about 38 from other builds, warm completion took 22–42 ms p95 alone and
+  33–59 ms p95 with signature help, within the 150 ms budget. At a load
+  average above 70, completion alone exceeded the budget (606 ms p95), with or
+  without ranking.
+- **Where it runs.** `code_completion_ranking_tests.cpp` covers label parsing,
+  type and access fit, and the mark. A `code_document_tests` case covers the
+  order, the mark, the tooltip, the inserted text and a held signature reply
+  across a context switch, with the scripted server. The fixture export check
+  runs in every Python suite. The `slangd` acceptance needs `LUDUS_TEST_SLANGD`
+  and `LUDUS_RG1_HELPER`, as before.
+
+Not in this change: types for locals and functions, ray, forward and LUSL
+contexts, and ranking by member or call chains.

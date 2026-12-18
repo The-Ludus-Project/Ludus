@@ -373,7 +373,9 @@ Requirements: CE14, CE15, CE12 (references). Prerequisite: M4; M5 for Luau refer
   `slangd` with the shared-source fixture, and a context switch that discards a
   pending reply; see the
   [M7 batch 7 decision-log entry](../../../docs/architecture/code-editor-decision-log.md#m7-batch-7-completion-in-the-selected-shader-context-ce14-2026-12-06).
-  Type-directed ranking remains.)*
+  #3039: call arguments ranked by the parameter's type and access, and names
+  other contexts lack marked; see the
+  [ranking decision-log entry](../../../docs/architecture/code-editor-decision-log.md#m7-completion-ranked-by-expected-type-and-context-ce14-2026-12-17).)*
 - [x] Add Live Preview with the existing render-graph build. Keep the last
   drawable view until Ready; add pending, failure and success regression tests.
   *(Batch 3: idle shader drafts build through Build & Preview's draft path; see

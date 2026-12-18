@@ -803,6 +803,36 @@ void RenderGraphShaderAssistance::publish()
             alternateUri = QUrl::fromLocalFile(capturedPath).toString();
         }
     }
+    // The operands each context's generated surroundings declare, for ranking call arguments
+    // and marking names some contexts lack (code editor M7, #3039). A context the export
+    // leaves out declares unknown names and marks nothing.
+    CodeCompletionContexts completionContexts
+    {
+        .Selected = mResult.value(QStringLiteral("context")).toString(),
+        .Contexts = {},
+    };
+    const QJsonObject operands = mResult.value(QStringLiteral("operands")).toObject();
+    for (const QJsonValueConstRef value : mResult.value(QStringLiteral("contexts")).toArray())
+    {
+        const QString identity = value.toObject().value(QStringLiteral("id")).toString();
+        if (operands.contains(identity) == false)
+        {
+            continue;
+        }
+        CodeCompletionContext context{ .Identity = identity, .Operands = {} };
+        for (const QJsonValueConstRef operand : operands.value(identity).toArray())
+        {
+            const QJsonObject entry = operand.toObject();
+            context.Operands.append(
+            {
+                .Name = entry.value(QStringLiteral("name")).toString(),
+                .Type = entry.value(QStringLiteral("type")).toString(),
+                .ValueType = entry.value(QStringLiteral("value_type")).toString(),
+                .IsWritable = entry.value(QStringLiteral("writable")).toBool(),
+            });
+        }
+        completionContexts.Contexts.append(context);
+    }
     mAssistance.SetContext(server,
                            mTemporary.filePath(QStringLiteral("language")),
                            uri.toString(),
@@ -811,6 +841,8 @@ void RenderGraphShaderAssistance::publish()
                            serverArguments,
                            navigationSources,
                            isLusl == true ? GetLuslServerProfile() : GetSlangServerProfile(),
-                           alternateUri);
+                           alternateUri,
+                           false,
+                           completionContexts);
 }
 } // namespace ludus::editor

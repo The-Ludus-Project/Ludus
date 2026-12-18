@@ -1057,6 +1057,165 @@ TEST_CASE("Switching shader context never inserts a completion from the previous
     CHECK(host.GetState().Text == QByteArray("scene.Ve"));
 }
 
+TEST_CASE("Completion at a call argument ranks context operands by type and marks names other contexts lack",
+          "[editor][text][assistance]")
+{
+    // The PLDI '12 fixture of code editor M7 (#3039). The scripted server lists names in its own
+    // order with no detail, as slangd does, and names the signature at the argument.
+    MemoryCodeDocument host("float4 PSMain(RasterVarying value)\n{\n    return Shade();\n}\n");
+    CodeEditor editor;
+    CodeDocumentController document(editor);
+    document.Bind(&host);
+    editor.SetLanguage(CodeLanguage::Slang);
+    CodeAssistance assistance(editor, document);
+    QTemporaryDir temporary;
+    const auto operand = [](const QString& name, const QString& schema) {
+        return CodeContextOperand
+        {
+            .Name = name,
+            .Type = QStringLiteral("ConstantBuffer<%1>").arg(schema),
+            .ValueType = schema,
+            .IsWritable = false,
+        };
+    };
+    const QList<CodeCompletionContext> contexts{
+        {
+            .Identity = QStringLiteral("Color"),
+            .Operands = {operand(QStringLiteral("material"), QStringLiteral("Material")),
+                         operand(QStringLiteral("materialSettings"), QStringLiteral("MaterialSettings"))},
+        },
+        {
+            .Identity = QStringLiteral("Highlight"),
+            .Operands = {operand(QStringLiteral("surface"), QStringLiteral("Material")),
+                         operand(QStringLiteral("surfaceSettings"), QStringLiteral("MaterialSettings"))},
+        },
+    };
+    QString selected = QStringLiteral("Color");
+    QString signature = QStringLiteral("Shade(Material parameters)");
+    bool shouldHoldSignature = false;
+    QObject::connect(&assistance, &CodeAssistance::ContextRequested, &editor, [&]() {
+        const QString names = selected == QStringLiteral("Color")
+                                  ? QStringLiteral("value materialSettings material Shade")
+                                  : QStringLiteral("value surfaceSettings surface Shade");
+        const QString prefix =
+            QStringLiteral("// completion-items: %1\n// signature: %2\n%3")
+                .arg(names, signature, shouldHoldSignature == true ? QStringLiteral("// hold-signature\n") : QString());
+        assistance.SetContext(QString::fromUtf8(LUDUS_TEST_PYTHON),
+                              temporary.path(),
+                              QUrl::fromLocalFile(temporary.filePath(selected + QStringLiteral(".slang"))).toString(),
+                              prefix,
+                              {},
+                              {QString::fromUtf8(LUDUS_SLANG_FIXTURE)},
+                              {},
+                              GetSlangServerProfile(),
+                              {},
+                              false,
+                              { .Selected = selected, .Contexts = contexts });
+    });
+    editor.show();
+    editor.setFocus();
+    const QByteArray original = host.GetState().Text;
+    const int32 argument = static_cast<int32>(QString::fromUtf8(original).indexOf(QStringLiteral("Shade(")) + 6);
+    const auto placeCaret = [&]() {
+        QTextCursor cursor = editor.textCursor();
+        cursor.setPosition(argument);
+        editor.setTextCursor(cursor);
+    };
+    QListWidget* popupOrNull = editor.findChild<QListWidget*>(QStringLiteral("codeCompletionList"));
+    REQUIRE(popupOrNull != nullptr);
+    const auto rows = [popupOrNull]() {
+        QStringList texts;
+        for (int32 row = 0; row < popupOrNull->count(); ++row)
+        {
+            texts.append(popupOrNull->item(row)->text());
+        }
+        return texts;
+    };
+    const auto findRow = [&rows](const QString& label) {
+        const QStringList texts = rows();
+        for (int32 row = 0; row < texts.size(); ++row)
+        {
+            if (texts.at(row) == label || texts.at(row).startsWith(label + QStringLiteral("  —  ")) == true)
+            {
+                return row;
+            }
+        }
+        return -1;
+    };
+    QSignalSpy status(&assistance, &CodeAssistance::StatusChanged);
+
+    SECTION("The compatible operand comes first, the wrong-type one is kept and both are marked")
+    {
+        placeCaret();
+        assistance.Request(false);
+        REQUIRE(QTest::qWaitFor([popupOrNull]() { return popupOrNull->isVisible() == true; }));
+        INFO(rows().join(QLatin1Char('\n')).toStdString());
+        // The four server names, then the built-in snippets.
+        REQUIRE(popupOrNull->count() >= 4);
+        CHECK(popupOrNull->item(0)->text() ==
+              QStringLiteral("material  —  ConstantBuffer<Material> · fits Material parameters · not declared in "
+                             "Highlight"));
+        CHECK(popupOrNull->item(0)->toolTip().contains(QStringLiteral("Add a material binding to Highlight")) == true);
+        const int32 wrongType = findRow(QStringLiteral("materialSettings"));
+        REQUIRE(wrongType > 0);
+        CHECK(popupOrNull->item(wrongType)->text() ==
+              QStringLiteral("materialSettings  —  ConstantBuffer<MaterialSettings> · parameter expects Material · not "
+                             "declared in Highlight"));
+        // Names the context does not declare keep the server's order, unmarked.
+        CHECK(findRow(QStringLiteral("value")) == 1);
+        CHECK(popupOrNull->item(1)->text() == QStringLiteral("value"));
+        CHECK(status.isEmpty() == false);
+        CHECK(status.last().at(0).toString() == QStringLiteral("Names that fit Material parameters come first."));
+        QTest::keyClick(&editor, Qt::Key_Tab);
+        CHECK(host.GetState().Text.contains("return Shade(material);") == true);
+    }
+    SECTION("The other context ranks its own operand and names the context that lacks it")
+    {
+        selected = QStringLiteral("Highlight");
+        placeCaret();
+        assistance.Request(false);
+        REQUIRE(QTest::qWaitFor([popupOrNull]() { return popupOrNull->isVisible() == true; }));
+        INFO(rows().join(QLatin1Char('\n')).toStdString());
+        CHECK(
+            popupOrNull->item(0)->text() ==
+            QStringLiteral("surface  —  ConstantBuffer<Material> · fits Material parameters · not declared in Color"));
+        CHECK(findRow(QStringLiteral("material")) == -1);
+        QTest::keyClick(&editor, Qt::Key_Tab);
+        CHECK(host.GetState().Text.contains("return Shade(surface);") == true);
+    }
+    SECTION("A read-only operand does not fit an inout parameter")
+    {
+        signature = QStringLiteral("Shade(inout Material parameters)");
+        placeCaret();
+        assistance.Request(false);
+        REQUIRE(QTest::qWaitFor([popupOrNull]() { return popupOrNull->isVisible() == true; }));
+        INFO(rows().join(QLatin1Char('\n')).toStdString());
+        CHECK(popupOrNull->item(0)->text() == QStringLiteral("value"));
+        const int32 material = findRow(QStringLiteral("material"));
+        REQUIRE(material > 0);
+        CHECK(popupOrNull->item(material)->text().contains(QStringLiteral("read-only")) == true);
+    }
+    SECTION("A ranked reply never crosses a context switch")
+    {
+        // Color's signature help is held, so its list waits; the switch cancels it and the held
+        // reply arrives while Highlight is asked.
+        shouldHoldSignature = true;
+        placeCaret();
+        assistance.Request(false);
+        QTest::qWait(200);
+        REQUIRE(popupOrNull->isVisible() == false);
+        shouldHoldSignature = false;
+        selected = QStringLiteral("Highlight");
+        assistance.Request(false);
+        REQUIRE(QTest::qWaitFor([popupOrNull]() { return popupOrNull->isVisible() == true; }));
+        INFO(rows().join(QLatin1Char('\n')).toStdString());
+        CHECK(popupOrNull->item(0)->text().startsWith(QStringLiteral("surface  —  ")) == true);
+        CHECK(findRow(QStringLiteral("material")) == -1);
+        QTest::keyClick(&editor, Qt::Key_Tab);
+        CHECK(host.GetState().Text.contains("return Shade(surface);") == true);
+    }
+}
+
 TEST_CASE("JSON references complete, underline, describe and open without a language server",
           "[editor][text][references]")
 {

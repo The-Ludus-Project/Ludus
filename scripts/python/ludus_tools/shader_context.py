@@ -206,6 +206,28 @@ def select_program_context(value, programs, closures, source, context=None):
     return candidates, selected
 
 
+def list_context_operands(programs, candidates):
+    """The operands each context's generated surroundings declare beside the source, by context ID.
+
+    Only a Raster wrapper (render_graph_build.shader_source) declares its bindings as global names:
+    `ConstantBuffer<Schema> id`, read-only, passed to a `Schema` parameter by implicit dereference.
+    Forward and ray wrappers reach resources through context structures, so their contexts are left
+    out: an absent context declares unknown names, an empty list declares none. The editor ranks
+    completion at a call argument by these types and marks names that not every context declares,
+    after Perelman, Gulwani, Ball and Grossman, "Type-Directed Completion of Partial Expressions",
+    PLDI 2012, pp. 275-286, introduction and §2 (code editor M7, #3039).
+    """
+    result = {}
+    for candidate in candidates:
+        program = programs[candidate['id']]
+        if 'forward_wrapper' in program or 'ray_wrapper' in program:
+            continue
+        result[candidate['id']] = [{'name': binding['id'], 'type': 'ConstantBuffer<' + binding['schema'] + '>',
+                                    'value_type': binding['schema'], 'writable': False}
+                                   for binding in program['bindings']]
+    return result
+
+
 def export_context(manifest, output, source, *, helper, context=None, root=None, compiler=None):
     """Stage one exact compiler context and expose a single editable source span.
 
@@ -302,6 +324,7 @@ def export_context(manifest, output, source, *, helper, context=None, root=None,
             'manifest': Path(manifest).resolve().relative_to(snapshot.root).as_posix(),
             'uri': unit_path.as_uri(), 'prefix': prefix, 'suffix': '\n' + suffix,
             'resources': _resource_api(snapshot, value, source),
+            'operands': list_context_operands(programs, candidates),
             # Exact compiler snapshot locations, never symbol parsing or path guessing.
             # Rewritten compatibility sources can be inspected but never map to editable bytes.
             'navigation_sources': [{'uri': (directory / relative).as_uri(),

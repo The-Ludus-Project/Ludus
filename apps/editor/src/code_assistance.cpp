@@ -193,6 +193,11 @@ CodeAssistance::CodeAssistance(CodeEditor& inoutEditor, CodeDocumentController& 
                     receiveRename(request, value);
                     return;
                 }
+                if (kind == LanguageRequestKind::SignatureHelp && request != 0 && request == mExpectedRequest)
+                {
+                    receiveExpected(request, value);
+                    return;
+                }
                 receive(request, value);
             });
     connect(&mClient, &LanguageClient::DiagnosticsPublished, this, &CodeAssistance::receiveDiagnostics);
@@ -275,6 +280,11 @@ CodeAssistance::CodeAssistance(CodeEditor& inoutEditor, CodeDocumentController& 
                     Q_EMIT StatusChanged(message);
                     return;
                 }
+                if (request != 0 && request == mExpectedRequest)
+                {
+                    receiveExpected(request, {});
+                    return;
+                }
                 if (request == mRequest)
                 {
                     Cancel();
@@ -319,6 +329,15 @@ void CodeAssistance::cancelPending()
         mClient.Cancel(LanguageRequestKind::CompletionResolve);
     }
     mResolve = {};
+    if (mExpectedRequest != 0)
+    {
+        mClient.Cancel(LanguageRequestKind::SignatureHelp);
+    }
+    mExpectedRequest = 0;
+    mExpected = {};
+    mHasExpectedReply = false;
+    mCompletionReply = {};
+    mHasCompletionReply = false;
     mCompletions.clear();
     mSignatures = {};
     mNavigationTargets.clear();
@@ -560,6 +579,7 @@ void CodeAssistance::ClearContext()
     mSuffix.clear();
     mNavigationSources.clear();
     mProjectModules.clear();
+    mOperands = {};
 }
 
 void CodeAssistance::SetContext(const QString& server,
@@ -571,7 +591,8 @@ void CodeAssistance::SetContext(const QString& server,
                                 const CodeNavigationSources& navigationSources,
                                 const LanguageServerProfile& profile,
                                 const QString& alternateUri,
-                                bool shouldStartWithoutIntent)
+                                bool shouldStartWithoutIntent,
+                                const CodeCompletionContexts& completionContexts)
 {
     if (shouldStartWithoutIntent == false && isCurrent() == false)
     {
@@ -591,6 +612,7 @@ void CodeAssistance::SetContext(const QString& server,
     mPrefix = prefix;
     mSuffix = suffix;
     mNavigationSources = navigationSources;
+    mOperands = CodeCompletionOperands(completionContexts);
     ++mContext;
     mRequestedContext = mContext;
     const QFileInfo executable(server);
@@ -757,6 +779,25 @@ void CodeAssistance::requestCurrent()
     }
     mRequestKind = kind;
     mRequest = mClient.Request(kind, parameters);
+    // At a call argument the parameter's type ranks the context's operands. Both requests
+    // read the same synchronized unit; the list waits for both replies (code editor M7, #3039).
+    if (kind == LanguageRequestKind::Completion)
+    {
+        if (mExpectedRequest != 0)
+        {
+            mClient.Cancel(LanguageRequestKind::SignatureHelp);
+        }
+        mExpectedRequest = 0;
+        mExpected = {};
+        mHasExpectedReply = false;
+        mCompletionReply = {};
+        mHasCompletionReply = false;
+        if (mRequest != 0 && mOperands.IsEmpty() == false &&
+            mClient.CanRequest(LanguageRequestKind::SignatureHelp) == true)
+        {
+            mExpectedRequest = mClient.Request(LanguageRequestKind::SignatureHelp, parameters);
+        }
+    }
     if (mRequest == 0 && mHasIntent == true)
     {
         Q_EMIT StatusChanged(QStringLiteral("Starting %1…").arg(mProfile->AssistanceNoun));
@@ -846,6 +887,61 @@ void CodeAssistance::receive(int32 request, const QJsonValue& value)
                                                            : QString());
         return;
     }
+    if (mExpectedRequest != 0 && mHasExpectedReply == false)
+    {
+        mCompletionReply = value;
+        mHasCompletionReply = true;
+        return;
+    }
+    showCompletions(value);
+}
+
+void CodeAssistance::receiveExpected(int32 request, const QJsonValue& value)
+{
+    if (request != mExpectedRequest || isCurrent() == false)
+    {
+        return;
+    }
+    mHasExpectedReply = true;
+    CodeExpectedParameter expected;
+    mExpected = ReadCodeExpectedParameter(value, expected) == true ? expected : CodeExpectedParameter{};
+    if (mHasCompletionReply == true)
+    {
+        const QJsonValue reply = mCompletionReply;
+        mCompletionReply = {};
+        mHasCompletionReply = false;
+        showCompletions(reply);
+    }
+}
+
+QString CodeAssistance::describeCompletion(const Completion& completion)
+{
+    QString text = completion.Label;
+    if (completion.Detail.isEmpty() == false)
+    {
+        text += QStringLiteral("  —  ") + completion.Detail;
+    }
+    if (completion.Note.isEmpty() == false)
+    {
+        text +=
+            (completion.Detail.isEmpty() == true ? QStringLiteral("  —  ") : QStringLiteral(" · ")) + completion.Note;
+    }
+    return text;
+}
+
+QString CodeAssistance::explainCompletion(const Completion& completion)
+{
+    QString documentation = GetDocumentation(completion.Item.value(QStringLiteral("documentation")));
+    if (completion.Explanation.isEmpty() == true)
+    {
+        return documentation;
+    }
+    return documentation.isEmpty() == true ? completion.Explanation
+                                           : documentation + QStringLiteral("\n\n") + completion.Explanation;
+}
+
+void CodeAssistance::showCompletions(const QJsonValue& value)
+{
     const QJsonObject list = value.toObject();
     QJsonArray items = value.isArray() == true ? value.toArray() : list.value(QStringLiteral("items")).toArray();
     const QJsonObject defaults = list.value(QStringLiteral("itemDefaults")).toObject();
@@ -879,6 +975,7 @@ void CodeAssistance::receive(int32 request, const QJsonValue& value)
         int32 Index = 0;
         int32 Score = 0;
         CodeCompletionSource Source = CodeCompletionSource::Server;
+        CodeOperandFit Fit = CodeOperandFit::Unknown;
     };
     QList<Completion> candidates;
     QList<Ranked> ranked;
@@ -911,14 +1008,25 @@ void CodeAssistance::receive(int32 request, const QJsonValue& value)
                             .toString(item.value(QStringLiteral("insertText")).toString(label)));
             item.insert(QStringLiteral("textEdit"), edit);
         }
+        // Operands the selected context declares carry their type, their fit to the expected
+        // parameter and the contexts that lack them. Other names are ranked as before.
+        const CodeOperandAssessment assessment = mOperands.Assess(label, mExpected);
+        const QString detail = item.value(QStringLiteral("detail")).toString().left(MAX_DOCUMENTATION_UNITS);
         ranked.append(
-            { .Index = static_cast<int32>(candidates.size()), .Score = score, .Source = CodeCompletionSource::Server });
+        {
+            .Index = static_cast<int32>(candidates.size()),
+            .Score = score,
+            .Source = CodeCompletionSource::Server,
+            .Fit = assessment.Fit,
+        });
         candidates.append(
         {
             .Label = label,
-            .Detail = item.value(QStringLiteral("detail")).toString().left(MAX_DOCUMENTATION_UNITS),
+            .Detail = detail.isEmpty() == true ? assessment.Type : detail,
             .Item = item,
             .Original = entry.toObject(),
+            .Note = assessment.Note,
+            .Explanation = assessment.Explanation,
             .IsResolved = false,
         });
     }
@@ -949,6 +1057,7 @@ void CodeAssistance::receive(int32 request, const QJsonValue& value)
                 .Index = static_cast<int32>(candidates.size()),
                 .Score = score,
                 .Source = CodeCompletionSource::Snippet,
+                .Fit = CodeOperandFit::Unknown,
             });
             candidates.append(
             {
@@ -959,6 +1068,8 @@ void CodeAssistance::receive(int32 request, const QJsonValue& value)
                          {QStringLiteral("insertTextFormat"), SNIPPET_FORMAT},
                          {QStringLiteral("documentation"), expanded.Text}},
                 .Original = {},
+                .Note = {},
+                .Explanation = {},
                 .IsResolved = true,
             });
         }
@@ -980,6 +1091,7 @@ void CodeAssistance::receive(int32 request, const QJsonValue& value)
                     .Index = static_cast<int32>(candidates.size()),
                     .Score = ScoreFuzzyMatch(word, found),
                     .Source = CodeCompletionSource::Word,
+                    .Fit = CodeOperandFit::Unknown,
                 });
                 candidates.append(
                 {
@@ -987,23 +1099,33 @@ void CodeAssistance::receive(int32 request, const QJsonValue& value)
                     .Detail = QStringLiteral("word in an open file"),
                     .Item = {{QStringLiteral("label"), found}, {QStringLiteral("insertText"), found}},
                     .Original = {},
+                    .Note = {},
+                    .Explanation = {},
                     .IsResolved = true,
                 });
             }
         }
     }
-    // Higher scores first; equal scores keep server, then snippet, then word order.
+    // Operands that fit the expected parameter first; then higher scores; equal scores keep
+    // server, then snippet, then word order. Other names keep their place, never hidden.
     QList<Ranked> scratch = ranked;
     [[maybe_unused]] const bool isSorted =
         StableSort(ranked.data(),
                    scratch.data(),
                    static_cast<usize>(ranked.size()),
                    [](const Ranked& left, const Ranked& right) noexcept {
+                       const bool isLeftCompatible = left.Fit == CodeOperandFit::Compatible;
+                       const bool isRightCompatible = right.Fit == CodeOperandFit::Compatible;
+                       if (isLeftCompatible != isRightCompatible)
+                       {
+                           return isLeftCompatible;
+                       }
                        return left.Score != right.Score ? left.Score > right.Score : left.Source < right.Source;
                    });
     LUDUS_ASSERT(isSorted == true || ranked.isEmpty() == true);
     QStringList labels;
     QStringList details;
+    bool hasCompatible = false;
     for (const Ranked& entry : ranked)
     {
         if (mCompletions.size() == MAX_COMPLETIONS)
@@ -1011,11 +1133,10 @@ void CodeAssistance::receive(int32 request, const QJsonValue& value)
             break;
         }
         const Completion& candidate = candidates.at(entry.Index);
+        hasCompatible = hasCompatible == true || entry.Fit == CodeOperandFit::Compatible;
         mCompletions.append(candidate);
-        labels.append(candidate.Detail.isEmpty() == true
-                          ? candidate.Label
-                          : candidate.Label + QStringLiteral("  —  ") + candidate.Detail);
-        details.append(GetDocumentation(candidate.Item.value(QStringLiteral("documentation"))));
+        labels.append(describeCompletion(candidate));
+        details.append(explainCompletion(candidate));
     }
     mShouldTrackCompletion = mCompletions.isEmpty() == false;
     mEditor.ShowCompletions(labels, details);
@@ -1023,7 +1144,8 @@ void CodeAssistance::receive(int32 request, const QJsonValue& value)
                          : ranked.size() > MAX_COMPLETIONS
                              ? QStringLiteral("Showing the best %1 suggestions. Type more of the name to narrow them.")
                                    .arg(MAX_COMPLETIONS)
-                             : QString());
+                         : hasCompatible == true ? QStringLiteral("Names that fit %1 come first.").arg(mExpected.Label)
+                                                 : QString());
 }
 
 QList<QString> CodeAssistance::collectOpenBuffers() const
@@ -1413,12 +1535,12 @@ void CodeAssistance::receiveResolve(int32 request, const QJsonValue& value)
     {
         completion.Item.insert(field.key(), field.value());
     }
-    completion.Detail = completion.Item.value(QStringLiteral("detail")).toString().left(MAX_DOCUMENTATION_UNITS);
-    mEditor.UpdateCompletion(row,
-                             completion.Detail.isEmpty() == true
-                                 ? completion.Label
-                                 : completion.Label + QStringLiteral("  —  ") + completion.Detail,
-                             GetDocumentation(completion.Item.value(QStringLiteral("documentation"))));
+    const QString detail = completion.Item.value(QStringLiteral("detail")).toString().left(MAX_DOCUMENTATION_UNITS);
+    if (detail.isEmpty() == false)
+    {
+        completion.Detail = detail;
+    }
+    mEditor.UpdateCompletion(row, describeCompletion(completion), explainCompletion(completion));
 }
 
 void CodeAssistance::acceptNavigation(int32 row)

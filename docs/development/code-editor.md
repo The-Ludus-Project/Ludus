@@ -168,12 +168,33 @@ completion list and discards a completion reply still on its way, so a
 suggestion made for the previous context is never inserted into the new one.
 
 Completion offers the names the selected context declares, such as that
-program's resource bindings. In a shared source, a name that only the selected
-context declares compiles there but not in the other contexts: **Build &
-Preview** then reports the error at that line and names the program that
-failed. The pinned `slangd` does not order suggestions by the type the argument
-needs, so a similarly named value of another type can appear right beside the
-right one. Check the parameter's type in signature help before accepting.
+program's resource bindings. At a call argument, the bindings whose type fits
+the parameter come first:
+
+1. Open a package shader and choose its context in the **Shader context** row.
+2. Type a call up to its argument, for example `Shade(`, and press Ctrl+Space
+   (Control on macOS too) or run **Complete Symbol**.
+3. Each binding shows its type, for example
+   `material — ConstantBuffer<Material> · fits Material parameters`. The
+   bindings that fit come first, and the status line under the source says
+   `Names that fit Material parameters come first.`
+4. A binding of another type stays in the list, marked
+   `parameter expects Material`. A read-only binding for an `out` or `inout`
+   parameter is marked `read-only`. Other names, such as locals and functions,
+   keep the server's order.
+
+In a shared source, a name that only the selected context declares compiles
+there but not in the other contexts: **Build & Preview** would report the
+error at that line and name the program that failed. The list marks such a
+binding `not declared in Highlight` (the other contexts' names) and keeps it.
+Its tooltip gives the repair: add the binding to those programs, or use a name
+that every context declares.
+
+Ranking and marks cover the generated resource bindings of Raster programs.
+Ray and forward programs reach their resources through context structures, and
+LUSL sources have no generated bindings around them. Their suggestions keep the
+server's order and carry no marks, so check the parameter's type in signature
+help before accepting.
 
 The same row shows the server's state and any failure, with its repair. Editing,
 saving and undo keep working whatever the server does:
@@ -853,8 +874,7 @@ are not available yet:
   ([#3012](https://github.com/The-Ludus-Project/Ludus/issues/3012)); the editor
   work follows in
   [#3013](https://github.com/The-Ludus-Project/Ludus/issues/3013);
-- type-directed completion ranking and Target Code for the DXIL and GLSL
-  targets;
+- Target Code for the DXIL and GLSL targets;
 - the debugger (M8).
 
 The [architecture](../architecture/code-editor.md) and the

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "internal/code_actions.h"
+#include "internal/code_completion_ranking.h"
 #include "internal/code_document_controller.h"
 #include "internal/code_navigation_results.h"
 #include "internal/code_semantic_layers.h"
@@ -28,6 +29,10 @@ public:
     /// Source text is always taken from the current authoritative draft.
     /// A second Slang file URI in the same snapshot lets the client refresh
     /// diagnostics when slangd would otherwise suppress an identical report.
+    /// `completionContexts` lists the contexts compiling the source and the operands each
+    /// declares; with operands, completion at a call argument also asks for signature help,
+    /// ranks operands of the parameter's type first and marks names some contexts lack
+    /// (code editor M7, #3039). Without them, completion is ranked by the fuzzy score alone.
     void SetContext(const QString& server,
                     const QString& workspace,
                     const QString& uri,
@@ -37,7 +42,8 @@ public:
                     const CodeNavigationSources& navigationSources = {},
                     const LanguageServerProfile& profile = GetSlangServerProfile(),
                     const QString& alternateUri = {},
-                    bool shouldStartWithoutIntent = false);
+                    bool shouldStartWithoutIntent = false,
+                    const CodeCompletionContexts& completionContexts = {});
     /// The connected server's retained standard error, for Show Log.
     [[nodiscard]] const QString& GetServerLog() const noexcept;
     /// Apply renames that reach other files through `hostOrNull`, which must
@@ -70,8 +76,16 @@ private:
         QJsonObject Item;
         /// The item as the server sent it, for completionItem/resolve.
         QJsonObject Original;
+        /// The fit to the expected parameter and the contexts lacking the name, after the detail.
+        QString Note;
+        /// Why a name some contexts lack would fail the build, and its repair, for the tooltip.
+        QString Explanation;
         bool IsResolved = false;
     };
+    /// The suggestion's row text: label, detail and note.
+    [[nodiscard]] static QString describeCompletion(const Completion& completion);
+    /// The suggestion's tooltip: the server's documentation and the explanation.
+    [[nodiscard]] static QString explainCompletion(const Completion& completion);
     /// The completionItem/resolve in flight and the suggestion it describes.
     struct ResolveRequest final
     {
@@ -81,6 +95,10 @@ private:
     void cancelPending();
     void requestCurrent();
     void receive(foundation::int32 request, const QJsonValue& value);
+    /// The signature help asked beside a completion, for the argument's expected type.
+    void receiveExpected(foundation::int32 request, const QJsonValue& value);
+    /// Merge, rank and show a completion reply.
+    void showCompletions(const QJsonValue& value);
     void applyAvailability();
     void requestHover(foundation::int32 position);
     void receiveHover(foundation::int32 request, const QJsonValue& value);
@@ -174,6 +192,16 @@ private:
     QMap<QString, QString> mProjectModules;
     QList<CodeNavigationTarget> mNavigationTargets;
     QList<Completion> mCompletions;
+    /// The selected context's operands, for ranking call arguments and marking names.
+    CodeCompletionOperands mOperands;
+    /// The signature help asked beside the current completion, or 0.
+    foundation::int32 mExpectedRequest = 0;
+    /// The parameter the argument at the caret is passed to; an empty Type when unknown.
+    CodeExpectedParameter mExpected;
+    /// A completion reply that waits for its signature help.
+    QJsonValue mCompletionReply;
+    bool mHasExpectedReply = false;
+    bool mHasCompletionReply = false;
     QJsonArray mSignatures;
     foundation::uint64 mContext = 0;
     foundation::uint64 mRequestedContext = 0;
