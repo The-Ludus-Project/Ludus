@@ -302,6 +302,15 @@
     },
     {
       "kind": "graph",
+      "identity": "secondary-ray-starter",
+      "label": "Visibility + secondary rays — barebones",
+      "category": "hybrid",
+      "requirements": ["compute-ray-tracing"],
+      "keywords": ["vbuffer", "ray tracing", "normals", "starter", "barebones"],
+      "description": "Show world-space normals from raster visibility and depth. Edit generate.lusl to trace from each visible surface. Uses Compute BVH on Metal or Vulkan."
+    },
+    {
+      "kind": "graph",
       "identity": "opaque-material-resolve",
       "label": "Opaque material resolve",
       "category": "raster",
@@ -527,6 +536,16 @@
       "defaultConfiguration": "VisibilityBuffer",
       "keywords": ["vbuffer", "primitive id", "instance id", "depth"],
       "description": "Write RGBA8 primitive/instance IDs and depth. Connect scene, view, visibility and depth; both attachments are exposed as outputs. Uses opaque static triangles."
+    },
+    {
+      "kind": "snippet",
+      "identity": "secondary-ray-starter",
+      "label": "Visibility + secondary rays — barebones",
+      "category": "visibility",
+      "defaultConfiguration": "SecondaryRayStarter",
+      "requirements": ["compute-ray-tracing"],
+      "keywords": ["vbuffer", "ray tracing", "normals", "starter", "barebones"],
+      "description": "Show world-space normals from raster visibility and depth. Edit generate.lusl to trace from each visible surface. Uses Compute BVH on Metal or Vulkan."
     },
     {
       "kind": "snippet",

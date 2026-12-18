@@ -109,6 +109,7 @@ TEST_CASE("the built-in template catalog keeps the editor's existing template li
                                                QStringLiteral("guided-restir-fg-plus"),
                                                QStringLiteral("conditional-restir"),
                                                QStringLiteral("one-more-vertex-nee"),
+                                               QStringLiteral("secondary-ray-starter"),
                                                QStringLiteral("opaque-material-resolve")});
     CHECK(graphs.at(0).Label == QStringLiteral("Raster"));
     CHECK(graphs.at(4).Label == QStringLiteral("Hybrid shadows — ray-traced analytic light shadows"));
@@ -139,7 +140,8 @@ TEST_CASE("the built-in template catalog keeps the editor's existing template li
         CHECK(graph.Requirements.contains(QStringLiteral("native-ray-tracing")) == isRayTraced);
         // Triangle-loop and compute-BVH templates run on Metal or Vulkan compute and must not claim ray hardware.
         CHECK(graph.Requirements.contains(QStringLiteral("compute-ray-tracing")) ==
-              (graph.Identity == QStringLiteral("opaque-material-resolve") ||
+              (graph.Identity == QStringLiteral("secondary-ray-starter") ||
+               graph.Identity == QStringLiteral("opaque-material-resolve") ||
                graph.Identity == QStringLiteral("line-sampling") ||
                graph.Identity == QStringLiteral("ris-projected-solid-angle") ||
                graph.Identity == QStringLiteral("salesin-jarosz-lines") ||
@@ -178,6 +180,7 @@ TEST_CASE("the built-in template catalog keeps the editor's existing template li
                                                  QStringLiteral("guided-restir-fg-plus"),
                                                  QStringLiteral("conditional-restir"),
                                                  QStringLiteral("visibility-buffer"),
+                                                 QStringLiteral("secondary-ray-starter"),
                                                  QStringLiteral("opaque-material-resolve"),
                                                  QStringLiteral("visibility-secondary-rays"),
                                                  QStringLiteral("one-more-vertex-nee"),
@@ -206,6 +209,7 @@ TEST_CASE("the built-in template catalog keeps the editor's existing template li
                                   QStringLiteral("GuidedRestirFgPlus"),
                                   QStringLiteral("ConditionalRestir"),
                                   QStringLiteral("VisibilityBuffer"),
+                                  QStringLiteral("SecondaryRayStarter"),
                                   QStringLiteral("OpaqueMaterialResolve"),
                                   QStringLiteral("VisibilitySecondaryRays"),
                                   QStringLiteral("OneMoreVertexNee"),

@@ -3936,6 +3936,44 @@ void WaitForGraph(renderer::RenderGraph& inoutGraph, rhi::RasterStatus initial)
     REQUIRE(status == rhi::RasterStatus::Ready);
 }
 
+TEST_CASE("Secondary ray starter displays the rasterized geometric normal without lighting",
+          "[render-graph][gpu][secondary-ray-starter]")
+{
+    GraphGpuFixture fixture(false, false);
+    const core::UniquePtr<renderer::RenderGraphPackage> package =
+        LoadPackage({LUDUS_RG3_SECONDARY_RAY_STARTER_DIRECTORY, "rg2_secondary_ray_starter.lurgrt"});
+    const renderer::RenderGraphPlan plan = package->GetPlan();
+    REQUIRE(renderer::RequiresHardwareRayTracing(plan) == false);
+    REQUIRE(plan.Passes.GetSize() == 2);
+    REQUIRE(plan.Passes[1].Visibility == plan.Passes[0].Color);
+    REQUIRE(plan.Passes[1].VisibilityDepth == plan.Passes[0].Depth);
+    const renderer::RenderGraphPrograms programs =
+        package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+    WaitForGraph(fixture.Graph, fixture.Graph.Initialize(fixture.Device, plan, programs, nullptr, WIDTH, HEIGHT));
+    fixture.Cameras[0].OrthographicCamera = true;
+    renderer::SceneShaderInputs inputs;
+    inputs.Environment = {1, 1, 1};
+    renderer::RenderGraphReport report;
+    WaitForGraph(fixture.Graph,
+                 fixture.Graph.Update({fixture.Meshes.GetData(), 1},
+                                      {fixture.Items.GetData(), 1},
+                                      {fixture.Cameras.GetData(), 1},
+                                      1,
+                                      renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                      report,
+                                      &inputs,
+                                      1));
+    ReadGraphFrame(fixture, plan.Passes[1].Color);
+    // Triangle zero has black RGB in the raw visibility attachment. Its +Z normal must be visible.
+    const usize center = GetPixel(WIDTH / 2, HEIGHT / 2);
+    CHECK(fixture.Pixels[center] == 128);
+    CHECK(fixture.Pixels[center + 1] == 128);
+    CHECK(fixture.Pixels[center + 2] == 255);
+    CHECK(fixture.Pixels[0] == 0);
+    CHECK(fixture.Pixels[1] == 0);
+    CHECK(fixture.Pixels[2] == 0);
+}
+
 TEST_CASE("Opaque material resolve shades the raster surface without ray features",
           "[render-graph][gpu][opaque-material-resolve]")
 {

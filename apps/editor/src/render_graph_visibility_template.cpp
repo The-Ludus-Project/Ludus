@@ -68,6 +68,17 @@ bool FindVisibilityTemplate(const QString& identity, VisibilityTemplate& outTemp
                        QStringLiteral("resolve_library.lurender.json")};
         return true;
     }
+    if (identity == QStringLiteral("secondary-ray-starter"))
+    {
+        outTemplate = {GetRasterTemplate().Identity,
+                       QStringLiteral("secondary_ray_starter/"),
+                       QStringLiteral("Starter"),
+                       QStringLiteral("Secondary ray starter"),
+                       true,
+                       QStringLiteral("starter.lushader.json.in"),
+                       QStringLiteral("starter_library.lurender.json")};
+        return true;
+    }
     if (identity == QStringLiteral("visibility-secondary-rays"))
     {
         outTemplate = {identity,
@@ -614,7 +625,8 @@ RenderGraphDocumentStatus PrepareVisibilityConfiguration(RenderGraphSnapshot& in
     QJsonObject record = records.first().toObject();
     record.insert(QStringLiteral("id"), configuration);
     RenameVisibilityPrograms(record, selected, instance);
-    if (templateIdentity == QStringLiteral("opaque-material-resolve") &&
+    if ((templateIdentity == QStringLiteral("opaque-material-resolve") ||
+         templateIdentity == QStringLiteral("secondary-ray-starter")) &&
         ImportVisibilityProducer(inoutSnapshot, record, instance, outError) == false)
     {
         return RenderGraphDocumentStatus::Conflict;

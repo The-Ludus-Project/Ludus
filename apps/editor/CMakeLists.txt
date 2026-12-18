@@ -462,7 +462,8 @@ function(ludus_editor_add_default_render_graph target)
             "${visibility_template}/main_shaders/*.luslh")
         if(template_directory STREQUAL "visibility_buffer")
             list(APPEND template_sources "${visibility_template}/resolve_library.lurender.json"
-                "${visibility_template}/resolve.lushader.json.in")
+                "${visibility_template}/resolve.lushader.json.in"
+                "${visibility_template}/starter_library.lurender.json" "${visibility_template}/starter.lushader.json.in")
         endif()
         if(template_directory STREQUAL "light_transformer")
             list(APPEND template_sources "${visibility_template}/light_transformer/model.json")
