@@ -291,17 +291,33 @@ math::Vector3 EvaluateReferenceSubsurfaceProfile(math::Vector3 distanceWorld, fl
             EvaluateChannelProfile(distanceWorld.Y, radiusWorld),
             EvaluateChannelProfile(distanceWorld.Z, radiusWorld)};
 }
-ReferenceSubsurfaceExit SampleReferenceSubsurfaceExit(const ReferenceSceneData& scene,
-                                                      const ReferenceSubsurfaceEntry& entry,
-                                                      const ReferenceSubsurfaceRandom& random) noexcept
+namespace
 {
-    ReferenceSubsurfaceExit result;
+ReferenceSubsurfaceOutcome GetProbeFailure(Status status) noexcept
+{
+    return status == Status::CapacityExceeded ? ReferenceSubsurfaceOutcome::CapacityExceeded
+                                              : ReferenceSubsurfaceOutcome::Invalid;
+}
+/// The probe setup that sampling and evaluating one entry's exits share.
+struct SubsurfaceProbes final
+{
+    SubsurfaceFrame Frame{};
+    uint32 Region = LUDUS_REFERENCE_SUBSURFACE_NO_REGION;
+    /// Channels with a positive scattering distance.
+    uint32 Channels = 0;
+    float32 LargestDistanceWorld = 0;
+    float32 SphereRadiusWorld = 0;
+};
+/// Validate the entry and prepare its probes. False for an entry that SampleReferenceSubsurfaceExit reports Invalid.
+bool PrepareProbes(const ReferenceSceneData& scene,
+                   const ReferenceSubsurfaceEntry& entry,
+                   SubsurfaceProbes& outProbes) noexcept
+{
     if (entry.Triangle >= scene.Triangles.GetSize() || math::IsFinite(entry.PositionWorld) == false ||
         math::IsFinite(entry.NormalWorld) == false || math::IsFinite(entry.DistanceWorld) == false ||
         math::IsFinite(entry.Albedo) == false)
     {
-        result.Outcome = ReferenceSubsurfaceOutcome::Invalid;
-        return result;
+        return false;
     }
     const uint32 region = scene.Triangles[entry.Triangle].SubsurfaceRegion;
     uint32 channels = 0;
@@ -311,71 +327,39 @@ ReferenceSubsurfaceExit SampleReferenceSubsurfaceExit(const ReferenceSceneData& 
     }
     if (region == LUDUS_REFERENCE_SUBSURFACE_NO_REGION || channels == 0)
     {
-        result.Outcome = ReferenceSubsurfaceOutcome::Invalid;
-        return result;
+        return false;
     }
-    const SubsurfaceFrame frame = MakeFrame(entry.NormalWorld);
-    const usize axis = random.Axis < NORMAL_AXIS_PROBABILITY                              ? 0
-                       : random.Axis < NORMAL_AXIS_PROBABILITY + TANGENT_AXIS_PROBABILITY ? 1
-                                                                                          : 2;
-    // The disk spans the two frame axes after the probe axis, in cyclic order.
-    const math::Vector3 first = frame.Axes[(axis + 1) % AXES];
-    const math::Vector3 second = frame.Axes[(axis + 2) % AXES];
-    const uint32 selected =
-        math::Min(static_cast<uint32>(random.Channel * static_cast<float32>(channels)), channels - 1);
-    float32 distanceWorld = 0;
-    uint32 seen = 0;
-    for (usize channel = 0; channel < CHANNELS; ++channel)
-    {
-        const float32 value = GetComponent(entry.DistanceWorld, channel);
-        if (value > 0)
-        {
-            if (seen == selected)
-            {
-                distanceWorld = value;
-            }
-            ++seen;
-        }
-    }
-    const float32 nearProbability = NEAR_WEIGHT * NEAR_CAPTURED / GetCapturedEnergy();
-    const bool isNear = random.Component < nearProbability;
-    const float32 decayWorld = isNear == true ? distanceWorld : FAR_DISTANCE_SCALE * distanceWorld;
-    const float32 captured = isNear == true ? NEAR_CAPTURED : FAR_CAPTURED;
-    const float32 radiusWorld = -decayWorld * Log(1 - random.Radius * captured);
-    const float32 angle = math::kTauF * random.Angle;
-    const float32 largestDistanceWorld =
+    outProbes.Frame = MakeFrame(entry.NormalWorld);
+    outProbes.Region = region;
+    outProbes.Channels = channels;
+    outProbes.LargestDistanceWorld =
         math::Max(math::Max(entry.DistanceWorld.X, entry.DistanceWorld.Y), entry.DistanceWorld.Z);
-    const float32 sphereRadiusWorld = RADIUS_SCALE * largestDistanceWorld;
-    const math::Vector3 radialWorld = (first * math::Cos(angle) + second * math::Sin(angle)) * radiusWorld;
-    const ReferenceSubsurfaceProbe probe =
-        MakeChord(entry.PositionWorld, radialWorld, frame.Axes[axis], sphereRadiusWorld, region);
-    uint32 count = 0;
-    Status status = CountReferenceSubsurfaceHits(scene, probe, count);
-    if (status != Status::Ready)
+    outProbes.SphereRadiusWorld = RADIUS_SCALE * outProbes.LargestDistanceWorld;
+    return true;
+}
+/// Evaluate an exit hit of the probes' region. When knownAxis is below AXES, knownCount is the number of region hits
+/// on that axis's chord, which the sampler has already counted through its disk point.
+// NOLINTBEGIN(bugprone-easily-swappable-parameters): the known axis, then its count.
+ReferenceSubsurfaceExitEvaluation EvaluateExit(const ReferenceSceneData& scene,
+                                               const ReferenceSubsurfaceEntry& entry,
+                                               const SubsurfaceProbes& probes,
+                                               const ReferenceSubsurfaceHit& hit,
+                                               usize knownAxis,
+                                               uint32 knownCount) noexcept
+// NOLINTEND(bugprone-easily-swappable-parameters)
+{
+    ReferenceSubsurfaceExitEvaluation result;
+    const ReferenceTriangle& exitTriangle = scene.Triangles[hit.Triangle];
+    result.PositionWorld = InterpolateReferencePosition(exitTriangle, hit.U, hit.V);
+    if (exitTriangle.SubsurfaceRegion != probes.Region)
     {
-        result.Outcome = status == Status::CapacityExceeded ? ReferenceSubsurfaceOutcome::CapacityExceeded
-                                                            : ReferenceSubsurfaceOutcome::Invalid;
         return result;
     }
-    if (count == 0)
-    {
-        return result;
-    }
-    const uint32 chosen = math::Min(static_cast<uint32>(random.Hit * static_cast<float32>(count)), count - 1);
-    status = FindReferenceSubsurfaceHit(scene, probe, chosen, result.Hit);
-    if (status != Status::Ready)
-    {
-        result.Outcome = status == Status::CapacityExceeded ? ReferenceSubsurfaceOutcome::CapacityExceeded
-                                                            : ReferenceSubsurfaceOutcome::Invalid;
-        return result;
-    }
-    const ReferenceTriangle& exitTriangle = scene.Triangles[result.Hit.Triangle];
-    result.PositionWorld = InterpolateReferencePosition(exitTriangle, result.Hit.U, result.Hit.V);
     const math::Vector3 offsetWorld = result.PositionWorld - entry.PositionWorld;
     float32 density = 0;
     for (usize other = 0; other < AXES; ++other)
     {
-        const math::Vector3 axisWorld = frame.Axes[other];
+        const math::Vector3 axisWorld = probes.Frame.Axes[other];
         const float32 cosine = math::Abs(math::Dot(exitTriangle.GeometricNormal, axisWorld));
         if (cosine == 0)
         {
@@ -384,22 +368,21 @@ ReferenceSubsurfaceExit SampleReferenceSubsurfaceExit(const ReferenceSceneData& 
         const math::Vector3 otherRadialWorld = offsetWorld - axisWorld * math::Dot(offsetWorld, axisWorld);
         const math::Vector3 profile =
             EvaluateReferenceSubsurfaceProfile(entry.DistanceWorld, math::Length(otherRadialWorld));
-        const float32 channelDensity = (profile.X + profile.Y + profile.Z) / static_cast<float32>(channels);
+        const float32 channelDensity = (profile.X + profile.Y + profile.Z) / static_cast<float32>(probes.Channels);
         if (channelDensity <= 0)
         {
             continue;
         }
-        uint32 otherCount = count;
-        if (other != axis)
+        uint32 otherCount = knownCount;
+        if (other != knownAxis)
         {
-            status = CountReferenceSubsurfaceHits(
+            const Status status = CountReferenceSubsurfaceHits(
                 scene,
-                MakeChord(entry.PositionWorld, otherRadialWorld, axisWorld, sphereRadiusWorld, region),
+                MakeChord(entry.PositionWorld, otherRadialWorld, axisWorld, probes.SphereRadiusWorld, probes.Region),
                 otherCount);
             if (status != Status::Ready)
             {
-                result.Outcome = status == Status::CapacityExceeded ? ReferenceSubsurfaceOutcome::CapacityExceeded
-                                                                    : ReferenceSubsurfaceOutcome::Invalid;
+                result.Outcome = GetProbeFailure(status);
                 return result;
             }
         }
@@ -423,21 +406,20 @@ ReferenceSubsurfaceExit SampleReferenceSubsurfaceExit(const ReferenceSceneData& 
     {
         .OriginWorld = entry.PositionWorld,
         .DirectionWorld = -entry.NormalWorld,
-        .LengthWorld = largestDistanceWorld * LUDUS_REFERENCE_SUBSURFACE_SLAB_SOLID_SCALE,
-        .Region = region,
-        .MinimumDistanceWorld = largestDistanceWorld * LUDUS_REFERENCE_SUBSURFACE_SLAB_MIN_SCALE,
+        .LengthWorld = probes.LargestDistanceWorld * LUDUS_REFERENCE_SUBSURFACE_SLAB_SOLID_SCALE,
+        .Region = probes.Region,
+        .MinimumDistanceWorld = probes.LargestDistanceWorld * LUDUS_REFERENCE_SUBSURFACE_SLAB_MIN_SCALE,
     };
-    status = MeasureReferenceSubsurfaceThickness(scene, thicknessProbe, thicknessWorld);
+    const Status status = MeasureReferenceSubsurfaceThickness(scene, thicknessProbe, thicknessWorld);
     if (status != Status::Ready)
     {
-        result.Outcome = status == Status::CapacityExceeded ? ReferenceSubsurfaceOutcome::CapacityExceeded
-                                                            : ReferenceSubsurfaceOutcome::Invalid;
+        result.Outcome = GetProbeFailure(status);
         return result;
     }
     const SubsurfaceSlab slab
     {
         .ThicknessWorld = thicknessWorld,
-        .ScaledThickness = thicknessWorld / largestDistanceWorld,
+        .ScaledThickness = thicknessWorld / probes.LargestDistanceWorld,
         .IsTransmission = math::Dot(exitTriangle.GeometricNormal, entry.NormalWorld) < 0 &&
                           math::Dot(offsetWorld, entry.NormalWorld) < 0,
     };
@@ -446,7 +428,89 @@ ReferenceSubsurfaceExit SampleReferenceSubsurfaceExit(const ReferenceSceneData& 
         ComputeSlabProfileScale(entry, 1, slab),
         ComputeSlabProfileScale(entry, 2, slab),
     };
-    result.Weight = math::Hadamard(math::Hadamard(entry.Albedo, profile), scale) / density;
+    result.DensityArea = density;
+    result.Transport = math::Hadamard(math::Hadamard(entry.Albedo, profile), scale);
+    result.Outcome = result.Transport.X > 0 || result.Transport.Y > 0 || result.Transport.Z > 0
+                         ? ReferenceSubsurfaceOutcome::Exit
+                         : ReferenceSubsurfaceOutcome::Null;
+    return result;
+}
+} // namespace
+
+ReferenceSubsurfaceExit SampleReferenceSubsurfaceExit(const ReferenceSceneData& scene,
+                                                      const ReferenceSubsurfaceEntry& entry,
+                                                      const ReferenceSubsurfaceRandom& random) noexcept
+{
+    ReferenceSubsurfaceExit result;
+    SubsurfaceProbes probes;
+    if (PrepareProbes(scene, entry, probes) == false)
+    {
+        result.Outcome = ReferenceSubsurfaceOutcome::Invalid;
+        return result;
+    }
+    const SubsurfaceFrame& frame = probes.Frame;
+    const usize axis = random.Axis < NORMAL_AXIS_PROBABILITY                              ? 0
+                       : random.Axis < NORMAL_AXIS_PROBABILITY + TANGENT_AXIS_PROBABILITY ? 1
+                                                                                          : 2;
+    // The disk spans the two frame axes after the probe axis, in cyclic order.
+    const math::Vector3 first = frame.Axes[(axis + 1) % AXES];
+    const math::Vector3 second = frame.Axes[(axis + 2) % AXES];
+    const uint32 selected =
+        math::Min(static_cast<uint32>(random.Channel * static_cast<float32>(probes.Channels)), probes.Channels - 1);
+    float32 distanceWorld = 0;
+    uint32 seen = 0;
+    for (usize channel = 0; channel < CHANNELS; ++channel)
+    {
+        const float32 value = GetComponent(entry.DistanceWorld, channel);
+        if (value > 0)
+        {
+            if (seen == selected)
+            {
+                distanceWorld = value;
+            }
+            ++seen;
+        }
+    }
+    const float32 nearProbability = NEAR_WEIGHT * NEAR_CAPTURED / GetCapturedEnergy();
+    const bool isNear = random.Component < nearProbability;
+    const float32 decayWorld = isNear == true ? distanceWorld : FAR_DISTANCE_SCALE * distanceWorld;
+    const float32 captured = isNear == true ? NEAR_CAPTURED : FAR_CAPTURED;
+    const float32 radiusWorld = -decayWorld * Log(1 - random.Radius * captured);
+    const float32 angle = math::kTauF * random.Angle;
+    const math::Vector3 radialWorld = (first * math::Cos(angle) + second * math::Sin(angle)) * radiusWorld;
+    const ReferenceSubsurfaceProbe probe =
+        MakeChord(entry.PositionWorld, radialWorld, frame.Axes[axis], probes.SphereRadiusWorld, probes.Region);
+    uint32 count = 0;
+    Status status = CountReferenceSubsurfaceHits(scene, probe, count);
+    if (status != Status::Ready)
+    {
+        result.Outcome = GetProbeFailure(status);
+        return result;
+    }
+    if (count == 0)
+    {
+        return result;
+    }
+    const uint32 chosen = math::Min(static_cast<uint32>(random.Hit * static_cast<float32>(count)), count - 1);
+    status = FindReferenceSubsurfaceHit(scene, probe, chosen, result.Hit);
+    if (status != Status::Ready)
+    {
+        result.Outcome = GetProbeFailure(status);
+        return result;
+    }
+    const ReferenceSubsurfaceExitEvaluation evaluation = EvaluateExit(scene, entry, probes, result.Hit, axis, count);
+    result.PositionWorld = evaluation.PositionWorld;
+    if (evaluation.Outcome == ReferenceSubsurfaceOutcome::CapacityExceeded ||
+        evaluation.Outcome == ReferenceSubsurfaceOutcome::Invalid)
+    {
+        result.Outcome = evaluation.Outcome;
+        return result;
+    }
+    if (evaluation.DensityArea <= 0)
+    {
+        return result;
+    }
+    result.Weight = evaluation.Transport / evaluation.DensityArea;
     if (math::IsFinite(result.Weight) == false)
     {
         result.Outcome = ReferenceSubsurfaceOutcome::Invalid;
@@ -456,6 +520,19 @@ ReferenceSubsurfaceExit SampleReferenceSubsurfaceExit(const ReferenceSceneData& 
                          ? ReferenceSubsurfaceOutcome::Exit
                          : ReferenceSubsurfaceOutcome::Null;
     return result;
+}
+ReferenceSubsurfaceExitEvaluation EvaluateReferenceSubsurfaceExit(const ReferenceSceneData& scene,
+                                                                  const ReferenceSubsurfaceEntry& entry,
+                                                                  const ReferenceSubsurfaceHit& hit) noexcept
+{
+    ReferenceSubsurfaceExitEvaluation result;
+    SubsurfaceProbes probes;
+    if (PrepareProbes(scene, entry, probes) == false || hit.Triangle >= scene.Triangles.GetSize())
+    {
+        result.Outcome = ReferenceSubsurfaceOutcome::Invalid;
+        return result;
+    }
+    return EvaluateExit(scene, entry, probes, hit, AXES, 0);
 }
 // NOLINTBEGIN(bugprone-easily-swappable-parameters): the view, then the entry's and the exit's normals.
 math::Vector3 TransportReferenceSubsurfaceView(math::Vector3 entryViewWorld,

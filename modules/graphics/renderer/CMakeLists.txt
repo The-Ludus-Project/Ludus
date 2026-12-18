@@ -416,6 +416,7 @@ if(LUDUS_BUILD_TESTS)
         tests/raster_mesh_light_grid_tests.cpp
         tests/raster_mesh_light_shadows_tests.cpp
         tests/reference_bvh_tests.cpp
+        tests/reference_skin_exit_reuse_tests.cpp
         tests/polygonal_light_sampling_oracle_tests.cpp
         tests/steinberg_physical_optics_oracle_tests.cpp
         tests/guided_fg_oracle_tests.cpp
@@ -441,8 +442,10 @@ if(LUDUS_BUILD_TESTS)
     target_include_directories(ludus_renderer_tests PRIVATE ../rhi/src ../rhi/tests "${PROJECT_SOURCE_DIR}/tests/sdk_consumer")
     target_link_libraries(ludus_renderer_tests PRIVATE Ludus::GraphicsRenderer ludus_rhi_reference_backend ludus_renderer_test_oracles
         Ludus::FoundationStrings Ludus::FoundationContainers Ludus::FoundationThreadingProfiling
-        Ludus::FoundationTime Ludus::Resources Ludus::FoundationHash Catch2::Catch2WithMain)
+        Ludus::FoundationTime Ludus::Resources Ludus::FoundationHash Ludus::FoundationParsingJson Catch2::Catch2WithMain)
     target_compile_options(ludus_renderer_tests PRIVATE $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-ffp-contract=off>)
+    # The skin exit reuse study reads the engine's character bust.
+    target_compile_definitions(ludus_renderer_tests PRIVATE LUDUS_TEST_SCENES_DIR="${PROJECT_SOURCE_DIR}/tests/scenes")
     # The scene query v2 fixture's case table and scene constants (scene_query_cases.h).
     target_include_directories(ludus_renderer_tests PRIVATE
         "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/scene_query_v2/main_shaders")

@@ -115,6 +115,30 @@ struct ReferenceSubsurfaceExit final
 [[nodiscard]] ReferenceSubsurfaceExit SampleReferenceSubsurfaceExit(const ReferenceSceneData& scene,
                                                                     const ReferenceSubsurfaceEntry& entry,
                                                                     const ReferenceSubsurfaceRandom& random) noexcept;
+/// One exit point evaluated under one entry: the two factors of SampleReferenceSubsurfaceExit's weight.
+struct ReferenceSubsurfaceExitEvaluation final
+{
+    /// Exit when both factors are positive; Null for an exit outside the entry's region or its support; otherwise
+    /// the failure, as for SampleReferenceSubsurfaceExit.
+    ReferenceSubsurfaceOutcome Outcome = ReferenceSubsurfaceOutcome::Null;
+    /// The exit's position on its triangle.
+    foundation::math::Vector3 PositionWorld{};
+    /// Area density, per square world metre, with which SampleReferenceSubsurfaceExit proposes this exit for the
+    /// entry: the sum over the three probe axes. Zero outside the entry's region.
+    foundation::float32 DensityArea = 0;
+    /// Albedo times finite-slab scale times truncated profile per channel, per square world metre: the transport
+    /// from the entry to this exit before the exit lobe. Zero outside the entry's region.
+    foundation::math::Vector3 Transport{};
+};
+/// Evaluate an exit hit of any triangle under `entry` with the probes of SampleReferenceSubsurfaceExit, counting the
+/// region's hits on each axis's own chord through the exit point. A hit outside the entry's connected region is Null
+/// with zero density and transport. A sampled exit's weight is Transport / DensityArea up to the rounding of the
+/// sampled axis's chord, which the sampler counts through its disk point rather than through the exit. Used by the
+/// reuse study (renderer-systems.md, "Reused skin exits"), which needs the density of one entry's exit under another.
+[[nodiscard]] ReferenceSubsurfaceExitEvaluation
+EvaluateReferenceSubsurfaceExit(const ReferenceSceneData& scene,
+                                const ReferenceSubsurfaceEntry& entry,
+                                const ReferenceSubsurfaceHit& hit) noexcept;
 /// The entry's view direction rotated into the exit's frame by the smallest rotation that takes the entry's oriented
 /// geometric normal to the exit's, or a half turn about the entry frame's first tangent when the normals are opposed
 /// within LUDUS_REFERENCE_SUBSURFACE_OPPOSED_NORMAL_TOLERANCE. Identity for equal normals, so a flat region keeps the
