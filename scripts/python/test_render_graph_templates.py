@@ -458,6 +458,27 @@ class VisibilityTemplateTests(unittest.TestCase):
         self.assertEqual(exports, {resolve['attachments']['color']['resource'], resolve['visibility']['resource'],
                                    resolve['visibility_depth']['resource']})
 
+    def test_secondary_ray_starter_reconstructs_normals_without_lighting_or_hardware(self):
+        root = self.create('secondary-ray-starter')
+        plan = graph.compile_graph(root)
+        raster, trace = [operation for operation in plan['passes'] if operation['kind'] != 'Export']
+        self.assertEqual((raster['kind'], trace['kind']), ('Raster', 'RayTracing'))
+        self.assertEqual(trace['visibility']['resource'], raster['attachments']['color']['resource'])
+        self.assertEqual(trace['visibility_depth']['resource'], raster['attachments']['depth']['resource'])
+        self.assertFalse(ray.requires_native_queries(plan))
+        self.assertEqual(trace['pipeline']['invocation']['traversal'], 'ComputeBvh')
+        self.assertEqual({shader['stage'] for shader in trace['pipeline']['shaders']},
+                         {'ray_generation', 'closest_hit', 'miss'})
+        self.assertEqual({operation['resource'] for operation in plan['passes'] if operation['kind'] == 'Export'},
+                         {trace['attachments']['color']['resource'], trace['visibility']['resource'],
+                          trace['visibility_depth']['resource']})
+        source = (root.parent / 'main_shaders/generate.lusl').read_text()
+        self.assertIn('LoadVisibilitySurface', source)
+        self.assertIn('hit.GeometricNormalWorld', source)
+        for operation in ('EvaluateMaterial', 'EvaluateEnvironment', 'TraceAndShade', 'TraceClosest'):
+            self.assertNotIn(operation, source)
+        self.assertFalse((root.parent / 'main_shaders/resolve.lusl').exists())
+
     def test_shared_render_size_resizes_all_attachments(self):
         root = self.create('visibility-secondary-rays')
         asset = json.loads(root.read_text())
@@ -477,8 +498,11 @@ class VisibilityTemplateTests(unittest.TestCase):
         with self.assertRaises(ToolingError):
             self.create('opaque-material-resolve', ('wgsl',))
 
+        with self.assertRaises(ToolingError):
+            self.create('secondary-ray-starter', ('wgsl',))
+
     def test_existing_destinations_are_preserved(self):
-        for identity in ('visibility-buffer', 'visibility-secondary-rays'):
+        for identity in ('visibility-buffer', 'visibility-secondary-rays', 'secondary-ray-starter'):
             destination = Path(self.directory.name) / identity
             destination.mkdir()
             marker = destination / 'mine'
@@ -488,7 +512,7 @@ class VisibilityTemplateTests(unittest.TestCase):
             self.assertEqual(list(destination.iterdir()), [marker])
             self.assertEqual(marker.read_text(), 'keep')
 
-    def test_both_templates_resolve_from_a_relocated_sdk(self):
+    def test_visibility_templates_resolve_from_a_relocated_sdk(self):
         from ludus_tools import render_graph_templates
         installed = Path(self.directory.name) / 'sdk/lib/cmake/Ludus/render_graph'
         module = installed / 'ludus_tools/render_graph_templates.py'
@@ -496,7 +520,7 @@ class VisibilityTemplateTests(unittest.TestCase):
         for directory in ('visibility_buffer', 'visibility_secondary_rays'):
             source = Path(__file__).resolve().parents[2] / 'modules/graphics/renderer/render_graphs' / directory
             shutil.copytree(source, installed / 'templates' / directory)
-        for identity in ('visibility-buffer', 'opaque-material-resolve', 'visibility-secondary-rays'):
+        for identity in ('visibility-buffer', 'opaque-material-resolve', 'visibility-secondary-rays', 'secondary-ray-starter'):
             with patch.object(render_graph_templates, '__file__', str(module)):
                 files = render_graph_templates.template_files(identity, ('spirv', 'wgsl'), graph)
             manifest = json.loads(files['main.lushader.json'])
@@ -504,9 +528,9 @@ class VisibilityTemplateTests(unittest.TestCase):
             build.validate_manifest(manifest)
             self.assertIn('EncodeVisibility', files['main_shaders/color.lusl'])
 
-    def test_cli_exposes_both_template_choices(self):
+    def test_cli_exposes_visibility_template_choices(self):
         from ludus_tools.cli import build_parser
-        for identity in ('visibility-buffer', 'visibility-secondary-rays'):
+        for identity in ('visibility-buffer', 'visibility-secondary-rays', 'secondary-ray-starter'):
             arguments = build_parser().parse_args(['render-graph', 'new', 'graphs/Main', '--template', identity,
                                                    '--output', 'offscreen', '--renderer-static', '--profiles', 'metal'])
             self.assertEqual(arguments.template, identity)

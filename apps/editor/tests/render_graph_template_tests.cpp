@@ -242,6 +242,10 @@ TEST_CASE("Visibility templates are created from the editor picker with Properti
     {
         identity = QStringLiteral("visibility-buffer");
     }
+    SECTION("barebones secondary rays")
+    {
+        identity = QStringLiteral("secondary-ray-starter");
+    }
     SECTION("surface reconstruction and secondary rays")
     {
         identity = QStringLiteral("visibility-secondary-rays");
@@ -283,7 +287,11 @@ TEST_CASE("Visibility templates are created from the editor picker with Properti
     CHECK(manifest.contains("visibility_buffer") == hasRays);
     const QByteArray graph = workspace.GetDocument().GetDraft(QStringLiteral("library.lurender.json"));
     CHECK(graph.contains("GraphicsPipeline") == true);
-    CHECK(graph.contains("RayTracingPipeline") == hasRays);
+    const QByteArray rayLibrary =
+        identity == QStringLiteral("secondary-ray-starter")
+            ? workspace.GetDocument().GetDraft(QStringLiteral("starter_library.lurender.json"))
+            : graph;
+    CHECK(rayLibrary.contains("RayTracingPipeline") == hasRays);
     if (identity == QStringLiteral("tiled-vbuffer-nee"))
     {
         CHECK(graph.contains("bytes_per_pixel") == true);
@@ -897,6 +905,10 @@ TEST_CASE("Visibility configurations apply from the canvas and preserve authored
     {
         identity = QStringLiteral("opaque-material-resolve");
     }
+    SECTION("barebones secondary rays")
+    {
+        identity = QStringLiteral("secondary-ray-starter");
+    }
     SECTION("visibility and secondary rays")
     {
         identity = QStringLiteral("visibility-secondary-rays");
@@ -984,6 +996,14 @@ TEST_CASE("Visibility configurations apply from the canvas and preserve authored
         CHECK(document.GetDraft(library).contains("TriangleLoop") == true);
         CHECK(document.GetDraft(producerFile).contains("VisibilityGeometry") == true);
         CHECK(document.GetDraft(QStringLiteral("opaque_material_resolve/main_shaders/resolve.lusl"))
+                  .contains("LoadVisibilitySurface") == true);
+    }
+    else if (identity == QStringLiteral("secondary-ray-starter"))
+    {
+        CHECK(document.GetDraft(library).contains("visibility_buffer/library.lurender.json") == true);
+        CHECK(document.GetDraft(library).contains("StarterGenerate") == true);
+        CHECK(document.GetDraft(library).contains("ComputeBvh") == true);
+        CHECK(document.GetDraft(QStringLiteral("secondary_ray_starter/main_shaders/generate.lusl"))
                   .contains("LoadVisibilitySurface") == true);
     }
     else

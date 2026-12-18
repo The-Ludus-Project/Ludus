@@ -12,6 +12,7 @@ TEMPLATES = {
     'restir-di': ('restir_di', 'ReSTIR DI', 'native-ray-tracing'),
     'visibility-buffer': ('visibility_buffer', 'Visibility buffer', None),
     'opaque-material-resolve': ('visibility_buffer', 'Opaque material resolve', 'compute-ray-tracing'),
+    'secondary-ray-starter': ('visibility_buffer', 'Secondary ray starter', 'compute-ray-tracing'),
     'visibility-secondary-rays': ('visibility_secondary_rays', 'Visibility + secondary rays', 'native-ray-tracing'),
     'hybrid-shadows': ('hybrid_shadows', 'Hybrid shadows', 'native-ray-tracing'),
     'hybrid-reflections': ('hybrid_reflections', 'Hybrid reflections', 'native-ray-tracing'),
@@ -57,8 +58,8 @@ def template_files(identity, profiles, graph):
     source = next((path for path in candidates if path.is_dir()), None)
     graph._require(source is not None, 'Source', label, 'built-in template files are missing; repair the engine installation')
     snapshot = build.Snapshot(source)
-    # Two starters compose the same visibility producer and raster shader sources.
-    stem = 'resolve' if identity == 'opaque-material-resolve' else 'main'
+    # These starters share the visibility producer and its raster shader sources.
+    stem = {'opaque-material-resolve': 'resolve', 'secondary-ray-starter': 'starter'}.get(identity, 'main')
     root_graph = 'transport.lurender.json' if identity == 'wave-ray-tracing' else stem + '.lurender.json'
     root_manifest = stem + '.lushader.json.in'
     text = snapshot.load(root_manifest).decode('utf-8')

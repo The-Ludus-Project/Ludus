@@ -6144,7 +6144,7 @@ Deferred Shading*, JCGT 2(2), 2013](https://jcgt.org/published/0002/02/04/).
 
 In an open graph, right-click the canvas or a configuration in **Outline**
 and choose **Apply Configuration Template...**, then **Visibility buffer + depth**, **Opaque material resolve**,
-**Visibility + secondary rays** or [**Tiled vbuffer NEE**](#select-emitters-per-screen-tile).
+**Visibility + secondary rays — barebones**, **Visibility + secondary rays** or [**Tiled vbuffer NEE**](#select-emitters-per-screen-tile).
 Enter a new configuration name or select an
 existing empty one. In a library asset, this fills that configuration. On the root
 canvas, it creates a library asset and inserts a Subgraph node into the selected
@@ -6154,7 +6154,7 @@ parent configuration. Existing nonempty configurations are preserved.
 | --- | --- | --- |
 | Visibility buffer + depth | `scene: Scene`, `view: View`, `visibility: ColorTexture`, `depth: DepthTexture` | `visibility: ColorTexture`, optional `depth: DepthTexture` |
 | Opaque material resolve | `scene: Scene`, `view: View`, `color: ColorTexture` | Shaded `color: ColorTexture`, optional `visibility: ColorTexture` and `depth: DepthTexture` |
-| Visibility + secondary rays | `scene: Scene`, `view: View`, `color: ColorTexture` | `color: ColorTexture`, optional `visibility: ColorTexture` and `depth: DepthTexture` |
+| Visibility + secondary rays — barebones or Visibility + secondary rays | `scene: Scene`, `view: View`, `color: ColorTexture` | `color: ColorTexture`, optional `visibility: ColorTexture` and `depth: DepthTexture` |
 | Tiled vbuffer NEE — many-light direct lighting | `scene: Scene`, `view: View`, `color: ColorTexture` | `color: ColorTexture`, optional `visibility: ColorTexture` and `depth: DepthTexture` |
 | [Compute ray tracing — primary hits + direct lighting](#use-the-compute-ray-tracing-template) | `scene: Scene`, `view: View`, `color: ColorTexture` | `color: ColorTexture` |
 
@@ -6207,11 +6207,34 @@ node editor to resize them together.
 | --- | --- |
 | **Visibility buffer + depth** (`visibility-buffer`) | One raster pass exports the exact RGBA8 identity image and its Depth32Float attachment. The identity image is the camera output; its alpha channel encodes identity rather than transparency. No ray-tracing capability is needed. |
 | **Opaque material resolve** (`opaque-material-resolve`) | The visibility subgraph feeds a native compute pass for unshadowed material shading. Exports shaded color, identity and depth. Requires Metal or Vulkan compute. |
-| **Visibility + secondary rays** (`visibility-secondary-rays`) | The same raster producer feeds a ray pass and a separate shaded color target. It also exports visibility and depth for inspection. Requires native Metal or Vulkan ray tracing. |
+| **Visibility + secondary rays — barebones** (`secondary-ray-starter`) | Preview geometric normals and write your own rays from the visible surface. Uses Compute BVH on Metal or Vulkan. |
+| **Visibility + secondary rays** (`visibility-secondary-rays`) | The reflection example traces a reflected or refracted ray and shows emission and environment lighting. It also exports visibility and depth for inspection. Requires native Metal or Vulkan ray tracing. |
 | **Hybrid shadows — ray-traced analytic light shadows** (`hybrid-shadows`) | The same raster producer feeds one ray pass that lights the first surface with the World's directional, point and spot lights, each shadowed by a ray, then ToneMap. Exports visibility and depth for inspection. Requires native Metal or Vulkan ray tracing. See [Shadow analytic lights with rays](#shadow-analytic-lights-with-rays). |
 | **Hybrid reflections — roughness-aware ray-traced reflections** (`hybrid-reflections`) | The same raster producer feeds one ray pass that lights the first surface like Hybrid shadows and traces one reflection ray per pixel from its GGX specular lobe, then Accumulate and ToneMap. Exports visibility and depth for inspection. Requires native Metal or Vulkan ray tracing. See [Trace rough reflections](#trace-rough-reflections). |
 | **Hybrid indirect diffuse — one diffuse bounce** (`hybrid-indirect-diffuse`) | Raster first hits feed one native ray pass for direct light and one diffuse bounce. Accumulate reconstructs the scene-linear signal before tone mapping. Exports visibility and depth. See [Trace one diffuse bounce](#trace-one-diffuse-bounce). |
 | **Tiled vbuffer NEE — many-light direct lighting** (`tiled-vbuffer-nee`) | The same raster producer feeds three ray passes that build one emitter-selection table per 16 × 16 tile and shade direct mesh-emitter lighting with MIS, then Accumulate. Exports visibility and depth for inspection. Requires native Metal or Vulkan ray tracing. See [Select emitters per screen tile](#select-emitters-per-screen-tile). |
+
+To start tracing from each visible point, choose **Visibility + secondary rays — barebones**.
+Select **Final output** to see world-space geometric normals mapped to RGB, with black
+for background. The raw **visibility** output can look black even on a covered pixel.
+Triangle zero has zero in all three RGB bytes and its instance is in alpha.
+
+Open `main_shaders/generate.lusl` (under `secondary_ray_starter/` for a canvas import).
+`LoadVisibilitySurface` reconstructs the first hit from the raster pass without
+spending a ray query. The starter stops there. To send one ray along the geometric
+normal, replace the preview return with this code in `GenerateRay`.
+
+```cpp
+Ray ray = SpawnSurfaceRay(hit, hit.GeometricNormalWorld, launch.CameraRay.MaxDistanceWorld);
+ScenePayload payload = 0;
+TraceAndShade(scene, inout inoutQueries, ray, inout payload);
+return payload.Radiance;
+```
+
+The supplied callbacks return white for a secondary hit and black for a miss.
+The standalone graph allows one surface query and one visibility test per pixel.
+Select the `trace` node in `SecondaryRayStarter` to [change traversal or invocation](#reuse-ray-callbacks-in-compute-pipelines).
+The graph exports color directly. Add Accumulate and ToneMap if your algorithm needs them.
 
 To build on **Opaque material resolve**, open its `OpaqueMaterialResolve`
 library configuration in `resolve_library.lurender.json`. Its inputs are Scene,
@@ -6232,6 +6255,8 @@ Create the same packages through the CLI:
 ludus render-graph new graphs/Visibility --template visibility-buffer --output offscreen \
   --renderer-static --profiles metal wgsl
 ludus render-graph new graphs/Opaque --template opaque-material-resolve --output offscreen \
+  --renderer-static --profiles metal
+ludus render-graph new graphs/Starter --template secondary-ray-starter --output offscreen \
   --renderer-static --profiles metal
 ludus render-graph new graphs/Reflections --template visibility-secondary-rays --output offscreen \
   --renderer-static --profiles metal wgsl

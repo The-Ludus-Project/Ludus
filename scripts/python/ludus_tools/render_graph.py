@@ -1669,7 +1669,7 @@ def new_workspace(destination, *, output="presentation", renderer_static=False, 
     """Publish an editable built-in render graph template in a new directory.
 
     template selects raster (the default), forward-lit, restir-di, visibility-buffer,
-    visibility-secondary-rays, hybrid-shadows, hybrid-reflections, hybrid-indirect-diffuse, tiled-vbuffer-nee,
+    secondary-ray-starter, visibility-secondary-rays, hybrid-shadows, hybrid-reflections, hybrid-indirect-diffuse, tiled-vbuffer-nee,
     compute-ray-tracing,
     simple-compute-ray-tracing,
     veach-guibas-mis, line-sampling, ris-projected-solid-angle, salesin-jarosz-lines,

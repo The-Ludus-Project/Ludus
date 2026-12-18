@@ -1,0 +1,14 @@
+#include "scene_payload.luslh"
+
+float32x3 GenerateRay(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    SurfaceHit hit = void;
+    SceneQuery status = LoadVisibilitySurface(scene, launch, inout inoutQueries, out hit);
+    if (status != SceneQuery::Surface)
+    {
+        return float32x3(0.0);
+    }
+
+    // Start tracing here. Replace the normal preview with rays from hit.PositionWorld.
+    return hit.GeometricNormalWorld * 0.5 + 0.5;
+}
