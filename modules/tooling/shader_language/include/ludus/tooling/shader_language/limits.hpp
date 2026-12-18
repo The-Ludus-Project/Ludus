@@ -58,8 +58,26 @@ inline constexpr foundation::usize MAX_CONSTRAINT_DEPTH = 32;
 /// Resource register slots of one translation unit, including each array element.
 /// The RHI enforces its own binding and descriptor limits when creating pipeline layouts.
 inline constexpr foundation::usize MAX_BINDINGS = 64;
-/// Vertex input attributes, stage-interface varyings or color targets of one entry point.
-inline constexpr foundation::usize MAX_STAGE_LOCATIONS = 32;
+// Portable stage-layout limits. Thanks to the W3C GPU for the Web Working Group, WebGPU, § 3.6.2
+// "Limits" (maxVertexAttributes, maxInterStageShaderVariables) and the inter-stage interface
+// validation that counts front_facing: https://www.w3.org/TR/webgpu/#limits; and to The Khronos
+// Group, Vulkan specification, "Required Limits" (maxVertexInputAttributes,
+// maxVertexOutputComponents, maxColorAttachments):
+// https://docs.vulkan.org/spec/latest/chapters/limits.html
+
+/// Vertex input attributes of one vertex entry point, struct fields flattened. Vulkan's
+/// `maxVertexInputAttributes` and WebGPU's `maxVertexAttributes` guarantee 16, and the RHI admits
+/// at most 16, so a module that passes LUSL can create its pipeline on every portable target.
+inline constexpr foundation::usize MAX_VERTEX_ATTRIBUTES = 16;
+/// Inter-stage variables of one module: the stage-interface varyings, plus, for a fragment entry
+/// point, one for `: FrontFacing`, which WebGPU counts against the same limit. `: ClipPosition` is
+/// not counted. WebGPU's default `maxInterStageShaderVariables` is 16, and Vulkan's 64 guaranteed
+/// vertex-output components are 16 four-component locations. A compatibility-level WebGPU device
+/// admits 15; LUSL checks the core limit.
+inline constexpr foundation::usize MAX_INTER_STAGE_VARIABLES = 16;
+/// Color targets one fragment entry point writes. Vulkan guarantees four color attachments
+/// (`maxColorAttachments`), and the RHI creates raster pipelines with at most four.
+inline constexpr foundation::usize MAX_COLOR_TARGETS = 4;
 /// Most elements of one array dimension.
 inline constexpr foundation::usize MAX_ARRAY_LENGTH = foundation::usize{1} << 20;
 /// Most diagnostics retained for one request; later ones are counted as dropped.

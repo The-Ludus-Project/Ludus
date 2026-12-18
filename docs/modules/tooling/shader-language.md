@@ -135,7 +135,9 @@ Macro expansion follows Dave Prosser's
 | `MAX_SPECIALIZATIONS` | 256 | Template specializations per translation unit |
 | `MAX_CONSTRAINT_DEPTH` | 32 | Nested concept applications while a constraint is evaluated |
 | `MAX_BINDINGS` | 64 | Resource register slots per translation unit, including each array element; RHI pipeline layouts admit fewer (`rhi::RASTER_BINDING_COUNT`) |
-| `MAX_STAGE_LOCATIONS` | 32 | Vertex attributes, stage-interface varyings or color targets of one entry point |
+| `MAX_VERTEX_ATTRIBUTES` | 16 | Vertex attributes of one vertex entry point, struct fields flattened; WebGPU and Vulkan guarantee 16, and the RHI admits 16 |
+| `MAX_INTER_STAGE_VARIABLES` | 16 | Stage-interface varyings of a module, plus one for a fragment entry point's `: FrontFacing`; WebGPU's default `maxInterStageShaderVariables` |
+| `MAX_COLOR_TARGETS` | 4 | Color targets one fragment entry point writes; Vulkan's guaranteed `maxColorAttachments` and the RHI's attachment limit |
 | `MAX_ARRAY_LENGTH` | 1,048,576 | Elements of one array dimension |
 | `MAX_DIAGNOSTICS` | 256 | Retained diagnostics; later ones are counted |
 | `MAX_DIAGNOSTIC_MESSAGE_BYTES` | 256 | One message; longer ones are clipped |
@@ -894,6 +896,25 @@ and constant buffers use `b`.
 - A struct has one role: vertex input, stage interface or fragment output.
 - Locations lower to `[[vk::location(n)]]` with `TEXCOORDn` semantics; every
   backend matches attributes by location.
+- **Portable limits.** LUSL checks a module against every portable target, so
+  it rejects a layout that some target could not create as `invalid-stage-interface`.
+  The diagnostic is on the first field past the limit and names the entry point,
+  the count and the limiting constant:
+
+  | Layout | Limit | Why |
+  | --- | --- | --- |
+  | Vertex attributes, struct fields flattened | 16 (`MAX_VERTEX_ATTRIBUTES`) | Vulkan `maxVertexInputAttributes`, WebGPU `maxVertexAttributes`, RHI raster pipelines |
+  | Stage-interface varyings | 16 (`MAX_INTER_STAGE_VARIABLES`) | WebGPU `maxInterStageShaderVariables`; Vulkan's 64 vertex-output components are 16 locations |
+  | Varyings a fragment entry point reads, plus 1 for `: FrontFacing` | 16 (`MAX_INTER_STAGE_VARIABLES`) | WebGPU counts `front_facing` against the same limit, so 15 varyings fit beside it |
+  | Color targets, without `: Depth` | 4 (`MAX_COLOR_TARGETS`) | Vulkan `maxColorAttachments`, RHI raster pipelines |
+
+  `: ClipPosition`, `: VertexIndex` and `: InstanceIndex` take no location and
+  are not counted. A WebGPU adapter at the compatibility feature level, which the
+  RHI requests when no core adapter is available, admits 15 inter-stage variables;
+  LUSL checks the core limit. Each varying counts as one variable whatever its
+  width, so packing scalars into vectors of their type is the repair. Sources:
+  [WebGPU § Limits](https://www.w3.org/TR/webgpu/#limits) and
+  [Vulkan required limits](https://docs.vulkan.org/spec/latest/chapters/limits.html).
 
 **The slot table.** `EmitResult::Bindings` lists each binding's name, kind,
 slot and descriptor count, and `EmitResult::VertexInputs` each vertex input's name and location.
