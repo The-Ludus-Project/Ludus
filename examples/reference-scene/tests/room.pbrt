@@ -1,0 +1,37 @@
+# Original neutral Cornell-style room. Both renderers use this camera, geometry and shading.
+# Camera from world: eye (0,0,-3), forward +Z, image right -X, up +Y.
+Transform [ -1 0 0 0  0 1 0 0  0 0 1 0  0 0 3 1 ]
+Camera "perspective" "float fov" [53.130102354]
+WorldBegin
+
+# Back, floor and ceiling.
+Material "diffuse" "rgb reflectance" [0.6 0.6 0.6]
+Shape "trianglemesh" "point3 P" [-1 -1 1  -1 1 1  1 1 1  1 -1 1]
+    "normal N" [0 0 -1  0 0 -1  0 0 -1  0 0 -1]
+    "point2 uv" [0 0 1 0 1 1 0 1] "integer indices" [0 1 2 0 2 3]
+Shape "trianglemesh" "point3 P" [-1 -1 -1  -1 -1 1  1 -1 1  1 -1 -1]
+    "normal N" [0 1 0  0 1 0  0 1 0  0 1 0]
+    "point2 uv" [0 0 1 0 1 1 0 1] "integer indices" [0 1 2 0 2 3]
+Shape "trianglemesh" "point3 P" [-1 1 -1  1 1 -1  1 1 1  -1 1 1]
+    "normal N" [0 -1 0  0 -1 0  0 -1 0  0 -1 0]
+    "point2 uv" [0 0 1 0 1 1 0 1] "integer indices" [0 1 2 0 2 3]
+
+# Screen left (+X) is darker diffuse. Screen right (-X) is a rough conductor.
+Material "diffuse" "rgb reflectance" [0.35 0.35 0.35]
+Shape "trianglemesh" "point3 P" [1 -1 -1  1 -1 1  1 1 1  1 1 -1]
+    "normal N" [-1 0 0  -1 0 0  -1 0 0  -1 0 0]
+    "point2 uv" [0 0 1 0 1 1 0 1] "integer indices" [0 1 2 0 2 3]
+MakeNamedMaterial "Metal" "string type" ["conductor"] "rgb eta" [0.5 0.5 0.5] "rgb k" [2 2 2]
+    "float uroughness" [0.3] "float vroughness" [0.3] "bool remaproughness" false
+NamedMaterial "Metal"
+Shape "trianglemesh" "point3 P" [-1 -1 -1  -1 1 -1  -1 1 1  -1 -1 1]
+    "normal N" [1 0 0  1 0 0  1 0 0  1 0 0]
+    "point2 uv" [0 0 1 0 1 1 0 1] "integer indices" [0 1 2 0 2 3]
+
+AttributeBegin
+    Material "diffuse" "rgb reflectance" [0 0 0]
+    AreaLightSource "diffuse" "rgb L" [8 8 8]
+    Shape "trianglemesh" "point3 P" [-0.45 0.98 -0.45  0.45 0.98 -0.45  0.45 0.98 0.45  -0.45 0.98 0.45]
+        "normal N" [0 -1 0  0 -1 0  0 -1 0  0 -1 0]
+        "point2 uv" [0 0 1 0 1 1 0 1] "integer indices" [0 1 2 0 2 3]
+AttributeEnd

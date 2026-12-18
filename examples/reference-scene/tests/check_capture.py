@@ -52,7 +52,23 @@ def main():
             metadata["traversal"] == "cpu_oracle" and metadata["minimum_samples"] == 2
         )
         assert all(pixel[:3] == (0.5, 0.5, 0.5) for pixel in pixels), pixels
+        if (metadata["max_depth"], metadata["roulette_depth"], metadata["seed"]) != (4, 3, 871):
+            raise ValueError("Default reference settings changed")
+        command = [binary, str(root), str(root), "8", "2"]
+        seed = 2**64 - 1
+        subprocess.run([*command, "cpu", "1", str(seed)], check=True, timeout=30)
         good = (root / "capture.luhdr").read_bytes()
+        metadata, _ = decoder.decode(good)
+        if (metadata["max_depth"], metadata["seed"]) != (1, seed):
+            raise ValueError("Requested reference settings missing from capture")
+        for settings, expected in (
+            (["cpu", "1"], 1), (["gpu", "1", "2"], 1),
+            (["cpu", "0", "0"], 2), (["cpu", "65", "1"], 2),
+            (["cpu", "1", "-1"], 2), (["cpu", "1", str(seed + 1)], 2),
+        ):
+            result = subprocess.run([*command, *settings], timeout=30)
+            if result.returncode != expected or (root / "capture.luhdr").read_bytes() != good:
+                raise ValueError(f"Invalid settings {settings} should preserve the previous capture")
         for invalid in (
             "",
             "0",
