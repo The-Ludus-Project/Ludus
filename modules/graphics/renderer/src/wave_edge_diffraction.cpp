@@ -907,6 +907,83 @@ uint32 FindWaveTriangleCorner(const ReferenceTriangle& triangle, math::Vector3 p
     }
     return WAVE_NO_TRIANGLE_CORNER;
 }
+rhi::RasterStatus FindWaveEdgeFacesOutsideRegion(const ReferenceSceneData& scene,
+                                                 const WaveInteractionRegion& region,
+                                                 math::Vector3 begin,
+                                                 math::Vector3 end,
+                                                 StaticArray<WaveEdgeFace, WAVE_MAX_EXCLUDED_TRIANGLES>& outFaces,
+                                                 uint32& outCount) noexcept
+{
+    const auto contains = [](const math::Aabb3& bounds, math::Vector3 position) noexcept {
+        return position.X >= bounds.Min.X && position.X <= bounds.Max.X && position.Y >= bounds.Min.Y &&
+               position.Y <= bounds.Max.Y && position.Z >= bounds.Min.Z && position.Z <= bounds.Max.Z;
+    };
+    StaticArray<WaveEdgeFace, WAVE_MAX_EXCLUDED_TRIANGLES> faces{};
+    uint32 count = 0;
+    StaticArray<uint32, LUDUS_REFERENCE_STACK_SIZE> stack;
+    usize stackCount = scene.Nodes.IsEmpty() == true ? 0 : 1;
+    stack[0] = 0;
+    while (stackCount > 0 && count < WAVE_MAX_EXCLUDED_TRIANGLES)
+    {
+        const uint32 nodeIndex = stack[--stackCount];
+        if (nodeIndex >= scene.Nodes.GetSize())
+        {
+            return rhi::RasterStatus::InvalidDescription;
+        }
+        const ReferenceBvhNode& node = scene.Nodes[nodeIndex];
+        // A face's bounds, and so every node above it, contain both of its corners exactly.
+        if (contains(node.Bounds, begin) == false || contains(node.Bounds, end) == false)
+        {
+            continue;
+        }
+        if (node.Count == 0)
+        {
+            if (stackCount > stack.GetSize() - 2)
+            {
+                return rhi::RasterStatus::InvalidDescription;
+            }
+            stack[stackCount++] = node.Right;
+            stack[stackCount++] = node.Left;
+            continue;
+        }
+        if (node.First > scene.Order.GetSize() || node.Count > scene.Order.GetSize() - node.First)
+        {
+            return rhi::RasterStatus::InvalidDescription;
+        }
+        for (uint32 slot = 0; slot < node.Count && count < WAVE_MAX_EXCLUDED_TRIANGLES; ++slot)
+        {
+            const uint32 triangleIndex = scene.Order[node.First + slot];
+            if (triangleIndex >= scene.Triangles.GetSize())
+            {
+                return rhi::RasterStatus::InvalidDescription;
+            }
+            bool isInRegion = false;
+            for (uint32 member = 0; member < region.TriangleCount; ++member)
+            {
+                if (region.Triangles[member] == triangleIndex)
+                {
+                    isInRegion = true;
+                    break;
+                }
+            }
+            if (isInRegion == true)
+            {
+                continue;
+            }
+            const ReferenceTriangle& candidate = scene.Triangles[triangleIndex];
+            const uint32 beginCorner = FindWaveTriangleCorner(candidate, begin);
+            const uint32 endCorner = FindWaveTriangleCorner(candidate, end);
+            if (beginCorner == WAVE_NO_TRIANGLE_CORNER || endCorner == WAVE_NO_TRIANGLE_CORNER)
+            {
+                continue;
+            }
+            faces[count++] = { .TriangleIndex = triangleIndex, .BeginCorner = beginCorner, .EndCorner = endCorner };
+        }
+    }
+    outFaces = faces;
+    outCount = count;
+    return rhi::RasterStatus::Ready;
+}
 rhi::RasterStatus IsWaveSegmentClear(const ReferenceSceneData& scene,
                                      math::Vector3d beginWorld,
                                      math::Vector3d endWorld,

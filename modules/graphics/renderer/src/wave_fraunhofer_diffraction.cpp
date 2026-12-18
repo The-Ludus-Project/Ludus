@@ -566,6 +566,33 @@ rhi::RasterStatus AddFraunhoferRegionFields(const ReferenceSceneData& scene,
             {
                 continue;
             }
+            if (faceCount == 1)
+            {
+                // The edge's other face may lie beyond the region's slab: without it the diagonal of a flat quad
+                // that the slab cuts would bound an obstacle and diffract light through the quad.
+                StaticArray<WaveEdgeFace, WAVE_MAX_EXCLUDED_TRIANGLES> outside{};
+                uint32 outsideCount = 0;
+                const rhi::RasterStatus searched =
+                    FindWaveEdgeFacesOutsideRegion(scene, region, begin, end, outside, outsideCount);
+                if (searched != rhi::RasterStatus::Ready)
+                {
+                    return searched;
+                }
+                if (outsideCount == WAVE_MAX_EXCLUDED_TRIANGLES)
+                {
+                    // Three or more faces make a non-manifold edge, which is not diffracted.
+                    continue;
+                }
+                if (outsideCount == 1)
+                {
+                    faces[faceCount++] =
+                    {
+                        .TriangleIndex = outside[0].TriangleIndex,
+                        .BeginCorner = outside[0].BeginCorner,
+                        .EndCorner = outside[0].EndCorner,
+                    };
+                }
+            }
             FraunhoferEdge edge;
             edge.BeginFrustum = project(begin, edge.BeginDepthWorld);
             edge.EndFrustum = project(end, edge.EndDepthWorld);

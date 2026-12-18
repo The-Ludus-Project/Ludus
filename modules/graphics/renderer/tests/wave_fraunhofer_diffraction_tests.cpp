@@ -1,3 +1,4 @@
+#include "../src/internal/wave_edge_diffraction.h"
 #include "../src/internal/wave_fraunhofer_diffraction.h"
 #include <catch2/catch_test_macros.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
@@ -378,4 +379,58 @@ TEST_CASE("Scene Fraunhofer connections diffract at the boundary of the projecte
             CHECK(math::Abs(actual.Imaginary - expected.Imaginary) < FIELD_TOLERANCE);
         }
     }
+}
+TEST_CASE("A region's edge finds its other face outside the region, so a flat quad's diagonal stays interior",
+          "[renderer][wave-fraunhofer]")
+{
+    // A depth slab can hold one triangle of a tilted quad and leave the other beyond it; the diagonal they share is
+    // still interior. Without the other face the Fraunhofer operator diffracted light through the middle of the quad.
+    const math::Vector3 lowLeft{-1, -1, 0};
+    const math::Vector3 lowRight{1, -1, 0};
+    const math::Vector3 highRight{1, 1, 0};
+    const math::Vector3 highLeft{-1, 1, 0};
+    internal::ReferenceSceneData scene;
+    AddTriangle(scene, lowLeft, lowRight, highRight);
+    AddTriangle(scene, lowLeft, highRight, highLeft);
+    // An unrelated triangle elsewhere is never a face.
+    AddTriangle(scene, {3, 3, 0}, {4, 3, 0}, {4, 4, 0});
+    REQUIRE(internal::BuildReferenceBvh(scene) == rhi::RasterStatus::Ready);
+    internal::WaveInteractionRegion region;
+    region.Triangles[0] = 0;
+    region.TriangleCount = 1;
+    StaticArray<internal::WaveEdgeFace, internal::WAVE_MAX_EXCLUDED_TRIANGLES> faces{};
+    uint32 count = 0;
+    REQUIRE(internal::FindWaveEdgeFacesOutsideRegion(scene, region, lowLeft, highRight, faces, count) ==
+            rhi::RasterStatus::Ready);
+    REQUIRE(count == 1);
+    CHECK(faces[0].TriangleIndex == 1);
+    CHECK(faces[0].BeginCorner == 0);
+    CHECK(faces[0].EndCorner == 1);
+    // Either direction of the edge finds the face.
+    REQUIRE(internal::FindWaveEdgeFacesOutsideRegion(scene, region, highRight, lowLeft, faces, count) ==
+            rhi::RasterStatus::Ready);
+    REQUIRE(count == 1);
+    CHECK(faces[0].TriangleIndex == 1);
+    CHECK(faces[0].BeginCorner == 1);
+    CHECK(faces[0].EndCorner == 0);
+    // The quad's outline is a boundary with one face.
+    REQUIRE(internal::FindWaveEdgeFacesOutsideRegion(scene, region, lowLeft, lowRight, faces, count) ==
+            rhi::RasterStatus::Ready);
+    CHECK(count == 0);
+    // A region that holds both faces leaves nothing outside it.
+    region.Triangles[1] = 1;
+    region.TriangleCount = 2;
+    REQUIRE(internal::FindWaveEdgeFacesOutsideRegion(scene, region, lowLeft, highRight, faces, count) ==
+            rhi::RasterStatus::Ready);
+    CHECK(count == 0);
+    // A third face makes the diagonal non-manifold: the search reports at least two faces outside the region.
+    internal::ReferenceSceneData finned;
+    AddTriangle(finned, lowLeft, lowRight, highRight);
+    AddTriangle(finned, lowLeft, highRight, highLeft);
+    AddTriangle(finned, lowLeft, highRight, {0, 0, 1});
+    REQUIRE(internal::BuildReferenceBvh(finned) == rhi::RasterStatus::Ready);
+    region.TriangleCount = 1;
+    REQUIRE(internal::FindWaveEdgeFacesOutsideRegion(finned, region, lowLeft, highRight, faces, count) ==
+            rhi::RasterStatus::Ready);
+    CHECK(count == internal::WAVE_MAX_EXCLUDED_TRIANGLES);
 }
