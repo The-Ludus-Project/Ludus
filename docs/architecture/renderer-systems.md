@@ -1838,6 +1838,36 @@ textured base colour, under the existing RMS bound. Wave Tracing renders a
 program through the transport interface with unchanged graph source.
 Rao-Blackwellized Metropolis admits it under the fixed-dimension requirement.
 
+#### Compare the raster approximation with the program
+
+The authored base colour, metallic and roughness are both the program's surface
+inputs and its raster approximation, so nothing ties the raster view to the
+lobes. `CollapseReferenceProgram` measures the gap. It runs the program on the
+CPU oracle's interpreter and blends the lobes' parameters into one slab: a
+diffuse albedo, a specular reflectance at normal incidence and a roughness.
+Diffuse and Oren–Nayar lobes, and cosine-power lobes with a zero exponent, add
+their weight to the diffuse albedo. A conductor adds its weight times its
+normal-incidence Fresnel reflectance to the specular reflectance, and any other
+cosine-power lobe adds its weight. The specular roughness averages the specular
+lobes' roughness operands, weighted by the mean of each lobe's contribution.
+`ComputeMetallicRoughnessSlab` gives the slab the raster draws from the same
+inputs. The World Material group shows both slabs and their largest difference;
+see [inspect a closure program](../development/editor-workspace.md#inspect-a-closure-program).
+For the weathered gold of `closure-program-block.luscene.json` the diffuse
+albedos agree, but the raster's red specular reflectance is 0.432 against the
+lobes' 0.917.
+
+The collapse is the parameter blending of Sébastien Hillaire and Charles de
+Rousiers, *Unreal Engine Substrate: Authoring Materials That Matter*, Advances
+in Real-Time Rendering in Games, SIGGRAPH 2023, slides 58–62 and 75. Substrate
+represents matter as principled slabs, so a mix collapses by interpolating
+diffuse albedo, F0 and roughness, and a cheaper path such as Lumen draws the
+fully collapsed tree. Ludus applies the rule to a closure program's flat lobe
+mixture. The slab summarizes the program, and transport does not use it. A
+cosine-power operand sets an exponent rather than a GGX width, so a blend that
+includes one is only indicative. Drawing the collapsed slab instead of the
+authored inputs would change raster output, so it remains a separate decision.
+
 #### Measured costs
 
 These costs are measured with `ludus_reference_benchmark` on the glossy

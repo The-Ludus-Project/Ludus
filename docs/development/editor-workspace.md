@@ -3204,6 +3204,18 @@ tooltips say so. The raster viewport draws them as a
 metallic-roughness approximation. The reference paths, Wave Tracing and
 Metropolis evaluate the program itself.
 
+Three rows compare the two at the untextured inputs. **Raster approximation**
+shows the diffuse albedo, specular reflectance at normal incidence and
+roughness that the raster draws. **Lobes as one slab** shows the program's lobes
+blended into the same three values
+([how the lobes blend](../architecture/renderer-systems.md#compare-the-raster-approximation-with-the-program)).
+**Raster difference** is the largest difference between them. A large
+difference means the raster viewport departs from the reference paths. To
+reduce it, change the reflectance, metallic and roughness inputs in the scene
+source and import it again; the program reads them too. For the closure-program
+block the difference is 0.485, nearly all of it in the gold's specular
+reflectance.
+
 A closure program authors an opaque layered material as a parameter blend.
 Import `tests/scenes/materials/varnished-wood-panel.luscene.json`, the
 [first opaque layered material](../architecture/renderer-systems.md#the-first-opaque-layered-material):

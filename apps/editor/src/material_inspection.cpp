@@ -12,6 +12,8 @@
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/vector.hpp>
+#include <ludus/graphics/renderer/reference.hpp>
+#include <ludus/graphics/rhi/raster.h>
 #include <ludus/runtime/resources/scene.h>
 
 #include <algorithm>
@@ -245,6 +247,81 @@ MaterialPropertyRow DescribeIndexSpectrum(format::ConductorSpectrum spectrum)
                                 "wavelength; η and k above are its values at 630, 532 and 465 nm")
                      .arg(source);
     return row;
+}
+/// Significant digits of the slab rows: enough to compare two slabs at a glance.
+constexpr foundation::int32 SLAB_DISPLAYED_DIGITS = 3;
+QString FormatSlabScalar(float32 value)
+{
+    return QString::number(static_cast<foundation::float64>(value), 'g', SLAB_DISPLAYED_DIGITS);
+}
+QString FormatSlabRgb(const foundation::math::Vector3& value)
+{
+    return QStringLiteral("%1, %2, %3")
+        .arg(FormatSlabScalar(value.X), FormatSlabScalar(value.Y), FormatSlabScalar(value.Z));
+}
+QString FormatSlab(const graphics::renderer::ReferenceSurfaceSlab& slab)
+{
+    return QStringLiteral("Diffuse %1 · specular %2 · roughness %3")
+        .arg(FormatSlabRgb(slab.DiffuseReflectance),
+             FormatSlabRgb(slab.SpecularReflectance),
+             FormatSlabScalar(slab.SpecularRoughness));
+}
+/// Largest absolute difference over the channels of both reflectances and the roughness of two slabs.
+float32 GetLargestSlabDifference(const graphics::renderer::ReferenceSurfaceSlab& first,
+                                 const graphics::renderer::ReferenceSurfaceSlab& second)
+{
+    const foundation::math::Vector3 diffuse = first.DiffuseReflectance - second.DiffuseReflectance;
+    const foundation::math::Vector3 specular = first.SpecularReflectance - second.SpecularReflectance;
+    float32 largest = foundation::math::Abs(first.SpecularRoughness - second.SpecularRoughness);
+    for (const float32 channel : {diffuse.X, diffuse.Y, diffuse.Z, specular.X, specular.Y, specular.Z})
+    {
+        largest = foundation::math::Max(largest, foundation::math::Abs(channel));
+    }
+    return largest;
+}
+/// The raster approximation of a closure program beside the program's lobes collapsed into one slab at the same
+/// untextured inputs, so an author can see how far the raster view departs from the reference paths.
+void AppendProgramSlabRows(const resources::SceneMaterial& material,
+                           const foundation::math::Vector3& reflectance,
+                           QVector<MaterialPropertyRow>& inoutRows)
+{
+    namespace renderer = graphics::renderer;
+    const renderer::ReferenceSurfaceSlab drawn =
+        renderer::ComputeMetallicRoughnessSlab(reflectance, material.Metallic, material.Roughness);
+    MaterialPropertyRow raster{QStringLiteral("Raster approximation"), FormatSlab(drawn)};
+    raster.Detail = QStringLiteral("What raster profiles draw: the metallic-roughness model of the reflectance, "
+                                   "metallic and roughness inputs, before textures. Diffuse is the albedo and "
+                                   "specular the reflectance at normal incidence");
+    inoutRows.append(raster);
+    renderer::ReferenceBsdf bsdf;
+    bsdf.Scattering = material.Scattering;
+    bsdf.ProgramOrNull = &material.Program;
+    bsdf.BaseColor = reflectance;
+    bsdf.Metallic = material.Metallic;
+    bsdf.Roughness = material.Roughness;
+    renderer::ReferenceSurfaceSlab collapsed;
+    MaterialPropertyRow lobes{QStringLiteral("Lobes as one slab"), QStringLiteral("Unavailable")};
+    if (renderer::CollapseReferenceProgram(bsdf, collapsed) != graphics::rhi::RasterStatus::Ready)
+    {
+        lobes.Detail = QStringLiteral("The reflectance, metallic or roughness input is outside the range the "
+                                      "reference paths admit. Set roughness from %1 to 1 and the other inputs "
+                                      "from 0 to 1 in the scene source, then import it again")
+                           .arg(FormatSlabScalar(format::MIN_ROUGHNESS));
+        inoutRows.append(lobes);
+        return;
+    }
+    lobes.Value = FormatSlab(collapsed);
+    lobes.Detail = QStringLiteral("The program's lobes blended into one diffuse and one specular layer at the same "
+                                  "inputs, after Hillaire and de Rousiers, Substrate, SIGGRAPH 2023. Where it "
+                                  "differs from the raster approximation, the raster view departs from the "
+                                  "reference paths");
+    inoutRows.append(lobes);
+    MaterialPropertyRow difference{QStringLiteral("Raster difference"),
+                                   FormatSlabScalar(GetLargestSlabDifference(drawn, collapsed))};
+    difference.Detail = QStringLiteral("Largest difference over the diffuse and specular channels and the roughness "
+                                       "of the two slabs. To reduce it, adjust the reflectance, metallic and "
+                                       "roughness inputs; the program reads them too");
+    inoutRows.append(difference);
 }
 } // namespace
 
@@ -874,8 +951,7 @@ bool DescribeSceneObjectMaterial(const RenderScene& scene,
                          .arg(program.ConstantCount)});
         rows.append(
             {QStringLiteral("Capabilities"), DescribeCapabilities(format::GetMaterialProgramCapabilities(program))});
-        rows.append({QStringLiteral("Raster approximation"),
-                     QStringLiteral("Metallic-roughness from the reflectance, metallic and roughness inputs")});
+        AppendProgramSlabRows(material, reflectance, rows);
     }
     else if (scattering.Model == format::MaterialModel::ProjectBrdf)
     {
