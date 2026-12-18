@@ -1626,6 +1626,143 @@ discoverability; evaluate tasks with real users. These are workflow principles,
 not a mandate to imitate another editor's skin.
 [Author's companion site](https://www.uxofgametools.com/).
 
+## Rendering workspace composition
+
+**Proposed native design.** Implement the [rendering journeys](editor-interaction-design.md#rendering-workspace)
+by arranging existing documents and tools. Start with one open package and the
+selected project's World. Multiple simultaneous graph documents, a second live
+renderer, a new material language and GPU instrumentation are independent work.
+The [docking shell](#visual-studio-style-shell-on-qt-docking) and
+[graph document rules](#one-document-per-render-graph) still apply.
+
+### Owners and data flow
+
+| Owner | Responsibility | Lifetime |
+| --- | --- | --- |
+| Document well and dock host | Place registered views, track focus, apply a layout as a single operation | Shell |
+| Rendering layout controller | Resolve a preset to available views, remember the previous arrangement, restore or roll back | Per user with project-local view choices |
+| Navigation controller | Resolve explicit visits and selection changes, hold per-view follow targets and pins, keep bounded Back and Forward history | Bound project |
+| Renderer workspace and Code document registry | One package draft and transaction history across canvas, manifest, source and external change handling. Independent view carets and folds | Admitted package |
+| World and Material documents | Slot identity, shared edit scope, World history, camera and extraction | Bound World |
+| Graph job, activation and World viewport | Build snapshot, candidate diagnostics, device lifetime and actual frame presentation | Current graph and viewport device |
+| Resource, timing and capture tools | Inspect immutable results with their originating identities and capability limits | Inspection or recording |
+
+The shell routes actions. Controllers hold presentation state and request
+operations from these owners. Neither selection nor layout restoration can
+publish files, instantiate another draft, apply a repair or start a render job.
+Save, Undo and Redo follow the active editing document. Tool focus preserves
+that document. A package source uses its package history. A material override
+uses World history. Build commands name the current graph, even with World
+focused. When a source belongs to another package, activate its admitted owner
+explicitly before building. A pin cannot claim the device or switch the current
+graph.
+
+**Composition.** The current single-axis well can first arrange Graph, Code
+and World in three groups. Implement the stacked Graph/Code split beside World
+with a bounded tree of horizontal or vertical splits and tab-group leaves.
+Keep the existing group limit and stable view IDs. A leaf hosts a registered
+view once. A second code view requires a distinct view ID over the same buffer.
+A live World view moves between hosts. Additional image views consume bounded
+snapshots until independent cameras and device consumers have their own
+lifetime contract. Preserve the single current graph activation.
+
+**Restore.** Version the new arrangement separately from opaque dock state.
+Import a legacy flat split as one branch. Store ratios, visible views, active
+group and focus in user preferences. Keep project-relative document locations
+in the existing local project workspace. Resolve them through normal admission
+after project binding. Never persist live handles, inspection pins, source text
+or compiled results in a layout. Validate depth, group count, unique view IDs,
+finite ratios, compatible host and screen bounds before moving anything. Drop
+missing optional panes with a reason. On invalid layout use the safe default.
+On failed application restore the previous arrangement and focus. Preserve
+dirty views and pending text composition through a switch, deferring movement
+until preedit completes. Hiding a pane is distinct from closing its owner.
+In a browser use only supported in-container views and explain unavailable
+build, capture and floating-window operations.
+
+### Resolve a selection without changing the draft
+
+1. Resolve an explicit visit against the project session, package owner and
+   draft revision. A pass location includes root graph and configuration,
+   caller instance path, graph definition and local node. Add port and direction
+   for a binding, or slot, variant, owning manifest, full program ID, stage,
+   entry and source location for a shader. Display short names with inspectable,
+   copyable qualified identities. A shared include retains its chosen context.
+2. Dispatch a visit once with its origin and sequence. Following panes project
+   that selection without emitting another visit, stealing focus or changing
+   the active document. Hover is transient. Only explicit visits add history.
+   Reuse Code preview tabs until edited or pinned. If a pass has several stages,
+   show the choices and keep the current source until one is chosen.
+3. A pin holds a logical target while its values refresh. Freeze holds an
+   immutable image with its metadata. Keep the existing
+   [resource pin semantics](../development/render-graph-authoring.md#inspect-a-resource-from-the-canvas)
+   for explicit reinspection. On revision change re-resolve by verified identity
+   or an owner's explicit rename map. If ambiguous, removed or rebound, retain
+   the last labelled result and offer reselect or unpin. Never match by display
+   name or row number alone.
+4. Resolve Back and Forward through the same checks. Restore caller path,
+   selection, framing, context and caret when still valid. Reject stale replies
+   after superseding navigation, owner close or project change. Disconnect
+   subscriptions and release pins on owner removal. A failed visit leaves the
+   current visit intact and explains recovery at the initiating surface.
+
+### Build and presentation are separate
+
+Use the [graph edit contract](render-graph-authoring.md#editor-interaction-diagnostics-and-hot-reload)
+and [draft preview scheduler](../development/code-editor.md#live-preview-of-shader-drafts).
+A shader idle build includes accepted graph edits. A graph-only draft uses
+**Build & Preview** or Save under the existing policy. Show **Graph changes
+await preview** when appropriate. Keep one in-flight build and the latest
+eligible request per owner. Identical renderer inputs can reuse work. A layout
+change, focus change or visit never recompiles. A rejected field stays local
+and cannot silently enter the snapshot.
+
+| Evidence | What the view can claim |
+| --- | --- |
+| Draft revision, saved identity and compile context | Which document is edited, dirty and analyzed |
+| Request, input identity, configuration and candidate result | Building, failed, superseded or preparing. A successful build alone proves no image |
+| Presented generation, World revision, camera and output | Which image is visible and whether it corresponds to current inputs |
+| Inspection snapshot or recording | Which resource, frame or scope was actually observed |
+
+With no presented image, name the pending step or failure and offer the relevant
+action. While replacing an image, keep the last drawable frame labelled with
+its origin through pending and failure. Publish only a ready replacement on
+presentation. Route diagnostics to their original revision and owner. A late
+success, old diagnostic or stale texture conversion cannot replace current
+state. Keep World navigation and resize responsive during work. Ordinary raster
+must work without ray hardware. Report unsupported capabilities explicitly.
+
+Reuse the [texture viewer](../development/render-graph-authoring.md#texture-viewer)
+and its completion, cancellation and memory bounds. A stored end-of-frame value
+may be the last write of a pooled allocation. Report discarded, overwritten or
+unavailable contents honestly. A freeze owns a bounded copy, never a transient
+GPU handle. Record format, extent, channel mapping, transfer function, exposure,
+camera, frame and accumulation state. Compare verified compatible linear values
+before display mapping. Charge both images and conversion scratch against the
+inspection budget and refuse excess without dropping the live view. Keep
+[graphics debugging](graphics-debugging.md) responsible for recording, external
+capture and replay. Show unresolved or merged scopes explicitly.
+
+### Delivery and acceptance
+
+| Slice | Observable boundary |
+| --- | --- |
+| RW1 · Compose | Open one existing package with Graph, Code and interactive World visible. Edit source and graph, undo both, fail and recover a preview and reopen saved files |
+| RW2 · Navigate | Open an existing shader directly or by stage. Pin it, inspect another instance, follow Used By and return without losing a dirty caret or changing a pin |
+| RW3 · Bind | Add a pass and resource with Properties hidden, inspect the generated interface, repair an incompatible edit and preview the combined draft |
+| RW4 · Arrange | Switch presets, focus, float, restore and recover from corrupt preferences or a lost display with a dirty package |
+| RW5 · Materials | Complete a slot and shared edit without opening a graph. Verify affected users, isolated comparison, undo and World persistence |
+| RW6 · Inspect | Compare a frozen reference with a live output and navigate to a verified producer. Reject stale or incomparable data |
+| RW7 · Profile | Navigate from an existing recording to its matching plan, including merged passes. Preserve the recording and explain unavailable mappings |
+
+Use model tests for identity, transactions and stale events, then drive the
+native shell from a clean project with a shipped raster template. Add the
+visibility and secondary rays journey on supported adapters. Test pending,
+failure, successful presentation, project switch and device teardown. Record
+backend and capability evidence under the [GPU coverage policy](../development/gpu-coverage-ledger.md).
+Use the [interaction evaluation](editor-interaction-design.md#evaluate-the-journeys)
+for usability evidence. Update user guides only as each behavior ships.
+
 ## Performance, evidence and delivery
 
 Ordinary GUI work paints on demand. Active gestures/visible previews schedule
