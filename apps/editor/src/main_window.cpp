@@ -896,9 +896,14 @@ void MainWindow::BuildMenus()
     useIcon(mStandardToolbar, SaveAction_, EditorIcon::Save, labelled);
     useIcon(mStandardToolbar, UndoAction_, EditorIcon::Undo, iconOnly);
     useIcon(mStandardToolbar, RedoAction_, EditorIcon::Redo, iconOnly);
-    // Build Game, Build and Launch and Debug sit in the Build split button; their icons show in its menu.
+    // Build Game, Build and Launch (and, on macOS, Build and Run Without a Window) and Debug sit in the Build split
+    // button; their icons show in its menu.
     BuildAction_->setIcon(GetEditorIcon(EditorIcon::Build));
     BuildRunAction_->setIcon(GetEditorIcon(EditorIcon::Run));
+#if defined(Q_OS_MACOS)
+    // A windowless run shows its results in Output.
+    mBuildRunWithoutWindowActionOrNull->setIcon(GetEditorIcon(EditorIcon::Output));
+#endif
     BuildDebugAction_->setIcon(GetEditorIcon(EditorIcon::Debug));
     useIcon(GameToolbar_, PlayAction_, EditorIcon::Play, labelled);
     PlayAction_->setIcon(GetEditorAccentIcon(EditorIcon::Play));
