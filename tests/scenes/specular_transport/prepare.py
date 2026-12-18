@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -19,6 +20,7 @@ import zlib
 # Caustics and Glints, SIGGRAPH 2020, Fig. 18, https://doi.org/10.1145/3386569.3392408.
 # Each NOTES.txt describes the departures from the Mitsuba source.
 ROOT = Path(__file__).resolve().parent
+PLY_VERTEX_WITH_UV = struct.Struct("<8f")
 
 
 def verify(data, expected, name):
@@ -55,7 +57,7 @@ def convert_mesh(data, output, settings):
             point = [v * settings.get("scale", 1) for v in records["v"][position]]
             direction = [-v if reverse else v for v in records["vn"][normal]]
             uv = [v * settings.get("uv_scale", 1) for v in records["vt"][texture]]
-            stream.write(struct.pack("<8f", *point, *direction, *uv))
+            stream.write(PLY_VERTEX_WITH_UV.pack(*point, *direction, *uv))
         for face in faces:
             stream.write(struct.pack("<B3i", 3, *face))
 
@@ -148,10 +150,47 @@ def check_import(cooker, entry, work):
     print(f"{entry.parent.name}/{entry.name} passed with {triangles} triangles and no warnings")
 
 
+def compute_flower_mesh_radius(path):
+    """Read the baked positions written by convert_mesh, in the fixture's local frame."""
+    header, data = path.read_bytes().split(b"end_header\n", 1)
+    count = int(next(line.split()[-1] for line in header.splitlines() if line.startswith(b"element vertex ")))
+    vertices = PLY_VERTEX_WITH_UV.iter_unpack(data[:count * PLY_VERTEX_WITH_UV.size])
+    return max(math.hypot(x, y, z) for x, y, z, *_ in vertices)
+
+
+def check_flower_receivers(directory):
+    # Thanks to Figueiredo et al., PureLight: Learning Complex Luminaires with Light Tracing,
+    # SIGGRAPH Asia 2026, §§3.4 and 4.6, https://arxiv.org/pdf/2606.04319v3#page=9.
+    # Apply their exterior shading-point assumption to our two quads without a learned model.
+    fixture = (directory / "fixture.pbrtinc").read_text()
+    meshes = re.findall(r'"string filename"\s*\[\s*"([^"]+\.ply)"\s*\]', fixture)
+    if not meshes:
+        raise ValueError("No Flower meshes found. Check the PLY references in fixture.pbrtinc.")
+    radius = max(compute_flower_mesh_radius(directory / name) for name in meshes)
+    entry = directory / "with-receivers.pbrt"
+    positions = re.findall(r'"point3 P"\s*\[([^]]+)\]', entry.read_text())
+    if len(positions) != 2:
+        raise ValueError(f"Expected the floor and back wall in {entry}. Restore both receiver quads.")
+    corners = []
+    for points in positions:
+        coordinates = list(map(float, points.split()))
+        if len(coordinates) != 12:
+            raise ValueError(f"Restore four XYZ positions per receiver quad in {entry}.")
+        corners.append([coordinates[i:i + 3] for i in range(0, len(coordinates), 3)])
+    floor, wall = corners
+    # Keeping every corner in the exterior half-space also keeps both triangle interiors clear.
+    if not all(y < -radius for _, y, _ in floor) or not all(z > radius for _, _, z in wall):
+        raise ValueError(f"Move the floor below y = {-radius:.6f} and the wall beyond z = {radius:.6f} "
+                         f"in {entry} to clear the Flower bounding sphere.")
+    if floor[1:3] != [wall[0], wall[3]]:
+        raise ValueError(f"Join the bottom edge of the wall to the back edge of the floor in {entry}.")
+
+
 def check_entries(cooker, directory, work):
     work.mkdir()
     check_import(cooker, directory / "scene-v4.pbrt", work)
     if directory.name == "PureLight-Flower":
+        check_flower_receivers(directory)
         check_import(cooker, directory / "with-receivers.pbrt", work)
     if directory.name == "GlassChandelier":
         check_import(cooker, directory / "direct.pbrt", work)

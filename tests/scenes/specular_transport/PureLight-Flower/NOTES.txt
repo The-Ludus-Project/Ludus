@@ -6,6 +6,7 @@ See LICENSE.txt for attribution terms and third-party exceptions.
 In Ludus choose World → Import scene… and pick one file. Keep fixture.pbrtinc and all PLY files alongside it.
 scene-v4.pbrt follows flower_v0.5_dsd_dielectric_rough.xml with the original camera.
 with-receivers.pbrt adds a matte floor and back wall and adjusts the view. This local variant isolates illumination on nearby surfaces and has no additional light sources.
+The floor at y = −2 and wall at z = 2 stay outside the origin-centred sphere enclosing all 19 meshes (radius about 1.665). This keeps the receivers in the domain of the spherical-cap sampler described in PureLight §§3.4 and 4.6. Recapture both methods before comparing against older results with the floor at y = −1.25, which intersected the outer petals.
 Use the reference path tracer with sufficient transmission depth. Raster preview can appear opaque. A low sample count can miss the filament completely. The SliceSamplingLuminaire template samples analytic panels and cannot sample this mesh fixture directly.
 
 Conversion details
