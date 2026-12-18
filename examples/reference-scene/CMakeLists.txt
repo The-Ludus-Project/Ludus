@@ -53,7 +53,7 @@ if(BUILD_TESTING)
         "${scene_reference_capture_timeout_seconds}")
     set_tests_properties(scene_absorbing_medium PROPERTIES TIMEOUT ${scene_absorbing_medium_timeout_seconds})
     add_test(NAME scene_acceptance_driver COMMAND "${Python3_EXECUTABLE}" -m unittest discover
-        -s "${CMAKE_CURRENT_SOURCE_DIR}/tests" -p test_acceptance.py -v)
+        -s "${CMAKE_CURRENT_SOURCE_DIR}/tests" -p "test_*.py" -v)
     add_test(NAME scene_renderer_acceptance COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_acceptance.py" "$<TARGET_FILE:reference_scene>")
     set_tests_properties(scene_renderer_acceptance PROPERTIES TIMEOUT 60)

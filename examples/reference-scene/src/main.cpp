@@ -57,12 +57,17 @@ constexpr usize GPU_PREVIEW_HEIGHT_OFFSET = 4;
 constexpr usize GPU_PREVIEW_SAMPLES_OFFSET = 8;
 constexpr usize GPU_PREVIEW_FINGERPRINT_LOW_OFFSET = 16;
 constexpr usize GPU_PREVIEW_FINGERPRINT_HIGH_OFFSET = 24;
-/// Command-line arguments: root, output, extent and samples, plus an optional mode.
+/// Root, output, extent and samples, optionally followed by mode and a depth/seed pair.
 constexpr int ARGUMENT_COUNT = 5;
 constexpr int ARGUMENT_COUNT_WITH_MODE = 6;
+constexpr int ARGUMENT_COUNT_WITH_SETTINGS = ARGUMENT_COUNT_WITH_MODE + 2;
 constexpr int EXTENT_ARGUMENT = 3;
 constexpr int SAMPLES_ARGUMENT = 4;
 constexpr int MODE_ARGUMENT = 5;
+constexpr int DEPTH_ARGUMENT = MODE_ARGUMENT + 1;
+constexpr int SEED_ARGUMENT = DEPTH_ARGUMENT + 1;
+constexpr uint32 MAX_CAPTURE_DEPTH = 64;
+constexpr uint64 DEFAULT_CAPTURE_SEED = 871;
 /// Largest square capture extent, in pixels.
 constexpr uint32 MAX_CAPTURE_EXTENT = 1024;
 /// Most samples per pixel one capture may target.
@@ -623,53 +628,57 @@ bool GpuEvidence(rr::Renderer& renderer,
            renderer.Release(frame) == Status::Ready;
 }
 
-bool Number(const char* text, uint32 maximum, uint32& output) noexcept
+bool ParseCaptureNumber(const char* text, uint64& outValue) noexcept
 {
+    constexpr usize MAX_NUMBER_BYTES = 1024;
     usize size = 0;
-    while (size <= 1024 && text[size] != '\0')
+    while (size <= MAX_NUMBER_BYTES && text[size] != '\0')
     {
         ++size;
     }
-    if (size > 1024)
-    {
-        return false;
-    }
+    return size <= MAX_NUMBER_BYTES && ParseUint64(text, size, outValue) == NumberParseStatus::Success;
+}
+
+bool ParsePositiveCount(const char* text, uint32 maximum, uint32& outCount) noexcept
+{
     uint64 value = 0;
-    if (ParseUint64(text, size, value) != NumberParseStatus::Success || value == 0 || value > maximum)
+    if (ParseCaptureNumber(text, value) == false || value == 0 || value > maximum)
     {
         return false;
     }
-    return core::TryIntegerCast(value, output);
+    return core::TryIntegerCast(value, outCount);
 }
 } // namespace
 
 int Run(int argc, char** argv) noexcept
 {
-    if (argc != ARGUMENT_COUNT && argc != ARGUMENT_COUNT_WITH_MODE)
+    const bool hasSettings = argc == ARGUMENT_COUNT_WITH_SETTINGS;
+    if (argc != ARGUMENT_COUNT && argc != ARGUMENT_COUNT_WITH_MODE && hasSettings == false)
     {
         return 1; // root-directory, output-directory, square extent, samples
     }
-    const bool hasMode = argc == ARGUMENT_COUNT_WITH_MODE;
-    const bool isViewportMode = hasMode && std::string_view(argv[MODE_ARGUMENT]) == "viewport";
-    const bool isGpuMode = hasMode && std::string_view(argv[MODE_ARGUMENT]) == "gpu";
-    const bool isNativeMode = hasMode && std::string_view(argv[MODE_ARGUMENT]) == "native";
-    const bool isGpuComputeMode = hasMode && std::string_view(argv[MODE_ARGUMENT]) == "gpu-compute";
-    const bool isAcceptanceMode = hasMode && (isNativeMode || std::string_view(argv[MODE_ARGUMENT]) == "acceptance");
-    if (hasMode && isAcceptanceMode == false && isGpuMode == false && isViewportMode == false &&
-        isGpuComputeMode == false)
+    const std::string_view mode = argc == ARGUMENT_COUNT ? "cpu" : argv[MODE_ARGUMENT];
+    const bool isViewportMode = mode == "viewport";
+    const bool isGpuMode = mode == "gpu";
+    const bool isNativeMode = mode == "native";
+    const bool isGpuComputeMode = mode == "gpu-compute";
+    const bool isAcceptanceMode = isNativeMode == true || mode == "acceptance";
+    if (mode != "cpu" && isGpuComputeMode == false &&
+        (hasSettings == true || (isAcceptanceMode == false && isGpuMode == false && isViewportMode == false)))
     {
         return 1;
     }
     rr::ReferenceCaptureDescription description;
-    if (Number(argv[EXTENT_ARGUMENT], MAX_CAPTURE_EXTENT, description.Width) == false ||
-        Number(argv[SAMPLES_ARGUMENT], MAX_TARGET_SAMPLES, description.TargetSamples) == false)
+    description.Seed = DEFAULT_CAPTURE_SEED;
+    if (ParsePositiveCount(argv[EXTENT_ARGUMENT], MAX_CAPTURE_EXTENT, description.Width) == false ||
+        ParsePositiveCount(argv[SAMPLES_ARGUMENT], MAX_TARGET_SAMPLES, description.TargetSamples) == false ||
+        (hasSettings == true &&
+         (ParsePositiveCount(argv[DEPTH_ARGUMENT], MAX_CAPTURE_DEPTH, description.MaxDepth) == false ||
+          ParseCaptureNumber(argv[SEED_ARGUMENT], description.Seed) == false)))
     {
         return 2;
     }
     description.Height = description.Width;
-    description.MaxDepth = 4;
-    description.RouletteDepth = 3;
-    description.Seed = 871;
     ludus::content::Bytes bundle;
     if (ludus::content::ReadFile(argv[1], "scene.luscn", usize{64} * 1024 * 1024, bundle) != ludus::content::Status::Ok)
     {
@@ -845,7 +854,8 @@ int main(int argc, char** argv)
     {
         LUDUS_LOG_ERROR(LOG_SCENE,
                         "Scene capture failed at step {}. Usage: reference_scene <cooked-directory> <output-directory> "
-                        "<extent:1..1024> <samples:1..4096> [acceptance|native|gpu|gpu-compute|viewport]. See the "
+                        "<extent:1..1024> <samples:1..4096> [acceptance|native|gpu|viewport|"
+                        "(cpu|gpu-compute) [<depth:1..64> <uint64-seed>]]. See the "
                         "reference-scene guide for "
                         "step meanings.",
                         result);

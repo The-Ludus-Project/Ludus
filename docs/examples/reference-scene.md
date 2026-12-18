@@ -75,11 +75,149 @@ Spectral transport, scattering coating media, smooth/anisotropic typed interface
 remapped source roughness and texture footprint filtering remain outside this
 profile. The source's
 `remaproughness=false` values are stored directly as GGX alpha; the legacy raster
-roughness approximation does not replace those parameters. All new captures use
-reference profile 6; historical reports below retain their original versions.
-Full-scene PBRT fidelity and the existing dense native-query parity gap remain
-unqualified. Synthetic tests cover preserved source parameters and moved-project
-reopen, independent complex Fresnel evaluation and matched CPU/GPU raw radiance.
+roughness approximation does not replace those parameters. Historical reports
+below retain their original capture profile versions.
+The [neutral room comparison](#compare-a-neutral-room-with-pbrt-v4) checks a
+whole image against an independent renderer. Staircase2 fidelity and the dense
+native-query parity gap remain unqualified. Synthetic tests also cover preserved
+source parameters and moved-project reopen, independent complex Fresnel
+evaluation and matched CPU/GPU raw radiance.
+
+## Compare a neutral room with pbrt-v4
+
+Run this manually from the repository root after [building the installed
+example](#prepare-the-sdk-and-tools) and the engine's `ludus_cook` target.
+Use the same Development preset for both. The commands below use macOS.
+On Linux change `preset` to `linux-clang-development`. Build the pinned
+[pbrt-v4](https://github.com/mmp/pbrt-v4/tree/b0bdf461ba5dd6504b70ebf0932acc0fe7aa744f)
+CPU renderer once, with its submodules. CMake also fetches missing dependencies
+for OpenEXR. Keep the external build and captures out of CI.
+
+```bash
+preset=macos-clang-development
+cmake --build --preset "$preset" --target ludus_cook
+git init out/pbrt
+git -C out/pbrt fetch --depth 1 https://github.com/mmp/pbrt-v4.git b0bdf461ba5dd6504b70ebf0932acc0fe7aa744f
+git -C out/pbrt checkout --detach FETCH_HEAD
+git -C out/pbrt submodule update --init --recursive --depth 1
+cmake -G Ninja -S out/pbrt -B out/pbrt-build -DCMAKE_BUILD_TYPE=Release
+cmake --build out/pbrt-build --target pbrt
+python3 examples/reference-scene/tests/compare_pbrt.py \
+  --cook "out/build/$preset/modules/content/scene_cook/ludus-cook" \
+  --binary "examples/reference-scene/out/build/$preset/reference_scene" \
+  --pbrt out/pbrt-build/pbrt --output out/room-comparison.json
+```
+
+The driver uses `examples/reference-scene/tests/room.pbrt` for both renders.
+It calls `ludus-cook cook-materials SOURCE COOKED` once. The staircase importer
+requires a license and a wallpaper declaration, so the driver supplies the
+repository license and an unused synthetic `Wallpaper.tga` from the scene pipeline
+golden fixture. No surface samples it. For each depth (1 and 4) and each seed
+(871 through 902 inclusive) it runs the equivalent of
+
+```bash
+reference_scene COOKED OUTPUT 24 512 cpu "$depth" "$seed"
+pbrt --quiet --seed "$seed" --spp 512 --outfile OUTPUT/pbrt.pfm render.pbrt
+```
+
+Only the statistical report survives the temporary directory. It includes
+the input and binary hashes, region means, standard errors, largest absolute
+and standardized differences, and failure counts. A failed comparison exits
+nonzero after writing the report.
+
+### Match the conventions
+
+- The 24 × 24 pinhole looks along +Z from (0, 0, −3). The first camera
+  transform axis points along −X to match Ludus's right-handed view. A
+  53.130102354° field of view frames the open front of the two-unit cube.
+  Pixel (0, 0) is top left. Reverse PFM row order once, without a horizontal
+  flip, resampling or image registration.
+- The left wall is diffuse (0.35), the right wall a conductor (η = 0.5,
+  k = 2, isotropic GGX α = 0.3, roughness remapping disabled). Other walls
+  are diffuse (0.6). All channels are equal so pbrt's spectral products
+  represent the same neutral reflectances as RGB transport. This check
+  does not extend to saturated colors.
+- A black, nonreflecting 0.9 × 0.9 panel at y = 0.98 emits RGB (8, 8, 8)
+  toward −Y only. Winding and vertex normals agree. Use the default pbrt
+  RGB film sensor, unit shutter interval and ISO 100. Its illuminant
+  normalization and sensor integration leave neutral emission in the same
+  linear units. There is no fitted exposure, environment or other light.
+- Use pbrt's `path` integrator with `maxdepth` equal to RT1's scattering
+  limit. Both count emission after the last permitted scatter. Depth 1
+  includes visible emission and direct lighting. Depth 4 also includes
+  indirect paths. The light proposals, roulette and random streams differ.
+  Use `Sampler "independent"` and `PixelFilter "box"` (default half-pixel
+  radii) to match RT1's uniformly jittered pixel footprint. Compare float
+  LUHDR RGB with `Film "rgb" "bool savefp16" false` PFM before display
+  conversion, without denoising, clamping negative RGB estimates or reuse.
+
+### Interpret the errors
+
+Each renderer produces 32 independent 512-sample estimates per pixel.
+For each channel, compute the unbiased variance of these estimates separately
+for each renderer. The variance of the difference of means is
+`V = s²_RT1 / 32 + s²_pbrt / 32`. Compare the absolute difference with
+`6 × sqrt(V)`. Zero variance requires exact agreement. Six standard errors
+allow for thousands of simultaneous comparisons and finite variance estimates.
+Rare paths may still be undersampled.
+
+Test all pixels and the means of six disjoint regions (back, floor, ceiling,
+diffuse side, conductor side and lamp). Assign mixed pixels by the surface
+under their centre, with diagonal ties going to the floor or ceiling.
+For N independently sampled pixels, use `sqrt(sum(V)) / N` as the standard
+error of each region and whole-image channel. Also require each whole-image
+channel mean to agree within 1% of pbrt's mean. This extra bound catches
+noisy but materially different images.
+
+### Neutral room results
+
+Both depths passed on arm64 macOS 26.6 with RT1 profile 8 (Development SDK,
+Clang 23.1.3, engine revision `9b0e16f54`) and the pinned pbrt-v4 Release
+build (Apple Clang 21). Both depths used scene fingerprint
+`9dc972e9b36fd20e2373b84cb32bb152`. Each renderer contributed 16,384
+samples per pixel per depth. All 3,456 pixel-channel checks and 36
+region-channel checks passed.
+
+RT1's three channel means coincide on this neutral scene. The pbrt columns
+give separate linear R, G and B means. The last column gives the largest
+absolute difference in standard errors across channels.
+
+| Depth | Region | RT1 | pbrt R | pbrt G | pbrt B | Max SE |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | Whole | 0.377826 | 0.377540 | 0.377590 | 0.377733 | 1.02 |
+| 1 | Back | 0.186290 | 0.186134 | 0.186144 | 0.186204 | 1.94 |
+| 1 | Floor | 0.212339 | 0.212351 | 0.212355 | 0.212405 | 0.65 |
+| 1 | Ceiling | 0.318321 | 0.317268 | 0.317377 | 0.318823 | 0.70 |
+| 1 | Diffuse side | 0.107556 | 0.107554 | 0.107563 | 0.107537 | 0.26 |
+| 1 | Conductor side | 0.133560 | 0.133483 | 0.133455 | 0.133532 | 0.75 |
+| 1 | Lamp | 7.869245 | 7.867064 | 7.868380 | 7.862506 | 0.67 |
+| 4 | Whole | 0.470777 | 0.470492 | 0.470531 | 0.470729 | 0.99 |
+| 4 | Back | 0.286424 | 0.286108 | 0.286125 | 0.286229 | 1.97 |
+| 4 | Floor | 0.309654 | 0.309671 | 0.309653 | 0.309804 | 0.63 |
+| 4 | Ceiling | 0.406429 | 0.405425 | 0.405538 | 0.407050 | 0.67 |
+| 4 | Diffuse side | 0.165377 | 0.165456 | 0.165475 | 0.165410 | 0.82 |
+| 4 | Conductor side | 0.263890 | 0.263913 | 0.263818 | 0.264009 | 0.43 |
+| 4 | Lamp | 7.870987 | 7.868816 | 7.870133 | 7.864256 | 0.67 |
+
+The largest whole-image relative errors were 0.076% at depth 1 and
+0.061% at depth 4, both in red. Three pixels explain the extremes.
+
+- **(10, 5), blue** had the largest absolute difference at each depth,
+  0.119923 (3.14 standard errors) and 0.117394 (3.12). The pixel centre
+  sees the ceiling but the footprint crosses the lamp edge. Jitter mixes
+  bright emission with a dark surface here and in the ceiling mean.
+- **(9, 4), blue** had the largest standardized difference at depth 1.
+  RT1 returned exactly 8 and pbrt averaged 8.095008 (3.65 standard errors).
+  The pixel sees the lamp throughout. Sampled wavelengths introduce noise
+  even for direct views of a neutral emitter. Reusing seeds across depths
+  reproduces that same difference at depth 4.
+- **(5, 3), red** had the largest standardized difference at depth 4,
+  0.118595 versus 0.113664 (4.00 standard errors). This ceiling pixel
+  receives only indirect light. Green differs by 3.98 standard errors at
+  the same pixel, consistent with variation in the shared bounce paths.
+
+No discrepancy exceeded the declared bounds. This qualifies the neutral
+room at these depths only. It leaves the CPU/GPU parity checks independent.
 
 ## Try clear glass in the World viewport and SDK
 
@@ -181,8 +319,10 @@ python3 scripts/reference-hdr out/staircase2/capture.luhdr \
 The PFM can be viewed with any HDR viewer; the retired `tools/scene_cooker/preview.py`
 PNG tone-mapper has been removed with the Python scene tooling.
 
-The final two capture arguments are square pixel extent (1–1024) and samples per
-pixel (1–4096). Rendering uses four path vertices, roulette from depth three,
+The last two required arguments are square pixel extent (1–1024) and samples per
+pixel (1–4096). Append `cpu DEPTH SEED` or `gpu-compute DEPTH SEED` to set
+the scattering limit (1–64) and unsigned 64-bit seed together. Omitting the
+mode selects the CPU oracle. Defaults are four scatters, roulette from depth three,
 seed 871, the authored 70-degree camera and the authored area emitters with a
 black environment. A capture has a 30-minute deadline and requires zero invalid
 contributions before publication. It can take minutes on the CPU. Use `64 8`
