@@ -2,7 +2,7 @@
 
 // GPU counterpart of metropolis.hpp/metropolis.cpp. Thanks to Sascha Holl,
 // Gurprit Singh and Hans-Peter Seidel, "Rao-Blackwellized Markov chain Monte
-// Carlo Light Transport", SIGGRAPH 2026, section 5.4, Algorithm 5.2,
+// Carlo Light Transport", arXiv v1 2026, section 5.4, Algorithm 5.2,
 // https://arxiv.org/abs/2605.09117 . Include the accepting proposal in P and
 // HoldingWeight; preserve an unfinished tour across dispatch boundaries.
 static const uint METROPOLIS_VERSION = 1;

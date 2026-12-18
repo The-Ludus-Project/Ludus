@@ -5378,7 +5378,17 @@ not imply equal elapsed process time or equal GPU cost.
 
 **Bias and interpretation:** a finite self-normalized ratio is biased even for
 standard MH. The paper's practical RB truncation introduces additional bias; the
-authors describe it as an inexact method. Finite depth truncates the transport
+authors describe it as an inexact method. Appendix B, Theorem B.1 gives the
+expected shortfall of each holding weight as `(1-rho)/(1-r2)`, where `rho` is
+the state's mean acceptance probability and `r2` the mean squared rejection
+probability of its proposals. It depends on the state, not on the capture
+length, so unlike the ratio's finite-sample bias it need not vanish as the
+capture grows. The shortfall is largest at states that rarely
+accept a move. Under the `min(1, p(proposed) / p(current))` test, these are
+paths much brighter than their proposals, so RB can darken isolated bright
+features. A wider **MH_SMALL_STEP_RADIUS** makes such states more common. When
+the RB `color` output stays darker than `standard` as the capture lengthens,
+trust `standard`. Finite depth truncates the transport
 integral as well. Do not call these captures unbiased reference images. Keep the
 independent CPU/GPU reference tracer as a correctness comparison. MALA, H²MC and multiplexed bidirectional transport are not implemented here.
 
@@ -5444,7 +5454,8 @@ before claiming a correction. The transport tolerance remains unchanged.
 
 Thanks to Sascha Holl, Gurprit Singh and Hans-Peter Seidel,
 [Rao-Blackwellized Markov chain Monte Carlo Light Transport](https://arxiv.org/abs/2605.09117),
-SIGGRAPH 2026, section 5.4, Algorithm 5.2 and supplemental bias discussion.
+arXiv:2605.09117v1 preprint, May 2026, section 5.4, Algorithm 5.2 and
+Appendix B (bias of the truncated holding time).
 
 ## Author scene-aware ray shaders
 

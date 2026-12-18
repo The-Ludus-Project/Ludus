@@ -5,7 +5,7 @@
 #include "path.luslh"
 
 // Thanks to Sascha Holl, Gurprit Singh and Hans-Peter Seidel, "Rao-Blackwellized
-// Markov chain Monte Carlo Light Transport", SIGGRAPH 2026, section 5.4 and
+// Markov chain Monte Carlo Light Transport", arXiv v1 2026, section 5.4 and
 // Algorithm 5.2, https://arxiv.org/abs/2605.09117 . The numerical recurrence is
 // FoundationMath's metropolis.slang. Our per-pixel primary-space ratio estimator
 // applies each tour weight to both L/p and 1/p. It is not multiplexed MLT.
@@ -229,7 +229,7 @@ float32x3 ShadeRaoBlackwell(in SceneContext scene, in RayLaunch launch, inout Ra
 }
 
 // Thanks to Holl, Singh and Seidel, "Rao-Blackwellized Markov chain Monte Carlo
-// Light Transport", SIGGRAPH 2026, Algorithm 6.2 and section 6,
+// Light Transport", arXiv v1 2026, Algorithm 6.2 and section 6,
 // https://arxiv.org/abs/2605.09117 . The exponential race is sampled by its
 // independent event identity and minimum time; RB uses the conditional mean.
 // Restorations flush the pending RB state without an additional local proposal.

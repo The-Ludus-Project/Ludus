@@ -4,7 +4,7 @@
 #include <ludus/foundation/math/status.hpp>
 
 // Thanks to Sascha Holl, Gurprit Singh and Hans-Peter Seidel, "Rao-Blackwellized
-// Markov chain Monte Carlo Light Transport", SIGGRAPH 2026, section 5.4,
+// Markov chain Monte Carlo Light Transport", arXiv v1 2026, section 5.4,
 // Algorithm 5.2, https://arxiv.org/abs/2605.09117 . CPU oracle for the template's
 // primary-space chain. Both numerator and denominator use the selected estimator;
 // the paper's practical holding-time truncation and our ratio have finite-sample bias.
@@ -213,7 +213,7 @@ rhi::RasterStatus AdvanceMetropolisChain(const MetropolisOptions& options,
 }
 
 // Thanks to Holl, Singh and Seidel, "Rao-Blackwellized Markov chain Monte Carlo
-// Light Transport", SIGGRAPH 2026, section 6, Algorithm 6.2,
+// Light Transport", arXiv v1 2026, section 6, Algorithm 6.2,
 // https://arxiv.org/abs/2605.09117 . Unit-rate MH local moves and uniform
 // restorations; time-weighted ratios retain the template's normalization contract.
 rhi::RasterStatus AdvanceJumpRestoreChain(const MetropolisOptions& options,

@@ -3,7 +3,7 @@
 #include <ludus/foundation/math/scalar.hpp>
 
 // Thanks to Sascha Holl, Gurprit Singh and Hans-Peter Seidel, "Rao-Blackwellized
-// Markov chain Monte Carlo Light Transport", SIGGRAPH 2026, section 5.4 and
+// Markov chain Monte Carlo Light Transport", arXiv v1 2026, section 5.4 and
 // Algorithm 5.2, https://arxiv.org/abs/2605.09117 . Adapt the rejection-product
 // recurrence, including the accepting proposal. The weighted ratio and symmetric
 // toroidal primary-sample mutation are our bounded integration contracts.
@@ -65,7 +65,7 @@ MathStatus TryMutateMetropolisPrimary(float32 current,
 }
 
 // Thanks to Holl, Singh and Seidel, "Rao-Blackwellized Markov chain Monte Carlo
-// Light Transport", SIGGRAPH 2026, sections 6.1/6.3 and Appendix C,
+// Light Transport", arXiv v1 2026, sections 6.1/6.3 and Appendix C,
 // https://arxiv.org/abs/2605.09117 . Sample the exponential race through its
 // independent event identity and minimum time, equivalent to Algorithm 6.1.
 MathStatus TryComputeJumpRestoreRates(float32 target, float32 restorationScale, JumpRestoreRates& outRates) noexcept
