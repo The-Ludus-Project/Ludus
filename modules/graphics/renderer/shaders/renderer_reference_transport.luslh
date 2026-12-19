@@ -4991,15 +4991,16 @@ uint32 PermutePixel(uint32 index, uint32 count)
 }
 #endif
 
-// One sample for every pixel still at the image's minimum committed count. A pixel
+// One sample per band pixel still at the image's minimum committed count. A pixel
 // commits its own sample only when every AOV sum stays finite; a failed pixel keeps
 // its previous sums and retries the same addressed sample on a later dispatch.
 [stage(compute), threads(LUDUS_REFERENCE_GROUP_WIDTH, 1, 1)]
 void TraceMain(in uint32x3 positionPixel : DispatchThreadId)
 {
-    if (positionPixel.x >= Dimensions.x || positionPixel.y >= Dimensions.y)
+    uint32 row = Band.x + positionPixel.y;
+    if (positionPixel.x >= Dimensions.x || row >= Band.y)
         return;
-    uint32 pixel = positionPixel.y * Dimensions.x + positionPixel.x;
+    uint32 pixel = row * Dimensions.x + positionPixel.x;
     uint32 pixels = Dimensions.x * Dimensions.y;
 #if LUDUS_REFERENCE_PERMUTED_PIXELS != 0
     pixel = PermutePixel(pixel, pixels);

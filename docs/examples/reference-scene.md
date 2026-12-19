@@ -328,6 +328,13 @@ black environment. A capture has a 30-minute deadline and requires zero invalid
 contributions before publication. It can take minutes on the CPU. Use `64 8`
 for a quick framing check before increasing quality.
 
+GPU compute [splits large samples into row bands](../architecture/renderer-systems.md#gpu-compute-reference).
+The extent argument allows 1024, but the sample's 128 MiB CPU budget also has
+to hold the full image and its upload scratch. At 1024² those alone need at
+least 76 MiB and 96 MiB respectively. If capture creation fails at step 9,
+reduce the extent. For Staircase2, `512 2 gpu-compute 8 871` exercises two bands
+per sample within the budget.
+
 The output directory must already exist. The cooker creates it; a different
 capture destination needs explicit creation. Failed captures preserve the
 previous `capture.luhdr`. Exit steps distinguish usage (1), numeric arguments

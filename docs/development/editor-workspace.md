@@ -5105,9 +5105,9 @@ saved comparison.
 
 No traversal falls back to another. Work runs on the editor's GUI thread
 in short slices, so large images at high sample counts take minutes with the CPU
-oracle. GPU compute advances the whole image by one sample per dispatch and copies
-its sums back after the first samples, every 16th sample and at the end, so the
-displayed image updates in those steps. The editor stays responsive while it runs. A capture needs a lit scene
+oracle. GPU compute splits large samples into [row bands](../architecture/renderer-systems.md#gpu-compute-reference).
+Progress advances after the last band. The displayed image updates at powers
+of two, every 16th sample and at completion. A capture needs a lit scene
 (an authored light or an emissive surface). Content outside the reference
 profile fails with an explanation and keeps any samples already taken. Examples
 are a non-finite or zero-length vertex normal, or a texture format the

@@ -262,7 +262,7 @@ enum class ReferenceStage : uint8
     Commit,
     Complete,
     Failed,
-    // GpuCompute: submit one sample per pixel, read its reduced status, then
+    // GpuCompute: submit the bands of one sample, read its reduced status, then
     // periodically read the committed sums back for copy/export.
     Dispatch,
     WaitDispatch,
@@ -307,6 +307,18 @@ struct ReferenceComputePipelines final
     uint32 Phase = 0;
     rhi::RasterStatus Setup = rhi::RasterStatus::Pending;
 };
+/// Preserve the packed preview fields, including the reference-specific uses of Tile.
+/// A trailing uint4 distinguishes band-aware kernels in binding reflection.
+struct ReferenceComputeParameters final
+{
+    StaticArray<uint8, LUDUS_GPU_PREVIEW_PARAMETERS_BYTES> Scene{};
+    uint32 FirstRow = 0;
+    uint32 EndRow = 0;
+    uint32 ReservedX = 0;
+    uint32 ReservedY = 0;
+};
+static_assert(sizeof(ReferenceComputeParameters) == LUDUS_GPU_PREVIEW_PARAMETERS_BYTES + sizeof(math::Vector4));
+
 /// One GPU-compute capture's device buffers and dispatch/readback progress.
 /// Destruction releases tickets and destroys handles; the RHI retains accepted
 /// GPU uses through their completion.
@@ -320,6 +332,8 @@ struct ReferenceComputeJob final
     rhi::BufferHandle Status{};
     rhi::BindingSetHandle Bindings{};
     bool IsBindingsCreated = false;
+    ReferenceComputeParameters Uniform;
+    uint32 BandIndex = 0;
     usize SceneBytes = 0;
     usize TexelBytes = 0;
     usize GpuBytes = 0;
