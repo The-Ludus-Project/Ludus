@@ -39,6 +39,9 @@ const char* DescribeCollisionRepair(WalkingController::StartStatus status) noexc
             return "Move the player closer to the World origin and prepare the World again.";
         case StartStatus::InvalidDimensions:
             return "Set valid standing and crouched player dimensions and prepare the World again.";
+        case StartStatus::InvalidJumpSettings:
+            return "Set a jump takeoff speed from 0 to 20 m/s and a ledge grace from 0 to 0.5 s, then prepare the "
+                   "World again.";
         case StartStatus::Ready:
             return "";
     }

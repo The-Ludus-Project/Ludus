@@ -36,11 +36,12 @@ constexpr float64 ASSISTED_LANDING_TOLERANCE_METRES = 2 * CONTACT_SKIN_METRES;
 // can differ by rounding.
 constexpr float64 CONTACT_FRACTION_TOLERANCE = 1e-12;
 constexpr float64 MIN_WALKABLE_NORMAL_Y = 0.7071067811865475;
-constexpr float64 GRAVITY_METRES_PER_SECOND_SQUARED = 9.81;
-constexpr float64 JUMP_SPEED_METRES_PER_SECOND = 4.5;
+constexpr float64 GRAVITY_METRES_PER_SECOND_SQUARED = WalkingJumpSettings::GRAVITY_METRES_PER_SECOND_SQUARED;
 constexpr float64 FALL_LIMIT_BELOW_WORLD_METRES = 5;
 constexpr float64 TICKS_PER_SECOND = 120;
 constexpr float64 TICK_SECONDS = 1 / TICKS_PER_SECOND;
+// Absorbs rounding in a grace interval that is a whole number of ticks, such as 0.1 s, before rounding down.
+constexpr float64 GRACE_TICK_TOLERANCE = 1e-9;
 constexpr float64 MAX_ELAPSED_SECONDS = 0.1;
 constexpr uint32 MAX_SLIDE_CONTACTS = 3;
 
@@ -68,6 +69,14 @@ bool AreDimensionsValid(const WalkingDimensions& dimensions) noexcept
            dimensions.Crouched.HeightMetres <= dimensions.Standing.HeightMetres &&
            dimensions.Crouched.EyeHeightMetres <= dimensions.Standing.EyeHeightMetres &&
            dimensions.Crouched.HalfWidthMetres <= dimensions.Standing.HalfWidthMetres;
+}
+
+bool AreJumpSettingsValid(const WalkingJumpSettings& jump) noexcept
+{
+    return math::IsFinite(jump.TakeoffSpeedMetresPerSecond) == true && jump.TakeoffSpeedMetresPerSecond >= 0 &&
+           jump.TakeoffSpeedMetresPerSecond <= WalkingJumpSettings::MAX_TAKEOFF_SPEED_METRES_PER_SECOND &&
+           math::IsFinite(jump.LedgeGraceSeconds) == true && jump.LedgeGraceSeconds >= 0 &&
+           jump.LedgeGraceSeconds <= WalkingJumpSettings::MAX_LEDGE_GRACE_SECONDS;
 }
 
 math::Vector3d Widen(math::Vector3 value) noexcept
@@ -159,10 +168,11 @@ math::Aabb3 WalkingController::ComputeBodyBounds(math::Vector3d eyeWorld,
 
 WalkingController::StartStatus WalkingController::Start(BorrowedView<const StaticColliderInstance> instances,
                                                         math::Vector3d eyeWorld,
-                                                        const WalkingDimensions& dimensions) noexcept
+                                                        const WalkingDimensions& dimensions,
+                                                        const WalkingJumpSettings& jump) noexcept
 {
     WalkingController candidate;
-    const StartStatus cooked = candidate.Cook(instances, dimensions);
+    const StartStatus cooked = candidate.Cook(instances, dimensions, jump);
     if (cooked != StartStatus::Ready)
     {
         return cooked;
@@ -177,14 +187,22 @@ WalkingController::StartStatus WalkingController::Start(BorrowedView<const Stati
 }
 
 WalkingController::StartStatus WalkingController::Cook(BorrowedView<const StaticColliderInstance> instances,
-                                                       const WalkingDimensions& dimensions) noexcept
+                                                       const WalkingDimensions& dimensions,
+                                                       const WalkingJumpSettings& jump) noexcept
 {
     if (AreDimensionsValid(dimensions) == false)
     {
         return StartStatus::InvalidDimensions;
     }
+    if (AreJumpSettingsValid(jump) == false)
+    {
+        return StartStatus::InvalidJumpSettings;
+    }
     WalkingController candidate;
     candidate.mDimensions = dimensions;
+    candidate.mJump = jump;
+    candidate.mLedgeGraceTicks =
+        static_cast<uint32>(math::Floor(jump.LedgeGraceSeconds * TICKS_PER_SECOND + GRACE_TICK_TOLERANCE));
     const StartStatus built = candidate.build(instances);
     if (built != StartStatus::Ready)
     {
@@ -228,8 +246,11 @@ WalkingController::StartStatus WalkingController::Place(math::Vector3d eyeWorld)
     mHasPendingLanding = false;
     mWasAssistedStepHeld = false;
     mShouldJump = false;
+    mWasJumpHeld = false;
     mIsPlaced = true;
     mIsGrounded = cast(mCenterWorld, {0, -GROUND_SNAP_METRES, 0}).IsWalkable;
+    mHasLedgeGrace = mIsGrounded;
+    mUnsupportedTicks = 0;
     return StartStatus::Ready;
 }
 
@@ -637,12 +658,19 @@ void WalkingController::walk(math::Vector3d movementWorld) noexcept
     }
 }
 
-void WalkingController::tick(math::Vector3d velocityWorld, bool shouldJump) noexcept
+JumpResult WalkingController::tick(math::Vector3d velocityWorld, bool shouldJump) noexcept
 {
-    if (mIsGrounded == true && shouldJump == true)
+    JumpResult jump = JumpResult::None;
+    if (shouldJump == true)
     {
-        mVerticalSpeed = JUMP_SPEED_METRES_PER_SECOND;
-        mIsGrounded = false;
+        jump = JumpResult::Unavailable;
+        if ((mIsGrounded == true || mHasLedgeGrace == true) && mJump.TakeoffSpeedMetresPerSecond > 0)
+        {
+            mVerticalSpeed = mJump.TakeoffSpeedMetresPerSecond;
+            mIsGrounded = false;
+            mHasLedgeGrace = false;
+            jump = JumpResult::TookOff;
+        }
     }
     const bool wasGrounded = mIsGrounded;
     walk(velocityWorld * TICK_SECONDS);
@@ -661,13 +689,25 @@ void WalkingController::tick(math::Vector3d velocityWorld, bool shouldJump) noex
         // The extra ground probe must never accelerate a fall over a ledge.
         mCenterWorld.Y += distance;
     }
+    if (mIsGrounded == true)
+    {
+        mHasLedgeGrace = true;
+        mUnsupportedTicks = 0;
+    }
+    else if (mHasLedgeGrace == true)
+    {
+        ++mUnsupportedTicks;
+        mHasLedgeGrace = mUnsupportedTicks <= mLedgeGraceTicks;
+    }
     if (mCenterWorld.Y < mLowestWorldY - FALL_LIMIT_BELOW_WORLD_METRES || IsWithinQueryEnvelope(mCenterWorld) == false)
     {
         mCenterWorld = mSpawnCenterWorld;
         mStance = WalkingStance::Standing;
         mVerticalSpeed = 0;
         mIsGrounded = false;
+        mHasLedgeGrace = false;
     }
+    return jump;
 }
 
 math::Vector3d WalkingController::Advance(math::Vector3d velocityWorld, float64 deltaSeconds, bool shouldJump) noexcept
@@ -694,14 +734,20 @@ WalkingUpdate WalkingController::Advance(const WalkingInput& input, float64 delt
             mHasPendingAssistedStep = true;
         }
         mWasAssistedStepHeld = input.IsAssistedStepHeld;
-        mShouldJump = mShouldJump == true || input.ShouldJump == true;
+        const bool isJumpPressed = input.IsJumpHeld == true && mWasJumpHeld == false;
+        mWasJumpHeld = input.IsJumpHeld;
+        mShouldJump = mShouldJump == true || input.ShouldJump == true || isJumpPressed == true;
         mPendingTicks += math::Min(deltaSeconds, MAX_ELAPSED_SECONDS) * TICKS_PER_SECOND;
         while (mPendingTicks >= 1)
         {
             mPendingTicks -= 1;
             if (mPendingStanceRequest == StanceRequest::None && mHasPendingAssistedStep == false)
             {
-                tick({input.VelocityWorld.X, 0, input.VelocityWorld.Z}, mShouldJump);
+                const JumpResult jump = tick({input.VelocityWorld.X, 0, input.VelocityWorld.Z}, mShouldJump);
+                if (jump != JumpResult::None)
+                {
+                    update.Jump = jump;
+                }
                 mShouldJump = false;
                 continue;
             }
@@ -720,6 +766,7 @@ WalkingUpdate WalkingController::Advance(const WalkingInput& input, float64 delt
     update.EyeWorld = mCenterWorld + ComputeCenterToEye(getBodyDimensions());
     update.FeetWorld = mCenterWorld - math::Vector3d{0, ComputeHalfExtent(getBodyDimensions()).Y, 0};
     update.Stance = mStance;
+    update.IsGrounded = mIsGrounded;
     return update;
 }
 } // namespace ludus::gameplay::traversal
