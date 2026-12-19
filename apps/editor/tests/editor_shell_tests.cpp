@@ -720,7 +720,8 @@ TEST_CASE("Rendering Workspace keeps a single editable package beside its World"
     REQUIRE(code != nullptr);
     renderer->SetLivePreview(false);
     REQUIRE(renderer->IsBuiltIn() == true);
-    REQUIRE(world->Create(project.filePath(QStringLiteral("workspace.world.json"))) == true);
+    REQUIRE(world->Create(QFileInfo(project.path()).canonicalFilePath() + QStringLiteral("/workspace.world.json")) ==
+            true);
     Settle();
     DocumentWell& well = Well(window);
     REQUIRE(well.OpenDocument(world) == true);
@@ -746,6 +747,7 @@ TEST_CASE("Rendering Workspace keeps a single editable package beside its World"
     QLabel* caption = viewport->findChild<QLabel*>(QStringLiteral("renderingWorkspaceStatus"));
     REQUIRE(caption != nullptr);
     CHECK(caption->text().contains(QStringLiteral("No graph frame presented")) == true);
+    CHECK(caption->text().contains(QStringLiteral("Add an object")) == true);
 #endif
     RenderGraphCanvas& canvas = renderer->GetCanvas();
     REQUIRE(canvas.isVisible() == true);
@@ -754,6 +756,11 @@ TEST_CASE("Rendering Workspace keeps a single editable package beside its World"
     REQUIRE(shaderOrNull != nullptr);
     CodeEditor& editor = shaderOrNull->GetEditor();
     REQUIRE(editor.isVisible() == true);
+    QToolButton* tools = shaderOrNull->findChild<QToolButton*>(QStringLiteral("renderingWorkspaceShaderTools"));
+    REQUIRE(tools != nullptr);
+    REQUIRE(tools->isVisible() == true);
+    REQUIRE(tools->menu() != nullptr);
+    CHECK(tools->menu()->actions().isEmpty() == false);
     const QString file = shaderOrNull->GetPath();
     REQUIRE(IsRenderGraphShaderSource(file) == true);
     const QByteArray original = document.GetDraft(file);
@@ -789,7 +796,8 @@ TEST_CASE("Rendering Workspace keeps a single editable package beside its World"
     const QByteArray moved = document.GetDraft(root);
     REQUIRE(moved != graph);
     editor.setFocus();
-    QTest::keyClicks(&editor, QStringLiteral("// shared draft"));
+    // Insert one comment in a single editing operation. Typed words have separate undo groups.
+    editor.insertPlainText(QStringLiteral("// shared draft"));
     const QByteArray edited = document.GetDraft(file);
     REQUIRE(edited != original);
     QAction* undo = Action(window, QStringLiteral("document.undo"));
@@ -823,7 +831,7 @@ TEST_CASE("Rendering Workspace keeps a single editable package beside its World"
     explorer->raise();
     explorer->setFocus();
     Settle();
-    REQUIRE(explorer->hasFocus() == true);
+    REQUIRE(window.focusWidget() == explorer);
     CHECK(well.GetActiveDocumentOrNull() == code);
     CHECK(save->text() == QStringLiteral("&Save Render Graph"));
     REQUIRE(undo->isEnabled() == true);
@@ -872,7 +880,8 @@ TEST_CASE("Rendering Workspace labels only frames taken by the selected World th
     REQUIRE(world != nullptr);
     REQUIRE(code != nullptr);
     renderer->SetLivePreview(false);
-    REQUIRE(world->Create(project.filePath(QStringLiteral("render.world.json"))) == true);
+    REQUIRE(world->Create(QFileInfo(project.path()).canonicalFilePath() + QStringLiteral("/render.world.json")) ==
+            true);
     Action(window, QStringLiteral("worldCreateCube"))->trigger();
     Action(window, QStringLiteral("worldCreateSun"))->trigger();
     REQUIRE(world->Save() == true);
@@ -902,6 +911,11 @@ TEST_CASE("Rendering Workspace labels only frames taken by the selected World th
         REQUIRE(hasFinished == true);
     };
     waitFor([&]() { return caption->text().contains(QStringLiteral("Engine default")); });
+    const QString capture = qEnvironmentVariable("LUDUS_EDITOR_LAYOUT_CAPTURE");
+    if (capture.isEmpty() == false)
+    {
+        REQUIRE(window.grab().save(capture + QStringLiteral("-raster.png")) == true);
+    }
     const ludus::foundation::uint64 generation = previewOrNull->GetPresentedGeneration();
     const ludus::foundation::uint64 revision = previewOrNull->GetPresentedRevision();
     const QString shown = QStringLiteral("Showing G%1 ·").arg(generation);
@@ -937,15 +951,20 @@ TEST_CASE("Rendering Workspace labels only frames taken by the selected World th
     CHECK(previewOrNull->GetPresentedGeneration() == generation);
     RenderGraphJobResult failed = renderer->GetLastResult();
     failed.Request.SnapshotDirectory.clear();
+    REQUIRE(Well(window).OpenDocument(code) == true);
     editor.setFocus();
-    Action(window, QStringLiteral("document.undo"))->trigger();
+    Settle();
+    REQUIRE(Well(window).GetActiveDocumentOrNull() == code);
+    QAction* undo = Action(window, QStringLiteral("document.undo"));
+    REQUIRE(undo->isEnabled() == true);
+    undo->trigger();
     REQUIRE(renderer->IsDirty() == false);
     QDockWidget* explorer = Dock(window, QStringLiteral("projectExplorerDock"));
     explorer->show();
     explorer->raise();
     explorer->setFocus();
     Settle();
-    REQUIRE(explorer->hasFocus() == true);
+    REQUIRE(window.focusWidget() == explorer);
     CHECK(Action(window, QStringLiteral("document.save"))->text() == QStringLiteral("&Save Render Graph"));
     bool hasPreparedWithPriorFrame = false;
     QObject observation;

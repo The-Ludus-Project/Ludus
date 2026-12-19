@@ -2915,12 +2915,22 @@ void RendererWorkspace::sourceTextEdited(const QString& file, bool isAdjustingLi
     refreshShaderCodeTabs();
     // History is immediate. Expensive tree/interface/watch refresh stays coalesced.
     mSourceEditDebounce.start();
-    SetSourceStatus(*mSourceStatus,
-                    (mIsLivePreviewEnabled == true && IsRenderGraphShaderSource(file) == true
-                         ? QStringLiteral("Draft r%1 · Unsaved · Live Preview builds it when you pause. Preview "
-                                          "retained until the build is Ready.")
-                         : QStringLiteral("Draft r%1 · Unsaved · Save publishes files. Preview retained."))
-                        .arg(mDocument.GetRevision()));
+    if (mIsRenderingWorkspaceVisible == true)
+    {
+        SetSourceStatus(*mSourceStatus,
+                        mIsLivePreviewEnabled == true && IsRenderGraphShaderSource(file) == true
+                            ? QStringLiteral("Unsaved · Live Preview builds when you pause.")
+                            : QStringLiteral("Unsaved · Use Build & Preview."));
+    }
+    else
+    {
+        SetSourceStatus(*mSourceStatus,
+                        (mIsLivePreviewEnabled == true && IsRenderGraphShaderSource(file) == true
+                             ? QStringLiteral("Draft r%1 · Unsaved · Live Preview builds it when you pause. Preview "
+                                              "retained until the build is Ready.")
+                             : QStringLiteral("Draft r%1 · Unsaved · Save publishes files. Preview retained."))
+                            .arg(mDocument.GetRevision()));
+    }
     Q_EMIT CommandsChanged();
 }
 
@@ -4793,6 +4803,14 @@ void RendererWorkspace::renderSourceStatus()
         state = mDocument.IsDirty() == true ? QStringLiteral("Unsaved · Save creates a project copy.")
                                             : QStringLiteral("Engine default · edits start a project copy.");
     }
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    if (mIsRenderingWorkspaceVisible == true)
+    {
+        // The World consumer owns the frame and build caption in this layout.
+        SetSourceStatus(*mSourceStatus, state, GetRenderProblem());
+        return;
+    }
+#endif
     if (IsBuildPending() == true)
     {
         state += QStringLiteral(" Compiling / validating; preview retained.");
@@ -4838,12 +4856,7 @@ void RendererWorkspace::renderSourceStatus()
             state += QStringLiteral(" Preparing preview; last drawable view retained.");
         }
     }
-    if (mIsRenderingWorkspaceVisible == true)
-    {
-        // Only the World consumer knows which frame its surface has taken.
-        state += QStringLiteral(" See World for the displayed frame.");
-    }
-    else if (mPreviewOrNull != nullptr && mPreviewOrNull->GetPresentedGeneration() != 0)
+    if (mPreviewOrNull != nullptr && mPreviewOrNull->GetPresentedGeneration() != 0)
     {
         state += QStringLiteral(" Showing generation %1.").arg(mPreviewOrNull->GetPresentedGeneration());
         if (mPreviewOrNull->HasPresentedCatalogue() == true)

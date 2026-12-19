@@ -25,6 +25,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
+#include <QMenu>
 #include <QPushButton>
 #include <QSettings>
 #include <QSignalBlocker>
@@ -32,6 +33,7 @@
 #include <QStringList>
 #include <QTabWidget>
 #include <QTimer>
+#include <QToolButton>
 #include <QVBoxLayout>
 #include <QVariant>
 #include <QWidget>
@@ -477,6 +479,33 @@ CodeDocumentTab* RendererWorkspace::openShaderCodeTab(const QString& file, bool 
         targetCode->setEnabled(targetCodeButton->isEnabled());
         row->addWidget(targetCodeButton);
         connect(targetCodeButton, &QPushButton::clicked, targetCode, &QAction::trigger);
+        // Keep the context selector usable in a narrow split. Route menu entries to the
+        // same controls so availability, the selected file and failure reporting stay in sync.
+        QToolButton* tools = new QToolButton(controls);
+        tools->setObjectName(QStringLiteral("renderingWorkspaceShaderTools"));
+        tools->setText(QStringLiteral("Shader tools"));
+        tools->setPopupMode(QToolButton::InstantPopup);
+        QMenu* menu = new QMenu(tools);
+        tools->setMenu(menu);
+        row->addWidget(tools);
+        const QList<QPushButton*> buttons =
+            assistance->findChildren<QPushButton*>(QString(), Qt::FindDirectChildrenOnly) +
+            controls->findChildren<QPushButton*>(QString(), Qt::FindDirectChildrenOnly);
+        for (QPushButton* button : buttons)
+        {
+            QAction* entry = menu->addAction(button->text(), button, &QPushButton::click);
+            entry->setToolTip(button->toolTip());
+            connect(menu, &QMenu::aboutToShow, button, [entry, button]() { entry->setEnabled(button->isEnabled()); });
+        }
+        const auto setCompact = [tools, buttons](bool isCompact) {
+            tools->setVisible(isCompact);
+            for (QPushButton* button : buttons)
+            {
+                button->setVisible(isCompact == false);
+            }
+        };
+        connect(this, &RendererWorkspace::RenderingWorkspaceVisibilityChanged, controls, setCompact);
+        setCompact(mIsRenderingWorkspaceVisible);
         QLabel* status = assistance->GetStatusLabel();
         tab.AddSessionControls(*controls, *status);
         controls->setVisible(IsRenderGraphShaderSource(file));

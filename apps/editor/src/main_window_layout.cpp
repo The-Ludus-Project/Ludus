@@ -1334,7 +1334,16 @@ void MainWindow::showRenderingWorkspace()
             QStringLiteral("Open a graph with a package shader, then choose Rendering Workspace."));
         return;
     }
+    // Hiding Properties alone raises the tab behind it and leaves the entire column occupied.
+    if (tabifiedDockWidgets(mPropertiesDock).contains(InspectorDock_) == true)
+    {
+        InspectorDock_->hide();
+    }
     mPropertiesDock->hide();
+    if (dockWidgetArea(mWorldListsDock) == Qt::RightDockWidgetArea && mWorldListsDock->isFloating() == false)
+    {
+        mWorldListsDock->hide();
+    }
     CodeDocumentTab* tabOrNull = mCodeArea->GetActiveTabOrNull();
     if (tabOrNull != nullptr)
     {
