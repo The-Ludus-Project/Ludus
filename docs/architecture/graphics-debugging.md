@@ -643,10 +643,14 @@ again without capture to compare the traversal results.
 
 On 2026-12-19, revision `92f9fe487` passed all eight native ray tests
 on an Apple M5 with Metal 373.7 and macOS 26.6 (25G72). The captured case
-passed all 59 assertions. Frame 1 contained both names in the trace's
-device-resource data. Xcode 27.3 (27C47) launched without an accessible
-viewer window. Inspection of the bound structures remains open in
-[#3823](https://github.com/The-Ludus-Project/Ludus/issues/3823).
+passed all 59 assertions. In Xcode 27.3 (27C47), replaying frame 1 and
+selecting dispatch 14 under `Ludus/Frame` → `graph ray query` showed
+`RayQuery/Scene` as the instance acceleration structure and
+`RayQuery/Geometry` as the primitive acceleration structure. API call 10
+bound the scene at buffer index 0. Call 11 declared read access to the
+geometry. The [unlabelled control](https://github.com/The-Ludus-Project/Ludus/pull/3824#issuecomment-7871816401)
+produced the same traversal results.
+
 The [Vulkan inspection](https://github.com/The-Ludus-Project/Ludus/issues/3821)
 requires a physical adapter with inline queries.
 
