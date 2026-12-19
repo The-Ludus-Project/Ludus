@@ -1986,6 +1986,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             "${editor_label_baseline_staged}")
         ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_label_baseline
             MANIFEST "${editor_label_baseline_staged}/main.lushader.json" RUNTIME_PACKAGE)
+        target_compile_definitions(ludus_editor_tests PRIVATE
+            "LUDUS_EDITOR_LABEL_GRAPH_FIXTURE=\"${editor_label_baseline_RUNTIME_PACKAGE}\"")
         # The saved World masked baseline's package: an opaque and a masked visibility producer, their labels export,
         # an instance-coloured resolve and a forward control without the split. The Linux CI raster baseline copies
         # it beside the relocated SDK app.

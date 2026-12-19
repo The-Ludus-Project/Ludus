@@ -80,6 +80,7 @@
 #include <ludus/graphics/renderer/light_selection.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
 #include <ludus/graphics/renderer/render_graph_activation.hpp>
+#include <ludus/graphics/renderer/scene_shader.hpp>
 #include <ludus/graphics/renderer/tone_mapping.hpp>
 #include <ludus/graphics/rhi/compute.h>
 #include <ludus/graphics/rhi/device.h>
@@ -1008,6 +1009,68 @@ TEST_CASE("Procedural Water changes the rendered World in Edit", "[editor][rende
           true);
     preview.Detach();
 }
+
+#if defined(LUDUS_EDITOR_LABEL_GRAPH_FIXTURE)
+TEST_CASE("Label export rejects an oversized World in the preview and keeps the last drawable view",
+          "[editor][render-graph][preview][visibility-capacity]")
+{
+    DeviceFixture device;
+    if (device.IsAvailable == false)
+    {
+        SKIP("[capability-unavailable:portable-raster] Label export requires a raster adapter");
+    }
+    RenderPreview viewport;
+    viewport.Resize(WIDTH, HEIGHT);
+    REQUIRE(viewport.SetScene(MakeCookedScene()) == true);
+    renderer::ViewDescription view;
+    QString error;
+    REQUIRE(viewport.DescribeConventionalView(WIDTH, HEIGHT, view, error) == true);
+    RenderScene scene = viewport.Scene();
+    REQUIRE(scene.Objects.size() == 1);
+    const PreviewObject prototype = scene.Objects.first();
+    for (uint32 i = 1; i <= renderer::VISIBILITY_MAX_INSTANCE_COUNT; ++i)
+    {
+        PreviewObject object = prototype;
+        object.Id = QStringLiteral("label-%1").arg(i);
+        scene.Objects.append(object);
+    }
+    RenderGraphExtraction extraction;
+    REQUIRE(MakeRenderGraphExtraction(scene, view, 1, extraction, error) == true);
+    RenderGraphPreview preview = MakePreview();
+    REQUIRE(preview.Attach(device.Device, device.Surface) == true);
+    preview.SetExtraction(extraction);
+    // The same 255 objects are valid in a flat raster graph.
+    REQUIRE(preview.Load(QStringLiteral(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE)) == RenderGraphPreviewLoad::Staged);
+    REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedRevision() == 1; }) == true);
+    const uint64 firstGeneration = preview.GetPresentedGeneration();
+
+    const QString labels = QStringLiteral(LUDUS_EDITOR_LABEL_GRAPH_FIXTURE);
+    REQUIRE(preview.Load(labels) == RenderGraphPreviewLoad::Staged);
+    REQUIRE(TickUntil(preview, [&]() {
+                return preview.GetReport().Candidate == renderer::RenderGraphCandidateState::Failed;
+            }) == true);
+    CHECK(preview.GetReport().CandidateRejection == renderer::RenderGraphSceneRejection::VisibilityCapacity);
+    const QString status = preview.GetDisplayStatus();
+    INFO(status.toStdString());
+    CHECK(status.contains(QStringLiteral("255 renderables")) == true);
+    CHECK(status.contains(QStringLiteral("at most 254")) == true);
+    CHECK(status.contains(QStringLiteral("Reduce the renderables")) == true);
+    CHECK(status.contains(QStringLiteral("non-visibility configuration")) == true);
+    CHECK(preview.GetReport().ActiveGeneration == firstGeneration);
+    CHECK(preview.GetPresentedGeneration() == firstGeneration);
+    CHECK(preview.GetPresentedRevision() == 1);
+
+    scene.Objects.removeLast();
+    REQUIRE(MakeRenderGraphExtraction(scene, view, 2, extraction, error) == true);
+    preview.SetExtraction(extraction);
+    REQUIRE(preview.Load(labels) == RenderGraphPreviewLoad::Staged);
+    REQUIRE(TickUntil(preview, [&]() {
+                return preview.GetPresentedGeneration() != firstGeneration && preview.GetPresentedRevision() == 2;
+            }) == true);
+    CHECK(preview.GetDisplayStatus().contains(QStringLiteral("255 renderables")) == false);
+    preview.Detach();
+}
+#endif
 
 #if defined(LUDUS_EDITOR_MASKED_GRAPH_FIXTURE)
 TEST_CASE("A masked graph that reads per-draw values offers the Add values repair and takes over once they exist",

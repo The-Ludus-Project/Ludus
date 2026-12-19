@@ -5834,11 +5834,17 @@ metre right and down. The cooked graph in `tests/sdk_consumer/raster_baseline/la
 has two static raster passes from the same camera and extent. `Main/labels`
 writes the visibility-buffer identity. Alpha is the object's position among the
 World's renderables plus one, RGB is its mesh-local triangle, and the cleared
-background is zero in every channel. `Main/color` writes the matching flat
+background is zero in every channel. The [visibility codec](render-graph-authoring.md#raster-first-hits-and-secondary-rays)
+reserves alpha 255 for invalid data. Above 254 renderables the graph rejects
+the extraction before either export and the preview keeps the previous view.
+Reduce the renderables in the view or switch to a configuration without visibility.
+`Main/color` writes the matching flat
 tints. Neither export is tone mapped, blended, filtered or display-converted.
 The Editor saves each export's raw RGBA8 bytes, so the alpha identity survives.
 The installed-SDK app captures both from the same package with
 `raster_capture labels.world.json labels.lurgrt Main/labels labels.png Main/color color.png`.
+The overflow check puts the foreground cube after 254 rear cubes. It requires
+the SDK app to report both counts and write neither PNG.
 
 `labels.py` predicts the label grid without the renderer. It projects the cube
 mesh through the saved orthographic camera at every pixel centre and keeps the
