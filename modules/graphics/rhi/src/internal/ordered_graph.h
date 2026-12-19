@@ -2418,21 +2418,21 @@ GetGraphDependency(DeviceHandle device, OrderedGraph handle, uint32 index, Graph
 }
 RasterStatus GetGraphQueueWait(DeviceHandle device, OrderedGraph graph, uint32 index, GraphQueueWait& outWait) noexcept
 {
-    GraphRecord* record = nullptr;
-    const auto status = GraphAdmission(device, graph, record, false);
+    GraphRecord* recordOrNull = nullptr;
+    const RasterStatus status = GraphAdmission(device, graph, recordOrNull, false);
     if (status != RasterStatus::Ready)
     {
         return status;
     }
-    if (record->ReportAvailable == false)
+    if (recordOrNull->ReportAvailable == false)
     {
         return RasterStatus::NotReady;
     }
-    if (index >= record->Report.Summary.QueueWaitCount)
+    if (index >= recordOrNull->Report.Summary.QueueWaitCount)
     {
         return RasterStatus::InvalidDescription;
     }
-    outWait = record->Report.QueueWaits[index];
+    outWait = recordOrNull->Report.QueueWaits[index];
     return RasterStatus::Ready;
 }
 RasterStatus DiscardOrderedGraph(DeviceHandle device, OrderedGraph& handle) noexcept
