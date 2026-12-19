@@ -3569,6 +3569,15 @@ Build/read failures and invalid/stale handles are explicit statuses.
 Ordered graphs import Ready scenes for compute-stage queries and require a declared
 read for each bound scene; see [R16a/R17a graph reads](../development/fullscreen-rendering.md#acceleration-structure-builds-and-graph-reads-r16ar17a).
 
+A ray can exclude one source triangle. Set `RayInput::ExcludedInstancePlusOne`
+to the instance index plus one and `ExcludedPrimitive` to its geometry-local
+index. Leave both zero for an ordinary ray. These fields use the two former
+reserved words. Rebuild the installed query kernel with the matching SDK.
+Submission validates the indices against the retained scene. The kernel asks
+for opaque candidates too, skips just that pair and keeps testing the interval.
+An opaque geometry prefix still bypasses the alpha test. A shadow ray can
+therefore find another blocker, including the same primitive on a second instance.
+
 ### Reference workflow and frozen profile
 
 After renderer initialization, call `EnableReferenceRendering` **before creating
@@ -3693,6 +3702,25 @@ world-space allowance differs from that article's RTX-specific object-space
 constants; it is not a proof of robustness for arbitrary unresolved thin geometry
 or every native intersector. The shifted-plane GPU regression and prepared-scene
 CPU/native acceptance retain the original radiance tolerances.
+
+Two additional rules cover the [Staircase2 replays](../examples/reference-scene.md#recorded-acceptance-and-remaining-gap).
+
+- A straight ray leaving a planar triangle cannot cross it again. Surface
+  shadow and continuation rays carry the originating triangle through the CPU,
+  native and compute queries. They still use the normal offset for neighbouring
+  faces. No minimum distance is added to hide a reported self-hit.
+- Overlapping triangles can have different shading even at exactly the same
+  point. For a plane with one constant world coordinate, the CPU and compute
+  intersections use the coordinate slab equation for distance. Interpolating
+  depth separately over each triangle can break an exact tie even in double
+  precision. The lowest accepted packed index wins. In native mode the hardware
+  closest hit selects the plane. During CPU shading a sorted index of those
+  planes lets the renderer check earlier triangles on that exact plane for
+  coverage, exclusion and opacity, then use the winning barycentrics. This
+  reserves one 32-bit index per triangle and may scan earlier faces on a large
+  plane. It builds no CPU BVH and never searches on misses or visibility rays.
+  Nearby planes stay distinct. This rule does not resolve arbitrary oblique
+  coplanar overlaps.
 
 Philox addresses are `(pixel, committed sample, dimension)` with versioned profile,
 sampler and seed. Successful tiles publish compensated raw emission/direct/indirect
