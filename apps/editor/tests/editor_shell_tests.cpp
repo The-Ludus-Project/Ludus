@@ -13,6 +13,7 @@
 #include "internal/notice_banner.h"
 #include "internal/options_dialog.h"
 #include "internal/project_explorer.h"
+#include "internal/render_graph_build_settings.h"
 #include "internal/render_graph_canvas.h"
 #include "internal/render_graph_document.h"
 #include "internal/render_graph_job.h"
@@ -932,6 +933,23 @@ TEST_CASE("Rendering Workspace labels only frames taken by the selected World th
     renderer->SetBuildTools(QDir(QFileInfo(QStringLiteral(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE)).absolutePath())
                                 .filePath(QStringLiteral("helper")),
                             QStringLiteral(LUDUS_EDITOR_TEST_SLANG));
+    // The default targets SPIR-V on Linux, whose build requires the configured validator; Metal needs none.
+    const QJsonArray profiles =
+        QJsonDocument::fromJson(renderer->GetDocument().GetDraft(QStringLiteral("main.lushader.json")))
+            .object()
+            .value(QStringLiteral("profiles"))
+            .toArray();
+    if (profiles.contains(QStringLiteral("spirv")) == true)
+    {
+        const QString validator = QStringLiteral(LUDUS_EDITOR_TEST_SPIRV_VALIDATOR);
+        if (QFileInfo(validator).isExecutable() == false)
+        {
+            SKIP("The default's SPIR-V profile needs the configured spirv-val");
+        }
+        RenderGraphBuildSettings buildSettings = renderer->GetBuildSettings();
+        buildSettings.Tools.Validator = validator;
+        renderer->SetBuildSettings(buildSettings);
+    }
     CodeEditor& editor = code->GetActiveTabOrNull()->GetEditor();
     editor.moveCursor(QTextCursor::End);
     editor.insertPlainText(QStringLiteral("\ninvalid shader syntax\n"));

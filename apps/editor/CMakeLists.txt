@@ -2233,7 +2233,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         get_target_property(editor_reference_case_timeout Ludus::GraphicsRenderer LUDUS_REFERENCE_TEST_CASE_TIMEOUT_SECONDS)
         add_test(NAME ludus_editor_rendering_workspace COMMAND ludus_editor_tests "[.rendering-workspace-gpu]")
         set_tests_properties(ludus_editor_rendering_workspace PROPERTIES LABELS "editor;gpu"
-            ENVIRONMENT "${editor_test_environment}" TIMEOUT 300 RESOURCE_LOCK ludus_editor)
+            ENVIRONMENT "${editor_test_environment}" TIMEOUT 300 SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
         add_test(NAME ludus_editor_world_depth_separation COMMAND ludus_editor_tests "[world-depth-separation]")
         set_tests_properties(ludus_editor_world_depth_separation PROPERTIES LABELS "editor;gpu"
             ENVIRONMENT "${editor_test_environment}" TIMEOUT 300 SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
