@@ -408,7 +408,8 @@ bool HasOpticalConnections()
 // The image width is below 2^31, so this shift yields zero, which the compiler cannot prove. Mixing it into a
 // repeated query keeps the query identical while preventing the compiler from merging it with the original.
 static const uint OPAQUE_ZERO_SHIFT = 31;
-BvhHit RepeatTraversals(BvhRay query, bool isVisibility, BvhHit traced)
+static const uint2 NO_EXCLUDED_TRIANGLES = uint2(LUDUS_GPU_PREVIEW_INVALID_TRIANGLE);
+BvhHit RepeatTraversals(BvhRay query, bool isVisibility, uint2 excludedTriangles, BvhHit traced)
 {
     uint repeats = isVisibility == true ? LUDUS_REFERENCE_REPEATED_VISIBILITY_TRAVERSALS
                                         : LUDUS_REFERENCE_REPEATED_CLOSEST_TRAVERSALS;
@@ -417,7 +418,7 @@ BvhHit RepeatTraversals(BvhRay query, bool isVisibility, BvhHit traced)
     {
         BvhRay repeated = query;
         repeated.MaximumDistanceWorld = asfloat(asuint(query.MaximumDistanceWorld) ^ ((repeat + 1) * opaqueZero));
-        BvhHit again = TraceBvh(repeated, isVisibility);
+        BvhHit again = TraceBvh(repeated, isVisibility, excludedTriangles);
         // A disagreement fails the capture as a traversal failure instead of passing unnoticed.
         if (again.Triangle != traced.Triangle || asuint(again.DistanceWorld) != asuint(traced.DistanceWorld) ||
             again.HasExceededStack != traced.HasExceededStack)
@@ -425,16 +426,16 @@ BvhHit RepeatTraversals(BvhRay query, bool isVisibility, BvhHit traced)
     }
     return traced;
 }
-Hit TraceScene(Ray ray, bool isVisibility)
+Hit TraceSceneExcluding(Ray ray, bool isVisibility, uint2 excludedTriangles)
 {
     BvhRay query;
     query.OriginWorld = ray.OriginWorld;
     query.DirectionWorld = ray.DirectionWorld;
     query.MinimumDistanceWorld = ray.MinimumDistanceWorld;
     query.MaximumDistanceWorld = ray.MaximumDistanceWorld;
-    BvhHit traced = TraceBvh(query, isVisibility);
+    BvhHit traced = TraceBvh(query, isVisibility, excludedTriangles);
 #if LUDUS_REFERENCE_REPEATED_CLOSEST_TRAVERSALS > 0 || LUDUS_REFERENCE_REPEATED_VISIBILITY_TRAVERSALS > 0
-    traced = RepeatTraversals(query, isVisibility, traced);
+    traced = RepeatTraversals(query, isVisibility, excludedTriangles, traced);
 #endif
     Hit result;
     result.Triangle = traced.Triangle;
@@ -443,6 +444,10 @@ Hit TraceScene(Ray ray, bool isVisibility)
     result.V = traced.Barycentric.y;
     result.HasExceededStack = traced.HasExceededStack;
     return result;
+}
+Hit TraceScene(Ray ray, bool isVisibility)
+{
+    return TraceSceneExcluding(ray, isVisibility, NO_EXCLUDED_TRIANGLES);
 }
 
 #if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
@@ -1927,7 +1932,7 @@ bool TraceProposal(inout PathSample inoutPath,
         return isfinite(waveTransmission) == true && waveTransmission >= 0;
     }
 #endif
-    Hit blocker = TraceScene(shadow, true);
+    Hit blocker = TraceSceneExcluding(shadow, true, uint2(triangle, NO_TRIANGLE));
     if (blocker.HasExceededStack == true)
     {
         inoutPath.Status |= LUDUS_REFERENCE_CAPACITY_FLAG;
@@ -4290,10 +4295,11 @@ PathSample TracePath(uint pixel, uint sample)
     float emissiveCategoryProbability = GetEmissiveCategoryProbability(lights);
     ReferenceReceiverFrame previousFrame = (ReferenceReceiverFrame)0;
     TargetTotal previousTotal = MakeTargetTotal();
+    uint sourceTriangle = NO_TRIANGLE;
     for (uint depth = 0;;)
     {
         CountQuery(path, false);
-        Hit hit = TraceScene(ray, false);
+        Hit hit = TraceSceneExcluding(ray, false, uint2(sourceTriangle, NO_TRIANGLE));
         if (hit.HasExceededStack == true)
         {
             path.Status |= LUDUS_REFERENCE_CAPACITY_FLAG;
@@ -4946,6 +4952,7 @@ PathSample TracePath(uint pixel, uint sample)
             MarkInvalid(path, depth, LUDUS_REFERENCE_FAILURE_INVALID_RAY_ORIGIN);
             return path;
         }
+        sourceTriangle = triangle;
         ray = next;
     }
     return path;

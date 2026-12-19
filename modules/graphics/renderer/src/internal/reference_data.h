@@ -125,7 +125,9 @@ struct ReferenceSceneData final
 {
     math::Aabb3 Bounds;
     Array<ReferenceTriangle> Triangles;
-    Array<uint32> Order, Emitters;
+    /// BVH primitive order, or the exact plane index for native queries (no CPU hierarchy).
+    Array<uint32> Order;
+    Array<uint32> Emitters;
     /// Inclusive cumulative integer selection weights, one per ascending `Emitters` entry.
     /// BuildReferenceEmitterSelection derives them from emitted luminance times area.
     Array<uint32> EmitterCdf;
@@ -653,6 +655,12 @@ struct ReferenceEmissiveTriangleSelection final
                                                                     uint32 triangle) noexcept;
 [[nodiscard]] rhi::RasterStatus
 TraceReferenceOracle(const ReferenceSceneData&, const rhi::RayInput&, rhi::RayResult&) noexcept;
+/// Group axis-aligned triangles by world plane, then by packed identity, for native closest hits.
+[[nodiscard]] rhi::RasterStatus BuildReferencePlaneIndex(ReferenceSceneData& inoutScene) noexcept;
+/// Resolve ambiguity on the validated hardware hit's exact plane only.
+void ResolveReferenceNativeTie(const ReferenceSceneData& scene,
+                               const rhi::RayInput& ray,
+                               rhi::RayResult& inoutHit) noexcept;
 [[nodiscard]] math::Vector4 SampleReferenceTexture(const ReferenceInstance&, math::Vector2) noexcept;
 [[nodiscard]] math::Vector3 SampleReferenceEmission(const ReferenceInstance&, math::Vector2) noexcept;
 /// Interpolates admitted [0,1] vertex multipliers, bounding finite rounding/extrapolation error.

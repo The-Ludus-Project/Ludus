@@ -13,14 +13,14 @@ LUDUS_SHADER_BINDING(3) StructuredBuffer<float4> opacity;
 LUDUS_SHADER_BINDING(4) ConstantBuffer<uint4> parameters;
 
 static const uint RAY_OPACITY_INSTANCE_WORD_COUNT = 3;
+uint GetOpaqueTriangleCount(uint instance)
+{
+    uint uvOffset = uint(opacity[instance * RAY_OPACITY_INSTANCE_WORD_COUNT].x);
+    return asuint(opacity[uvOffset - 1].x);
+}
 uint GetPrimitiveIndex(uint instance, uint geometry, uint primitive)
 {
-    if (geometry != 0)
-    {
-        uint uvOffset = uint(opacity[instance * RAY_OPACITY_INSTANCE_WORD_COUNT].x);
-        primitive += asuint(opacity[uvOffset - 1].x);
-    }
-    return primitive;
+    return geometry == 0 ? primitive : primitive + GetOpaqueTriangleCount(instance);
 }
 
 float ReadAlphaTexel(uint scalar)
@@ -44,7 +44,8 @@ bool IsOpacityAccepted(uint instance, uint primitive, float2 barycentrics)
 {
     float4 header = opacity[instance * RAY_OPACITY_INSTANCE_WORD_COUNT];
     float4 settings = opacity[instance * RAY_OPACITY_INSTANCE_WORD_COUNT + 2];
-    if (settings.z == 0)
+    // Forced candidate enumeration also visits the opaque geometry prefix of a masked instance.
+    if (settings.z == 0 || primitive < GetOpaqueTriangleCount(instance))
         return true;
     float alpha = 1;
     int2 size = int2(header.zw);
@@ -92,16 +93,21 @@ bool IsOpacityAccepted(uint instance, uint primitive, float2 barycentrics)
     uint flags = RAY_FLAG_NONE;
     if (options.y != 0)
         flags |= RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH;
+    // Offer even opaque candidates to the source filter. A rejected self-hit must
+    // leave the rest of the interval open, including for first-hit visibility.
+    if (options.z != 0)
+        flags |= RAY_FLAG_FORCE_NON_OPAQUE;
     RayQuery<RAY_FLAG_NONE> query;
     query.TraceRayInline(scene, flags, options.x, ray);
     while (query.Proceed() == true)
     {
-        if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
-            IsOpacityAccepted(query.CandidateInstanceIndex(),
-                              GetPrimitiveIndex(query.CandidateInstanceIndex(),
-                                                query.CandidateGeometryIndex(),
-                                                query.CandidatePrimitiveIndex()),
-                              query.CandidateTriangleBarycentrics()) == true)
+        if (query.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE)
+            continue;
+        uint instance = query.CandidateInstanceIndex();
+        uint primitive = GetPrimitiveIndex(instance, query.CandidateGeometryIndex(), query.CandidatePrimitiveIndex());
+        if (options.z == instance + 1 && options.w == primitive)
+            continue;
+        if (IsOpacityAccepted(instance, primitive, query.CandidateTriangleBarycentrics()) == true)
             query.CommitNonOpaqueTriangleHit();
     }
     float4 attributes = float4(0);

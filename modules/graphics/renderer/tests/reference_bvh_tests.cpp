@@ -221,6 +221,53 @@ TEST_CASE("Reference SAH BVH bounds depth on geometrically growing layouts", "[r
     }
 }
 
+TEST_CASE("Reference coordinate plane ties use the first accepted triangle", "[renderer][reference]")
+{
+    // At z = 0 the 3:4 ray from z = 3 reaches x = 2.25. Both overlapping
+    // faces contain that point. Interpolated double depths differ by one ulp.
+    internal::ReferenceSurfaceData surface;
+    internal::ReferenceSceneData scene;
+    const float32 behind = -0.0000001F;
+    AddTriangle(scene, {-5, -5, behind}, {5, -5, behind}, {0, 5, behind});
+    AddTriangle(scene, {-5, -5, 0}, {5, -5, 0}, {0, 5, 0});
+    AddTriangle(scene, {-6, -6, 0}, {6, -6, 0}, {0, 6, 0});
+    REQUIRE(scene.Instances.TryResize(1) == true);
+    scene.Instances[0].Surface = &surface;
+    scene.Instances[0].TriangleCount = scene.Triangles.GetSize();
+    scene.InstanceCount = 1;
+    rhi::RayInput ray = internal::ReferenceRay({0, 0, 3}, {.6F, 0, -.8F}, 5);
+    rhi::RayResult hit{};
+    SECTION("oracle")
+    {
+        REQUIRE(internal::BuildReferenceBvh(scene) == rhi::RasterStatus::Ready);
+        ray.ExcludedInstancePlusOne = 1;
+        ray.ExcludedPrimitive = 1;
+        REQUIRE(internal::TraceReferenceOracle(scene, ray, hit) == rhi::RasterStatus::Ready);
+        CHECK(hit.Primitive == 2);
+        ray.ExcludedInstancePlusOne = 0;
+        ray.ExcludedPrimitive = 0;
+        REQUIRE(internal::TraceReferenceOracle(scene, ray, hit) == rhi::RasterStatus::Ready);
+    }
+    SECTION("hardware selected the later triangle")
+    {
+        REQUIRE(internal::BuildReferencePlaneIndex(scene) == rhi::RasterStatus::Ready);
+        REQUIRE(scene.Nodes.IsEmpty() == true);
+        hit = {3.75F, .4375F, .5F, 0, 2, 0, 1, 0};
+        ray.ExcludedInstancePlusOne = 1;
+        ray.ExcludedPrimitive = 1;
+        internal::ResolveReferenceNativeTie(scene, ray, hit);
+        CHECK(hit.Primitive == 2);
+        ray.ExcludedInstancePlusOne = 0;
+        ray.ExcludedPrimitive = 0;
+        internal::ResolveReferenceNativeTie(scene, ray, hit);
+    }
+    REQUIRE(hit.Hit == 1);
+    CHECK(hit.Primitive == 1);
+    CHECK(hit.Distance == 3.75F);
+    CHECK(math::Abs(hit.U - .475F) < 1e-6F);
+    CHECK(hit.V == .5F);
+}
+
 TEST_CASE("Reference oracle near-first traversal returns the brute-force closest hit", "[renderer][reference]")
 {
     constexpr usize RAY_COUNT = 4000;
