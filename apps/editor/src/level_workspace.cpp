@@ -472,6 +472,8 @@ void LevelWorkspace::ClearImportState()
     ImportPreview_ = {};
     ImportReports_ = {};
     PendingImportReports_ = {};
+    mImportSources = {};
+    mPendingImportSources = {};
 }
 bool LevelWorkspace::Save()
 {
@@ -774,6 +776,7 @@ void LevelWorkspace::Completed()
         return;
     }
     PendingImportReports_ = result.value(QStringLiteral("import_reports")).toObject();
+    mPendingImportSources = result.value(QStringLiteral("import_sources")).toObject();
     Candidate_ = result.value(QStringLiteral("level")).toObject();
     CandidateRevisions_ = result.value(QStringLiteral("artifacts")).toObject();
     CatalogExpected_ = result.value(QStringLiteral("catalog_expected"));
@@ -928,6 +931,7 @@ void LevelWorkspace::CommitCandidate()
         acceptCommittedScene();
     }
     ImportReports_ = PendingImportReports_;
+    mImportSources = mPendingImportSources;
     if (Scene_.Identity.isEmpty())
     {
         Viewport_->ClearFrame(QStringLiteral("No visible scene instances."));

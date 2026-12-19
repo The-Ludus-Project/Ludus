@@ -9,7 +9,8 @@
 //   ludus-cook import ENTRY {OUTPUT|--dry-run} [--workers N]  (format detected from content)
 //   ludus-cook scene new      PROJECT LEVEL [--name NAME] [--json]
 //   ludus-cook scene open     PROJECT LEVEL [--json]
-//   ludus-cook scene import   PROJECT LEVEL SOURCE [--workers N] [--json]
+//   ludus-cook scene import   PROJECT LEVEL SOURCE [--entry FILE] [--environment FILE | --source-lighting]
+//                             [--workers N] [--json]
 //   ludus-cook scene dump     PROJECT LEVEL [--json]
 //   ludus-cook scene assemble PROJECT LEVEL OUTPUT [--json]
 //   ludus-cook scene publish  PROJECT LEVEL OUTPUT [--json]
@@ -25,7 +26,12 @@
 // the report; --dry-run only parses and plans and prints the report. `import`
 // picks the importer from the entry's bytes, falling back to its extension. --workers N
 // decodes texture images on N job workers plus the calling thread (default 0: serial);
-// the output bytes do not depend on N. Every `scene` command prints the level's
+// the output bytes do not depend on N. `scene import` reads SOURCE's directory, with --entry naming a scene file in it
+// (pbrt-v4, glTF/GLB, OBJ or Ludus scene source; omit it for the reference scene-v4.pbrt profile). --environment FILE
+// selects a lighting image relative to SOURCE and --source-lighting keeps the source's own lighting. Without either, a
+// reimport starts from the options the earlier import of SOURCE recorded; a stored image that no longer exists fails
+// and names both flags, and an import made before options were recorded reimports with the defaults and a note
+// (docs/development/best-effort-scene-import.md#reimport-with-stored-options). Every `scene` command prints the level's
 // dump (the level, its exact resident closure and byte total); --json prints it on one line with "schema": 1, or the
 // error as {"schema": 1, "error": {...}}. `identity migrate` mints UUIDs once for version-1 World documents and
 // atomically creates MANIFEST; it never replaces an existing manifest or edits a World. `identity apply` replays
@@ -53,6 +59,7 @@
 
 #include <ludus/foundation/base/config.h>
 
+#include <initializer_list>
 #include <string_view>
 
 #if LUDUS_TARGET_OS == LUDUS_OS_WINDOWS
@@ -145,7 +152,8 @@ int PrintUsage() noexcept
              "       ludus-cook import ENTRY {OUTPUT|--dry-run} [--workers N]\n"
              "       ludus-cook scene new PROJECT LEVEL [--name NAME] [--json]\n"
              "       ludus-cook scene {open|dump} PROJECT LEVEL [--json]\n"
-             "       ludus-cook scene import PROJECT LEVEL SOURCE [--workers N] [--json]\n"
+             "       ludus-cook scene import PROJECT LEVEL SOURCE [--entry FILE]\n"
+             "                 [--environment FILE | --source-lighting] [--workers N] [--json]\n"
              "       ludus-cook scene {assemble|publish} PROJECT LEVEL OUTPUT [--json]\n"
              "       ludus-cook identity migrate ROOT MANIFEST WORLD...\n"
              "       ludus-cook identity apply ROOT MANIFEST SCHEMA WORLD OUTPUT\n"
@@ -314,8 +322,14 @@ struct SceneCommand
     std::string_view Level;
     std::string_view Operand;
     std::string_view Name = "Scene";
+    /// `--entry`: scene file inside SOURCE; empty selects the reference profile.
+    std::string_view Entry;
+    /// `--environment`: lighting image relative to SOURCE.
+    std::string_view Environment;
     uint32 Workers = 0;
     bool IsJson = false;
+    /// `--source-lighting`: keep the source's lighting instead of the stored options.
+    bool IsSourceLighting = false;
 };
 
 [[nodiscard]] bool ParseScene(int argc, char** argv, SceneCommand& outCommand) noexcept
@@ -332,6 +346,18 @@ struct SceneCommand
         else if (argument == "--name" && i + 1 < argc)
         {
             outCommand.Name = argv[++i];
+        }
+        else if (argument == "--entry" && i + 1 < argc)
+        {
+            outCommand.Entry = argv[++i];
+        }
+        else if (argument == "--environment" && i + 1 < argc)
+        {
+            outCommand.Environment = argv[++i];
+        }
+        else if (argument == "--source-lighting")
+        {
+            outCommand.IsSourceLighting = true;
         }
         else if (argument == "--workers" && i + 1 < argc)
         {
@@ -360,11 +386,74 @@ struct SceneCommand
     const std::string_view action = outCommand.Action;
     const bool hasOperand = action == "import" || action == "assemble" || action == "publish";
     const bool isKnown = hasOperand == true || action == "new" || action == "open" || action == "dump";
-    if (action != "import" && outCommand.Workers != 0)
+    const bool hasImportOptions = outCommand.Entry.empty() == false || outCommand.Environment.empty() == false ||
+                                  outCommand.IsSourceLighting == true;
+    if (action != "import" && (outCommand.Workers != 0 || hasImportOptions == true))
+    {
+        return false;
+    }
+    if (outCommand.Environment.empty() == false && outCommand.IsSourceLighting == true)
     {
         return false;
     }
     return isKnown == true && (count == 4) == hasOperand && (action == "new" || outCommand.Name == "Scene");
+}
+
+/// Join `parts` into `outMessage`, truncated to its capacity.
+void JoinMessage(std::initializer_list<std::string_view> parts, ludus::content::MessageText& outMessage) noexcept
+{
+    usize length = 0;
+    for (const std::string_view part : parts)
+    {
+        for (const char item : part)
+        {
+            if (length < ludus::content::MAX_MESSAGE_BYTES)
+            {
+                outMessage.Data[length++] = item;
+            }
+        }
+    }
+    outMessage.Length = length;
+    outMessage.Data[length] = '\0';
+}
+
+/// Start a reimport from the options the earlier import of SOURCE recorded, unless the command chose its own.
+/// `outStored` keeps the recorded text that `inoutOptions` borrows. Fails, naming the repairs, when the recorded
+/// environment image no longer exists.
+[[nodiscard]] bool ApplyStoredImportOptions(const SceneCommand& command,
+                                            AssetOptions& inoutOptions,
+                                            StoredImportOptions& outStored,
+                                            AssetError& outError) noexcept
+{
+    inoutOptions.SourceEntry = command.Entry;
+    inoutOptions.EnvironmentFile = command.Environment;
+    if (command.Environment.empty() == false || command.IsSourceLighting == true)
+    {
+        return true;
+    }
+    if (ReadStoredImportOptions(command.Project, command.Operand, inoutOptions, outStored, outError) == false)
+    {
+        return false;
+    }
+    if (outStored.State == StoredImportOptionsState::NotRecorded)
+    {
+        WriteAll(2,
+                 "note: this source was imported before Ludus recorded import options; reimporting with the "
+                 "default options (source lighting). Pass --environment FILE to choose a lighting image.\n");
+        return true;
+    }
+    if (outStored.IsEnvironmentFound == false)
+    {
+        outError.Code = AssetErrorCode::UnsupportedScene;
+        JoinMessage({"The stored environment ",
+                     outStored.EnvironmentFile.GetView(),
+                     " no longer exists in the scene source folder. Pass --environment FILE to choose another "
+                     "image, or --source-lighting to import without one."},
+                    outError.Message);
+        return false;
+    }
+    inoutOptions.EnvironmentFile = outStored.EnvironmentFile.GetView();
+    return true;
 }
 
 int RunScene(int argc, char** argv) noexcept
@@ -395,9 +484,11 @@ int RunScene(int argc, char** argv) noexcept
     else
     {
         isOk = OpenLevel(command.Project, command.Level, level, error);
+        StoredImportOptions stored;
         if (isOk == true && command.Action == "import")
         {
-            isOk = ImportSavedLevel(command.Project, command.Level, command.Operand, options, level, error);
+            isOk = ApplyStoredImportOptions(command, options, stored, error) == true &&
+                   ImportSavedLevel(command.Project, command.Level, command.Operand, options, level, error) == true;
         }
         else if (isOk == true && command.Action == "assemble")
         {

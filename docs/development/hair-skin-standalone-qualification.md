@@ -35,9 +35,9 @@ refuses an incompatible pairing before rendering (see [Negative checks](#negativ
 
 ## One real Editor-saved World
 
-The Editor is the source of truth. The public `ludus-cook scene import` CLI cannot
-import a glTF with hair/skin slot overrides — with no entry it falls back to the
-pbrt reference profile — so the bust is cooked through the Editor. The hidden
+The Editor is the source of truth. The public `ludus-cook scene import` CLI reads a
+glTF named with `--entry`, but it cannot apply hair/skin slot overrides, so the bust
+is cooked through the Editor. The hidden
 Editor test *"The character bust World exports its cooked scene and matched
 captures"* (`apps/editor/tests/render_graph_preview_tests.cpp`, tag
 `[.sdk-hair-skin-bust-export]`) runs once:

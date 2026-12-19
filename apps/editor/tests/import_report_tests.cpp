@@ -9,12 +9,17 @@
 
 #include <ludus/foundation/base/types.h>
 
+#include <QAction>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonValue>
 #include <QLabel>
+#include <QMenu>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QTemporaryDir>
@@ -258,6 +263,221 @@ TEST_CASE("World import preview selects an environment and can restore source li
     REQUIRE(report != nullptr);
     CHECK(report->toPlainText().contains(QStringLiteral("sky.pfm")) == true);
     CHECK(QFileInfo::exists(QDir(root).filePath(QStringLiteral("assets/catalog.json"))) == true);
+}
+
+namespace
+{
+/// Write a one-texel PFM lighting image.
+void WriteEnvironment(const QString& path, const ludus::foundation::StaticArray<ludus::foundation::float32, 3>& rgb)
+{
+    QFile map(path);
+    REQUIRE(map.open(QIODevice::WriteOnly) == true);
+    map.write("PF\n1 1\n-1\n");
+    map.write(reinterpret_cast<const char*>(rgb.GetData()),
+              static_cast<qint64>(rgb.GetSize()) * static_cast<qint64>(sizeof(rgb[0])));
+}
+
+/// Read a whole file, or an empty array when it cannot be opened.
+[[nodiscard]] QByteArray ReadBytes(const QString& path)
+{
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) == true ? file.readAll() : QByteArray();
+}
+
+/// SceneCook's canonical JSON (sorted keys, compact separators, trailing newline). QJsonObject keeps its keys sorted,
+/// and the catalog holds only ASCII strings and integers, so compact Qt output matches it byte for byte.
+[[nodiscard]] QByteArray WriteCanonical(const QJsonObject& object)
+{
+    return QJsonDocument(object).toJson(QJsonDocument::Compact) + '\n';
+}
+
+/// Turn the project into one made before import options were recorded: drop `settings.import_options` from every
+/// build record and recompute the exact artifact keys that depend on it, so the catalog still validates.
+void StripRecordedImportOptions(const QString& root)
+{
+    const QString path = QDir(root).filePath(QStringLiteral("assets/catalog.json"));
+    QJsonObject catalog = QJsonDocument::fromJson(ReadBytes(path)).object();
+    QJsonObject resources = catalog.value(QStringLiteral("resources")).toObject();
+    for (const QString& identity : resources.keys())
+    {
+        QJsonObject record = resources.value(identity).toObject();
+        QJsonObject build = record.value(QStringLiteral("build")).toObject();
+        QJsonObject settings = build.value(QStringLiteral("settings")).toObject();
+        settings.remove(QStringLiteral("import_options"));
+        build.insert(QStringLiteral("settings"), settings);
+        record.insert(QStringLiteral("build"), build);
+        resources.insert(identity, record);
+    }
+    // Each pass settles one more dependency level; SceneCook admits a closure at most eight deep.
+    constexpr int KEY_PASSES = 10;
+    for (int pass = 0; pass < KEY_PASSES; ++pass)
+    {
+        for (const QString& identity : resources.keys())
+        {
+            QJsonObject record = resources.value(identity).toObject();
+            QJsonObject dependencyKeys;
+            for (const QJsonValue child : record.value(QStringLiteral("dependencies")).toArray())
+            {
+                dependencyKeys.insert(child.toString(),
+                                      resources.value(child.toString()).toObject().value(QStringLiteral("key")));
+            }
+            record.insert(QStringLiteral("dependency_keys"), dependencyKeys);
+            const QJsonObject key{
+                {QStringLiteral("schema"), 1},
+                {QStringLiteral("kind"), record.value(QStringLiteral("kind"))},
+                {QStringLiteral("content"), record.value(QStringLiteral("sha256"))},
+                {QStringLiteral("dependencies"), record.value(QStringLiteral("dependencies"))},
+                {QStringLiteral("dependency_keys"), dependencyKeys},
+                {QStringLiteral("build"), record.value(QStringLiteral("build"))},
+            };
+            record.insert(
+                QStringLiteral("key"),
+                QString::fromLatin1(QCryptographicHash::hash(WriteCanonical(key), QCryptographicHash::Sha256).toHex()));
+            resources.insert(identity, record);
+        }
+    }
+    catalog.insert(QStringLiteral("resources"), resources);
+    QFile file(path);
+    REQUIRE(file.open(QIODevice::WriteOnly | QIODevice::Truncate) == true);
+    const QByteArray bytes = WriteCanonical(catalog);
+    REQUIRE(file.write(bytes) == bytes.size());
+}
+
+/// Trigger the World menu's Reimport scene entry for the only import, as the author would.
+[[nodiscard]] bool TriggerOnlyReimport(WorldWorkspace& inoutWorkspace)
+{
+    QMenu* menuOrNull = inoutWorkspace.findChild<QMenu*>(QStringLiteral("worldReimportSceneMenu"));
+    if (menuOrNull == nullptr)
+    {
+        return false;
+    }
+    Q_EMIT menuOrNull->aboutToShow();
+    const QList<QAction*> actions = menuOrNull->actions();
+    if (actions.size() != 1)
+    {
+        return false;
+    }
+    actions.front()->trigger();
+    return true;
+}
+} // namespace
+
+TEST_CASE("World Reimport starts from stored import options, repairs a missing file and keeps the accepted import",
+          "[editor][import][environment][reimport]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString root = QFileInfo(directory.path()).canonicalFilePath();
+    const QString source = QDir(root).filePath(QStringLiteral("external"));
+    WriteGeneralScene(source, QStringLiteral("room.pbrt"));
+    const QString entry = QDir(source).filePath(QStringLiteral("room.pbrt"));
+    QByteArray bytes = ReadBytes(entry);
+    // The environment option needs a scene without an authored one.
+    bytes.replace("LightSource \"infinite\" \"rgb L\" [ .2 .2 .2 ]\n", "");
+    QFile scene(entry);
+    REQUIRE(scene.open(QIODevice::WriteOnly | QIODevice::Truncate) == true);
+    REQUIRE(scene.write(bytes) == bytes.size());
+    scene.close();
+    const QString sky = QDir(source).filePath(QStringLiteral("sky.pfm"));
+    WriteEnvironment(sky, {{2, 3, 4}});
+    const QString catalog = QDir(root).filePath(QStringLiteral("assets/catalog.json"));
+    const QString worldPath = QDir(root).filePath(QStringLiteral("main.world.json"));
+
+    WorldWorkspace workspace(MakeSceneTools(), nullptr);
+    workspace.SetProject(root, 1);
+    REQUIRE(workspace.Create(worldPath) == true);
+    // Reimport is a World menu and preview panel workflow: nothing below needs the inspector.
+    QWidget* propertiesOrNull = workspace.findChild<QWidget*>(QStringLiteral("worldProperties"));
+    REQUIRE(propertiesOrNull != nullptr);
+    propertiesOrNull->hide();
+    QPlainTextEdit* preview = workspace.findChild<QPlainTextEdit*>(QStringLiteral("worldImportPreview"));
+    QPlainTextEdit* report = workspace.findChild<QPlainTextEdit*>(QStringLiteral("worldImportReport"));
+    QPushButton* confirm = workspace.findChild<QPushButton*>(QStringLiteral("worldImportConfirm"));
+    QPushButton* discard = workspace.findChild<QPushButton*>(QStringLiteral("worldImportDiscard"));
+    QPushButton* sourceLighting = workspace.findChild<QPushButton*>(QStringLiteral("worldImportSourceLighting"));
+    QPushButton* chooseEnvironment = workspace.findChild<QPushButton*>(QStringLiteral("worldImportEnvironment"));
+    QPushButton* cancel = workspace.findChild<QPushButton*>(QStringLiteral("worldCancelScene"));
+    REQUIRE(preview != nullptr);
+    REQUIRE(report != nullptr);
+    REQUIRE(confirm != nullptr);
+    REQUIRE(discard != nullptr);
+    REQUIRE(sourceLighting != nullptr);
+    REQUIRE(chooseEnvironment != nullptr);
+    REQUIRE(cancel != nullptr);
+    const auto waitForImport = [&workspace, cancel]() {
+        return WaitUntil([&workspace, cancel]() { return cancel->isHidden() == true && workspace.CanSave() == true; });
+    };
+
+    REQUIRE(workspace.PreviewImportScene(entry, sky) == true);
+    REQUIRE(WaitUntil([preview]() { return preview->isHidden() == false; }) == true);
+    CHECK(preview->toPlainText().contains(QStringLiteral("Import options: lighting environment sky.pfm")) == true);
+    REQUIRE(workspace.ConfirmImportPreview() == true);
+    REQUIRE(waitForImport() == true);
+    // Inspection: the World's import report names the stored options of the import.
+    CHECK(report->toPlainText().contains(QStringLiteral("Import options: lighting environment sky.pfm")) == true);
+    const QByteArray accepted = ReadBytes(catalog);
+    REQUIRE(accepted.isEmpty() == false);
+
+    // Reimport prefills the stored environment; the preview names it before anything is written.
+    REQUIRE(TriggerOnlyReimport(workspace) == true);
+    REQUIRE(WaitUntil([preview]() { return preview->isHidden() == false; }) == true);
+    CHECK(preview->toPlainText().contains(QStringLiteral("Reimport of room.pbrt, starting from the import options "
+                                                         "stored with it")) == true);
+    CHECK(preview->toPlainText().contains(QStringLiteral("Import options: lighting environment sky.pfm")) == true);
+    // A changed option previews, and Discard keeps the accepted import and its stored options.
+    sourceLighting->click();
+    REQUIRE(WaitUntil([preview]() {
+                return preview->isHidden() == false &&
+                       preview->toPlainText().contains(QStringLiteral("Import options: source lighting")) == true;
+            }) == true);
+    discard->click();
+    CHECK(preview->isHidden() == true);
+    CHECK(ReadBytes(catalog) == accepted);
+    CHECK(report->toPlainText().contains(QStringLiteral("Import options: lighting environment sky.pfm")) == true);
+
+    // A stored image that no longer exists blocks the preview, names the file and offers both repairs.
+    REQUIRE(QFile::rename(sky, QDir(source).filePath(QStringLiteral("sky-moved.pfm"))) == true);
+    REQUIRE(TriggerOnlyReimport(workspace) == true);
+    CHECK(preview->isHidden() == false);
+    CHECK(preview->toPlainText().contains(QStringLiteral("The stored lighting environment sky.pfm no longer exists")) ==
+          true);
+    CHECK(confirm->isHidden() == true);
+    CHECK(chooseEnvironment->isHidden() == false);
+    CHECK(sourceLighting->isHidden() == false);
+    CHECK(workspace.ConfirmImportPreview() == false);
+    discard->click();
+    CHECK(ReadBytes(catalog) == accepted);
+    // Use source lighting repairs it: the preview runs without the image and the commit stores the new choice.
+    REQUIRE(TriggerOnlyReimport(workspace) == true);
+    sourceLighting->click();
+    REQUIRE(WaitUntil([preview, confirm]() { return preview->isHidden() == false && confirm->isHidden() == false; }) ==
+            true);
+    CHECK(preview->toPlainText().contains(QStringLiteral("Import options: source lighting")) == true);
+    REQUIRE(workspace.ConfirmImportPreview() == true);
+    REQUIRE(waitForImport() == true);
+    CHECK(ReadBytes(catalog) != accepted);
+    CHECK(report->toPlainText().contains(QStringLiteral("Import options: source lighting")) == true);
+    REQUIRE(workspace.Save() == true);
+    REQUIRE(WaitUntil([&workspace]() { return workspace.Dirty() == false && workspace.CanSave() == true; }) == true);
+
+    // A project made before stored options reopens unchanged and reimports with the defaults and a notice.
+    StripRecordedImportOptions(root);
+    WorldWorkspace reopened(MakeSceneTools(), nullptr);
+    reopened.SetProject(root, 2);
+    REQUIRE(reopened.Open(worldPath) == true);
+    QPlainTextEdit* legacyReport = reopened.findChild<QPlainTextEdit*>(QStringLiteral("worldImportReport"));
+    QPlainTextEdit* legacyPreview = reopened.findChild<QPlainTextEdit*>(QStringLiteral("worldImportPreview"));
+    REQUIRE(legacyReport != nullptr);
+    REQUIRE(legacyPreview != nullptr);
+    REQUIRE(WaitUntil([legacyReport]() {
+                return legacyReport->toPlainText().contains(QStringLiteral("Import options: not recorded")) == true;
+            }) == true);
+    REQUIRE(TriggerOnlyReimport(reopened) == true);
+    REQUIRE(WaitUntil([legacyPreview]() { return legacyPreview->isHidden() == false; }) == true);
+    CHECK(legacyPreview->toPlainText().contains(
+              QStringLiteral("It was imported before Ludus stored import options, so this preview uses the default "
+                             "options")) == true);
+    CHECK(legacyPreview->toPlainText().contains(QStringLiteral("Import options: source lighting")) == true);
 }
 
 TEST_CASE("World shows the import preview, imports on confirmation and shows the stored report",

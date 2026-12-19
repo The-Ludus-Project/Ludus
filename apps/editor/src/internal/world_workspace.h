@@ -115,6 +115,13 @@ public:
     [[nodiscard]] bool PreviewImportScene(const QString& source, const QString& environmentFile = {});
     /// Import the source shown in the preview panel.
     [[nodiscard]] bool ConfirmImportPreview();
+    /// Preview import `importId` (a `scene/<uuid>` from the World's import report) again from its recorded source,
+    /// starting from the import options stored with it. The preview panel shows those options and accepts changes
+    /// before ConfirmImportPreview commits them. An import that predates stored options previews with the defaults
+    /// and says so. When the stored environment image no longer exists, no preview starts: the panel names the file
+    /// and offers Choose environment… and Use source lighting. Discard preview keeps the accepted import.
+    /// @return true when the preview started.
+    [[nodiscard]] bool ReimportScene(const QString& importId);
     [[nodiscard]] QString Path() const
     {
         return Path_;
@@ -720,6 +727,14 @@ private:
     QPushButton* ConfirmImport_ = nullptr;
     QPushButton* DiscardImport_ = nullptr;
     QString PreviewedSource_;
+    /// Import id the preview panel reimports; empty for a new import.
+    QString mReimportId;
+    /// Fill the World menu's Reimport scene submenu with one action per import of the World's scene.
+    void populateReimportMenu(QMenu& inoutMenu);
+    /// The preview panel's first line during a reimport: which import, and where its options came from.
+    [[nodiscard]] QString describeReimportNotice() const;
+    /// Block a reimport whose stored environment is missing: name the file and offer the two repairs.
+    void showMissingImportOption(const QString& importId, const QString& source, const QString& environment);
     /// Stored import reports of the World's scene.
     QPlainTextEdit* ImportReport_ = nullptr;
     QToolButton* mImportReportToggleOrNull = nullptr;

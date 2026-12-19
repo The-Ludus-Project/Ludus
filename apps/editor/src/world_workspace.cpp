@@ -66,6 +66,7 @@
 #include <string_view>
 
 #include <QAbstractButton>
+#include <QAction>
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QColorSpace>
@@ -90,6 +91,8 @@
 #include <QItemSelectionModel>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonValue>
 #include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
@@ -1066,6 +1069,18 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
             }
         }
     });
+    // Reimport lists the World's imports when the menu opens, so it always reflects the accepted scene.
+    QMenu* reimportMenu = new QMenu(QStringLiteral("Reimport scene"), worldMenu);
+    reimportMenu->setObjectName(QStringLiteral("worldReimportSceneMenu"));
+    reimportMenu->setToolTipsVisible(true);
+    QAction* reimportAction = worldMenu->addMenu(reimportMenu);
+    reimportAction->setObjectName(QStringLiteral("worldReimportSceneAction"));
+    reimportAction->setToolTip(QStringLiteral("Preview an imported scene again from its source, starting from the "
+                                              "import options stored with it."));
+    connect(worldMenu, &QMenu::aboutToShow, this, [this, reimportAction]() {
+        reimportAction->setEnabled(Import_->isEnabled() == true && Scene_->ImportSources().isEmpty() == false);
+    });
+    connect(reimportMenu, &QMenu::aboutToShow, this, [this, reimportMenu]() { populateReimportMenu(*reimportMenu); });
     CancelScene_ = compact(new QPushButton(QStringLiteral("Cancel scene operation"), this));
     CancelScene_->setObjectName(QStringLiteral("worldCancelScene"));
     // It shows for the length of every scene operation. Keeping its room in the row's height means a row that wraps
@@ -1084,7 +1099,10 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     // Either way the scene is then cooked in process.
     QMenu* importChoices = new QMenu(Import_);
     const auto importBrowserScene = [this](bool isFolder) {
-        OpenBrowserSceneImport(this, isFolder, [this](const QString& source) { (void)PreviewImportScene(source); });
+        OpenBrowserSceneImport(this, isFolder, [this](const QString& source) {
+            mReimportId.clear();
+            (void)PreviewImportScene(source);
+        });
     };
     connect(importChoices->addAction(QStringLiteral("Scene folder…")),
             &QAction::triggered,
@@ -1107,6 +1125,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
                                                         "(*.obj);;Ludus scene (*.luscene.json)"));
         if (source.isEmpty() == false)
         {
+            mReimportId.clear();
             (void)PreviewImportScene(source);
         }
     });
@@ -1218,6 +1237,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     connect(ConfirmImport_, &QPushButton::clicked, this, [this]() { (void)ConfirmImportPreview(); });
     connect(DiscardImport_, &QPushButton::clicked, this, [this]() {
         PreviewedSource_.clear();
+        mReimportId.clear();
         ShowImportPreview(false);
         Changed(QStringLiteral("Import preview discarded; nothing was written."));
     });
@@ -2393,12 +2413,14 @@ bool WorldWorkspace::ConfirmImportPreview()
         return false;
     }
     PreviewedSource_.clear();
+    mReimportId.clear();
     ShowImportPreview(false);
     return StartSceneImport(source, true);
 }
 void WorldWorkspace::ClearImportState()
 {
     PreviewedSource_.clear();
+    mReimportId.clear();
     Scene_->ClearImportState();
     ShowImportPreview(false);
     ImportReport_->clear();
@@ -2414,7 +2436,9 @@ void WorldWorkspace::ShowImportPreview(bool isAccepted)
         PreviewedSource_.clear();
         Changed(Scene_->StatusText());
     }
-    ImportPreview_->setPlainText(isShown == true ? DescribeImportPreview(Scene_->ImportPreview()) : QString());
+    const QString notice = isShown == true ? describeReimportNotice() : QString();
+    const QString plan = isShown == true ? DescribeImportPreview(Scene_->ImportPreview()) : QString();
+    ImportPreview_->setPlainText(notice.isEmpty() == true ? plan : notice + QStringLiteral("\n") + plan);
     ImportPreview_->setVisible(isShown);
     ConfirmImport_->setVisible(isShown);
     mChooseImportEnvironmentOrNull->setVisible(isShown);
@@ -2422,13 +2446,120 @@ void WorldWorkspace::ShowImportPreview(bool isAccepted)
     DiscardImport_->setVisible(isShown);
     if (isShown == true)
     {
-        Changed(QStringLiteral("Import plan ready. Choose Import previewed scene to add it to this World."));
+        Changed(notice.isEmpty() == false
+                    ? notice
+                    : QStringLiteral("Import plan ready. Choose Import previewed scene to add it to this World."));
+    }
+}
+bool WorldWorkspace::ReimportScene(const QString& importId)
+{
+    const QJsonObject source = Scene_->ImportSources().value(importId).toObject();
+    QString origin = source.value(QStringLiteral("source_origin")).toString();
+    if (origin.isEmpty() == true)
+    {
+        Changed(QStringLiteral("This World has no import %1 with a recorded source. Use Import scene… to choose the "
+                               "scene again.")
+                    .arg(importId));
+        return false;
+    }
+    // A pbrt-v4 scene-v4.pbrt that fell back to best effort records its directory as the origin; reimport the entry
+    // so the same fallback applies. Reference-profile directories keep their directory import.
+    const QString importer = source.value(QStringLiteral("importer")).toString();
+    if (QFileInfo(origin).isDir() == true && importer.contains(QStringLiteral("best-effort")) == true)
+    {
+        origin = QDir(origin).filePath(QStringLiteral("scene-v4.pbrt"));
+    }
+    if (QFileInfo::exists(origin) == false)
+    {
+        Changed(QStringLiteral("The source %1 of this import no longer exists. Restore it, or use Import scene… to "
+                               "choose another source; the accepted import is unchanged.")
+                    .arg(origin));
+        return false;
+    }
+    QString environment;
+    const QJsonValue options = source.value(QStringLiteral("import_options"));
+    const QString storedEnvironment = options.toObject().value(QStringLiteral("environment_file")).toString();
+    if (storedEnvironment.isEmpty() == false)
+    {
+        environment = QDir(SplitImportSource(origin).Directory).filePath(storedEnvironment);
+        if (QFileInfo::exists(environment) == false)
+        {
+            showMissingImportOption(importId, origin, storedEnvironment);
+            return false;
+        }
+    }
+    if (PreviewImportScene(origin, environment) == false)
+    {
+        return false;
+    }
+    mReimportId = importId;
+    return true;
+}
+void WorldWorkspace::showMissingImportOption(const QString& importId, const QString& source, const QString& environment)
+{
+    if (Document_.Loaded() == false || Pending_ == true || isSceneWorkerActive() == true ||
+        Scene_->SetImportEnvironmentFile({}) == false)
+    {
+        Changed(QStringLiteral("Finish the current edit or scene operation, then choose Reimport scene again."));
+        return;
+    }
+    const QString message =
+        QStringLiteral("The stored lighting environment %1 no longer exists in %2. Choose environment… to pick "
+                       "another image, or Use source lighting to reimport without one. The accepted import is "
+                       "unchanged.")
+            .arg(environment, QDir::toNativeSeparators(SplitImportSource(source).Directory));
+    mReimportId = importId;
+    PreviewedSource_ = source;
+    ImportPreview_->setPlainText(message);
+    ImportPreview_->setVisible(true);
+    ConfirmImport_->setVisible(false);
+    mChooseImportEnvironmentOrNull->setVisible(true);
+    mClearImportEnvironmentOrNull->setVisible(true);
+    DiscardImport_->setVisible(true);
+    Changed(message);
+}
+QString WorldWorkspace::describeReimportNotice() const
+{
+    if (mReimportId.isEmpty() == true)
+    {
+        return {};
+    }
+    const QJsonObject source = Scene_->ImportSources().value(mReimportId).toObject();
+    const QString name = QFileInfo(source.value(QStringLiteral("source_origin")).toString()).fileName();
+    if (source.value(QStringLiteral("import_options")).isObject() == false)
+    {
+        return QStringLiteral("Reimport of %1. It was imported before Ludus stored import options, so this preview "
+                              "uses the default options (source lighting). Choose environment… selects a lighting "
+                              "image.")
+            .arg(name);
+    }
+    return QStringLiteral("Reimport of %1, starting from the import options stored with it. Change them before "
+                          "importing; Discard preview keeps the accepted import.")
+        .arg(name);
+}
+void WorldWorkspace::populateReimportMenu(QMenu& inoutMenu)
+{
+    inoutMenu.clear();
+    const QJsonObject sources = Scene_->ImportSources();
+    QStringList identities = sources.keys();
+    identities.sort();
+    for (const QString& identity : identities)
+    {
+        const QJsonObject source = sources.value(identity).toObject();
+        const QString origin = source.value(QStringLiteral("source_origin")).toString();
+        QAction* action = inoutMenu.addAction(QFileInfo(origin).fileName());
+        action->setData(identity);
+        action->setToolTip(
+            QStringLiteral("%1\n%2").arg(QDir::toNativeSeparators(origin),
+                                         DescribeImportOptions(source.value(QStringLiteral("import_options")))));
+        connect(action, &QAction::triggered, this, [this, identity]() { (void)ReimportScene(identity); });
     }
 }
 void WorldWorkspace::ShowImportReports()
 {
-    const QJsonObject reports = Scene_->ImportReports();
-    const QString text = DescribeImportReports(QJsonObject{{QStringLiteral("import_reports"), reports}});
+    const QString text =
+        DescribeImportReports(QJsonObject{{QStringLiteral("import_reports"), Scene_->ImportReports()},
+                                          {QStringLiteral("import_sources"), Scene_->ImportSources()}});
     ImportReport_->setPlainText(text);
     mImportReportToggleOrNull->setVisible(text.isEmpty() == false);
     ImportReport_->setVisible(text.isEmpty() == false && mImportReportToggleOrNull->isChecked() == true);

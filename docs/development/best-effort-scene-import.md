@@ -731,7 +731,8 @@ directional light; **Add World Preset → Sun** adds the same one (see [Lighting
 In the World's import preview, choose **Choose environment…**, then select the
 bundled HDR inside the scene source folder. Review the updated preview and choose
 **Import previewed scene**. **Use source lighting** removes the selection and
-rebuilds the preview. Make the same explicit selection when reimporting. When composing several scene imports, select the environment on one of them; their lighting assets add during assembly. The
+rebuilds the preview. The import stores the choice, and a later reimport starts from it (see
+[Reimport with stored options](#reimport-with-stored-options)). When composing several scene imports, select the environment on one of them; their lighting assets add during assembly. The
 chosen environment is stored in the cooked lighting asset, so reopening the World
 and assembling it at runtime use that lighting without needing the original file.
 
@@ -761,6 +762,78 @@ transport; interior lighting can leak through walls. It does not reproduce the
 scene's offline reference renders. CPU and GPU reference paths use the same
 retained lighting with their existing transport and visibility rules. Environment
 storage shares the declared import byte budget with geometry and material maps.
+
+## Reimport with stored options
+
+Each scene import stores the options it was cooked with, and a reimport starts
+from them. For example, Intel Sponza's glTF references no environment. After
+you import it once with its bundled `kloppenheim_05_4k.hdr`, every reimport
+uses that image again until you choose otherwise.
+
+**Where the options live.** The project catalog (`assets/catalog.json`) keeps a
+build record for every artifact of an import. Its `settings.import_options`
+object holds the canonical options: `{"environment_file": "<name>"}` for a
+chosen environment and `{}` for source lighting. The name is relative to the
+scene source folder. The build record feeds every artifact key of the import
+(see [project scene import](../architecture/resource-management.md#initial-stage-5-storage-and-renderer-profile)),
+so a reimport with the same sources and options reproduces the same keys, and a
+changed option publishes new revisions. Imports through the frozen
+`pbrt-reference-v1` profile take no options and record none, so their keys keep
+matching the recorded goldens.
+
+**In the Editor**, open the **World** menu and choose **Reimport scene**, then
+the import. The submenu lists each import of the World by its source file; its
+tooltip shows the source path and stored options. The import preview opens with
+the stored options applied. Its first line says it is a reimport, and **Import
+options** names the lighting environment or source lighting. Change the options
+with **Choose environment…** or **Use source lighting**, then choose **Import
+previewed scene** to commit them. **Discard preview** leaves the accepted import,
+its stored options and the catalog unchanged. The **Import report** lists each
+import with its source and stored options.
+
+If the stored environment image no longer exists, the preview does not start.
+The panel names the file and its folder and offers **Choose environment…** or
+**Use source lighting**. Either one starts a new preview with that choice. If the
+scene source itself is gone, World says so; restore it or use **Import scene…**.
+
+**On the command line**, `--entry` names the scene file inside SOURCE:
+
+```sh
+# First import: choose the environment.
+ludus-cook scene import PROJECT scenes/main.lulevel path/to/sponza \
+    --entry NewSponza_Main_glTF_003.gltf --environment textures/kloppenheim_05_4k.hdr
+# Reimport: reuses the stored environment.
+ludus-cook scene import PROJECT scenes/main.lulevel path/to/sponza --entry NewSponza_Main_glTF_003.gltf
+# Reimport without an environment.
+ludus-cook scene import PROJECT scenes/main.lulevel path/to/sponza \
+    --entry NewSponza_Main_glTF_003.gltf --source-lighting
+```
+
+Without `--environment` or `--source-lighting`, the command starts from the
+stored options. A stored image that no longer exists fails with
+`UnsupportedScene`. The message names the file and both flags. Without
+`--entry`, SOURCE is a reference directory, as before. Native callers read the
+same record with `ReadStoredImportOptions` in
+`ludus/content/scene_cook/scene_assets.h`. Editor responses carry it as
+`import_sources`, and the import preview response returns the options it would
+record as `import_options`.
+
+**Projects imported before stored options.** These catalogs have no
+`settings.import_options`. They open and assemble unchanged. Ludus does not
+migrate them on open or save. Their **Import report** shows **Import options: not
+recorded**. **Reimport scene** previews them with the default options (source
+lighting) and says so in the preview and status line. The command line prints a
+note and uses the same defaults. Choose the environment again on that first
+reimport. The commit then stores the options and publishes new artifact keys.
+
+Juan Linietsky's [*Godot 3.0 released*](https://godotengine.org/article/godot-3-0-released/)
+(29 January 2018, section "New asset workflow") describes import settings that
+persist after the first import, can be edited later and drive reimport. Ludus
+adopts the persistent, editable settings. Unlike Godot, Ludus does not reimport
+changed files automatically: a revision changes only on an explicit import or
+reimport (see [resource management](../architecture/resource-management.md#project-scene-import-and-saved-level-workflow)).
+Content browser asset lifecycle work is tracked in
+[#1270](https://github.com/The-Ludus-Project/Ludus/issues/1270).
 
 ## Budget planner
 
