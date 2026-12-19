@@ -9,12 +9,28 @@
 // Independently evaluate the released decoder against graph-resident trained
 // anchors. This per-query path fits the ordinary scene-compute callback ABI;
 // the SDK's cooperative decoder recipe is available for batched query workloads.
+//
+// One invocation evaluates the whole six-block query, and a scene callback may run
+// in divergent control flow, so the query cannot be split across a workgroup with
+// barriers. GPUs that preempt compute only between dispatches (Gen9 Intel, #2773)
+// reset the context when that invocation outlives the kernel's preemption timeout.
+// Bound its memory latency rather than its arithmetic: read the weight base once,
+// keep activations in four-channel words, and issue the weight loads of four input
+// words for four output channels before accumulating them. Every output channel
+// keeps the trained model's bias-first, input-ordered sum.
 static const uint LIGHT_QUERY_DIMENSION = LUDUS_LIGHT_TRANSFORMER_DIMENSION;
 static const uint LIGHT_QUERY_NEIGHBORS = LUDUS_LIGHT_TRANSFORMER_NEIGHBORS;
 static const uint LIGHT_QUERY_HIDDEN = LUDUS_LIGHT_TRANSFORMER_ATTENTION_CHANNELS;
 static const uint LIGHT_QUERY_WIDE = LUDUS_LIGHT_TRANSFORMER_FEED_FORWARD_CHANNELS;
 static const uint LIGHT_QUERY_WORD_CHANNELS = LUDUS_LIGHT_TRANSFORMER_WORD_CHANNELS;
 static const uint LIGHT_QUERY_POSITION_CHANNELS = LUDUS_LIGHT_TRANSFORMER_POSITION_CHANNELS;
+static const uint LIGHT_QUERY_INPUT_CHANNELS = LUDUS_LIGHT_TRANSFORMER_QUERY_CHANNELS;
+static const uint LIGHT_QUERY_OUTPUT_CHANNELS = LUDUS_LIGHT_TRANSFORMER_OUTPUT_CHANNELS;
+static const int LIGHT_QUERY_DIMENSION_WORDS = LIGHT_QUERY_DIMENSION / LIGHT_QUERY_WORD_CHANNELS;
+static const int LIGHT_QUERY_HIDDEN_WORDS = LIGHT_QUERY_HIDDEN / LIGHT_QUERY_WORD_CHANNELS;
+static const int LIGHT_QUERY_WIDE_WORDS = LIGHT_QUERY_WIDE / LIGHT_QUERY_WORD_CHANNELS;
+// Input words per accumulation step; every layer input width is a multiple of it.
+static const int LIGHT_QUERY_INPUT_STEP = 4;
 static const float LIGHT_QUERY_LOWEST = -3.402823466e38;
 uint4 ReadPointSearchNodeWord(uint index)
 {
@@ -22,43 +38,120 @@ uint4 ReadPointSearchNodeWord(uint index)
 }
 #    include "point_search.slang"
 
-float ReadLightQueryWeight(uint index)
+float4 ReadLightQueryWord(uint word)
 {
-    uint first = LudusPrivateGraphBuffer0[0].w + LudusPrivateGraphBuffer0[0].y * LUDUS_LIGHT_ENCODER_ANCHOR_WORDS;
-    return asfloat(
-        LudusPrivateGraphBuffer0[first + index / LIGHT_QUERY_WORD_CHANNELS])[index % LIGHT_QUERY_WORD_CHANNELS];
+    return asfloat(LudusPrivateGraphBuffer0[word]);
 }
-float ReadLightQueryAnchor(uint anchor, uint channel)
+// weightsWord is the packet word of decoder weight zero; index counts binary32 weights.
+float ReadLightQueryWeight(uint weightsWord, uint index)
 {
-    uint first = LudusPrivateGraphBuffer0[0].w + anchor * LUDUS_LIGHT_ENCODER_ANCHOR_WORDS + 1;
-    return asfloat(
-        LudusPrivateGraphBuffer0[first + channel / LIGHT_QUERY_WORD_CHANNELS])[channel % LIGHT_QUERY_WORD_CHANNELS];
+    return ReadLightQueryWord(weightsWord + index / LIGHT_QUERY_WORD_CHANNELS)[index % LIGHT_QUERY_WORD_CHANNELS];
 }
-float ComputeLightQueryRow(uint offset, uint channel, uint inputs, in float values[LIGHT_QUERY_DIMENSION], bool hasBias)
+// Four consecutive channels; index is a weight index that is a multiple of four.
+float4 ReadLightQueryWeights(uint weightsWord, uint index)
 {
-    float value = hasBias == true ? ReadLightQueryWeight(offset + inputs * LIGHT_QUERY_DIMENSION + channel) : 0;
-    for (uint input = 0; input < inputs; ++input)
-        value += ReadLightQueryWeight(offset + channel * inputs + input) * values[input];
+    return ReadLightQueryWord(weightsWord + index / LIGHT_QUERY_WORD_CHANNELS);
+}
+float AccumulateLightQuery(float value, in float4 weights, in float4 values)
+{
+    value += weights.x * values.x;
+    value += weights.y * values.y;
+    value += weights.z * values.z;
+    value += weights.w * values.w;
     return value;
 }
-void NormalizeLightQuery(in float values[LIGHT_QUERY_DIMENSION],
+// One output channel of a row-major layer whose row starts at rowWord and spans InputWords words.
+float ComputeLightQueryRow<let InputWords : int>(uint rowWord, in float4 values[InputWords], float value)
+{
+    [loop] for (int input = 0; input < InputWords; ++input) value =
+        AccumulateLightQuery(value, ReadLightQueryWord(rowWord + uint(input)), values[input]);
+    return value;
+}
+// One input word of four consecutive rows, one row per output channel, of a row-major layer.
+struct LightQueryRowWords
+{
+    float4 X;
+    float4 Y;
+    float4 Z;
+    float4 W;
+};
+LightQueryRowWords ReadLightQueryRowWords(uint word, uint rowWords)
+{
+    LightQueryRowWords rows;
+    uint secondRow = word + rowWords;
+    uint thirdRow = secondRow + rowWords;
+    rows.X = ReadLightQueryWord(word);
+    rows.Y = ReadLightQueryWord(secondRow);
+    rows.Z = ReadLightQueryWord(thirdRow);
+    rows.W = ReadLightQueryWord(thirdRow + rowWords);
+    return rows;
+}
+float4 AccumulateLightQueryRows(float4 value, in LightQueryRowWords rows, in float4 values)
+{
+    value.x = AccumulateLightQuery(value.x, rows.X, values);
+    value.y = AccumulateLightQuery(value.y, rows.Y, values);
+    value.z = AccumulateLightQuery(value.z, rows.Z, values);
+    value.w = AccumulateLightQuery(value.w, rows.W, values);
+    return value;
+}
+// Four consecutive output channels of a row-major layer; rowWord addresses the first row and InputWords is a
+// multiple of LIGHT_QUERY_INPUT_STEP. Each step issues the sixteen weight loads of four input words before it
+// accumulates them in input order, so one invocation keeps that many loads in flight.
+float4 ComputeLightQueryRows<let InputWords : int>(uint rowWord, in float4 values[InputWords], float4 value)
+{
+    uint rowWords = uint(InputWords);
+    [loop] for (int input = 0; input < InputWords; input += LIGHT_QUERY_INPUT_STEP)
+    {
+        int second = input + 1;
+        int third = second + 1;
+        int fourth = third + 1;
+        LightQueryRowWords firstRows = ReadLightQueryRowWords(rowWord + uint(input), rowWords);
+        LightQueryRowWords secondRows = ReadLightQueryRowWords(rowWord + uint(second), rowWords);
+        LightQueryRowWords thirdRows = ReadLightQueryRowWords(rowWord + uint(third), rowWords);
+        LightQueryRowWords fourthRows = ReadLightQueryRowWords(rowWord + uint(fourth), rowWords);
+        value = AccumulateLightQueryRows(value, firstRows, values[input]);
+        value = AccumulateLightQueryRows(value, secondRows, values[second]);
+        value = AccumulateLightQueryRows(value, thirdRows, values[third]);
+        value = AccumulateLightQueryRows(value, fourthRows, values[fourth]);
+    }
+    return value;
+}
+// The first word of the four rows that produce output word outputWord of a layer at weight index layer.
+uint GetLightQueryRowWord(uint weightsWord, uint layer, uint outputWord, uint inputWords)
+{
+    return weightsWord + layer / LIGHT_QUERY_WORD_CHANNELS + outputWord * LIGHT_QUERY_WORD_CHANNELS * inputWords;
+}
+void NormalizeLightQuery(in float4 values[LIGHT_QUERY_DIMENSION_WORDS],
+                         uint weightsWord,
                          uint offset,
-                         out float outValues[LIGHT_QUERY_DIMENSION])
+                         out float4 outValues[LIGHT_QUERY_DIMENSION_WORDS])
 {
     float mean = 0;
-    for (uint channel = 0; channel < LIGHT_QUERY_DIMENSION; ++channel)
-        mean += values[channel];
+    for (int word = 0; word < LIGHT_QUERY_DIMENSION_WORDS; ++word)
+    {
+        mean += values[word].x;
+        mean += values[word].y;
+        mean += values[word].z;
+        mean += values[word].w;
+    }
     mean /= LIGHT_QUERY_DIMENSION;
     float variance = 0;
-    for (uint channel = 0; channel < LIGHT_QUERY_DIMENSION; ++channel)
+    for (int word = 0; word < LIGHT_QUERY_DIMENSION_WORDS; ++word)
     {
-        float difference = values[channel] - mean;
-        variance += difference * difference;
+        float4 difference = values[word] - mean;
+        variance += difference.x * difference.x;
+        variance += difference.y * difference.y;
+        variance += difference.z * difference.z;
+        variance += difference.w * difference.w;
     }
     float inverseDeviation = rsqrt(variance / LIGHT_QUERY_DIMENSION + LUDUS_LIGHT_TRANSFORMER_QUERY_NORM_EPSILON);
-    for (uint channel = 0; channel < LIGHT_QUERY_DIMENSION; ++channel)
-        outValues[channel] = (values[channel] - mean) * inverseDeviation * ReadLightQueryWeight(offset + channel) +
-                             ReadLightQueryWeight(offset + LIGHT_QUERY_DIMENSION + channel);
+    for (int word = 0; word < LIGHT_QUERY_DIMENSION_WORDS; ++word)
+    {
+        uint channel = uint(word) * LIGHT_QUERY_WORD_CHANNELS;
+        outValues[word] =
+            (values[word] - mean) * inverseDeviation * ReadLightQueryWeights(weightsWord, offset + channel) +
+            ReadLightQueryWeights(weightsWord, offset + LIGHT_QUERY_DIMENSION + channel);
+    }
 }
 bool TryEvaluateLightQuery(float3 positionModel, float3 normalModel, float3 albedo, out float3 outPrediction)
 {
@@ -67,41 +160,60 @@ bool TryEvaluateLightQuery(float3 positionModel, float3 normalModel, float3 albe
     uint stride;
     LudusPrivateGraphBuffer0.GetDimensions(words, stride);
     uint4 metadata = LudusPrivateGraphBuffer0[0];
-    uint weightsBegin = metadata.w + metadata.y * LUDUS_LIGHT_ENCODER_ANCHOR_WORDS;
+    uint weightsWord = metadata.w + metadata.y * LUDUS_LIGHT_ENCODER_ANCHOR_WORDS;
     uint weightWords =
         (LUDUS_LIGHT_TRANSFORMER_WEIGHT_COUNT + LIGHT_QUERY_WORD_CHANNELS - 1) / LIGHT_QUERY_WORD_CHANNELS;
     if (metadata.x != LUDUS_LIGHT_ENCODER_PACKET_MAGIC || metadata.y < LIGHT_QUERY_NEIGHBORS ||
-        metadata.y > LUDUS_LIGHT_ENCODER_MAX_POINTS / LUDUS_LIGHT_ENCODER_ANCHOR_DIVISOR || weightsBegin > words ||
-        weightWords > words - weightsBegin)
+        metadata.y > LUDUS_LIGHT_ENCODER_MAX_POINTS / LUDUS_LIGHT_ENCODER_ANCHOR_DIVISOR || weightsWord > words ||
+        weightWords > words - weightsWord)
         return false;
     PointNeighbor neighbors[LUDUS_MAX_POINT_NEIGHBORS];
     if (FindPointNeighbors(metadata.y, metadata.z, positionModel, LIGHT_QUERY_NEIGHBORS, neighbors) == false)
         return false;
-    float query[LIGHT_QUERY_DIMENSION];
-    float temporary[LIGHT_QUERY_DIMENSION];
-    float projectedQuery[LIGHT_QUERY_DIMENSION];
-    float key[LIGHT_QUERY_DIMENSION];
-    float position[LIGHT_QUERY_DIMENSION];
-    float aggregate[LIGHT_QUERY_DIMENSION];
-    float maximum[LIGHT_QUERY_DIMENSION];
-    float denominator[LIGHT_QUERY_DIMENSION];
-    float work[LIGHT_QUERY_WIDE];
+    float4 query[LIGHT_QUERY_DIMENSION_WORDS];
+    float4 temporary[LIGHT_QUERY_DIMENSION_WORDS];
+    float4 projectedQuery[LIGHT_QUERY_DIMENSION_WORDS];
+    float4 key[LIGHT_QUERY_DIMENSION_WORDS];
+    float4 position[LIGHT_QUERY_DIMENSION_WORDS];
+    float4 aggregate[LIGHT_QUERY_DIMENSION_WORDS];
+    float4 maximum[LIGHT_QUERY_DIMENSION_WORDS];
+    float4 denominator[LIGHT_QUERY_DIMENSION_WORDS];
+    float4 hidden[LIGHT_QUERY_HIDDEN_WORDS];
+    float4 work[LIGHT_QUERY_WIDE_WORDS];
+    float inputs[LIGHT_QUERY_INPUT_CHANNELS];
     for (uint channel = 0; channel < LIGHT_QUERY_POSITION_CHANNELS; ++channel)
     {
-        temporary[channel] = positionModel[channel];
-        temporary[LIGHT_QUERY_POSITION_CHANNELS + channel] = normalModel[channel];
-        temporary[2 * LIGHT_QUERY_POSITION_CHANNELS + channel] = albedo[channel];
+        inputs[channel] = positionModel[channel];
+        inputs[LIGHT_QUERY_POSITION_CHANNELS + channel] = normalModel[channel];
+        inputs[2 * LIGHT_QUERY_POSITION_CHANNELS + channel] = albedo[channel];
     }
+    // The nine query features do not fill whole words; this layer reads its rows channel by channel.
     uint offset = 0;
-    for (uint channel = 0; channel < LIGHT_QUERY_DIMENSION; ++channel)
-        query[channel] =
-            max(ComputeLightQueryRow(offset, channel, LUDUS_LIGHT_TRANSFORMER_QUERY_CHANNELS, temporary, true), 0);
-    offset += LUDUS_LIGHT_TRANSFORMER_AFFINE_SIZE(LUDUS_LIGHT_TRANSFORMER_QUERY_CHANNELS, LIGHT_QUERY_DIMENSION);
-    for (uint channel = 0; channel < LIGHT_QUERY_DIMENSION; ++channel)
-        temporary[channel] = max(ComputeLightQueryRow(offset, channel, LIGHT_QUERY_DIMENSION, query, true), 0);
-    for (uint channel = 0; channel < LIGHT_QUERY_DIMENSION; ++channel)
-        query[channel] = temporary[channel];
-    for (uint block = 0; block < LUDUS_LIGHT_TRANSFORMER_DEPTH; ++block)
+    [loop] for (int word = 0; word < LIGHT_QUERY_DIMENSION_WORDS; ++word)
+    {
+        float4 value = ReadLightQueryWeights(weightsWord,
+                                             offset + LIGHT_QUERY_INPUT_CHANNELS * LIGHT_QUERY_DIMENSION +
+                                                 uint(word) * LIGHT_QUERY_WORD_CHANNELS);
+        for (uint lane = 0; lane < LIGHT_QUERY_WORD_CHANNELS; ++lane)
+        {
+            uint channel = uint(word) * LIGHT_QUERY_WORD_CHANNELS + lane;
+            for (uint input = 0; input < LIGHT_QUERY_INPUT_CHANNELS; ++input)
+                value[lane] +=
+                    ReadLightQueryWeight(weightsWord, offset + channel * LIGHT_QUERY_INPUT_CHANNELS + input) *
+                    inputs[input];
+        }
+        query[word] = max(value, 0);
+    }
+    offset += LUDUS_LIGHT_TRANSFORMER_AFFINE_SIZE(LIGHT_QUERY_INPUT_CHANNELS, LIGHT_QUERY_DIMENSION);
+    [loop] for (int word = 0; word < LIGHT_QUERY_DIMENSION_WORDS; ++word) temporary[word] =
+        max(ComputeLightQueryRows(GetLightQueryRowWord(weightsWord, offset, uint(word), LIGHT_QUERY_DIMENSION_WORDS),
+                                  query,
+                                  ReadLightQueryWeights(weightsWord,
+                                                        offset + LIGHT_QUERY_DIMENSION * LIGHT_QUERY_DIMENSION +
+                                                            uint(word) * LIGHT_QUERY_WORD_CHANNELS)),
+            0);
+    [loop] for (int word = 0; word < LIGHT_QUERY_DIMENSION_WORDS; ++word) query[word] = temporary[word];
+    [loop] for (uint block = 0; block < LUDUS_LIGHT_TRANSFORMER_DEPTH; ++block)
     {
         uint attentionNorm = LUDUS_LIGHT_TRANSFORMER_PRE_QUERY_SIZE + block * LUDUS_LIGHT_TRANSFORMER_BLOCK_SIZE;
         uint feedForwardNorm = attentionNorm + 2 * LIGHT_QUERY_DIMENSION;
@@ -121,103 +233,120 @@ bool TryEvaluateLightQuery(float3 positionModel, float3 normalModel, float3 albe
             attentionOutput + LUDUS_LIGHT_TRANSFORMER_AFFINE_SIZE(LIGHT_QUERY_DIMENSION, LIGHT_QUERY_DIMENSION);
         uint feedForwardSecond =
             feedForwardFirst + LUDUS_LIGHT_TRANSFORMER_AFFINE_SIZE(LIGHT_QUERY_DIMENSION, LIGHT_QUERY_WIDE);
-        NormalizeLightQuery(query, attentionNorm, temporary);
-        for (uint channel = 0; channel < LIGHT_QUERY_DIMENSION; ++channel)
+        NormalizeLightQuery(query, weightsWord, attentionNorm, temporary);
+        [loop] for (int word = 0; word < LIGHT_QUERY_DIMENSION_WORDS; ++word)
         {
-            projectedQuery[channel] =
-                ComputeLightQueryRow(queryWeights, channel, LIGHT_QUERY_DIMENSION, temporary, false);
-            aggregate[channel] = 0;
-            maximum[channel] = LIGHT_QUERY_LOWEST;
-            denominator[channel] = 0;
+            projectedQuery[word] = ComputeLightQueryRows(
+                GetLightQueryRowWord(weightsWord, queryWeights, uint(word), LIGHT_QUERY_DIMENSION_WORDS),
+                temporary,
+                0);
+            aggregate[word] = 0;
+            maximum[word] = LIGHT_QUERY_LOWEST;
+            denominator[word] = 0;
         }
-        for (uint neighbor = 0; neighbor < LIGHT_QUERY_NEIGHBORS; ++neighbor)
+        [loop] for (uint neighbor = 0; neighbor < LIGHT_QUERY_NEIGHBORS; ++neighbor)
         {
             uint anchor = neighbors[neighbor].PointIndex;
             if (anchor >= metadata.y)
                 return false;
-            for (uint channel = 0; channel < LIGHT_QUERY_DIMENSION; ++channel)
+            uint anchorWord = metadata.w + anchor * LUDUS_LIGHT_ENCODER_ANCHOR_WORDS;
+            [loop] for (int word = 0; word < LIGHT_QUERY_DIMENSION_WORDS; ++word) temporary[word] =
+                ReadLightQueryWord(anchorWord + 1 + uint(word));
+            [loop] for (int word = 0; word < LIGHT_QUERY_DIMENSION_WORDS; ++word) key[word] = ComputeLightQueryRows(
+                GetLightQueryRowWord(weightsWord, keyWeights, uint(word), LIGHT_QUERY_DIMENSION_WORDS),
+                temporary,
+                0);
+            float3 relativePositionModel = ReadLightQueryWord(anchorWord).xyz - positionModel;
+            // Three relative-position channels do not fill a word; read these rows channel by channel.
+            [loop] for (int word = 0; word < LIGHT_QUERY_HIDDEN_WORDS; ++word)
             {
-                float value = 0;
-                for (uint input = 0; input < LIGHT_QUERY_DIMENSION; ++input)
-                    value += ReadLightQueryWeight(keyWeights + channel * LIGHT_QUERY_DIMENSION + input) *
-                             ReadLightQueryAnchor(anchor, input);
-                key[channel] = value;
+                float4 value =
+                    ReadLightQueryWeights(weightsWord,
+                                          positionFirst + LIGHT_QUERY_POSITION_CHANNELS * LIGHT_QUERY_HIDDEN +
+                                              uint(word) * LIGHT_QUERY_WORD_CHANNELS);
+                for (uint lane = 0; lane < LIGHT_QUERY_WORD_CHANNELS; ++lane)
+                {
+                    uint channel = uint(word) * LIGHT_QUERY_WORD_CHANNELS + lane;
+                    for (uint input = 0; input < LIGHT_QUERY_POSITION_CHANNELS; ++input)
+                        value[lane] +=
+                            ReadLightQueryWeight(weightsWord,
+                                                 positionFirst + channel * LIGHT_QUERY_POSITION_CHANNELS + input) *
+                            relativePositionModel[input];
+                }
+                hidden[word] = max(value, 0);
             }
-            float3 relativePositionModel =
-                asfloat(LudusPrivateGraphBuffer0[metadata.w + anchor * LUDUS_LIGHT_ENCODER_ANCHOR_WORDS]).xyz -
-                positionModel;
-            for (uint channel = 0; channel < LIGHT_QUERY_HIDDEN; ++channel)
+            [loop] for (int word = 0; word < LIGHT_QUERY_DIMENSION_WORDS; ++word)
             {
-                float value =
-                    ReadLightQueryWeight(positionFirst + LIGHT_QUERY_POSITION_CHANNELS * LIGHT_QUERY_HIDDEN + channel);
-                for (uint input = 0; input < LIGHT_QUERY_POSITION_CHANNELS; ++input)
-                    value += ReadLightQueryWeight(positionFirst + channel * LIGHT_QUERY_POSITION_CHANNELS + input) *
-                             relativePositionModel[input];
-                work[channel] = max(value, 0);
+                position[word] = ComputeLightQueryRows(
+                    GetLightQueryRowWord(weightsWord, positionSecond, uint(word), LIGHT_QUERY_HIDDEN_WORDS),
+                    hidden,
+                    ReadLightQueryWeights(weightsWord,
+                                          positionSecond + LIGHT_QUERY_HIDDEN * LIGHT_QUERY_DIMENSION +
+                                              uint(word) * LIGHT_QUERY_WORD_CHANNELS));
+                temporary[word] = key[word] - projectedQuery[word] + position[word];
             }
-            for (uint channel = 0; channel < LIGHT_QUERY_DIMENSION; ++channel)
+            [loop] for (int word = 0; word < LIGHT_QUERY_HIDDEN_WORDS; ++word) hidden[word] =
+                max(ComputeLightQueryRows(
+                        GetLightQueryRowWord(weightsWord, attentionFirst, uint(word), LIGHT_QUERY_DIMENSION_WORDS),
+                        temporary,
+                        ReadLightQueryWeights(weightsWord,
+                                              attentionFirst + LIGHT_QUERY_DIMENSION * LIGHT_QUERY_HIDDEN +
+                                                  uint(word) * LIGHT_QUERY_WORD_CHANNELS)),
+                    0);
+            [loop] for (int word = 0; word < LIGHT_QUERY_DIMENSION_WORDS; ++word)
             {
-                float value =
-                    ReadLightQueryWeight(positionSecond + LIGHT_QUERY_HIDDEN * LIGHT_QUERY_DIMENSION + channel);
-                for (uint input = 0; input < LIGHT_QUERY_HIDDEN; ++input)
-                    value += ReadLightQueryWeight(positionSecond + channel * LIGHT_QUERY_HIDDEN + input) * work[input];
-                position[channel] = value;
-                temporary[channel] = key[channel] - projectedQuery[channel] + value;
-            }
-            for (uint channel = 0; channel < LIGHT_QUERY_HIDDEN; ++channel)
-            {
-                float value =
-                    ReadLightQueryWeight(attentionFirst + LIGHT_QUERY_DIMENSION * LIGHT_QUERY_HIDDEN + channel);
-                for (uint input = 0; input < LIGHT_QUERY_DIMENSION; ++input)
-                    value += ReadLightQueryWeight(attentionFirst + channel * LIGHT_QUERY_DIMENSION + input) *
-                             temporary[input];
-                work[channel] = max(value, 0);
-            }
-            for (uint channel = 0; channel < LIGHT_QUERY_DIMENSION; ++channel)
-            {
-                float score =
-                    ReadLightQueryWeight(attentionSecond + LIGHT_QUERY_HIDDEN * LIGHT_QUERY_DIMENSION + channel);
-                for (uint input = 0; input < LIGHT_QUERY_HIDDEN; ++input)
-                    score += ReadLightQueryWeight(attentionSecond + channel * LIGHT_QUERY_HIDDEN + input) * work[input];
-                float value =
-                    ComputeLightQueryRow(valueWeights, channel, LIGHT_QUERY_DIMENSION, key, false) + position[channel];
-                float nextMaximum = max(maximum[channel], score);
-                float previousWeight = exp(maximum[channel] - nextMaximum);
-                float weight = exp(score - nextMaximum);
-                aggregate[channel] = aggregate[channel] * previousWeight + value * weight;
-                denominator[channel] = denominator[channel] * previousWeight + weight;
-                maximum[channel] = nextMaximum;
+                float4 score = ComputeLightQueryRows(
+                    GetLightQueryRowWord(weightsWord, attentionSecond, uint(word), LIGHT_QUERY_HIDDEN_WORDS),
+                    hidden,
+                    ReadLightQueryWeights(weightsWord,
+                                          attentionSecond + LIGHT_QUERY_HIDDEN * LIGHT_QUERY_DIMENSION +
+                                              uint(word) * LIGHT_QUERY_WORD_CHANNELS));
+                float4 value =
+                    ComputeLightQueryRows(
+                        GetLightQueryRowWord(weightsWord, valueWeights, uint(word), LIGHT_QUERY_DIMENSION_WORDS),
+                        key,
+                        0) +
+                    position[word];
+                float4 nextMaximum = max(maximum[word], score);
+                float4 previousWeight = exp(maximum[word] - nextMaximum);
+                float4 weight = exp(score - nextMaximum);
+                aggregate[word] = aggregate[word] * previousWeight + value * weight;
+                denominator[word] = denominator[word] * previousWeight + weight;
+                maximum[word] = nextMaximum;
             }
         }
-        for (uint channel = 0; channel < LIGHT_QUERY_DIMENSION; ++channel)
-            temporary[channel] = aggregate[channel] / denominator[channel];
-        for (uint channel = 0; channel < LIGHT_QUERY_DIMENSION; ++channel)
-            query[channel] += ComputeLightQueryRow(attentionOutput, channel, LIGHT_QUERY_DIMENSION, temporary, true);
-        NormalizeLightQuery(query, feedForwardNorm, temporary);
-        for (uint channel = 0; channel < LIGHT_QUERY_WIDE; ++channel)
-        {
-            float value = ReadLightQueryWeight(feedForwardFirst + LIGHT_QUERY_DIMENSION * LIGHT_QUERY_WIDE + channel);
-            for (uint input = 0; input < LIGHT_QUERY_DIMENSION; ++input)
-                value +=
-                    ReadLightQueryWeight(feedForwardFirst + channel * LIGHT_QUERY_DIMENSION + input) * temporary[input];
-            work[channel] = max(value, 0);
-        }
-        for (uint channel = 0; channel < LIGHT_QUERY_DIMENSION; ++channel)
-        {
-            float value = ReadLightQueryWeight(feedForwardSecond + LIGHT_QUERY_WIDE * LIGHT_QUERY_DIMENSION + channel);
-            for (uint input = 0; input < LIGHT_QUERY_WIDE; ++input)
-                value += ReadLightQueryWeight(feedForwardSecond + channel * LIGHT_QUERY_WIDE + input) * work[input];
-            query[channel] += value;
-        }
+        [loop] for (int word = 0; word < LIGHT_QUERY_DIMENSION_WORDS; ++word) temporary[word] =
+            aggregate[word] / denominator[word];
+        [loop] for (int word = 0; word < LIGHT_QUERY_DIMENSION_WORDS; ++word) query[word] += ComputeLightQueryRows(
+            GetLightQueryRowWord(weightsWord, attentionOutput, uint(word), LIGHT_QUERY_DIMENSION_WORDS),
+            temporary,
+            ReadLightQueryWeights(weightsWord,
+                                  attentionOutput + LIGHT_QUERY_DIMENSION * LIGHT_QUERY_DIMENSION +
+                                      uint(word) * LIGHT_QUERY_WORD_CHANNELS));
+        NormalizeLightQuery(query, weightsWord, feedForwardNorm, temporary);
+        [loop] for (int word = 0; word < LIGHT_QUERY_WIDE_WORDS; ++word) work[word] =
+            max(ComputeLightQueryRows(
+                    GetLightQueryRowWord(weightsWord, feedForwardFirst, uint(word), LIGHT_QUERY_DIMENSION_WORDS),
+                    temporary,
+                    ReadLightQueryWeights(weightsWord,
+                                          feedForwardFirst + LIGHT_QUERY_DIMENSION * LIGHT_QUERY_WIDE +
+                                              uint(word) * LIGHT_QUERY_WORD_CHANNELS)),
+                0);
+        [loop] for (int word = 0; word < LIGHT_QUERY_DIMENSION_WORDS; ++word) query[word] += ComputeLightQueryRows(
+            GetLightQueryRowWord(weightsWord, feedForwardSecond, uint(word), LIGHT_QUERY_WIDE_WORDS),
+            work,
+            ReadLightQueryWeights(weightsWord,
+                                  feedForwardSecond + LIGHT_QUERY_WIDE * LIGHT_QUERY_DIMENSION +
+                                      uint(word) * LIGHT_QUERY_WORD_CHANNELS));
     }
     offset =
         LUDUS_LIGHT_TRANSFORMER_PRE_QUERY_SIZE + LUDUS_LIGHT_TRANSFORMER_DEPTH * LUDUS_LIGHT_TRANSFORMER_BLOCK_SIZE;
-    for (uint channel = 0; channel < LUDUS_LIGHT_TRANSFORMER_OUTPUT_CHANNELS; ++channel)
+    for (uint channel = 0; channel < LIGHT_QUERY_OUTPUT_CHANNELS; ++channel)
     {
-        float value =
-            ReadLightQueryWeight(offset + LIGHT_QUERY_DIMENSION * LUDUS_LIGHT_TRANSFORMER_OUTPUT_CHANNELS + channel);
-        for (uint input = 0; input < LIGHT_QUERY_DIMENSION; ++input)
-            value += ReadLightQueryWeight(offset + channel * LIGHT_QUERY_DIMENSION + input) * query[input];
+        float value = ComputeLightQueryRow(
+            weightsWord + offset / LIGHT_QUERY_WORD_CHANNELS + channel * uint(LIGHT_QUERY_DIMENSION_WORDS),
+            query,
+            ReadLightQueryWeight(weightsWord, offset + LIGHT_QUERY_DIMENSION * LIGHT_QUERY_OUTPUT_CHANNELS + channel));
         outPrediction[channel] = value > LUDUS_LIGHT_TRANSFORMER_SOFTPLUS_THRESHOLD ? value : log(1 + exp(value));
     }
     return all(isfinite(outPrediction));

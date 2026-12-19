@@ -254,8 +254,10 @@ class Selection(unittest.TestCase):
     def test_repository_selection_names_issues_and_matches_test_output(self):
         self.assertEqual([stage["id"] for stage in self.config["stages"]], ["sdk-consumer", "engine"])
         engine = gpu_device_lane.find_stage(self.config, "engine")
-        issues = {entry["issue"] for entry in engine["exclude"]}
-        self.assertIn(2773, issues, "keep the #2773 device-loss case out of the default selection")
+        self.assertTrue(all(isinstance(entry["issue"], int) for entry in engine["exclude"]))
+        # #2773 bounded the Light Transformer query's latency; its cases run in the default selection.
+        self.assertIn("ludus_light_transformer_render_tests", engine["executables"])
+        self.assertNotIn(2773, {entry["issue"] for entry in engine["exclude"]})
         # The declared capability skip must match what the ray tests actually print.
         pattern = self.config["capability_skips"][0]["pattern"]
         for source in ("tests/sdk_consumer/ray_storage.cpp", "modules/graphics/rhi/tests/ray_tests.cpp"):
@@ -270,7 +272,8 @@ class Selection(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "selection.json"
             broken = json.loads(json.dumps(self.config))
-            del broken["stages"][1]["exclude"][0]["issue"]
+            broken["stages"][1]["exclude"] = [{"pattern": "^ludus_light_transformer_render_tests$",
+                                               "reason": "device loss"}]
             path.write_text(json.dumps(broken))
             with self.assertRaisesRegex(gpu_device_lane.LaneError, "issue and reason"):
                 gpu_device_lane.load_config(path)
@@ -291,7 +294,16 @@ class Selection(unittest.TestCase):
                                                                                                 "sdk-consumer"))
         self.assertEqual([test["name"] for test in selected], ["ludus_sdk_ray_storage_lusl", "installed_encoder"])
         self.assertEqual(excluded, [])
-        selected, excluded = gpu_device_lane.select_tests(listing, gpu_device_lane.find_stage(self.config, "engine"))
+        engine = gpu_device_lane.find_stage(self.config, "engine")
+        selected, excluded = gpu_device_lane.select_tests(listing, engine)
+        self.assertEqual([test["name"] for test in selected],
+                         ["ludus_rhi_render_pixels", "ludus_render_graph_ray: Rays hit",
+                          "ludus_light_transformer_render_tests"])
+        self.assertEqual(excluded, [])
+        tracked = json.loads(json.dumps(engine))
+        tracked["exclude"] = [{"pattern": "^ludus_light_transformer_render_tests$", "issue": 2773,
+                               "reason": "device loss"}]
+        selected, excluded = gpu_device_lane.select_tests(listing, tracked)
         self.assertEqual([test["name"] for test in selected],
                          ["ludus_rhi_render_pixels", "ludus_render_graph_ray: Rays hit"])
         self.assertEqual([(entry["name"], entry["issue"]) for entry in excluded],

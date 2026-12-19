@@ -30,13 +30,7 @@
         "ludus_point_neighbors_render_tests",
         "ludus_light_transformer_render_tests"
       ],
-      "exclude": [
-        {
-          "pattern": "^ludus_light_transformer_render_tests$",
-          "issue": 2773,
-          "reason": "The authored FP32 Light Transformer query graph loses the Vulkan device on Intel UHD 620 and resets the i915 render engine. CTest runs the whole executable as one test, so the other Light Transformer cases are excluded with it until it is discovered per case."
-        }
-      ]
+      "exclude": []
     }
   ]
 }
