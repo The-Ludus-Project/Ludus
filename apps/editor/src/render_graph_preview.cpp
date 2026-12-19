@@ -15,6 +15,7 @@
 #include <ludus/foundation/containers/fixed_array.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/graphics/renderer/lighting.hpp>
+#include <ludus/graphics/renderer/scene_shader.hpp>
 #include <ludus/graphics/renderer/tone_mapping.hpp>
 #include <ludus/graphics/rhi/ray.h>
 #include <ludus/graphics/rhi/rhi.h>
@@ -199,6 +200,11 @@ QString DescribeRenderGraphSceneRejection(renderer::RenderGraphSceneRejection re
             return QStringLiteral("Clear glass needs the Default clustered deferred view on Metal or Vulkan, "
                                   "with Atmosphere and skin diffusion disabled. Turn off Glass refraction (trial) to "
                                   "use the current graph with opaque glass.");
+        case renderer::RenderGraphSceneRejection::VisibilityCapacity:
+            return QStringLiteral("This view has %1 renderables. RGBA8 visibility supports at most %2. "
+                                  "Reduce the renderables in the view or select a non-visibility configuration.")
+                .arg(report.VisibilityItemCount)
+                .arg(renderer::VISIBILITY_MAX_INSTANCE_COUNT);
         case renderer::RenderGraphSceneRejection::UniformSets: {
             const format::Technique family = format::GetTechniqueFamily(report.UniformSetTechnique);
             const QString technique =

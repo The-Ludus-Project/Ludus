@@ -640,6 +640,8 @@ enum class RenderGraphSceneRejection : foundation::uint8
     /// A bound technique needs more than content::render_graph_format::MAX_UNIFORM_SETS distinct per-draw value sets;
     /// RenderGraphReport::UniformSetTechnique, UniformSetSourceId and UniformSetExcessItems name the overflow.
     UniformSets,
+    /// The extraction exceeds the RGBA8 identity range. Update reports the requested count in VisibilityItemCount.
+    VisibilityCapacity,
 };
 /// Step at which a graph operation last failed, so a host can say where a generation was rejected and what to repair.
 /// RenderGraph records the steps of Poll and Update (GetLastFailureStage); RenderGraphActivation adds Setup and Resize
@@ -826,6 +828,9 @@ struct RenderGraphReport final
     /// per-frame budgets, and receivers of an undrawn face read as unoccluded. Zero without a drawable scene or
     /// casters; a candidate's faces count only once it is published.
     foundation::uint32 PendingMeshLightShadowFaces = 0;
+    /// Extraction size rejected by the visibility codec, including reserved indices of excluded items.
+    /// Compare with VISIBILITY_MAX_INSTANCE_COUNT. Zero for other published candidate results.
+    foundation::uint32 VisibilityItemCount = 0;
 };
 namespace internal
 {
@@ -1233,7 +1238,7 @@ public:
     /// @param sceneRevision Nonzero identity for the requested drawable scene/view publication.
     /// @param policy Whether unsupported coverage rejects or receives diagnostic color.
     /// @param outReport Latest candidate diagnostics, independent of the retained drawable output.
-    /// Preflight rejection preserves it; coverage/preparation results replace it.
+    /// Preflight rejection preserves it. Visibility capacity, coverage and preparation results replace it.
     /// @param sceneInputsOrNull Optional borrowed material/light/environment inputs for a full extraction.
     /// @param contentRevision Optional nonzero identity for all non-camera inputs. Reusing it promises
     /// unchanged geometry, transforms, materials, lights, uniforms and coverage policy; only cameras
@@ -1265,9 +1270,9 @@ public:
     [[nodiscard]] foundation::BorrowedView<const RenderGraphCoverageRecord> GetCoverage() const noexcept;
     /// Copy the latest candidate report, independent of the drawable extraction.
     [[nodiscard]] RenderGraphReport GetReport() const noexcept;
-    /// Cause of the latest Update's Unsupported result, or UniformSets for its CapacityExceeded result when a technique
-    /// has too many distinct per-draw value sets; None after any other result, before the first Update and after
-    /// Reset. Diagnostic only: it never changes the drawable or pending scene.
+    /// Cause of the latest Update rejection, including UniformSets or VisibilityCapacity for CapacityExceeded.
+    /// None after success, before the first Update, after Reset or without an attributable cause.
+    /// Diagnostic only. It never changes the drawable or pending scene.
     [[nodiscard]] RenderGraphSceneRejection GetLastRejection() const noexcept;
     /// Step of the latest Poll or Update that failed; None after an accepted, Pending or NotReady result, before the
     /// first call and after Reset. Diagnostic only: it never changes the drawable or pending scene. Owner-thread query.

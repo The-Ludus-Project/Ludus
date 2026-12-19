@@ -184,7 +184,7 @@ def schema_header(source, programs, schemas, build, *, techniques=None):
         lines += [f'    /// Binding {binding_id}: {declared}.', f'    {declared} {binding_id};']
     if any(program['stage'] in RASTER_STAGES for _, program in users) and \
             len(schemas.get('RendererStatic', {}).get('fields', [])) == 8:
-        lines += ['', '    /// Visibility-buffer encoding helpers injected from _ludus_visibility.slang.',
+        lines += ['', '    /// Visibility-buffer encoding helpers injected from visibility_buffer.slang.',
                   '    uint32 GetRasterPrimitiveIndex(in float32x2 primitive);',
                   '    float32x4 EncodeVisibility(in uint32 instanceIndex, in uint32 primitiveIndex);']
     if uses_forward_profile:
