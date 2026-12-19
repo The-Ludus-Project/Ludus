@@ -110,6 +110,7 @@ nav:
       - Composing rendering algorithms: architecture/rendering-algorithms.md
       - Voxel worlds proposal: architecture/voxel-worlds.md
       - Shared scene shader contract proposal: architecture/shared-scene-shader-contract.md
+      - RT1 reference renderer architecture and qualification: architecture/reference-renderer.md
       - Renderer sampling architecture: architecture/renderer-sampling.md
       - Ludus Shading Language (LUSL) proposal: architecture/shading-language.md
       - Render graph frame capture proposal: architecture/render-graph-frame-capture.md

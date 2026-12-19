@@ -201,6 +201,7 @@ for content changes. Module/sample/tool READMEs link to these owners.
 - [Renderer Sampling Architecture](architecture/renderer-sampling.md)
 - [Rendering research and authoring in the Ludus Editor](architecture/rendering-workflows.md)
 - [Resource manager architecture](architecture/resource-management.md)
+- [RT1 reference renderer architecture and qualification](architecture/reference-renderer.md)
 - [Runtime UI architecture](architecture/ui.md)
 - [S2: dependency cook, source debugging and transactional replacement](architecture/luau-s2.md)
 - [S3: a visual encounter authoring workflow](architecture/visual-s3.md)

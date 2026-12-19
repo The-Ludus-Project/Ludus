@@ -4999,7 +4999,9 @@ the [reference capture](#reference-capture-of-the-viewport) instead.
 Use **Capture images** in the native editor to render the viewport's current
 camera. Its **Source** is **RT1 reference** by default, which
 path-traces the camera with the renderer's RT1 progressive reference integrator.
-Use the result as ground truth for the raster image. Set the image's long side
+Before using it to judge a raster image, check the [RT1 model limits and
+sampling uncertainty](../architecture/reference-renderer.md#choose-a-comparator).
+Set the image's long side
 (the short side follows the viewport's aspect), the maximum scattering depth and
 the traversal. Choose a **Sample preset** and select **Capture** to render one
 image. Select **Render graph** as the source to capture one graph output. Use
