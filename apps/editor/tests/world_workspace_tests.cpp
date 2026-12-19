@@ -11,6 +11,7 @@
 #include "internal/level_workspace.h"
 #include "internal/main_window.h"
 #include "internal/material_inspection.h"
+#include "internal/material_isolated_preview.h"
 #include "internal/material_scattering_check.h"
 #include "internal/playable_world.h"
 #include "internal/preview_lighting.h"
@@ -9430,6 +9431,277 @@ Shape "trianglemesh" "point3 P" [0 0 0 1 0 0 0 1 0] "integer indices" [0 1 2]
     WaitForValidatedScene(reopened);
     checkEdited(reopened);
     REQUIRE(reopenedView->close() == true);
+    reopened.StopPreview();
+}
+
+TEST_CASE("RW5 Material document compares isolated preview, edits slot and shared coatings, and protects target",
+          "[editor][world][coating][rw5]")
+{
+    namespace format = ludus::content::scene_format;
+    QTemporaryDir directory;
+    const QString path = Fixture(directory);
+    for (const QString& file :
+         {QStringLiteral("render.preview.json"), QStringLiteral("cube.mesh.json"), QStringLiteral("ludus.png")})
+    {
+        const QString relative = QStringLiteral("authoring/") + file;
+        Write(directory.filePath(relative), Read(QStringLiteral(":/samples/live-edit-game/") + relative));
+    }
+    const QString external = directory.filePath(QStringLiteral("external"));
+    REQUIRE(QDir().mkpath(external) == true);
+    Write(QDir(external).filePath(QStringLiteral("varnish_rw5.pbrt")), QByteArrayLiteral(R"(LookAt 0 0 3 0 0 0 0 1 0
+Camera "perspective" "float fov" 45
+WorldBegin
+LightSource "distant" "point3 from" [0 0 1] "point3 to" [0 0 0] "float illuminance" 2.5
+LightSource "infinite" "rgb L" [0.2 0.2 0.2]
+MakeNamedMaterial "Varnish" "string type" "coateddiffuse" "rgb reflectance" [0.5 0.3 0.1]
+    "float roughness" 0.1 "bool remaproughness" false
+NamedMaterial "Varnish"
+Shape "trianglemesh" "point3 P" [0 0 0 1 0 0 0 1 0] "integer indices" [0 1 2]
+)"));
+    QString error;
+    const QString relativeLevel = QStringLiteral("scenes/varnish_rw5.lulevel");
+    REQUIRE(ludus::editor::tests::PrepareImportedLevel(directory.path(),
+                                                       relativeLevel,
+                                                       external,
+                                                       error,
+                                                       "varnish_rw5.pbrt") == true);
+    const QJsonObject level = QJsonDocument::fromJson(Read(directory.filePath(relativeLevel))).object();
+    const QString catalog = directory.filePath(QStringLiteral("assets/catalog.json"));
+    WorldDocument document = Document();
+    REQUIRE(document.ImportScene(level, error) == true);
+    const QString slotA =
+        level.value(QStringLiteral("objects")).toArray().first().toObject().value(QStringLiteral("id")).toString();
+    QString slotB;
+    QString slotC;
+    REQUIRE(document.DuplicateEntity(ludus::platform::GetSystemEntropySource(), error, slotA, slotB) == true);
+    REQUIRE(document.DuplicateEntity(ludus::platform::GetSystemEntropySource(), error, slotA, slotC) == true);
+    Write(path, document.Encode());
+
+    WorldWorkspace workspace;
+    if (PreviewViewport::CanPresent() == true)
+    {
+        workspace.show();
+    }
+    workspace.SetProject(directory.path(), 1);
+    REQUIRE(workspace.Open(path) == true);
+    WaitForValidatedScene(workspace);
+    REQUIRE(workspace.SelectEntity(slotA) == true);
+
+    const auto getMaterial = [](const WorldWorkspace& source, const QString& id) {
+        const ludus::resources::SceneMaterial* materialOrNull =
+            GetSceneObjectMaterialOrNull(GetLevel(source).PreviewScene(), id);
+        REQUIRE(materialOrNull != nullptr);
+        return *materialOrNull;
+    };
+    const auto getInput = [](const QDialog& view, const QString& key) {
+        QLineEdit* inputOrNull = view.findChild<QLineEdit*>(QStringLiteral("materialCoating:") + key);
+        REQUIRE(inputOrNull != nullptr);
+        return inputOrNull;
+    };
+    const auto getLabel = [](const QDialog& view, const QString& name) {
+        const QLabel* labelOrNull = view.findChild<QLabel*>(name);
+        REQUIRE(labelOrNull != nullptr);
+        return labelOrNull->text();
+    };
+    const auto click = [](const QDialog& view, const QString& name) {
+        QPushButton* buttonOrNull = view.findChild<QPushButton*>(name);
+        REQUIRE(buttonOrNull != nullptr);
+        REQUIRE(buttonOrNull->isEnabled() == true);
+        buttonOrNull->click();
+    };
+    const auto openFromMaterialsList = [&](const QString& entityId) {
+        QAbstractButton* revealOrNull = workspace.findChild<QAbstractButton*>(QStringLiteral("worldRevealMaterial"));
+        REQUIRE(revealOrNull != nullptr);
+        revealOrNull->click();
+        QTreeWidget* listOrNull = workspace.findChild<QTreeWidget*>(QStringLiteral("worldMaterials"));
+        REQUIRE(listOrNull != nullptr);
+        REQUIRE(listOrNull->currentItem() != nullptr);
+        QTreeWidgetItem* resource = listOrNull->currentItem();
+        REQUIRE(resource->childCount() == 3);
+        for (int index = 0; index < resource->childCount(); ++index)
+        {
+            if (resource->child(index)->data(0, Qt::UserRole).toString() == entityId)
+            {
+                listOrNull->setCurrentItem(resource->child(index));
+                break;
+            }
+        }
+        QPushButton* editOrNull = workspace.findChild<QPushButton*>(QStringLiteral("worldEditListedMaterial"));
+        REQUIRE(editOrNull != nullptr);
+        editOrNull->click();
+    };
+
+    const format::MaterialScattering original = getMaterial(workspace, slotA).Scattering;
+    const ludus::foundation::uint64 initialCameraRevision = GetLevel(workspace).GetRenderPreview().GetCameraRevision();
+    const ludus::foundation::usize initialLightCount = GetLevel(workspace).PreviewScene().AuthoredLights.Count;
+    const QByteArray initialWorldBytes = workspace.Document().Encode();
+
+    // Hide Properties and open from World Materials list.
+    QWidget* propertiesOrNull = workspace.findChild<QWidget*>(QStringLiteral("worldProperties"));
+    REQUIRE(propertiesOrNull != nullptr);
+    propertiesOrNull->hide();
+    openFromMaterialsList(slotA);
+    QDialog* view = workspace.findChild<QDialog*>(QStringLiteral("worldMaterialDocument"));
+    REQUIRE(view != nullptr);
+    REQUIRE(view->isVisible() == true);
+
+    // Verify inherited values, affected users summary and isolated preview provenance.
+    CHECK(getLabel(*view, QStringLiteral("materialIdentity")).contains(QStringLiteral("Inherited coating")) == true);
+    CHECK(getLabel(*view, QStringLiteral("materialUsesSummary"))
+              .contains(QStringLiteral("3 slots use this material · 3 inherit · 0 overrides")) == true);
+    CHECK(getLabel(*view, QStringLiteral("materialInherited:alpha")).contains(QStringLiteral("Inherited:")) == true);
+    CHECK(getLabel(*view, QStringLiteral("materialPreviewMeta"))
+              .contains(QStringLiteral("World camera and authored lights are preserved.")) == true);
+    CHECK(getLabel(*view, QStringLiteral("materialPreviewMeta")).contains(QStringLiteral("World lights:")) == true);
+
+    // Switching isolated preview shape, lighting rig and profile never touches World lights, camera or draft.
+    QComboBox* shapeCombo = view->findChild<QComboBox*>(QStringLiteral("materialPreviewShape"));
+    QComboBox* lightingCombo = view->findChild<QComboBox*>(QStringLiteral("materialPreviewLighting"));
+    QComboBox* profileCombo = view->findChild<QComboBox*>(QStringLiteral("materialPreviewProfile"));
+    REQUIRE(shapeCombo != nullptr);
+    REQUIRE(lightingCombo != nullptr);
+    REQUIRE(profileCombo != nullptr);
+    shapeCombo->setCurrentIndex(shapeCombo->findData(static_cast<int>(IsolatedPreviewShape::Plane)));
+    CHECK(getLabel(*view, QStringLiteral("materialPreviewMeta")).contains(QStringLiteral("Plane")) == true);
+    shapeCombo->setCurrentIndex(shapeCombo->findData(static_cast<int>(IsolatedPreviewShape::SelectedMesh)));
+    CHECK(getLabel(*view, QStringLiteral("materialPreviewMeta")).contains(QStringLiteral("Selected mesh:")) == true);
+    lightingCombo->setCurrentIndex(lightingCombo->findData(static_cast<int>(IsolatedPreviewLighting::NeutralRig)));
+    CHECK(getLabel(*view, QStringLiteral("materialPreviewMeta")).contains(QStringLiteral("World lights unchanged")) ==
+          true);
+    lightingCombo->setCurrentIndex(lightingCombo->findData(static_cast<int>(IsolatedPreviewLighting::WorldLighting)));
+    CHECK(GetLevel(workspace).GetRenderPreview().GetCameraRevision() == initialCameraRevision);
+    CHECK(GetLevel(workspace).PreviewScene().AuthoredLights.Count == initialLightCount);
+    CHECK(workspace.Document().Encode() == initialWorldBytes);
+
+    // Type an unapplied IOR/thickness edit and verify ClearCoatTrial shows a delta while Lit reports none.
+    Type(getInput(*view, QStringLiteral("eta")), QStringLiteral("2.1"));
+    Type(getInput(*view, QStringLiteral("thickness")), QStringLiteral("0.45"));
+    CHECK(getLabel(*view, QStringLiteral("materialPreviewDelta")).contains(QStringLiteral("Δ mean")) == true);
+    profileCombo->setCurrentIndex(profileCombo->findData(static_cast<int>(IsolatedPreviewProfile::Lit)));
+    CHECK(getLabel(*view, QStringLiteral("materialPreviewDelta")).contains(QStringLiteral("no visible difference")) ==
+          true);
+    CHECK(getLabel(*view, QStringLiteral("materialPreviewLimitation"))
+              .contains(QStringLiteral("roughness-only approximation")) == true);
+    profileCombo->setCurrentIndex(profileCombo->findData(static_cast<int>(IsolatedPreviewProfile::ClearCoatTrial)));
+
+    // Switch objects in World while slot A has a pending edit. Opening slot B is refused, and cancelling close keeps
+    // slot A's target and draft intact.
+    REQUIRE(workspace.SelectEntity(slotB) == true);
+    openFromMaterialsList(slotB);
+    QDialog* stillSlotA = workspace.findChild<QDialog*>(QStringLiteral("worldMaterialDocument"));
+    REQUIRE(stillSlotA == view);
+    CHECK(getInput(*view, QStringLiteral("eta"))->text() == QStringLiteral("2.1"));
+    CHECK(view->close() == false);
+    QMessageBox* discardBox = view->findChild<QMessageBox*>(QStringLiteral("materialConfirmDiscard"));
+    REQUIRE(discardBox != nullptr);
+    CHECK(discardBox->defaultButton() == discardBox->button(QMessageBox::Cancel));
+    discardBox->button(QMessageBox::Cancel)->click();
+    QApplication::processEvents();
+    REQUIRE(view->isVisible() == true);
+
+    // Apply to Slot edits slot A ONLY; slot B and slot C keep inherited values.
+    Type(getInput(*view, QStringLiteral("alpha")), QStringLiteral("0.25"));
+    click(*view, QStringLiteral("materialApply"));
+    WaitForValidatedScene(workspace);
+    CHECK(getMaterial(workspace, slotA).Scattering.AlphaU == 0.25F);
+    CHECK(getMaterial(workspace, slotA).Scattering.CoatingEta == 2.1F);
+    CHECK(getMaterial(workspace, slotA).Scattering.CoatingThickness == 0.45F);
+    CHECK(getMaterial(workspace, slotB).Scattering.AlphaU == original.AlphaU);
+    CHECK(getMaterial(workspace, slotC).Scattering.AlphaU == original.AlphaU);
+    CHECK(getLabel(*view, QStringLiteral("materialUsesSummary"))
+              .contains(QStringLiteral("3 slots use this material · 2 inherit · 1 override")) == true);
+    CHECK(getLabel(*view, QStringLiteral("materialInherited:alpha")).contains(QStringLiteral("Override")) == true);
+    // Apply to Shared Coating is disabled on a slot with its own override.
+    QPushButton* sharedButton = view->findChild<QPushButton*>(QStringLiteral("materialApplyShared"));
+    REQUIRE(sharedButton != nullptr);
+    CHECK(sharedButton->isEnabled() == false);
+    REQUIRE(view->close() == true);
+    QApplication::processEvents();
+
+    // Open inheriting slot B and exercise confirmed shared edit (cancel first, then confirm).
+    REQUIRE(workspace.SelectEntity(slotB) == true);
+    openFromMaterialsList(slotB);
+    QDialog* viewB = workspace.findChild<QDialog*>(QStringLiteral("worldMaterialDocument"));
+    REQUIRE(viewB != nullptr);
+    Type(getInput(*viewB, QStringLiteral("alpha")), QStringLiteral("0.35"));
+    Type(getInput(*viewB, QStringLiteral("eta")), QStringLiteral("1.65"));
+    Type(getInput(*viewB, QStringLiteral("thickness")), QStringLiteral("0.2"));
+    click(*viewB, QStringLiteral("materialApplyShared"));
+    QMessageBox* sharedConfirm = viewB->findChild<QMessageBox*>(QStringLiteral("materialConfirmSharedCoating"));
+    REQUIRE(sharedConfirm != nullptr);
+    CHECK(sharedConfirm->text().contains(QStringLiteral("2 inherited slots")) == true);
+    CHECK(sharedConfirm->text().contains(QStringLiteral("1 slot with an override will keep its own values")) == true);
+    CHECK(sharedConfirm->defaultButton() == sharedConfirm->button(QMessageBox::Cancel));
+    sharedConfirm->button(QMessageBox::Cancel)->click();
+    QApplication::processEvents();
+    CHECK(getMaterial(workspace, slotB).Scattering.AlphaU == original.AlphaU);
+    CHECK(getInput(*viewB, QStringLiteral("alpha"))->text() == QStringLiteral("0.35"));
+
+    // Confirm shared edit: slots B and C update while slot A keeps its override.
+    click(*viewB, QStringLiteral("materialApplyShared"));
+    sharedConfirm = viewB->findChild<QMessageBox*>(QStringLiteral("materialConfirmSharedCoating"));
+    REQUIRE(sharedConfirm != nullptr);
+    QPushButton* confirmAccept = sharedConfirm->findChild<QPushButton*>(QStringLiteral("materialConfirmSharedApply"));
+    REQUIRE(confirmAccept != nullptr);
+    confirmAccept->click();
+    WaitForValidatedScene(workspace);
+    CHECK(getMaterial(workspace, slotB).Scattering.AlphaU == 0.35F);
+    CHECK(getMaterial(workspace, slotC).Scattering.AlphaU == 0.35F);
+    CHECK(getMaterial(workspace, slotB).Scattering.CoatingEta == 1.65F);
+    CHECK(getMaterial(workspace, slotC).Scattering.CoatingThickness == 0.2F);
+    CHECK(getMaterial(workspace, slotA).Scattering.AlphaU == 0.25F);
+
+    // Toggle World profile without changing camera or authored lights.
+    const ludus::foundation::uint64 cameraBeforeToggle = GetLevel(workspace).GetRenderPreview().GetCameraRevision();
+    click(*viewB, QStringLiteral("materialWorldProfileButton"));
+    CHECK(GetLevel(workspace).GetRenderPreview().GetShading() == PreviewShading::ClearCoatTrial);
+    CHECK(GetLevel(workspace).GetRenderPreview().GetCameraRevision() == cameraBeforeToggle);
+    CHECK(GetLevel(workspace).PreviewScene().AuthoredLights.Count == initialLightCount);
+
+    // Undo restores inheriting slots while preserving slot A's override; redo reapplies; Save World persists.
+    click(*viewB, QStringLiteral("materialUndo"));
+    WaitForValidatedScene(workspace);
+    CHECK(getMaterial(workspace, slotB).Scattering.AlphaU == original.AlphaU);
+    CHECK(getMaterial(workspace, slotC).Scattering.AlphaU == original.AlphaU);
+    CHECK(getMaterial(workspace, slotA).Scattering.AlphaU == 0.25F);
+    click(*viewB, QStringLiteral("materialRedo"));
+    WaitForValidatedScene(workspace);
+    CHECK(getMaterial(workspace, slotB).Scattering.AlphaU == 0.35F);
+    CHECK(getMaterial(workspace, slotC).Scattering.AlphaU == 0.35F);
+    click(*viewB, QStringLiteral("materialSave"));
+    WaitForValidatedScene(workspace);
+    REQUIRE(workspace.Dirty() == false);
+
+    // Force viewport preparation failure and recover with Undo World Edit.
+    const QString hiddenCatalog = catalog + QStringLiteral(".hidden");
+    REQUIRE(QFile::rename(catalog, hiddenCatalog) == true);
+    Type(getInput(*viewB, QStringLiteral("alpha")), QStringLiteral("0.55"));
+    click(*viewB, QStringLiteral("materialApply"));
+    WaitForValidatedScene(workspace);
+    CHECK(getMaterial(workspace, slotB).Scattering.AlphaU == 0.35F);
+    CHECK(getLabel(*viewB, QStringLiteral("materialPreviewStatus"))
+              .contains(QStringLiteral("Viewport preparation failed")) == true);
+    REQUIRE(QFile::rename(hiddenCatalog, catalog) == true);
+    click(*viewB, QStringLiteral("materialUndo"));
+    WaitForValidatedScene(workspace);
+    CHECK(getMaterial(workspace, slotB).Scattering.AlphaU == 0.35F);
+    REQUIRE(viewB->close() == true);
+    workspace.StopPreview();
+    workspace.hide();
+
+    // Reopen World and verify both the slot override and shared coating persisted.
+    WorldWorkspace reopened;
+    if (PreviewViewport::CanPresent() == true)
+    {
+        reopened.show();
+    }
+    reopened.SetProject(directory.path(), 2);
+    REQUIRE(reopened.Open(path) == true);
+    WaitForValidatedScene(reopened);
+    CHECK(getMaterial(reopened, slotA).Scattering.AlphaU == 0.25F);
+    CHECK(getMaterial(reopened, slotA).Scattering.CoatingEta == 2.1F);
+    CHECK(getMaterial(reopened, slotB).Scattering.AlphaU == 0.35F);
+    CHECK(getMaterial(reopened, slotC).Scattering.AlphaU == 0.35F);
     reopened.StopPreview();
 }
 

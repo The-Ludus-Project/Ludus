@@ -9,7 +9,9 @@
 #include "internal/code_editor_area.h"
 #include "internal/controller.h"
 #include "internal/document_well.h"
+#include "internal/level_workspace.h"
 #include "internal/main_window.h"
+#include "internal/material_inspection.h"
 #include "internal/render_graph_canvas.h"
 #include "internal/render_graph_document.h"
 #include "internal/render_graph_shader_explorer_window.h"
@@ -18,7 +20,11 @@
 #include "internal/render_preview.h"
 #include "internal/renderer_workspace.h"
 #include "internal/rendering_layouts.h"
+#include "internal/world_document.h"
 #include "internal/world_workspace.h"
+#include "scene_fixture.h"
+
+#include <ludus/platform/entropy.h>
 
 #include <ludus/foundation/base/types.h>
 
@@ -28,6 +34,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QByteArray>
+#include <QDialog>
 #include <QDir>
 #include <QDockWidget>
 #include <QFile>
@@ -38,14 +45,18 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPointer>
+#include <QPushButton>
 #include <QScreen>
 #include <QSignalSpy>
 #include <QSplitter>
 #include <QStatusBar>
 #include <QString>
+#include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextCursor>
@@ -127,6 +138,7 @@ void Settle()
 template <typename T>
 T& Find(const QObject& parent, const QString& name)
 {
+    INFO("findChild(" << parent.objectName().toStdString() << ", " << name.toStdString() << ")");
     T* childOrNull = parent.findChild<T*>(name);
     REQUIRE(childOrNull != nullptr);
     return *childOrNull;
@@ -775,4 +787,154 @@ TEST_CASE("Rendering layouts are remembered per project and recover from corrupt
         CHECK(ReadBytes(settings.filePath(QStringLiteral("rendering-layouts.json"))) == broken);
         REQUIRE(window.close() == true);
     }
+}
+
+TEST_CASE("RW5 Material Authoring edits coated-diffuse slots with Graph, Code and Properties hidden",
+          "[editor][layout][shell][rendering-workspace][rw5]")
+{
+    QTemporaryDir project;
+    QTemporaryDir settings;
+    const QString root = QFileInfo(project.path()).canonicalFilePath();
+    const QDir rootDir(root);
+    const QString external = rootDir.filePath(QStringLiteral("external"));
+    REQUIRE(QDir().mkpath(external) == true);
+    WriteBytes(QDir(external).filePath(QStringLiteral("varnish_shell.pbrt")),
+               QByteArrayLiteral(R"(LookAt 0 0 3 0 0 0 0 1 0
+Camera "perspective" "float fov" 45
+WorldBegin
+LightSource "distant" "point3 from" [0 0 1] "point3 to" [0 0 0] "float illuminance" 2
+LightSource "infinite" "rgb L" [0.2 0.2 0.2]
+MakeNamedMaterial "Varnish" "string type" "coateddiffuse" "rgb reflectance" [0.5 0.3 0.1]
+    "float roughness" 0.1 "bool remaproughness" false
+NamedMaterial "Varnish"
+Shape "trianglemesh" "point3 P" [0 0 0 1 0 0 0 1 0] "integer indices" [0 1 2]
+)"));
+    QString error;
+    const QString relativeLevel = QStringLiteral("scenes/varnish_shell.lulevel");
+    REQUIRE(ludus::editor::tests::PrepareImportedLevel(root, relativeLevel, external, error, "varnish_shell.pbrt") ==
+            true);
+    const QJsonObject level = QJsonDocument::fromJson(ReadBytes(rootDir.filePath(relativeLevel))).object();
+
+    EditorController controller(ToolingPaths{}, nullptr, settings.filePath(QStringLiteral("recent.json")));
+    MainWindow window(&controller, nullptr, settings.filePath(QStringLiteral("workspace.json")));
+    OpenWithWorld(controller, window, project, QSize(WINDOW_WIDTH, WINDOW_HEIGHT));
+    WorldWorkspace& world = Find<WorldWorkspace>(window, QString());
+    RendererWorkspace& renderer = Find<RendererWorkspace>(window, QString());
+    CodeEditorArea& code = Find<CodeEditorArea>(window, QString());
+    DocumentWell& well = Find<DocumentWell>(window, QString());
+
+    WorldDocument document = world.Document();
+    REQUIRE(document.ImportScene(level, error) == true);
+    const QString slotA =
+        level.value(QStringLiteral("objects")).toArray().first().toObject().value(QStringLiteral("id")).toString();
+    QString slotB;
+    REQUIRE(document.DuplicateEntity(ludus::platform::GetSystemEntropySource(), error, slotA, slotB) == true);
+    const QString worldPath = rootDir.filePath(QStringLiteral("worlds/material_rw5.luworld"));
+    WriteBytes(worldPath, document.Encode());
+    REQUIRE(world.Open(worldPath) == true);
+    LevelWorkspace& scene = Find<LevelWorkspace>(world, QString());
+    const auto waitForValidated = [&world, &scene, &slotA]() {
+        constexpr int32 MAX_WAIT_MILLISECONDS = 15000;
+        const bool isReady = QTest::qWaitFor(
+            [&world, &scene, &slotA]() {
+                return world.CanSave() == true && scene.CanStartOperation() == true &&
+                       scene.GetPlacementValidation() == PlacementValidation::Ready &&
+                       scene.GetPresentedScene().Definition != nullptr &&
+                       GetSceneObjectMaterialOrNull(scene.GetPresentedScene(), slotA) != nullptr;
+            },
+            MAX_WAIT_MILLISECONDS);
+        INFO("canSave=" << world.CanSave() << " canStart=" << scene.CanStartOperation()
+                        << " validation=" << static_cast<int>(scene.GetPlacementValidation())
+                        << " hasDefinition=" << (scene.GetPresentedScene().Definition != nullptr)
+                        << " objects=" << scene.GetPresentedScene().Objects.size() << " slotA=" << slotA.toStdString()
+                        << " status=" << scene.StatusText().toStdString());
+        REQUIRE(isReady == true);
+    };
+    waitForValidated();
+    REQUIRE(world.SelectEntity(slotA) == true);
+
+    // Choose Material Authoring layout: Graph and Code stay hidden behind World.
+    ChooseLayout(window, RenderingPreset::MaterialAuthoring);
+    CHECK(well.IsDocumentCurrent(&world) == true);
+    CHECK(well.IsDocumentCurrent(&renderer) == false);
+    CHECK(well.IsDocumentCurrent(&code) == false);
+    CHECK(renderer.isVisible() == false);
+    CHECK(code.isVisible() == false);
+    QDockWidget& propertiesDock = Find<QDockWidget>(window, QStringLiteral("propertiesDock"));
+    propertiesDock.hide();
+    Settle();
+
+    QSignalSpy jobs(&renderer, &RendererWorkspace::JobFinished);
+    // Open Material document from the World Materials list with Properties, Graph and Code all hidden.
+    QDockWidget& worldListsDock = Find<QDockWidget>(window, QStringLiteral("worldListsDock"));
+    CHECK(worldListsDock.isVisible() == true);
+    QTabWidget& worldLists = Find<QTabWidget>(window, QStringLiteral("worldSidebarLists"));
+    int32 materialsTabIndex = -1;
+    for (int32 index = 0; index < worldLists.count(); ++index)
+    {
+        if (worldLists.tabText(index) == QStringLiteral("Materials"))
+        {
+            materialsTabIndex = index;
+            break;
+        }
+    }
+    REQUIRE(materialsTabIndex >= 0);
+    worldLists.setCurrentIndex(materialsTabIndex);
+    Settle();
+    QTreeWidget& list = Find<QTreeWidget>(window, QStringLiteral("worldMaterials"));
+    REQUIRE(list.topLevelItemCount() >= 1);
+    QTreeWidgetItem* resource = list.topLevelItem(0);
+    resource->setExpanded(true);
+    REQUIRE(resource->childCount() == 2);
+    for (int32 index = 0; index < resource->childCount(); ++index)
+    {
+        if (resource->child(index)->data(0, Qt::UserRole).toString() == slotA)
+        {
+            list.setCurrentItem(resource->child(index));
+            break;
+        }
+    }
+    QPushButton& editListed = Find<QPushButton>(window, QStringLiteral("worldEditListedMaterial"));
+    REQUIRE(editListed.isEnabled() == true);
+    editListed.click();
+    INFO("materialsStatus: " << Find<QLabel>(window, QStringLiteral("worldMaterialsStatus")).text().toStdString());
+    QDialog& dialog = Find<QDialog>(world, QStringLiteral("worldMaterialDocument"));
+    REQUIRE(dialog.isVisible() == true);
+    CHECK(Find<QLabel>(dialog, QStringLiteral("materialUsesSummary"))
+              .text()
+              .contains(QStringLiteral("2 slots use this material · 2 inherit · 0 overrides")) == true);
+    CHECK(
+        Find<QLabel>(dialog, QStringLiteral("materialInherited:alpha")).text().contains(QStringLiteral("Inherited:")) ==
+        true);
+    CHECK(Find<QLabel>(dialog, QStringLiteral("materialPreviewMeta"))
+              .text()
+              .contains(QStringLiteral("World camera and authored lights are preserved.")) == true);
+
+    // Apply a slot-only override and confirm no graph/shader build ran and both panes stayed hidden.
+    QLineEdit& alphaInput = Find<QLineEdit>(dialog, QStringLiteral("materialCoating:alpha"));
+    alphaInput.setText(QStringLiteral("0.25"));
+    Q_EMIT alphaInput.textEdited(alphaInput.text());
+    Find<QPushButton>(dialog, QStringLiteral("materialApply")).click();
+    waitForValidated();
+    CHECK(jobs.isEmpty() == true);
+    CHECK(renderer.isVisible() == false);
+    CHECK(code.isVisible() == false);
+    CHECK(Find<QLabel>(dialog, QStringLiteral("materialUsesSummary"))
+              .text()
+              .contains(QStringLiteral("1 inherits · 1 override")) == true);
+
+    Find<QPushButton>(dialog, QStringLiteral("materialUndo")).click();
+    waitForValidated();
+    CHECK(Find<QLabel>(dialog, QStringLiteral("materialUsesSummary"))
+              .text()
+              .contains(QStringLiteral("2 inherit · 0 overrides")) == true);
+    REQUIRE(dialog.close() == true);
+    REQUIRE(world.Save() == true);
+    constexpr int32 SAVE_WAIT_MILLISECONDS = 15000;
+    REQUIRE(QTest::qWaitFor([&world]() { return world.CanSave() == true && world.Dirty() == false; },
+                            SAVE_WAIT_MILLISECONDS) == true);
+    CHECK(jobs.isEmpty() == true);
+    CHECK(renderer.isVisible() == false);
+    CHECK(code.isVisible() == false);
+    REQUIRE(window.close() == true);
 }

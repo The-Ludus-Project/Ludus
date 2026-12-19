@@ -2992,14 +2992,45 @@ You can also select a renderable in the **Materials** list and choose
 **Edit Material…** with Properties hidden. The document names the ordered
 layers, a dielectric coat over a diffuse substrate.
 
-The Material document shows the resource ID, all slots using it, and which slots
-have their own coating. Edit the isotropic GGX alpha, coating index of refraction
-(IOR), and optical thickness, then choose **Apply to Slot**. The document stays
-on its original slot as you select other objects in World. Use **Undo World Edit**,
-**Redo World Edit**, or **Save World** to work with the same history and file as
-World. **Use Inherited Coating** removes an existing slot override after confirmation.
-If viewport preparation fails, the document reports the error and World keeps
-the last drawable view.
+The Material document shows the resource ID, the inherited source (**Shared
+World coating** or **Imported material defaults**), all slots using it, and
+whether each slot inherits or has its own override. Each field shows its
+inherited value beside the input and marks slot overrides. With Properties, the
+graph canvas and Code hidden (for example in **View → Rendering Layout →
+Material Authoring**), edit the isotropic GGX alpha, coating index of refraction
+(IOR), and optical thickness, then choose:
+
+- **Apply to Slot** to give only this slot its own coating override.
+- **Apply to Shared Coating…** (on an inheriting slot) to review every
+  inheriting slot that will change — and how many slots with overrides keep
+  their own values — before updating the shared World instance. Cancelling
+  leaves your edit buffer and World history unchanged.
+- **Use Inherited Coating** to remove an existing slot override after
+  confirmation.
+
+The document stays on its original slot as you select other objects in World,
+and refuses to open another slot while unapplied edits remain. Cancelling the
+discard prompt keeps the target and draft intact, so another object's slot
+cannot be edited by mistake. Use **Undo World Edit**, **Redo World Edit**, or
+**Save World** to work with the same history and file as World. If viewport
+preparation fails, the document reports the error and World keeps the last
+drawable view.
+
+The **Isolated comparison preview** renders the inherited coating beside your
+current or unapplied draft on a **Sphere**, **Plane**, or the **Selected mesh**
+(falling back to a sphere with the reason when the mesh is unavailable or above
+the preview triangle limit). Choose **World lighting** to read the World's
+authored lights and environment without changing them, or **Neutral preview
+rig** when you need a fixed key and fill rig; a preview rig never adds lights
+to the World. Switch between **Raster: Clear coat (experimental)** and **Raster:
+Lit** to compare profiles, or use **Show Clear Coat in World** / **Show Lit in
+World** to toggle the World viewport's built-in raster comparison while
+preserving the World camera and authored lights. The preview labels the shape,
+lighting, environment, exposure, active World output and profile limitations.
+An invalid draft keeps showing the last applied appearance until corrected.
+For a **Coated conductor** slot, the isolated preview uses the conductor
+metallic approximation and notes that fixed-dimension reference profiles cannot
+capture the coat's internal walk.
 
 You can also edit the coating fields directly in the inspector:
 
