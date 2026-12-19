@@ -24,6 +24,11 @@ namespace ludus::editor
 {
 /// Samples between the progress read-backs a viewport graph capture shows while it renders.
 inline constexpr foundation::uint32 VIEWPORT_GRAPH_CAPTURE_PREVIEW_INTERVAL = 16;
+/// Measured time each band of a viewport graph capture targets (RenderGraphCaptureSettings::TileNanoseconds), in
+/// nanoseconds. The capture submits on the viewport's device, whose queue Qt Quick shares, so a frame of the
+/// Editor waits for the band in flight: a third of the 100 ms frame-interval budget leaves room for that frame and
+/// the input behind it. See docs/architecture/render-graph-frame-capture.md, "Editor frame interval during captures".
+inline constexpr foundation::uint64 VIEWPORT_GRAPH_CAPTURE_TILE_NANOSECONDS = 33'000'000;
 
 /// Why ViewportGraphCapture::Load would reject the live graph's current output, judged before a capture starts
 /// from the active generation's route (RenderGraphPreview::FindActiveCaptureProblem), the selected output and

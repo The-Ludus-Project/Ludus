@@ -15,7 +15,10 @@ automatic use of the capture profile, split out of phase 4b as phase 4c, is
 implemented as of October 30, 2026; see
 [Phase 4c implementation notes](#phase-4c-implementation-notes). Phase 5, capturing
 a library output the viewport does not draw, is implemented as of November 1, 2026;
-see [Phase 5: library captures](#phase-5-library-captures).
+see [Phase 5: library captures](#phase-5-library-captures). The Editor's frame
+interval during captures was measured on Metal on December 19, 2026, and automatic
+bands are now sized from measured time; see
+[Editor frame interval during captures](#editor-frame-interval-during-captures).
 
 A render graph is the project's rendering scheme. Today it runs in only two ways:
 as the World viewport's interactive renderer, or for one frame as the raster side
@@ -465,8 +468,9 @@ between runs, so compare within a run.
   accumulation unchanged. The target protects the watchdog, not Editor
   responsiveness: a band on the viewport's device can delay the Editor's next
   frame, and a second or high-priority queue does not guarantee preemption.
-  [#3214](https://github.com/The-Ludus-Project/Ludus/issues/3214) measures the
-  Editor's frame interval during a capture.
+  [#3214](https://github.com/The-Ludus-Project/Ludus/issues/3214) measured the
+  Editor's frame interval during a capture, and replaced the estimate with
+  [bands sized from measured time](#editor-frame-interval-during-captures).
 - **Polygonal-light template.** It declares `capture_visibility_queries: 256`. Peters'
   protocol then covers up to 128 emissive triangles in a capture. At 512 × 512 and 64
   triangles, one clamped-MIS sample is about 0.25 s, and 1024 samples of the four
@@ -562,7 +566,9 @@ submission: one `RenderGraph::Render`, one command buffer.
 
 **The capture.**
 - `RenderGraphCaptureSettings::TileCount` defaults to zero, which means
-  `ComputeRenderGraphCaptureTileCount` of the scene's workload.
+  `ComputeRenderGraphCaptureTileCount` of the scene's workload. #3214 replaced
+  this with bands sized from measured time and raised `MAX_RENDER_GRAPH_RAY_TILES`
+  to 1024. See [Editor frame interval during captures](#editor-frame-interval-during-captures).
 - That estimate charges each pixel one camera query plus two shadow queries per
   light. The shadow queries are capped at the capture maximum of 256, since a
   kernel cannot exceed its linked budget. Each query costs the measured 8 ns, and
@@ -699,6 +705,176 @@ every graph with a per-pixel Buffer showed numeric resource names and no Export
 could be found by name. `lowered_resources` now gives `lower_plan` and
 `encode_resource_names` one list; only structured buffers, which have no record,
 are left out.
+
+## Editor frame interval during captures
+
+[#3214](https://github.com/The-Ludus-Project/Ludus/issues/3214) measured whether a
+capture band holds up the Editor. The Editor's graph and RT1 captures submit on the
+World viewport's device. On Metal, Direct3D 12 and Vulkan that device submits to
+the same queue as Qt Quick (`QtViewportDevice`, `apps/editor/src/qt_viewport_device_*`),
+so Qt's next frame waits for the band in flight. Matt Pettineo found that a long
+dispatch was not preempted for a compositor on the Nvidia GPU he measured, even on a
+separate queue (*Breaking Down Barriers*, parts 4 and 6; see the
+[RHI reference review](rhi-gdi-gems-review.md#synchronization-attachments-and-schedules)).
+So the bound that matters is the length of each submission, not its queue.
+
+### Budget
+
+Stated on the issue before measuring. While a capture runs and the author drags a
+splitter or types in a field, with one input event every 16 ms:
+
+1. **Widget frames.** No interval between repaints of the dragged or edited widget
+   exceeds 100 ms.
+2. **Viewport frames.** No interval between Qt Quick frames of the World viewport
+   exceeds 100 ms while the drag resizes it.
+3. **Stop.** From **Stop** to the next repaint of a field typed into afterwards, and
+   to the next viewport frame, at most 100 ms each.
+
+The maximum decides; median and p95 are reported beside it. The control is the same
+interaction without a capture.
+
+### Harness
+
+The hidden editor test "Measure the Editor's frame interval while a capture shares
+the viewport's GPU" (`[.capture-ui-frame-interval]`,
+`apps/editor/tests/capture_ui_frame_interval_tests.cpp`) builds the Editor's
+arrangement on screen:
+
+- A `PreviewViewport` presents a lit World on its Qt-shared device, beside a panel
+  with a field, divided by a `QSplitter`.
+- Mouse events on the splitter handle move it 12 pixels per event; key clicks type
+  into the field. Paint events of the panel and the field are the widget frames, and
+  `QQuickWindow::frameSwapped` gives the viewport frames.
+- A **graph** capture is serviced as the Reference window services one: a
+  zero-interval GUI timer that yields to an open viewport submission, with the
+  viewport's preparation paused (`RenderPreview::BeginGpuCapture`). Stop releases
+  it.
+- An **RT1** capture runs through the Reference window itself: its controls, its
+  service loop and its **Stop** button.
+
+The viewport shows the live-edit sample World with its 12 point lamps, which RT1
+captures. The polygonal-light template samples emissive triangles, so the graph
+capture freezes its own scene instead: a 120 × 80 m wall facing the camera and a row
+of small emissive triangles 1.5 m in front of it. Each run measures the control,
+then the interaction during a capture, waits for the capture to finish, then starts
+it again and presses Stop after two seconds of rendering. It prints a JSON record
+and writes it to `LUDUS_CAPTURE_UI_RECORD` when set. The graph record lists each
+sample's band count and the longest band of the sample before it, and a SHA-256
+digest of the captured means and counts, so runs with different bands can be
+compared bit for bit.
+
+Run it with the native platform plugin, not `offscreen`, and keep the display awake:
+
+```bash
+cmake --build out/build/macos-clang-development --target ludus_editor_tests
+# The polygonal-light capture profile, cooked by the renderer's ray tests:
+cmake --build out/build/macos-clang-development --target ludus_render_graph_ray_tests
+export LUDUS_CAPTURE_UI_GRAPH_PROFILE="$(find out/build/macos-clang-development -name 'rg2_polygonal_light_sampling_capture*.lurgcp' | head -1)"
+LUDUS_CAPTURE_UI_SCENARIO=graph caffeinate -u -d out/build/macos-clang-development/apps/editor/ludus_editor_tests '[.capture-ui-frame-interval]'
+LUDUS_CAPTURE_UI_SCENARIO=rt1-gpu-compute caffeinate -u -d out/build/macos-clang-development/apps/editor/ludus_editor_tests '[.capture-ui-frame-interval]'
+```
+
+`LUDUS_CAPTURE_UI_SCENARIO` is `graph`, `rt1-gpu-compute`, `rt1-native-queries` or
+`rt1-cpu-oracle`. Further variables set the lamp count (`_LAMPS`), the graph extent
+(`_GRAPH_WIDTH`, `_GRAPH_HEIGHT`), the RT1 long side and depth
+(`_REFERENCE_LONG_SIDE`, `_REFERENCE_DEPTH`), samples (`_SAMPLES`) and the window
+length (`_WINDOW_MILLISECONDS`), each prefixed `LUDUS_CAPTURE_UI`. Without a capture
+profile the graph uses the interactive package and eight lamps. On Windows and Linux
+omit `caffeinate` and use the corresponding build tree.
+
+### Measurements: Metal
+
+**Machine.** Apple M5, macOS 26.6 (25G72), whose Metal driver ships with the OS.
+Qt 6.12.0 with its Metal backend and the `basic` render loop, so Qt Quick renders
+on the GUI thread. `macos-clang-development` preset (RelWithDebInfo), with the
+display kept awake. Other agents shared the machine; the load average ranged from 4 to 30.
+
+**Settings.**
+- **Graph:** the polygonal-light template's capture profile at 1920 × 1080 with 32
+  emissive triangles, 16 samples per pixel, all four estimator passes. One sample
+  takes about 26 s, so the capture needs bands.
+- **RT1:** the sample World at 2048 × 1314, 256 samples per pixel, depth 8, with GPU
+  compute and with native ray queries. The CPU oracle does not trace on the shared
+  GPU and was not run.
+
+Each interval is milliseconds as median / p95 / maximum, over a 4 s drag or 4 s of
+typing. Over budget means a maximum above 100 ms.
+
+| Run | Drag: widget | Drag: viewport | Typing: field | Stop: field | Stop: viewport | Total |
+| --- | --- | --- | --- | --- | --- | --- |
+| No capture (control) | 16.2 / 18.1 / 27.8 | 15.9 / 17.3 / 34.3 | 16.0 / 17.0 / 31.2 | — | — | — |
+| Graph, estimated bands (18 per sample) | 1289 / 1669 / **1669** | 1299 / 1673 / **1673** | 16.0 / 16.1 / 32.4 | 37.8 | **1407** | 380.6 s |
+| Graph, measured bands (1024 per sample) | 16.1 / 20.4 / **112.3** | 16.6 / 22.4 / **110.6** | 16.0 / 16.1 / 32.5 | 14.4 | 59.7 | 414.1 s |
+| RT1, GPU compute | 18.5 / 83.6 / **157.7** | 20.3 / 89.6 / **165.8** | 16.6 / 79.3 / **114.4** | 22.3 | 43.2 | 13.7 s |
+| RT1, native ray queries | 15.2 / 62.0 / **170.1** | 15.5 / 65.3 / **170.4** | 16.5 / 70.1 / 72.7 | **110.1** | **168.4** | 919.7 s |
+
+**Graph with estimated bands.** `ComputeRenderGraphCaptureTileCount` chose 18 bands
+per sample, but each took 1.3 to 1.4 s: the estimate was about six times too low for
+this scene. A drag delivered six input events in four seconds. Typing stayed smooth,
+because a field repaint needs no viewport frame. Each band was also within 0.7 s of the
+two-second Windows TDR default, so the quarter-second target did not protect the
+watchdog either.
+
+**RT1.** GPU queue time does not explain these misses. Typing was also over budget
+with GPU compute. Timing the Reference window's service loop showed that its display
+refresh every 250 ms copies the 2.7-megapixel image from the capture and tone maps
+it on the GUI thread. That takes 43 to 86 ms, followed by about 10 ms of status and
+control updates. Each GPU-compute sample is also one dispatch of about 54 ms, which
+[#3256](https://github.com/The-Ludus-Project/Ludus/issues/3256) would split.
+
+### Trial: bands sized from measured time
+
+The trial changed how automatic bands are chosen. The first sample renders one band
+per row, up to `MAX_RENDER_GRAPH_RAY_TILES`, now 1024. The capture times each band
+from recording to observed completion. At every sample boundary
+`ComputeRenderGraphCaptureMeasuredTileCount` scales the band count so the longest
+band would take `RenderGraphCaptureSettings::TileNanoseconds`. A viewport graph
+capture targets `VIEWPORT_GRAPH_CAPTURE_TILE_NANOSECONDS`, 33 ms, a third of the
+budget. Other captures keep the quarter second, now measured rather than estimated.
+Fixed band counts tried before the trial showed the trend:
+
+| Bands per sample (3 samples) | Drag: widget max | Drag: viewport max | Stop: viewport | Total |
+| --- | --- | --- | --- | --- |
+| 18 (estimated) | 1848 | 1850 | 69 | 78.0 s |
+| 128 | 337.5 | 337.6 | 260 | 80.0 s |
+| 540 | 92.2 | 74.3 | 68 | 79.8 s |
+| measured (1024) | 111.4 | 111.4 | 64 | 84.7 s |
+
+- **Images.** Every three-sample run, at 18, 128, 540 and measured bands, produced the
+  same digest of means and counts (`4a6bb51f2d8c6e5f…`). Bands change only
+  submission boundaries.
+- **Overhead.** Measured bands took 8.8% longer over 16 samples, and 8.6% over
+  three: about 2 ms per added band. The GPU waits between bands while the GUI thread
+  observes one band's completion and records the next.
+- **TDR margin.** The longest band was 72 ms in the first sample and 56 to 61 ms
+  afterwards. That is 30 times below the two-second TDR default, where the estimated
+  bands were 1.4 s.
+- **Remaining miss.** Every sample's longest band took about 57 ms, twice the mean of
+  25 ms, so some rows of this scene cost twice the others. One band per row is the
+  finest layout, so the maximum stays near 110 ms: 10% over budget on this stress
+  scene. Median and p95 match the control.
+
+### Decision
+
+**Adopt measured bands for every automatic capture.** They are the default for
+`TileCount` zero. The Editor's graph capture targets 33 ms bands because it shares
+Qt Quick's queue. The estimate stays only where a graph cannot be split. A pre-28
+package or a pass that bands cannot split renders whole samples when the estimate
+needs one band, and fails as before when it needs more.
+
+The misses that remain have their own causes:
+- **Rows costlier than the target.** A band cannot be smaller than a row, and on this
+  scene a row takes up to 57 ms. Splitting a costly row into column tiles, or keeping
+  the next band queued so the GPU does not wait between bands, is
+  [#3829](https://github.com/The-Ludus-Project/Ludus/issues/3829).
+- **RT1 display refresh.** RT1 copies and tone maps its whole image on the GUI
+  thread. That is [#3830](https://github.com/The-Ludus-Project/Ludus/issues/3830).
+  Its GPU-compute sample dispatch is [#3256](https://github.com/The-Ludus-Project/Ludus/issues/3256).
+- **Vulkan and Direct3D 12.** These were not measured: the project has no Windows
+  or Linux machine with a display for the Editor. The
+  [GPU coverage ledger](../development/gpu-coverage-ledger.md) records the gaps, and
+  [#3831](https://github.com/The-Ludus-Project/Ludus/issues/3831) runs the harness
+  there.
 
 ## Open questions
 

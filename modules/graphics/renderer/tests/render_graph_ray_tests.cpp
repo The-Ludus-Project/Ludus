@@ -12250,6 +12250,109 @@ TEST_CASE("A tiled render graph capture accumulates exactly the pixels of an unt
     }
 }
 
+TEST_CASE("A render graph capture sizes its bands from measured band times without changing its pixels",
+          "[render-graph][gpu][render-graph-capture][render-graph-tiles]")
+{
+    // Automatic bands start at one per row and are resized at each sample boundary from the longest measured band
+    // (#3214). A target no band can exceed collapses them to one band after the first sample; a target every band
+    // exceeds keeps one band per row. Either way the means match a whole-image capture bit for bit.
+    GraphGpuFixture fixture(false, false);
+    CornellBox room;
+    MakeRoomGlossyWithoutSky(room);
+    constexpr uint64 REVISION = 7;
+    const core::UniquePtr<renderer::RenderGraphPackage> package = LoadPackage(POLYGONAL_LIGHT_SAMPLING_TEMPLATE);
+    const renderer::RenderGraphPlan plan = package->GetPlan();
+    const renderer::RenderGraphPrograms programs =
+        package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+    REQUIRE(programs.HasRayTiles == true);
+    constexpr uint64 UNREACHABLE_TILE_NANOSECONDS = uint64{1} << 62U;
+    constexpr uint64 IMMEDIATE_TILE_NANOSECONDS = 1;
+    constexpr uint32 FINEST_TILES =
+        HEIGHT < renderer::MAX_RENDER_GRAPH_RAY_TILES ? HEIGHT : renderer::MAX_RENDER_GRAPH_RAY_TILES;
+    struct Run final
+    {
+        uint32 TileCount = 0;
+        uint64 TileNanoseconds = 0;
+        uint32 FinalTileCount = 0;
+    };
+    const StaticArray<Run, 3> runs{{
+        { .TileCount = 1, .TileNanoseconds = renderer::RENDER_GRAPH_CAPTURE_TILE_NANOSECONDS, .FinalTileCount = 1 },
+        { .TileCount = 0, .TileNanoseconds = UNREACHABLE_TILE_NANOSECONDS, .FinalTileCount = 1 },
+        { .TileCount = 0, .TileNanoseconds = IMMEDIATE_TILE_NANOSECONDS, .FinalTileCount = FINEST_TILES },
+    }};
+    StaticArray<Array<renderer::RenderGraphCapturePixel>, 3> captured;
+    for (usize run = 0; run < runs.GetSize(); ++run)
+    {
+        renderer::RenderGraphCaptureSettings settings;
+        settings.Output = GetClampedMisOutput(plan);
+        settings.TargetSamples = CAPTURE_TARGET_SAMPLES;
+        settings.TileCount = runs[run].TileCount;
+        settings.TileNanoseconds = runs[run].TileNanoseconds;
+        renderer::RenderGraphCapture capture;
+        const rhi::RasterStatus started =
+            capture.Start(fixture.Device, fixture.Surface, plan, programs, WIDTH, HEIGHT, settings);
+        REQUIRE((started == rhi::RasterStatus::Ready || started == rhi::RasterStatus::Pending));
+        const renderer::RenderGraphCapturePhase phase = FinishCapture(capture, room, REVISION);
+        CAPTURE(run, capture.GetProblem(), capture.GetStatus(), capture.GetInfo().SubmittedSamples);
+        REQUIRE(phase == renderer::RenderGraphCapturePhase::Complete);
+        const renderer::RenderGraphCaptureInfo info = capture.GetInfo();
+        CHECK(info.TileCount == runs[run].FinalTileCount);
+        // Only measured bands report a band time.
+        CHECK((info.LongestTileNanoseconds != 0) == (runs[run].TileCount == 0));
+        CHECK(info.SubmittedSamples == CAPTURE_TARGET_SAMPLES);
+        CHECK(info.MinimumSamples == CAPTURE_TARGET_SAMPLES);
+        CHECK(info.FailedPixels == 0);
+        const BorrowedView<const renderer::RenderGraphCapturePixel> pixels = capture.GetPixels();
+        REQUIRE(pixels.GetSize() == usize{WIDTH} * HEIGHT);
+        REQUIRE(captured[run].TryResize(pixels.GetSize()) == true);
+        for (usize pixel = 0; pixel < pixels.GetSize(); ++pixel)
+        {
+            captured[run][pixel] = pixels[pixel];
+        }
+    }
+    for (usize run = 1; run < captured.GetSize(); ++run)
+    {
+        CAPTURE(run);
+        usize differing = 0;
+        for (usize pixel = 0; pixel < captured[0].GetSize(); ++pixel)
+        {
+            differing += captured[run][pixel].Mean == captured[0][pixel].Mean &&
+                                 captured[run][pixel].Samples == captured[0][pixel].Samples
+                             ? 0
+                             : 1;
+        }
+        CHECK(differing == 0);
+    }
+}
+
+TEST_CASE("A render graph capture of a package without bands renders whole samples when they are cheap",
+          "[render-graph][gpu][render-graph-capture][render-graph-tiles]")
+{
+    // Measured bands need tiled kernels; a pre-28 package falls back to the workload estimate, which needs one
+    // band for the small room.
+    GraphGpuFixture fixture(false, false);
+    CornellBox room;
+    MakeRoomGlossyWithoutSky(room);
+    const core::UniquePtr<renderer::RenderGraphPackage> package = LoadPackage(POLYGONAL_LIGHT_SAMPLING_TEMPLATE);
+    const renderer::RenderGraphPlan plan = package->GetPlan();
+    renderer::RenderGraphPrograms programs =
+        package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+    programs.HasRayTiles = false;
+    renderer::RenderGraphCaptureSettings settings;
+    settings.Output = GetClampedMisOutput(plan);
+    settings.TargetSamples = CAPTURE_TARGET_SAMPLES;
+    renderer::RenderGraphCapture capture;
+    const rhi::RasterStatus started =
+        capture.Start(fixture.Device, fixture.Surface, plan, programs, WIDTH, HEIGHT, settings);
+    REQUIRE((started == rhi::RasterStatus::Ready || started == rhi::RasterStatus::Pending));
+    constexpr uint64 REVISION = 7;
+    const renderer::RenderGraphCapturePhase phase = FinishCapture(capture, room, REVISION);
+    CAPTURE(capture.GetProblem(), capture.GetStatus());
+    REQUIRE(phase == renderer::RenderGraphCapturePhase::Complete);
+    CHECK(capture.GetInfo().TileCount == 1);
+    CHECK(capture.GetInfo().LongestTileNanoseconds == 0);
+}
+
 TEST_CASE("A tiled render graph counts a sample once every band was submitted",
           "[render-graph][gpu][render-graph-tiles]")
 {
