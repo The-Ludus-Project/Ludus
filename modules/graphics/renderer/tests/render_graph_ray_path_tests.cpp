@@ -21,6 +21,7 @@
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/addressed_random.hpp>
 #include <ludus/foundation/math/scalar.hpp>
+#include <ludus/foundation/threading/thread.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
 #include <ludus/graphics/renderer/render_graph_activation.hpp>
@@ -44,7 +45,11 @@ constexpr uint32 HEIGHT = 64;
 constexpr usize PIXEL_BYTES = static_cast<usize>(WIDTH) * HEIGHT * 4;
 constexpr usize VERTEX_COUNT = 3;
 constexpr usize INDEX_COUNT = 3;
-constexpr uint64 TIMEOUT = 10 * time::NANOSECONDS_PER_SECOND;
+/// The renderer-owned cold GPU budget for preparation, submission and readback waits. The first frame of a
+/// software-traversal graph includes the software adapter's pipeline compilation, which takes more than 10 s on
+/// the Linux ASan build.
+constexpr uint64 COLD_GPU_TIMEOUT =
+    static_cast<uint64>(LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS) * time::NANOSECONDS_PER_SECOND;
 /// The ray_path fixture traces a camera query and three visibility queries per hit pixel.
 constexpr uint32 FIXTURE_EVENTS_PER_HIT = 4;
 /// The ray_path fixture's red channel: (sample + 1) * SAMPLE_COLOR_SCALE.
@@ -137,8 +142,9 @@ struct CaptureFixture final
 void Finish(renderer::RenderGraph& inoutGraph, rhi::RasterStatus status)
 {
     const uint64 beginning = time::NowTicks();
-    while (status == rhi::RasterStatus::Pending && time::NowTicks() - beginning < TIMEOUT)
+    while (status == rhi::RasterStatus::Pending && time::NowTicks() - beginning < COLD_GPU_TIMEOUT)
     {
+        threading::SleepFor(time::Milliseconds(1));
         status = inoutGraph.Poll();
     }
     REQUIRE(status == rhi::RasterStatus::Ready);
@@ -181,8 +187,9 @@ void ReadFrame(CaptureFixture& inoutFixture,
     REQUIRE(inoutGraph.Render(inoutFixture.Surface, WIDTH, HEIGHT, completion) == rhi::RasterStatus::Ready);
     const uint64 beginning = time::NowTicks();
     rhi::RasterStatus result = rhi::GetStatus(inoutFixture.Device, completion);
-    while (result == rhi::RasterStatus::Pending && time::NowTicks() - beginning < TIMEOUT)
+    while (result == rhi::RasterStatus::Pending && time::NowTicks() - beginning < COLD_GPU_TIMEOUT)
     {
+        threading::SleepFor(time::Milliseconds(1));
         result = rhi::GetStatus(inoutFixture.Device, completion);
     }
     REQUIRE(result == rhi::RasterStatus::Ready);
@@ -195,8 +202,9 @@ void ReadFrame(CaptureFixture& inoutFixture,
                                          {0, 0, 0, WIDTH, HEIGHT},
                                          static_cast<usize>(WIDTH) * 4,
                                          ticket);
-    while (result == rhi::RasterStatus::Pending && time::NowTicks() - beginning < TIMEOUT)
+    while (result == rhi::RasterStatus::Pending && time::NowTicks() - beginning < COLD_GPU_TIMEOUT)
     {
+        threading::SleepFor(time::Milliseconds(1));
         result = rhi::GetStatus(inoutFixture.Device, ticket);
     }
     REQUIRE(result == rhi::RasterStatus::Ready);
@@ -263,8 +271,9 @@ void RunCapture(CaptureFixture& inoutFixture,
     const uint64 beginning = time::NowTicks();
     rhi::RasterStatus polled = inoutFixture.Capture.PollRayPathCapture(outResult.Report);
     CHECK(polled == rhi::RasterStatus::Pending);
-    while (polled == rhi::RasterStatus::Pending && time::NowTicks() - beginning < TIMEOUT)
+    while (polled == rhi::RasterStatus::Pending && time::NowTicks() - beginning < COLD_GPU_TIMEOUT)
     {
+        threading::SleepFor(time::Milliseconds(1));
         static_cast<void>(rhi::PollLifetime(inoutFixture.Device));
         polled = inoutFixture.Capture.PollRayPathCapture(outResult.Report);
     }

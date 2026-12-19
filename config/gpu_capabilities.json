@@ -103,7 +103,7 @@
       ]
     },
     {
-      "pattern": "^ludus_render_graph_ray_path_capture$",
+      "pattern": "^ludus_render_graph_ray_path_(capture|estimators)$",
       "capabilities": [
         "inline-ray-queries"
       ]

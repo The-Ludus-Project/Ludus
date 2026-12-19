@@ -2932,7 +2932,7 @@ if(TARGET ludus_renderer_render_tests)
     # Ray path capture: each node form's diagnostic LUDUS_RAY_PATH_CAPTURE variant is compiled
     # from the same staged snapshot as its plain header, which the bit-identity checks compare.
     add_executable(ludus_render_graph_ray_path_tests tests/render_graph_ray_path_tests.cpp)
-    target_link_libraries(ludus_render_graph_ray_path_tests PRIVATE Ludus::GraphicsRenderer
+    target_link_libraries(ludus_render_graph_ray_path_tests PRIVATE Ludus::GraphicsRenderer Ludus::FoundationThreading
         Ludus::FoundationTime Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_render_graph_ray_path_tests)
     ludus_enable_test_exceptions(ludus_render_graph_ray_path_tests)
@@ -2957,7 +2957,14 @@ if(TARGET ludus_renderer_render_tests)
             NAME rg2_ray_path_${configuration_suffix}_capture
             MANIFEST "${ray_path_staged}/main.lushader.json" CONFIGURATION "${configuration}" RAY_PATH_CAPTURE)
     endforeach()
-    add_test(NAME ludus_render_graph_ray_path_capture COMMAND ludus_render_graph_ray_path_tests)
+    # Waits use the renderer's cold GPU budget: the software adapter compiles pipelines on first use.
+    target_compile_definitions(ludus_render_graph_ray_path_tests PRIVATE
+        "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_cold_gpu_timeout_seconds}")
+    # The estimator cases render two more software-traversal graphs. They run as their own test so that their
+    # cold first frames do not share the capture cases' 60 s deadline: on the Linux ASan build the capture cases
+    # took 21.8 s and the estimator cases more than 65 s (run 50411349087).
+    add_test(NAME ludus_render_graph_ray_path_capture COMMAND ludus_render_graph_ray_path_tests "~[estimator]")
+    add_test(NAME ludus_render_graph_ray_path_estimators COMMAND ludus_render_graph_ray_path_tests "[estimator]")
     # Native-query cases skip on a device without hardware ray queries; the software
     # traversal cases still run there. Catch2 3.4 returns 4 only when every case skipped.
     # Thanks to Catch2, Session::runInternal (v3.4.0 src/catch2/catch_session.cpp), and
@@ -2965,6 +2972,8 @@ if(TARGET ludus_renderer_render_tests)
     # https://cmake.org/cmake/help/v3.29/prop_test/SKIP_RETURN_CODE.html
     set_tests_properties(ludus_render_graph_ray_path_capture PROPERTIES
         LABELS "renderer;gpu;ray" TIMEOUT 60 SKIP_RETURN_CODE 4)
+    set_tests_properties(ludus_render_graph_ray_path_estimators PROPERTIES
+        LABELS "renderer;gpu;ray" TIMEOUT "${renderer_test_case_timeout_seconds}" SKIP_RETURN_CODE 4)
 endif()
 
 if(LUDUS_BUILD_TESTS)
