@@ -16990,6 +16990,20 @@ size for other quality/cost tradeoffs. Serial surface decoding prioritizes the
 existing graph callback ABI and portability. Interactive performance and trained
 full-scene image quality have not been qualified.
 
+One invocation evaluates a pixel's whole six-block query, because a scene
+callback may run in divergent control flow, where workgroup barriers are unsafe.
+The query bounds its memory latency rather than its arithmetic. It reads the
+weight base once, keeps activations in four-channel words and issues the weight
+loads of four input words for four output channels before accumulating them.
+Every output channel keeps the model's bias-first, input-ordered binary32 sum.
+On Intel UHD 620 with Mesa 26.2, one query takes about 130 ms of GPU time. That
+GPU preempts compute only between dispatches, and i915 resets the context when a
+dispatch outlives its preemption timeout (640 ms on the measured machine).
+Interactive preview submits the whole surface in one dispatch, so surfaces
+above roughly 4,000 queries can still reach that limit there.
+[#3815](https://github.com/The-Ludus-Project/Ludus/issues/3815) tracks bounding
+interactive dispatches.
+
 The numerical policy is deterministic fixed Morton/Hilbert and transposed orders,
 no inference dropout, stable original-index distance ties and binary32 attention.
 The upstream implementation shuffles orders and uses half-precision FlashAttention.

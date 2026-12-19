@@ -1332,10 +1332,11 @@ selection, so it changes with the commit and not with the workflow, which runs
 `main`'s definition. It declares each stage's CTest name pattern, label and
 executables, a default deadline for tests without their own `TIMEOUT` (300 s)
 and a maximum that no selected test may exceed (600 s). Known device-loss cases
-stay out of the default selection, each with its issue: the Light Transformer
-render tests are excluded for
-[#2773](https://github.com/The-Ludus-Project/Ludus/issues/2773), because their
-GPU hang resets the whole i915 render engine.
+stay out of the default selection, each with its issue, and the change that
+fixes the issue removes its entry. None is excluded now: the Light Transformer
+render tests returned to the selection when
+[#2773](https://github.com/The-Ludus-Project/Ludus/issues/2773) bounded the
+query that had reset the whole i915 render engine.
 
 Results are classified per test. A test that skips with the
 [uniform capability tag](gpu-coverage-ledger.md#skip-a-test-on-a-missing-capability),
