@@ -8,6 +8,7 @@
 #include <ludus/foundation/profiling/gpu_pass_statistics.hpp>
 #include <ludus/graphics/rhi/measurement.h>
 #include <ludus/graphics/rhi/raster.h>
+#include <ludus/graphics/rhi/ray.h>
 
 namespace ludus::graphics::rhi
 {
@@ -186,9 +187,27 @@ SetDebugName(DeviceHandle device, BufferHandle buffer, foundation::BorrowedView<
 /// graphics debugger tells the two attachments apart. Otherwise as for buffers.
 [[nodiscard]] RasterStatus
 SetDebugName(DeviceHandle device, TextureHandle texture, foundation::BorrowedView<const char> name) noexcept;
+/// Copy a GpuDebugName onto a live BLAS on the owner thread between frames, even while its
+/// build is Pending. Empty text clears the name. Metal labels the structure and Vulkan names
+/// both the structure and storage buffer when debug utilities are enabled. Missing labels
+/// still return Ready. UpdateRayGeometry and CompactRayGeometry copy the source name at
+/// publication. Later edits are independent. Destroy discards the name before slot reuse.
+/// @return Unsupported without ray queries. Otherwise the same admission and text errors as
+/// for buffers. Failure preserves the previous name.
+[[nodiscard]] RasterStatus
+SetDebugName(DeviceHandle device, RayGeometryHandle geometry, foundation::BorrowedView<const char> name) noexcept;
+/// Name a live TLAS under the same rules as a BLAS. UpdateRayScene copies its source name.
+[[nodiscard]] RasterStatus
+SetDebugName(DeviceHandle device, RaySceneHandle scene, foundation::BorrowedView<const char> name) noexcept;
 /// Copy the recorded name of a live buffer, empty when unnamed. Nonblocking and admitted inside
 /// frames. InvalidHandle and device failures preserve outName.
 [[nodiscard]] RasterStatus GetDebugName(DeviceHandle device, BufferHandle buffer, GpuDebugName& outName) noexcept;
 /// Copy the recorded name of a live texture; otherwise as for buffers.
 [[nodiscard]] RasterStatus GetDebugName(DeviceHandle device, TextureHandle texture, GpuDebugName& outName) noexcept;
+/// Copy the live BLAS name (empty if unnamed) on the owner thread, including inside frames.
+/// Never waits for a build. Returns Unsupported without ray queries. Failures preserve outName.
+[[nodiscard]] RasterStatus
+GetDebugName(DeviceHandle device, RayGeometryHandle geometry, GpuDebugName& outName) noexcept;
+/// Copy the live TLAS name under the same admission and output rules as a BLAS.
+[[nodiscard]] RasterStatus GetDebugName(DeviceHandle device, RaySceneHandle scene, GpuDebugName& outName) noexcept;
 } // namespace ludus::graphics::rhi

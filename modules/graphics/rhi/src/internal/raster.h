@@ -394,13 +394,13 @@ bool IsRasterRequestCurrent(RasterRequestIdentity identity) noexcept;
 void RasterComplete(foundation::uint32 request, RasterStatus status) noexcept;
 void RasterFail(foundation::uint32 request, RasterStatus status) noexcept;
 void ResetLifetimeRecords() noexcept;
-/// Native labels for one Buffer or Texture slot's objects; both terminated UTF-8, empty to clear.
+/// Native labels for one resource slot's objects; both terminated UTF-8, empty to clear.
 struct RasterDebugNames final
 {
     /// The resource's validated debug name.
     const char* Name = "";
     /// Label of a texture's private depth backing: Name plus "/Depth", or empty for an empty
-    /// Name and for buffers.
+    /// Name and for resources without depth backing.
     const char* DepthName = "";
 };
 } // namespace ludus::graphics::rhi::internal
@@ -441,7 +441,7 @@ RasterStatus RasterCreateSet(foundation::usize,
                              foundation::uint32) noexcept;
 RasterStatus RasterCreatePipeline(foundation::usize, const internal::RasterPipelineInfo&, foundation::uint32) noexcept;
 void RasterDestroy(internal::RasterKind, foundation::usize) noexcept;
-/// Apply validated debug names to a live Buffer or Texture slot's native objects; empty names
+/// Apply validated debug names to a live buffer, texture, BLAS or TLAS; empty names
 /// clear them. Best effort: backends without object labels ignore the call.
 void RasterSetDebugName(internal::RasterKind kind,
                         foundation::usize slot,

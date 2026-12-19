@@ -8,13 +8,16 @@
 
 #include <ludus/graphics/rhi/compute.h>
 #include <ludus/graphics/rhi/device.h>
+#include <ludus/graphics/rhi/gpu_scope.h>
 #include <ludus/graphics/rhi/graph.h>
+#include <ludus/graphics/rhi/graphics_capture.h>
 #include <ludus/graphics/rhi/lifetime.h>
 #include <ludus/graphics/rhi/ray.h>
 
 #include "graph_ray_query.h"
 #include "ray_query.h"
 
+#include <cstdlib>
 #include <cstring>
 
 #include <catch2/catch_test_macros.hpp>
@@ -651,6 +654,9 @@ TEST_CASE("Ordered graphs read declared native scenes in compute ray queries", "
                                            BYTE_BUDGET};
     rhi::RayGeometryHandle geometry;
     REQUIRE(rhi::CreateRayGeometry(device, mesh, geometry) == rhi::RasterStatus::Pending);
+    constexpr char GEOMETRY_NAME[] = "RayQuery/Geometry";
+    REQUIRE(rhi::SetDebugName(device, geometry, {GEOMETRY_NAME, sizeof(GEOMETRY_NAME) - 1}) ==
+            rhi::RasterStatus::Ready);
     REQUIRE(Poll(device, geometry) == rhi::RasterStatus::Ready);
     StaticArray<rhi::RayInstanceDescription, 2> instances{};
     instances[0].Geometry = geometry;
@@ -659,6 +665,8 @@ TEST_CASE("Ordered graphs read declared native scenes in compute ray queries", "
     rhi::RaySceneHandle scene;
     REQUIRE(rhi::CreateRayScene(device, {instances.GetData(), instances.GetSize(), BYTE_BUDGET}, scene) ==
             rhi::RasterStatus::Pending);
+    constexpr char SCENE_NAME[] = "RayQuery/Scene";
+    REQUIRE(rhi::SetDebugName(device, scene, {SCENE_NAME, sizeof(SCENE_NAME) - 1}) == rhi::RasterStatus::Ready);
     REQUIRE(Poll(device, scene) == rhi::RasterStatus::Ready);
 
     // Downward rays: instance 0, translated instance 1, a gap between them, and an interval
@@ -778,8 +786,28 @@ TEST_CASE("Ordered graphs read declared native scenes in compute ray queries", "
     CHECK(stats.Scenes == 1);
     CHECK(stats.Geometries == 1);
     CHECK(stats.DetachedBytes == stats.ResidentBytes);
+    // Opt in to capture the actual traversal with only the retained BLAS and TLAS alive.
+    const char* destinationOrNull = std::getenv("LUDUS_RAY_CAPTURE_DIRECTORY");
+    rhi::GraphicsCaptureIdentity identity;
+    if (destinationOrNull != nullptr)
+    {
+        const rhi::GraphicsCaptureRequest request
+        {
+            .Destination = {destinationOrNull, std::strlen(destinationOrNull)},
+            .DeadlineMilliseconds = rhi::MAX_GRAPHICS_CAPTURE_DEADLINE_MILLISECONDS,
+            .Target = {},
+        };
+        REQUIRE(rhi::RequestGraphicsCapture(device, request, identity) == rhi::GraphicsCaptureError::None);
+    }
     rhi::SubmissionToken completion;
     REQUIRE(rhi::ExecuteOrderedGraph(device, surface, graph, completion) == rhi::RasterStatus::Ready);
+    if (destinationOrNull != nullptr)
+    {
+        rhi::GraphicsCaptureReport capture;
+        REQUIRE(rhi::GetGraphicsCaptureReport(identity, capture) == rhi::GraphicsCaptureError::None);
+        CAPTURE(capture.Diagnostic.GetData());
+        REQUIRE(capture.State == rhi::GraphicsCaptureState::Complete);
+    }
 
     rhi::ReadbackTicket ticket;
     REQUIRE(rhi::RequestBufferReadback(device, hitBuffer, 0, HIT_BYTES, ticket) == rhi::RasterStatus::Pending);

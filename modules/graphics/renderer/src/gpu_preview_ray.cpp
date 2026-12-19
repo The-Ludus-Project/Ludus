@@ -2,6 +2,7 @@
 
 #include <ludus/foundation/base/assert.hpp>
 #include <ludus/foundation/base/checked_integer.hpp>
+#include <ludus/graphics/rhi/gpu_scope.h>
 
 #include <cstring>
 
@@ -143,6 +144,8 @@ rhi::RasterStatus CreateGpuPreviewRayGeometry(rhi::DeviceHandle device,
     {
         return status;
     }
+    constexpr char GEOMETRY_NAME[] = "GpuPreview/Geometry";
+    static_cast<void>(rhi::SetDebugName(device, outGeometry, {GEOMETRY_NAME, sizeof(GEOMETRY_NAME) - 1}));
     return rhi::GetRayAllocation(device, outGeometry, outAllocation) == rhi::RasterStatus::Ready
                ? status
                : rhi::RasterStatus::Failed;
