@@ -303,14 +303,19 @@ TEST_CASE("The Rendering menu gathers the renderer settings and trials with thei
     {
         SKIP("This build has no native project graph preview");
     }
-    CHECK(GetMenuLabels(*menu) == QStringList{QStringLiteral("Exposure"),
-                                              QStringLiteral("Work Light"),
-                                              QStringLiteral("[Trial features]"),
-                                              QStringLiteral("Screen-space GI (trial)"),
-                                              QStringLiteral("DDGI (trial)"),
-                                              QStringLiteral("Glass refraction (trial)"),
-                                              QStringLiteral("|"),
-                                              QStringLiteral("Force raster")});
+    QStringList labels{QStringLiteral("Exposure"),
+                       QStringLiteral("Work Light"),
+                       QStringLiteral("[Trial features]"),
+                       QStringLiteral("Screen-space GI (trial)"),
+                       QStringLiteral("DDGI (trial)"),
+                       QStringLiteral("Glass refraction (trial)"),
+                       QStringLiteral("|"),
+                       QStringLiteral("Force raster")};
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    // The RG4b recording switches follow the renderer fallback.
+    labels << QStringLiteral("Ordered graph") << QStringLiteral("Merge passes");
+#endif
+    CHECK(GetMenuLabels(*menu) == labels);
     // Every switch keeps its own tooltip, so a hovered row says what it does as its old button did.
     for (const QAction* action : menu->actions())
     {

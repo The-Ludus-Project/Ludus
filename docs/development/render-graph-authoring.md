@@ -13388,6 +13388,13 @@ and the control shows none. `MergedOrderedGraph` is still opt-in, because the
 ordered-graph profile is itself a pilot that `Direct` precedes, and only Metal has
 measured it.
 
+The remaining experiments have their own issues:
+[reviewer traceability of a boundary](https://github.com/The-Ludus-Project/Ludus/issues/3856),
+[a reviewer study separating eligibility from measured benefit](https://github.com/The-Ludus-Project/Ludus/issues/3857),
+[attachment lifetimes across two legal pass orders](https://github.com/The-Ludus-Project/Ludus/issues/3858)
+and, when a measured attachment budget justifies reuse within a frame,
+[the final reader after pruning](https://github.com/The-Ludus-Project/Ludus/issues/3859).
+
 ## Programs written in LUSL
 
 A program's `source` may name a `.lusl` file instead of a `.slang` one. The build
