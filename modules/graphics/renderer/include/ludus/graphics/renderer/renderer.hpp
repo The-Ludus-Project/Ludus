@@ -601,8 +601,9 @@ public:
     /// the offending pixel/depth. Owner-thread/between-frames only; no raster frame
     /// submission, denoising, silent fallback or synchronous GPU readback occurs.
     [[nodiscard]] rhi::RasterStatus AdvanceReferenceCapture(ReferenceCapture) noexcept;
-    /// Advance one GPU-compute stage without blocking: poll setup, submit one sample for
-    /// every pixel as compute work in a frame of surface, or poll its status/pixel readback.
+    /// Advance one GPU-compute stage without blocking. Poll setup, submit one row band
+    /// in a frame of surface, or poll completion or readback. Only the last band of a
+    /// sample reduces status and advances the reported per-pixel counts.
     /// CpuOracle/NativeQueries captures ignore surface and behave as the overload above.
     /// @param handle Live capture of this renderer.
     /// @param surface Device surface whose frame carries dispatches; a null surface

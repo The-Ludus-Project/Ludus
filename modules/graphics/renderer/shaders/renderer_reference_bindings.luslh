@@ -23,6 +23,7 @@ extern slang "renderer_reference_bindings.slang"
     float32x4 BoundsMaximumWorld;
     uint32x4 SurfaceLayout;
     uint32x4 Tile;
+    uint32x4 Band;
     /// The scene, accumulation, status and texel buffers.
     StructuredBuffer<uint32x4> sceneWords;
     RWStructuredBuffer<float32x4> accumulation;

@@ -220,7 +220,9 @@ S PrepareFieldSession(rhi::DeviceHandle device,
                                                 CPU_BUDGET,
                                                 0,
                                                 CPU_TILE_PIXELS,
-                                                traversal == rr::ReferenceTraversal::GpuCompute ? GPU_BUDGET : 0};
+                                                traversal == rr::ReferenceTraversal::GpuCompute ? GPU_BUDGET : 0,
+                                                false,
+                                                1};
     const S enabled = traversal == rr::ReferenceTraversal::GpuCompute
                           ? renderer.EnableReferenceRendering(shaders::renderer_reference::Compute(),
                                                               shaders::renderer_reference_reduce::Compute(),
@@ -389,7 +391,7 @@ struct Checkpoints final
     StaticArray<rr::ReferenceCaptureInfo, MAXIMUM_CHECKPOINTS> Infos{};
     /// Wall time from Begin to each checkpoint's readback.
     StaticArray<float64, MAXIMUM_CHECKPOINTS> WallMilliseconds{};
-    /// Device time of each timed transport dispatch; GPU compute traces one sample of every pixel per dispatch.
+    /// The field benchmark requests one band so a timed transport dispatch is a full sample.
     Array<float64> DispatchMilliseconds;
 };
 

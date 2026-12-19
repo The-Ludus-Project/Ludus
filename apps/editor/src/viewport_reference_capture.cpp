@@ -185,7 +185,7 @@ bool ResolveTileAndShader(rhi::DeviceHandle device,
             outError = QStringLiteral("GPU compute is unavailable on this device; choose the CPU oracle.");
             return false;
         }
-        // Every dispatch advances the whole image; the tile size only satisfies option validation.
+        // GPU compute sizes its own row bands. TilePixels only satisfies option validation.
         outSetup.Options.TilePixels = REFERENCE_CPU_TILE_PIXELS;
         outSetup.Options.GpuByteBudget = REFERENCE_GPU_BYTE_BUDGET;
         outSetup.TraceShader = ludus::shaders::renderer_reference::Compute();

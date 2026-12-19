@@ -2,9 +2,10 @@
 
 // Private GPU-compute RT1 ABI, shared verbatim by host dispatch/readback and
 // renderer_reference.slang. The packed scene and Parameters block reuse the GPU
-// preview layout (renderer_gpu_preview_layout.h); strides count 16-byte words.
+// preview layout (renderer_gpu_preview_layout.h) followed by a uint4 Band with
+// first row, exclusive end row and two reserved components. Strides count 16-byte words.
 // Update the kernel version when changing anything below.
-#define LUDUS_REFERENCE_KERNEL_VERSION 22
+#define LUDUS_REFERENCE_KERNEL_VERSION 23
 
 #define LUDUS_REFERENCE_PARAMETERS_BINDING 0
 #define LUDUS_REFERENCE_SCENE_BINDING 1
