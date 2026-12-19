@@ -59,6 +59,12 @@ Texture2D<float4>
 // The reduced-resolution sky lighting of the view (renderer_atmosphere_surface.slang, UpsampleSkyVisibility).
 LUDUS_SHADER_BINDING(LUDUS_ATMOSPHERE_DEFERRED_SKY_VISIBILITY_SLOT)
 Texture2D<float4> skyVisibilityTexture LUDUS_SHADER_TEXTURE_REGISTER(LUDUS_ATMOSPHERE_DEFERRED_SKY_VISIBILITY_SLOT);
+#        else
+// The published shared lighting environment, which the environment probe reads (renderer_atmosphere_surface.slang,
+// SampleAtmosphereLightingEnvironment).
+LUDUS_SHADER_BINDING(LUDUS_ATMOSPHERE_DEFERRED_ENVIRONMENT_SLOT)
+Texture2D<float4>
+    atmosphereEnvironmentTexture LUDUS_SHADER_TEXTURE_REGISTER(LUDUS_ATMOSPHERE_DEFERRED_ENVIRONMENT_SLOT);
 #        endif
 #    elif LUDUS_CLUSTERED != 0
 LUDUS_SHADER_BINDING(8) Texture2D<float4> environmentTexture : register(t8);

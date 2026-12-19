@@ -123,6 +123,8 @@ extern slang "renderer_lit_bindings.slang"
     Texture2D<float32x4> atmosphereTransmittanceTexture;
 #        if LUDUS_DEFERRED_SKY_VISIBILITY_INPUT != 0
     Texture2D<float32x4> skyVisibilityTexture;
+#        else
+    Texture2D<float32x4> atmosphereEnvironmentTexture;
 #        endif
 #    else
     Texture2D<float32x4> environmentTexture;
@@ -141,6 +143,14 @@ extern slang "renderer_atmosphere_surface.slang"
                                             in float32x3 illuminance,
                                             in bool isMoon);
     float32x3 SampleAtmosphereEnvironment(in float32x3 directionWorld);
+    // The shared atmospheric lighting environment (ADR 0030): one texel of it, a lookup and the probe's directions.
+    float32x3 EvaluateAtmosphereEnvironmentTexel(in int32x2 texel);
+    float32x3 SampleAtmosphereLightingEnvironment(in Texture2D<float32x4> environment,
+                                                  in float32x3 directionWorld,
+                                                  in float32x3 upWorld,
+                                                  in float32 height,
+                                                  in float32 scale);
+    float32x3 GetAtmosphereEnvironmentProbeDirection(in int32 index);
     void EvaluateAtmosphereEnvironment(in float32x3 normalWorld,
                                        in float32x3 viewDirectionWorld,
                                        in float32 roughness,

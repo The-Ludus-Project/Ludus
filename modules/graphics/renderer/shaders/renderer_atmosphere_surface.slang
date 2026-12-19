@@ -103,13 +103,9 @@ AtmosphereEnvironment PrepareAtmosphereEnvironment()
 // layer the direction crosses (EvaluateCloudLayerEnvironment). Diffuse sky light, the sky visibility pass and
 // specular reflections all read it, so an overcast lights surfaces with its grey base instead of the blue sky it
 // hides. Without a layer the sky is returned unchanged.
-float3 SamplePreparedAtmosphereEnvironment(in float3 directionWorld, in AtmosphereEnvironment environment)
+// Compose the clear sky's radiance toward directionWorld with the cloud layer that direction crosses.
+float3 ComposeAtmosphereEnvironmentCloud(in float3 sky, in float3 directionWorld, in AtmosphereEnvironment environment)
 {
-    float3 sky = deferredView.AtmosphereIlluminance.rgb * SampleAtmosphereSky(atmosphereSkyTexture,
-                                                                              directionWorld,
-                                                                              deferredView.AtmosphereRadialUpWorld.xyz,
-                                                                              deferredView.AtmosphereSunWorld.xyz,
-                                                                              deferredView.AtmosphereRadialUpWorld.w);
     if (environment.Cloud.Cover <= 0)
     {
         return sky;
@@ -118,6 +114,16 @@ float3 SamplePreparedAtmosphereEnvironment(in float3 directionWorld, in Atmosphe
     float transmittance =
         EvaluateCloudLayerEnvironment(environment.Cloud, dot(directionWorld, environment.CloudUpWorld), radiance);
     return sky * transmittance + environment.SolarAtCloud * radiance;
+}
+
+float3 SamplePreparedAtmosphereEnvironment(in float3 directionWorld, in AtmosphereEnvironment environment)
+{
+    float3 sky = deferredView.AtmosphereIlluminance.rgb * SampleAtmosphereSky(atmosphereSkyTexture,
+                                                                              directionWorld,
+                                                                              deferredView.AtmosphereRadialUpWorld.xyz,
+                                                                              deferredView.AtmosphereSunWorld.xyz,
+                                                                              deferredView.AtmosphereRadialUpWorld.w);
+    return ComposeAtmosphereEnvironmentCloud(sky, directionWorld, environment);
 }
 
 float3 SampleAtmosphereEnvironment(in float3 directionWorld)
@@ -150,6 +156,87 @@ float3 OrientAtmosphereSample(in AtmosphereSampleBasis basis, float cosine, floa
 {
     float sine = sqrt(saturate(1 - cosine * cosine));
     return cosine * basis.AxisWorld + sine * (cos(azimuth) * basis.TangentWorld + sin(azimuth) * basis.BitangentWorld);
+}
+
+// The shared atmospheric lighting environment (renderer_atmosphere_layout.h, LUDUS_ATMOSPHERE_ENVIRONMENT_WIDTH; ADR
+// 0030). Its columns measure azimuth in MakeAtmosphereSampleBasis(upWorld), a frame fixed by the observer's radial up
+// alone, so turning the camera keeps every texel; its rows repeat the sky table's elevations on each side of the
+// geometric horizon at the observer's height.
+static const int2 ATMOSPHERE_ENVIRONMENT_REGION_SIZE = int2(LUDUS_ATMOSPHERE_ENVIRONMENT_WIDTH, SKY_HALF_HEIGHT);
+static const float ATMOSPHERE_ENVIRONMENT_TURN = 2 * PI;
+
+// One texel of the environment: SampleAtmosphereEnvironment's disk-free sky and cloud radiance toward the texel's
+// direction. The sky table is read at the texel's own row on its own side of the horizon, so the horizon rows keep
+// the table's ground and sky limits instead of whichever side the rounded direction falls on.
+float3 EvaluateAtmosphereEnvironmentTexel(in int2 texel)
+{
+    float3 upWorld = deferredView.AtmosphereRadialUpWorld.xyz;
+    float height = deferredView.AtmosphereRadialUpWorld.w;
+    bool isGround = texel.y >= int(SKY_HALF_HEIGHT);
+    float2 coordinates = float2(texel.x, texel.y - (isGround ? int(SKY_HALF_HEIGHT) : 0)) /
+                         float2(ATMOSPHERE_ENVIRONMENT_REGION_SIZE - 1);
+    float zenithCosine = lerp(ComputeHorizonCosine(height), isGround ? -1.0 : 1.0, coordinates.y * coordinates.y);
+    float3 directionWorld = OrientAtmosphereSample(MakeAtmosphereSampleBasis(upWorld),
+                                                   zenithCosine,
+                                                   ATMOSPHERE_ENVIRONMENT_TURN * coordinates.x);
+    float azimuth = GetAtmosphereSkyAzimuth(directionWorld, upWorld, deferredView.AtmosphereSunWorld.xyz);
+    float3 sky = deferredView.AtmosphereIlluminance.rgb * SampleAtmosphereRegion(atmosphereSkyTexture,
+                                                                                 float2(azimuth, coordinates.y),
+                                                                                 SKY_REGION_SIZE,
+                                                                                 isGround ? SKY_HALF_HEIGHT : 0);
+    return ComposeAtmosphereEnvironmentCloud(sky, directionWorld, PrepareAtmosphereEnvironment());
+}
+
+// The environment's radiance toward unit directionWorld: the inverse of the texel mapping above, filtered on the
+// direction's side of the horizon. upWorld and height are the generation's observer; scale is the irradiance scale
+// its texels were divided by (GetSkyVisibilityIrradianceScale of a view with its illuminance).
+float3 SampleAtmosphereLightingEnvironment(Texture2D<float4> environment,
+                                           in float3 directionWorld,
+                                           in float3 upWorld,
+                                           float height,
+                                           float scale)
+{
+    float zenithCosine = clamp(dot(directionWorld, upWorld), -1, 1);
+    float horizon = ComputeHorizonCosine(height);
+    bool isGround = zenithCosine < horizon;
+    float range = isGround ? horizon + 1 : 1 - horizon;
+    float ordinate = sqrt(saturate(abs(zenithCosine - horizon) / range));
+    // The angle from the frame's tangent, through acos like the sky table: atan2 is undefined at a vertical direction
+    // and Metal returns the wrong sign for a negative-zero abscissa.
+    AtmosphereSampleBasis basis = MakeAtmosphereSampleBasis(upWorld);
+    float3 horizontalWorld = directionWorld - zenithCosine * upWorld;
+    float horizontalLength = length(horizontalWorld);
+    float angle = horizontalLength > DIRECTION_EPSILON
+                      ? acos(clamp(dot(horizontalWorld, basis.TangentWorld) / horizontalLength, -1, 1))
+                      : 0;
+    float azimuth = dot(horizontalWorld, basis.BitangentWorld) < 0 ? ATMOSPHERE_ENVIRONMENT_TURN - angle : angle;
+    return scale * SampleAtmosphereRegion(environment,
+                                          float2(azimuth / ATMOSPHERE_ENVIRONMENT_TURN, ordinate),
+                                          ATMOSPHERE_ENVIRONMENT_REGION_SIZE,
+                                          isGround ? SKY_HALF_HEIGHT : 0);
+}
+
+// The validation probe's direction of index (renderer_atmosphere_layout.h, LUDUS_ATMOSPHERE_ENVIRONMENT_PROBE_ROWS):
+// rows of azimuths from the Sun's, by elevation from the geometric horizon, lowest first.
+float3 GetAtmosphereEnvironmentProbeDirection(int index)
+{
+    const int ELEVATIONS_PER_SIDE = LUDUS_ATMOSPHERE_ENVIRONMENT_PROBE_ELEVATIONS / 2;
+    float3 upWorld = deferredView.AtmosphereRadialUpWorld.xyz;
+    int elevation = index / LUDUS_ATMOSPHERE_ENVIRONMENT_PROBE_AZIMUTHS;
+    int azimuth = index - elevation * LUDUS_ATMOSPHERE_ENVIRONMENT_PROBE_AZIMUTHS;
+    bool isBelow = elevation < ELEVATIONS_PER_SIDE;
+    int power = isBelow ? ELEVATIONS_PER_SIDE - 1 - elevation : elevation - ELEVATIONS_PER_SIDE;
+    float degrees =
+        LUDUS_ATMOSPHERE_ENVIRONMENT_PROBE_BASE_DEGREES * pow(LUDUS_ATMOSPHERE_ENVIRONMENT_PROBE_GROWTH, float(power));
+    float horizonAngle = acos(ComputeHorizonCosine(deferredView.AtmosphereRadialUpWorld.w));
+    float zenithAngle = clamp(horizonAngle + radians(isBelow ? degrees : -degrees), 0, PI);
+    AtmosphereSampleBasis basis = MakeAtmosphereSampleBasis(upWorld);
+    float3 sunWorld = deferredView.AtmosphereSunWorld.xyz;
+    float sunAzimuth =
+        atan2(dot(sunWorld, basis.BitangentWorld), dot(sunWorld, basis.TangentWorld) + DIRECTION_EPSILON);
+    float azimuthAngle = sunAzimuth + radians(LUDUS_ATMOSPHERE_ENVIRONMENT_PROBE_AZIMUTH_OFFSET_DEGREES) +
+                         float(azimuth) * ATMOSPHERE_ENVIRONMENT_TURN / LUDUS_ATMOSPHERE_ENVIRONMENT_PROBE_AZIMUTHS;
+    return OrientAtmosphereSample(basis, cos(zenithAngle), azimuthAngle);
 }
 
 // Split-sum GGX environment specular: half vectors sampled about the reflection axis, normalized by projected weight.

@@ -58,6 +58,14 @@ constexpr usize SKIN_BINDING_COUNT = skin_slots::SKIN_PROFILES + 1;
 bool hasSkinShadersForTesting = false;
 SkinDiffusionShaders skinShadersForTesting{};
 #endif
+#if defined(LUDUS_RENDERER_TEST_READBACK)
+bool shouldProbeEnvironmentForTesting = false;
+bool hasEnvironmentProbeForTesting = false;
+rhi::TextureHandle latestEnvironmentProbeForTesting{};
+/// Probe directions, one per column of the probe target.
+constexpr uint32 ENVIRONMENT_PROBE_COUNT =
+    LUDUS_ATMOSPHERE_ENVIRONMENT_PROBE_ELEVATIONS * LUDUS_ATMOSPHERE_ENVIRONMENT_PROBE_AZIMUTHS;
+#endif
 constexpr float32 ORTHOGRAPHIC_EYE_FLAGS =
     3; // Valid eye plus direction-vector encoding, matching Renderer::PrepareView.
 struct ViewParameters final
@@ -229,6 +237,20 @@ void SetSkinDiffusionShadersForTesting([[maybe_unused]] const SkinDiffusionShade
     skinShadersForTesting = shadersOrNull != nullptr ? *shadersOrNull : SkinDiffusionShaders{};
 #    endif
 }
+void SetAtmosphereEnvironmentProbeForTesting(bool shouldProbe) noexcept
+{
+    shouldProbeEnvironmentForTesting = shouldProbe;
+    hasEnvironmentProbeForTesting = false;
+}
+bool TryGetAtmosphereEnvironmentProbeForTesting(rhi::TextureHandle& outTexture) noexcept
+{
+    if (hasEnvironmentProbeForTesting == false)
+    {
+        return false;
+    }
+    outTexture = latestEnvironmentProbeForTesting;
+    return true;
+}
 #endif
 RenderGraphDeferredProgram::~RenderGraphDeferredProgram() noexcept
 {
@@ -240,6 +262,7 @@ RenderGraphDeferredProgram::~RenderGraphDeferredProgram() noexcept
     }
     static_cast<void>(rhi::Destroy(mDevice, mSkinVertex));
     static_cast<void>(rhi::Destroy(mDevice, mSkinKernel));
+    static_cast<void>(rhi::Destroy(mDevice, mEnvironmentProbe));
     static_cast<void>(rhi::Destroy(mDevice, mPipeline));
     static_cast<void>(rhi::Destroy(mDevice, mDepthPipeline));
     static_cast<void>(rhi::Destroy(mDevice, mLayout));
@@ -273,6 +296,8 @@ Status RenderGraphDeferredProgram::Initialize(rhi::DeviceHandle device,
     constexpr char LIGHTING_NAME[] = "Deferred/Lighting";
     constexpr char DEPTH_NAME[] = "Deferred/PrepassDepth";
     constexpr uint64 CLEAR_GLASS_SCOPE = SKY_VISIBILITY_SCOPE + 1;
+    constexpr uint64 ENVIRONMENT_SCOPE = CLEAR_GLASS_SCOPE + 1;
+    constexpr char ENVIRONMENT_NAME[] = "Deferred/AtmosphereEnvironment";
     constexpr char CLEAR_GLASS_NAME[] = "Deferred/ClearGlass";
     constexpr char OVERLAY_NAME[] = "Deferred/Overlays";
     constexpr char SKIN_BLUR_NAME[] = "Deferred/SkinBlur";
@@ -290,7 +315,9 @@ Status RenderGraphDeferredProgram::Initialize(rhi::DeviceHandle device,
                           mSkinCompositeScope) == false ||
         rhi::MakeGpuScope(SKY_VISIBILITY_SCOPE,
                           {SKY_VISIBILITY_NAME, sizeof(SKY_VISIBILITY_NAME) - 1},
-                          mSkyVisibilityScope) == false)
+                          mSkyVisibilityScope) == false ||
+        rhi::MakeGpuScope(ENVIRONMENT_SCOPE, {ENVIRONMENT_NAME, sizeof(ENVIRONMENT_NAME) - 1}, mEnvironmentScope) ==
+            false)
     {
         return Status::InvalidDescription;
     }
@@ -716,6 +743,10 @@ Status RenderGraphDeferredTargets::PrepareSkin() noexcept
     }
     return mSkinStatus = Status::Ready;
 }
+const AtmosphereEnvironmentCounters& RenderGraphDeferredProgram::GetAtmosphereEnvironmentCounters() const noexcept
+{
+    return mAtmosphere.GetEnvironmentCounters();
+}
 uint64 RenderGraphDeferredTargets::GetSkinAttachmentBytes() const noexcept
 {
     return mHasSkinTextures == true ? uint64{mWidth} * mHeight * SKIN_TARGET_COUNT * ATTACHMENT_BYTES_PER_PIXEL : 0;
@@ -800,6 +831,8 @@ RenderGraphDeferredPass::~RenderGraphDeferredPass() noexcept
         static_cast<void>(rhi::Destroy(device, mBindings));
         static_cast<void>(rhi::Destroy(device, mSkyDirectionsBindings));
         static_cast<void>(rhi::Destroy(device, mSkyVisibilityBindings));
+        static_cast<void>(rhi::Destroy(device, mEnvironmentBindings));
+        static_cast<void>(rhi::Destroy(device, mEnvironmentProbeBindings));
         static_cast<void>(rhi::Destroy(device, mSkinLightingBindings));
         static_cast<void>(rhi::Destroy(device, mSkinBlurBindings));
         static_cast<void>(rhi::Destroy(device, mSkinCompositeBindings));
@@ -948,10 +981,19 @@ Status RenderGraphDeferredPass::Initialize(RenderGraphDeferredTargets& inoutTarg
                                camera.OrthographicCamera,
                                altitude > GetAtmosphereTopAltitude(),
                                parameters.AtmosphereAuroraLayer) == false ||
-            TryPackVoxelCloud(atmosphere, camera, parameters.AtmosphereVoxelCloud) == false)
+            TryPackVoxelCloud(atmosphere, camera, parameters.AtmosphereVoxelCloud) == false ||
+            TryMakeAtmosphereEnvironmentKey(
+                {
+                    .RadialUpWorld = parameters.AtmosphereRadialUpWorld,
+                    .SunWorld = parameters.AtmosphereSunWorld,
+                    .Illuminance = parameters.AtmosphereIlluminance,
+                    .Cloud = parameters.AtmosphereCloudLayer,
+                },
+                mEnvironmentKey) == false)
         {
             return mStatus = Status::InvalidDescription;
         }
+        mHasEnvironmentKey = true;
     }
     status = rhi::CreateBuffer(inoutTargets.mProgramOrNull->mDevice,
                                {rhi::BufferRole::Uniform, sizeof(parameters)},
@@ -1201,6 +1243,14 @@ Status RenderGraphDeferredPass::Poll() noexcept
     {
         return mStatus = bindings;
     }
+    if (mIsAtmosphereLit == true)
+    {
+        const Status environment = pollEnvironment();
+        if (environment != Status::Ready)
+        {
+            return mStatus = environment;
+        }
+    }
     if (mShouldDrawScreenSpaceGi == true)
     {
         return mStatus = pollScreenSpaceGi();
@@ -1440,6 +1490,141 @@ Status RenderGraphDeferredPass::drawSkin(const rhi::RasterPassDescription& light
     }
     return status;
 }
+Status RenderGraphDeferredPass::pollEnvironment() noexcept
+{
+    RenderGraphDeferredProgram& program = *mTargetsOrNull->mProgramOrNull;
+    if (mHasEnvironmentKey == false)
+    {
+        return Status::Ready;
+    }
+    Status status = mAtmosphere.PrepareEnvironment(mEnvironmentKey);
+    AtmosphereEnvironmentTarget environment;
+    AtmosphereLightingResources resources;
+    if (status != Status::Ready || mAtmosphere.TryGetEnvironment(environment) == false ||
+        mAtmosphere.TryGetLightingResources(resources) == false)
+    {
+        return status;
+    }
+    constexpr uint32 ENVIRONMENT_SLOT = LUDUS_ATMOSPHERE_DEFERRED_ENVIRONMENT_SLOT;
+    if (mHasEnvironmentBindings == false)
+    {
+        // The pass reads no environment. Should its layout list the slot, bind a table there, never its own target.
+        StaticArray<rhi::RasterBindingResource, DEFERRED_BINDING_COUNT> bySlot = mResolveResources;
+        bySlot[ENVIRONMENT_SLOT] = { .Binding = ENVIRONMENT_SLOT, .Texture = resources.Transmittance };
+        StaticArray<rhi::RasterBindingResource, DEFERRED_BINDING_COUNT> selected{};
+        usize count = 0;
+        status = SelectBindings(resources.EnvironmentBindings, {bySlot.GetData(), bySlot.GetSize()}, selected, count);
+        if (status == Status::Ready)
+        {
+            status = rhi::CreateBindingSet(program.mDevice,
+                                           resources.EnvironmentLayout,
+                                           {selected.GetData(), count},
+                                           mEnvironmentBindings);
+        }
+        if (IsAccepted(status) == false)
+        {
+            return status;
+        }
+        mEnvironmentPipeline = resources.EnvironmentPipeline;
+        mHasEnvironmentBindings = true;
+    }
+    status = rhi::GetStatus(program.mDevice, mEnvironmentBindings);
+#if defined(LUDUS_RENDERER_TEST_READBACK)
+    if (status != Status::Ready || shouldProbeEnvironmentForTesting == false)
+    {
+        return status;
+    }
+    if (program.mHasEnvironmentProbe == false)
+    {
+        status = rhi::CreateTexture(
+            program.mDevice,
+            {ENVIRONMENT_PROBE_COUNT, LUDUS_ATMOSPHERE_ENVIRONMENT_PROBE_ROWS, rhi::RasterFormat::Rgba8Unorm, true},
+            {},
+            program.mEnvironmentProbe);
+        if (IsAccepted(status) == false)
+        {
+            return status;
+        }
+        program.mHasEnvironmentProbe = true;
+    }
+    status = rhi::GetStatus(program.mDevice, program.mEnvironmentProbe);
+    if (status != Status::Ready)
+    {
+        return status;
+    }
+    if (mHasEnvironmentProbeBindings == false)
+    {
+        StaticArray<rhi::RasterBindingResource, DEFERRED_BINDING_COUNT> bySlot = mResolveResources;
+        bySlot[ENVIRONMENT_SLOT] = { .Binding = ENVIRONMENT_SLOT, .Texture = environment.View };
+        StaticArray<rhi::RasterBindingResource, DEFERRED_BINDING_COUNT> selected{};
+        usize count = 0;
+        status =
+            SelectBindings(resources.EnvironmentProbeBindings, {bySlot.GetData(), bySlot.GetSize()}, selected, count);
+        if (status == Status::Ready)
+        {
+            status = rhi::CreateBindingSet(program.mDevice,
+                                           resources.EnvironmentProbeLayout,
+                                           {selected.GetData(), count},
+                                           mEnvironmentProbeBindings);
+        }
+        if (IsAccepted(status) == false)
+        {
+            return status;
+        }
+        mEnvironmentProbePipeline = resources.EnvironmentProbePipeline;
+        mHasEnvironmentProbeBindings = true;
+    }
+    status = rhi::GetStatus(program.mDevice, mEnvironmentProbeBindings);
+#endif
+    return status;
+}
+Status RenderGraphDeferredPass::drawEnvironment() noexcept
+{
+    AtmosphereEnvironmentTarget environment;
+    if (mHasEnvironmentBindings == false || mAtmosphere.TryGetEnvironment(environment) == false)
+    {
+        return Status::Ready;
+    }
+    RenderGraphDeferredProgram& program = *mTargetsOrNull->mProgramOrNull;
+    // Draw a generation until an accepted submission defines it; every later frame and view reads it as published.
+    if (environment.IsPublished == false)
+    {
+        const rhi::GpuScope scope(program.mDevice, program.mEnvironmentScope);
+        rhi::RasterPassDescription pass;
+        pass.Color = environment.Texture;
+        pass.DepthLoad = rhi::RasterLoad::Discard;
+        Status status = rhi::BeginRasterPass(program.mDevice, pass);
+        if (status == Status::Ready)
+        {
+            status = program.draw(mEnvironmentPipeline, mEnvironmentBindings);
+        }
+        if (status != Status::Ready)
+        {
+            return status;
+        }
+        mAtmosphere.NoteEnvironmentDrawn();
+    }
+#if defined(LUDUS_RENDERER_TEST_READBACK)
+    if (shouldProbeEnvironmentForTesting == true && mHasEnvironmentProbeBindings == true)
+    {
+        rhi::RasterPassDescription probe;
+        probe.Color = program.mEnvironmentProbe;
+        probe.DepthLoad = rhi::RasterLoad::Discard;
+        Status status = rhi::BeginRasterPass(program.mDevice, probe);
+        if (status == Status::Ready)
+        {
+            status = program.draw(mEnvironmentProbePipeline, mEnvironmentProbeBindings);
+        }
+        if (status != Status::Ready)
+        {
+            return status;
+        }
+        latestEnvironmentProbeForTesting = program.mEnvironmentProbe;
+        hasEnvironmentProbeForTesting = true;
+    }
+#endif
+    return Status::Ready;
+}
 Status RenderGraphDeferredPass::drawSkyVisibility() noexcept
 {
     RenderGraphDeferredTargets& targets = *mTargetsOrNull;
@@ -1499,6 +1684,12 @@ Status RenderGraphDeferredPass::Draw(Renderer& inoutRenderer,
     if (tables != Status::Ready)
     {
         return tables;
+    }
+    // The environment reads only the tables. Draw it before the G-buffer, like the sky direction table.
+    const Status environment = drawEnvironment();
+    if (environment != Status::Ready)
+    {
+        return environment;
     }
     // The direction table has no G-buffer dependency. Schedule it with the atmosphere tables so the
     // material pass can run between its production and the visibility grid's first read.

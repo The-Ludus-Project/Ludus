@@ -48,6 +48,15 @@ struct SkinDiffusionShaders final
 /// borrow must outlive the programs. Owner thread only, between graph preparations. Without offline shader tools
 /// (LUDUS_RENDERER_SKIN_SHADERS undefined) the renderer has no skin programs and the call does nothing.
 void SetSkinDiffusionShadersForTesting(const SkinDiffusionShaders* shadersOrNull) noexcept;
+/// Test builds only (LUDUS_RENDERER_TEST_READBACK): while shouldProbe is true, every Atmosphere-lit deferred view that
+/// holds a shared lighting environment draws the environment validation probe after it
+/// (renderer_atmosphere_environment_probe) into its program's RGBA8 probe target of
+/// LUDUS_ATMOSPHERE_ENVIRONMENT_PROBE_ELEVATIONS * LUDUS_ATMOSPHERE_ENVIRONMENT_PROBE_AZIMUTHS by
+/// LUDUS_ATMOSPHERE_ENVIRONMENT_PROBE_ROWS texels. Owner thread only.
+void SetAtmosphereEnvironmentProbeForTesting(bool shouldProbe) noexcept;
+/// Test builds only: the probe target the latest probe draw wrote, for rhi::RequestTextureReadback.
+/// @return False before any probe draw.
+[[nodiscard]] bool TryGetAtmosphereEnvironmentProbeForTesting(rhi::TextureHandle& outTexture) noexcept;
 /// Graph-owned fullscreen geometry, shaders and immutable lighting/depth-copy pipelines.
 class RenderGraphDeferredProgram final
 {
@@ -64,6 +73,8 @@ public:
     /// Create the skin diffusion shaders, kernel and pipelines on first use, then poll them. Unsupported, and stays
     /// so, in builds without the renderer's built-in shaders; a view with skin then shades it as metallic/roughness.
     [[nodiscard]] rhi::RasterStatus PrepareSkin() noexcept;
+    /// The shared atmospheric lighting environment's generations across this program's views.
+    [[nodiscard]] const AtmosphereEnvironmentCounters& GetAtmosphereEnvironmentCounters() const noexcept;
 
 private:
     friend class RenderGraphDeferredTargets;
@@ -108,6 +119,11 @@ private:
     rhi::GpuScopeDescription mSkinBlurScope{};
     rhi::GpuScopeDescription mSkinCompositeScope{};
     rhi::GpuScopeDescription mSkyVisibilityScope{};
+    rhi::GpuScopeDescription mEnvironmentScope{};
+    /// Test builds' environment validation probe target (SetAtmosphereEnvironmentProbeForTesting), created on first
+    /// use.
+    rhi::TextureHandle mEnvironmentProbe{};
+    bool mHasEnvironmentProbe = false;
     foundation::StaticArray<SkinStageResources, static_cast<foundation::usize>(SkinStage::Count)> mSkinStages{};
     rhi::RasterShaderHandle mSkinVertex{};
     /// Uniform SkinDiffusionKernel words, shared by every view.
@@ -232,6 +248,10 @@ private:
     [[nodiscard]] rhi::RasterStatus pollScreenSpaceGi() noexcept;
     [[nodiscard]] rhi::RasterStatus drawSkin(const rhi::RasterPassDescription& lighting) noexcept;
     [[nodiscard]] rhi::RasterStatus drawSkyVisibility() noexcept;
+    /// Hold the view's shared lighting environment and bind its pass (and, in test builds, its probe) once ready.
+    [[nodiscard]] rhi::RasterStatus pollEnvironment() noexcept;
+    /// Draw the held environment while no accepted submission has defined it, then the test probe when enabled.
+    [[nodiscard]] rhi::RasterStatus drawEnvironment() noexcept;
     RenderGraphDeferredTargets* mTargetsOrNull = nullptr;
     rhi::BufferHandle mParameters{};
     rhi::BufferHandle mClearGlassParameters{};
@@ -263,6 +283,16 @@ private:
     rhi::BindingSetHandle mSkyVisibilityBindings{};
     rhi::RasterPipelineHandle mSkyDirectionsPipeline{};
     rhi::RasterPipelineHandle mSkyVisibilityPipeline{};
+    /// Every input of the view's shared lighting environment, from its own uniform rows
+    /// (TryMakeAtmosphereEnvironmentKey).
+    AtmosphereEnvironmentKey mEnvironmentKey{};
+    rhi::BindingSetHandle mEnvironmentBindings{};
+    rhi::BindingSetHandle mEnvironmentProbeBindings{};
+    rhi::RasterPipelineHandle mEnvironmentPipeline{};
+    rhi::RasterPipelineHandle mEnvironmentProbePipeline{};
+    bool mHasEnvironmentKey = false;
+    bool mHasEnvironmentBindings = false;
+    bool mHasEnvironmentProbeBindings = false;
     /// Bindings of the skin resolve variant, blur and composite, and the selected resolve variant.
     rhi::BindingSetHandle mSkinLightingBindings{};
     rhi::BindingSetHandle mSkinBlurBindings{};
