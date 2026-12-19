@@ -109,6 +109,7 @@ for content changes. Module/sample/tool READMEs link to these owners.
 - [Static terrain rendering](modules/graphics/terrain.md)
 - [Tiled terrain and generation kernels](modules/content/terrain.md)
 - [Unicode: pinned ICU4C host service](modules/foundation/unicode.md)
+- [Voxel grids: format, cook, import and CPU rays](modules/content/voxel.md)
 - [World restore and graph persistence](modules/content/world-restore.md)
 
 ## Examples and probes
