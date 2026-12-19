@@ -2033,6 +2033,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             MANIFEST "${polygonal_light_staged}/main.lushader.json" RUNTIME_PACKAGE)
         target_compile_definitions(ludus_editor_tests PRIVATE
             "LUDUS_EDITOR_POLYGONAL_LIGHT_FIXTURE=\"${editor_polygonal_light_RUNTIME_PACKAGE}\"")
+        # Hidden measurement: the Editor's frame interval while a capture shares the viewport's GPU (#3214).
+        target_sources(ludus_editor_tests PRIVATE tests/capture_ui_frame_interval_tests.cpp)
         # The compute ray-tracing template is the general graph of the project-material provider World (#1310): it
         # renders the built-in control and the project's Oren-Nayar program with unchanged source.
         set(compute_ray_source "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/render_graphs/compute_ray_tracing")

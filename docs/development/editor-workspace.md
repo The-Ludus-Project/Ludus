@@ -5144,12 +5144,16 @@ rebuilt. **Capture** waits while it builds, and the status line says
 which package the capture uses. Without saved sources, as for the engine's
 prebuilt default, the capture uses the viewport's runtime package.
 
-A long sample is split into row bands, each submitted to the GPU on its own, so no
-submission runs into the GPU timeout. The capture sizes the bands from the image
-and the scene's lights; the status line then reads **Rendering in N bands**. The
-image and its sample counts are the same as an unbanded capture's. A graph
-package cooked before banded capture fails with a request to rebuild the graph
-when its capture needs bands. `scripts/reference-hdr` converts the file to PFM with a JSON manifest,
+A sample is split into row bands, each submitted to the GPU on its own. The capture
+shares the viewport's GPU queue, so the Editor waits for the band in flight before it
+draws its next frame. The first sample therefore renders one band per row. Each later
+sample is resized from the measured band times, so no band takes more than about
+33 ms, and the status line reads **Rendering in N bands**. A scene where a single row
+takes longer still holds the Editor for one row at a time. The image and its sample
+counts are the same as an unbanded capture's. A graph package cooked before banded
+capture fails with a request to rebuild the graph when its capture needs bands. The
+[frame interval measurements](../architecture/render-graph-frame-capture.md#editor-frame-interval-during-captures)
+give the numbers. `scripts/reference-hdr` converts the file to PFM with a JSON manifest,
 as it does reference captures. See the
 [frame capture design](../architecture/render-graph-frame-capture.md).
 

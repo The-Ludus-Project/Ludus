@@ -351,9 +351,9 @@ inline constexpr foundation::uint32 DEFAULT_RAY_PATH_SAMPLES = 16;
 /// Interactive graphs keep RenderGraphFormat::MAX_ACCUMULATION_SAMPLES.
 inline constexpr foundation::uint32 MAX_RENDER_GRAPH_CAPTURE_SAMPLES = 65536;
 /// Most row bands RenderGraph::SetRayTileCount may split one ray sample into. Each band is a separate
-/// submission, so a long frame-capture sample stays under the GPU watchdog; see
-/// docs/architecture/render-graph-frame-capture.md.
-inline constexpr foundation::uint32 MAX_RENDER_GRAPH_RAY_TILES = 128;
+/// submission, so a long frame-capture sample stays under the GPU watchdog and, in the Editor, under the UI's
+/// frame budget. One band per row of a 1024-row image; see docs/architecture/render-graph-frame-capture.md.
+inline constexpr foundation::uint32 MAX_RENDER_GRAPH_RAY_TILES = 1024;
 /// float4 values per pixel in a ray pass's accumulation buffer: the running sum with the committed
 /// count's uint32 bits in W, then the compensation with the history tag in W (odd after a latched failure).
 inline constexpr foundation::uint32 RENDER_GRAPH_ACCUMULATION_WORDS = 2;
