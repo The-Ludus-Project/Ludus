@@ -6,22 +6,22 @@
 // masked item and supplies the per-draw uniform values the package reads, matched by field name against
 // the cooker's names file as the Editor does
 // (docs/development/editor-workspace.md#masked-coverage-and-per-draw-values).
+#include "capture.h"
 #include "renderer_composite.h"
 
 #include <ludus/foundation/math/projection.hpp>
+#include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/transform.hpp>
 #include <ludus/graphics/renderer/render_graph_activation.hpp>
 #include <ludus/graphics/rhi/lifetime.h>
 
 #include <QCryptographicHash>
 #include <QDebug>
-#include <QElapsedTimer>
 #include <QFile>
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QThread>
 #include <QVector>
 
 namespace
@@ -30,11 +30,10 @@ using namespace ludus::foundation;
 namespace renderer = ludus::graphics::renderer;
 namespace rhi = ludus::graphics::rhi;
 namespace format = ludus::content::render_graph_format;
-using Status = rhi::RasterStatus;
+using namespace raster_capture;
 
 constexpr uint32 DEVICE_WIDTH = 96;
 constexpr uint32 DEVICE_HEIGHT = 64;
-constexpr int64 WAIT_LIMIT_MILLISECONDS = 60000;
 constexpr int32 ARGUMENTS_BEFORE_EXPORTS = 3;
 
 struct ExportRequest final
@@ -56,7 +55,7 @@ QByteArray ReadFile(const QString& path)
 }
 
 // Resolve an authored Export against the names the cooker wrote for these exact package bytes.
-int32 FindExport(const QByteArray& bytes, const QString& namesPath, const QString& exportId)
+int32 FindExport(const QByteArray& bytes, const QString& namesPath, const ExportRequest& request)
 {
     const QJsonObject names = QJsonDocument::fromJson(ReadFile(namesPath)).object();
     if (names["runtime_sha256"].toString().toLatin1() !=
@@ -67,7 +66,7 @@ int32 FindExport(const QByteArray& bytes, const QString& namesPath, const QStrin
     const QJsonArray resources = names["resources"].toArray();
     for (const QJsonValue operation : names["operations"].toArray())
     {
-        if (operation["kind"].toString() == "Export" && operation["id"].toString() == exportId)
+        if (operation["kind"].toString() == "Export" && operation["id"].toString() == request.Id)
         {
             const QString target = operation["attachments"]["texture"]["resource"].toString();
             for (qsizetype i = 0; i < resources.size(); ++i)
@@ -313,36 +312,6 @@ bool LoadWorld(const QString& path, uint32 width, uint32 height, World& outWorld
     return hasCamera == true && outWorld.Items.isEmpty() == false;
 }
 
-bool IsPending(Status status)
-{
-    return status == Status::Pending || status == Status::NotReady;
-}
-
-template <typename Operation>
-bool WaitFor(rhi::DeviceHandle device, const char* name, Operation operation)
-{
-    QElapsedTimer timer;
-    timer.start();
-    Status status;
-    do
-    {
-        const Status lifetime = rhi::PollLifetime(device);
-        if (lifetime != Status::Ready && IsPending(lifetime) == false)
-        {
-            qCritical() << name << "device polling failed" << static_cast<uint32>(lifetime);
-            return false;
-        }
-        status = operation();
-        if (status == Status::Ready)
-        {
-            return true;
-        }
-        QThread::msleep(1);
-    } while (IsPending(status) == true && timer.elapsed() < WAIT_LIMIT_MILLISECONDS);
-    qCritical() << name << "failed or timed out with raster status" << static_cast<uint32>(status);
-    return false;
-}
-
 // Every pass must be an opaque or masked static raster colour draw, or a resolve of the visibility buffer one
 // leaves; each request must name a pass's colour.
 bool ResolveExports(const QByteArray& bytes,
@@ -362,7 +331,7 @@ bool ResolveExports(const QByteArray& bytes,
     }
     for (ExportRequest& request : inoutRequests)
     {
-        request.Resource = FindExport(bytes, packagePath + ".resources.json", request.Id);
+        request.Resource = FindExport(bytes, packagePath + ".resources.json", request);
         bool hasProducer = false;
         for (usize pass = 0; request.Resource >= 0 && pass < plan.Passes.GetSize(); ++pass)
         {
@@ -392,30 +361,17 @@ bool SaveExport(rhi::DeviceHandle device,
     {
         return false;
     }
-    QImage image(static_cast<int32>(target.Width), static_cast<int32>(target.Height), QImage::Format_RGBA8888);
-    rhi::ReadbackTicket ticket;
-    const Status requested = rhi::RequestTextureReadback(device,
-                                                         texture,
-                                                         { .Width = target.Width, .Height = target.Height },
-                                                         static_cast<usize>(image.bytesPerLine()),
-                                                         ticket);
-    if (requested != Status::Ready && requested != Status::Pending)
+    if (SaveTexture(device, texture, target.Width, target.Height, request.Image) == false)
     {
-        qCritical() << request.Id << "readback request failed" << static_cast<uint32>(requested);
         return false;
     }
-    const bool hasPixels = WaitFor(device, "readback", [&]() {
-        return rhi::CopyReadback(device, ticket, image.bits(), static_cast<usize>(image.sizeInBytes()));
-    });
-    const Status released = rhi::Release(device, ticket);
-    if (hasPixels == false || released != Status::Ready || image.save(request.Image) == false)
-    {
-        qCritical() << request.Id << "readback, release" << static_cast<uint32>(released) << "or saving"
-                    << request.Image << "failed";
-        return false;
-    }
-    qInfo() << "Raster" << request.Id << "resource" << request.Resource << image.size() << "saved as" << request.Image;
+#if defined(RASTER_CAPTURE_PIXEL_GRID)
+    return PresentPixelGrid(device, texture, target.Width, target.Height);
+#else
+    qInfo() << "Raster" << request.Id << "resource" << request.Resource << target.Width << target.Height << "saved as"
+            << request.Image;
     return true;
+#endif
 }
 
 bool Capture(rhi::DeviceHandle device,
@@ -515,6 +471,57 @@ bool Capture(rhi::DeviceHandle device,
 }
 } // namespace
 
+bool raster_capture::SaveTexture(rhi::DeviceHandle device,
+                                 rhi::TextureHandle texture,
+                                 uint32 width,
+                                 uint32 height,
+                                 const QString& path)
+{
+    QImage image(static_cast<int32>(width), static_cast<int32>(height), QImage::Format_RGBA8888);
+    rhi::LifetimeCapabilities limits;
+    if (image.isNull() == true || rhi::GetLifetimeCapabilities(device, limits) != Status::Ready)
+    {
+        qCritical() << "Cannot allocate or query the readback for" << path << "Check available memory.";
+        return false;
+    }
+    // RequestTextureReadback pads each staging row, even for a tightly packed destination.
+    constexpr usize ALIGNMENT = 256;
+    const usize pitch = static_cast<usize>(image.bytesPerLine());
+    const usize stagingPitch = (pitch + ALIGNMENT - 1) / ALIGNMENT * ALIGNMENT;
+    const usize capacity = limits.TransferBytes / stagingPitch;
+    if (capacity == 0)
+    {
+        qCritical() << "Increase device TransferBytes to at least" << stagingPitch << "for" << path;
+        return false;
+    }
+    for (uint32 y = 0; y < height;)
+    {
+        const uint32 rows = static_cast<uint32>(math::Min(capacity, static_cast<usize>(height - y)));
+        rhi::ReadbackTicket ticket;
+        const Status requested =
+            rhi::RequestTextureReadback(device, texture, { .Y = y, .Width = width, .Height = rows }, pitch, ticket);
+        if (requested != Status::Ready && requested != Status::Pending)
+        {
+            qCritical() << path << "readback failed at row" << y << "with status" << static_cast<uint32>(requested);
+            return false;
+        }
+        const bool hasPixels = WaitFor(device, "readback", [&]() {
+            return rhi::CopyReadback(device, ticket, image.scanLine(static_cast<int32>(y)), pitch * rows);
+        });
+        if (rhi::Release(device, ticket) != Status::Ready || hasPixels == false)
+        {
+            return false;
+        }
+        y += rows;
+    }
+    if (image.save(path) == false)
+    {
+        qCritical() << "Check write access to" << path;
+        return false;
+    }
+    return true;
+}
+
 int main(int argc, char** argv)
 {
     QString worldPath = QStringLiteral("cube.world.json");
@@ -552,11 +559,16 @@ int main(int argc, char** argv)
         return 1;
     }
     rhi::DeviceInfo information;
-    const bool isVulkan = rhi::GetDeviceInfo(device, information) == rhi::DeviceStatus::Ready &&
-                          information.Startup.SelectedBackend == rhi::Backend::Vulkan;
-    qInfo() << "SDK Vulkan" << isVulkan << "adapter" << information.Adapter.Name.GetData();
+#if defined(LUDUS_PLATFORM_MACOS)
+    constexpr rhi::Backend EXPECTED_BACKEND = rhi::Backend::Metal;
+#else
+    constexpr rhi::Backend EXPECTED_BACKEND = rhi::Backend::Vulkan;
+#endif
+    const bool hasBackend = rhi::GetDeviceInfo(device, information) == rhi::DeviceStatus::Ready &&
+                            information.Startup.SelectedBackend == EXPECTED_BACKEND;
+    qInfo() << "SDK raster adapter" << information.Adapter.Name.GetData();
     const bool hasCaptured =
-        isVulkan == true && Capture(device, surface, worldPath, packagePath, Move(requests)) == true;
+        hasBackend == true && Capture(device, surface, worldPath, packagePath, Move(requests)) == true;
     rhi::Shutdown();
     return hasCaptured == true ? 0 : 1;
 }
