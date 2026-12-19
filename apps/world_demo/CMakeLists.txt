@@ -156,16 +156,60 @@ if(LUDUS_BUILD_WORLD_DEMO)
         add_test(NAME ludus_world_frame_renderer_pixels COMMAND ludus_world_frame_renderer_tests)
         set_tests_properties(ludus_world_frame_renderer_pixels PROPERTIES LABELS "world-demo;renderer;gpu" TIMEOUT 60)
     endif()
-    add_executable(ludus_world_demo application.cpp main.cpp)
+    # Compile the actual frame loop once for the player and the native reload journey.
+    add_library(ludus_world_application STATIC application.cpp)
+    ludus_apply_project_defaults(ludus_world_application)
+    add_executable(ludus_world_demo main.cpp)
+    target_link_libraries(ludus_world_demo PRIVATE ludus_world_application)
     if(TARGET ludus_world_room_cues)
-        target_link_libraries(ludus_world_demo PRIVATE ludus_world_room_cues)
+        target_link_libraries(ludus_world_application PUBLIC ludus_world_room_cues)
     endif()
-    target_link_libraries(ludus_world_demo PRIVATE ludus_world_demo_model ludus_world_demo_pacing ludus_world_frame_renderer Ludus::FoundationFilesystem Ludus::FoundationMemory Ludus::Input Ludus::Platform Ludus::GraphicsRhi Ludus::FoundationLogging Ludus::FoundationProfiling)
+    target_link_libraries(ludus_world_application PUBLIC ludus_world_demo_model ludus_world_demo_pacing ludus_world_frame_renderer Ludus::FoundationFilesystem Ludus::FoundationMemory Ludus::Input Ludus::Platform Ludus::GraphicsRhi Ludus::FoundationLogging Ludus::FoundationProfiling)
     if(WIN32)
         ludus_attach_d3d12_agility(ludus_world_demo "${LUDUS_D3D12_AGILITY_SDK_VERSION}"
             "${LUDUS_D3D12_AGILITY_BINARIES}" "${LUDUS_D3D12_AGILITY_LICENSE}")
     endif()
     ludus_apply_project_defaults(ludus_world_demo)
+
+    # Only native worker builds provide the development option. The player never links the compiler.
+    if(TARGET ludus-shader-worker AND NOT EMSCRIPTEN)
+        find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+        set(profile spirv)
+        if(APPLE)
+            set(profile metal)
+        elseif(WIN32)
+            set(profile dxil)
+        endif()
+        set(graph "${CMAKE_CURRENT_BINARY_DIR}/live-graph")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS stage_live_graph.py
+            "${PROJECT_SOURCE_DIR}/scripts/python/ludus_tools/render_graph.py"
+            "${PROJECT_SOURCE_DIR}/scripts/python/ludus_tools/render_graph_build.py")
+        execute_process(COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/stage_live_graph.py"
+            "${graph}" "${profile}" COMMAND_ERROR_IS_FATAL ANY)
+        ludus_compile_render_graph(TARGET ludus_world_frame_renderer NAME world_graph
+            MANIFEST "${graph}/main.lushader.json")
+        target_sources(ludus_world_frame_renderer PRIVATE live_graph.cpp)
+        target_compile_definitions(ludus_world_frame_renderer PUBLIC LUDUS_WORLD_LIVE_GRAPH=1)
+        target_link_libraries(ludus_world_frame_renderer PUBLIC Ludus::ShaderDevelopment Ludus::FoundationMemory PRIVATE Ludus::FoundationLogging)
+        if(LUDUS_BUILD_TESTS)
+            add_executable(ludus_world_live_graph_tests tests/live_graph_tests.cpp)
+            target_link_libraries(ludus_world_live_graph_tests PRIVATE ludus_world_application
+                Ludus::FoundationThreading Catch2::Catch2WithMain)
+            target_include_directories(ludus_world_live_graph_tests PRIVATE "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/src")
+            if(WIN32)
+                ludus_attach_d3d12_agility(ludus_world_live_graph_tests "${LUDUS_D3D12_AGILITY_SDK_VERSION}"
+                    "${LUDUS_D3D12_AGILITY_BINARIES}" "${LUDUS_D3D12_AGILITY_LICENSE}")
+            endif()
+            ludus_apply_project_defaults(ludus_world_live_graph_tests)
+            ludus_enable_test_exceptions(ludus_world_live_graph_tests)
+            add_test(NAME ludus_world_live_graph COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/live_graph.py" "$<TARGET_FILE:ludus_world_live_graph_tests>"
+                "$<TARGET_FILE:ludus-shader-worker>" "${graph}"
+                "${CMAKE_CURRENT_BINARY_DIR}/ludus-graphs/ludus_world_frame_renderer/world_graph/helper"
+                "${LUDUS_SLANG_COMPILER}" "${LUDUS_SPIRV_VALIDATOR}" "${LUDUS_DXC_DIRECTORY}")
+            set_tests_properties(ludus_world_live_graph PROPERTIES LABELS "world-demo;renderer;shader;gpu" TIMEOUT 120)
+        endif()
+    endif()
     if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         add_test(NAME ludus_editor_saved_world_launch
             COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/apps/editor/tests/saved_world_launch.py"

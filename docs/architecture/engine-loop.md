@@ -209,7 +209,7 @@ called, if at all, by an application loop:
 | [Resources](resource-management.md) | `resources::Manager::Service` | `audio-content` example; editor render preview during scene residency setup and teardown |
 | Behavior and Luau | `LuauProvider::Invoke`, `BeginDebug` (per event) | `scripted-game` module on a key press; `tools/script-session` |
 | Live properties | `property_binding` codecs | `live-edit-game` callbacks, dispatched by `HostSession::PumpControl` |
-| [Shader development](render-graph-authoring.md#persistent-native-compilation-boundary) | `ReloadSession::Service` | Renderer reload tests; Editor Live Preview has its own reload path |
+| [Shader development](render-graph-authoring.md#persistent-native-compilation-boundary) | `ReloadSession::Service` | [World Demo with live graph reload](../examples/world-demo.md#live-graph-reload) after extraction, using the frame’s monotonic timestamp. Editor Live Preview has its own reload path. |
 
 ## Startup and shutdown around the loop
 

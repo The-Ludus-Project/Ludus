@@ -819,7 +819,7 @@ later draws cover earlier ones without blending. The gameplay camera sample
 becomes a reverse-Z orthographic view through the game's checked `camera_view`
 builder.
 
-`FrameRenderer` presents through the Renderer's `RasterViewport`, the same
+By default `FrameRenderer` presents through the Renderer's `RasterViewport`, the same
 interactive output the Editor's World viewport uses. It prepares the flat, views
 and lighting-output profiles, replaces the snapshot every frame, and composites
 to the surface in the same submission. The last drawable view keeps presenting
@@ -835,6 +835,57 @@ axis-aligned. Visual rotation affects drawing. Narrow windows expand the camera
 height to keep the authored horizontal bounds visible. The item and view builders
 have no window, device or Qt dependency, so an Editor view of a World-demo World
 can draw the same geometry from the same extraction.
+
+### Live graph reload
+
+To edit the player's opaque raster shader while the game runs, add
+`-DLUDUS_BUILD_SHADER_WORKER=ON` to the native World Demo configure command.
+Build both `ludus_world_demo` and `ludus-shader-worker`. The player watches one
+trusted directory for an atomically published `main.lurgrt`. The worker owns
+compilation. Without `--live-graph`, play uses the ordinary viewport and opens
+no watcher.
+
+For example, from the repository root on macOS, copy the generated presentation
+template to a new editable directory. Keep the worker and watcher running during
+play. Use a fresh directory for each copy so reconfiguring never overwrites edits.
+
+```bash
+build=out/build/macos-clang-development
+demo="$build/apps/world_demo"
+work=$(mktemp -d)
+cp -R "$demo/live-graph" "$work/source"
+mkdir "$work/published"
+"$build/modules/tooling/shader_compiler/ludus-shader-worker" --serve "$work/compiler.sock" &
+worker=$!
+while [ ! -S "$work/compiler.sock" ] && kill -0 "$worker" 2>/dev/null; do sleep 0.1; done
+./scripts/ludus --json render-graph watch "$work/source/main.lushader.json" "$work/build" \
+  --helper "$demo/ludus-graphs/ludus_world_frame_renderer/world_graph/helper" \
+  --compiler "$PWD/out/shader-tools/slang/bin/slangc" --worker-socket "$work/compiler.sock" \
+  --runtime-package "$work/published/main.lurgrt" &
+watcher=$!
+echo "$work/source/main_shaders/color.slang"
+"$demo/ludus_world_demo" --live-graph "$work/published"
+kill "$watcher" "$worker"
+```
+
+On Linux use the Linux build tree and pass the pinned `--validator` to the
+watcher. On Windows use the [named pipe and DXC options](../development/render-graph-authoring.md#windows-worker).
+The browser and simulation-only `--headless` mode have no native reload loop.
+
+In the printed file, change `return value.Color;` to `return float4(0,1,0,1);`
+and save. The room turns green when the new generation becomes drawable.
+Keep the template's single presentation camera and viewport-sized targets.
+The graph draws the extracted opaque quads directly to the surface without the
+viewport display transform. The ordinary viewport presents during initial setup
+and on frames with straight-alpha overlays.
+
+A compiler error leaves the published file unchanged. A malformed file fails
+delivery. An incompatible CPU interface requires restoring the template interface
+or rebuilding and restarting the host. The previous graph keeps rendering during
+replacement and after rejection. The generation log records a successful surface
+submission, independent of delivery and activation. The `ludus_world_live_graph`
+CTest checks these boundaries with a shader worker and GPU pixel readback through
+the player's frame loop.
 
 ### Native agent replay
 
