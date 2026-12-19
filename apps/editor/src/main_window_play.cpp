@@ -104,6 +104,11 @@ QString DescribeCollisionProblem(gameplay::traversal::WalkingController::StartSt
                 .arg(rangeKilometres);
         case StartStatus::InvalidDimensions:
             return QStringLiteral("Set valid standing and crouched player dimensions before playing.");
+        case StartStatus::InvalidJumpSettings:
+            return QStringLiteral("Set a jump takeoff speed from 0 to %1 m/s and a ledge grace from 0 to %2 s "
+                                  "before playing.")
+                .arg(gameplay::traversal::WalkingJumpSettings::MAX_TAKEOFF_SPEED_METRES_PER_SECOND)
+                .arg(gameplay::traversal::WalkingJumpSettings::MAX_LEDGE_GRACE_SECONDS);
         case StartStatus::Ready:
         case StartStatus::NoGeometry:
         case StartStatus::GeometryUnavailable:

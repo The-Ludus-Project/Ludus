@@ -158,6 +158,7 @@ SpawnFooting CheckSpawnFooting(const RenderScene& scene, math::Vector3d eyeWorld
         case StartStatus::GeometryOutOfRange:
         case StartStatus::SpawnOutOfRange:
         case StartStatus::InvalidDimensions:
+        case StartStatus::InvalidJumpSettings:
             footing.Problem = SpawnFootingProblem::CollisionUnavailable;
             return footing;
     }

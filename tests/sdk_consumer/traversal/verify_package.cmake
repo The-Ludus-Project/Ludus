@@ -1,0 +1,38 @@
+# Package the traversal fixture with CPack, extract it into an empty directory and run each replay from there.
+# Inputs: CPACK_COMMAND, BUILD_DIRECTORY, CHECK_DIRECTORY, PACKAGE, PROGRAMS and optional EXECUTABLE_SUFFIX.
+foreach(input CPACK_COMMAND BUILD_DIRECTORY CHECK_DIRECTORY PACKAGE PROGRAMS)
+    if(NOT DEFINED ${input})
+        message(FATAL_ERROR "verify_package.cmake needs -D${input}=...")
+    endif()
+endforeach()
+
+file(REMOVE_RECURSE "${CHECK_DIRECTORY}")
+file(MAKE_DIRECTORY "${CHECK_DIRECTORY}/package" "${CHECK_DIRECTORY}/extract")
+execute_process(COMMAND "${CPACK_COMMAND}" --config "${BUILD_DIRECTORY}/CPackConfig.cmake"
+        -B "${CHECK_DIRECTORY}/package"
+    RESULT_VARIABLE packaged OUTPUT_VARIABLE output ERROR_VARIABLE output)
+if(NOT packaged EQUAL 0)
+    message(FATAL_ERROR "CPack could not package the fixture:\n${output}")
+endif()
+set(archive "${CHECK_DIRECTORY}/package/${PACKAGE}")
+if(NOT EXISTS "${archive}")
+    message(FATAL_ERROR "CPack did not produce ${archive}:\n${output}")
+endif()
+file(ARCHIVE_EXTRACT INPUT "${archive}" DESTINATION "${CHECK_DIRECTORY}/extract")
+file(GLOB roots LIST_DIRECTORIES true "${CHECK_DIRECTORY}/extract/*")
+list(LENGTH roots rootCount)
+if(NOT rootCount EQUAL 1)
+    message(FATAL_ERROR "Expected one top-level directory in ${archive}, found: ${roots}")
+endif()
+foreach(program IN LISTS PROGRAMS)
+    set(executable "${roots}/bin/${program}${EXECUTABLE_SUFFIX}")
+    if(NOT EXISTS "${executable}")
+        message(FATAL_ERROR "The package is missing bin/${program}")
+    endif()
+    execute_process(COMMAND "${executable}" WORKING_DIRECTORY "${roots}"
+        RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE output)
+    if(NOT result EQUAL 0)
+        message(FATAL_ERROR "${program} failed from the clean extraction (${result}):\n${output}")
+    endif()
+    message(STATUS "${program} passed from ${roots}")
+endforeach()

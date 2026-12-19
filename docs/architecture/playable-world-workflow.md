@@ -1400,6 +1400,72 @@ comparisons. [Feedforward study](https://doi.org/10.1145/3603623) ·
 [SAMMIE](https://doi.org/10.2312/eg.19821027) ·
 [Traversal issue and playtest references](https://github.com/The-Ludus-Project/Ludus/issues/1622)
 
+## Tune jumps and ledge grace in a game
+
+Pass a `WalkingJumpSettings` to `WalkingController::Start` or `Cook` to give
+one character its own jump. Both fields use SI units:
+
+| Setting | Unit | Default | Accepted range | Meaning |
+| --- | --- | --- | --- | --- |
+| `TakeoffSpeedMetresPerSecond` | m/s | 4.5 | 0 to 20 | Upward speed at takeoff. Zero disables jumping. |
+| `LedgeGraceSeconds` | s | 0 | 0 to 0.5 | How long after leaving walkable support a press can still take off. |
+
+Gravity is a constant 9.81 m/s² (`WalkingJumpSettings::GRAVITY_METRES_PER_SECOND_SQUARED`),
+so a jump rises close to speed² ÷ (2 × 9.81) above its takeoff point: about
+1.0 m at the default speed. The controller integrates at 120 fixed ticks per
+second and rounds the grace interval down to whole ticks. Grace is counted from
+the end of the last tick that ended on walkable support. With 0.05 s (six
+ticks) of grace, a press that resolves on the sixth tick after the body leaves
+a ledge still takes off; one on the seventh is discarded. Taking off spends the grace until the body lands, so it
+never allows a second jump in the air. Out-of-range or nonfinite values return
+`InvalidJumpSettings` and keep the current walk.
+
+The defaults reproduce the built-in grounded jump, so Explore as Player, the
+editor's walking controls and existing callers behave as before. Report a held
+key through `WalkingInput::IsJumpHeld` and the controller queues one press on
+each rising edge. Holding the key never repeats the jump after landing. Callers
+that detect the press themselves can keep setting `ShouldJump`. A press resolves
+on the next fixed tick, so a short presentation frame never loses it.
+`WalkingUpdate::Jump` reports `TookOff` once, in the call whose tick takes off,
+and `Unavailable` when the press finds no support or grace.
+`WalkingUpdate::IsGrounded` reports whether the last tick ended on walkable
+support.
+
+The game owns the values chosen for each character, its input mapping,
+animation, audio and camera. Start a takeoff animation or sound on `TookOff`
+and a landing cue when `IsGrounded` returns. A third-person game places its
+character at `FeetWorld` and frames it with its own camera. The controller owns
+the fixed-tick simulation, collision and the documented ranges.
+
+### Installed SDK jump fixture
+
+The traversal consumer in `tests/sdk_consumer/traversal` adds an original jump
+course with one lane for each case: level ground, a 1 m ledge, a ceiling 0.25 m
+above a standing body, a shelf only 0.12 m deeper than the body, and a platform
+whose overhang leaves less room than the body's height. Its character uses a
+5 m/s takeoff and six ticks (0.05 s) of ledge grace. `ludus_sdk_traversal_jump_replay`
+checks that:
+
+- the default and tuned jumps from level ground follow the documented
+  integration, take off once per press and never repeat from a held key;
+- a press on the last grace tick after leaving the ledge takes off, the next
+  tick is too late, the default settings still need current support, and a
+  second press in the air is refused;
+- jumps under the low ceiling stop below it at the tuned and the largest
+  takeoff speed, without a second jump in the air;
+- the narrow shelf landing holds its pose, with identical poses at matched tick
+  counts under 60 Hz and 40 Hz presentation;
+- the blocked landing falls back to the floor in front of the platform;
+- ordinary walking on the level lane stays on the floor at the requested
+  speed.
+
+`ludus_sdk_traversal_package` packages both replays with CPack, extracts the
+archive into an empty directory and runs them from there. The packaged programs
+link the SDK statically and need only system libraries, so the jump replay and
+the ordinary walking, stair and assisted-step replay run without the SDK prefix. Configure the consumer as shown in
+[Installed SDK traversal fixture](#installed-sdk-traversal-fixture) and run its
+CTests. The macOS batch runs them against the installed Development SDK.
+
 ## Delivery and acceptance
 
 | Slice | Independent result and evidence |
