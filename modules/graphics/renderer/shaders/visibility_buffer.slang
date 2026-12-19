@@ -1,4 +1,6 @@
 #pragma once
+#include "scene_shader_layout.h"
+
 // Thanks to Christopher A. Burns and Warren A. Hunt, "The Visibility Buffer: A Cache-Friendly
 // Approach to Deferred Shading", JCGT 2(2), 2013, https://jcgt.org/published/0002/02/04/ .
 // This variant stores a mesh-local triangle and extraction instance in normalized RGBA bytes.
@@ -6,7 +8,7 @@ static const uint VISIBILITY_BYTE_MASK = 255;
 static const uint VISIBILITY_BYTE_BITS = 8;
 static const uint VISIBILITY_HALF_BITS = 16;
 static const uint VISIBILITY_MAX_PRIMITIVE = 0xffffff;
-static const uint VISIBILITY_MAX_INSTANCE_COUNT = VISIBILITY_BYTE_MASK - 1;
+static const uint VISIBILITY_MAX_INSTANCE_COUNT = LUDUS_VISIBILITY_MAX_INSTANCE_COUNT;
 static const float VISIBILITY_BYTE_SCALE = 255.0;
 
 /// Decode the exact low/high 16-bit primitive components supplied at raster vertex location 6.

@@ -81,7 +81,7 @@ class BuildTests(unittest.TestCase):
     def test_staged_engine_helpers_are_not_reported_as_reasonless_failures(self):
         snapshot = build.Snapshot(self.manifest.parent)
         failing = b'void FailSceneQuery(inout RayQueryContext queries, uint reason)\n{\n    queries.HasFailed = true;\n}\n'
-        snapshot.files = {'_ludus_ray/scene_shader.slang': failing, '_ludus_visibility.slang': failing,
+        snapshot.files = {'_ludus_ray/scene_shader.slang': failing, '_ludus_visibility/visibility_buffer.slang': failing,
                           'main_shaders/shade.slang': failing}
         closures = {'Shade': list(snapshot.files)}
         found = build.reasonless_failure_diagnostics(closures, snapshot)

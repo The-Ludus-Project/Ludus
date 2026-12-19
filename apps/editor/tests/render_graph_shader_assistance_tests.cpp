@@ -67,6 +67,10 @@ QString MakeAssistancePackage(const QTemporaryDir& temporary, const QList<QPair<
     REQUIRE(QFile::copy(
                 QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/modules/graphics/renderer/shaders/visibility_buffer.slang"),
                 QDir(helper).filePath(QStringLiteral("visibility_buffer.slang"))) == true);
+    REQUIRE(
+        QFile::copy(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT
+                                   "/modules/graphics/renderer/include/ludus/graphics/renderer/scene_shader_layout.h"),
+                    QDir(helper).filePath(QStringLiteral("scene_shader_layout.h"))) == true);
     return package;
 }
 

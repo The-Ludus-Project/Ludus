@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "revision": "8b9363c2baab1bbefbf5b4a8b503ea6e8087dff0",
+  "since": "2026-10-15T01:10:00Z",
+  "until": "2026-11-14T01:10:00Z",
+  "base": "5117c8c0e88b06320618dce6f62ccd31accdbed1",
+  "paths": [
+    "modules/graphics/renderer/CMakeLists.txt",
+    "apps/editor/src/renderer_workspace.cpp",
+    "scripts/python/ludus_tools/render_graph_build.py"
+  ],
+  "first_parent_commits": 956,
+  "base_lines": {
+    "modules/graphics/renderer/CMakeLists.txt": {
+      "name": "modules/graphics/renderer/CMakeLists.txt",
+      "lines": 95
+    },
+    "apps/editor/src/renderer_workspace.cpp": {
+      "name": null,
+      "lines": 0
+    },
+    "scripts/python/ludus_tools/render_graph_build.py": {
+      "name": "scripts/python/ludus_tools/render_graph_build.py",
+      "lines": 795
+    }
+  },
+  "final_lines": {
+    "modules/graphics/renderer/CMakeLists.txt": 1740,
+    "apps/editor/src/renderer_workspace.cpp": 5766,
+    "scripts/python/ludus_tools/render_graph_build.py": 1589
+  },
+  "git": "git version 2.54.0 (Apple Git-157)",
+  "extract_seconds": 4.4
+}

@@ -586,7 +586,7 @@ def shader_source(program, schemas):
         used.add(program['output'])
     lines = ['// Generated RG1 declarations; edit the schema/build source.']
     if len(schemas.get('RendererStatic', {}).get('fields', [])) == 8:
-        lines.append('#include "_ludus_visibility.slang"')
+        lines.append('#include "_ludus_visibility/visibility_buffer.slang"')
     for sid in sorted(used):
         schema = schemas[sid]
         lines += ['struct ' + sid, '{']
@@ -862,7 +862,7 @@ def reasonless_failure_diagnostics(closures, snapshot):
 
     Such a write latches the failure colour without a reason (scene_shader.slang,
     FailSceneQuery), so the viewport can say only that the reason is unspecified.
-    Engine helpers staged into the snapshot (`_ludus_ray/...`, `_ludus_visibility.slang`)
+    Engine helpers staged into the snapshot (`_ludus_ray/...`, `_ludus_visibility/...`)
     are not authored and are skipped; FailSceneQuery itself sets the flag.
     The scan is lexical over comment-free captured sources: macros or aliases that
     hide the write are not found. closures maps every captured program, authored ray
@@ -1395,15 +1395,19 @@ def prepare_sources(manifest, helper, *, root=None, ray_path_capture=False, capt
         techniques=techniques, settings=value.get('settings', []))
     snapshot.language_tool = program_language_tool or payload_language_tool or snapshot.language_tool
     query_slots.check_specialization_total(snapshot, value['budgets'].get('specializations'), sys.modules[__name__])
-    visibility_helper = helper / 'visibility_buffer.slang'
-    if visibility_helper.is_file():
-        snapshot.capture('_ludus_visibility.slang', read(visibility_helper, MAX_HELPER_FILE), external=visibility_helper)
     # Registered programs include authoring drafts. Only explicit techniques select
     # executable stages; unused callbacks must never be compiled as entry points.
     closures = {pid: snapshot.shader_closure(p['source']) for pid, p in programs.items()}
     if len(schemas.get('RendererStatic', {}).get('fields', [])) == 8:
-        require('_ludus_visibility.slang' in snapshot.files, 'Tools', 'visibility', 'SDK visibility helper is missing')
-        closures = {pid: sorted(set(closure) | {'_ludus_visibility.slang'}) for pid, closure in closures.items()}
+        # Raster-only exports have no ray wrapper to stage the shared scene layout for them.
+        visibility_sources = set()
+        for name in ('visibility_buffer.slang', 'scene_shader_layout.h'):
+            source = helper / name
+            require(source.is_file(), 'Tools', 'visibility', f'SDK helper {name} is missing. Reinstall the SDK.')
+            relative = '_ludus_visibility/' + name
+            snapshot.capture(relative, read(source, MAX_HELPER_FILE), external=source)
+            visibility_sources.add(relative)
+        closures = {pid: sorted(set(closure) | visibility_sources) for pid, closure in closures.items()}
     buffers.link_persistent_structs(plans, programs, snapshot, sys.modules[__name__], closures,
                                     pending_resources={} if allow_resource_upgrades else None)
     for plan in plans:

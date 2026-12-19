@@ -471,6 +471,12 @@ into a pass.
 
 ### Recorded acceptance and remaining gap
 
+To investigate an outlier, follow the [RT1 traversal comparison](../architecture/reference-renderer.md#diagnose-traversal-disagreement)
+tracked in [#3838](https://github.com/The-Ludus-Project/Ludus/issues/3838).
+For the two cases below, run the [acceptance command](#full-prepared-scene-renderer-acceptance)
+with `--native --extent 32 --samples 8` and then `--native --extent 64 --samples 32`.
+Use separate output directories to retain both reports.
+
 The [Apple M5 prepared-scene evidence](../assets/renderer/scene-acceptance-metal.json)
 records the exact bundle/binary/capture hashes, source attribution and declared
 approximations. Staircase2 CPU-oracle acceptance at 64 × 64 and 32 samples/pixel

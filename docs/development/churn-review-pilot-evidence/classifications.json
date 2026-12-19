@@ -1,0 +1,78 @@
+{
+  "version": 1,
+  "note": "Reviewer classifications for the advisory churn review pilot (docs/development/churn-review-pilot.md). Kinds other than formatting, rename-only, no-content, generated and bot stay counted in the filtered analysis.",
+  "changes": [
+    {
+      "commit": "9319480c9fb733ea4708fa9c97af9ce1117cbcb5",
+      "path": "scripts/python/ludus_tools/render_graph_build.py",
+      "kind": "repair",
+      "reason": "Admission-limit seam: the configuration budget counted unreachable configurations; the Sample project failed to build."
+    },
+    {
+      "commit": "0b87e2e1738514dae5ddeddf641ea8820828ed37",
+      "path": "scripts/python/ludus_tools/render_graph_build.py",
+      "kind": "repair",
+      "reason": "Admission-limit seam: MAX_FILES 64 to 128 for multi-stage packages."
+    },
+    {
+      "commit": "cc3a9aba74a087c1ec25a7439744c3d3c4db5a2c",
+      "path": "scripts/python/ludus_tools/render_graph_build.py",
+      "kind": "repair",
+      "reason": "Admission-limit seam: removed the fixed 32-program ceiling in favour of the authored budget."
+    },
+    {
+      "commit": "f9d625babb43ef5f885203098726298c64dd9549",
+      "path": "scripts/python/ludus_tools/render_graph_build.py",
+      "kind": "repair",
+      "reason": "Admission-limit seam: the Editor's own 64-file limit lagged the CLI's 128; limits are now generated from the Python owner."
+    },
+    {
+      "commit": "f9d625babb43ef5f885203098726298c64dd9549",
+      "path": "apps/editor/src/renderer_workspace.cpp",
+      "kind": "repair",
+      "reason": "Same pull request as the render_graph_build.py change; the Editor side of the limit mirror."
+    },
+    {
+      "commit": "d4d78854fee45da73f6acf947b5d5f6f7cad59ad",
+      "path": "scripts/python/ludus_tools/render_graph_build.py",
+      "kind": "repair",
+      "reason": "Admission-limit seam: shipped libraries exceeded artifacts 128 and files 128; raised to 1024 and 512 with a shipped-catalog regression."
+    },
+    {
+      "commit": "8d31ebd521f165b65e24821ce52e9063b6b531ad",
+      "path": "modules/graphics/renderer/CMakeLists.txt",
+      "kind": "repair",
+      "reason": "Ambiguous: batch repair; added two missing shaders to the SDK install list and test deadlines, mixed with qualification scheduling."
+    },
+    {
+      "commit": "4011adfc7760c1d6aabb32ddf63d9cdb45616102",
+      "path": "modules/graphics/renderer/CMakeLists.txt",
+      "kind": "repair",
+      "reason": "Test-only readback definition also enabled for render_graph.cpp so tests-off Editor builds link."
+    },
+    {
+      "commit": "1e07fa8c6acef8ddb61664a853246b26e3a2d321",
+      "path": "apps/editor/src/renderer_workspace.cpp",
+      "kind": "move",
+      "reason": "Three hard-coded template lists moved to RenderGraphTemplateRegistry and render_graph_templates.json; no visible behavior change."
+    },
+    {
+      "commit": "22e12dcdf36d8e9306cc42c18ad4196ce52f8b9e",
+      "path": "modules/graphics/renderer/CMakeLists.txt",
+      "kind": "mechanical",
+      "reason": "Build-graph restructuring: compile each source once."
+    },
+    {
+      "commit": "9c4669f8ac27fae0f28d71e5dc50e1a5c0879d0c",
+      "path": "modules/graphics/renderer/CMakeLists.txt",
+      "kind": "mechanical",
+      "reason": "Build-graph restructuring: renderer and RHI sources compile once; split the one-line test source list."
+    },
+    {
+      "commit": "976ceb6ccb8d6e52c32e50393f36938d44d6ff6a",
+      "path": "modules/graphics/renderer/CMakeLists.txt",
+      "kind": "mechanical",
+      "reason": "Repository-wide test header migration away from <thread> and <chrono>."
+    }
+  ]
+}

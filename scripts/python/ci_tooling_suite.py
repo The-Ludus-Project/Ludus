@@ -31,6 +31,8 @@ TEST_MODULES = (
     "test_gpu_coverage",
     # The open-world landscape budget baseline record (docs/architecture/world-budgets.md).
     "test_world_budget_baseline",
+    # The advisory churn review pilot's history extraction and offline reports.
+    "test_churn_pilot",
 )
 
 

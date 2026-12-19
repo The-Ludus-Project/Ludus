@@ -212,6 +212,8 @@ bool ViewportGraphCapture::Load(graphics::rhi::DeviceHandle device,
     renderer::RenderGraphCaptureSettings settings;
     settings.TargetSamples = samples;
     settings.PreviewInterval = VIEWPORT_GRAPH_CAPTURE_PREVIEW_INTERVAL;
+    // The capture shares the viewport's queue, so Qt's next frame waits for the band in flight.
+    settings.TileNanoseconds = VIEWPORT_GRAPH_CAPTURE_TILE_NANOSECONDS;
     settings.Output = source.OutputResource;
     if (settings.Output == format::ABSENT)
     {
