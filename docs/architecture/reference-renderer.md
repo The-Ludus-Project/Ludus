@@ -80,7 +80,9 @@ qualifies only the capture.
 Start with the [installed Staircase2 procedure](../examples/reference-scene.md#full-prepared-scene-renderer-acceptance).
 The [recorded dense run](../examples/reference-scene.md#recorded-acceptance-and-remaining-gap)
 has four outliers. The driver retains pixel locations in `native-parity.json`.
-The following first-divergence investigation is planned work.
+The [installed regression report](../examples/reference-scene.md#reproduce-an-rt1-regression)
+identifies the first failing running mean for a mismatched pair. To isolate the
+underlying ray and bounce, continue with the following investigation.
 
 1. Confirm matching scene and sample identities. Reproduce the small control
    and the dense case. Preserve both attempts and the original tolerance.

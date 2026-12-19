@@ -30,6 +30,8 @@ class RoomComparisonTests(unittest.TestCase):
         result = room.summarize([(2, 2, 5), (0, 0, 0)])
         self.assertAlmostEqual(result["standard_error"], math.sqrt(5) / 2)
         self.assertTrue(result["passed"])
+        half = room.STANDARD_ERRORS * result["standard_error"]
+        self.assertEqual(result["difference_interval"], [-half, half])
         with self.assertRaises(ValueError):
             room.compare([image(1)], [image(1), image(2)])
 

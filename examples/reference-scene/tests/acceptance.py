@@ -177,19 +177,31 @@ def native_metrics(cpu, native):
     for key in ("profile", "sampler", "revision", "scene_fingerprint", "width", "height", "seed", "max_depth", "roulette_depth", "target_samples", "world_to_clip", "camera_position", "environment", "texture_mip", "light_count", "secondary_distance"):
         if cpu[0]["capture"][key] != native[0]["capture"][key]:
             raise ValueError(f"CPU/native capture contract mismatch: {key}")
+    return rgb_metrics(cpu[1], native[1], NATIVE_ABSOLUTE, NATIVE_RELATIVE)
+
+
+NATIVE_ABSOLUTE = .002
+NATIVE_RELATIVE = .0001
+
+
+def rgb_metrics(left, right, absolute, relative):
+    if not left or len(left) != len(right):
+        raise ValueError("Incomplete RGB comparison")
     errors = []
     failing = []
-    for index, (a, b) in enumerate(zip(cpu[1], native[1])):
+    for index, (a, b) in enumerate(zip(left, right)):
         error = math.sqrt(sum((x - y) ** 2 for x, y in zip(a[:3], b[:3])))
         magnitude = max(math.sqrt(sum(x * x for x in a[:3])), math.sqrt(sum(x * x for x in b[:3])))
-        if error > .002 + .0001 * magnitude:
+        if not math.isfinite(error):
+            raise ValueError("Nonfinite RGB comparison")
+        if error > absolute + relative * magnitude:
             failing.append(index)
         errors.append(error)
     return {"passed": not failing, "failing_pixels": len(failing),
             "largest_errors": [{"pixel": i, "rgb_vector_error": errors[i]} for i in
                                sorted(range(len(errors)), key=errors.__getitem__, reverse=True)[:8]],
             "max_rgb_vector_error": max(errors), "rms_rgb_vector_error": math.sqrt(sum(x * x for x in errors) / len(errors)),
-            "absolute_tolerance": .002, "relative_tolerance": .0001}
+            "absolute_tolerance": absolute, "relative_tolerance": relative}
 
 
 def compare_native(cpu, native):
@@ -199,18 +211,25 @@ def compare_native(cpu, native):
     return metrics
 
 
-def run(binary, bundle, output, extent=32, samples=8, native=False):
-    binary, bundle, output = Path(binary).resolve(), Path(bundle).resolve(), Path(output).resolve()
-    if not 1 <= extent <= 1024 or not 1 <= samples <= 4096:
-        raise ValueError("invalid acceptance extent/sample count")
+def read_bundle(bundle):
     data = (bundle / "scene.luscn").read_bytes()
     expected = bundle_counts(data)
     manifest = json.loads((bundle / "manifest.json").read_text()) if (bundle / "manifest.json").exists() else None
-    if manifest:
+    if manifest is not None:
+        if not isinstance(manifest, dict):
+            raise ValueError("invalid cooked scene manifest")
         for key, value in (("bundle_sha256", digest(data)), ("meshes", expected[2]), ("materials", expected[1]),
                            ("items", expected[3]), ("cooked_triangles", expected[5]), ("rendered_triangles", expected[6]), ("bytes", len(data))):
             if manifest.get(key) != value:
                 raise ValueError(f"source/cooked manifest mismatch: {key}")
+    return data, expected, manifest
+
+
+def run(binary, bundle, output, extent=32, samples=8, native=False):
+    binary, bundle, output = Path(binary).resolve(), Path(bundle).resolve(), Path(output).resolve()
+    if not 1 <= extent <= 1024 or not 1 <= samples <= 4096:
+        raise ValueError("invalid acceptance extent/sample count")
+    data, expected, manifest = read_bundle(bundle)
     binary_sha256 = digest(binary.read_bytes())
     output.mkdir(parents=True, exist_ok=True)
     # Fresh isolated attempts prevent stale success artifacts from satisfying a failed run.

@@ -19,6 +19,8 @@
 #include <ludus/graphics/rhi/measurement.h>
 #include <ludus/runtime/resources/scene.h>
 
+#include "regression.hpp"
+
 #include "ray_query.h"
 #include "renderer_composite.h"
 #include "renderer_flat.h"
@@ -657,12 +659,19 @@ int Run(int argc, char** argv) noexcept
     {
         return 1; // root-directory, output-directory, square extent, samples
     }
-    const std::string_view mode = argc == ARGUMENT_COUNT ? "cpu" : argv[MODE_ARGUMENT];
+    constexpr std::string_view REPORT_PREFIX = "report-";
+    const std::string_view requestedMode = argc == ARGUMENT_COUNT ? "cpu" : argv[MODE_ARGUMENT];
+    const bool shouldRecord = requestedMode.starts_with(REPORT_PREFIX);
+    const std::string_view mode = shouldRecord == true ? requestedMode.substr(REPORT_PREFIX.size()) : requestedMode;
     const bool isViewportMode = mode == "viewport";
     const bool isGpuMode = mode == "gpu";
     const bool isNativeMode = mode == "native";
     const bool isGpuComputeMode = mode == "gpu-compute";
     const bool isAcceptanceMode = isNativeMode == true || mode == "acceptance";
+    if (shouldRecord == true && (isGpuMode == true || isViewportMode == true))
+    {
+        return 1;
+    }
     if (mode != "cpu" && isGpuComputeMode == false &&
         (hasSettings == true || (isAcceptanceMode == false && isGpuMode == false && isViewportMode == false)))
     {
@@ -797,17 +806,29 @@ int Run(int argc, char** argv) noexcept
         return GpuEvidence(renderer, device, surface, snapshot, description, directory) ? 0 : 16;
     }
     rr::ReferenceCapture capture;
-    auto status = renderer.BeginReferenceCapture(snapshot, description, capture);
+    Status status = renderer.BeginReferenceCapture(snapshot, description, capture);
     if (status != Status::Ready && status != Status::Pending)
     {
         return 9;
+    }
+    if (shouldRecord == true && regression::RecordPrefixes(renderer,
+                                                           snapshot,
+                                                           capture,
+                                                           description,
+                                                           device,
+                                                           surface,
+                                                           CAPTURE_TIMEOUT_SECONDS,
+                                                           directory) == false)
+    {
+        constexpr int RECORD_FAILED_STEP = 20;
+        return RECORD_FAILED_STEP;
     }
     if (renderer.Release(snapshot) != Status::Ready)
     {
         return 9;
     }
-    const auto started = time::NowTicks();
-    status = Status::Pending;
+    const uint64 started = time::NowTicks();
+    status = shouldRecord == true ? Status::Ready : Status::Pending;
     while (status == Status::Pending &&
            time::NowTicks() - started < CAPTURE_TIMEOUT_SECONDS * time::NANOSECONDS_PER_SECOND)
     {
@@ -856,7 +877,7 @@ int main(int argc, char** argv)
                         "Scene capture failed at step {}. Usage: reference_scene <cooked-directory> <output-directory> "
                         "<extent:1..1024> <samples:1..4096> [acceptance|native|gpu|viewport|"
                         "(cpu|gpu-compute) [<depth:1..64> <uint64-seed>]]. See the "
-                        "reference-scene guide for "
+                        "reference-scene guide for report- modes and "
                         "step meanings.",
                         result);
     }

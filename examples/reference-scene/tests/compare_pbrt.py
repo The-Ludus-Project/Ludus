@@ -72,6 +72,7 @@ def summarize(values):
     error = abs(rt1 - pbrt) / count
     se = math.sqrt(variance) / count
     return dict(rt1=rt1 / count, pbrt=pbrt / count, error=error, standard_error=se,
+                difference_interval=[(rt1 - pbrt) / count + sign * STANDARD_ERRORS * se for sign in (-1, 1)],
                 score=error / se if se else (None if error else 0),
                 passed=error <= STANDARD_ERRORS * se)
 
