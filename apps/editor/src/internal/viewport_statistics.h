@@ -177,6 +177,9 @@ public:
     [[nodiscard]] foundation::float64 GetFramesPerSecond(foundation::uint64 nowNanoseconds) const noexcept;
     [[nodiscard]] const RollingAverage& GetCpuMilliseconds() const noexcept;
     [[nodiscard]] const RollingAverage& GetReadbackMilliseconds() const noexcept;
+    /// Replace the Execution row: how the latest frame was recorded (DescribeRenderGraphExecution); empty hides it.
+    void SetExecution(const QString& summary);
+    [[nodiscard]] const QString& GetExecution() const noexcept;
 
 private:
     RollingAverage mCpuMilliseconds;
@@ -186,6 +189,7 @@ private:
     RollingAverage mInspectionReadbackMilliseconds;
     RollingAverage mConversionWorkMilliseconds;
     RollingAverage mConversionElapsedMilliseconds;
+    QString mExecution;
     foundation::float64 mPendingCpuMilliseconds = 0;
     foundation::uint64 mLastFrameNanoseconds = 0;
     bool mHasFrame = false;

@@ -222,4 +222,24 @@ Status RenderGraphUpscalePass::Draw(rhi::TextureHandle destination) noexcept
     }
     return mProgramOrNull->Draw(mBindings, destination);
 }
+Status RenderGraphUpscalePass::Describe(RenderGraphUpscaleDraw& outDraw) const noexcept
+{
+    if (mStatus != Status::Ready || mProgramOrNull == nullptr)
+    {
+        return mStatus == Status::Pending ? Status::NotReady : mStatus;
+    }
+    const RenderGraphUpscaleProgram& program = *mProgramOrNull;
+    if (program.mPhase != RenderGraphUpscaleProgram::Phase::Ready)
+    {
+        return program.mStatus == Status::Pending ? Status::NotReady : program.mStatus;
+    }
+    outDraw = {program.mPipeline,
+               mBindings,
+               program.mDependenciesOrNull->Vertices,
+               program.mDependenciesOrNull->Indices,
+               VERTEX_BYTES,
+               static_cast<uint32>(QUAD_VERTEX_COUNT),
+               static_cast<uint32>(QUAD_INDEX_COUNT)};
+    return Status::Ready;
+}
 } // namespace ludus::graphics::renderer::internal

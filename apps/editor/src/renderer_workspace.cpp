@@ -6585,6 +6585,17 @@ void RendererWorkspace::SetPreviewSource(RenderPreview* sourceOrNull)
                 mPreviewPump.Start();
             }
         });
+        mPreviewOrNull->SetExecution(mPreviewSourceOrNull->GetGraphExecution());
+        connect(mPreviewSourceOrNull,
+                &RenderPreview::GraphExecutionChanged,
+                this,
+                [this](graphics::renderer::RenderGraphExecution execution) {
+                    mPreviewOrNull->SetExecution(execution);
+                    if (mPreviewSourceOrNull->HasDevice() == true)
+                    {
+                        mPreviewPump.Start();
+                    }
+                });
         // Release generations before RenderPreview destroys the shared device.
         connect(mPreviewSourceOrNull, &RenderPreview::DeviceStopping, this, [this]() {
             mPreviewPump.Stop();

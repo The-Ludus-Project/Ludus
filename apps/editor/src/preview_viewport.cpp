@@ -22,6 +22,7 @@
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/time/time.hpp>
+#include <ludus/graphics/renderer/render_graph.hpp>
 
 #include <algorithm>
 #include <new>
@@ -2672,6 +2673,35 @@ PreviewViewport::PreviewViewport(RenderPreview* preview,
                 // The blocked change signal does not reach the summary, so refresh it here.
                 RefreshRenderingSummary(*rendering, *renderingMenu);
             });
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    // RG4b comparison of one saved World: record the graph directly, through the serial ordered-graph control, or
+    // with compatible raster passes merged. Stats then show the physical pass groups and the boundary each split
+    // pass keeps; the selection is session-local and follows resize and graph reload.
+    QAction* orderedGraph = new QAction(QStringLiteral("Ordered graph"), this);
+    orderedGraph->setObjectName(QStringLiteral("viewportOrderedGraphAction"));
+    orderedGraph->setCheckable(true);
+    orderedGraph->setToolTip(QStringLiteral("Record the render graph as one ordered RHI graph per frame: the serial "
+                                            "control for pass merging. Graphs outside its profile keep recording "
+                                            "directly. Turn on Stats to see the pass groups."));
+    QAction* mergePasses = new QAction(QStringLiteral("Merge passes"), this);
+    mergePasses->setObjectName(QStringLiteral("viewportMergePassesAction"));
+    mergePasses->setCheckable(true);
+    mergePasses->setEnabled(false);
+    mergePasses->setToolTip(QStringLiteral("With Ordered graph: merge adjacent compatible raster passes into one "
+                                           "physical pass. Stats name the operation and resource version that keep "
+                                           "any other boundary."));
+    AddRenderingSwitch(*rendering, *renderingMenu, nullptr, *orderedGraph);
+    AddRenderingSwitch(*rendering, *renderingMenu, nullptr, *mergePasses);
+    const auto applyGraphExecution = [preview, orderedGraph, mergePasses]() {
+        mergePasses->setEnabled(orderedGraph->isChecked());
+        preview->SetGraphExecution(orderedGraph->isChecked() == false ? graphics::renderer::RenderGraphExecution::Direct
+                                   : mergePasses->isChecked() == true
+                                       ? graphics::renderer::RenderGraphExecution::MergedOrderedGraph
+                                       : graphics::renderer::RenderGraphExecution::OrderedGraph);
+    };
+    connect(orderedGraph, &QAction::toggled, this, applyGraphExecution);
+    connect(mergePasses, &QAction::toggled, this, applyGraphExecution);
+#endif
     QAction* statistics = new QAction(QStringLiteral("Stats"), this);
     statistics->setObjectName(QStringLiteral("viewportStatisticsAction"));
     statistics->setCheckable(true);

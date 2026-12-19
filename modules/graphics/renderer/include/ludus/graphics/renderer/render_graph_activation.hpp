@@ -348,6 +348,17 @@ public:
     /// Apply RenderGraph::SetInputRetention to the drawing and candidate graphs and every later generation.
     /// Requires Initialize; a retention without both callbacks removes it. Owner thread only.
     void SetInputRetention(const RenderGraphInputRetention& retention) noexcept;
+    /// Select the recording path (RenderGraph::SetExecution) of the drawing generation and of every later
+    /// generation when it activates, so a host compares the serial OrderedGraph control with the
+    /// MergedOrderedGraph candidate on one live World across resize and reload. The request is retained when
+    /// the drawing generation rejects it; a generation whose plan is outside the ordered profile records
+    /// Direct, which its RenderGraph::GetExecutionReport names. Call between frames. Owner thread only.
+    /// @param execution Recording path of the drawing and later generations.
+    /// @return The drawing generation's SetExecution status, or Ready when none is active; InvalidState before
+    /// Initialize; InvalidDescription for an unknown mode, which leaves the request unchanged.
+    [[nodiscard]] rhi::RasterStatus SetExecution(RenderGraphExecution execution) noexcept;
+    /// The recording path last requested through SetExecution; Direct before the first request.
+    [[nodiscard]] RenderGraphExecution GetExecution() const noexcept;
     /// Forward one extraction to the active graph and to a candidate whose pipelines are Ready.
     /// outReport describes the active graph (or the candidate when none is active). A candidate that
     /// rejects an extraction the active generation accepts becomes Failed. Inputs need only survive the call

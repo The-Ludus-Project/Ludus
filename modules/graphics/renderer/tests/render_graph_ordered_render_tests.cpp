@@ -6,6 +6,7 @@
 // docs/architecture/render-graph-authoring.md.
 
 #include "render_graph_gpu_fixture.h"
+#include "render_graph_ordered_fixture.h"
 #include "render_graph_scratch.h"
 #include "renderer_composite.h"
 #include "rg2_depth_bits.h"
@@ -37,7 +38,6 @@ namespace format = ludus::content::render_graph_format;
 namespace scratch = ludus::render_graph_scratch;
 namespace
 {
-constexpr uint64 TIMEOUT_SECONDS = 20;
 /// The exported color is logical resource zero of the offscreen fixture.
 constexpr uint32 EXPORTED_COLOR = 0;
 /// One attachment backing, the view's instance table and one mesh's vertex and index buffers.
@@ -45,72 +45,6 @@ constexpr uint32 SINGLE_MESH_RESOURCES = 4;
 /// Renders submitted back to back without waiting, so each may find its predecessor in flight.
 constexpr usize IN_FLIGHT_RENDERS = 8;
 constexpr usize EXECUTION_COUNT = 2;
-bool IsAccepted(rhi::RasterStatus status) noexcept
-{
-    return status == rhi::RasterStatus::Ready || status == rhi::RasterStatus::Pending;
-}
-bool HasTimedOut(uint64 start) noexcept
-{
-    return time::NowTicks() - start > TIMEOUT_SECONDS * time::NANOSECONDS_PER_SECOND;
-}
-/// Wait for the graph's producer and copy every byte of one RGBA8 texture through the RHI.
-void ReadColor(rhi::DeviceHandle device,
-               rhi::TextureHandle texture,
-               uint32 width,
-               uint32 height,
-               Array<uint8>& outPixels)
-{
-    const uint64 start = time::NowTicks();
-    rhi::ReadbackTicket ticket;
-    const usize rowPitch = usize{width} * TEXEL_BYTES;
-    REQUIRE(IsAccepted(
-                rhi::RequestTextureReadback(device, texture, { .Width = width, .Height = height }, rowPitch, ticket)) ==
-            true);
-    Array<uint8> pixels;
-    REQUIRE(pixels.TryResize(rowPitch * height) == true);
-    rhi::RasterStatus copied = rhi::RasterStatus::Pending;
-    while (copied == rhi::RasterStatus::Pending || copied == rhi::RasterStatus::NotReady)
-    {
-        REQUIRE(HasTimedOut(start) == false);
-        static_cast<void>(rhi::PollLifetime(device));
-        copied = rhi::CopyReadback(device, ticket, pixels.GetData(), pixels.GetSize());
-    }
-    REQUIRE(copied == rhi::RasterStatus::Ready);
-    REQUIRE(rhi::Release(device, ticket) == rhi::RasterStatus::Ready);
-    outPixels = Move(pixels);
-}
-/// Wait for a completed export and read its color bytes.
-void ReadExport(rhi::DeviceHandle device,
-                const renderer::RenderGraph& graph,
-                uint32 width,
-                uint32 height,
-                Array<uint8>& outPixels)
-{
-    rhi::TextureHandle texture;
-    rhi::TextureAspect aspect = rhi::TextureAspect::Depth;
-    const uint64 start = time::NowTicks();
-    while (graph.GetExport(EXPORTED_COLOR, texture, aspect) != rhi::RasterStatus::Ready)
-    {
-        REQUIRE(HasTimedOut(start) == false);
-        static_cast<void>(rhi::PollLifetime(device));
-    }
-    REQUIRE(aspect == rhi::TextureAspect::Color);
-    ReadColor(device, texture, width, height, outPixels);
-}
-/// Count differing bytes, and require some pixel to differ from the clear color so a drawn image is compared.
-usize CountMismatches(const Array<uint8>& expected, const Array<uint8>& actual)
-{
-    REQUIRE(expected.GetSize() == actual.GetSize());
-    usize mismatches = 0;
-    bool hasCoverage = false;
-    for (usize i = 0; i < expected.GetSize(); ++i)
-    {
-        mismatches += expected[i] != actual[i] ? 1U : 0U;
-        hasCoverage = hasCoverage == true || expected[i] != expected[i % TEXEL_BYTES];
-    }
-    CHECK(hasCoverage == true);
-    return mismatches;
-}
 /// The exported color and the stored depth bits of one rendered frame.
 struct Capture final
 {

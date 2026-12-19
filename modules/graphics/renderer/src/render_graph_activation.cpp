@@ -2250,6 +2250,8 @@ struct RenderGraphActivation::State final
     RenderGraphActivationReport Report{};
     /// Retention every generation's graph offers its large ray scenes (SetInputRetention).
     RenderGraphInputRetention InputRetention{};
+    /// Recording path every generation adopts when it activates (SetExecution).
+    RenderGraphExecution Execution = RenderGraphExecution::Direct;
     void FailCandidate(Status status, RenderGraphFailureStage stage) noexcept
     {
         Candidate.Reset();
@@ -2267,6 +2269,11 @@ struct RenderGraphActivation::State final
         Report.ActiveRenderer = Report.CandidateRenderer;
         Report.Candidate = RenderGraphCandidateState::None;
         retired.Reset();
+        if (Execution != RenderGraphExecution::Direct)
+        {
+            // A plan outside the ordered profile keeps recording Direct; its execution report says so.
+            static_cast<void>(Active->Graph.SetExecution(Execution));
+        }
     }
 };
 RenderGraphActivation::RenderGraphActivation() noexcept = default;
@@ -2543,6 +2550,29 @@ void RenderGraphActivation::SetInputRetention(const RenderGraphInputRetention& r
             generationOrNull->Graph.SetInputRetention(retention);
         }
     }
+}
+Status RenderGraphActivation::SetExecution(RenderGraphExecution execution) noexcept
+{
+    if (mState.Get() == nullptr)
+    {
+        return Status::InvalidState;
+    }
+    if (execution != RenderGraphExecution::Direct && execution != RenderGraphExecution::OrderedGraph &&
+        execution != RenderGraphExecution::MergedOrderedGraph)
+    {
+        return Status::InvalidDescription;
+    }
+    State& state = *mState;
+    state.Execution = execution;
+    if (state.Active.Get() == nullptr)
+    {
+        return Status::Ready;
+    }
+    return state.Active->Graph.SetExecution(execution);
+}
+RenderGraphExecution RenderGraphActivation::GetExecution() const noexcept
+{
+    return mState.Get() == nullptr ? RenderGraphExecution::Direct : mState->Execution;
 }
 Status RenderGraphActivation::Poll() noexcept
 {

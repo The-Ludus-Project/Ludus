@@ -1025,6 +1025,15 @@ void RenderPreview::SetForceRaster(bool shouldForceRaster)
     Q_EMIT RendererPreferenceChanged(shouldForceRaster);
     Q_EMIT NavigationChanged();
 }
+void RenderPreview::SetGraphExecution(rr::RenderGraphExecution execution)
+{
+    if (mGraphExecution == execution)
+    {
+        return;
+    }
+    mGraphExecution = execution;
+    Q_EMIT GraphExecutionChanged(execution);
+}
 void RenderPreview::SetAntialiasing(rr::SpatialAntialiasing antialiasing)
 {
     if (antialiasing == mAntialiasing || antialiasing > rr::SpatialAntialiasing::Balanced)

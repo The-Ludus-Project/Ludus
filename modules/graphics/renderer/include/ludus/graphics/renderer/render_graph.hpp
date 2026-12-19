@@ -1015,14 +1015,74 @@ enum class RenderGraphExecution : foundation::uint8
     /// Each pass records through its Renderer path. The default, and the comparison control of the pilot.
     Direct,
     /// Pilot: lower the plan to one RHI ordered graph per frame, built between frames by PrepareEncoding and
-    /// encoded by Render/Encode. Admits a plan of exactly one ColorAndDepth pass, outside the forward,
-    /// deferred, visibility and light-transformer profiles, that clears the color and depth of one
-    /// offscreen RGBA8 allocation. Its view must hold only flat opaque packets without uniform values.
+    /// encoded by Render/Encode. Admits a plan, outside the forward, deferred, visibility and light-transformer
+    /// profiles, of flat ColorAndDepth-family raster passes and bilinear upscales on offscreen RGBA8
+    /// allocations. A raster pass shares one allocation between its color and depth and either clears or loads
+    /// both; an upscale samples an earlier pass's allocation into a distinct one. Views must hold only flat
+    /// opaque packets without uniform values. Every logical pass stays its own physical RHI raster pass: this is
+    /// the serial control of MergedOrderedGraph.
     OrderedGraph,
+    /// RG4b candidate: the OrderedGraph lowering, compiled with rhi::GraphCompileOptions::MergeRasterPasses so
+    /// that a raster pass loading the color and depth its immediate predecessor stored on the same allocation
+    /// joins that physical raster pass. The group keeps the first pass's loads and the last pass's stores, so an
+    /// authored final depth Discard ends it. Opt-in and unqualified for general use; see
+    /// RenderGraphExecutionReport::Boundaries for why each remaining physical pass starts.
+    MergedOrderedGraph,
 };
-/// Copied lowering of the latest PrepareEncoding in RenderGraphExecution::OrderedGraph, kept after encoding
-/// consumes the graph. Index arrays follow the cooked plan; ABSENT marks no counterpart. Pass indices are
-/// cooked serial operations, comparable with the offline plan dump's intervals.
+/// Why a cooked operation of an ordered-graph lowering begins its own physical RHI raster pass, or that it did not.
+enum class RenderGraphPassBoundary : foundation::uint8
+{
+    /// Not lowered: the latest lowering failed or the operation is outside it.
+    None,
+    /// Joined the physical raster pass of the operation before it (MergedOrderedGraph only).
+    Merged,
+    /// The operation clears its attachment, or is an upscale, so no earlier contents carry into it.
+    Cleared,
+    /// It loads an allocation that no earlier operation of this frame wrote.
+    FirstUse,
+    /// It loads what the operation immediately before it stored on the same allocation, and the renderer offers
+    /// the pair to the RHI's merge rule only in MergedOrderedGraph. In OrderedGraph this marks a merge candidate.
+    MergingDisabled,
+    /// An operation between the allocation's previous writer and this one samples that allocation:
+    /// BoundaryOperation reads BoundaryResource at BoundaryVersion, so its contents must be stored first.
+    InterveningRead,
+    /// An operation on another allocation is recorded between the previous writer and this one:
+    /// BoundaryOperation writes BoundaryResource at BoundaryVersion.
+    InterveningOperation,
+    /// The pair was offered to the RHI's merge rule, which kept the boundary (for example the predecessor
+    /// discards depth or color, or the rectangles or read scopes differ).
+    Incompatible,
+};
+/// One physical RHI raster pass of an ordered-graph lowering, joined back to the cooked plan.
+struct RenderGraphPhysicalPass final
+{
+    /// Cooked operation that opens the physical pass.
+    foundation::uint32 FirstPass = content::render_graph_format::ABSENT;
+    /// Last cooked operation inside it; equals FirstPass unless operations were merged.
+    foundation::uint32 LastPass = content::render_graph_format::ABSENT;
+    /// Logical index of the attachment allocation every member writes.
+    foundation::uint32 Backing = content::render_graph_format::ABSENT;
+    /// Physical color initialization: the first member's color load.
+    rhi::RasterLoad ColorLoad = rhi::RasterLoad::Clear;
+    /// Physical depth initialization: the first member's depth load; Discard for an upscale.
+    rhi::RasterLoad DepthLoad = rhi::RasterLoad::Clear;
+    /// Color validity after the physical pass: the last member's color store.
+    rhi::RasterStore ColorStore = rhi::RasterStore::Store;
+    /// Depth validity after the physical pass: the last member's depth store, so an authored final Discard ends it.
+    rhi::RasterStore DepthStore = rhi::RasterStore::Discard;
+    /// Whether the members are bilinear upscales rather than raster scene passes.
+    bool IsUpscale = false;
+    /// First later cooked operation of this frame that samples the stored color, or ABSENT.
+    foundation::uint32 SampledBy = content::render_graph_format::ABSENT;
+    /// Whether the stored color is the allocation's exported final version, which a consumer may read after
+    /// the frame, until that consumer's use completes.
+    bool IsExported = false;
+};
+/// Pass name storage of RenderGraphExecutionReport::PassNames, including the terminating zero.
+using RenderGraphPassName = foundation::StaticArray<char, rhi::GPU_SCOPE_NAME_BYTES>;
+/// Copied lowering of the latest PrepareEncoding in RenderGraphExecution::OrderedGraph or MergedOrderedGraph, kept
+/// after encoding consumes the graph. Index arrays follow the cooked plan; ABSENT marks no counterpart. Pass indices
+/// are cooked serial operations, comparable with the offline plan dump's intervals.
 struct RenderGraphExecutionReport final
 {
     /// Mode of the latest lowering attempt; Direct when none was made.
@@ -1054,6 +1114,32 @@ struct RenderGraphExecutionReport final
     /// Last cooked pass using each logical resource's backing. Exports and readbacks remain in use beyond it,
     /// until their consumers finish.
     foundation::StaticArray<foundation::uint32, content::render_graph_format::MAX_RESOURCES> LastPass{};
+    /// Raster boundaries the RHI removed (rhi::GraphReport::MergedPasses); zero in OrderedGraph.
+    foundation::uint32 MergedPasses = 0;
+    /// Physical raster passes, in recording order; the first RasterPasses entries are valid.
+    foundation::StaticArray<RenderGraphPhysicalPass, content::render_graph_format::MAX_PASSES> PhysicalPasses{};
+    /// Index into PhysicalPasses of each cooked pass, or ABSENT.
+    foundation::StaticArray<foundation::uint32, content::render_graph_format::MAX_PASSES> PhysicalPassOf{};
+    /// Why each cooked pass begins its own physical pass, or Merged when it joined the one before.
+    foundation::StaticArray<RenderGraphPassBoundary, content::render_graph_format::MAX_PASSES> Boundaries{};
+    /// For InterveningRead, InterveningOperation, MergingDisabled and Incompatible: the cooked operation the
+    /// reason names (the intervening operation, or the predecessor). ABSENT otherwise.
+    foundation::StaticArray<foundation::uint32, content::render_graph_format::MAX_PASSES> BoundaryOperation{};
+    /// Logical resource that BoundaryOperation reads or writes, or ABSENT.
+    foundation::StaticArray<foundation::uint32, content::render_graph_format::MAX_PASSES> BoundaryResource{};
+    /// Version of BoundaryResource it reads or writes, numbered as the plan dump numbers them: zero before the
+    /// first write, then one more for each write in serial order. ABSENT with BoundaryResource.
+    foundation::StaticArray<foundation::uint32, content::render_graph_format::MAX_PASSES> BoundaryVersion{};
+    /// Planned attachment bytes the physical passes load at their start and store at their end, from their load
+    /// and store actions and the actual allocation extents (four bytes per color texel and per Depth32 texel).
+    /// These are planned bytes, not hardware counters: a tile-based GPU may keep merged members on chip.
+    foundation::uint64 PlannedLoadBytes = 0;
+    /// Planned attachment bytes the physical passes store at their end, counted like PlannedLoadBytes.
+    foundation::uint64 PlannedStoreBytes = 0;
+    /// Planned bytes the upscales sample from earlier passes' allocations.
+    foundation::uint64 PlannedSampledBytes = 0;
+    /// Copied name of each cooked pass, so a kept report explains its own plan after the graph is reloaded.
+    foundation::StaticArray<RenderGraphPassName, content::render_graph_format::MAX_PASSES> PassNames{};
 };
 /// Device preparation of the native raster pipelines compiled from one used technique's cooked stages.
 /// A recipe is prepared as several fixed-function native pipelines (surface and offscreen targets,
@@ -1425,10 +1511,11 @@ public:
     /// the bands of a sample.
     /// Failure leaves the graph unchanged.
     [[nodiscard]] rhi::RasterStatus SetRayTileCount(foundation::uint32 tileCount) noexcept;
-    /// Select how later frames record the drawable scene. Direct is always admitted. OrderedGraph checks the
-    /// cooked plan against the pilot profile here; its scene-dependent admission (packets, draw and resource
-    /// limits) runs in PrepareEncoding, between frames, and a rejection leaves the last output and exports
-    /// untouched with the cause in GetExecutionReport. A change discards any prepared, unencoded graph.
+    /// Select how later frames record the drawable scene. Direct is always admitted. OrderedGraph and
+    /// MergedOrderedGraph check the cooked plan against the ordered profile here; their scene-dependent
+    /// admission (packets, draw and resource limits) runs in PrepareEncoding, between frames, and a rejection
+    /// leaves the last output and exports untouched with the cause in GetExecutionReport. A change discards any
+    /// prepared, unencoded graph.
     /// @param execution Recording path for later Render/Encode calls.
     /// @return Ready when set; Unsupported for a plan outside RenderGraphExecution::OrderedGraph's profile;
     /// InvalidState when uninitialized, not Ready, in a frame or awaiting ConfirmSubmission. Failure leaves the

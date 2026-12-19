@@ -375,6 +375,36 @@ if(APPLE AND NOT EMSCRIPTEN)
     ludus_install_denoiser_runtime(TARGET ludus_sdk_authored_pooling DESTINATION lib COMPONENT AuthoredPooling)
     install(TARGETS ludus_sdk_authored_pooling RUNTIME DESTINATION bin COMPONENT AuthoredPooling)
     add_test(NAME ludus_sdk_authored_pooling COMMAND ludus_sdk_authored_pooling)
+
+    # RG4b pass merging: the merge pair and its sampled-read control, cooked by the installed helper and
+    # carried inside a packaged app that compares Direct, the serial control and the merged candidate and
+    # logs groups, boundaries, planned bytes and paired GPU times (render_graph_merging.cpp).
+    add_executable(ludus_sdk_render_graph_merging ../render_graph_merging.cpp)
+    target_link_libraries(ludus_sdk_render_graph_merging PRIVATE Ludus::GraphicsRenderer Ludus::FoundationTime)
+    target_compile_options(ludus_sdk_render_graph_merging PRIVATE -Wall -Wextra -Wpedantic -Werror -fno-exceptions)
+    ludus_compile_renderer_shaders(TARGET ludus_sdk_render_graph_merging SHADERS renderer_composite)
+    foreach(merge_fixture IN ITEMS merge merge_split)
+        set(merge_staged "${CMAKE_CURRENT_BINARY_DIR}/rg4-inputs/${merge_fixture}")
+        file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/../rg2/${merge_fixture}/" DESTINATION "${merge_staged}"
+            PATTERN "*.in" EXCLUDE)
+        file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/../rg2/offscreen/main_shaders" DESTINATION "${merge_staged}")
+        configure_file("${CMAKE_CURRENT_SOURCE_DIR}/../rg2/${merge_fixture}/main.lushader.json.in"
+            "${merge_staged}/main.lushader.json" @ONLY)
+        set(merge_name rg4_${merge_fixture})
+        ludus_compile_render_graph(TARGET ludus_sdk_render_graph_merging NAME ${merge_name}
+            MANIFEST "${merge_staged}/main.lushader.json" RUNTIME_PACKAGE)
+        string(TOUPPER "${merge_name}" merge_constant)
+        add_custom_command(OUTPUT "${rg3_embedded}/${merge_name}_package.h"
+            COMMAND "${CMAKE_COMMAND}" "-DINPUT=${${merge_name}_RUNTIME_PACKAGE}"
+                "-DOUTPUT=${rg3_embedded}/${merge_name}_package.h" -DNAME=${merge_constant}_PACKAGE
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/embed_bytes.cmake"
+            DEPENDS "${${merge_name}_RUNTIME_PACKAGE}" "${CMAKE_CURRENT_SOURCE_DIR}/embed_bytes.cmake" VERBATIM)
+        target_sources(ludus_sdk_render_graph_merging PRIVATE "${rg3_embedded}/${merge_name}_package.h")
+    endforeach()
+    target_include_directories(ludus_sdk_render_graph_merging PRIVATE "${rg3_embedded}")
+    set_target_properties(ludus_sdk_render_graph_merging PROPERTIES INSTALL_RPATH "@executable_path/../lib")
+    ludus_install_denoiser_runtime(TARGET ludus_sdk_render_graph_merging DESTINATION lib COMPONENT RenderGraphMerging)
+    install(TARGETS ludus_sdk_render_graph_merging RUNTIME DESTINATION bin COMPONENT RenderGraphMerging)
 endif()
 
 # Managed bilinear pipelines: the consumer rewrites the cooked offscreen graph into a half-extent scene

@@ -112,6 +112,7 @@ struct ClearGlassExtent;
 class ClearGlassTarget;
 struct DeferredShadowAtlas;
 struct MeshLightShadowCaster;
+struct OrderedViewDraws;
 /// Private access to renderer logical identities.
 struct Access;
 class RenderGraphRayPass;
@@ -1046,33 +1047,25 @@ private:
                                                       const rhi::RasterPipelineDescription& lighting) noexcept;
     [[nodiscard]] rhi::RasterStatus
     drawClearGlass(PreparedView handle, rhi::RasterPipelineHandle pipeline, rhi::BindingSetHandle bindings) noexcept;
-    /// What appendOpaqueView adds to an ordered graph for one view.
+    /// What describeOpaqueView adds to an ordered graph for one view.
     struct OpaqueViewCost final
     {
         foundation::uint32 DrawCount = 0; ///< Draw packets.
         /// Imported buffers: the instance table and each distinct mesh's vertex/index pair.
         foundation::uint32 BufferCount = 0;
     };
-    /// Between frames and without graph changes, admit a ready view to appendOpaqueView and count what its pass
+    /// Between frames and without graph changes, admit a ready view to describeOpaqueView and count what its pass
     /// adds. Unsupported for materials, uniform sets, overlays, a world grid or visibility inputs.
     /// @param handle Ready view of this renderer.
     /// @param outCost Receives the counts on Ready; preserved on failure.
     [[nodiscard]] rhi::RasterStatus measureOpaqueView(PreparedView handle, OpaqueViewCost& outCost) const noexcept;
-    /// Between frames, append a view admitted by measureOpaqueView as one ordered raster pass: the commands
-    /// DrawView records into an RGBA8 offscreen attachment, with the declared uses of every bound buffer.
-    /// @param handle Ready view of this renderer; its packets and instance table are retained by the graph.
-    /// @param inoutGraph Caller-owned uncompiled ordered graph on this renderer's device.
-    /// @param attachment Offscreen RGBA8 attachment clearing color; ClearDepth follows the view's convention.
-    /// @param name Copied RHI pass name, 1..63 bytes.
-    /// @param previous Current version of attachment.Color in inoutGraph.
-    /// @param outWritten Receives the written version; preserved on failure. A partial failure leaves the
-    /// caller responsible for discarding inoutGraph.
-    [[nodiscard]] rhi::RasterStatus appendOpaqueView(PreparedView handle,
-                                                     rhi::OrderedGraph& inoutGraph,
-                                                     const rhi::RasterPassDescription& attachment,
-                                                     const char* name,
-                                                     rhi::GraphVersion previous,
-                                                     rhi::GraphVersion& outWritten) noexcept;
+    /// Between frames, describe the commands DrawView records for a view admitted by measureOpaqueView into an
+    /// RGBA8 offscreen attachment: the draws, the instance table, the pipeline of the view's depth convention,
+    /// the shared bindings and the clear depth. The ordered-graph lowering declares and retains the buffers.
+    /// @param handle Ready view of this renderer; its packets and instance table must outlive the graph's setup.
+    /// @param outDraws Receives the description on Ready; preserved on failure.
+    [[nodiscard]] rhi::RasterStatus describeOpaqueView(PreparedView handle,
+                                                       internal::OrderedViewDraws& outDraws) const noexcept;
     /// Resolve bindings of one opaque packet's material in a Ready view. Every lit material of a prepared scene
     /// carries the same lights, shadows and clusters, so any one serves the deferred resolve; a surface-chart material
     /// is preferred because only its light words mark the baked lights whose diffuse charted pixels omit.

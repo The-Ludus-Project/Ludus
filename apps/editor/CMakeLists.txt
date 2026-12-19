@@ -2008,6 +2008,20 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             MANIFEST "${editor_transparent_staged}/main.lushader.json" RUNTIME_PACKAGE)
         target_compile_definitions(ludus_editor_tests PRIVATE
             LUDUS_EDITOR_TRANSPARENT_GRAPH_FIXTURE="${editor_transparent_RUNTIME_PACKAGE}")
+        # RG4b: the transparent pair with a final depth discard, and its control that samples the opaque color
+        # between the two passes, for the World viewport's serial and merged ordered-graph recording.
+        foreach(editor_merge_kind IN ITEMS merge merge_split)
+            set(editor_merge_staged "${CMAKE_CURRENT_BINARY_DIR}/${editor_merge_kind}-inputs")
+            ludus_stage_render_graph_fixture("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/${editor_merge_kind}"
+                "${editor_merge_staged}")
+            ludus_stage_render_graph_inputs("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/offscreen/main_shaders"
+                "${editor_merge_staged}/main_shaders")
+            ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_${editor_merge_kind}
+                MANIFEST "${editor_merge_staged}/main.lushader.json" RUNTIME_PACKAGE)
+            string(TOUPPER "${editor_merge_kind}" editor_merge_constant)
+            target_compile_definitions(ludus_editor_tests PRIVATE
+                LUDUS_EDITOR_${editor_merge_constant}_GRAPH_FIXTURE="${editor_${editor_merge_kind}_RUNTIME_PACKAGE}")
+        endforeach()
         # A graph whose masked techniques read the per-draw Mask.Threshold value, for World coverage and its repair.
         set(editor_masked_visibility_staged "${CMAKE_CURRENT_BINARY_DIR}/masked-visibility-inputs")
         ludus_stage_render_graph_fixture("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/masked_visibility"

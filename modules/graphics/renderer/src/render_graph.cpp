@@ -10,6 +10,7 @@
 #include "internal/ltc_table_data.h"
 #include "internal/render_graph_deferred.h"
 #include "internal/render_graph_metalfx.h"
+#include "internal/render_graph_ordered.h"
 #include "internal/render_graph_pool.h"
 #include "internal/render_graph_program_cache.h"
 #include "internal/render_graph_ray.h"
@@ -415,7 +416,23 @@ RenderGraphExecutionReport MakeExecutionReport(RenderGraphExecution execution) n
         report.FirstPass[resource] = format::ABSENT;
         report.LastPass[resource] = format::ABSENT;
     }
+    for (usize pass = 0; pass < format::MAX_PASSES; ++pass)
+    {
+        report.PhysicalPassOf[pass] = format::ABSENT;
+        report.Boundaries[pass] = RenderGraphPassBoundary::None;
+        report.BoundaryOperation[pass] = format::ABSENT;
+        report.BoundaryResource[pass] = format::ABSENT;
+        report.BoundaryVersion[pass] = format::ABSENT;
+    }
     return report;
+}
+/// Copy a pass scope's name into an execution report.
+void CopyPassName(const rhi::GpuScopeDescription& scope, RenderGraphPassName& outName) noexcept
+{
+    for (usize i = 0; i < outName.GetSize(); ++i)
+    {
+        outName[i] = scope.Name[i];
+    }
 }
 /// Editor overlays belong to display color, never the visibility codec's triangle/instance IDs.
 ViewDescription MakeRasterPassView(const ViewDescription& source,
@@ -1336,7 +1353,7 @@ struct RenderGraph::State final
         StaticArray<core::UniquePtr<internal::RenderGraphDeferredTargets>, format::MAX_PASSES> DeferredTargets{};
         rhi::OrderedGraph RayGraph{};
         bool IsRayGraphPrepared = false;
-        /// RenderGraphExecution::OrderedGraph lowering of the next frame; rebuilt between frames.
+        /// OrderedGraph or MergedOrderedGraph lowering of the next frame; rebuilt between frames.
         rhi::OrderedGraph RasterGraph{};
         bool IsRasterGraphPrepared = false;
         StaticArray<ViewDescription, format::MAX_CAMERAS> Cameras{};
@@ -2123,6 +2140,23 @@ struct RenderGraph::State final
         {
             const rhi::GpuScope scope(Device, PassScopes[pass]);
             const format::Pass& operation = Passes[pass];
+            if (Execution != RenderGraphExecution::Direct)
+            {
+                // PrepareEncoding lowered the whole admitted plan between frames; the RHI opens one nested scope
+                // per physical raster pass, named after its first member, inside this first pass's scope.
+                if (pass != 0)
+                {
+                    continue;
+                }
+                if (Current->IsRasterGraphPrepared == false)
+                {
+                    return RecordingStatus = Status::NotReady;
+                }
+                HasAttemptedDraw = true;
+                RecordingStatus = rhi::EncodeOrderedGraph(Device, surface, Current->RasterGraph);
+                Current->IsRasterGraphPrepared = false;
+                continue;
+            }
             if (format::IsImageTechnique(operation.Program) == true)
             {
                 HasAttemptedDraw = true;
@@ -2149,18 +2183,6 @@ struct RenderGraph::State final
             if (IsVisibilityProducer(pass) == true)
             {
                 // The ray sequence's ordered graph records its producers before the first ray pass.
-                continue;
-            }
-            if (Execution == RenderGraphExecution::OrderedGraph)
-            {
-                // PrepareEncoding lowered the whole admitted plan, which is this one pass, between frames.
-                if (Current->IsRasterGraphPrepared == false)
-                {
-                    return RecordingStatus = Status::NotReady;
-                }
-                HasAttemptedDraw = true;
-                RecordingStatus = rhi::EncodeOrderedGraph(Device, surface, Current->RasterGraph);
-                Current->IsRasterGraphPrepared = false;
                 continue;
             }
             const uint32 backing = Resources[operation.Depth].Backing;
@@ -2221,28 +2243,60 @@ struct RenderGraph::State final
         }
         return false;
     }
-    /// Whether the cooked plan fits RenderGraphExecution::OrderedGraph: one flat ColorAndDepth pass clearing an
-    /// offscreen allocation, outside the forward, deferred, visibility and light-transformer profiles.
+    /// Whether the cooked plan fits RenderGraphExecution::OrderedGraph, outside the forward, deferred, visibility and
+    /// light-transformer profiles: flat ColorAndDepth-family raster passes whose color and depth share one offscreen
+    /// allocation and which clear or load both, and bilinear upscales of an earlier pass's offscreen allocation.
     [[nodiscard]] bool IsOrderedProfile() const noexcept
     {
-        if (Header.PassCount != 1 || HasForwardProfile() == true || Programs.HasClusteredDeferred == true ||
+        if (Header.PassCount == 0 || HasForwardProfile() == true || Programs.HasClusteredDeferred == true ||
             Programs.HasClusteredForward == true || Model.Get() != nullptr)
         {
             return false;
         }
-        const format::Pass& operation = Passes[0];
-        if (operation.Program != format::Technique::ColorAndDepth || operation.Color == format::ABSENT ||
-            operation.Depth == format::ABSENT)
+        StaticArray<bool, format::MAX_RESOURCES> isWritten{};
+        for (usize pass = 0; pass < Header.PassCount; ++pass)
         {
-            return false;
+            const format::Pass& operation = Passes[pass];
+            if (operation.Color == format::ABSENT || Resources[operation.Color].IsSurface == 1 ||
+                Resources[Resources[operation.Color].Backing].IsSurface == 1 ||
+                format::GetShaderTextureCount(operation) != 0 || format::GetSampledTextureCount(operation) != 0 ||
+                operation.WorkItemCount != 0 || format::UsesStorageTexture(operation) == true)
+            {
+                return false;
+            }
+            const uint32 backing = Resources[operation.Color].Backing;
+            if (operation.Program == format::Technique::BilinearUpscale)
+            {
+                if (operation.SourceColor == format::ABSENT ||
+                    isWritten[Resources[operation.SourceColor].Backing] == false ||
+                    Resources[operation.SourceColor].Backing == backing)
+                {
+                    return false;
+                }
+                isWritten[backing] = true;
+                continue;
+            }
+            if (format::IsImageTechnique(operation.Program) == true ||
+                operation.Program == format::Technique::RayTracing ||
+                format::GetTechniqueFamily(operation.Program) != format::Technique::ColorAndDepth ||
+                operation.Depth == format::ABSENT || Resources[operation.Depth].Backing != backing ||
+                GetStage(Programs, operation.Program, rhi::ShaderStage::Vertex).Inputs.GetSize() ==
+                    format::VISIBILITY_INPUT_COUNT)
+            {
+                return false;
+            }
+            const rhi::RasterLoad color = static_cast<rhi::RasterLoad>(operation.ColorLoad);
+            const rhi::RasterLoad depth = static_cast<rhi::RasterLoad>(operation.DepthLoad);
+            const bool isCleared = color == rhi::RasterLoad::Clear && depth == rhi::RasterLoad::Clear;
+            const bool isLoaded =
+                color == rhi::RasterLoad::Load && depth == rhi::RasterLoad::Load && isWritten[backing] == true;
+            if (isCleared == false && isLoaded == false)
+            {
+                return false;
+            }
+            isWritten[backing] = true;
         }
-        const format::Resource& depth = Resources[operation.Depth];
-        return GetStage(Programs, operation.Program, rhi::ShaderStage::Vertex).Inputs.GetSize() !=
-                   format::VISIBILITY_INPUT_COUNT &&
-               depth.IsSurface == 0 && Resources[depth.Backing].IsSurface == 0 &&
-               Resources[operation.Color].IsSurface == 0 &&
-               static_cast<rhi::RasterLoad>(operation.ColorLoad) == rhi::RasterLoad::Clear &&
-               static_cast<rhi::RasterLoad>(operation.DepthLoad) == rhi::RasterLoad::Clear;
+        return true;
     }
     /// Drop the drawable scene's prepared, unencoded ordered graph, releasing its leases without GPU work.
     void DiscardRasterGraph() noexcept
@@ -2258,18 +2312,13 @@ struct RenderGraph::State final
     /// before the graph is created, so a rejection records no command and leaves the output untouched.
     Status PrepareRasterGraph() noexcept
     {
-        RenderGraphExecutionReport report = MakeExecutionReport(RenderGraphExecution::OrderedGraph);
+        RenderGraphExecutionReport report = MakeExecutionReport(Execution);
         report.Result = LowerRasterGraph(report);
         ExecutionReport = report;
         return report.Result;
     }
     Status LowerRasterGraph(RenderGraphExecutionReport& inoutReport) noexcept
     {
-        // The admitted profile's only pass; its color and depth share one backing allocation.
-        constexpr uint32 PASS = 0;
-        // That allocation is the first import, so it is RHI resource zero.
-        constexpr uint32 ATTACHMENT_RESOURCE = 0;
-        const format::Pass& operation = Passes[PASS];
         rhi::DeviceInfo information;
         const rhi::DeviceStatus queried = rhi::GetDeviceInfo(Device, information);
         if (queried != rhi::DeviceStatus::Ready)
@@ -2278,111 +2327,69 @@ struct RenderGraph::State final
         }
         inoutReport.DrawLimit = information.Profile.Storage.DrawsPerPlan;
         inoutReport.ResourceLimit = information.Profile.Storage.ResourcesPerGraph;
-        Renderer& context = GetContext(operation.Program);
-        Renderer::OpaqueViewCost cost;
-        Status status = context.measureOpaqueView(Current->Views[PASS], cost);
+        for (usize pass = 0; pass < Header.PassCount; ++pass)
+        {
+            CopyPassName(PassScopes[pass], inoutReport.PassNames[pass]);
+        }
+        StaticArray<internal::OrderedViewDraws, format::MAX_PASSES> views{};
+        StaticArray<internal::OrderedPass, format::MAX_PASSES> passes{};
+        for (usize pass = 0; pass < Header.PassCount; ++pass)
+        {
+            const format::Pass& operation = Passes[pass];
+            internal::OrderedPass& lowered = passes[pass];
+            lowered.Cooked = static_cast<uint32>(pass);
+            lowered.Name = PassScopes[pass].Name.GetData();
+            lowered.Backing = Resources[operation.Color].Backing;
+            lowered.Texture = Textures[lowered.Backing];
+            Status status = Status::Ready;
+            if (operation.Program == format::Technique::BilinearUpscale)
+            {
+                lowered.IsUpscale = true;
+                lowered.SourceBacking = Resources[operation.SourceColor].Backing;
+                lowered.Attachment.DepthLoad = rhi::RasterLoad::Discard;
+                lowered.Attachment.DepthStore = rhi::RasterStore::Discard;
+                status = Current->UpscalePasses[pass].Describe(lowered.Upscale);
+            }
+            else
+            {
+                lowered.Attachment.ColorLoad = static_cast<rhi::RasterLoad>(operation.ColorLoad);
+                lowered.Attachment.ColorStore = static_cast<rhi::RasterStore>(operation.ColorStore);
+                lowered.Attachment.DepthLoad = static_cast<rhi::RasterLoad>(operation.DepthLoad);
+                lowered.Attachment.DepthStore = static_cast<rhi::RasterStore>(operation.DepthStore);
+                status = GetContext(operation.Program).describeOpaqueView(Current->Views[pass], views[pass]);
+                lowered.ViewOrNull = &views[pass];
+            }
+            if (status != Status::Ready)
+            {
+                inoutReport.FailedPass = static_cast<uint32>(pass);
+                return status;
+            }
+        }
+        internal::OrderedLoweringInputs inputs;
+        inputs.Device = Device;
+        inputs.Passes = {passes.GetData(), Header.PassCount};
+        inputs.Resources = {Resources.GetData(), Header.ResourceCount};
+        inputs.Plan = {Passes.GetData(), Header.PassCount};
+        inputs.Textures = {Textures.GetData(), Header.ResourceCount};
+        inputs.ShouldMerge = Execution == RenderGraphExecution::MergedOrderedGraph;
+        uint32 useCount = 0;
+        Status status = internal::MeasureOrderedGraph(inputs, inoutReport, useCount);
         if (status != Status::Ready)
         {
-            inoutReport.FailedPass = PASS;
             return status;
         }
-        inoutReport.DrawCount = cost.DrawCount;
-        inoutReport.ResourceCount = 1 + cost.BufferCount;
-        // The pass declares the attachment write and every buffer, so its uses equal the graph's resources.
-        if (inoutReport.DrawCount > inoutReport.DrawLimit || inoutReport.ResourceCount > inoutReport.ResourceLimit)
+        // Each pass's declared uses are bounded by the graph's resource limit too.
+        if (inoutReport.DrawCount > inoutReport.DrawLimit || inoutReport.ResourceCount > inoutReport.ResourceLimit ||
+            useCount > inoutReport.ResourceLimit)
         {
-            inoutReport.FailedPass = PASS;
+            inoutReport.FailedPass = 0;
             return Status::CapacityExceeded;
         }
-        const uint32 backing = Resources[operation.Depth].Backing;
-        bool isExported = false;
-        for (usize resource = 0; resource < Header.ResourceCount; ++resource)
-        {
-            isExported =
-                isExported == true || (Resources[resource].Backing == backing && Resources[resource].IsExported == 1);
-        }
         rhi::OrderedGraph graph;
-        status = rhi::CreateOrderedGraph(Device, graph);
+        status = internal::LowerOrderedGraph(inputs, inoutReport, graph);
         if (status != Status::Ready)
         {
             return status;
-        }
-        rhi::RasterTextureState textureState;
-        rhi::GraphVersion imported;
-        rhi::GraphVersion written;
-        status = rhi::GetTextureState(Device, Textures[backing], textureState);
-        if (status == Status::Ready)
-        {
-            // Exports end ready for sampling consumers; other backings stay attachments, as the direct path leaves
-            // them.
-            status = rhi::ImportGraphTexture(Device,
-                                             graph,
-                                             Textures[backing],
-                                             textureState,
-                                             isExported == true ? rhi::RasterTextureUse::SampledFragment
-                                                                : rhi::RasterTextureUse::ColorAttachment,
-                                             imported);
-        }
-        if (status == Status::Ready)
-        {
-            rhi::RasterPassDescription attachment;
-            attachment.Color = Textures[backing];
-            attachment.ColorLoad = static_cast<rhi::RasterLoad>(operation.ColorLoad);
-            attachment.ColorStore = static_cast<rhi::RasterStore>(operation.ColorStore);
-            attachment.DepthLoad = static_cast<rhi::RasterLoad>(operation.DepthLoad);
-            attachment.DepthStore = static_cast<rhi::RasterStore>(operation.DepthStore);
-            status = context.appendOpaqueView(Current->Views[PASS],
-                                              graph,
-                                              attachment,
-                                              PassScopes[PASS].Name.GetData(),
-                                              imported,
-                                              written);
-        }
-        if (status == Status::Ready && isExported == true)
-        {
-            status = rhi::AddGraphRoot(Device, graph, written, rhi::GraphRoot::Export);
-        }
-        rhi::GraphReport compiled;
-        if (status == Status::Ready)
-        {
-            // Keep unexported writes too: the direct path records every authored pass.
-            rhi::GraphCompileOptions options;
-            options.CullPasses = false;
-            status = rhi::CompileOrderedGraph(Device, graph, compiled, options);
-        }
-        rhi::GraphResourceDiagnostic lifetime;
-        if (status == Status::Ready)
-        {
-            status = rhi::GetGraphResourceDiagnostic(Device, graph, ATTACHMENT_RESOURCE, lifetime);
-        }
-        if (status != Status::Ready)
-        {
-            inoutReport.FailedPass = PASS;
-            static_cast<void>(rhi::DiscardOrderedGraph(Device, graph));
-            return status;
-        }
-        inoutReport.RasterPasses = compiled.RasterPasses;
-        inoutReport.DependencyCount = compiled.DependencyCount;
-        inoutReport.GraphPasses[PASS] = 0;
-        // Map RHI pass ordinals of the physical lifetime back to cooked serial operations.
-        const auto findCookedPass = [&inoutReport](uint32 ordinal) noexcept {
-            for (uint32 pass = 0; pass < format::MAX_PASSES; ++pass)
-            {
-                if (ordinal != rhi::GRAPH_EXTERNAL_INDEX && inoutReport.GraphPasses[pass] == ordinal)
-                {
-                    return pass;
-                }
-            }
-            return format::ABSENT;
-        };
-        for (usize resource = 0; resource < Header.ResourceCount; ++resource)
-        {
-            if (Resources[resource].Backing == backing)
-            {
-                inoutReport.GraphResources[resource] = ATTACHMENT_RESOURCE;
-                inoutReport.FirstPass[resource] = findCookedPass(lifetime.FirstUse);
-                inoutReport.LastPass[resource] = findCookedPass(lifetime.LastUse);
-            }
         }
         Current->RasterGraph = graph;
         Current->IsRasterGraphPrepared = true;
@@ -2532,11 +2539,12 @@ Status RenderGraph::SetExecution(RenderGraphExecution execution) noexcept
     {
         return Status::InvalidState;
     }
-    if (execution != RenderGraphExecution::Direct && execution != RenderGraphExecution::OrderedGraph)
+    if (execution != RenderGraphExecution::Direct && execution != RenderGraphExecution::OrderedGraph &&
+        execution != RenderGraphExecution::MergedOrderedGraph)
     {
         return Status::InvalidDescription;
     }
-    if (execution == RenderGraphExecution::OrderedGraph && state.IsOrderedProfile() == false)
+    if (execution != RenderGraphExecution::Direct && state.IsOrderedProfile() == false)
     {
         return Status::Unsupported;
     }
@@ -5222,7 +5230,7 @@ Status RenderGraph::PrepareEncoding() noexcept
             return completed == Status::Pending ? Status::NotReady : completed;
         }
     }
-    if (state.Execution == RenderGraphExecution::OrderedGraph && state.Current->IsRasterGraphPrepared == false)
+    if (state.Execution != RenderGraphExecution::Direct && state.Current->IsRasterGraphPrepared == false)
     {
         const Status lowered = state.PrepareRasterGraph();
         if (lowered != Status::Ready)
@@ -5392,7 +5400,7 @@ Status RenderGraph::Encode(rhi::SurfaceHandle surface) noexcept
             return Status::NotReady;
         }
     }
-    if (state.Execution == RenderGraphExecution::OrderedGraph && state.Current->IsRasterGraphPrepared == false)
+    if (state.Execution != RenderGraphExecution::Direct && state.Current->IsRasterGraphPrepared == false)
     {
         return Status::NotReady;
     }

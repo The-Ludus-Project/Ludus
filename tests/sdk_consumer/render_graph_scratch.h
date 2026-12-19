@@ -69,7 +69,7 @@ struct ScratchShape final
     if (ReadWord(offscreen, 0, magic) == false || magic != format::PACKAGE_MAGIC ||
         ReadWord(offscreen, sizeof(uint32), version) == false ||
         (version != format::PACKAGE_VERSION &&
-         (version < format::NAMED_UNIFORM_PACKAGE_VERSION || version > format::COLOR_ENCODING_PACKAGE_VERSION)) ||
+         (version < format::NAMED_UNIFORM_PACKAGE_VERSION || version > format::POINT_SHADOW_FACE_PACKAGE_VERSION)) ||
         ReadWord(offscreen, RESOURCE_COUNT_FIELD * sizeof(uint32), resources) == false ||
         ReadWord(offscreen, PASS_COUNT_FIELD * sizeof(uint32), passes) == false ||
         ReadWord(offscreen, CAMERA_COUNT_FIELD * sizeof(uint32), cameras) == false ||
@@ -85,13 +85,14 @@ struct ScratchShape final
     const bool hasPassTables = version >= format::NAMED_UNIFORM_PACKAGE_VERSION;
     const bool hasProgramMask = version >= format::PROGRAM_COMPUTE_PACKAGE_VERSION;
     const bool hasColorEncodings = version >= format::COLOR_ENCODING_PACKAGE_VERSION;
+    const bool hasDrawSelections = version >= format::DRAW_SELECTION_PACKAGE_VERSION;
     const usize passTableWords =
         hasPassTables == true
             ? usize{passes} * (format::MAX_SHADER_TEXTURES + format::MAX_ADDITIONAL_SAMPLED_TEXTURES + 1)
             : 0;
-    const usize tailBytes =
-        (passTableWords + (hasProgramMask == true ? 1 : 0) + (hasColorEncodings == true ? resources : 0)) *
-        sizeof(uint32);
+    const usize tailBytes = (passTableWords + (hasProgramMask == true ? 1 : 0) +
+                             (hasColorEncodings == true ? resources : 0) + (hasDrawSelections == true ? passes : 0)) *
+                            sizeof(uint32);
     if (restAt > offscreen.GetSize() || tailBytes > offscreen.GetSize() - restAt)
     {
         return false;
@@ -133,8 +134,14 @@ struct ScratchShape final
     {
         uint32 word = 0;
         static_cast<void>(ReadWord(offscreen, offset, word));
-        const bool isApproval =
-            offset >= passesAt && (offset - passesAt) / sizeof(uint32) % PASS_FIELDS == REPEATED_COVERAGE_FIELD;
+        // Scene passes approve repeated coverage of the added scratch passes; image passes such as a bilinear
+        // upscale draw no scene items and must keep it clear.
+        uint32 program = 0;
+        const usize passStart = offset >= passesAt ? offset - (offset - passesAt) % format::PASS_RECORD_BYTES : 0;
+        const bool isApproval = offset >= passesAt &&
+                                (offset - passesAt) / sizeof(uint32) % PASS_FIELDS == REPEATED_COVERAGE_FIELD &&
+                                ReadWord(offscreen, passStart, program) == true &&
+                                format::IsImageTechnique(static_cast<format::Technique>(program)) == false;
         WriteWord(bytes, isApproval == true ? 1U : word);
     }
     for (uint32 i = 0; i < scratchCount; ++i)
@@ -237,6 +244,15 @@ struct ScratchShape final
             .SourceWords = resources,
             .AddedWords = usize{2} * scratchCount,
             .DefaultWord = static_cast<uint32>(format::ColorEncoding::Rgba8Unorm),
+        });
+    }
+    if (hasDrawSelections == true)
+    {
+        appendTable(
+        {
+            .SourceWords = passes,
+            .AddedWords = scratchCount,
+            .DefaultWord = static_cast<uint32>(format::DrawSelection::OpaqueAndMasked),
         });
     }
     outBytes = Move(bytes);

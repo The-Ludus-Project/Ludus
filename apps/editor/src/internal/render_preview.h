@@ -38,6 +38,12 @@
 #include <QObject>
 #include <QSize>
 
+namespace ludus::graphics::renderer
+{
+// Declared in ludus/graphics/renderer/render_graph.hpp, which this header does not need to parse.
+enum class RenderGraphExecution : foundation::uint8;
+} // namespace ludus::graphics::renderer
+
 namespace ludus::editor
 {
 class BrowserRenderGraph;
@@ -169,6 +175,14 @@ public:
     [[nodiscard]] LUDUS_INLINE bool ShouldForceRaster() const noexcept
     {
         return mShouldForceRaster;
+    }
+    /// Select how the viewport's render graph records frames: Direct, the serial ordered-graph control or the
+    /// merged candidate (graphics::renderer::RenderGraphExecution). Session-local, not persisted; emits
+    /// GraphExecutionChanged on change. The World graph preview applies it between frames.
+    void SetGraphExecution(graphics::renderer::RenderGraphExecution execution);
+    [[nodiscard]] LUDUS_INLINE graphics::renderer::RenderGraphExecution GetGraphExecution() const noexcept
+    {
+        return mGraphExecution;
     }
     /// Spatial antialiasing of the displayed frame (FXAA in the output pass). Changing it rebuilds the GPU viewport
     /// on the next frame; every shading mode honours it. Persisted with the navigation state.
@@ -524,6 +538,8 @@ Q_SIGNALS:
     void LightingViewChanged();
     void RenderAdmissionChanged();
     void RendererPreferenceChanged(bool shouldForceRaster);
+    /// SetGraphExecution changed the render graph recording mode.
+    void GraphExecutionChanged(graphics::renderer::RenderGraphExecution execution);
     void DeviceRequested();
     /// Emitted before the owned device is destroyed; borrowers must release device resources.
     void DeviceStopping();
@@ -601,6 +617,8 @@ private:
     }
     PreviewShading mShading = PreviewShading::Solid;
     bool mShouldForceRaster = false;
+    /// Zero is graphics::renderer::RenderGraphExecution::Direct.
+    graphics::renderer::RenderGraphExecution mGraphExecution{};
     graphics::renderer::SpatialAntialiasing mAntialiasing = DEFAULT_VIEWPORT_ANTIALIASING;
     /// The GPU viewport was built with an older antialiasing choice and is rebuilt on the next frame.
     bool mIsViewportStale = false;

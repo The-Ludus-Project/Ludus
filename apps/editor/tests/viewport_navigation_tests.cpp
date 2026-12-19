@@ -20,6 +20,7 @@
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/gameplay/camera/camera.hpp>
 #include <ludus/gameplay/traversal/walking_controller.h>
+#include <ludus/graphics/renderer/render_graph.hpp>
 
 #include <QAction>
 #include <QApplication>
@@ -1681,6 +1682,46 @@ TEST_CASE("Force raster is a saved local viewport preference", "[editor][viewpor
     CHECK(preview.ShouldForceRaster() == false);
     CHECK(buttonOrNull->isChecked() == false);
 }
+
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+TEST_CASE("Rendering switches select direct, serial and merged graph recording", "[editor][viewport][ordered-graph]")
+{
+    RenderPreview preview;
+    PreviewViewport viewport(&preview);
+    QAction* orderedOrNull = viewport.findChild<QAction*>(QStringLiteral("viewportOrderedGraphAction"));
+    QAction* mergeOrNull = viewport.findChild<QAction*>(QStringLiteral("viewportMergePassesAction"));
+    REQUIRE(orderedOrNull != nullptr);
+    REQUIRE(mergeOrNull != nullptr);
+    const QMenu* renderingOrNull = viewport.findChild<QMenu*>(QStringLiteral("viewportRenderingMenu"));
+    REQUIRE(renderingOrNull != nullptr);
+    CHECK(renderingOrNull->actions().contains(orderedOrNull) == true);
+    CHECK(renderingOrNull->actions().contains(mergeOrNull) == true);
+    QVector<rr::RenderGraphExecution> changes;
+    QObject::connect(&preview, &RenderPreview::GraphExecutionChanged, [&changes](rr::RenderGraphExecution execution) {
+        changes.append(execution);
+    });
+    // Merging needs the ordered graph: it stays unavailable until that is on.
+    CHECK(preview.GetGraphExecution() == rr::RenderGraphExecution::Direct);
+    CHECK(mergeOrNull->isEnabled() == false);
+    orderedOrNull->trigger();
+    CHECK(preview.GetGraphExecution() == rr::RenderGraphExecution::OrderedGraph);
+    REQUIRE(mergeOrNull->isEnabled() == true);
+    mergeOrNull->trigger();
+    CHECK(preview.GetGraphExecution() == rr::RenderGraphExecution::MergedOrderedGraph);
+    // Turning the ordered graph off records directly and keeps the merge choice for the next comparison.
+    orderedOrNull->trigger();
+    CHECK(preview.GetGraphExecution() == rr::RenderGraphExecution::Direct);
+    CHECK(mergeOrNull->isEnabled() == false);
+    CHECK(mergeOrNull->isChecked() == true);
+    orderedOrNull->trigger();
+    CHECK(preview.GetGraphExecution() == rr::RenderGraphExecution::MergedOrderedGraph);
+    const QVector<rr::RenderGraphExecution> expected{rr::RenderGraphExecution::OrderedGraph,
+                                                     rr::RenderGraphExecution::MergedOrderedGraph,
+                                                     rr::RenderGraphExecution::Direct,
+                                                     rr::RenderGraphExecution::MergedOrderedGraph};
+    CHECK(changes == expected);
+}
+#endif
 
 TEST_CASE("A slow viewport offers Force raster and changes nothing when declined", "[editor][viewport][selection]")
 {

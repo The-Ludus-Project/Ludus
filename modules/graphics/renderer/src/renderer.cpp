@@ -35,6 +35,7 @@
 #include "internal/raster_mesh_light_shadows.h"
 #include "internal/reference_data.h"
 #include "internal/render_graph_deferred.h"
+#include "internal/render_graph_ordered.h"
 #include "internal/render_graph_ray.h"
 #include "internal/sdr_compositor.h"
 #include "internal/terrain_levels.h"
@@ -1960,12 +1961,7 @@ Status Renderer::measureOpaqueView(PreparedView handle, OpaqueViewCost& outCost)
     outCost = {static_cast<uint32>(view.DrawCount), buffers};
     return Status::Ready;
 }
-Status Renderer::appendOpaqueView(PreparedView handle,
-                                  rhi::OrderedGraph& inoutGraph,
-                                  const rhi::RasterPassDescription& attachment,
-                                  const char* name,
-                                  rhi::GraphVersion previous,
-                                  rhi::GraphVersion& outWritten) noexcept
+Status Renderer::describeOpaqueView(PreparedView handle, internal::OrderedViewDraws& outDraws) const noexcept
 {
     OpaqueViewCost cost;
     const Status admitted = measureOpaqueView(handle, cost);
@@ -1973,20 +1969,8 @@ Status Renderer::appendOpaqueView(PreparedView handle,
     {
         return admitted;
     }
-    State& state = *mState;
+    const State& state = *mState;
     const State::ViewRecord& view = state.ViewRecords[Access::Slot(handle)];
-    // The same target admission as drawView: an offscreen RGBA8 attachment (HDR targets need lit materials).
-    rhi::TextureDescription texture;
-    const Status target = rhi::GetTextureDescription(state.Device, attachment.Color, texture);
-    if (target != Status::Ready)
-    {
-        return target;
-    }
-    if (texture.Attachment == false || texture.Format != rhi::RasterFormat::Rgba8Unorm || attachment.ColorCount != 0 ||
-        attachment.ColorLoad != rhi::RasterLoad::Clear)
-    {
-        return Status::Unsupported;
-    }
     Array<internal::VisibilityDraw> draws;
     if (draws.TryResize(view.DrawCount) == false)
     {
@@ -2004,21 +1988,16 @@ Status Renderer::appendOpaqueView(PreparedView handle,
                         packet.Count,
                         packet.MeshSlot};
     }
-    rhi::RasterPassDescription pass = attachment;
-    pass.ClearDepth = view.Depth == DepthConvention::ReverseZ ? 0.0F : 1.0F;
-    internal::VisibilityCommands commands{
-        {draws.GetData(), draws.GetSize()},
-        view.Instances,
-        view.Visible,
-        sizeof(Instance),
-        view.Depth == DepthConvention::ReverseZ ? state.TargetReverse : state.TargetOpaque,
-        state.Bindings,
-        pass,
-    };
-    commands.VertexStride = sizeof(Vertex);
-    commands.Name = name;
-    commands.ShouldClearTransparent = false;
-    return internal::AppendVisibilityCommands(state.Device, inoutGraph, commands, previous, outWritten);
+    const bool isReverse = view.Depth == DepthConvention::ReverseZ;
+    outDraws.Draws.Swap(draws);
+    outDraws.Instances = view.Instances;
+    outDraws.InstanceCount = view.Visible;
+    outDraws.InstanceStride = sizeof(Instance);
+    outDraws.VertexStride = sizeof(Vertex);
+    outDraws.Pipeline = isReverse == true ? state.TargetReverse : state.TargetOpaque;
+    outDraws.Bindings = state.Bindings;
+    outDraws.ClearDepth = isReverse == true ? 0.0F : 1.0F;
+    return Status::Ready;
 }
 Status Renderer::getDeferredMaterial(PreparedView handle, internal::DeferredMaterialBindings& outBindings) noexcept
 {

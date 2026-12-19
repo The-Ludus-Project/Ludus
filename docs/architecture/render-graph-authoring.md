@@ -6,7 +6,8 @@ diagnostics and runtime activation implemented, October 15, 2026; RG3b node canv
 and trusted in-editor preview implemented, October 16, 2026; execution profile widened
 to per-draw uniform bindings and authored masked coverage, October 17, 2026; RG4a
 exact-descriptor transient pooling with a serial control implemented, October 18,
-2026; the remaining RG4 optimizations remain proposed.
+2026; RG4b raster pass merging implemented as an opt-in candidate beside its
+serial control, December 19, 2026; the remaining RG4 optimizations remain proposed.
 With [live graph reload](../examples/world-demo.md#live-graph-reload) enabled,
 `ludus_world_demo` calls `ReloadSession::Service` on the renderer owner thread
 between frames. It passes the monotonic nanoseconds sampled by `Application::Frame`
@@ -976,14 +977,21 @@ raster producer when required. `RenderGraph::State::EncodePasses` also issues
 standalone raster and upscale commands through their own renderer paths. The
 offline plan therefore covers more than any single runtime `GraphReport`.
 
-**Ordered-graph pilot.** `RenderGraphExecution::OrderedGraph` lowers one
-cooked static opaque offscreen ColorAndDepth pass with an Export to the existing
-RHI ordered graph; the direct path stays the default comparison control.
+**Ordered-graph pilot.** `RenderGraphExecution::OrderedGraph` lowers a cooked
+offscreen chain of static ColorAndDepth passes and bilinear upscales with their
+Exports to the existing RHI ordered graph; the direct path stays the default
+comparison control. `RenderGraphExecution::MergedOrderedGraph` compiles the
+same lowering with the RHI's adjacent raster pass merging (RG4b), so the serial
+ordered graph is its control and the two differ only in that compile option.
 Renderer builds the pass from the prepared view's retained draw packets and
 declares the uses of the actual bound attachment, instance and mesh buffers.
 `RenderGraphExecutionReport` keeps the mapping from cooked pass index to RHI pass
 ordinal, and from each logical resource to its physical RHI resource and the
-cooked passes of its lifetime. Packet and use limits are checked against the
+cooked passes of its lifetime. It also reports the physical pass groups (first
+loads, last stores, a later sampling pass and whether an export ends the group),
+the reason each cooked pass starts a physical pass, with the operation, logical
+resource and plan-dump version that force a boundary, and the planned attachment
+load, store and sampled bytes. Packet and use limits are checked against the
 device's storage limits between frames, before the graph exists, so a rejection
 records nothing and the last drawable output remains. The plan is rebuilt for each
 frame and uses the existing RHI state and completion ledger with the direct path.
@@ -992,9 +1000,11 @@ capacity rejection and repair, same-frame and delayed export consumers, frames i
 flight and resized generations. See
 [the pilot guide](../development/render-graph-authoring.md#lower-an-offscreen-pass-to-the-ordered-graph-pilot).
 
-Widening it to further passes, materials and uniform values needs cross-pass
-import deduplication and declared uses for every material texture and uniform
-range. Measure CPU preparation and recording cost before widening. Native
+Passes that a merge could join declare the union of their chain's read-only
+buffer uses, because the RHI merges only passes whose declared uses match; the
+union is deduplicated across passes and changes no submitted draw. Widening the
+profile to materials and uniform values needs declared uses for every material
+texture and uniform range. Measure CPU preparation and recording cost before widening. Native
 aliasing still requires physical lifetime and memory evidence under the RHI
 contract.
 
@@ -1237,6 +1247,7 @@ architecture fits Ludus or that current features exist on our pinned tools.
 | RG3b (delivered) | Node canvas and trusted in-editor preview of the activated generation | Preview/live parity on a frozen fixture; pending/failed preview keeps the last drawable view |
 | RG4: measured scheduling/memory work | Optional pooling improvements, merging/aliasing/parallel paths individually | Identical serial-control pixels/effects and actual retained memory; named native/browser profiles; repeated resize/reload and frames in flight; unsupported paths explicit |
 | RG4a (delivered) | Exact-descriptor transient pooling with completion proof and a serial control | The RG4 acceptance above for pooling alone; no heap aliasing, pass merging, parallel recording or async queues |
+| RG4b (delivered, opt-in) | Merging of adjacent compatible offscreen raster passes, selected per graph beside its serial ordered-graph control | The RG4 acceptance above for merging alone, plus a sampled-read control that stays split and names the operation and resource version that force its boundary; enabled for a workload only on repeatable GPU benefit |
 
 RG0 is delivered in `ludus_tools.render_graph` and the installed `ludus
 render-graph` CLI. It saves/imports a reusable raster asset, selects explicit
