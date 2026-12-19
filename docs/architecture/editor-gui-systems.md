@@ -1680,6 +1680,22 @@ until preedit completes. Hiding a pane is distinct from closing its owner.
 In a browser use only supported in-container views and explain unavailable
 build, capture and floating-window operations.
 
+RW4 implements composition and restore in the native and browser shells.
+`DocumentWell` state version 2 is a split tree of at most four tab groups,
+three levels deep, with ratios, floating windows and the active group; version
+1 flat splits import as one branch. `RestoreState` validates the whole
+arrangement before moving a widget, reports skipped views and keeps the tab
+group that already shows a view, so the live World never changes host. The
+World is not floatable: a viewport keeps its render device in the main window
+instead of moving between hosts. Focus Pane hides sibling panes and restores
+splitter sizes, scroll positions and keyboard focus. `RenderingLayoutLibrary`
+keeps saved layouts per user in `rendering-layouts.json`.
+`RenderingLayoutSession` keeps the project's choice and its remembered
+arrangements in the project workspace, never live handles or source.
+`TextCompositionWatch` defers a switch while an input method has preedit text.
+A failed application restores the previous dock and document state. Reader
+steps are in [Rendering layouts](../development/editor-workspace.md#rendering-layouts).
+
 ### Resolve a selection without changing the draft
 
 1. Resolve an explicit visit against the project session, package owner and

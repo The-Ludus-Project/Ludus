@@ -908,18 +908,19 @@ TEST_CASE("A project's paired Source selection and divider restore together", "[
     CHECK(reopened.GetDocumentWell().IsDocumentCurrent(worldOrNull) == true);
     CHECK(reopened.GetDocumentWell().SaveState().value(QStringLiteral("groups")) ==
           documents.value(QStringLiteral("groups")));
-    const QJsonArray savedSizes = documents.value(QStringLiteral("sizes")).toArray();
-    const QJsonArray restoredSizes = reopened.GetDocumentWell().SaveState().value(QStringLiteral("sizes")).toArray();
-    REQUIRE(savedSizes.size() == 2);
-    REQUIRE(restoredSizes.size() == 2);
-    const ludus::foundation::int32 savedTotal = savedSizes.at(0).toInt() + savedSizes.at(1).toInt();
-    const ludus::foundation::int32 restoredTotal = restoredSizes.at(0).toInt() + restoredSizes.at(1).toInt();
-    // Qt clamps a reopened window to its screen. Preserve the ratio within one pixel
-    // at the restored width rather than requiring the previous window's pixel counts.
-    const ludus::foundation::int32 difference =
-        restoredSizes.at(0).toInt() * savedTotal - savedSizes.at(0).toInt() * restoredTotal;
-    CHECK(difference >= -savedTotal);
-    CHECK(difference <= savedTotal);
+    // Arrangements store proportions (version 2 "split" ratios), not the previous window's pixel counts.
+    const auto getRatios = [](const QJsonObject& state) {
+        return state.value(QStringLiteral("split")).toObject().value(QStringLiteral("ratios")).toArray();
+    };
+    const QJsonArray savedRatios = getRatios(documents);
+    const QJsonArray restoredRatios = getRatios(reopened.GetDocumentWell().SaveState());
+    REQUIRE(savedRatios.size() == 2);
+    REQUIRE(restoredRatios.size() == 2);
+    // Qt clamps a reopened window to its screen: preserve the ratio within about one pixel of the restored width.
+    const ludus::foundation::float64 difference = restoredRatios.at(0).toDouble() - savedRatios.at(0).toDouble();
+    const ludus::foundation::float64 tolerance = 2.0 / reopened.GetDocumentWell().width();
+    CHECK(difference >= -tolerance);
+    CHECK(difference <= tolerance);
 }
 
 TEST_CASE("World session restoration retains the normal splitter while companion chrome is hidden",

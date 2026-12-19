@@ -22,6 +22,7 @@
 #endif
 #include "internal/render_preview.h"
 #include "internal/renderer_workspace.h"
+#include "internal/rendering_layouts.h"
 #include "internal/status_readiness.h"
 #include "internal/world_workspace.h"
 
@@ -992,6 +993,93 @@ TEST_CASE("Rendering Workspace labels only frames taken by the selected World th
     renderer->AcceptResult(failed);
     CHECK(renderer->GetDocument().IsLoaded() == false);
     CHECK(caption->isVisible() == false);
+}
+
+TEST_CASE("Rendering layouts keep the presented World frame and its camera through every switch",
+          "[.rendering-workspace-gpu][rw4]")
+{
+    constexpr int32 TIMEOUT_MILLISECONDS = 120000;
+    constexpr int32 ORBIT_DEGREES = 20;
+    QTemporaryDir project;
+    QTemporaryDir settings;
+    const ToolingPaths tooling{QString::fromUtf8(LUDUS_TEST_PYTHON), {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)};
+    EditorController controller(tooling, nullptr, settings.filePath(QStringLiteral("recent.json")));
+    MainWindow window(&controller, nullptr, settings.filePath(QStringLiteral("workspace.json")));
+    window.resize(WINDOW_WIDTH_WXGA_PLUS, WINDOW_HEIGHT_WXGA_PLUS);
+    window.show();
+    window.raise();
+    window.activateWindow();
+    controller.OpenProject(WriteCleanProject(project));
+    RendererWorkspace* renderer = window.findChild<RendererWorkspace*>();
+    WorldWorkspace* world = window.findChild<WorldWorkspace*>();
+    CodeEditorArea* code = window.findChild<CodeEditorArea*>();
+    REQUIRE(renderer != nullptr);
+    REQUIRE(world != nullptr);
+    REQUIRE(code != nullptr);
+    renderer->SetLivePreview(false);
+    REQUIRE(world->Create(QFileInfo(project.path()).canonicalFilePath() + QStringLiteral("/render.world.json")) ==
+            true);
+    Action(window, QStringLiteral("worldCreateCube"))->trigger();
+    Action(window, QStringLiteral("worldCreateSun"))->trigger();
+    REQUIRE(world->Save() == true);
+    world->ResumePreview();
+    Action(window, QStringLiteral("view.renderingWorkspace"))->trigger();
+    Settle();
+    QWidget* viewport = world->findChild<QWidget*>(QStringLiteral("worldViewport"));
+    REQUIRE(viewport != nullptr);
+    QLabel* caption = viewport->findChild<QLabel*>(QStringLiteral("renderingWorkspaceStatus"));
+    REQUIRE(caption != nullptr);
+    RenderGraphPreview* previewOrNull = renderer->GetPreviewOrNull();
+    REQUIRE(previewOrNull != nullptr);
+    const auto waitFor = [&](const auto& isReady) {
+        const bool hasFinished = QTest::qWaitFor(
+            [&]() {
+                renderer->ServicePreview();
+                return isReady();
+            },
+            TIMEOUT_MILLISECONDS);
+        INFO(caption->text().toStdString());
+        INFO(renderer->GetRenderProblem().toStdString());
+        INFO(previewOrNull->GetStatus().toStdString());
+        REQUIRE(hasFinished == true);
+    };
+    waitFor([&]() { return caption->text().contains(QStringLiteral("Engine default")); });
+    // A dirty draft with Live Preview off: no layout switch may build it.
+    REQUIRE(renderer->CustomizeBuiltIn() == true);
+    REQUIRE(code->GetActiveTabOrNull() != nullptr);
+    CodeEditor& editor = code->GetActiveTabOrNull()->GetEditor();
+    editor.moveCursor(QTextCursor::End);
+    editor.insertPlainText(QStringLiteral("\n// layout switch\n"));
+    REQUIRE(renderer->IsDirty() == true);
+    const ludus::foundation::uint64 generation = previewOrNull->GetPresentedGeneration();
+    QSignalSpy jobs(renderer, &RendererWorkspace::JobFinished);
+    RenderPreview& camera = world->GetRenderPreview();
+    QWidget* host = world->parentWidget();
+    for (const RenderingPreset preset : GetRenderingPresets())
+    {
+        INFO(QString(GetRenderingPresetInfo(preset).Id).toStdString());
+        Action(window, QStringLiteral("view.renderingLayout.") + QString(GetRenderingPresetInfo(preset).Id))->trigger();
+        Settle();
+        CHECK(world->parentWidget() == host);
+        CHECK(&world->GetRenderPreview() == &camera);
+        CHECK(renderer->IsDirty() == true);
+        CHECK(renderer->IsJobActive() == false);
+        // The viewport keeps presenting the same graph generation for the new camera, in the new pane size.
+        const ludus::foundation::uint64 revision = previewOrNull->GetPresentedRevision();
+        const ludus::foundation::uint64 cameraRevision = camera.GetCameraRevision();
+        camera.Orbit(ORBIT_DEGREES, 0);
+        CHECK(camera.GetCameraRevision() > cameraRevision);
+        waitFor([&]() { return previewOrNull->GetPresentedRevision() > revision; });
+        CHECK(previewOrNull->GetPresentedGeneration() == generation);
+        CHECK(caption->text().contains(QStringLiteral("Showing G%1").arg(generation)) == true);
+    }
+    CHECK(jobs.isEmpty() == true);
+    const QString capture = qEnvironmentVariable("LUDUS_EDITOR_LAYOUT_CAPTURE");
+    if (capture.isEmpty() == false)
+    {
+        REQUIRE(window.grab().save(capture + QStringLiteral("-rw4-gpu.png")) == true);
+    }
+    world->StopPreview();
 }
 #endif
 

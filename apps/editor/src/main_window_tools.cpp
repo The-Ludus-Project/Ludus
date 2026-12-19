@@ -474,9 +474,12 @@ void MainWindow::renderActivity()
 
 bool MainWindow::isRenderingWorkspaceVisible() const
 {
-    return mDocuments->IsDocumentCurrent(Renderer_) == true && mDocuments->IsDocumentCurrent(World_) == true &&
-           mDocuments->IsDocumentCurrent(mCodeArea) == true && Renderer_->IsGraphCodeActive() == true &&
-           mDocuments->GetSplitOrientation() == Qt::Horizontal;
+    const bool isComposed =
+        mDocuments->IsDocumentCurrent(Renderer_) == true && mDocuments->IsDocumentCurrent(World_) == true &&
+        mDocuments->IsDocumentCurrent(mCodeArea) == true && Renderer_->IsGraphCodeActive() == true &&
+        mDocuments->GetGroupIndex(Renderer_) != mDocuments->GetGroupIndex(World_);
+    return isComposed == true || (mRenderingSession.GetChoice().isEmpty() == false &&
+                                  isRenderingChoiceShown(mRenderingSession.GetChoice()) == true);
 }
 
 void MainWindow::updateContextStrip()
