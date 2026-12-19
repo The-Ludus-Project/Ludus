@@ -5,10 +5,14 @@
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/foundation/time/time.hpp>
+#include <ludus/graphics/renderer/denoising.hpp>
+#include <ludus/graphics/renderer/render_graph_activation.hpp>
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/graphics/rhi/graph.h>
 #include <ludus/graphics/rhi/lifetime.h>
 #include <ludus/graphics/rhi/native_compute.h>
+
+#include <cstring>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -26,6 +30,23 @@ struct RhiCleanup final
         rhi::Shutdown();
     }
 };
+
+[[nodiscard]] bool ArePixelsIdentical(BorrowedView<const math::Vector3> left,
+                                      BorrowedView<const math::Vector3> right) noexcept
+{
+    if (left.GetSize() != right.GetSize())
+    {
+        return false;
+    }
+    for (usize index = 0; index < left.GetSize(); ++index)
+    {
+        if (left[index].X != right[index].X || left[index].Y != right[index].Y || left[index].Z != right[index].Z)
+        {
+            return false;
+        }
+    }
+    return true;
+}
 } // namespace
 
 TEST_CASE("OIDN GPU pass preserves HDR and metadata and retires through graph completion", "[renderer][denoising]")
@@ -231,5 +252,119 @@ TEST_CASE("OIDN GPU pass preserves HDR and metadata and retires through graph co
         denoiser.Reset();
         REQUIRE(rhi::Destroy(device, colors) == Status::Ready);
     }
+    REQUIRE(rhi::DestroyDevice(device) == rhi::DeviceStatus::Ready);
+}
+
+TEST_CASE("LinearDenoiser replays frozen linear RGB without mutating source bytes and measures cost separately",
+          "[renderer][denoising]")
+{
+    constexpr uint32 EXTENT = 32;
+    constexpr usize PIXEL_COUNT = usize{EXTENT} * usize{EXTENT};
+    StaticArray<math::Vector3, PIXEL_COUNT> sourcePixels{};
+    StaticArray<math::Vector3, PIXEL_COUNT> originalCopy{};
+    float64 originalError = 0;
+    for (usize index = 0; index < sourcePixels.GetSize(); ++index)
+    {
+        const float32 expected = index % EXTENT < EXTENT / 2 ? 0.25F : 2.0F;
+        const float32 noise = (index * 1664525 + 1013904223) % 257 < 128 ? 0.5F : -0.5F;
+        const float32 value = expected * (1.0F + noise);
+        sourcePixels[index] = {value, value, value};
+        originalCopy[index] = sourcePixels[index];
+        const float64 difference = static_cast<float64>(value) - static_cast<float64>(expected);
+        originalError += difference * difference;
+    }
+
+    SECTION("rejects invalid extent, mismatched count and out-of-range quality")
+    {
+        renderer::LinearDenoiser denoiser;
+        const BorrowedView<const math::Vector3> view{sourcePixels.GetData(), sourcePixels.GetSize()};
+        CHECK(denoiser.Start({}, {}, view, 0, EXTENT, format::ProcessingQuality::Balanced) ==
+              Status::InvalidDescription);
+        CHECK(denoiser.GetPhase() == renderer::LinearDenoisePhase::Failed);
+        CHECK(denoiser.Start({}, {}, view, EXTENT, EXTENT / 2, format::ProcessingQuality::Balanced) ==
+              Status::InvalidDescription);
+        CHECK(denoiser.Start({}, {}, view, EXTENT, EXTENT, static_cast<format::ProcessingQuality>(99)) ==
+              Status::InvalidDescription);
+    }
+
+    if (renderer::IsDenoisingAvailable() == false)
+    {
+        renderer::LinearDenoiser denoiser;
+        const BorrowedView<const math::Vector3> view{sourcePixels.GetData(), sourcePixels.GetSize()};
+        CHECK(denoiser.Start({}, {}, view, EXTENT, EXTENT, format::ProcessingQuality::Balanced) == Status::Unsupported);
+        CHECK(denoiser.GetPhase() == renderer::LinearDenoisePhase::Failed);
+        CHECK(denoiser.GetStatus() == Status::Unsupported);
+        CHECK(ArePixelsIdentical({sourcePixels.GetData(), sourcePixels.GetSize()},
+                                 {originalCopy.GetData(), originalCopy.GetSize()}) == true);
+        return;
+    }
+
+    rhi::Shutdown();
+    RhiCleanup cleanup;
+    rhi::DeviceHandle device;
+    rhi::SurfaceHandle surface;
+    rhi::DeviceDescription description;
+    description.Required.PortableRaster = true;
+    description.Required.Compute = true;
+    REQUIRE(rhi::CreateDevice({},
+                              {
+                                  .Width = 8,
+                                  .Height = 8,
+                              },
+                              description,
+                              device,
+                              surface) == rhi::DeviceStatus::Ready);
+
+    renderer::LinearDenoiser denoiser;
+    const BorrowedView<const math::Vector3> view{sourcePixels.GetData(), sourcePixels.GetSize()};
+    const Status startStatus =
+        denoiser.Start(device, surface, view, EXTENT, EXTENT, format::ProcessingQuality::Balanced);
+    REQUIRE((startStatus == Status::Pending || startStatus == Status::Ready || startStatus == Status::Unsupported));
+    if (startStatus == Status::Unsupported)
+    {
+        REQUIRE(rhi::DestroyDevice(device) == rhi::DeviceStatus::Ready);
+        SKIP("OIDN cannot use this Metal device (for example a paravirtual CI adapter)");
+    }
+
+    const uint64 deadlineStart = time::NowTicks();
+    constexpr uint64 TIMEOUT_NANOSECONDS = 30 * time::NANOSECONDS_PER_SECOND;
+    renderer::LinearDenoisePhase phase = denoiser.GetPhase();
+    while ((phase == renderer::LinearDenoisePhase::Preparing || phase == renderer::LinearDenoisePhase::Executing) &&
+           time::NowTicks() - deadlineStart < TIMEOUT_NANOSECONDS)
+    {
+        phase = denoiser.Service();
+    }
+    if (phase == renderer::LinearDenoisePhase::Failed && denoiser.GetStatus() == Status::Unsupported)
+    {
+        denoiser.Release();
+        REQUIRE(rhi::DestroyDevice(device) == rhi::DeviceStatus::Ready);
+        SKIP("OIDN cannot use this Metal device (for example a paravirtual CI adapter)");
+    }
+    REQUIRE(phase == renderer::LinearDenoisePhase::Complete);
+    CHECK(ArePixelsIdentical({sourcePixels.GetData(), sourcePixels.GetSize()},
+                             {originalCopy.GetData(), originalCopy.GetSize()}) == true);
+
+    const BorrowedView<const math::Vector3> output = denoiser.GetOutput();
+    REQUIRE(output.GetSize() == PIXEL_COUNT);
+    float64 denoisedError = 0;
+    for (usize index = 0; index < output.GetSize(); ++index)
+    {
+        const float32 expected = index % EXTENT < EXTENT / 2 ? 0.25F : 2.0F;
+        CHECK(math::IsFinite(output[index].X) == true);
+        CHECK(math::IsFinite(output[index].Y) == true);
+        CHECK(math::IsFinite(output[index].Z) == true);
+        const float64 difference = static_cast<float64>(output[index].X) - static_cast<float64>(expected);
+        denoisedError += difference * difference;
+    }
+    CHECK(denoisedError < originalError);
+    CHECK(output[EXTENT - 1].X > 1.0F);
+
+    const renderer::LinearDenoiseMetrics metrics = denoiser.GetMetrics();
+    CHECK(metrics.DeviceBufferBytes == PIXEL_COUNT * sizeof(math::Vector4));
+    CHECK(metrics.HostOutputBytes == PIXEL_COUNT * sizeof(math::Vector3));
+    CHECK(metrics.FilterScratchTargetBytes == renderer::LINEAR_DENOISE_SCRATCH_TARGET_BYTES);
+    CHECK(metrics.PrepareNanoseconds + metrics.ExecuteNanoseconds > 0);
+
+    denoiser.Release();
     REQUIRE(rhi::DestroyDevice(device) == rhi::DeviceStatus::Ready);
 }
