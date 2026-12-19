@@ -40,6 +40,8 @@
 #include "internal/render_graph_shader_edits.h"
 #include "internal/render_graph_shader_interface.h"
 #include "internal/render_graph_shader_language.h"
+#include "internal/render_graph_shader_usages.h"
+#include "internal/render_graph_stage_bar.h"
 #include "internal/render_graph_template_registry.h"
 #include "internal/render_graph_upscale_node.h"
 #include "internal/renderer_workspace.h"
@@ -1510,6 +1512,7 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
         static_cast<void>(ActivateDiagnostic(row));
     });
     connect(mCanvas, &RenderGraphCanvas::SubgraphActivated, this, &RendererWorkspace::openSubgraph);
+    setUpShaderNavigation();
     connect(&mCanvas->GetHistory(),
             &RenderGraphHistory::LocationRequested,
             this,
@@ -5662,10 +5665,33 @@ void RendererWorkspace::showNodeContextMenu(const QPoint& globalPosition,
         QMenu* shaders = menu.addMenu(QStringLiteral("View Shaders"));
         shaders->setObjectName(QStringLiteral("renderGraphViewShaders"));
         const QStringList sources = GetSelectedShaderSources();
-        shaders->menuAction()->setVisible(sources.isEmpty() == false);
-        shaders->setToolTip(QStringLiteral("Shader sources used by this pass's authored technique; scene and resource "
-                                           "nodes have no shaders."));
-        for (const QString& source : sources)
+        const QString nodeIdentity = node.value(QStringLiteral("id")).toString();
+        // RW2: one entry per stage, opening its source at the entry in the stage's program context.
+        const QList<RenderGraphNodeStage> stages =
+            ListRenderGraphNodeStages(mDocument, mSelectedFile, mSelectedConfiguration, nodeIdentity);
+        shaders->menuAction()->setVisible(sources.isEmpty() == false || stages.isEmpty() == false);
+        shaders->setToolTip(QStringLiteral("Shader stages of this pass, opened at their entry functions; scene and "
+                                           "resource nodes have no shaders."));
+        for (const RenderGraphNodeStage& stage : stages)
+        {
+            QAction* open =
+                shaders->addAction(QStringLiteral("%1 — %2 › %3").arg(stage.Label, stage.Source, stage.Function));
+            open->setObjectName(QStringLiteral("renderGraphViewShaderStage:") + stage.Slot);
+            open->setToolTip(DescribeRenderGraphStageAction(stage));
+            open->setEnabled(stage.Problem.isEmpty() == true);
+            const QString file = mSelectedFile;
+            const QString configuration = mSelectedConfiguration;
+            const QString slot = stage.Slot;
+            connect(open, &QAction::triggered, this, [this, file, configuration, nodeIdentity, slot]() {
+                QString reason;
+                if (OpenShaderStage(file, configuration, nodeIdentity, slot, reason) == false)
+                {
+                    mStatus->setText(reason);
+                    mCanvas->ShowNavigationProblem(reason);
+                }
+            });
+        }
+        for (const QString& source : stages.isEmpty() == true ? sources : QStringList{})
         {
             QAction* open = shaders->addAction(source);
             connect(open, &QAction::triggered, this, [this, source]() { openSourceLine(source, 1); });
@@ -6264,6 +6290,10 @@ bool RendererWorkspace::ActivateDiagnostic(int32 row)
         openSourceLine(source,
                        location.value(QStringLiteral("line")).toInt(),
                        location.value(QStringLiteral("column")).toInt());
+        // RW2: a diagnostic of one program opens in that program's shader context.
+        const QString program =
+            location.value(QStringLiteral("program")).toString(diagnostic.value(QStringLiteral("program")).toString());
+        preferShaderContext(source, program);
         return true;
     }
     const QJsonObject target = ResolveRenderGraphDiagnosticTarget(mDocument, location);

@@ -58,6 +58,7 @@ class SearchToolWindow;
 class CodeReferencesWindow;
 class RenderGraphShaderTargetWindow;
 class RenderGraphShaderUsagesWindow;
+class RenderGraphShaderExplorerWindow;
 class ContentWorldUsagesWindow;
 class ConfigurationWorkspace;
 class EditHistoryPanel;
@@ -428,6 +429,10 @@ private:
     QDockWidget* mShaderUsagesDockOrNull = nullptr;
     RenderGraphShaderUsagesWindow* mShaderUsagesOrNull = nullptr;
     ContentWorldUsagesWindow* mContentUsagesOrNull = nullptr;
+    /// The Shader Explorer tool window (rendering workspace RW2): the open render graph's passes, stages,
+    /// entries and includes.
+    QDockWidget* mShaderExplorerDockOrNull = nullptr;
+    RenderGraphShaderExplorerWindow* mShaderExplorerOrNull = nullptr;
     QDockWidget* mShaderTargetDockOrNull = nullptr;
     RenderGraphShaderTargetWindow* mShaderTargetOrNull = nullptr;
     CodeAreaSearchScope* mSearchScopeOrNull = nullptr;

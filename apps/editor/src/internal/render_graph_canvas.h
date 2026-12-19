@@ -48,6 +48,7 @@ class RenderGraphComments;
 class RenderGraphReroutes;
 class RenderGraphDiagnostics;
 class RenderGraphExecutionPlan;
+class RenderGraphStageBar;
 /// Connection domain shown on the canvas (docs/architecture/render-graph-authoring.md,
 /// "Node and connection contracts"). Shader functions live in build manifests, not here.
 enum class RenderGraphDomain : foundation::uint8
@@ -281,8 +282,21 @@ public:
     /// Request a new input on node, or a new configuration output for `#outputs`, matching the output `from`
     /// (PlanRenderGraphNewInput). A rejected plan emits LinkRejected with the reason and returns false.
     [[nodiscard]] bool RequestNewInputLink(const QString& from, const QString& node);
-    /// Activate a node as a double-click does: enter a Subgraph or request node details.
+    /// Activate a node as a double-click does: enter a Subgraph or request node details. Return does
+    /// the same for the one selected node.
     [[nodiscard]] bool ActivateNode(const QString& node);
+    /// Shader stage actions of the one selected pass (rendering workspace RW2), shown beside it while
+    /// port labels are readable. Owned by the canvas; GUI thread only.
+    [[nodiscard]] RenderGraphStageBar& GetStageBar() noexcept;
+    /// Ask to open stage `slot` of displayed node `node`, as its stage button and context menu do:
+    /// emits ShaderStageRequested. False, emitting nothing, when the node has no such stage.
+    [[nodiscard]] bool RequestShaderStage(const QString& node, const QString& slot);
+    /// Report why a navigation the author started on the canvas failed, and the repair, beside the
+    /// stage actions when they show, else in a notice over the viewport. The next selection or
+    /// configuration change clears it. Never edits the draft.
+    void ShowNavigationProblem(const QString& message);
+    /// The shown navigation problem; empty when none.
+    [[nodiscard]] QString GetNavigationProblem() const;
     /// Layout position for node, a record not in the draft yet, that puts its input connector on
     /// inputPosition once it is added with a `from` -> `node.input` connection. Uses the same port
     /// rows as the canvas, including hidden Scene bundle members. Returns inputPosition when the
@@ -328,6 +342,12 @@ Q_SIGNALS:
     void NodeDetailsRequested(const QString& node);
     /// Enter the referenced configuration from this authored Subgraph instance.
     void SubgraphActivated(const QString& asset, const QString& configuration, const QString& instance);
+    /// Open the source of stage `slot` of displayed node `node` at its entry function (stage button,
+    /// context menu or RequestShaderStage). Never edits the draft.
+    void ShaderStageRequested(const QString& node, const QString& slot);
+    /// The displayed configuration is about to be replaced; its selection and framing are still shown.
+    /// Listeners capture them synchronously (RW2 pins). Never emitted for a re-render of the same one.
+    void ConfigurationLeaving(const QString& file, const QString& configuration);
     void LinkRejected(const QString& reason);
     /// Layout was rejected before any document edit; reason is suitable for the status line.
     void LayoutRejected(const QString& reason);
@@ -381,6 +401,10 @@ private:
     void placeMinimap();
     /// Pin the availability notice to the viewport's top edge, above the scene.
     void placeAvailabilityNotice();
+    /// Show the selected pass's stages, or hide the bar; clears a navigation problem when the node changes.
+    void refreshStageBar();
+    /// Keep the stage bar beside its node's top edge, inside the viewport; hidden in the overview and drags.
+    void placeStageBar();
     void placeTidyNotice();
     /// Width the Tidy notice leaves free for the minimap's corner; zero while the minimap is hidden.
     [[nodiscard]] foundation::int32 getMinimapReserve() const;
@@ -419,6 +443,9 @@ private:
     QLabel* mZoomLabel;
     /// Viewport overlay naming why the displayed configuration cannot run here; hidden when it can.
     QLabel* mAvailabilityNotice;
+    RenderGraphStageBar* mStageBar;
+    /// A navigation problem shown while no stage bar is visible; hidden otherwise.
+    QLabel* mNavigationNotice;
     QFrame* mTidyNotice;
     QLabel* mTidyNoticeText;
     QSet<QString> mDismissedTidyLayouts;

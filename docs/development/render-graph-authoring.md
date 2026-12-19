@@ -53,6 +53,56 @@ compatibility is never inferred from those labels.
    shader come from the same saved package. Closing a pane leaves its draft
    available through the [document well](editor-workspace.md#workspace-layout).
 
+## Follow, pin and return to a shader stage
+
+A pipeline pass can compile several programs. The visibility and secondary
+rays template's `trace` pass, for example, has a ray generation, a miss and a
+closest-hit program. Each is a *stage* of the pass. Open a stage from the canvas,
+then keep the shader you edit while you inspect other passes.
+
+1. Select one pass on the canvas. A strip above the node lists its stages, such
+   as **Generate**, **Miss** and **Closest**, once the view is zoomed in far
+   enough to show port labels. Hover a stage to see its source, entry
+   function, full program ID and manifest. Click a stage to open its source in
+   Code at the entry function. The editor asks shader assistance for that
+   program's context, so completion and **Target Code** describe the stage you
+   opened. The same stages are under **View Shaders** in the node's context
+   menu and on the shader buttons in node Details.
+2. Use the keyboard instead of the pointer. **Return** opens Details for the
+   selected pass, or enters the selected Subgraph. On a keyboard with a
+   **Menu** key, that key opens the selected node's context menu.
+3. Read the row above the shader. It names the pass instance, stage, source
+   and entry, for example `transport / trace · Generate · generate.lusl ›
+   GenerateRay`. The instance includes the Subgraph callers, so `transport /
+   trace` and `transport2 / trace` stay separate even though both compile the
+   same program. Hover the row for the full program ID and its manifest.
+   Stage buttons on the row switch to another stage of the same pass.
+4. With Code beside the canvas, selecting another pass follows into its
+   source: the same stage of the new pass, or its only stage. Following never
+   takes keyboard focus from the canvas. When the new pass has several stages
+   and none matches, the row keeps the current source and lists the choices.
+5. Choose **Pin** to keep the shader and its pass. The tab becomes permanent
+   and canvas selection no longer follows into it. You can enter another
+   Subgraph instance and inspect its resources while unsaved shader edits stay
+   in the pinned tab.
+6. Choose **Back** to return. Leaving a pinned pass records its caller path,
+   canvas framing, caret and shader context, and Back restores all of them.
+   **Forward** goes to the location you left. Opening a stage from the canvas,
+   a menu or Shader Explorer also records where you were.
+
+Navigation checks the draft before it moves anything. If a stage cannot open
+(its program is not registered or its source is missing), the canvas shows the
+reason beside the node. If Back or Forward names a pass, node or file that was
+removed, the row says why that location was skipped and the canvas, tabs and
+focus stay where they are. If you edit the graph or manifest so that the pinned
+pass compiles a different program or source, the row explains the change and
+offers **Reselect** to pin what the pass compiles now, or **Unpin**. If the
+pinned pass is removed, only **Unpin** is offered. Closing the pinned tab
+releases the pin.
+
+To browse every stage without the canvas, use
+[Shader Explorer](code-editor.md#shader-explorer).
+
 ## Author pipeline nodes
 
 The node type picker offers **GraphicsPipeline**, **ComputePipeline** and

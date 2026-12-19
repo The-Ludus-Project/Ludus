@@ -68,6 +68,23 @@ public:
     /// empty identity keeps the selection and prepares the list. No document or file changes; GUI thread only.
     void SelectContext(const QString& identity);
 
+    /// Prefer the context of authored program or linked context `identity` (RW2 stage navigation):
+    /// select it now when the accepted list holds it, otherwise when the next preparation lists it.
+    /// A context ID matches exactly before an authored program ID listed by a context. The
+    /// preference is used once and is dropped by a file/project change or when no listed context
+    /// matches; an explicit SelectContext choice wins. No document or file changes; GUI thread only.
+    void PreferContext(const QString& identity);
+    /// The selected context ID, or empty before the first accepted preparation.
+    [[nodiscard]] LUDUS_INLINE const QString& GetSelectedContext() const noexcept
+    {
+        return mSelectedContext;
+    }
+    /// The context PreferContext is still waiting for, or empty.
+    [[nodiscard]] LUDUS_INLINE const QString& GetPreferredContext() const noexcept
+    {
+        return mPreferredContext;
+    }
+
     /// Compile the edited source's selected context from the current drafts to `target` (a
     /// name from GetRenderGraphTargetName: Metal, WGSL or SPIR-V assembly) with its line map
     /// (code editor M7, CE14), through the real build stage compiler. Cancels a target compile
@@ -110,6 +127,8 @@ Q_SIGNALS:
 private:
     void setStatus(const QString& message);
     void setContexts(const QJsonObject& payload);
+    /// The context of `payload` that mPreferredContext names, or empty.
+    [[nodiscard]] QString findPreferredContext(const QJsonObject& payload) const;
     void publishContexts();
     void prepare();
     void accept(const RenderGraphJobResult& result);
@@ -143,6 +162,7 @@ private:
     QString mManifest;
     QString mFile;
     QString mSelectedContext;
+    QString mPreferredContext;
     RenderGraphBuildSettings mSettings;
     QJsonObject mResult;
     foundation::uint64 mEpoch = 0;

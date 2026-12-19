@@ -763,6 +763,9 @@ target_link_libraries(ludus_editor_geometry_model PUBLIC
 ludus_editor_add_objects(ludus_editor_render_graph_canvas
     src/internal/render_graph_canvas.h
     src/render_graph_canvas.cpp src/render_graph_resources.cpp src/render_graph_canvas_feedback.cpp
+    src/internal/render_graph_shader_explorer.h src/render_graph_shader_explorer.cpp
+    src/internal/render_graph_stage_bar.h src/render_graph_stage_bar.cpp
+    src/internal/render_graph_shader_navigation.h src/render_graph_shader_navigation.cpp
     src/internal/render_graph_availability.h src/render_graph_availability.cpp
     src/internal/theme_preferences.h src/theme_preferences.cpp
     src/internal/render_graph_navigation.h src/render_graph_navigation.cpp
@@ -804,6 +807,7 @@ ludus_editor_add_objects(ludus_editor_render_graph_authoring
     src/renderer_workspace_light_transport.cpp
     src/renderer_workspace_buffer_sizing.cpp
     src/renderer_workspace_shader_tabs.cpp
+    src/renderer_workspace_shader_navigation.cpp
     src/internal/render_graph_json_references.h src/render_graph_json_references.cpp
     src/renderer_workspace_availability.cpp
     src/internal/render_graph_luminaire_coverage.h src/render_graph_luminaire_coverage.cpp
@@ -817,6 +821,7 @@ ludus_editor_add_objects(ludus_editor_render_graph_authoring
     src/internal/render_graph_light_transport_editor.h src/render_graph_light_transport_editor.cpp
     src/internal/render_graph_shader_assistance.h src/render_graph_shader_assistance.cpp
     src/internal/render_graph_shader_usages_window.h src/render_graph_shader_usages_window.cpp
+    src/internal/render_graph_shader_explorer_window.h src/render_graph_shader_explorer_window.cpp
     src/internal/render_graph_preview_sources.h src/render_graph_preview_sources.cpp
     src/internal/render_graph_shader_target_window.h src/render_graph_shader_target_window.cpp
     src/internal/render_graph_target_code.h src/render_graph_target_code.cpp
@@ -1749,6 +1754,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/project_lifecycle_tests.cpp
         tests/workspace_layout_tests.cpp
         tests/editor_shell_tests.cpp
+        tests/rendering_workspace_navigation_tests.cpp
         tests/command_palette_tests.cpp
         tests/keyboard_navigation_tests.cpp
         tests/recent_projects_tests.cpp
@@ -2332,7 +2338,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         ENVIRONMENT "${editor_test_environment}")
 
     add_executable(ludus_render_graph_pipeline_tests tests/render_graph_pipeline_tests.cpp
-        tests/render_graph_shader_cleanup_tests.cpp tests/render_graph_shader_usages_tests.cpp)
+        tests/render_graph_shader_cleanup_tests.cpp tests/render_graph_shader_usages_tests.cpp
+        tests/render_graph_shader_explorer_tests.cpp)
     set_target_properties(ludus_render_graph_pipeline_tests PROPERTIES AUTOMOC ON)
     target_include_directories(ludus_render_graph_pipeline_tests PRIVATE src)
     target_compile_definitions(ludus_render_graph_pipeline_tests PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII
@@ -2370,7 +2377,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         src/internal/render_graph_defaults.h src/render_graph_defaults.cpp
         tests/render_graph_shader_assistance_tests.cpp tests/render_graph_shader_target_tests.cpp
         tests/render_graph_source_view_tests.cpp tests/render_graph_preview_sources_tests.cpp
-        tests/render_graph_json_references_tests.cpp)
+        tests/render_graph_json_references_tests.cpp
+        tests/render_graph_shader_navigation_tests.cpp)
     set_target_properties(ludus_render_graph_configuration_tests PROPERTIES AUTOMOC ON)
     target_include_directories(ludus_render_graph_configuration_tests PRIVATE src)
     target_compile_definitions(ludus_render_graph_configuration_tests PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII

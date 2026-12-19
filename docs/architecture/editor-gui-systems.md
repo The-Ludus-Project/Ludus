@@ -1706,6 +1706,19 @@ build, capture and floating-window operations.
    subscriptions and release pins on owner removal. A failed visit leaves the
    current visit intact and explains recovery at the initiating surface.
 
+RW2 implements these rules for shader stages in the native editor. A
+`RenderGraphShaderTarget` is the resolved stage: caller chain, graph,
+configuration, node, slot, program, manifest, entry and source. It is
+re-resolved against the draft as Current, Rebound or Removed before every
+open, restore and pin check. `RenderGraphShaderVisits` keeps 32 Back and 32
+Forward locations. Following a canvas selection updates the code tab in place
+and records no visit. Leaving a pinned pass records its location. The Shader
+Explorer tool window lists the same targets without the canvas. Reader steps
+are in [Follow, pin and return to a shader stage](../development/render-graph-authoring.md#follow-pin-and-return-to-a-shader-stage)
+and [Shader Explorer](../development/code-editor.md#shader-explorer). Following
+a Used By row also records the shader location it left, so the code row's Back
+returns to it.
+
 ### Build and presentation are separate
 
 Use the [graph edit contract](render-graph-authoring.md#editor-interaction-diagnostics-and-hot-reload)

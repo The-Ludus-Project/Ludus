@@ -93,6 +93,7 @@ void RendererWorkspace::SetCodeEditorArea(CodeEditorArea& inoutArea)
     headerLayout->addWidget(mGraphSourceHeader);
     headerLayout->addWidget(mSourceStatus);
     mGraphSourceHeader = header;
+    installShaderNavigation(*header);
     mSourceSplit = &inoutArea.InstallSessionWidgets(*header, *mSourceInterface->parentWidget());
     connect(mSourceSplit, &QSplitter::splitterMoved, this, &RendererWorkspace::rememberSourceSplitter);
     mReturnToGraph->show();
@@ -226,6 +227,7 @@ void RendererWorkspace::updateGraphCodeContext()
     mSourceStatus->setVisible(tabOrNull != nullptr);
     updateSourceInterfaceVisibility();
     updateSourceInterfaceContents();
+    refreshShaderNavigation();
 }
 
 void RendererWorkspace::rememberGraphCodeOrigin()
@@ -361,7 +363,11 @@ void RendererWorkspace::setUpGraphCodeFormatting(CodeDocumentTab& inoutTab)
 
 void RendererWorkspace::revealShaderCodeTab(CodeDocumentTab& inoutTab)
 {
-    Q_EMIT ShaderCodeWorkspaceRequested();
+    // Following a canvas selection (RW2) shows the tab in place: no workspace switch.
+    if (mIsFollowingShaderSelection == false)
+    {
+        Q_EMIT ShaderCodeWorkspaceRequested();
+    }
     static_cast<void>(mShaderCodeArea->ActivateTab(inoutTab));
     updateGraphCodeContext();
 }
@@ -458,6 +464,25 @@ CodeDocumentTab* RendererWorkspace::openShaderCodeTab(const QString& file, bool 
         usedByButton->setToolTip(usedBy->toolTip());
         row->addWidget(usedByButton);
         connect(usedByButton, &QPushButton::clicked, usedBy, &QAction::trigger);
+        // Shader Explorer (RW2): this source's passes, stages, programs and includes.
+        QAction* explore = new QAction(QStringLiteral("Show in Shader Explorer"), &editor);
+        explore->setObjectName(QStringLiteral("codeEditor.showInShaderExplorer"));
+        explore->setToolTip(QStringLiteral("List the passes and stages that compile this source and its includes."));
+        explore->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+        editor.addAction(explore);
+        connect(explore, &QAction::triggered, &tab, [this, file, &tab]() {
+            if (ShowInShaderExplorer(file) == false)
+            {
+                tab.GetBanner().ShowExplanation(QStringLiteral(
+                    "Show in Shader Explorer needs the Shader Explorer tool window and a shader of the open render "
+                    "graph."));
+            }
+        });
+        QPushButton* exploreButton = new QPushButton(QStringLiteral("Shader Explorer"), controls);
+        exploreButton->setObjectName(QStringLiteral("renderGraphShowInShaderExplorer"));
+        exploreButton->setToolTip(explore->toolTip());
+        row->addWidget(exploreButton);
+        connect(exploreButton, &QPushButton::clicked, explore, &QAction::trigger);
         // Target Code (code editor M7): the Metal this source's selected context compiles to.
         QAction* targetCode = new QAction(QStringLiteral("Target Code"), &editor);
         targetCode->setObjectName(QStringLiteral("codeEditor.shaderTargetCode"));
@@ -687,6 +712,11 @@ bool RendererWorkspace::OpenShaderUse(const RenderGraphShaderUse& use)
     {
         return false;
     }
+    // RW2: the code row's Back returns to the shader and caret Used By was followed from.
+    if (mShaderCodeArea.isNull() == false)
+    {
+        mShaderVisits.Record(captureShaderLocation());
+    }
     mCanvas->GetHistory().PrepareDiagnosticVisit();
     mViews->setCurrentWidget(mCanvas);
     if (mShaderCodeArea.isNull() == false)
@@ -699,6 +729,7 @@ bool RendererWorkspace::OpenShaderUse(const RenderGraphShaderUse& use)
     }
     mStatus->setText(QStringLiteral("Used By: %1 in %2").arg(DescribeRenderGraphShaderUse(use), use.Graph));
     FocusActiveView();
+    refreshShaderNavigation();
     return true;
 }
 
@@ -840,6 +871,7 @@ void RendererWorkspace::refreshShaderCodeTabs()
 void RendererWorkspace::resetShaderCodeTabs()
 {
     clearBufferSizingReturn();
+    resetShaderNavigation();
     mGraphCodeOrigin = {};
     if (mShaderCodeArea.isNull() == false)
     {

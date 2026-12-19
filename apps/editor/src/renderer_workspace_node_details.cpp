@@ -1,6 +1,7 @@
 #include "internal/render_graph_node_details.h"
 #include "internal/render_graph_options.h"
 #include "internal/render_graph_pipeline_node.h"
+#include "internal/render_graph_shader_usages.h"
 #include "internal/renderer_workspace.h"
 
 #include <ludus/foundation/base/core.h>
@@ -83,6 +84,33 @@ void RendererWorkspace::openNodeShader(const QString& shaderId, QWidget* editor)
     {
         mStatus->setText(error);
         Q_EMIT NodeOperationFailed(error);
+        return;
+    }
+    // RW2: open the stage at its entry in its program context, keeping the canvas caller path.
+    const QList<RenderGraphNodeStage> stages =
+        ListRenderGraphNodeStages(mDocument, mSelectedFile, mSelectedConfiguration, mSelectedNode);
+    for (const RenderGraphNodeStage& stage : stages)
+    {
+        if (stage.Slot != shaderId)
+        {
+            continue;
+        }
+        if (stage.Problem.isEmpty() == false)
+        {
+            // The mapping check below reports the repair in the modal Details (NodeOperationFailed).
+            break;
+        }
+        QDialog* dialogOrNull = qobject_cast<QDialog*>(editor->window());
+        if (dialogOrNull != nullptr)
+        {
+            dialogOrNull->accept();
+        }
+        QString reason;
+        if (OpenShaderStage(mSelectedFile, mSelectedConfiguration, mSelectedNode, stage.Slot, reason) == false)
+        {
+            mStatus->setText(reason);
+            mCanvas->ShowNavigationProblem(reason);
+        }
         return;
     }
     const QJsonObject manifest = QJsonDocument::fromJson(mDocument.GetDraft(manifestFile())).object();

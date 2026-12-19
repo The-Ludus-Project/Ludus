@@ -14,6 +14,8 @@
 #include "internal/render_graph_resource_inspection.h"
 #include "internal/render_graph_resources.h"
 #include "internal/render_graph_scene_bundle.h"
+#include "internal/render_graph_shader_usages.h"
+#include "internal/render_graph_stage_bar.h"
 #include "internal/render_graph_upscale_node.h"
 #include "internal/theme_colour.h"
 
@@ -1146,7 +1148,8 @@ RenderGraphCanvas::RenderGraphCanvas(const RenderGraphDocument& document, QWidge
       mFitSelectionAction(new QAction(QStringLiteral("Fit Selection"), this)),
       mAutoLayoutAction(new QAction(QStringLiteral("Auto Layout"), this)),
       mMinimapAction(new QAction(QStringLiteral("Minimap"), this)), mZoomLabel(new QLabel(this)),
-      mAvailabilityNotice(new QLabel(viewport())), mTidyNotice(new QFrame(viewport())),
+      mAvailabilityNotice(new QLabel(viewport())), mStageBar(new RenderGraphStageBar(viewport())),
+      mNavigationNotice(new QLabel(viewport())), mTidyNotice(new QFrame(viewport())),
       mTidyNoticeText(new QLabel(mTidyNotice)), mSelectionBox(new QRubberBand(QRubberBand::Rectangle, viewport()))
 {
     setObjectName(QStringLiteral("renderGraphCanvas"));
@@ -1243,6 +1246,28 @@ RenderGraphCanvas::RenderGraphCanvas(const RenderGraphDocument& document, QWidge
         mAvailabilityNotice->setPalette(palette);
     }
     mAvailabilityNotice->hide();
+    {
+        QPalette palette = mStageBar->palette();
+        palette.setColor(QPalette::Window, GetNodeBackground());
+        mStageBar->setPalette(palette);
+        connect(
+            mStageBar,
+            &RenderGraphStageBar::StageRequested,
+            this,
+            [this](const QString& node, const QString& slot) { static_cast<void>(RequestShaderStage(node, slot)); });
+        mNavigationNotice->setObjectName(QStringLiteral("renderGraphNavigationNotice"));
+        mNavigationNotice->setAccessibleName(QStringLiteral("Navigation problem"));
+        mNavigationNotice->setWordWrap(true);
+        mNavigationNotice->setTextFormat(Qt::PlainText);
+        mNavigationNotice->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        mNavigationNotice->setAutoFillBackground(true);
+        mNavigationNotice->setMargin(design::SPACING_SMALL);
+        QPalette noticePalette = mNavigationNotice->palette();
+        noticePalette.setColor(QPalette::Window, GetNodeBackground());
+        noticePalette.setColor(QPalette::WindowText, GetWarningColour());
+        mNavigationNotice->setPalette(noticePalette);
+        mNavigationNotice->hide();
+    }
     {
         mTidyNotice->setObjectName(QStringLiteral("renderGraphTidyNotice"));
         mTidyNotice->setAccessibleName(QStringLiteral("Tangled layout"));
@@ -1402,8 +1427,12 @@ void RenderGraphCanvas::PreviewNodePositions(const QVector<RenderGraphNodePositi
 
 void RenderGraphCanvas::ShowConfiguration(const QString& file, const QString& configuration)
 {
-    mHistoryOrNull->BeforeShow(file, configuration);
     const bool isSame = file == mFile && configuration == mConfiguration;
+    if (isSame == false && mFile.isEmpty() == false)
+    {
+        Q_EMIT ConfigurationLeaving(mFile, mConfiguration);
+    }
+    mHistoryOrNull->BeforeShow(file, configuration);
     if (isSame == false)
     {
         mCommentsOrNull->SetRevealedFrames({});
@@ -1459,6 +1488,7 @@ void RenderGraphCanvas::resizeEvent(QResizeEvent* event)
     placeMinimap();
     placeAvailabilityNotice();
     placeTidyNotice();
+    placeStageBar();
 }
 
 void RenderGraphCanvas::placeMinimap()
@@ -1510,9 +1540,91 @@ void RenderGraphCanvas::placeTidyNotice()
     mTidyNotice->raise();
 }
 
+void RenderGraphCanvas::refreshStageBar()
+{
+    const QStringList selection = GetSelectedNodes();
+    const QString node = selection.size() == 1 ? selection.constFirst() : QString();
+    const NodeView* viewOrNull = mNodes.value(node, nullptr);
+    QList<RenderGraphNodeStage> stages;
+    if (viewOrNull != nullptr && viewOrNull->IsMovable == true)
+    {
+        stages = ListRenderGraphNodeStages(mDocument, mFile, mConfiguration, node);
+    }
+    if (node != mStageBar->GetNode())
+    {
+        mNavigationNotice->clear();
+        mNavigationNotice->hide();
+    }
+    mStageBar->SetStages(stages.isEmpty() == true ? QString() : node, stages);
+    placeStageBar();
+}
+
+void RenderGraphCanvas::placeStageBar()
+{
+    const NodeView* viewOrNull = mNodes.value(mStageBar->GetNode(), nullptr);
+    const bool shouldShow = viewOrNull != nullptr && mStageBar->GetStages().isEmpty() == false &&
+                            mIsDragging == false && transform().m11() >= PORT_LABEL_VIEW_SCALE;
+    mStageBar->setVisible(shouldShow);
+    if (shouldShow == true)
+    {
+        mStageBar->adjustSize();
+        const QPoint corner = mapFromScene(viewOrNull->Frame->scenePos());
+        const int32 x = qBound(0, corner.x(), qMax(0, viewport()->width() - mStageBar->width()));
+        const int32 above = corner.y() - mStageBar->height() - design::SPACING_SMALL;
+        const int32 y = qBound(0, above, qMax(0, viewport()->height() - mStageBar->height()));
+        mStageBar->move(x, y);
+        mStageBar->raise();
+    }
+    if (mNavigationNotice->text().isEmpty() == false && shouldShow == false)
+    {
+        mNavigationNotice->setFixedWidth(qMax(0, viewport()->width() - static_cast<int32>(2 * design::SPACING_MEDIUM)));
+        mNavigationNotice->adjustSize();
+        mNavigationNotice->move(design::SPACING_MEDIUM,
+                                viewport()->height() - mNavigationNotice->height() -
+                                    static_cast<int32>(design::SPACING_MEDIUM));
+        mNavigationNotice->show();
+        mNavigationNotice->raise();
+    }
+    else
+    {
+        mNavigationNotice->hide();
+    }
+}
+
+RenderGraphStageBar& RenderGraphCanvas::GetStageBar() noexcept
+{
+    return *mStageBar;
+}
+
+bool RenderGraphCanvas::RequestShaderStage(const QString& node, const QString& slot)
+{
+    for (const RenderGraphNodeStage& stage : ListRenderGraphNodeStages(mDocument, mFile, mConfiguration, node))
+    {
+        if (stage.Slot == slot)
+        {
+            Q_EMIT ShaderStageRequested(node, slot);
+            return true;
+        }
+    }
+    return false;
+}
+
+void RenderGraphCanvas::ShowNavigationProblem(const QString& message)
+{
+    mStageBar->ShowMessage(message);
+    mNavigationNotice->setText(message);
+    placeStageBar();
+}
+
+QString RenderGraphCanvas::GetNavigationProblem() const
+{
+    return mNavigationNotice->text();
+}
+
 void RenderGraphCanvas::scrollContentsBy(int deltaX, int deltaY)
 {
     QGraphicsView::scrollContentsBy(deltaX, deltaY);
+    placeStageBar();
     if (mTidyNotice->isVisibleTo(this) == true)
     {
         mTidyNotice->move(design::SPACING_MEDIUM,
@@ -1765,6 +1877,7 @@ void RenderGraphCanvas::updateFramingControls()
 
 void RenderGraphCanvas::updateSemanticZoom(bool shouldForce)
 {
+    placeStageBar();
     const float64 viewScale = transform().m11();
     if (math::IsFinite(viewScale) == false || viewScale <= 0 || (shouldForce == false && viewScale == mPresentedScale))
     {
@@ -2895,6 +3008,7 @@ void RenderGraphCanvas::notifySelection()
         }
     }
     updateConnectionHighlight();
+    refreshStageBar();
     Q_EMIT NodesSelected(GetSelectedNodes());
 }
 
@@ -2998,6 +3112,7 @@ void RenderGraphCanvas::updateSelection()
 {
     updateConnectionHighlight();
     updateFramingControls();
+    refreshStageBar();
 }
 
 void RenderGraphCanvas::rebuildNavigation()
@@ -3179,6 +3294,7 @@ void RenderGraphCanvas::UpdateDrag(QPointF delta)
     }
     // Positions move live but nothing reaches the document until the gesture ends.
     mDragOffset = delta;
+    mStageBar->hide();
     for (const QString& node : std::as_const(mDragNodes))
     {
         const QPointF origin = mDragOrigins.value(node);
@@ -3677,6 +3793,7 @@ void RenderGraphCanvas::EndDrag()
         return;
     }
     mIsDragging = false;
+    placeStageBar();
     QVector<RenderGraphNodePosition> positions;
     for (const QString& node : std::as_const(mDragNodes))
     {
@@ -3902,6 +4019,18 @@ void RenderGraphCanvas::cancelLink()
 
 void RenderGraphCanvas::contextMenuEvent(QContextMenuEvent* event)
 {
+    const QStringList selection = GetSelectedNodes();
+    if (event->reason() == QContextMenuEvent::Keyboard && selection.size() == 1 &&
+        FindNode(configuration(), selection.constFirst()).isEmpty() == false)
+    {
+        // The menu key opens the selected node's menu beside it, so its actions need no pointer.
+        const NodeView* viewOrNull = mNodes.value(selection.constFirst(), nullptr);
+        const QPoint corner = viewOrNull == nullptr ? viewport()->rect().center()
+                                                    : mapFromScene(viewOrNull->Frame->sceneBoundingRect().center());
+        Q_EMIT ContextMenuRequested(selection.constFirst(), viewport()->mapToGlobal(corner));
+        event->accept();
+        return;
+    }
     const QPointF position = mapToScene(event->pos());
     bool isOutput = false;
     const QString port = portAt(position, isOutput);
@@ -4457,6 +4586,14 @@ void RenderGraphCanvas::keyPressEvent(QKeyEvent* event)
         }
         updateSelection();
         notifySelection();
+        event->accept();
+        return;
+    }
+    if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) && event->modifiers() == Qt::NoModifier &&
+        GetSelectedNodes().size() == 1)
+    {
+        // Return activates the selected node as a double-click does: node Details or Subgraph entry.
+        static_cast<void>(ActivateNode(GetSelectedNodes().constFirst()));
         event->accept();
         return;
     }

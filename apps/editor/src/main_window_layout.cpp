@@ -25,6 +25,7 @@
 #include "internal/project_rendering_settings.h"
 #include "internal/project_store.h"
 #include "internal/recent_project_delegate.h"
+#include "internal/render_graph_shader_explorer_window.h"
 #include "internal/render_graph_shader_target_window.h"
 #include "internal/render_graph_shader_usages_window.h"
 #include "internal/renderer_workspace.h"
@@ -748,6 +749,24 @@ void MainWindow::BuildUi()
     mShaderTargetOrNull = new RenderGraphShaderTargetWindow(mShaderTargetDockOrNull);
     mShaderTargetDockOrNull->setWidget(mShaderTargetOrNull);
     Renderer_->SetShaderTargetWindow(mShaderTargetOrNull);
+
+    // The Shader Explorer tool window (rendering workspace RW2): every pass, stage, entry and include
+    // of the open render graph, opened in its program context without the canvas.
+    mShaderExplorerDockOrNull = new QDockWidget(QStringLiteral("Shader Explorer"), this);
+    mShaderExplorerDockOrNull->setObjectName(QStringLiteral("shaderExplorerDock"));
+    mShaderExplorerDockOrNull->setWindowIcon(GetEditorIcon(EditorIcon::Error));
+    mShaderExplorerOrNull = new RenderGraphShaderExplorerWindow(mShaderExplorerDockOrNull);
+    mShaderExplorerDockOrNull->setWidget(mShaderExplorerOrNull);
+    Renderer_->SetShaderExplorerWindow(mShaderExplorerOrNull);
+    connect(mShaderExplorerOrNull, &RenderGraphShaderExplorerWindow::RevealRequested, this, [this]() {
+        openToolWindow(mShaderExplorerDockOrNull);
+    });
+    connect(mShaderExplorerDockOrNull, &QDockWidget::visibilityChanged, mShaderExplorerOrNull, [this](bool isVisible) {
+        if (isVisible == true)
+        {
+            mShaderExplorerOrNull->Refresh();
+        }
+    });
     connect(mShaderTargetOrNull, &RenderGraphShaderTargetWindow::Shown, this, [this]() {
         openToolWindow(mShaderTargetDockOrNull);
     });
@@ -1248,8 +1267,8 @@ void MainWindow::arrangeDefaultDocks()
     // Viewport-first default: the documents get the window. Right: Properties (with Live Inspector and History),
     // running the full height. Bottom, under the documents: the project resources (Project Explorer, Content and
     // Render Preview) in one tab group, which the diagnostics (Error List, Search, References, Used By, Target Code,
-    // Output, Timing and Profiling) join when they have something to show (see applyDefaultDockSizes). Nothing docks
-    // on the left, where the World document keeps its own entity hierarchy.
+    // Shader Explorer, Output, Timing and Profiling) join when they have something to show (see applyDefaultDockSizes).
+    // Nothing docks on the left, where the World document keeps its own entity hierarchy.
     const QList<QDockWidget*> docks = getToolWindows();
     for (QDockWidget* dock : docks)
     {
@@ -1288,6 +1307,7 @@ QList<QDockWidget*> MainWindow::getBottomToolWindows() const
         mReferencesDockOrNull,
         mShaderUsagesDockOrNull,
         mShaderTargetDockOrNull,
+        mShaderExplorerDockOrNull,
         OutputDock_,
         TimingDock_,
         mProfilingDock,
@@ -1310,6 +1330,7 @@ QList<QDockWidget*> MainWindow::getToolWindows() const
         mReferencesDockOrNull,
         mShaderUsagesDockOrNull,
         mShaderTargetDockOrNull,
+        mShaderExplorerDockOrNull,
         OutputDock_,
         TimingDock_,
         mProfilingDock,
@@ -1460,12 +1481,14 @@ void MainWindow::applyDefaultDockSizes()
         qBound(MIN_PROPERTIES_DOCK_PIXELS, width() * PROPERTIES_DOCK_PERCENT / PERCENT, MAX_PROPERTIES_DOCK_PIXELS);
     // The diagnostics are closed until they have something to show: new errors or warnings reveal the
     // Error List, a build reveals Output, a play session reveals Timing, Find in Files reveals Search,
-    // Find References reveals References, Used By reveals Used By and Target Code reveals Target Code.
+    // Find References reveals References, Used By reveals Used By, Target Code reveals Target Code and Show in
+    // Shader Explorer reveals Shader Explorer.
     for (QDockWidget* dock : {mErrorListDock,
                               mSearchDockOrNull,
                               mReferencesDockOrNull,
                               mShaderUsagesDockOrNull,
                               mShaderTargetDockOrNull,
+                              mShaderExplorerDockOrNull,
                               OutputDock_,
                               TimingDock_,
                               mProfilingDock,
@@ -1684,6 +1707,7 @@ void MainWindow::buildWindowMenu(QMenu* menu)
                               mReferencesDockOrNull,
                               mShaderUsagesDockOrNull,
                               mShaderTargetDockOrNull,
+                              mShaderExplorerDockOrNull,
                               OutputDock_,
                               mContentDock,
                               mRenderPreviewDock,
