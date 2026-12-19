@@ -2809,6 +2809,53 @@ TEST_CASE("RT1 sample presets edit only the next reference target", "[editor][re
     CHECK(graphSamplesOrNull->value() == 1);
 }
 
+// Manual maximum-size device check. Keep the full image and its readbacks out of the quick Editor shard.
+TEST_CASE("RT1 Reference window completes a maximum-size GPU capture",
+          "[.maximum-reference-capture][editor][reference-compute]")
+{
+    rhi::Shutdown();
+    QTemporaryDir root;
+    REQUIRE(root.isValid() == true);
+    RenderScene scene;
+    tests::MakeLitScene(root.path(), scene);
+    RenderPreview preview;
+    REQUIRE(preview.SetScene(scene) == true);
+    preview.Resize(TEST_LONG_SIDE, TEST_LONG_SIDE);
+    REQUIRE(preview.Start() == true);
+    if (preview.AdmitOffscreenDevice() == false)
+    {
+        SKIP("[capability-unavailable:compute-storage] No offscreen viewport GPU adapter");
+    }
+    ReferenceCaptureWindow window(&preview);
+    SelectTraversal(window, renderer::ReferenceTraversal::GpuCompute);
+    QSpinBox* samplesOrNull = window.findChild<QSpinBox*>(QStringLiteral("referenceSamples"));
+    QSpinBox* longSideOrNull = window.findChild<QSpinBox*>(QStringLiteral("referenceLongSide"));
+    QSpinBox* depthOrNull = window.findChild<QSpinBox*>(QStringLiteral("referenceMaxDepth"));
+    REQUIRE(samplesOrNull != nullptr);
+    REQUIRE(longSideOrNull != nullptr);
+    REQUIRE(depthOrNull != nullptr);
+    longSideOrNull->setValue(MAXIMUM_REFERENCE_LONG_SIDE);
+    samplesOrNull->setValue(2);
+    depthOrNull->setValue(8);
+    QSignalSpy finished(&window, &ReferenceCaptureWindow::CaptureFinished);
+    REQUIRE(window.StartCapture() == true);
+    REQUIRE(WaitForCapture(window, finished) == true);
+    INFO(window.GetStatusText().toStdString());
+    renderer::ReferenceCaptureInfo information;
+    REQUIRE(window.GetCapture().GetInfo(information) == true);
+    CHECK(information.Traversal == renderer::ReferenceTraversal::GpuCompute);
+    CHECK(information.Complete == true);
+    CHECK(information.Width == MAXIMUM_REFERENCE_LONG_SIDE);
+    CHECK(information.Height == MAXIMUM_REFERENCE_LONG_SIDE);
+    CHECK(information.MinimumSamples == 2);
+    CHECK(information.MaximumSamples == 2);
+    CHECK(information.GpuBandCount > 1);
+    CHECK(information.GpuTransportDispatches == 2 * information.GpuBandCount);
+    CHECK(information.CommittedSamples == uint64{2} * information.Width * information.Height);
+    CHECK(information.InvalidContributions == 0);
+    CHECK(preview.HasActiveGpuCapture() == false);
+}
+
 TEST_CASE("RT1 preset and manual captures preserve their accepted HDR settings",
           "[editor][reference-capture][reference-compute][sample-presets]")
 {

@@ -276,6 +276,20 @@ struct IndirectCommandLayout final
 {
     return packet.Indices == RASTER_INVALID ? sizeof(DrawIndirectArguments) : sizeof(IndexedIndirectArguments);
 }
+inline constexpr foundation::uint32 MAX_RECORDING_WORKERS = 2;
+/// Frozen draw interval and optional logical label inside a physical raster group.
+struct RecordingPass final
+{
+    foundation::usize FirstDraw = 0;
+    foundation::usize DrawCount = 0;
+    const char* NameOrNull = nullptr;
+};
+struct RecordingGroup final
+{
+    foundation::BorrowedView<const RasterPacket> Draws;
+    foundation::BorrowedView<const RecordingPass> Passes;
+    foundation::uint32 WorkerCount = 0;
+};
 struct RasterAttachmentInfo final
 {
     foundation::usize View = RASTER_INVALID, Texture = RASTER_INVALID;
@@ -449,6 +463,10 @@ void RasterSetDebugName(internal::RasterKind kind,
 RasterStatus RasterDraw(const internal::RasterPacket&) noexcept;
 RasterStatus RasterPreparePass(const internal::RasterPassInfo&) noexcept;
 RasterStatus RasterBeginPass(const internal::RasterPassInfo&) noexcept;
+#if defined(LUDUS_PLATFORM_MACOS)
+RasterStatus PrepareMetalRecording(foundation::usize workers) noexcept;
+RasterStatus RecordMetalGroup(const internal::RasterPassInfo&, const internal::RecordingGroup&) noexcept;
+#endif
 void RasterEndPass() noexcept;
 void RasterTextureBarrier(foundation::usize, RasterTextureUse) noexcept;
 // Reserve mandatory completion bookkeeping before the first draw; submission

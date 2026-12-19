@@ -50,6 +50,7 @@ LUDUS_SHADER_BINDING(LUDUS_REFERENCE_PARAMETERS_BINDING) cbuffer Parameters
     float4 BoundsMaximumWorld;
     uint4 SurfaceLayout; // surface stride, analytic light offset, profile version, environment offset + 1
     uint4 Tile;          // directional prefix length, medium offset/count, optional sky offset + 1
+    uint4 Band;
 };
 LUDUS_SHADER_BINDING(LUDUS_REFERENCE_SCENE_BINDING) StructuredBuffer<uint4> sceneWords;
 LUDUS_SHADER_BINDING(LUDUS_REFERENCE_ACCUMULATION_BINDING) RWStructuredBuffer<float4> accumulation;
@@ -4987,14 +4988,15 @@ uint PermutePixel(uint index, uint count)
 }
 #endif
 
-// One sample for every pixel still at the image's minimum committed count. A pixel
+// One sample per band pixel still at the image's minimum committed count. A pixel
 // commits its own sample only when every AOV sum stays finite; a failed pixel keeps
 // its previous sums and retries the same addressed sample on a later dispatch.
 LUDUS_REFERENCE_COMPUTE_ENTRY void TraceMain(uint3 positionPixel : SV_DispatchThreadID)
 {
-    if (positionPixel.x >= Dimensions.x || positionPixel.y >= Dimensions.y)
+    uint row = Band.x + positionPixel.y;
+    if (positionPixel.x >= Dimensions.x || row >= Band.y)
         return;
-    uint pixel = positionPixel.y * Dimensions.x + positionPixel.x;
+    uint pixel = row * Dimensions.x + positionPixel.x;
     uint pixels = Dimensions.x * Dimensions.y;
 #if LUDUS_REFERENCE_PERMUTED_PIXELS != 0
     pixel = PermutePixel(pixel, pixels);

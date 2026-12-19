@@ -5,6 +5,7 @@
 #include <ludus/content/scene_cook/scene_cook.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/identity/uuid.hpp>
+#include <ludus/foundation/strings/string.hpp>
 
 #include <span>
 #include <string_view>
@@ -143,6 +144,35 @@ struct AssetOptions final
     bool ShouldDeferApertures = false;
 };
 
+/// Whether a project records the import options of an earlier import from one source origin.
+enum class StoredImportOptionsState : uint8
+{
+    /// The project has no import from this source origin.
+    NotImported,
+    /// The earlier import recorded its options in its scene record's build settings.
+    Recorded,
+    /// The earlier import predates recorded options, so a reimport starts from the default options.
+    NotRecorded,
+};
+
+/// @brief Import options recorded by the earlier import of one source origin, for reimport.
+///
+/// Every import except the frozen pbrt-reference-v1 profile records its canonical options as
+/// `settings.import_options` of the build record that feeds its artifact keys, so a reimport can start
+/// from them. The frozen profile accepts no options; its imports report Recorded with the defaults.
+struct StoredImportOptions final
+{
+    /// Whether the earlier import exists and recorded its options.
+    StoredImportOptionsState State = StoredImportOptionsState::NotImported;
+    /// Resource ID (`scene/<uuid>`) of the earlier import's scene record; empty when NotImported.
+    foundation::String ImportId;
+    /// Recorded AssetOptions::EnvironmentFile, relative to the source directory; empty selects source lighting.
+    foundation::String EnvironmentFile;
+    /// False when EnvironmentFile is set but no longer names a file inside the source directory. A reimport
+    /// must then choose another environment or source lighting; the cook would reject the missing image.
+    bool IsEnvironmentFound = true;
+};
+
 /// @brief Result of PrepareImport: a complete candidate that is not yet published.
 struct ImportCandidate final
 {
@@ -204,6 +234,21 @@ enum class DumpLayout : uint8
 /// @return true on success.
 [[nodiscard]] bool
 ReadCatalog(std::string_view root, foundation::Array<uint8>& outCatalog, AssetError& outError) noexcept;
+
+/// Read the options the published catalog records for the earlier import of a source, so a reimport can
+/// start from them (`ludus-cook scene import` without option flags does).
+/// @param root Project directory.
+/// @param source Source scene directory.
+/// @param options SourceEntry and SourceOrigin select the source origin, as for PrepareImport; other members
+/// are ignored.
+/// @param outStored Replaced on success. State is NotImported when no scene record has this origin.
+/// @param outError Set on failure: an unreadable or invalid catalog or scene manifest, or an unresolvable source.
+/// @return true on success; failure preserves outStored. Takes the shared project lock; writes nothing.
+[[nodiscard]] bool ReadStoredImportOptions(std::string_view root,
+                                           std::string_view source,
+                                           const AssetOptions& options,
+                                           StoredImportOptions& outStored,
+                                           AssetError& outError) noexcept;
 
 /// prepare_import: cook source, store its immutable artifacts and build a
 /// candidate level and catalog without publishing the catalog.
@@ -365,8 +410,9 @@ enum class EditorSceneOperation : uint8
     /// Publish a prepared candidate catalog.
     CommitImport,
     /// Plan an import without writing anything: Response holds schema, ok, profile,
-    /// the import report, source_digest (see AssetOptions::ExpectedSourceDigest) and,
-    /// after a reference fallback, reference_rejection.
+    /// the import report, source_digest (see AssetOptions::ExpectedSourceDigest),
+    /// import_options (the canonical options the import would record; absent for the
+    /// frozen pbrt-reference-v1 profile) and, after a reference fallback, reference_rejection.
     PreviewImport,
     /// Save the level after checking the bytes on disk.
     Save,
@@ -415,7 +461,11 @@ struct EditorSceneResult final
     /// Canonical JSON matching scene_editor.py's success response: schema, ok,
     /// level, committed, artifacts, catalog_expected, resident_bytes, warnings
     /// and, for Open and Save, disk. When an imported scene used a best-effort profile,
-    /// import_reports maps its import id to the stored import report.
+    /// import_reports maps its import id to the stored import report. import_sources maps
+    /// the id of every import except frozen pbrt-reference-v1 ones to {"source_origin",
+    /// "importer", "import_options"}, where import_options is the recorded options object
+    /// or null when the import predates recorded options (see StoredImportOptions); it is
+    /// absent when no import qualifies.
     foundation::Array<uint8> Response;
     /// Assembled LUSCN bundle; empty for CommitImport or a level without objects.
     foundation::Array<uint8> Scene;

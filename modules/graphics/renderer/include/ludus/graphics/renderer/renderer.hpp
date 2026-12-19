@@ -277,7 +277,8 @@ struct SceneItem final
     ludus::foundation::uint64 BakeDependencyRevision = 0;
     /// Visibility ABI draw/mesh reference, exact through 16-bit range; stable within the scene generation.
     ludus::foundation::uint32 DrawIndex = 0;
-    /// Visibility ABI instance reference, exact through 16-bit range; graph uses its extraction item index.
+    /// Zero-based extraction item index. Visibility snapshots require an index below VISIBILITY_MAX_INSTANCE_COUNT
+    /// so alpha can store the index plus one without using the invalid sentinel.
     ludus::foundation::uint32 InstanceIndex = 0;
     /// Lower values draw first in a transparent render graph pass. Ignored by ordinary surface and overlay draws.
     ludus::foundation::int32 SortLayer = 0;
@@ -602,8 +603,9 @@ public:
     /// the offending pixel/depth. Owner-thread/between-frames only; no raster frame
     /// submission, denoising, silent fallback or synchronous GPU readback occurs.
     [[nodiscard]] rhi::RasterStatus AdvanceReferenceCapture(ReferenceCapture) noexcept;
-    /// Advance one GPU-compute stage without blocking: poll setup, submit one sample for
-    /// every pixel as compute work in a frame of surface, or poll its status/pixel readback.
+    /// Advance one GPU-compute stage without blocking. Poll setup, submit one row band
+    /// in a frame of surface, or poll completion or readback. Only the last band of a
+    /// sample reduces status and advances the reported per-pixel counts.
     /// CpuOracle/NativeQueries captures ignore surface and behave as the overload above.
     /// @param handle Live capture of this renderer.
     /// @param surface Device surface whose frame carries dispatches; a null surface
@@ -919,6 +921,7 @@ public:
     /// Detach mesh ownership and clear handle. Existing snapshots/views retain the old geometry.
     [[nodiscard]] rhi::RasterStatus Release(Mesh& handle) noexcept;
     /// Copy all items and retain mesh incarnations; accepts zero count with null items.
+    /// Visibility indices outside the RGBA8 identity range return CapacityExceeded.
     /// Invalid IDs, duplicate source IDs, nonfinite transforms/colors, capacity or unready meshes
     /// reject atomically, preserving output and all existing scenes. Null output required.
     [[nodiscard]] rhi::RasterStatus

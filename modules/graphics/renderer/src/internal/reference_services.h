@@ -1988,6 +1988,7 @@ Status Renderer::State::BuildReferenceJob(usize snapshotSlot,
     job->Stage = ReferenceStage::Primary;
     if (isGpuCompute == true)
     {
+        job->Info.GpuBandCount = Reference->Options.GpuBandCount;
         status = PrepareReferenceCompute(*job,
                                          remaining - job->Info.CpuBytes,
                                          Reference->Options.GpuByteBudget - Reference->GpuBytes);

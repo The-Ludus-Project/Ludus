@@ -31,6 +31,8 @@ struct WorkerQueue::State final
     usize QueueCount = 0;
     usize CompleteHead = 0;
     usize CompleteCount = 0;
+    bool IsExecuting = false;
+    bool IsOwnerWaiting = false;
     bool ShouldStop = false;
     bool IsDelivering = false;
     bool IsJoined = false;
@@ -53,11 +55,17 @@ struct WorkerQueue::State final
             QueueHead = (QueueHead + 1) % MAX_WORKER_QUEUE_TASKS;
             --QueueCount;
             const Task task = Tasks[slot];
+            IsExecuting = true;
             Gate.Unlock();
             task.ExecuteOrNull(task.ContextOrNull);
             Gate.Lock();
+            IsExecuting = false;
             Completed[(CompleteHead + CompleteCount) % MAX_WORKER_QUEUE_TASKS] = slot;
             ++CompleteCount;
+            if (IsOwnerWaiting == true)
+            {
+                Gate.WakeAll();
+            }
         }
         Gate.Unlock();
         gExecutingQueueOrNull = nullptr;
@@ -130,12 +138,26 @@ WorkerQueue::Submit(WorkerQueueFunction execute, WorkerQueueFunction complete, v
 }
 bool WorkerQueue::Poll() noexcept
 {
+    return collectCompletion(false);
+}
+bool WorkerQueue::WaitForCompletion() noexcept
+{
+    return collectCompletion(true);
+}
+bool WorkerQueue::collectCompletion(bool shouldWait) noexcept
+{
     if (mState.Get() == nullptr || gExecutingQueueOrNull == mState.Get() || mState->IsDelivering == true)
     {
         return false;
     }
     State& state = *mState;
     state.Gate.Lock();
+    while (shouldWait == true && state.CompleteCount == 0 && (state.QueueCount != 0 || state.IsExecuting == true))
+    {
+        state.IsOwnerWaiting = true;
+        state.Gate.Wait();
+        state.IsOwnerWaiting = false;
+    }
     if (state.CompleteCount == 0)
     {
         state.Gate.Unlock();

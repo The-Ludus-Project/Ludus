@@ -89,6 +89,12 @@ public:
     {
         return ImportReports_;
     }
+    /// Source of each import of the current level, keyed by import id: its source_origin, importer and
+    /// recorded import_options (null when the import predates recorded options). Reimport starts from these.
+    [[nodiscard]] QJsonObject ImportSources() const
+    {
+        return mImportSources;
+    }
     [[nodiscard]] bool Save();
     [[nodiscard]] bool ConfirmDiscard();
     [[nodiscard]] bool Dirty() const noexcept
@@ -303,6 +309,8 @@ private:
     QJsonObject ImportPreview_;
     QJsonObject ImportReports_;
     QJsonObject PendingImportReports_;
+    QJsonObject mImportSources;
+    QJsonObject mPendingImportSources;
     bool PublishingCatalog_ = false;
     QByteArray Response_, SceneBytes_, CandidateCatalog_;
     QString OperationError_;

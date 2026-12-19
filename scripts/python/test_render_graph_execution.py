@@ -33,6 +33,8 @@ class ExecutionTests(unittest.TestCase):
         self.has_visibility = False
         (self.helper / 'visibility_buffer.slang').write_bytes(
             (ROOT / 'modules/graphics/renderer/shaders/visibility_buffer.slang').read_bytes())
+        (self.helper / 'scene_shader_layout.h').write_bytes(
+            (ROOT / 'modules/graphics/renderer/include/ludus/graphics/renderer/scene_shader_layout.h').read_bytes())
 
     def stage(self, command, cancel):
         fixtures.BuildTests.stage(self, command, cancel)
@@ -594,6 +596,15 @@ class ExecutionTests(unittest.TestCase):
         # neither rewrites the real eight-location shader inputs.
         runtime = execution.cook_runtime(self.output, self.root / 'visibility.lurgrt')
         self.assertEqual(original_interface, runtime['interface_identity'])
+
+    def test_visibility_raster_cache_tracks_the_shared_codec_layout(self):
+        self.edit(lambda manifest: manifest['schemas'][0].update(fields=self.visibility_fields()))
+        self.has_visibility = True
+        self.run_build()
+        self.assertEqual(0, self.run_build()['cache_misses'])
+        layout = self.helper / 'scene_shader_layout.h'
+        layout.write_bytes(layout.read_bytes() + b'// layout revision\n')
+        self.assertGreater(self.run_build()['cache_misses'], 0)
 
     def test_profile_list_does_not_change_the_host_vertex_interface(self):
         # The editor admits one compiled Metal/WGSL host identity. A project graph that cooks only

@@ -13,6 +13,7 @@
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/transform.hpp>
 #include <ludus/graphics/renderer/render_graph_activation.hpp>
+#include <ludus/graphics/renderer/scene_shader.hpp>
 #include <ludus/graphics/rhi/lifetime.h>
 
 #include <QCryptographicHash>
@@ -440,6 +441,13 @@ bool Capture(rhi::DeviceHandle device,
     if ((updated != Status::Ready && updated != Status::Pending) ||
         WaitFor(device, "scene upload", [&graph]() { return graph.Poll(); }) == false)
     {
+        if (graph.GetLastRejection() == renderer::RenderGraphSceneRejection::VisibilityCapacity)
+        {
+            qCritical() << report.VisibilityItemCount << "renderables exceed the RGBA8 visibility limit of"
+                        << renderer::VISIBILITY_MAX_INSTANCE_COUNT
+                        << "renderables. Reduce the renderables in the view or select a non-visibility configuration.";
+            return false;
+        }
         qCritical() << "Scene update" << static_cast<uint32>(updated) << "failed at stage"
                     << static_cast<uint32>(graph.GetLastFailureStage()) << "rejection"
                     << static_cast<uint32>(graph.GetLastRejection()) << "coverage: covered" << report.Covered

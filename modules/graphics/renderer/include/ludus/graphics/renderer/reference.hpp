@@ -363,7 +363,7 @@ struct ReferenceRenderingOptions final
     /// ResampledProjectedSolidAngle or ResampledFormFactor capture three times it (two
     /// shadow rays per vertex);
     /// a capture whose count exceeds MaxRays is rejected as Unsupported.
-    /// GpuCompute advances every pixel by one sample per dispatch and ignores the value.
+    /// GpuCompute ignores this value and splits samples by row instead.
     ludus::foundation::uint32 TilePixels = 0;
     /// GpuCompute only: renderer-owned packed scene, texel, uniform, accumulation and
     /// status buffer bytes across live captures, including a replacement built by
@@ -375,6 +375,10 @@ struct ReferenceRenderingOptions final
     /// True only when GpuCompute receives the renderer_reference_strand trace kernel.
     /// That kernel exclusively admits compact static strand captures.
     bool HasStrandTrace = false;
+    /// GpuCompute submissions per sample. Zero selects the measured row budget. A positive
+    /// count overrides it, capped at the image height. One forces a full-image dispatch
+    /// for comparisons and can exceed the device timeout on expensive captures.
+    ludus::foundation::uint32 GpuBandCount = 0;
 };
 /// Corners of one ReferenceMediumDescription boundary triangle.
 inline constexpr ludus::foundation::usize REFERENCE_MEDIUM_TRIANGLE_CORNERS = 3;
@@ -764,7 +768,11 @@ struct ReferenceCaptureInfo final
     ludus::foundation::uint32 Width = 0;
     /// Physical image height.
     ludus::foundation::uint32 Height = 0;
-    /// Smallest committed pixel count; zero exposes incomplete coverage.
+    /// Row bands per sample for GpuCompute, zero for other traversals.
+    ludus::foundation::uint32 GpuBandCount = 0;
+    /// Accepted transport submissions for this revision, including unfinished samples and retries.
+    ludus::foundation::uint64 GpuTransportDispatches = 0;
+    /// Smallest committed pixel count. GPU-compute counts update after the final band's reduction.
     ludus::foundation::uint32 MinimumSamples = 0;
     /// Largest committed pixel count; tile progress may temporarily differ.
     ludus::foundation::uint32 MaximumSamples = 0;

@@ -3,6 +3,7 @@
 #include <ludus/graphics/renderer/deferred_layout.h>
 #include <ludus/graphics/renderer/hair_card.hpp>
 #include <ludus/graphics/renderer/renderer.hpp>
+#include <ludus/graphics/renderer/scene_shader.hpp>
 #include <ludus/graphics/renderer/views.hpp>
 
 #include <ludus/content/scene_format/luscn.h>
@@ -4267,13 +4268,19 @@ Status Renderer::CreateSnapshot(const SceneItem* items, usize count, Snapshot& o
     auto& snapshot = mState->SnapshotRecords[slot];
     for (usize i = 0; i < count; ++i)
     {
-        const auto& item = items[i];
-        constexpr uint32 MAX_VISIBILITY_REFERENCE = 0xffff;
-        if (mState->HasVisibilityInputs == true &&
-            (item.DrawIndex > MAX_VISIBILITY_REFERENCE || item.InstanceIndex > MAX_VISIBILITY_REFERENCE ||
-             Access::Owner(item.Surface) != 0 || Access::Owner(item.LodGeometry) != 0))
+        const SceneItem& item = items[i];
+        if (mState->HasVisibilityInputs == true)
         {
-            return Status::Unsupported;
+            if (item.InstanceIndex >= VISIBILITY_MAX_INSTANCE_COUNT)
+            {
+                return Status::CapacityExceeded;
+            }
+            constexpr uint32 MAX_DRAW_INDEX = 0xffff;
+            if (item.DrawIndex > MAX_DRAW_INDEX || Access::Owner(item.Surface) != 0 ||
+                Access::Owner(item.LodGeometry) != 0)
+            {
+                return Status::Unsupported;
+            }
         }
         if (item.SourceId == 0 || math::IsFinite(item.Transform) == false ||
             (item.Pass != Layer::Opaque && item.Pass != Layer::Overlay) ||

@@ -1,5 +1,6 @@
 #include <ludus/graphics/renderer/render_graph.hpp>
 #include <ludus/graphics/renderer/render_graph_activation.hpp>
+#include <ludus/graphics/renderer/scene_shader.hpp>
 
 #include "../shaders/renderer_gpu_preview_layout.h"
 #include "internal/dynamic_diffuse.h"
@@ -1216,6 +1217,8 @@ struct RenderGraph::State final
     }
     StaticArray<Renderer, format::TECHNIQUE_COUNT> Contexts{};
     StaticArray<bool, format::TECHNIQUE_COUNT> IsUsed{};
+    // Raster-only label exports use the same visibility ABI without a ray consumer.
+    bool HasVisibilityInputs = false;
     StaticArray<bool, format::TECHNIQUE_COUNT> HasViews{};
     StaticArray<bool, format::TECHNIQUE_COUNT> UsesHdrAttachment{};
     /// Recipe keys copied from Programs for this device's target; Programs.RecipeKeys is cleared after the copy.
@@ -1495,21 +1498,7 @@ struct RenderGraph::State final
     /// Whether every pass draws and rebuilds positions in reverse-Z depth; see RenderGraph::CanUseReverseDepth.
     [[nodiscard]] bool CanUseReverseDepth() const noexcept
     {
-        for (usize i = 0; i < Header.PassCount; ++i)
-        {
-            const format::Technique technique = Passes[i].Program;
-            if (technique == format::Technique::RayTracing)
-            {
-                return false;
-            }
-            if (format::IsImageTechnique(technique) == false &&
-                GetStage(Programs, technique, rhi::ShaderStage::Vertex).Inputs.GetSize() ==
-                    format::VISIBILITY_INPUT_COUNT)
-            {
-                return false;
-            }
-        }
-        return true;
+        return IsUsed[static_cast<usize>(format::Technique::RayTracing)] == false && HasVisibilityInputs == false;
     }
     Status PrepareCameras(BorrowedView<const ViewDescription> cameras,
                           uint64 revision,
@@ -3024,6 +3013,7 @@ Status RenderGraph::Initialize(rhi::DeviceHandle device,
     StaticArray<bool, format::TECHNIQUE_COUNT> isUsed{};
     bool hasHdrAttachment = false;
     bool hasNonRasterPass = false;
+    bool hasVisibilityInputs = false;
     for (const format::Pass& pass : plan.Passes)
     {
         const bool isImage = format::IsImageTechnique(pass.Program);
@@ -3035,10 +3025,11 @@ Status RenderGraph::Initialize(rhi::DeviceHandle device,
             const format::Resource& backing = plan.Resources[plan.Resources[pass.Depth].Backing];
             const bool isHdr = backing.Encoding == format::ColorEncoding::Rgba16Float;
             const bool shouldBlend = pass.Selection == format::DrawSelection::Transparent;
+            const usize inputCount = GetStage(programs, pass.Program, rhi::ShaderStage::Vertex).Inputs.GetSize();
+            hasVisibilityInputs = hasVisibilityInputs == true || inputCount == format::VISIBILITY_INPUT_COUNT;
             if ((isUsed[technique] == true &&
                  (usesHdrAttachment[technique] != isHdr || isTransparent[technique] != shouldBlend)) ||
-                (shouldBlend == true && GetStage(programs, pass.Program, rhi::ShaderStage::Vertex).Inputs.GetSize() !=
-                                            format::STATIC_INPUT_COUNT))
+                (shouldBlend == true && inputCount != format::STATIC_INPUT_COUNT))
             {
                 return Status::Unsupported;
             }
@@ -3351,6 +3342,7 @@ Status RenderGraph::Initialize(rhi::DeviceHandle device,
         candidate->StorageBuffers[i] = plan.StorageBuffers[i];
     }
     candidate->IsUsed = isUsed;
+    candidate->HasVisibilityInputs = hasVisibilityInputs;
     candidate->UsesHdrAttachment = usesHdrAttachment;
     if (programs.HasClusteredForward == true)
     {
@@ -4224,6 +4216,7 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
             {
                 state.Report.SceneRevision = sceneRevision;
                 state.Report.IsAccepted = true;
+                state.Report.VisibilityItemCount = 0;
                 state.Report.IsReady = false;
                 state.Report.UnrenderedWorldFeatures = unrenderedWorldFeatures;
                 state.Report.HasUnrenderedRasterWater = hasUnrenderedRasterWater;
@@ -4270,6 +4263,7 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
             state.Step = RenderGraphFailureStage::ScenePreparation;
             state.Report.SceneRevision = sceneRevision;
             state.Report.IsAccepted = true;
+            state.Report.VisibilityItemCount = 0;
             state.Report.IsReady = false;
             state.Report.UnrenderedWorldFeatures = unrenderedWorldFeatures;
             state.Report.HasUnrenderedRasterWater = hasUnrenderedRasterWater;
@@ -4336,6 +4330,15 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
     state.CoverageCount = 0;
     state.Report = {};
     state.Report.SceneRevision = sceneRevision;
+    // Draws retain their extraction indices across culling, exclusions and opaque/masked pass selection.
+    // Check the original range before preparing meshes, uniform sets or the ray scene.
+    if (state.HasVisibilityInputs == true && items.GetSize() > VISIBILITY_MAX_INSTANCE_COUNT)
+    {
+        state.LastRejection = RenderGraphSceneRejection::VisibilityCapacity;
+        state.Report.VisibilityItemCount = static_cast<uint32>(items.GetSize());
+        outReport = state.Report;
+        return Status::CapacityExceeded;
+    }
     state.Report.UnrenderedWorldFeatures = unrenderedWorldFeatures;
     state.Report.HasUnrenderedRasterWater = hasUnrenderedRasterWater;
     for (usize camera = 0; camera < cameras.GetSize(); ++camera)

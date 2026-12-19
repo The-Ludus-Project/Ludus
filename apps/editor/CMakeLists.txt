@@ -947,6 +947,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_list_fit.cpp
     src/internal/world_lights_panel.h
     src/world_lights_panel.cpp
+    src/internal/material_isolated_preview.h
+    src/material_isolated_preview.cpp
     src/internal/world_material_document.h
     src/world_material_document.cpp
     src/internal/world_material_creation.h
@@ -1684,6 +1686,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/wave_power_tests.cpp
         tests/world_absorbing_medium_tests.cpp
         tests/material_inspection_tests.cpp
+        tests/material_isolated_preview_tests.cpp
         tests/inspector_fields_tests.cpp
         tests/level_workspace_tests.cpp
         tests/render_authoring_tests.cpp
@@ -1983,6 +1986,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             "${editor_label_baseline_staged}")
         ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_label_baseline
             MANIFEST "${editor_label_baseline_staged}/main.lushader.json" RUNTIME_PACKAGE)
+        target_compile_definitions(ludus_editor_tests PRIVATE
+            "LUDUS_EDITOR_LABEL_GRAPH_FIXTURE=\"${editor_label_baseline_RUNTIME_PACKAGE}\"")
         # The saved World masked baseline's package: an opaque and a masked visibility producer, their labels export,
         # an instance-coloured resolve and a forward control without the split. The Linux CI raster baseline copies
         # it beside the relocated SDK app.
@@ -2047,6 +2052,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             MANIFEST "${polygonal_light_staged}/main.lushader.json" RUNTIME_PACKAGE)
         target_compile_definitions(ludus_editor_tests PRIVATE
             "LUDUS_EDITOR_POLYGONAL_LIGHT_FIXTURE=\"${editor_polygonal_light_RUNTIME_PACKAGE}\"")
+        # Hidden measurement: the Editor's frame interval while a capture shares the viewport's GPU (#3214).
+        target_sources(ludus_editor_tests PRIVATE tests/capture_ui_frame_interval_tests.cpp)
         # The compute ray-tracing template is the general graph of the project-material provider World (#1310): it
         # renders the built-in control and the project's Oren-Nayar program with unchanged source.
         set(compute_ray_source "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/render_graphs/compute_ray_tracing")

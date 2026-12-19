@@ -6,6 +6,7 @@
 #include <ludus/content/scene_format/luscn.h>
 
 #include <QJsonArray>
+#include <QJsonValue>
 #include <QStringList>
 
 namespace ludus::editor
@@ -166,9 +167,25 @@ QString DescribeImportReport(const QJsonObject& report)
                : DescribeReferenceReport(report);
 }
 
+QString DescribeImportOptions(const QJsonValue& options)
+{
+    if (options.isObject() == false)
+    {
+        return QStringLiteral("Import options: not recorded. This import predates stored import options, so "
+                              "Reimport starts from the default options (source lighting).");
+    }
+    const QString environment = options.toObject().value(QStringLiteral("environment_file")).toString();
+    return environment.isEmpty() == true ? QStringLiteral("Import options: source lighting")
+                                         : QStringLiteral("Import options: lighting environment %1").arg(environment);
+}
+
 QString DescribeImportPreview(const QJsonObject& response)
 {
     QString text = DescribeImportReport(response.value(QStringLiteral("report")).toObject());
+    if (response.contains(QStringLiteral("import_options")) == true)
+    {
+        text += QStringLiteral("\n") + DescribeImportOptions(response.value(QStringLiteral("import_options")));
+    }
     const QString rejection = response.value(QStringLiteral("reference_rejection")).toString();
     if (rejection.isEmpty() == false)
     {
@@ -180,10 +197,35 @@ QString DescribeImportPreview(const QJsonObject& response)
 QString DescribeImportReports(const QJsonObject& response)
 {
     const QJsonObject reports = response.value(QStringLiteral("import_reports")).toObject();
-    QStringList blocks;
-    for (QJsonObject::const_iterator entry = reports.constBegin(); entry != reports.constEnd(); ++entry)
+    const QJsonObject sources = response.value(QStringLiteral("import_sources")).toObject();
+    QStringList identities = reports.keys();
+    for (const QString& identity : sources.keys())
     {
-        blocks.append(QStringLiteral("Import %1\n%2").arg(entry.key(), DescribeImportReport(entry.value().toObject())));
+        if (reports.contains(identity) == false)
+        {
+            identities.append(identity);
+        }
+    }
+    identities.sort();
+    QStringList blocks;
+    for (const QString& identity : identities)
+    {
+        QStringList lines{QStringLiteral("Import %1").arg(identity)};
+        if (sources.contains(identity) == true)
+        {
+            const QJsonObject source = sources.value(identity).toObject();
+            const QString origin = source.value(QStringLiteral("source_origin")).toString();
+            if (origin.isEmpty() == false)
+            {
+                lines.append(QStringLiteral("Source: %1").arg(origin));
+            }
+            lines.append(DescribeImportOptions(source.value(QStringLiteral("import_options"))));
+        }
+        if (reports.contains(identity) == true)
+        {
+            lines.append(DescribeImportReport(reports.value(identity).toObject()));
+        }
+        blocks.append(lines.join(QLatin1Char('\n')));
     }
     return blocks.join(QStringLiteral("\n\n"));
 }

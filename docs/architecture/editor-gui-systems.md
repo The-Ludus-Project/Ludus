@@ -1784,6 +1784,16 @@ capture and replay. Show unresolved or merged scopes explicitly.
 | RW6 · Inspect | Compare a frozen reference with a live output and navigate to a verified producer. Reject stale or incomparable data |
 | RW7 · Profile | Navigate from an existing recording to its matching plan, including merged passes. Preserve the recording and explain unavailable mappings |
 
+RW5 delivers the Material Authoring journey on `WorldMaterialDocument` and
+`material_isolated_preview.{h,cpp}`: inherited source and per-field values,
+affected-user and override counts, a distinct confirmed **Apply to Shared
+Coating…** action, target protection across object switches, and a bounded CPU
+isolated comparison preview (Sphere, Plane, Selected mesh) that reads the
+World's authored lights, environment and exposure read-only and exposes profile
+limitations without adding lights, moving the World camera or opening a second
+GPU device. Reader steps are in
+[Edit a coated-diffuse material from World](../development/editor-workspace.md#edit-a-coated-diffuse-material-from-world).
+
 Use model tests for identity, transactions and stale events, then drive the
 native shell from a clean project with a shipped raster template. Add the
 visibility and secondary rays journey on supported adapters. Test pending,

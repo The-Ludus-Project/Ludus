@@ -328,6 +328,13 @@ black environment. A capture has a 30-minute deadline and requires zero invalid
 contributions before publication. It can take minutes on the CPU. Use `64 8`
 for a quick framing check before increasing quality.
 
+GPU compute [splits large samples into row bands](../architecture/renderer-systems.md#gpu-compute-reference).
+The extent argument allows 1024, but the sample's 128 MiB CPU budget also has
+to hold the full image and its upload scratch. At 1024² those alone need at
+least 76 MiB and 96 MiB respectively. If capture creation fails at step 9,
+reduce the extent. For Staircase2, `512 2 gpu-compute 8 871` exercises two bands
+per sample within the budget.
+
 The output directory must already exist. The cooker creates it; a different
 capture destination needs explicit creation. Failed captures preserve the
 previous `capture.luhdr`. Exit steps distinguish usage (1), numeric arguments
@@ -463,6 +470,12 @@ admission failure. No fixture is simplified merely to turn an acceptance failure
 into a pass.
 
 ### Recorded acceptance and remaining gap
+
+To investigate an outlier, follow the [RT1 traversal comparison](../architecture/reference-renderer.md#diagnose-traversal-disagreement)
+tracked in [#3838](https://github.com/The-Ludus-Project/Ludus/issues/3838).
+For the two cases below, run the [acceptance command](#full-prepared-scene-renderer-acceptance)
+with `--native --extent 32 --samples 8` and then `--native --extent 64 --samples 32`.
+Use separate output directories to retain both reports.
 
 The [Apple M5 prepared-scene evidence](../assets/renderer/scene-acceptance-metal.json)
 records the exact bundle/binary/capture hashes, source attribution and declared

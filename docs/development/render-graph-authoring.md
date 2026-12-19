@@ -6550,11 +6550,18 @@ float4 ShaderMain(RasterVarying input)
 
 The standard encoding stores the primitive's low/middle/high bytes in RGB and
 `instanceIndex + 1` in A. All-zero clear denotes background and A=255 is reserved
-for invalid input. The graph admits 128 extraction instances and primitive indices
-through `0xffffff`. Packing outside the representation capacity writes an invalid
-sentinel; unresolved scene references also report reconstruction failure. The draw reference need
-not occupy another channel: instance identity resolves its geometry and material
-bindings. Use opaque writes with no sRGB encoding, blending, filtering, mipmaps or
+for invalid input. The RGBA8 codec admits **254 renderables** (extraction
+indices 0–253) and primitive indices through `0xffffff`. Culling and pass selection
+preserve extraction indices. A configuration using the visibility vertex interface,
+including a raster-only label export, rejects a larger extraction before upload.
+The preview keeps its last drawable view. Reduce the renderables in the view or
+select a non-visibility configuration. SDK callers get `CapacityExceeded` with
+`RenderGraphSceneRejection::VisibilityCapacity` and the requested count in
+`RenderGraphReport::VisibilityItemCount`.
+
+Packing an out-of-range ID in shader code still writes an invalid sentinel.
+Unresolved scene references report reconstruction failure. Instance identity
+resolves the geometry and material bindings without a separate draw channel. Use opaque writes with no sRGB encoding, blending, filtering, mipmaps or
 MSAA resolve. Every channel is a normalized byte, not a floating-point bitcast of
 the whole integer.
 

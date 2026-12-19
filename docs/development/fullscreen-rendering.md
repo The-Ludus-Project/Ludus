@@ -1447,6 +1447,126 @@ GPU evidence remains separate from physical GPU/browser qualification. This
 fixture establishes correctness; it makes no performance improvement claim.
 
 
+## Metal worker recording (R15a)
+
+Use `GraphCompileOptions` to compare one authored graph on the same Metal
+queue. Leave `RecordingWorkers` at zero for the serial control. Set it to one
+to measure dispatch and handoff overhead, or two to record in parallel. This
+is an opt-in experiment. The editor and existing graphs keep serial recording.
+
+```cpp
+GraphCompileOptions options;
+options.MergeRasterPasses = true;
+options.RecordingWorkers = 2;
+options.MinimumDrawsPerWorker = minimumDraws;
+const RasterStatus status = CompileOrderedGraph(device, graph, report, options);
+```
+
+Choose a positive draw threshold from a trace of the target workload.
+A physical raster group qualifies when each contiguous partition has at least
+that many packets. A split can fall inside a logical pass because each packet
+already describes all its bindings and each encoder starts with the group's
+resolved viewport and scissor. The existing [merge rules](#measured-pass-merging-r5)
+decide which passes may share attachment operations. Compute, barriers, the
+frame ledger and submission stay on the owner. Small groups use direct encoding.
+
+Compilation prepares one reusable queue per requested CPU worker and reserves
+one private list of encoder references per worker and flight slot. Each list
+holds at most the frame draw limit. The owner joins every dispatched worker
+even on a partial launch. It waits for the slot's command buffer before
+recycling the lists. Discarding a compiled graph leaves earlier submissions
+alone. Device teardown drains workers and submitted frames before freeing the
+pools. Other backends return `Unsupported` for worker schedules. Retry compilation
+with zero workers if the experiment is unsupported or lacks resources.
+
+On a Metal host with tests and shaders enabled, run the following from the
+build directory. The first invocation includes the forced ordering and delayed
+completion checks. The second rotates the schedules and prints the timed
+samples after six warmups. Keep Metal validation off for timings.
+
+```sh
+modules/graphics/rhi/ludus_rhi_render_tests '[recording]'
+LUDUS_R15_BENCHMARK=1 modules/graphics/rhi/ludus_rhi_render_tests '[recording]'
+```
+
+The 96 × 64 painter fixture draws a scene and two blended overlay layers,
+then samples the stored attachment. It compares every RGBA8 byte and each
+dependency against serial execution. The first two-worker run gates the
+producer until its consumer finishes recording. The timed runs use the same
+cuts with the gate open. Readback waits outside the CPU execution timer.
+See the [schedule comparison](../architecture/rhi-gdi.md#schedule-comparison-for-r15)
+for the limits of a single-queue measurement.
+
+### Apple M5 trial
+
+On 19 December 2026 the macOS 26.6 Development build (Metal 25G72, LLVM
+23.1.3) ran the portable raster profile with GPU timing and two frame slots.
+The fixture used a single queue and one command buffer per frame. Each frame
+cleared and drew two indexed scene packets, loaded and blended two layers
+of 1, 16, 64, 128 or 240 draws each, then sampled the result in one serial
+composite draw. The first three logical passes shared one physical pass.
+With two workers the owner cut that pass in half, in packet order. The
+threshold was two draws per worker. The compact variant additionally copied
+the resolved pipeline and binding-set pointers into disjoint packet ranges
+before dispatch. No schedule needed a scan to reconstruct command state.
+
+The table gives median / nearest-rank p95 CPU time in microseconds, including
+authoring, compilation and execution through submission. Each cell contains
+64 timed frames. Every frame matched the serial pixels and dependency report.
+The host was under heavy concurrent load. These numbers describe that run
+and cannot establish a frame budget for a World or an isolated machine.
+
+| Draws | Serial | One worker | Two workers | Two, compact inputs |
+| ---: | ---: | ---: | ---: | ---: |
+| 5 | 161 / 1049 | 458 / 5691 | 526 / 9147 | 742 / 11543 |
+| 35 | 263 / 2218 | 764 / 7443 | 1154 / 13891 | 876 / 5981 |
+| 131 | 349 / 763 | 611 / 9873 | 573 / 9585 | 506 / 8655 |
+| 259 | 597 / 5186 | 2206 / 11875 | 2332 / 18110 | 1607 / 12739 |
+| 483 | 1281 / 5504 | 2827 / 14376 | 2842 / 15795 | 2585 / 28501 |
+
+The breakdown below gives independent p95 times in microseconds. Recording
+spans the first physical pass including setup, dispatch, join and owner
+bookkeeping. Setup includes the optional copy. Queue delay runs from the
+owner's dispatch timestamp to the worker's start. Submit measures the Metal
+commit call. Readback includes waiting for completion and the verification
+copy. GPU time comes from the RHI frame timer. The columns overlap.
+
+| Draws | Schedule | Plan | Record | Setup | Copy | Queue delay | Encode | Join | Submit | GPU | Readback |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 5 | Serial | 103 | 72 | – | – | – | – | – | 167 | 45 | 26648 |
+| 5 | One | 310 | 5503 | 61 | – | 3752 | 53 | 5420 | 28 | 46 | 24309 |
+| 5 | Two | 41 | 7703 | 331 | – | 3945 / 4030 | 54 / 73 | 7337 | 39 | 46 | 30565 |
+| 5 | Compact | 277 | 11019 | 122 | 0.3 | 3813 / 8165 | 569 / 31 | 10948 | 180 | 129 | 30875 |
+| 483 | Serial | 3883 | 1744 | – | – | – | – | – | 16 | 812 | 38332 |
+| 483 | One | 3373 | 10131 | 266 | – | 3437 | 1987 | 9714 | 43 | 799 | 49212 |
+| 483 | Two | 2193 | 13382 | 575 | – | 9784 / 7743 | 749 / 754 | 13156 | 41 | 776 | 30700 |
+| 483 | Compact | 3314 | 26505 | 517 | 7.9 | 7114 / 11542 | 2053 / 1145 | 24267 | 63 | 770 | 33084 |
+
+The 483-draw plan occupied 152,976 bytes serially and 153,072 with
+workers. The two workers retained 32,768 bytes of encoder references across
+the slots. The compact input ranges used 64 to 7,712 additional bytes of
+test scratch. The rotating run peaked at 4,555,738 host bytes and 98,628
+resource bytes in the RHI ledger. Those high-water marks include pools kept
+across schedules and exclude driver-private allocations, thread stacks and
+test scratch. No cache-miss counters were collected. The compact variant's
+CPU tail improved over ordinary workers at some intermediate sizes and
+regressed at both ends. The cause remains unresolved.
+
+For the two-worker 483-draw schedule, encoding overlapped in 34 of 64
+frames. The second worker finished last in 50 frames. The last finisher
+differed from the longest encoder in 27. In iteration 53 the first worker
+finished 128 µs after join began. The second started at 1,615 µs and
+finished at 1,740 µs. Halving its duration with starts fixed moves readiness
+to 1,677 µs, still limited by the second worker. This fixed-schedule estimate
+excludes GPU execution and owner wakeup. The untimed test delays each
+worker in turn and checks both completions before submission.
+
+No measured size repaid the handoff at median or p95. Keep serial recording
+for this profile. The results do not justify dynamic scheduling or a new
+command-state index. The independent Metal SDK raster check runs
+`raster_consumer --metal-recording` with a 16-layer graph and compares the
+stored RGBA8 attachment using public readback tickets.
+
 ## Measured pass merging (R5)
 
 `CompileOrderedGraph(device, graph, report, GraphCompileOptions{true, true})`

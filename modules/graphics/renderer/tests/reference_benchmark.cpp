@@ -736,6 +736,7 @@ struct RunResult final
     float64 MeanLuminance = 0;
     Array<math::Vector3> Radiance;
     float64 TransportMilliseconds = 0;
+    float64 SubmissionMilliseconds = 0;
     uint32 TimedDispatches = 0;
     float64 ReductionMilliseconds = 0;
     uint32 TimedReductions = 0;
@@ -745,7 +746,9 @@ struct RunResult final
 constexpr const char* TRANSPORT_PASS_NAME = "Reference compute transport";
 constexpr const char* REDUCTION_PASS_NAME = "Reference compute reduction";
 // Adds a completed timing batch's reference passes, then arms the next batch.
-void CollectTransportTimings(rhi::DeviceHandle device, RunResult& inoutResult) noexcept
+[[nodiscard]] bool CollectTransportTimings(rhi::DeviceHandle device,
+                                           RunResult& inoutResult,
+                                           Array<float64>& inoutDispatchMilliseconds) noexcept
 {
     rhi::GpuPassTimings timings;
     if (rhi::GetGpuPassTimings(device, timings) == Status::Ready && timings.State == rhi::GpuTimingState::Available)
@@ -761,6 +764,10 @@ void CollectTransportTimings(rhi::DeviceHandle device, RunResult& inoutResult) n
             const float64 milliseconds = pass.Timing.DurationNanoseconds / NANOSECONDS_PER_MILLISECOND;
             if (std::strcmp(pass.Scope.Name.GetData(), TRANSPORT_PASS_NAME) == 0)
             {
+                if (inoutDispatchMilliseconds.TryAdd(milliseconds) == false)
+                {
+                    return false;
+                }
                 inoutResult.TransportMilliseconds += milliseconds;
                 ++inoutResult.TimedDispatches;
             }
@@ -775,6 +782,7 @@ void CollectTransportTimings(rhi::DeviceHandle device, RunResult& inoutResult) n
     {
         static_cast<void>(rhi::ArmGpuPassTimings(device));
     }
+    return true;
 }
 // Waits for a batch still pending from the previous capture and discards it, so its passes are not counted
 // against the next capture, which may use another kernel.
@@ -797,6 +805,7 @@ void DiscardPendingTimings(rhi::DeviceHandle device) noexcept
                               rr::Snapshot snapshot,
                               const rr::ReferenceCaptureDescription& description,
                               rhi::SurfaceHandle surface,
+                              Array<float64>& inoutDispatchMilliseconds,
                               RunResult& outResult) noexcept
 {
     DiscardPendingTimings(device);
@@ -813,11 +822,25 @@ void DiscardPendingTimings(rhi::DeviceHandle device) noexcept
     bool hasFirstSample = false;
     while (status == Status::Pending && time::NowTicks() - start < TIMEOUT)
     {
-        CollectTransportTimings(device, outResult);
+        if (CollectTransportTimings(device, outResult, inoutDispatchMilliseconds) == false)
+        {
+            static_cast<void>(inoutRenderer.Release(capture));
+            return false;
+        }
+        const uint64 submissions = outResult.Info.GpuTransportDispatches;
+        const uint64 before = time::NowTicks();
         status = inoutRenderer.AdvanceReferenceCapture(capture, surface);
-        if (hasFirstSample == false &&
-            inoutRenderer.GetReferenceCaptureInfo(capture, outResult.Info) == Status::Ready &&
-            outResult.Info.MinimumSamples != 0)
+        const uint64 elapsed = time::NowTicks() - before;
+        if (inoutRenderer.GetReferenceCaptureInfo(capture, outResult.Info) != Status::Ready)
+        {
+            static_cast<void>(inoutRenderer.Release(capture));
+            return false;
+        }
+        if (outResult.Info.GpuTransportDispatches != submissions)
+        {
+            outResult.SubmissionMilliseconds += float64(elapsed) / NANOSECONDS_PER_MILLISECOND;
+        }
+        if (hasFirstSample == false && outResult.Info.MinimumSamples != 0)
         {
             outResult.FirstSampleMilliseconds = float64(time::NowTicks() - start) / NANOSECONDS_PER_MILLISECOND;
             hasFirstSample = true;
@@ -870,6 +893,7 @@ void DiscardPendingTimings(rhi::DeviceHandle device) noexcept
                                           const resources::SceneDefinition& scene,
                                           bool isCpu,
                                           bool isOptical,
+                                          uint32 bands,
                                           TransportKernel kernel,
                                           rr::MaterialProgram& outProgram,
                                           rr::Snapshot& outSnapshot,
@@ -880,7 +904,9 @@ void DiscardPendingTimings(rhi::DeviceHandle device) noexcept
                                                 CPU_BUDGET,
                                                 0,
                                                 CPU_TILE_PIXELS,
-                                                isCpu == true ? usize{0} : GPU_BUDGET};
+                                                isCpu == true ? usize{0} : GPU_BUDGET,
+                                                false,
+                                                bands};
     rr::Limits limits;
     limits.Meshes = static_cast<uint32>(scene.Meshes.GetSize());
     limits.Materials = static_cast<uint32>(scene.Materials.GetSize());
@@ -947,7 +973,8 @@ void DiscardPendingTimings(rhi::DeviceHandle device) noexcept
     Sort(inoutValues.GetData(), inoutValues.GetSize(), [](float64 left, float64 right) noexcept {
         return left < right;
     });
-    return inoutValues[inoutValues.GetSize() / 2];
+    const usize middle = inoutValues.GetSize() / 2;
+    return (inoutValues[(inoutValues.GetSize() - 1) / 2] + inoutValues[middle]) * 0.5;
 }
 
 // Per-kernel measurements over every run, in run order.
@@ -955,6 +982,9 @@ struct KernelMeasurements final
 {
     Array<float64> FirstSampleMilliseconds;
     Array<float64> TotalMilliseconds;
+    Array<float64> SubmissionMilliseconds;
+    Array<float64> DispatchMilliseconds;
+    uint64 Submissions = 0;
     Array<float64> TransportPerDispatchMilliseconds;
     Array<float64> ReductionPerDispatchMilliseconds;
     uint64 TimedDispatches = 0;
@@ -975,6 +1005,14 @@ int main(int argc, char** argv)
     description.Seed = SEED;
     uint32 runs = DEFAULT_RUNS;
     uint32 wavelengthNanometers = 0;
+    uint64 bands = 0;
+    const char* bandsOrNull = std::getenv("LUDUS_REFERENCE_BENCHMARK_BANDS");
+    if (bandsOrNull != nullptr &&
+        (ParseUint64(bandsOrNull, std::strlen(bandsOrNull), bands) != NumberParseStatus::Success || bands > MAX_EXTENT))
+    {
+        std::fprintf(stderr, "LUDUS_REFERENCE_BENCHMARK_BANDS must be between 0 (automatic) and %u\n", MAX_EXTENT);
+        return 1;
+    }
     const bool isCpu = argc > TRAVERSAL_ARGUMENT && std::strcmp(argv[TRAVERSAL_ARGUMENT], "cpu") == 0;
     Array<TransportKernel> kernels;
     const char* kernelsOrNull = std::getenv("LUDUS_REFERENCE_BENCHMARK_KERNELS");
@@ -1126,6 +1164,7 @@ int main(int argc, char** argv)
                                                         scene,
                                                         isCpu,
                                                         wavelengthNanometers > 0,
+                                                        static_cast<uint32>(bands),
                                                         kernels[k],
                                                         programs[k],
                                                         snapshots[k],
@@ -1198,7 +1237,13 @@ int main(int argc, char** argv)
                 const usize k = run % 2 == 0 ? step : kernels.GetSize() - 1 - step;
                 const char* name = TRANSPORT_KERNEL_NAMES[usize(kernels[k])];
                 result = RunResult{};
-                if (RunCapture(renderers[k], device, snapshots[k], description, surface, result) == false ||
+                if (RunCapture(renderers[k],
+                               device,
+                               snapshots[k],
+                               description,
+                               surface,
+                               measurements[k].DispatchMilliseconds,
+                               result) == false ||
                     result.Info.InvalidContributions != 0)
                 {
                     std::fprintf(stderr,
@@ -1242,12 +1287,14 @@ int main(int argc, char** argv)
                     result.TimedReductions == 0 ? 0 : result.ReductionMilliseconds / result.TimedReductions;
                 if (kernel.FirstSampleMilliseconds.TryAdd(result.FirstSampleMilliseconds) == false ||
                     kernel.TotalMilliseconds.TryAdd(result.TotalMilliseconds) == false ||
+                    kernel.SubmissionMilliseconds.TryAdd(result.SubmissionMilliseconds) == false ||
                     kernel.TransportPerDispatchMilliseconds.TryAdd(transportPerDispatch) == false ||
                     kernel.ReductionPerDispatchMilliseconds.TryAdd(reductionPerDispatch) == false)
                 {
                     exitCode = 6;
                     break;
                 }
+                kernel.Submissions += result.Info.GpuTransportDispatches;
                 kernel.TimedDispatches += result.TimedDispatches;
                 kernel.TimedReductions += result.TimedReductions;
                 kernel.DroppedPasses += result.DroppedPasses;
@@ -1276,20 +1323,21 @@ int main(int argc, char** argv)
         if (exitCode == 0 && outputOrNull != nullptr)
         {
             filesystem::WriteDirectory directory;
+            const usize imageBytes = result.Radiance.GetSize() * sizeof(math::Vector3);
+            filesystem::WriteOptions options;
+            options.MaxBytes = imageBytes;
             if (directory.Open(outputOrNull).Succeeded() == false ||
                 directory
                         .Publish(isCpu == true ? "reference-cpu.rgb32f" : "reference-gpu.rgb32f",
-                                 {reinterpret_cast<const uint8*>(result.Radiance.GetData()),
-                                  result.Radiance.GetSize() * sizeof(math::Vector3)})
+                                 {reinterpret_cast<const uint8*>(result.Radiance.GetData()), imageBytes},
+                                 options)
                         .Outcome.Succeeded() == false)
             {
                 std::fprintf(stderr, "could not publish radiance to %s\n", outputOrNull);
                 exitCode = 7;
             }
         }
-        // Each sample is one transport dispatch, so the per-dispatch median scales to the whole capture even
-        // when the timing batches cover only some dispatches.
-        const float64 samples = float64(description.TargetSamples);
+        // The number of bands is constant for this scene, depth and resolution across paired runs.
         Array<float64> referencePerDispatch;
         for (const float64 value : measurements[0].TransportPerDispatchMilliseconds)
         {
@@ -1310,6 +1358,23 @@ int main(int argc, char** argv)
                 static_cast<void>(
                     differences.TryAdd(kernel.TransportPerDispatchMilliseconds[i] - referencePerDispatch[i]));
             }
+            if (kernel.DispatchMilliseconds.IsEmpty() == false)
+            {
+                const float64 median = GetMedian(kernel.DispatchMilliseconds);
+                const float64 maximum = kernel.DispatchMilliseconds[kernel.DispatchMilliseconds.GetSize() - 1];
+                std::printf("%s transport dispatches: median %.3f ms, maximum %.3f ms\n",
+                            TRANSPORT_KERNEL_NAMES[usize(kernels[k])],
+                            median,
+                            maximum);
+            }
+            const uint64 submissions = kernel.Submissions / count;
+            if (submissions != 0)
+            {
+                std::printf("%s %llu submissions per capture, median host time in submitting calls %.3f ms\n",
+                            TRANSPORT_KERNEL_NAMES[usize(kernels[k])],
+                            static_cast<unsigned long long>(submissions),
+                            GetMedian(kernel.SubmissionMilliseconds));
+            }
             const float64 transport = GetMedian(kernel.TransportPerDispatchMilliseconds);
             std::printf("%s median over %zu runs: total %.1f ms, first sample %.1f ms, transport %.3f ms per dispatch "
                         "(%.1f ms per capture), paired difference %+.3f ms per dispatch, reduction %.3f ms; timed "
@@ -1319,11 +1384,11 @@ int main(int argc, char** argv)
                         GetMedian(kernel.TotalMilliseconds),
                         GetMedian(kernel.FirstSampleMilliseconds),
                         transport,
-                        transport * samples,
+                        transport * static_cast<float64>(submissions),
                         GetMedian(differences),
                         GetMedian(kernel.ReductionPerDispatchMilliseconds),
                         static_cast<unsigned long long>(kernel.TimedDispatches),
-                        static_cast<unsigned long long>(count) * description.TargetSamples,
+                        static_cast<unsigned long long>(kernel.Submissions),
                         static_cast<unsigned long long>(kernel.DroppedPasses));
         }
         for (usize k = 0; k < kernels.GetSize(); ++k)

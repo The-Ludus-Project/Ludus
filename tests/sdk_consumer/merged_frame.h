@@ -1,5 +1,6 @@
 #pragma once
 #include "ordered_frame.h"
+#include <ludus/foundation/base/borrowed_view.hpp>
 
 namespace ludus::qa
 {
@@ -12,9 +13,12 @@ inline rhi::RasterStatus BuildMergedFrame(rhi::DeviceHandle device,
                                           rhi::GraphReport& report,
                                           bool merge,
                                           uint32 layers = 16,
-                                          bool shouldDiscardFinalDepth = false) noexcept
+                                          bool shouldDiscardFinalDepth = false,
+                                          rhi::GraphCompileOptions options = {},
+                                          BorrowedView<rhi::RasterDraw> overlays = {}) noexcept
 {
-    if (layers == 0 || layers > 31)
+    constexpr uint32 MAX_LAYERS = 31;
+    if (layers == 0 || layers > MAX_LAYERS || overlays.IsValid() == false)
     {
         return rhi::RasterStatus::InvalidDescription;
     }
@@ -102,8 +106,12 @@ inline rhi::RasterStatus BuildMergedFrame(rhi::DeviceHandle device,
                                                                                             : rhi::RasterStore::Store;
         pass.Uses = uses;
         pass.UseCount = 9;
-        pass.Draws = layer == 0 ? scene : &overlay;
-        pass.DrawCount = layer == 0 ? 2 : 1;
+        for (rhi::RasterDraw& draw : overlays)
+        {
+            draw = overlay;
+        }
+        pass.Draws = layer == 0 ? scene : overlays.IsEmpty() == true ? &overlay : overlays.GetDataOrNull();
+        pass.DrawCount = layer == 0 ? 2 : overlays.IsEmpty() == true ? 1 : overlays.GetSize();
         status = rhi::AddGraphPass(device, graph, pass);
         if (status != rhi::RasterStatus::Ready)
         {
@@ -130,6 +138,7 @@ inline rhi::RasterStatus BuildMergedFrame(rhi::DeviceHandle device,
     {
         return status;
     }
-    return rhi::CompileOrderedGraph(device, graph, report, rhi::GraphCompileOptions{true, merge});
+    options.MergeRasterPasses = merge;
+    return rhi::CompileOrderedGraph(device, graph, report, options);
 }
 } // namespace ludus::qa

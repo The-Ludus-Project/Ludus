@@ -4840,13 +4840,17 @@ struct PreparedImport final
     Digest PublishedCatalog;
 };
 
-/// The namespace of a previous import with the same source origin, if any.
-[[nodiscard]] bool FindPreviousNamespace(std::string_view root,
-                                         const Document& catalog,
-                                         std::string_view origin,
-                                         Uuid& inoutSpace,
-                                         Failure& inoutFailure) noexcept
+/// The catalog scene record of a previous import with the same source origin: its resource ID and
+/// record, or an empty ID and NO_JSON_NODE when there is none.
+[[nodiscard]] bool FindPreviousSceneRecord(std::string_view root,
+                                           const Document& catalog,
+                                           std::string_view origin,
+                                           std::string_view& outIdentity,
+                                           JsonIndex& outRecord,
+                                           Failure& inoutFailure) noexcept
 {
+    outIdentity = {};
+    outRecord = NO_JSON_NODE;
     const JsonTree& tree = catalog.Tree;
     const JsonIndex resources = tree.GetMember(catalog.Root, "resources");
     for (usize i = 0; i < tree.GetCount(resources); ++i)
@@ -4861,7 +4865,7 @@ struct PreparedImport final
         const JsonIndex path = tree.GetMember(record, "path");
         String native;
         Document previous;
-        if (tree.GetKind(path) != JsonKind::String)
+        if (path == NO_JSON_NODE || tree.GetKind(path) != JsonKind::String)
         {
             return inoutFailure.FailInvalid("Invalid artifact path");
         }
@@ -4872,9 +4876,79 @@ struct PreparedImport final
         }
         if (previous.Tree.IsString(previous.Tree.GetMember(previous.Root, "source_origin"), origin) == true)
         {
-            (void)ParseUuid(identity.substr(identity.find('/') + 1), inoutSpace);
+            outIdentity = identity;
+            outRecord = record;
             return true;
         }
+    }
+    return true;
+}
+
+/// The namespace of a previous import with the same source origin, if any.
+[[nodiscard]] bool FindPreviousNamespace(std::string_view root,
+                                         const Document& catalog,
+                                         std::string_view origin,
+                                         Uuid& inoutSpace,
+                                         Failure& inoutFailure) noexcept
+{
+    std::string_view identity;
+    JsonIndex record = NO_JSON_NODE;
+    if (FindPreviousSceneRecord(root, catalog, origin, identity, record, inoutFailure) == false)
+    {
+        return false;
+    }
+    if (record != NO_JSON_NODE)
+    {
+        (void)ParseUuid(identity.substr(identity.find('/') + 1), inoutSpace);
+    }
+    return true;
+}
+
+/// Build-settings member that records an import's canonical options (StoredImportOptions).
+constexpr std::string_view IMPORT_OPTIONS_KEY = "import_options";
+/// Import-options member holding AssetOptions::EnvironmentFile; absent for source lighting.
+constexpr std::string_view ENVIRONMENT_OPTION_KEY = "environment_file";
+
+/// The canonical import options of `options`: {"environment_file": name} with a chosen
+/// environment, {} for source lighting. Check inoutTree.IsOk() for allocation failure.
+[[nodiscard]] JsonIndex AddImportOptions(JsonTree& inoutTree, const AssetOptions& options) noexcept
+{
+    const JsonIndex importOptions = inoutTree.AddObject();
+    if (options.EnvironmentFile.empty() == false)
+    {
+        inoutTree.SetMember(importOptions, ENVIRONMENT_OPTION_KEY, inoutTree.AddString(options.EnvironmentFile));
+    }
+    return importOptions;
+}
+
+/// The import options one catalog scene record's build settings carry.
+struct RecordedImportOptions
+{
+    /// The options object: NO_JSON_NODE when the record predates recorded options or used the
+    /// frozen profile, which takes none.
+    JsonIndex Options = NO_JSON_NODE;
+    /// The record used the frozen reference profile.
+    bool IsFrozenProfile = false;
+};
+
+/// Finds and validates the recorded import options of one catalog scene record.
+[[nodiscard]] bool FindRecordedImportOptions(const JsonTree& catalog,
+                                             JsonIndex record,
+                                             RecordedImportOptions& outRecorded,
+                                             Failure& inoutFailure) noexcept
+{
+    const JsonIndex build = catalog.GetMember(record, "build");
+    outRecorded.IsFrozenProfile = catalog.IsString(catalog.GetMember(build, "importer"), IMPORTER_NAME);
+    outRecorded.Options = catalog.GetMember(catalog.GetMember(build, "settings"), IMPORT_OPTIONS_KEY);
+    if (outRecorded.Options == NO_JSON_NODE)
+    {
+        return true;
+    }
+    const JsonIndex environment = catalog.GetMember(outRecorded.Options, ENVIRONMENT_OPTION_KEY);
+    if (catalog.GetKind(outRecorded.Options) != JsonKind::Object ||
+        (environment != NO_JSON_NODE && catalog.GetKind(environment) != JsonKind::String))
+    {
+        return inoutFailure.FailInvalid("Invalid recorded import options");
     }
     return true;
 }
@@ -5664,6 +5738,12 @@ ComputeSourceDigest(const JsonTree& manifest, JsonIndex root, HexDigest& outHex,
     }
     const JsonIndex settings = buildTree.AddObject();
     buildTree.SetMember(settings, "profile", buildTree.AddString(LEVEL_PROFILE));
+    // Recorded options make a reimport reproducible and enter every artifact key of the import.
+    // The frozen reference profile takes no options and keeps its Phase 0 golden keys.
+    if (routed.Profile != IMPORTER_NAME)
+    {
+        buildTree.SetMember(settings, IMPORT_OPTIONS_KEY, AddImportOptions(buildTree, options));
+    }
     buildTree.SetMember(build.Root, "settings", settings);
     buildTree.SetMember(
         build.Root,
@@ -6426,6 +6506,61 @@ bool ReadCatalog(std::string_view root, foundation::Array<uint8>& outCatalog, As
            WriteCanonical(catalog.Tree, catalog.Root, outCatalog, failure) == true;
 }
 
+bool ReadStoredImportOptions(std::string_view root,
+                             std::string_view source,
+                             const AssetOptions& options,
+                             StoredImportOptions& outStored,
+                             AssetError& outError) noexcept
+{
+    Failure failure(outError);
+    // Hold the shared lock across the catalog and manifest reads so a writer cannot replace them between.
+    LockScope reader;
+    Document catalog;
+    String origin;
+    std::string_view identity;
+    JsonIndex record = NO_JSON_NODE;
+    if (reader.Enter(root, LockMode::Shared, failure) == false ||
+        ReadCatalogDocument(root, catalog, failure) == false ||
+        ResolveOrigin(source, options, origin, failure) == false ||
+        FindPreviousSceneRecord(root, catalog, origin.GetView(), identity, record, failure) == false)
+    {
+        return false;
+    }
+    StoredImportOptions stored;
+    if (record == NO_JSON_NODE)
+    {
+        outStored = std::move(stored);
+        return true;
+    }
+    RecordedImportOptions recorded;
+    if (FindRecordedImportOptions(catalog.Tree, record, recorded, failure) == false)
+    {
+        return false;
+    }
+    const JsonIndex environment = catalog.Tree.GetMember(recorded.Options, ENVIRONMENT_OPTION_KEY);
+    stored.State = recorded.Options != NO_JSON_NODE || recorded.IsFrozenProfile == true
+                       ? StoredImportOptionsState::Recorded
+                       : StoredImportOptionsState::NotRecorded;
+    if (stored.ImportId.TryAssign(identity) != foundation::StringStatus::Ok ||
+        (environment != NO_JSON_NODE &&
+         stored.EnvironmentFile.TryAssign(catalog.Tree.GetText(environment)) != foundation::StringStatus::Ok))
+    {
+        return failure.FailOutOfMemory();
+    }
+    if (stored.EnvironmentFile.IsEmpty() == false)
+    {
+        // A missing, escaping or unresolvable image all mean the stored choice cannot be reused.
+        AssetError ignored;
+        Failure probe(ignored);
+        String resolved;
+        stored.IsEnvironmentFound =
+            ResolveSourceInput(source, stored.EnvironmentFile.GetView(), resolved, probe) == true &&
+            DoesPathExist(resolved.GetView()) == true;
+    }
+    outStored = std::move(stored);
+    return true;
+}
+
 bool PrepareImport(std::string_view root,
                    std::string_view source,
                    std::span<const uint8> level,
@@ -6811,6 +6946,10 @@ void ReportStage(const EditorSceneRequest& request, std::string_view stage) noex
     tree.SetMember(response, "profile", tree.AddString(routed.Profile));
     tree.SetMember(response, "report", tree.CopyFrom(report.Tree, report.Root));
     tree.SetMember(response, "source_digest", tree.AddString(sourceDigest.View()));
+    if (routed.Profile != IMPORTER_NAME)
+    {
+        tree.SetMember(response, IMPORT_OPTIONS_KEY, AddImportOptions(tree, options));
+    }
     if (routed.ReferenceRejection.IsEmpty() == false)
     {
         tree.SetMember(response, "reference_rejection", tree.AddString(routed.ReferenceRejection.GetView()));
@@ -6827,14 +6966,18 @@ void ReportStage(const EditorSceneRequest& request, std::string_view stage) noex
 
 /// Stored best-effort import reports of the level's imported scenes, keyed by
 /// import id; NO_JSON_NODE when none of them carries one (reference imports).
+/// outSources maps every import id to its source origin, importer and recorded
+/// import options (null when the import predates them), for reimport.
 [[nodiscard]] bool CollectImportReports(std::string_view root,
                                         const Document& level,
                                         const Document& catalog,
                                         JsonTree& inoutTree,
                                         JsonIndex& outReports,
+                                        JsonIndex& outSources,
                                         Failure& inoutFailure) noexcept
 {
     outReports = NO_JSON_NODE;
+    outSources = NO_JSON_NODE;
     const JsonIndex resources = catalog.Tree.GetMember(catalog.Root, "resources");
     const JsonIndex imports = level.Tree.GetMember(level.Root, "imports");
     for (usize i = 0; i < level.Tree.GetCount(imports); ++i)
@@ -6853,6 +6996,35 @@ void ReportStage(const EditorSceneRequest& request, std::string_view stage) noex
         {
             return false;
         }
+        RecordedImportOptions recorded;
+        if (FindRecordedImportOptions(catalog.Tree, record, recorded, inoutFailure) == false)
+        {
+            return false;
+        }
+        // The frozen profile takes no options; leaving it out keeps the recorded reference responses.
+        if (recorded.IsFrozenProfile == true)
+        {
+            continue;
+        }
+        if (outSources == NO_JSON_NODE)
+        {
+            outSources = inoutTree.AddObject();
+        }
+        const JsonIndex source = inoutTree.AddObject();
+        const JsonIndex origin = manifest.Tree.GetMember(manifest.Root, "source_origin");
+        const JsonIndex importer = catalog.Tree.GetMember(catalog.Tree.GetMember(record, "build"), "importer");
+        inoutTree.SetMember(source,
+                            "source_origin",
+                            origin == NO_JSON_NODE ? inoutTree.AddNull() : inoutTree.CopyFrom(manifest.Tree, origin));
+        inoutTree.SetMember(source,
+                            "importer",
+                            importer == NO_JSON_NODE ? inoutTree.AddNull()
+                                                     : inoutTree.CopyFrom(catalog.Tree, importer));
+        inoutTree.SetMember(source,
+                            IMPORT_OPTIONS_KEY,
+                            recorded.Options != NO_JSON_NODE ? inoutTree.CopyFrom(catalog.Tree, recorded.Options)
+                                                             : inoutTree.AddNull());
+        inoutTree.SetMember(outSources, identity, source);
         const JsonIndex report = manifest.Tree.GetKind(manifest.Root) == JsonKind::Object
                                      ? manifest.Tree.GetMember(manifest.Root, "import_report")
                                      : NO_JSON_NODE;
@@ -7059,13 +7231,18 @@ void ReportStage(const EditorSceneRequest& request, std::string_view stage) noex
     }
     tree.SetMember(response, "warnings", warnings);
     JsonIndex importReports = NO_JSON_NODE;
-    if (CollectImportReports(root, level, *catalog, tree, importReports, inoutFailure) == false)
+    JsonIndex importSources = NO_JSON_NODE;
+    if (CollectImportReports(root, level, *catalog, tree, importReports, importSources, inoutFailure) == false)
     {
         return false;
     }
     if (importReports != NO_JSON_NODE)
     {
         tree.SetMember(response, "import_reports", importReports);
+    }
+    if (importSources != NO_JSON_NODE)
+    {
+        tree.SetMember(response, "import_sources", importSources);
     }
     if (operation == EditorSceneOperation::Open || operation == EditorSceneOperation::Save)
     {

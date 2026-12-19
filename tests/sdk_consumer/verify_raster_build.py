@@ -44,6 +44,8 @@ ludus_compile_shader(TARGET raster_consumer NAME raster_slang RASTER SOURCE rast
             command += ['-DLUDUS_SPIRV_VALIDATOR='+args.validator]
             if args.spirv_cross: command += ['-DLUDUS_SPIRV_CROSS='+args.spirv_cross]
         run(command);run([args.cmake,'--build',build]);run([build/'raster_consumer'])
+        if metal:
+            run([build / 'raster_consumer', '--metal-recording'])
         shaders=build/'ludus-shaders/raster_consumer'
         output=shaders/'raster'
         slang_output=shaders/'raster_slang'
