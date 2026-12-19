@@ -18,13 +18,16 @@
 
 #include "internal/code_keymap.h"
 #include "internal/controller.h"
+#include "internal/rendering_layouts.h"
 #include "internal/target_platforms.h"
 
 #include <ludus/foundation/base/types.h>
 
 #include <QByteArray>
+#include <QJsonObject>
 #include <QMainWindow>
 #include <QMetaObject>
+#include <QPointer>
 #include <QString>
 #include <QStringList>
 #include <QTimer>
@@ -243,8 +246,53 @@ private:
     void setViewportFocused(bool isFocused);
     /// Arrange the existing Source and World documents together; never creates a viewport/device.
     void showCodeAndViewport();
+    /// View > Rendering Workspace: apply this project's remembered rendering layout, or the one suggested for what
+    /// the user is doing on first entry. Does nothing but focus when that layout is already shown.
     void showRenderingWorkspace();
     [[nodiscard]] bool isRenderingWorkspaceVisible() const;
+    // Rendering layouts (main_window_rendering_layouts.cpp).
+    /// One arrangement to return to: documents, tool windows (in-session dock state), choice and focus.
+    struct RenderingSnapshot final
+    {
+        QJsonObject Documents;
+        QByteArray Tools;
+        QString Choice;
+        QPointer<QWidget> FocusOrNull;
+    };
+    void buildRenderingLayoutMenu(QMenu* viewMenu);
+    void renderRenderingLayoutMenu();
+    /// Apply choice (a preset or saved layout), with the arrangement it had when last left unless shouldUseOriginal.
+    /// Waits while text composition is in progress. Saves nothing and starts no build.
+    /// @return False when the choice could not be shown; the previous arrangement and focus are kept then.
+    bool applyRenderingChoice(const QString& choice, bool shouldUseOriginal, bool isSuggested);
+    [[nodiscard]] bool resolveRenderingChoice(const QString& choice,
+                                              bool shouldUseOriginal,
+                                              RenderingLayout& outLayout,
+                                              RenderingLayout& outFallback,
+                                              QStringList& outNotes) const;
+    [[nodiscard]] bool prepareRenderingViews(const RenderingLayout& layout, QString& outProblem);
+    void applyRenderingTools(const RenderingLayout& layout);
+    void focusRenderingLayout(RenderingPreset preset);
+    [[nodiscard]] RenderingSnapshot captureRenderingSnapshot() const;
+    bool restoreRenderingSnapshot(const RenderingSnapshot& snapshot);
+    void showPreviousRenderingLayout();
+    void restoreRenderingPreset();
+    void saveRenderingLayoutAs();
+    void deleteSavedRenderingLayout(const QString& name);
+    /// The current arrangement under name, with its docked managed tool windows.
+    [[nodiscard]] RenderingLayout captureRenderingLayout(const QString& name, RenderingPreset preset) const;
+    /// The session with the shown layout's arrangement recorded for its choice.
+    [[nodiscard]] RenderingLayoutSession getRenderingSessionToSave() const;
+    /// True when the views choice keeps visible are current in the well.
+    [[nodiscard]] bool isRenderingChoiceShown(const QString& choice) const;
+    [[nodiscard]] RenderingLayoutViews getRenderingViews() const;
+    [[nodiscard]] RenderingLayoutCapabilities getRenderingCapabilities() const;
+    [[nodiscard]] RenderingEntry getRenderingEntry() const;
+    [[nodiscard]] QString getRenderingLayoutsFile() const;
+    void loadSavedRenderingLayouts();
+    /// After a display disconnects, move floating documents, tool windows and the editor back onto a screen.
+    void recoverOffscreenWindows();
+    void syncRenderingWindowActions();
     [[nodiscard]] bool isEditablePackageCodeActive() const;
     /// The arrangement to persist: the one Focus Viewport returns to while it is active.
     [[nodiscard]] QByteArray getPersistentLayoutState() const;
@@ -474,6 +522,21 @@ private:
     QList<QDockWidget*> mHiddenBottomToolWindows;
     QAction* mCodeViewportAction;
     QAction* mRenderingWorkspaceAction;
+    QMenu* mRenderingLayoutMenuOrNull = nullptr;
+    QAction* mSaveRenderingLayoutAction;
+    QAction* mRestoreRenderingPresetAction;
+    QAction* mPreviousRenderingLayoutAction;
+    QAction* mFocusPaneAction;
+    QAction* mFloatDocumentAction;
+    QAction* mDockDocumentAction;
+    RenderingLayoutLibrary mRenderingLibrary;
+    RenderingLayoutSession mRenderingSession;
+    RenderingSnapshot mPreviousRendering;
+    bool mHasPreviousRendering = false;
+    /// A layout request waiting for text composition to finish; empty when none.
+    QString mPendingRenderingChoice;
+    bool mIsPendingRenderingOriginal = false;
+    TextCompositionWatch* mTextComposition;
     /// Main-window state captured when Focus Viewport started; empty otherwise.
     QByteArray mFocusRestoreState;
     /// Document that was active when Focus Viewport started; reactivated on exit.

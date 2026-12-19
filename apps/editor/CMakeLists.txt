@@ -870,7 +870,7 @@ ludus_editor_add_objects(ludus_editor_project_explorer
 target_link_libraries(ludus_editor_project_explorer PUBLIC ludus_editor_presentation)
 
 ludus_editor_add_objects(ludus_editor_document_well src/internal/document_well.h src/document_well.cpp
-                         src/internal/tab_modified.h)
+                         src/internal/tab_modified.h src/internal/rendering_layouts.h src/rendering_layouts.cpp)
 target_link_libraries(ludus_editor_document_well PUBLIC Qt6::Widgets Ludus::FoundationBase Ludus::FoundationContainers)
 
 if(NOT EMSCRIPTEN AND (LUDUS_EDITOR_RENDER_PREVIEW OR LUDUS_BUILD_TESTS))
@@ -1045,6 +1045,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/document_commands.cpp
     src/main_window_layout.cpp
     src/main_window_tools.cpp
+    src/main_window_rendering_layouts.cpp
     src/main_window_ci_pin.cpp
     src/main_window_play.cpp
     src/internal/play_progress.h
@@ -1537,7 +1538,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     target_link_libraries(ludus_editor_test_main PUBLIC Qt6::Widgets Catch2::Catch2 Ludus::FoundationBase
         Ludus::FoundationContainers Ludus::FoundationProfiling ludus_editor_viewport_trace)
     ludus_enable_test_exceptions(ludus_editor_test_main)
-    add_executable(ludus_document_well_tests tests/document_pair_tests.cpp)
+    add_executable(ludus_document_well_tests tests/document_pair_tests.cpp tests/rendering_layout_tests.cpp)
     set_target_properties(ludus_document_well_tests PROPERTIES AUTOMOC ON)
     target_include_directories(ludus_document_well_tests PRIVATE src)
     target_compile_definitions(ludus_document_well_tests PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII)

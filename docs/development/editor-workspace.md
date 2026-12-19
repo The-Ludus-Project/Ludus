@@ -565,13 +565,22 @@ The layout follows Visual Studio, built on Qt Widgets' own docking:
   beside the others (for example a render graph next to the World);
   **New Horizontal Tab Group** puts it below. **Move to Next/Previous Tab
   Group**, **Merge All Tab Groups** and the tab context menu move documents
-  between groups. Groups share one direction at a time, up to four groups.
-- **View → Rendering Workspace** shows the graph canvas, Code and World side
-  by side in the native editor. It hides Properties, the tabbed Live Inspector
-  and the docked World Lists on the right, and collapses the graph outline
-  and World hierarchy. Reopen tools from **View** as needed. Use **Shader tools**
-  next to the context selector for assistance, includes, usages and Target Code.
-  Drag either divider to resize the panes.
+  between groups. Splitting a group across its row or column nests a new
+  column or row inside it, so Graph and Code can stack beside World. The well
+  holds up to four groups, nested at most three levels deep; the split
+  commands are disabled beyond that. **Window → Float Document** moves the
+  active document into its own window and **Dock Document** (or closing that
+  window) puts it back; see [Rendering layouts](#rendering-layouts).
+- **View → Rendering Workspace** (toolbar **Rendering**) shows the graph canvas,
+  Code and World together in the layout this project last chose. The first time,
+  it suggests one of the six [rendering layouts](#rendering-layouts) from the
+  work at hand and says how to choose another; **Pipeline Development** stacks
+  Graph above Code beside World. Graph layouts hide Properties, the tabbed Live
+  Inspector and the docked World Lists on the right, and collapse the graph
+  outline and World hierarchy. Reopen tools from **View** as needed. Use
+  **Shader tools** next to the context selector for assistance, includes,
+  usages and Target Code. Drag any divider to resize the panes; the project
+  remembers it. Running the command again only focuses the working view.
   **Window → Merge All Tab Groups** returns to one group. The command reuses
   the current package, World and camera. It starts no build. Follow the
   [raster editing walkthrough](render-graph-authoring.md#edit-a-graph-and-shader-beside-world)
@@ -737,13 +746,19 @@ The layout follows Visual Studio, built on Qt Widgets' own docking:
 
 Layout preferences are local to this computer. The window's tool-window layout
 is saved in `workspace.json` (see [Workspace layout (S1)](#workspace-layout-s1));
-each project also remembers its open documents, tab groups and World
-navigation. Layout version 5 added the Render Preview tool window: layouts saved by
+each project also remembers its open documents, tab groups (with their nested
+splits and floating document windows), World navigation and its
+[rendering layout](#rendering-layouts) choice. Layouts you save with **Save
+Layout As** are kept for every project in `rendering-layouts.json` beside
+`workspace.json`. Layout version 5 added the Render Preview tool window: layouts saved by
 older editors, other Qt versions, or invalid/corrupt files fall back to the
-default, and a malformed document arrangement leaves the World open.
+default, and a malformed document arrangement leaves the World open. A flat
+document arrangement saved before nested splits restores as one row or column
+with its sizes.
 
-Qt Widgets docking has no auto-hide (pinned) tool windows, no drag-target
-guide diamond and no floating document windows. The
+Qt Widgets docking has no auto-hide (pinned) tool windows and no drag-target
+guide diamond, and a document floats through **Window → Float Document**
+rather than by dragging its tab out. The
 [docking evaluation](../architecture/editor-gui-systems.md#docking-middleware-evaluation)
 records the libraries that would provide them.
 
@@ -969,6 +984,77 @@ follows the editor camera and starts off each editor session. It is available on
 raster graph. Use **Rendering → Force raster** to switch to that graph if a project graph is active. The spotlight has a 12 m range
 and casts no shadows. The toggle lives in the viewport session, so it never edits the World or changes lighting
 diagnostics, Play mode or reference renders.
+
+### Rendering layouts
+
+**View → Rendering Layout** arranges the graph canvas, Code and World for a
+rendering task. Each layout uses the tools that exist today; richer controls
+join a layout as their owning features land.
+
+| Layout | Documents | Tool windows |
+| --- | --- | --- |
+| **Material Authoring** | World | Shows Properties and World Lists |
+| **Shader Development** | Code beside World | Hides Properties, Live Inspector and World Lists |
+| **Pipeline Development** | Graph above Code, beside World | Hides Properties, Live Inspector and World Lists |
+| **Graph Composition** | Graph beside World | Hides Properties, Live Inspector and World Lists |
+| **Graphics Debugging** | Graph beside World | Also shows Render Preview |
+| **Performance Analysis** | Graph beside World | Also shows Profiling and Timing |
+
+- **First entry.** The first **View → Rendering Workspace** in a project
+  suggests a layout: Performance Analysis from Profiling or Timing, Graphics
+  Debugging from Render Preview, Shader Development from a package shader,
+  Material Authoring from a World material being edited (the Material section
+  of Properties or a Material document), otherwise Pipeline Development. A
+  selected entity alone suggests Pipeline Development. The status bar names the suggestion. Choosing a layout from the
+  menu makes it the project's choice; the project remembers it and the splits
+  you drag, separately for each layout.
+- **Navigation never switches layouts.** Following a canvas selection,
+  **Back**, Shader Explorer and Error List rows change what a pane shows, not
+  the arrangement. A layout change never saves, builds, closes a document,
+  changes the current graph or World, moves the camera or releases a pin.
+  Documents a layout leaves out stay open as background tabs beside World.
+- **Save Layout As...** names the current arrangement, with its tool windows,
+  for every project (up to 16 layouts, names up to 64 characters). Saving over
+  an existing name asks first. Saved layouts appear under the presets;
+  **Delete Saved Layout** asks before removing one, with Cancel the default.
+- **Restore Preset Layout** returns the chosen layout to its original splits.
+  **Previous Layout** returns to the arrangement before the last change, and
+  again to come back.
+- **Focus Pane** (Ctrl+Alt+Enter; Command+Option+Return on macOS) enlarges
+  the active pane within the document area. Run it again, or open a document in
+  a hidden pane, to restore the splits, scroll positions and keyboard focus.
+  The enlarged pane is not saved: closing the editor saves the split it returns
+  to. Focus Viewport still hides every tool window.
+- **Float Document** and **Dock Document** (also in the **Window** menu and the
+  tab context menu) move the active document into its own window and back.
+  Closing a floating window docks its documents; nothing closes. The shell's
+  shortcuts (Save, Undo, Close Document and the rest) work in a floating
+  window. The live World stays in the main window, where its viewport keeps
+  its render device; its float command explains why it is unavailable.
+- **Displays and window size.** When a display is disconnected, floating
+  documents, floating tool windows and the main window move onto a remaining
+  display, and a saved floating window whose display is gone opens on the
+  primary display. A layout chosen in a window narrower than 1280 px also hides
+  Live Inspector, Project Explorer, Content, Shader Explorer and Shader Usages
+  unless the layout shows them. Panes keep at least 360 × 240 px: a short
+  window puts Graph and Code in one tab group beside World, a narrow one stacks
+  them above World, and a tiny one shares one group. The status bar says which.
+  A tool window you floated stays where you put it.
+- **Text composition.** While an input method is composing text (preedit), a
+  layout change waits; it follows as soon as the text is committed, so no
+  composed text is lost.
+- **Recovery.** A saved arrangement whose view is missing (for example a
+  document that is not open in this project) shows the rest and names what was
+  skipped. An arrangement that fails validation (too many groups, too deep,
+  a view twice, a ratio that is not a positive fraction, a window outside any
+  possible display) leaves the current arrangement unchanged and falls back to
+  the layout's original splits. An unreadable `rendering-layouts.json` or
+  project layout choice is reported in the status bar and the presets still
+  work; the unreadable file is left as it was until the next **Save Layout As**.
+- **Browser editor.** The browser editor has no floating windows: Float
+  Document is disabled and a saved floating window opens docked, with a note.
+  Graph layouts say that the browser editor cannot build previews or record GPU
+  captures.
 
 ### Apertures
 
@@ -1525,6 +1611,7 @@ keeps the window and its draft open.
 | Ctrl+Alt+L / F4 | Show Project Explorer / Properties |
 | Ctrl+Alt+E / Ctrl+Alt+O | Show Error List / Output |
 | Shift+Alt+Enter | Focus Viewport on or off |
+| Ctrl+Alt+Enter | Focus Pane on or off: enlarge the active document pane within the document area |
 | Ctrl+K / F3 | Command Palette (Ludus keymap; VS Code uses Ctrl+Shift+P) / Run Command in Context |
 | Ctrl+Alt+F9 | Record Profiling (every keymap profile) |
 | F9 | Toggle Breakpoint (when a code editor has focus) |

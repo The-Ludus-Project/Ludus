@@ -27,11 +27,16 @@ compatibility is never inferred from those labels.
    Open or create a World. For an empty World, add a cube and a Sun, then save
    World. Start with the shipped **Default** raster configuration. It works
    without ray tracing.
-2. Choose **View → Rendering Workspace**. The editor keeps the active package
-   shader. If none is active, it opens a shader from the selected pass or the
-   first available program in the package manifest. Use the source picker to
-   change files. Drag a node on the canvas, edit the shader and orbit the
-   World. Drag either divider to adjust the split.
+2. Choose **View → Rendering Workspace**. The first time, the editor suggests
+   **Pipeline Development**: Graph above Code, beside World. Choose another
+   arrangement from **View → Rendering Layout**; the project remembers it (see
+   [Rendering layouts](editor-workspace.md#rendering-layouts)). The editor keeps
+   the active package shader. If none is active, it opens a shader from the
+   selected pass or the first available program in the package manifest. Use
+   the source picker to change files. Drag a node on the canvas, edit the
+   shader and orbit the World. Drag any divider to adjust the split. Switching
+   layouts keeps the draft, history, pins, camera and current graph, and never
+   saves or compiles.
 3. With Graph or the package shader active, Undo and Redo follow the same
    package history. **Save Render Graph** writes both edits. The first save
    of the engine default creates the project's `graphs/Main/` package.

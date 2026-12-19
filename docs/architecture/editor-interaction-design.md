@@ -85,6 +85,14 @@ The layout menu also offers **Save Layout As**, **Restore Preset** and a way
 back to the previous arrangement. Distinguish resetting a layout from discarding
 an edit. No onboarding question about profession is needed.
 
+**Status (RW4).** The native and browser editors offer the six layouts with
+today's tools: the suggestion, per-project memory, Save Layout As, Restore Preset,
+Previous Layout, Focus Pane, floating documents and the host-size and display
+rules below. Each layout uses the views that exist; Material controls, plan,
+probe and recording views join as their owning features land. **Show in
+Rendering** from a direct file open is not offered yet. Reader steps are in
+[Rendering layouts](../development/editor-workspace.md#rendering-layouts).
+
 ### Pipeline Development at a glance
 
 ```text
