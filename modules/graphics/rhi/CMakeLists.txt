@@ -62,7 +62,7 @@ if(EMSCRIPTEN)
     # Browser Auto build: both web sub-backends plus the dispatcher are linked
     # into one artifact, each sub-backend in its own leaf namespace, and the
     # dispatcher provides backend:: with the WebGPU->WebGL 2 fallback policy.
-    target_sources(ludus_graphics_rhi PRIVATE src/rhi_web.cpp src/rhi_webgpu.cpp src/rhi_webgl.cpp "$<TARGET_OBJECTS:ludus_rhi_ray_unsupported>" src/native_interop_unsupported.cpp src/hosted_consumer_unsupported.cpp)
+    target_sources(ludus_graphics_rhi PRIVATE src/rhi_web.cpp src/rhi_webgpu.cpp src/rhi_webgl.cpp "$<TARGET_OBJECTS:ludus_rhi_ray_unsupported>" src/native_interop_unsupported.cpp src/hosted_consumer_unsupported.cpp src/queue_domains_unsupported.cpp)
     set_source_files_properties(src/rhi_webgpu.cpp PROPERTIES
         COMPILE_DEFINITIONS "LUDUS_RHI_WEBGPU_NAMESPACE=webgpu")
     set_source_files_properties(src/rhi_webgl.cpp PROPERTIES
@@ -86,11 +86,11 @@ elseif(WIN32)
     # (docs/architecture/windows-direct3d12.md). Unimplemented feature families
     # use the portable Unsupported implementations.
     target_sources(ludus_graphics_rhi PRIVATE src/rhi_d3d12.cpp src/compute_d3d12.cpp src/raster_d3d12.cpp src/raster_draw_d3d12.cpp src/transfer_d3d12.cpp src/measurement_d3d12.cpp src/debug_d3d12.cpp "$<TARGET_OBJECTS:ludus_rhi_ray_unsupported>"
-        src/native_interop_d3d12.cpp src/hosted_d3d12.cpp src/hosted_consumer_d3d12.cpp)
+        src/native_interop_d3d12.cpp src/hosted_d3d12.cpp src/hosted_consumer_d3d12.cpp src/queue_domains_unsupported.cpp)
     ludus_configure_win32_target(ludus_graphics_rhi)
     target_link_libraries(ludus_graphics_rhi PRIVATE d3d12 dxgi dxguid user32)
 else()
-    target_sources(ludus_graphics_rhi PRIVATE src/rhi_vulkan.cpp src/presentation_vulkan.cpp src/device_fault_vulkan.cpp src/surface_formats_vulkan.cpp src/volk_impl.cpp src/vma.cpp src/hosted_vulkan.cpp src/hosted_consumer_vulkan.cpp)
+    target_sources(ludus_graphics_rhi PRIVATE src/rhi_vulkan.cpp src/presentation_vulkan.cpp src/device_fault_vulkan.cpp src/surface_formats_vulkan.cpp src/volk_impl.cpp src/vma.cpp src/hosted_vulkan.cpp src/hosted_consumer_vulkan.cpp src/queue_domains_unsupported.cpp)
     target_link_libraries(ludus_graphics_rhi PRIVATE volk::volk_headers ${CMAKE_DL_LIBS})
     file(READ "${PROJECT_SOURCE_DIR}/config/vulkan_memory_allocator.json" vma_pin)
     string(JSON vma_header_sha GET "${vma_pin}" sha256 "vk_mem_alloc.h")
@@ -205,6 +205,7 @@ if(LUDUS_BUILD_TESTS)
         tests/hosted_ring_tests.cpp
         tests/hosted_adapter_tests.cpp
         tests/dxil_container_tests.cpp
+        tests/queue_domain_tests.cpp
     )
     if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
         target_include_directories(ludus_rhi_lifecycle_tests SYSTEM PRIVATE "${PROJECT_SOURCE_DIR}/third_party/renderdoc")
@@ -305,7 +306,17 @@ if(LUDUS_BUILD_TESTS AND APPLE)
     if(LUDUS_SLANG_COMPILER)
         add_executable(ludus_rhi_render_tests tests/render_tests.cpp)
         target_include_directories(ludus_rhi_render_tests PRIVATE src)
-        target_sources(ludus_rhi_render_tests PRIVATE tests/metal_pass_counters.mm)
+        target_sources(ludus_rhi_render_tests PRIVATE tests/metal_pass_counters.mm tests/queue_domain_metal_tests.cpp)
+        # R15b asynchronous compute queue fixture (docs/architecture/rhi-gdi.md#schedule-comparison-for-r15).
+        set(queue_domains_shader "${CMAKE_CURRENT_SOURCE_DIR}/tests/shaders/queue_domains.lusl")
+        foreach(queue_entry IN ITEMS Triple Quintuple CopyFirst Spin)
+            string(TOLOWER "${queue_entry}" queue_name)
+            if(queue_name STREQUAL "copyfirst")
+                set(queue_name "copy")
+            endif()
+            ludus_compile_shader(TARGET ludus_rhi_render_tests NAME queue_${queue_name}
+                SOURCE "${queue_domains_shader}" COMPUTE ${queue_entry})
+        endforeach()
         ludus_configure_cocoa_target(ludus_rhi_render_tests)
         target_link_libraries(ludus_rhi_render_tests PRIVATE "-framework Metal")
         target_compile_definitions(ludus_rhi_render_tests PRIVATE LUDUS_TEST_METAL=1)

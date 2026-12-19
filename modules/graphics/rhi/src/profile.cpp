@@ -497,6 +497,13 @@ DeviceProfile QueryDeviceProfile() noexcept
     result.RasterStorage = backend::RasterStorageLimits();
     // R12a commands extend the R4 indirect path, so they exist only with compute storage.
     result.Indirect = result.Compute.MaxStorageRange != 0 ? backend::IndirectLimits() : IndirectCapabilities{};
+    result.Queues = backend::QueueLimits();
+    // An asynchronous compute queue serves ordered compute graphs only.
+    if (result.Compute.MaxStorageRange == 0)
+    {
+        result.Queues.AsyncComputeTopology = QueueTopology::Unavailable;
+        result.Queues.AsyncCompute = {};
+    }
     const bool hasStorageTextures =
         result.RasterStorage.MaxFragmentStorageTextures != 0 || result.RasterStorage.MaxComputeStorageTextures != 0;
     for (usize i = 0; i < RASTER_FORMAT_COUNT; ++i)
@@ -559,6 +566,7 @@ struct ProfileState final
     bool IsBindlessRequired = false;
     bool IsRuntimeTextureArrayRequested = false;
     bool IsRuntimeTextureArrayRequired = false;
+    bool IsAsyncComputeQueueRequested = false;
     StorageLimits Limits;
     StorageUsage Usage;
     RasterStatus Failure = RasterStatus::CapacityExceeded;
@@ -602,6 +610,14 @@ void SetRuntimeTextureArrayRequest(bool isRequested, bool isRequired) noexcept
 {
     GetProfileState().IsRuntimeTextureArrayRequested = isRequested;
     GetProfileState().IsRuntimeTextureArrayRequired = isRequired;
+}
+bool IsAsyncComputeQueueRequested() noexcept
+{
+    return GetProfileState().IsAsyncComputeQueueRequested;
+}
+void SetAsyncComputeQueueRequest(bool isRequested) noexcept
+{
+    GetProfileState().IsAsyncComputeQueueRequested = isRequested;
 }
 bool ValidStorageLimits(const StorageLimits& limits) noexcept
 {

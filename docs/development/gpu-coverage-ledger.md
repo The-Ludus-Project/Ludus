@@ -58,6 +58,7 @@ checks it.
 | `gpu-annotations` | External capture inspection shows resource names and the backend's supported nested execution labels; qualification states the inspected resource kinds and capture route |
 | `dual-driver-selection` | Explicit Vulkan device creation selects each of two drivers exposing one physical GPU |
 | `detached-gpu-replay` | The native viewer reopens a verified bundle outside the producer tree and reproduces a checked output on the named capture route |
+| `async-compute-queue` | `DeviceFeatures::HasAsyncComputeQueue` is enabled and an asynchronous ordered graph matches its serial control |
 
 ## Skip a test on a missing capability
 
@@ -154,6 +155,9 @@ missing evidence.
 
 | Backend | Capability | Status | Adapter | Device | Driver | OS | Source | Commit | Date | Evidence | Follow-up |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Metal | `async-compute-queue` | Passed | physical | Apple M5, second `MTLCommandQueue` | Metal (25G72) | macOS 26.6 | manual | `7043c6de9` + #1243 branch | 2026-12-19 | [#1243 queue domains](fullscreen-rendering.md#asynchronous-compute-queue-r15b): serial and asynchronous bytes match for cross-queue RAW/WAR/WAW, disjoint and overlapping footprints, both completion orders, delayed producer, in-flight consumer and cancellation; no measured overlap (0 ns) | |
+| Vulkan | `async-compute-queue` | Gap | physical | Same-family and separate-family compute queues; the backend reports families but creates one queue | — | — | manual | `7043c6de9` | 2026-12-19 | [#1243 queue domains](fullscreen-rendering.md#asynchronous-compute-queue-r15b) | [#3846](https://github.com/The-Ludus-Project/Ludus/issues/3846) |
+| D3D12 | `async-compute-queue` | Gap | physical | Compute command queue not implemented | — | — | manual | `7043c6de9` | 2026-12-19 | [#1243 queue domains](fullscreen-rendering.md#asynchronous-compute-queue-r15b) | [#3847](https://github.com/The-Ludus-Project/Ludus/issues/3847) |
 | Vulkan | `compute-storage` | Passed | physical | Intel UHD Graphics 620 (8086:3ea0), Light Transformer FP32 query graph and editor sparse encoder budget recovery | Mesa 26.2.4-1ubuntu1~26.04.1 | Ubuntu 26.04, Linux 7.0.0-48 | manual | `860480632` | 2026-12-19 | [#2773 bounded query](render-graph-authoring.md#encode-a-trained-scene-and-use-the-light-transformer-template): all 9 Light Transformer renderer cases, including the decoder oracle, cooperative FP32 control and LUSL parity, plus 356 editor render-graph cases, with no i915 reset; one query about 130 ms of GPU time | [#3815](https://github.com/The-Ludus-Project/Ludus/issues/3815) |
 | Metal | `portable-raster` | Passed | physical | Apple M5, fixed pixel grid | Metal (25G72) | macOS 26.6 | manual | `eb224cba8` | 2026-12-19 | [#2788 fixed raster target, ordered dither and integer presentation](render-graph-authoring.md#present-a-fixed-pixel-grid-on-macos), 48 exact RGB comparisons across World preview and the installed SDK | |
 | Metal | `portable-raster` | Passed | physical | Apple M5, shared atmospheric environment | Metal (25G72) | macOS 26.6 | manual | `3dddb4ea0` | 2026-12-18 | [#3569 shared atmospheric environment](../architecture/renderer-systems.md#shared-atmospheric-environment), reuse and invalidation counters; lookups within 0.35% of the evaluator at noon, dusk, twilight, 3 km and overcast | |

@@ -368,6 +368,9 @@ void SetBindlessRequest(bool isRequested, bool isRequired = false) noexcept;
 bool IsRuntimeTextureArrayRequested() noexcept;
 bool IsRuntimeTextureArrayRequired() noexcept;
 void SetRuntimeTextureArrayRequest(bool isRequested, bool isRequired = false) noexcept;
+// R15b: the session should create an asynchronous compute queue.
+bool IsAsyncComputeQueueRequested() noexcept;
+void SetAsyncComputeQueueRequest(bool isRequested) noexcept;
 // These hooks join the existing frame/loss owner, not a second session.
 bool FrameOpen() noexcept;
 bool ClaimRasterFrame() noexcept;
@@ -416,6 +419,8 @@ ComputeCapabilities ComputeLimits() noexcept;
 RasterStorageCapabilities RasterStorageLimits() noexcept;
 // R12a indirect profile; zero when indirect rendering is unavailable.
 IndirectCapabilities IndirectLimits() noexcept;
+// R15b created queues and adapter queue topology; zero topology when no asynchronous queue exists.
+QueueCapabilities QueueLimits() noexcept;
 RasterStatus
 ComputeCreatePipeline(foundation::usize, const internal::ComputePipelineInfo&, foundation::uint32) noexcept;
 RasterStatus ComputeEncode(const internal::ComputePacket&) noexcept;

@@ -3427,6 +3427,10 @@ RasterStatus Destroy(DeviceHandle device, RasterPipelineHandle& handle) noexcept
 #include "internal/compute_services.h"
 
 #include "internal/graph_lowering_site.h"
+#include "internal/graph_queue_plan.h"
+#include "internal/queue_domains.h"
+
+// The ordered encoder calls the queue planner and backend queue contract declared above.
 #include "internal/ordered_graph.h"
 
 #include "internal/ray_services.h"
