@@ -3524,8 +3524,10 @@ the same transport, shading and accumulation in compute kernels. `NativeQueries`
 remains CPU transport with native traversal. The separate
 [GPU preview](#gpu-resident-progressive-preview) still needs matched profile,
 raw-output and production-path evidence before it can satisfy this requirement.
-Existing coverage gaps remain open work, not evidence that both implementations
-are qualified: GPU-compute pixel parity is so far qualified only on Apple M5 Metal.
+The [RT1 qualification plan](reference-renderer.md) maps these checks to
+fixtures and remaining work. The [GPU coverage ledger](../development/gpu-coverage-ledger.md#ledger)
+records paired results by workload, including physical Metal and Vulkan
+runs. Each result applies to its tested device, capability and profile.
 
 ## L6 implemented scope: RT0 and RT1
 
@@ -3627,15 +3629,19 @@ environment keep their uniform share in this proposal. This is the default SDK
 sampling and emissive resampling. Profile version 2 matches L4 point/spot range windows, the squared smooth cone
 and the 1e-4 square-meter near-light attenuation floor. Version 1 used a different
 spot interpolation and unbounded nonzero-distance attenuation; old captures retain
-that profile identity and cannot be compared as the same integral. Emission is two-sided; reflection is restricted to the geometric and
-shading upper hemispheres. Textured RGB decodes sRGB before fixed-mip filtering;
-alpha stays linear. The capture mip overrides per-material LOD/mip filtering
-and LOD clamps. Transmission is limited to the
-[smooth dielectric reference](#smooth-dielectric-reference), and participating
-media to the [homogeneous absorbing medium reference](#homogeneous-absorbing-medium-reference);
-solid glass includes [rough transmission](#rough-solid-glass). This profile omits scattering media, spectral transport, coats and
-shading-normal energy correction. Multiple-scattering energy compensation is the
-opt-in [multiple-scattering GGX profile](#multiple-scattering-ggx-profile).
+that profile identity and cannot be compared as the same integral.
+
+Apply the emission and reflection sidedness rules above. Textured RGB decodes
+sRGB before fixed-mip filtering. Alpha stays linear. The capture mip overrides
+per-material LOD selection, mip interpolation and LOD clamps. The baseline
+omits shading-normal energy correction. Energy compensation is available in
+the opt-in [multiple-scattering GGX profile](#multiple-scattering-ggx-profile).
+
+Check each extension's admission rules separately for [coated diffuse](#non-scattering-coated-diffuse-reference),
+[coated conductors](#coated-conductor-layer), [smooth dielectrics](#smooth-dielectric-reference),
+[rough solid glass](#rough-solid-glass), [absorption](#homogeneous-absorbing-medium-reference)
+and [single scattering](#homogeneous-single-scattering-medium-reference).
+See [feature boundaries](reference-renderer.md#feature-boundaries) before comparing profiles.
 
 The rough-metal white-furnace regression measures the energy missing from the
 single-scatter model. It views a white metallic-roughness plane (`metallic = 1`,
