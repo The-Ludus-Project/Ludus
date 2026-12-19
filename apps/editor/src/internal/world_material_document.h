@@ -1,7 +1,10 @@
 #pragma once
 
+#include "internal/material_isolated_preview.h"
+
 #include <ludus/content/scene_format/material.h>
 #include <ludus/foundation/base/types.h>
+#include <ludus/foundation/math/vector.hpp>
 
 #include <QDialog>
 #include <QJsonObject>
@@ -9,6 +12,7 @@
 #include <QStringList>
 
 QT_BEGIN_NAMESPACE
+class QComboBox;
 class QLabel;
 class QLineEdit;
 class QListWidget;
@@ -45,11 +49,27 @@ struct MaterialDocumentState final
     QString MaterialName;
     QString ResourceId;
     QStringList Uses;
+    QStringList AffectedInheritingSlots;
+    qsizetype InheritingUserCount = 0;
+    qsizetype OverrideUserCount = 0;
     QJsonObject Coating;
+    QJsonObject InheritedCoating;
+    QString InheritedSourceLabel;
+    foundation::math::Vector3 BaseColorLinear{0.5F, 0.5F, 0.5F};
+    foundation::float32 BaseRoughness = 0.5F;
+    foundation::float32 BaseMetallic = 0.0F;
+    IsolatedPreviewLightingSummary WorldLighting;
+    IsolatedPreviewMesh SelectedMesh;
+    foundation::float32 ExposureMultiplier = 1.0F;
+    QString ExposureLabel;
+    QString WorldProfileLabel;
     QString PreviewStatus;
     QString WorldStatus;
+    bool IsWorldOnClearCoat = false;
+    bool CanToggleWorldProfile = false;
     bool HasSlotOverride = false;
     bool CanEdit = false;
+    bool CanEditShared = false;
     bool CanUndo = false;
     bool CanRedo = false;
     bool CanSave = false;
@@ -59,7 +79,8 @@ struct MaterialDocumentState final
 [[nodiscard]] QJsonObject
 GetPresentedMaterialSlot(const QJsonObject& presentedLevel, const QString& entityId, const QString& resourceId);
 
-/// Read the applied slot and its users. Imported defaults are taken from a matching presented binding.
+/// Read the applied slot, inherited values, affected users and overrides. Imported defaults are taken from a matching
+/// presented binding.
 void DescribeMaterialDocument(const WorldDocument& world,
                               const QJsonObject& presentedLevel,
                               const RenderScene& presentedScene,
@@ -80,14 +101,18 @@ public:
                           content::scene_format::MaterialModel model);
     [[nodiscard]] bool
     IsEditing(const QString& entityId, const QString& resourceId, foundation::uint64 generation) const;
+    [[nodiscard]] const QString& GetEntityId() const noexcept;
     void SetState(const MaterialDocumentState& state);
     void ShowError(const QString& message);
     void AcceptEdits();
     [[nodiscard]] bool HasUnappliedEdits() const noexcept;
+    [[nodiscard]] const IsolatedPreviewResult& GetLastPreview() const noexcept;
 
 Q_SIGNALS:
     void CoatingRequested(const QJsonObject& values);
+    void SharedCoatingRequested(const QJsonObject& values);
     void InheritanceRequested();
+    void WorldProfileToggleRequested(bool shouldUseClearCoat);
     void UndoRequested();
     void RedoRequested();
     void SaveRequested();
@@ -96,9 +121,13 @@ protected:
     void reject() override;
 
 private:
+    [[nodiscard]] bool readInputs(QJsonObject& outValues, bool& outHasChanged);
     void applyCoating();
+    void applySharedCoating();
     void resetInputs();
     void updateActions();
+    void updateInheritedLabels();
+    void updateIsolatedPreview();
 
     QString mEntityId;
     foundation::uint64 mWorldGeneration;
@@ -106,16 +135,30 @@ private:
     MaterialDocumentState mState;
     QJsonObject mInputValues;
     QMap<QString, QLineEdit*> mInputs;
+    QMap<QString, QLabel*> mInheritedLabels;
     QLabel* mIdentity;
+    QLabel* mUsesSummary;
     QLabel* mPreviewStatus;
     QLabel* mStatus;
     QListWidget* mUses;
     QPushButton* mApply;
+    QPushButton* mApplyShared;
     QPushButton* mReset;
     QPushButton* mInherit;
     QPushButton* mUndo;
     QPushButton* mRedo;
     QPushButton* mSave;
+    QComboBox* mPreviewShape;
+    QComboBox* mPreviewLighting;
+    QComboBox* mPreviewProfile;
+    QPushButton* mWorldProfileButton;
+    QLabel* mPreviewInheritedImage;
+    QLabel* mPreviewDraftImage;
+    QLabel* mPreviewDraftCaption;
+    QLabel* mPreviewDelta;
+    QLabel* mPreviewMeta;
+    QLabel* mPreviewLimitation;
+    IsolatedPreviewResult mLastPreview;
     bool mHasInputEdits = false;
 };
 } // namespace ludus::editor

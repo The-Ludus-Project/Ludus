@@ -947,6 +947,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_list_fit.cpp
     src/internal/world_lights_panel.h
     src/world_lights_panel.cpp
+    src/internal/material_isolated_preview.h
+    src/material_isolated_preview.cpp
     src/internal/world_material_document.h
     src/world_material_document.cpp
     src/internal/world_material_creation.h
@@ -1684,6 +1686,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/wave_power_tests.cpp
         tests/world_absorbing_medium_tests.cpp
         tests/material_inspection_tests.cpp
+        tests/material_isolated_preview_tests.cpp
         tests/inspector_fields_tests.cpp
         tests/level_workspace_tests.cpp
         tests/render_authoring_tests.cpp
