@@ -23,6 +23,8 @@
 #include "internal/render_graph_live_build.h"
 #include "internal/render_graph_luminaire_coverage.h"
 #include "internal/render_graph_preview_sources.h"
+#include "internal/render_graph_shader_explorer_window.h"
+#include "internal/render_graph_shader_navigation.h"
 #include "internal/render_graph_shader_target_window.h"
 #include "internal/render_graph_shader_usages_window.h"
 #include "internal/render_graph_source.h"
@@ -109,6 +111,7 @@ class RenderGraphResourceInspector;
 class RendererWorkspace final : public QWidget,
                                 private CodeNavigationViewHost,
                                 private RenderGraphShaderUsageHost,
+                                private RenderGraphShaderExplorerHost,
                                 private RenderGraphPreviewSourceHost,
                                 private RenderGraphReferenceHost
 {
@@ -174,6 +177,49 @@ public:
     /// outHasEntryLine says which. False, opening nothing, when `file` is not a package source.
     /// GUI thread only.
     [[nodiscard]] bool OpenShaderEntry(const QString& file, const QString& function, bool& outHasEntryLine);
+    /// Open the source of stage `slot` of node `node` in `file`/`configuration` at its entry function
+    /// and prefer its program context (rendering workspace RW2). When the canvas shows that
+    /// configuration, the target keeps the canvas caller path, so nested passes stay distinct.
+    /// Records the current location for the code header's Back. False, changing nothing, with the
+    /// reason in outReason, when the slot has no registered program or source. GUI thread only.
+    [[nodiscard]] bool OpenShaderStage(const QString& file,
+                                       const QString& configuration,
+                                       const QString& node,
+                                       const QString& slot,
+                                       QString& outReason);
+    /// Show Shader Explorer results in `windowOrNull` (the Shader Explorer tool window, RW2). The
+    /// window may be destroyed first; null detaches it.
+    void SetShaderExplorerWindow(RenderGraphShaderExplorerWindow* windowOrNull);
+    /// Reveal package source `file` in the attached Shader Explorer. False when no window is
+    /// attached or the explorer lists no such source.
+    [[nodiscard]] bool ShowInShaderExplorer(const QString& file);
+    /// Pin the active shader tab and its pass (true), or release the pin (false). A pin keeps the tab,
+    /// stops canvas selection from following into it and is the code header's Back target after the
+    /// canvas leaves it. False when no package shader tab is active. GUI thread only.
+    bool SetShaderPinned(bool isPinned);
+    [[nodiscard]] bool IsShaderPinned() const;
+    /// The pinned location, valid while IsShaderPinned.
+    [[nodiscard]] LUDUS_INLINE const RenderGraphShaderLocation& GetShaderPin() const noexcept
+    {
+        return mShaderPin;
+    }
+    /// The stage the code header shows, or empty.
+    [[nodiscard]] LUDUS_INLINE const RenderGraphShaderTarget& GetShaderTarget() const noexcept
+    {
+        return mShaderTarget;
+    }
+    /// Restore the previous (or next) shader location: its canvas path, node, framing, code caret and
+    /// context. A location whose pass, node, program or file no longer exists is dropped and reported
+    /// in the code header, without moving focus. GUI thread only.
+    bool StepShaderLocation(bool isForward);
+    /// Pin the program the pinned pass compiles now, after it was rebound. False when nothing is pinned
+    /// or the pass no longer exists.
+    bool ReselectShaderPin();
+    /// The code header row, or null before SetCodeEditorArea.
+    [[nodiscard]] LUDUS_INLINE RenderGraphShaderNavigationBar* GetShaderNavigationOrNull() const noexcept
+    {
+        return mShaderNavigation.data();
+    }
     /// The Shader sources list of the Render Preview panel (code editor M7): the programs the
     /// presented preview runs, linked to their sources and nodes. Owned by the preview panel.
     [[nodiscard]] LUDUS_INLINE RenderGraphPreviewSources& GetPreviewSources() noexcept
@@ -697,6 +743,29 @@ private:
     [[nodiscard]] bool ShowPreviewNode(const RenderGraphPreviewProgram& program) override;
     void RequestPreviewBuild() override;
     [[nodiscard]] bool OpenReferencedFile(const QString& file, foundation::int32 line) override;
+    [[nodiscard]] RenderGraphShaderExplorer BuildShaderExplorer() const override;
+    [[nodiscard]] bool OpenShaderExplorerStage(const RenderGraphShaderTarget& target, QString& outReason) override;
+    [[nodiscard]] bool OpenShaderExplorerSource(const QString& file, QString& outReason) override;
+    [[nodiscard]] bool ShowShaderExplorerNode(const RenderGraphShaderTarget& target, QString& outReason) override;
+    /// Connect the canvas stage requests and selection to shader navigation; constructor only.
+    void setUpShaderNavigation();
+    /// Put the code header row at the top of the Code session header.
+    void installShaderNavigation(QWidget& inoutHeader);
+    [[nodiscard]] bool openShaderTarget(const RenderGraphShaderTarget& target, QString& outReason);
+    [[nodiscard]] RenderGraphShaderLocation captureShaderLocation() const;
+    [[nodiscard]] bool restoreShaderLocation(const RenderGraphShaderLocation& location, QString& outReason);
+    /// Follow a canvas selection into the unpinned code tab without taking focus.
+    void followShaderSelection(const QStringList& nodes);
+    /// Refresh the pin's framing, caret and context while the canvas still shows its node.
+    void refreshShaderPinLocation();
+    /// Re-resolve the pin and the header target against the draft after an edit.
+    void validateShaderNavigation();
+    void releaseShaderPin();
+    void resetShaderNavigation();
+    void refreshShaderNavigation();
+    /// Prefer `program`'s context in the open tab of `file`.
+    void preferShaderContext(const QString& file, const QString& program);
+    [[nodiscard]] CodeDocumentTab* findShaderTabOrNull(const QString& file) const;
     /// Coalesce Shader sources refreshes from preview and document signals into one per event loop turn.
     void schedulePreviewSourcesRefresh();
     void revealShaderCodeTab(CodeDocumentTab& inoutTab);
@@ -840,6 +909,23 @@ private:
     QPointer<CodeReferencesWindow> mReferencesWindow;
     QPointer<RenderGraphShaderUsagesWindow> mShaderUsagesWindow;
     QPointer<RenderGraphShaderTargetWindow> mShaderTargetWindow;
+    QPointer<RenderGraphShaderExplorerWindow> mShaderExplorerWindow;
+    /// Code header row (RW2); owned by the Code session header once installed, which can be
+    /// destroyed before this workspace.
+    QPointer<RenderGraphShaderNavigationBar> mShaderNavigation;
+    RenderGraphShaderVisits mShaderVisits;
+    /// Stage the code header shows, and the source it applies to.
+    RenderGraphShaderTarget mShaderTarget;
+    QString mShaderTargetFile;
+    /// The pinned tab and location; the tab may close first, which releases the pin.
+    QPointer<CodeDocumentTab> mShaderPinTab;
+    RenderGraphShaderLocation mShaderPin;
+    /// True while following a canvas selection: tabs open without focus or a workspace switch.
+    bool mIsFollowingShaderSelection = false;
+    /// True while a shader location is restored; its own selection changes are not followed.
+    bool mIsRestoringShaderLocation = false;
+    /// The canvas caller path as of the last completed visit (RenderGraphHistory::Changed).
+    QVector<RenderGraphHistoryLocation> mShownCanvasPath;
     RenderGraphNodeSelection mGraphCodeOrigin;
     bool mIsCodeFocused = false;
     BufferSizingDraft mPendingBufferSizing;

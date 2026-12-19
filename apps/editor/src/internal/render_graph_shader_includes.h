@@ -1,6 +1,9 @@
 #pragma once
 
+#include <ludus/foundation/base/types.h>
+
 #include <QByteArray>
+#include <QList>
 #include <QMap>
 #include <QString>
 #include <QStringList>
@@ -15,6 +18,29 @@ namespace ludus::editor
 /// render_graph_build.py resolves manifest sources and Subgraph assets. The result is a cleaned
 /// package-relative path; it is not checked for existence.
 [[nodiscard]] QString ResolveRenderGraphSourcePath(const QString& owner, const QString& path);
+
+/// Where one include directive of a package shader resolves.
+enum class RenderGraphShaderIncludeKind : foundation::uint8
+{
+    Package,     ///< A file of the package draft, editable like any package source.
+    Provided,    ///< A LUSL header the SDK supplies or the build generates; read-only, outside the package.
+    Unavailable, ///< A computed directive, or a name neither the package nor the SDK provides.
+};
+
+/// One include directive (or LUSL `extern slang` import) of a package shader, in source order.
+struct RenderGraphShaderInclude final
+{
+    QString Name; ///< The name as written; empty for a computed directive.
+    QString File; ///< The package-relative file for a Package include; empty otherwise.
+    RenderGraphShaderIncludeKind Kind = RenderGraphShaderIncludeKind::Unavailable;
+
+    [[nodiscard]] bool operator==(const RenderGraphShaderInclude& other) const = default;
+};
+
+/// Every include directive of package shader `file` in `files`, classified as
+/// GetRenderGraphShaderIncludes resolves it: includes first, then LUSL `extern slang` imports.
+[[nodiscard]] QList<RenderGraphShaderInclude> ListRenderGraphShaderIncludes(const QMap<QString, QByteArray>& files,
+                                                                            const QString& file);
 
 /// Resolve the include directives of package shader `file` into outIncludes: literal quoted
 /// includes (and LUSL `extern slang` imports), relative to file as render_graph_build.py resolves

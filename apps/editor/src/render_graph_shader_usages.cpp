@@ -11,10 +11,13 @@
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QMap>
+#include <QPair>
 #include <QRegularExpression>
 #include <QRegularExpressionMatch>
 #include <QSet>
 #include <QStringList>
+
+#include <utility>
 
 namespace ludus::editor
 {
@@ -231,6 +234,22 @@ FindGraphConfiguration(const QMap<QString, QByteArray>& files,
     return {};
 }
 
+QString DescribeMissingProgram(const QString& program, const QString& slot)
+{
+    return program.isEmpty() == true
+               ? QStringLiteral("Slot %1 names no program. In Details > Shaders, assign a program.").arg(slot)
+               : QStringLiteral("No package manifest registers program %1. Register it in the manifest, or assign "
+                                "a registered program in Details > Shaders.")
+                     .arg(program);
+}
+
+QString DescribeMissingSource(const RenderGraphShaderUse& use)
+{
+    return QStringLiteral("%1 in %2 names source %3, which is not in the package. Restore the file or correct the "
+                          "manifest's source path.")
+        .arg(use.Program, use.Manifest, use.Source);
+}
+
 class UsageCollector final
 {
 public:
@@ -396,12 +415,17 @@ public:
 
     void Run()
     {
-        collectConfiguration(mPrograms.RootFile, mPrograms.Configuration, {}, 0);
+        collectConfiguration(mPrograms.RootFile, mPrograms.Configuration, {}, {}, 0);
     }
 
 private:
-    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): graph file, configuration, then the instance path
-    void collectConfiguration(const QString& file, const QString& configuration, const QString& instance, int32 depth)
+    void collectConfiguration(
+        // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): graph file, configuration, then the instance path
+        const QString& file,
+        const QString& configuration,
+        const QString& instance,
+        const QStringList& callers,
+        int32 depth)
     {
         const QString key = file + QLatin1Char('#') + configuration;
         if (mVisiting.contains(key) == true || depth >= MAX_PREVIEW_SUBGRAPH_DEPTH)
@@ -436,6 +460,7 @@ private:
             const QString kind = node.value(QStringLiteral("kind")).toString();
             RenderGraphPreviewProgram base;
             base.Instance = instance.isEmpty() == true ? identity : instance + QStringLiteral(" / ") + identity;
+            base.Callers = callers;
             base.Use.Graph = file;
             base.Use.Configuration = configuration;
             base.Use.Node = identity;
@@ -444,6 +469,7 @@ private:
                 collectConfiguration(node.value(QStringLiteral("asset")).toString(),
                                      node.value(QStringLiteral("configuration")).toString(),
                                      base.Instance,
+                                     callers + QStringList{key + QLatin1Char('/') + identity},
                                      depth + 1);
             }
             else if (IsPipelineNode(kind) == true)
@@ -482,6 +508,13 @@ private:
         {
             // The engine's own technique: it runs, but has no package source.
             ++mPrograms.EngineProgramCount;
+            RenderGraphPreviewProgram engine = base;
+            engine.Use.Kind = RenderGraphShaderUseKind::RasterTechnique;
+            engine.Use.Variant = techniqueIdentity;
+            engine.Problem = QStringLiteral("Runs the engine's own %1 technique, which has no package source. "
+                                            "Register the technique in the package manifest to edit it.")
+                                 .arg(techniqueIdentity);
+            mPrograms.UnavailablePrograms.append(engine);
             return;
         }
         const QJsonObject technique = mCatalog.Techniques.value(techniqueIdentity);
@@ -509,9 +542,17 @@ private:
             {
                 ++mPrograms.EngineProgramCount;
             }
+            inoutProgram.Use.Program = program;
+            inoutProgram.Use.Stage = stage;
+            inoutProgram.Problem = DescribeMissingProgram(program, inoutProgram.Use.Slot);
+            mPrograms.UnavailablePrograms.append(inoutProgram);
             return;
         }
         FillProgram(mCatalog, program, stage, inoutProgram.Use);
+        if (mFiles.contains(inoutProgram.Use.Source) == false)
+        {
+            inoutProgram.Problem = DescribeMissingSource(inoutProgram.Use);
+        }
         mPrograms.Programs.append(inoutProgram);
     }
 
@@ -665,6 +706,114 @@ QString DescribeRenderGraphPreviewProgram(const RenderGraphPreviewProgram& progr
              use.Stage.isEmpty() == true ? QStringLiteral("no stage") : use.Stage,
              use.Function.isEmpty() == true ? QStringLiteral("no entry function") : use.Function,
              use.Source);
+}
+
+QString GetRenderGraphStageLabel(const QString& stage)
+{
+    static const QList<QPair<QString, QString>> LABELS{
+        {QStringLiteral("ray_generation"), QStringLiteral("Generate")},
+        {QStringLiteral("miss"), QStringLiteral("Miss")},
+        {QStringLiteral("closest_hit"), QStringLiteral("Closest")},
+        {QStringLiteral("any_hit"), QStringLiteral("Any Hit")},
+        {QStringLiteral("intersection"), QStringLiteral("Intersection")},
+        {QStringLiteral("callable"), QStringLiteral("Callable")},
+        {QStringLiteral("vertex"), QStringLiteral("Vertex")},
+        {QStringLiteral("fragment"), QStringLiteral("Fragment")},
+        {QStringLiteral("compute"), QStringLiteral("Compute")},
+    };
+    for (const QPair<QString, QString>& label : LABELS)
+    {
+        if (label.first == stage)
+        {
+            return label.second;
+        }
+    }
+    return stage;
+}
+
+QList<RenderGraphNodeStage> ListRenderGraphNodeStages(const RenderGraphDocument& document,
+                                                      const QString& file,
+                                                      const QString& configuration,
+                                                      const QString& node)
+{
+    const QMap<QString, QByteArray> files = GetDraftFiles(document);
+    bool isGraphReadable = false;
+    const QJsonObject record = FindGraphConfiguration(files, file, configuration, isGraphReadable);
+    QJsonObject authored;
+    for (const QJsonValueConstRef value : record.value(QStringLiteral("nodes")).toArray())
+    {
+        if (value.toObject().value(QStringLiteral("id")).toString() == node)
+        {
+            authored = value.toObject();
+            break;
+        }
+    }
+    QString message;
+    const ProgramCatalog catalog = ReadProgramCatalog(files, message);
+    QList<RenderGraphNodeStage> stages;
+    const auto append = [&catalog, &files, &stages](RenderGraphNodeStage& inoutStage) {
+        if (inoutStage.Program.isEmpty() == true || catalog.Programs.contains(inoutStage.Program) == false)
+        {
+            inoutStage.Problem = DescribeMissingProgram(inoutStage.Program, inoutStage.Slot);
+        }
+        else
+        {
+            RenderGraphShaderUse use;
+            FillProgram(catalog, inoutStage.Program, inoutStage.Stage, use);
+            inoutStage.Stage = use.Stage;
+            inoutStage.Manifest = use.Manifest;
+            inoutStage.Function = use.Function;
+            inoutStage.Source = use.Source;
+            if (files.contains(use.Source) == false)
+            {
+                inoutStage.Problem = DescribeMissingSource(use);
+            }
+        }
+        const QString label = GetRenderGraphStageLabel(inoutStage.Stage);
+        int32 repeat = 1;
+        for (const RenderGraphNodeStage& previous : std::as_const(stages))
+        {
+            repeat += previous.Stage == inoutStage.Stage ? 1 : 0;
+        }
+        inoutStage.Label = repeat == 1 ? label : QStringLiteral("%1 %2").arg(label).arg(repeat);
+        stages.append(inoutStage);
+    };
+    const QString kind = authored.value(QStringLiteral("kind")).toString();
+    if (IsPipelineNode(kind) == true)
+    {
+        for (const QJsonValueConstRef shaderValue : authored.value(QStringLiteral("shaders")).toArray())
+        {
+            const ShaderSlot slot = ReadShaderSlot(authored, shaderValue.toObject());
+            RenderGraphNodeStage stage;
+            stage.Slot = slot.Identity;
+            stage.Stage = slot.Stage;
+            stage.Program = slot.Effective;
+            if (slot.Option.isEmpty() == false)
+            {
+                stage.Variant = slot.Option + QStringLiteral(" = ") + slot.Effective;
+            }
+            append(stage);
+        }
+    }
+    else if (kind == QStringLiteral("Raster"))
+    {
+        const QString technique = GetRasterTechnique(authored);
+        const QJsonObject techniqueRecord = catalog.Techniques.value(technique);
+        for (const QString& techniqueStage : GetTechniqueStages())
+        {
+            const QString program = techniqueRecord.value(techniqueStage).toString();
+            if (program.isEmpty() == false)
+            {
+                RenderGraphNodeStage stage;
+                stage.Slot = techniqueStage;
+                stage.Stage = techniqueStage;
+                stage.Program = program;
+                stage.Variant = technique;
+                append(stage);
+            }
+        }
+    }
+    return stages;
 }
 
 QList<RenderGraphProgramEntry> ListRenderGraphPrograms(const RenderGraphDocument& document, QString& outMessage)

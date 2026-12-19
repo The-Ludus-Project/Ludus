@@ -381,6 +381,46 @@ goes back to the shader and the caret where Used By ran. Before it opens a row,
 the window checks that the same node, slot, option and program still compile
 the shader. If one was renamed or removed after the search, the row does not
 open anything else; the window says so and offers **Find Again**.
+Following a row also records the shader and caret you left, so **Back** in the
+row above the shader returns there too (see
+[Follow, pin and return to a shader stage](render-graph-authoring.md#follow-pin-and-return-to-a-shader-stage)).
+
+### Shader Explorer
+
+**Shader Explorer** lists every shader stage of the open render graph and every
+source it compiles, so you can reach a shader without the canvas. Open it from
+**View → Shader Explorer**, or choose **Shader Explorer** above a package
+shader (**Shader tools** in the Rendering Workspace) to reveal that source.
+
+- **Passes** groups stages by the root graph's configuration, then by pass
+  instance (for example `transport / trace`), then by stage. Each stage row
+  shows the stage, source and entry function, and its full program ID. The
+  configuration the World builds is marked.
+- **Sources** lists each package shader with the programs that register it,
+  the files that include it and the headers it includes.
+- The **Marks** column flags rows that need attention. *Inactive*: the World
+  does not build this configuration, or the pass is disabled or does not reach
+  an output. *Generated*: the render-graph build provides the header for each
+  program, so it has no package file. *Shared*: several programs or files use
+  the source. *Unavailable*: the program is not registered, its source is
+  missing, or an include cannot be found. Hover a row to see the reason and the
+  program's manifest.
+
+Type in the filter to find a pass, stage, entry function, program or include.
+**Open** (or Return, or a double-click) opens a stage's source at its entry
+function in that program's [shader context](#shader-context), and records the
+location for the code row's
+[Back](render-graph-authoring.md#follow-pin-and-return-to-a-shader-stage).
+**Show Node** selects the stage's node on the canvas through its pass path.
+**Copy Program ID** copies the full program ID. Program IDs belong to the
+package manifest; graph node IDs do not scope them.
+
+The window rebuilds after each draft edit while it is visible. A row checks the
+draft again before it opens: if its pass, node or program changed, the window
+says why and asks you to **Refresh** instead of opening something else.
+
+Opening a build diagnostic that names a program also selects that program's
+shader context in the source it opens.
 
 ### Shader sources of the preview
 

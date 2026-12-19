@@ -5,6 +5,7 @@
 #include <QByteArray>
 #include <QList>
 #include <QString>
+#include <QStringList>
 
 namespace ludus::editor
 {
@@ -96,6 +97,13 @@ struct RenderGraphPreviewProgram final
     /// The graph instance: node IDs from the previewed configuration through each Subgraph node to
     /// Use.Node, joined by " / " (`lighting / shade`).
     QString Instance;
+    /// The Subgraph nodes that import Use.Configuration, outermost first, each as
+    /// `file#configuration/node`. Empty for a node of the previewed configuration itself. Two
+    /// instances of one library node differ here even though their Use is the same.
+    QStringList Callers;
+    /// Why the slot has no package source to open (an unregistered program, the engine's own Raster
+    /// technique or a source missing from the package); empty for a listed program.
+    QString Problem;
     /// The owning node and program. Use.Graph and Use.Configuration name the file and configuration
     /// that author the node, a Subgraph library for a nested node. Kind is PipelineShader for an
     /// authored program, PipelineOption when an option selects another (Variant names it), or
@@ -119,6 +127,9 @@ struct RenderGraphPreviewPrograms final
     /// Slots and Raster stages whose program no package manifest registers, such as the engine's
     /// default Raster techniques: they run, but have no package source to open.
     foundation::int32 EngineProgramCount = 0;
+    /// The slots and Raster nodes EngineProgramCount counts, in the same walk order, with Problem
+    /// naming why each has no package source. Use.Program is empty for an engine technique.
+    QList<RenderGraphPreviewProgram> UnavailablePrograms;
     /// Why the list may be incomplete (unreadable graphs or manifests, a missing configuration, a
     /// Subgraph cycle), or empty.
     QString Message;
@@ -144,6 +155,37 @@ struct RenderGraphPreviewPrograms final
 /// A one-line description of `program` for lists and the accessibility name, such as
 /// `variant · slot color · variant Look = ShadeB · ShadeB (fragment, MainB) · shared.slang`.
 [[nodiscard]] QString DescribeRenderGraphPreviewProgram(const RenderGraphPreviewProgram& program);
+
+/// The short name authors see for a shader stage: `Generate` for `ray_generation`, `Closest` for
+/// `closest_hit`, `Fragment` for `fragment`. Unknown stages keep their identifier.
+[[nodiscard]] QString GetRenderGraphStageLabel(const QString& stage);
+
+/// One shader stage of a graph node as the canvas offers it (rendering workspace RW2): the program a
+/// pipeline slot or Raster technique stage compiles today, with the option override applied.
+/// Values are copied from the draft package.
+struct RenderGraphNodeStage final
+{
+    QString Slot;     ///< The pipeline shader slot ID, or the Raster technique stage.
+    QString Stage;    ///< The slot's stage, such as `ray_generation`.
+    QString Label;    ///< GetRenderGraphStageLabel of Stage, made unique on the node (`Fragment 2`).
+    QString Variant;  ///< `option = program` when an option selects the program; else empty.
+    QString Program;  ///< Package-wide program ID; empty when the slot names none.
+    QString Manifest; ///< Package-relative manifest that registers Program; empty when none does.
+    QString Function; ///< The program's entry function.
+    QString Source;   ///< The program's package-relative source.
+    /// Why the stage cannot open a package source, with the repair; empty when it can.
+    QString Problem;
+
+    [[nodiscard]] bool operator==(const RenderGraphNodeStage& other) const = default;
+};
+
+/// The stages of node `node` in configuration `configuration` of graph `file`, in authored slot
+/// order (vertex before fragment for Raster). Empty for nodes without shaders, an unknown node or
+/// an unreadable graph. Reads only the draft; GUI thread, like the document.
+[[nodiscard]] QList<RenderGraphNodeStage> ListRenderGraphNodeStages(const RenderGraphDocument& document,
+                                                                    const QString& file,
+                                                                    const QString& configuration,
+                                                                    const QString& node);
 
 /// One shader program a package manifest registers, as the build and Used By read it.
 struct RenderGraphProgramEntry final

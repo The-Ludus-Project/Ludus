@@ -80,6 +80,8 @@ constexpr int32 PREPARATION_TIMEOUT_MILLISECONDS = 15000;
 constexpr int32 TARGET_CODE_TIMEOUT_MILLISECONDS = 60000;
 /// The context chooser's item role holding the status bar's shorter label.
 constexpr int32 SHORT_LABEL_ROLE = Qt::UserRole + 1;
+/// The authored program IDs a context item lists, for PreferContext.
+constexpr int32 PROGRAMS_ROLE = Qt::UserRole + 2;
 #if !defined(Q_OS_WASM)
 constexpr isize MAX_DRAFT_INPUT_BYTES = LUDUS_EDITOR_SHADER_CONTEXT_INPUT_BYTES;
 constexpr isize JSON_CONTAINER_EDGE_BYTES = 2;
@@ -209,6 +211,7 @@ void RenderGraphShaderAssistance::SelectContext(const QString& identity)
         mAssistance.ClearContext();
         cancelTarget();
         mSelectedContext = identity;
+        mPreferredContext.clear();
         const QSignalBlocker blocker(mContexts);
         const int32 index = mContexts->findData(identity);
         if (index >= 0)
@@ -341,6 +344,7 @@ void RenderGraphShaderAssistance::Update(const QString& project,
         mResourceApiRevision = 0;
         mRequestedResourceRevision = 0;
         mSelectedContext.clear();
+        mPreferredContext.clear();
         mContexts->clear();
         mProject = project;
         mEpoch = epoch;
@@ -666,11 +670,78 @@ void RenderGraphShaderAssistance::accept(const RenderGraphJobResult& result)
                   QStringLiteral(" Repair the graph/shader inputs or tool selection, then Retry assistance."));
         return;
     }
+    const QString preferred = findPreferredContext(result.Payload);
+    mPreferredContext.clear();
+    if (preferred.isEmpty() == false && preferred != result.Payload.value(QStringLiteral("context")).toString())
+    {
+        // The stage the user navigated to compiles in another listed context: list them, then
+        // prepare that one instead of publishing assistance for the default.
+        setContexts(result.Payload);
+        SelectContext(preferred);
+        return;
+    }
     mResult = result.Payload;
     mResourceApiRevision = result.Request.Revision;
     Q_EMIT ResourceApiChanged();
     setContexts(mResult);
     publish();
+}
+
+void RenderGraphShaderAssistance::PreferContext(const QString& identity)
+{
+    mPreferredContext = mFile.isEmpty() == true ? QString() : identity;
+    if (mPreferredContext.isEmpty() == true || mContexts->count() == 0)
+    {
+        return;
+    }
+    QJsonArray contexts;
+    for (int32 index = 0; index < mContexts->count(); ++index)
+    {
+        QJsonArray programs;
+        for (const QString& program : mContexts->itemData(index, PROGRAMS_ROLE).toStringList())
+        {
+            programs.append(program);
+        }
+        contexts.append(QJsonObject{
+            {QStringLiteral("id"), mContexts->itemData(index).toString()},
+            {QStringLiteral("programs"), programs},
+        });
+    }
+    const QString preferred = findPreferredContext(QJsonObject{{QStringLiteral("contexts"), contexts}});
+    mPreferredContext.clear();
+    if (preferred.isEmpty() == false && preferred != mSelectedContext)
+    {
+        SelectContext(preferred);
+    }
+}
+
+QString RenderGraphShaderAssistance::findPreferredContext(const QJsonObject& payload) const
+{
+    if (mPreferredContext.isEmpty() == true)
+    {
+        return {};
+    }
+    const QJsonArray contexts = payload.value(QStringLiteral("contexts")).toArray();
+    for (const QJsonValueConstRef value : contexts)
+    {
+        const QString identity = value.toObject().value(QStringLiteral("id")).toString();
+        if (identity == mPreferredContext)
+        {
+            return identity;
+        }
+    }
+    for (const QJsonValueConstRef value : contexts)
+    {
+        const QJsonObject context = value.toObject();
+        for (const QJsonValueConstRef program : context.value(QStringLiteral("programs")).toArray())
+        {
+            if (program.toString() == mPreferredContext)
+            {
+                return context.value(QStringLiteral("id")).toString();
+            }
+        }
+    }
+    return {};
 }
 
 void RenderGraphShaderAssistance::setContexts(const QJsonObject& payload)
@@ -700,6 +771,7 @@ void RenderGraphShaderAssistance::setContexts(const QJsonObject& payload)
         mContexts->setItemData(mContexts->count() - 1,
                                (authored.isEmpty() == true ? identity : authored) + QStringLiteral(" · ") + stage,
                                SHORT_LABEL_ROLE);
+        mContexts->setItemData(mContexts->count() - 1, programs, PROGRAMS_ROLE);
         if (identity == mSelectedContext)
         {
             mContexts->setCurrentIndex(mContexts->count() - 1);

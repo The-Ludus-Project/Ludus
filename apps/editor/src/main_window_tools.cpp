@@ -608,6 +608,7 @@ void MainWindow::collapseResolvedGraphErrors()
                               mReferencesDockOrNull,
                               mShaderUsagesDockOrNull,
                               mShaderTargetDockOrNull,
+                              mShaderExplorerDockOrNull,
                               OutputDock_,
                               TimingDock_,
                               mProfilingDock})
