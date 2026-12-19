@@ -123,7 +123,9 @@ private:
     /// Test builds' environment validation probe target (SetAtmosphereEnvironmentProbeForTesting), created on first
     /// use.
     rhi::TextureHandle mEnvironmentProbe{};
-    bool mHasEnvironmentProbe = false;
+    /// Only test builds read it, but every build declares it: LUDUS_RENDERER_TEST_READBACK is defined per source
+    /// file, so a conditional member would give translation units different layouts of this class.
+    [[maybe_unused]] bool mHasEnvironmentProbe = false;
     foundation::StaticArray<SkinStageResources, static_cast<foundation::usize>(SkinStage::Count)> mSkinStages{};
     rhi::RasterShaderHandle mSkinVertex{};
     /// Uniform SkinDiffusionKernel words, shared by every view.
@@ -292,7 +294,8 @@ private:
     rhi::RasterPipelineHandle mEnvironmentProbePipeline{};
     bool mHasEnvironmentKey = false;
     bool mHasEnvironmentBindings = false;
-    bool mHasEnvironmentProbeBindings = false;
+    /// Only test builds read it; declared in every build for the same reason as mHasEnvironmentProbe.
+    [[maybe_unused]] bool mHasEnvironmentProbeBindings = false;
     /// Bindings of the skin resolve variant, blur and composite, and the selected resolve variant.
     rhi::BindingSetHandle mSkinLightingBindings{};
     rhi::BindingSetHandle mSkinBlurBindings{};
