@@ -608,6 +608,7 @@ struct RayMetalSceneBinding final
     usize Scene = 0;
     uint32 Binding = 0;
 };
+void SetRayMetalLabel(internal::RasterKind kind, usize slot, NSString* labelOrNull) noexcept;
 void BindRayMetalScene(id<MTLComputeCommandEncoder> encoder, const RayMetalSceneBinding& description) noexcept;
 RasterStatus ComputeEncode(const internal::ComputePacket& packet) noexcept
 {
@@ -1135,6 +1136,10 @@ void RasterSetDebugName(internal::RasterKind kind, usize slot, const internal::R
         {
             GetRasterMetal().Textures[slot].label = labelOrNull;
             GetRasterMetal().Depths[slot].label = depthLabelOrNull;
+        }
+        else if (kind == internal::RasterKind::RayGeometry || kind == internal::RasterKind::RayScene)
+        {
+            SetRayMetalLabel(kind, slot, labelOrNull);
         }
     }
 }

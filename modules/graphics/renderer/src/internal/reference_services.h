@@ -1140,6 +1140,8 @@ Status Renderer::State::PrepareReferenceMesh(const MeshDescription& input,
         {
             return data->NativeStatus;
         }
+        constexpr char GEOMETRY_NAME[] = "Reference/Geometry";
+        static_cast<void>(rhi::SetDebugName(Device, data->Geometry, {GEOMETRY_NAME, sizeof(GEOMETRY_NAME) - 1}));
     }
     output = core::Move(data);
     return Status::Ready;
@@ -2082,6 +2084,8 @@ Status Renderer::State::BuildReferenceJob(usize snapshotSlot,
         {
             return status;
         }
+        constexpr char SCENE_NAME[] = "Reference/Scene";
+        static_cast<void>(rhi::SetDebugName(Device, job->Scene.Native, {SCENE_NAME, sizeof(SCENE_NAME) - 1}));
         job->Stage = status == Status::Pending ? ReferenceStage::Setup : ReferenceStage::Primary;
     }
     const auto result = job->Stage == ReferenceStage::Setup ? Status::Pending : Status::Ready;

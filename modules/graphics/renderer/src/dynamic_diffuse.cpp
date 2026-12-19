@@ -3,6 +3,7 @@
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/graphics/rhi/device.h>
+#include <ludus/graphics/rhi/gpu_scope.h>
 
 #include "../shaders/probe_volume_layout.h"
 #if defined(LUDUS_RENDERER_SCREEN_SPACE_GI)
@@ -268,6 +269,8 @@ Status DynamicDiffuse::Prepare([[maybe_unused]] rhi::DeviceHandle device,
     mInputBytes = data.Words.GetSize() * sizeof(math::Vector4);
     if (IsAccepted(status) == true)
     {
+        constexpr char GEOMETRY_NAME[] = "DynamicDiffuse/Geometry";
+        static_cast<void>(rhi::SetDebugName(device, mGeometry, {GEOMETRY_NAME, sizeof(GEOMETRY_NAME) - 1}));
         status = rhi::CreateBuffer(device,
                                    {rhi::BufferRole::Storage, mInputBytes},
                                    {reinterpret_cast<const uint8*>(data.Words.GetData()), mInputBytes},
@@ -320,6 +323,8 @@ Status DynamicDiffuse::Poll() noexcept
         {
             return created;
         }
+        constexpr char SCENE_NAME[] = "DynamicDiffuse/Scene";
+        static_cast<void>(rhi::SetDebugName(mDevice, mScene, {SCENE_NAME, sizeof(SCENE_NAME) - 1}));
         mHasScene = true;
     }
     if (mHasPipeline == false)

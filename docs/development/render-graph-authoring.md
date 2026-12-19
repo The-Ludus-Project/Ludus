@@ -542,6 +542,89 @@ with their Ready scene/resource generation; pending or failed preparation retain
 the last drawable view. RHI tracks attachment-to-sampling dependencies and leases
 through submission completion. No CPU image copy or GPU readback runs in the pass.
 
+### Present a fixed pixel grid on macOS
+
+For a low-resolution raster project, keep the camera projection and the dither
+pattern on the authored grid. The [Metal SDK fixture](../../tests/sdk_consumer/raster_baseline/pixel_grid.py)
+builds two versions of the same `Default` graph. Each renders five opaque cubes
+through the saved World camera to a single-sample **320 × 240** RGBA8Unorm
+target with matching Depth32Float depth. The offscreen camera targets
+`Main/color`. Use the `Main/output` Export in both hosts.
+
+1. Leave **Four levels and ordered dither** (`EnablePixelPalette`) off to
+   preserve the authored RGB bytes. Enable it and rebuild to run the
+   [project fragment shader](../../tests/sdk_consumer/raster_baseline/pixel_grid.slang)
+   in the color pass. Each channel rounds to adjacent codes among 0, 85, 170
+   and 255. The upper code wins when the fractional interval reaches the
+   threshold. From the top left, the repeating 2 × 2 thresholds are
+   `[1, 5] / 8` above `[7, 3] / 8`. Black clear pixels stay black.
+2. In the app, resolve `ScreenFit::IntegerFit` for the **backing pixel** extent
+   from `GetNativeWindowInfo()`. Rebuild the presentation after resizing. Pass
+   the exported texture, mapping and `PresentationTransfer::Srgb` to
+   `PrepareSdrPresentation` and call `DrawPresentation` inside the acquired
+   frame. The nearest sampler replicates the stored display codes. Keep the
+   graph and export alive through submission.
+3. On Retina, a resize from 320 × 240 to 640 × 480 points at backing scale 2
+   changes the drawable from 640 × 480 to 1280 × 960. Applying the scale again
+   would double both dimensions. Below 1×, `FractionalFallback` selects a
+   centered aspect fit. Nearest minification skips texels and can lose dither
+   phases.
+
+| Drawable pixels | Content pixels | Left and top margins | Sampling |
+| --- | --- | --- | --- |
+| 640 × 480 | 640 × 480 | 0, 0 | 2 × 2 blocks |
+| 1280 × 960 | 1280 × 960 | 0, 0 | 4 × 4 blocks |
+| 854 × 602 | 640 × 480 | 107, 61 | 2 × 2 blocks |
+| 256 × 200 | 256 × 192 | 0, 4 | 0.8× fractional fit |
+
+**Scope.** The static raster profile has no general sampled input for a second
+full-screen color pass. This fixture applies the effect to the final opaque
+fragment before storage. Subsequent overlays would need their own policy.
+World preview uses the fixed export and fits it to the widget. The Qt display
+path has its own filtering, so inspect the export at native size to judge
+phase. The app owns integer presentation. The built-in bilinear upscale
+would interpolate the palette.
+
+#### Run the pixel comparison
+
+Use a logged-in Mac with Metal, the [development tools](../wiki/contribute/index.md),
+Qt 6 including Quick and `macdeployqt`, Pillow, a development SDK with bundled
+dependencies and the preview-enabled `ludus_editor_tests` executable. Supply
+the Qt base prefix and choose a fresh output directory.
+
+```bash
+python3 tests/sdk_consumer/raster_baseline/pixel_grid.py \
+  --editor out/build/macos-clang-development/apps/editor/ludus_editor_tests \
+  --sdk out/install/macos-clang-development --qt "$(brew --prefix qtbase)" \
+  --output out/pixel-grid
+```
+
+The driver stages a standalone consumer, cooks both graphs with the installed
+SDK, bundles and signs the app locally, then moves it before launch. It compares
+the World viewport raster capture at an 854 × 602 requested size and the SDK
+export against independently projected RGB patches. Each mode repeats the
+stationary pose and pans the orthographic camera by 0.025 m and 0.05 m from
+the start. Edges move one and two source pixels left. The threshold at a given
+screen pixel stays fixed even as a material moves through it.
+
+The Metal drawable is framebuffer-only. The app checks the acquired size and
+draws the same export and mapping to a readable RGBA8 attachment in the same
+frame. Every RGB byte of that attachment, including magenta margins, must
+match nearest replication or the fractional reference. This covers GPU
+composition through submission. It does not measure panel scanout or the
+window compositor. Inspect the per-case PNGs, logs and `results.json` under
+the output directory. A pixel mismatch writes a difference image.
+
+On 19 December 2026, World preview and the relocated Metal app passed
+all 48 RGB comparisons on an Apple M5 at backing scale 2. Both hosts
+used engine revision `eb224cba8`. The checks covered eight World exports,
+eight SDK exports and 32 GPU presentations.
+The west patch at (80, 160) was (40, 64, 180) throughout the bypass tile.
+With the palette enabled the top row was (85, 85, 170), (0, 85, 170) and
+the bottom row was (0, 0, 170), (85, 85, 170). In each mode the repeat
+changed zero pixels. The two pans changed 576 and 1,152 pixels respectively
+against the stationary export.
+
 ## Output and render resolution
 
 Configure rendering resolution in the **project's saved render graph**. Select an

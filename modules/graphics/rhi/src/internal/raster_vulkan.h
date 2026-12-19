@@ -20,6 +20,7 @@
 namespace ludus::graphics::rhi::backend
 {
 VkAccelerationStructureKHR GetRayVulkanScene(usize slot) noexcept;
+void SetRayVulkanName(internal::RasterKind kind, usize slot, const char* name) noexcept;
 namespace
 {
 struct RasterVulkanBuffer final
@@ -2229,6 +2230,10 @@ void RasterSetDebugName(internal::RasterKind kind, usize slot, const internal::R
         const RasterVulkanTexture& texture = GetRasterVulkan().Textures[slot];
         SetVulkanObjectName(VK_OBJECT_TYPE_IMAGE, reinterpret_cast<uint64>(texture.Object), names.Name);
         SetVulkanObjectName(VK_OBJECT_TYPE_IMAGE, reinterpret_cast<uint64>(texture.Depth), names.DepthName);
+    }
+    else if (kind == internal::RasterKind::RayGeometry || kind == internal::RasterKind::RayScene)
+    {
+        SetRayVulkanName(kind, slot, names.Name);
     }
 }
 void RasterDestroy(internal::RasterKind kind, usize slot) noexcept

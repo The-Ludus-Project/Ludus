@@ -1790,6 +1790,12 @@ bool RenderPreview::BeginFirstPerson(const gameplay::camera::CameraSample& spawn
         case StartStatus::InvalidDimensions:
             outError = QStringLiteral("Set valid standing and crouched player dimensions before exploring.");
             return false;
+        case StartStatus::InvalidJumpSettings:
+            outError = QStringLiteral("Set a jump takeoff speed from 0 to %1 m/s and a ledge grace from 0 to %2 s "
+                                      "before exploring.")
+                           .arg(gameplay::traversal::WalkingJumpSettings::MAX_TAKEOFF_SPEED_METRES_PER_SECOND)
+                           .arg(gameplay::traversal::WalkingJumpSettings::MAX_LEDGE_GRACE_SECONDS);
+            return false;
         case StartStatus::Ready:
             break;
     }

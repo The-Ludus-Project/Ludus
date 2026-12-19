@@ -904,6 +904,9 @@ Status PollGpuJob(rhi::DeviceHandle device, GpuPreviewState& inoutState, GpuPrev
                 {
                     return inoutJob.Setup = sceneStatus;
                 }
+                constexpr char SCENE_NAME[] = "GpuPreview/Scene";
+                static_cast<void>(
+                    rhi::SetDebugName(device, inoutJob.NativeScene, {SCENE_NAME, sizeof(SCENE_NAME) - 1}));
                 inoutJob.IsNativeSceneCreated = true;
                 rhi::RayAllocation allocation;
                 const Status allocationStatus = rhi::GetRayAllocation(device, inoutJob.NativeScene, allocation);

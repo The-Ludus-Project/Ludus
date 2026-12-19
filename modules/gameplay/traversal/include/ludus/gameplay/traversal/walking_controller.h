@@ -57,6 +57,28 @@ struct WalkingDimensions final
     };
 };
 
+/// Jump tuning a game chooses for one character, in SI units. The defaults reproduce the built-in grounded jump.
+/// The controller simulates at 120 fixed ticks per second; the game keeps input mapping, animation and audio.
+struct WalkingJumpSettings final
+{
+    /// Constant downward acceleration of an airborne body, in metres per second squared.
+    static constexpr foundation::float64 GRAVITY_METRES_PER_SECOND_SQUARED = 9.81;
+    /// Default upward takeoff speed in metres per second. It rises about 1.0 m above level ground.
+    static constexpr foundation::float64 DEFAULT_TAKEOFF_SPEED_METRES_PER_SECOND = 4.5;
+    /// Largest accepted takeoff speed in metres per second.
+    static constexpr foundation::float64 MAX_TAKEOFF_SPEED_METRES_PER_SECOND = 20;
+    /// Largest accepted ledge grace interval in seconds.
+    static constexpr foundation::float64 MAX_LEDGE_GRACE_SECONDS = 0.5;
+
+    /// Vertical speed set at takeoff, in metres per second, in [0, MAX_TAKEOFF_SPEED_METRES_PER_SECOND].
+    /// The rise above the takeoff point is close to speed squared over twice the gravity. Zero disables jumping.
+    foundation::float64 TakeoffSpeedMetresPerSecond = DEFAULT_TAKEOFF_SPEED_METRES_PER_SECOND;
+    /// How long after the body last ended a tick on walkable support a press can still take off, in seconds, in
+    /// [0, MAX_LEDGE_GRACE_SECONDS]. It is rounded down to whole fixed ticks. A jump spends the grace until the body
+    /// lands again, so the grace never allows a second jump in the air. Zero requires current support.
+    foundation::float64 LedgeGraceSeconds = 0;
+};
+
 /// The accepted body shape.
 enum class WalkingStance : foundation::uint8
 {
@@ -103,6 +125,14 @@ enum class AssistedStepResult : foundation::uint8
     LandingObstructed, ///< The landing box is blocked or lacks walkable support at the authored height.
 };
 
+/// Outcome of resolving a jump press at a fixed tick.
+enum class JumpResult : foundation::uint8
+{
+    None,        ///< No jump press resolved in this call.
+    TookOff,     ///< The press started a jump from support or within the ledge grace interval.
+    Unavailable, ///< The body had no support or remaining grace, or jumping is disabled. The press is discarded.
+};
+
 /// Sampled movement and action input for the next fixed tick.
 struct WalkingInput final
 {
@@ -112,10 +142,12 @@ struct WalkingInput final
     AssistedStepContext AssistedStep{};
     /// A change to a non-None value queues a stance request.
     StanceRequest Stance = StanceRequest::None;
-    /// Whether a jump was pressed since the previous sample.
+    /// Whether a jump was pressed since the previous sample. The caller detects the press.
     bool ShouldJump = false;
     /// Whether assisted step is held. A rising edge queues the current target.
     bool IsAssistedStepHeld = false;
+    /// Whether jump is held. A rising edge queues one press; holding it never repeats the jump after landing.
+    bool IsJumpHeld = false;
 };
 
 /// The accepted pose and one-shot results produced by an Advance call.
@@ -131,10 +163,15 @@ struct WalkingUpdate final
     StanceResult StanceChange = StanceResult::None;
     /// Outcome of the assisted step request, if one was resolved.
     AssistedStepResult AssistedStep = AssistedStepResult::None;
+    /// Outcome of the jump press, if one was resolved. A game can start takeoff animation or audio on TookOff.
+    JumpResult Jump = JumpResult::None;
+    /// Whether the accepted pose ended its most recent fixed tick on walkable support.
+    bool IsGrounded = false;
 };
 
-/// Collision and fixed-step locomotion for one first-person player. Owns cooked static meshes.
-/// Call from one simulation thread. The caller owns look orientation, input capture and game consequences.
+/// Collision and fixed-step locomotion for one first- or third-person player. Owns cooked static meshes.
+/// Call from one simulation thread. The caller owns look orientation, cameras, input capture, tuning values and game
+/// consequences. A third-person game places its character at FeetWorld and frames it with its own camera.
 class WalkingController final
 {
 public:
@@ -151,7 +188,8 @@ public:
         SpawnObstructed, ///< The eye is nonfinite or the standing box overlaps geometry.
         /// The spawn's collision box centre lies beyond physics::collision::MAX_COORDINATE_METERS.
         SpawnOutOfRange,
-        InvalidDimensions, ///< Dimensions are nonfinite, outside the collision limits, or violate stance constraints.
+        InvalidDimensions,   ///< Dimensions are nonfinite, outside the collision limits, or violate stance constraints.
+        InvalidJumpSettings, ///< Jump settings are nonfinite or outside their documented ranges.
     };
 
     /// Compute the upright collision box in world metres for an eye position and valid dimensions.
@@ -162,11 +200,13 @@ public:
     /// The caller keeps instance views and their referenced storage alive for this call.
     [[nodiscard]] StartStatus Start(foundation::BorrowedView<const StaticColliderInstance> instances,
                                     foundation::math::Vector3d eyeWorld,
-                                    const WalkingDimensions& dimensions = {}) noexcept;
-    /// Cook the instances and validate the dimensions. On Ready, call Place to activate the new walk.
-    /// Failure preserves the current walk. The caller keeps borrowed storage alive for this call.
+                                    const WalkingDimensions& dimensions = {},
+                                    const WalkingJumpSettings& jump = {}) noexcept;
+    /// Cook the instances and validate the dimensions and jump settings. On Ready, call Place to activate the new
+    /// walk. Failure preserves the current walk. The caller keeps borrowed storage alive for this call.
     [[nodiscard]] StartStatus Cook(foundation::BorrowedView<const StaticColliderInstance> instances,
-                                   const WalkingDimensions& dimensions = {}) noexcept;
+                                   const WalkingDimensions& dimensions = {},
+                                   const WalkingJumpSettings& jump = {}) noexcept;
     /// Restart at a standing eye position in world metres and clear pending input. Requires a successful cook.
     /// Failure preserves the accepted pose, dimensions and input.
     [[nodiscard]] StartStatus Place(foundation::math::Vector3d eyeWorld) noexcept;
@@ -187,11 +227,12 @@ public:
     [[nodiscard]] foundation::math::Vector3d
     Advance(foundation::math::Vector3d velocityWorld, foundation::float64 deltaSeconds, bool shouldJump) noexcept;
     /// Advance by up to 0.1 seconds at 120 Hz. Positive, finite samples buffer actions through partial ticks.
-    /// One assisted press is buffered. Releasing rearms it, and repeating a held press never reapplies it.
-    /// At the action tick the game must still offer the same landing point. Current eligibility and collision are
-    /// checked. A stance request resolves before an assisted step on the same tick. Action ticks leave ordinary walking
-    /// and jumps to later ticks. A rejected action preserves the pose at the point of the check. Results are returned
-    /// once, in the call that consumes each request. Invalid samples leave state intact.
+    /// A jump press resolves on the next movement tick, from support or within the ledge grace interval, and is
+    /// discarded otherwise. One assisted press is buffered. Releasing rearms it, and repeating a held press never
+    /// reapplies it. At the action tick the game must still offer the same landing point. Current eligibility and
+    /// collision are checked. A stance request resolves before an assisted step on the same tick. Action ticks leave
+    /// ordinary walking and jumps to later ticks. A rejected action preserves the pose at the point of the check.
+    /// Results are returned once, in the call that consumes each request. Invalid samples leave state intact.
     [[nodiscard]] WalkingUpdate Advance(const WalkingInput& input, foundation::float64 deltaSeconds) noexcept;
 
 private:
@@ -227,7 +268,7 @@ private:
     [[nodiscard]] bool tryStep(foundation::math::Vector3d movementWorld,
                                foundation::math::Vector3d& outCenterWorld) const noexcept;
     void walk(foundation::math::Vector3d movementWorld) noexcept;
-    void tick(foundation::math::Vector3d velocityWorld, bool shouldJump) noexcept;
+    [[nodiscard]] JumpResult tick(foundation::math::Vector3d velocityWorld, bool shouldJump) noexcept;
 
     /// Static Collider triangles, in world space, whose face can support the player (floors, treads, slopes up
     /// to 45 degrees). Uncooked when the World has none.
@@ -241,6 +282,11 @@ private:
     foundation::float64 mVerticalSpeed = 0;
     foundation::float64 mPendingTicks = 0;
     WalkingDimensions mDimensions{};
+    WalkingJumpSettings mJump{};
+    /// LedgeGraceSeconds as whole fixed ticks.
+    foundation::uint32 mLedgeGraceTicks = 0;
+    /// Ticks ended without walkable support since the body last ended one on it, while grace remains.
+    foundation::uint32 mUnsupportedTicks = 0;
     WalkingStance mStance = WalkingStance::Standing;
     StanceRequest mLastStanceRequest = StanceRequest::None;
     StanceRequest mPendingStanceRequest = StanceRequest::None;
@@ -250,6 +296,9 @@ private:
     bool mWasAssistedStepHeld = false;
     bool mIsPlaced = false;
     bool mIsGrounded = false;
+    /// Whether a press may still take off within the ledge grace interval.
+    bool mHasLedgeGrace = false;
     bool mShouldJump = false;
+    bool mWasJumpHeld = false;
 };
 } // namespace ludus::gameplay::traversal

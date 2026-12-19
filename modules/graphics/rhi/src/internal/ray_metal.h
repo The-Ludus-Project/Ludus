@@ -136,6 +136,13 @@ RayCapabilities RayLimits() noexcept
         .MaxMotionKeyframes = MAX_METAL_MOTION_KEYFRAMES,
     };
 }
+void SetRayMetalLabel(internal::RasterKind kind, usize slot, NSString* labelOrNull) noexcept
+{
+    id<MTLAccelerationStructure> structure = kind == internal::RasterKind::RayGeometry
+                                                 ? GetRayMetal().Geometry[slot].Structure
+                                                 : GetRayMetal().Scenes[slot].Structure;
+    structure.label = labelOrNull;
+}
 void BindRayMetalScene(id<MTLComputeCommandEncoder> encoder, const RayMetalSceneBinding& description) noexcept
 {
     const RayMetalScene& scene = GetRayMetal().Scenes[description.Scene];

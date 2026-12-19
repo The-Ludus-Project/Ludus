@@ -1,3 +1,4 @@
+#include "jump_fixture.h"
 #include "traversal_fixture.h"
 
 #include <ludus/foundation/math/vector.hpp>
@@ -8,16 +9,21 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <limits>
+
 using ludus::gameplay::traversal::AssistedStepContext;
 using ludus::gameplay::traversal::AssistedStepResult;
+using ludus::gameplay::traversal::JumpResult;
 using ludus::gameplay::traversal::StanceRequest;
 using ludus::gameplay::traversal::StanceResult;
 using ludus::gameplay::traversal::StaticColliderInstance;
 using ludus::gameplay::traversal::WalkingDimensions;
 using ludus::gameplay::traversal::WalkingInput;
+using ludus::gameplay::traversal::WalkingJumpSettings;
 using ludus::gameplay::traversal::WalkingStance;
 using ludus::gameplay::traversal::WalkingUpdate;
 namespace traversal = ludus::gameplay::traversal::fixture;
+namespace jump = ludus::gameplay::traversal::jump;
 namespace collision = ludus::physics::collision;
 using ludus::foundation::float32;
 using ludus::foundation::float64;
@@ -34,6 +40,7 @@ constexpr float64 FRAME_SECONDS = 1.0 / 60.0;
 constexpr float64 HALF_TICK_SECONDS = 1.0 / 240.0;
 constexpr float64 EYE_HEIGHT_METRES = 1.6;
 constexpr float64 CONTACT_MARGIN_METRES = 0.01;
+constexpr float64 TRAJECTORY_TOLERANCE_METRES = 1e-9;
 constexpr Vector3d SPAWN_EYE_WORLD{0, EYE_HEIGHT_METRES, 0};
 constexpr Vector3d WALK_VELOCITY_WORLD{3, 0, 0};
 constexpr float64 WALL_DISTANCE_METRES = 2;
@@ -344,4 +351,123 @@ TEST_CASE("Rejecting invalid dimensions preserves the accepted walk", "[first-pe
           WalkingController::StartStatus::InvalidDimensions);
     CHECK(walk.Advance({}, 0).EyeWorld == traversal::LEDGE_APPROACH_EYE_WORLD);
     CHECK(walk.PreviewAssistedStep(traversal::MakeContext()) == AssistedStepResult::Ready);
+}
+
+TEST_CASE("Jump settings outside their ranges are rejected and preserve the accepted walk", "[first-person][traversal]")
+{
+    const jump::Course course;
+    WalkingController walk;
+    REQUIRE(course.Start(walk, jump::LEVEL_START_EYE_WORLD, jump::CHARACTER_JUMP) ==
+            WalkingController::StartStatus::Ready);
+    constexpr float64 OVER_RANGE_FACTOR = 2;
+    const WalkingJumpSettings invalid[]{
+        { .TakeoffSpeedMetresPerSecond = -1 },
+        { .TakeoffSpeedMetresPerSecond = WalkingJumpSettings::MAX_TAKEOFF_SPEED_METRES_PER_SECOND * OVER_RANGE_FACTOR },
+        { .TakeoffSpeedMetresPerSecond = std::numeric_limits<float64>::quiet_NaN() },
+        { .LedgeGraceSeconds = -jump::TICK_SECONDS },
+        { .LedgeGraceSeconds = WalkingJumpSettings::MAX_LEDGE_GRACE_SECONDS * OVER_RANGE_FACTOR },
+        { .LedgeGraceSeconds = std::numeric_limits<float64>::infinity() },
+    };
+    for (const WalkingJumpSettings& settings : invalid)
+    {
+        CHECK(course.Start(walk, jump::CEILING_START_EYE_WORLD, settings) ==
+              WalkingController::StartStatus::InvalidJumpSettings);
+        CHECK(walk.Advance({}, 0).EyeWorld == jump::LEVEL_START_EYE_WORLD);
+    }
+    const WalkingUpdate takeoff = walk.Advance({ .IsJumpHeld = true }, jump::TICK_SECONDS);
+    CHECK(takeoff.Jump == JumpResult::TookOff);
+    CHECK(takeoff.FeetWorld.Y > 0);
+}
+
+TEST_CASE("Default jump settings reproduce the built-in grounded jump", "[first-person][traversal]")
+{
+    const jump::Course course;
+    constexpr WalkingJumpSettings BUILT_IN
+    {
+        .TakeoffSpeedMetresPerSecond = WalkingJumpSettings::DEFAULT_TAKEOFF_SPEED_METRES_PER_SECOND,
+        .LedgeGraceSeconds = 0,
+    };
+    WalkingController defaults;
+    WalkingController explicitSettings;
+    WalkingController legacy;
+    REQUIRE(course.Start(defaults, jump::LEVEL_START_EYE_WORLD, {}) == WalkingController::StartStatus::Ready);
+    REQUIRE(course.Start(explicitSettings, jump::LEVEL_START_EYE_WORLD, BUILT_IN) ==
+            WalkingController::StartStatus::Ready);
+    REQUIRE(course.Start(legacy, jump::LEVEL_START_EYE_WORLD, {}) == WalkingController::StartStatus::Ready);
+    constexpr usize REPLAY_TICKS = 150;
+    float64 highestFeetY = 0;
+    for (usize tick = 0; tick < REPLAY_TICKS; ++tick)
+    {
+        const WalkingInput input{ .IsJumpHeld = true };
+        const WalkingUpdate expected = defaults.Advance(input, jump::TICK_SECONDS);
+        REQUIRE(explicitSettings.Advance(input, jump::TICK_SECONDS).FeetWorld == expected.FeetWorld);
+        REQUIRE(legacy.Advance({}, jump::TICK_SECONDS, tick == 0) == expected.EyeWorld);
+        highestFeetY = ludus::foundation::math::Max(highestFeetY, expected.FeetWorld.Y);
+    }
+    CHECK(highestFeetY ==
+          Catch::Approx(jump::ComputeExpectedRiseMetres(WalkingJumpSettings::DEFAULT_TAKEOFF_SPEED_METRES_PER_SECOND))
+              .margin(TRAJECTORY_TOLERANCE_METRES));
+}
+
+TEST_CASE("A held jump takes off once per press and a zero takeoff speed disables jumping", "[first-person][traversal]")
+{
+    const jump::Course course;
+    WalkingController walk;
+    REQUIRE(course.Start(walk, jump::LEVEL_START_EYE_WORLD, jump::CHARACTER_JUMP) ==
+            WalkingController::StartStatus::Ready);
+    constexpr usize HOLD_TICKS = 360;
+    usize takeoffCount = 0;
+    for (usize tick = 0; tick < HOLD_TICKS; ++tick)
+    {
+        takeoffCount += walk.Advance({ .IsJumpHeld = true }, jump::TICK_SECONDS).Jump == JumpResult::TookOff ? 1 : 0;
+    }
+    CHECK(takeoffCount == 1);
+    CHECK(walk.Advance({ .IsJumpHeld = true }, jump::TICK_SECONDS).IsGrounded == true);
+
+    // A press that arrives between ticks resolves once, on the next tick.
+    CHECK(walk.Advance({}, HALF_TICK_SECONDS).Jump == JumpResult::None);
+    CHECK(walk.Advance({ .IsJumpHeld = true }, HALF_TICK_SECONDS).Jump == JumpResult::TookOff);
+    CHECK(walk.Advance({ .IsJumpHeld = true }, jump::TICK_SECONDS).Jump == JumpResult::None);
+
+    WalkingController grounded;
+    REQUIRE(course.Start(grounded, jump::LEVEL_START_EYE_WORLD, { .TakeoffSpeedMetresPerSecond = 0 }) ==
+            WalkingController::StartStatus::Ready);
+    const WalkingUpdate refused = grounded.Advance({ .IsJumpHeld = true }, jump::TICK_SECONDS);
+    CHECK(refused.Jump == JumpResult::Unavailable);
+    CHECK(refused.IsGrounded == true);
+    CHECK(refused.EyeWorld == jump::LEVEL_START_EYE_WORLD);
+}
+
+TEST_CASE("Ledge grace admits a press through its last tick and restart discards a queued press",
+          "[first-person][traversal]")
+{
+    const jump::Course course;
+    const auto pressAfterLeaving = [&course](uint32 pressTick) {
+        WalkingController walk;
+        REQUIRE(course.Start(walk, jump::LEDGE_START_EYE_WORLD, jump::CHARACTER_JUMP) ==
+                WalkingController::StartStatus::Ready);
+        const WalkingInput run{ .VelocityWorld = {jump::RUN_SPEED_METRES_PER_SECOND, 0, 0} };
+        while (walk.Advance(run, jump::TICK_SECONDS).IsGrounded == true)
+        {
+        }
+        for (uint32 tick = 1; tick < pressTick; ++tick)
+        {
+            REQUIRE(walk.Advance(run, jump::TICK_SECONDS).Jump == JumpResult::None);
+        }
+        WalkingInput press = run;
+        press.ShouldJump = true;
+        return walk.Advance(press, jump::TICK_SECONDS).Jump;
+    };
+    CHECK(pressAfterLeaving(1) == JumpResult::TookOff);
+    CHECK(pressAfterLeaving(jump::LEDGE_GRACE_TICKS) == JumpResult::TookOff);
+    CHECK(pressAfterLeaving(jump::LEDGE_GRACE_TICKS + 1) == JumpResult::Unavailable);
+
+    WalkingController walk;
+    REQUIRE(course.Start(walk, jump::LEVEL_START_EYE_WORLD, jump::CHARACTER_JUMP) ==
+            WalkingController::StartStatus::Ready);
+    CHECK(walk.Advance({ .IsJumpHeld = true }, HALF_TICK_SECONDS).Jump == JumpResult::None);
+    REQUIRE(walk.Place(jump::LEVEL_START_EYE_WORLD) == WalkingController::StartStatus::Ready);
+    const WalkingUpdate restarted = walk.Advance({}, jump::TICK_SECONDS);
+    CHECK(restarted.Jump == JumpResult::None);
+    CHECK(restarted.EyeWorld == jump::LEVEL_START_EYE_WORLD);
 }

@@ -605,7 +605,10 @@ struct SavedWorldExport final
 void CaptureSavedWorldExports(const QString& worldName,
                               const QString& packageName,
                               qsizetype objectCount,
-                              const QVector<SavedWorldExport>& exports)
+                              const QVector<SavedWorldExport>& exports,
+                              QSize expected = {SAVED_WORLD_WIDTH, SAVED_WORLD_HEIGHT},
+                              rhi::Backend backend = rhi::Backend::Vulkan,
+                              QSize requested = {})
 {
     const QString root = QDir::currentPath();
     const QString package = QDir(root).filePath(packageName);
@@ -620,11 +623,11 @@ void CaptureSavedWorldExports(const QString& worldName,
     REQUIRE(scene.Objects.size() == objectCount);
 
     DeviceFixture device;
-    INFO("The saved World milestone requires an available portable Vulkan raster device.");
+    INFO("The saved World milestone requires an available portable raster device.");
     REQUIRE(device.IsAvailable == true);
     rhi::DeviceInfo information;
     REQUIRE(rhi::GetDeviceInfo(device.Device, information) == rhi::DeviceStatus::Ready);
-    REQUIRE(information.Startup.SelectedBackend == rhi::Backend::Vulkan);
+    REQUIRE(information.Startup.SelectedBackend == backend);
     for (const SavedWorldExport& request : exports)
     {
         INFO(request.Export.toStdString());
@@ -636,10 +639,14 @@ void CaptureSavedWorldExports(const QString& worldName,
                                                          error,
                                                          &source.OutputTarget) == true);
         ViewportRasterCapture capture;
-        const QSize requested(SAVED_WORLD_WIDTH, SAVED_WORLD_HEIGHT);
         QSize extent;
-        REQUIRE(capture.Load(device.Device, device.Surface, source, requested, extent, error) == true);
-        REQUIRE(extent == requested);
+        REQUIRE(capture.Load(device.Device,
+                             device.Surface,
+                             source,
+                             requested.isEmpty() == true ? expected : requested,
+                             extent,
+                             error) == true);
+        REQUIRE(extent == expected);
         renderer::ViewDescription view;
         REQUIRE(scene.View(
                     {
@@ -672,7 +679,7 @@ void CaptureSavedWorldExports(const QString& worldName,
                            extent.width() * static_cast<int32>(RGBA_CHANNELS),
                            QImage::Format_RGBA8888);
         REQUIRE(image.save(request.Image) == true);
-        qInfo() << "Editor Vulkan raster" << request.Export << "resource" << source.OutputResource << "adapter"
+        qInfo() << "Editor raster" << request.Export << "resource" << source.OutputResource << "adapter"
                 << information.Adapter.Name.GetData();
     }
 }
@@ -684,6 +691,18 @@ TEST_CASE("Saved World raster export from the authored camera", "[.sdk-raster-ba
                              QStringLiteral("graph.lurgrt"),
                              1,
                              {{QStringLiteral("Main/output"), QStringLiteral("capture.png")}});
+}
+
+TEST_CASE("World preview captures the fixed pixel grid on Metal", "[.sdk-pixel-grid]")
+{
+    constexpr qsizetype TOWER_BLOCKS = 5;
+    CaptureSavedWorldExports(QStringLiteral("tower.world.json"),
+                             QStringLiteral("graph.lurgrt"),
+                             TOWER_BLOCKS,
+                             {{QStringLiteral("Main/output"), QStringLiteral("preview.png")}},
+                             {320, 240},
+                             rhi::Backend::Metal,
+                             {854, 602});
 }
 
 TEST_CASE("Saved World masked producer and resolve exports from the authored camera", "[.sdk-masked-baseline]")
