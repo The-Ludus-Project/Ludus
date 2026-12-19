@@ -8,6 +8,7 @@
 #endif
 #include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/base/pointer.hpp>
+#include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/graphics/rhi/hosted_capture.h>
 #include <ludus/graphics/rhi/hosted_recorder.h>
@@ -42,10 +43,24 @@ enum class SpawnDustFixture : uint8
 class Application final
 {
 public:
+    /// Optionally supply an owned window for a host-driven event loop.
     [[nodiscard]] bool Start(graphics::rhi::BackendSelection selection = graphics::rhi::BackendSelection::Auto,
-                             const char* levelBytes = nullptr,
+                             const char* levelBytesOrNull = nullptr,
                              usize levelSize = 0,
-                             bool shouldCollectPresentationFeedback = false) noexcept;
+                             bool shouldCollectPresentationFeedback = false,
+                             foundation::UniquePtr<platform::Window> window = {}) noexcept;
+#if defined(LUDUS_WORLD_LIVE_GRAPH)
+    /// Call after Start and before Frame. Directory storage must survive renderer setup.
+    LUDUS_INLINE void SetLiveGraphDirectory(foundation::BorrowedView<const char> directory) noexcept
+    {
+        mLiveGraphDirectory = directory;
+    }
+    [[nodiscard]] LUDUS_INLINE LiveGraphReport GetLiveGraphReport() noexcept
+    {
+        const LiveGraph* graphOrNull = mFrameRenderer.GetLiveGraphOrNull();
+        return graphOrNull == nullptr ? LiveGraphReport{} : graphOrNull->GetReport();
+    }
+#endif
 #if defined(LUDUS_WORLD_ROOM_CUES)
     /// Borrow for this run. The caller keeps the pilot and its audio device alive through Shutdown.
     LUDUS_INLINE void SetRoomCues(RoomCues& inoutCues) noexcept
@@ -141,6 +156,9 @@ private:
     graphics::rhi::DeviceHandle mDevice;
     graphics::rhi::SurfaceHandle mSurface;
     graphics::rhi::Backend mSelectedBackend = graphics::rhi::Backend::Vulkan;
+#if defined(LUDUS_WORLD_LIVE_GRAPH)
+    foundation::BorrowedView<const char> mLiveGraphDirectory;
+#endif
     FrameRenderer mFrameRenderer;
     /// Attached only in a hosted window; a detached recorder ignores every frame.
     graphics::rhi::HostedGpuRecorder mRecorder;

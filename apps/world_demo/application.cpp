@@ -64,9 +64,10 @@ Key MapKey(platform::browser::Key key) noexcept
 }
 } // namespace
 bool Application::Start(rhi::BackendSelection selection,
-                        const char* levelBytes,
+                        const char* levelBytesOrNull,
                         usize levelSize,
-                        bool shouldCollectPresentationFeedback) noexcept
+                        bool shouldCollectPresentationFeedback,
+                        foundation::UniquePtr<platform::Window> window) noexcept
 {
     Shutdown();
     mSession = Session{};
@@ -110,10 +111,12 @@ bool Application::Start(rhi::BackendSelection selection,
         mState = AppState::Failed;
         return false;
     }
+    mWindow = foundation::Move(window);
     platform::WindowManager manager;
-    if (manager.Initialize({}) == false ||
-        manager.CreateWindow({ .Name = "Ludus world reference", .Width = WINDOW_WIDTH, .Height = WINDOW_HEIGHT },
-                             mWindow) == false)
+    if (mWindow.Get() == nullptr &&
+        (manager.Initialize({}) == false ||
+         manager.CreateWindow({ .Name = "Ludus world reference", .Width = WINDOW_WIDTH, .Height = WINDOW_HEIGHT },
+                              mWindow) == false))
     {
         mState = AppState::Failed;
         return false;
@@ -152,9 +155,9 @@ bool Application::Start(rhi::BackendSelection selection,
     // The game flow owns progression: Boot reports its services ready, then the first room loads through
     // Preparing. The provided bytes stay alive with the caller for the application's lifetime.
     LevelReference level{ .Source = LevelSource::Provided };
-    if (levelBytes != nullptr)
+    if (levelBytesOrNull != nullptr)
     {
-        mSession.SetProvidedLevel(std::string_view(levelBytes, levelSize));
+        mSession.SetProvidedLevel(std::string_view(levelBytesOrNull, levelSize));
     }
     else if (TryMakeBuiltinLevelReference(EXAMPLE_LEVEL_ID, level) == false)
     {
@@ -260,6 +263,9 @@ void Application::Shutdown() noexcept
     // An active capture is cancelled before the device it records is destroyed.
     mCapture.Detach();
     // Renderer handles must be released before the device is destroyed.
+#if defined(LUDUS_WORLD_LIVE_GRAPH)
+    mLiveGraphDirectory = {};
+#endif
     mFrameRenderer.Reset();
     mIsRendererReady = false;
     if (mHasDevice == true)
@@ -367,7 +373,7 @@ bool Application::render(const platform::browser::WindowState& window) noexcept
     {
         return target == rhi::DeviceStatus::Skipped;
     }
-    // The viewport opens, draws, tone-maps, encodes and presents the frame in one submission.
+    // The selected renderer owns surface acquisition and presentation.
     rhi::SubmissionToken completion;
     const rhi::RasterStatus presented = mFrameRenderer.Present(mSurface, completion);
     if (presented != rhi::RasterStatus::Ready)
@@ -458,6 +464,15 @@ Application::playFrame(const rhi::StartupInfo& startup, bool isWindowVisible, fo
     if (mIsRendererReady == false && prepared == rhi::RasterStatus::Ready)
     {
         mFirstRendererReady = foundation::time::Now();
+#if defined(LUDUS_WORLD_LIVE_GRAPH)
+        if (mLiveGraphDirectory.IsEmpty() == false && mFrameRenderer.EnableLiveGraph(mLiveGraphDirectory) == false)
+        {
+            LUDUS_LOG_WARN(logging::LOG_CORE,
+                           "Cannot watch --live-graph. Create a readable directory and restart "
+                           "the player. Continuing with the ordinary viewport.");
+        }
+        mLiveGraphDirectory = {};
+#endif
         if (mSelectedBackend == rhi::Backend::Direct3D12)
         {
             rhi::MeasurementAdapter adapter;
@@ -606,6 +621,13 @@ Application::playFrame(const rhi::StartupInfo& startup, bool isWindowVisible, fo
     // The reference game posts no addressed commands; consuming keeps their reserved outcome capacity free.
     mSession.World().ConsumeCommandOutcomes();
     mSession.ConsumeRetiredCommandOutcomes();
+#if defined(LUDUS_WORLD_LIVE_GRAPH)
+    // After extraction, before Update or any surface acquisition. Use the outer frame's one timestamp.
+    if (LiveGraph* graphOrNull = mFrameRenderer.GetLiveGraphOrNull(); graphOrNull != nullptr)
+    {
+        graphOrNull->Service(mInputFrame, now, window.FramebufferWidth, window.FramebufferHeight);
+    }
+#endif
     if (render(window) == false)
     {
         Shutdown();

@@ -156,6 +156,9 @@ constexpr std::string_view PLAYER_OPTIONS =
 #if defined(LUDUS_WORLD_ROOM_CUES)
     "--room-cues scan|list|both, --cue-companion static|active|visual, --empty-tone, --cue-sound overlap|short|long, "
 #endif
+#if defined(LUDUS_WORLD_LIVE_GRAPH)
+    "--live-graph DIRECTORY, "
+#endif
     "--trace-output PATH, --level FILE, --level-pack PACK ENTRY, --spawn-dust-fixture or --spawn-dust-baseline.";
 
 // The accepted form of an option that takes values, or empty for a flag or an unknown argument.
@@ -173,6 +176,12 @@ constexpr std::string_view PLAYER_OPTIONS =
     if (option == "--cue-sound")
     {
         return "--cue-sound overlap|short|long";
+    }
+#endif
+#if defined(LUDUS_WORLD_LIVE_GRAPH)
+    if (option == "--live-graph")
+    {
+        return "--live-graph DIRECTORY";
     }
 #endif
     if (option == "--frames")
@@ -435,6 +444,9 @@ int main(int argc, char** argv)
 #if defined(LUDUS_WORLD_ROOM_CUES)
     CueOptions cueOptions;
 #endif
+#if defined(LUDUS_WORLD_LIVE_GRAPH)
+    std::string_view liveGraphDirectory;
+#endif
     std::string_view startupPackEntry;
     bool isStartupReported = false;
     SpawnDustFixture spawnDustFixture = SpawnDustFixture::Off;
@@ -459,6 +471,19 @@ int main(int argc, char** argv)
         {
             headless = true;
         }
+#if defined(LUDUS_WORLD_LIVE_GRAPH)
+        else if (flag == "--live-graph")
+        {
+            const std::string_view directory(argv[++argument]);
+            if (directory.empty() == true || liveGraphDirectory.empty() == false)
+            {
+                LUDUS_LOG_ERROR(ludus::foundation::logging::LOG_CORE,
+                                "Use --live-graph DIRECTORY once with the directory containing main.lurgrt.");
+                return 1;
+            }
+            liveGraphDirectory = directory;
+        }
+#endif
 #if defined(LUDUS_WORLD_ROOM_CUES)
         else if (flag == "--empty-tone")
         {
@@ -660,6 +685,13 @@ int main(int argc, char** argv)
         (cueOptions.Sound != RoomSound::Quiet || cueOptions.HasEmptyTone == true))
     {
         LUDUS_LOG_ERROR(logging::LOG_CORE, "Remove --empty-tone and --cue-sound for the visual-only comparison.");
+        return 1;
+    }
+#endif
+#if defined(LUDUS_WORLD_LIVE_GRAPH)
+    if (headless == true && liveGraphDirectory.empty() == false)
+    {
+        LUDUS_LOG_ERROR(ludus::foundation::logging::LOG_CORE, "Remove --headless to render with --live-graph.");
         return 1;
     }
 #endif
@@ -866,6 +898,9 @@ int main(int argc, char** argv)
     {
         return 1;
     }
+#    if defined(LUDUS_WORLD_LIVE_GRAPH)
+    application.SetLiveGraphDirectory({liveGraphDirectory.data(), liveGraphDirectory.size()});
+#    endif
     uint64 presentedFrames = 0;
     for (;;)
     {

@@ -3,6 +3,9 @@
 #include "renderer_flat.h"
 #include "renderer_output.h"
 #include "renderer_shadow.h"
+#if defined(LUDUS_WORLD_LIVE_GRAPH)
+#    include <ludus/foundation/memory/allocation_domain.hpp>
+#endif
 namespace ludus::world_demo
 {
 namespace
@@ -96,6 +99,24 @@ rhi::RasterStatus FrameRenderer::Prepare(rhi::DeviceHandle device) noexcept
     return rhi::RasterStatus::InvalidState;
 }
 
+#if defined(LUDUS_WORLD_LIVE_GRAPH)
+bool FrameRenderer::EnableLiveGraph(foundation::BorrowedView<const char> directory) noexcept
+{
+    if (mStage != FrameRendererStage::Ready ||
+        foundation::TryCreateOwned(foundation::GetSystemAllocationDomain(), mLiveGraph) !=
+            foundation::OwnershipStatus::Ok)
+    {
+        return false;
+    }
+    if (mLiveGraph->Initialize(mDevice, directory) != rhi::RasterStatus::Ready)
+    {
+        mLiveGraph.Reset();
+        return false;
+    }
+    return true;
+}
+#endif
+
 rhi::RasterStatus FrameRenderer::prepareViewport(uint32 width, uint32 height) noexcept
 {
     if (mViewportWidth == width && mViewportHeight == height)
@@ -141,6 +162,15 @@ rhi::RasterStatus FrameRenderer::Update(const RenderFrame& frame,
     {
         return status;
     }
+#if defined(LUDUS_WORLD_LIVE_GRAPH)
+    // The development template covers opaque draws. Keep the ordinary viewport for straight-alpha overlays.
+    mShouldPresentGraph = mLiveGraph.Get() != nullptr && overlays.IsEmpty() == true &&
+                          mLiveGraph->Update(view, {mItems.GetData(), count}) == true;
+    if (mShouldPresentGraph == true)
+    {
+        return rhi::RasterStatus::Ready;
+    }
+#endif
     status = prepareViewport(width, height);
     if (status != rhi::RasterStatus::Ready)
     {
@@ -173,12 +203,24 @@ rhi::RasterStatus FrameRenderer::Update(const RenderFrame& frame,
 
 rhi::RasterStatus FrameRenderer::Present(rhi::SurfaceHandle surface, rhi::SubmissionToken& outCompletion) noexcept
 {
+#if defined(LUDUS_WORLD_LIVE_GRAPH)
+    if (mShouldPresentGraph == true)
+    {
+        return mLiveGraph->Present(surface, outCompletion);
+    }
+#endif
     if (mStage != FrameRendererStage::Ready || mViewportWidth == 0)
     {
         return rhi::RasterStatus::NotReady;
     }
     rhi::SubmissionToken completion;
     const rhi::RasterStatus status = mViewport.Render(surface, completion);
+#if defined(LUDUS_WORLD_LIVE_GRAPH)
+    if (status == rhi::RasterStatus::Ready && mLiveGraph.Get() != nullptr)
+    {
+        mLiveGraph->RecordViewportPresentation();
+    }
+#endif
     if (completion.IsNull() == false)
     {
         outCompletion = completion;
@@ -201,6 +243,10 @@ rhi::RasterStatus FrameRenderer::Release(rr::ViewportFrame& inoutFrame) noexcept
 
 void FrameRenderer::Reset() noexcept
 {
+#if defined(LUDUS_WORLD_LIVE_GRAPH)
+    mLiveGraph.Reset();
+    mShouldPresentGraph = false;
+#endif
     // RasterViewport::Reset must precede Renderer::Reset, which releases every renderer handle.
     mViewport.Reset();
     mRenderer.Reset();

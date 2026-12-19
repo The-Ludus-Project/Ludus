@@ -1,5 +1,10 @@
 #pragma once
 #include "render_items.h"
+#if defined(LUDUS_WORLD_LIVE_GRAPH)
+#    include "live_graph.h"
+#    include <ludus/foundation/base/pointer.hpp>
+#    include <ludus/foundation/memory/owned_object.hpp>
+#endif
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/time/time.hpp>
@@ -51,6 +56,14 @@ public:
     /// @return Ready once frames can be presented, Pending while setup continues, or the
     /// Renderer's failure, after which only Reset recovers.
     [[nodiscard]] graphics::rhi::RasterStatus Prepare(graphics::rhi::DeviceHandle device) noexcept;
+#if defined(LUDUS_WORLD_LIVE_GRAPH)
+    /// Begin watching directory/main.lurgrt once Prepare is Ready. A failed setup leaves raster play available.
+    [[nodiscard]] bool EnableLiveGraph(foundation::BorrowedView<const char> directory) noexcept;
+    [[nodiscard]] LUDUS_INLINE LiveGraph* GetLiveGraphOrNull() noexcept
+    {
+        return mLiveGraph.Get();
+    }
+#endif
     /// CPU clock interval from unit-quad upload submission to the first Ready poll.
     [[nodiscard]] LUDUS_INLINE foundation::time::Duration GetQuadReadyDuration() const noexcept
     {
@@ -93,6 +106,10 @@ public:
 
 private:
     [[nodiscard]] graphics::rhi::RasterStatus prepareViewport(uint32 width, uint32 height) noexcept;
+#if defined(LUDUS_WORLD_LIVE_GRAPH)
+    foundation::UniquePtr<LiveGraph, foundation::DomainDeleter<LiveGraph>> mLiveGraph;
+    bool mShouldPresentGraph = false;
+#endif
     graphics::renderer::Renderer mRenderer;
     graphics::renderer::RasterViewport mViewport;
     graphics::renderer::Mesh mQuad;
