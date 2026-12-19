@@ -4920,11 +4920,15 @@ Editor. It does not consume World gameplay components:
 ```bash
 ludus-cook scene new /path/to/project scenes/main.lulevel --name Main
 ludus-cook scene import /path/to/project scenes/main.lulevel /path/to/staircase2
+ludus-cook scene import /path/to/project scenes/main.lulevel /path/to/sponza --entry scene.gltf
 ludus-cook scene dump /path/to/project scenes/main.lulevel --json
 ludus-cook scene open /path/to/moved-project scenes/main.lulevel
 ludus-cook scene publish /path/to/project scenes/main.lulevel /path/to/new-release
 ```
 
+`--entry` names a pbrt-v4, glTF/GLB, OBJ or Ludus scene source file inside the source
+folder. A reimport starts from the options the earlier import stored; see
+[reimport with stored options](best-effort-scene-import.md#reimport-with-stored-options).
 `scene publish` writes only the selected required closure and its licenses,
 `scenes/main.lulevel`, `scene-release.json` and a runtime `scene.luscn` packet.
 It refuses an existing destination. `scene assemble PROJECT LEVEL OUTPUT` produces

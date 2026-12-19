@@ -984,7 +984,8 @@ TEST_CASE("The World menu gathers New, Open and Import and runs their commands",
     CHECK(labels == QStringList{QStringLiteral("New World…"),
                                 QStringLiteral("Open World…"),
                                 QStringLiteral("|"),
-                                QStringLiteral("Import scene…")});
+                                QStringLiteral("Import scene…"),
+                                QStringLiteral("Reimport scene")});
     // Each item presses the command it names, so the command keeps one implementation.
     QPushButton* openOrNull = view.findChild<QPushButton*>(QStringLiteral("worldOpen"));
     REQUIRE(openOrNull != nullptr);
@@ -1002,6 +1003,10 @@ TEST_CASE("The World menu gathers New, Open and Import and runs their commands",
     REQUIRE(importActionOrNull != nullptr);
     Q_EMIT menuOrNull->aboutToShow();
     CHECK(importActionOrNull->isEnabled() == importOrNull->isEnabled());
+    // Reimport needs an accepted import, and this World has none.
+    QAction* reimportActionOrNull = menuOrNull->findChild<QAction*>(QStringLiteral("worldReimportSceneAction"));
+    REQUIRE(reimportActionOrNull != nullptr);
+    CHECK(reimportActionOrNull->isEnabled() == false);
     // Play This World names what it plays and how it differs from the main toolbar's Play.
     const QPushButton* playOrNull = view.findChild<QPushButton*>(QStringLiteral("worldPlay"));
     REQUIRE(playOrNull != nullptr);
