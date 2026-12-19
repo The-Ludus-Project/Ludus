@@ -1,0 +1,42 @@
+Revision 8b9363c2baab1bbefbf5b4a8b503ea6e8087dff0, window 2026-10-15T01:10:00Z .. 2026-11-14T01:10:00Z, 956 first-parent commits, 267 touching tracked paths
+
+Identified kinds (excluded from filtered: formatting, rename-only, no-content, generated, bot)
+  mechanical: 3
+    22e12dcdf modules/graphics/renderer/CMakeLists.txt
+    9c4669f8a modules/graphics/renderer/CMakeLists.txt
+    976ceb6cc modules/graphics/renderer/CMakeLists.txt
+  move: 1
+    1e07fa8c6 apps/editor/src/renderer_workspace.cpp
+  repair: 8
+    9319480c9 scripts/python/ludus_tools/render_graph_build.py
+    4011adfc7 modules/graphics/renderer/CMakeLists.txt
+    0b87e2e17 scripts/python/ludus_tools/render_graph_build.py
+    cc3a9aba7 scripts/python/ludus_tools/render_graph_build.py
+    f9d625bab apps/editor/src/renderer_workspace.cpp
+    f9d625bab scripts/python/ludus_tools/render_graph_build.py
+    d4d78854f scripts/python/ludus_tools/render_graph_build.py
+    8d31ebd52 modules/graphics/renderer/CMakeLists.txt
+
+Baseline file touches
+   145 touches  +2192   -547    modules/graphics/renderer/CMakeLists.txt
+   128 touches  +7123   -1357   apps/editor/src/renderer_workspace.cpp
+    65 touches  +1086   -292    scripts/python/ludus_tools/render_graph_build.py
+Baseline line-level hotspots (106 regions; top 5)
+  1. modules/graphics/renderer/CMakeLists.txt:164-199  47 commits, max 40 changes per line
+  2. modules/graphics/renderer/CMakeLists.txt:109-113  39 commits, max 39 changes per line
+  3. modules/graphics/renderer/CMakeLists.txt:5-35  36 commits, max 36 changes per line
+  4. modules/graphics/renderer/CMakeLists.txt:254-257  26 commits, max 24 changes per line
+  5. modules/graphics/renderer/CMakeLists.txt:717-719  20 commits, max 20 changes per line
+
+Filtered file touches
+   145 touches  +2192   -547    modules/graphics/renderer/CMakeLists.txt
+   128 touches  +7123   -1357   apps/editor/src/renderer_workspace.cpp
+    65 touches  +1086   -292    scripts/python/ludus_tools/render_graph_build.py
+Filtered line-level hotspots (106 regions; top 5)
+  1. modules/graphics/renderer/CMakeLists.txt:164-199  47 commits, max 40 changes per line
+  2. modules/graphics/renderer/CMakeLists.txt:109-113  39 commits, max 39 changes per line
+  3. modules/graphics/renderer/CMakeLists.txt:5-35  36 commits, max 36 changes per line
+  4. modules/graphics/renderer/CMakeLists.txt:254-257  26 commits, max 24 changes per line
+  5. modules/graphics/renderer/CMakeLists.txt:717-719  20 commits, max 20 changes per line
+
+report seconds: 0.08

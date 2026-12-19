@@ -77,6 +77,7 @@
 #include <ludus/graphics/renderer/reference.hpp>
 #include <ludus/graphics/renderer/render_graph_activation.hpp>
 #include <ludus/graphics/renderer/render_graph_capture.hpp>
+#include <ludus/graphics/renderer/scene_shader.hpp>
 #include <ludus/graphics/rhi/gpu_scope.h>
 #include <ludus/graphics/rhi/lifetime.h>
 #include <ludus/graphics/rhi/measurement.h>
@@ -4890,6 +4891,91 @@ std::string DescribeIdentitySamples(const Array<uint8>& pixels,
     return text;
 }
 } // namespace
+
+TEST_CASE("RGBA8 visibility admits the last instance and rejects overflow before scene upload",
+          "[render-graph][gpu][visibility-buffer][visibility-capacity][template]")
+{
+    GraphGpuFixture fixture(false, false);
+    bool shouldResolve = false;
+    SECTION("raster identity export") {}
+    SECTION("opaque material resolve")
+    {
+        shouldResolve = true;
+    }
+    const core::UniquePtr<renderer::RenderGraphPackage> package = LoadPackage(
+        shouldResolve == true
+            ? PackageLocation{LUDUS_RG3_OPAQUE_MATERIAL_RESOLVE_DIRECTORY, "rg2_opaque_material_resolve.lurgrt"}
+            : PackageLocation{LUDUS_RG3_VISIBILITY_BUFFER_TEMPLATE_DIRECTORY, "rg2_visibility_buffer_template.lurgrt"});
+    const renderer::RenderGraphPlan plan = package->GetPlan();
+    const renderer::RenderGraphPrograms programs =
+        package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+    WaitForGraph(fixture.Graph, fixture.Graph.Initialize(fixture.Device, plan, programs, nullptr, WIDTH, HEIGHT));
+
+    // All earlier triangles are off screen. Only the final extraction index can supply the centre pixel.
+    constexpr usize LIMIT = renderer::VISIBILITY_MAX_INSTANCE_COUNT;
+    StaticArray<renderer::RenderGraphItem, LIMIT + 1> items{};
+    for (usize i = 0; i < items.GetSize(); ++i)
+    {
+        items[i].SourceId = i + 1;
+        items[i].MeshToWorld.Translation.X = i == LIMIT - 1 ? 0 : 2;
+    }
+    fixture.Cameras[0].OrthographicCamera = true;
+    uint32 binding = 0;
+    fixture.Meshes[0].MaterialBindings = {&binding, 1};
+    renderer::SceneShaderMaterial material;
+    material.Emission = {0, .5F, 0};
+    material.IsEmissionTwoSided = true;
+    renderer::SceneShaderInputs inputs;
+    inputs.Materials = {&material, 1};
+    renderer::RenderGraphReport report;
+    const auto update = [&](usize count, uint64 revision) {
+        return fixture.Graph.Update({fixture.Meshes.GetData(), 1},
+                                    {items.GetData(), count},
+                                    {fixture.Cameras.GetData(), 1},
+                                    revision,
+                                    renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                    report,
+                                    &inputs,
+                                    revision);
+    };
+    WaitForGraph(fixture.Graph, update(LIMIT, 1));
+    const uint32 output = plan.Passes[shouldResolve == true ? 1 : 0].Color;
+    Array<uint8> first;
+    RenderExport(fixture.Graph, fixture, output, {}, first);
+    const usize center = GetPixel(WIDTH / 2, HEIGHT / 2);
+    if (shouldResolve == true)
+    {
+        CHECK(first[center] == 0);
+        CHECK(first[center + 1] > 0);
+        CHECK(first[center + 2] == 0);
+        CHECK(CountFailurePixels(first) == 0);
+    }
+    else
+    {
+        const VisibilityIdentity identity = DecodeVisibilityIdentity(first, center);
+        CHECK(identity.IsInvalid == false);
+        CHECK(identity.Instance == LIMIT - 1);
+    }
+
+    rhi::StorageUsage before;
+    REQUIRE(rhi::GetStorageUsage(fixture.Device, before) == rhi::RasterStatus::Ready);
+    items[LIMIT - 1].MeshToWorld.Translation.X = 2;
+    items[LIMIT].MeshToWorld.Translation.X = 0;
+    REQUIRE(update(items.GetSize(), 2) == rhi::RasterStatus::CapacityExceeded);
+    CHECK(fixture.Graph.GetLastRejection() == renderer::RenderGraphSceneRejection::VisibilityCapacity);
+    CHECK(report.VisibilityItemCount == items.GetSize());
+    CHECK(report.SceneRevision == 2);
+    CHECK(report.IsAccepted == false);
+    CHECK(report.IsReady == false);
+    rhi::StorageUsage after;
+    REQUIRE(rhi::GetStorageUsage(fixture.Device, after) == rhi::RasterStatus::Ready);
+    CHECK(after.PublishedRecords == before.PublishedRecords);
+    CHECK(after.PeakResourceBytes == before.PeakResourceBytes);
+    Array<uint8> retained;
+    RenderExport(fixture.Graph, fixture, output, {}, retained);
+    REQUIRE(retained.GetSize() == first.GetSize());
+    CHECK(CountDifferentRecords(first, retained) == 0);
+}
 
 // IEEE Software 28(6) differential check for #1737: Barnes and Jones, "Clear Climate Code: Rewriting Legacy Science
 // Software for Clarity" (doi:10.1109/MS.2011.113) compared a rewrite stage by stage, and McKeeman, "Differential
@@ -12248,6 +12334,109 @@ TEST_CASE("A tiled render graph capture accumulates exactly the pixels of an unt
         }
         CHECK(differing == 0);
     }
+}
+
+TEST_CASE("A render graph capture sizes its bands from measured band times without changing its pixels",
+          "[render-graph][gpu][render-graph-capture][render-graph-tiles]")
+{
+    // Automatic bands start at one per row and are resized at each sample boundary from the longest measured band
+    // (#3214). A target no band can exceed collapses them to one band after the first sample; a target every band
+    // exceeds keeps one band per row. Either way the means match a whole-image capture bit for bit.
+    GraphGpuFixture fixture(false, false);
+    CornellBox room;
+    MakeRoomGlossyWithoutSky(room);
+    constexpr uint64 REVISION = 7;
+    const core::UniquePtr<renderer::RenderGraphPackage> package = LoadPackage(POLYGONAL_LIGHT_SAMPLING_TEMPLATE);
+    const renderer::RenderGraphPlan plan = package->GetPlan();
+    const renderer::RenderGraphPrograms programs =
+        package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+    REQUIRE(programs.HasRayTiles == true);
+    constexpr uint64 UNREACHABLE_TILE_NANOSECONDS = uint64{1} << 62U;
+    constexpr uint64 IMMEDIATE_TILE_NANOSECONDS = 1;
+    constexpr uint32 FINEST_TILES =
+        HEIGHT < renderer::MAX_RENDER_GRAPH_RAY_TILES ? HEIGHT : renderer::MAX_RENDER_GRAPH_RAY_TILES;
+    struct Run final
+    {
+        uint32 TileCount = 0;
+        uint64 TileNanoseconds = 0;
+        uint32 FinalTileCount = 0;
+    };
+    const StaticArray<Run, 3> runs{{
+        { .TileCount = 1, .TileNanoseconds = renderer::RENDER_GRAPH_CAPTURE_TILE_NANOSECONDS, .FinalTileCount = 1 },
+        { .TileCount = 0, .TileNanoseconds = UNREACHABLE_TILE_NANOSECONDS, .FinalTileCount = 1 },
+        { .TileCount = 0, .TileNanoseconds = IMMEDIATE_TILE_NANOSECONDS, .FinalTileCount = FINEST_TILES },
+    }};
+    StaticArray<Array<renderer::RenderGraphCapturePixel>, 3> captured;
+    for (usize run = 0; run < runs.GetSize(); ++run)
+    {
+        renderer::RenderGraphCaptureSettings settings;
+        settings.Output = GetClampedMisOutput(plan);
+        settings.TargetSamples = CAPTURE_TARGET_SAMPLES;
+        settings.TileCount = runs[run].TileCount;
+        settings.TileNanoseconds = runs[run].TileNanoseconds;
+        renderer::RenderGraphCapture capture;
+        const rhi::RasterStatus started =
+            capture.Start(fixture.Device, fixture.Surface, plan, programs, WIDTH, HEIGHT, settings);
+        REQUIRE((started == rhi::RasterStatus::Ready || started == rhi::RasterStatus::Pending));
+        const renderer::RenderGraphCapturePhase phase = FinishCapture(capture, room, REVISION);
+        CAPTURE(run, capture.GetProblem(), capture.GetStatus(), capture.GetInfo().SubmittedSamples);
+        REQUIRE(phase == renderer::RenderGraphCapturePhase::Complete);
+        const renderer::RenderGraphCaptureInfo info = capture.GetInfo();
+        CHECK(info.TileCount == runs[run].FinalTileCount);
+        // Only measured bands report a band time.
+        CHECK((info.LongestTileNanoseconds != 0) == (runs[run].TileCount == 0));
+        CHECK(info.SubmittedSamples == CAPTURE_TARGET_SAMPLES);
+        CHECK(info.MinimumSamples == CAPTURE_TARGET_SAMPLES);
+        CHECK(info.FailedPixels == 0);
+        const BorrowedView<const renderer::RenderGraphCapturePixel> pixels = capture.GetPixels();
+        REQUIRE(pixels.GetSize() == usize{WIDTH} * HEIGHT);
+        REQUIRE(captured[run].TryResize(pixels.GetSize()) == true);
+        for (usize pixel = 0; pixel < pixels.GetSize(); ++pixel)
+        {
+            captured[run][pixel] = pixels[pixel];
+        }
+    }
+    for (usize run = 1; run < captured.GetSize(); ++run)
+    {
+        CAPTURE(run);
+        usize differing = 0;
+        for (usize pixel = 0; pixel < captured[0].GetSize(); ++pixel)
+        {
+            differing += captured[run][pixel].Mean == captured[0][pixel].Mean &&
+                                 captured[run][pixel].Samples == captured[0][pixel].Samples
+                             ? 0
+                             : 1;
+        }
+        CHECK(differing == 0);
+    }
+}
+
+TEST_CASE("A render graph capture of a package without bands renders whole samples when they are cheap",
+          "[render-graph][gpu][render-graph-capture][render-graph-tiles]")
+{
+    // Measured bands need tiled kernels; a pre-28 package falls back to the workload estimate, which needs one
+    // band for the small room.
+    GraphGpuFixture fixture(false, false);
+    CornellBox room;
+    MakeRoomGlossyWithoutSky(room);
+    const core::UniquePtr<renderer::RenderGraphPackage> package = LoadPackage(POLYGONAL_LIGHT_SAMPLING_TEMPLATE);
+    const renderer::RenderGraphPlan plan = package->GetPlan();
+    renderer::RenderGraphPrograms programs =
+        package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+    programs.HasRayTiles = false;
+    renderer::RenderGraphCaptureSettings settings;
+    settings.Output = GetClampedMisOutput(plan);
+    settings.TargetSamples = CAPTURE_TARGET_SAMPLES;
+    renderer::RenderGraphCapture capture;
+    const rhi::RasterStatus started =
+        capture.Start(fixture.Device, fixture.Surface, plan, programs, WIDTH, HEIGHT, settings);
+    REQUIRE((started == rhi::RasterStatus::Ready || started == rhi::RasterStatus::Pending));
+    constexpr uint64 REVISION = 7;
+    const renderer::RenderGraphCapturePhase phase = FinishCapture(capture, room, REVISION);
+    CAPTURE(capture.GetProblem(), capture.GetStatus());
+    REQUIRE(phase == renderer::RenderGraphCapturePhase::Complete);
+    CHECK(capture.GetInfo().TileCount == 1);
+    CHECK(capture.GetInfo().LongestTileNanoseconds == 0);
 }
 
 TEST_CASE("A tiled render graph counts a sample once every band was submitted",

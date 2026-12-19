@@ -182,6 +182,17 @@ def verify_labels(routes, package, evidence, environment, label_graph):
             raise RuntimeError(f'{name}: the swap should change all {foreground} labelled pixels, not {differing}')
     compare_views('swap', names, 'first-expected-label-view.png', 1)
 
+    # Place the foreground cube last, at the first unrepresentable extraction index.
+    foreground, rear, *other = saved['entities']
+    overflow = [{**rear, 'id': f'labels.rear.{index}'} for index in range(254)]
+    world_path.write_text(json.dumps({**saved, 'entities': [*overflow, foreground, *other]}) + '\n')
+    rejected = subprocess.run(commands['sdk'], cwd=package, env=environment, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, timeout=150, text=True)
+    (evidence / 'sdk-overflow.log').write_text(rejected.stdout)
+    if (rejected.returncode == 0 or '255 renderables exceed the RGBA8 visibility limit of 254' not in rejected.stdout
+            or any((package / name).exists() for name in ('labels.png', 'color.png'))):
+        raise RuntimeError('Expected a capacity rejection before either export. See sdk-overflow.log')
+
 
 # The masked baseline's resolve and forward control colour each pixel by its visible renderable
 # (masked/main_shaders/instance_colors.slang); the background stays black.

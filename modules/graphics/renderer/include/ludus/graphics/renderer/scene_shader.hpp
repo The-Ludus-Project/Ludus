@@ -15,6 +15,9 @@ namespace ludus::graphics::renderer
 {
 /// Logical scene API revision checked by generated graph headers and runtime identities.
 inline constexpr foundation::uint32 SCENE_SHADER_INTERFACE_VERSION = LUDUS_SCENE_SHADER_INTERFACE_VERSION;
+/// Maximum renderables in a standard RGBA8 visibility extraction, including raster-only label exports.
+/// Alpha stores the zero-based index plus one, reserving zero for background and 255 for invalid data.
+inline constexpr foundation::uint32 VISIBILITY_MAX_INSTANCE_COUNT = LUDUS_VISIBILITY_MAX_INSTANCE_COUNT;
 /// Maximum visible intervals in one `FindVisibleLineIntervals` result, the length of the Slang
 /// `LineVisibility::Intervals` array. The query keeps at most one fewer occluded intervals while it
 /// scans; a segment that needs more fails the query rather than approximating its visibility.

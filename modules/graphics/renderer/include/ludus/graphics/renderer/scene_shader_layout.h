@@ -1,9 +1,12 @@
 /// \file scene_shader_layout.h
 /// Shared scene shader revision used by native and Slang consumers.
+/// `LUDUS_VISIBILITY_MAX_INSTANCE_COUNT` bounds RGBA8 extraction identities in both languages.
 #pragma once
 
 // Logical API revision, independent of native resource byte layout.
 #define LUDUS_SCENE_SHADER_INTERFACE_VERSION 1
+// RGBA8 visibility stores extraction index + 1 in alpha. Zero clears to background and 255 signals invalid data.
+#define LUDUS_VISIBILITY_MAX_INSTANCE_COUNT 254U
 // Visible intervals one line visibility query returns (a count, not bytes). The running set of
 // occluded intervals holds one fewer; a query that needs more fails. Chosen by the point-line
 // PL0 evidence: dense blinds of 24 slats fit with a margin of 8 (design section 4.2).

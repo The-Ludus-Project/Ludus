@@ -57,6 +57,7 @@
 #include <ludus/foundation/base/core.h>
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <ludus/foundation/base/parse_number.hpp>
 #include <ludus/foundation/math/scalar.hpp>
@@ -4488,6 +4489,15 @@ bool WorldWorkspace::openMaterialDocument(const QString& entityId, QString& outE
             existingOrNull->activateWindow();
             return true;
         }
+        if (existingOrNull->HasUnappliedEdits() == true)
+        {
+            existingOrNull->ShowError(
+                QStringLiteral("Apply or reset these fields before opening another object's Material document."));
+            existingOrNull->raise();
+            existingOrNull->activateWindow();
+            outError = QStringLiteral("Apply or reset the open Material document before editing another slot.");
+            return false;
+        }
         if (existingOrNull->close() == false)
         {
             outError = QStringLiteral("Close the Material document before editing another slot.");
@@ -4519,11 +4529,35 @@ bool WorldWorkspace::openMaterialDocument(const QString& entityId, QString& outE
                                  resourceId,
                                  state);
         const bool isBusy = SceneBusy();
+        RenderPreview& preview = Scene_->GetRenderPreview();
+        const PreviewShading shading = preview.GetShading();
+        const foundation::float32 exposureStops = preview.GetRasterExposureStops();
+        const ViewportExposure exposure = preview.ResolveExposure();
         state.CanEdit = isBusy == false && Pending_ == false && state.Coating.isEmpty() == false;
+        state.CanEditShared = state.CanEdit == true && state.HasSlotOverride == false;
         state.CanUndo = CanUndo();
         state.CanRedo = CanRedo();
         state.CanSave = CanSave() == true && Pending_ == false && Dirty() == true;
         state.WorldStatus = Status_->text();
+        state.ExposureMultiplier = static_cast<foundation::float32>(std::pow(2.0F, exposureStops));
+        if (exposure.Mode == graphics::renderer::ExposureMode::Physical)
+        {
+            state.ExposureLabel = QStringLiteral("Exposure: EV100 %1 · comp %2 EV (sRGB)")
+                                      .arg(QString::number(static_cast<double>(exposure.ExposureValue100), 'f', 1),
+                                           QString::number(static_cast<double>(exposureStops), 'f', 1));
+        }
+        else
+        {
+            state.ExposureLabel = QStringLiteral("Exposure: %1%2 EV (sRGB)")
+                                      .arg(exposureStops >= 0.0F ? QStringLiteral("+") : QString(),
+                                           QString::number(static_cast<double>(exposureStops), 'f', 1));
+        }
+        state.IsWorldOnClearCoat = shading == PreviewShading::ClearCoatTrial;
+        state.CanToggleWorldProfile = isBusy == false && model == content::scene_format::MaterialModel::CoatedDiffuse;
+        state.WorldProfileLabel = shading == PreviewShading::ClearCoatTrial
+                                      ? QStringLiteral("Raster: Clear coat (experimental)")
+                                  : shading == PreviewShading::Lit ? QStringLiteral("Raster: Lit")
+                                                                   : GetPreviewShadingName(shading);
         if (isBusy == true && SavePending_ == false)
         {
             state.PreviewStatus = QStringLiteral("Preparing the World viewport. The last drawable view stays visible.");
@@ -4547,6 +4581,13 @@ bool WorldWorkspace::openMaterialDocument(const QString& entityId, QString& outE
                 "captures use every coat and conductor value. The coat runs an internal walk, so a fixed-dimension "
                 "profile cannot capture it; choose a compatible reference profile or keep the raster approximation.");
         }
+        else if (shading == PreviewShading::ClearCoatTrial)
+        {
+            state.PreviewStatus = QStringLiteral(
+                "Raster: Clear coat (experimental) approximates the dielectric coat with GGX reflection, IOR and "
+                "optical thickness on opaque slots (Beer-Lambert attenuation, no internal walk). For the layered "
+                "reference, choose a capture profile that supports the coat’s internal walk.");
+        }
         else
         {
             state.PreviewStatus = QStringLiteral(
@@ -4558,6 +4599,8 @@ bool WorldWorkspace::openMaterialDocument(const QString& entityId, QString& outE
         view->SetState(state);
     };
     connect(this, &WorldWorkspace::DocumentChanged, view, refresh);
+    connect(&Scene_->GetRenderPreview(), &RenderPreview::Changed, view, refresh);
+    connect(&Scene_->GetRenderPreview(), &RenderPreview::RasterExposureChanged, view, refresh);
     const auto apply = [this, view, isTargetCurrent, entityId](const QJsonObject& coating) {
         if (isTargetCurrent() == false)
         {
@@ -4576,8 +4619,49 @@ bool WorldWorkspace::openMaterialDocument(const QString& entityId, QString& outE
         Changed(coating.isEmpty() == true ? QStringLiteral("Inherited coating restored. Undo is available.")
                                           : QStringLiteral("Coating applied to this slot. Undo is available."));
     };
+    const auto applyShared = [this, view, isTargetCurrent, entityId, resourceId](const QJsonObject& coating) {
+        if (isTargetCurrent() == false)
+        {
+            view->ShowError(QStringLiteral("The slot changed. Open its current material to edit it."));
+            return;
+        }
+        if (Pending_ == true || SceneBusy() == true)
+        {
+            view->ShowError(
+                QStringLiteral("The shared coating cannot be edited now. Finish pending World edits or wait for the "
+                               "scene."));
+            return;
+        }
+        const QJsonObject placement = ReadWorldSceneSlot(Document_.Entity(entityId));
+        if (placement.contains(QStringLiteral("coating")) == true)
+        {
+            view->ShowError(
+                QStringLiteral("This slot has its own override. Use Inherited Coating before editing the shared "
+                               "coating."));
+            return;
+        }
+        QString error;
+        if (Document_.SetSharedCoating(resourceId, coating, error) == false)
+        {
+            view->ShowError(error);
+            return;
+        }
+        view->AcceptEdits();
+        RenderInspector();
+        Snapshot();
+        Changed(QStringLiteral("Shared coating applied to inheriting slots. Undo is available."));
+    };
     connect(view, &WorldMaterialDocument::CoatingRequested, this, apply);
+    connect(view, &WorldMaterialDocument::SharedCoatingRequested, this, applyShared);
     connect(view, &WorldMaterialDocument::InheritanceRequested, this, [apply]() { apply({}); });
+    connect(view, &WorldMaterialDocument::WorldProfileToggleRequested, this, [this](bool shouldUseClearCoat) {
+        if (SceneBusy() == true)
+        {
+            return;
+        }
+        Scene_->GetRenderPreview().SetShading(shouldUseClearCoat == true ? PreviewShading::ClearCoatTrial
+                                                                         : PreviewShading::Lit);
+    });
     connect(view, &WorldMaterialDocument::UndoRequested, this, &WorldWorkspace::Undo);
     connect(view, &WorldMaterialDocument::RedoRequested, this, &WorldWorkspace::Redo);
     connect(view, &WorldMaterialDocument::SaveRequested, this, [this]() { static_cast<void>(Save()); });

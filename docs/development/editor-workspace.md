@@ -2992,14 +2992,45 @@ You can also select a renderable in the **Materials** list and choose
 **Edit Material…** with Properties hidden. The document names the ordered
 layers, a dielectric coat over a diffuse substrate.
 
-The Material document shows the resource ID, all slots using it, and which slots
-have their own coating. Edit the isotropic GGX alpha, coating index of refraction
-(IOR), and optical thickness, then choose **Apply to Slot**. The document stays
-on its original slot as you select other objects in World. Use **Undo World Edit**,
-**Redo World Edit**, or **Save World** to work with the same history and file as
-World. **Use Inherited Coating** removes an existing slot override after confirmation.
-If viewport preparation fails, the document reports the error and World keeps
-the last drawable view.
+The Material document shows the resource ID, the inherited source (**Shared
+World coating** or **Imported material defaults**), all slots using it, and
+whether each slot inherits or has its own override. Each field shows its
+inherited value beside the input and marks slot overrides. With Properties, the
+graph canvas and Code hidden (for example in **View → Rendering Layout →
+Material Authoring**), edit the isotropic GGX alpha, coating index of refraction
+(IOR), and optical thickness, then choose:
+
+- **Apply to Slot** to give only this slot its own coating override.
+- **Apply to Shared Coating…** (on an inheriting slot) to review every
+  inheriting slot that will change — and how many slots with overrides keep
+  their own values — before updating the shared World instance. Cancelling
+  leaves your edit buffer and World history unchanged.
+- **Use Inherited Coating** to remove an existing slot override after
+  confirmation.
+
+The document stays on its original slot as you select other objects in World,
+and refuses to open another slot while unapplied edits remain. Cancelling the
+discard prompt keeps the target and draft intact, so another object's slot
+cannot be edited by mistake. Use **Undo World Edit**, **Redo World Edit**, or
+**Save World** to work with the same history and file as World. If viewport
+preparation fails, the document reports the error and World keeps the last
+drawable view.
+
+The **Isolated comparison preview** renders the inherited coating beside your
+current or unapplied draft on a **Sphere**, **Plane**, or the **Selected mesh**
+(falling back to a sphere with the reason when the mesh is unavailable or above
+the preview triangle limit). Choose **World lighting** to read the World's
+authored lights and environment without changing them, or **Neutral preview
+rig** when you need a fixed key and fill rig; a preview rig never adds lights
+to the World. Switch between **Raster: Clear coat (experimental)** and **Raster:
+Lit** to compare profiles, or use **Show Clear Coat in World** / **Show Lit in
+World** to toggle the World viewport's built-in raster comparison while
+preserving the World camera and authored lights. The preview labels the shape,
+lighting, environment, exposure, active World output and profile limitations.
+An invalid draft keeps showing the last applied appearance until corrected.
+For a **Coated conductor** slot, the isolated preview uses the conductor
+metallic approximation and notes that fixed-dimension reference profiles cannot
+capture the coat's internal walk.
 
 You can also edit the coating fields directly in the inspector:
 
@@ -4968,7 +4999,9 @@ the [reference capture](#reference-capture-of-the-viewport) instead.
 Use **Capture images** in the native editor to render the viewport's current
 camera. Its **Source** is **RT1 reference** by default, which
 path-traces the camera with the renderer's RT1 progressive reference integrator.
-Use the result as ground truth for the raster image. Set the image's long side
+Before using it to judge a raster image, check the [RT1 model limits and
+sampling uncertainty](../architecture/reference-renderer.md#choose-a-comparator).
+Set the image's long side
 (the short side follows the viewport's aspect), the maximum scattering depth and
 the traversal. Choose a **Sample preset** and select **Capture** to render one
 image. Select **Render graph** as the source to capture one graph output. Use
@@ -5144,12 +5177,16 @@ rebuilt. **Capture** waits while it builds, and the status line says
 which package the capture uses. Without saved sources, as for the engine's
 prebuilt default, the capture uses the viewport's runtime package.
 
-A long sample is split into row bands, each submitted to the GPU on its own, so no
-submission runs into the GPU timeout. The capture sizes the bands from the image
-and the scene's lights; the status line then reads **Rendering in N bands**. The
-image and its sample counts are the same as an unbanded capture's. A graph
-package cooked before banded capture fails with a request to rebuild the graph
-when its capture needs bands. `scripts/reference-hdr` converts the file to PFM with a JSON manifest,
+A sample is split into row bands, each submitted to the GPU on its own. The capture
+shares the viewport's GPU queue, so the Editor waits for the band in flight before it
+draws its next frame. The first sample therefore renders one band per row. Each later
+sample is resized from the measured band times, so no band takes more than about
+33 ms, and the status line reads **Rendering in N bands**. A scene where a single row
+takes longer still holds the Editor for one row at a time. The image and its sample
+counts are the same as an unbanded capture's. A graph package cooked before banded
+capture fails with a request to rebuild the graph when its capture needs bands. The
+[frame interval measurements](../architecture/render-graph-frame-capture.md#editor-frame-interval-during-captures)
+give the numbers. `scripts/reference-hdr` converts the file to PFM with a JSON manifest,
 as it does reference captures. See the
 [frame capture design](../architecture/render-graph-frame-capture.md).
 
@@ -5799,11 +5836,17 @@ metre right and down. The cooked graph in `tests/sdk_consumer/raster_baseline/la
 has two static raster passes from the same camera and extent. `Main/labels`
 writes the visibility-buffer identity. Alpha is the object's position among the
 World's renderables plus one, RGB is its mesh-local triangle, and the cleared
-background is zero in every channel. `Main/color` writes the matching flat
+background is zero in every channel. The [visibility codec](render-graph-authoring.md#raster-first-hits-and-secondary-rays)
+reserves alpha 255 for invalid data. Above 254 renderables the graph rejects
+the extraction before either export and the preview keeps the previous view.
+Reduce the renderables in the view or switch to a configuration without visibility.
+`Main/color` writes the matching flat
 tints. Neither export is tone mapped, blended, filtered or display-converted.
 The Editor saves each export's raw RGBA8 bytes, so the alpha identity survives.
 The installed-SDK app captures both from the same package with
 `raster_capture labels.world.json labels.lurgrt Main/labels labels.png Main/color color.png`.
+The overflow check puts the foreground cube after 254 rear cubes. It requires
+the SDK app to report both counts and write neither PNG.
 
 `labels.py` predicts the label grid without the renderer. It projects the cube
 mesh through the saved orthographic camera at every pixel centre and keeps the

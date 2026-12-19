@@ -540,6 +540,12 @@ an initial two-week advisory period unless it closes a deterministic failure
 semantics defect; promotion needs an owner and triaged baseline. These are
 rollout targets, not evidence of validation already completed.
 
+The [churn review pilot](../development/churn-review-pilot.md) records one
+advisory Git history review of renderer and Editor seams. Line-level churn
+ranked feature registration lists highest. The recurring repair it found sat
+below the hotspot cutoff and was recovered from pull request history. History
+rank stays a navigation aid; recurring churn tooling is not adopted.
+
 ## 11. Design changes after the reference review
 
 | Initial proposal | Final decision | Source contribution |
