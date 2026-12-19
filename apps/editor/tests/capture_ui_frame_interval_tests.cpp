@@ -587,9 +587,12 @@ private:
             case QSGRendererInterface::Metal:
                 api = QStringLiteral("Metal");
                 break;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+            // Qt 6.6 added Direct3D12; Linux distributions ship older Qt.
             case QSGRendererInterface::Direct3D12:
                 api = QStringLiteral("Direct3D 12");
                 break;
+#endif
             case QSGRendererInterface::Vulkan:
                 api = QStringLiteral("Vulkan");
                 break;
