@@ -42,11 +42,16 @@ public:
     /// Deliver at most one finished task. False leaves queued/running tasks alone.
     /// Completion sees every write made by its execute callback.
     [[nodiscard]] bool Poll() noexcept;
+    /// Wait for and deliver one accepted task's completion on the owner. Returns
+    /// false immediately for an empty or uninitialized queue or inside a callback.
+    /// The task must be able to finish without further owner intervention.
+    [[nodiscard]] bool WaitForCompletion() noexcept;
     /// Shutdown-only blocking fence: finish accepted work, join the worker, deliver
     /// all completions and release storage. Idempotent; InvalidState from a callback.
     [[nodiscard]] WorkerQueueStatus Shutdown() noexcept;
 
 private:
+    [[nodiscard]] bool collectCompletion(bool shouldWait) noexcept;
     struct State;
     core::UniquePtr<State> mState;
 };
