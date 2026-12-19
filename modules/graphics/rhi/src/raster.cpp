@@ -10,6 +10,7 @@
 #include "internal/owner.h"
 
 #include <ludus/graphics/rhi/frame_producer.h>
+#include <ludus/graphics/rhi/gpu_scope.h>
 #include <ludus/graphics/rhi/graph.h>
 #include <ludus/graphics/rhi/lifetime.h>
 #include <ludus/graphics/rhi/pipeline_preparation.h>
@@ -639,6 +640,16 @@ RasterStatus Publish(RasterKind kind, T& output, Create create, uint64 storageBy
     if (record.Status == RasterStatus::Pending)
     {
         record.Status = result;
+    }
+    // Refit and compaction publish distinct objects. Snapshot the source only after the
+    // backend has accepted the build, while its same-kind source is still retained.
+    if (record.Ray.Get() != nullptr && record.Ray->HasSource == true)
+    {
+        record.DebugName = At(kind, record.Ray->Source).DebugName;
+        if (record.DebugName.Text[0] != '\0')
+        {
+            backend::RasterSetDebugName(kind, slot, { .Name = record.DebugName.Text.GetData() });
+        }
     }
     Dependencies(record, kind, true);
     record.Published = true;
@@ -3068,11 +3079,21 @@ RasterStatus Destroy(DeviceHandle device, BufferHandle& handle) noexcept
 }
 namespace
 {
+RasterStatus AdmitDebugName(DeviceHandle device, RasterKind kind, bool shouldMutate) noexcept
+{
+    const RasterStatus admission = Admission(device, shouldMutate);
+    if (admission == RasterStatus::Ready && (kind == RasterKind::RayGeometry || kind == RasterKind::RayScene) &&
+        backend::RayLimits().InlineQueries == false)
+    {
+        return RasterStatus::Unsupported;
+    }
+    return admission;
+}
 template <typename T>
 RasterStatus
 SetResourceDebugName(DeviceHandle device, T handle, RasterKind kind, BorrowedView<const char> name) noexcept
 {
-    const RasterStatus admission = Admission(device);
+    const RasterStatus admission = AdmitDebugName(device, kind, true);
     if (admission != RasterStatus::Ready)
     {
         return admission;
@@ -3106,7 +3127,7 @@ SetResourceDebugName(DeviceHandle device, T handle, RasterKind kind, BorrowedVie
 template <typename T>
 RasterStatus GetResourceDebugName(DeviceHandle device, T handle, RasterKind kind, GpuDebugName& outName) noexcept
 {
-    const RasterStatus admission = Admission(device, false);
+    const RasterStatus admission = AdmitDebugName(device, kind, false);
     if (admission != RasterStatus::Ready)
     {
         return admission;
@@ -3128,6 +3149,14 @@ RasterStatus SetDebugName(DeviceHandle device, TextureHandle texture, BorrowedVi
 {
     return SetResourceDebugName(device, texture, RasterKind::Texture, name);
 }
+RasterStatus SetDebugName(DeviceHandle device, RayGeometryHandle geometry, BorrowedView<const char> name) noexcept
+{
+    return SetResourceDebugName(device, geometry, RasterKind::RayGeometry, name);
+}
+RasterStatus SetDebugName(DeviceHandle device, RaySceneHandle scene, BorrowedView<const char> name) noexcept
+{
+    return SetResourceDebugName(device, scene, RasterKind::RayScene, name);
+}
 RasterStatus GetDebugName(DeviceHandle device, BufferHandle buffer, GpuDebugName& outName) noexcept
 {
     return GetResourceDebugName(device, buffer, RasterKind::Buffer, outName);
@@ -3135,6 +3164,14 @@ RasterStatus GetDebugName(DeviceHandle device, BufferHandle buffer, GpuDebugName
 RasterStatus GetDebugName(DeviceHandle device, TextureHandle texture, GpuDebugName& outName) noexcept
 {
     return GetResourceDebugName(device, texture, RasterKind::Texture, outName);
+}
+RasterStatus GetDebugName(DeviceHandle device, RayGeometryHandle geometry, GpuDebugName& outName) noexcept
+{
+    return GetResourceDebugName(device, geometry, RasterKind::RayGeometry, outName);
+}
+RasterStatus GetDebugName(DeviceHandle device, RaySceneHandle scene, GpuDebugName& outName) noexcept
+{
+    return GetResourceDebugName(device, scene, RasterKind::RayScene, outName);
 }
 RasterStatus GetStatus(DeviceHandle device, TextureHandle handle) noexcept
 {

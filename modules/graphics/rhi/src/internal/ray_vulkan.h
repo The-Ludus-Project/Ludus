@@ -413,6 +413,13 @@ RayCapabilities RayLimits() noexcept
         .MaxBufferBytes = bufferLimit,
     };
 }
+void SetRayVulkanName(internal::RasterKind kind, usize slot, const char* name) noexcept
+{
+    const RayVulkanStructure& structure =
+        kind == internal::RasterKind::RayGeometry ? GetRayVulkan().Geometry[slot] : GetRayVulkan().Scenes[slot];
+    SetVulkanObjectName(VK_OBJECT_TYPE_ACCELERATION_STRUCTURE_KHR, reinterpret_cast<uint64>(structure.Object), name);
+    SetVulkanObjectName(VK_OBJECT_TYPE_BUFFER, reinterpret_cast<uint64>(structure.Storage.Object), name);
+}
 VkAccelerationStructureKHR GetRayVulkanScene(usize slot) noexcept
 {
     return GetRayVulkan().Scenes[slot].Object;

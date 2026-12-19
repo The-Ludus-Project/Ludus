@@ -132,13 +132,27 @@ workload; native tool overhead is additional and must not be described as free.
 
 `ludus/graphics/rhi/gpu_scope.h` owns the annotation text: valid UTF-8, no
 embedded zero, at most 127 bytes plus the terminator. `SetDebugName` copies a
-buffer or texture name into the RHI resource record and applies it to the
-native object: the Metal `label`, a `VK_EXT_debug_utils` object name, Direct3D 12
-`SetName` or the WebGPU label. A texture's private depth backing shares its
-name. WebGL 2 and borrowed Vulkan devices record the name without a native
-label. Renaming happens between frames and never changes identity, retention or
-lifetime. Destroying the resource discards the name, so a recycled slot starts
-unnamed. `GetDebugName` returns the recorded copy.
+buffer, texture, ray geometry or ray scene name into the RHI resource record
+and applies it through the Metal `label`, a `VK_EXT_debug_utils` object name,
+Direct3D 12 `SetName` or the WebGPU label where supported. A texture's private
+depth backing adds `/Depth` to a nonempty name. WebGL 2 and borrowed Vulkan
+devices record the name without a native label. Renaming happens between
+frames and never changes identity, retention or lifetime. Destroying the
+resource discards the name, so a recycled slot starts unnamed.
+`GetDebugName` returns the recorded copy.
+
+Name a bottom-level acceleration structure (BLAS) through `RayGeometryHandle`
+and a top-level structure (TLAS) through `RaySceneHandle`. A pending build
+already accepts a name. Empty text clears it. The owner thread can read names
+inside a frame. Devices without ray queries return `Unsupported`.
+`UpdateRayGeometry`, `UpdateRayScene` and `CompactRayGeometry` copy the source
+name when they publish a new handle. Renaming either handle leaves the other
+unchanged. To distinguish versions in a capture, rename the result before
+submitting the next frame.
+
+Dynamic diffuse lighting uses `DynamicDiffuse/Geometry` and
+`DynamicDiffuse/Scene`. The editor GPU preview and native reference queries
+use the same suffixes under `GpuPreview` and `Reference`, respectively.
 
 The renderer names its prepared graph textures `RenderGraph/Resource/<index>`
 after the plan resource index, and its viewport targets `Viewport/SceneColor`
@@ -163,11 +177,11 @@ were unnamed. Later requests cannot rename it. Shared shaders keep the label
 given at shader creation. A Direct3D 12 root signature keeps the first
 non-empty name of a pipeline that uses it.
 
-| Backend | Program objects named |
+| Backend | Program and acceleration structure names |
 | --- | --- |
-| Metal | Render and compute pipeline descriptors, shader functions and linked ray functions. |
-| Vulkan | Pipelines and shader modules through `VK_EXT_debug_utils`. Rendering follows the same path when the extension is disabled or missing. |
-| Direct3D 12 | Pipeline states and root signatures through `SetName`. DXIL bytecode has no independent native shader object. |
+| Metal | Render and compute pipeline descriptors, shader functions and linked ray functions. Each BLAS and TLAS carries its own `label`. |
+| Vulkan | Pipelines, shader modules and acceleration structures use `VK_EXT_debug_utils`. Each structure and its storage buffer share a name. Builds and queries still work when the extension is disabled or missing. |
+| Direct3D 12 | Pipeline states and root signatures through `SetName`. DXIL bytecode has no independent native shader object. Applying `SetName` to BLAS and TLAS buffers requires [#3243](https://github.com/The-Ludus-Project/Ludus/issues/3243). |
 | WebGPU | Render and compute pipeline and shader module descriptor labels. |
 | WebGL 2 | Rendering continues without native pipeline or shader labels. |
 
@@ -603,6 +617,38 @@ transfer feeding the G-buffer; Default has neither prepass-specific operation.
 A marker alone is insufficient. Inspect the known depth samples and compare the
 replayed final images as well as the fixture readbacks. Retain both bundles, cooked
 package identities and replay inspection together for G4 and G5 / #1260 reuse.
+
+#### Inspect ray geometry and scene names
+
+On a device with inline ray queries, build `ludus_rhi_ray_tests`. The ordered
+graph case retains both structures after their public handles are destroyed.
+It dispatches four rays and checks the two hits and two misses. Set
+`LUDUS_RAY_CAPTURE_DIRECTORY` to a fresh, existing directory for a capture.
+For example, on macOS with the development preset configured, run
+
+```sh
+out/host-tools/venv/bin/cmake --build --preset macos-clang-development --target ludus_rhi_ray_tests
+mkdir -p out/captures/ray
+MTL_CAPTURE_ENABLED=1 LUDUS_RAY_CAPTURE_DIRECTORY="$PWD/out/captures/ray" \
+  out/build/macos-clang-development/modules/graphics/rhi/ludus_rhi_ray_tests 'Ordered graphs read declared native scenes*'
+```
+
+Open the resulting `.gputrace` in Xcode. For Vulkan, launch the same test
+under RenderDoc with the capture directory set and open the resulting
+`.rdc`. Inspect the query dispatch for the `RayQuery/Scene` TLAS and its
+instanced `RayQuery/Geometry` BLAS. On Vulkan check both storage buffers too.
+Record viewer, adapter, driver, OS and observed names in the
+[GPU coverage ledger](../development/gpu-coverage-ledger.md). Run the test
+again without capture to compare the traversal results.
+
+On 2026-12-19, revision `92f9fe487` passed all eight native ray tests
+on an Apple M5 with Metal 373.7 and macOS 26.6 (25G72). The captured case
+passed all 59 assertions. Frame 1 contained both names in the trace's
+device-resource data. Xcode 27.3 (27C47) launched without an accessible
+viewer window. Inspection of the bound structures remains open in
+[#3823](https://github.com/The-Ludus-Project/Ludus/issues/3823).
+The [Vulkan inspection](https://github.com/The-Ludus-Project/Ludus/issues/3821)
+requires a physical adapter with inline queries.
 
 #### G0 pipeline-name qualification with the G3 fixture
 

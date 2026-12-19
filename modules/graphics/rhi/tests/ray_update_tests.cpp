@@ -5,9 +5,12 @@
 #include <ludus/foundation/containers/static_array.hpp>
 
 #include <ludus/graphics/rhi/compute.h>
+#include <ludus/graphics/rhi/gpu_scope.h>
 #include <ludus/graphics/rhi/graph.h>
 #include <ludus/graphics/rhi/lifetime.h>
 #include <ludus/graphics/rhi/ray.h>
+
+#include <cstring>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -113,6 +116,13 @@ TEST_CASE("R16b refit and compaction require the negotiated profile and build op
         CHECK(GetRayCapabilities(session.Device, capabilities) == RasterStatus::Unsupported);
         CHECK(capabilities.Updates == false);
         CHECK(capabilities.CanCompact == false);
+        GpuDebugName name;
+        name.Text[0] = 'x';
+        CHECK(SetDebugName(session.Device, RayGeometryHandle{}, {}) == RasterStatus::Unsupported);
+        CHECK(SetDebugName(session.Device, RaySceneHandle{}, {}) == RasterStatus::Unsupported);
+        CHECK(GetDebugName(session.Device, RayGeometryHandle{}, name) == RasterStatus::Unsupported);
+        CHECK(GetDebugName(session.Device, RaySceneHandle{}, name) == RasterStatus::Unsupported);
+        CHECK(name.Text[0] == 'x');
         Quad quad;
         RayGeometryHandle output;
         CHECK(UpdateRayGeometry(session.Device, {}, quad.MakeDescription(true, false), output) ==
@@ -430,4 +440,131 @@ TEST_CASE("R16b device loss closes refit and compaction admission", "[rhi][ray][
     CHECK(UpdateRayGeometry(replacement.Device, source, quad.MakeDescription(true, true), output) ==
           RasterStatus::InvalidHandle);
     CHECK(CompactRayGeometry(replacement.Device, {compacted, COMPACTED_BYTES}, output) == RasterStatus::InvalidHandle);
+}
+
+TEST_CASE("Ray names belong to live incarnations and follow G0 text and frame rules", "[rhi][ray][debug-name]")
+{
+    UpdateSession session;
+    const DeviceHandle device = session.Device;
+    Quad quad;
+    const RayGeometryDescription mesh = quad.MakeDescription(true, true);
+    RayGeometryHandle geometry = MakeReadyGeometry(device, mesh);
+    RayInstanceDescription instance{ .Geometry = geometry };
+    const RaySceneDescription description{&instance, 1, RAY_BYTE_BUDGET, true};
+    RaySceneHandle scene;
+    reference::RayBuildResult = RasterStatus::Ready;
+    REQUIRE(CreateRayScene(device, description, scene) == RasterStatus::Ready);
+
+    constexpr char GEOMETRY[] = "Quad/Geometry";
+    constexpr char SCENE[] = "Quad/Scene";
+    REQUIRE(SetDebugName(device, geometry, {GEOMETRY, sizeof(GEOMETRY) - 1}) == RasterStatus::Ready);
+    REQUIRE(SetDebugName(device, scene, {SCENE, sizeof(SCENE) - 1}) == RasterStatus::Ready);
+    REQUIRE(reference::AnnotationCount == 2);
+    const reference::Annotation& firstGeometry = reference::Annotations[0];
+    const reference::Annotation& firstScene = reference::Annotations[1];
+    CHECK(firstGeometry.Kind == internal::RasterKind::RayGeometry);
+    CHECK(firstScene.Kind == internal::RasterKind::RayScene);
+    CHECK(std::strcmp(firstGeometry.Name.GetData(), GEOMETRY) == 0);
+    CHECK(std::strcmp(firstScene.Name.GetData(), SCENE) == 0);
+    GpuDebugName name;
+    SECTION("Invalid text and an open frame preserve both names")
+    {
+        constexpr char INVALID[] = "\xc0\xaf";
+        constexpr char EMBEDDED_ZERO[] = "A\0B";
+        StaticArray<char, GPU_SCOPE_NAME_BYTES> oversized{};
+        for (char& character : oversized)
+        {
+            character = 'a';
+        }
+        CHECK(SetDebugName(device, geometry, {INVALID, sizeof(INVALID) - 1}) == RasterStatus::InvalidDescription);
+        CHECK(SetDebugName(device, scene, {EMBEDDED_ZERO, sizeof(EMBEDDED_ZERO) - 1}) ==
+              RasterStatus::InvalidDescription);
+        CHECK(SetDebugName(device, geometry, {nullptr, 1}) == RasterStatus::InvalidDescription);
+        CHECK(SetDebugName(device, scene, oversized) == RasterStatus::InvalidDescription);
+        REQUIRE(BeginFrame(device, session.Surface) == DeviceStatus::Ready);
+        CHECK(SetDebugName(device, scene, {}) == RasterStatus::InvalidState);
+        CHECK(SetDebugName(device, geometry, {}) == RasterStatus::InvalidState);
+        CHECK(reference::AnnotationCount == 2);
+        REQUIRE(GetDebugName(device, scene, name) == RasterStatus::Ready);
+        CHECK(std::strcmp(name.Text.GetData(), SCENE) == 0);
+        REQUIRE(GetDebugName(device, geometry, name) == RasterStatus::Ready);
+        CHECK(std::strcmp(name.Text.GetData(), GEOMETRY) == 0);
+        REQUIRE(EndFrame(device) == DeviceStatus::Ready);
+        REQUIRE(SetDebugName(device, scene, {oversized.GetData(), GPU_SCOPE_NAME_BYTES - 1}) == RasterStatus::Ready);
+        REQUIRE(GetDebugName(device, scene, name) == RasterStatus::Ready);
+        CHECK(std::strlen(name.Text.GetData()) == GPU_SCOPE_NAME_BYTES - 1);
+    }
+    SECTION("Pending refits and compacted copies inherit once and can be renamed independently")
+    {
+        reference::RayBuildResult = RasterStatus::Pending;
+        RayGeometryHandle refit;
+        RayGeometryHandle compacted;
+        RaySceneHandle moved;
+        REQUIRE(UpdateRayGeometry(device, geometry, mesh, refit) == RasterStatus::Pending);
+        REQUIRE(CompactRayGeometry(device, {geometry, RAY_BYTE_BUDGET}, compacted) == RasterStatus::Pending);
+        REQUIRE(UpdateRayScene(device, scene, description, moved) == RasterStatus::Pending);
+        REQUIRE(reference::AnnotationCount == 5);
+        CHECK(reference::Annotations[2].Slot != firstGeometry.Slot);
+        CHECK(reference::Annotations[3].Slot != firstGeometry.Slot);
+        CHECK(reference::Annotations[4].Slot != firstScene.Slot);
+        CHECK(std::strcmp(reference::Annotations[2].Name.GetData(), GEOMETRY) == 0);
+        CHECK(std::strcmp(reference::Annotations[3].Name.GetData(), GEOMETRY) == 0);
+        CHECK(std::strcmp(reference::Annotations[4].Name.GetData(), SCENE) == 0);
+        REQUIRE(SetDebugName(device, geometry, {}) == RasterStatus::Ready);
+        REQUIRE(SetDebugName(device, scene, {}) == RasterStatus::Ready);
+        REQUIRE(reference::AnnotationCount == 7);
+        CHECK(reference::Annotations[5].Name[0] == '\0');
+        CHECK(reference::Annotations[6].Name[0] == '\0');
+        REQUIRE(GetDebugName(device, geometry, name) == RasterStatus::Ready);
+        CHECK(name.Text[0] == '\0');
+        REQUIRE(GetDebugName(device, scene, name) == RasterStatus::Ready);
+        CHECK(name.Text[0] == '\0');
+        REQUIRE(GetDebugName(device, refit, name) == RasterStatus::Ready);
+        CHECK(std::strcmp(name.Text.GetData(), GEOMETRY) == 0);
+        REQUIRE(SetDebugName(device, refit, {}) == RasterStatus::Ready);
+        reference::RayBuildPoll = RasterStatus::Ready;
+        REQUIRE(GetStatus(device, refit) == RasterStatus::Ready);
+        REQUIRE(GetStatus(device, compacted) == RasterStatus::Ready);
+        REQUIRE(GetStatus(device, moved) == RasterStatus::Ready);
+        REQUIRE(GetDebugName(device, refit, name) == RasterStatus::Ready);
+        CHECK(name.Text[0] == '\0');
+        REQUIRE(GetDebugName(device, compacted, name) == RasterStatus::Ready);
+        CHECK(std::strcmp(name.Text.GetData(), GEOMETRY) == 0);
+        REQUIRE(GetDebugName(device, moved, name) == RasterStatus::Ready);
+        CHECK(std::strcmp(name.Text.GetData(), SCENE) == 0);
+    }
+    SECTION("A backend dropping native annotations leaves names and builds usable")
+    {
+        reference::AnnotationCount = reference::ANNOTATION_JOURNAL_CAPACITY;
+        REQUIRE(SetDebugName(device, geometry, {SCENE, sizeof(SCENE) - 1}) == RasterStatus::Ready);
+        RayGeometryHandle refit;
+        REQUIRE(UpdateRayGeometry(device, geometry, mesh, refit) == RasterStatus::Ready);
+        REQUIRE(GetDebugName(device, refit, name) == RasterStatus::Ready);
+        CHECK(std::strcmp(name.Text.GetData(), SCENE) == 0);
+    }
+    SECTION("Destroy and slot reuse invalidate old handles and discard names")
+    {
+        const RayGeometryHandle oldGeometry = geometry;
+        const RaySceneHandle oldScene = scene;
+        REQUIRE(Destroy(device, scene) == RasterStatus::Ready);
+        REQUIRE(Destroy(device, geometry) == RasterStatus::Ready);
+        REQUIRE(CreateRayGeometry(device, mesh, geometry) == RasterStatus::Ready);
+        instance.Geometry = geometry;
+        REQUIRE(CreateRayScene(device, description, scene) == RasterStatus::Ready);
+        name.Text[0] = 'x';
+        CHECK(GetDebugName(device, oldScene, name) == RasterStatus::InvalidHandle);
+        CHECK(GetDebugName(device, oldGeometry, name) == RasterStatus::InvalidHandle);
+        CHECK(name.Text[0] == 'x');
+        CHECK(SetDebugName(device, oldScene, {}) == RasterStatus::InvalidHandle);
+        CHECK(SetDebugName(device, oldGeometry, {}) == RasterStatus::InvalidHandle);
+        REQUIRE(GetDebugName(device, scene, name) == RasterStatus::Ready);
+        CHECK(name.Text[0] == '\0');
+        REQUIRE(GetDebugName(device, geometry, name) == RasterStatus::Ready);
+        CHECK(name.Text[0] == '\0');
+        REQUIRE(SetDebugName(device, geometry, {}) == RasterStatus::Ready);
+        REQUIRE(SetDebugName(device, scene, {}) == RasterStatus::Ready);
+        REQUIRE(reference::AnnotationCount == 4);
+        CHECK(reference::Annotations[2].Slot == firstGeometry.Slot);
+        CHECK(reference::Annotations[3].Slot == firstScene.Slot);
+    }
 }
