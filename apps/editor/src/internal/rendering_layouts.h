@@ -45,7 +45,7 @@ inline constexpr qsizetype MAX_SAVED_RENDERING_LAYOUTS = 16;
 /// Most characters in a saved layout's name.
 inline constexpr qsizetype MAX_RENDERING_LAYOUT_NAME_LENGTH = 64;
 /// Largest saved-layouts preference file read or written.
-inline constexpr qint64 MAX_RENDERING_LAYOUT_FILE_BYTES = 256 * 1024;
+inline constexpr qint64 MAX_RENDERING_LAYOUT_FILE_BYTES = qint64{256} * 1024;
 /// A pane needs at least this width and height to be usable beside or above another; below it panes become tabs.
 inline constexpr foundation::int32 MIN_RENDERING_PANE_WIDTH_PIXELS = 360;
 inline constexpr foundation::int32 MIN_RENDERING_PANE_HEIGHT_PIXELS = 240;

@@ -386,7 +386,7 @@ bool TryReadRenderingLayout(const QJsonObject& object, RenderingLayout& outLayou
     }
     // The arrangement itself is validated by DocumentWell::RestoreState when it is applied.
     layout.Documents = documents.toObject();
-    outLayout = layout;
+    outLayout = foundation::Move(layout);
     return true;
 }
 
@@ -448,7 +448,7 @@ bool RenderingLayoutLibrary::Load(const QString& path, QString& outProblem)
         }
         parsed.append(layout);
     }
-    mLayouts = parsed;
+    mLayouts = foundation::Move(parsed);
     return true;
 }
 

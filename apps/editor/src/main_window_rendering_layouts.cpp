@@ -16,7 +16,7 @@
 #include "internal/rendering_layouts.h"
 #include "internal/world_workspace.h"
 
-#include <ludus/foundation/base/types.h>
+#include <ludus/foundation/base/core.h>
 
 #include <QAction>
 #include <QActionGroup>
@@ -635,7 +635,7 @@ bool MainWindow::applyRenderingChoice(const QString& choice, bool shouldUseOrigi
         skipped.clear();
         isApplied = mDocuments->RestoreState(fallback.Documents, &skipped) == true &&
                     mDocuments->GetActiveDocumentOrNull() != nullptr;
-        layout = fallback;
+        layout = foundation::Move(fallback);
     }
     if (isApplied == false)
     {
@@ -800,7 +800,7 @@ void MainWindow::saveRenderingLayoutAs()
         statusBar()->showMessage(problem, STATUS_MILLISECONDS);
         return;
     }
-    mRenderingLibrary = updated;
+    mRenderingLibrary = foundation::Move(updated);
     mRenderingSession.ForgetArrangement(MakeSavedChoice(name));
     mRenderingSession.SetChoice(MakeSavedChoice(name));
     renderRenderingLayoutMenu();
@@ -833,7 +833,7 @@ void MainWindow::deleteSavedRenderingLayout(const QString& name)
         statusBar()->showMessage(problem, STATUS_MILLISECONDS);
         return;
     }
-    mRenderingLibrary = updated;
+    mRenderingLibrary = foundation::Move(updated);
     mRenderingSession.ForgetArrangement(MakeSavedChoice(name));
     if (mRenderingSession.GetChoice() == MakeSavedChoice(name))
     {

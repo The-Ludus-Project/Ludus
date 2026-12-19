@@ -564,7 +564,7 @@ void DocumentWell::refreshGroupOrder()
             groups.append(groupOrNull);
         }
     }
-    mGroups = groups;
+    mGroups = foundation::Move(groups);
 }
 
 void DocumentWell::insertInto(QTabWidget* group, QWidget* document, foundation::int32 index)
@@ -1948,7 +1948,7 @@ bool DocumentWell::parseState(const QJsonObject& state, Arrangement& outArrangem
         arrangement.Floatings.clear();
     }
     arrangement.Active = state.value(ACTIVE_KEY).toInt();
-    outArrangement = arrangement;
+    outArrangement = foundation::Move(arrangement);
     return true;
 }
 
