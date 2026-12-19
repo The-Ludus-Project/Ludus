@@ -59,6 +59,7 @@ for content changes. Module/sample/tool READMEs link to these owners.
 - [Building the browser editor](development/browser-editor.md)
 - [Checked drag and radial contact kernels](development/dynamics-kernels.md)
 - [Choose and use containers](wiki/guides/containers.md)
+- [Churn review pilot: renderer and Editor seams](development/churn-review-pilot.md)
 - [Code editor](development/code-editor.md)
 - [Continuous integration](development/continuous-integration.md)
 - [Filesystem measurements](development/filesystem-benchmark.md)
