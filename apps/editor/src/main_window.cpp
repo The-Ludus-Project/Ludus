@@ -153,6 +153,13 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
       mBottomPanelAction(CreateEditorCommand(VIEW_BOTTOM_PANEL_COMMAND, this)),
       mCodeViewportAction(CreateEditorCommand(VIEW_CODE_VIEWPORT_COMMAND, this)),
       mRenderingWorkspaceAction(CreateEditorCommand(VIEW_RENDERING_WORKSPACE_COMMAND, this)),
+      mSaveRenderingLayoutAction(CreateEditorCommand(VIEW_SAVE_RENDERING_LAYOUT_COMMAND, this)),
+      mRestoreRenderingPresetAction(CreateEditorCommand(VIEW_RESTORE_RENDERING_PRESET_COMMAND, this)),
+      mPreviousRenderingLayoutAction(CreateEditorCommand(VIEW_PREVIOUS_RENDERING_LAYOUT_COMMAND, this)),
+      mFocusPaneAction(CreateEditorCommand(VIEW_FOCUS_PANE_COMMAND, this)),
+      mFloatDocumentAction(CreateEditorCommand(WINDOW_FLOAT_DOCUMENT_COMMAND, this)),
+      mDockDocumentAction(CreateEditorCommand(WINDOW_DOCK_DOCUMENT_COMMAND, this)),
+      mTextComposition(new TextCompositionWatch(this)),
       mFastForwardAction(new QAction(QStringLiteral("Fast-forward"), this)),
       mPlaySettingsAction(new QAction(QStringLiteral("Play Settings..."), this)),
       mPlaySelectedSpawnAction(new QAction(QStringLiteral("Play From Selected Spawn"), this))
@@ -1027,6 +1034,7 @@ void MainWindow::BuildMenus()
     }
     viewMenu->addAction(mRenderingWorkspaceAction);
     connect(mRenderingWorkspaceAction, &QAction::triggered, this, &MainWindow::showRenderingWorkspace);
+    buildRenderingLayoutMenu(viewMenu);
     viewMenu->addAction(mCodeViewportAction);
     connect(mCodeViewportAction, &QAction::triggered, this, &MainWindow::showCodeAndViewport);
     viewMenu->addAction(mFocusViewportAction);

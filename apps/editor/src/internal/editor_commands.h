@@ -450,10 +450,54 @@ inline constexpr EditorCommand VIEW_RENDERING_WORKSPACE_COMMAND
 {
     .Id = "view.renderingWorkspace",
     .Text = "&Rendering Workspace",
-    .ToolbarText = "Graph + Code + World",
+    .ToolbarText = "Rendering",
     .Shortcut = "",
-    .Help = "Show the current graph canvas, package shader and interactive World side by side.",
+    .Help = "Arrange the current graph, its package shader and the interactive World with this project's rendering "
+            "layout, or a suggested one on first use.",
     .IsCheckable = false,
+};
+
+// Rendering layouts (View > Rendering Layout). Applying a layout only rearranges views: it never saves, builds or
+// changes the current graph, World, camera or pins.
+inline constexpr EditorCommand VIEW_SAVE_RENDERING_LAYOUT_COMMAND
+{
+    .Id = "view.saveRenderingLayout",
+    .Text = "&Save Layout As...",
+    .ToolbarText = "",
+    .Shortcut = "",
+    .Help = "Save the current arrangement of documents and tool windows under a name.",
+    .IsCheckable = false,
+};
+
+inline constexpr EditorCommand VIEW_RESTORE_RENDERING_PRESET_COMMAND
+{
+    .Id = "view.restoreRenderingPreset",
+    .Text = "&Restore Preset Layout",
+    .ToolbarText = "",
+    .Shortcut = "",
+    .Help = "Return the current rendering layout to its original arrangement. Drafts, history and the camera stay as "
+            "they are.",
+    .IsCheckable = false,
+};
+
+inline constexpr EditorCommand VIEW_PREVIOUS_RENDERING_LAYOUT_COMMAND
+{
+    .Id = "view.previousRenderingLayout",
+    .Text = "&Previous Layout",
+    .ToolbarText = "",
+    .Shortcut = "",
+    .Help = "Return to the arrangement shown before the last layout change.",
+    .IsCheckable = false,
+};
+
+inline constexpr EditorCommand VIEW_FOCUS_PANE_COMMAND
+{
+    .Id = "view.focusPane",
+    .Text = "&Focus Pane",
+    .ToolbarText = "",
+    .Shortcut = "Ctrl+Alt+Return",
+    .Help = "Enlarge the active document pane, or return to the split with its sizes, scroll positions and focus.",
+    .IsCheckable = true,
 };
 
 inline constexpr EditorCommand VIEW_CODE_VIEWPORT_COMMAND
@@ -587,6 +631,24 @@ inline constexpr EditorCommand WINDOW_MERGE_GROUPS_COMMAND
     .ToolbarText = "",
     .Shortcut = "",
     .Help = "Move every open document back into one tab group.",
+    .IsCheckable = false,
+};
+inline constexpr EditorCommand WINDOW_FLOAT_DOCUMENT_COMMAND
+{
+    .Id = "window.floatDocument",
+    .Text = "&Float Document",
+    .ToolbarText = "",
+    .Shortcut = "",
+    .Help = "Move the active document into its own window. Closing that window docks the document again.",
+    .IsCheckable = false,
+};
+inline constexpr EditorCommand WINDOW_DOCK_DOCUMENT_COMMAND
+{
+    .Id = "window.dockDocument",
+    .Text = "&Dock Document",
+    .ToolbarText = "",
+    .Shortcut = "",
+    .Help = "Return the active floating document to the main window.",
     .IsCheckable = false,
 };
 inline constexpr EditorCommand WINDOW_CLOSE_DOCUMENT_COMMAND

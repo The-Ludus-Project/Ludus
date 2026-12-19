@@ -1136,6 +1136,7 @@ void MainWindow::InitializeWorkspace()
             WorkspaceSettingsFile_ = QDir(config).filePath(QStringLiteral("Ludus/Editor/workspace.json"));
         }
     }
+    loadSavedRenderingLayouts();
     QFile file(WorkspaceSettingsFile_);
     if (WorkspaceSettingsFile_.isEmpty() || file.exists() == false)
     {
@@ -1344,34 +1345,6 @@ void MainWindow::hideIdleRayPaths()
     // Builds without native preview do not create a Ray Paths dock.
 }
 #endif
-
-void MainWindow::showRenderingWorkspace()
-{
-    setViewportFocused(false);
-    if (Renderer_->ShowCanvasAndShader() == false ||
-        mDocuments->ShowDocumentsSideBySide(mCodeArea, World_, Renderer_) == false)
-    {
-        statusBar()->showMessage(
-            QStringLiteral("Open a graph with a package shader, then choose Rendering Workspace."));
-        return;
-    }
-    // Hiding Properties alone raises the tab behind it and leaves the entire column occupied.
-    if (tabifiedDockWidgets(mPropertiesDock).contains(InspectorDock_) == true)
-    {
-        InspectorDock_->hide();
-    }
-    mPropertiesDock->hide();
-    if (dockWidgetArea(mWorldListsDock) == Qt::RightDockWidgetArea && mWorldListsDock->isFloating() == false)
-    {
-        mWorldListsDock->hide();
-    }
-    CodeDocumentTab* tabOrNull = mCodeArea->GetActiveTabOrNull();
-    if (tabOrNull != nullptr)
-    {
-        tabOrNull->GetEditor().setFocus(Qt::ShortcutFocusReason);
-    }
-    updateContextStrip();
-}
 
 void MainWindow::showCodeAndViewport()
 {
@@ -1623,6 +1596,9 @@ void MainWindow::showWorldLists()
 void MainWindow::ResetWorkspaceLayout()
 {
     setViewportFocused(false);
+    // Reset recovers floating documents and an enlarged pane too; it never closes a document.
+    static_cast<void>(mDocuments->SetPaneFocused(false));
+    mDocuments->DockFloatingDocuments();
     mHasTimingOpenedForPlay = false;
     (void)restoreState(DefaultLayout_, LAYOUT_VERSION);
     // Also recover panes that were floating, closed or moved when the user requested reset.
@@ -1658,6 +1634,8 @@ void MainWindow::buildWindowMenu(QMenu* menu)
     QAction* next = addCommand(WINDOW_MOVE_NEXT_GROUP_COMMAND);
     QAction* previous = addCommand(WINDOW_MOVE_PREVIOUS_GROUP_COMMAND);
     QAction* merge = addCommand(WINDOW_MERGE_GROUPS_COMMAND);
+    menu->addAction(mFloatDocumentAction);
+    menu->addAction(mDockDocumentAction);
     menu->addSeparator();
     QAction* close = addCommand(WINDOW_CLOSE_DOCUMENT_COMMAND);
     QAction* reopen = addCommand(WINDOW_REOPEN_DOCUMENT_COMMAND);
@@ -1695,6 +1673,7 @@ void MainWindow::buildWindowMenu(QMenu* menu)
         next->setEnabled(mDocuments->GetActiveDocumentOrNull() != nullptr && group + 1 < mDocuments->GetGroupCount());
         previous->setEnabled(mDocuments->GetActiveDocumentOrNull() != nullptr && group > 0);
         merge->setEnabled(mDocuments->GetGroupCount() > 1);
+        syncRenderingWindowActions();
         close->setEnabled(mDocuments->GetActiveDocumentOrNull() != nullptr);
         renderWindowDocuments(menu);
     });
@@ -1826,7 +1805,8 @@ void MainWindow::SaveProjectWorkspace() const
                        {QStringLiteral("documents"), mDocuments->SaveState()},
                        {QStringLiteral("world"), World_->Session()},
                        {QStringLiteral("renderer"), Renderer_->GetSourceViewState()},
-                       {QStringLiteral("codeTabs"), mCodeArea->SaveState()}};
+                       {QStringLiteral("codeTabs"), mCodeArea->SaveState()},
+                       {QStringLiteral("rendering"), getRenderingSessionToSave().Save()}};
     const auto bytes = QJsonDocument(object).toJson(QJsonDocument::Compact);
     QSaveFile file(path);
     file.setDirectWriteFallback(false);
@@ -1847,6 +1827,11 @@ void MainWindow::SetProjectWorkspace(const QString& root, bool restore)
         {
             SaveProjectWorkspace();
             ProjectLayoutRoot_ = canonical;
+            // A remembered rendering layout belongs to the project it was chosen in.
+            mRenderingSession.Clear();
+            mHasPreviousRendering = false;
+            mPendingRenderingChoice.clear();
+            renderRenderingLayoutMenu();
         }
         return;
     }
@@ -1856,6 +1841,10 @@ void MainWindow::SetProjectWorkspace(const QString& root, bool restore)
     }
     // A project's saved arrangement replaces whatever Focus Viewport would have returned to.
     setViewportFocused(false);
+    static_cast<void>(mDocuments->SetPaneFocused(false));
+    mRenderingSession.Clear();
+    mHasPreviousRendering = false;
+    renderRenderingLayoutMenu();
     const auto key = QCryptographicHash::hash(canonical.toUtf8(), QCryptographicHash::Sha256).toHex();
     QFile file(QFileInfo(WorkspaceSettingsFile_).absolutePath() + QStringLiteral("/projects/") +
                QString::fromLatin1(key) + QStringLiteral(".json"));
@@ -1893,6 +1882,14 @@ void MainWindow::SetProjectWorkspace(const QString& root, bool restore)
     // Malformed or stale arrangements leave the project's default World document open.
     static_cast<void>(mDocuments->RestoreState(object.value(QStringLiteral("documents")).toObject()));
     static_cast<void>(Renderer_->RestoreSourceViewState(object.value(QStringLiteral("renderer")).toObject()));
+    if (mRenderingSession.Restore(object.value(QStringLiteral("rendering")).toObject()) == false)
+    {
+        statusBar()->showMessage(QStringLiteral("This project's rendering layout preference was invalid. The next "
+                                                "Rendering Workspace suggests a layout."),
+                                 WORLD_STATUS_MESSAGE_MILLISECONDS);
+    }
+    renderRenderingLayoutMenu();
+    updateContextStrip();
     if (mDocuments->GetActiveDocumentOrNull() == nullptr)
     {
         static_cast<void>(mDocuments->OpenDocument(World_));
