@@ -10,6 +10,7 @@
 #    include "internal/celestial_time_lapse_window.h"
 #    include "internal/graph_comparison_panel.h"
 #    include "internal/preview_viewport.h"
+#    include "internal/reconstruction_comparison_view.h"
 #    include "internal/reference_power_view.h"
 #    include "internal/render_graph_capture_profile.h"
 #    include "internal/render_graph_preview.h"
@@ -529,6 +530,11 @@ ReferenceCaptureWindow::ReferenceCaptureWindow(RenderPreview* preview,
     const int32 waveIndex = workflows->addTab(wave_power::CreateView(preview, workflows), QStringLiteral("Wave power"));
     workflows->setTabToolTip(waveIndex,
                              QStringLiteral("Measure signed wave flux on a closed surface around a PEC screen."));
+    const int32 reconstructionIndex = workflows->addTab(new ReconstructionComparisonView(preview, *this, workflows),
+                                                        QStringLiteral("Reconstruction comparison"));
+    workflows->setTabToolTip(
+        reconstructionIndex,
+        QStringLiteral("Freeze one raw linear buffer and replay it through two reconstruction routes."));
     layout->addWidget(workflows);
 #else
     layout->addWidget(capturePage);

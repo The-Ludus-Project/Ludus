@@ -51,6 +51,13 @@ void RenderingWorkspaceStatus::SetPresentedFrame(const GraphFrameOrigin& frame)
     }
 }
 
+void RenderingWorkspaceStatus::SetBuiltInView(bool isShowing, bool isEmptyWorld)
+{
+    mIsShowingBuiltInView = isShowing;
+    mIsEmptyWorld = isEmptyWorld;
+    refresh();
+}
+
 void RenderingWorkspaceStatus::refreshDraft()
 {
     if (isHidden() == true || mWorkspaceOrNull.isNull() == true)
@@ -75,7 +82,7 @@ void RenderingWorkspaceStatus::refresh()
     RendererWorkspace& workspace = *mWorkspaceOrNull;
     const RenderGraphPreview& preview = *mWorkspaceOrNull->GetPreviewOrNull();
     const graphics::renderer::RenderGraphActivationReport report = preview.GetReport();
-    const bool hasFrame = mFrame.Generation != 0;
+    const bool hasFrame = mIsShowingBuiltInView == false && mFrame.Generation != 0;
     QString state;
     if (workspace.IsBuildPending() == true)
     {
@@ -84,6 +91,10 @@ void RenderingWorkspaceStatus::refresh()
     else if (workspace.GetRenderProblem().isEmpty() == false)
     {
         state = QStringLiteral("Preview failed · see Error List");
+    }
+    else if (mIsShowingBuiltInView == true)
+    {
+        state = mIsEmptyWorld == true ? QStringLiteral("Add an object to preview") : QStringLiteral("Debug view");
     }
     else if (report.Candidate == RenderGraphCandidateState::Preparing ||
              report.Candidate == RenderGraphCandidateState::NeedsUpdate ||

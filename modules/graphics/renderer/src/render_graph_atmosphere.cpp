@@ -14,6 +14,8 @@
 #    include "renderer_atmosphere_cloud_shadow.h"
 #    include "renderer_atmosphere_deferred.h"
 #    include "renderer_atmosphere_display.h"
+#    include "renderer_atmosphere_environment.h"
+#    include "renderer_atmosphere_environment_probe.h"
 #    include "renderer_atmosphere_multiple.h"
 #    include "renderer_atmosphere_sky.h"
 #    include "renderer_atmosphere_sky_directions.h"
@@ -140,6 +142,9 @@ bool IsAccepted(Status status) noexcept
 bool hasAtmosphereShadersForTesting = false;
 AtmosphereTableShaders atmosphereShadersForTesting{};
 #endif
+#if defined(LUDUS_RENDERER_TEST_READBACK)
+bool shouldFailEnvironmentForTesting = false;
+#endif
 } // namespace
 
 #if defined(LUDUS_RENDERER_TEST_READBACK)
@@ -150,6 +155,10 @@ void SetAtmosphereTableShadersForTesting([[maybe_unused]] const AtmosphereTableS
     hasAtmosphereShadersForTesting = shadersOrNull != nullptr;
     atmosphereShadersForTesting = shadersOrNull != nullptr ? *shadersOrNull : AtmosphereTableShaders{};
 #    endif
+}
+void SetAtmosphereEnvironmentFailureForTesting(bool shouldFail) noexcept
+{
+    shouldFailEnvironmentForTesting = shouldFail;
 }
 #endif
 
@@ -722,6 +731,141 @@ struct AtmosphereSkyTable final
     bool HasMultiple = false;
 };
 
+/// Key rows that come from the view; the last, its format, is constant.
+constexpr usize ATMOSPHERE_ENVIRONMENT_KEY_INPUT_ROWS = 6;
+static_assert(sizeof(AtmosphereEnvironmentKey) == (ATMOSPHERE_ENVIRONMENT_KEY_INPUT_ROWS + 1) * sizeof(math::Vector4));
+
+/// One generation of the shared lighting environment, shared by every live view whose key it matches.
+struct AtmosphereEnvironmentGeneration final
+{
+    rhi::TextureHandle Texture{};
+    rhi::TextureViewHandle View{};
+    AtmosphereEnvironmentGeneration* NextOrNull = nullptr;
+    AtmosphereEnvironmentKey Key{};
+    uint64 Identity = 0;
+    usize References = 1;
+    bool HasView = false;
+};
+
+bool TryMakeAtmosphereEnvironmentKey(const AtmosphereEnvironmentInputs& inputs,
+                                     AtmosphereEnvironmentKey& outKey) noexcept
+{
+    const math::Vector4& sunWorld = inputs.SunWorld;
+    const math::Vector4& illuminance = inputs.Illuminance;
+    const CloudLayerUniform& cloud = inputs.Cloud;
+    AtmosphereEnvironmentKey key;
+    key.RadialUpWorld = inputs.RadialUpWorld;
+    key.SunWorld = {sunWorld.X, sunWorld.Y, sunWorld.Z, 0};
+    key.Illuminance = {illuminance.X, illuminance.Y, illuminance.Z, 0};
+    // PrepareCloudLayerEnvironment reads only these rows of a drawn layer. The camera enters through its height
+    // (GetCloudLayerAltitude), clamped to the layer: the spans above and below it depend on nothing else.
+    if (cloud.AxisXWorld.W > 0)
+    {
+        const bool hasWeather = cloud.Phase.W > 0;
+        constexpr float64 DIAMETER_PER_RADIUS = 2;
+        const float32 curvature =
+            hasWeather == true ? static_cast<float32>(1 / (DIAMETER_PER_RADIUS * GROUND_RADIUS_METRES)) : 0.0F;
+        const math::Vector4& camera = cloud.CameraLocal;
+        const float32 height = camera.Y + curvature * (camera.X * camera.X + camera.Z * camera.Z);
+        key.CloudUpWorld = cloud.UpWorld;
+        key.CloudMedium = {cloud.AxisZWorld.W,
+                           cloud.Medium.Z,
+                           cloud.Phase.X,
+                           math::Clamp(height, cloud.UpWorld.W, math::Max(cloud.UpWorld.W, cloud.AxisZWorld.W))};
+        key.CloudCover = {hasWeather == true ? cloud.Weather.X : 0.0F, hasWeather == true ? 1.0F : 0.0F, 1, 0};
+    }
+    key.Format = {static_cast<float32>(LUDUS_ATMOSPHERE_ENVIRONMENT_WIDTH),
+                  static_cast<float32>(LUDUS_ATMOSPHERE_ENVIRONMENT_HEIGHT),
+                  static_cast<float32>(LUDUS_ATMOSPHERE_ENVIRONMENT_VERSION),
+                  1};
+    const StaticArray<math::Vector4, ATMOSPHERE_ENVIRONMENT_KEY_INPUT_ROWS> rows{
+        {key.RadialUpWorld, key.SunWorld, key.Illuminance, key.CloudUpWorld, key.CloudMedium, key.CloudCover}};
+    for (const math::Vector4& row : rows)
+    {
+        if (math::IsFinite(row) == false)
+        {
+            return false;
+        }
+    }
+    outKey = key;
+    return true;
+}
+
+const AtmosphereEnvironmentCounters& RenderGraphAtmosphereProgram::GetEnvironmentCounters() const noexcept
+{
+    return mEnvironmentCounters;
+}
+
+Status RenderGraphAtmosphereProgram::acquireEnvironment(const AtmosphereEnvironmentKey& key,
+                                                        AtmosphereEnvironmentGeneration*& outGenerationOrNull) noexcept
+{
+    for (AtmosphereEnvironmentGeneration* generationOrNull = mEnvironmentsOrNull; generationOrNull != nullptr;
+         generationOrNull = generationOrNull->NextOrNull)
+    {
+        if (generationOrNull->Key == key)
+        {
+            ++generationOrNull->References;
+            ++mEnvironmentCounters.Hits;
+            outGenerationOrNull = generationOrNull;
+            return Status::Ready;
+        }
+    }
+#if defined(LUDUS_RENDERER_TEST_READBACK)
+    if (shouldFailEnvironmentForTesting == true)
+    {
+        ++mEnvironmentCounters.Failures;
+        return Status::OutOfMemory;
+    }
+#endif
+    AtmosphereEnvironmentGeneration* generationOrNull = new (std::nothrow) AtmosphereEnvironmentGeneration;
+    if (generationOrNull == nullptr)
+    {
+        ++mEnvironmentCounters.Failures;
+        return Status::OutOfMemory;
+    }
+    const Status status = rhi::CreateTexture(
+        mDevice,
+        {LUDUS_ATMOSPHERE_ENVIRONMENT_WIDTH, LUDUS_ATMOSPHERE_ENVIRONMENT_HEIGHT, rhi::RasterFormat::Rgba16Float, true},
+        {},
+        generationOrNull->Texture);
+    if (IsAccepted(status) == false)
+    {
+        delete generationOrNull;
+        ++mEnvironmentCounters.Failures;
+        return status;
+    }
+    generationOrNull->Key = key;
+    generationOrNull->Identity = mNextEnvironmentGeneration++;
+    generationOrNull->NextOrNull = mEnvironmentsOrNull;
+    mEnvironmentsOrNull = generationOrNull;
+    ++mEnvironmentCounters.Builds;
+    ++mEnvironmentCounters.LiveGenerations;
+    mEnvironmentCounters.PeakGenerations =
+        math::Max(mEnvironmentCounters.PeakGenerations, mEnvironmentCounters.LiveGenerations);
+    outGenerationOrNull = generationOrNull;
+    return status;
+}
+
+void RenderGraphAtmosphereProgram::releaseEnvironment(AtmosphereEnvironmentGeneration& inoutGeneration) noexcept
+{
+    if (--inoutGeneration.References != 0)
+    {
+        return;
+    }
+    AtmosphereEnvironmentGeneration** link = &mEnvironmentsOrNull;
+    while (*link != &inoutGeneration)
+    {
+        link = &(*link)->NextOrNull;
+    }
+    *link = inoutGeneration.NextOrNull;
+    // Submitted frames that sample the generation keep its record alive until they complete.
+    static_cast<void>(rhi::Destroy(mDevice, inoutGeneration.View));
+    static_cast<void>(rhi::Destroy(mDevice, inoutGeneration.Texture));
+    delete &inoutGeneration;
+    --mEnvironmentCounters.LiveGenerations;
+    ++mEnvironmentCounters.Retirements;
+}
+
 RenderGraphAtmosphereProgram::~RenderGraphAtmosphereProgram() noexcept
 {
     for (PassResources& pass : mPasses)
@@ -755,6 +899,8 @@ Status RenderGraphAtmosphereProgram::Prepare(rhi::DeviceHandle device) noexcept
              shaders::renderer_atmosphere_deferred::Fragment(),
              shaders::renderer_atmosphere_sky_directions::Fragment(),
              shaders::renderer_atmosphere_sky_visibility::Fragment(),
+             shaders::renderer_atmosphere_environment::Fragment(),
+             shaders::renderer_atmosphere_environment_probe::Fragment(),
              shaders::renderer_atmosphere_cloud_shadow::Fragment(),
              shaders::renderer_atmosphere_voxel_cloud_copy::Fragment()}};
         rhi::RasterShaderDescription vertex = shaders::renderer_atmosphere_transmittance::Vertex();
@@ -890,9 +1036,10 @@ Status RenderGraphAtmosphereProgram::pollDependencies() noexcept
                                                        {streams.GetData(), streams.GetSize()},
                                                        {attributes.GetData(), attributes.GetSize()}};
             const Stage stage = static_cast<Stage>(index);
-            // The sky lighting pass draws RGBA16F, like the tables.
-            description.Target = stage == Stage::Display || stage == Stage::Surface ? rhi::RasterTarget::Rgba8Unorm
-                                                                                    : rhi::RasterTarget::Rgba16Float;
+            // The sky lighting and environment passes draw RGBA16F, like the tables; the probe writes float bytes.
+            description.Target = stage == Stage::Display || stage == Stage::Surface || stage == Stage::EnvironmentProbe
+                                     ? rhi::RasterTarget::Rgba8Unorm
+                                     : rhi::RasterTarget::Rgba16Float;
             // The surface resolve copies covered G-buffer depth into the graph output, as the ordinary resolve does.
             description.Depth = stage == Stage::Surface;
             description.DepthCompare = rhi::RasterDepthCompare::Always;
@@ -1055,6 +1202,10 @@ RenderGraphAtmosphereView::~RenderGraphAtmosphereView() noexcept
         static_cast<void>(rhi::Destroy(device, mDisplayBindings));
         static_cast<void>(rhi::Destroy(device, mSkyBindings));
         static_cast<void>(rhi::Destroy(device, mUniform));
+        if (mEnvironmentOrNull != nullptr)
+        {
+            mProgramOrNull->releaseEnvironment(*mEnvironmentOrNull);
+        }
         if (mSkyOrNull != nullptr)
         {
             mProgramOrNull->releaseSky(*mSkyOrNull);
@@ -1302,6 +1453,10 @@ bool RenderGraphAtmosphereView::TryGetLightingResources(AtmosphereLightingResour
         program.mPasses[static_cast<usize>(Stage::SkyDirections)];
     const RenderGraphAtmosphereProgram::PassResources& skyVisibility =
         program.mPasses[static_cast<usize>(Stage::SkyVisibility)];
+    const RenderGraphAtmosphereProgram::PassResources& environment =
+        program.mPasses[static_cast<usize>(Stage::Environment)];
+    const RenderGraphAtmosphereProgram::PassResources& probe =
+        program.mPasses[static_cast<usize>(Stage::EnvironmentProbe)];
     outResources =
     {
         .Layout = pass.Layout,
@@ -1313,11 +1468,82 @@ bool RenderGraphAtmosphereView::TryGetLightingResources(AtmosphereLightingResour
         .SkyVisibilityLayout = skyVisibility.Layout,
         .SkyVisibilityPipeline = skyVisibility.Pipeline,
         .SkyVisibilityBindings = {skyVisibility.Bindings.data(), skyVisibility.Bindings.size()},
+        .EnvironmentLayout = environment.Layout,
+        .EnvironmentPipeline = environment.Pipeline,
+        .EnvironmentBindings = {environment.Bindings.data(), environment.Bindings.size()},
+        .EnvironmentProbeLayout = probe.Layout,
+        .EnvironmentProbePipeline = probe.Pipeline,
+        .EnvironmentProbeBindings = {probe.Bindings.data(), probe.Bindings.size()},
         .Transmittance = program.mTransmittanceView,
         .Multiple = program.mMultipleView,
         .Sky = mSkyOrNull->View,
     };
     return true;
+}
+
+Status RenderGraphAtmosphereView::PrepareEnvironment(const AtmosphereEnvironmentKey& key) noexcept
+{
+    if (mProgramOrNull == nullptr || mSkyOrNull == nullptr)
+    {
+        return Status::InvalidState;
+    }
+    RenderGraphAtmosphereProgram& program = *mProgramOrNull;
+    if (mHasEnvironmentRequest == false)
+    {
+        mHasEnvironmentRequest = true;
+        // A failed generation is counted by the program; the view keeps the per-pixel evaluator.
+        static_cast<void>(program.acquireEnvironment(key, mEnvironmentOrNull));
+    }
+    if (mEnvironmentOrNull == nullptr)
+    {
+        return Status::Ready;
+    }
+    AtmosphereEnvironmentGeneration& generation = *mEnvironmentOrNull;
+    if (generation.HasView == false)
+    {
+        Status status = rhi::GetStatus(program.mDevice, generation.Texture);
+        if (status != Status::Ready)
+        {
+            return status;
+        }
+        status = rhi::CreateTextureView(program.mDevice, generation.Texture, {}, generation.View);
+        if (IsAccepted(status) == false)
+        {
+            return status;
+        }
+        generation.HasView = true;
+    }
+    return rhi::GetStatus(program.mDevice, generation.View);
+}
+
+bool RenderGraphAtmosphereView::TryGetEnvironment(AtmosphereEnvironmentTarget& outTarget) const noexcept
+{
+    if (mEnvironmentOrNull == nullptr || mEnvironmentOrNull->HasView == false)
+    {
+        return false;
+    }
+    const AtmosphereEnvironmentGeneration& generation = *mEnvironmentOrNull;
+    rhi::RasterTextureState state;
+    if (rhi::GetTextureState(mProgramOrNull->mDevice, generation.Texture, state) != Status::Ready)
+    {
+        return false;
+    }
+    outTarget =
+    {
+        .Texture = generation.Texture,
+        .View = generation.View,
+        .Generation = generation.Identity,
+        .IsPublished = state.ColorDefined,
+    };
+    return true;
+}
+
+void RenderGraphAtmosphereView::NoteEnvironmentDrawn() noexcept
+{
+    if (mProgramOrNull != nullptr && mEnvironmentOrNull != nullptr)
+    {
+        ++mProgramOrNull->mEnvironmentCounters.Draws;
+    }
 }
 
 Status RenderGraphAtmosphereView::RecordTables(const rhi::RasterVertexSlice& vertices,

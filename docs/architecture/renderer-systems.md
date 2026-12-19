@@ -3045,6 +3045,104 @@ reports those as a warning, not a rejection. The functions, their limits and the
 editor's table are described under
 [World features](../development/render-graph-authoring.md#world-features).
 
+### Shared atmospheric environment
+
+[ADR 0030](../decisions/0030-atmospheric-lighting.md#share-the-incident-light)
+shares the incident sky light of Atmosphere-lit views. Issue
+[#3569](https://github.com/The-Ludus-Project/Ludus/issues/3569) publishes that
+light as a world-oriented environment. The diffuse and specular filters of
+[#3570](https://github.com/The-Ludus-Project/Ludus/issues/3570) will read it.
+Until then no resolve samples it, so frames are unchanged.
+
+**Contents.** A generation holds what `SampleAtmosphereEnvironment` returns for
+each direction: the sky-view table times the solar illuminance, composed with
+the [cloud layer's environment](world-environment.md#light-under-clouds). The
+solar disk, the Moon, stars and planets are not included. The authored Sun and
+Moon stay separate direct lights, and the sky draw keeps the visible disks. A
+World without an Atmosphere, or whose Atmosphere does not light the scene, holds
+no generation and keeps its existing environment path.
+
+**Layout.** The RGBA16F target is 257 × 128 texels
+(`renderer_atmosphere_layout.h`, `LUDUS_ATMOSPHERE_ENVIRONMENT_*`):
+
+- Columns span a closed turn of azimuth about the observer's radial up, in the
+  frame `MakeAtmosphereSampleBasis` builds from that up alone.
+- Rows repeat the sky table's elevations: 64 above and 64 below the geometric
+  horizon, each half filtered on its own. The texels of a half's horizon row
+  read the table at that row, so the horizon stays a filter boundary.
+- Texels hold radiance divided by the view's sky visibility irradiance scale,
+  which keeps a noon sky inside half-float range.
+
+`SampleAtmosphereLightingEnvironment` inverts the mapping. One generation is
+394,752 logical bytes, counting the RHI's private Depth32Float.
+
+**Key.** A generation is keyed by every input its texels read
+(`AtmosphereEnvironmentKey`):
+
+- the observer's radial up and altitude;
+- the Sun's direction and the solar illuminance;
+- the cloud layer's up, base, top, extinction and phase asymmetry, its weather
+  coverage threshold, and whether it is a weather layer;
+- the camera's height clamped to the layer;
+- the format, version and table filtering.
+
+The camera's orientation is not part of the key. Neither is the camera's
+position across the deck, nor the weather map's drift. Turning in place
+therefore reuses the generation. Climbing, a moving Sun or a changed cloud
+layer each build a new one. On a curved planet, a horizontal move also changes
+the radial up and builds a new generation.
+
+**Sharing and retirement.** Each graph's atmosphere program counts references
+to its generations. A view acquires the generation for its key when it is
+prepared. The candidate view of an Update is prepared while the current view
+still holds its generation, so the two can be live at once. They share one
+generation when their keys are equal, and the old one is retired with the
+current view otherwise. A generation is drawn under the
+`Deferred/AtmosphereEnvironment` GPU scope until an accepted submission defines
+it, and every later frame and view reads it as published. Releasing the last
+reference destroys its handles. Submitted frames that read the generation keep
+the RHI resource alive until they complete. A generation that cannot be created
+counts as a failure. Its view keeps the per-pixel evaluator, and the next view
+generation retries.
+
+**Report.** `RenderGraph::GetAtmosphereEnvironmentReport` returns live and peak
+generations and bytes, hits, builds, draws, retirements and failures. The
+renderer tests check reuse on rotation and on replacement with equal inputs.
+They check a rebuild for each input, the overlap of candidate and current
+views, first use, injected failure, and Worlds without Atmosphere lighting
+(`tests/render_graph_atmosphere_environment_tests.cpp`).
+
+**Accuracy and cost on Apple M5.** A test-only probe draws 64 directions: four
+elevations on each side of the horizon at ±0.25°, ±1.5°, ±9° and ±54°, each at
+eight azimuths starting 3° from the Sun. It writes the environment lookup and
+`SampleAtmosphereEnvironment` for each direction as exact float32 bits.
+The tests declare their tolerances before measuring: 3% relative error away
+from the horizon and 10% within a quarter degree of it. Errors below 0.1% of
+a channel's brightest probe are not compared relatively. Measured worst
+relative errors were:
+
+| Sky | Away from the horizon | Within 0.25° of it |
+| --- | --- | --- |
+| Noon, Sun 64° up | 0.12% | 0.10% |
+| Dusk, Sun 2° up | 0.35% | 0.09% |
+| Twilight, Sun 1.7° below the horizon | 0.11% | 0.10% |
+| Dusk at 3 km | 0.10% | 0.09% |
+| Overcast at noon, extinction 0.02 per metre over 500 m | 0.13% | 0.08% |
+
+These errors are the size of RGBA16F rounding. Dividing by the irradiance
+scale keeps texels near one. A direction whose radiance falls below about
+6 × 10⁻⁵ of the scale stores a subnormal half float and loses relative
+precision.
+
+With the Sun moving every frame, each frame rebuilt one generation. The
+median `Deferred/AtmosphereEnvironment` GPU time was 32.8 µs per rebuild over
+20 frames, with a peak of two live generations (789,504 bytes) while the
+candidate and current views overlapped. A steady sky drew nothing over 20
+frames. Other builds shared the machine during the measurement. A view that
+draws no geometry skips the deferred resolve, so it holds no environment.
+Backends other than Metal are listed as gaps in the
+[GPU coverage ledger](../development/gpu-coverage-ledger.md#ledger).
+
 ### Reference capture of an Atmosphere
 
 RT1 receives the same distant lighting as the opaque raster resolve. When an
@@ -8060,6 +8158,223 @@ apply to the stated mixture and CPU implementation. A different guide or
 a thicker slab can change the comparison. The Editor and installed game
 retain their existing skin paths. Any change to reference transport still
 requires both CPU and GPU implementations with matched raw captures.
+
+#### Reused skin exits
+
+[Study #2549](https://github.com/The-Ludus-Project/Ludus/issues/2549) asks
+which sampled skin exits remain valid when a neighbouring pixel or the next
+frame reuses them, and whether one reused exit is cheaper than a second fresh
+exit. It uses the paired estimator above without changing it. The CPU harness
+in [`reference_skin_exit_reuse_tests.cpp`](../../modules/graphics/renderer/tests/reference_skin_exit_reuse_tests.cpp)
+calls the production sampler and evaluates every exit with
+`EvaluateReferenceSubsurfaceExit`, which `SampleReferenceSubsurfaceExit` now
+also uses for its own weight. The split keeps the CPU oracle's operations and
+their order, so its pixels are unchanged and the GPU kernels need no twin.
+
+**Integrand.** Each pixel's entry `x_o` is a front-facing camera hit on
+positive-distance skin. The study estimates the subsurface term of the declared
+integral at depth one under one directional light:
+
+```text
+f(x_o, x_i) = A S(x_o, x_i) R(|x_i - x_o|) (1 - F(w_o', l)) / π · E max(0, n_i · l) V(x_i, l)
+```
+
+The camera rays, surface lobes and light are identical for every estimator.
+Raw radiance is scene-linear. Bias and variance are reported in Rec. 709
+luminance.
+
+**Estimators.** Every pixel draws one fresh exit per frame with the
+production sampler and lights it with one visibility ray.
+
+- **Fresh** uses that exit. **Fresh pair** adds a second independent exit, the
+  matched-candidate baseline.
+- **Spatial** adds the exit of a fixed neighbouring pixel, with the light it
+  cached. Both exits are scored with the balance heuristic over the two
+  proposals: `f(a) / (p_o(a) + p_n(a)) + f(b) / (p_o(b) + p_n(b))`. The
+  borrowed exit keeps its point and its light sample, so the shift is the
+  identity in area measure with a unit Jacobian. Only the entry-dependent
+  factors are re-evaluated: `S`, `R`, the transported view's Fresnel factor and
+  the density of the receiving entry's three probe axes.
+- **Temporal** adds the pixel's own exit from the previous frame with its
+  cached light. The same entry gives both exits the same density, so the
+  balance heuristic is their average.
+
+After an edit, the previous frame's exit is either kept with its cached light
+(**stale**), discarded (**reset**), or relit by one new visibility ray
+(**revalidated**). The slab edit inserts an occluder between the light and
+half of the slab after the skin triangles, so every exit keeps its triangle.
+The bust edit turns the key light by 30° about the vertical axis.
+
+Two negative controls check what a careless reuse would do. **Unweighted
+spatial** divides the borrowed exit by the neighbour's own density, as if no
+shift were needed. **Leaking spatial** evaluates a borrowed exit from another
+region with the half-space profile, as if the region test were absent.
+
+**Fixtures.** The slabs are the paired tests' boxes, base colour
+(0.8, 0.6, 0.4) and distances (40, 20, 10) mm, under an RGB irradiance of 3.
+A row of 32 orthographic entries, 1.1 mm apart, crosses the centre. Pixels
+borrow in mutual pairs, so the two pixels beside x = 0 borrow from each other.
+The configurations are a 5 mm slab lit from behind (the thin backlit feature),
+a 50 mm slab lit from the front, and a 5 mm slab split at x = 0 by a 1 mm gap
+into two regions of one instance. The bust is the engine's Infinite head with
+its glTF node transform and key light, Make Skin's (1.50, 0.94, 0.57) mm and a
+constant (0.8, 0.6, 0.4) albedo instead of the scan's colour map. A 48 × 48
+orthographic grid, 5.3 mm apart, covers its bounding sphere from the key light's side and
+from behind. Bust pixels borrow from the pixel to their right, or else to
+their left.
+
+**Independent density and support check.** Before any timing, the harness
+integrates an area density written from this section's declaration in
+binary64. It uses its own frame, truncated profile and axis probabilities and
+only the probe's region hit counts from the renderer. It covers the front and
+back faces in polar midpoint cells about an entry 1.65 mm left of the gap, out
+to the 0.8 m truncation sphere, and the left piece's gap wall. It then
+compares each of 17 face, radius and piece bins with 10⁶ sampled exits.
+The production float32 density agreed with the binary64 integration to
+`4.5e-7` relative at all 224,532 quadrature points. No point with positive
+transport lacked proposal density, and no point on the right piece had either.
+The 17 bins' sampled frequencies agreed with their integrals within 1.65
+standard errors. The integrated exit probability was 0.30443, against 0.30472
+sampled. Each sampled exit's weight equalled its re-evaluated
+`Transport / DensityArea` exactly, except one of 304,715 exits whose
+recounted chord missed a triangle edge that the disk point's chord had met.
+
+**Measurements.** The run used an Apple M5 under macOS 26.6 (25G72), with a `macos-clang-profile`
+build on a host shared with other jobs (load average 40–57). Costs are
+therefore the median over trials of each estimator's wall time per pixel
+estimate. Each trial times one short block per estimator, so preemption
+inflates few trials. Each slab configuration uses 1,024 trials,
+and each bust view uses 128. A trial runs a history frame, a frame of every
+estimator, and the edited frame. The reference is four independent fresh exits
+per pixel and trial. Bias is the pixel-mean signed difference from that
+reference, ± its standard error. Variance is the mean per-pixel variance of
+one estimate. Image variance is the variance of each trial's image-mean
+luminance, which includes the correlation reuse introduces between pixels. Cost is
+the time per pixel estimate, including the shared fresh pass. Matched-work
+variance scales the per-pixel variance by the estimator's cost over the
+fresh pair's, assuming variance falls inversely with work.
+
+Same-frame estimators, scored against the static reference:
+
+| Configuration | Estimator | Bias ± SE | Largest pixel score | Variance | Image variance | Exits / evaluations / rays | µs | Matched-work variance |
+| --- | --- | ---: | ---: | ---: | ---: | :---: | ---: | ---: |
+| 5 mm backlit | Fresh | +4.47e-04 ± 1.1e-03 | 3.05 | 0.0313 | 0.000924 | 1 / 1 / 1 | 1.66 | 0.0155 |
+|  | Fresh pair | +9.82e-04 ± 8.5e-04 | 2.53 | 0.0157 | 0.000499 | 2 / 2 / 2 | 3.35 | 0.0157 |
+|  | Spatial | +4.78e-04 ± 8.5e-04 | 2.89 | 0.0156 | 0.000961 | 1 / 4 / 1 | 2.53 | 0.0118 |
+|  | Temporal | +6.86e-05 ± 8.4e-04 | 2.92 | 0.0156 | 0.000495 | 1 / 2 / 1 | 2.19 | 0.0102 |
+| 50 mm front-lit | Fresh | +2.88e-04 ± 1.6e-03 | 3.82 | 0.0695 | 0.0021 | 1 / 1 / 1 | 1.56 | 0.0334 |
+|  | Fresh pair | -2.72e-04 ± 1.3e-03 | 3.78 | 0.0347 | 0.00115 | 2 / 2 / 2 | 3.25 | 0.0347 |
+|  | Spatial | +3.53e-04 ± 1.3e-03 | 4.94 | 0.0349 | 0.00216 | 1 / 4 / 1 | 2.39 | 0.0256 |
+|  | Temporal | +3.77e-04 ± 1.3e-03 | 2.98 | 0.0345 | 0.00101 | 1 / 2 / 1 | 2.07 | 0.022 |
+| 5 mm, two regions | Fresh | -5.58e-04 ± 9.6e-04 | 3.67 | 0.0241 | 0.000763 | 1 / 1 / 1 | 1.30 | 0.012 |
+|  | Fresh pair | -7.10e-04 ± 7.4e-04 | 3.74 | 0.012 | 0.000381 | 2 / 2 / 2 | 2.60 | 0.012 |
+|  | Spatial | -4.68e-04 ± 7.6e-04 | 4.24 | 0.0128 | 0.00078 | 1 / 4 / 1 | 1.88 | 0.00926 |
+|  | Temporal | -2.54e-04 ± 7.4e-04 | 3.11 | 0.0121 | 0.00038 | 1 / 2 / 1 | 1.67 | 0.00773 |
+| Bust front-lit | Fresh | +2.62e-03 ± 3.5e-03 | 3.56 | 0.583 | 0.00116 | 1 / 1 / 1 | 67.94 | 0.294 |
+|  | Fresh pair | +3.01e-04 ± 2.7e-03 | 4.06 | 0.288 | 0.000539 | 2 / 2 / 2 | 134.74 | 0.288 |
+|  | Spatial | +2.99e-04 ± 3.5e-03 | 3.56 | 0.562 | 0.00131 | 1 / 4 / 1 | 108.60 | 0.453 |
+|  | Temporal | +2.07e-03 ± 2.7e-03 | 3.56 | 0.293 | 0.000537 | 1 / 2 / 1 | 88.26 | 0.192 |
+| Bust backlit | Fresh | +7.13e-05 ± 8.7e-05 | 2.79 | 0.000363 | 8.21e-07 | 1 / 1 / 1 | 49.83 | 0.000194 |
+|  | Fresh pair | +7.46e-06 ± 6.4e-05 | 2.36 | 0.000161 | 3.39e-07 | 2 / 2 / 2 | 93.53 | 0.000161 |
+|  | Spatial | +4.72e-05 ± 8.2e-05 | 2.95 | 0.000311 | 7.17e-07 | 1 / 4 / 1 | 74.64 | 0.000248 |
+|  | Temporal | -6.35e-06 ± 6.4e-05 | 2.39 | 0.000158 | 3.8e-07 | 1 / 2 / 1 | 60.58 | 0.000103 |
+
+Matched-work variance is per-pixel variance × µs / fresh pair's µs. The
+negative controls are untimed:
+
+| Configuration | Unweighted bias ± SE | Largest pixel score | Variance | Leaking bias ± SE | Largest pixel score |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 5 mm backlit | +5.46e-04 ± 8.5e-04 | 2.93 | 0.0157 | +4.78e-04 ± 8.5e-04 | 2.89 |
+| 50 mm front-lit | +6.06e-04 ± 1.3e-03 | 4.85 | 0.038 | +3.53e-04 ± 1.3e-03 | 4.94 |
+| 5 mm, two regions | -2.00e-03 ± 7.7e-04 | 9.51 | 0.0135 | +1.66e-02 ± 1.3e-03 | 12.06 |
+| Bust front-lit | -4.23e-03 ± 3.7e-02 | 9.28 | 82.1 | +2.99e-04 ± 3.5e-03 | 3.56 |
+| Bust backlit | -1.10e-04 ± 7.9e-05 | 3.62 | 0.000286 | +4.72e-05 ± 8.2e-05 | 2.95 |
+
+What reuse rejected, and which history the edit made stale:
+
+| Configuration | Entries | Regions | Borrowed exits | Other region | Outside support | Visibility mismatches | History exits | Stale visibility | Stale light |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 5 mm backlit | 32 | 1 | 16,395 | 0 | 0 | 0 | 16,324 | 4,057 | 4,057 |
+| 50 mm front-lit | 32 | 1 | 16,395 | 0 | 0 | 0 | 16,324 | 4,142 | 4,142 |
+| 5 mm, two regions | 32 | 2 | 11,890 | 603 | 0 | 0 | 11,840 | 2,740 | 2,740 |
+| Bust front-lit | 461 | 1 | 46,699 | 0 | 188 | 0 | 46,777 | 3,467 | 44,643 |
+| Bust backlit | 461 | 1 | 45,683 | 0 | 461 | 0 | 45,398 | 2,502 | 2,870 |
+
+Frame two after the edit, against the edited reference:
+
+| Configuration | Edited mean | Stale bias ± SE | Largest pixel score | Reset bias ± SE | Revalidated bias ± SE | Reset / revalidated variance |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 5 mm backlit | 0.0476 | +2.33e-02 ± 7.1e-04 | 9.23 | -6.22e-04 ± 8.2e-04 | -3.13e-04 ± 6.3e-04 | 0.0174 / 0.00877 |
+| 50 mm front-lit | 0.0756 | +3.72e-02 ± 1.1e-03 | 10.88 | +3.23e-05 ± 1.2e-03 | -8.19e-04 ± 9.6e-04 | 0.0404 / 0.02 |
+| 5 mm, two regions | 0.0343 | +1.69e-02 ± 6.1e-04 | 15.72 | -3.76e-04 ± 6.8e-04 | -4.14e-04 ± 5.2e-04 | 0.012 / 0.00597 |
+| Bust front-lit | 0.706 | +2.39e-02 ± 2.7e-03 | 14.37 | +1.47e-03 ± 3.5e-03 | +1.44e-03 ± 2.7e-03 | 0.568 / 0.283 |
+| Bust backlit | 0.00931 | -4.49e-03 ± 1.8e-04 | 9.46 | -3.90e-04 ± 2.8e-04 | -2.28e-04 ± 2.1e-04 | 0.00359 / 0.00176 |
+
+**Decision.** Ludus keeps one fresh exit per pixel and frame, as before. No
+transport changes, so the CPU oracle and the GPU kernels stay paired as they
+were. The fresh estimator measured here is the production sampler that
+World captures in the Editor and SDK `reference_scene` captures call. Both
+captures therefore keep the same admitted profile: normalized diffusion,
+three-axis probes and connected-region support. The
+[retessellation study](#surface-area-integration-under-retessellation) shows that
+the Editor and installed SDK produce the same pixels with that profile.
+
+- **Validity.** A reused exit stays unbiased only under three conditions.
+  It must lie in the receiving entry's region. Its MIS weight must use the
+  receiving entry's own three-axis density, which is zero beyond that entry's
+  support (188 and 461 bust exits). Its cached light must be reset or traced
+  again after an edit. Without the region test, the two-region slab is biased
+  by +0.0166 ± 0.0013. Without the receiving density, it is biased by
+  −0.0020 ± 0.0008 (9.5 standard errors at one pixel), and the bust's
+  variance grows by a factor of 146. History kept across an edit is biased
+  in every configuration, by 9–16 standard errors at the worst pixel. The
+  identity shift keeps the exit point and light direction, so no borrowed
+  light sample's visibility disagreed with a new ray.
+- **Spatial reuse.** On the slabs, whose 1.1 mm pitch is far below the red
+  distance, spatial reuse halves per-pixel variance at 72–76% of a fresh pair's
+  cost. It does not reduce image variance, however, because the paired pixels
+  then share the same two exits. On the bust, the 5.3 mm pitch exceeds the 1.5 mm red distance. Few
+  borrowed exits then have useful density at the receiving entry, so per-pixel
+  variance falls only 4% (front-lit) and 14% (backlit). The matched-work
+  variance becomes 1.57 and 1.54 times the fresh pair's.
+- **Temporal reuse.** Reusing the pixel's previous exit matches a fresh
+  pair's per-pixel and image variance at 65% of its cost. It combines
+  information the progressive reference already accumulates: the previous
+  frame's exit counts once in that frame's sample. Accumulating reused
+  estimates would count each exit in two frames without adding independent
+  exits. After an edit, revalidating history halves the variance of resetting
+  it, at the cost of one ray per pixel.
+
+A temporally reused skin exit therefore helps only an estimator that does not
+accumulate frames. Spatial reuse helps only where pixels are much finer than
+the scattering distance. Any such path must apply the three validity
+conditions above. It also needs the paired CPU oracle and GPU-compute
+implementation and the raw parity evidence that the
+[CPU and GPU reference rule](#cpu-and-gpu-reference-implementation-requirement)
+requires.
+
+Thanks to Mirco Werner, Vincent Schüßler and Carsten Dachsbacher for reusing
+subsurface exits between pixels and frames, and for showing that a shifted
+exit is valid only once the receiving pixel re-establishes its reconnection,
+visibility and support. Their paper is [*ReSTIR Subsurface Scattering for
+Real-Time Path Tracing*](https://github.com/MircoWerner/ReSTIR-SSS),
+Proceedings of the ACM on Computer Graphics and Interactive Techniques 7(3),
+2024. This study keeps the identity shift and one borrowed exit rather than
+their resampled reservoirs. Eric Veach and Leonidas J. Guibas's
+multi-sample balance heuristic, from [*Optimally Combining Sampling
+Techniques for Monte Carlo Rendering*](https://doi.org/10.1145/218380.218498),
+SIGGRAPH 1995, §3, weights the two exits.
+
+The [measurements](../assets/renderer/reference-skin-exit-reuse.json) record
+every estimator's mean, bias, standard error, variances, costs and query counts,
+the reuse diagnostics and the density bins. Run the regression cases with
+`ludus_renderer_tests "[skin-exit-reuse]"`. Repeat the study with an optimized
+build:
+
+```sh
+LUDUS_SKIN_EXIT_REUSE_EVIDENCE=out/skin-exit-reuse.json \
+  <build>/modules/graphics/renderer/ludus_renderer_tests "[.skin-exit-reuse-study]"
+```
 
 #### Scattering-order diagnostic
 

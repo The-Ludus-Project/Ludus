@@ -388,6 +388,42 @@ DeferredSkyVisibilityOutput DeferredSkyDirectionsMain(in DeferredVarying value)
     DeferredSkyVisibilityOutput entry = { .Lighting = float32x4(float32x3((bits >> shift) & CHUNK_MASK), 0) };
     return entry;
 }
+
+// One texel of the shared atmospheric lighting environment (renderer_atmosphere_environment; ADR 0030): the view's
+// disk-free sky and cloud radiance divided by its irradiance scale, which keeps bright skies within RGBA16F.
+[stage(fragment)]
+DeferredSkyVisibilityOutput DeferredAtmosphereEnvironmentMain(in DeferredVarying value)
+{
+    int32x2 texel = int32x2(value.PositionClip.xy);
+    float32x3 radiance = EvaluateAtmosphereEnvironmentTexel(texel) / GetSkyVisibilityIrradianceScale();
+    DeferredSkyVisibilityOutput entry = { .Lighting = float32x4(radiance, 1) };
+    return entry;
+}
+
+// The environment validation probe (renderer_atmosphere_environment_probe): for the probe direction of each column
+// (GetAtmosphereEnvironmentProbeDirection), the published environment's lookup and SampleAtmosphereEnvironment's
+// red, green and blue, each the little-endian bytes of its float32 in one RGBA8 texel.
+[stage(fragment)]
+float32x4 DeferredAtmosphereEnvironmentProbeMain(in DeferredVarying value)
+{
+    int32x2 texel = int32x2(value.PositionClip.xy);
+    static const int32 CHANNELS = 3;
+    static const uint32 BYTE_MASK = 255;
+    static const uint32 BYTE_BITS = 8;
+    static const uint32 BYTES_PER_WORD = 4;
+    float32x3 directionWorld = GetAtmosphereEnvironmentProbeDirection(texel.x);
+    float32x3 radiance = texel.y < CHANNELS ? SampleAtmosphereLightingEnvironment(atmosphereEnvironmentTexture,
+                                                                                  directionWorld,
+                                                                                  deferredView.AtmosphereRadialUpWorld.xyz,
+                                                                                  deferredView.AtmosphereRadialUpWorld.w,
+                                                                                  GetSkyVisibilityIrradianceScale())
+        : SampleAtmosphereEnvironment(directionWorld);
+    int32 channel = texel.y % CHANNELS;
+    float32 component = channel == 0 ? radiance.x : (channel == 1 ? radiance.y : radiance.z);
+    uint32x4 shifts = uint32x4(0, 1, 2, BYTES_PER_WORD - 1) * BYTE_BITS;
+    uint32x4 bytes = (uint32x4(asuint(component)) >> shifts) & uint32x4(BYTE_MASK);
+    return float32x4(bytes) / float32(BYTE_MASK);
+}
 #    else
 [stage(fragment)]
 DeferredSkyVisibilityOutput DeferredSkyVisibilityMain(in DeferredVarying value)

@@ -978,6 +978,36 @@ struct RenderGraphAllocationReport final
     /// Logical bytes of the retained pre-glass color and its RHI-private Depth32Float per extent.
     foundation::uint64 ClearGlassAttachmentBytes = 0;
 };
+/// The shared atmospheric lighting environment of a graph's Atmosphere-lit deferred views
+/// (docs/decisions/0030-atmospheric-lighting.md; "Shared atmospheric environment" in
+/// docs/architecture/renderer-systems.md). A generation holds the disk-free sky and cloud radiance per world direction
+/// for one set of evaluated inputs: the observer's altitude and radial up, the Sun's direction, the solar
+/// illuminance, the cloud layer's environment terms and the environment's format. Live views with equal inputs share
+/// one generation, so turning the camera or adding a second view at the same place reuses it; a change to any input
+/// builds a new one. A generation is drawn until an accepted submission defines it and is retired when its last view
+/// is released; submitted frames that read it keep it alive until they complete.
+struct RenderGraphAtmosphereEnvironmentReport final
+{
+    /// Generations held by live views now.
+    foundation::uint32 LiveGenerations = 0;
+    /// Most generations held at once since the graph was initialized.
+    foundation::uint32 PeakGenerations = 0;
+    /// Logical RGBA16F colour plus private depth bytes of the live generations.
+    foundation::uint64 LiveBytes = 0;
+    /// Logical bytes at PeakGenerations.
+    foundation::uint64 PeakBytes = 0;
+    /// Views that found a live generation with their inputs.
+    foundation::uint64 Hits = 0;
+    /// Generations created because no live one had a view's inputs.
+    foundation::uint64 Builds = 0;
+    /// Recorded environment draws, under the Deferred/AtmosphereEnvironment GPU scope. A generation is drawn again
+    /// after a frame that did not submit, and by each view that records it before the first submission defines it.
+    foundation::uint64 Draws = 0;
+    /// Generations retired after their last view was released.
+    foundation::uint64 Retirements = 0;
+    /// Generations that could not be created; those views keep the per-pixel sky evaluator.
+    foundation::uint64 Failures = 0;
+};
 /// How Render and Encode record the raster passes of the drawable scene.
 /// See "Logical resource uses and submitted work" in docs/architecture/render-graph-authoring.md.
 enum class RenderGraphExecution : foundation::uint8
@@ -1166,6 +1196,9 @@ public:
                                                         foundation::usize& outBytes) const noexcept;
     /// Copy attachment ownership counters; an empty graph reports zeros.
     [[nodiscard]] RenderGraphAllocationReport GetAllocationReport() const noexcept;
+    /// Report the shared atmospheric lighting environment's generations, reuse and draws since Initialize. All zero
+    /// before Initialize, after Reset and for a graph without Atmosphere-lit deferred views. Owner thread only.
+    [[nodiscard]] RenderGraphAtmosphereEnvironmentReport GetAtmosphereEnvironmentReport() const noexcept;
     /// Report device pipeline preparation for each used technique and the device totals.
     /// Diagnostic and owner-thread only; performs no allocation, GPU work or completion polling, and changes
     /// no graph state. Timing is wall time on the owner thread and never enters any identity.

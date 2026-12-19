@@ -126,3 +126,28 @@
 // Atmosphere-lit resolves read their sky lighting from the reduced-resolution sky visibility target here: the slot
 // the non-atmosphere resolve gives its environment sampler, which the atmosphere configuration leaves unused.
 #define LUDUS_ATMOSPHERE_DEFERRED_SKY_VISIBILITY_SLOT 9
+
+// The shared atmospheric lighting environment (docs/decisions/0030-atmospheric-lighting.md): the disk-free sky and
+// cloud radiance per world direction that SampleAtmosphereEnvironment evaluates, divided by the view's sky visibility
+// irradiance scale, in an RGBA16F texture. Columns span the azimuth about the observer's radial up in a frame fixed
+// by that up, over a closed [0, 2 pi]: the last column repeats the first. Rows repeat the sky table's two halves and
+// their elevations (LUDUS_ATMOSPHERE_SKY_HALF_HEIGHT each), so the geometric horizon stays a filter boundary.
+#define LUDUS_ATMOSPHERE_ENVIRONMENT_WIDTH 257
+#define LUDUS_ATMOSPHERE_ENVIRONMENT_HEIGHT 128
+// The environment and its probe read the published environment here. Only resolves that read the reduced-resolution
+// sky visibility target bind that slot, and neither pass does.
+#define LUDUS_ATMOSPHERE_DEFERRED_ENVIRONMENT_SLOT 9
+// Bump when the environment's parameterization or filtering changes; part of every generation's key.
+#define LUDUS_ATMOSPHERE_ENVIRONMENT_VERSION 1
+// The environment validation probe (renderer_atmosphere_environment_probe) evaluates
+// LUDUS_ATMOSPHERE_ENVIRONMENT_PROBE_ELEVATIONS elevations by LUDUS_ATMOSPHERE_ENVIRONMENT_PROBE_AZIMUTHS azimuths.
+// Elevations above and below the geometric horizon are plus and minus BASE times GROWTH to the power 0, 1, ...;
+// azimuths start OFFSET degrees from the Sun's and step a whole turn over the azimuth count.
+#define LUDUS_ATMOSPHERE_ENVIRONMENT_PROBE_ELEVATIONS 8
+#define LUDUS_ATMOSPHERE_ENVIRONMENT_PROBE_AZIMUTHS 8
+#define LUDUS_ATMOSPHERE_ENVIRONMENT_PROBE_BASE_DEGREES 0.25
+#define LUDUS_ATMOSPHERE_ENVIRONMENT_PROBE_GROWTH 6.0
+#define LUDUS_ATMOSPHERE_ENVIRONMENT_PROBE_AZIMUTH_OFFSET_DEGREES 3.0
+// Rows of the probe's RGBA8 target: the environment lookup's red, green and blue float32 bits, then the evaluator's,
+// one little-endian float per texel.
+#define LUDUS_ATMOSPHERE_ENVIRONMENT_PROBE_ROWS 6
