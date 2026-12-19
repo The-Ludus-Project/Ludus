@@ -21,6 +21,9 @@
 #include "internal/measurement.h"
 #include "internal/readback.h"
 #include "merged_frame.h"
+#if defined(LUDUS_TEST_METAL)
+#    include "metal_recording_tests.h"
+#endif
 #include "ordered_frame.h"
 #include "raster.h"
 #include "raster_slots.h"
@@ -39,56 +42,58 @@ ludus::foundation::BorrowedView<const uint8> RasterBytes(const T (&data)[N]) noe
     return {reinterpret_cast<const uint8*>(data), sizeof(data)};
 }
 } // namespace
-TEST_CASE("Portable indexed instances preserve texture origin, depth and detached binding snapshots",
-          "[rhi][gpu][raster]")
+static void CheckPortableRaster(bool shouldTestRecording)
 {
-    int32 mode = 0;
+    int32 mode = shouldTestRecording == true ? 7 : 0;
     bool shouldWriteColor = true;
-    bool forceTiming = false;
+    bool shouldForceTiming = shouldTestRecording;
     bool shouldDiscardFinalDepth = false;
-    SECTION("Linear RGBA8 sampling and depth") {}
-    SECTION("Disabled color writes retain the frame clear")
+    if (shouldTestRecording == false)
     {
-        shouldWriteColor = false;
-    }
-    SECTION("sRGB sampling decodes to linear output")
-    {
-        mode = 1;
-    }
-    SECTION("Premultiplied alpha blends over the frame clear")
-    {
-        mode = 2;
-    }
-    SECTION("Ordered graph optimizes unobservable passes")
-    {
-        mode = 3;
-        forceTiming = true;
-    }
-    SECTION("Ordered graph reference keeps every legal pass")
-    {
-        mode = 4;
-    }
-    SECTION("Compute culling and indexed indirect drawing")
-    {
-        mode = 5;
-    }
-    SECTION("Authored CPU culling and direct drawing")
-    {
-        mode = 6;
-    }
-    SECTION("R5 merged painter order matches unmerged complete image")
-    {
-        mode = 7;
-    }
-    SECTION("R7 instrumented graph frames and query reuse")
-    {
-        mode = 7;
-        forceTiming = true;
-    }
-    SECTION("R5 final depth discard preserves depth tests and matches the unmerged image")
-    {
-        mode = 7;
-        shouldDiscardFinalDepth = true;
+        SECTION("Linear RGBA8 sampling and depth") {}
+        SECTION("Disabled color writes retain the frame clear")
+        {
+            shouldWriteColor = false;
+        }
+        SECTION("sRGB sampling decodes to linear output")
+        {
+            mode = 1;
+        }
+        SECTION("Premultiplied alpha blends over the frame clear")
+        {
+            mode = 2;
+        }
+        SECTION("Ordered graph optimizes unobservable passes")
+        {
+            mode = 3;
+            shouldForceTiming = true;
+        }
+        SECTION("Ordered graph reference keeps every legal pass")
+        {
+            mode = 4;
+        }
+        SECTION("Compute culling and indexed indirect drawing")
+        {
+            mode = 5;
+        }
+        SECTION("Authored CPU culling and direct drawing")
+        {
+            mode = 6;
+        }
+        SECTION("R5 merged painter order matches unmerged complete image")
+        {
+            mode = 7;
+        }
+        SECTION("R7 instrumented graph frames and query reuse")
+        {
+            mode = 7;
+            shouldForceTiming = true;
+        }
+        SECTION("R5 final depth discard preserves depth tests and matches the unmerged image")
+        {
+            mode = 7;
+            shouldDiscardFinalDepth = true;
+        }
     }
     const bool graphMode = mode >= 3;
     const bool computeMode = mode == 5;
@@ -104,7 +109,7 @@ TEST_CASE("Portable indexed instances preserve texture origin, depth and detache
     rhi::SurfaceHandle surface;
     rhi::StartupInfo failure;
     rhi::DeviceDescription description;
-    description.EnableGpuTiming = forceTiming || std::getenv("LUDUS_RHI_GPU_TIMING") != nullptr;
+    description.EnableGpuTiming = shouldForceTiming == true || std::getenv("LUDUS_RHI_GPU_TIMING") != nullptr;
     description.Required.PortableRaster = true;
     description.Required.Compute = computeMode;
     const auto started = rhi::CreateDevice({}, { .Width = 96, .Height = 64 }, description, device, surface, &failure);
@@ -112,7 +117,7 @@ TEST_CASE("Portable indexed instances preserve texture origin, depth and detache
     if (started != rhi::DeviceStatus::Ready && failure.Error == rhi::StartupError::AdapterUnavailable)
     {
         REQUIRE(rhi::GetStartup().State == rhi::StartupState::Idle);
-        SKIP("No Metal adapter on this host");
+        SKIP("[capability-unavailable:portable-raster] No Metal adapter on this host");
     }
 #endif
     REQUIRE(started == rhi::DeviceStatus::Ready);
@@ -304,6 +309,13 @@ TEST_CASE("Portable indexed instances preserve texture origin, depth and detache
         }
         rhi::OrderedGraph graph;
         rhi::GraphReport report;
+#if defined(LUDUS_TEST_METAL)
+        if (shouldTestRecording == true)
+        {
+            rhi::testing::CheckMetalRecording(device, surface, inputs);
+            return;
+        }
+#endif
         if (mode == 7)
         {
             uint8 baseline[96 * 64 * 4]{}, merged[96 * 64 * 4]{};
@@ -386,7 +398,7 @@ TEST_CASE("Portable indexed instances preserve texture origin, depth and detache
                         REQUIRE(rhi::ExecuteOrderedGraph(device, surface, graph, completion) ==
                                 rhi::RasterStatus::Ready);
                         const timing::Timestamp executeEnd = timing::Now();
-                        if (forceTiming)
+                        if (shouldForceTiming == true)
                         {
                             rhi::GpuTiming submittedTiming;
                             REQUIRE(rhi::GetGpuTiming(device, submittedTiming) == rhi::RasterStatus::Ready);
@@ -404,7 +416,7 @@ TEST_CASE("Portable indexed instances preserve texture origin, depth and detache
                         REQUIRE(rhi::GetAllocationTelemetry(device, memory) == rhi::RasterStatus::Ready);
                         REQUIRE(timing.State != rhi::GpuTimingState::Armed);
                         REQUIRE(timing.State != rhi::GpuTimingState::Pending);
-                        if (forceTiming && armed == rhi::RasterStatus::Ready)
+                        if (shouldForceTiming == true && armed == rhi::RasterStatus::Ready)
                         {
                             REQUIRE(timing.State == rhi::GpuTimingState::Available);
                         }
@@ -629,6 +641,18 @@ TEST_CASE("Portable indexed instances preserve texture origin, depth and detache
         CHECK(pixels[bottom + 3] == 255);
     }
 }
+
+TEST_CASE("Portable indexed instances preserve texture origin, depth and detached binding snapshots",
+          "[rhi][gpu][raster]")
+{
+    CheckPortableRaster(false);
+}
+#if defined(LUDUS_TEST_METAL)
+TEST_CASE("R15 Metal worker recording", "[rhi][gpu][raster][recording]")
+{
+    CheckPortableRaster(true);
+}
+#endif
 
 TEST_CASE("Native upload and readback rings preserve bytes across source destruction", "[rhi][gpu][lifetime]")
 {

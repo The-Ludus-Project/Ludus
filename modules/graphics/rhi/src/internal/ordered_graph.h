@@ -124,6 +124,9 @@ struct GraphRecord final : LifetimeRecord
     StorageArray<GraphResourceRecord> Resources;
     StorageArray<GraphPassRecord> Passes;
     StorageArray<RasterPacket> Draws;
+    StorageArray<RecordingPass> RecordingPasses;
+    uint32 RecordingWorkers = 0;
+    uint32 MinimumDrawsPerWorker = 1;
     FullGraphReport Report;
     bool ReportAvailable = false;
 };
@@ -216,6 +219,8 @@ void ResetGraph(GraphRecord& graph) noexcept
     static_cast<LifetimeRecord&>(graph) = {};
     graph.Generation = generation;
     graph.Compiled = false;
+    graph.RecordingWorkers = 0;
+    graph.RecordingPasses.Clear();
     graph.ReportAvailable = false;
     graph.ResourceCount = graph.PassCount = graph.DrawCount = 0;
     for (auto& resource : graph.Resources)
@@ -2285,6 +2290,54 @@ RasterStatus PlanQueues(const GraphRecord& graph, FullGraphReport& inoutReport, 
     inoutReport.Summary.HasCompletionJoin = inoutReport.QueueSummary.AsyncComputePasses != 0;
     return RasterStatus::Ready;
 }
+#if defined(LUDUS_PLATFORM_MACOS)
+RasterStatus PrepareRecording(GraphRecord& inoutGraph, const GraphCompileOptions& options) noexcept
+{
+    inoutGraph.RecordingWorkers = 0;
+    if (options.RecordingWorkers == 0)
+    {
+        return RasterStatus::Ready;
+    }
+    usize draws = 0;
+    bool hasWork = false;
+    for (usize index = 0; index < inoutGraph.PassCount; ++index)
+    {
+        const uint32 group = inoutGraph.Report.Passes[index].RasterGroup;
+        if (group == GRAPH_EXTERNAL_INDEX)
+        {
+            continue;
+        }
+        draws = (group == index ? 0 : draws) + inoutGraph.Passes[index].DrawCount;
+        if (draws / options.RecordingWorkers >= options.MinimumDrawsPerWorker)
+        {
+            hasWork = true;
+            break;
+        }
+    }
+    if (hasWork == false)
+    {
+        return RasterStatus::Ready;
+    }
+    const RasterStatus prepared = backend::PrepareMetalRecording(options.RecordingWorkers);
+    if (prepared != RasterStatus::Ready)
+    {
+        return prepared;
+    }
+    if (inoutGraph.RecordingPasses.TryResize(inoutGraph.PassCount) == false)
+    {
+        return StorageFailure();
+    }
+    for (usize index = 0; index < inoutGraph.PassCount; ++index)
+    {
+        const GraphPassRecord& pass = inoutGraph.Passes[index];
+        inoutGraph.RecordingPasses[index] = {pass.FirstDraw, pass.DrawCount, inoutGraph.Report.Passes[index].Name};
+    }
+    inoutGraph.RecordingWorkers = options.RecordingWorkers;
+    inoutGraph.MinimumDrawsPerWorker = options.MinimumDrawsPerWorker;
+    inoutGraph.Report.Summary.PlanStorageBytes += inoutGraph.RecordingPasses.GetCapacity() * sizeof(RecordingPass);
+    return RasterStatus::Ready;
+}
+#endif
 } // namespace
 RasterStatus CompileOrderedGraph(DeviceHandle device, OrderedGraph handle, GraphReport& output, bool reference) noexcept
 {
@@ -2301,6 +2354,17 @@ RasterStatus CompileOrderedGraph(DeviceHandle device,
     {
         return admission;
     }
+    if (options.RecordingWorkers > MAX_RECORDING_WORKERS ||
+        (options.RecordingWorkers != 0 && options.MinimumDrawsPerWorker == 0))
+    {
+        return RasterStatus::InvalidDescription;
+    }
+#if !defined(LUDUS_PLATFORM_MACOS)
+    if (options.RecordingWorkers != 0)
+    {
+        return RasterStatus::Unsupported;
+    }
+#endif
     if (static_cast<uint8>(options.Schedule) > static_cast<uint8>(GraphQueueSchedule::Asynchronous))
     {
         return RasterStatus::InvalidDescription;
@@ -2308,6 +2372,12 @@ RasterStatus CompileOrderedGraph(DeviceHandle device,
     // R15b: an asynchronous schedule needs the session's asynchronous compute queue.
     if (options.Schedule == GraphQueueSchedule::Asynchronous &&
         CurrentDeviceProfile().Queues.AsyncComputeTopology == QueueTopology::Unavailable)
+    {
+        return RasterStatus::Unsupported;
+    }
+    // R15a worker recording is qualified on one queue; combining it with queue overlap is a
+    // separate trial (docs/architecture/rhi-gdi.md#schedule-comparison-for-r15).
+    if (options.Schedule == GraphQueueSchedule::Asynchronous && options.RecordingWorkers != 0)
     {
         return RasterStatus::Unsupported;
     }
@@ -2326,7 +2396,7 @@ RasterStatus CompileOrderedGraph(DeviceHandle device,
     {
         report.Resources[i].FirstUse = report.Resources[i].LastUse = GRAPH_EXTERNAL_INDEX;
     }
-    const RasterStatus compiled = CompileGraph(*graph, report, options.CullPasses == false);
+    RasterStatus compiled = CompileGraph(*graph, report, options.CullPasses == false);
     // A rejected plan never publishes encoder groups or cost estimates.
     report.Summary.RasterPasses = report.Summary.ComputePasses = report.Summary.MergedPasses =
         report.Summary.DrawCount = 0;
@@ -2341,6 +2411,12 @@ RasterStatus CompileOrderedGraph(DeviceHandle device,
     {
         PlanRasterGroups(*graph, report, options.MergeRasterPasses);
         planned = PlanQueues(*graph, report, options.Schedule);
+#if defined(LUDUS_PLATFORM_MACOS)
+        if (planned == RasterStatus::Ready)
+        {
+            planned = PrepareRecording(*graph, options);
+        }
+#endif
     }
     else
     {
@@ -2585,6 +2661,39 @@ usize GetDiagnosticNameLength(const GraphPassDiagnostic& diagnostic) noexcept
     }
     return length;
 }
+// A physical group is consecutive in both the immutable packet array and the
+// logical pass list. Keep resource state and retention in the owner loop below.
+RasterStatus BeginGraphRaster(const GraphRecord& graph,
+                              usize first,
+                              uint32 count,
+                              const RasterPassInfo& physical,
+                              bool& outIsRecorded) noexcept
+{
+    outIsRecorded = false;
+#if defined(LUDUS_PLATFORM_MACOS)
+    if (graph.RecordingWorkers != 0)
+    {
+        const GraphPassRecord& last = graph.Passes[first + count - 1];
+        const usize start = graph.Passes[first].FirstDraw;
+        const usize draws = last.FirstDraw + last.DrawCount - start;
+        if (draws / graph.RecordingWorkers >= graph.MinimumDrawsPerWorker)
+        {
+            outIsRecorded = true;
+            return backend::RecordMetalGroup(physical,
+                                             {
+                                                 .Draws = {graph.Draws.GetData() + start, draws},
+                                                 .Passes = {graph.RecordingPasses.GetData() + first, count},
+                                                 .WorkerCount = graph.RecordingWorkers,
+                                             });
+        }
+    }
+#else
+    static_cast<void>(graph);
+    static_cast<void>(first);
+    static_cast<void>(count);
+#endif
+    return backend::RasterBeginPass(physical);
+}
 RasterStatus ExecuteGraphCommands(DeviceHandle device,
                                   SurfaceHandle surface,
                                   OrderedGraph& inoutHandle,
@@ -2786,6 +2895,7 @@ RasterStatus ExecuteGraphCommands(DeviceHandle device,
     usize groupFirst = graph->PassCount;
     // Culled passes stay in graph diagnostics and never become native regions.
     uint32 groupLogicalPassCount = 1;
+    bool isGroupRecorded = false;
     for (usize p = 0; p < graph->PassCount; ++p)
     {
         if (graph->Report.Passes[p].Culled)
@@ -2885,8 +2995,9 @@ RasterStatus ExecuteGraphCommands(DeviceHandle device,
             {
                 gpuScope.Begin(description);
             }
-            const RasterStatus started =
-                pass.IsCompute == true ? EncodeCompute(pass.Dispatch) : backend::RasterBeginPass(physical);
+            const RasterStatus started = pass.IsCompute == true
+                                             ? EncodeCompute(pass.Dispatch)
+                                             : BeginGraphRaster(*graph, p, logicalPassCount, physical, isGroupRecorded);
             if (started != RasterStatus::Ready)
             {
                 internal::FaultRasterSession();
@@ -2904,8 +3015,8 @@ RasterStatus ExecuteGraphCommands(DeviceHandle device,
         GraphPassLabel logicalLabel;
         const GraphPassDiagnostic& logical = graph->Report.Passes[p];
         const usize logicalNameLength = GetDiagnosticNameLength(logical);
-        if (pass.IsCompute == false && groupLogicalPassCount > 1 && logicalNameLength != 0 &&
-            logicalNameLength < sizeof(logical.Name))
+        if (isGroupRecorded == false && pass.IsCompute == false && groupLogicalPassCount > 1 &&
+            logicalNameLength != 0 && logicalNameLength < sizeof(logical.Name))
         {
             logicalLabel.Begin(logical.Name);
         }
@@ -2915,7 +3026,8 @@ RasterStatus ExecuteGraphCommands(DeviceHandle device,
         }
         for (usize i = 0; i < pass.DrawCount; ++i)
         {
-            const auto encoded = EncodePacket(graph->Draws[pass.FirstDraw + i]);
+            const RasterPacket& packet = graph->Draws[pass.FirstDraw + i];
+            const RasterStatus encoded = isGroupRecorded == true ? PreparePacket(packet) : EncodePacket(packet);
             const auto currentDraw = Admission(device, false);
             if (currentDraw != RasterStatus::Ready)
             {

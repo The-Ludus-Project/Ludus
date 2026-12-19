@@ -358,6 +358,12 @@ TEST_CASE("R15b asynchronous graphs encode the planned queue program and join be
     Kernel reader(session.Device, false, writer.Buffer);
     OrderedGraph graph = BuildCrossQueueGraph(session.Device, writer, reader);
     GraphReport report;
+    // R15a worker recording is not combined with queue overlap.
+    CHECK(CompileOrderedGraph(session.Device,
+                              graph,
+                              report,
+                              { .Schedule = GraphQueueSchedule::Asynchronous, .RecordingWorkers = 1 }) ==
+          RasterStatus::Unsupported);
     REQUIRE(CompileOrderedGraph(session.Device, graph, report, { .Schedule = GraphQueueSchedule::Asynchronous }) ==
             RasterStatus::Ready);
     CHECK(report.Schedule == GraphQueueSchedule::Asynchronous);

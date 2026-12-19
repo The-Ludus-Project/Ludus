@@ -99,6 +99,7 @@ namespace ludus::graphics::rhi::backend
 {
 static void ReleaseFrameResources() noexcept;
 void RasterFrameExtent() noexcept;
+void RecycleMetalRecording() noexcept;
 void TimingBegin() noexcept;
 void TimingEnd() noexcept;
 void BeginPassTimingFrame() noexcept;
@@ -1074,6 +1075,7 @@ FrameStatus Begin() noexcept
         {
             return FrameStatus::Failed;
         }
+        RecycleMetalRecording();
         GetMetal().Submitted[GetMetal().Slot] = nil;
         GetMetal().CommandPrefixes[GetMetal().Slot] = {};
         GetMetal().HasNativeComputeSplit = false;
@@ -1269,7 +1271,17 @@ FrameStatus End() noexcept
         }
         TimingEnd();
         SubmitPassTimings();
+#if defined(LUDUS_RHI_TEST_READBACK)
+        MetalRecordingTrace* traceOrNull = GetMetalRecordingTraceOrNull();
+        const uint64 submitStart = traceOrNull == nullptr ? 0 : time::NowTicks();
+#endif
         [GetMetal().Command commit];
+#if defined(LUDUS_RHI_TEST_READBACK)
+        if (traceOrNull != nullptr)
+        {
+            traceOrNull->Submit = time::NowTicks() - submitStart;
+        }
+#endif
         if (surface.Target.ShouldPresentToSurface == true && surface.Hosted.IsConnected() == true)
         {
             // Announced with Present once the command buffer completes (CPU fence).

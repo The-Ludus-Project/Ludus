@@ -77,7 +77,7 @@ if(EMSCRIPTEN)
         "-sMIN_WEBGL_VERSION=2"
         "-sFULL_ES3=1")
 elseif(APPLE)
-    target_sources(ludus_graphics_rhi PRIVATE src/graphics_capture_metal.mm src/native_ray_metal.mm src/rhi_metal.mm src/spatial_upscale_metal.mm src/hosted_metal.mm src/hosted_consumer_metal.mm)
+    target_sources(ludus_graphics_rhi PRIVATE src/metal_recording.mm src/graphics_capture_metal.mm src/native_ray_metal.mm src/rhi_metal.mm src/spatial_upscale_metal.mm src/hosted_metal.mm src/hosted_consumer_metal.mm)
     target_link_libraries(ludus_graphics_rhi PRIVATE
         "-framework MetalFX" "-framework Metal" "-framework QuartzCore" "-framework AppKit" "-framework IOSurface" "-framework CoreFoundation")
     ludus_configure_cocoa_target(ludus_graphics_rhi)
@@ -306,7 +306,8 @@ if(LUDUS_BUILD_TESTS AND APPLE)
     if(LUDUS_SLANG_COMPILER)
         add_executable(ludus_rhi_render_tests tests/render_tests.cpp)
         target_include_directories(ludus_rhi_render_tests PRIVATE src)
-        target_sources(ludus_rhi_render_tests PRIVATE tests/metal_pass_counters.mm tests/queue_domain_metal_tests.cpp)
+        target_sources(ludus_rhi_render_tests PRIVATE tests/metal_pass_counters.mm tests/metal_recording_tests.mm
+            tests/queue_domain_metal_tests.cpp)
         # R15b asynchronous compute queue fixture (docs/architecture/rhi-gdi.md#schedule-comparison-for-r15).
         set(queue_domains_shader "${CMAKE_CURRENT_SOURCE_DIR}/tests/shaders/queue_domains.lusl")
         foreach(queue_entry IN ITEMS Triple Quintuple CopyFirst Spin)

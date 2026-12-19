@@ -2697,7 +2697,7 @@ RasterStatus ReserveFrameSubmission() noexcept
     }
     return result;
 }
-RasterStatus EncodePacket(const RasterPacket& packet) noexcept
+RasterStatus PreparePacket(const RasterPacket& packet) noexcept
 {
     if (GetRasterState().ShouldBeginRasterPassAfterSpatialUpscale == true)
     {
@@ -2732,7 +2732,12 @@ RasterStatus EncodePacket(const RasterPacket& packet) noexcept
     }
     RetainPacketTextures(packet);
     ++GetRasterState().DrawCount;
-    return backend::RasterDraw(packet);
+    return RasterStatus::Ready;
+}
+RasterStatus EncodePacket(const RasterPacket& packet) noexcept
+{
+    const RasterStatus status = PreparePacket(packet);
+    return status == RasterStatus::Ready ? backend::RasterDraw(packet) : status;
 }
 } // namespace
 RasterStatus DrawIndexed(DeviceHandle device, const RasterDraw& draw) noexcept

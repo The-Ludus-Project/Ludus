@@ -373,7 +373,7 @@ struct GraphQueueWait final
     /// the same or a later signal of SignalQueue already orders the dependency.
     bool IsEncoded = false;
 };
-/// Owner-thread investigation controls; neither option changes authored draw order.
+/// Owner-thread investigation controls; all schedules preserve authored draw order.
 struct GraphCompileOptions final
 {
     /// Keep every legal authored pass when false; initialization is still validated.
@@ -385,8 +385,17 @@ struct GraphCompileOptions final
     bool MergeRasterPasses = false;
     /// Queue schedule (R15b). Serial is the single-queue control. Asynchronous requires the
     /// device's DeviceFeatures::HasAsyncComputeQueue; compilation otherwise returns Unsupported
-    /// and preserves setup.
+    /// and preserves setup. Asynchronous with nonzero RecordingWorkers also returns Unsupported:
+    /// worker recording is qualified on one queue only.
     GraphQueueSchedule Schedule = GraphQueueSchedule::Serial;
+    /// Metal investigation schedule. Zero selects direct serial encoding. One or two
+    /// workers record consecutive draws in each eligible physical raster pass on
+    /// the same queue. Other backends return Unsupported for nonzero counts.
+    /// Larger counts return InvalidDescription. The owner joins before submission.
+    ludus::foundation::uint32 RecordingWorkers = 0;
+    /// Minimum draws per worker. Smaller groups and compute stay serial. Must
+    /// be positive when worker recording is requested.
+    ludus::foundation::uint32 MinimumDrawsPerWorker = 1;
 };
 /// Deterministic fixed-size summary copied without allocation. Totals cover the full plan.
 /// Diagnostic arrays contain only prefixes, bounded by ReportedPasses/Resources/Dependencies.
@@ -545,9 +554,12 @@ CreateGraphTexture(DeviceHandle, OrderedGraph, const TextureDescription&, GraphV
 /// freezes setup; no execution occurs. Whole resources remain physically distinct.
 [[nodiscard]] RasterStatus
 CompileOrderedGraph(DeviceHandle, OrderedGraph, GraphReport&, bool reference = false) noexcept;
-/// Compile with explicit culling/merging controls, retaining the same validation,
+/// Compile with explicit culling, merging and recording controls, retaining the same validation,
 /// failure, freeze and ownership contract as the compatibility overload above.
 /// Reports logical passes/dependencies separately from planned raster groups.
+/// Invalid or unsupported schedule requests preserve the output report. Eligible
+/// worker groups reserve host storage and start reusable workers before freezing.
+/// Resource failure leaves the graph available for serial retry or discard.
 [[nodiscard]] RasterStatus
 CompileOrderedGraph(DeviceHandle, OrderedGraph, GraphReport&, const GraphCompileOptions&) noexcept;
 /// Preflight frozen imports/packets and backend pass objects, acquire a frame, encode

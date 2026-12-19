@@ -1,6 +1,9 @@
 #include <ludus/foundation/base/config.h>
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/containers/borrowed_view.hpp>
+#if defined(LUDUS_PLATFORM_MACOS)
+#    include <ludus/foundation/containers/static_array.hpp>
+#endif
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/graphics/rhi/compute.h>
 #include <ludus/graphics/rhi/lifetime.h>
@@ -112,8 +115,17 @@ int32 SlowTransfers() noexcept
 {
     return 0;
 }
+#    if defined(LUDUS_PLATFORM_MACOS)
+bool shouldCompareRecording = false;
+#    endif
 int32 Variant() noexcept
 {
+#    if defined(LUDUS_PLATFORM_MACOS)
+    if (shouldCompareRecording == true)
+    {
+        return 9;
+    }
+#    endif
     return 5;
 }
 void ReportGraph(uint32, uint32, uint32) noexcept {}
@@ -294,6 +306,56 @@ bool CheckDelayedUploadCapacity() noexcept
            rhi::RequestBufferUpload(gDevice, {rhi::BufferRole::Uniform, 16}, bytes, 16, extra) ==
                rhi::RasterStatus::CapacityExceeded;
 }
+#if defined(LUDUS_PLATFORM_MACOS)
+// Independent installed consumer. Compare the stored attachment before compositing
+// using only public RHI operations, including the asynchronous readback ticket.
+bool HasCheckedRecordingFrame() noexcept
+{
+    constexpr uint32 WIDTH = 96;
+    constexpr uint32 HEIGHT = 64;
+    constexpr usize PITCH = WIDTH * 4;
+    using Pixels = StaticArray<uint8, PITCH * HEIGHT>;
+    static Pixels control{};
+    static bool isPending = false;
+    if (isPending == false)
+    {
+        if (Accepted(rhi::RequestTextureReadback(gDevice,
+                                                 gOffscreen,
+                                                 { .Width = WIDTH, .Height = HEIGHT },
+                                                 PITCH,
+                                                 gReadback)) == false)
+        {
+            Stop(true);
+            return false;
+        }
+        isPending = true;
+    }
+    if (Ready(gReadback) == false)
+    {
+        if (gFailed == true)
+        {
+            Stop(true);
+        }
+        return false;
+    }
+    Pixels pixels{};
+    if (rhi::CopyReadback(gDevice, gReadback, pixels.GetData(), pixels.GetSize()) != rhi::RasterStatus::Ready ||
+        rhi::Release(gDevice, gReadback) != rhi::RasterStatus::Ready)
+    {
+        Stop(true);
+        return false;
+    }
+    isPending = false;
+    if (gFrames == 1)
+    {
+        control = pixels;
+        return true;
+    }
+    Stop(control[16 * PITCH + 12 * 4] != 191 ||
+         std::memcmp(control.GetData(), pixels.GetData(), pixels.GetSize()) != 0);
+    return false;
+}
+#endif
 void Tick() noexcept
 {
     if (gDone || Paused() != 0)
@@ -339,6 +401,12 @@ void Tick() noexcept
         gCompletion = {};
         gHasCompletion = false;
     }
+#if defined(LUDUS_PLATFORM_MACOS)
+    if (shouldCompareRecording == true && gFrames > 0 && HasCheckedRecordingFrame() == false)
+    {
+        return;
+    }
+#endif
     if (gUseCompute && gFrames > 0 && gArgumentsVerified == false)
     {
         if (gHasArgumentReadback == false)
@@ -652,9 +720,17 @@ void Tick() noexcept
                 inputs.Arguments = gArguments;
             }
             rhi::GraphReport report;
-            const auto built =
+            rhi::GraphCompileOptions options;
+#if defined(LUDUS_PLATFORM_MACOS)
+            if (shouldCompareRecording == true && gFrames == 1)
+            {
+                options.RecordingWorkers = 2;
+                options.MinimumDrawsPerWorker = 2;
+            }
+#endif
+            const rhi::RasterStatus built =
                 Variant() >= 9
-                    ? ludus::qa::BuildMergedFrame(gDevice, inputs, gGraph, report, Variant() == 9)
+                    ? ludus::qa::BuildMergedFrame(gDevice, inputs, gGraph, report, Variant() == 9, 16, false, options)
                     : ludus::qa::BuildOrderedFrame(gDevice, inputs, gGraph, report, Variant() == 4 || Variant() == 8);
             if (built != rhi::RasterStatus::Ready)
             {
@@ -733,8 +809,15 @@ void Tick() noexcept
     Report(gStep, gFrames, 0, static_cast<int32>(info.Startup.SelectedBackend));
 }
 } // namespace
+#if defined(LUDUS_PLATFORM_MACOS)
+int main(int argumentCount, char** arguments)
+#else
 int main()
+#endif
 {
+#if defined(LUDUS_PLATFORM_MACOS)
+    shouldCompareRecording = argumentCount == 2 && std::strcmp(arguments[1], "--metal-recording") == 0;
+#endif
     rhi::WindowInfo window;
     window.Width = 96;
     window.Height = 64;

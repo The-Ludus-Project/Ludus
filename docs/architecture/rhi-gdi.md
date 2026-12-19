@@ -60,7 +60,7 @@ owner slot. Capabilities describe implemented operations on the enabled device.
 | [Fullscreen resources](../../modules/graphics/rhi/include/ludus/graphics/rhi/render.h) | Eight resources per kind, one uniform binding, one fullscreen triangle and legacy `InUse` rejection | Preserve this compatibility contract separately from general resources |
 | [Portable raster](../../modules/graphics/rhi/include/ludus/graphics/rhi/raster.h) | Typed generational resources, reflected immutable bindings/pipelines and indexed/instanced draws; renderer L1–L3 extend depth, targets and sampled mip formats | R8 adds bounded mutation/copy/readback; extended attachment/view and descriptor APIs remain deferred |
 | [Lifetime services](../../modules/graphics/rhi/include/ludus/graphics/rhi/lifetime.h) | Retained command batches, actual completion tokens, bounded buffer/texture transfers, initialized mip primitives and canonical pipeline requests | Partial sampled views, sparse memory/eviction and persistent driver cache remain extensions |
-| [Ordered graph](../../modules/graphics/rhi/include/ludus/graphics/rhi/graph.h) | Authored order, in-place versions, RAW/WAR/WAW reports, culling, completion-gated object pooling and opt-in raster merging | Conservative whole-resource hazards; no heap aliasing, parallel recording or async queues |
+| [Ordered graph](../../modules/graphics/rhi/include/ludus/graphics/rhi/graph.h) | Authored order, in-place versions, RAW/WAR/WAW reports, culling, completion-gated object pooling and opt-in raster merging | Conservative whole-resource hazards; opt-in Metal worker recording, no heap aliasing or async queues |
 | [Compute](../../modules/graphics/rhi/include/ludus/graphics/rhi/compute.h) | Single-queue buffer dispatch, R12a indirect dispatch and indexed/non-indexed indirect drawing on Vulkan, Metal, Direct3D 12 and WebGPU, subject to profile limits | WebGL 2 requires an authored CPU/direct variant; native multi-draw and GPU-provided counts are deferred |
 | [Vulkan](../../modules/graphics/rhi/src/rhi_vulkan.cpp) and [Metal](../../modules/graphics/rhi/src/rhi_metal.mm) | Both lower bounded raster/compute, R6 storage, R7 measurement and R8 transfers; Vulkan general allocations use private VMA, while legacy frame targets retain their allocation path | Keep native allocation, synchronization and presentation retirement private |
 | [Direct3D 12](windows-direct3d12.md) | Bounded raster, transfers, buffer compute and ordered graphs; DXIL and the adapter's enabled profile govern admission | Hosted WARP tests verify the software regression lane. [D7 qualification](windows-direct3d12.md#d7-qualify-the-windows-profiles) owns the outstanding physical GPU and desktop evidence |
@@ -964,9 +964,9 @@ never crash device work because a
 name, capture, or telemetry allocation failed. Do not build a custom capture
 viewer before existing logs/artifacts answer the needed questions.
 
-Current `GraphCompileOptions` independently controls culling and merging;
-serial recording, one physical queue and no heap aliasing are structural bounds,
-not additional runtime switches. Future investigation modes can include
+`GraphCompileOptions` independently controls culling, merging and
+[Metal worker recording](../development/fullscreen-rendering.md#metal-worker-recording-r15a).
+One physical queue and separate resource backing remain structural bounds. Future investigation modes can include
 fresh transient resources and disabled state-cache elision. All modes still produce valid dependencies and initialization.
 A graph dump maps execution functions back to setup sites. Debug changes can
 hide timing or lifetime bugs, so compare the original optimized plan as well.
@@ -1186,7 +1186,8 @@ Direct3D 12, WebGPU and WebGL 2 report dedicated stages as unsupported. The R16c
 [procedural bounds and triangle motion contract](../development/fullscreen-rendering.md#procedural-bounds-and-triangle-motion-r16cr17c)
 describes the two independent Metal compute profiles and their source and SDK
 fixtures. Graph-owned builds, acceleration-structure copies, motion instances and
-other query stages remain Planned, as do the other R12–R15 subprofiles.
+other query stages remain Planned. R15a supports the Metal raster trial below.
+Cross-queue scheduling remains planned.
 R14a is Implemented with the
 [adapter catalog and selection contract](../development/fullscreen-rendering.md#adapter-catalog-and-selection-r14a):
 Metal, Vulkan and Direct3D 12 list their adapters without a session, creation
@@ -1265,6 +1266,15 @@ control's observable outputs, pass dependencies and ordering of side effects.
 Name the exact workload, enabled profile, queue assignment and schedule in the
 capture. Qualify worker recording on one queue before measuring a change that
 also adds queue overlap, so the evidence identifies the source of any gain.
+
+The [Metal trial](../development/fullscreen-rendering.md#metal-worker-recording-r15a)
+uses the same compiled physical passes and a single command buffer. Child render
+encoders execute in creation order. The owner creates them in draw order and
+ends the parent after the workers finish. An attachment load, blend or store
+therefore observes the same order even when the last partition records first.
+The next physical pass still follows the whole producer group. A CPU join here
+establishes that all encoders have finished recording. Only completion of the
+frame command buffer releases its slot for reuse.
 
 For an asynchronous schedule, report which dependency requires each queue wait,
 which queue owns each resource, and which completion tokens allow reuse. A

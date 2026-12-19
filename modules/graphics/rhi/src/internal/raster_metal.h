@@ -1,6 +1,7 @@
 #pragma once
 
 #include "metal_compile_options.h"
+#include "metal_recording.h"
 #include "native_ray_metal.h"
 #include "profile.h"
 
@@ -28,12 +29,6 @@ struct RasterMetalShader final
     id<MTLFunction> Function = nil;
     MetalRayFunctions RayFunctions;
     internal::RasterShaderInfo Info;
-};
-struct RasterMetalPipeline final
-{
-    id<MTLRenderPipelineState> Object = nil;
-    id<MTLDepthStencilState> Depth = nil;
-    internal::RasterPipelineInfo Info;
 };
 // Thanks to KhronosGroup, SPIRV-Cross CompilerMSL::Options::buffer_size_buffer_index:
 // https://github.com/KhronosGroup/SPIRV-Cross/blob/main/spirv_msl.hpp
@@ -67,6 +62,8 @@ struct RasterMetalState final
     internal::StorageTable<RasterMetalPipeline> Pipelines;
     internal::StorageTable<MetalComputePipeline> ComputePipelines;
     internal::StorageTable<internal::ComputePipelineInfo> ComputeInfos;
+    MetalRecordingWorkers Workers;
+    StaticArray<MetalRecordingPools, FRAMES> Recording;
     uint64 Ordinals[FRAMES]{};
     uint64 Completed = 0;
     uint32 Width = 0;
@@ -1190,71 +1187,17 @@ void RasterDestroy(internal::RasterKind kind, usize slot) noexcept
             break;
     }
 }
+static MetalDrawResources GetMetalDrawResources() noexcept
+{
+    const RasterMetalState& state = GetRasterMetal();
+    return {state.Buffers, state.Views, state.Samplers, state.Sets, state.Pipelines};
+}
+void RecycleMetalRecording() noexcept
+{
+    GetRasterMetal().Recording[GetMetal().Slot].Recycle();
+}
 RasterStatus RasterDraw(const internal::RasterPacket& packet) noexcept
 {
-    const RasterMetalPipeline& pipeline = GetRasterMetal().Pipelines[packet.Pipeline];
-    const internal::RasterSet& set = GetRasterMetal().Sets[packet.Set];
-    const internal::RasterLayout& layout = set.Description;
-    [GetMetal().Encoder setRenderPipelineState:pipeline.Object];
-    [GetMetal().Encoder setDepthStencilState:pipeline.Depth];
-    [GetMetal().Encoder setStencilReferenceValue:pipeline.Info.StencilReference];
-    [GetMetal().Encoder setFrontFacingWinding:MTLWindingCounterClockwise];
-    for (usize i = 0; i < layout.DescriptorCount; ++i)
-    {
-        const RasterBinding& entry = layout.GetDescriptorBinding(i);
-        const uint32 textureIndex = entry.Binding + layout.GetArrayElement(i);
-        const bool vertex = (static_cast<uint8>(entry.Visibility) & 1) != 0;
-        const bool fragment = (static_cast<uint8>(entry.Visibility) & 2) != 0;
-        if (entry.Kind == RasterBindingKind::UniformBuffer || entry.Kind == RasterBindingKind::StorageRead ||
-            entry.Kind == RasterBindingKind::StorageReadWrite)
-        {
-            if (vertex)
-            {
-                [GetMetal().Encoder setVertexBuffer:GetRasterMetal().Buffers[set.Slots[i]]
-                                             offset:set.Offsets[i] + packet.BindingOffsets.Bytes[entry.Binding]
-                                            atIndex:textureIndex];
-            }
-            if (fragment)
-            {
-                [GetMetal().Encoder setFragmentBuffer:GetRasterMetal().Buffers[set.Slots[i]]
-                                               offset:set.Offsets[i] + packet.BindingOffsets.Bytes[entry.Binding]
-                                              atIndex:textureIndex];
-            }
-        }
-        else if (internal::ViewBinding(entry.Kind))
-        {
-            if (vertex)
-            {
-                [GetMetal().Encoder setVertexTexture:GetRasterMetal().Views[set.Slots[i]] atIndex:textureIndex];
-            }
-            if (fragment)
-            {
-                [GetMetal().Encoder setFragmentTexture:GetRasterMetal().Views[set.Slots[i]] atIndex:textureIndex];
-            }
-        }
-        else
-        {
-            if (vertex)
-            {
-                [GetMetal().Encoder setVertexSamplerState:GetRasterMetal().Samplers[set.Slots[i]] atIndex:textureIndex];
-            }
-            if (fragment)
-            {
-                [GetMetal().Encoder setFragmentSamplerState:GetRasterMetal().Samplers[set.Slots[i]]
-                                                    atIndex:textureIndex];
-            }
-        }
-    }
-    for (usize i = 0; i < pipeline.Info.StreamCount; ++i)
-    {
-        [GetMetal().Encoder setVertexBuffer:GetRasterMetal().Buffers[packet.Vertices[i]]
-                                     offset:packet.Offsets[i]
-                                    atIndex:RASTER_BINDING_COUNT + i];
-    }
-    [GetMetal().Encoder setCullMode:MTLCullModeNone];
-    // Encoder state outlives the draw, so every packet states its own fill mode.
-    [GetMetal().Encoder setTriangleFillMode:pipeline.Info.FillMode == RasterFillMode::Lines ? MTLTriangleFillModeLines
-                                                                                            : MTLTriangleFillModeFill];
     internal::RasterArea area;
     const uint32 width = GetRasterMetal().Width == 0 ? GetMetal().Frame.Width : GetRasterMetal().Width;
     const uint32 height = GetRasterMetal().Height == 0 ? GetMetal().Frame.Height : GetRasterMetal().Height;
@@ -1262,51 +1205,7 @@ RasterStatus RasterDraw(const internal::RasterPacket& packet) noexcept
     {
         return RasterStatus::InvalidDescription;
     }
-    if (area.Empty)
-    {
-        return RasterStatus::Ready;
-    }
-    const auto& v = area.Viewport;
-    const auto& c = area.Scissor;
-    [GetMetal().Encoder setViewport:MTLViewport{static_cast<float64>(v.X),
-                                                static_cast<float64>(v.Y),
-                                                static_cast<float64>(v.Width),
-                                                static_cast<float64>(v.Height),
-                                                0,
-                                                1}];
-    [GetMetal().Encoder setScissorRect:MTLScissorRect{c.X, c.Y, c.Width, c.Height}];
-    if (packet.Indirect != internal::RASTER_INVALID)
-    {
-        // R12a: ordered single commands; native multi-draw is outside this profile.
-        for (uint32 command = 0; command < packet.IndirectCount; ++command)
-        {
-            const usize offset = packet.IndirectOffset + usize{command} * packet.IndirectStride;
-            if (packet.Indices == internal::RASTER_INVALID)
-            {
-                [GetMetal().Encoder drawPrimitives:MTLPrimitiveTypeTriangle
-                                    indirectBuffer:GetRasterMetal().Buffers[packet.Indirect]
-                              indirectBufferOffset:offset];
-            }
-            else
-            {
-                [GetMetal().Encoder drawIndexedPrimitives:MTLPrimitiveTypeTriangle
-                                                indexType:packet.Index32 ? MTLIndexTypeUInt32 : MTLIndexTypeUInt16
-                                              indexBuffer:GetRasterMetal().Buffers[packet.Indices]
-                                        indexBufferOffset:packet.IndexOffset
-                                           indirectBuffer:GetRasterMetal().Buffers[packet.Indirect]
-                                     indirectBufferOffset:offset];
-            }
-        }
-    }
-    else
-    {
-        [GetMetal().Encoder drawIndexedPrimitives:MTLPrimitiveTypeTriangle
-                                       indexCount:packet.IndexCount
-                                        indexType:packet.Index32 ? MTLIndexTypeUInt32 : MTLIndexTypeUInt16
-                                      indexBuffer:GetRasterMetal().Buffers[packet.Indices]
-                                indexBufferOffset:packet.IndexOffset
-                                    instanceCount:packet.InstanceCount];
-    }
+    EncodeMetalDraw(GetMetal().Encoder, GetMetalDrawResources(), area, packet);
     return RasterStatus::Ready;
 }
 void RasterFrameExtent() noexcept
@@ -1322,6 +1221,13 @@ void RasterEndPass() noexcept
         [GetMetal().Encoder endEncoding];
         GetMetal().Encoder = nil;
     }
+#if defined(LUDUS_RHI_TEST_READBACK)
+    MetalRecordingTrace* traceOrNull = GetMetalRecordingTraceOrNull();
+    if (traceOrNull != nullptr && traceOrNull->RecordingStart != 0 && traceOrNull->RecordingEnd == 0)
+    {
+        traceOrNull->RecordingEnd = time::NowTicks();
+    }
+#endif
 }
 RasterStatus RasterPreparePass(const internal::RasterPassInfo& info) noexcept
 {
@@ -1336,7 +1242,8 @@ RasterStatus RasterPreparePass(const internal::RasterPassInfo& info) noexcept
     return RasterStatus::Ready;
 }
 void RasterTextureBarrier(usize, RasterTextureUse) noexcept {}
-RasterStatus RasterBeginPass(const internal::RasterPassInfo& info) noexcept
+static RasterStatus BeginMetalRaster(const internal::RasterPassInfo& info,
+                                     const internal::RecordingGroup& group) noexcept
 {
     @autoreleasepool
     {
@@ -1402,6 +1309,40 @@ RasterStatus RasterBeginPass(const internal::RasterPassInfo& info) noexcept
             pass.stencilAttachment.clearStencil = state.ClearStencil;
         }
         ConfigurePassTiming(pass);
+#if defined(LUDUS_RHI_TEST_READBACK)
+        MetalRecordingTrace* timingOrNull = GetMetalRecordingTraceOrNull();
+        if (timingOrNull != nullptr && timingOrNull->RecordingStart == 0)
+        {
+            timingOrNull->RecordingStart = time::NowTicks();
+        }
+#endif
+        if (group.WorkerCount != 0)
+        {
+            internal::RasterArea area;
+            if (internal::RasterResolveArea(state,
+                                            surface == true ? static_cast<uint32>(color.width) : info.Width,
+                                            surface == true ? static_cast<uint32>(color.height) : info.Height,
+                                            area) == false)
+            {
+                return RasterStatus::InvalidDescription;
+            }
+            const RasterStatus recorded = EncodeMetalGroup(GetMetal().Command,
+                                                           pass,
+                                                           GetGpuScopeMetal().PassLabelOrNull,
+                                                           GetMetalDrawResources(),
+                                                           area,
+                                                           group,
+                                                           GetRasterMetal().Workers,
+                                                           GetRasterMetal().Recording[GetMetal().Slot]);
+#if defined(LUDUS_RHI_TEST_READBACK)
+            MetalRecordingTrace* traceOrNull = GetMetalRecordingTraceOrNull();
+            if (traceOrNull != nullptr && traceOrNull->ShouldLoseDevice == true)
+            {
+                internal::Fail(GetMetal().Token, StartupError::DeviceLost);
+            }
+#endif
+            return recorded;
+        }
         GetMetal().Encoder = [GetMetal().Command renderCommandEncoderWithDescriptor:pass];
         GetMetal().Encoder.label = GetGpuScopeMetal().PassLabelOrNull;
         GetRasterMetal().Region = state;
@@ -1409,6 +1350,46 @@ RasterStatus RasterBeginPass(const internal::RasterPassInfo& info) noexcept
         GetRasterMetal().Height = surface ? static_cast<uint32>(color.height) : info.Height;
         return GetMetal().Encoder != nil ? RasterStatus::Ready : RasterStatus::Failed;
     }
+}
+RasterStatus RasterBeginPass(const internal::RasterPassInfo& info) noexcept
+{
+    return BeginMetalRaster(info, {});
+}
+RasterStatus PrepareMetalRecording(usize workers) noexcept
+{
+    const usize drawsPerFrame = internal::CurrentDeviceProfile().Raster.DrawsPerFrame;
+    // Storage growth is forbidden in an open frame. A worker can receive at
+    // most one entry per draw even across multiple graphs in the same frame.
+    // Never resize an existing bank: another submission may still own it.
+    for (MetalRecordingPools& pools : GetRasterMetal().Recording)
+    {
+        for (usize index = 0; index < workers; ++index)
+        {
+            internal::StorageArray<MetalRecordingEntry>& pool = pools.Workers[index];
+            if (pool.GetCapacity() == 0 && (pool.TryResize(drawsPerFrame) == false || pool.TryResize(0) == false))
+            {
+                return internal::StorageFailure();
+            }
+        }
+    }
+#if defined(LUDUS_RHI_TEST_READBACK)
+    MetalRecordingTrace* traceOrNull = GetMetalRecordingTraceOrNull();
+    if (traceOrNull != nullptr)
+    {
+        for (const MetalRecordingPools& pools : GetRasterMetal().Recording)
+        {
+            for (const internal::StorageArray<MetalRecordingEntry>& pool : pools.Workers)
+            {
+                traceOrNull->PoolBytes += pool.GetCapacity() * sizeof(MetalRecordingEntry);
+            }
+        }
+    }
+#endif
+    return GetRasterMetal().Workers.Prepare(workers);
+}
+RasterStatus RecordMetalGroup(const internal::RasterPassInfo& info, const internal::RecordingGroup& group) noexcept
+{
+    return BeginMetalRaster(info, group);
 }
 RasterStatus RasterReserveSubmission() noexcept
 {
@@ -1471,10 +1452,18 @@ void RasterReset() noexcept
             }
         }
     }
+    GetRasterMetal().Workers.Shutdown();
     DrainNativePreparation();
     for (id<MTLCommandBuffer> command : GetMetal().Submitted)
     {
         [command waitUntilCompleted];
+    }
+    for (MetalRecordingPools& pools : GetRasterMetal().Recording)
+    {
+        for (internal::StorageArray<MetalRecordingEntry>& worker : pools.Workers)
+        {
+            worker.Clear();
+        }
     }
     for (uint64& ordinal : GetRasterMetal().Ordinals)
     {

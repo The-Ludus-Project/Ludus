@@ -2035,6 +2035,22 @@ TEST_CASE("L3 complete immutable mip uploads reject holes and overflow; R10 enab
     REQUIRE(CreateSampler(session.Device, invalid, sampler) == RasterStatus::Ready);
 }
 
+TEST_CASE("An unavailable recording schedule leaves the graph editable for serial retry", "[rhi][graph][recording]")
+{
+    Session session;
+    Scene scene(session.Device);
+    GraphScene graph(session.Device, scene);
+    graph.Add(session.Device, scene);
+    GraphReport report;
+    CHECK(CompileOrderedGraph(session.Device, graph.Graph, report, GraphCompileOptions{ .RecordingWorkers = 3 }) ==
+          RasterStatus::InvalidDescription);
+    CHECK(CompileOrderedGraph(session.Device, graph.Graph, report, GraphCompileOptions{ .RecordingWorkers = 1 }) ==
+          RasterStatus::Unsupported);
+    REQUIRE(CompileOrderedGraph(session.Device, graph.Graph, report) == RasterStatus::Ready);
+    CHECK(report.DrawCount == 1);
+    REQUIRE(DiscardOrderedGraph(session.Device, graph.Graph) == RasterStatus::Ready);
+}
+
 TEST_CASE("R5 merges only compatible raster scopes and retains completion leases", "[rhi][graph][merge]")
 {
     Session session;
