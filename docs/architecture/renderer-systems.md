@@ -3045,6 +3045,104 @@ reports those as a warning, not a rejection. The functions, their limits and the
 editor's table are described under
 [World features](../development/render-graph-authoring.md#world-features).
 
+### Shared atmospheric environment
+
+[ADR 0030](../decisions/0030-atmospheric-lighting.md#share-the-incident-light)
+shares the incident sky light of Atmosphere-lit views. Issue
+[#3569](https://github.com/The-Ludus-Project/Ludus/issues/3569) publishes that
+light as a world-oriented environment. The diffuse and specular filters of
+[#3570](https://github.com/The-Ludus-Project/Ludus/issues/3570) will read it.
+Until then no resolve samples it, so frames are unchanged.
+
+**Contents.** A generation holds what `SampleAtmosphereEnvironment` returns for
+each direction: the sky-view table times the solar illuminance, composed with
+the [cloud layer's environment](world-environment.md#light-under-clouds). The
+solar disk, the Moon, stars and planets are not included. The authored Sun and
+Moon stay separate direct lights, and the sky draw keeps the visible disks. A
+World without an Atmosphere, or whose Atmosphere does not light the scene, holds
+no generation and keeps its existing environment path.
+
+**Layout.** The RGBA16F target is 257 × 128 texels
+(`renderer_atmosphere_layout.h`, `LUDUS_ATMOSPHERE_ENVIRONMENT_*`):
+
+- Columns span a closed turn of azimuth about the observer's radial up, in the
+  frame `MakeAtmosphereSampleBasis` builds from that up alone.
+- Rows repeat the sky table's elevations: 64 above and 64 below the geometric
+  horizon, each half filtered on its own. The texels of a half's horizon row
+  read the table at that row, so the horizon stays a filter boundary.
+- Texels hold radiance divided by the view's sky visibility irradiance scale,
+  which keeps a noon sky inside half-float range.
+
+`SampleAtmosphereLightingEnvironment` inverts the mapping. One generation is
+394,752 logical bytes, counting the RHI's private Depth32Float.
+
+**Key.** A generation is keyed by every input its texels read
+(`AtmosphereEnvironmentKey`):
+
+- the observer's radial up and altitude;
+- the Sun's direction and the solar illuminance;
+- the cloud layer's up, base, top, extinction and phase asymmetry, its weather
+  coverage threshold, and whether it is a weather layer;
+- the camera's height clamped to the layer;
+- the format, version and table filtering.
+
+The camera's orientation is not part of the key. Neither is the camera's
+position across the deck, nor the weather map's drift. Turning in place
+therefore reuses the generation. Climbing, a moving Sun or a changed cloud
+layer each build a new one. On a curved planet, a horizontal move also changes
+the radial up and builds a new generation.
+
+**Sharing and retirement.** Each graph's atmosphere program counts references
+to its generations. A view acquires the generation for its key when it is
+prepared. The candidate view of an Update is prepared while the current view
+still holds its generation, so the two can be live at once. They share one
+generation when their keys are equal, and the old one is retired with the
+current view otherwise. A generation is drawn under the
+`Deferred/AtmosphereEnvironment` GPU scope until an accepted submission defines
+it, and every later frame and view reads it as published. Releasing the last
+reference destroys its handles. Submitted frames that read the generation keep
+the RHI resource alive until they complete. A generation that cannot be created
+counts as a failure. Its view keeps the per-pixel evaluator, and the next view
+generation retries.
+
+**Report.** `RenderGraph::GetAtmosphereEnvironmentReport` returns live and peak
+generations and bytes, hits, builds, draws, retirements and failures. The
+renderer tests check reuse on rotation and on replacement with equal inputs.
+They check a rebuild for each input, the overlap of candidate and current
+views, first use, injected failure, and Worlds without Atmosphere lighting
+(`tests/render_graph_atmosphere_environment_tests.cpp`).
+
+**Accuracy and cost on Apple M5.** A test-only probe draws 64 directions: four
+elevations on each side of the horizon at ±0.25°, ±1.5°, ±9° and ±54°, each at
+eight azimuths starting 3° from the Sun. It writes the environment lookup and
+`SampleAtmosphereEnvironment` for each direction as exact float32 bits.
+The tests declare their tolerances before measuring: 3% relative error away
+from the horizon and 10% within a quarter degree of it. Errors below 0.1% of
+a channel's brightest probe are not compared relatively. Measured worst
+relative errors were:
+
+| Sky | Away from the horizon | Within 0.25° of it |
+| --- | --- | --- |
+| Noon, Sun 64° up | 0.12% | 0.10% |
+| Dusk, Sun 2° up | 0.35% | 0.09% |
+| Twilight, Sun 1.7° below the horizon | 0.11% | 0.10% |
+| Dusk at 3 km | 0.10% | 0.09% |
+| Overcast at noon, extinction 0.02 per metre over 500 m | 0.13% | 0.08% |
+
+These errors are the size of RGBA16F rounding. Dividing by the irradiance
+scale keeps texels near one. A direction whose radiance falls below about
+6 × 10⁻⁵ of the scale stores a subnormal half float and loses relative
+precision.
+
+With the Sun moving every frame, each frame rebuilt one generation. The
+median `Deferred/AtmosphereEnvironment` GPU time was 32.8 µs per rebuild over
+20 frames, with a peak of two live generations (789,504 bytes) while the
+candidate and current views overlapped. A steady sky drew nothing over 20
+frames. Other builds shared the machine during the measurement. A view that
+draws no geometry skips the deferred resolve, so it holds no environment.
+Backends other than Metal are listed as gaps in the
+[GPU coverage ledger](../development/gpu-coverage-ledger.md#ledger).
+
 ### Reference capture of an Atmosphere
 
 RT1 receives the same distant lighting as the opaque raster resolve. When an

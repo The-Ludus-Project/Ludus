@@ -4943,6 +4943,27 @@ RenderGraphAllocationReport RenderGraph::GetAllocationReport() const noexcept
     }
     return report;
 }
+RenderGraphAtmosphereEnvironmentReport RenderGraph::GetAtmosphereEnvironmentReport() const noexcept
+{
+    if (mState.Get() == nullptr || mState->HasDeferredProgram == false)
+    {
+        return {};
+    }
+    const internal::AtmosphereEnvironmentCounters& counters =
+        mState->DeferredProgram.GetAtmosphereEnvironmentCounters();
+    return
+    {
+        .LiveGenerations = counters.LiveGenerations,
+        .PeakGenerations = counters.PeakGenerations,
+        .LiveBytes = counters.LiveGenerations * internal::ATMOSPHERE_ENVIRONMENT_BYTES,
+        .PeakBytes = counters.PeakGenerations * internal::ATMOSPHERE_ENVIRONMENT_BYTES,
+        .Hits = counters.Hits,
+        .Builds = counters.Builds,
+        .Draws = counters.Draws,
+        .Retirements = counters.Retirements,
+        .Failures = counters.Failures,
+    };
+}
 namespace
 {
 /// Handles enumerated per Renderer call; covers its stage variants or one material program.

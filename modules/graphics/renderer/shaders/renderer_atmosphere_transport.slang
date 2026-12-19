@@ -299,6 +299,20 @@ AtmosphereSegment IntegrateAtmosphere(Texture2D<float4> transmittanceTable,
                                      GetClearAtmosphereShade());
 }
 
+// The sky table's azimuth coordinate of directionWorld: its angle from the Sun about upWorld over pi, zero when
+// either is vertical.
+float GetAtmosphereSkyAzimuth(in float3 directionWorld, in float3 upWorld, in float3 sunWorld)
+{
+    float zenithCosine = clamp(dot(directionWorld, upWorld), -1, 1);
+    float solarZenithCosine = clamp(dot(sunWorld, upWorld), -1, 1);
+    float3 horizontalWorld = directionWorld - zenithCosine * upWorld;
+    float3 sunHorizontalWorld = sunWorld - solarZenithCosine * upWorld;
+    float horizontalProduct = length(horizontalWorld) * length(sunHorizontalWorld);
+    return horizontalProduct > DIRECTION_EPSILON
+               ? acos(clamp(dot(horizontalWorld, sunHorizontalWorld) / horizontalProduct, -1, 1)) / PI
+               : 0;
+}
+
 float3 SampleAtmosphereSky(Texture2D<float4> skyTable,
                            in float3 directionWorld,
                            in float3 upWorld,
@@ -306,19 +320,12 @@ float3 SampleAtmosphereSky(Texture2D<float4> skyTable,
                            float height)
 {
     float zenithCosine = clamp(dot(directionWorld, upWorld), -1, 1);
-    float solarZenithCosine = clamp(dot(sunWorld, upWorld), -1, 1);
     float horizon = ComputeHorizonCosine(height);
     bool hitsGround = zenithCosine < horizon;
     float range = hitsGround ? horizon + 1 : 1 - horizon;
     float ordinate = sqrt(saturate(abs(zenithCosine - horizon) / range));
-    float3 horizontalWorld = directionWorld - zenithCosine * upWorld;
-    float3 sunHorizontalWorld = sunWorld - solarZenithCosine * upWorld;
-    float horizontalProduct = length(horizontalWorld) * length(sunHorizontalWorld);
-    float azimuth = horizontalProduct > DIRECTION_EPSILON
-                        ? acos(clamp(dot(horizontalWorld, sunHorizontalWorld) / horizontalProduct, -1, 1)) / PI
-                        : 0;
     return SampleAtmosphereRegion(skyTable,
-                                  float2(azimuth, ordinate),
+                                  float2(GetAtmosphereSkyAzimuth(directionWorld, upWorld, sunWorld), ordinate),
                                   SKY_REGION_SIZE,
                                   hitsGround ? SKY_HALF_HEIGHT : 0);
 }
