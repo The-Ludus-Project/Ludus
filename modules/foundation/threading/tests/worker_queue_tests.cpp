@@ -48,11 +48,13 @@ void Complete(void* contextOrNull) noexcept
 TEST_CASE("Dedicated queue never executes on the caller and bounds uncollected tasks", "[threading][worker]")
 {
     threading::WorkerQueue queue;
+    CHECK(queue.WaitForCompletion() == false);
 #if defined(LUDUS_PLATFORM_WEB)
     CHECK(queue.Initialize() == threading::WorkerQueueStatus::Unavailable);
 #else
     Context context;
     REQUIRE(queue.Initialize() == threading::WorkerQueueStatus::Ready);
+    CHECK(queue.WaitForCompletion() == false);
     ReleaseGuard release{context};
     for (usize i = 0; i < threading::MAX_WORKER_QUEUE_TASKS; ++i)
     {
@@ -63,6 +65,8 @@ TEST_CASE("Dedicated queue never executes on the caller and bounds uncollected t
     CHECK(context.Executed.load() == 0);
     context.CanExecute.store(true);
     context.CanExecute.notify_all();
+    REQUIRE(queue.WaitForCompletion() == true);
+    CHECK(context.Completed == 1);
     REQUIRE(queue.Shutdown() == threading::WorkerQueueStatus::Ready);
     CHECK(context.Executed.load() == threading::MAX_WORKER_QUEUE_TASKS);
     CHECK(context.Completed == threading::MAX_WORKER_QUEUE_TASKS);

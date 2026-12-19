@@ -406,6 +406,16 @@ void RasterEndPass() noexcept
 {
     reference::PassLabelsOpenAtPassEnd += reference::OpenPassLabels != 0 ? 1U : 0U;
 }
+#if defined(LUDUS_PLATFORM_MACOS)
+RasterStatus PrepareMetalRecording(foundation::usize) noexcept
+{
+    return RasterStatus::Unsupported;
+}
+RasterStatus RecordMetalGroup(const internal::RasterPassInfo&, const internal::RecordingGroup&) noexcept
+{
+    return RasterStatus::Unsupported;
+}
+#endif
 RasterStatus RasterBeginPass(const internal::RasterPassInfo& pass) noexcept
 {
     reference::Pass = pass;
