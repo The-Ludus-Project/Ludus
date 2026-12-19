@@ -37,6 +37,7 @@ bool ExerciseInstalledStrings() noexcept;
 bool ExerciseInstalledStringDictionary() noexcept;
 bool ExerciseInstalledFoliagePages() noexcept;
 bool ExerciseInstalledWeather() noexcept;
+bool ExerciseInstalledVoxel() noexcept;
 bool ExerciseInstalledTerrainReadback() noexcept;
 bool ExerciseInstalledWorldBudget() noexcept;
 bool ExerciseInstalledBiome() noexcept;
@@ -226,6 +227,8 @@ constexpr int TERRAIN_READBACK_FAILURE = 112;
 constexpr int WORLD_BUDGET_FAILURE = 117;
 /// Exit code when the installed biome targets do not validate, write or read back a definition and palette.
 constexpr int BIOME_FAILURE = 118;
+/// Exit code when the installed voxel targets do not reproduce the golden voxel corpus.
+constexpr int VOXEL_FAILURE = 119;
 
 constexpr bool PrimitiveContract(ludus::foundation::usize increment = 1) noexcept
 {
@@ -376,6 +379,10 @@ int main()
     if (ExerciseInstalledBiome() == false)
     {
         return BIOME_FAILURE;
+    }
+    if (ExerciseInstalledVoxel() == false)
+    {
+        return VOXEL_FAILURE;
     }
     if (PrimitiveContract() == false)
     {

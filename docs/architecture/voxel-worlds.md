@@ -52,7 +52,9 @@ cooker nor the runtime, as AGENTS.md requires for shared data formats. It
 holds the versioned record layouts, limits and constants, with records
 serialized field by field in little-endian order. `Ludus::ContentVoxel`
 parses the source, imports MagicaVoxel `.vox` files, cooks deterministic
-bytes and answers CPU queries. Content loading follows the
+bytes and answers CPU queries. V1 implements both; the
+[voxel module guide](../modules/content/voxel.md) documents the source schema,
+`.vox` mapping, LUVOX records and ray conventions. Content loading follows the
 [content resource contract](content-resources.md), including its
 [limit ownership](content-resources.md#limit-ownership).
 
@@ -149,7 +151,7 @@ them.
 
 | Phase | Outcome | Blocked by |
 | --- | --- | --- |
-| V1 [#3785](https://github.com/The-Ludus-Project/Ludus/issues/3785) | Voxel format, deterministic cook, `.vox` import and CPU oracle queries | — |
+| V1 [#3785](https://github.com/The-Ludus-Project/Ludus/issues/3785) | Voxel format, deterministic cook, `.vox` import and CPU oracle queries ([module guide](../modules/content/voxel.md)) | — |
 | V2 [#3786](https://github.com/The-Ludus-Project/Ludus/issues/3786) | Voxel query provider on CPU and GPU in the mixed scene, with exact parity | V1, [#3684](https://github.com/The-Ludus-Project/Ludus/issues/3684) |
 | V3 [#3787](https://github.com/The-Ludus-Project/Ludus/issues/3787) | Measure directional empty-space bounds against bare and Chebyshev traversal | V2 |
 | V4 [#3788](https://github.com/The-Ludus-Project/Ludus/issues/3788) | Chunk mesh product drawn in the World viewport, Play and a packaged game | V1 |
