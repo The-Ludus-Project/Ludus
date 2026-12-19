@@ -63,6 +63,35 @@ class RestirTemplateTests(unittest.TestCase):
         self.assertLessEqual(len(files), build.MAX_FILES)
         self.assertLessEqual(sum(map(len, files)), build.MAX_BYTES)
 
+    def test_shipped_sources_fit_their_per_file_limits(self):
+        # The aggregate check above counts files and bytes only. scene_shader.slang outgrew the
+        # 128 KiB per-file bound in PR 3388, which found it while building unrelated work; see the
+        # churn review pilot (docs/development/churn-review-pilot.md#recurring-repair).
+        # Measure each shipped template file against MAX_FILE and each SDK helper the CMake
+        # helper staging list names against MAX_HELPER_FILE.
+        import re
+        from ludus_tools import render_graph_templates as templates
+        from test_render_graph_ray import HELPER_ROOTS, ROOT
+        for identity in templates.TEMPLATES:
+            for name, text in templates.template_files(identity, ('metal', 'spirv'), graph).items():
+                with self.subTest(template=identity, file=name):
+                    self.assertLessEqual(len(text.encode()), build.MAX_FILE,
+                                         f'{identity}/{name} exceeds the authored source limit')
+        cmake = (ROOT / 'cmake/LudusRenderGraph.cmake').read_text(encoding='utf-8')
+        staged = set(re.search(r'set\(helper_files (.*?)\)', cmake, re.S).group(1).split())
+        recipes = json.loads((ROOT / 'modules/graphics/renderer/shaders/recipes.json').read_text(encoding='utf-8'))
+        staged |= {recipe['source'] for recipe in recipes.values() if isinstance(recipe, dict) and 'source' in recipe}
+        measured = set()
+        for owner in HELPER_ROOTS:
+            for path in sorted((ROOT / owner).iterdir()):
+                if path.is_file() and path.name in staged and path.name not in measured:
+                    measured.add(path.name)
+                    with self.subTest(helper=path.name):
+                        self.assertLessEqual(path.stat().st_size, build.MAX_HELPER_FILE,
+                                             f'SDK helper {path.relative_to(ROOT)} exceeds MAX_HELPER_FILE')
+        # The helper that once crossed the per-file bound must stay measured.
+        self.assertIn('scene_shader.slang', measured)
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
