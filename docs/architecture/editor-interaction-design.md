@@ -318,6 +318,14 @@ compare. Keep negative results. Counters and logs show what happened; observing
 an author explains why. An expert's opinion that a change helped is a hypothesis
 to measure, not the result.
 
+Some tasks fit neither case. The same author repeats them days apart, between
+other work. Time the attempt after a break, not one sitting that repeats the task
+back to back. Measure the whole workflow, from the first edit to the result the
+author wanted, including steps in other panels or tools. Count the steps that
+depend on memory: a typed name the editor could list, a manual refresh before
+another action, or intermediate work the tool did not keep. A single sitting hides
+these costs, and they add up across the tools of one workflow.
+
 To compare candidate improvements, estimate the authors affected, how often
 they repeat the task and the seconds each repetition saves. Use observed counts
 rather than guesses, and state them in the card's priority rationale. A small
@@ -345,3 +353,12 @@ pp. 121–126, using Nielsen's ten heuristics) and measured iteration (ch. 4,
 Ludus departs from the book by requiring slow work off the GUI thread instead of
 a wait cursor, by restating the heuristics as questions about Ludus contracts,
 and by comparing time saved per task rather than the cost of staff time.
+
+Thanks to **Laura Teeples** (343 Industries) for the guidance on tasks repeated
+days apart, from *The System of Tools: Reducing Frustration in a Daily Workflow*
+([GDC 2019 Tools Tutorial Day](https://www.gdcvault.com/play/1026441/Tools-Tutorial-Day-The-System)).
+In slides 22–37, a copy-and-paste tool passed its single-sitting test, but authors
+used it over several days and had to relearn its interface and rebuild their work
+each time. Slides 60–70 judge a tool by its function, duration and frequency
+together with the other tools in the same workflow. Ludus applies this to its
+own measurements and does not adopt the talk's group workshops.
