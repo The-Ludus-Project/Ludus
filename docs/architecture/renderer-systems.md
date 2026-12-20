@@ -430,13 +430,25 @@ masked materials use the scene layer and write depth; Painter uses the Overlay
 layer and premultiplies straight color/texture alpha exactly once. This remains an
 unlit schema; the lit baseline is described below. Packed tangent-space normal detail is available in the opt-in [surface fidelity profile](#material-and-lighting-fidelity).
 
-The raw texture JSON contains integer `width`, `height` (1..4096), `format`
+The raw texture JSON contains integer `width`, `height` (1..32768), `format`
 (`R8Unorm`, `Rg8Unorm`, `Rgba8Unorm`, `Rgba8Srgb`), `semantic` (`color`, `data`,
 `normal`, `mask`) and complete top-down tightly packed integer-byte `pixels`.
-Color/normal require RGBA8; sRGB is color-only. Complete upload footprint must
-fit 64 MiB (or the device's lower enabled limit at admission). The cooker defaults to a complete
-immutable chain down to 1×1; optional integer `mip_levels` selects a complete prefix. It writes four-byte padded rows, source/upload hashes and
-inspectable level offsets/pitches. Fractional box footprints include odd edges;
+Color and normal maps require RGBA8. Only color maps can use sRGB.
+The cooker defaults to a full chain down to 1×1. An integer `mip_levels`
+selects a prefix starting with the base image. All selected levels count
+toward `max_upload_bytes` (an integer byte count, default 64 MiB, maximum
+512 MiB), including padding to four bytes per row.
+
+If the upload exceeds the budget, the cooker reports the required bytes and
+the limit. Use the suggested `mip_levels` if fewer levels are acceptable, or
+resample the source and update its dimensions and pixels. For example, a
+2×2 RGBA8 image needs 16 bytes for the base and 4 more for the 1×1 mip.
+With a 16-byte budget, `"mip_levels": 1` keeps only the base. Check the
+[enabled device limits](../development/fullscreen-rendering.md#reference-scene-texture-profiles-r18)
+separately before upload.
+
+The cooker writes source and upload hashes and inspectable level offsets and
+row pitches. Fractional box footprints include odd edges;
 sRGB RGB is decoded before filtering and re-encoded afterward, alpha stays linear.
 Color filtering associates alpha then restores straight alpha, avoiding transparent
 RGB bleed. Normal RGB is decoded, averaged and renormalized (degenerate averages
