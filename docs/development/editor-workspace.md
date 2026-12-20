@@ -91,11 +91,16 @@ dialog. If their open package has edits, **Save and Move to Trash** saves the
 package first. The Editor reloads a surviving root graph or opens the project
 default. When the project has no default graph, it uses the built-in graph.
 
-To remove a whole package, right-click one graph under **Render Graphs** and
-choose **Remove Render Graph Folder**. Check the folder path in the confirmation.
-For example, choosing either `main` or `library` in `graphs/Lighting/` moves the entire
-`Lighting` folder, including shaders, hidden files and subfolders. Other graphs in that
-folder move too. Close any Code tabs using files inside it and switch away from
+**Render Graphs** groups files by their containing directory. Expand a folder
+to open a graph. Search matches the full relative path and expands matching
+folders. Clear the search to restore the previous expansion state. Graphs at
+the project root appear directly under **Render Graphs**.
+
+To remove a whole package, right-click its folder or one of its graph files
+and choose **Remove Render Graph Folder**. Check the folder path in the
+confirmation. For example, removing `Lighting` moves all of `graphs/Lighting/`,
+including shaders, hidden files and subfolders, even when search hides them.
+Close any Code tabs using files inside it and switch away from
 any World or script loaded from it first. Choose **Save and Move to Trash** to
 include pending graph edits. The folder action is unavailable for graphs at the
 project root. **Remove** and the Delete shortcut still move only selected files.

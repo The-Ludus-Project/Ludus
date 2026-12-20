@@ -1358,11 +1358,19 @@ TEST_CASE("Project Explorer can remove all files of a loaded render graph packag
         }
     }
     REQUIRE(graphsOrNull != nullptr);
-    REQUIRE(graphsOrNull->childCount() == 2);
-    tree->setCurrentItem(graphsOrNull->child(1));
-    graphsOrNull->child(0)->setSelected(shouldRemoveFolder == false);
+    REQUIRE(graphsOrNull->childCount() == 1);
+    QTreeWidgetItem* folder = graphsOrNull->child(0);
+    REQUIRE(folder->text(0) == QStringLiteral("renderer"));
+    REQUIRE(folder->childCount() == 2);
+    QTreeWidgetItem* target = shouldRemoveFolder == true ? folder : folder->child(1);
+    folder->setExpanded(shouldRemoveFolder == false);
+    tree->setCurrentItem(target);
+    if (shouldRemoveFolder == false)
+    {
+        folder->child(0)->setSelected(true);
+    }
     REQUIRE(tree->selectedItems().size() == (shouldRemoveFolder == true ? 1 : 2));
-    const QPoint position = tree->visualItemRect(graphsOrNull->child(1)).center();
+    const QPoint position = tree->visualItemRect(target).center();
     QContextMenuEvent menuEvent(QContextMenuEvent::Mouse, position, tree->viewport()->mapToGlobal(position));
     QApplication::sendEvent(tree->viewport(), &menuEvent);
     const QPointer<QMenu> menuOrNull = tree->findChild<QMenu*>(QStringLiteral("projectExplorerContextMenu"));
@@ -1429,7 +1437,9 @@ TEST_CASE("Project Explorer can remove all files of a loaded render graph packag
     });
     if (shouldRemoveFolder == true)
     {
-        Q_EMIT explorer->RemoveRequested(ProjectItemKind::RenderGraph, {subgraph}, true);
+        QContextMenuEvent retry(QContextMenuEvent::Mouse, position, tree->viewport()->mapToGlobal(position));
+        QApplication::sendEvent(tree->viewport(), &retry);
+        Action(window, QStringLiteral("projectExplorerRemoveGraphFolder"))->trigger();
     }
     else
     {
