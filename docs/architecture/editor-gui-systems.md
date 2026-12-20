@@ -1630,6 +1630,9 @@ not a mandate to imitate another editor's skin.
 
 ## Rendering workspace composition
 
+For project-defined rendering behavior, viewport messages and watched values,
+see [Project render scripts and debug text](render-graph-authoring.md#project-render-scripts-and-debug-text).
+
 **Proposed native design.** Implement the [rendering journeys](editor-interaction-design.md#rendering-workspace)
 by arranging existing documents and tools. Start with one open package and the
 selected project's World. Multiple simultaneous graph documents, a second live
