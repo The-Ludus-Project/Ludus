@@ -181,7 +181,7 @@ Every v2 query traverses the compute BVH, whatever the pass's traversal
 strategy, so the GPU records match the independent float64 full scan in
 `scene_query_oracle.cpp` on each strategy. Native hardware traversal and ray path
 capture of v2 queries ([#3707](https://github.com/The-Ludus-Project/Ludus/issues/3707)),
-Vulkan, D3D12 and WebGPU qualification
+Vulkan Native, D3D12 and WebGPU qualification
 ([#3706](https://github.com/The-Ludus-Project/Ludus/issues/3706)), other providers
 and boundary references remain open.
 
