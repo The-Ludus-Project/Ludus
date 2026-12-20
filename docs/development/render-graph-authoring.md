@@ -6122,8 +6122,15 @@ codec revision, result, codec tag, payload word count, front-face bit, the
 producing view and the scene generation and sample index; the slot, instance,
 primitive and distance; and the codec payload (barycentrics for triangles). Store
 records in a render-graph `Buffer`, one per slot, and decode them in a later pass
-with the slot and sample they were written for. Reading fails instead of returning
-a wrong surface:
+with the slot and sample they were written for.
+
+The triangle codec implies the primitive kind. Before packing the header,
+`EncodeSceneHitRecord` checks the full view and codec tags, the primitive kind,
+generation and owner, the distance and all four payload words. An unsupported
+view or an invalid surface produces a failure record with no primitive or
+payload. A reader in a matching, supported view reports `StoredRecord` for a
+stored failure. It also validates incoming bytes independently, including
+whether the view admits triangles.
 
 | Record or input | Failure reason |
 | --- | --- |
@@ -6148,16 +6155,20 @@ Limits of this release:
   ([#3707](https://github.com/The-Ludus-Project/Ludus/issues/3707)).
 - [Ray path capture](#capture-ray-paths-for-inspection) does not record v2 queries
   ([#3707](https://github.com/The-Ludus-Project/Ludus/issues/3707)).
-- GPU parity is proven on Metal; Vulkan, D3D12 and WebGPU runs are pending
-  ([#3706](https://github.com/The-Ludus-Project/Ludus/issues/3706), see the
-  [GPU coverage ledger](gpu-coverage-ledger.md)).
+- The [GPU coverage ledger](gpu-coverage-ledger.md) records Metal results for
+  the original 43 cases and Vulkan Bvh and Loop results for all 50 cases.
+  Vulkan Native, D3D12 and WebGPU remain open
+  ([#3706](https://github.com/The-Ludus-Project/Ludus/issues/3706)).
 - The v1 primary hit record (`primary_hit_record.slang`) keeps its 32-byte layout;
   v2 records do not replace it.
 
 The `scene_query_v2` fixture (`tests/sdk_consumer/rg2/scene_query_v2`) compares
 raw records with an independent float64 CPU full scan over masked holes,
 coincident instances, ties, intervals, misses, self-intersections, budgets and
-every record rejection, and cooks against the installed SDK in the SDK consumer.
+record rejections. The installed SDK test `ludus_sdk_scene_shader_contract`
+cooks this fixture and decodes the unchanged v1 `scene_ray` package. It compares
+the v1 interface identity and compute shader with the generated header without
+requiring hardware ray queries.
 
 ### Reuse engine shader functions
 
