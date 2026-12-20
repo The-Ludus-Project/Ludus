@@ -7807,6 +7807,79 @@ error; the viewport explicitly labels its engine-default fallback until a usable
 generation is ready. Fallback rendering leaves the authored sources unchanged. Opening a library in an existing package keeps
 its `main.lurender.json` as the execution root while editing the library.
 
+### Resolve a World or scene graph
+
+Use the installed `ludus` CLI or replace `ludus` with `./scripts/ludus` in a
+checkout. These commands work without a GPU, shader compiler or saved Editor
+session. WB1 provides lookup and explicit save. The current viewport, Play and
+export still use their existing selection paths.
+
+Start in the directory containing `ludus.project.json`. For a project with
+`assets/title.world.json` and a Menu package exposing `Flat`, put this example
+in **a separate draft** such as `bindings-draft.json`.
+
+```json
+{
+  "version": 1,
+  "graphs": {"menu": "graphs/Menu/main.lurender.json"},
+  "shared": {
+    "allowed": ["engine:raster"],
+    "default": {"graph": "engine:raster", "configuration": "Default"}
+  },
+  "targets": [
+    {
+      "world": "assets/title.world.json",
+      "allowed": ["menu"],
+      "default": {"graph": "menu", "configuration": "Flat"}
+    }
+  ]
+}
+```
+
+```bash
+ludus render-graph save-bindings --project . < bindings-draft.json
+ludus --json render-graph resolve --project . --world assets/title.world.json
+ludus render-graph resolve --project . --world assets/title.world.json --graph menu --configuration Flat
+```
+
+Save validates the whole draft, including every target and root, then replaces
+`ludus.rendering.json` atomically with compact, sorted-key UTF-8 JSON and one
+final newline. List order is preserved. A failed save leaves the previous file
+intact. Commit the file with the project. Keep the same relative paths when
+moving it. Never redirect output over the saved file.
+
+For a direct scene use `--scene assets/study.luscene.json` and a row with
+`"scene"` in place of `"world"`. For the same scene imported into a World,
+pass only the World path. The [multi-target example](../architecture/render-graph-authoring.md#world-and-scene-graph-bindings)
+shows both outcomes.
+
+1. Without a bindings file, lookup follows project discovery. Main wins,
+   then the first named package, then Engine Raster. Legacy keys are relative
+   root paths. When adopting bindings, name the roots you want to keep in
+   `graphs` and list the generally available keys in `shared.allowed`.
+2. With a file, an exact target row replaces the whole shared list and
+   default. Unlisted targets inherit only `shared`. A root restricted to a
+   single World stays out of `shared`, even if it is Main.
+3. Omit both selection flags to use the effective default. An explicit
+   `--graph` must be allowed. Switching to another root uses that package's
+   default unless `--configuration` selects a different exposed root configuration.
+   The built-in key `engine:raster` has only `Default` and no file entry.
+4. Read `bindings.source` (`legacy`, `shared` or `target`), `allowed`, `graph`,
+   `root` (null for Engine Raster), `configuration` and `configurations` in
+   the JSON response. Native callers submit `MakeGraphBindingRequest` through
+   `RenderGraphJob`. A `RenderGraphBinding` error identifies the field and
+   repair. Fix the reference or select an allowed choice. Invalid bindings
+   never trigger discovery. Root interface checks leave execution, device
+   admission and scene coverage to graph validation and preparation.
+
+| Version 1 input | Limit or required form |
+| --- | --- |
+| Draft and saved file | 256 KiB each. Only the fields shown above, with unique JSON keys. |
+| Project roots | Up to 64 distinct `main.lurender.json` files. Keys start with an ASCII letter and contain up to 63 ASCII letters, digits, underscores or hyphens. Case aliases are rejected. |
+| Targets | Up to 256 unique rows. Exactly one project-relative `.world.json` or `.luscene.json` path per row. |
+| References | Up to 1,024 UTF-8 bytes. Match spelling and case on disk. Use regular files with `/` separators, without links, empty components or dot segments. |
+| Choices | One to 65 distinct keys including any built-in choice. Every default belongs to its list. Root configurations use the graph's exact IDs and have no unbound inputs. Library files cannot be selected. |
+
 ### World viewport output selector
 
 The viewport's output selector lists **Final output** and every attachment of the active

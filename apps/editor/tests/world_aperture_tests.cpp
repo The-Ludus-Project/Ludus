@@ -1,6 +1,7 @@
 #include "entropy_fixture.h"
 #include "internal/builtin_world.h"
 #include "internal/level_workspace.h"
+#include "internal/render_graph_job.h"
 #include "internal/render_scene.h"
 #include "internal/world_aperture.h"
 #include "internal/world_document.h"
@@ -29,6 +30,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QLineEdit>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -286,6 +288,88 @@ TEST_CASE("Scene source apertures become World entities that keep their frame an
     // The screen's front face, the frame's +Z, looks along the source normal.
     const math::Vector3 normalWorld = object.Transform.Columns[2];
     CHECK(math::Abs(normalWorld.X - 1) < PLACEMENT_TOLERANCE_METRES);
+}
+
+TEST_CASE("Project bindings distinguish the single slit scene from its importing World",
+          "[editor][world][render-graph][world-graph-bindings]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString root = QFileInfo(directory.path()).canonicalFilePath();
+    const ToolingPaths tooling{QString::fromUtf8(LUDUS_TEST_PYTHON), {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)};
+    WorldWorkspace workspace(tooling, nullptr);
+    LevelWorkspace& level = ImportSingleSlitWorld(workspace, root);
+    WaitForSettledScene(workspace, level);
+    REQUIRE(workspace.Save() == true);
+    REQUIRE(QTest::qWaitFor([&workspace]() { return workspace.Dirty() == false; }, SCENE_TIMEOUT_MILLISECONDS) == true);
+    workspace.StopPreview();
+
+    const QDir project(root);
+    const QString host = project.filePath(QStringLiteral("slit.world.json"));
+    REQUIRE(QFile::copy(host, project.filePath(QStringLiteral("title.world.json"))) == true);
+    REQUIRE(QFile::copy(host, project.filePath(QStringLiteral("third.world.json"))) == true);
+    const QString path = QDir(tooling.ToolingRoot).filePath(QStringLiteral("tests/fixtures/world_graph_bindings.json"));
+    const QJsonObject fixture = QJsonDocument::fromJson(ReadFile(path)).object();
+    const QJsonObject bindings = fixture.value(QStringLiteral("bindings")).toObject();
+    const QJsonObject graphs = bindings.value(QStringLiteral("graphs")).toObject();
+    const QByteArray graph = QJsonDocument(fixture.value(QStringLiteral("root")).toObject()).toJson();
+    for (const QJsonValue value : graphs)
+    {
+        QFile file(project.filePath(value.toString()));
+        REQUIRE(QDir().mkpath(QFileInfo(file).absolutePath()) == true);
+        REQUIRE(file.open(QIODevice::WriteOnly) == true);
+        REQUIRE(file.write(graph) == graph.size());
+    }
+
+    const auto runJob = [&tooling](const RenderGraphJobRequest& request) {
+        RenderGraphJobResult result;
+        RenderGraphJob job;
+        QObject::connect(&job, &RenderGraphJob::Finished, [&result](const RenderGraphJobResult& response) {
+            result = response;
+        });
+        REQUIRE(job.Start(tooling, request) == true);
+        REQUIRE(QTest::qWaitFor([&job]() { return job.IsActive() == false; }, SCENE_TIMEOUT_MILLISECONDS) == true);
+        return result;
+    };
+    RenderGraphJobRequest save;
+    save.Action = QStringLiteral("save-bindings");
+    save.Arguments = {QStringLiteral("--project"), root};
+    save.StandardInput = QJsonDocument(bindings).toJson();
+    const RenderGraphJobResult saved = runJob(save);
+    INFO(saved.Message.toUtf8().constData());
+    REQUIRE(saved.IsSuccessful == true);
+    const QJsonArray cases = fixture.value(QStringLiteral("cases")).toArray();
+    REQUIRE(cases.isEmpty() == false);
+    for (const QJsonValue value : cases)
+    {
+        const QJsonObject row = value.toObject();
+        const bool isWorld = row.contains(QStringLiteral("world"));
+        const GraphBindingTarget kind = isWorld == true ? GraphBindingTarget::World : GraphBindingTarget::Scene;
+        const QString target =
+            row.value(isWorld == true ? QStringLiteral("world") : QStringLiteral("scene")).toString();
+        const RenderGraphJobResult result =
+            runJob(MakeGraphBindingRequest(root,
+                                           kind,
+                                           target,
+                                           row.value(QStringLiteral("request")).toString(),
+                                           row.value(QStringLiteral("select")).toString()));
+        INFO(target.toUtf8().constData());
+        INFO(result.Message.toUtf8().constData());
+        if (row.contains(QStringLiteral("error")) == true)
+        {
+            REQUIRE(result.IsSuccessful == false);
+            CHECK(result.Code == QStringLiteral("RenderGraphBinding"));
+            CHECK(result.Location.value(QStringLiteral("field")) == row.value(QStringLiteral("error")));
+            continue;
+        }
+        REQUIRE(result.IsSuccessful == true);
+        const QJsonObject choice = result.Payload.value(QStringLiteral("bindings")).toObject();
+        for (const QString& field :
+             {QStringLiteral("graph"), QStringLiteral("configuration"), QStringLiteral("allowed")})
+        {
+            CHECK(choice.value(field) == row.value(field));
+        }
+    }
 }
 
 TEST_CASE("Importing the single slit makes its opening editable in the World", "[editor][world][aperture]")
