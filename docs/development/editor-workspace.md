@@ -91,6 +91,15 @@ dialog. If their open package has edits, **Save and Move to Trash** saves the
 package first. The Editor reloads a surviving root graph or opens the project
 default. When the project has no default graph, it uses the built-in graph.
 
+To remove a whole package, right-click one graph under **Render Graphs** and
+choose **Remove Render Graph Folder**. Check the folder path in the confirmation.
+For example, choosing either `main` or `library` in `graphs/Lighting/` moves the entire
+`Lighting` folder, including shaders, hidden files and subfolders. Other graphs in that
+folder move too. Close any Code tabs using files inside it and switch away from
+any World or script loaded from it first. Choose **Save and Move to Trash** to
+include pending graph edits. The folder action is unavailable for graphs at the
+project root. **Remove** and the Delete shortcut still move only selected files.
+
 Remove preserves each file's relative path in one recovery folder under
 `.ludus-trash`. To restore the files, move them back to their original paths and
 choose **Refresh**. References in other files keep their original paths. Switch

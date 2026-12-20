@@ -31,6 +31,7 @@
 #include <ludus/graphics/renderer/world_feature.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <QAction>
 #include <QApplication>
@@ -1283,8 +1284,42 @@ TEST_CASE("Project Explorer opens a World as text with its references checked",
     CHECK(usages->GetUsages().Uses.at(0).Field == QStringLiteral("scene/material"));
 }
 
+TEST_CASE("Project Explorer keeps a graph folder in place while a companion Code tab is open",
+          "[editor][shell][project-explorer]")
+{
+    QTemporaryDir directory;
+    QTemporaryDir settings;
+    EditorController controller(ToolingPaths{}, nullptr, QDir(settings.path()).filePath(QStringLiteral("recent.json")));
+    MainWindow window(&controller, nullptr, QDir(settings.path()).filePath(QStringLiteral("workspace.json")));
+    window.show();
+    controller.OpenProject(WriteProject(directory));
+    Settle();
+    const QDir root(QFileInfo(directory.path()).canonicalFilePath());
+    const QString notes = root.filePath(QStringLiteral("renderer/notes.txt"));
+    WriteBytes(notes, "keep this");
+    CodeEditorArea* codeOrNull = window.findChild<CodeEditorArea*>();
+    ProjectExplorer* explorerOrNull = window.findChild<ProjectExplorer*>();
+    REQUIRE(codeOrNull != nullptr);
+    REQUIRE(explorerOrNull != nullptr);
+    REQUIRE(codeOrNull->OpenFile(notes, false) == true);
+    QString message;
+    QTimer::singleShot(0, &window, [&message]() {
+        QMessageBox* dialogOrNull = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+        if (dialogOrNull != nullptr)
+        {
+            message = dialogOrNull->text();
+            dialogOrNull->reject();
+        }
+    });
+    Q_EMIT explorerOrNull->RemoveRequested(ProjectItemKind::RenderGraph, {root.filePath(PACKAGE_GRAPH)}, true);
+    CHECK(message.contains(QStringLiteral("Close Code tabs")) == true);
+    CHECK(ReadBytes(notes) == "keep this");
+    CHECK(root.exists(QStringLiteral(".ludus-trash")) == false);
+}
+
 TEST_CASE("Project Explorer can remove all files of a loaded render graph package", "[editor][shell][project-explorer]")
 {
+    const bool shouldRemoveFolder = GENERATE(false, true);
     QTemporaryDir directory;
     QTemporaryDir settings;
     EditorController controller(ToolingPaths{}, nullptr, QDir(settings.path()).filePath(QStringLiteral("recent.json")));
@@ -1324,28 +1359,38 @@ TEST_CASE("Project Explorer can remove all files of a loaded render graph packag
     }
     REQUIRE(graphsOrNull != nullptr);
     REQUIRE(graphsOrNull->childCount() == 2);
-    tree->setCurrentItem(graphsOrNull->child(0));
-    graphsOrNull->child(1)->setSelected(true);
-    REQUIRE(tree->selectedItems().size() == 2);
+    tree->setCurrentItem(graphsOrNull->child(1));
+    graphsOrNull->child(0)->setSelected(shouldRemoveFolder == false);
+    REQUIRE(tree->selectedItems().size() == (shouldRemoveFolder == true ? 1 : 2));
     const QPoint position = tree->visualItemRect(graphsOrNull->child(1)).center();
     QContextMenuEvent menuEvent(QContextMenuEvent::Mouse, position, tree->viewport()->mapToGlobal(position));
     QApplication::sendEvent(tree->viewport(), &menuEvent);
     const QPointer<QMenu> menuOrNull = tree->findChild<QMenu*>(QStringLiteral("projectExplorerContextMenu"));
     REQUIRE(menuOrNull.isNull() == false);
-    QAction* remove = menuOrNull->findChild<QAction*>(QStringLiteral("projectExplorerRemove"));
+    QAction* removeFolderOrNull = menuOrNull->findChild<QAction*>(QStringLiteral("projectExplorerRemoveGraphFolder"));
+    REQUIRE((removeFolderOrNull != nullptr) == shouldRemoveFolder);
+    QAction* remove = shouldRemoveFolder == true
+                          ? removeFolderOrNull
+                          : menuOrNull->findChild<QAction*>(QStringLiteral("projectExplorerRemove"));
     REQUIRE(remove != nullptr);
     REQUIRE(remove->isEnabled() == true);
     bool hasCancelDefault = false;
-    QTimer::singleShot(0, &window, [&hasCancelDefault]() {
+    QString question;
+    QTimer::singleShot(0, &window, [&hasCancelDefault, &question]() {
         QMessageBox* dialogOrNull = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
         if (dialogOrNull != nullptr)
         {
+            question = dialogOrNull->text();
             hasCancelDefault = dialogOrNull->defaultButton() == dialogOrNull->button(QMessageBox::Cancel);
             dialogOrNull->reject();
         }
     });
     remove->trigger();
     CHECK(hasCancelDefault == true);
+    if (shouldRemoveFolder == true)
+    {
+        CHECK(question.contains(QStringLiteral("entire folder renderer")) == true);
+    }
     if (menuOrNull.isNull() == false)
     {
         menuOrNull->close();
@@ -1382,12 +1427,20 @@ TEST_CASE("Project Explorer can remove all files of a loaded render graph packag
             dialogOrNull->reject();
         }
     });
-    deleteActionOrNull->trigger();
+    if (shouldRemoveFolder == true)
+    {
+        Q_EMIT explorer->RemoveRequested(ProjectItemKind::RenderGraph, {subgraph}, true);
+    }
+    else
+    {
+        deleteActionOrNull->trigger();
+    }
     REQUIRE(hasSaveAndMove == true);
     CHECK(explorer->GetFiles(ProjectItemKind::RenderGraph).isEmpty() == true);
     CHECK(QFileInfo::exists(graph) == false);
     CHECK(QFileInfo::exists(subgraph) == false);
-    CHECK(QFileInfo::exists(shader) == true);
+    CHECK(QFileInfo::exists(shader) == (shouldRemoveFolder == false));
+    CHECK(root.exists(QStringLiteral("renderer")) == (shouldRemoveFolder == false));
     REQUIRE(renderer->IsBuiltIn() == true);
     REQUIRE(renderer->Save() == true);
     CHECK(QFileInfo::exists(graph) == false);
@@ -1396,6 +1449,7 @@ TEST_CASE("Project Explorer can remove all files of a loaded render graph packag
     REQUIRE(folders.size() == 1);
     const QDir recovery(trash.filePath(folders.first()));
     CHECK(ReadBytes(recovery.filePath(PACKAGE_GRAPH)) == draft);
+    CHECK(recovery.exists(QStringLiteral("renderer/main_shaders/geometry.slang")) == shouldRemoveFolder);
     CHECK(ReadBytes(recovery.filePath(QStringLiteral("renderer/rasterize.lurender.json"))) == savedSubgraph);
 }
 

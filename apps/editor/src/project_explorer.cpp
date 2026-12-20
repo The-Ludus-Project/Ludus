@@ -3,6 +3,7 @@
 #include "internal/editor_icons.h"
 #include "internal/item_selection.h"
 #include "internal/path_text.h"
+#include "internal/project_files.h"
 
 #include <QAction>
 #include <QDir>
@@ -668,6 +669,18 @@ void ProjectExplorer::showContextMenu(const QPoint& position)
                 Q_EMIT RemoveRequested(kind, removalPaths);
             }
         });
+        if (kind == ProjectItemKind::RenderGraph && removalPaths.size() == 1 &&
+            ProjectFiles::GetRenderGraphFolder(root, path).isEmpty() == false)
+        {
+            QAction* removeFolder = menu->addAction(QStringLiteral("Remove Render Graph Folder..."));
+            removeFolder->setObjectName(QStringLiteral("projectExplorerRemoveGraphFolder"));
+            connect(removeFolder, &QAction::triggered, this, [this, root, path]() {
+                if (root == mRoot)
+                {
+                    Q_EMIT RemoveRequested(ProjectItemKind::RenderGraph, {path}, true);
+                }
+            });
+        }
     }
     menu->addSeparator();
     connect(menu->addAction(QStringLiteral("Refresh")), &QAction::triggered, this, &ProjectExplorer::Refresh);

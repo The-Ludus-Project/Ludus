@@ -125,6 +125,66 @@ TEST_CASE("Render graph duplicates stage a complete package and roll back refuse
     CHECK(QFileInfo(graph).isFile() == true);
 }
 
+TEST_CASE("Removing a render graph folder keeps the complete directory together in recovery",
+          "[editor][project-explorer]")
+{
+    QTemporaryDir project;
+    const QString root = QFileInfo(project.path()).canonicalFilePath();
+    const QDir directory(root);
+    const QString graph = directory.filePath(QStringLiteral("graphs/Lighting/library.lurender.json"));
+    const QString sibling = directory.filePath(QStringLiteral("graphs/LightingCopy/main.lurender.json"));
+    WriteExplorerFile(sibling, "sibling");
+    WriteExplorerFile(graph, "library");
+    WriteExplorerFile(directory.filePath(QStringLiteral("graphs/Lighting/main.lurender.json")), "main");
+    WriteExplorerFile(directory.filePath(QStringLiteral("graphs/Lighting/shaders/light.lusl")), "light");
+    WriteExplorerFile(directory.filePath(QStringLiteral("graphs/Lighting/.notes")), "hidden");
+    REQUIRE(directory.mkpath(QStringLiteral("graphs/Lighting/empty")) == true);
+    ProjectFileResult result;
+    REQUIRE(ProjectFiles::RemoveRenderGraphFolder(root, graph, result) == true);
+    CHECK(directory.exists(QStringLiteral("graphs/Lighting")) == false);
+    CHECK(ReadExplorerFile(sibling) == "sibling");
+    CHECK(result.Path.startsWith(directory.filePath(QStringLiteral(".ludus-trash/removal-"))) == true);
+    CHECK(result.Path.endsWith(QStringLiteral("/graphs/Lighting")) == true);
+    const QDir recovery(result.Path);
+    CHECK(ReadExplorerFile(recovery.filePath(QStringLiteral("library.lurender.json"))) == "library");
+    CHECK(ReadExplorerFile(recovery.filePath(QStringLiteral("main.lurender.json"))) == "main");
+    CHECK(ReadExplorerFile(recovery.filePath(QStringLiteral("shaders/light.lusl"))) == "light");
+    CHECK(ReadExplorerFile(recovery.filePath(QStringLiteral(".notes"))) == "hidden");
+    CHECK(recovery.exists(QStringLiteral("empty")) == true);
+    const QString previous = result.Path;
+    CHECK(ProjectFiles::RemoveRenderGraphFolder(root, graph, result) == false);
+    CHECK(result.Path == previous);
+}
+
+TEST_CASE("Graph folder removal rejects root, stale, non-graph and redirected targets", "[editor][project-explorer]")
+{
+    QTemporaryDir project;
+    QTemporaryDir outside;
+    const QString root = QFileInfo(project.path()).canonicalFilePath();
+    const QDir directory(root);
+    const QString top = directory.filePath(QStringLiteral("main.lurender.json"));
+    const QString shader = directory.filePath(QStringLiteral("graphs/Test/shader.slang"));
+    const QString graph = directory.filePath(QStringLiteral("graphs/Test/main.lurender.json"));
+    const QString external = QDir(outside.path()).filePath(QStringLiteral("main.lurender.json"));
+    WriteExplorerFile(top);
+    WriteExplorerFile(shader);
+    WriteExplorerFile(external);
+    REQUIRE(CreateTestSymbolicLink(outside.path(), directory.filePath(QStringLiteral("linked"))) == true);
+    ProjectFileResult result;
+    for (const QString& path :
+         {top, shader, graph, external, directory.filePath(QStringLiteral("linked/main.lurender.json"))})
+    {
+        CHECK(ProjectFiles::RemoveRenderGraphFolder(root, path, result) == false);
+    }
+    WriteExplorerFile(graph);
+    REQUIRE(CreateTestSymbolicLink(outside.path(), directory.filePath(QStringLiteral(".ludus-trash"))) == true);
+    CHECK(ProjectFiles::RemoveRenderGraphFolder(root, graph, result) == false);
+    CHECK(QFileInfo::exists(top) == true);
+    CHECK(QFileInfo::exists(shader) == true);
+    CHECK(QFileInfo::exists(graph) == true);
+    CHECK(QFileInfo::exists(external) == true);
+}
+
 TEST_CASE("Bulk removal rejects a stale selection before moving any project file", "[editor][project-explorer]")
 {
     QTemporaryDir project;
@@ -140,6 +200,43 @@ TEST_CASE("Bulk removal rejects a stale selection before moving any project file
     CHECK(ReadExplorerFile(first) == "saved bytes");
     CHECK(ReadExplorerFile(second) == "saved bytes");
     CHECK(QFileInfo::exists(directory.filePath(QStringLiteral(".ludus-trash"))) == false);
+}
+
+TEST_CASE("A single graph row offers folder removal separately from file removal", "[editor][project-explorer]")
+{
+    QTemporaryDir project;
+    const QString root = QFileInfo(project.path()).canonicalFilePath();
+    const QString graph = QDir(root).filePath(QStringLiteral("graphs/Lighting/main.lurender.json"));
+    WriteExplorerFile(graph);
+    WriteExplorerFile(QDir(root).filePath(QStringLiteral("graphs/Lighting/library.lurender.json")));
+    ProjectExplorer explorer;
+    explorer.SetProject(root, QStringLiteral("Test"));
+    explorer.resize(600, 600);
+    explorer.show();
+    QApplication::processEvents();
+    QTreeWidget* treeOrNull = explorer.findChild<QTreeWidget*>(QStringLiteral("projectExplorerTree"));
+    REQUIRE(treeOrNull != nullptr);
+    QTreeWidgetItem* graphsOrNull = FindExplorerItem(treeOrNull->topLevelItem(0), QStringLiteral("Render Graphs"));
+    REQUIRE(graphsOrNull != nullptr);
+    QTreeWidgetItem* mainOrNull = FindExplorerItem(graphsOrNull, QStringLiteral("main"));
+    REQUIRE(mainOrNull != nullptr);
+    const QPoint position = treeOrNull->visualItemRect(mainOrNull).center();
+    QContextMenuEvent contextMenu(QContextMenuEvent::Mouse, position, treeOrNull->viewport()->mapToGlobal(position));
+    QApplication::sendEvent(treeOrNull->viewport(), &contextMenu);
+    QMenu* menuOrNull = explorer.findChild<QMenu*>(QStringLiteral("projectExplorerContextMenu"));
+    REQUIRE(menuOrNull != nullptr);
+    QAction* folderOrNull = menuOrNull->findChild<QAction*>(QStringLiteral("projectExplorerRemoveGraphFolder"));
+    QAction* fileOrNull = menuOrNull->findChild<QAction*>(QStringLiteral("projectExplorerRemove"));
+    REQUIRE(folderOrNull != nullptr);
+    REQUIRE(fileOrNull != nullptr);
+    QSignalSpy requests(&explorer, &ProjectExplorer::RemoveRequested);
+    folderOrNull->trigger();
+    fileOrNull->trigger();
+    REQUIRE(requests.size() == 2);
+    CHECK(requests.first().at(1).toStringList() == QStringList{graph});
+    CHECK(requests.first().at(2).toBool() == true);
+    CHECK(requests.last().at(2).toBool() == false);
+    menuOrNull->close();
 }
 
 TEST_CASE("Explorer menus target the clicked file and expose each authoring category", "[editor][project-explorer]")
