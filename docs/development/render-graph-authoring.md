@@ -7891,6 +7891,104 @@ shows both outcomes.
 | References | Up to 1,024 UTF-8 bytes. Match spelling and case on disk. Use regular files with `/` separators, without links, empty components or dot segments. |
 | Choices | One to 65 distinct keys including any built-in choice. Every default belongs to its list. Root configurations use the graph's exact IDs and have no unbound inputs. Library files cannot be selected. |
 
+### Declare and check render script access
+
+RS1 checks metadata. It never opens the script source, evaluates Luau, loads a
+provider, submits GPU work or changes graph eligibility. Runtime callbacks,
+readback, uploads and Editor controls remain [planned work](../architecture/render-graph-authoring.md#project-render-scripts-and-debug-text).
+An absent `ludus.render-scripts.json` grants nothing. Ordinary `resolve` still
+works independently of this sidecar.
+
+For the Menu example above, suppose the selected `Flat` configuration has
+a retained ToneMap node called `map` in the root asset `Main`. Add this member
+to the configuration in `graphs/Menu/main.lurender.json`, alongside `nodes`
+and `edges`.
+
+```json
+"script_endpoints": {
+  "version": 1,
+  "ports": [
+    {"id": "gain", "kind": "Input", "producer": "Main/map", "port": "exposure",
+     "version": 0, "layout": "Float32", "access": "Write", "cadence": "BeforeRender"}
+  ]
+}
+```
+
+Check the closed root with `ludus render-graph validate graphs/Menu/main.lurender.json --configuration Flat`.
+Create a regular project file `scripts/meter.luau`. Put the following in
+`ludus.render-scripts.json` beside `ludus.rendering.json`.
+
+```json
+{
+  "version": 1,
+  "attachments": [
+    {
+      "id": "meter", "source": "scripts/meter.luau",
+      "targets": [{"world": "assets/title.world.json"}],
+      "graph": "menu", "root": "graphs/Menu/main.lurender.json", "configuration": "Flat",
+      "ports": [
+        {"id": "gain", "kind": "Input", "producer": "Main/map", "port": "exposure",
+         "version": 0, "layout": "Float32", "access": "Write", "cadence": "BeforeRender"}
+      ]
+    }
+  ]
+}
+```
+
+```bash
+ludus --json render-graph resolve-scripts --project . --world assets/title.world.json
+```
+
+Read `bindings.scripts.invocations` for the selected target, root and configuration.
+The command accepts the same switches as [resolve](#resolve-a-world-or-scene-graph).
+Native clients request `GraphBindingQuery::ScriptGrants` through `MakeGraphBindingRequest`.
+Each invocation includes its ID, source, cadence, bytes and checked ports.
+The graph semantic digest accompanies linked results. Invocations preserve
+attachment order within each cadence. An error returns no invocations.
+Inspect the reported field, correct the reference or rebind it and run again.
+
+- Use the outermost World even for a scene imported into it. A direct scene
+  needs its own `{"scene":"…luscene.json"}` target. List 1–256 distinct targets
+  or explicitly choose `"targets":"allEligible"` to include every target
+  eligible for this graph. Engine Raster has no ports. In legacy projects set
+  both `graph` and `root` to the discovered project-relative root path.
+- The root configuration alone exposes ports. Spell the full producer path
+  with asset ID, every caller ID and node ID, for example `Main/left/draw`.
+  Reusing a library in `Main/right` grants nothing there. Paths to allocations
+  use the same convention. Copy each requested port from the declaration.
+  Only a Buffer range may narrow. A changed path, layout, version, access or
+  cadence requires rebinding. Labels never select ports.
+- Use one cadence per attachment. Stage writes at `Activated`, `HostFrame` or
+  `BeforeRender` on version 0. Read a named writer's positive version with
+  `OnDemand`, `AfterAccumulation`, `EveryRender` or `{"every":4}` (2–65,535).
+  Reads cannot drive writes in the same invocation. RS1 has no feedback edges.
+  A second active writer to any part of the same input or buffer range fails,
+  including through another endpoint ID or cadence.
+
+Two more examples of individual ports follow. Use the real paths and
+versions from your graph. The first requests two records beginning at byte 8.
+The second reads an entire final texture.
+
+```json
+[
+  {"id": "history", "kind": "Buffer", "producer": "Main/shade", "port": "history",
+   "resource": "Main/history", "version": 3, "offset": 8, "count": 2,
+   "layout": {"stride": 8, "fields": [{"id": "power", "type": "Float32"}, {"id": "index", "type": "UInt32"}]},
+   "access": "Read", "cadence": {"every": 4}},
+  {"id": "image", "kind": "Export", "producer": "Main/map", "port": "color",
+   "resource": "Main/color", "version": 2, "layout": {"format": "RGBA8Unorm", "extent": [8, 4]},
+   "access": "Read", "cadence": "OnDemand"}
+]
+```
+
+| Version 1 boundary | Supported values and limits |
+| --- | --- |
+| Input | `ToneMap.exposure` is Float32 and `Accumulate.samples` is UInt32. The authored value remains the default. |
+| Buffer | Fixed persistent `Buffer` with explicit bytes. For writes use its allocation path as producer and `buffer` as port. Reads name the actual pass output. One packed layout per allocation, 1–32 ordered Float32, Int32 or UInt32 fields. Stride is four bytes per field. Offset is stride-aligned, count is positive and the whole range must fit. |
+| Export | Final offscreen export with fixed width and height, in RGBA8Unorm, RGBA16Float or Depth32Float. Export the result before requesting it. Presentation and transient images are unavailable. |
+| Metadata | 256 KiB sidecar, up to 64 attachments. Each declaration or request lists 1–64 ports. Use the binding path and identifier rules above, with distinct IDs even across case variants. Both schemas reject unknown fields, duplicate keys and unsupported versions. The existing graph file budget still applies. |
+| Transfers | Up to 64 MiB in total for the selected invocations, counting each requested range, scalar and image. This is an admission bound. No transfer is performed. |
+
 ### World viewport output selector
 
 The viewport's output selector lists **Final output** and every attachment of the active
