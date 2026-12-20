@@ -377,17 +377,17 @@ QString DescribeRenderGraphExecution(const renderer::RenderGraphExecutionReport&
     const QString mode = report.Execution == renderer::RenderGraphExecution::MergedOrderedGraph
                              ? QStringLiteral("Merged ordered graph")
                              : QStringLiteral("Serial ordered graph");
-    if (report.Result != rhi::RasterStatus::Ready)
-    {
-        const QString pass =
-            report.FailedPass == format::ABSENT ? QString() : QStringLiteral(" at pass %1").arg(report.FailedPass);
-        return QStringLiteral("%1 rejected (%2%3); the shown frame is kept")
-            .arg(mode, DescribeRasterStatus(report.Result), pass);
-    }
     const auto passName = [&report](uint32 pass) {
         return pass < report.PassNames.GetSize() ? QString::fromUtf8(report.PassNames[pass].GetData())
                                                  : QStringLiteral("pass %1").arg(pass);
     };
+    if (report.Result != rhi::RasterStatus::Ready)
+    {
+        const QString pass =
+            report.FailedPass == format::ABSENT ? QString() : QStringLiteral(" at %1").arg(passName(report.FailedPass));
+        return QStringLiteral("%1 rejected (%2%3); the shown frame is kept")
+            .arg(mode, DescribeRasterStatus(report.Result), pass);
+    }
     uint32 cooked = 0;
     while (cooked < report.PhysicalPassOf.GetSize() && report.PhysicalPassOf[cooked] != format::ABSENT)
     {
@@ -2516,6 +2516,15 @@ void RenderGraphPreview::submitFrame(renderer::RenderGraph& inoutGraph, uint64 g
     if (IsAccepted(rendered) == false)
     {
         state.Trace.Cancel("render submission rejected");
+        const renderer::RenderGraphExecutionReport rejected = inoutGraph.GetExecutionReport();
+        if (state.Execution != renderer::RenderGraphExecution::Direct && rejected.Execution == state.Execution &&
+            rejected.Result == rendered)
+        {
+            // The ordered lowering refused this World: name the pass, and the switch that draws it directly.
+            setStatus(QStringLiteral("%1. Turn off Rendering > Ordered graph to draw this World directly.")
+                          .arg(DescribeRenderGraphExecution(rejected)));
+            return;
+        }
         setStatus(QStringLiteral("The active generation could not render (%1); the shown frame is kept.")
                       .arg(DescribeRasterStatus(rendered)));
         return;
@@ -2523,10 +2532,10 @@ void RenderGraphPreview::submitFrame(renderer::RenderGraph& inoutGraph, uint64 g
     // The report keeps the latest ordered lowering, so a direct frame (requested, or outside the profile) shows
     // no row rather than a stale one.
     const renderer::RenderGraphExecutionReport execution = inoutGraph.GetExecutionReport();
-    state.Statistics.SetExecution(state.Execution != renderer::RenderGraphExecution::Direct &&
-                                          execution.Execution == state.Execution
-                                      ? DescribeRenderGraphExecution(execution)
-                                      : QString());
+    state.Statistics.SetExecution(
+        state.Execution != renderer::RenderGraphExecution::Direct && execution.Execution == state.Execution
+            ? DescribeRenderGraphExecution(execution) + QStringLiteral(" · editor grid hidden")
+            : QString());
     Q_EMIT SubmissionRecorded(state.Active.RuntimeIdentity);
     state.RenderedGeneration = generation;
     // Progressive samples of one drawable scene keep its view even after newer revisions evict it.

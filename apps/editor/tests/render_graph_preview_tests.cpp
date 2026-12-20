@@ -1414,11 +1414,34 @@ TEST_CASE("World preview records the RG4b pair serially and merged with the dire
     CHECK(preview.GetExecutionReport().Execution == renderer::RenderGraphExecution::MergedOrderedGraph);
     CHECK(preview.GetExecutionReport().RasterPasses == 1);
     CHECK(preview.GetImage() == direct);
+    // The World viewport always describes its editor grid, an overlay outside the ordered profile. Ordered
+    // recording leaves it out, so the merged lowering still admits the World and draws the image without it.
+    RenderGraphExtraction gridded = extraction;
+    gridded.View.WorldGrid = { .IsVisible = true, .FocusDistance = 5, .Width = WIDTH, .Height = HEIGHT };
+    gridded.Revision = 2;
+    const usize beforeGrid = presented;
+    preview.SetExtraction(gridded);
+    REQUIRE(TickUntilDisplay(preview, [&]() { return presented > beforeGrid; }) == true);
+    INFO(preview.GetDisplayStatus().toStdString());
+    CHECK(preview.GetExecutionReport().Result == rhi::RasterStatus::Ready);
+    CHECK(preview.GetExecutionReport().RasterPasses == 1);
+    CHECK(preview.GetImage() == direct);
+    CHECK(preview.GetStatistics().GetExecution().contains(QStringLiteral("editor grid hidden")) == true);
+    // Back to Direct, the same World revision is drawn at once with its grid, not refused as an ordered view.
+    const usize beforeDirect = presented;
+    preview.SetExecution(renderer::RenderGraphExecution::Direct);
+    REQUIRE(TickUntilDisplay(preview, [&]() { return presented > beforeDirect; }) == true);
+    CHECK(preview.GetDisplayStatus().contains(QStringLiteral("frame is kept")) == false);
+    CHECK(preview.GetStatus().contains(QStringLiteral("World revision 2")) == true);
+    preview.SetExecution(renderer::RenderGraphExecution::MergedOrderedGraph);
+    const usize beforeMerged = presented;
+    REQUIRE(TickUntilDisplay(preview, [&]() { return presented > beforeMerged; }) == true);
+    CHECK(preview.GetImage() == direct);
     // The sampled-read control keeps its boundary and the summary names the read. Transparent draws are admitted
     // only in all-raster graphs, so the control's two opaque passes draw the opaque item alone.
     RenderScene opaque = MakeScene({0, 0, 1, 1});
     RenderGraphExtraction opaqueExtraction;
-    REQUIRE(MakeRenderGraphExtraction(opaque, {}, 2, opaqueExtraction, error) == true);
+    REQUIRE(MakeRenderGraphExtraction(opaque, {}, 3, opaqueExtraction, error) == true);
     preview.SetExtraction(opaqueExtraction);
     REQUIRE(preview.Load(QStringLiteral(LUDUS_EDITOR_MERGE_SPLIT_GRAPH_FIXTURE)) == RenderGraphPreviewLoad::Staged);
     REQUIRE(TickUntilDisplay(preview, [&]() { return preview.GetPresentedGeneration() == 3; }) == true);

@@ -402,7 +402,14 @@ QString BuildGraphViewportStatistics(const GraphViewportStatistics& statistics,
     }
     if (statistics.GetExecution().isEmpty() == false)
     {
-        rows.append(FormatRow(QStringLiteral("Execution"), statistics.GetExecution()));
+        // One row per " · " clause: a merged summary on one line is wider than a laptop viewport, which would
+        // collapse the whole panel to its chip. The clauses after the first span both columns.
+        const QStringList clauses = statistics.GetExecution().split(QStringLiteral(" · "));
+        rows.append(FormatRow(QStringLiteral("Execution"), clauses.first()));
+        for (qsizetype clause = 1; clause < clauses.size(); ++clause)
+        {
+            rows.append(clauses[clause]);
+        }
     }
     const QString passes = FormatViewportPassLines(deviceStatistics);
     if (passes.isEmpty() == false)

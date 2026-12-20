@@ -1058,7 +1058,8 @@ private:
         foundation::uint32 BufferCount = 0;
     };
     /// Between frames and without graph changes, admit a ready view to describeOpaqueView and count what its pass
-    /// adds. Unsupported for materials, uniform sets, overlays, a world grid or visibility inputs.
+    /// adds. Unsupported for materials, uniform sets, overlays or visibility inputs. A view's world grid is admitted
+    /// and left out: describeOpaqueView records the scene draws only.
     /// @param handle Ready view of this renderer.
     /// @param outCost Receives the counts on Ready; preserved on failure.
     [[nodiscard]] rhi::RasterStatus measureOpaqueView(PreparedView handle, OpaqueViewCost& outCost) const noexcept;

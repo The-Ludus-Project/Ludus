@@ -177,7 +177,8 @@ public:
     [[nodiscard]] foundation::float64 GetFramesPerSecond(foundation::uint64 nowNanoseconds) const noexcept;
     [[nodiscard]] const RollingAverage& GetCpuMilliseconds() const noexcept;
     [[nodiscard]] const RollingAverage& GetReadbackMilliseconds() const noexcept;
-    /// Replace the Execution row: how the latest frame was recorded (DescribeRenderGraphExecution); empty hides it.
+    /// Replace the Execution rows: how the latest frame was recorded (DescribeRenderGraphExecution), one row per
+    /// " · " clause so the panel stays narrow; empty hides them.
     void SetExecution(const QString& summary);
     [[nodiscard]] const QString& GetExecution() const noexcept;
 

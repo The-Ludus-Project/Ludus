@@ -13310,8 +13310,12 @@ the mode, the cooked and physical pass counts, the planned store, load and sampl
 bytes, each merged pass, and each split pass with the operation, resource and
 version that keep it split. The pass rows show one GPU scope per physical pass,
 named after its first cooked pass, so they show the merged group directly. A graph
-outside the profile keeps recording directly and the status says so. The choice
-is session-local and survives resize and graph reload.
+outside the profile keeps recording directly and the status says so. A World the
+ordered lowering refuses, for example one with materials or per-draw values, keeps
+the shown frame; the status names the refused pass and says to turn off **Ordered
+graph**. Ordered recording draws the scene only: the viewport's ground grid is an
+editor overlay and is left out, and the Execution rows say so. The choice is
+session-local and survives resize and graph reload.
 
 ### Fixtures
 

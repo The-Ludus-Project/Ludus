@@ -1939,7 +1939,9 @@ Status Renderer::measureOpaqueView(PreparedView handle, OpaqueViewCost& outCost)
         return Status::NotReady;
     }
     const State::ViewRecord& view = state.ViewRecords[Access::Slot(handle)];
-    if (state.HasVisibilityInputs == true || view.Grid.Get() != nullptr)
+    // The ordered lowering records the view's scene draws only. A world grid is an editor overlay, not authored
+    // content, so it is left out rather than refusing every editor view; DrawView still draws it.
+    if (state.HasVisibilityInputs == true)
     {
         return Status::Unsupported;
     }
