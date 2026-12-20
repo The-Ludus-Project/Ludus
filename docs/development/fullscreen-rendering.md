@@ -1346,7 +1346,8 @@ invocations in total, further bounded by enabled device limits. Dispatch counts
 are nonzero and at most 65535 on each axis, again clamped to enabled limits.
 `GetComputeCapabilities` is authoritative. The renderer checks these limits and
 reflection; bounds checks, shader-local synchronization and race freedom are
-kernel obligations. There is no separate asynchronous queue; indirect dispatch is
+kernel obligations. Ordered graphs can run ordinary dispatches on a separate
+[asynchronous compute queue](#asynchronous-compute-queue-r15b); indirect dispatch is
 the [R12a profile](#expanded-indirect-draws-and-dispatches-r12a).
 
 ### Choose a compute dispatch ID
@@ -3092,6 +3093,126 @@ contracts, RAW/WAW reports, merge exclusion and rejection of misdeclared writes.
 `scripts/python/test_raster_shaders.py` covers the reflection rules. Metal is
 exercised locally; Vulkan, Direct3D 12 and WebGPU pixel results come from their CI
 lanes. Physical-GPU qualification remains R7b.
+
+## Asynchronous compute queue (R15b)
+
+R15b runs ordinary compute passes of an ordered graph on a second queue. The
+same authored pass list also compiles as the serial, single-queue control, so a
+candidate can always be compared with it. The contract and its evidence
+requirements are in the [schedule comparison for R15](../architecture/rhi-gdi.md#schedule-comparison-for-r15).
+Metal implements the queue. Vulkan, Direct3D 12, WebGPU and WebGL 2 report it as
+unavailable (follow-ups [#3846](https://github.com/The-Ludus-Project/Ludus/issues/3846)
+and [#3847](https://github.com/The-Ludus-Project/Ludus/issues/3847)). WebGPU
+exposes one queue per device, so it has no candidate.
+
+### Request the queue and assign passes
+
+Request `DeviceFeatures::HasAsyncComputeQueue` through `Required` or
+`Preferred` at device creation. A Required request fails with Unsupported when
+the backend cannot create the queue. `GetDeviceInfo` reports whether it was
+enabled, and `DeviceProfile::Queues` reports the direct and asynchronous queues
+(`QueueInfo`: family, index, graphics/compute/transfer capability) and their
+`QueueTopology`. Vulkan also fills the adapter fields there: family count,
+queues in the direct family, whether a compute-only family exists, and
+exclusive sharing. That records the topology a device could expose even though
+the Vulkan session creates only the direct queue.
+
+Assign a pass with `GraphPassDescription::Queue = GraphQueue::AsyncCompute`.
+Only ordinary compute dispatches may select it; `AddGraphPass` rejects raster
+passes, native compute adapters and unknown values with InvalidDescription.
+Choose the schedule per compile with `GraphCompileOptions::Schedule`:
+
+- `GraphQueueSchedule::Serial` (the default) runs every pass on the direct queue
+  in authored order, whatever its `Queue`. It is the control.
+- `GraphQueueSchedule::Asynchronous` runs passes on their authored queues. It
+  requires the enabled capability; otherwise compilation returns Unsupported
+  and preserves setup.
+
+An asynchronous schedule with nonzero `RecordingWorkers` also returns
+Unsupported. [Metal worker recording (R15a)](#metal-worker-recording-r15a)
+is qualified on one queue, and combining it with queue overlap is a separate
+trial.
+
+### Waits, ownership and completion
+
+The compiler adds a native wait for each cross-queue dependency (RAW, WAR or
+WAW). A pass waits at most once, on the latest pass of the other queue that it
+depends on, including through culled passes. A wait that an earlier wait of the
+same queue already covers is not encoded. The asynchronous queue first waits
+for the direct queue's work submitted before the graph. At the end, the direct
+queue waits for the asynchronous queue's final signal. This completion join
+means the frame's `SubmissionToken` completes only after both queues.
+
+`GraphReport` records `Schedule`, `AsyncComputePasses`, `QueueWaitCount`,
+`EncodedQueueWaits`, `HasCompletionJoin` and `DirectQueueKindSwitches`, the
+number of adjacent direct-queue passes that switch between compute and raster
+work. `GetGraphQueueWait` returns each cross-queue dependency: its dependency
+index, the signaling and waiting passes and queues, and whether its wait is
+encoded or covered by an earlier one. Each `GraphPassDiagnostic` names the queue
+that runs the pass. Each `GraphResourceDiagnostic` names its first and last
+queue and counts its queue handoffs. Resources return to the direct queue's
+ordering at the join.
+
+Backing retained by an executed graph stays leased until the joined token
+completes. A completed asynchronous queue alone does not release it. Discarding
+a compiled graph before execution submits no queue work and releases its leases.
+Hazards are still whole-buffer: there is no range-aware candidate yet, so
+disjoint ranges of one buffer on two queues are ordered like overlapping ones.
+
+On Metal, the asynchronous queue is a second `MTLCommandQueue` of the same
+device (`QueueTopology::SeparateQueue`, no ownership transfer). Each queue has
+one `MTLSharedEvent`. A graph splits the frame command buffer and encodes the
+signals and waits between passes. A frame holds up to eight asynchronous graphs.
+Pass timestamps are reported as disjoint for such a frame, since passes on two
+queues share no single timeline. Queue priority is not used and does not imply
+preemption.
+
+### Evidence
+
+`queue_domain_tests.cpp` (`[r15b]` in `ludus_rhi_lifecycle_tests`) covers the
+following without a GPU:
+
+- the planner's wait selection and its rejection of malformed dependencies;
+- capability and enum rejection, and the serial control on a device without
+  the queue;
+- the reference backend's encoded queue program and join;
+- a fault when the program cannot start;
+- an independent retirement ledger after Elmas, Tasiran and Qadeer's VYRD
+  (PLDI '05), checked against a synthetic premature-reuse trace.
+
+`queue_domain_metal_tests.cpp` (`[r15b]` in `ludus_rhi_render_tests`, CTest
+`ludus_rhi_render_pixels`) runs on the session's queues and skips with
+`[capability-unavailable:async-compute-queue]` elsewhere. Kernels come from
+`tests/shaders/queue_domains.lusl`. The cases are:
+
+- **Order.** Five passes alternate queues across RAW, WAR and WAW dependencies.
+  Their bytes match the serial control.
+- **Footprints.** A direct write and an asynchronous read touch disjoint or
+  overlapping ranges of one buffer. This follows Balasundaram and Kennedy's
+  access summaries, [*A Technique for Summarizing Data Access and Its Use in
+  Parallelism Enhancing Transformations*](https://doi.org/10.1145/73141.74822)
+  (PLDI '89, pp. 41–53). Both cases keep the whole-resource RAW wait and match
+  the control.
+- **Completion orders.** Holding either queue's command buffer runs each
+  completion order: the producer finishes while a dependent consumer is still in
+  flight, a delayed producer blocks a dependent consumer, and independent uses
+  finish in the opposite order. Public handles are destroyed while the work is
+  in flight. The ledger and `RetiringApiBytes` agree at every observation, and
+  the backing is released only after the joined token completes.
+- **Cancellation.** A graph discarded before execution submits no queue program
+  and releases its backing.
+- **Timing.** Two 64-thread spin dispatches, with a raster clear between them,
+  run serially and asynchronously. The test checks byte parity and the
+  direct-queue switch counts, and prints CPU encode and tail times, each queue's
+  GPU interval from its command buffer, their overlap and the joined span.
+
+On an Apple M5 (Metal 25G72, macOS 26.6), seven timing runs gave the same result.
+Each queue's dispatch took about 11 ms, the joined span was 22–36 ms and the
+measured overlap was 0 ns. Peak API backing was 526,464 bytes for both
+schedules. Direct-queue kind switches fell from 2 to 1. So the M5 serialized the
+two queues for this workload, and the candidate shows no speedup; it is a
+correctness profile, not a performance claim. No workload has triggered
+overlapping host submission with transfers, so that trial was not run.
 
 ## Acceleration-structure builds and graph reads (R16a/R17a)
 

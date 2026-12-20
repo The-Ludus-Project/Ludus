@@ -69,9 +69,12 @@ bool IntersectBvhTriangle(uint triangle,
     float3 px;
     float3 py;
     float3 pz;
+    float3 firstWorld = SceneValue(triangle * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS).xyz;
+    bool3 isConstant = bool3(true);
     for (uint corner = 0; corner < 3; ++corner)
     {
         float3 positionWorld = SceneValue(triangle * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS + corner).xyz;
+        isConstant = isConstant & (positionWorld == firstWorld);
         float dz = positionWorld[z] - ray.OriginWorld[z];
         px[corner] = (positionWorld[x] - ray.OriginWorld[x]) - shearX * dz;
         py[corner] = (positionWorld[y] - ray.OriginWorld[y]) - shearY * dz;
@@ -85,7 +88,16 @@ bool IntersectBvhTriangle(uint triangle,
     float determinant = edge.x + edge.y + edge.z;
     if (determinant == 0)
         return false;
+    // Match the oracle's slab distance on exact coordinate planes. Barycentric
+    // depth interpolation can otherwise reorder two coincident surfaces.
     float distanceWorld = dot(edge, pz) / determinant;
+    if (any(isConstant))
+    {
+        uint axis = isConstant.x == true ? 0 : (isConstant.y == true ? 1 : 2);
+        if (ray.DirectionWorld[axis] == 0)
+            return false;
+        distanceWorld = (firstWorld[axis] - ray.OriginWorld[axis]) / ray.DirectionWorld[axis];
+    }
     if (distanceWorld < ray.MinimumDistanceWorld || distanceWorld > limitWorld)
         return false;
     outDistanceWorld = distanceWorld;

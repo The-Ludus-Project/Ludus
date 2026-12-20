@@ -1,7 +1,10 @@
 """Independent color, footprint, normal and bounded coverage mip regressions."""
+import json
 import math
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 import unittest
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'cmake/shaders'))
@@ -65,7 +68,7 @@ class TextureCookerTests(unittest.TestCase):
         self.assertEqual(cook(source)[0][8:12],bytes([255,0,0,128]))
 
     def test_complete_chain_budget_rejects_before_pixel_processing(self):
-        with self.assertRaisesRegex(ValueError,'64 MiB'):
+        with self.assertRaisesRegex(ValueError, r'89478484 bytes.*67108864 bytes \(default 64 MiB\).*"mip_levels": 1'):
             cook({'width':4096,'height':4096,'format':'Rgba8Unorm','semantic':'color','pixels':[]})
 
     def test_bake_gutters_metadata_and_single_mip_are_verified(self):
@@ -147,6 +150,50 @@ class TextureCookerTests(unittest.TestCase):
 
 
 class ExpandedUploadBudgetTests(unittest.TestCase):
+    def test_budget_counts_padded_rows_and_only_requested_levels(self):
+        source = {'width': 5, 'height': 2, 'format': 'Rg8Unorm', 'semantic': 'data',
+                  'pixels': [0] * 20, 'max_upload_bytes': 28}
+        # Two 12-byte rows, then one 4-byte row at each of the last two levels.
+        with self.assertRaisesRegex(ValueError, r'32 bytes.*28 bytes.*"mip_levels": 2'):
+            cook(source)
+        source['mip_levels'] = 2
+        self.assertEqual(len(cook(source)[0]), 28)
+        source['max_upload_bytes'] = 23
+        with self.assertRaisesRegex(ValueError, r'28 bytes.*23 bytes.*base image.*Reduce the source dimensions'):
+            cook(source)
+        source['max_upload_bytes'] = 3
+        with self.assertRaisesRegex(ValueError, r'1x1 texture needs 4 bytes'):
+            cook(source)
+
+    def test_cli_reports_source_and_preserves_last_cook_until_repaired(self):
+        document = json.loads((ROOT / 'tests/sdk_consumer/l3-color.texture.json').read_text())
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'color.texture.json'
+            output = Path(directory) / 'cooked'
+            command = [sys.executable, str(ROOT / 'cmake/shaders/cook_texture.py'),
+                       '--source', str(source), '--name', 'color', '--output', str(output)]
+            source.write_text(json.dumps(document))
+            subprocess.run(command, check=True)
+            header = output / 'color.h'
+            manifest = output / 'manifest.json'
+            previous = header.read_bytes(), manifest.read_bytes()
+
+            document['max_upload_bytes'] = 16
+            source.write_text(json.dumps(document))
+            result = subprocess.run(command, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(str(source), result.stderr)
+            self.assertRegex(result.stderr, r'20 bytes.*max_upload_bytes is 16 bytes.*"mip_levels": 1')
+            self.assertNotIn('64 MiB', result.stderr)
+            self.assertNotIn('Traceback', result.stderr)
+            self.assertEqual((header.read_bytes(), manifest.read_bytes()), previous)
+            self.assertEqual(json.loads(source.read_text()), document)
+
+            document['mip_levels'] = 1
+            source.write_text(json.dumps(document))
+            subprocess.run(command, check=True)
+            self.assertEqual(len(json.loads(manifest.read_text())['levels']), 1)
+
     def test_explicit_budget_admits_large_footprint_before_texel_validation(self):
         source = {'width':8240,'height':8200,'format':'Rgba8Unorm','semantic':'color',
                   'mip_levels':1,'pixels':[], 'max_upload_bytes':512*1024*1024}
@@ -154,8 +201,12 @@ class ExpandedUploadBudgetTests(unittest.TestCase):
             cook(source)
         for invalid in (0, -1, True, 512*1024*1024+1):
             source['max_upload_bytes'] = invalid
-            with self.assertRaisesRegex(ValueError, 'integer in 1..512 MiB'):
+            with self.assertRaisesRegex(ValueError, r'integer in 1\.\.536870912 bytes'):
                 cook(source)
         source['max_upload_bytes'] = 64*1024*1024
         with self.assertRaisesRegex(ValueError, 'max_upload_bytes'):
             cook(source)
+
+
+if __name__ == '__main__':
+    unittest.main()

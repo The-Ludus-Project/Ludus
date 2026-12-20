@@ -12,6 +12,48 @@ import math
 from pathlib import Path
 import re
 
+DEFAULT_UPLOAD_MIB = 64
+MAX_UPLOAD_MIB = 512
+BYTES_PER_MIB = 1024 * 1024
+ROW_ALIGNMENT = 4
+
+
+def compute_row_pitch(width, channels):
+    return (width * channels + ROW_ALIGNMENT - 1) // ROW_ALIGNMENT * ROW_ALIGNMENT
+
+
+# Thanks to Ben Cloward, Technical Artist Boot Camp, GDC 2012, PDF pp. 219–226.
+# https://media.gdcvault.com/gdc2012/slides/1_Visual%20Arts%20Track/Pletcher_Adam_Technical_Artist_Bootcamp.pdf#page=225
+# Check size at export, but leave quality choices to the author. The raw
+# cooker knows the upload budget, not the intended on-screen resolution.
+def check_upload_budget(document, width, height, channels, requested_levels):
+    budget = document.get('max_upload_bytes', DEFAULT_UPLOAD_MIB * BYTES_PER_MIB)
+    if type(budget) is not int or not 1 <= budget <= MAX_UPLOAD_MIB * BYTES_PER_MIB:
+        raise ValueError(f'max_upload_bytes must be an integer in 1..{MAX_UPLOAD_MIB * BYTES_PER_MIB} bytes '
+                         f'({MAX_UPLOAD_MIB} MiB maximum)')
+    footprint = 0
+    fitting_levels = 0
+    for level in range(requested_levels):
+        footprint += compute_row_pitch(width, channels) * height
+        if footprint <= budget:
+            fitting_levels = level + 1
+        width = max(1, width // 2)
+        height = max(1, height // 2)
+    if footprint <= budget:
+        return
+
+    default = f' (default {DEFAULT_UPLOAD_MIB} MiB)' if 'max_upload_bytes' not in document else ''
+    if fitting_levels:
+        repair = f'Set "mip_levels": {fitting_levels} to keep as many levels as fit, or resample the source.'
+    elif budget < ROW_ALIGNMENT:
+        repair = (f'Even a 1x1 texture needs {ROW_ALIGNMENT} bytes. Choose a budget of at least '
+                  f'{ROW_ALIGNMENT} bytes within the target limits and resize the source to fit.')
+    else:
+        repair = 'The base image alone exceeds the budget. Reduce the source dimensions and regenerate pixels.'
+    raise ValueError(f'Texture upload requires {footprint} bytes including row padding, '
+                     f'but max_upload_bytes is {budget} bytes{default}. {repair}')
+
+
 # Thanks to Khronos, "KTX File Format Specification", 2.0, section 3.10.2
 # "Use of Transfer Functions": decode -> scale -> encode for sRGB mips.
 # https://registry.khronos.org/KTX/specs/2.0/ktxspec.v2.html#_use_of_transfer_functions
@@ -99,18 +141,7 @@ def _cook(document):
     requested_levels = document.get("mip_levels", maximum_levels)
     if type(requested_levels) is not int or not 1 <= requested_levels <= maximum_levels:
         raise ValueError("mip_levels must be within the complete initialized image chain")
-    probe_width, probe_height, footprint, probe_level = width, height, 0, 0
-    while True:
-        footprint += (probe_width * channels + 3) // 4 * 4 * probe_height
-        probe_level += 1
-        if probe_level == requested_levels:
-            break
-        probe_width, probe_height = max(1, probe_width // 2), max(1, probe_height // 2)
-    upload_budget = document.get("max_upload_bytes", 64 * 1024 * 1024)
-    if type(upload_budget) is not int or not 1 <= upload_budget <= 512 * 1024 * 1024:
-        raise ValueError("max_upload_bytes must be an integer in 1..512 MiB")
-    if footprint > upload_budget:
-        raise ValueError("Complete mip upload exceeds max_upload_bytes (default 64 MiB)")
+    check_upload_budget(document, width, height, channels, requested_levels)
     if (fmt == 'Rgba8Srgb' and semantic != 'color') or (semantic in ('color', 'normal') and channels != 4):
         raise ValueError('sRGB is color only; color/normal require RGBA8')
     if not isinstance(pixels, list) or len(pixels) != width * height * channels or any(type(v) is not int or not 0 <= v <= 255 for v in pixels):
@@ -129,7 +160,7 @@ def _cook(document):
         target = sum(pixels[i] >= first_passing for i in range(alpha, len(pixels), channels)) / (width * height)
     blob, levels = bytearray(), []
     while True:
-        pitch = (width * channels + 3) // 4 * 4
+        pitch = compute_row_pitch(width, channels)
         level = {'width': width, 'height': height, 'offset': len(blob), 'row_pitch': pitch}
         for row in range(height):
             blob.extend(pixels[row * width * channels:(row + 1) * width * channels])
@@ -195,7 +226,10 @@ def main():
         raise ValueError('Source JSON exceeds bounded cooker profile')
     source = source_path.read_bytes()
     document = json.loads(source)
-    blob, levels, bake = _cook(document)
+    try:
+        blob, levels, bake = _cook(document)
+    except ValueError as error:
+        parser.exit(1, f'{source_path}: {error}\n')
     out = Path(args.output)
     out.mkdir(parents=True, exist_ok=True)
     prefix = '#pragma once\n#include <ludus/graphics/rhi/raster.h>\n'

@@ -3,6 +3,7 @@
 #include "internal/raster.h"
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/graphics/rhi/gpu_scope.h>
+#include <ludus/graphics/rhi/graph.h>
 #include <ludus/graphics/rhi/native_interop.h>
 namespace ludus::graphics::rhi::reference
 {
@@ -131,6 +132,39 @@ inline foundation::usize RaySceneUpdates = 0;
 inline foundation::usize RayCompactions = 0;
 /// Resident bytes of a compacted copy; a value above the request budget is rejected.
 inline foundation::usize RayCompactedBytes = 0;
+/// R15b reference queue domains: unavailable by default, like the Vulkan, D3D12 and browser
+/// backends. When available, a requested session reports QueueTopology::SeparateQueue.
+inline bool IsAsyncQueueAvailable = false;
+/// Result of the next queue program start; a failure faults the raster session.
+inline RasterStatus QueueBeginResult = RasterStatus::Ready;
+/// One reference queue-program call or a dispatch encoded on the selected queue.
+enum class QueueEventKind : foundation::uint8
+{
+    Begin,
+    Signal,
+    Wait,
+    Dispatch,
+    End,
+};
+/// Journal entry of the reference queue program.
+struct QueueEvent final
+{
+    QueueEventKind Kind = QueueEventKind::Begin;
+    /// Queue the command went to; for Wait, the waiting queue.
+    GraphQueue Queue = GraphQueue::Direct;
+    /// Signal: the last pass before it. Wait: the pass after it. Otherwise GRAPH_EXTERNAL_INDEX.
+    foundation::uint32 Pass = GRAPH_EXTERNAL_INDEX;
+    /// Signal: the value issued. Wait: the awaited value of the other queue's event.
+    foundation::uint64 Value = 0;
+};
+inline constexpr foundation::usize QUEUE_JOURNAL_CAPACITY = 64;
+inline foundation::StaticArray<QueueEvent, QUEUE_JOURNAL_CAPACITY> QueueEvents{};
+inline foundation::usize QueueEventCount = 0;
+/// Queue the next dispatch encodes on; Direct outside a program.
+inline GraphQueue SelectedQueue = GraphQueue::Direct;
+inline bool IsQueueProgramActive = false;
+/// Last value each reference queue's event issued, indexed by GraphQueue.
+inline foundation::StaticArray<foundation::uint64, 2> QueueValues{};
 /// Reset every reference counter, including the annotation journal.
 void Reset() noexcept;
 } // namespace ludus::graphics::rhi::reference

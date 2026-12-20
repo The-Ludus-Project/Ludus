@@ -1563,12 +1563,24 @@ if you can restore it by moving the camera or undoing one edit.
    the camera frustum, check which object and camera transforms the draw used.
    Verify them against the captured values, since the Mesh Viewer estimates
    the projection for its 3D display.
-3. If the mesh reaches the view, inspect face winding and culling, viewport and
-   scissor, and depth and stencil tests. A camera inside a closed,
-   outward-facing mesh can see only back faces, which the pipeline may cull.
+3. If the mesh reaches the view, check **Cull Mode** in **Pipeline State**.
+   A camera inside an outward-facing cube sees back faces. Culling them can
+   hide the cube, but the default Ludus Vulkan raster pipeline uses
+   `VK_CULL_MODE_NONE`. With that state, winding alone cannot hide it.
+   Check the viewport, scissor, depth and stencil tests. For a masked
+   material, compare the combined alpha from the texture, tint and any
+   vertex color with the cutoff.
+4. Inspect the color and depth attachments immediately after the draw.
    If geometry contributes to an intermediate attachment, follow it through
    later passes in the **Texture Viewer**. Use **Pixel History** on the
    relevant attachment where supported to see which events affected a pixel.
+
+For a worked example, compare the [recorded Vulkan captures](../architecture/graphics-debugging.md#g3-measured-headless-replay-evidence)
+for `Default` and `DefaultCutout`. Both submit the foreground triangle in
+`Deferred/Material`. At pixel `(40, 32)`, the opaque triangle writes reverse-Z
+depth `0.75`. The cutout discards that fragment, leaving the middle triangle's
+depth of `0.5`. At `(56, 32)`, both frames show the foreground depth of `0.75`.
+The second pixel confirms that the same triangle still covers part of the image.
 
 In Sascha Willems's example, the cube's vertex input stays the same between
 captures. Moving the camera outside the cube changes the vertex shader output

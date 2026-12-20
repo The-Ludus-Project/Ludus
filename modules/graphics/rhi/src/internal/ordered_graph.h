@@ -102,6 +102,7 @@ struct GraphPassRecord final
     bool SideEffect = false;
     bool IsCompute = false;
     ComputePacket Dispatch;
+    GraphQueue Queue = GraphQueue::Direct;
 };
 struct FullGraphReport final
 {
@@ -109,6 +110,10 @@ struct FullGraphReport final
     StorageArray<GraphPassDiagnostic> Passes;
     StorageArray<GraphResourceDiagnostic> Resources;
     StorageArray<GraphDependency> Dependencies;
+    // R15b asynchronous schedule: per-pass signals/waits and the reported cross-queue dependencies.
+    StorageArray<internal::GraphQueuePassPlan> QueuePasses;
+    StorageArray<GraphQueueWait> QueueWaits;
+    internal::GraphQueuePlanSummary QueueSummary;
 };
 struct GraphRecord final : LifetimeRecord
 {
@@ -1170,6 +1175,11 @@ RasterStatus AddGraphPass(DeviceHandle device, OrderedGraph handle, const GraphP
         return RasterStatus::InvalidDescription;
     }
     pass.IsCompute = description.Dispatch != nullptr;
+    if (static_cast<uint8>(description.Queue) > static_cast<uint8>(GraphQueue::AsyncCompute))
+    {
+        return RasterStatus::InvalidDescription;
+    }
+    pass.Queue = description.Queue;
     if (pass.IsCompute)
     {
         if (description.DrawCount != 0 || RasterAccess::Owner(description.Attachment.Color) != 0 ||
@@ -1185,6 +1195,10 @@ RasterStatus AddGraphPass(DeviceHandle device, OrderedGraph handle, const GraphP
     }
     else
     {
+        if (description.Queue != GraphQueue::Direct)
+        {
+            return RasterStatus::InvalidDescription;
+        }
         const auto valid = ValidatePassDescription(description.Attachment, pass.Info);
         if (valid != RasterStatus::Ready)
         {
@@ -1223,6 +1237,12 @@ RasterStatus AddGraphPass(DeviceHandle device, OrderedGraph handle, const GraphP
         {
             return draw;
         }
+    }
+    // R15b: a native compute adapter already submits on its own private queue.
+    if (pass.IsCompute == true && pass.Queue == GraphQueue::AsyncCompute &&
+        At(RasterKind::ComputePipeline, pass.Dispatch.Pipeline).Compute.Native.SubmitOrNull != nullptr)
+    {
+        return RasterStatus::InvalidDescription;
     }
     pass.UseCount = description.UseCount;
     pass.FirstDraw = graph->DrawCount;
@@ -2129,7 +2149,9 @@ void PlanRasterGroups(const GraphRecord& graph, FullGraphReport& report, bool me
         graph.Passes.GetCapacity() * sizeof(GraphPassRecord) + graph.Draws.GetCapacity() * sizeof(RasterPacket) +
         report.Passes.GetCapacity() * sizeof(GraphPassDiagnostic) +
         report.Resources.GetCapacity() * sizeof(GraphResourceDiagnostic) +
-        report.Dependencies.GetCapacity() * sizeof(GraphDependency);
+        report.Dependencies.GetCapacity() * sizeof(GraphDependency) +
+        report.QueuePasses.GetCapacity() * sizeof(internal::GraphQueuePassPlan) +
+        report.QueueWaits.GetCapacity() * sizeof(GraphQueueWait);
     for (const auto& pass : graph.Passes)
     {
         report.Summary.PlanStorageBytes += pass.Uses.GetCapacity() * sizeof(GraphUse);
@@ -2173,6 +2195,100 @@ void PlanRasterGroups(const GraphRecord& graph, FullGraphReport& report, bool me
             ++report.Summary.RasterPasses;
         }
     }
+}
+/// Assign queues to the compiled plan and report its cross-queue waits and queue diagnostics (R15b).
+/// A serial schedule runs every pass on the direct queue and plans no waits.
+RasterStatus PlanQueues(const GraphRecord& graph, FullGraphReport& inoutReport, GraphQueueSchedule schedule) noexcept
+{
+    const bool isAsynchronous = schedule == GraphQueueSchedule::Asynchronous;
+    inoutReport.Summary.Schedule = schedule;
+    inoutReport.Summary.AsyncComputePasses = inoutReport.Summary.QueueWaitCount =
+        inoutReport.Summary.EncodedQueueWaits = 0;
+    inoutReport.Summary.HasCompletionJoin = false;
+    inoutReport.Summary.DirectQueueKindSwitches = 0;
+    inoutReport.QueueSummary = {};
+    bool hasDirectPass = false;
+    bool isPreviousDirectCompute = false;
+    for (usize p = 0; p < graph.PassCount; ++p)
+    {
+        const bool isLive = inoutReport.Passes[p].Culled == false;
+        inoutReport.Passes[p].Queue =
+            isAsynchronous == true && isLive == true ? graph.Passes[p].Queue : GraphQueue::Direct;
+        if (isLive == false || inoutReport.Passes[p].Queue != GraphQueue::Direct)
+        {
+            continue;
+        }
+        if (hasDirectPass == true && isPreviousDirectCompute != graph.Passes[p].IsCompute)
+        {
+            ++inoutReport.Summary.DirectQueueKindSwitches;
+        }
+        hasDirectPass = true;
+        isPreviousDirectCompute = graph.Passes[p].IsCompute;
+    }
+    StorageArray<GraphQueue> lastQueue;
+    if (lastQueue.TryResize(graph.ResourceCount) == false)
+    {
+        return StorageFailure();
+    }
+    for (usize r = 0; r < graph.ResourceCount; ++r)
+    {
+        GraphResourceDiagnostic& resource = inoutReport.Resources[r];
+        resource.FirstQueue = resource.LastQueue = GraphQueue::Direct;
+        resource.QueueHandoffs = 0;
+        lastQueue[r] = GraphQueue::Direct;
+    }
+    for (usize p = 0; p < graph.PassCount; ++p)
+    {
+        if (inoutReport.Passes[p].Culled == true)
+        {
+            continue;
+        }
+        const GraphPassRecord& pass = graph.Passes[p];
+        for (usize i = 0; i < pass.UseCount; ++i)
+        {
+            const usize r = GraphAccess::Resource(pass.Uses[i].Resource);
+            GraphResourceDiagnostic& resource = inoutReport.Resources[r];
+            if (resource.FirstUse == p)
+            {
+                resource.FirstQueue = inoutReport.Passes[p].Queue;
+            }
+            else if (lastQueue[r] != inoutReport.Passes[p].Queue)
+            {
+                ++resource.QueueHandoffs;
+            }
+            lastQueue[r] = inoutReport.Passes[p].Queue;
+            resource.LastQueue = inoutReport.Passes[p].Queue;
+        }
+    }
+    if (isAsynchronous == false)
+    {
+        return RasterStatus::Ready;
+    }
+    StorageArray<internal::GraphQueuePass> passes;
+    if (passes.TryResize(graph.PassCount) == false || inoutReport.QueuePasses.TryResize(graph.PassCount) == false ||
+        inoutReport.QueueWaits.TryResize(inoutReport.Summary.DependencyCount) == false)
+    {
+        return StorageFailure();
+    }
+    for (usize p = 0; p < graph.PassCount; ++p)
+    {
+        passes[p] = {inoutReport.Passes[p].Culled == false, inoutReport.Passes[p].Queue};
+    }
+    const bool isPlanned =
+        internal::PlanGraphQueues({passes.GetData(), graph.PassCount},
+                                  {inoutReport.Dependencies.GetData(), inoutReport.Summary.DependencyCount},
+                                  {inoutReport.QueuePasses.GetData(), graph.PassCount},
+                                  {inoutReport.QueueWaits.GetData(), inoutReport.Summary.DependencyCount},
+                                  inoutReport.QueueSummary);
+    if (isPlanned == false)
+    {
+        return RasterStatus::InvalidState;
+    }
+    inoutReport.Summary.AsyncComputePasses = inoutReport.QueueSummary.AsyncComputePasses;
+    inoutReport.Summary.QueueWaitCount = inoutReport.QueueSummary.QueueWaitCount;
+    inoutReport.Summary.EncodedQueueWaits = inoutReport.QueueSummary.EncodedQueueWaits;
+    inoutReport.Summary.HasCompletionJoin = inoutReport.QueueSummary.AsyncComputePasses != 0;
+    return RasterStatus::Ready;
 }
 #if defined(LUDUS_PLATFORM_MACOS)
 RasterStatus PrepareRecording(GraphRecord& inoutGraph, const GraphCompileOptions& options) noexcept
@@ -2249,6 +2365,22 @@ RasterStatus CompileOrderedGraph(DeviceHandle device,
         return RasterStatus::Unsupported;
     }
 #endif
+    if (static_cast<uint8>(options.Schedule) > static_cast<uint8>(GraphQueueSchedule::Asynchronous))
+    {
+        return RasterStatus::InvalidDescription;
+    }
+    // R15b: an asynchronous schedule needs the session's asynchronous compute queue.
+    if (options.Schedule == GraphQueueSchedule::Asynchronous &&
+        CurrentDeviceProfile().Queues.AsyncComputeTopology == QueueTopology::Unavailable)
+    {
+        return RasterStatus::Unsupported;
+    }
+    // R15a worker recording is qualified on one queue; combining it with queue overlap is a
+    // separate trial (docs/architecture/rhi-gdi.md#schedule-comparison-for-r15).
+    if (options.Schedule == GraphQueueSchedule::Asynchronous && options.RecordingWorkers != 0)
+    {
+        return RasterStatus::Unsupported;
+    }
     // Compile in service-owned storage rather than duplicating the report on
     // the browser stack alongside the caller's output report.
     auto& report = graph->Report;
@@ -2274,20 +2406,29 @@ RasterStatus CompileOrderedGraph(DeviceHandle device,
     {
         pass.RasterGroup = GRAPH_EXTERNAL_INDEX;
     }
+    RasterStatus planned = compiled;
     if (compiled == RasterStatus::Ready)
     {
         PlanRasterGroups(*graph, report, options.MergeRasterPasses);
+        planned = PlanQueues(*graph, report, options.Schedule);
 #if defined(LUDUS_PLATFORM_MACOS)
-        compiled = PrepareRecording(*graph, options);
+        if (planned == RasterStatus::Ready)
+        {
+            planned = PrepareRecording(*graph, options);
+        }
 #endif
+    }
+    else
+    {
+        static_cast<void>(PlanQueues(*graph, report, GraphQueueSchedule::Serial));
     }
     CopyGraphSummary(*graph, output);
     graph->ReportAvailable = true;
-    if (compiled == RasterStatus::Ready)
+    if (planned == RasterStatus::Ready)
     {
         graph->Compiled = true;
     }
-    return compiled;
+    return planned;
 }
 RasterStatus
 GetGraphPassDiagnostic(DeviceHandle device, OrderedGraph handle, uint32 index, GraphPassDiagnostic& output) noexcept
@@ -2351,6 +2492,25 @@ GetGraphDependency(DeviceHandle device, OrderedGraph handle, uint32 index, Graph
     output = graph->Report.Dependencies[index];
     return RasterStatus::Ready;
 }
+RasterStatus GetGraphQueueWait(DeviceHandle device, OrderedGraph graph, uint32 index, GraphQueueWait& outWait) noexcept
+{
+    GraphRecord* recordOrNull = nullptr;
+    const RasterStatus status = GraphAdmission(device, graph, recordOrNull, false);
+    if (status != RasterStatus::Ready)
+    {
+        return status;
+    }
+    if (recordOrNull->ReportAvailable == false)
+    {
+        return RasterStatus::NotReady;
+    }
+    if (index >= recordOrNull->Report.Summary.QueueWaitCount)
+    {
+        return RasterStatus::InvalidDescription;
+    }
+    outWait = recordOrNull->Report.QueueWaits[index];
+    return RasterStatus::Ready;
+}
 RasterStatus DiscardOrderedGraph(DeviceHandle device, OrderedGraph& handle) noexcept
 {
     GraphRecord* graph = nullptr;
@@ -2412,6 +2572,83 @@ public:
     }
 
 private:
+    bool mIsActive = false;
+};
+/// Backend queue program of one asynchronous execution (R15b); closes the program on every exit
+/// path, so a failure never leaves a queue waiting for a signal that is never submitted.
+class GraphQueueProgram final
+{
+public:
+    explicit GraphQueueProgram(FullGraphReport& inoutReport) noexcept : mReport(inoutReport) {}
+    GraphQueueProgram(const GraphQueueProgram&) = delete;
+    GraphQueueProgram& operator=(const GraphQueueProgram&) = delete;
+    ~GraphQueueProgram() noexcept
+    {
+        static_cast<void>(End());
+    }
+    /// Start the program; the direct queue stays selected.
+    RasterStatus Begin() noexcept
+    {
+        mIsActive = true;
+        return backend::QueueBeginGraph();
+    }
+    /// Signal after the group of passes [first, next) on the selected queue when a later wait needs it.
+    RasterStatus EndGroup(usize first, usize next) noexcept
+    {
+        if (mIsActive == false || first >= next)
+        {
+            return RasterStatus::Ready;
+        }
+        bool shouldSignal = false;
+        for (usize p = first; p < next; ++p)
+        {
+            shouldSignal = shouldSignal == true || mReport.QueuePasses[p].ShouldSignalAfter == true;
+        }
+        if (shouldSignal == false)
+        {
+            return RasterStatus::Ready;
+        }
+        uint64 value = 0;
+        const RasterStatus signaled = backend::QueueSignal(static_cast<uint32>(next - 1), value);
+        for (usize p = first; p < next; ++p)
+        {
+            if (mReport.QueuePasses[p].ShouldSignalAfter == true)
+            {
+                mReport.QueuePasses[p].SignalValue = value;
+            }
+        }
+        return signaled;
+    }
+    /// Select pass's queue and wait there for the other queue's planned signal.
+    RasterStatus EnterPass(usize pass) noexcept
+    {
+        if (mIsActive == false)
+        {
+            return RasterStatus::Ready;
+        }
+        const RasterStatus selected = backend::QueueSelect(mReport.Passes[pass].Queue);
+        const uint32 signal = mReport.QueuePasses[pass].WaitSignal;
+        if (selected != RasterStatus::Ready || signal == GRAPH_EXTERNAL_INDEX)
+        {
+            return selected;
+        }
+        return backend::QueueWait(mReport.Passes[signal].Queue,
+                                  mReport.QueuePasses[signal].SignalValue,
+                                  static_cast<uint32>(pass));
+    }
+    /// Submit the asynchronous queue's work and join it on the direct queue.
+    RasterStatus End() noexcept
+    {
+        if (mIsActive == false)
+        {
+            return RasterStatus::Ready;
+        }
+        mIsActive = false;
+        return backend::QueueEndGraph();
+    }
+
+private:
+    FullGraphReport& mReport;
     bool mIsActive = false;
 };
 /// Authored name bytes before the terminator of a fixed diagnostic name.
@@ -2565,6 +2802,15 @@ RasterStatus ExecuteGraphCommands(DeviceHandle device,
     {
         return RasterStatus::IdentityExhausted;
     }
+    const bool isAsynchronous = graph->Report.Summary.AsyncComputePasses != 0;
+    if (isAsynchronous == true)
+    {
+        const RasterStatus preparedQueues = backend::QueuePrepareGraph();
+        if (preparedQueues != RasterStatus::Ready)
+        {
+            return preparedQueues;
+        }
+    }
     if (shouldSubmit == true)
     {
         const RasterStatus preparedStorage = backend::RasterPrepareStorage();
@@ -2632,6 +2878,21 @@ RasterStatus ExecuteGraphCommands(DeviceHandle device,
         inoutHandle = {};
         return RasterStatus::Failed;
     }
+    GraphQueueProgram queueProgram(graph->Report);
+    if (isAsynchronous == true)
+    {
+        // Queue signals and waits sit between encoders; close the frame's open surface pass first.
+        backend::RasterEndPass();
+        const RasterStatus begun = queueProgram.Begin();
+        if (begun != RasterStatus::Ready)
+        {
+            internal::FaultRasterSession();
+            inoutHandle = {};
+            return begun;
+        }
+    }
+    // First authored pass of the open native region; its group signals before the next region.
+    usize groupFirst = graph->PassCount;
     // Culled passes stay in graph diagnostics and never become native regions.
     uint32 groupLogicalPassCount = 1;
     bool isGroupRecorded = false;
@@ -2653,6 +2914,16 @@ RasterStatus ExecuteGraphCommands(DeviceHandle device,
                 inoutHandle = {};
                 return currentEnd;
             }
+            // R15b: signal after the previous region, then wait on this pass's queue.
+            RasterStatus queued = queueProgram.EndGroup(groupFirst, p);
+            queued = queued == RasterStatus::Ready ? queueProgram.EnterPass(p) : queued;
+            if (queued != RasterStatus::Ready)
+            {
+                internal::FaultRasterSession();
+                inoutHandle = {};
+                return queued;
+            }
+            groupFirst = p;
             for (usize i = 0; i < pass.UseCount; ++i)
             {
                 const auto& use = pass.Uses[i];
@@ -2778,6 +3049,16 @@ RasterStatus ExecuteGraphCommands(DeviceHandle device,
     {
         inoutHandle = {};
         return currentEnd;
+    }
+    // R15b completion join: final role restoration and the frame token follow both queues.
+    RasterStatus joined = queueProgram.EndGroup(groupFirst, graph->PassCount);
+    const RasterStatus queueEnded = queueProgram.End();
+    joined = joined == RasterStatus::Ready ? queueEnded : joined;
+    if (joined != RasterStatus::Ready)
+    {
+        internal::FaultRasterSession();
+        inoutHandle = {};
+        return joined;
     }
     for (usize r = 0; r < graph->ResourceCount; ++r)
     {

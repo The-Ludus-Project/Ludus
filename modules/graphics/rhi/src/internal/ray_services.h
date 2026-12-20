@@ -195,7 +195,8 @@ bool ValidRay(const RayInput& ray) noexcept
     }
     return lengthSquared >= 0.99999 && lengthSquared <= 1.00001 && RayFinite(ray.MinDistance) &&
            RayFinite(ray.MaxDistance) && ray.MinDistance >= 0 && ray.MaxDistance >= ray.MinDistance && ray.Mask > 0 &&
-           ray.Mask <= 255 && ray.VisibilityOnly <= 1 && ray.Reserved[0] == 0 && ray.Reserved[1] == 0;
+           ray.Mask <= MAX_RAY_INSTANCE_MASK && ray.VisibilityOnly <= 1 &&
+           (ray.ExcludedInstancePlusOne != 0 || ray.ExcludedPrimitive == 0);
 }
 } // namespace
 RasterStatus GetRayCapabilities(DeviceHandle device, RayCapabilities& output) noexcept
@@ -832,9 +833,18 @@ RasterStatus SubmitRayQueries(DeviceHandle device,
     }
     for (usize i = 0; i < count; ++i)
     {
-        if (ValidRay(rays[i]) == false)
+        const RayInput& ray = rays[i];
+        if (ValidRay(ray) == false || ray.ExcludedInstancePlusOne > s->Ray->Count)
         {
             return RasterStatus::InvalidDescription;
+        }
+        if (ray.ExcludedInstancePlusOne != 0)
+        {
+            const usize slot = s->Ray->GeometrySlots[ray.ExcludedInstancePlusOne - 1];
+            if (ray.ExcludedPrimitive >= At(RasterKind::RayGeometry, slot).Ray->Count)
+            {
+                return RasterStatus::InvalidDescription;
+            }
         }
     }
     return Publish(RasterKind::RayBatch, output, [&rays, count, program, scene](usize slot, Record& record) noexcept {

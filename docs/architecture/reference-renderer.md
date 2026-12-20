@@ -78,9 +78,10 @@ qualifies only the capture.
 ## Diagnose traversal disagreement
 
 Start with the [installed Staircase2 procedure](../examples/reference-scene.md#full-prepared-scene-renderer-acceptance).
-The [recorded dense run](../examples/reference-scene.md#recorded-acceptance-and-remaining-gap)
-has four outliers. The driver retains pixel locations in `native-parity.json`.
-The following first-divergence investigation is planned work.
+The [recorded dense runs](../examples/reference-scene.md#recorded-acceptance-and-remaining-gap)
+show how to separate a self-hit from different shading on coincident faces.
+The driver retains the eight largest errors in `native-parity.json`. When more
+pixels fail, compare every pair of raw LUHDR pixels with the same tolerance.
 
 1. Confirm matching scene and sample identities. Reproduce the small control
    and the dense case. Preserve both attempts and the original tolerance.

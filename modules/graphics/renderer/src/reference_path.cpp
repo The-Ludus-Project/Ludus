@@ -1005,6 +1005,8 @@ rhi::RasterStatus QueueShadow(const ReferenceJob& job,
     LUDUS_ASSERT(path.ShadowCount < REFERENCE_MAX_SHADOWS_PER_VERTEX);
     rhi::RayInput& shadow = path.Shadows[path.ShadowCount];
     shadow = ReferenceRay(start, direction, distance);
+    shadow.ExcludedInstancePlusOne = triangle.Instance + 1;
+    shadow.ExcludedPrimitive = triangle.Primitive;
     shadow.VisibilityOnly = 1;
     path.PendingDirects[path.ShadowCount] = ResolveReferenceSpectrum(path, transmitted);
     ++path.ShadowCount;
@@ -3248,8 +3250,9 @@ float32 ComputeRelayedEmissionWeight(const ReferenceJob& job,
 rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
                                          ReferenceCaptureInfo& inoutInfo,
                                          ReferencePath& inoutPath,
-                                         const rhi::RayResult& hit) noexcept
+                                         const rhi::RayResult& result) noexcept
 {
+    rhi::RayResult hit = result;
     ReferencePath& path = inoutPath;
     path.ShadowCount = 0;
     path.HasNext = false;
@@ -3341,11 +3344,15 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
     {
         return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidHit);
     }
-    const auto& instance = job.Scene.Instances[hit.Instance];
-    if (hit.Primitive >= instance.TriangleCount)
+    if (hit.Primitive >= job.Scene.Instances[hit.Instance].TriangleCount)
     {
         return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidHit);
     }
+    if (inoutInfo.Traversal == ReferenceTraversal::NativeQueries)
+    {
+        ResolveReferenceNativeTie(job.Scene, path.Ray, hit);
+    }
+    const ReferenceInstance& instance = job.Scene.Instances[hit.Instance];
     if (AttenuateTracedSegment(job, inoutInfo, path, hit.Distance) != rhi::RasterStatus::Ready)
     {
         return rhi::RasterStatus::Failed;
@@ -3734,6 +3741,8 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
         }
     }
     path.Next = ReferenceRay(origin, sample.Direction, job.Description.SecondaryDistance);
+    path.Next.ExcludedInstancePlusOne = vertexTriangle.Instance + 1;
+    path.Next.ExcludedPrimitive = vertexTriangle.Primitive;
     path.HasNext = true;
     path.IsActive = true;
     return ValidContribution(path.Emission) && ValidContribution(path.Direct) && ValidContribution(path.Indirect)

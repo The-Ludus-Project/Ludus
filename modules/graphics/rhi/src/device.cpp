@@ -385,6 +385,11 @@ DeviceStatus ValidateDeviceDescription(const DeviceDescription& description) noe
     {
         return DeviceStatus::Unsupported;
     }
+    // R15b: only the Metal backend creates an asynchronous compute queue in this profile.
+    if (description.Required.HasAsyncComputeQueue == true && compiled.Metal == false)
+    {
+        return DeviceStatus::Unsupported;
+    }
     if (description.Required.RayQueries &&
         ((compiled.Metal == false && compiled.Vulkan == false) || description.Selection == BackendSelection::WebGPU ||
          description.Selection == BackendSelection::WebGL2))
@@ -446,6 +451,8 @@ DeviceStatus CreateBoundDevice(const ApplicationInfo& application,
                                                 description.Preferred.HasRuntimeTextureArrays == true,
                                             description.Required.HasRuntimeTextureArrays);
     internal::SetRayProfileRequest(description.Required.RayQueries || description.Preferred.RayQueries);
+    internal::SetAsyncComputeQueueRequest(description.Required.HasAsyncComputeQueue == true ||
+                                          description.Preferred.HasAsyncComputeQueue == true);
     const auto result = internal::StartOwned(
         application,
         window,
@@ -454,10 +461,10 @@ DeviceStatus CreateBoundDevice(const ApplicationInfo& application,
         description.Required.PortableRaster || description.Required.OrderedRasterGraph ||
             description.Required.Compute || description.Required.IndirectRendering || description.Required.RayQueries ||
             description.Required.BindlessTextureIndexing == true ||
-            description.Required.HasRuntimeTextureArrays == true ||
+            description.Required.HasRuntimeTextureArrays == true || description.Required.HasAsyncComputeQueue == true ||
             internal::NeedsRaster(description.RequiredProfile) || internal::NeedsCompute(description.RequiredProfile),
         description.Required.Compute || description.Required.IndirectRendering || description.Required.RayQueries ||
-            internal::NeedsCompute(description.RequiredProfile),
+            description.Required.HasAsyncComputeQueue == true || internal::NeedsCompute(description.RequiredProfile),
         description.RequiredProfile,
         description.Storage);
     if (result == StartStatus::Busy)
@@ -492,6 +499,12 @@ DeviceStatus CreateBoundDevice(const ApplicationInfo& application,
     }
     if (result == StartStatus::Ready && description.Required.HasRuntimeTextureArrays == true &&
         backend::BindingLimits().HasRuntimeTextureArrays == false)
+    {
+        internal::Shutdown();
+        return DeviceStatus::Unsupported;
+    }
+    if (result == StartStatus::Ready && description.Required.HasAsyncComputeQueue == true &&
+        internal::QueryDeviceProfile().Queues.AsyncComputeTopology == QueueTopology::Unavailable)
     {
         internal::Shutdown();
         return DeviceStatus::Unsupported;
@@ -603,6 +616,8 @@ DeviceStatus GetDeviceInfo(DeviceHandle device, DeviceInfo& info) noexcept
         info.Enabled.Compute = info.Supported.Compute;
         info.Supported.IndirectRendering = info.Supported.Compute;
         info.Enabled.IndirectRendering = info.Supported.IndirectRendering;
+        info.Supported.HasAsyncComputeQueue = info.Profile.Queues.AsyncComputeTopology != QueueTopology::Unavailable;
+        info.Enabled.HasAsyncComputeQueue = info.Supported.HasAsyncComputeQueue;
         info.UnmetPreferences =
         {
             .FullscreenRaster =
@@ -619,6 +634,8 @@ DeviceStatus GetDeviceInfo(DeviceHandle device, DeviceInfo& info) noexcept
                                        info.Enabled.BindlessTextureIndexing == false,
             .HasRuntimeTextureArrays = GetOwnerRecord().Description.Preferred.HasRuntimeTextureArrays == true &&
                                        info.Enabled.HasRuntimeTextureArrays == false,
+            .HasAsyncComputeQueue = GetOwnerRecord().Description.Preferred.HasAsyncComputeQueue == true &&
+                                    info.Enabled.HasAsyncComputeQueue == false,
         };
         info.UnmetProfilePreference =
             internal::CheckProfile(GetOwnerRecord().Description.PreferredProfile, info.Profile);

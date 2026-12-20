@@ -3273,11 +3273,18 @@ TEST_CASE("Reference capture window keeps its settings in a column beside the im
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     QTabWidget* workflowsOrNull = window.findChild<QTabWidget*>(QStringLiteral("referenceWorkflows"));
     REQUIRE(workflowsOrNull != nullptr);
-    REQUIRE(workflowsOrNull->count() == 4);
+    REQUIRE(workflowsOrNull->count() == 5);
     CHECK(workflowsOrNull->tabText(3) == QStringLiteral("Wave power"));
     CHECK(workflowsOrNull->tabText(0) == QStringLiteral("Capture images"));
     CHECK(workflowsOrNull->tabText(1) == QStringLiteral("Surface light comparison"));
     CHECK(workflowsOrNull->tabText(2) == QStringLiteral("World power"));
+    CHECK(workflowsOrNull->tabText(4) == QStringLiteral("Reconstruction comparison"));
+    // The reconstruction page is wider than the floating window, so it scrolls instead of setting the window's
+    // minimum width (checked above).
+    QScrollArea* reconstructionScrollOrNull =
+        qobject_cast<QScrollArea*>(workflowsOrNull->widget(workflowsOrNull->count() - 1));
+    REQUIRE(reconstructionScrollOrNull != nullptr);
+    CHECK(reconstructionScrollOrNull->widget()->objectName() == QStringLiteral("reconstructionComparisonView"));
     QWidget* capturePageOrNull = workflowsOrNull->currentWidget();
     REQUIRE(capturePageOrNull != nullptr);
     CHECK(capturePageOrNull->isAncestorOf(settings) == true);

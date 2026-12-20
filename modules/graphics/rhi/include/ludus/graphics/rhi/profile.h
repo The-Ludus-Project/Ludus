@@ -335,6 +335,62 @@ struct IndirectCapabilities final
     /// ComputeDispatch::Indirect reads DispatchIndirectArguments on the GPU.
     bool HasIndirectDispatch = false;
 };
+/// How the asynchronous compute queue of a session relates to its direct queue (R15b).
+/// Values are append-only.
+enum class QueueTopology : ludus::foundation::uint8
+{
+    /// No asynchronous compute queue is enabled; ordered graphs keep the serial schedule.
+    Unavailable,
+    /// A second native queue of an API without queue families (Metal command queues).
+    /// Resources need no ownership transfer between the two queues.
+    SeparateQueue,
+    /// A second queue of the direct queue's family (Vulkan). Resources need no queue
+    /// family ownership transfer; semaphores still order the two queues.
+    SameFamily,
+    /// A queue of a different family (Vulkan). Exclusively shared resources crossing the
+    /// two queues need matching release and acquire barriers.
+    SeparateFamily,
+};
+/// One native queue of the session (R15b). Zero/false when the queue was not created.
+struct QueueInfo final
+{
+    /// The session created this queue and may submit work to it.
+    bool IsCreated = false;
+    /// Vulkan queue family index; zero on backends without queue families.
+    ludus::foundation::uint32 Family = 0;
+    /// Queue index within Family; zero on backends without queue families.
+    ludus::foundation::uint32 Index = 0;
+    /// The queue accepts raster work.
+    bool HasGraphics = false;
+    /// The queue accepts compute dispatches.
+    bool HasCompute = false;
+    /// The queue accepts copy work.
+    bool HasTransfer = false;
+};
+/// Queue domains the session created and the topology the adapter could expose (R15b).
+/// The adapter fields record what the native API reports even when the session does not
+/// use it, so a qualification run can name the topologies a device cannot expose.
+struct QueueCapabilities final
+{
+    /// Relationship of AsyncCompute to Direct; Unavailable unless the session enabled
+    /// DeviceFeatures::HasAsyncComputeQueue.
+    QueueTopology AsyncComputeTopology = QueueTopology::Unavailable;
+    /// The queue that runs raster passes, transfers, presentation and serial graphs.
+    QueueInfo Direct;
+    /// The queue that runs asynchronous compute passes of an asynchronous graph schedule.
+    QueueInfo AsyncCompute;
+    /// Vulkan: queue families the adapter reports; zero on backends without families.
+    ludus::foundation::uint32 AdapterFamilyCount = 0;
+    /// Vulkan: queues the adapter reports in the direct queue's family; zero elsewhere.
+    /// Two or more allow a same-family asynchronous queue.
+    ludus::foundation::uint32 DirectFamilyQueueCount = 0;
+    /// Vulkan: the adapter reports a compute-capable family without graphics, which allows
+    /// a separate-family asynchronous queue.
+    bool HasComputeOnlyFamily = false;
+    /// Resources are created with exclusive queue sharing (Vulkan VK_SHARING_MODE_EXCLUSIVE),
+    /// so crossing separate families requires ownership transfers. False on Metal.
+    bool HasExclusiveSharing = false;
+};
 /// Immutable effective profile snapshot while the device is ready; zero otherwise.
 /// Formats are indexed by RasterFormat's underlying value, in declaration order.
 /// This describes enabled engine operations, not an unbounded raw adapter catalog.
@@ -352,6 +408,8 @@ struct DeviceProfile final
     RasterStorageCapabilities RasterStorage;
     /// Indirect draw/dispatch arguments, offsets and command counts (R12a); zero if unavailable.
     IndirectCapabilities Indirect;
+    /// Created queues and the adapter's queue topology (R15b).
+    QueueCapabilities Queues;
     /// Immutable configured resource/plan/staging maxima and budgets; all zero outside Ready.
     StorageLimits Storage
     {
