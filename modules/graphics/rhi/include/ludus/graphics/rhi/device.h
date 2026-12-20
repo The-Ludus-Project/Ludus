@@ -121,6 +121,11 @@ struct DeviceFeatures final
     /// Optional native unsized sampled texture descriptor arrays (R11c), requested
     /// independently of non-uniform selection. Vulkan 1.2 only in this profile.
     bool HasRuntimeTextureArrays = false;
+    /// Optional asynchronous compute queue for ordered graphs compiled with
+    /// GraphQueueSchedule::Asynchronous (R15b). Requested through Required/Preferred; the
+    /// session then creates the queue and reports it in DeviceProfile::Queues. Metal only in
+    /// this profile; Vulkan, Direct3D 12, WebGPU and WebGL 2 report it unavailable.
+    bool HasAsyncComputeQueue = false;
 };
 
 /// Backend code compiled into this artifact; does not promise adapter/runtime availability.

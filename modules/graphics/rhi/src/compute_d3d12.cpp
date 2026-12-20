@@ -98,6 +98,18 @@ RasterStorageCapabilities RasterStorageLimits() noexcept
     };
 }
 
+// R15b: thanks to Microsoft, "Executing and synchronizing command lists" (Direct3D 12 programming
+// guide): a direct queue accepts graphics, compute and copy work. This backend creates one direct
+// queue and reports asynchronous compute as unavailable.
+QueueCapabilities QueueLimits() noexcept
+{
+    QueueCapabilities result;
+    if (GetQueueOrNull() != nullptr)
+    {
+        result.Direct = { .IsCreated = true, .HasGraphics = true, .HasCompute = true, .HasTransfer = true };
+    }
+    return result;
+}
 // Thanks to Microsoft, "Indirect drawing" (Direct3D 12 programming guide) and
 // ID3D12GraphicsCommandList::ExecuteIndirect: D3D12_DRAW_ARGUMENTS, D3D12_DRAW_INDEXED_ARGUMENTS
 // and D3D12_DISPATCH_ARGUMENTS match the engine ABI, offsets are four-byte aligned and every

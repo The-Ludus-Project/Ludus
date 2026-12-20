@@ -430,13 +430,25 @@ masked materials use the scene layer and write depth; Painter uses the Overlay
 layer and premultiplies straight color/texture alpha exactly once. This remains an
 unlit schema; the lit baseline is described below. Packed tangent-space normal detail is available in the opt-in [surface fidelity profile](#material-and-lighting-fidelity).
 
-The raw texture JSON contains integer `width`, `height` (1..4096), `format`
+The raw texture JSON contains integer `width`, `height` (1..32768), `format`
 (`R8Unorm`, `Rg8Unorm`, `Rgba8Unorm`, `Rgba8Srgb`), `semantic` (`color`, `data`,
 `normal`, `mask`) and complete top-down tightly packed integer-byte `pixels`.
-Color/normal require RGBA8; sRGB is color-only. Complete upload footprint must
-fit 64 MiB (or the device's lower enabled limit at admission). The cooker defaults to a complete
-immutable chain down to 1×1; optional integer `mip_levels` selects a complete prefix. It writes four-byte padded rows, source/upload hashes and
-inspectable level offsets/pitches. Fractional box footprints include odd edges;
+Color and normal maps require RGBA8. Only color maps can use sRGB.
+The cooker defaults to a full chain down to 1×1. An integer `mip_levels`
+selects a prefix starting with the base image. All selected levels count
+toward `max_upload_bytes` (an integer byte count, default 64 MiB, maximum
+512 MiB), including padding to four bytes per row.
+
+If the upload exceeds the budget, the cooker reports the required bytes and
+the limit. Use the suggested `mip_levels` if fewer levels are acceptable, or
+resample the source and update its dimensions and pixels. For example, a
+2×2 RGBA8 image needs 16 bytes for the base and 4 more for the 1×1 mip.
+With a 16-byte budget, `"mip_levels": 1` keeps only the base. Check the
+[enabled device limits](../development/fullscreen-rendering.md#reference-scene-texture-profiles-r18)
+separately before upload.
+
+The cooker writes source and upload hashes and inspectable level offsets and
+row pitches. Fractional box footprints include odd edges;
 sRGB RGB is decoded before filtering and re-encoded afterward, alpha stays linear.
 Color filtering associates alpha then restores straight alpha, avoiding transparent
 RGB bleed. Normal RGB is decoded, averaged and renormalized (degenerate averages
@@ -3569,6 +3581,15 @@ Build/read failures and invalid/stale handles are explicit statuses.
 Ordered graphs import Ready scenes for compute-stage queries and require a declared
 read for each bound scene; see [R16a/R17a graph reads](../development/fullscreen-rendering.md#acceleration-structure-builds-and-graph-reads-r16ar17a).
 
+A ray can exclude one source triangle. Set `RayInput::ExcludedInstancePlusOne`
+to the instance index plus one and `ExcludedPrimitive` to its geometry-local
+index. Leave both zero for an ordinary ray. These fields use the two former
+reserved words. Rebuild the installed query kernel with the matching SDK.
+Submission validates the indices against the retained scene. The kernel asks
+for opaque candidates too, skips just that pair and keeps testing the interval.
+An opaque geometry prefix still bypasses the alpha test. A shadow ray can
+therefore find another blocker, including the same primitive on a second instance.
+
 ### Reference workflow and frozen profile
 
 After renderer initialization, call `EnableReferenceRendering` **before creating
@@ -3693,6 +3714,25 @@ world-space allowance differs from that article's RTX-specific object-space
 constants; it is not a proof of robustness for arbitrary unresolved thin geometry
 or every native intersector. The shifted-plane GPU regression and prepared-scene
 CPU/native acceptance retain the original radiance tolerances.
+
+Two additional rules cover the [Staircase2 replays](../examples/reference-scene.md#recorded-acceptance-and-remaining-gap).
+
+- A straight ray leaving a planar triangle cannot cross it again. Surface
+  shadow and continuation rays carry the originating triangle through the CPU,
+  native and compute queries. They still use the normal offset for neighbouring
+  faces. No minimum distance is added to hide a reported self-hit.
+- Overlapping triangles can have different shading even at exactly the same
+  point. For a plane with one constant world coordinate, the CPU and compute
+  intersections use the coordinate slab equation for distance. Interpolating
+  depth separately over each triangle can break an exact tie even in double
+  precision. The lowest accepted packed index wins. In native mode the hardware
+  closest hit selects the plane. During CPU shading a sorted index of those
+  planes lets the renderer check earlier triangles on that exact plane for
+  coverage, exclusion and opacity, then use the winning barycentrics. This
+  reserves one 32-bit index per triangle and may scan earlier faces on a large
+  plane. It builds no CPU BVH and never searches on misses or visibility rays.
+  Nearby planes stay distinct. This rule does not resolve arbitrary oblique
+  coplanar overlaps.
 
 Philox addresses are `(pixel, committed sample, dimension)` with versioned profile,
 sampler and seed. Successful tiles publish compensated raw emission/direct/indirect

@@ -1035,6 +1035,49 @@ ComputeCapabilities ComputeLimits() noexcept
     }
     return result;
 }
+// R15b: thanks to Khronos Group, Vulkan Specification, "Devices and Queues" (queue family properties)
+// and "Queue Family Ownership Transfer": the adapter topology is reported so a qualification run
+// can name the families it would use. This backend creates one queue and reports asynchronous
+// compute as unavailable; buffers and images keep VK_SHARING_MODE_EXCLUSIVE.
+QueueCapabilities QueueLimits() noexcept
+{
+    QueueCapabilities result;
+    if (GetVulkan().Physical == VK_NULL_HANDLE || GetVulkan().Queue == VK_NULL_HANDLE)
+    {
+        return result;
+    }
+    uint32 count = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(GetVulkan().Physical, &count, nullptr);
+    count = count < MAX_QUEUE_FAMILIES ? count : MAX_QUEUE_FAMILIES;
+    StaticArray<VkQueueFamilyProperties, MAX_QUEUE_FAMILIES> families{};
+    vkGetPhysicalDeviceQueueFamilyProperties(GetVulkan().Physical, &count, families.GetData());
+    result.AdapterFamilyCount = count;
+    result.HasExclusiveSharing = true;
+    for (uint32 i = 0; i < count; ++i)
+    {
+        const VkQueueFlags flags = families[i].queueFlags;
+        if (families[i].queueCount != 0 && (flags & VK_QUEUE_COMPUTE_BIT) != 0 && (flags & VK_QUEUE_GRAPHICS_BIT) == 0)
+        {
+            result.HasComputeOnlyFamily = true;
+        }
+    }
+    if (GetVulkan().Family < count)
+    {
+        const VkQueueFlags flags = families[GetVulkan().Family].queueFlags;
+        result.DirectFamilyQueueCount = families[GetVulkan().Family].queueCount;
+        // Graphics and compute families support transfer implicitly.
+        result.Direct =
+        {
+            .IsCreated = true,
+            .Family = GetVulkan().Family,
+            .Index = GetVulkan().QueueIndex,
+            .HasGraphics = (flags & VK_QUEUE_GRAPHICS_BIT) != 0,
+            .HasCompute = (flags & VK_QUEUE_COMPUTE_BIT) != 0,
+            .HasTransfer = true,
+        };
+    }
+    return result;
+}
 // Thanks to Khronos Group, Vulkan Specification, "Drawing Commands" and "Dispatching Commands"
 // (vkCmdDrawIndirect, vkCmdDrawIndexedIndirect, vkCmdDispatchIndirect) and "Features"
 // (drawIndirectFirstInstance): offsets are four-byte aligned, firstIndex/vertexOffset/firstVertex

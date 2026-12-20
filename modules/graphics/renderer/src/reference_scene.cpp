@@ -6,6 +6,7 @@
 #include <ludus/graphics/renderer/renderer.hpp>
 
 #include <ludus/foundation/base/compiler.h>
+#include <ludus/foundation/containers/sort.hpp>
 #include <ludus/foundation/containers/stable_sort.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/status.hpp>
@@ -295,6 +296,29 @@ uint32 BuildNode(Scene& inoutScene,
     inoutScene.Nodes[node].SplitAxis = static_cast<uint32>(axis);
     return node;
 }
+constexpr usize WORLD_AXIS_COUNT = 3;
+struct CoordinatePlane final
+{
+    usize Axis = WORLD_AXIS_COUNT;
+    float32 CoordinateWorld = 0;
+};
+CoordinatePlane GetCoordinatePlane(const ReferenceTriangle& triangle) noexcept
+{
+    for (usize axis = 0; axis < WORLD_AXIS_COUNT; ++axis)
+    {
+        const float32 coordinateWorld = Component(triangle.Positions[0], axis);
+        if (coordinateWorld == Component(triangle.Positions[1], axis) &&
+            coordinateWorld == Component(triangle.Positions[2], axis))
+        {
+            return {axis, coordinateWorld};
+        }
+    }
+    return {};
+}
+bool IsPlaneBefore(CoordinatePlane first, CoordinatePlane second) noexcept
+{
+    return first.Axis < second.Axis || (first.Axis == second.Axis && first.CoordinateWorld < second.CoordinateWorld);
+}
 struct OracleIntersection final
 {
     float64 Distance = 0;
@@ -342,7 +366,23 @@ bool Intersect(const ReferenceTriangle& triangle,
     {
         return false;
     }
-    const auto distance = (edge[0] * pz[0] + edge[1] * pz[1] + edge[2] * pz[2]) / determinant;
+    // A single slab distance keeps coincident faces tied across triangulations and
+    // matches the box interval. Interpolating depth can break that tie even in float64.
+    const CoordinatePlane plane = GetCoordinatePlane(triangle);
+    float64 distance = 0;
+    if (plane.Axis != WORLD_AXIS_COUNT)
+    {
+        if (ray.Direction[plane.Axis] == 0)
+        {
+            return false;
+        }
+        distance =
+            (float64(plane.CoordinateWorld) - float64(ray.Origin[plane.Axis])) / float64(ray.Direction[plane.Axis]);
+    }
+    else
+    {
+        distance = (edge[0] * pz[0] + edge[1] * pz[1] + edge[2] * pz[2]) / determinant;
+    }
     if (distance < float64(ray.MinDistance) || distance > limit)
     {
         return false;
@@ -832,6 +872,90 @@ bool ReferenceOpacity(const ReferenceInstance& instance, math::Vector2 uv, float
            SampleReferenceTexture(instance, uv).W * instance.Surface->Tint.W * vertexAlpha >=
                instance.Surface->AlphaCutoff;
 }
+rhi::RasterStatus BuildReferencePlaneIndex(ReferenceSceneData& inoutScene) noexcept
+{
+    Array<uint32>& order = inoutScene.Order;
+    order.Clear();
+    const Array<ReferenceTriangle>& triangles = inoutScene.Triangles;
+    if (order.TryEnsureCapacity(triangles.GetSize()) == false)
+    {
+        return rhi::RasterStatus::OutOfMemory;
+    }
+    for (usize index = 0; index < triangles.GetSize(); ++index)
+    {
+        if (triangles[index].Area > 0 && GetCoordinatePlane(triangles[index]).Axis != WORLD_AXIS_COUNT &&
+            order.TryAdd(static_cast<uint32>(index)) == false)
+        {
+            return rhi::RasterStatus::OutOfMemory;
+        }
+    }
+    Sort(order.GetData(), order.GetSize(), [&triangles](uint32 a, uint32 b) noexcept {
+        const CoordinatePlane first = GetCoordinatePlane(triangles[a]);
+        const CoordinatePlane second = GetCoordinatePlane(triangles[b]);
+        return IsPlaneBefore(first, second) == true || (IsPlaneBefore(second, first) == false && a < b);
+    });
+    return rhi::RasterStatus::Ready;
+}
+void ResolveReferenceNativeTie(const ReferenceSceneData& scene,
+                               const rhi::RayInput& ray,
+                               rhi::RayResult& inoutHit) noexcept
+{
+    if (scene.Order.IsEmpty() == true || scene.Nodes.IsEmpty() == false)
+    {
+        return;
+    }
+    const usize chosen = scene.Instances[inoutHit.Instance].FirstTriangle + inoutHit.Primitive;
+    const CoordinatePlane plane = GetCoordinatePlane(scene.Triangles[chosen]);
+    if (plane.Axis == WORLD_AXIS_COUNT || ray.Direction[plane.Axis] == 0)
+    {
+        return;
+    }
+    usize first = 0;
+    usize end = scene.Order.GetSize();
+    while (first < end)
+    {
+        const usize middle = first + (end - first) / 2;
+        if (IsPlaneBefore(GetCoordinatePlane(scene.Triangles[scene.Order[middle]]), plane) == true)
+        {
+            first = middle + 1;
+        }
+        else
+        {
+            end = middle;
+        }
+    }
+    // The native hit determines the plane. Only earlier identities on that exact
+    // plane can win the tie. Never snap a nearby surface or search on a miss.
+    for (usize i = first; i < scene.Order.GetSize(); ++i)
+    {
+        const uint32 index = scene.Order[i];
+        const ReferenceTriangle& triangle = scene.Triangles[index];
+        if (index >= chosen || IsPlaneBefore(plane, GetCoordinatePlane(triangle)) == true)
+        {
+            break;
+        }
+        if (ray.ExcludedInstancePlusOne == triangle.Instance + 1 && ray.ExcludedPrimitive == triangle.Primitive)
+        {
+            continue;
+        }
+        OracleIntersection intersection;
+        if (Intersect(triangle, ray, float64(ray.MaxDistance), intersection) == false)
+        {
+            continue;
+        }
+        const float32 u = intersection.U;
+        const float32 v = intersection.V;
+        const ReferenceInstance& instance = scene.Instances[triangle.Instance];
+        if (ReferenceOpacity(instance,
+                             InterpolateReferenceUv(triangle, u, v),
+                             InterpolateReferenceColor(triangle, u, v).W) == true)
+        {
+            inoutHit =
+                {static_cast<float32>(intersection.Distance), u, v, 0, triangle.Primitive, triangle.Instance, 1, 0};
+            return;
+        }
+    }
+}
 rhi::RasterStatus
 TraceReferenceOracle(const ReferenceSceneData& scene, const rhi::RayInput& ray, rhi::RayResult& output) noexcept
 {
@@ -876,7 +1000,11 @@ TraceReferenceOracle(const ReferenceSceneData& scene, const rhi::RayInput& ray, 
         for (usize i = node.First; i < usize(node.First) + node.Count; ++i)
         {
             const auto index = scene.Order[i];
-            const auto& triangle = scene.Triangles[index];
+            const ReferenceTriangle& triangle = scene.Triangles[index];
+            if (ray.ExcludedInstancePlusOne == triangle.Instance + 1 && ray.ExcludedPrimitive == triangle.Primitive)
+            {
+                continue;
+            }
             OracleIntersection intersection;
             if (Intersect(triangle, ray, closest, intersection) == false ||
                 (intersection.Distance == closest && index >= chosen))
