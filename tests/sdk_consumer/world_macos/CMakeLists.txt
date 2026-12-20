@@ -6,7 +6,7 @@ endif()
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
-find_package(Ludus CONFIG REQUIRED COMPONENTS Platform GraphicsRenderer GameplayWorld ProceduralEnvironment Audio)
+find_package(Ludus CONFIG REQUIRED COMPONENTS Platform GraphicsRenderer GameplayWorld ProceduralEnvironment PhysicsFluid Audio)
 
 option(LUDUS_WARNINGS_AS_ERRORS "Treat app warnings as errors" ON)
 function(ludus_apply_project_defaults target)
