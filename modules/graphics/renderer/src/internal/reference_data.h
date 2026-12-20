@@ -740,5 +740,5 @@ struct ReferenceComputeInputs final
 [[nodiscard]] rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
                                                        ReferenceCaptureInfo& inoutInfo,
                                                        ReferencePath& inoutPath,
-                                                       const rhi::RayResult& hit) noexcept;
+                                                       const rhi::RayResult& result) noexcept;
 } // namespace ludus::graphics::renderer::internal
