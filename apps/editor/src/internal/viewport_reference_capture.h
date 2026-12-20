@@ -208,7 +208,8 @@ public:
                              QString& outError);
     /// Advance preparation or tracing until budgetNanoseconds elapse or no immediate work remains.
     /// Never waits for the GPU. Returns the resulting phase.
-    ViewportReferencePhase Service(foundation::uint64 budgetNanoseconds) noexcept;
+    /// Set shouldYieldAfterAdvance to collect and rearm GPU pass timings between renderer advances.
+    ViewportReferencePhase Service(foundation::uint64 budgetNanoseconds, bool shouldYieldAfterAdvance = false) noexcept;
     /// Cancel outstanding work and release the renderer and its device resources. Idempotent.
     void Release() noexcept;
 

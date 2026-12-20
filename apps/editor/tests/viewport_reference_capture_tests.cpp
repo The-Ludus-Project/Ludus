@@ -1541,7 +1541,7 @@ TEST_CASE("World RT1 exports survive cancellation and scene replacement", "[.cap
         REQUIRE(timer.elapsed() < timeout);
         const bool isTracing = capture.GetPhase() == ViewportReferencePhase::Tracing;
         const int64 before = timer.nsecsElapsed();
-        capture.Service(SERVICE_NANOSECONDS);
+        capture.Service(SERVICE_NANOSECONDS, isCompute);
         if (isTracing == true)
         {
             longestService = math::Max(longestService, static_cast<int64>(timer.nsecsElapsed()) - before);
@@ -1592,7 +1592,7 @@ TEST_CASE("World RT1 exports survive cancellation and scene replacement", "[.cap
     do
     {
         REQUIRE(timer.elapsed() < timeout);
-        capture.Service(SERVICE_NANOSECONDS);
+        capture.Service(SERVICE_NANOSECONDS, isCompute);
         REQUIRE((capture.GetPhase() == ViewportReferencePhase::Preparing ||
                  capture.GetPhase() == ViewportReferencePhase::Tracing));
         REQUIRE(rhi::GetSurfaceInfo(device.Device, device.Surface, counters) == rhi::DeviceStatus::Ready);
