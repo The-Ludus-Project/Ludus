@@ -47,6 +47,8 @@ constexpr uint64 FNV_OFFSET_BASIS = 14695981039346656037ULL;
 constexpr uint64 FNV_PRIME = 1099511628211ULL;
 constexpr usize BITS_PER_BYTE = 8;
 constexpr uint64 BYTE_MASK = 0xffu;
+/// Fixed tick duration the room's water advances by in Motion, in seconds.
+constexpr float64 WATER_TICK_SECONDS = 1.0 / static_cast<float64>(TICKS_PER_SECOND);
 bool Finite(Vec2 value) noexcept
 {
     return std::isfinite(value.X) && std::isfinite(value.Y);
@@ -157,6 +159,12 @@ Status GameWorld::Prepare(const Level& level,
     {
         return status;
     }
+    status = mWater.Prepare(level);
+    if (status != Status::Success)
+    {
+        return status;
+    }
+    mPlayerWater = {};
     mLevel = level;
     foundation::Sort(mLevel.Entities, mLevel.EntityCount, [](const Recipe& first, const Recipe& second) {
         return first.Id.View() < second.Id.View();
@@ -954,6 +962,29 @@ void GameWorld::MoveAndCollide() noexcept
                       : mRegistry.GetCreationSequence(first.Second) < mRegistry.GetCreationSequence(second.Second);
     });
 }
+Status GameWorld::advanceWater(WaterTickProgress& outProgress) noexcept
+{
+    LUDUS_PROFILE_SCOPE(WorldWater);
+    outProgress = {};
+    // Tick-owned forcing: each active body drags a wake along its committed displacement over this tick, in Motion
+    // pool order. Frame time, interpolation and presentation never force the water.
+    const foundation::BorrowedView<const EntityId> owners = mMotion.GetOwners();
+    for (usize index = 0; index < owners.GetSize(); ++index)
+    {
+        const EntityId entity = owners[index];
+        if (mRegistry.IsActive(entity) == false)
+        {
+            continue;
+        }
+        const Transform* transform = mTransforms.Find(entity);
+        const Status status = mWater.AddWake(transform->Previous, transform->Current, outProgress);
+        if (status != Status::Success)
+        {
+            return status;
+        }
+    }
+    return mWater.Advance(WATER_TICK_SECONDS, outProgress);
+}
 void GameWorld::Stage(EventKind kind, Vec2 anchor) noexcept
 {
     if (mStagedCount == 64)
@@ -1374,10 +1405,22 @@ Status GameWorld::RunTick(TickInput input, AgentScenario* scenarioOrNull) noexce
     Intent(input);
     mPhase = Phase::Motion;
     MoveAndCollide();
-    mPhase = Phase::Gameplay;
+    // A water advance the per-tick work bound left incomplete faults the tick here: the field keeps its completed
+    // substeps for diagnosis and is never advanced again, so Gameplay never reads a partially advanced tick.
+    Status status = advanceWater(trace.Water);
     // Required session outcomes are owned tick-local values until commit succeeds.
     Name nextLevel = mNextLevel;
-    auto status = Gameplay(input, nextLevel);
+    WaterSample playerWater;
+    if (status == Status::Success)
+    {
+        mPhase = Phase::Gameplay;
+        // Gameplay reads the water this tick's Motion advanced; the sample publishes only with the committed tick.
+        if (mRegistry.IsActive(mPlayer) == true)
+        {
+            playerWater = mWater.Sample(mTransforms.Find(mPlayer)->Current);
+        }
+        status = Gameplay(input, nextLevel);
+    }
     trace.Commands = mCommandCount;
     if (status == Status::Success)
     {
@@ -1396,6 +1439,7 @@ Status GameWorld::RunTick(TickInput input, AgentScenario* scenarioOrNull) noexce
         return status;
     }
     mNextLevel = nextLevel;
+    mPlayerWater = playerWater;
     publishCommandOutcomes();
     // Optional cosmetics may be dropped, required level outcome lives in state.
     for (usize index = 0; index < mStagedCount; ++index)
@@ -1584,6 +1628,7 @@ uint64 GameWorld::GetReplayHash() const noexcept
     uint64 hash = FNV_OFFSET_BASIS;
     const auto mix = [&](uint64 value) { MixBytes<sizeof(uint64)>(hash, value); };
     const auto number = [&](float32 value) { mix(std::bit_cast<uint32>(value)); };
+    const auto wide = [&](float64 value) { mix(std::bit_cast<uint64>(value)); };
     mix(mTick);
     mix(mLevel.Seed);
     mix(mWorldSeed.Value);
@@ -1799,6 +1844,25 @@ uint64 GameWorld::GetReplayHash() const noexcept
             mix(0);
         }
     }
+    // The water is simulation state Gameplay reads, so equal boundaries need equal fields and equal published reads.
+    mix(mWater.GetWidth());
+    mix(mWater.GetHeight());
+    const physics::fluid::Field& water = mWater.GetField();
+    for (usize y = 0; y < mWater.GetHeight(); ++y)
+    {
+        for (usize x = 0; x < mWater.GetWidth(); ++x)
+        {
+            const physics::fluid::CellState cell = water.GetCell(x, y);
+            wide(cell.Height);
+            wide(cell.Foam);
+            wide(cell.DisplacementX);
+            wide(cell.DisplacementY);
+        }
+    }
+    mix(mPlayerWater.IsWet == true ? uint64{1} : uint64{0});
+    wide(mPlayerWater.Height);
+    wide(mPlayerWater.VelocityX);
+    wide(mPlayerWater.VelocityY);
     return hash;
 }
 LevelResult Session::RequestLoad(std::string_view source) noexcept

@@ -1,4 +1,5 @@
 #include "internal/world.h"
+#include "world_test_access.h"
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <limits>
@@ -8,16 +9,6 @@ using namespace ludus::world_demo;
 using ludus::foundation::time::Duration;
 using ludus::foundation::time::NANOSECONDS_PER_SECOND;
 using ludus::foundation::time::Timestamp;
-namespace ludus::world_demo::internal
-{
-struct WorldTestAccess final
-{
-    static void SetTick(GameWorld& inoutWorld, uint64 tick) noexcept
-    {
-        inoutWorld.mTick = tick;
-    }
-};
-} // namespace ludus::world_demo::internal
 namespace
 {
 constexpr uint64 MILLISECOND = NANOSECONDS_PER_SECOND / 1000;

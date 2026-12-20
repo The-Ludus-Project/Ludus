@@ -2,6 +2,7 @@
 #include "addressed_mailbox.h"
 #include "cancellation.h"
 #include "level.h"
+#include "room_water.h"
 #include "session_flow.h"
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/containers/array.hpp>
@@ -176,6 +177,8 @@ struct TickTrace final
     usize Contacts = 0;
     usize Presentation = 0;
     usize Completions = 0;
+    /// Water work of the tick's Motion phase; a tick that faulted there reports its partial progress.
+    WaterTickProgress Water{};
 };
 /// Fixed default session seed; a session records the seed it actually used.
 inline constexpr uint64 DEFAULT_WORLD_SEED = 0x4c75647573000001ULL;
@@ -502,6 +505,16 @@ public:
     {
         return mDroppedPresentation;
     }
+    /// The room's water: advanced once per tick in Motion, after bodies move and before Gameplay.
+    [[nodiscard]] LUDUS_INLINE const RoomWater& GetWater() const noexcept
+    {
+        return mWater;
+    }
+    /// Water under the player as the latest committed tick's Gameplay read it; dry before the first tick.
+    [[nodiscard]] LUDUS_INLINE const WaterSample& GetPlayerWater() const noexcept
+    {
+        return mPlayerWater;
+    }
 
 private:
     friend class Session;
@@ -528,6 +541,8 @@ private:
     [[nodiscard]] Status Commit() noexcept;
     void Intent(TickInput input) noexcept;
     void MoveAndCollide() noexcept;
+    /// Motion's water step: wake forcing from each moving body's tick displacement, then one fixed-tick advance.
+    [[nodiscard]] Status advanceWater(WaterTickProgress& outProgress) noexcept;
     [[nodiscard]] Status Gameplay(TickInput input, Name& nextLevel) noexcept;
     void Stage(EventKind kind, Vec2 anchor) noexcept;
     [[nodiscard]] Status Damage(EntityId entity) noexcept;
@@ -576,6 +591,8 @@ private:
     uint64 mTick = 0;
     uint64 mStaleCompletions = 0;
     uint64 mDroppedPresentation = 0;
+    RoomWater mWater;
+    WaterSample mPlayerWater;
     Phase mPhase = Phase::Construction;
     Name mNextLevel;
     foundation::Array<Placement> mPlacements;

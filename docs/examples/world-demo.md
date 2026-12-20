@@ -493,6 +493,59 @@ and BeginTick sorts one bounded result batch by request ID. Superseded and destr
 entities reject delayed results. Reservations persist until their matching result
 or cancellation acknowledgement is consumed. This sample provides no worker pool.
 
+### Room water
+
+Each room owns one bounded [shallow-water field](../architecture/fluid-field.md)
+over its level bounds, with a flat bed 0.5 m deep. Cells whose centres lie
+inside an authored collision box are solid. The field has two cells per world
+unit along each axis, clamped to 4–64 cells, so the first room has 48 × 28
+cells (about 150 KB). `GameWorld::Prepare` allocates it. Ticks, forcing and
+sampling reuse that storage. The water is not drawn yet.
+
+Water advances inside `GameWorld::RunTick`, in the
+[Motion phase](../architecture/frame-update.md#simulation-phase-contract):
+
+1. Bodies move and collide.
+2. Each active body with motion drags a wake brush along its displacement
+   from the tick's previous to its current transform, in Motion pool order.
+   A stroke that would leave the basin or cross a solid cell applies no
+   forcing and counts as rejected. Frame time, interpolation and presentation
+   never force the water.
+3. The field advances by the fixed tick duration, `1 / TICKS_PER_SECOND`
+   seconds. Zero-tick, paused and hidden frames run no tick, so the water does
+   not move. A paused Step advances exactly one tick.
+4. Gameplay samples the advanced water under the player. `GetPlayerWater`
+   publishes that read only when the tick commits.
+
+`WaterPolicy` records the resolution, depth, damping, wake brush and per-tick
+work bound. Treat it as replay metadata. Each `Field::TryAdvance` call
+completes at most 8 solver substeps, and a tick may make 4 calls. When a call
+returns `WorkLimit`, the next call requests only the duration still
+unadvanced. Completed substeps are never replayed. With one substep per call,
+the resumed field matches an uninterrupted advance bit for bit.
+
+If the work bound runs out, the tick is incomplete. `RunTick` returns
+`CapacityExceeded` from Motion. It does not increment the tick number or
+publish the player read, presentation records or command outcomes. The world
+enters `Faulted`, and the tick driver stops ticking. The trace keeps the
+partial water progress: calls, substeps, advanced and remaining seconds. As the
+[fault policy](../architecture/frame-update.md#simulation-phase-contract)
+requires, there is no hidden rollback. The field keeps its partial state for
+diagnosis, and the faulted world never advances it again. Restart from the
+level definition. At the default 0.5 m depth, a 60 Hz tick takes one substep.
+
+The replay hash covers every cell's elevation, foam and displacement and the
+published player read. Water is room-local transient state. Leaving a room,
+loading a session checkpoint or restarting resets it to rest.
+
+The `[water]` cases in `ludus_world_demo_tests` cover the following:
+
+- equal water and replay hashes at every completed tick for 60 Hz, 144 Hz and
+  uneven frame cadences;
+- no change on short, paused or hidden frames;
+- a resumed `WorkLimit` that reproduces the uninterrupted field;
+- an exhausted work bound that faults in Motion without publishing.
+
 ### Addressed commands and session flow
 
 These are the [Gameplay G1](../architecture/gameplay-foundations.md#debugging-performance-and-acceptance)
