@@ -40,7 +40,7 @@ void MakeWorldLocator(diagnostics::LocatorBytes& outBytes) noexcept
 }
 } // namespace
 
-bool StartWorldCrashReporting(bool canSubmit) noexcept
+bool StartWorldCrashReporting(bool canSubmit, editor::CrashPurpose purpose) noexcept
 {
     @autoreleasepool
     {
@@ -103,7 +103,8 @@ bool StartWorldCrashReporting(bool canSubmit) noexcept
                                          endpoint.UTF8String,
                                          EVENT,
                                          locator,
-                                         canSubmit);
+                                         canSubmit,
+                                         purpose);
     }
 }
 

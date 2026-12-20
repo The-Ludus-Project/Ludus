@@ -196,7 +196,8 @@ int main(int argc, char** argv)
                                          argv[4],
                                          R"({"release":"ludus-crash-probe@fixture","tags":{"component":"editor"}})",
                                          published,
-                                         canUpload) == false)
+                                         canUpload,
+                                         ludus::editor::CrashPurpose::Normal) == false)
     {
         return 2;
     }

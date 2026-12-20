@@ -416,7 +416,15 @@ int main(int argc, char** argv)
         --argc;
         ++argv;
     }
-    if (StartWorldCrashReporting(canSubmit) == false)
+    using ludus::editor::CrashPurpose;
+    CrashPurpose purpose = CrashPurpose::Normal;
+#    if LUDUS_WORLD_CRASH_QUALIFICATION
+    if (argc == 2 && std::string_view(argv[1]) == "--qualify-world-crash")
+    {
+        purpose = CrashPurpose::Qualification;
+    }
+#    endif
+    if (StartWorldCrashReporting(canSubmit, purpose) == false)
     {
         LUDUS_LOG_ERROR(ludus::foundation::logging::LOG_CORE,
                         "World crash reporting unavailable. Check the packaged handler and writable profile. "
@@ -427,7 +435,7 @@ int main(int argc, char** argv)
         }
     }
 #    if LUDUS_WORLD_CRASH_QUALIFICATION
-    else if (argc == 2 && std::string_view(argv[1]) == "--qualify-world-crash")
+    else if (purpose == CrashPurpose::Qualification)
     {
         TriggerWorldQualificationCrash();
     }

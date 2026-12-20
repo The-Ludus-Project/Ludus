@@ -197,6 +197,31 @@ upload checkbox so the user can make a new choice. Turning uploads off pauses
 submission without deleting pending reports. An already in-flight request may
 finish.
 
+#### Separate qualification crashes in Sentry
+
+For a deliberate macOS Editor crash test, start a fresh process with
+`LUDUS_EDITOR_CRASH_QUALIFICATION=1` on that command only. For example, from the
+directory containing the distributed app, run
+
+```bash
+LUDUS_EDITOR_CRASH_QUALIFICATION=1 "./Ludus Editor.app/Contents/MacOS/ludus_editor"
+```
+
+The marker covers the whole process, including startup and the consent prompt.
+It does not trigger a crash or authorize submission. Use it only on launches
+you intend to crash. Omit it on ordinary launches and upload retries. The
+[World demo](../examples/world-demo.md#standalone-macos-package) marks the
+`--qualify-world-crash` launch automatically, even when the report stays local
+until a later launch.
+
+In Sentry, select the **lab** environment for ordinary crashes. Select
+**qualification** or search for `crash_kind:qualification` to inspect tests.
+All environments still shows both. The test fingerprint adds
+`ludus-qualification` to [Sentry’s default grouping](https://docs.sentry.io/concepts/data-management/event-grouping/fingerprint-rules/),
+so the same stack in ordinary use gets a separate issue. Both the Crashpad
+annotation and the diagnostics attachment carry the classification. Previously
+captured reports keep their original identity.
+
 #### Evidence, privacy and storage
 
 Reports live under

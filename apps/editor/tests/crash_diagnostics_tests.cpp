@@ -587,6 +587,7 @@ TEST_CASE("The Sentry event keeps the reporting process's release, environment a
     cd::EventIdentity identity;
     REQUIRE(cd::ParseEventIdentity(
                 R"json({"release":"ludus-editor@0123abcd","environment":"lab","extra":{"user":"x"},)json"
+                R"json("fingerprint":["forged"],)json"
                 R"json("tags":{"component":"editor","revision":"0123abcd","count":3,"ludus.assertion":"forged"}})json",
                 identity) == true);
     CHECK(identity.Release.GetView() == "ludus-editor@0123abcd");
@@ -607,6 +608,7 @@ TEST_CASE("The Sentry event keeps the reporting process's release, environment a
     CHECK(Contains(bytes, "ludus-editor@0123abcd"));
     CHECK(Contains(bytes, "environment"));
     CHECK(Contains(bytes, "component"));
+    CHECK(Contains(bytes, "fingerprint") == false);
     CHECK(Contains(bytes, "forged") == false);
     CHECK(Contains(bytes, "user") == false);
 }
