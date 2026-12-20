@@ -539,6 +539,18 @@ Changing dye must reuse fitted geometry. Refit on an affected shape edit
 and report incompatible locked styles. Strand growth and dynamics can wait
 for a demonstrated failure of the curated parts.
 
+Wind on hair cards needs no simulation. Each card can rotate about its stored
+root anchor, using the skinned local frame to find the side that faces the
+wind. Thanks to **Andrew Maximov** (Naughty Dog), *The Technical Art of
+Uncharted 4*, SIGGRAPH 2016 Talks, slides 103–109. Skinning moved their vertices
+in local space, which broke baked pivots. They exposed one pivot vertex's
+skinned position per card and skinned an extra direction attribute. H4 stores
+the equivalent root anchors and frames; H5 skinning must carry them to the
+posed mesh. Try this only when a named character's hair
+must react to [World wind](world-environment.md#clocks-positions-and-wind),
+and share the gust with foliage.
+[Talk page](https://advances.realtimerendering.com/other/2016/naughty_dog/index.html)
+
 ### H5 Skeleton and skinning
 
 Derive joint locations from the shaped guides using authored offsets and
