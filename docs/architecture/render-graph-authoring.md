@@ -318,7 +318,9 @@ table. Record GPU evidence per backend and capability in the
 
 ## Project render scripts and debug text
 
-**RS1 metadata is implemented.** The
+**RS1 metadata and DT1 gameplay text are implemented.** See the
+[hosted Play walkthrough and limits](playable-world-workflow.md#show-project-debug-text-in-play)
+for the available display controls. The
 [project tools](../development/render-graph-authoring.md#declare-and-check-render-script-access)
 validate grants. The host, variables, lifecycle and editor interactions below
 are proposals from [#3888](https://github.com/The-Ludus-Project/Ludus/issues/3888)
@@ -327,7 +329,7 @@ Give a project two independent tools. A **render script** reads declared
 results or supplies typed inputs to an eligible graph. **Debug text** lets
 any enabled development script post an event or replace a named value in
 one view. The viewport can show either without opening a second window.
-The controls and example APIs below are proposed.
+The remaining render controls and example render APIs below are proposed.
 
 ### Three author journeys
 

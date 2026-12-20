@@ -1,7 +1,10 @@
 #pragma once
 
 #include <ludus/foundation/base/config.h>
+#include <ludus/foundation/base/core.h>
 #include <ludus/foundation/base/types.h>
+
+#include <ludus/foundation/logging/debug_text.hpp>
 
 #include <span>
 #include <string_view>
@@ -81,6 +84,7 @@ struct Contract
     std::span<const FieldSpec> State;      ///< One to sixteen declared scalar state fields; no Entity fields.
     std::span<const FieldSpec> Event;      ///< Up to sixteen event fields, including scoped entities.
     std::span<const Operation> Operations; ///< Up to sixteen deferred operations.
+    uint32 SourceLineOffset = 0;           ///< Generated prefix lines to subtract from Luau locations.
 };
 /// Context and copied inputs for one synchronous handler invocation.
 struct Invocation
@@ -97,6 +101,7 @@ struct Invocation
     Record Config{};         ///< Values matching Contract::Config.
     Record State{};          ///< Published declared state matching Contract::State.
     Record Event{};          ///< Values matching Contract::Event.
+    uint64 View = 1;         ///< Destination for development text within the invocation session.
 };
 /// Deferred command. Token is scoped to this invocation and never denotes a VM object.
 struct Command
@@ -132,6 +137,9 @@ struct Outcome
     // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization)
     Command Commands[16] = {}; ///< Ordered staged commands.
     uint32 Count = 0;          ///< Number of staged commands.
+
+    /// Publish only when the owner accepts this outcome.
+    logging::DebugTextSink Debug{};
 };
 /// Owner-thread service boundary. It must finish without entering a VM or mutating the world.
 struct Services
@@ -180,6 +188,11 @@ public:
     [[nodiscard]] Record& State() noexcept;
     /// Read-only invocation inputs; valid only during the handler call.
     [[nodiscard]] const Invocation& Input() const noexcept;
+    /// Invocation-local diagnostics. Borrow only during this handler, before the game accepts the result.
+    [[nodiscard]] LUDUS_INLINE logging::DebugTextSink& GetDebugText() noexcept
+    {
+        return mCandidate.Debug;
+    }
     /// Stages a checked command; performs no world mutation, allocation or VM entry.
     [[nodiscard]] CommandResult Request(uint32 operation, std::span<const Value> arguments) noexcept;
 

@@ -388,7 +388,8 @@ The global environment is now an explicit copied allowlist instead of upstream
 base globals followed by a denylist. It contains `assert`, `error`,
 `getmetatable`, `ipairs`, `next`, `pairs`, `rawequal`, `rawget`, `rawlen`, `select`,
 `tonumber`, `tostring`, `type`, `typeof`, `_VERSION`, `_G`, the frozen generated
-engine API, and literal-catalog `require`. The global table and exposed values
+engine API, the read-only [Debug table](behavior-s4.md#project-diagnostics),
+and literal-catalog `require`. The global table and exposed values
 are sandboxed/frozen. Upstream additions cannot silently grant another facility.
 Protected calls, coroutines, raw writes, environment mutation, native-pointer
 exposure, filesystem/network/process access and dynamic source compilation are

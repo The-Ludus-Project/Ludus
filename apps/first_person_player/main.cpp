@@ -437,6 +437,8 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
     }
 #endif
     NameCapturedWorld(inoutHostedCapture, *inoutActive);
+    uint64 worldGeneration = 1;
+    inoutActive->Behavior.SetDebugTarget(inoutWindow.GetNativeWindowInfo().HostedSurfaceOrNull, worldGeneration);
     Controls controls;
     if (controls.Actions.IsValid() == false ||
         controls.Actions.ReplaceBindings({INTERACT_BINDINGS}) != input::BindingStatus::Ok)
@@ -778,6 +780,9 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                 {
                     // The replacement has presented on the same surface. Only now retire the previous World.
                     transition.OnPresented();
+                    world.Behavior.SetDebugTarget(nullptr, worldGeneration);
+                    ++worldGeneration;
+                    candidate->Behavior.SetDebugTarget(native.HostedSurfaceOrNull, worldGeneration);
                     inoutActive = Move(candidate);
                     NameCapturedWorld(inoutHostedCapture, *inoutActive);
                     simulationSeconds = 0;

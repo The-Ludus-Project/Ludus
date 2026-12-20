@@ -3,9 +3,11 @@
 #include "internal/preview_viewport.h"
 #include "internal/render_preview.h"
 #include "internal/render_scene.h"
+#include "internal/viewport_debug_text.h"
 #include "internal/viewport_statistics.h"
 #include "viewport_fixture.h"
 
+#include <ludus/foundation/logging/debug_text.hpp>
 #include <ludus/foundation/time/time.hpp>
 
 #include <ludus/content/scene_format/luscn.h>
@@ -807,6 +809,27 @@ TEST_CASE("Statistics overlay paints over the offscreen readback canvas",
     QWidget* canvas = viewport.findChild<QWidget*>(QStringLiteral("LudusOffscreenViewport"));
     REQUIRE(canvas != nullptr);
     const QImage hidden = canvas->grab().toImage();
+    ViewportDebugText& display = viewport.GetDebugText();
+    display.Begin(1, 1);
+    ludus::foundation::logging::DebugTextSink producer;
+    REQUIRE(producer.Watch("door", "Door", { .Number = 1 }, "m"));
+    REQUIRE(producer.Print("Door opened"));
+    for (const ludus::foundation::logging::DebugUpdate& update : producer.GetUpdates())
+    {
+        display.Accept(update);
+    }
+    REQUIRE(QTest::qWaitFor([&display]() { return display.GetProject().isEmpty() == false; }) == true);
+    CHECK(preview.IsStatisticsVisible() == false);
+    CHECK(preview.HasGpuProfilingPending() == false);
+    CHECK(preview.GetStatistics().CpuMilliseconds.GetCount() == 0);
+    const QRect corner(0, 0, hidden.width() / 4, hidden.height() / 4);
+    CHECK(canvas->grab().toImage().copy(corner) != hidden.copy(corner));
+    const QString debugShot = QDir(directory.path()).filePath(QStringLiteral("project.png"));
+    QString debugError;
+    REQUIRE(viewport.SaveScreenshot(debugShot, debugError));
+    CHECK(QImage(debugShot).convertToFormat(QImage::Format_RGB32).copy(corner) ==
+          hidden.convertToFormat(QImage::Format_RGB32).copy(corner));
+    display.End();
     QToolButton* statistics = viewport.findChild<QToolButton*>(QStringLiteral("viewportStatistics"));
     REQUIRE(statistics != nullptr);
     statistics->click();
@@ -823,7 +846,6 @@ TEST_CASE("Statistics overlay paints over the offscreen readback canvas",
     }
     REQUIRE(hidden.size() == shown.size());
     // The panel sits in the top-left corner; the rest of the frame is unchanged by the overlay.
-    const QRect corner(0, 0, shown.width() / 4, shown.height() / 4);
     CHECK(shown.copy(corner) != hidden.copy(corner));
     // A screenshot holds the rendered frame at its own size, without the overlay painted over it.
     const QString screenshotPath = QDir(directory.path()).filePath(QStringLiteral("screenshot.png"));

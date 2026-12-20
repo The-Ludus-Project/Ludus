@@ -1,6 +1,7 @@
 #include "internal/play_viewport_source.h"
 
 #include <ludus/foundation/base/core.h>
+#include <ludus/foundation/logging/debug_text.hpp>
 
 #include <string_view>
 
@@ -155,6 +156,11 @@ void PlayViewportSource::Pump()
     }
     deliverRecordingEvents();
     deliverCaptureReports();
+    foundation::logging::DebugUpdate update;
+    while (mEndpoint.TryTakeDebugText(update) == true)
+    {
+        Q_EMIT DebugTextReceived(update);
+    }
     const platform::HostedConnectionState connection = mEndpoint.GetState();
     if (connection == platform::HostedConnectionState::Disconnected && mState != PlaySourceState::Disconnected)
     {

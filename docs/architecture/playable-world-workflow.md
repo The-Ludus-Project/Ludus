@@ -1044,6 +1044,56 @@ the change. For a standalone run, prepare the World with the paired cook's
 Behavior-enabled native first-person player when launching a snapshot you
 prepared with the paired project cooker.
 
+### Show project debug text in Play
+
+Use the [World interaction setup](#attach-a-luau-interaction-to-a-world-entity)
+above. Choose **Play in viewport** and leave **Stats** off. To try a text-only
+interaction, replace the handler in the example script with this one, save it
+and press **E** twice within reach. The binding still needs a target Light.
+This handler leaves the Light unchanged.
+
+```lua
+--!strict
+return function(_config: Config, state: State, _event: Event, _api: Api)
+    state.HasInteracted = not state.HasInteracted
+    Debug.Print("Door switch pressed")
+    Debug.Watch("door.open", "Open", state.HasInteracted)
+    if state.HasInteracted then
+        Debug.Watch("door.travel", "Travel", 2.5, "m")
+    else
+        Debug.Clear("door.travel")
+    end
+end
+```
+
+**Print** shows the two latest events above the legend for three seconds of
+host time, even when gameplay pauses. Repeats show a count. An engine message
+takes precedence. **Watch** accepts a number, boolean or string and optional
+units. A key replaces one row for that binding. A second binding can use the
+same key independently. **Clear** removes one key.
+
+Click **Project** or open **Rendering → Debug text → Inspect debug text**.
+Use **Shift+F1** to release Play input first. Select a watch or recent event
+with the arrow keys and Tab to the actions. **Copy value** includes the units.
+**Open source** opens the project asset at the emitting line for Luau source.
+**Pin / unpin** moves priority rows into the four visible slots. **Freeze**
+holds the display while gameplay continues. **Resume** shows the latest
+values. **Clear** empties this display until producers send more.
+Turn off **Show debug text** to hide it in this viewport. The compact group
+can shrink to a chip or disappear when space runs out. The inspector remains
+available from the menu.
+
+The paired provider stages up to eight distinct changes per invocation.
+Keys and labels accept 32 UTF-8 bytes each, units 12, and events and string
+values 80. Use single-line text. Shorten invalid or oversized fields and
+reduce the number of distinct updates if the display reports drops. Each
+viewport tracks up to 64 owner identities, 32 watches and 16 recent events,
+with eight watches and eight events per owner. Watch updates coalesce over
+100 ms. Stop clears the session, including a frozen display. Start Play again
+to load edited scripts. Text is Editor chrome and stays out of the game's
+images, exports and viewport screenshots. Separate-window Play has no Editor
+overlay.
+
 ### Connect prepared Worlds through a doorway
 
 On macOS Metal, a native game can launch the player installed with the Release SDK

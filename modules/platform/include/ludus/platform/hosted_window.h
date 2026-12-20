@@ -10,6 +10,7 @@
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/base/pointer.hpp>
 
+#include <ludus/foundation/logging/debug_text.hpp>
 #include <ludus/input/key.h>
 #include <ludus/input/keyboard_event.h>
 #include <ludus/platform/base/window.h>
@@ -330,6 +331,10 @@ public:
     /// @param outReport The report; unchanged unless true is returned.
     /// @return true when a report was taken.
     [[nodiscard]] bool TryTakeCaptureReport(HostedCaptureReport& outReport) noexcept;
+
+    /// Take the oldest queued development update on the pump thread. False preserves outUpdate.
+    /// Overflow is reported in Dropped on the next delivery. Stop discards pending updates.
+    [[nodiscard]] bool TryTakeDebugText(foundation::logging::DebugUpdate& outUpdate) noexcept;
 
     /// Capture progress reports dropped at a full queue since Start(); zero when stopped.
     [[nodiscard]] foundation::uint64 GetDroppedCaptureReports() const noexcept;

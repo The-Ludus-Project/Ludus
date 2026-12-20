@@ -97,6 +97,25 @@ ViewportOverlayLayout ComputeViewportOverlayLayout(const ViewportOverlayInputs& 
             layout.StatisticsForm = ViewportStatisticsForm::Chip;
         }
     }
+    if (inputs.ProjectSize.isEmpty() == false)
+    {
+        const qreal top = layout.Statistics.isEmpty() == true ? VIEWPORT_OVERLAY_MARGIN
+                                                              : layout.Statistics.bottom() + VIEWPORT_OVERLAY_GAP;
+        for (const ViewportStatisticsForm form : {ViewportStatisticsForm::AsChosen, ViewportStatisticsForm::Chip})
+        {
+            const QRectF panel(QPointF(VIEWPORT_OVERLAY_MARGIN, top),
+                               form == ViewportStatisticsForm::Chip ? inputs.ProjectChipSize : inputs.ProjectSize);
+            if (panel.isEmpty() == false && IsInsideViewport(panel, viewport) == true &&
+                AreOverlaysTooClose(panel, layout.Orientation) == false &&
+                AreOverlaysTooClose(panel, layout.Message) == false &&
+                AreOverlaysTooClose(panel, layout.Legend) == false)
+            {
+                layout.Project = panel;
+                layout.ProjectForm = form;
+                break;
+            }
+        }
+    }
     return layout;
 }
 } // namespace ludus::editor

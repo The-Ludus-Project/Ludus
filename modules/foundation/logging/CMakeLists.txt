@@ -19,6 +19,7 @@ endif()
 target_sources(
     ludus_foundation_logging
     PRIVATE
+        src/debug_text.cpp
         src/internal/format_engine.cpp
         src/emergency_logger.cpp
         src/internal/log_record.hpp
@@ -39,6 +40,7 @@ target_sources(
         BASE_DIRS
             include
         FILES
+            include/ludus/foundation/logging/debug_text.hpp
             include/ludus/foundation/logging/log.hpp
             include/ludus/foundation/logging/log_format.hpp
             include/ludus/foundation/logging/log_system.hpp
@@ -62,8 +64,8 @@ target_link_libraries(
     PUBLIC
         Ludus::FoundationBase
         Ludus::FoundationContainers
-    PRIVATE
         Ludus::FoundationStrings
+    PRIVATE
         Ludus::FoundationTime
 )
 
