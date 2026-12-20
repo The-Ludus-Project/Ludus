@@ -196,10 +196,23 @@ struct Rt1TraceSession final
         REQUIRE(Renderer.CreateMesh(meshDescription, QuadMesh) == rhi::RasterStatus::Ready);
     }
 
-    rr::MaterialVersion CreateDiffuseMaterial(math::Vector3 albedo, math::Vector3 emission = {})
+    rr::MaterialVersion CreateDiffuseMaterial(math::Vector3 albedo)
     {
         rr::LitMaterialDescription description{};
         description.Surface.Tint = {albedo.X, albedo.Y, albedo.Z, 1.0F};
+        description.Roughness = 1.0F;
+        description.Metallic = 0.0F;
+        description.Scattering.Model = format::MaterialModel::Diffuse;
+        rr::MaterialVersion version{};
+        rr::LightSelection selection{};
+        REQUIRE(Renderer.CreateLitMaterial(LitProgram, description, version, selection) == rhi::RasterStatus::Ready);
+        return version;
+    }
+
+    rr::MaterialVersion CreateEmissiveMaterial(math::Vector3 emission)
+    {
+        rr::LitMaterialDescription description{};
+        description.Surface.Tint = {0.0F, 0.0F, 0.0F, 1.0F};
         description.Roughness = 1.0F;
         description.Metallic = 0.0F;
         description.Emission = emission;
@@ -255,8 +268,8 @@ struct Rt1TraceSession final
 
 rr::SceneItem MakeQuadItem(rr::Mesh mesh,
                            rr::MaterialVersion material,
-                           uint64 sourceId,
                            math::Vector3 translation,
+                           uint64 sourceId,
                            math::Vector3 scale = {1, 1, 1})
 {
     rr::SceneItem item{};
@@ -270,21 +283,25 @@ rr::SceneItem MakeQuadItem(rr::Mesh mesh,
     return item;
 }
 
-/// Independent analytic ray-plane intersection check for a Z-normal plane at planeZ.
-bool VerifySegmentAgainstPlane(const rr::ReferencePathSegment& segment,
-                               float32 planeZ,
-                               uint64 expectedSourceId,
-                               bool shouldExpectHit) noexcept
+struct PlaneExpectation final
 {
-    if (segment.HasHit != shouldExpectHit)
+    float32 PlaneZ = 0;
+    uint64 ExpectedSourceId = 0;
+    bool ShouldExpectHit = false;
+};
+
+/// Independent analytic ray-plane intersection check for a Z-normal plane at PlaneZ.
+bool VerifySegmentAgainstPlane(const rr::ReferencePathSegment& segment, const PlaneExpectation& expectation) noexcept
+{
+    if (segment.HasHit != expectation.ShouldExpectHit)
     {
         return false;
     }
-    if (shouldExpectHit == false)
+    if (expectation.ShouldExpectHit == false)
     {
         return true;
     }
-    if (segment.HitSourceId != expectedSourceId)
+    if (segment.HitSourceId != expectation.ExpectedSourceId)
     {
         return false;
     }
@@ -292,7 +309,7 @@ bool VerifySegmentAgainstPlane(const rr::ReferencePathSegment& segment,
     {
         return false;
     }
-    const float32 expectedDistance = (planeZ - segment.OriginWorld.Z) / segment.DirectionWorld.Z;
+    const float32 expectedDistance = (expectation.PlaneZ - segment.OriginWorld.Z) / segment.DirectionWorld.Z;
     if (expectedDistance < segment.MinDistanceWorld || expectedDistance > segment.MaxDistanceWorld)
     {
         return false;
@@ -300,9 +317,24 @@ bool VerifySegmentAgainstPlane(const rr::ReferencePathSegment& segment,
     return math::Abs(segment.HitDistanceWorld - expectedDistance) <= ANALYTIC_TOLERANCE;
 }
 
-bool AreBytesEqual(const rr::ReferencePixel& left, const rr::ReferencePixel& right) noexcept
+uint32 GetFloatBits(float32 value) noexcept
 {
-    return std::memcmp(&left, &right, sizeof(rr::ReferencePixel)) == 0;
+    uint32 bits = 0;
+    std::memcpy(&bits, &value, sizeof(uint32));
+    return bits;
+}
+
+bool AreVectorBitsEqual(math::Vector3 left, math::Vector3 right) noexcept
+{
+    return GetFloatBits(left.X) == GetFloatBits(right.X) && GetFloatBits(left.Y) == GetFloatBits(right.Y) &&
+           GetFloatBits(left.Z) == GetFloatBits(right.Z);
+}
+
+bool AreReferencePixelsBitEqual(const rr::ReferencePixel& left, const rr::ReferencePixel& right) noexcept
+{
+    return AreVectorBitsEqual(left.Radiance, right.Radiance) && AreVectorBitsEqual(left.Emission, right.Emission) &&
+           AreVectorBitsEqual(left.Direct, right.Direct) && AreVectorBitsEqual(left.Indirect, right.Indirect) &&
+           left.Samples == right.Samples;
 }
 
 struct CancelAfterCount final
@@ -330,10 +362,10 @@ TEST_CASE("RT1 path trace verifies clear and occluded shadow controls and catche
     rr::MaterialVersion receiverMaterial = session.CreateDiffuseMaterial({0.8F, 0.8F, 0.8F});
     rr::MaterialVersion blockerMaterial = session.CreateDiffuseMaterial({0.2F, 0.2F, 0.2F});
 
-    const rr::SceneItem clearItems[1]{MakeQuadItem(session.QuadMesh, receiverMaterial, SOURCE_RECEIVER, {0, 0, 0.5F})};
+    const rr::SceneItem clearItems[1]{MakeQuadItem(session.QuadMesh, receiverMaterial, {0, 0, 0.5F}, SOURCE_RECEIVER)};
     const rr::SceneItem occludedItems[2]{
-        MakeQuadItem(session.QuadMesh, receiverMaterial, SOURCE_RECEIVER, {0, 0, 0.5F}),
-        MakeQuadItem(session.QuadMesh, blockerMaterial, SOURCE_BLOCKER, {0, 0, 0.2F}, {0.5F, 0.5F, 1.0F})};
+        MakeQuadItem(session.QuadMesh, receiverMaterial, {0, 0, 0.5F}, SOURCE_RECEIVER),
+        MakeQuadItem(session.QuadMesh, blockerMaterial, {0, 0, 0.2F}, SOURCE_BLOCKER, {0.5F, 0.5F, 1.0F})};
 
     rr::Snapshot clearSnapshot{};
     rr::Snapshot occludedSnapshot{};
@@ -397,7 +429,7 @@ TEST_CASE("RT1 path trace verifies clear and occluded shadow controls and catche
     CHECK(clearResult.RetainedBytes == clearResult.RecordedSegments * sizeof(rr::ReferencePathSegment));
     CHECK(clearSegments[0].Kind == rr::ReferencePathSegmentKind::Primary);
     CHECK(clearSegments[0].Termination == rr::ReferencePathTermination::HitSurface);
-    CHECK(VerifySegmentAgainstPlane(clearSegments[0], 0.5F, SOURCE_RECEIVER, true) == true);
+    CHECK(VerifySegmentAgainstPlane(clearSegments[0], {0.5F, SOURCE_RECEIVER, true}) == true);
     CHECK(clearSegments[1].Kind == rr::ReferencePathSegmentKind::Shadow);
     CHECK(clearSegments[1].ParentSequence == 0);
     CHECK(clearSegments[1].ParentSourceId == SOURCE_RECEIVER);
@@ -409,22 +441,22 @@ TEST_CASE("RT1 path trace verifies clear and occluded shadow controls and catche
 
     // In occluded control, the orthographic primary ray hits the blocker at z = 0.2 directly.
     REQUIRE(occludedResult.RecordedSegments >= 1);
-    CHECK(VerifySegmentAgainstPlane(occludedSegments[0], 0.2F, SOURCE_BLOCKER, true) == true);
+    CHECK(VerifySegmentAgainstPlane(occludedSegments[0], {0.2F, SOURCE_BLOCKER, true}) == true);
 
     // Deliberately corrupted fixture check: wrong hit SourceId or wrong hit distance must fail verification.
     rr::ReferencePathSegment corrupted = clearSegments[0];
     corrupted.HitSourceId = SOURCE_BLOCKER;
-    CHECK(VerifySegmentAgainstPlane(corrupted, 0.5F, SOURCE_RECEIVER, true) == false);
+    CHECK(VerifySegmentAgainstPlane(corrupted, {0.5F, SOURCE_RECEIVER, true}) == false);
     corrupted = clearSegments[0];
     corrupted.HitDistanceWorld += 0.25F;
-    CHECK(VerifySegmentAgainstPlane(corrupted, 0.5F, SOURCE_RECEIVER, true) == false);
+    CHECK(VerifySegmentAgainstPlane(corrupted, {0.5F, SOURCE_RECEIVER, true}) == false);
 
     // Diagnostics never perturb ordinary capture raw pixels or counters.
     rr::ReferencePixel clearPixelAfter{};
     rr::ReferenceCaptureInfo clearInfoAfter{};
     REQUIRE(session.Renderer.CopyReferencePixels(clearCapture, &clearPixelAfter, 1) == rhi::RasterStatus::Ready);
     REQUIRE(session.Renderer.GetReferenceCaptureInfo(clearCapture, clearInfoAfter) == rhi::RasterStatus::Ready);
-    CHECK(AreBytesEqual(clearPixelBefore, clearPixelAfter) == true);
+    CHECK(AreReferencePixelsBitEqual(clearPixelBefore, clearPixelAfter) == true);
     CHECK(clearInfoBefore.CommittedSamples == clearInfoAfter.CommittedSamples);
     CHECK(clearInfoBefore.ClosestQueries == clearInfoAfter.ClosestQueries);
     CHECK(clearInfoBefore.VisibilityQueries == clearInfoAfter.VisibilityQueries);
@@ -445,7 +477,7 @@ TEST_CASE("RT1 path trace enforces identity guards, truncation caps and cancella
 {
     Rt1TraceSession session;
     rr::MaterialVersion receiverMaterial = session.CreateDiffuseMaterial({0.8F, 0.8F, 0.8F});
-    const rr::SceneItem items[1]{MakeQuadItem(session.QuadMesh, receiverMaterial, SOURCE_RECEIVER, {0, 0, 0.5F})};
+    const rr::SceneItem items[1]{MakeQuadItem(session.QuadMesh, receiverMaterial, {0, 0, 0.5F}, SOURCE_RECEIVER)};
     rr::Snapshot snapshot{};
     REQUIRE(session.Renderer.CreateSnapshot(items, 1, snapshot) == rhi::RasterStatus::Ready);
 
@@ -532,8 +564,8 @@ TEST_CASE("RT1 path trace records indirect glossy provenance, filtering, depth l
     rr::MaterialVersion mirrorMaterial = session.CreateConductorMirrorMaterial();
     rr::MaterialVersion diffuseMaterial = session.CreateDiffuseMaterial({0.8F, 0.8F, 0.8F});
     rr::MaterialVersion blockerMaterial = session.CreateDiffuseMaterial({0.2F, 0.2F, 0.2F});
-    rr::MaterialVersion emitterA = session.CreateDiffuseMaterial({0.0F, 0.0F, 0.0F}, {8.0F, 6.0F, 4.0F});
-    rr::MaterialVersion emitterB = session.CreateDiffuseMaterial({0.0F, 0.0F, 0.0F}, {2.0F, 8.0F, 6.0F});
+    rr::MaterialVersion emitterA = session.CreateEmissiveMaterial({8.0F, 6.0F, 4.0F});
+    rr::MaterialVersion emitterB = session.CreateEmissiveMaterial({2.0F, 8.0F, 6.0F});
 
     // Camera looks along +Z from (0, 0, -1). Reflector at z = 0.5 reflects back along -Z to receiver at z = -1.5
     // (Wait: put camera off to the side so the reflected ray hits the receiver without hitting the camera.)
@@ -541,16 +573,16 @@ TEST_CASE("RT1 path trace records indirect glossy provenance, filtering, depth l
     // sending ray to receiver at x = 0, y = 0, z = 0? No: place camera at (0, 0, 0), reflector at (0, 0, 1) facing -Z,
     // and two emitters + receiver behind camera at z = -1.5. Rays pass through z = 0 cleanly!
     const rr::SceneItem clearItems[4]{
-        MakeQuadItem(session.QuadMesh, mirrorMaterial, SOURCE_REFLECTOR, {0, 0, 0.5F}),
-        MakeQuadItem(session.QuadMesh, diffuseMaterial, SOURCE_RECEIVER, {0, 0, -1.5F}, {4.0F, 4.0F, 1.0F}),
-        MakeQuadItem(session.QuadMesh, emitterA, SOURCE_EMITTER_A, {-1.2F, 0, -0.4F}, {0.4F, 0.4F, 1.0F}),
-        MakeQuadItem(session.QuadMesh, emitterB, SOURCE_EMITTER_B, {1.2F, 0, -0.4F}, {0.4F, 0.4F, 1.0F})};
+        MakeQuadItem(session.QuadMesh, mirrorMaterial, {0, 0, 0.5F}, SOURCE_REFLECTOR),
+        MakeQuadItem(session.QuadMesh, diffuseMaterial, {0, 0, -1.5F}, SOURCE_RECEIVER, {4.0F, 4.0F, 1.0F}),
+        MakeQuadItem(session.QuadMesh, emitterA, {-1.2F, 0, -0.4F}, SOURCE_EMITTER_A, {0.4F, 0.4F, 1.0F}),
+        MakeQuadItem(session.QuadMesh, emitterB, {1.2F, 0, -0.4F}, SOURCE_EMITTER_B, {0.4F, 0.4F, 1.0F})};
     const rr::SceneItem occludedItems[5]{
         clearItems[0],
         clearItems[1],
         clearItems[2],
         clearItems[3],
-        MakeQuadItem(session.QuadMesh, blockerMaterial, SOURCE_BLOCKER, {0, 0, -0.9F}, {3.0F, 3.0F, 1.0F})};
+        MakeQuadItem(session.QuadMesh, blockerMaterial, {0, 0, -0.9F}, SOURCE_BLOCKER, {3.0F, 3.0F, 1.0F})};
 
     rr::Snapshot clearSnapshot{};
     rr::Snapshot occludedSnapshot{};
@@ -696,15 +728,15 @@ TEST_CASE("RT1 path trace covers penumbra opposite-visibility samples, indirect 
     rr::MaterialVersion diffuseMaterial = session.CreateDiffuseMaterial({0.8F, 0.8F, 0.8F});
     rr::MaterialVersion blockerMaterial = session.CreateDiffuseMaterial({0.1F, 0.1F, 0.1F});
     rr::MaterialVersion mirrorMaterial = session.CreateConductorMirrorMaterial();
-    rr::MaterialVersion emitterA = session.CreateDiffuseMaterial({0.0F, 0.0F, 0.0F}, {10.0F, 2.0F, 2.0F});
-    rr::MaterialVersion emitterB = session.CreateDiffuseMaterial({0.0F, 0.0F, 0.0F}, {2.0F, 2.0F, 10.0F});
+    rr::MaterialVersion emitterA = session.CreateEmissiveMaterial({10.0F, 2.0F, 2.0F});
+    rr::MaterialVersion emitterB = session.CreateEmissiveMaterial({2.0F, 2.0F, 10.0F});
 
     // 1. Penumbra fixture: wide area emitter at z = -0.5, half-blocker at z = 0.3 spanning x in [-1.1, -0.1].
     // Primary ray hits receiver at (0, 0, 0.8); shadow rays to x < 0 cross the blocker while rays to x > 0 are clear.
     const rr::SceneItem penumbraItems[3]{
-        MakeQuadItem(session.QuadMesh, diffuseMaterial, SOURCE_RECEIVER, {0, 0, 0.8F}, {2.0F, 2.0F, 1.0F}),
-        MakeQuadItem(session.QuadMesh, emitterA, SOURCE_EMITTER_A, {0, 0, -0.5F}, {2.0F, 0.5F, 1.0F}),
-        MakeQuadItem(session.QuadMesh, blockerMaterial, SOURCE_BLOCKER, {-0.6F, 0, 0.3F}, {0.5F, 1.0F, 1.0F})};
+        MakeQuadItem(session.QuadMesh, diffuseMaterial, {0, 0, 0.8F}, SOURCE_RECEIVER, {2.0F, 2.0F, 1.0F}),
+        MakeQuadItem(session.QuadMesh, emitterA, {0, 0, -0.5F}, SOURCE_EMITTER_A, {2.0F, 0.5F, 1.0F}),
+        MakeQuadItem(session.QuadMesh, blockerMaterial, {-0.6F, 0, 0.3F}, SOURCE_BLOCKER, {0.5F, 1.0F, 1.0F})};
     rr::Snapshot penumbraSnapshot{};
     REQUIRE(session.Renderer.CreateSnapshot(penumbraItems, 3, penumbraSnapshot) == rhi::RasterStatus::Ready);
 
@@ -770,12 +802,12 @@ TEST_CASE("RT1 path trace covers penumbra opposite-visibility samples, indirect 
     pointLight.Range = 10.0F;
 
     const rr::SceneItem indirectClearItems[2]{
-        MakeQuadItem(session.QuadMesh, mirrorMaterial, SOURCE_REFLECTOR, {0, 0, 0.5F}),
-        MakeQuadItem(session.QuadMesh, diffuseMaterial, SOURCE_RECEIVER, {0, 0, -1.5F}, {4.0F, 4.0F, 1.0F})};
+        MakeQuadItem(session.QuadMesh, mirrorMaterial, {0, 0, 0.5F}, SOURCE_REFLECTOR),
+        MakeQuadItem(session.QuadMesh, diffuseMaterial, {0, 0, -1.5F}, SOURCE_RECEIVER, {4.0F, 4.0F, 1.0F})};
     const rr::SceneItem indirectBlockedItems[3]{
         indirectClearItems[0],
         indirectClearItems[1],
-        MakeQuadItem(session.QuadMesh, blockerMaterial, SOURCE_BLOCKER, {1.0F, 0, -1.0F}, {0.5F, 0.5F, 1.0F})};
+        MakeQuadItem(session.QuadMesh, blockerMaterial, {1.0F, 0, -1.0F}, SOURCE_BLOCKER, {0.5F, 0.5F, 1.0F})};
 
     rr::Snapshot indirectClearSnapshot{};
     rr::Snapshot indirectBlockedSnapshot{};
@@ -843,9 +875,9 @@ TEST_CASE("RT1 path trace covers penumbra opposite-visibility samples, indirect 
 
     // 3. Two-emitter EG '12 filtering at the same pixel.
     const rr::SceneItem twoEmitterItems[3]{
-        MakeQuadItem(session.QuadMesh, diffuseMaterial, SOURCE_RECEIVER, {0, 0, 0.5F}, {2.0F, 2.0F, 1.0F}),
-        MakeQuadItem(session.QuadMesh, emitterA, SOURCE_EMITTER_A, {-0.8F, 0, -0.5F}, {0.4F, 0.4F, 1.0F}),
-        MakeQuadItem(session.QuadMesh, emitterB, SOURCE_EMITTER_B, {0.8F, 0, -0.5F}, {0.4F, 0.4F, 1.0F})};
+        MakeQuadItem(session.QuadMesh, diffuseMaterial, {0, 0, 0.5F}, SOURCE_RECEIVER, {2.0F, 2.0F, 1.0F}),
+        MakeQuadItem(session.QuadMesh, emitterA, {-0.8F, 0, -0.5F}, SOURCE_EMITTER_A, {0.4F, 0.4F, 1.0F}),
+        MakeQuadItem(session.QuadMesh, emitterB, {0.8F, 0, -0.5F}, SOURCE_EMITTER_B, {0.4F, 0.4F, 1.0F})};
     rr::Snapshot twoEmitterSnapshot{};
     REQUIRE(session.Renderer.CreateSnapshot(twoEmitterItems, 3, twoEmitterSnapshot) == rhi::RasterStatus::Ready);
 
