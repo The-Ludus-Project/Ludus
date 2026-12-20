@@ -88,11 +88,11 @@ def compare_tracers(cpu, gpu):
                 different_pixels=count, pixels=len(reference))
 
 
-def run_pair(editor, sdk, directory, mode, side):
+def run_pair(editor, sdk, project, directory, mode, side):
     directory.mkdir(parents=True, exist_ok=False)
     world = measure([editor, "[.capture-reliability]"], directory, "editor", QT_QPA_PLATFORM="offscreen",
                     LUDUS_CAPTURE_TRIAL_OUTPUT=str(directory), LUDUS_CAPTURE_TRIAL_MODE=mode,
-                    LUDUS_CAPTURE_TRIAL_SIDE=str(side))
+                    LUDUS_CAPTURE_TRIAL_SIDE=str(side), LUDUS_CAPTURE_TRIAL_PROJECT=str(project))
     installed = measure([sdk, directory, directory, str(side), str(SAMPLES), f"{mode}-trial",
                          str(DEPTH), str(SEED)], directory, "sdk")
     require((world["adapter"], world["backend"]) == (installed["adapter"], installed["backend"]),
@@ -137,12 +137,22 @@ def main():
                   editor_sha256=digest(editor), sdk_sha256=digest(sdk), os=platform.platform(),
                   revision=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
                   driver=subprocess.check_output(["sw_vers", "-buildVersion"], text=True).strip(), runs={})
+    # Importing again allocates new asset IDs and can reorder materials in the cooked bundle.
+    project = output / "project"
+    project.mkdir(exist_ok=False)
+    with (output / "setup.log").open("wb") as stream:
+        subprocess.run([editor, "[.capture-reliability-setup]"], cwd=output, stdout=stream,
+                       stderr=subprocess.STDOUT, timeout=180, check=True,
+                       env={**os.environ, "QT_QPA_PLATFORM": "offscreen", "LUDUS_CAPTURE_TRIAL_PROJECT": str(project)})
+    world = project / "adjoint-scattering.world.json"
+    report["world_sha256"] = digest(world)
     exports = set()
     for side in (256, 640):
         root = output / str(side)
         runs = report["runs"][side] = {}
         for mode in MODES:
-            runs[mode] = run_pair(editor, sdk, root / mode, mode, side)
+            runs[mode] = run_pair(editor, sdk, project, root / mode, mode, side)
+            require(digest(world) == report["world_sha256"], "Saved World changed during capture")
             exports.add(runs[mode]["scene_sha256"])
             require(len(exports) == 1, "World export changed between runs")
             print(side, mode, runs[mode]["editor"]["capture"]["records_sha256"], flush=True)

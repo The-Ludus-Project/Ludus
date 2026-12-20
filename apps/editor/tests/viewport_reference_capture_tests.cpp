@@ -1317,11 +1317,8 @@ BustParity MeasureBustParity(const Array<renderer::ReferencePixel>& cpu, const A
     return parity;
 }
 
-RenderScene LoadAdjointWorld(const QString& output, renderer::ViewDescription& outView)
+void CreateAdjointWorld(const QDir& root)
 {
-    QTemporaryDir project;
-    REQUIRE(project.isValid() == true);
-    const QDir root(QFileInfo(project.path()).canonicalFilePath());
     const QString worldPath = root.filePath(QStringLiteral("adjoint-scattering.world.json"));
     const QString sourceName = QStringLiteral("adjoint-scattering.pbrt");
     const QDir sources(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/tests/scenes/materials"));
@@ -1341,17 +1338,21 @@ RenderScene LoadAdjointWorld(const QString& output, renderer::ViewDescription& o
     const QByteArray worldBytes = empty.Encode();
     REQUIRE(worldFile.write(worldBytes) == worldBytes.size());
     REQUIRE(worldFile.commit() == true);
-    {
-        WorldWorkspace workspace;
-        workspace.SetProject(root.path(), 1);
-        REQUIRE(workspace.Open(worldPath) == true);
-        REQUIRE(workspace.ImportScene(importedPath) == true);
-        static_cast<void>(WaitForValidatedScene(workspace));
-        REQUIRE(workspace.Save() == true);
-        static_cast<void>(WaitForValidatedScene(workspace));
-        REQUIRE(workspace.Dirty() == false);
-        workspace.StopPreview();
-    }
+    WorldWorkspace workspace;
+    workspace.SetProject(root.path(), 1);
+    REQUIRE(workspace.Open(worldPath) == true);
+    REQUIRE(workspace.ImportScene(importedPath) == true);
+    static_cast<void>(WaitForValidatedScene(workspace));
+    REQUIRE(workspace.Save() == true);
+    static_cast<void>(WaitForValidatedScene(workspace));
+    REQUIRE(workspace.Dirty() == false);
+    workspace.StopPreview();
+}
+
+RenderScene LoadAdjointWorld(const QDir& root, const QString& output, renderer::ViewDescription& outView)
+{
+    QString error;
+    const QString worldPath = root.filePath(QStringLiteral("adjoint-scattering.world.json"));
     WorldWorkspace reopened;
     reopened.SetProject(root.path(), 2);
     REQUIRE(reopened.Open(worldPath) == true);
@@ -1411,7 +1412,11 @@ TEST_CASE("RT1 captures the saved adjoint-scattering World on CPU and Metal",
     QString error;
     const QString output = qEnvironmentVariable("LUDUS_ADJOINT_CAPTURE_OUTPUT");
     renderer::ViewDescription view;
-    const RenderScene scene = LoadAdjointWorld(output, view);
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    const QDir root(QFileInfo(project.path()).canonicalFilePath());
+    CreateAdjointWorld(root);
+    const RenderScene scene = LoadAdjointWorld(root, output, view);
     const QSize extent(EXTENT, EXTENT);
     ViewportReferenceSettings settings;
     settings.LongSide = EXTENT;
@@ -1456,6 +1461,18 @@ TEST_CASE("RT1 captures the saved adjoint-scattering World on CPU and Metal",
 #endif
 }
 
+TEST_CASE("Freeze a saved World for all RT1 capture trials", "[.capture-reliability-setup]")
+{
+    const QString project = qEnvironmentVariable("LUDUS_CAPTURE_TRIAL_PROJECT");
+    if (project.isEmpty() == true)
+    {
+        SKIP("Run tests/sdk_consumer/capture_reliability/verify.py to create the shared World.");
+    }
+    const QDir root(project);
+    REQUIRE(root.isEmpty() == true);
+    CreateAdjointWorld(root);
+}
+
 TEST_CASE("World RT1 exports survive cancellation and scene replacement", "[.capture-reliability][reference-compute]")
 {
     const QString output = qEnvironmentVariable("LUDUS_CAPTURE_TRIAL_OUTPUT");
@@ -1473,7 +1490,9 @@ TEST_CASE("World RT1 exports survive cancellation and scene replacement", "[.cap
     rhi::DeviceInfo adapter;
     REQUIRE(rhi::GetDeviceInfo(device.Device, adapter) == rhi::DeviceStatus::Ready);
     renderer::ViewDescription view;
-    const RenderScene scene = LoadAdjointWorld(output, view);
+    const QString project = qEnvironmentVariable("LUDUS_CAPTURE_TRIAL_PROJECT");
+    REQUIRE(project.isEmpty() == false);
+    const RenderScene scene = LoadAdjointWorld(QDir(project), output, view);
     const QSize extent(side, side);
     ViewportReferenceSettings settings;
     settings.LongSide = static_cast<uint32>(side);
