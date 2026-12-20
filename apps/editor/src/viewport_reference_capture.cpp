@@ -556,7 +556,8 @@ bool ViewportReferenceCapture::beginCapture() noexcept
 #endif
 }
 
-ViewportReferencePhase ViewportReferenceCapture::Service(uint64 budgetNanoseconds) noexcept
+ViewportReferencePhase ViewportReferenceCapture::Service(uint64 budgetNanoseconds,
+                                                         bool shouldYieldAfterAdvance) noexcept
 {
 #if defined(LUDUS_EDITOR_GPU_PREVIEW)
     QElapsedTimer timer;
@@ -611,6 +612,10 @@ ViewportReferencePhase ViewportReferenceCapture::Service(uint64 budgetNanosecond
             static_cast<void>(
                 fail(QStringLiteral("Reference tracing failed%1: %2.").arg(location, DescribeStatus(status))));
         }
+        if (shouldYieldAfterAdvance == true)
+        {
+            break;
+        }
     }
     if (mPhase == ViewportReferencePhase::Failed && mHasCapture == false)
     {
@@ -618,6 +623,7 @@ ViewportReferencePhase ViewportReferenceCapture::Service(uint64 budgetNanosecond
     }
 #else
     static_cast<void>(budgetNanoseconds);
+    static_cast<void>(shouldYieldAfterAdvance);
 #endif
     return mPhase;
 }

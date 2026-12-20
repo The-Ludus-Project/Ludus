@@ -367,6 +367,122 @@ radiance, `x / (1 + x)` compression, then sRGB encoding. It applies no denoising
 finite-sample noise is expected. Never compare that preview against a different
 renderer without matching transport, materials, exposure and display transform.
 
+## Replay a saved World after cancellation
+
+The [REF3 check](https://github.com/The-Ludus-Project/Ludus/issues/3840)
+compares two ways of reaching the same committed image. The Editor imports
+`tests/scenes/materials/adjoint-scattering.pbrt` once and saves the World.
+A second import would assign new asset IDs and could reorder the materials.
+Each run reopens that World, exports its cooked scene and captures the same
+scene and camera. The installed `reference_scene` consumer reads that export. Its `cpu-trial` and
+`gpu-compute-trial` modes preserve the World's source IDs, linear surface
+maps, tangents and sampler through the authored material recipes. The fixture
+uses emissive geometry and a black environment. These modes do not import
+arbitrary World lighting or reproduce interactive viewport presentation.
+
+Build the native Editor tests and [install the SDK](#prepare-the-sdk-and-tools).
+Copy the Development SDK with its bundled dependencies to a new prefix and
+set `LUDUS_SDK_PREFIX` to that copy. With the macOS host and shader variables
+above, run these commands from the repository root. Start with an empty sample
+build directory and use a fresh output directory for each attempt.
+
+```bash
+(
+  cd examples/reference-scene
+  cmake --preset macos-clang-development
+  cmake --build --preset macos-clang-development
+  ctest --preset macos-clang-development --output-on-failure
+)
+python3 -O -m unittest discover -s tests/sdk_consumer/capture_reliability
+python3 tests/sdk_consumer/capture_reliability/verify.py \
+  --editor-tests out/build/macos-clang-development/apps/editor/ludus_editor_tests \
+  --sdk-capture examples/reference-scene/out/build/macos-clang-development/reference_scene \
+  --output out/ref3
+```
+
+Each traversal runs in a separate process at 256² and 640² with the Quick
+inspection target of 16 samples per pixel, jittered primary rays, seed 871,
+depth four and roulette from depth three. The SDK releases a pending job,
+rejects its old handle after reuse, resets a one-pixel white-environment
+capture to the exported scene and extends one committed sample to 16.
+A 2048² replacement must exceed the sample's 128 MiB CPU budget and leave
+the completed capture readable. Before its CPU run the Editor requests GPU
+compute with no device, checks the suggested CPU recovery and verifies that
+no job started. This simulates unavailable compute on a capable host.
+The Editor saves LUHDR and PNG, stops another capture in progress and
+checks both files after a rejected export and a
+replacement World. Native queries cannot transport the replacement's absorbing
+medium. The test checks the suggested repair and runs the chosen CPU or GPU
+compute traversal.
+
+Trial failure exits at step 19. Use at least two samples. Reduce the extent
+if the two revisions together exceed the budget. For missing compute
+storage, select the CPU explicitly or use an adapter that admits compute.
+A CPU run cannot establish GPU coverage.
+
+Inspect `report.json` alongside the scene, process logs and LUHDR files.
+Every pixel must have the target count. Within a traversal, raw RGB and
+counts must match byte for byte across consumers. Revision 1 in the Editor
+corresponds to revision 2 after the SDK reset. Between CPU and GPU the
+maximum absolute channel difference is bounded by one draw of the heaviest
+adjoint branch (2.25 / 16) plus 0.002 for rounding. This checks the whole
+image and complements the [material tests](../architecture/renderer-systems.md#adjoint-scattering-conventions).
+The driver uses macOS `/usr/bin/time -l` for peak process RSS. Wall time
+includes startup, setup, cancellation, recovery, export and shutdown. Host
+service and advance maxima include polling. Both processes measure the named
+transport pass on the device clock. Cancellation times measure the release
+call, leaving submitted work with the RHI until completion.
+
+### Metal capture results
+
+On 2026-12-20 UTC, revision `a795ab473` ran on an eight-core Apple M5 GPU
+using Metal on macOS 26.6 (25G72), Clang 23.1.3 Development. The
+[measurement report](../assets/renderer/reference-capture-metal.json)
+records the executable and scene hashes, LUHDR headers, raw pixel record
+hashes and timings. All four exports of the World had the same cooked bytes.
+The captures used RT1 profile 8, single scattering and UniformArea sampling.
+The Editor allowed 5 GiB of CPU and 3 GiB of compute storage. The sample
+allowed 128 MiB each. RSS covers the whole process.
+
+Each row measures one process after the shared World import. The Editor
+yields after each GPU advance to collect timestamps. Its normal service loop
+can advance again within the same time budget. The host column shows the
+longest tracing service call in the Editor or advance call in the SDK.
+
+| Side | Consumer | Traversal | Wall s | Peak RSS MiB | Host ms | Dispatches | Max GPU ms | Cancel ms |
+| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 256 | Editor | CPU | 0.803 | 113.8 | 0.150 | 0 | — | 0.621 |
+| 256 | SDK | CPU | 0.502 | 39.4 | 0.093 | 0 | — | 0.013 |
+| 256 | Editor | Compute | 0.388 | 150.2 | 1.161 | 16 | 2.251 | 0.890 |
+| 256 | SDK | Compute | 0.205 | 65.5 | 0.234 | 16 | 2.246 | 0.012 |
+| 640 | Editor | CPU | 1.825 | 166.8 | 0.159 | 0 | — | 0.640 |
+| 640 | SDK | CPU | 1.519 | 69.5 | 0.219 | 0 | — | 0.005 |
+| 640 | Editor | Compute | 0.507 | 271.5 | 0.646 | 32 | 5.104 | 0.778 |
+| 640 | SDK | Compute | 0.270 | 158.6 | 0.233 | 32 | 2.944 | 0.012 |
+
+The Editor and SDK matched byte for byte on all raw means and counts within
+each traversal. Every pixel had 16 samples and there were no invalid
+contributions. CPU and compute matched exactly at 256². At 640² two of
+409,600 pixels differed. At (157, 318) green was 0.3125 on CPU and 0.25 on
+compute. At (142, 545) blue had the same difference. The maximum error
+of 0.0625 was below the 0.142625 limit.
+
+All 96 automatic transport dispatches met the
+[250 ms target](../architecture/renderer-systems.md#gpu-compute-reference)
+from [#3256](https://github.com/The-Ludus-Project/Ludus/issues/3256).
+Each GPU cancellation had one frame outstanding. CPU cancellation followed
+partial progress. No stale handle advanced or replaced an export. The SDK
+also rejected a fresh 1024² compute request at step 9, recommended reducing
+the extent and preserved the last LUHDR file. The absorbing-medium recovery
+passed on CPU and compute after native traversal refused it.
+
+These timings cover headless capture. [Interactive display stalls](https://github.com/The-Ludus-Project/Ludus/issues/3830)
+have a separate check. The [skin slab measurements](../architecture/renderer-systems.md#metal-finite-slab-validation)
+cover a separate fixture with its own [physical matrix](https://github.com/The-Ludus-Project/Ludus/issues/3150).
+Physical Vulkan, D3D12 and WebGPU replay and timestamps remain untested.
+The [GPU ledger](../development/gpu-coverage-ledger.md#ledger) tracks those
+pairs under [#3855](https://github.com/The-Ludus-Project/Ludus/issues/3855).
+
 ## Conversion profile and limitations
 
 The referenced PBRT scene has 19 room PLY meshes, four planar mesh lights, four
