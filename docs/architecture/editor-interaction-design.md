@@ -75,6 +75,7 @@ implementation boundaries and delivery order.
 | Open a graph for development or add a stage | Pipeline Development | Canvas, source and World together | Bindings, node Details, diagnostics and intermediates |
 | Assemble existing passes and subgraphs | Graph Composition | Large canvas and World | Quick Add, exposed settings, plan and resource inspector |
 | Investigate an unexpected image | Graphics Debugging | Passes, reference and selected output | Probe, channels, producer, consumers, source and capture |
+| Drive an input or reuse a computed result | Pipeline Development | Logic, Code and World | Variables, Events, history and dependency inspection |
 | Explain a frame cost | Performance Analysis | Recording, timings and corresponding plan | Qualified graph locations, shaders and capture tools |
 
 Use the suggestion on first explicit entry into Rendering. Remember the user's
@@ -127,6 +128,95 @@ Code as tabs beside the image, or above it in a narrow window. Preserve both
 visits. **Focus** temporarily enlarges any pane and restores the split, focus
 and scroll positions. Provide menu and keyboard access to every pane, including
 a floated one. Restore off-screen panes to the primary display on disconnect.
+
+### Author render logic in the editor
+
+**Proposed workflow.** Open **Rendering → Logic** beside Graph and Code.
+The live World stays in place. The Logic view shows the
+[project's variables and lifecycle](render-graph-authoring.md#user-defined-render-variables)
+for the selected target, configuration and view. It edits the same project
+documents as the canvas. It requires no second graph or runtime just to
+inspect a field.
+
+```text
+Slit World  /  Waves  /  PEC  /  Camera A          [Run once] [Apply]
+Variables                         Events                     Live view
+Name              Scope           When inputs change         Capture 17
+AperturePower     World           → Integrate opening        256 spp
+SensorPower       Capture         After accumulation         Previous
+Balance           Capture         → Sum → Compare → Watch
+[+ Variable]      [Used by]       [+ Event]                  [Results]
+
+AperturePower   Float64   W    Current · v8     [Pin] [Go to writer]
+Last run        Slit.Opening changed     0.05 m → 0.04 m
+Skipped         Camera moved             no dependency
+Inputs          Point light · Position, Intensity       [Pick field]
+                Slit · Opening, Length, Transform        [Show all]
+```
+
+The example shows a new World value while the image still identifies
+the previous capture. Keep the compact list to **Name**, **Scope**,
+**Value** and **State** when width permits. Reveal timing, transfer size,
+revisions and the dependency chain on request. On narrow displays use
+tabs for Variables, Events and Code. Preserve the selected object, view,
+scroll and keyboard focus. Use text labels alongside color for state.
+
+1. **Declare.** Choose **+ Variable**, right-click an input or drag a field
+   from World and select **Create variable**. Infer type and units where
+   possible. Ask for a name and scope. Preview the number of instances,
+   reset event and estimated storage in plain language, for example
+   “One value per camera. Cleared when the view closes.” Computed values
+   begin unset. Make typed defaults and bounds editable for inputs.
+2. **Choose a producer.** Drag a variable to an event to read it or
+   assign its writer. Choose **When inputs change** and pick the slit
+   opening, light and other solver inputs in World. Preview the exact
+   fields and inherited transforms. Broad choices such as **Any geometry**
+   show their wider cost. Drag an output to a graph input to supply it.
+   Offer only valid phases and show why an incompatible target is disabled.
+3. **Choose how to implement it.** Use catalog operations such as **Sum**,
+   **Compare**, **Watch** and **Log** without typing code. A custom
+   integral needs an implementation. Choose **New C++ callback** or
+   **New Luau callback** to open a typed stub next to the view. An author
+   starting in Code can insert a declaration and jump to its binding.
+   Keep generated accessors read-only with a link to the source owner.
+4. **Try the result.** Use **Run once** for a private frozen run. Inspect
+   one invocation's inputs, writer, consumers and source serial. **Why
+   did this run?** identifies the change and the last committed version.
+   Use **Pin** for a live watch and **Log** for one completion message.
+   **Replay last inputs** re-evaluates a compatible comparison without
+   dispatching GPU work. Label the record **Replay**. **Return to live**
+   restores the current view. **Save as baseline** records a named result
+   only on explicit action.
+5. **Repair in place.** If a view value feeds a shared frame value, show
+   “Two views write Gain. Pick one view or combine both.” Offer **Select
+   view** and **Reduce** at the wire and in Details. Show the affected
+   readers before a scope change. Preserve the accepted result and draft
+   on rejection. Share validation, confirmation, undo, redo and save across
+   the canvas, modal Details and keyboard actions with Properties hidden.
+
+**C++ iteration.** On a trusted desktop project, **Build & Apply** invokes
+the installed SDK and project build preset through the editor's cancellable
+build service. Show missing tools and offer **Setup** or **Repair** in
+place. Compile only affected project targets. Run preview callbacks in
+an isolated project worker with a versioned, bounded interface for typed
+snapshots and staged results. Never load the project binary into the Editor.
+Prepare the replacement before switching generations. Drop late replies,
+retain the previous accepted state on a crash or compile error, and open
+the offending source line with **Retry**. No terminal, Luau, editor rebuild
+or shader compilation is needed for a C++ body-only change. Display cold
+build, incremental build and first-result times separately. Unsupported
+hosts allow inspection and explain which build profile can run the code.
+
+**Acceptance journey.** Starting with the installed desktop SDK, drive
+exposure from a selected light and reuse it in two views. Then use a
+project callback for the opening integral, reduce the sensor output on
+completion, save an exhaustive reference and reopen it for a slice run.
+Change only a label, camera, light and slit in turn. Verify which operations
+ran, their output versions and the visible reason. Repeat with Properties
+hidden, keyboard navigation, controller navigation where supported and host
+IME. Include a failed build, a missing producer, a pending World switch,
+undo, save and reopen. Fail if a stale result appears current, a required
+step leaves the editor or a simple edit silently rebuilds unrelated shaders.
 
 ### Work across views
 
