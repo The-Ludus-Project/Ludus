@@ -39,6 +39,7 @@
 #include <ludus/foundation/math/vector.hpp>
 
 #include <ludus/graphics/rhi/device.h>
+#include <ludus/graphics/rhi/gpu_scope.h>
 #include <ludus/graphics/rhi/ray.h>
 #include <ludus/graphics/rhi/rhi.h>
 
@@ -50,9 +51,11 @@
 
 #include <QApplication>
 #include <QByteArray>
+#include <QByteArrayView>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
+#include <QDebug>
 #include <QDialog>
 #include <QDir>
 #include <QDoubleSpinBox>
@@ -123,11 +126,12 @@ struct DeviceFixture final
     rhi::DeviceHandle Device{};
     rhi::SurfaceHandle Surface{};
     bool IsAvailable = false;
-    DeviceFixture()
+    explicit DeviceFixture(bool shouldTimeGpu = false)
     {
         rhi::Shutdown();
         rhi::DeviceDescription description;
         description.Required.PortableRaster = true;
+        description.EnableGpuTiming = shouldTimeGpu;
         description.Preferred.RayQueries = true;
         rhi::StartupInfo failure;
         IsAvailable = rhi::CreateDevice({}, { .Width = 1, .Height = 1 }, description, Device, Surface, &failure) ==
@@ -1312,27 +1316,12 @@ BustParity MeasureBustParity(const Array<renderer::ReferencePixel>& cpu, const A
     parity.Largest /= brightest;
     return parity;
 }
-} // namespace
 
-TEST_CASE("RT1 captures the saved adjoint-scattering World on CPU and Metal",
-          "[editor][reference-capture][gpu][reference-compute][adjoint-world]")
+RenderScene LoadAdjointWorld(const QString& output, renderer::ViewDescription& outView)
 {
-#if defined(__APPLE__)
-    DeviceFixture device;
-    if (device.IsAvailable == false)
-    {
-        SKIP("No Metal adapter on this host");
-    }
-    rhi::DeviceInfo deviceInfo;
-    REQUIRE(rhi::GetDeviceInfo(device.Device, deviceInfo) == rhi::DeviceStatus::Ready);
-    REQUIRE(deviceInfo.Startup.SelectedBackend == rhi::Backend::Metal);
     QTemporaryDir project;
     REQUIRE(project.isValid() == true);
     const QDir root(QFileInfo(project.path()).canonicalFilePath());
-    constexpr int32 EXTENT = 96;
-    constexpr uint32 SAMPLES = 256;
-    constexpr uint32 DEPTH = 4;
-    constexpr uint64 SEED = 871;
     const QString worldPath = root.filePath(QStringLiteral("adjoint-scattering.world.json"));
     const QString sourceName = QStringLiteral("adjoint-scattering.pbrt");
     const QDir sources(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/tests/scenes/materials"));
@@ -1372,7 +1361,6 @@ TEST_CASE("RT1 captures the saved adjoint-scattering World on CPU and Metal",
     const ludus::resources::SceneDefinition& definition = *scene.Definition;
     constexpr math::Vector3 AUTHORED_EYE_WORLD{0, 0, -80};
     CHECK(definition.Eye == AUTHORED_EYE_WORLD);
-    const QString output = qEnvironmentVariable("LUDUS_ADJOINT_CAPTURE_OUTPUT");
     if (output.isEmpty() == false)
     {
         REQUIRE(QDir().mkpath(output) == true);
@@ -1397,10 +1385,33 @@ TEST_CASE("RT1 captures the saved adjoint-scattering World on CPU and Metal",
             math::MathStatus::Success);
     REQUIRE(math::TryPerspectiveReverseZ(definition.VerticalFov, 1, NEAR_WORLD, FAR_WORLD, viewToClip) ==
             math::MathStatus::Success);
+    outView.WorldToClip = viewToClip * worldToView;
+    outView.CameraPosition = definition.Eye;
+    outView.Depth = renderer::DepthConvention::ReverseZ;
+    return scene;
+}
+} // namespace
+
+TEST_CASE("RT1 captures the saved adjoint-scattering World on CPU and Metal",
+          "[editor][reference-capture][gpu][reference-compute][adjoint-world]")
+{
+#if defined(__APPLE__)
+    DeviceFixture device;
+    if (device.IsAvailable == false)
+    {
+        SKIP("No Metal adapter on this host");
+    }
+    rhi::DeviceInfo deviceInfo;
+    REQUIRE(rhi::GetDeviceInfo(device.Device, deviceInfo) == rhi::DeviceStatus::Ready);
+    REQUIRE(deviceInfo.Startup.SelectedBackend == rhi::Backend::Metal);
+    constexpr int32 EXTENT = 96;
+    constexpr uint32 SAMPLES = 256;
+    constexpr uint32 DEPTH = 4;
+    constexpr uint64 SEED = 871;
+    QString error;
+    const QString output = qEnvironmentVariable("LUDUS_ADJOINT_CAPTURE_OUTPUT");
     renderer::ViewDescription view;
-    view.WorldToClip = viewToClip * worldToView;
-    view.CameraPosition = definition.Eye;
-    view.Depth = renderer::DepthConvention::ReverseZ;
+    const RenderScene scene = LoadAdjointWorld(output, view);
     const QSize extent(EXTENT, EXTENT);
     ViewportReferenceSettings settings;
     settings.LongSide = EXTENT;
@@ -1443,6 +1454,165 @@ TEST_CASE("RT1 captures the saved adjoint-scattering World on CPU and Metal",
 #else
     SKIP("This saved World fixture qualifies native Metal Editor and SDK captures");
 #endif
+}
+
+TEST_CASE("World RT1 exports survive cancellation and scene replacement", "[.capture-reliability][reference-compute]")
+{
+    const QString output = qEnvironmentVariable("LUDUS_CAPTURE_TRIAL_OUTPUT");
+    const QString mode = qEnvironmentVariable("LUDUS_CAPTURE_TRIAL_MODE");
+    const int32 side = qEnvironmentVariableIntValue("LUDUS_CAPTURE_TRIAL_SIDE");
+    if (output.isEmpty() == true)
+    {
+        SKIP("Run tests/sdk_consumer/capture_reliability/verify.py to compare the World and installed SDK.");
+    }
+    REQUIRE((mode == QStringLiteral("cpu") || mode == QStringLiteral("gpu-compute")));
+    REQUIRE(side > 0);
+    const bool isCompute = mode == QStringLiteral("gpu-compute");
+    DeviceFixture device(isCompute);
+    REQUIRE(device.IsAvailable == true);
+    rhi::DeviceInfo adapter;
+    REQUIRE(rhi::GetDeviceInfo(device.Device, adapter) == rhi::DeviceStatus::Ready);
+    renderer::ViewDescription view;
+    const RenderScene scene = LoadAdjointWorld(output, view);
+    const QSize extent(side, side);
+    ViewportReferenceSettings settings;
+    settings.LongSide = static_cast<uint32>(side);
+    ReferenceCaptureWindow window(nullptr);
+    const QComboBox* presetOrNull = window.findChild<QComboBox*>(QStringLiteral("referenceSamplePreset"));
+    REQUIRE(presetOrNull != nullptr);
+    REQUIRE(presetOrNull->currentText() == QStringLiteral("Quick inspection"));
+    constexpr uint32 ADJOINT_DEPTH = 4;
+    constexpr uint64 ADJOINT_SEED = 871;
+    settings.Samples = presetOrNull->currentData().toUInt();
+    settings.MaxDepth = ADJOINT_DEPTH;
+    settings.Seed = ADJOINT_SEED;
+    settings.Traversal =
+        isCompute == true ? renderer::ReferenceTraversal::GpuCompute : renderer::ReferenceTraversal::CpuOracle;
+    ViewportReferenceCapture capture;
+    QString error;
+    if (isCompute == false)
+    {
+        // Exercise missing compute admission without relying on a second physical adapter.
+        ViewportReferenceSettings unavailable = settings;
+        unavailable.Traversal = renderer::ReferenceTraversal::GpuCompute;
+        REQUIRE(capture.Start({}, {}, scene, view, extent, unavailable, error) == false);
+        REQUIRE(error.contains(QStringLiteral("choose the CPU oracle")) == true);
+        REQUIRE(capture.GetPhase() == ViewportReferencePhase::Idle);
+    }
+    const auto start = [&]() {
+        const bool isStarted = capture.Start(device.Device, device.Surface, scene, view, extent, settings, error);
+        INFO(error.toStdString());
+        REQUIRE(isStarted == true);
+    };
+    start();
+    QElapsedTimer timer;
+    timer.start();
+    constexpr uint64 SERVICE_NANOSECONDS = 100000;
+    const int64 timeout = GetCaptureTimeoutMilliseconds(settings.Traversal);
+    int64 longestService = 0;
+    uint32 dispatches = 0;
+    float64 longestTransport = 0;
+    if (isCompute == true)
+    {
+        REQUIRE(rhi::ArmGpuPassTimings(device.Device) == rhi::RasterStatus::Ready);
+    }
+    while (capture.GetPhase() == ViewportReferencePhase::Preparing ||
+           capture.GetPhase() == ViewportReferencePhase::Tracing)
+    {
+        REQUIRE(timer.elapsed() < timeout);
+        const bool isTracing = capture.GetPhase() == ViewportReferencePhase::Tracing;
+        const int64 before = timer.nsecsElapsed();
+        capture.Service(SERVICE_NANOSECONDS);
+        if (isTracing == true)
+        {
+            longestService = math::Max(longestService, static_cast<int64>(timer.nsecsElapsed()) - before);
+        }
+        if (isCompute == true)
+        {
+            rhi::GpuPassTimings timings;
+            REQUIRE(rhi::GetGpuPassTimings(device.Device, timings) == rhi::RasterStatus::Ready);
+            if (timings.State == rhi::GpuTimingState::Available)
+            {
+                for (usize i = 0; i < timings.Count; ++i)
+                {
+                    const rhi::GpuPassTiming& pass = timings.Passes[i];
+                    if (QByteArrayView(pass.Scope.Name.GetData()) == "Reference compute transport")
+                    {
+                        REQUIRE(pass.Timing.State == rhi::GpuTimingState::Available);
+                        longestTransport = math::Max(longestTransport, pass.Timing.DurationNanoseconds);
+                        ++dispatches;
+                    }
+                }
+                REQUIRE(rhi::ArmGpuPassTimings(device.Device) == rhi::RasterStatus::Ready);
+            }
+        }
+        QThread::yieldCurrentThread();
+    }
+    INFO(capture.GetError().toStdString());
+    REQUIRE(capture.GetPhase() == ViewportReferencePhase::Complete);
+    renderer::ReferenceCaptureInfo info;
+    REQUIRE(capture.GetInfo(info) == true);
+    REQUIRE(info.Traversal == settings.Traversal);
+    REQUIRE(info.InvalidContributions == 0);
+    REQUIRE(info.CommittedSamples == uint64{settings.LongSide} * settings.LongSide * settings.Samples);
+    REQUIRE(info.GpuTransportDispatches == uint64{info.GpuBandCount} * settings.Samples);
+    qInfo().noquote() << QStringLiteral("REF3 bands=%1 dispatches=%2 transport_ns=%3")
+                             .arg(info.GpuBandCount)
+                             .arg(dispatches)
+                             .arg(static_cast<uint64>(longestTransport));
+    const QString path = QDir(output).filePath(QStringLiteral("editor.luhdr"));
+    REQUIRE(capture.Save(path, error) == true);
+    const QByteArray accepted = tests::ReadTestFile(path);
+    const QString pngPath = ViewportReferenceCapture::GetDisplayImagePath(path);
+    const QByteArray png = tests::ReadTestFile(pngPath);
+    REQUIRE(png.isEmpty() == false);
+
+    start();
+    timer.restart();
+    rhi::SurfaceInfo counters;
+    do
+    {
+        REQUIRE(timer.elapsed() < timeout);
+        capture.Service(SERVICE_NANOSECONDS);
+        REQUIRE((capture.GetPhase() == ViewportReferencePhase::Preparing ||
+                 capture.GetPhase() == ViewportReferencePhase::Tracing));
+        REQUIRE(rhi::GetSurfaceInfo(device.Device, device.Surface, counters) == rhi::DeviceStatus::Ready);
+        if (counters.SubmittedFrames == counters.RenderedFrames)
+        {
+            QThread::yieldCurrentThread();
+        }
+    } while (capture.GetInfo(info) == false ||
+             (isCompute == true
+                  ? info.GpuTransportDispatches == 0 || counters.SubmittedFrames == counters.RenderedFrames
+                  : info.CommittedSamples == 0));
+    REQUIRE(info.Complete == false);
+    timer.restart();
+    capture.Release();
+    const int64 cancel = timer.nsecsElapsed();
+    REQUIRE(capture.Service(SERVICE_NANOSECONDS) == ViewportReferencePhase::Idle);
+    REQUIRE(capture.GetInfo(info) == false);
+    REQUIRE(capture.Save(path, error) == false);
+
+    QString key;
+    const RenderScene medium = LoadMediumScene(MakeMediumWorld(key));
+    REQUIRE(StartMediumCapture(capture, device, medium, renderer::ReferenceTraversal::NativeQueries, error) == false);
+    REQUIRE(error.contains(QStringLiteral("CPU oracle or GPU compute")) == true);
+    REQUIRE(StartMediumCapture(capture, device, medium, settings.Traversal, error) == true);
+    const Array<renderer::ReferencePixel> pixels = FinishMediumCapture(capture, settings.Traversal);
+    REQUIRE(SumLuminance(pixels) > 0);
+    for (const renderer::ReferencePixel& pixel : pixels)
+    {
+        REQUIRE(pixel.Samples == TEST_SAMPLES);
+    }
+    capture.Release();
+    REQUIRE(tests::ReadTestFile(path) == accepted);
+    REQUIRE(tests::ReadTestFile(pngPath) == png);
+    qInfo().noquote() << QStringLiteral("REF3 service_ns=%1 cancel_ns=%2 outstanding_frames=%3 backend=%4 adapter=%5")
+                             .arg(longestService)
+                             .arg(cancel)
+                             .arg(counters.SubmittedFrames - counters.RenderedFrames)
+                             .arg(static_cast<uint32>(adapter.Startup.SelectedBackend))
+                             .arg(QString::fromUtf8(adapter.Adapter.Name.GetData()));
 }
 
 TEST_CASE("RT1 captures the cooked skin retessellation fixtures on CPU and Metal",

@@ -12,6 +12,7 @@
 
 #include <ludus/content/content.h>
 #include <ludus/content/scene_format/limits.h>
+#include <ludus/content/scene_format/luscn.h>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/graphics/renderer/renderer.hpp>
 #include <ludus/graphics/renderer/viewport.hpp>
@@ -19,7 +20,10 @@
 #include <ludus/graphics/rhi/measurement.h>
 #include <ludus/runtime/resources/scene.h>
 
+#include "capture_trial.h"
 #include "ray_query.h"
+#include "renderer_authored.h"
+#include "renderer_authored_shadow.h"
 #include "renderer_composite.h"
 #include "renderer_flat.h"
 #include "renderer_gpu_preview_image.h"
@@ -50,6 +54,11 @@ constexpr usize ACCEPTANCE_MAGIC_BYTES = 8;
 constexpr usize ACCEPTANCE_FIXED_VALUE_COUNT = 14;
 /// Exit step of a bundle with an absorbing medium in a mode without medium transport.
 constexpr int MEDIUM_UNSUPPORTED_STEP = 18;
+constexpr int TRIAL_FAILURE_STEP = 19;
+constexpr int DEVICE_CREATION_STEP = 4;
+constexpr int CAPTURE_CREATION_STEP = 9;
+constexpr int CAPTURE_COMPLETION_STEP = 10;
+constexpr int CAPTURE_PUBLICATION_STEP = 14;
 /// Longest wait for a progressive GPU preview or reference capture to converge.
 constexpr uint64 CAPTURE_TIMEOUT_SECONDS = 1800;
 /// `gpu-preview.bin` layout: width, height and samples, then the scene fingerprint.
@@ -134,7 +143,8 @@ bool Load(const uint8* bytes,
           rr::ReferenceCaptureDescription& capture,
           SceneEvidence& evidence,
           rr::Snapshot* identitySnapshot,
-          SceneMedium& outMedium) noexcept
+          SceneMedium& outMedium,
+          bool shouldMatchWorld) noexcept
 {
     ludus::resources::SceneDefinition scene;
     if (ludus::resources::SceneDefinition::Decode(bytes, count, scene) != ludus::resources::Status::Ok)
@@ -157,11 +167,11 @@ bool Load(const uint8* bytes,
     ludus::foundation::StaticArray<rhi::TextureHandle, ludus::content::scene_format::IMPORT_LIMITS.Textures> textures;
     for (usize i = 0; i < scene.Textures.GetSize(); ++i)
     {
-        const auto& source = scene.Textures[i];
+        const ludus::resources::SceneTexture& source = scene.Textures[i];
         rhi::TextureDescription description;
         description.Width = source.Width;
         description.Height = source.Height;
-        description.Format = rhi::RasterFormat::Rgba8Srgb;
+        description.Format = source.IsLinear == true ? rhi::RasterFormat::Rgba8Unorm : rhi::RasterFormat::Rgba8Srgb;
         description.RetainCpuContent = true;
         if (rhi::CreateTexture(device,
                                description,
@@ -179,7 +189,7 @@ bool Load(const uint8* bytes,
     };
     for (usize i = 0; i < scene.Materials.GetSize(); ++i)
     {
-        const auto& source = scene.Materials[i];
+        const ludus::resources::SceneMaterial& source = scene.Materials[i];
         if (isMediumInterface(static_cast<uint32>(i)) == true)
         {
             // A medium interface is not a surface: its objects become the capture's medium boundary.
@@ -206,18 +216,31 @@ bool Load(const uint8* bytes,
             description.Surface.Tint = {source.Reflectance.X, source.Reflectance.Y, source.Reflectance.Z, 1};
         }
         description.Emission = source.Emission;
-        if (source.Texture != ~uint32{0})
+        if (source.Texture != format::NO_TEXTURE)
         {
             description.Surface.Texture = textures[source.Texture];
+        }
+        else if (source.HasSourceMaterial == false)
+        {
+            description.Surface.Tint = {0, 0, 0, 1};
+        }
+        if (shouldMatchWorld == true || source.Texture != format::NO_TEXTURE)
+        {
             description.Surface.Sampler.Filter = rhi::RasterFilter::Linear;
             description.Surface.Sampler.U = description.Surface.Sampler.V =
-                source.Repeat ? rhi::RasterAddress::Repeat : rhi::RasterAddress::Clamp;
+                source.Repeat == true ? rhi::RasterAddress::Repeat : rhi::RasterAddress::Clamp;
         }
-        else
+        if (shouldMatchWorld == true)
         {
-            if (source.HasSourceMaterial == false)
+            description.AreAuthoredInputsEnabled = true;
+            if (source.SurfaceTexture != format::NO_TEXTURE)
             {
-                description.Surface.Tint = {0, 0, 0, 1};
+                description.SurfaceMap = textures[source.SurfaceTexture];
+                description.NormalScale = source.NormalScale;
+            }
+            if (source.EmissionTexture != format::NO_TEXTURE)
+            {
+                description.EmissionMap = textures[source.EmissionTexture];
             }
         }
         rr::LightSelection selection;
@@ -230,7 +253,7 @@ bool Load(const uint8* bytes,
     ludus::foundation::StaticArray<rr::Mesh, ludus::content::scene_format::IMPORT_LIMITS.Meshes> meshes;
     for (usize i = 0; i < scene.Meshes.GetSize(); ++i)
     {
-        const auto& source = scene.Meshes[i];
+        const ludus::resources::SceneMesh& source = scene.Meshes[i];
         evidence.Counts[4] += source.Positions.GetSize();
         evidence.Counts[5] += source.Indices.GetSize() / 3;
         rr::MeshDescription description{source.Positions.GetData(),
@@ -239,6 +262,10 @@ bool Load(const uint8* bytes,
                                         source.Indices.GetSize()};
         description.Normals = source.Normals.GetData();
         description.Texcoords = source.Texcoords.GetData();
+        if (shouldMatchWorld == true)
+        {
+            description.Tangents = source.Tangents.AsView();
+        }
         if (Wait(renderer, meshes[i], renderer.CreateMesh(description, meshes[i])) != Status::Ready)
         {
             return false;
@@ -247,7 +274,7 @@ bool Load(const uint8* bytes,
     Array<rr::SceneItem> items;
     for (usize i = 0; i < scene.Objects.GetSize(); ++i)
     {
-        const auto& source = scene.Objects[i];
+        const ludus::resources::SceneObject& source = scene.Objects[i];
         if (isMediumInterface(source.Material) == true)
         {
             if (AppendMediumBoundary(scene.Meshes[source.Mesh], source.Transform, outMedium.CornersWorld) == false)
@@ -264,7 +291,7 @@ bool Load(const uint8* bytes,
         item.Geometry = meshes[source.Mesh];
         item.Surface = materials[source.Material];
         item.Transform = source.Transform;
-        item.SourceId = i + 1;
+        item.SourceId = shouldMatchWorld == true ? source.SourceId : i + 1;
         evidence.Counts[6] += scene.Meshes[source.Mesh].Indices.GetSize() / 3;
     }
     if (outMedium.HasMedium == true)
@@ -661,9 +688,10 @@ int Run(int argc, char** argv) noexcept
     const bool isViewportMode = mode == "viewport";
     const bool isGpuMode = mode == "gpu";
     const bool isNativeMode = mode == "native";
-    const bool isGpuComputeMode = mode == "gpu-compute";
+    const bool isTrial = mode == "cpu-trial" || mode == "gpu-compute-trial";
+    const bool isGpuComputeMode = mode == "gpu-compute" || mode == "gpu-compute-trial";
     const bool isAcceptanceMode = isNativeMode == true || mode == "acceptance";
-    if (mode != "cpu" && isGpuComputeMode == false &&
+    if (mode != "cpu" && isGpuComputeMode == false && isTrial == false &&
         (hasSettings == true || (isAcceptanceMode == false && isGpuMode == false && isViewportMode == false)))
     {
         return 1;
@@ -688,12 +716,18 @@ int Run(int argc, char** argv) noexcept
     request.Storage.ResourcesPerKind = REFERENCE_RESOURCES_PER_KIND;
     request.Required.PortableRaster = true;
     request.Required.RayQueries = isNativeMode;
+    request.EnableGpuTiming = isTrial == true && isGpuComputeMode == true;
     request.Required.Compute = isGpuMode || isGpuComputeMode;
     rhi::DeviceHandle device;
     rhi::SurfaceHandle surface;
     if (rhi::CreateDevice({}, { .Width = 8, .Height = 8 }, request, device, surface) != rhi::DeviceStatus::Ready)
     {
-        return 4;
+        if (isGpuComputeMode == true)
+        {
+            LUDUS_LOG_ERROR(LOG_SCENE,
+                            "Could not open a compute device. Select an adapter with compute storage or choose cpu.");
+        }
+        return DEVICE_CREATION_STEP;
     }
     struct Shutdown final
     {
@@ -741,12 +775,16 @@ int Run(int argc, char** argv) noexcept
         return 6;
     }
     rr::MaterialProgram program;
-    if (Wait(renderer,
-             program,
-             renderer.PrewarmLitProgram(ludus::shaders::renderer_lit::Vertex(),
-                                        ludus::shaders::renderer_lit::Fragment(),
-                                        ludus::shaders::renderer_lit_shadow::Fragment(),
-                                        program)) != Status::Ready)
+    const Status prewarm = isTrial == true
+                               ? renderer.PrewarmLitProgram(ludus::shaders::renderer_authored::Vertex(),
+                                                            ludus::shaders::renderer_authored::Fragment(),
+                                                            ludus::shaders::renderer_authored_shadow::Fragment(),
+                                                            program)
+                               : renderer.PrewarmLitProgram(ludus::shaders::renderer_lit::Vertex(),
+                                                            ludus::shaders::renderer_lit::Fragment(),
+                                                            ludus::shaders::renderer_lit_shadow::Fragment(),
+                                                            program);
+    if (Wait(renderer, program, prewarm) != Status::Ready)
     {
         return 7;
     }
@@ -763,7 +801,8 @@ int Run(int argc, char** argv) noexcept
              description,
              evidence,
              isAcceptanceMode ? &identitySnapshot : nullptr,
-             medium) == false)
+             medium,
+             isTrial) == false)
     {
         return 8;
     }
@@ -775,7 +814,7 @@ int Run(int argc, char** argv) noexcept
     filesystem::WriteDirectory directory;
     if (directory.Open(argv[2]).Succeeded() == false)
     {
-        return 14;
+        return CAPTURE_PUBLICATION_STEP;
     }
     if (isAcceptanceMode &&
         RasterEvidence(renderer, device, surface, snapshot, description, evidence, directory) == false)
@@ -797,17 +836,43 @@ int Run(int argc, char** argv) noexcept
         return GpuEvidence(renderer, device, surface, snapshot, description, directory) ? 0 : 16;
     }
     rr::ReferenceCapture capture;
-    auto status = renderer.BeginReferenceCapture(snapshot, description, capture);
-    if (status != Status::Ready && status != Status::Pending)
+    if (isTrial == true)
     {
-        return 9;
+        if (ludus::trial::RunCaptureTrial(renderer,
+                                          device,
+                                          surface,
+                                          snapshot,
+                                          description,
+                                          options.Traversal,
+                                          capture) == false)
+        {
+            LUDUS_LOG_ERROR(
+                LOG_SCENE,
+                "Capture trial failed. Use at least two samples and a smaller extent, then check device support.");
+            return TRIAL_FAILURE_STEP;
+        }
+    }
+    else
+    {
+        const Status created = renderer.BeginReferenceCapture(snapshot, description, capture);
+        if (created == Status::CapacityExceeded)
+        {
+            LUDUS_LOG_ERROR(LOG_SCENE,
+                            "Capture at {} x {} exceeds the reference budget. Reduce the extent or simplify the scene.",
+                            description.Width,
+                            description.Height);
+        }
+        if (created != Status::Ready && created != Status::Pending)
+        {
+            return CAPTURE_CREATION_STEP;
+        }
     }
     if (renderer.Release(snapshot) != Status::Ready)
     {
-        return 9;
+        return CAPTURE_CREATION_STEP;
     }
-    const auto started = time::NowTicks();
-    status = Status::Pending;
+    const uint64 started = time::NowTicks();
+    Status status = isTrial == true ? Status::Ready : Status::Pending;
     while (status == Status::Pending &&
            time::NowTicks() - started < CAPTURE_TIMEOUT_SECONDS * time::NANOSECONDS_PER_SECOND)
     {
@@ -815,7 +880,7 @@ int Run(int argc, char** argv) noexcept
     }
     if (status != Status::Ready)
     {
-        return 10;
+        return CAPTURE_COMPLETION_STEP;
     }
     rr::ReferenceCaptureInfo info;
     if (renderer.GetReferenceCaptureInfo(capture, info) != Status::Ready || info.Complete == false ||
@@ -835,9 +900,10 @@ int Run(int argc, char** argv) noexcept
     {
         return 13;
     }
-    if (directory.Publish("capture.luhdr", {bytes.GetData(), written}).Outcome.Succeeded() == false)
+    if (renderer.Release(capture) != Status::Ready ||
+        directory.Publish("capture.luhdr", {bytes.GetData(), written}).Outcome.Succeeded() == false)
     {
-        return 14;
+        return CAPTURE_PUBLICATION_STEP;
     }
     return 0;
 }
@@ -855,7 +921,7 @@ int main(int argc, char** argv)
         LUDUS_LOG_ERROR(LOG_SCENE,
                         "Scene capture failed at step {}. Usage: reference_scene <cooked-directory> <output-directory> "
                         "<extent:1..1024> <samples:1..4096> [acceptance|native|gpu|viewport|"
-                        "(cpu|gpu-compute) [<depth:1..64> <uint64-seed>]]. See the "
+                        "(cpu|gpu-compute|cpu-trial|gpu-compute-trial) [<depth:1..64> <uint64-seed>]]. See the "
                         "reference-scene guide for "
                         "step meanings.",
                         result);

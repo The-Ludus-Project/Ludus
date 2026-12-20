@@ -55,6 +55,14 @@ def main():
         if (metadata["max_depth"], metadata["roulette_depth"], metadata["seed"]) != (4, 3, 871):
             raise ValueError("Default reference settings changed")
         command = [binary, str(root), str(root), "8", "2"]
+        subprocess.run([*command, "cpu-trial"], check=True, timeout=30)
+        trial = (root / "capture.luhdr").read_bytes()
+        resumed, continued = decoder.decode(trial)
+        if resumed["revision"] != 2 or resumed["traversal"] != "cpu_oracle" or continued != pixels:
+            raise ValueError("CPU target extension after reset must reproduce the uninterrupted capture")
+        rejected = subprocess.run([*command[:-1], "1", "cpu-trial"], timeout=30)
+        if rejected.returncode != 19 or (root / "capture.luhdr").read_bytes() != trial:
+            raise ValueError("An invalid trial must leave the previous export intact")
         seed = 2**64 - 1
         subprocess.run([*command, "cpu", "1", str(seed)], check=True, timeout=30)
         good = (root / "capture.luhdr").read_bytes()
