@@ -40,7 +40,7 @@ struct RenderGraphJobRequest final
 };
 
 /// The outermost authoring target. Imported scenes always use their host World.
-enum class GraphBindingTarget
+enum class GraphBindingTarget : foundation::uint8
 {
     World,
     Scene,
