@@ -103,6 +103,211 @@ runtime interpreter, a polymorphic object per shader instruction, or a public
 pass class per effect. Bound nodes, ports, nesting, expansion, resources, source
 sizes and build jobs before admitting a document.
 
+## World and scene graph bindings
+
+**Proposed in [#3880](https://github.com/The-Ludus-Project/Ludus/issues/3880).**
+An author wants the title screen to run the Menu graph, the gallery to start
+with Main and either World to use a shared illustration graph. A new World
+must never pick Menu just because its package sorts first.
+
+Today the [native viewport](editor-gui-systems.md#project-graph-owns-native-world-output)
+opens a [project graph](../development/render-graph-authoring.md#start-customizing-the-renderer).
+Discovery prefers `graphs/Main/main.lurender.json`, then the first named package,
+then the engine default. The [first-person player](playable-world-workflow.md)
+currently supports Engine Raster. The following file and controls are a proposal.
+
+### One project owns the assignments
+
+Store an optional, versioned `ludus.rendering.json` beside `ludus.project.json`.
+One project edit can move a graph from shared use to two specific Worlds. Keep
+the graph package reusable and the project descriptor, launch file, World and
+scene readers compatible. Source control carries the assignments across machines.
+A workspace layout, recent document or local camera bookmark cannot grant access.
+
+A target is a project-relative World (`.world.json`) or a project-local
+[scene source](scene-source-format.md) (`.luscene.json`) selected directly by
+a project rendering tool. The **outermost target** decides. Importing a scene
+into a World, instancing a mesh or streaming a cell never changes the World's
+graph. Two Worlds can therefore import the same scene and draw it differently.
+A direct scene binding does not make that source playable. Loose files outside
+a project and custom applications that supply their own renderer are out of scope.
+
+Proposed version 1 example. Each short name in `graphs` identifies one root
+within this project. Each default names a root and its exact configuration.
+
+```json
+{
+  "version": 1,
+  "graphs": {
+    "main": "graphs/Main/main.lurender.json",
+    "menu": "graphs/Menu/main.lurender.json",
+    "ink": "graphs/Illustration/main.lurender.json"
+  },
+  "shared": {
+    "allowed": ["main"],
+    "default": { "graph": "main", "configuration": "Default" }
+  },
+  "targets": [
+    {
+      "world": "assets/title.world.json",
+      "allowed": ["menu", "ink"],
+      "default": { "graph": "menu", "configuration": "Flat" }
+    },
+    {
+      "world": "assets/gallery.world.json",
+      "allowed": ["main", "ink"],
+      "default": { "graph": "main", "configuration": "Default" }
+    },
+    {
+      "scene": "assets/study.luscene.json",
+      "allowed": ["ink"],
+      "default": { "graph": "ink", "configuration": "Outline" }
+    }
+  ]
+}
+```
+
+| Open or render | Starts with | Other selectable roots |
+| --- | --- | --- |
+| Title World | Menu / Flat | Illustration |
+| Gallery World with Study imported | Main / Default | Illustration |
+| Study as the direct project target | Illustration / Outline | None |
+| A new World or unlisted scene | Main / Default | None |
+
+### Resolve a choice
+
+1. With **no file**, preserve today's discovery, editor state and launch behavior.
+   With a file, use only its declared roots. Unassigned graphs remain editable.
+   A malformed or unreadable file is an error. Never retry legacy discovery
+   after a validation failure.
+2. Resolve the requested target by kind and canonical project-relative path.
+   An exact row **replaces** the shared choices. An unlisted target inherits
+   `shared`. To make a graph exclusive, omit it from `shared` and include it
+   only in its intended rows. Directory order and the graph's file name confer
+   no priority.
+3. On entry use the effective default. An explicit request must select a member
+   of that same set. When switching roots without naming a configuration, use
+   the binding's default for its default root and the package's declared default
+   for another root. Admit only configurations the root exposes. Version 1
+   restricts entire roots. Selecting a default configuration leaves the root's
+   other legal configurations selectable.
+4. Check the selected configuration's existing target, capability and scene
+   contracts. Membership alone cannot guarantee a graph draws every World
+   feature. Retain [World feature reporting](../development/render-graph-authoring.md#world-features)
+   and existing configuration rules. Explain an unavailable choice and offer
+   eligible alternatives. Never silently choose a different root.
+
+Reserve `engine:raster` as a built-in choice with configuration `Default`.
+It needs no project source entry and must appear in the effective set to be
+a normal selection. Imported libraries, nested graphs and shader manifests
+remain dependencies. They cannot serve as alternate entry points. This controls
+project rendering choices, not access to source files.
+
+The project tools own the schema, bounds and resolution rules. Require exactly
+one target kind per row, unique targets, unique graph keys and roots, nonempty
+duplicate-free lists and a valid default in each list. Reject duplicate JSON
+keys, unknown fields or versions, absolute paths, dot segments, escaping links
+and ambiguous aliases including case collisions. Use portable `/` paths and
+the graph format's configuration IDs. Bound file size, counts and strings
+before allocation. Validate referenced files and configurations before use.
+Report the field, target, bad value and repair. Preserve the last valid revision
+on failure and block publication from the invalid draft. Native and installed
+tools must agree on a common set of valid and invalid fixtures.
+
+### Bind from either end
+
+1. From **World → Render Graphs** choose **Customize for this World**.
+   Start with a copy of the shared choices. Add an existing project root,
+   choose its starting configuration and select **Make Default**. The same
+   controls in **Project Settings → Rendering** accept a World or direct scene.
+2. From the root canvas context menu choose **Bind to World or Scene…**.
+   Show where the graph is already available, including through inheritance.
+   **Only selected targets** removes it from shared and all other lists.
+   Preview which targets lose access or need a replacement default. Require
+   replacements for empty lists or removed defaults before applying.
+3. Review the effective result, undo or redo the whole assignment, then save
+   Project Settings. **Use shared choices** removes a target row. Show newly
+   admitted choices as well as removals. Opening a graph for editing never
+   changes the saved binding.
+
+Both routes use one Project Settings edit with Properties hidden or visible.
+On first setup propose the current project roots as shared, with the current
+discovery default. Show how Play would change and offer Engine Raster.
+Only explicit save writes the file. New graph packages and copies start
+unassigned after setup. A duplicated World inherits shared choices unless
+the author explicitly copies its row.
+
+Use a stable project graph key across package moves. For supported moves,
+renames and removals, update affected references atomically or stop before
+changing files and offer **Rebind…**. Include configuration renames and
+external edits. A missing bound World must be repaired or explicitly removed,
+so an external move cannot silently turn it into an inherited World. Preserve
+dirty drafts on conflict. Confirm changes to authored data with the affected
+targets listed and Cancel selected. Keep the cause and repair where the action
+started, including modal Details. Clear the error after successful repair.
+
+### Present, play and package
+
+**Viewport.** Keep source editing independent of activation. List only eligible
+roots for the active target. A request from Build & Preview, Live Preview,
+workspace restore or capture goes through the same check. A temporary switch
+lasts only for the current target session. Revalidate it on a binding change
+and reset to the authored default on re-entry. **Force raster** remains a
+labelled editor diagnostic. It cannot change the binding or supply a disallowed
+graph to Play, capture or export.
+
+Prepare a candidate from the target identity and revision, camera, binding
+revision, root, configuration and graph generation. Publish the matching
+extraction and graph together at a frame boundary when Ready. While pending
+or failed, label the last complete image with its actual source and report the
+requested pair separately. Never feed the next World's data to the previous
+restricted graph. With no prior image, show preparation or repair status.
+Discard late completions, reset incompatible history even when Worlds share a
+root and retire GPU resources only after outstanding reads and submissions
+complete. Retry after repair without losing the camera or accepted draft.
+
+**Play.** Resolve the [Starting World](playable-world-workflow.md) for ordinary
+Play and the explicitly requested World for Play This World. Use saved bindings
+for both. A bound project takes its default from the effective row. The legacy
+`ludus.start.json` renderer field cannot override it. Until a player supports
+the selected graph, stop before launch and explain which profile is missing.
+Offer an explicit one-run Engine Raster choice only if allowed, or open the
+binding for repair. A running player checks every switch against the destination
+World, commits the pair together and keeps the old pair on failure.
+
+**Cook.** Freeze the policy revision, targets, choices, exact sources and build
+profile. A full export includes the reachable choices for its included targets.
+A single-output job such as [Play on Device](playable-world-workflow.md)
+checks the requested or presented pair and emits only that choice. Reject stale
+or unsupported inputs before replacing a good package. Preserve the existing
+graph compiler's imports, configuration and shader dependency closure.
+
+Write a deterministic versioned table of target IDs, admitted root and
+configuration IDs, defaults and artifact references. A single-choice package
+uses that choice as its local default. Share identical cooked artifacts by
+build identity without merging permissions. The Qt-free player validates table
+references and membership before activation, even when another World shipped
+the requested bytes. It needs no editor state, source paths or shader compiler.
+
+### Delivery and acceptance
+
+Use a redistributable project with the four cases above. Give each root a
+distinct observable output. Compare resolved identities and actual images
+after a clean reopen and after moving the installed build away from its sources.
+Test a denied request for Menu in Gallery even when both packages are present.
+
+| Work item | Evidence |
+| --- | --- |
+| [WB1 · Project resolver](https://github.com/The-Ludus-Project/Ludus/issues/3881) | Legacy projects, the selection matrix, invalid records and deterministic round trips in native and installed tools |
+| [WB2 · Editor authoring](https://github.com/The-Ludus-Project/Ludus/issues/3882) | Bind from both surfaces with Properties hidden, restrict a shared graph, undo, repair and reopen |
+| [WB3 · Preview](https://github.com/The-Ludus-Project/Ludus/issues/3883) | Rapid Title → Gallery → Title, delayed and failed builds, retry, live edits, navigation and resize |
+| [WB4 · Cooking](https://github.com/The-Ludus-Project/Ludus/issues/3884) | Clean and incremental packages agree, shared artifacts retain separate permissions, failed cooks preserve prior output |
+| [WB5 · Play and runtime](https://github.com/The-Ludus-Project/Ludus/issues/3885) | Hosted and relocated players agree on startup, transitions, rejection and recovery with an authored raster graph |
+
+WB2, WB3 and WB4 can proceed independently after WB1. WB5 consumes WB4's
+table. Record GPU evidence per backend and capability in the
+[coverage ledger](../development/gpu-coverage-ledger.md).
+
 ## Node and connection contracts
 
 ### Three GPU pipeline node types

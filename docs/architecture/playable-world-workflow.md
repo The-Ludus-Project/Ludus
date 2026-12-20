@@ -16,7 +16,12 @@ same project can then add interactions and, eventually, project-owned code.
 
 The project has one **Starting World**. A World owns the objects, spawn markers,
 lighting and attached behaviors. The project chooses the starting World, player
-controller, default spawn and renderer. Platform, package and developer
+controller, default spawn and renderer. The proposed
+[World and scene graph bindings](render-graph-authoring.md#world-and-scene-graph-bindings)
+let the project choose a different default graph and set of allowed graphs
+for each World. Play resolves the World it launches, independently of the
+graph open for editing. The current first-person player supports Engine Raster.
+Platform, package and developer
 launch options belong in their existing project or Release surfaces. An author
 can learn the common path from one button and still find the individual choices
 where they belong.
