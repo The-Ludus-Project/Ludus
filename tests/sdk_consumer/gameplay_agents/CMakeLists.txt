@@ -6,7 +6,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     set(CMAKE_CXX_STANDARD_REQUIRED ON)
     set(CMAKE_CXX_EXTENSIONS OFF)
     include(CTest)
-    find_package(Ludus REQUIRED CONFIG COMPONENTS FoundationFilesystem FoundationMemory GameplayWorld GameplayCamera ProceduralEnvironment)
+    find_package(Ludus REQUIRED CONFIG COMPONENTS FoundationFilesystem FoundationMemory GameplayWorld GameplayCamera ProceduralEnvironment PhysicsFluid)
 endif()
 
 include("../../../apps/world_demo/model.cmake")

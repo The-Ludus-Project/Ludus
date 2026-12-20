@@ -6125,8 +6125,15 @@ codec revision, result, codec tag, payload word count, front-face bit, the
 producing view and the scene generation and sample index; the slot, instance,
 primitive and distance; and the codec payload (barycentrics for triangles). Store
 records in a render-graph `Buffer`, one per slot, and decode them in a later pass
-with the slot and sample they were written for. Reading fails instead of returning
-a wrong surface:
+with the slot and sample they were written for.
+
+The triangle codec implies the primitive kind. Before packing the header,
+`EncodeSceneHitRecord` checks the full view and codec tags, the primitive kind,
+generation and owner, the distance and all four payload words. An unsupported
+view or an invalid surface produces a failure record with no primitive or
+payload. A reader in a matching, supported view reports `StoredRecord` for a
+stored failure. It also validates incoming bytes independently, including
+whether the view admits triangles.
 
 | Record or input | Failure reason |
 | --- | --- |
@@ -6151,16 +6158,20 @@ Limits of this release:
   ([#3707](https://github.com/The-Ludus-Project/Ludus/issues/3707)).
 - [Ray path capture](#capture-ray-paths-for-inspection) does not record v2 queries
   ([#3707](https://github.com/The-Ludus-Project/Ludus/issues/3707)).
-- GPU parity is proven on Metal; Vulkan, D3D12 and WebGPU runs are pending
-  ([#3706](https://github.com/The-Ludus-Project/Ludus/issues/3706), see the
-  [GPU coverage ledger](gpu-coverage-ledger.md)).
+- The [GPU coverage ledger](gpu-coverage-ledger.md) records Metal results for
+  the original 43 cases and Vulkan Bvh and Loop results for all 50 cases.
+  Vulkan Native, D3D12 and WebGPU remain open
+  ([#3706](https://github.com/The-Ludus-Project/Ludus/issues/3706)).
 - The v1 primary hit record (`primary_hit_record.slang`) keeps its 32-byte layout;
   v2 records do not replace it.
 
 The `scene_query_v2` fixture (`tests/sdk_consumer/rg2/scene_query_v2`) compares
 raw records with an independent float64 CPU full scan over masked holes,
 coincident instances, ties, intervals, misses, self-intersections, budgets and
-every record rejection, and cooks against the installed SDK in the SDK consumer.
+record rejections. The installed SDK test `ludus_sdk_scene_shader_contract`
+cooks this fixture and decodes the unchanged v1 `scene_ray` package. It compares
+the v1 interface identity and compute shader with the generated header without
+requiring hardware ray queries.
 
 ### Reuse engine shader functions
 
@@ -7909,6 +7920,104 @@ with the Editor's test environment and a physical adapter. The interactive
 fixture switches between the engine renderer and a customized project graph,
 changes the camera and viewport size, and retries a failed shader edit.
 See the [coverage ledger](gpu-coverage-ledger.md#ledger) for qualification.
+
+### Declare and check render script access
+
+RS1 checks metadata. It never opens the script source, evaluates Luau, loads a
+provider, submits GPU work or changes graph eligibility. Runtime callbacks,
+readback, uploads and Editor controls remain [planned work](../architecture/render-graph-authoring.md#project-render-scripts-and-debug-text).
+An absent `ludus.render-scripts.json` grants nothing. Ordinary `resolve` still
+works independently of this sidecar.
+
+For the Menu example above, suppose the selected `Flat` configuration has
+a retained ToneMap node called `map` in the root asset `Main`. Add this member
+to the configuration in `graphs/Menu/main.lurender.json`, alongside `nodes`
+and `edges`.
+
+```json
+"script_endpoints": {
+  "version": 1,
+  "ports": [
+    {"id": "gain", "kind": "Input", "producer": "Main/map", "port": "exposure",
+     "version": 0, "layout": "Float32", "access": "Write", "cadence": "BeforeRender"}
+  ]
+}
+```
+
+Check the closed root with `ludus render-graph validate graphs/Menu/main.lurender.json --configuration Flat`.
+Create a regular project file `scripts/meter.luau`. Put the following in
+`ludus.render-scripts.json` beside `ludus.rendering.json`.
+
+```json
+{
+  "version": 1,
+  "attachments": [
+    {
+      "id": "meter", "source": "scripts/meter.luau",
+      "targets": [{"world": "assets/title.world.json"}],
+      "graph": "menu", "root": "graphs/Menu/main.lurender.json", "configuration": "Flat",
+      "ports": [
+        {"id": "gain", "kind": "Input", "producer": "Main/map", "port": "exposure",
+         "version": 0, "layout": "Float32", "access": "Write", "cadence": "BeforeRender"}
+      ]
+    }
+  ]
+}
+```
+
+```bash
+ludus --json render-graph resolve-scripts --project . --world assets/title.world.json
+```
+
+Read `bindings.scripts.invocations` for the selected target, root and configuration.
+The command accepts the same switches as [resolve](#resolve-a-world-or-scene-graph).
+Native clients request `GraphBindingQuery::ScriptGrants` through `MakeGraphBindingRequest`.
+Each invocation includes its ID, source, cadence, bytes and checked ports.
+The graph semantic digest accompanies linked results. Invocations preserve
+attachment order within each cadence. An error returns no invocations.
+Inspect the reported field, correct the reference or rebind it and run again.
+
+- Use the outermost World even for a scene imported into it. A direct scene
+  needs its own `{"scene":"…luscene.json"}` target. List 1–256 distinct targets
+  or explicitly choose `"targets":"allEligible"` to include every target
+  eligible for this graph. Engine Raster has no ports. In legacy projects set
+  both `graph` and `root` to the discovered project-relative root path.
+- The root configuration alone exposes ports. Spell the full producer path
+  with asset ID, every caller ID and node ID, for example `Main/left/draw`.
+  Reusing a library in `Main/right` grants nothing there. Paths to allocations
+  use the same convention. Copy each requested port from the declaration.
+  Only a Buffer range may narrow. A changed path, layout, version, access or
+  cadence requires rebinding. Labels never select ports.
+- Use one cadence per attachment. Stage writes at `Activated`, `HostFrame` or
+  `BeforeRender` on version 0. Read a named writer's positive version with
+  `OnDemand`, `AfterAccumulation`, `EveryRender` or `{"every":4}` (2–65,535).
+  Reads cannot drive writes in the same invocation. RS1 has no feedback edges.
+  A second active writer to any part of the same input or buffer range fails,
+  including through another endpoint ID or cadence.
+
+Two more examples of individual ports follow. Use the real paths and
+versions from your graph. The first requests two records beginning at byte 8.
+The second reads an entire final texture.
+
+```json
+[
+  {"id": "history", "kind": "Buffer", "producer": "Main/shade", "port": "history",
+   "resource": "Main/history", "version": 3, "offset": 8, "count": 2,
+   "layout": {"stride": 8, "fields": [{"id": "power", "type": "Float32"}, {"id": "index", "type": "UInt32"}]},
+   "access": "Read", "cadence": {"every": 4}},
+  {"id": "image", "kind": "Export", "producer": "Main/map", "port": "color",
+   "resource": "Main/color", "version": 2, "layout": {"format": "RGBA8Unorm", "extent": [8, 4]},
+   "access": "Read", "cadence": "OnDemand"}
+]
+```
+
+| Version 1 boundary | Supported values and limits |
+| --- | --- |
+| Input | `ToneMap.exposure` is Float32 and `Accumulate.samples` is UInt32. The authored value remains the default. |
+| Buffer | Fixed persistent `Buffer` with explicit bytes. For writes use its allocation path as producer and `buffer` as port. Reads name the actual pass output. One packed layout per allocation, 1–32 ordered Float32, Int32 or UInt32 fields. Stride is four bytes per field. Offset is stride-aligned, count is positive and the whole range must fit. |
+| Export | Final offscreen export with fixed width and height, in RGBA8Unorm, RGBA16Float or Depth32Float. Export the result before requesting it. Presentation and transient images are unavailable. |
+| Metadata | 256 KiB sidecar, up to 64 attachments. Each declaration or request lists 1–64 ports. Use the binding path and identifier rules above, with distinct IDs even across case variants. Both schemas reject unknown fields, duplicate keys and unsupported versions. The existing graph file budget still applies. |
+| Transfers | Up to 64 MiB in total for the selected invocations, counting each requested range, scalar and image. This is an admission bound. No transfer is performed. |
 
 ### World viewport output selector
 

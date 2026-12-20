@@ -23,6 +23,7 @@
 #include <QTreeWidgetItem>
 #include <QTreeWidgetItemIterator>
 #include <QVBoxLayout>
+#include <QVariant>
 
 #include <algorithm>
 #include <utility>
@@ -37,6 +38,8 @@ constexpr foundation::int32 PATH_ROLE = Qt::UserRole + 1;
 constexpr foundation::int32 RELATIVE_PATH_ROLE = Qt::UserRole + 2;
 /// The short file-type name ("Slang", "manifest") that tells apart two rows that share a name and a folder.
 constexpr foundation::int32 FILE_TYPE_ROLE = Qt::UserRole + 3;
+/// Valid only while search temporarily expands a graph directory.
+constexpr foundation::int32 EXPANDED_BEFORE_SEARCH_ROLE = Qt::UserRole + 4;
 /// Side of the icon-only Add and Refresh buttons beside the search field, in pixels.
 constexpr int TOP_ROW_BUTTON_PIXELS = design::SPACING_EXTRA_LARGE;
 /// Side of the icons on those buttons, in pixels.
@@ -127,6 +130,29 @@ struct PendingFolder final
 {
     const QString folder = QFileInfo(relativePath).path();
     return folder == QLatin1StringView(".") ? QString() : folder;
+}
+
+/// File and directory rows share the same search, refresh and tooltip identity.
+void SetPathDetails(QTreeWidgetItem& inoutItem, const QString& relativePath, QLatin1StringView type)
+{
+    const QString displayPath = QDir::toNativeSeparators(relativePath);
+    inoutItem.setData(0, RELATIVE_PATH_ROLE, relativePath);
+    inoutItem.setData(0, FILE_TYPE_ROLE, QString(type));
+    inoutItem.setToolTip(0, displayPath);
+    inoutItem.setData(0, Qt::AccessibleDescriptionRole, displayPath);
+}
+
+/// Only graph directories have a relative path and no document path. Never treat a folder as a file.
+[[nodiscard]] bool IsGraphFolder(const QTreeWidgetItem& item)
+{
+    return item.data(0, KIND_ROLE).toInt() == static_cast<foundation::int32>(ProjectItemKind::Folder) &&
+           item.data(0, RELATIVE_PATH_ROLE).isValid() == true;
+}
+
+[[nodiscard]] bool IsNormallyExpanded(const QTreeWidgetItem& item)
+{
+    const QVariant beforeSearch = item.data(0, EXPANDED_BEFORE_SEARCH_ROLE);
+    return beforeSearch.isValid() == true ? beforeSearch.toBool() : item.isExpanded();
 }
 
 /// Order group's rows by their shown name, so rows that share a name sit together; rows with equal names keep
@@ -298,16 +324,21 @@ ProjectExplorer::addItem(QTreeWidgetItem* parentOrNull, const QString& text, Pro
 
 void ProjectExplorer::Refresh()
 {
-    QStringList selectedPaths;
+    QSet<QString> selectedPaths;
+    QSet<QString> expandedFolders;
     QStringList expandedCategories;
     const bool hasPreviousTree = mTree->topLevelItemCount() != 0;
     for (QTreeWidgetItemIterator iterator(mTree); *iterator != nullptr; ++iterator)
     {
         const QTreeWidgetItem* item = *iterator;
-        const QString path = item->data(0, PATH_ROLE).toString();
+        const QString path = item->data(0, RELATIVE_PATH_ROLE).toString();
         if (item->isSelected() == true && path.isEmpty() == false)
         {
-            selectedPaths.append(path);
+            selectedPaths.insert(path);
+        }
+        if (IsGraphFolder(*item) == true && IsNormallyExpanded(*item) == true)
+        {
+            expandedFolders.insert(path);
         }
         if (path.isEmpty() == true && item->isExpanded() == true)
         {
@@ -352,10 +383,14 @@ void ProjectExplorer::Refresh()
     for (QTreeWidgetItemIterator iterator(mTree); *iterator != nullptr; ++iterator)
     {
         QTreeWidgetItem* item = *iterator;
-        const QString path = item->data(0, PATH_ROLE).toString();
+        const QString path = item->data(0, RELATIVE_PATH_ROLE).toString();
         if (path.isEmpty() == true && hasPreviousTree == true)
         {
             item->setExpanded(expandedCategories.contains(item->text(0)));
+        }
+        if (IsGraphFolder(*item) == true)
+        {
+            item->setExpanded(expandedFolders.contains(path));
         }
         if (path.isEmpty() == false && selectedPaths.contains(path) == true)
         {
@@ -375,6 +410,7 @@ void ProjectExplorer::scan(const ScanFolders& folders)
     while (pending.isEmpty() == false && isTruncated == false)
     {
         const PendingFolder folder = pending.takeFirst();
+        QTreeWidgetItem* graphFolderOrNull = nullptr;
         const QFileInfoList entries =
             QDir(folder.Path)
                 .entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks,
@@ -429,13 +465,26 @@ void ProjectExplorer::scan(const ScanFolders& folders)
             ++files;
             // The group and the icon already say what kind of file it is, so every row shows only its name.
             const QString relativePath = root.relativeFilePath(entry.filePath());
+            if (kind == ProjectItemKind::RenderGraph && folder.Depth > 0)
+            {
+                // Each scan iteration owns one directory. Create its row only for the first admitted graph.
+                if (graphFolderOrNull == nullptr)
+                {
+                    const QString relativeFolder = GetRelativeFolder(relativePath);
+                    graphFolderOrNull =
+                        addItem(folders.RenderGraphs, QFileInfo(folder.Path).fileName(), ProjectItemKind::Folder, {});
+                    SetPathDetails(*graphFolderOrNull, relativeFolder, QLatin1StringView("folder"));
+                }
+                parentOrNull = graphFolderOrNull;
+            }
             const KnownSuffix known = GetKnownSuffix(name);
             QTreeWidgetItem* item =
                 addItem(parentOrNull, RemoveKnownSuffix(name, QString(known.Suffix)), kind, entry.filePath());
-            item->setData(0, RELATIVE_PATH_ROLE, relativePath);
-            item->setData(0, FILE_TYPE_ROLE, QString(known.TypeName));
-            item->setToolTip(0, QDir::toNativeSeparators(relativePath));
-            item->setData(0, Qt::AccessibleDescriptionRole, QDir::toNativeSeparators(relativePath));
+            SetPathDetails(*item, relativePath, known.TypeName);
+        }
+        if (graphFolderOrNull != nullptr)
+        {
+            SortRowsByName(*graphFolderOrNull);
         }
     }
     for (QTreeWidgetItem* group :
@@ -454,14 +503,38 @@ void ProjectExplorer::scan(const ScanFolders& folders)
 void ProjectExplorer::applyFilter()
 {
     const QString filter = mFilter->text().trimmed();
+    const bool isSearching = filter.isEmpty() == false;
     for (QTreeWidgetItemIterator iterator(mTree); *iterator != nullptr; ++iterator)
     {
         QTreeWidgetItem* item = *iterator;
-        const bool isFile = item->data(0, PATH_ROLE).toString().isEmpty() == false;
-        // The search matches the whole file name and folder, not only the shown name.
+        if (IsGraphFolder(*item) == true)
+        {
+            // Parents precede their files. A matching child reveals its directory below.
+            if (isSearching == true && item->data(0, EXPANDED_BEFORE_SEARCH_ROLE).isValid() == false)
+            {
+                item->setData(0, EXPANDED_BEFORE_SEARCH_ROLE, item->isExpanded());
+            }
+            if (isSearching == false)
+            {
+                item->setExpanded(IsNormallyExpanded(*item));
+                item->setData(0, EXPANDED_BEFORE_SEARCH_ROLE, QVariant());
+            }
+            item->setHidden(isSearching);
+            continue;
+        }
+        if (item->data(0, PATH_ROLE).toString().isEmpty() == true)
+        {
+            continue;
+        }
         const bool isMatch = item->text(0).contains(filter, Qt::CaseInsensitive) == true ||
                              item->data(0, RELATIVE_PATH_ROLE).toString().contains(filter, Qt::CaseInsensitive) == true;
-        item->setHidden(isFile == true && filter.isEmpty() == false && isMatch == false);
+        item->setHidden(isSearching == true && isMatch == false);
+        QTreeWidgetItem* parentOrNull = item->parent();
+        if (isSearching == true && isMatch == true && parentOrNull != nullptr && IsGraphFolder(*parentOrNull) == true)
+        {
+            parentOrNull->setHidden(false);
+            parentOrNull->setExpanded(true);
+        }
     }
 }
 
@@ -638,7 +711,19 @@ void ProjectExplorer::showContextMenu(const QPoint& position)
         }
         menu->addSeparator();
     }
-    populateAddMenu(menu, kind);
+    QString graphForFolderRemoval;
+    if (itemOrNull != nullptr && IsGraphFolder(*itemOrNull) == true)
+    {
+        // Use a direct child so the existing package command revalidates the graph and its owning folder.
+        if (mTree->selectedItems().size() == 1 && itemOrNull->childCount() > 0)
+        {
+            graphForFolderRemoval = itemOrNull->child(0)->data(0, PATH_ROLE).toString();
+        }
+    }
+    else
+    {
+        populateAddMenu(menu, kind);
+    }
     if (path.isEmpty() == false)
     {
         menu->addSeparator();
@@ -669,18 +754,23 @@ void ProjectExplorer::showContextMenu(const QPoint& position)
                 Q_EMIT RemoveRequested(kind, removalPaths);
             }
         });
-        if (kind == ProjectItemKind::RenderGraph && removalPaths.size() == 1 &&
-            ProjectFiles::GetRenderGraphFolder(root, path).isEmpty() == false)
+        if (kind == ProjectItemKind::RenderGraph && removalPaths.size() == 1)
         {
-            QAction* removeFolder = menu->addAction(QStringLiteral("Remove Render Graph Folder..."));
-            removeFolder->setObjectName(QStringLiteral("projectExplorerRemoveGraphFolder"));
-            connect(removeFolder, &QAction::triggered, this, [this, root, path]() {
-                if (root == mRoot)
-                {
-                    Q_EMIT RemoveRequested(ProjectItemKind::RenderGraph, {path}, true);
-                }
-            });
+            graphForFolderRemoval = path;
         }
+    }
+    if (graphForFolderRemoval.isEmpty() == false &&
+        ProjectFiles::GetRenderGraphFolder(mRoot, graphForFolderRemoval).isEmpty() == false)
+    {
+        QAction* removeFolder = menu->addAction(QStringLiteral("Remove Render Graph Folder..."));
+        removeFolder->setObjectName(QStringLiteral("projectExplorerRemoveGraphFolder"));
+        const QString root = mRoot;
+        connect(removeFolder, &QAction::triggered, this, [this, root, graphForFolderRemoval]() {
+            if (root == mRoot)
+            {
+                Q_EMIT RemoveRequested(ProjectItemKind::RenderGraph, {graphForFolderRemoval}, true);
+            }
+        });
     }
     menu->addSeparator();
     connect(menu->addAction(QStringLiteral("Refresh")), &QAction::triggered, this, &ProjectExplorer::Refresh);

@@ -5568,6 +5568,22 @@ must respect chart adjacency and mip-safe padding (or a clamped LOD policy).
 Glyph coverage uses transparent borders; unrelated sprites use their own edge
 extrusion. Diffusing unrelated glyphs or colors across atlas cells is invalid.
 
+Animated sprite frames can be trimmed to their visible texels when cooked. Each
+frame record then needs its trimmed offset in the source cell as well as its
+atlas rectangle, so decide this before the frame format is fixed. The draw
+sizes each quad to its frame's rectangle, which fills fewer transparent
+fragments and packs more frames per page. Fewer pages break fewer batches. With
+pixel snapping, the offset must be a whole number of source texels. Thanks to
+**Andrew Maximov** (Naughty Dog), *The Technical Art of Uncharted 4*, SIGGRAPH
+2016 Talks, slides 124 and 127, crediting effects artists **Raymond Popka**
+and **Lauren Simpson**. Their effects pipeline stored each flipbook frame's
+visible local bounds in a texture, which the vertex shader used to shrink the
+particle quad. Adding per-frame texture coordinates let them repack the flipbooks
+at half the size with little or no resolution loss. The talk reports no overdraw
+measurement. [#2920](https://github.com/The-Ludus-Project/Ludus/issues/2920)
+compares trimmed and untrimmed frames.
+[Talk page](https://advances.realtimerendering.com/other/2016/naughty_dog/index.html)
+
 ## Inspection, budgets and optimization gates
 
 Expose counters for extraction/culling/sorting/recording time, visible/culled/LOD
