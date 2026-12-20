@@ -218,8 +218,10 @@ struct RayInput final
     ludus::foundation::uint32 Mask = 255;
     /// Zero finds nearest accepted hit; one stops at any accepted hit for visibility.
     ludus::foundation::uint32 VisibilityOnly = 0;
-    /// Must be zero; retained for a stable vector-aligned shader ABI.
-    ludus::foundation::uint32 Reserved[2]{};
+    /// One plus the originating instance index. Zero disables source triangle exclusion.
+    ludus::foundation::uint32 ExcludedInstancePlusOne = 0;
+    /// Geometry-local primitive to reject on that instance only. Must be zero when disabled.
+    ludus::foundation::uint32 ExcludedPrimitive = 0;
 };
 /// Fixed 32-byte result ABI. Misses are zero; visibility hits promise only Hit.
 /// Closest hits provide local primitive/instance identities and barycentric weights

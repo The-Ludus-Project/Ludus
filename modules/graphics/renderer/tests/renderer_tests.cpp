@@ -3115,6 +3115,7 @@ TEST_CASE("RT1 reflects on the viewer's side of a back face as pbrt-v4 does", "[
         reference::ReferencePath path;
         path.Ray = reference::ReferenceRay({-.5F, -.5F, -1}, {0, 0, 1}, 2);
         rr::ReferenceCaptureInfo information;
+        information.Traversal = rr::ReferenceTraversal::NativeQueries;
         REQUIRE(reference::PrepareReferenceVertex(job, information, path, hit) == rhi::RasterStatus::Ready);
         CHECK(information.InvalidContributions == 0);
         // Light from the viewer's side reaches it; light on the far side never leaks through the surface.
@@ -3123,10 +3124,14 @@ TEST_CASE("RT1 reflects on the viewer's side of a back face as pbrt-v4 does", "[
         {
             CHECK(path.PendingDirects[0].X > 0);
             CHECK(path.Shadows[0].Direction[2] < 0);
+            CHECK(path.Shadows[0].ExcludedInstancePlusOne == 1);
+            CHECK(path.Shadows[0].ExcludedPrimitive == hit.Primitive);
         }
         // The continuation leaves on the viewer's side instead of the path ending at the back face.
         REQUIRE(path.HasNext == true);
         CHECK(path.Next.Direction[2] < 0);
+        CHECK(path.Next.ExcludedInstancePlusOne == 1);
+        CHECK(path.Next.ExcludedPrimitive == hit.Primitive);
     }
 }
 

@@ -486,21 +486,76 @@ Both lit and object-ID optimized raster images match their source-order images
 with zero byte error. Sixteen objects are camera-visible and one is culled;
 occluded objects need not appear in the object-ID image.
 
-The 32 × 32, eight-sample native comparison passes with maximum RGB-vector error
-0.000239291 and RMS 0.0000106928. The denser 64 × 64, 32-sample comparison is
-**not qualified**: four pixels exceed the unchanged tolerance, maximum error is
-0.184945 and RMS is 0.00348437. Diagnostic ray comparisons include near-coincident
-primitive choices and near-origin disagreements; their full root cause remains
-open. Neither that run nor all resolutions/seeds/native adapters are marked
-accepted by the smaller passing fixture. The failing command exits nonzero and
-retains its evidence without replacing `acceptance.json`.
+On Apple M5 Metal (macOS 26.6, driver 25G72) the repaired installed SDK
+passes **both** CPU/native comparisons. The [replay record](../assets/renderer/staircase2-replay-metal.json)
+retains the failed runs, binary and raw LUHDR hashes, all outlier coordinates,
+sample contributions and same-ray comparisons. The two cookers produced identical
+`scene.luscn` bytes. All captures committed exactly 8,192 or 131,072 samples per
+traversal, with zero invalid contributions. The controls use the same sampler 1,
+seed 871, depth 4, roulette depth 3 and mip 0. Compare traversals within a profile.
 
-Acceptance exposed a separate coordinate-zero self-intersection defect, corrected
-by the shared triangle-extent origin allowance described in the
-[reference rendering profile](../architecture/renderer-systems.md#reference-workflow-and-frozen-profile).
-The shifted-plane transport regression fails with the original calculation and
-passes with the correction under the existing radiance tolerance. It does not
-close the denser native qualification gap above.
+| Installed revision | Profile | Extent × samples per pixel | Pixels outside tolerance | Maximum RGB error | RMS RGB error |
+| --- | --- | --- | ---: | ---: | ---: |
+| Original `e6b9154a8` | 1 | 32 × 32 × 8 | 0 | 0.000239290 | 0.0000106928 |
+| Original `e6b9154a8` | 1 | 64 × 64 × 32 | 4 | 0.184945 | 0.00348437 |
+| Before `3eb46969a` | 8 | 32 × 32 × 8 | 0 | 0.000517078 | 0.0000170537 |
+| Before `3eb46969a` | 8 | 64 × 64 × 32 | 11 | 0.0521178 | 0.00119618 |
+| Repaired `27a00ceb5` | 8 | 32 × 32 × 8 | 0 | 0.0000881983 | 0.00000545215 |
+| Repaired `27a00ceb5` | 8 | 64 × 64 × 32 | 0 | 0.000270602 | 0.00000550298 |
+
+To reproduce, install each revision separately and build its matching sample
+with `-DLUDUS_SCENE_NATIVE_ACCEPTANCE=ON`. Set `SCENE` to the licensed staircase2
+source directory, `BINARY` to the installed SDK consumer, and `RUN` to a fresh
+output directory. For the original revision substitute
+`python3 tools/scene_cooker/cook.py "$SCENE" "$RUN/bundle"` for the cook step.
+Run from that revision's repository root.
+
+```bash
+mkdir -p "$RUN"
+ludus-cook cook "$SCENE" "$RUN/bundle"
+python3 examples/reference-scene/tests/acceptance.py --binary "$BINARY" \
+  --bundle "$RUN/bundle" --output "$RUN/control" --extent 32 --samples 8 --native
+python3 examples/reference-scene/tests/acceptance.py --binary "$BINARY" \
+  --bundle "$RUN/bundle" --output "$RUN/dense" --extent 64 --samples 32 --native
+```
+
+**What changed the image?** For each failing pixel a diagnostic build recorded
+each native result before shading, replayed the exact input through the CPU
+oracle and retained the independent CPU path. Both diagnostic images matched
+their respective uninstrumented LUHDR files byte for byte. Pixel and sample
+numbers below start at zero. Two causes account for all native outliers.
+
+- **Overlapping faces.** Original pixels 231, 540 and 604 and ten profile 8
+  pixels hit triangles on exactly the same coordinate plane. Their barycentrics
+  refer to different texture coordinates or normals. Even the oracle could
+  round interpolated distances differently. At profile 8 pixel 2075, sample 30,
+  both traversals chose primitive 26929 on the native ray. Earlier rounding
+  shifted the independent CPU ray, which chose 26380 at the same displayed
+  distance. In contrast, the different choices at pixel 732 sample 1 both
+  gave zero RGB. Sample 7 caused that pixel's failure.
+- **Self-intersection.** At original pixel 902 sample 15 the continuation
+  reported the source triangle 27167 again at 0.00000952 m. The CPU ray
+  reached instance 10 instead. At profile 8 pixel 433 sample 25 a shadow ray
+  left triangle 26540 towards increasing Z, already 0.00002098 m above its
+  constant-Z plane. The native blocker was that same face at 0.00003643 m.
+  The CPU shadow segment was clear.
+
+The [traversal rules](../architecture/renderer-systems.md#reference-workflow-and-frozen-profile)
+resolve exact plane ties and exclude the source triangle. The earlier
+coordinate-zero offset correction remains in effect. The measured result covers
+only this adapter and these two settings.
+
+**Separate GPU compute check.** For each size, run the installed binary with
+`"$BINARY" "$RUN/bundle" "$COMPUTE_DIR" 64 32 gpu-compute 4 871` (or `32 8`)
+in a fresh existing output directory. Compare raw totals with the CPU capture
+using the same bound. The control improved from one outlier to zero and the
+dense run from twelve to one. At (49, 56), pixel 3633, the CPU and GPU values
+each match their own pre-change bytes. Sample 8 hits the same five triangles
+but shows amplified barycentric differences on primitive 20413 at bounce 2.
+The dense compute comparison remains open in
+[#3862](https://github.com/The-Ludus-Project/Ludus/issues/3862).
+[Physical device coverage](../development/gpu-coverage-ledger.md#ledger)
+is tracked separately.
 
 ## Attribution
 
