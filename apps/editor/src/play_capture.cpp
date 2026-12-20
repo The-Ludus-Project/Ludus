@@ -78,29 +78,64 @@ bool IsPlayTraceReply(const QJsonObject& reply)
     return true;
 }
 
-foundation::int64 CountPlayInteractions(const QJsonObject& traceOrCapture)
+namespace
+{
+// Thanks to Ricardo Sisnett, "Bots at Work: Lessons on Deploying ML Bots in Your Game",
+// GDC 2023, slides 38–46, https://media.gdcvault.com/gdc2023/Slides/Bots_at_Work_Ricardo_Sisnett.pdf#page=45
+// for separating player actions from key polling. Check the action at the press edge before
+// substituting Script Debug's single unlocked door interaction.
+struct PlayInteractions
+{
+    foundation::int64 Count = 0;
+    foundation::int64 FirstUnsupportedPress = 0;
+};
+
+PlayInteractions InspectPlayInteractions(const QJsonObject& traceOrCapture)
 {
     foundation::int64 held = 0;
-    foundation::int64 count = 0;
+    PlayInteractions result;
     for (const QJsonValue value : traceOrCapture.value(QStringLiteral("events")).toArray())
     {
         const QJsonArray event = value.toArray();
         const QString kind = event.at(0).toString();
         if (kind == QStringLiteral("interact"))
         {
-            ++count;
+            ++result.Count;
         }
         else if (kind == QStringLiteral("edge"))
         {
             const foundation::int64 next = event.at(2).toInteger();
             if ((next & INTERACT_ACTION) != 0 && (held & INTERACT_ACTION) == 0)
             {
-                ++count;
+                ++result.Count;
+                if (next != INTERACT_ACTION && result.FirstUnsupportedPress == 0)
+                {
+                    result.FirstUnsupportedPress = result.Count;
+                }
             }
             held = next;
         }
     }
-    return count;
+    return result;
+}
+
+} // namespace
+
+foundation::int64 CountPlayInteractions(const QJsonObject& traceOrCapture)
+{
+    return InspectPlayInteractions(traceOrCapture).Count;
+}
+
+QString GetBookmarkReplayError(const QJsonObject& capture)
+{
+    const foundation::int64 press = InspectPlayInteractions(capture).FirstUnsupportedPress;
+    if (press == 0)
+    {
+        return {};
+    }
+    return QStringLiteral("Cannot replay press %1 with a lock or second door selected. Script Debug only "
+                          "supports the unlocked first door. Capture a new run using Space alone or Interact.")
+        .arg(press);
 }
 
 PlayRuleActivity SummarizePlayTrace(const QJsonObject& trace)

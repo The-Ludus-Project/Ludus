@@ -951,6 +951,23 @@ TEST_CASE("editor captures Play and returns to its debugger bookmark", "[.script
     CHECK(bookmark.Interaction == CAPTURED_INTERACTIONS);
     REQUIRE(bookmark.Line > 0);
 
+    // Replace the last press with a locked interaction. Refuse it before restarting the execution.
+    QJsonObject locked = saved;
+    QJsonArray events = saved.value(QStringLiteral("events")).toArray();
+    constexpr int LOCKED_PRESS = 5;
+    REQUIRE(events.size() >= 2);
+    REQUIRE(events.at(events.size() - 2).toArray().at(0).toString() == QStringLiteral("interact"));
+    events.replace(events.size() - 2, QJsonArray{QStringLiteral("edge"), CAPTURED_INTERACTIONS, LOCKED_PRESS});
+    locked.insert(QStringLiteral("events"), events);
+    REQUIRE(WritePlayCapture(GetPlayCapturePath(project.path()), locked, message));
+    replay->click();
+    CHECK(status->text().contains(QStringLiteral("Cannot replay press 3")));
+    CHECK(status->text().contains(QStringLiteral("Space alone")));
+    CHECK(controller.PlayState().ScriptBusy == false);
+    CHECK(getStatus().value(QStringLiteral("execution")).toString() == capturedExecution);
+    CHECK(getStatus().value(QStringLiteral("interactions")).toInt() == CAPTURED_INTERACTIONS);
+    REQUIRE(WritePlayCapture(GetPlayCapturePath(project.path()), saved, message));
+
     // Two replays reach the same stop; resuming each matches the uninterrupted run.
     QList<QJsonObject> stops;
     for (int attempt = 0; attempt < 2; ++attempt)

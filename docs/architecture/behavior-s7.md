@@ -351,6 +351,13 @@ them in an isolated provider, and `scripted_game_release_verify --trace
 <frames>` replays them through the packaged game. Both print the decisions in
 the trace's row form, so they compare directly with the capture.
 
+The debugger can only issue an unlocked press on door 1. Before restarting
+behavior or launching a headless host, bookmark replay reports the first fresh
+press that selected door 2 or held the lock. A modifier change while interact
+stays down has no effect on that press. The capture remains usable by both
+frame replay targets above. To revisit the rule in the debugger, capture a run
+with Space alone or **Interact**.
+
 The Linux qualification job captures three Script Debug presses of the
 repaired build through its headless GameHost, with a bookmark at the door rule
 before the third. The reviewer's statement is one command, on tick 3. The job

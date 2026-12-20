@@ -145,6 +145,30 @@ TEST_CASE("Play capture is marked incomplete until its missing inputs are suppli
           PlayCaptureState::Complete);
 }
 
+TEST_CASE("Bookmark replay refuses to substitute an unlocked first door", "[editor][play-capture]")
+{
+    QJsonObject trace = MakeTrace();
+    for (const ludus::foundation::int64 held : {5, 6, 7})
+    {
+        QJsonArray events = MakeTrace().value(QStringLiteral("events")).toArray();
+        events.replace(2, Event(QStringLiteral("edge"), {2, held}));
+        trace.insert(QStringLiteral("events"), events);
+        const QJsonObject capture = MakePlayCapture(trace, STATED, GetBookmark());
+        CHECK(CheckPlayCapture(capture, GetPackage(), GetProvider()).State == PlayCaptureState::Complete);
+        CHECK(GetBookmarkReplayError(capture).contains(QStringLiteral("press 2")) == true);
+    }
+
+    // Modifier changes while holding interact do not affect the original press or a debugger press.
+    trace.insert(QStringLiteral("events"),
+                 QJsonArray{Event(QStringLiteral("edge"), {1, 4}),
+                            Event(QStringLiteral("edge"), {2, 7}),
+                            Event(QStringLiteral("edge"), {3, 1}),
+                            Event(QStringLiteral("interact"), {3, 1}),
+                            Event(QStringLiteral("edge"), {4, 4})});
+    CHECK(CountPlayInteractions(trace) == THIRD_INTERACTION);
+    CHECK(GetBookmarkReplayError(trace).isEmpty() == true);
+}
+
 TEST_CASE("Play capture of another package or provider requires a fresh capture", "[editor][play-capture]")
 {
     const QJsonObject capture = MakePlayCapture(MakeTrace(), STATED, GetBookmark());

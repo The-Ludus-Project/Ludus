@@ -37,7 +37,7 @@ ZERO_ID = '0000000000000000'
 
 
 class CaptureError(ValueError):
-    """A capture that cannot serve as evidence; `kind` is 'incomplete' or 'mismatch'."""
+    """A capture that cannot serve as evidence; `kind` is 'incomplete', 'mismatch' or 'unsupported'."""
 
     def __init__(self, kind, reasons):
         super().__init__(kind + ': ' + '; '.join(reasons))
@@ -91,17 +91,21 @@ def check_capture(capture, package, provider=PROVIDER):
     return capture
 
 
-def count_interactions(capture):
-    """Fresh presses of the interact action, from the debugger or input edges."""
+def interaction_actions(capture):
+    """Yield the action mask at each fresh press, including debugger presses on the unlocked first door."""
     held = 0
-    count = 0
     for event in capture['events']:
         if event[0] == 'interact':
-            count += 1
+            yield INTERACT_ACTION
         elif event[0] == 'edge':
-            count += 1 if event[2] & INTERACT_ACTION and not held & INTERACT_ACTION else 0
+            if event[2] & INTERACT_ACTION and not held & INTERACT_ACTION:
+                yield event[2]
             held = event[2]
-    return count
+
+
+def count_interactions(capture):
+    """Fresh presses of the interact action, from the debugger or input edges."""
+    return sum(1 for _ in interaction_actions(capture))
 
 
 def frames(capture):
@@ -279,6 +283,14 @@ def replay_to_bookmark(build, game, work, capture):
 
     Returns both stops and the resumed decisions; the caller compares them with the uninterrupted capture.
     """
+    # Thanks to Ricardo Sisnett, "Bots at Work: Lessons on Deploying ML Bots in Your Game",
+    # GDC 2023, slides 38–46, https://media.gdcvault.com/gdc2023/Slides/Bots_at_Work_Ricardo_Sisnett.pdf#page=45
+    # for separating player actions from key polling. Only substitute equivalent debugger presses.
+    for press, actions in enumerate(interaction_actions(capture), start=1):
+        if actions != INTERACT_ACTION:
+            raise CaptureError('unsupported', [
+                f'Cannot replay press {press} with a lock or second door selected. '
+                'Capture a new run using Space alone or Interact, or replay the held-action frames.'])
     bookmark = capture['bookmark']
     host = DebugHost(build, game, work)
     try:

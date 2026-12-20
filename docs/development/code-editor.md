@@ -97,8 +97,12 @@ revision paired with the running build.
   last captured interaction. A capture without a stated expectation or
   bookmark, taken while stopped, or with more inputs than the game records is
   saved but marked incomplete, and the status names each missing input.
-  **Replay to Bookmark** restarts behavior, replays the presses before the
-  bookmark and stops at its line. **Continue** then compares the resumed
+  **Replay to Bookmark** supports the unlocked first door. If a press selected
+  the second door or held the lock, the Editor identifies that press and
+  leaves Play running. For a debugger replay, capture a new run with Space
+  alone or **Interact**. The saved inputs still work for frame replay.
+  For supported presses, replay restarts behavior and stops at the bookmarked
+  line. **Continue** then compares the resumed
   decisions with the capture. A capture of another package or provider is
   refused: capture Play again. **Summarize Rule Activity** counts the
   execution's fresh inputs, rule evaluations and admitted or rejected door
