@@ -7924,8 +7924,8 @@ See the [coverage ledger](gpu-coverage-ledger.md#ledger) for qualification.
 ### Declare and check render script access
 
 RS1 checks metadata. It never opens the script source, evaluates Luau, loads a
-provider, submits GPU work or changes graph eligibility. Runtime callbacks,
-readback, uploads and Editor controls remain [planned work](../architecture/render-graph-authoring.md#project-render-scripts-and-debug-text).
+provider, submits GPU work or changes graph eligibility. See [Run a scalar callback](#run-a-scalar-callback-in-a-source-build) for the opt-in host.
+Readback, uploads and Editor controls remain [planned work](../architecture/render-graph-authoring.md#project-render-scripts-and-debug-text).
 An absent `ludus.render-scripts.json` grants nothing. Ordinary `resolve` still
 works independently of this sidecar.
 
@@ -8018,6 +8018,108 @@ The second reads an entire final texture.
 | Export | Final offscreen export with fixed width and height, in RGBA8Unorm, RGBA16Float or Depth32Float. Export the result before requesting it. Presentation and transient images are unavailable. |
 | Metadata | 256 KiB sidecar, up to 64 attachments. Each declaration or request lists 1–64 ports. Use the binding path and identifier rules above, with distinct IDs even across case variants. Both schemas reject unknown fields, duplicate keys and unsupported versions. The existing graph file budget still applies. |
 | Transfers | Up to 64 MiB in total for the selected invocations, counting each requested range, scalar and image. This is an admission bound. No transfer is performed. |
+
+### Run a scalar callback in a source build
+
+The opt-in RS2 host runs on the presentation owner thread. Its headless
+test graph consumes the `gain` input above. The project editor and player
+do not yet run these callbacks. This stage covers scalar commands and
+CPU-supplied completion events. Device reads, uploads, the dependency
+scheduler and installed player packaging have
+[separate milestones](../architecture/render-graph-authoring.md#delivery-and-performance-checks).
+
+After normal checkout setup, prepare the paired compiler and analyzer.
+Use your native development preset in place of the Linux one below.
+The feature adds no dependencies to an ordinary build with scripting off.
+
+```bash
+./scripts/script-provider bootstrap
+cmake --preset linux-clang-development -DLUDUS_BUILD_RENDER_SCRIPTS=ON -DLUDUS_WARNINGS_AS_ERRORS=ON
+cmake --build --preset linux-clang-development --target ludus_render_script_tests
+ctest --preset linux-clang-development -V -R '^ludus_render_script_tests$'
+```
+
+For the Menu example, save this complete callback body in
+`scripts/meter.luau`. The cooker supplies the function signature.
+The first port is `gain`. Each view has its own counter.
+
+```lua
+--!strict
+api.WriteFloat32(1, 1 + event.State * 0.01)
+api.SetState(event.State + 1)
+```
+
+From the engine checkout, run
+`python3 scripts/python/render_script_cook.py --project /path/to/project --world assets/title.world.json`.
+The command resolves the same grants as `resolve-scripts`, checks strict
+types and emits JSON with base64 bytecode on each selected invocation.
+Use a trusted project and send only the paired cooker's output to the host.
+Never load downloaded bytecode. An empty selection needs no provider.
+A missing directive, source over 128 KiB, incompatible type or unsupported
+transfer fails the cook. Repair the named source or rebind the port before
+applying. A script-only edit repeats this cook without compiling shaders.
+
+#### Drive the host
+
+Link the source target `Ludus::RenderScripts` and include
+`<ludus/runtime/render_scripts/host.hpp>`. Use the
+`ludus::runtime::render_scripts` namespace. See
+`modules/runtime/render_scripts/tests/host_tests.cpp` for the presentation
+loop and native adapter. It supplies synthetic presentation deltas in
+[the presentation phase](../architecture/frame-update.md#presentation-and-rendering).
+A real host supplies elapsed seconds after gameplay ticks and before view
+preparation. Call only on that owner thread, outside encoding.
+
+1. Keep the resolved target, root, configuration, digest and ordered grants
+   together. For each invocation in order, build one `Program` with the
+   resolved `Trigger`, ordered `Ports` layouts and decoded `Bytecode`.
+   Alternatively register a trusted static `NativeOrNull` function with the
+   same grants. Never grant ports by display name. Use a separate portless
+   `Observe` subscription for lifecycle diagnostics.
+2. Call `Host::Apply` with nonzero session, target activation, graph instance
+   and increasing script generation IDs. Use a separate host and nonzero
+   capture ID for a private run. A new generation starts with zero state.
+   Apply prepares VMs and runs activation before retiring the old generation.
+   Keep the previous plan on failure. On success discard its outstanding
+   work and consume the new activation batch.
+3. Dispatch committed `InputsChanged` revisions, then one `HostFrame` per
+   presentation. Frame serials start at one. Supply zero simulation delta
+   on pause. Both deltas are clamped to 0–250 ms. A capture accepts one
+   frozen presentation and forces zero simulation delta.
+4. Dispatch `BeforeRender` only for scheduled views, with a nonzero view
+   ID and increasing logical render serial per view. Include the sample
+   index and optional epoch. On `Committed`, consume all commands in
+   attachment order and writes in declared port order. Resolve each
+   zero-based attachment and one-based port against the saved grants.
+   Repeated bands of the current execution return `Reused`. Use its
+   frozen inputs without replaying effects. Other statuses leave the
+   caller's batch unchanged.
+5. Dispatch `Submitted` on accepted enqueue. Include a new increasing
+   request ID if a CPU summary will follow. Send `AccumulationComplete`
+   for the final submitted sample of each increasing epoch before replacing
+   that execution. Deliver `ResultsReady` only after completion, using the
+   original owner, frame, view, render and request IDs. This can be later
+   than another presentation. It never advances time. Call `Retire` to
+   cancel a capture or end an activation. Stale deliveries cannot publish.
+
+The read-only Luau event mirrors the C++ numeric fields, with instance
+fields directly on `event` and `Phase` numbered from zero in declaration
+order. `Result` is absent until results are ready. Use `api.WriteFloat32`
+or `api.WriteUInt32` once per granted input, `api.Report` for a finite
+numeric diagnostic and `api.SetState` for a finite callback-local scalar.
+State is shared across host phases and separate per view for view events.
+Validation failure discards all commands and state changes for the event.
+A VM fault requires a fresh Apply. Native adapters must bound their own
+work and stage all effects through `Commands`. They have no plugin loader.
+
+Each generation supports 64 programs, eight view IDs and one outstanding
+CPU request per view. Finish the request before reserving another.
+The default per-program VM heap is 1 MiB, with a separate bytecode copy
+bounded by the same size. Initialization and each call allow 10,000 Luau
+interpreter steps by default, plus the runtime safepoint guard. The event
+budget is 64 commands including diagnostics. Reduce work, live data or
+message volume on rejection. The test reports cook and replacement
+latency separately and measures 1,000 disabled and enabled presentations.
 
 ### World viewport output selector
 
