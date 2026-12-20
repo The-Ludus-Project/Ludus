@@ -530,8 +530,15 @@ ReferenceCaptureWindow::ReferenceCaptureWindow(RenderPreview* preview,
     const int32 waveIndex = workflows->addTab(wave_power::CreateView(preview, workflows), QStringLiteral("Wave power"));
     workflows->setTabToolTip(waveIndex,
                              QStringLiteral("Measure signed wave flux on a closed surface around a PEC screen."));
-    const int32 reconstructionIndex = workflows->addTab(new ReconstructionComparisonView(preview, *this, workflows),
-                                                        QStringLiteral("Reconstruction comparison"));
+    // Its controls column and three image columns need more width than the floating window has; scroll them
+    // there rather than widening every tab of the window.
+    QScrollArea* reconstructionScroll = new QScrollArea(workflows);
+    reconstructionScroll->setObjectName(QStringLiteral("reconstructionComparisonScroll"));
+    reconstructionScroll->setWidgetResizable(true);
+    reconstructionScroll->setFrameShape(QFrame::NoFrame);
+    reconstructionScroll->setWidget(new ReconstructionComparisonView(preview, *this, reconstructionScroll));
+    const int32 reconstructionIndex =
+        workflows->addTab(reconstructionScroll, QStringLiteral("Reconstruction comparison"));
     workflows->setTabToolTip(
         reconstructionIndex,
         QStringLiteral("Freeze one raw linear buffer and replay it through two reconstruction routes."));
