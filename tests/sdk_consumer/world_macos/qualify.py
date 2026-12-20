@@ -73,7 +73,8 @@ def exercise(package, control, build_id, evidence):
         environment.update(HOME=str(root), CFFIXED_USER_HOME=str(root))
         require(not plain.with_name("ludus_crash_handler").exists(), "Unexpected control handler")
         for command in (["otool", "-L"], ["nm"]):
-            symbols = subprocess.check_output([*command, plain]).lower()
+            # otool echoes its input path. A checkout named after Sentry must not count as a linked library.
+            symbols = subprocess.check_output([*command, plain.name], cwd=plain.parent).lower()
             require(b"crashpad" not in symbols and b"sentry" not in symbols, "Control links a reporter")
         for mode in (["--headless"], ["--frames", "3"]):
             subprocess.run([plain, *mode], cwd=root, env=environment, check=True, timeout=60)
@@ -123,6 +124,11 @@ def exercise(package, control, build_id, evidence):
         event, size = unpack(event_bytes)
         require(size == len(event_bytes) and event["release"] == f"ludus-world-demo@{build_id}",
                 "Wrong player release")
+        # A normal relaunch must submit the classification frozen at capture, including the fallback annotation.
+        for payload in (event, json.loads(parts["sentry"])):
+            require(payload["environment"] == "qualification" and payload["tags"]["crash_kind"] == "qualification"
+                    and payload["fingerprint"] == ["{{ default }}", "ludus-qualification"],
+                    "Controlled World crash lost its qualification metadata")
         build = manifest["build"]
         require(build["state"] == "available" and build["component"] == event["tags"]["component"] == "world-demo"
                 and build["revision"] == event["tags"]["revision"] and event["tags"]["sdk_revision"],

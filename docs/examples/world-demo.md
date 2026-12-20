@@ -153,7 +153,9 @@ configure-time revision, dirty flag, SDK revision and build flavor.
 
 **Keep qualification builds private.** Only these builds accept
 `--qualify-world-crash` and require an absolute `LUDUS_WORLD_TEST_PROFILE` for
-capture. The local test relocates both apps, runs Metal, crashes a child player
+capture. Only the controlled crash launch gets the
+[qualification tag and grouping](../development/diagnostics.md#separate-qualification-crashes-in-sentry).
+The local test relocates both apps, runs Metal, crashes a child player
 once, verifies local retention, then submits that same dump and bounded
 diagnostics to a temporary loopback receiver. It rejects a configured remote
 destination. Keep the new evidence directory restricted and follow the

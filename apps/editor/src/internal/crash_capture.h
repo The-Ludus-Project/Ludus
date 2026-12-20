@@ -5,6 +5,13 @@
 
 namespace ludus::editor
 {
+/// Scope the classification to the process capturing the dump, independently of upload consent.
+enum class CrashPurpose : foundation::uint8
+{
+    Normal,
+    Qualification,
+};
+
 /// Private native adapter. All strings are borrowed for the call; initialization copies them.
 /// Call once on the main thread before QApplication. It captures locally even without an endpoint.
 /// Failure leaves the editor usable. It installs OS crash capture, not C++ exception handling.
@@ -16,7 +23,8 @@ bool StartCrashCapture(const char* handlerPath,
                        const char* uploadUrl,
                        const char* eventJson,
                        foundation::BorrowedView<const foundation::uint8> locator,
-                       bool canUpload) noexcept;
+                       bool canUpload,
+                       CrashPurpose purpose) noexcept;
 /// Change the database's upload permission from healthy main-thread code. An in-flight request may finish.
 bool SetCrashUploadsEnabled(const char* databasePath, bool canUpload) noexcept;
 /// Read counts without exposing upstream containers. Outputs are preserved on failure.

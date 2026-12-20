@@ -34,6 +34,7 @@
 #include <QUrl>
 #include <QUrlQuery>
 #include <QVBoxLayout>
+#include <QtEnvironmentVariables>
 
 namespace ludus::editor
 {
@@ -165,6 +166,14 @@ void InitializeEditorCrashReporting() noexcept
 
 void InitializeEditorCrashReporting(const QSettings& settings) noexcept
 {
+    // The tester may send a signal while the first-run dialog is open. Mark only this launch,
+    // before installing Crashpad, and keep any Editor restart or child process unmarked.
+    constexpr const char* QUALIFICATION_VARIABLE = "LUDUS_EDITOR_CRASH_QUALIFICATION";
+    const bool isQualification = qgetenv(QUALIFICATION_VARIABLE) == "1";
+    if (isQualification == true)
+    {
+        qunsetenv(QUALIFICATION_VARIABLE);
+    }
     activeDsn = ReadDsn(settings);
     const QString endpoint = MakeSentryMinidumpUrl(activeDsn);
     const bool canUpload = endpoint.isEmpty() == false && HasEditorCrashUploadConsent(settings, activeDsn) == true;
@@ -213,7 +222,8 @@ void InitializeEditorCrashReporting(const QSettings& settings) noexcept
                           endpoint.toUtf8().constData(),
                           eventJson.constData(),
                           locator,
-                          canUpload) == false)
+                          canUpload,
+                          isQualification == true ? CrashPurpose::Qualification : CrashPurpose::Normal) == false)
     {
         captureProblem = QStringLiteral("The external crash handler could not start. The editor can still be used.");
     }

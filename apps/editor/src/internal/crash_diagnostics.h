@@ -51,6 +51,10 @@ inline constexpr usize MAX_OPERATION_BYTES = 32u;
 inline constexpr usize MAX_OTHER_ATTEMPTS = 8u;
 /// Maximum bytes of a formatted operation breadcrumb.
 inline constexpr usize MAX_OPERATION_RECORD_BYTES = 96u;
+/// Fixed Sentry grouping inputs for explicitly marked crash tests, shared by both event encodings.
+inline constexpr const char* QUALIFICATION_ENVIRONMENT = "qualification";
+inline constexpr const char* QUALIFICATION_FINGERPRINT = "ludus-qualification";
+inline constexpr const char* DEFAULT_FINGERPRINT = "{{ default }}";
 /// Maximum bytes of the reporting process's `sentry` annotation that are parsed.
 inline constexpr usize MAX_EVENT_ANNOTATION_BYTES = 4096u;
 /// Maximum annotation tags carried into the Sentry event.

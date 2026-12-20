@@ -269,6 +269,35 @@ class CrashCaptureTests(unittest.TestCase):
         result = self.run_probe("consent")
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
 
+    def test_only_explicit_qualification_launches_get_separate_grouping(self):
+        for marker in ("1", "0", None):
+            with self.subTest(marker=marker):
+                home = self.root / f"launch-{marker}"
+                home.mkdir()
+                environment = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), QT_QPA_PLATFORM="offscreen")
+                key = "LUDUS_EDITOR_CRASH_QUALIFICATION"
+                if marker is None:
+                    environment.pop(key, None)
+                else:
+                    environment[key] = marker
+                child = subprocess.run([str(PROBE), "production", str(home / "settings.ini")],
+                                       env=environment, capture_output=True, timeout=20)
+                self.assertEqual(child.returncode, -signal.SIGABRT, child.stderr.decode())
+                self.wait_for(lambda: any(home.rglob("*.dmp")))
+                data = next(home.rglob(f"diagnostics/{EVENT_PART}")).read_bytes()
+                event, size = unpack(data)
+                self.assertEqual(size, len(data))
+                self.assertEqual(event["tags"]["component"], "editor")
+                if marker == "1":
+                    self.assertEqual(event["environment"], "qualification")
+                    self.assertEqual(event["tags"]["crash_kind"], "qualification")
+                    self.assertEqual(event["fingerprint"], ["{{ default }}", "ludus-qualification"])
+                else:
+                    self.assertEqual(event["environment"], "lab")
+                    self.assertNotIn("crash_kind", event["tags"])
+                    self.assertNotIn("fingerprint", event)
+        self.assertTrue(Receiver.events.empty())
+
     def test_production_startup_needs_no_launcher_environment(self):
         # Exercise the same before-QApplication initializer as main.cpp with
         # explicit INI preferences. HOME isolates the report database.

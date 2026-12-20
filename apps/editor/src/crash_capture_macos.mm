@@ -41,6 +41,34 @@ constexpr crashpad::Annotation::Type LOCATOR_ANNOTATION_TYPE = crashpad::Annotat
 crashpad::Annotation locatorAnnotation(LOCATOR_ANNOTATION_TYPE, LOCATOR_NAME, locatorBytes.GetData());
 static_assert(crash_diagnostics::LOCATOR_SIZE < crashpad::Annotation::kValueMaxSize);
 
+// Keep the fallback annotation usable even when the handler cannot attach diagnostics.
+bool SetQualificationAnnotation(const char* eventJson, std::string& outAnnotation) noexcept
+{
+    @autoreleasepool
+    {
+        NSData* data = [NSData dataWithBytes:eventJson length:std::strlen(eventJson)];
+        NSMutableDictionary* eventOrNull = [NSJSONSerialization JSONObjectWithData:data
+                                                                           options:NSJSONReadingMutableContainers
+                                                                             error:nullptr];
+        if ([eventOrNull isKindOfClass:NSMutableDictionary.class] == NO ||
+            [eventOrNull[@"tags"] isKindOfClass:NSMutableDictionary.class] == NO)
+        {
+            return false;
+        }
+        eventOrNull[@"environment"] = @(crash_diagnostics::QUALIFICATION_ENVIRONMENT);
+        eventOrNull[@"tags"][@"crash_kind"] = @(crash_diagnostics::QUALIFICATION_ENVIRONMENT);
+        eventOrNull[@"fingerprint"] =
+            @[ @(crash_diagnostics::DEFAULT_FINGERPRINT), @(crash_diagnostics::QUALIFICATION_FINGERPRINT) ];
+        NSData* encodedOrNull = [NSJSONSerialization dataWithJSONObject:eventOrNull options:0 error:nullptr];
+        if (encodedOrNull == nil || encodedOrNull.length > crash_diagnostics::MAX_EVENT_ANNOTATION_BYTES)
+        {
+            return false;
+        }
+        outAnnotation.assign(static_cast<const char*>(encodedOrNull.bytes), encodedOrNull.length);
+        return true;
+    }
+}
+
 void PublishLocator(foundation::BorrowedView<const foundation::uint8> locator) noexcept
 {
     if (locator.IsValid() == false || locator.GetSize() != crash_diagnostics::LOCATOR_SIZE)
@@ -91,7 +119,8 @@ bool StartCrashCapture(const char* handlerPath,
                        const char* uploadUrl,
                        const char* eventJson,
                        foundation::BorrowedView<const foundation::uint8> locator,
-                       bool canUpload) noexcept
+                       bool canUpload,
+                       CrashPurpose purpose) noexcept
 {
     if (handlerPath == nullptr || databasePath == nullptr || uploadUrl == nullptr || eventJson == nullptr)
     {
@@ -105,7 +134,17 @@ bool StartCrashCapture(const char* handlerPath,
         return false;
     }
     std::map<std::string, std::string> annotations;
-    annotations.emplace("sentry", eventJson);
+    if (purpose == CrashPurpose::Qualification)
+    {
+        if (SetQualificationAnnotation(eventJson, annotations["sentry"]) == false)
+        {
+            return false;
+        }
+    }
+    else
+    {
+        annotations.emplace("sentry", eventJson);
+    }
     // Upstream's hourly throttle permanently skips other reports. Preserve distinct
     // failures and let the service's fixed quota govern admission.
     std::vector<std::string> arguments{"--no-identify-client-via-url", "--no-rate-limit"};

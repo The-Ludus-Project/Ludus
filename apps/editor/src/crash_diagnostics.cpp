@@ -1375,7 +1375,9 @@ void WriteSentryEventPack(const PreparedReport& report,
     const bool hasAssertion = report.AssertionState != EvidenceState::Unavailable;
     const bool hasRelease = identity.Release.GetView().empty() == false;
     const bool hasEnvironment = identity.Environment.GetView().empty() == false;
-    pack.Map(EVENT_FIELDS + (hasRelease == true ? 1 : 0) + (hasEnvironment == true ? 1 : 0));
+    const bool isQualification = identity.Environment.GetView() == QUALIFICATION_ENVIRONMENT;
+    pack.Map(EVENT_FIELDS + (hasRelease == true ? 1 : 0) + (hasEnvironment == true ? 1 : 0) +
+             (isQualification == true ? 1 : 0));
     // The reporting process's identity first: Sentry ignores its annotation once this attachment exists.
     if (hasRelease == true)
     {
@@ -1386,6 +1388,16 @@ void WriteSentryEventPack(const PreparedReport& report,
     {
         pack.String("environment");
         pack.String(identity.Environment.GetView());
+    }
+    if (isQualification == true)
+    {
+        // Thanks to Sentry, “Fingerprint Rules”, {{ default }}:
+        // https://docs.sentry.io/concepts/data-management/event-grouping/fingerprint-rules/
+        // Preserve stack differences within qualification runs. Never forward arbitrary fingerprints.
+        pack.String("fingerprint");
+        pack.Array(2);
+        pack.String(DEFAULT_FINGERPRINT);
+        pack.String(QUALIFICATION_FINGERPRINT);
     }
     pack.String("tags");
     pack.Map(BASE_TAGS + (hasAssertion == true ? 1 : 0) + identity.TagCount);
