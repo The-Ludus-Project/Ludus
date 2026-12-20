@@ -5015,6 +5015,58 @@ error in scene-linear radiance units.
 | 7/8 | 8 | −0.002439 ± 0.006190 | −0.002439 ± 0.006190 |
 | 7/8 | 32 | +0.008056 ± 0.001432 | +0.008056 ± 0.001432 |
 
+#### Bounded single-path diagnostic replay
+
+`Renderer::TraceReferencePath` (`reference_path_trace.hpp`) replays one addressed
+pixel and sample synchronously through the RT1 CPU oracle on a frozen
+`ReferenceCapture` without modifying accumulated pixels, sample identity or
+capture counters. GPU-side bounded invocation instrumentation remains scoped to
+[#1410](https://github.com/The-Ludus-Project/Ludus/issues/1410).
+
+- **Scope and labels:** Every `ReferencePathTraceResult` carries
+  `IsScopeSingleSample = true`, the exact capture revision, seed, pixel, sample,
+  `MaxDepth`, `RouletteDepth`, sampler version, byte count, replay duration and
+  truncation/cancellation flags. The Editor's **RT1 ray path** tab and
+  installed-SDK consumer share the static label helpers
+  (`GetReferencePathSegmentKindName`, `GetReferencePathInteractionKindName`,
+  `GetReferencePathTerminationName`, `GetReferencePathLightKindName`,
+  `GetReferencePathDiffReasonName`).
+- **Provenance and filtering:** Each `ReferencePathSegment` records ray kind
+  (`Primary`, `Shadow`, `Continuation`), world-space origin/direction/interval,
+  endpoint, hit `SourceId`/instance/primitive, emitter `SourceId`, termination
+  reason, `ParentSequence`, `ParentSourceId` and `ParentInteraction`
+  (Whitted 1980, Figs. 2–3; Gribble et al. 2012, Fig. 1).
+  `FilterReferencePathSegments` filters by emitter/surface `SourceId`, segment
+  kind and interaction kind (Reiner et al., EG 2012, §4.3), counts unresolved
+  truncated prefixes separately, and reports `ExtraBytes` and
+  `LookupNanoseconds`.
+- **World overlay binding:** `BuildRt1RayPathOverlay` reuses `RayPathOverlay`
+  over the live viewport without requiring recapture for camera navigation.
+  Selecting a segment row highlights only that segment (and its upstream parent
+  provenance segment) while dimming others to separate crossing 2D projections.
+  Any World or capture revision mismatch clears the overlay and marks the record
+  **STALE**.
+- **Depth limit vs occlusion vs truncation:** A vertex stopped at `MaxDepth` sets
+  `Termination = DepthLimit` and `IsDepthLimited = true`. A capped or cancelled
+  run marks dropped descendants with `HasUnrecordedDescendant = true` and leaves
+  the diagnosis open/unresolved.
+- **Offline paired-event diff sketch (IEEE CG&A 35(1)):** Before wiring any
+  paired-view Editor controls, `CompareReferencePathRecords` compares two
+  bounded records (blocker-present vs blocker-absent, or two admitted `MaxDepth`
+  settings) offline to report the shared prefix length and first resolved
+  divergence (`VisibilityChanged`, `DepthLimitChanged`, `HitSourceChanged`, etc.)
+  or `Truncated` when incomplete:
+
+  | Seq | Shared prefix | Control (clear / depth 3) | Comparison (occluded / depth 1) | Resolution |
+  | --- | --- | --- | --- | --- |
+  | `0` | Match | `Primary · Hit surface` (reflector) | `Primary · Hit surface` (reflector) | Agree |
+  | `1` | Match | `Continuation · Hit surface` (receiver) | `Continuation · Hit surface` (receiver) | Agree |
+  | `2` | **First diff** | `Shadow · Visible (clear)` | `Shadow · Occluded (blocked)` (or `Depth limit`) | `Visibility changed` (or `Depth limit changed`) |
+  | `2` | Truncated | `Primary · Hit surface` (descendant truncated) | `Shadow · Occluded (blocked)` | `Truncated (unresolved)` |
+
+  This follows Paul, Rohrer and Nebesh's design-first visualization workflow and
+  Munzner's nested validation model before committing to dedicated Editor UI.
+
 ### Hybrid and real-time transport
 
 Introduce effects in order: selected shadow visibility, then roughness-aware

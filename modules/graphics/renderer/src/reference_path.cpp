@@ -11,6 +11,7 @@
 #include "internal/wave_sampling.h"
 
 #include <ludus/foundation/math/status.hpp>
+#include <ludus/foundation/time/time.hpp>
 
 // Thanks to Matt Pharr, Wenzel Jakob and Greg Humphreys, "Physically Based
 // Rendering: From Theory to Implementation", 4th edition (2023), section 13.4,
@@ -28,8 +29,88 @@
 // continuation and visibility segment by its Beer-Lambert transmittance.
 namespace ludus::graphics::renderer::internal
 {
+/// Per-vertex scratch captured only during TraceReferencePathFromJob (never in ordinary captures).
+struct ReferencePathTraceRecorder final
+{
+    ReferencePathSegment CurrentSegment{};
+    StaticArray<ReferencePathSegment, REFERENCE_MAX_SHADOWS_PER_VERTEX> PendingShadows{};
+    uint32 PendingShadowCount = 0;
+    ReferencePathInteractionKind VertexInteraction = ReferencePathInteractionKind::None;
+    uint64 VertexSourceId = 0;
+    uint32 VertexInstance = REFERENCE_PATH_NO_INDEX;
+    uint32 VertexPrimitive = REFERENCE_PATH_NO_INDEX;
+    uint32 VertexDepth = 0;
+    bool IsVertexDepthLimited = false;
+    bool IsEmissiveHit = false;
+};
+
 namespace
 {
+/// Matches ReferenceCaptureDescription::TargetSamples upper bound ((1 << 24) - 1).
+constexpr uint32 MAX_REFERENCE_TRACE_SAMPLE = (uint32{1} << 24) - 1;
+
+struct ReferenceShadowTraceMeta final
+{
+    ReferencePathLightKind LightKind = ReferencePathLightKind::None;
+    uint64 EmitterSourceId = 0;
+    uint32 EmitterIndex = REFERENCE_PATH_NO_INDEX;
+    math::Vector3 PendingRadiance{};
+};
+
+ReferencePathInteractionKind
+ClassifyReferenceInteraction(const ReferenceBsdf& bsdf, bool isSmoothConductor, bool isTransmitted) noexcept
+{
+    const content::scene_format::MaterialModel model = bsdf.Scattering.Model;
+    if (model == content::scene_format::MaterialModel::Dielectric ||
+        model == content::scene_format::MaterialModel::ThinDielectric)
+    {
+        return isTransmitted == true ? ReferencePathInteractionKind::SpecularTransmission
+                                     : ReferencePathInteractionKind::SpecularReflection;
+    }
+    if (model == content::scene_format::MaterialModel::Conductor)
+    {
+        return isSmoothConductor == true ? ReferencePathInteractionKind::SpecularReflection
+                                         : ReferencePathInteractionKind::Glossy;
+    }
+    if (model == content::scene_format::MaterialModel::CoatedDiffuse ||
+        model == content::scene_format::MaterialModel::DiffuseConductorMix)
+    {
+        return ReferencePathInteractionKind::Glossy;
+    }
+    if (model == content::scene_format::MaterialModel::MetallicRoughness)
+    {
+        return (bsdf.Metallic > 0 || bsdf.Roughness < 1.0F) ? ReferencePathInteractionKind::Glossy
+                                                            : ReferencePathInteractionKind::Diffuse;
+    }
+    return ReferencePathInteractionKind::Diffuse;
+}
+
+bool ShouldCancelTrace(const ReferencePathTraceRequest& request) noexcept
+{
+    return request.ShouldCancelOrNull != nullptr && request.ShouldCancelOrNull(request.CancelContextOrNull) == true;
+}
+
+void AppendRecordedSegment(const ReferencePathTraceRequest& request,
+                           const ReferencePathSegment& segment,
+                           ReferencePathTraceResult& inoutResult,
+                           bool& outWasRecorded) noexcept
+{
+    const usize index = inoutResult.TotalSegments;
+    ++inoutResult.TotalSegments;
+    if (index < request.Output.GetSize() && request.Output.GetDataOrNull() != nullptr)
+    {
+        request.Output.GetDataOrNull()[index] = segment;
+        ++inoutResult.RecordedSegments;
+        outWasRecorded = true;
+    }
+    else
+    {
+        ++inoutResult.DroppedSegments;
+        inoutResult.IsTruncated = true;
+        outWasRecorded = false;
+    }
+}
+
 bool Positive(math::Vector3 value) noexcept
 {
     return value.X > 0 || value.Y > 0 || value.Z > 0;
@@ -266,6 +347,38 @@ struct ReferenceLightChoice final
     usize Index = 0;
     float32 SelectionPmf = 0;
 };
+
+ReferenceShadowTraceMeta
+MakeLightChoiceTraceMeta(const ReferenceJob& job, const ReferenceLightChoice& choice, math::Vector3 radiance) noexcept
+{
+    ReferenceShadowTraceMeta meta;
+    meta.PendingRadiance = radiance;
+    if (choice.Kind == ReferenceLightChoiceKind::Analytic && choice.Index < job.Description.LightCount)
+    {
+        meta.LightKind = ReferencePathLightKind::Analytic;
+        meta.EmitterSourceId = GetOrderedReferenceLight(job, choice.Index).SourceId;
+        meta.EmitterIndex = static_cast<uint32>(choice.Index);
+    }
+    else if (choice.Kind == ReferenceLightChoiceKind::Triangle && choice.Index < job.Scene.Emitters.GetSize())
+    {
+        const uint32 triangleIndex = job.Scene.Emitters[choice.Index];
+        meta.LightKind = ReferencePathLightKind::EmissiveTriangle;
+        meta.EmitterIndex = triangleIndex;
+        if (triangleIndex < job.Scene.Triangles.GetSize())
+        {
+            const uint32 instanceIndex = job.Scene.Triangles[triangleIndex].Instance;
+            if (instanceIndex < job.Scene.InstanceCount)
+            {
+                meta.EmitterSourceId = job.Scene.Instances[instanceIndex].SourceId;
+            }
+        }
+    }
+    else if (choice.Kind == ReferenceLightChoiceKind::Environment)
+    {
+        meta.LightKind = ReferencePathLightKind::Environment;
+    }
+    return meta;
+}
 
 // The random dimensions of one light choice: the light draw, then the emissive triangle's power-CDF draw.
 struct ReferenceLightChoiceDimensions final
@@ -945,7 +1058,9 @@ rhi::RasterStatus QueueShadow(const ReferenceJob& job,
                               math::Vector3 point,
                               const ReferenceIncidentLight& proposal,
                               math::Vector3 contribution,
-                              const WavePolarization* litOrNull = nullptr) noexcept
+                              const WavePolarization* litOrNull = nullptr,
+                              ReferencePathTraceRecorder* recorderOrNull = nullptr,
+                              const ReferenceShadowTraceMeta* traceMetaOrNull = nullptr) noexcept
 {
     ReferencePath& path = inoutPath;
     ReferenceLightSegment segment;
@@ -1008,7 +1123,33 @@ rhi::RasterStatus QueueShadow(const ReferenceJob& job,
     shadow.ExcludedInstancePlusOne = triangle.Instance + 1;
     shadow.ExcludedPrimitive = triangle.Primitive;
     shadow.VisibilityOnly = 1;
-    path.PendingDirects[path.ShadowCount] = ResolveReferenceSpectrum(path, transmitted);
+    const math::Vector3 resolved = ResolveReferenceSpectrum(path, transmitted);
+    path.PendingDirects[path.ShadowCount] = resolved;
+    if (recorderOrNull != nullptr && recorderOrNull->PendingShadowCount < REFERENCE_MAX_SHADOWS_PER_VERTEX)
+    {
+        ReferencePathSegment& record = recorderOrNull->PendingShadows[recorderOrNull->PendingShadowCount];
+        record = {};
+        record.Depth = recorderOrNull->VertexDepth;
+        record.Kind = ReferencePathSegmentKind::Shadow;
+        record.ParentInteraction = recorderOrNull->VertexInteraction;
+        record.ParentSourceId = recorderOrNull->VertexSourceId;
+        record.ParentInstance = recorderOrNull->VertexInstance;
+        record.ParentPrimitive = recorderOrNull->VertexPrimitive;
+        if (traceMetaOrNull != nullptr)
+        {
+            record.LightKind = traceMetaOrNull->LightKind;
+            record.EmitterSourceId = traceMetaOrNull->EmitterSourceId;
+            record.EmitterIndex = traceMetaOrNull->EmitterIndex;
+        }
+        record.OriginWorld = start;
+        record.DirectionWorld = direction;
+        record.MinDistanceWorld = shadow.MinDistance;
+        record.MaxDistanceWorld = distance;
+        record.HitDistanceWorld = distance;
+        record.EndWorld = start + direction * distance;
+        record.PendingRadiance = resolved;
+        ++recorderOrNull->PendingShadowCount;
+    }
     ++path.ShadowCount;
     path.DirectDepth = path.Depth;
     return rhi::RasterStatus::Ready;
@@ -1581,7 +1722,8 @@ rhi::RasterStatus QueueDirectContribution(const ReferenceJob& job,
                                           const ReferenceDirectReceiver& receiver,
                                           const ReferenceLightChoice& choice,
                                           const ReferenceIncidentLight& proposal,
-                                          float32 lightProbability) noexcept
+                                          float32 lightProbability,
+                                          ReferencePathTraceRecorder* recorderOrNull = nullptr) noexcept
 {
     const float32 cosine = math::Dot(receiver.ShadingNormalWorld, proposal.DirectionWorld);
     if ((lightProbability > 0 && Positive(proposal.Radiance) == true && cosine > 0 &&
@@ -1665,15 +1807,27 @@ rhi::RasterStatus QueueDirectContribution(const ReferenceJob& job,
         }
         contribution = contribution * nextEventWeight;
     }
-    return Positive(contribution) == true ? QueueShadow(job,
-                                                        inoutInfo,
-                                                        inoutPath,
-                                                        triangle,
-                                                        receiver.PositionWorld,
-                                                        proposal,
-                                                        contribution,
-                                                        isMeasuredAfterConnection == true ? &lit : nullptr)
-                                          : rhi::RasterStatus::Ready;
+    if (Positive(contribution) == false)
+    {
+        return rhi::RasterStatus::Ready;
+    }
+    ReferenceShadowTraceMeta traceMeta;
+    const ReferenceShadowTraceMeta* traceMetaOrNull = nullptr;
+    if (recorderOrNull != nullptr)
+    {
+        traceMeta = MakeLightChoiceTraceMeta(job, choice, contribution);
+        traceMetaOrNull = &traceMeta;
+    }
+    return QueueShadow(job,
+                       inoutInfo,
+                       inoutPath,
+                       triangle,
+                       receiver.PositionWorld,
+                       proposal,
+                       contribution,
+                       isMeasuredAfterConnection == true ? &lit : nullptr,
+                       recorderOrNull,
+                       traceMetaOrNull);
 }
 // Thanks to Matt Pharr, Wenzel Jakob and Greg Humphreys, Physically Based Rendering, 4th ed.,
 // §§12.3 and 12.6, https://pbr-book.org/4ed/Light_Sources/Distant_Lights and
@@ -1710,7 +1864,8 @@ rhi::RasterStatus SampleResampledEmitter(const ReferenceJob& job,
                                          math::Vector3 viewWorld,
                                          const ReferenceReceiverFrame& frame,
                                          float32 emissiveCategoryProbability,
-                                         ReferenceTargetTotal& inoutTargetTotal) noexcept
+                                         ReferenceTargetTotal& inoutTargetTotal,
+                                         ReferencePathTraceRecorder* recorderOrNull = nullptr) noexcept
 {
     ReferencePath& path = inoutPath;
     ReferenceResampledLight light;
@@ -1779,8 +1934,29 @@ rhi::RasterStatus SampleResampledEmitter(const ReferenceJob& job,
         proposal.NormalWorld = emitter.GeometricNormal;
         proposal.Distance = sample.DistanceWorld;
         proposal.HasFiniteEndpoint = true;
-        const rhi::RasterStatus queued =
-            QueueShadow(job, inoutInfo, path, triangle, frame.PositionWorld, proposal, contribution);
+        ReferenceShadowTraceMeta traceMeta;
+        const ReferenceShadowTraceMeta* traceMetaOrNull = nullptr;
+        if (recorderOrNull != nullptr)
+        {
+            traceMeta.LightKind = ReferencePathLightKind::EmissiveTriangle;
+            traceMeta.EmitterIndex = light.TriangleIndex;
+            if (emitter.Instance < job.Scene.InstanceCount)
+            {
+                traceMeta.EmitterSourceId = job.Scene.Instances[emitter.Instance].SourceId;
+            }
+            traceMeta.PendingRadiance = contribution;
+            traceMetaOrNull = &traceMeta;
+        }
+        const rhi::RasterStatus queued = QueueShadow(job,
+                                                     inoutInfo,
+                                                     path,
+                                                     triangle,
+                                                     frame.PositionWorld,
+                                                     proposal,
+                                                     contribution,
+                                                     nullptr,
+                                                     recorderOrNull,
+                                                     traceMetaOrNull);
         if (queued != rhi::RasterStatus::Ready)
         {
             return queued;
@@ -3257,13 +3433,37 @@ float32 ComputeRelayedEmissionWeight(const ReferenceJob& job,
 rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
                                          ReferenceCaptureInfo& inoutInfo,
                                          ReferencePath& inoutPath,
-                                         const rhi::RayResult& result) noexcept
+                                         const rhi::RayResult& result,
+                                         ReferencePathTraceRecorder* recorderOrNull) noexcept
 {
     rhi::RayResult hit = result;
     ReferencePath& path = inoutPath;
     path.ShadowCount = 0;
     path.HasNext = false;
     path.IsActive = false;
+    if (recorderOrNull != nullptr)
+    {
+        recorderOrNull->PendingShadowCount = 0;
+        recorderOrNull->VertexInteraction = ReferencePathInteractionKind::None;
+        recorderOrNull->VertexSourceId = 0;
+        recorderOrNull->VertexInstance = REFERENCE_PATH_NO_INDEX;
+        recorderOrNull->VertexPrimitive = REFERENCE_PATH_NO_INDEX;
+        recorderOrNull->VertexDepth = path.Depth;
+        recorderOrNull->IsVertexDepthLimited = false;
+        recorderOrNull->IsEmissiveHit = false;
+        ReferencePathSegment& segment = recorderOrNull->CurrentSegment;
+        segment.Depth = path.Depth;
+        segment.OriginWorld = ReferenceOrigin(path.Ray);
+        segment.DirectionWorld = ReferenceDirection(path.Ray);
+        segment.MinDistanceWorld = path.Ray.MinDistance;
+        segment.MaxDistanceWorld = path.Ray.MaxDistance;
+        segment.HitDistanceWorld = path.Ray.MaxDistance;
+        segment.EndWorld = segment.OriginWorld + segment.DirectionWorld * segment.MaxDistanceWorld;
+        segment.HasHit = false;
+        segment.IsDecisionResolved = false;
+        segment.HasUnrecordedDescendant = false;
+        segment.IsDepthLimited = false;
+    }
     if (path.Depth == 0 && job.Description.OpticalWavelengthWorld > 0)
     {
         BeginWaveRelay(path.OpticalRelay, ReferenceOrigin(path.Ray));
@@ -3337,10 +3537,17 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
             weight *= relayTransmission.Power;
         }
         weight *= MeasureReferenceConnectedEmission(job, path.Polarization, relayTransmission);
-        AddTransport(path,
-                     math::Hadamard(path.Throughput, ProjectReferenceSpectrum(path, radiance)) * weight,
-                     path.Depth,
-                     true);
+        const math::Vector3 addedRadiance =
+            math::Hadamard(path.Throughput, ProjectReferenceSpectrum(path, radiance)) * weight;
+        AddTransport(path, addedRadiance, path.Depth, true);
+        if (recorderOrNull != nullptr)
+        {
+            ReferencePathSegment& segment = recorderOrNull->CurrentSegment;
+            segment.Termination = ReferencePathTermination::MissEnvironment;
+            segment.LightKind = ReferencePathLightKind::Environment;
+            segment.PendingRadiance = ResolveReferenceSpectrum(path, addedRadiance);
+            segment.IsDecisionResolved = true;
+        }
         return ValidContribution(path.Emission) && ValidContribution(path.Direct) && ValidContribution(path.Indirect)
                    ? rhi::RasterStatus::Ready
                    : FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidRadiance);
@@ -3369,6 +3576,22 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
     const auto view = -ReferenceDirection(path.Ray);
     const auto& surface = *instance.Surface;
     const math::Vector3 geometricNormal = OrientReferenceGeometricNormal(triangle, hit.U, hit.V);
+    if (recorderOrNull != nullptr)
+    {
+        recorderOrNull->VertexSourceId = instance.SourceId;
+        recorderOrNull->VertexInstance = hit.Instance;
+        recorderOrNull->VertexPrimitive = hit.Primitive;
+        ReferencePathSegment& segment = recorderOrNull->CurrentSegment;
+        segment.HasHit = true;
+        segment.HitSourceId = instance.SourceId;
+        segment.HitInstance = hit.Instance;
+        segment.HitPrimitive = hit.Primitive;
+        segment.HitDistanceWorld = hit.Distance;
+        segment.HitBarycentric = {hit.U, hit.V};
+        segment.EndWorld = segment.OriginWorld + segment.DirectionWorld * hit.Distance;
+        segment.Termination = ReferencePathTermination::HitSurface;
+        segment.IsDecisionResolved = true;
+    }
     if (Positive(surface.Emission) == true &&
         (surface.IsEmissionTwoSided == true || math::Dot(geometricNormal, view) > 0))
     {
@@ -3430,14 +3653,22 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
             }
         }
         weight *= MeasureReferenceConnectedEmission(job, path.Polarization, relayTransmission);
-        AddTransport(
-            path,
+        const math::Vector3 addedEmission =
             math::Hadamard(
                 path.Throughput,
                 ProjectReferenceSpectrum(path, SampleReferenceEmission(instance, Uv(triangle, hit.U, hit.V)))) *
-                weight,
-            path.Depth,
-            true);
+            weight;
+        AddTransport(path, addedEmission, path.Depth, true);
+        if (recorderOrNull != nullptr)
+        {
+            recorderOrNull->IsEmissiveHit = true;
+            ReferencePathSegment& segment = recorderOrNull->CurrentSegment;
+            segment.LightKind = ReferencePathLightKind::EmissiveTriangle;
+            segment.EmitterSourceId = instance.SourceId;
+            segment.EmitterIndex = triangleIndex;
+            segment.HitInteraction = ReferencePathInteractionKind::Emission;
+            segment.PendingRadiance = ResolveReferenceSpectrum(path, addedEmission);
+        }
     }
     // Thanks to Matt Pharr, Wenzel Jakob and Greg Humphreys, "Physically Based Rendering", 4th edition (2023),
     // sections 9.2 (Diffuse Reflection) and 14.3 (Scattering from Layered Materials): pbrt-v4's reflection models
@@ -3449,6 +3680,16 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
     const math::Vector3 scatteringNormal = isBackFace == true ? -geometricNormal : geometricNormal;
     if (path.Depth >= job.Description.MaxDepth || math::Dot(scatteringNormal, view) <= 0)
     {
+        if (recorderOrNull != nullptr)
+        {
+            const bool isDepthLimit = path.Depth >= job.Description.MaxDepth;
+            recorderOrNull->IsVertexDepthLimited = isDepthLimit;
+            ReferencePathSegment& segment = recorderOrNull->CurrentSegment;
+            segment.Termination =
+                isDepthLimit == true ? ReferencePathTermination::DepthLimit : ReferencePathTermination::BackFaceCull;
+            segment.IsDepthLimited = isDepthLimit;
+            segment.IsDecisionResolved = true;
+        }
         return ValidContribution(path.Emission) && ValidContribution(path.Direct) && ValidContribution(path.Indirect)
                    ? rhi::RasterStatus::Ready
                    : FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidRadiance);
@@ -3497,6 +3738,11 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
     const ReferenceBsdf& bsdf = vertex.Material.Bsdf;
     const bool isSmoothConductor = IsOpticalSmoothConductor(job, bsdf);
     const bool isSpecular = IsReferenceDielectric(bsdf.Scattering.Model) == true || isSmoothConductor == true;
+    if (recorderOrNull != nullptr)
+    {
+        recorderOrNull->VertexInteraction = ClassifyReferenceInteraction(bsdf, isSmoothConductor, false);
+        recorderOrNull->CurrentSegment.HitInteraction = recorderOrNull->VertexInteraction;
+    }
     // ResampledProjectedSolidAngle keeps the receiver for this vertex's light sample and its continuation's BSDF-hit
     // density; Z-hat is computed once, on first use.
     ReferenceReceiverFrame frame;
@@ -3531,7 +3777,8 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
                                                                  vertexView,
                                                                  frame,
                                                                  lightChoice.SelectionPmf,
-                                                                 targetTotal);
+                                                                 targetTotal,
+                                                                 recorderOrNull);
         if (sampled != rhi::RasterStatus::Ready)
         {
             return sampled;
@@ -3570,7 +3817,8 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
                                                                  receiver,
                                                                  directionalChoice,
                                                                  directional,
-                                                                 directionalChoice.SelectionPmf);
+                                                                 directionalChoice.SelectionPmf,
+                                                                 recorderOrNull);
         if (queued != rhi::RasterStatus::Ready)
         {
             return queued;
@@ -3584,7 +3832,8 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
                                                              receiver,
                                                              lightChoice,
                                                              proposal,
-                                                             lightProbability);
+                                                             lightProbability,
+                                                             recorderOrNull);
     if (queued != rhi::RasterStatus::Ready)
     {
         return queued;
@@ -3618,8 +3867,17 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
     // Transmission continues on the far side of the geometric surface; every other lobe stays on the viewer's.
     const float32 side = math::Dot(vertexScatteringNormal, sample.Direction);
     const bool isTransmitted = sample.IsSpecular == true && math::Dot(normal, sample.Direction) < 0;
+    if (recorderOrNull != nullptr)
+    {
+        recorderOrNull->VertexInteraction = ClassifyReferenceInteraction(bsdf, isSmoothConductor, isTransmitted);
+        recorderOrNull->CurrentSegment.HitInteraction = recorderOrNull->VertexInteraction;
+    }
     if (sample.Accepted == false || (isTransmitted == true ? side >= 0 : side <= 0))
     {
+        if (recorderOrNull != nullptr)
+        {
+            recorderOrNull->CurrentSegment.Termination = ReferencePathTermination::NullBsdf;
+        }
         ++inoutInfo.NullBsdfSamples;
         return rhi::RasterStatus::Ready;
     }
@@ -3643,6 +3901,10 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
     }
     if (Positive(path.Throughput) == false)
     {
+        if (recorderOrNull != nullptr)
+        {
+            recorderOrNull->CurrentSegment.Termination = ReferencePathTermination::ZeroThroughput;
+        }
         return rhi::RasterStatus::Ready;
     }
     if (IsPolarimetric(job) == true)
@@ -3720,6 +3982,10 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
             ReferenceBounceDimension(job.Description.LightSampling, rouletteDepth, ROULETTE_SLOT);
         if (ReferenceRandom(job, path, rouletteDimension) >= survival)
         {
+            if (recorderOrNull != nullptr)
+            {
+                recorderOrNull->CurrentSegment.Termination = ReferencePathTermination::RussianRoulette;
+            }
             ++inoutInfo.RouletteTerminations;
             return rhi::RasterStatus::Ready;
         }
@@ -3914,6 +4180,241 @@ rhi::RasterStatus TraceReferenceGiProbe(const ReferenceJob& job,
         return rhi::RasterStatus::Failed;
     }
     outRadiance = radiance;
+    return rhi::RasterStatus::Ready;
+}
+rhi::RasterStatus TraceReferencePathFromJob(const ReferenceJob& job,
+                                            const ReferencePathTraceRequest& request,
+                                            ReferencePathTraceResult& outResult) noexcept
+{
+    if (job.Info.Traversal != ReferenceTraversal::CpuOracle || job.Description.OpticalWavelengthWorld > 0 ||
+        job.StrandScene.Spans.IsEmpty() == false)
+    {
+        return rhi::RasterStatus::Unsupported;
+    }
+    if (request.PixelX >= job.Description.Width || request.PixelY >= job.Description.Height ||
+        request.Sample >= MAX_REFERENCE_TRACE_SAMPLE)
+    {
+        return rhi::RasterStatus::InvalidDescription;
+    }
+    if (request.ExpectedRevision != 0 && job.Info.Revision != request.ExpectedRevision)
+    {
+        return rhi::RasterStatus::InvalidState;
+    }
+    if (request.ShouldCheckSeed == true && job.Description.Seed != request.ExpectedSeed)
+    {
+        return rhi::RasterStatus::InvalidState;
+    }
+    const uint64 startedTicks = time::NowTicks();
+    ReferencePathTraceResult result{};
+    result.CaptureRevision = job.Info.Revision;
+    result.Seed = job.Description.Seed;
+    result.Width = job.Description.Width;
+    result.Height = job.Description.Height;
+    result.PixelX = request.PixelX;
+    result.PixelY = request.PixelY;
+    result.PixelIndex = request.PixelY * job.Description.Width + request.PixelX;
+    result.Sample = request.Sample;
+    result.MaxDepth = job.Description.MaxDepth;
+    result.RouletteDepth = job.Description.RouletteDepth;
+    result.SamplerVersion = job.Info.SamplerVersion;
+    result.LightSampling = job.Description.LightSampling;
+    result.IsCenterRays = job.Description.CenterRays;
+    result.WorldToClip = job.Description.WorldToClip;
+    result.CameraPositionWorld = job.Description.CameraPosition;
+    result.RecordStrideBytes = sizeof(ReferencePathSegment);
+    result.IsScopeSingleSample = true;
+
+    ReferenceCaptureInfo scratchInfo = job.Info;
+    ReferencePath path{};
+    path.Pixel = result.PixelIndex;
+    path.Sample = request.Sample;
+    const rhi::RasterStatus primaryStatus = GenerateReferencePrimary(job, path, path.Ray);
+    if (primaryStatus != rhi::RasterStatus::Ready)
+    {
+        result.PathTermination = ReferencePathTermination::Invalid;
+        result.Failure = scratchInfo.Failure;
+        result.ElapsedNanoseconds = time::NowTicks() - startedTicks;
+        outResult = result;
+        return primaryStatus;
+    }
+
+    ReferencePathTraceRecorder recorder{};
+    uint32 parentSequence = REFERENCE_PATH_NO_INDEX;
+    uint32 parentInstance = REFERENCE_PATH_NO_INDEX;
+    uint32 parentPrimitive = REFERENCE_PATH_NO_INDEX;
+    uint64 parentSourceId = 0;
+    ReferencePathInteractionKind parentInteraction = ReferencePathInteractionKind::None;
+    ReferencePathSegmentKind currentKind = ReferencePathSegmentKind::Primary;
+
+    while (true)
+    {
+        if (ShouldCancelTrace(request) == true)
+        {
+            result.IsCancelled = true;
+            result.PathTermination = ReferencePathTermination::Truncated;
+            if (parentSequence != REFERENCE_PATH_NO_INDEX && parentSequence < result.RecordedSegments &&
+                request.Output.GetDataOrNull() != nullptr)
+            {
+                request.Output.GetDataOrNull()[parentSequence].HasUnrecordedDescendant = true;
+            }
+            break;
+        }
+        recorder.CurrentSegment = {};
+        recorder.CurrentSegment.Sequence = static_cast<uint32>(result.TotalSegments);
+        recorder.CurrentSegment.ParentSequence = parentSequence;
+        recorder.CurrentSegment.ParentInstance = parentInstance;
+        recorder.CurrentSegment.ParentPrimitive = parentPrimitive;
+        recorder.CurrentSegment.ParentSourceId = parentSourceId;
+        recorder.CurrentSegment.ParentInteraction = parentInteraction;
+        recorder.CurrentSegment.Kind = currentKind;
+        recorder.CurrentSegment.Depth = path.Depth;
+        recorder.CurrentSegment.OriginWorld = ReferenceOrigin(path.Ray);
+        recorder.CurrentSegment.DirectionWorld = ReferenceDirection(path.Ray);
+        recorder.CurrentSegment.MinDistanceWorld = path.Ray.MinDistance;
+        recorder.CurrentSegment.MaxDistanceWorld = path.Ray.MaxDistance;
+        recorder.CurrentSegment.HitDistanceWorld = path.Ray.MaxDistance;
+        recorder.CurrentSegment.EndWorld =
+            recorder.CurrentSegment.OriginWorld + recorder.CurrentSegment.DirectionWorld * path.Ray.MaxDistance;
+
+        rhi::RayResult hit{};
+        const rhi::RasterStatus traceStatus = TraceReferenceOracle(job.Scene, path.Ray, hit);
+        if (traceStatus != rhi::RasterStatus::Ready)
+        {
+            recorder.CurrentSegment.Termination = ReferencePathTermination::Invalid;
+            bool wasRecorded = false;
+            AppendRecordedSegment(request, recorder.CurrentSegment, result, wasRecorded);
+            static_cast<void>(wasRecorded);
+            result.PathTermination = ReferencePathTermination::Invalid;
+            result.Failure = scratchInfo.Failure;
+            result.ElapsedNanoseconds = time::NowTicks() - startedTicks;
+            outResult = result;
+            return traceStatus;
+        }
+        const rhi::RasterStatus vertexStatus = PrepareReferenceVertex(job, scratchInfo, path, hit, &recorder);
+        if (vertexStatus != rhi::RasterStatus::Ready)
+        {
+            recorder.CurrentSegment.Termination = ReferencePathTermination::Invalid;
+            bool wasRecorded = false;
+            AppendRecordedSegment(request, recorder.CurrentSegment, result, wasRecorded);
+            static_cast<void>(wasRecorded);
+            result.PathTermination = ReferencePathTermination::Invalid;
+            result.Failure = scratchInfo.Failure;
+            result.ElapsedNanoseconds = time::NowTicks() - startedTicks;
+            outResult = result;
+            return vertexStatus;
+        }
+        const usize currentIndex = result.TotalSegments;
+        bool wasCurrentRecorded = false;
+        AppendRecordedSegment(request, recorder.CurrentSegment, result, wasCurrentRecorded);
+        if (wasCurrentRecorded == false && parentSequence != REFERENCE_PATH_NO_INDEX &&
+            parentSequence < result.RecordedSegments && request.Output.GetDataOrNull() != nullptr)
+        {
+            request.Output.GetDataOrNull()[parentSequence].HasUnrecordedDescendant = true;
+        }
+
+        for (uint32 shadowIndex = 0; shadowIndex < path.ShadowCount; ++shadowIndex)
+        {
+            if (ShouldCancelTrace(request) == true)
+            {
+                result.IsCancelled = true;
+                result.PathTermination = ReferencePathTermination::Truncated;
+                if (wasCurrentRecorded == true && currentIndex < result.RecordedSegments &&
+                    request.Output.GetDataOrNull() != nullptr)
+                {
+                    request.Output.GetDataOrNull()[currentIndex].HasUnrecordedDescendant = true;
+                }
+                break;
+            }
+            rhi::RayResult visibility{};
+            const rhi::RasterStatus shadowStatus =
+                TraceReferenceOracle(job.Scene, path.Shadows[shadowIndex], visibility);
+            if (shadowStatus != rhi::RasterStatus::Ready || visibility.Hit > 1)
+            {
+                result.PathTermination = ReferencePathTermination::Invalid;
+                result.Failure = scratchInfo.Failure;
+                result.ElapsedNanoseconds = time::NowTicks() - startedTicks;
+                outResult = result;
+                return rhi::RasterStatus::Failed;
+            }
+            if (shadowIndex < recorder.PendingShadowCount)
+            {
+                ReferencePathSegment& shadowSegment = recorder.PendingShadows[shadowIndex];
+                shadowSegment.Sequence = static_cast<uint32>(result.TotalSegments);
+                shadowSegment.ParentSequence = static_cast<uint32>(currentIndex);
+                if (visibility.Hit == 1)
+                {
+                    shadowSegment.HasHit = true;
+                    shadowSegment.Termination = ReferencePathTermination::Occluded;
+                    shadowSegment.HitDistanceWorld = visibility.Distance;
+                    shadowSegment.HitBarycentric = {visibility.U, visibility.V};
+                    shadowSegment.HitInstance = visibility.Instance;
+                    shadowSegment.HitPrimitive = visibility.Primitive;
+                    if (visibility.Instance < job.Scene.InstanceCount)
+                    {
+                        shadowSegment.HitSourceId = job.Scene.Instances[visibility.Instance].SourceId;
+                    }
+                    shadowSegment.EndWorld =
+                        shadowSegment.OriginWorld + shadowSegment.DirectionWorld * visibility.Distance;
+                }
+                else
+                {
+                    shadowSegment.HasHit = false;
+                    shadowSegment.Termination = ReferencePathTermination::Visible;
+                    shadowSegment.HitDistanceWorld = shadowSegment.MaxDistanceWorld;
+                    shadowSegment.EndWorld =
+                        shadowSegment.OriginWorld + shadowSegment.DirectionWorld * shadowSegment.MaxDistanceWorld;
+                }
+                shadowSegment.IsDecisionResolved = true;
+                bool wasShadowRecorded = false;
+                AppendRecordedSegment(request, shadowSegment, result, wasShadowRecorded);
+                if (wasShadowRecorded == false && wasCurrentRecorded == true &&
+                    currentIndex < result.RecordedSegments && request.Output.GetDataOrNull() != nullptr)
+                {
+                    request.Output.GetDataOrNull()[currentIndex].HasUnrecordedDescendant = true;
+                }
+            }
+            if (visibility.Hit == 0)
+            {
+                if (path.DirectDepth == 0)
+                {
+                    path.Direct = path.Direct + path.PendingDirects[shadowIndex];
+                }
+                else
+                {
+                    path.Indirect = path.Indirect + path.PendingDirects[shadowIndex];
+                }
+            }
+        }
+        path.ShadowCount = 0;
+        if (result.IsCancelled == true)
+        {
+            break;
+        }
+        if (path.HasNext == false)
+        {
+            result.PathTermination = recorder.CurrentSegment.Termination;
+            break;
+        }
+        if (result.TotalSegments >= request.Output.GetSize() && wasCurrentRecorded == true &&
+            currentIndex < result.RecordedSegments && request.Output.GetDataOrNull() != nullptr)
+        {
+            request.Output.GetDataOrNull()[currentIndex].HasUnrecordedDescendant = true;
+        }
+        parentSequence = static_cast<uint32>(currentIndex);
+        parentInstance = recorder.VertexInstance;
+        parentPrimitive = recorder.VertexPrimitive;
+        parentSourceId = recorder.VertexSourceId;
+        parentInteraction = recorder.VertexInteraction;
+        currentKind = ReferencePathSegmentKind::Continuation;
+        path.Ray = path.Next;
+    }
+
+    result.Emission = path.Emission;
+    result.Direct = path.Direct;
+    result.Indirect = path.Indirect;
+    result.RetainedBytes = result.RecordedSegments * sizeof(ReferencePathSegment);
+    result.ElapsedNanoseconds = time::NowTicks() - startedTicks;
+    outResult = result;
     return rhi::RasterStatus::Ready;
 }
 } // namespace ludus::graphics::renderer::internal

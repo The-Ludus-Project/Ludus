@@ -19,6 +19,7 @@
 #include <ludus/graphics/renderer/environment.hpp>
 #include <ludus/graphics/renderer/lighting.hpp>
 #include <ludus/graphics/renderer/reference.hpp>
+#include <ludus/graphics/renderer/reference_path_trace.hpp>
 #include <ludus/graphics/renderer/renderer.hpp>
 
 #include "internal/render_scene.h"
@@ -248,6 +249,16 @@ public:
     }
     /// Copy progress and profile evidence; false before tracing has begun.
     [[nodiscard]] bool GetInfo(graphics::renderer::ReferenceCaptureInfo& outInfo) const noexcept;
+    /// Frozen capture description of the running or last started capture.
+    [[nodiscard]] LUDUS_INLINE const graphics::renderer::ReferenceCaptureDescription& GetDescription() const noexcept
+    {
+        return mDescription;
+    }
+    /// Replay one addressed pixel and sample through the CPU oracle without modifying the capture.
+    /// False when no capture is active or when the renderer rejects the replay.
+    [[nodiscard]] bool TracePath(const graphics::renderer::ReferencePathTraceRequest& request,
+                                 graphics::renderer::ReferencePathTraceResult& outResult,
+                                 QString& outError) const noexcept;
     /// Copy the current means and display-encode them with EncodeReferenceDisplayColor and GetDisplayTransform.
     /// Pixels without committed samples are black. False before tracing has begun.
     [[nodiscard]] bool CopyDisplayImage(QImage& outImage, QString& outError) const;

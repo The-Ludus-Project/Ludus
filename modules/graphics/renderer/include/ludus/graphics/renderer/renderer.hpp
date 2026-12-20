@@ -32,6 +32,8 @@ namespace ludus::graphics::renderer
 {
 struct RenderGraphSceneDescription;
 class RenderGraph;
+struct ReferencePathTraceRequest;
+struct ReferencePathTraceResult;
 /// Borrowed persistent storage bound to one graph ray slot; the graph owns its lifetime.
 struct GpuPreviewGraphBuffer final
 {
@@ -630,6 +632,18 @@ public:
     /// Copy bounded progress and profile evidence. Failure preserves output; valid
     /// failed captures still report their diagnostic counters. Owner-thread only.
     [[nodiscard]] rhi::RasterStatus GetReferenceCaptureInfo(ReferenceCapture, ReferenceCaptureInfo&) const noexcept;
+    /// Replay one addressed pixel and sample synchronously through the CPU oracle on the frozen capture.
+    /// Does not modify the capture's accumulated pixels, sample identity or info counters.
+    /// @param handle Live CpuOracle capture owned by this renderer.
+    /// @param request Pixel, sample, optional revision/seed guards, cancellation predicate and capped output buffer.
+    /// @param outResult Populated with identity, single-sample AOVs, truncation, record size and timing.
+    /// @return Ready when replayed (including truncated or cancelled runs; inspect outResult flags),
+    /// InvalidHandle for an unknown capture, Unsupported for non-CpuOracle/strand/optical captures,
+    /// InvalidState when ExpectedRevision or ExpectedSeed mismatches, InvalidDescription for out-of-range
+    /// pixel/sample indices, or Failed if the path hits an invalid validation state.
+    [[nodiscard]] rhi::RasterStatus TraceReferencePath(ReferenceCapture handle,
+                                                       const ReferencePathTraceRequest& request,
+                                                       ReferencePathTraceResult& outResult) const noexcept;
     /// Enable GPU preview before creating meshes/materials, with a Ready renderer and
     /// negotiated Compute/StorageVertex. Select the installed native-query or explicit
     /// software-triangle preview recipe; a RayScene shader binding additionally requires

@@ -14,6 +14,7 @@
 #    include "internal/reference_power_view.h"
 #    include "internal/render_graph_capture_profile.h"
 #    include "internal/render_graph_preview.h"
+#    include "internal/rt1_ray_path_view.h"
 #endif
 #include "internal/texture_inspection.h"
 #include "internal/viewport_reference_capture.h"
@@ -542,6 +543,11 @@ ReferenceCaptureWindow::ReferenceCaptureWindow(RenderPreview* preview,
     workflows->setTabToolTip(
         reconstructionIndex,
         QStringLiteral("Freeze one raw linear buffer and replay it through two reconstruction routes."));
+    const int32 rt1PathIndex =
+        workflows->addTab(new Rt1RayPathView(preview, *this, workflows), QStringLiteral("RT1 ray path"));
+    workflows->setTabToolTip(
+        rt1PathIndex,
+        QStringLiteral("Replay one addressed RT1 pixel and sample and inspect its bounded path in World."));
     layout->addWidget(workflows);
 #else
     layout->addWidget(capturePage);
