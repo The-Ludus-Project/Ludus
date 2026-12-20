@@ -837,6 +837,18 @@ face/finger/twist work, share compatible crowd poses, or use renderer impostors.
 Use hysteresis and bounded recovery on reappearance; rebuild newly needed joints
 and invalidate stale histories before publishing the larger pose.
 
+A baked vertex-animation texture is a further rendering representation for distant
+cosmetic crowds. Each frame stores vertex positions and normals that the vertex
+shader reads by exact texel, without filtering. It needs no pose evaluation or
+skinning, but it cannot blend clips and has no joints for sockets or contacts.
+Its memory also grows with vertices times frames. Thanks to **Andrew Maximov**
+(Naughty Dog), *The Technical Art of Uncharted 4*, SIGGRAPH 2016 Talks,
+slides 124–126, crediting effects artists **Raymond Popka** and **Lauren
+Simpson**. Uncharted 4 used this for particle crowds and distant animals.
+Compare it in [A6](https://github.com/The-Ludus-Project/Ludus/issues/1182)
+when a crowd workload is measured, against shared poses at the same visible
+quality. [Talk page](https://advances.realtimerendering.com/other/2016/naughty_dog/index.html)
+
 Sharing requires identical skeleton/program generations, sample times, parameters,
 and relevant state. Shared locomotion results may precede per-character IK;
 world-space contact/aim results cannot be shared merely because clips match.
