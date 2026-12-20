@@ -1355,8 +1355,20 @@ RasterStatus RasterBeginPass(const internal::RasterPassInfo& info) noexcept
 {
     return BeginMetalRaster(info, {});
 }
+bool IsMetalWorkerRecordingSupported() noexcept
+{
+    // Hosted macOS runners expose Apple's paravirtual device. Every command buffer recorded through a parallel
+    // render encoder fails there (Internal Error or Invalid Resource) and leaves later submissions hung, while
+    // physical Apple GPUs run the same recording. Report the schedule as unsupported rather than lose the device.
+    id<MTLDevice> deviceOrNull = GetMetal().Device;
+    return deviceOrNull != nil && [deviceOrNull.name containsString:@"Paravirtual"] == NO;
+}
 RasterStatus PrepareMetalRecording(usize workers) noexcept
 {
+    if (IsMetalWorkerRecordingSupported() == false)
+    {
+        return RasterStatus::Unsupported;
+    }
     const usize drawsPerFrame = internal::CurrentDeviceProfile().Raster.DrawsPerFrame;
     // Storage growth is forbidden in an open frame. A worker can receive at
     // most one entry per draw even across multiple graphs in the same frame.

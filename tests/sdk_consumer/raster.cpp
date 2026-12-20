@@ -728,10 +728,18 @@ void Tick() noexcept
                 options.MinimumDrawsPerWorker = 2;
             }
 #endif
-            const rhi::RasterStatus built =
+            rhi::RasterStatus built =
                 Variant() >= 9
                     ? ludus::qa::BuildMergedFrame(gDevice, inputs, gGraph, report, Variant() == 9, 16, false, options)
                     : ludus::qa::BuildOrderedFrame(gDevice, inputs, gGraph, report, Variant() == 4 || Variant() == 8);
+#if defined(LUDUS_PLATFORM_MACOS)
+            // A device without worker recording (Apple's paravirtual device) refuses the schedule; recompile serially.
+            if (built == rhi::RasterStatus::Unsupported && options.RecordingWorkers != 0 &&
+                rhi::DiscardOrderedGraph(gDevice, gGraph) == rhi::RasterStatus::Ready)
+            {
+                built = ludus::qa::BuildMergedFrame(gDevice, inputs, gGraph, report, Variant() == 9, 16, false, {});
+            }
+#endif
             if (built != rhi::RasterStatus::Ready)
             {
                 Stop(true);

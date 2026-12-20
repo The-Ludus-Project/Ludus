@@ -1,4 +1,5 @@
 #include "metal_recording_tests.h"
+#include "internal/raster.h"
 #include "internal/readback.h"
 #include "merged_frame.h"
 
@@ -112,6 +113,20 @@ void CheckMetalRecording(DeviceHandle device, SurfaceHandle surface, const qa::O
         Image pixels{};
         REQUIRE(backend::ReadHeadlessPixels({pixels.GetData(), pixels.GetSize()}));
     };
+    if (backend::IsMetalWorkerRecordingSupported() == false)
+    {
+        // The worker schedule is refused before any GPU work, and the serial control still renders.
+        constexpr uint32 QUALIFYING_DRAWS = 64;
+        REQUIRE(build(workers, QUALIFYING_DRAWS) == RasterStatus::Unsupported);
+        REQUIRE(DiscardOrderedGraph(device, graph) == RasterStatus::Ready);
+        REQUIRE(build({}, QUALIFYING_DRAWS) == RasterStatus::Ready);
+        SubmissionToken token;
+        REQUIRE(ExecuteOrderedGraph(device, surface, graph, token) == RasterStatus::Ready);
+        Image pixels{};
+        REQUIRE(backend::ReadHeadlessPixels({pixels.GetData(), pixels.GetSize()}));
+        CHECK(probe.Trace.Groups == 0);
+        SKIP("[capability-unavailable:metal-worker-recording] This Metal device cannot run parallel render encoders");
+    }
     SECTION("Reject invalid schedules before execution and allow discard")
     {
         REQUIRE(build({ .RecordingWorkers = 3 }) == RasterStatus::InvalidDescription);

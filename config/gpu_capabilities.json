@@ -28,6 +28,9 @@
     "timestamp-queries": {
       "gate": "rhi::ArmGpuPassTimings returns Ready"
     },
+    "metal-worker-recording": {
+      "gate": "Metal R15a worker recording: CompileOrderedGraph admits nonzero RecordingWorkers and the parallel render encoder output matches serial recording"
+    },
     "presentation-feedback": {
       "gate": "Surface submission identity, backend display timestamp and refresh interval, or explicit Unavailable on browser surfaces"
     },
