@@ -84,8 +84,9 @@ Q_SIGNALS:
     /// Create/import targets a category; duplicate targets one absolute file path.
     void
     ActionRequested(ludus::editor::ProjectItemAction action, ludus::editor::ProjectItemKind kind, const QString& path);
-    /// Move selected files of one kind to the project's recovery folder.
-    void RemoveRequested(ludus::editor::ProjectItemKind kind, const QStringList& paths);
+    /// Move selected files to recovery. Only an explicit folder action on one graph requests its whole directory.
+    void
+    RemoveRequested(ludus::editor::ProjectItemKind kind, const QStringList& paths, bool shouldRemoveFolder = false);
     /// The user asked to open a World file (absolute `path`) as JSON text in a code tab,
     /// where its asset and entity references complete and open.
     void OpenAsTextRequested(const QString& path);

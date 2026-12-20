@@ -1,5 +1,7 @@
 // Project Explorer requests are routed here; document owners retain drafts and creation/import semantics.
 #include "internal/audio_workspace.h"
+#include "internal/code_document_tab.h"
+#include "internal/code_editor_area.h"
 #include "internal/content_browser.h"
 #include "internal/controller.h"
 #include "internal/document_well.h"
@@ -7,6 +9,7 @@
 #include "internal/main_window.h"
 #include "internal/project_explorer.h"
 #include "internal/project_files.h"
+#include "internal/render_graph_document.h"
 #include "internal/renderer_workspace.h"
 #include "internal/script_workspace.h"
 #include "internal/world_workspace.h"
@@ -41,6 +44,34 @@ constexpr foundation::int32 FILE_MESSAGE_MILLISECONDS = 12000;
         default:
             return {};
     }
+}
+
+[[nodiscard]] bool IsInFolder(const QString& folder, const QString& path)
+{
+    return folder.isEmpty() == false && path.startsWith(folder + QLatin1Char('/'));
+}
+
+/// Include both snapshots so a draft cannot silently discard saved sources during removal.
+[[nodiscard]] QStringList
+GetAffectedGraphFiles(const RenderGraphDocument& graph, const QStringList& paths, const QString& folder)
+{
+    QStringList loaded;
+    if (graph.IsLoaded() == false || graph.IsBuiltIn() == true)
+    {
+        return loaded;
+    }
+    const QDir package(graph.GetPackageRoot());
+    QStringList files = graph.GetFiles() + graph.GetFiles(RenderGraphSource::Saved);
+    files.removeDuplicates();
+    for (const QString& file : files)
+    {
+        const QString path = package.filePath(file);
+        if (IsInFolder(folder, path) == true || paths.contains(path) == true)
+        {
+            loaded.append(path);
+        }
+    }
+    return loaded;
 }
 } // namespace
 
@@ -254,7 +285,7 @@ void MainWindow::changeProjectItem(ProjectItemAction action, ProjectItemKind kin
                              FILE_MESSAGE_MILLISECONDS);
 }
 
-void MainWindow::removeProjectItems(ProjectItemKind kind, const QStringList& paths)
+void MainWindow::removeProjectItems(ProjectItemKind kind, const QStringList& paths, bool shouldRemoveFolder)
 {
     const QString root = ProjectLayoutRoot_;
     const foundation::uint64 epoch = Controller_->State().ProjectEpoch;
@@ -272,24 +303,39 @@ void MainWindow::removeProjectItems(ProjectItemKind kind, const QStringList& pat
     {
         return;
     }
-    const auto getLoadedGraphFiles = [this, &paths]() {
-        QStringList loaded;
-        const RenderGraphDocument& graph = Renderer_->GetDocument();
-        if (graph.IsLoaded() == true && graph.IsBuiltIn() == false)
+    QString folder;
+    if (shouldRemoveFolder == true)
+    {
+        if (kind != ProjectItemKind::RenderGraph || paths.size() != 1)
         {
-            const QStringList files = graph.GetFiles() + graph.GetFiles(RenderGraphSource::Saved);
-            const QDir package(graph.GetPackageRoot());
-            for (const QString& path : paths)
+            return;
+        }
+        folder = ProjectFiles::GetRenderGraphFolder(root, paths.first());
+        if (folder.isEmpty() == true)
+        {
+            mProjectExplorer->Refresh();
+            statusBar()->showMessage(QStringLiteral("Select an existing graph in a project subfolder."),
+                                     FILE_MESSAGE_MILLISECONDS);
+            return;
+        }
+    }
+    const auto getLoadedGraphFiles = [this, &paths, &folder]() {
+        return GetAffectedGraphFiles(Renderer_->GetDocument(), paths, folder);
+    };
+    const auto isOtherDocumentOpen = [this, kind, &paths, &getLoadedGraphFiles, &folder]() {
+        if (folder.isEmpty() == false)
+        {
+            for (const CodeDocumentTab* tab : mCodeArea->GetTabs())
             {
-                if (files.contains(package.relativeFilePath(path)) == true)
+                if (tab->GetHostOrNull() != nullptr &&
+                    IsInFolder(folder, QFileInfo(tab->GetPath()).canonicalFilePath()) == true)
                 {
-                    loaded.append(path);
+                    return true;
                 }
             }
+            return IsInFolder(folder, QFileInfo(World_->Path()).canonicalFilePath()) == true ||
+                   IsInFolder(folder, QFileInfo(Scripts_->GetPath()).canonicalFilePath()) == true;
         }
-        return loaded;
-    };
-    const auto isOtherDocumentOpen = [this, kind, &paths, &getLoadedGraphFiles]() {
         const QString canonical = QFileInfo(paths.first()).canonicalFilePath();
         if (canonical.isEmpty() == true)
         {
@@ -316,7 +362,9 @@ void MainWindow::removeProjectItems(ProjectItemKind kind, const QStringList& pat
         QMessageBox::information(
             this,
             QStringLiteral("Item is in use"),
-            kind == ProjectItemKind::Shader
+            shouldRemoveFolder == true ? QStringLiteral("Close Code tabs in this folder and switch away from any World "
+                                                        "or script loaded from it, then remove the folder.")
+            : kind == ProjectItemKind::Shader
                 ? QStringLiteral("Open a different render graph package, then remove this shader file.")
                 : QStringLiteral("Load a different document of the same kind, then remove this file."));
         return;
@@ -324,15 +372,23 @@ void MainWindow::removeProjectItems(ProjectItemKind kind, const QStringList& pat
     const bool shouldSaveGraph = getLoadedGraphFiles().isEmpty() == false && Renderer_->CanSave() == true;
     QString explanation = QStringLiteral("Files can be restored from .ludus-trash. References in other files keep "
                                          "their original paths.");
+    QString question = paths.size() == 1 ? QStringLiteral("Move %1 to recovery?").arg(relativePaths.first())
+                                         : QStringLiteral("Move %1 render graphs to recovery?").arg(paths.size());
+    if (shouldRemoveFolder == true)
+    {
+        question = QStringLiteral("Move the entire folder %1 to recovery?").arg(QDir(root).relativeFilePath(folder));
+        explanation.prepend(QStringLiteral(
+            "This moves every graph, shader, subfolder and other file inside, including hidden files. "));
+    }
     if (shouldSaveGraph == true)
     {
-        explanation += QStringLiteral("\n\nThe open graph package has edits. Save the package before moving the "
-                                      "selected files to recovery.");
+        explanation +=
+            QStringLiteral("\n\nThe editor will save pending changes to the open graph package before the move.");
     }
     QMessageBox confirmation(QMessageBox::Question,
-                             QStringLiteral("Remove project files"),
-                             paths.size() == 1 ? QStringLiteral("Move %1 to recovery?").arg(relativePaths.first())
-                                               : QStringLiteral("Move %1 render graphs to recovery?").arg(paths.size()),
+                             shouldRemoveFolder == true ? QStringLiteral("Remove Render Graph Folder")
+                                                        : QStringLiteral("Remove project files"),
+                             question,
                              QMessageBox::Cancel,
                              this);
     confirmation.setTextFormat(Qt::PlainText);
@@ -380,7 +436,9 @@ void MainWindow::removeProjectItems(ProjectItemKind kind, const QStringList& pat
     }
 
     ProjectFileResult result;
-    const bool isRemoved = ProjectFiles::Remove(root, paths, result);
+    const bool isRemoved = shouldRemoveFolder == true
+                               ? ProjectFiles::RemoveRenderGraphFolder(root, paths.first(), result)
+                               : ProjectFiles::Remove(root, paths, result);
     for (const QString& path : loadedGraphFiles)
     {
         if (QFileInfo::exists(path) == false)

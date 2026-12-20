@@ -52,5 +52,17 @@ public:
     /// A failed move rolls back prior moves. An interrupted rollback reports the recovery folder.
     /// On success Path holds the recovered file for one source or the folder for multiple sources.
     [[nodiscard]] static bool Remove(const QString& root, const QStringList& sources, ProjectFileResult& outResult);
+    /// Return the absolute containing folder for a local graph, or empty for invalid or project-root selections.
+    [[nodiscard]] static QString GetRenderGraphFolder(const QString& root, const QString& graph);
+    /// Revalidate the selected graph and rename its entire folder into recovery without traversing its contents.
+    /// On success Path holds the recoverable folder. No references are rewritten.
+    [[nodiscard]] static bool
+    RemoveRenderGraphFolder(const QString& root, const QString& graph, ProjectFileResult& outResult);
+
+private:
+    [[nodiscard]] static bool moveToRecovery(const QString& root,
+                                             const QStringList& relativePaths,
+                                             bool shouldMoveFolder,
+                                             ProjectFileResult& outResult);
 };
 } // namespace ludus::editor

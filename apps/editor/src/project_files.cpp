@@ -275,10 +275,45 @@ bool ProjectFiles::Remove(const QString& root, const QStringList& sources, Proje
         seenPaths.insert(relative);
         relativePaths.append(relative);
     }
-    const QString trash = QDir(root).filePath(QStringLiteral(".ludus-trash"));
+    return moveToRecovery(root, relativePaths, false, outResult);
+}
+
+QString ProjectFiles::GetRenderGraphFolder(const QString& root, const QString& graph)
+{
+    const QFileInfo source(graph);
+    const QString folder = source.absolutePath();
+    if (source.fileName().endsWith(QStringLiteral(".lurender.json")) == false || IsProjectFile(root, graph) == false ||
+        IsSafePath(root, QFileInfo(folder)) == false ||
+        QDir(QFileInfo(root).canonicalFilePath()).relativeFilePath(folder).startsWith(QLatin1Char('.')) == true)
+    {
+        return {};
+    }
+    return folder;
+}
+
+bool ProjectFiles::RemoveRenderGraphFolder(const QString& root, const QString& graph, ProjectFileResult& outResult)
+{
+    const QString folder = GetRenderGraphFolder(root, graph);
+    if (folder.isEmpty() == true)
+    {
+        outResult.Error = QStringLiteral(
+            "Refresh Project Explorer and select a graph in a project subfolder without symbolic links.");
+        return false;
+    }
+    return moveToRecovery(root, {QDir(QFileInfo(root).canonicalFilePath()).relativeFilePath(folder)}, true, outResult);
+}
+
+bool ProjectFiles::moveToRecovery(const QString& root,
+                                  const QStringList& relativePaths,
+                                  bool shouldMoveFolder,
+                                  ProjectFileResult& outResult)
+{
+    const QDir project(QFileInfo(root).canonicalFilePath());
+    const QString trash = project.filePath(QStringLiteral(".ludus-trash"));
     if (IsSafePath(root, QFileInfo(trash)) == false || QDir().mkpath(trash) == false)
     {
-        outResult.Error = QStringLiteral("Cannot create the project's recovery folder.");
+        outResult.Error = QStringLiteral(
+            "Check project permissions and make sure .ludus-trash is a local folder without symbolic links.");
         return false;
     }
     QTemporaryDir staging(QDir(trash).filePath(QStringLiteral("removal-XXXXXX")));
@@ -296,6 +331,21 @@ bool ProjectFiles::Remove(const QString& root, const QStringList& sources, Proje
                 QStringLiteral("Cannot prepare recovery for %1. Check project folder permissions.").arg(relative);
             return false;
         }
+    }
+    if (shouldMoveFolder == true)
+    {
+        const QString& relative = relativePaths.first();
+        const QString destination = recovery.filePath(relative);
+        if (QDir().rename(project.filePath(relative), destination) == false)
+        {
+            outResult.Error =
+                QStringLiteral("Cannot move %1 to recovery. Check folder permissions and refresh Project Explorer.")
+                    .arg(relative);
+            return false;
+        }
+        staging.setAutoRemove(false);
+        outResult.Path = destination;
+        return true;
     }
     qsizetype movedCount = 0;
     for (const QString& relative : relativePaths)
@@ -325,7 +375,7 @@ bool ProjectFiles::Remove(const QString& root, const QStringList& sources, Proje
         ++movedCount;
     }
     staging.setAutoRemove(false);
-    outResult.Path = sources.size() == 1 ? recovery.filePath(relativePaths.first()) : recovery.path();
+    outResult.Path = relativePaths.size() == 1 ? recovery.filePath(relativePaths.first()) : recovery.path();
     return true;
 }
 } // namespace ludus::editor
