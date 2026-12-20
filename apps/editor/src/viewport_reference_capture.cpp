@@ -725,6 +725,31 @@ bool ViewportReferenceCapture::GetInfo(renderer::ReferenceCaptureInfo& outInfo) 
            mGeneration->Renderer.GetReferenceCaptureInfo(mCapture, outInfo) == rhi::RasterStatus::Ready;
 }
 
+bool ViewportReferenceCapture::TracePath(const renderer::ReferencePathTraceRequest& request,
+                                         renderer::ReferencePathTraceResult& outResult,
+                                         QString& outError) const noexcept
+{
+#if defined(LUDUS_EDITOR_GPU_PREVIEW)
+    if (mHasCapture == false || mGeneration.Get() == nullptr)
+    {
+        outError = QStringLiteral("No RT1 reference capture is active.");
+        return false;
+    }
+    const rhi::RasterStatus status = mGeneration->Renderer.TraceReferencePath(mCapture, request, outResult);
+    if (status != rhi::RasterStatus::Ready)
+    {
+        outError = QStringLiteral("Could not replay RT1 ray path: %1.").arg(DescribeStatus(status));
+        return false;
+    }
+    return true;
+#else
+    static_cast<void>(request);
+    static_cast<void>(outResult);
+    outError = QStringLiteral("RT1 ray-path replay is unavailable in this build.");
+    return false;
+#endif
+}
+
 bool ViewportReferenceCapture::CopyPixels(Array<renderer::ReferencePixel>& outPixels, QString& outError) const
 {
     if (mHasCapture == false)

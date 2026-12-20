@@ -121,6 +121,13 @@ if(NOT EMSCRIPTEN AND LUDUS_SPIRV_CROSS)
         renderer_flat renderer_composite renderer_lit renderer_shadow renderer_output)
     ludus_compile_renderer_shaders(TARGET ludus_sdk_reference_capture SHADERS renderer_lit_shadow)
     ludus_compile_ray_queries(TARGET ludus_sdk_reference_capture NAME ray_query)
+    add_executable(ludus_sdk_reference_path_trace ../reference_path_trace.cpp)
+    target_link_libraries(ludus_sdk_reference_path_trace PRIVATE Ludus::GraphicsRenderer Ludus::FoundationTime)
+    target_compile_options(ludus_sdk_reference_path_trace PRIVATE -Wall -Wextra -Wpedantic -Werror -fno-exceptions)
+    ludus_compile_renderer_shaders(TARGET ludus_sdk_reference_path_trace SHADERS
+        renderer_flat renderer_composite renderer_lit renderer_shadow renderer_output)
+    ludus_compile_renderer_shaders(TARGET ludus_sdk_reference_path_trace SHADERS renderer_lit_shadow)
+    ludus_compile_ray_queries(TARGET ludus_sdk_reference_path_trace NAME ray_query)
 endif()
 
 # Build the real offline scene consumer through the same installed-SDK boundary.

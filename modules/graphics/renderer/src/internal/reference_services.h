@@ -2192,6 +2192,26 @@ Status Renderer::GetReferenceCaptureInfo(ReferenceCapture handle, ReferenceCaptu
     output = record->Job->Info;
     return Status::Ready;
 }
+Status Renderer::TraceReferencePath(ReferenceCapture handle,
+                                    const ReferencePathTraceRequest& request,
+                                    ReferencePathTraceResult& outResult) const noexcept
+{
+    if (mState.Get() == nullptr || mState->Reference.Get() == nullptr)
+    {
+        return Status::InvalidHandle;
+    }
+    const Status admission = RendererAdmission(mState->Device);
+    if (admission != Status::Ready)
+    {
+        return admission;
+    }
+    const internal::ReferenceCaptureRecord* recordOrNull = Resolve(mState->Reference->Captures, mState->Owner, handle);
+    if (recordOrNull == nullptr || recordOrNull->Job.Get() == nullptr)
+    {
+        return Status::InvalidHandle;
+    }
+    return internal::TraceReferencePathFromJob(*recordOrNull->Job, request, outResult);
+}
 Status Renderer::CopyReferencePixels(ReferenceCapture handle, ReferencePixel* output, usize count) const noexcept
 {
     if (mState.Get() == nullptr || mState->Reference.Get() == nullptr)
