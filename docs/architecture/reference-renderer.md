@@ -82,6 +82,9 @@ The [recorded dense runs](../examples/reference-scene.md#recorded-acceptance-and
 show how to separate a self-hit from different shading on coincident faces.
 The driver retains the eight largest errors in `native-parity.json`. When more
 pixels fail, compare every pair of raw LUHDR pixels with the same tolerance.
+The [installed regression report](../examples/reference-scene.md#reproduce-an-rt1-regression)
+identifies the first failing running mean for a mismatched pair. To isolate the
+underlying ray and bounce, continue with the following investigation.
 
 1. Confirm matching scene and sample identities. Reproduce the small control
    and the dense case. Preserve both attempts and the original tolerance.

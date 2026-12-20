@@ -71,6 +71,7 @@ def main():
             raise ValueError("Requested reference settings missing from capture")
         for settings, expected in (
             (["cpu", "1"], 1), (["gpu", "1", "2"], 1),
+            (["report-cpu-trial"], 1), (["report-gpu-compute-trial", "4", "871"], 1),
             (["cpu", "0", "0"], 2), (["cpu", "65", "1"], 2),
             (["cpu", "1", "-1"], 2), (["cpu", "1", str(seed + 1)], 2),
         ):
