@@ -213,6 +213,31 @@ TEST_CASE("Content import switches immutable versions and preserves IDs and old 
     CHECK(QString::fromUtf8(ReadCatalog(root.path()).Find("source/hit")->Path.Data) == result.CandidatePath);
 }
 
+#if !defined(Q_OS_WASM)
+TEST_CASE("Vorbis preflight rejects incomplete pages and other codecs before publication", "[editor][content]")
+{
+    QTemporaryDir root;
+    QTemporaryDir exported;
+    const QString file = exported.filePath(QStringLiteral("bed.ogg"));
+    const ContentImportSource source{ .Root = root.path(), .File = file, .Id = QStringLiteral("source/bed") };
+    // A page whose segment table claims eight bytes, initially truncated.
+    QByteArray page = QByteArray::fromHex("4f676753000200000000000000000100000000000000000000000108");
+    Write(file, page);
+    ContentImportGate truncated;
+    const ContentImportResult incomplete = ImportAudioSource(source, truncated);
+    CHECK(incomplete.Status == content::Status::Invalid);
+    CHECK(incomplete.Message.contains(QStringLiteral("incomplete Ogg")) == true);
+    page.append("OpusHead");
+    Write(file, page);
+    ContentImportGate unsupported;
+    const ContentImportResult wrongCodec = ImportAudioSource(source, unsupported);
+    CHECK(wrongCodec.Status == content::Status::Unsupported);
+    CHECK(wrongCodec.Message.contains(QStringLiteral("48 kHz stereo Ogg Vorbis")) == true);
+    CHECK_FALSE(QFile::exists(root.filePath(QStringLiteral("catalog.json"))));
+    CHECK_FALSE(QDir(root.filePath(QStringLiteral("sources"))).exists());
+}
+#endif
+
 TEST_CASE("Cancellation and catalog conflicts never publish a broken active catalog", "[editor][content]")
 {
     QTemporaryDir root, exported;
