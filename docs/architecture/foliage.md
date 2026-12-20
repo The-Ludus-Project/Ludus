@@ -601,3 +601,18 @@ contracts. Its performance targets require new measurements.
   constant cost for any number of movers, is a control for contact bend in
   [#2379](https://github.com/The-Ludus-Project/Ludus/issues/2379).
   [Talk page](https://advances.realtimerendering.com/other/2016/naughty_dog/index.html)
+- Thanks to **Yuewei Shao and Yixin Hu** (Tencent), *BroadLeaf: Real-Time
+  Cinematic Rendering of Large-Scale Forests*, GDC 2023, slide PDF pp. 13–35.
+  They store a few base leaves with per-leaf transforms, replace each leaf
+  with a principal-axis quad, merge quads into a leaf-level hierarchy with a
+  baked atlas per level, and select and cull quads per leaf in mesh shaders.
+  Ludus keeps authored mesh LODs and direct instancing, because the RHI
+  exposes no mesh shaders and the WebGPU and WebGL 2 profiles draw the same
+  pages. The quad hierarchy is an offline LOD candidate in
+  [#1695](https://github.com/The-Ludus-Project/Ludus/issues/1695) when a
+  named tree misses its far-mesh budget. Leaf-cluster occlusion is a
+  conditional trial in
+  [#1448](https://github.com/The-Ludus-Project/Ludus/issues/1448). The talk's
+  timings and its Nanite comparison come from the authors' scenes and
+  cloud-gaming GPUs and do not set Ludus budgets.
+  [Slides](https://media.gdcvault.com/gdc2023/Slides/BroadLeafRealTimeCinematic_Hu_Yixin.pdf).
