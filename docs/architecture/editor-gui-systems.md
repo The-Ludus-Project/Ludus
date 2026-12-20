@@ -1575,12 +1575,15 @@ mark later stages complete because a file became shorter.
 ### Project graph owns native World output
 
 The native World viewport delegates frame production to the current project's render graph.
-The proposed [World and scene graph bindings](render-graph-authoring.md#world-and-scene-graph-bindings)
-would select the eligible graph when the author changes Worlds.
+[World and scene graph bindings](render-graph-authoring.md#world-and-scene-graph-bindings)
+select the eligible graph on entry. `ViewportGraphBinding` resolves saved choices and
+builds a separate snapshot so the open draft never controls access. Changing targets
+invalidates outstanding jobs and copies. The producer drains the old activation
+before presenting a fresh extraction, preserving the previous display snapshot.
 `RenderPreview` retains the scene extraction, camera controller and device lifetime; it does
 not prepare a second built-in scene renderer while delegated. `RendererWorkspace` owns the
 immutable build requests and graph activation; `WorldGraphView` owns output/configuration
-selection and display. The prebuilt engine default provides the initial producer while a
+selection and display. In projects without bindings the prebuilt engine default provides the initial producer while a
 project graph builds, and remains available if that first build fails. The authored graph
 stays selected, its diagnostics remain visible, and the viewport labels the default fallback.
 Source/build diagnostics do not fail pending scene preparation while this producer is usable;

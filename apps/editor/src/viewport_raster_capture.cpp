@@ -34,8 +34,15 @@ bool HasFailedPermanently(const RenderGraphPreview& graph) noexcept
 ViewportRasterSource GetViewportRasterSource(const RenderGraphPreview& liveGraph)
 {
     ViewportRasterSource source;
+    if (liveGraph.CanCaptureTarget() == false)
+    {
+        return {};
+    }
     source.PackagePath = liveGraph.GetRequestedPackagePath();
-    source.FallbackPath = liveGraph.GetRasterFallbackPath();
+    if (liveGraph.GetPublishedOrigin().TargetChoice.isEmpty() == true)
+    {
+        source.FallbackPath = liveGraph.GetRasterFallbackPath();
+    }
     source.OutputTarget = liveGraph.GetOutputTarget();
     if (source.OutputTarget.isEmpty() == false)
     {

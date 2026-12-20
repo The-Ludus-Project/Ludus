@@ -378,6 +378,9 @@ Q_SIGNALS:
     void PlayRequested(ludus::editor::PlayMode mode);
     /// GetRenderPreview now returns a different viewport renderer (the shown view changed).
     void RenderPreviewChanged();
+    /// The outermost World just accepted, before its extraction can enter either viewport.
+    void RenderTargetChanged(const QString& absolutePath);
+    void SessionNavigationRestored();
     /// A game started or stopped playing in the World viewport (GetPlaySourceOrNull changed).
     void PlayInViewportChanged();
     /// The World or its viewport reported what an edit, import, save, pause or Play did; the window shows it in its

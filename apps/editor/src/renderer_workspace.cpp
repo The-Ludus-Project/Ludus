@@ -63,6 +63,7 @@
 #    include "internal/render_graph_capture_profile.h"
 #    include "internal/render_graph_preview.h"
 #    include "internal/texture_viewer.h"
+#    include "internal/viewport_graph_binding.h"
 #    include "internal/viewport_render_recovery.h"
 #    include "renderer_composite.h"
 #endif
@@ -1551,6 +1552,67 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
     // World renderables supply per-draw values by name, so graphs with other uniform schemas activate.
     LUDUS_REQUIRE(mPreviewOrNull->AdmitNamedUniforms({default_graph::VERTEX_INTERFACE_IDENTITY.GetData(),
                                                       default_graph::VERTEX_INTERFACE_IDENTITY.GetSize()}) == true);
+    mBindingOrNull = new ViewportGraphBinding(mTooling, *mPreviewOrNull, this);
+    connect(mBindingOrNull, &ViewportGraphBinding::PrepareBuild, this, [this](QStringList& inoutArguments) {
+        appendBuildToolArguments(inoutArguments);
+        appendWorkerSocketArgument(inoutArguments);
+    });
+    connect(mBindingOrNull, &ViewportGraphBinding::Invalidated, this, [this]() {
+        SetLivePreview(false);
+        mLiveBuild.Reset();
+        mActiveRequest = 0;
+        mJob.Cancel();
+        mHasPendingWorkerBuild = false;
+        mPreviewSceneIdentity.clear();
+        mPreviewInputIdentity.clear();
+        mArePreviewInputsDirty = true;
+        mIsDefaultPreview = false;
+        mBuildProblem.clear();
+        mActivationProblem.clear();
+        mExtractionProblem.clear();
+        if (mPreviewSourceOrNull != nullptr)
+        {
+            // A replacement World can start before the queued diagnostic refresh runs.
+            mPreviewSourceOrNull->SetProjectGraphProblem({});
+        }
+        if (mBindingOrNull->IsBound() == false)
+        {
+            prepareDefaultPreview();
+            if (mIsWorldRenderingEnabled == true)
+            {
+                SetLivePreview(true);
+            }
+        }
+        mPreviewPump.Wake();
+    });
+    connect(mBindingOrNull, &ViewportGraphBinding::Loaded, this, [this]() {
+        mIsDefaultPreview = mBindingOrNull->GetGraph() == QStringLiteral("engine:raster");
+        if (mIsWorldRenderingEnabled == true &&
+            mBindingOrNull->Matches(mDocument, mBindingOrNull->GetConfiguration()) == true)
+        {
+            const QSignalBlocker blocker(mConfiguration);
+            SetConfiguration(mBindingOrNull->GetConfiguration());
+            mLiveBuild.MarkRequested(getBuildIdentity(RenderGraphSource::Saved));
+            SetLivePreview(true);
+        }
+        mArePreviewInputsDirty = true;
+        if (mPreviewSourceOrNull != nullptr && mPreviewSourceOrNull->HasDevice() == true)
+        {
+            mPreviewPump.Start();
+        }
+        ServicePreview();
+    });
+    connect(mBindingOrNull, &ViewportGraphBinding::Changed, this, [this]() {
+        if (mBindingOrNull->IsBound() == true &&
+            mBindingOrNull->Matches(mDocument, mBindingOrNull->GetConfiguration()) == true)
+        {
+            const QSignalBlocker blocker(mConfiguration);
+            SetConfiguration(mBindingOrNull->GetConfiguration());
+        }
+        renderStatus();
+        Q_EMIT RenderProblemChanged();
+        Q_EMIT CommandsChanged();
+    });
     connect(mPreviewOrNull, &RenderGraphPreview::Changed, this, &RendererWorkspace::renderPreview);
     connect(mPreviewOrNull, &RenderGraphPreview::Changed, this, &RendererWorkspace::schedulePreviewSourcesRefresh);
     connect(mPreviewOrNull,
@@ -1958,6 +2020,12 @@ void RendererWorkspace::SetProject(const QString& root, uint64 epoch)
     const bool isSameRoot = canonicalRoot == mProjectRoot;
     const bool hasNewEpoch = epoch != mEpoch;
     mEpoch = epoch;
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    if (isSameRoot == false || hasNewEpoch == true)
+    {
+        mBindingOrNull->SetProject(canonicalRoot);
+    }
+#endif
     if (isSameRoot == true)
     {
         if (hasNewEpoch == true)
@@ -2175,7 +2243,7 @@ void RendererWorkspace::showDocument(const RenderGraphDocument& document)
     resetShaderCodeTabs();
     mSource->GetNavigation().Clear();
     mRecovery->Leave();
-    CancelJob();
+    cancelDocumentJob();
     mSourceEditDebounce.stop();
     mSourceDocument.ResetBinding();
     mCanvas->ShowConfiguration({}, {});
@@ -2202,6 +2270,17 @@ void RendererWorkspace::showDocument(const RenderGraphDocument& document)
     renderStatus();
     if (mIsWorldRenderingEnabled == true)
     {
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+        if (mBindingOrNull->IsBound() == true)
+        {
+            if (mBindingOrNull->Matches(mDocument, mBindingOrNull->GetConfiguration()) == true)
+            {
+                SetConfiguration(mBindingOrNull->GetConfiguration());
+                SetLivePreview(true);
+            }
+            return;
+        }
+#endif
         SetLivePreview(true);
     }
 }
@@ -2597,8 +2676,27 @@ bool RendererWorkspace::BuildAndPreview()
     return buildAndPreview(RenderGraphSource::Draft);
 }
 
+bool RendererWorkspace::canPreviewDocument()
+{
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    mBindingOrNull->Refresh();
+    if (mBindingOrNull->IsPending() == true || mBindingOrNull->Matches(mDocument, GetConfiguration()) == false)
+    {
+        mStatus->setText(
+            QStringLiteral("Choose this graph and configuration in the World viewport first. "
+                           "If unavailable, edit ludus.rendering.json. Source editing remains available."));
+        return false;
+    }
+#endif
+    return true;
+}
+
 bool RendererWorkspace::buildAndPreview(RenderGraphSource source)
 {
+    if (canPreviewDocument() == false)
+    {
+        return false;
+    }
     prepareDefaultPreview();
     // The unedited default already has a generation built with the editor: no tools needed.
     if (mDocument.IsBuiltIn() == true && (source == RenderGraphSource::Saved || mDocument.IsDirty() == false) &&
@@ -2640,6 +2738,12 @@ bool RendererWorkspace::IsRenderProblemInErrorList() const
 }
 QString RendererWorkspace::GetRenderProblem() const
 {
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    if (mBindingOrNull != nullptr && mBindingOrNull->GetProblem().isEmpty() == false)
+    {
+        return mBindingOrNull->GetProblem();
+    }
+#endif
     if (mSourceProblem.isEmpty() == false)
     {
         return mSourceProblem;
@@ -2689,7 +2793,7 @@ void RendererWorkspace::prepareDefaultPreview()
 {
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     if (mIsWorldRenderingEnabled == false || mProjectRoot.isEmpty() == true || mPreviewOrNull == nullptr ||
-        mPreviewOrNull->GetTargetSize().isEmpty() == false)
+        mBindingOrNull->IsBound() == true || mPreviewOrNull->GetTargetSize().isEmpty() == false)
     {
         return;
     }
@@ -3137,9 +3241,7 @@ bool RendererWorkspace::startBuild(bool shouldPreview, RenderGraphSource source)
     }
     if (shouldPreview == true)
     {
-        const QString configuration = mConfiguration->currentText() == DEFAULT_CONFIGURATION
-                                          ? QStringLiteral("Default")
-                                          : mConfiguration->currentText();
+        const QString configuration = GetConfiguration();
         arguments += {QStringLiteral("--runtime-package"),
                       GetRuntimePackagePath(),
                       QStringLiteral("--configuration"),
@@ -3181,7 +3283,7 @@ void RendererWorkspace::appendBuildToolArguments(QStringList& inoutArguments) co
 bool RendererWorkspace::BeginRayPathCapture(const QString& node)
 {
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
-    if (mRayPathsOrNull == nullptr)
+    if (mRayPathsOrNull == nullptr || canPreviewDocument() == false || mPreviewOrNull->CanCaptureTarget() == false)
     {
         return false;
     }
@@ -3201,11 +3303,28 @@ bool RendererWorkspace::BeginRayPathCapture(const QString& node)
 #endif
 }
 
+QString RendererWorkspace::captureBuildDirectory() const
+{
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    if (mBindingOrNull->IsBound() == true)
+    {
+        const QString runtime = mPreviewOrNull->GetActivePackagePath();
+        if (mBindingOrNull->IsCurrent() == false || mPreviewOrNull->CanCaptureTarget() == false ||
+            runtime == GetDefaultRenderGraphRuntime())
+        {
+            return {};
+        }
+        return QFileInfo(runtime).absoluteDir().filePath(QStringLiteral("build"));
+    }
+#endif
+    return buildDirectory();
+}
+
 void RendererWorkspace::startRayPathBuild()
 {
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     const RayPathFreeze& freeze = mPreviewOrNull->GetRayPathFreeze();
-    const QString build = buildDirectory();
+    const QString build = captureBuildDirectory();
     const QString generation = build.isEmpty() == true
                                    ? QString{}
                                    : QDir(build).filePath(QStringLiteral("generations/") +
@@ -3227,9 +3346,8 @@ void RendererWorkspace::startRayPathBuild()
     QString name = mDocument.GetRootGraph();
     name.chop(static_cast<qsizetype>(QStringLiteral(".lurender.json").size()));
     mRayPathPackage = QDir::cleanPath(QDir(build).filePath(QStringLiteral("../") + name + QStringLiteral(".lurgrd")));
-    const QString configuration = mConfiguration->currentText() == DEFAULT_CONFIGURATION
-                                      ? QStringLiteral("Default")
-                                      : mConfiguration->currentText();
+    const QString configuration =
+        mBindingOrNull->IsBound() == true ? mBindingOrNull->GetConfiguration() : GetConfiguration();
     QStringList arguments{generation,
                           QDir::cleanPath(QDir(build).filePath(QStringLiteral("../ray-path-capture"))),
                           mRayPathPackage,
@@ -3270,7 +3388,7 @@ void RendererWorkspace::startCaptureProfileBuild(const QByteArray& generationIde
 {
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     const QString hexIdentity = QString::fromLatin1(generationIdentity.toHex());
-    const QString build = buildDirectory();
+    const QString build = captureBuildDirectory();
     const QString generation =
         build.isEmpty() == true ? QString{} : QDir(build).filePath(QStringLiteral("generations/") + hexIdentity);
     // Without saved sources, as for the prebuilt engine default, the runtime package is what can be captured.
@@ -3301,9 +3419,8 @@ void RendererWorkspace::startCaptureProfileBuild(const QByteArray& generationIde
             QStringLiteral("The capture profile folder %1 cannot be created.").arg(QDir::toNativeSeparators(profiles)));
         return;
     }
-    const QString configuration = mConfiguration->currentText() == DEFAULT_CONFIGURATION
-                                      ? QStringLiteral("Default")
-                                      : mConfiguration->currentText();
+    const QString configuration =
+        mBindingOrNull->IsBound() == true ? mBindingOrNull->GetConfiguration() : GetConfiguration();
     QStringList arguments{generation,
                           QDir::cleanPath(QDir(build).filePath(QStringLiteral("../capture-profile"))),
                           destination,
@@ -3361,6 +3478,11 @@ QVector<RenderGraphCaptureTarget> RendererWorkspace::GetCaptureTargets() const
     {
         return {};
     }
+    if (mBindingOrNull->IsCurrent() == false || mBindingOrNull->Matches(mDocument, GetConfiguration()) == false ||
+        mPreviewOrNull->CanCaptureTarget() == false)
+    {
+        return {};
+    }
     // Library captures rebuild a generation's saved sources, so list the saved graphs, not drafts.
     RenderGraphSourceBytes graphs;
     for (const QString& file : mDocument.GetFiles(RenderGraphSource::Saved))
@@ -3378,7 +3500,7 @@ void RendererWorkspace::startLibraryCaptureBuild(const QByteArray& generationIde
 {
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     const QString hexIdentity = QString::fromLatin1(generationIdentity.toHex());
-    const QString build = buildDirectory();
+    const QString build = captureBuildDirectory();
     const QString generation =
         build.isEmpty() == true ? QString{} : QDir(build).filePath(QStringLiteral("generations/") + hexIdentity);
     // A library capture is compiled from the drawing generation's own saved sources, never newer edits.
@@ -3504,6 +3626,14 @@ bool RendererWorkspace::CookRuntime()
 
 void RendererWorkspace::CancelJob()
 {
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    mBindingOrNull->Cancel();
+#endif
+    cancelDocumentJob();
+}
+
+void RendererWorkspace::cancelDocumentJob()
+{
     mHasPendingWorkerBuild = false;
     EndViewportTrace(mQueuedGraphEditStage, "cancelled");
     EndViewportTrace(mQueuedGraphEdit.Lifetime, "cancelled");
@@ -3522,6 +3652,12 @@ void RendererWorkspace::CancelJob()
 
 bool RendererWorkspace::IsBuildPending() const
 {
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    if (mBindingOrNull != nullptr && mBindingOrNull->IsPending() == true)
+    {
+        return true;
+    }
+#endif
     return mJob.IsActive() == true || mHasPendingWorkerBuild == true;
 }
 
@@ -3532,6 +3668,10 @@ bool RendererWorkspace::IsJobActive() const
 
 void RendererWorkspace::SetLivePreview(bool isEnabled)
 {
+    if (isEnabled == true && canPreviewDocument() == false)
+    {
+        return;
+    }
     // Live builds need an open document; the shell's toggle reads the state back.
     if (isEnabled == mIsLivePreviewEnabled || (isEnabled == true && mDocument.IsLoaded() == false))
     {
@@ -6675,6 +6815,10 @@ bool RendererWorkspace::PreviewRuntime(RenderGraphSource source)
         return false;
     }
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    if (canPreviewDocument() == false)
+    {
+        return false;
+    }
     // The unedited engine default previews the editor's prebuilt generation; anything else
     // previews its canonical project build output, which is empty outside the project.
     const QString runtime = source == RenderGraphSource::Saved && mDocument.IsBuiltIn() == true
@@ -6740,6 +6884,10 @@ bool RendererWorkspace::PreviewRuntime(RenderGraphSource source)
     setProblem(mBuildProblem,
                isAccepted == true || hasPublishedStatus == true ? QString() : mPreviewOrNull->GetDisplayStatus());
     renderPreview();
+    if (isAccepted == true)
+    {
+        mBindingOrNull->ClearBuildProblem();
+    }
     if (isAccepted == true && restartSourceOrNull.isNull() == false &&
         restartSourceOrNull.data() == mPreviewSourceOrNull)
     {
@@ -6937,7 +7085,7 @@ void RendererWorkspace::ServicePreview()
     preview.Tick(static_cast<foundation::float64>(preparationTimer.nsecsElapsed()) / NANOSECONDS_PER_MILLISECOND, work);
     mPreviewPump.SetProducerPending(preview.HasPendingWork());
     if (mPreviewSourceOrNull == nullptr || mPreviewSourceOrNull->HasDevice() == false ||
-        preview.GetTargetSize().isEmpty() == true)
+        (preview.GetTargetSize().isEmpty() == true && preview.HasPendingWork() == false))
     {
         mPreviewPump.Stop();
     }
@@ -6962,7 +7110,8 @@ void RendererWorkspace::renderPreview()
                 QStringLiteral(
                     "The graphics processor stopped drawing the preview. Choose Restore preview to reconnect it."));
         }
-        else if (hasFailed == true && (mPreviewInputIdentity == getBuildIdentity(mPreviewSourceVersion) ||
+        else if (hasFailed == true && (mBindingOrNull->IsBound() == true ||
+                                       mPreviewInputIdentity == getBuildIdentity(mPreviewSourceVersion) ||
                                        (mIsDefaultPreview == true && mPreviewInputIdentity.isEmpty() == true)))
         {
             setProblem(mActivationProblem, mPreviewOrNull->GetDisplayStatus());

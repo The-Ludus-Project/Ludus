@@ -64,6 +64,7 @@ QT_END_NAMESPACE
 
 namespace ludus::editor
 {
+class ViewportGraphBinding;
 struct WorldSurfaceBake;
 struct ViewportRenderRecovery;
 class ViewportRenderRecoveryNotice;
@@ -589,6 +590,11 @@ public:
     /// Borrow the World viewport whose device and extraction feed the preview; null detaches.
     /// The source must outlive this workspace or be cleared first.
     void SetPreviewSource(RenderPreview* sourceOrNull);
+    /// Native viewport policy, independent of the open source document.
+    [[nodiscard]] LUDUS_INLINE ViewportGraphBinding* GetViewportBindingOrNull() const noexcept
+    {
+        return mBindingOrNull;
+    }
     /// The borrowed World viewport renderer feeding the preview, or null.
     [[nodiscard]] LUDUS_INLINE RenderPreview* GetPreviewSourceOrNull() const noexcept
     {
@@ -707,6 +713,8 @@ private:
     /// Show the current World features row's scene function and where to call it under the list.
     void refreshWorldFeatureDetail();
     void prepareDefaultPreview();
+    void cancelDocumentJob();
+    [[nodiscard]] bool canPreviewDocument();
     void renderTree(bool shouldRefreshInspector = true, QWidget* editOriginOrNull = nullptr);
     void renderInspector();
     void populateNodeFields(QFormLayout& outFields, QWidget& inoutParent);
@@ -869,6 +877,7 @@ private:
     [[nodiscard]] QJsonObject selectedConfiguration() const;
     [[nodiscard]] QJsonObject selectedNode() const;
     [[nodiscard]] QString buildDirectory() const;
+    [[nodiscard]] QString captureBuildDirectory() const;
     [[nodiscard]] QString manifestFile() const;
     void renderCanvas();
     void setupResourceInspection();
@@ -1036,6 +1045,7 @@ private:
     /// Features of the latest World extraction the drawing graph does not render; refreshed with the warning.
     graphics::renderer::WorldFeatureMask mUnrenderedWorldFeatures = 0;
     RenderPreview* mPreviewSourceOrNull = nullptr;
+    ViewportGraphBinding* mBindingOrNull = nullptr;
     RenderGraphPreview* mPreviewOrNull = nullptr;
     /// Renderer tab texture viewer; null in builds without the native GPU preview.
     TextureViewer* mTextureViewerOrNull = nullptr;

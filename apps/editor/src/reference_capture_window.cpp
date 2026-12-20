@@ -21,6 +21,7 @@
 #    include "internal/render_graph_document.h"
 #    include "internal/render_graph_preview.h"
 #    include "internal/renderer_workspace.h"
+#    include "internal/viewport_graph_binding.h"
 #    include "internal/viewport_graph_capture.h"
 #    include "internal/viewport_raster_capture.h"
 #    include "internal/wave_power.h"
@@ -28,6 +29,7 @@
 #    include "internal/world_workspace.h"
 #endif
 
+#include <ludus/foundation/base/core.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 
@@ -707,6 +709,13 @@ void ReferenceCaptureWindow::SetProjectGraph(RendererWorkspace* workspaceOrNull)
         if (mProjectGraph.isNull() == false)
         {
             connect(mProjectGraph, &RenderGraphPreview::Changed, this, &ReferenceCaptureWindow::updateGraphDescription);
+            connect(mProjectGraph, &RenderGraphPreview::FramePresented, this, [this]() {
+                if (mIsComparisonAvailable == false && mProjectGraph->CanCaptureTarget() == true)
+                {
+                    updateGraphDescription();
+                    requestCaptureProfile();
+                }
+            });
             // A new active generation can change whether its output accumulates.
             connect(mProjectGraph,
                     &RenderGraphPreview::TargetsChanged,
@@ -800,8 +809,8 @@ void ReferenceCaptureWindow::updateGraphDescription()
     QString explanation = QStringLiteral("This viewport has no project render graph, so only the RT1 reference can "
                                          "be captured.");
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
-    const bool hasRequestedGraph =
-        mProjectGraph.isNull() == false && mProjectGraph->GetRequestedPackagePath().isEmpty() == false;
+    const bool hasRequestedGraph = mProjectGraph.isNull() == false && mProjectGraph->CanCaptureTarget() == true &&
+                                   mProjectGraph->GetRequestedPackagePath().isEmpty() == false;
     // The viewport may request its graph after this window opened; offer the Render graph source and the
     // comparison as soon as it does, not only when Reference… is clicked again.
     if (hasRequestedGraph != mIsComparisonAvailable)
@@ -818,7 +827,13 @@ void ReferenceCaptureWindow::updateGraphDescription()
     else if (mProjectWorkspace.isNull() == false && hasRequestedGraph == true)
     {
         QStringList parts;
-        if (mProjectWorkspace->IsUsingDefaultRenderer() == true)
+        const ViewportGraphBinding* binding = mProjectWorkspace->GetViewportBindingOrNull();
+        LUDUS_REQUIRE(binding != nullptr);
+        if (binding->IsBound() == true)
+        {
+            parts.append(binding->DescribeChoice());
+        }
+        else if (mProjectWorkspace->IsUsingDefaultRenderer() == true)
         {
             // The engine default is one prebuilt generation; the configuration selector does not change it.
             parts.append(QStringLiteral("Engine default renderer"));
@@ -1097,7 +1112,8 @@ void ReferenceCaptureWindow::updateComparisonAvailability()
 {
     bool isAvailable = false;
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
-    isAvailable = mProjectGraph.isNull() == false && mProjectGraph->GetRequestedPackagePath().isEmpty() == false;
+    isAvailable = mProjectGraph.isNull() == false && mProjectGraph->CanCaptureTarget() == true &&
+                  mProjectGraph->GetRequestedPackagePath().isEmpty() == false;
 #endif
     mIsComparisonAvailable = isAvailable;
     // The Render graph source needs the same live project graph as a comparison.
@@ -1194,6 +1210,12 @@ bool ReferenceCaptureWindow::resolveGraphSource(ViewportRasterSource& outSource,
         return false;
     }
     ViewportRasterSource source = GetViewportRasterSource(*mProjectGraph);
+    if (source.PackagePath.isEmpty() == true)
+    {
+        outError =
+            QStringLiteral("Turn off Force raster and wait for the selected World graph to present before capturing.");
+        return false;
+    }
     // The profile must belong to the generation this capture decodes; a newer generation needs its own.
     QString profilePath;
     RenderGraphCaptureTarget library;
