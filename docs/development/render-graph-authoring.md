@@ -13401,6 +13401,8 @@ The remaining experiments have their own issues:
 [attachment lifetimes across two legal pass orders](https://github.com/The-Ludus-Project/Ludus/issues/3858)
 and, when a measured attachment budget justifies reuse within a frame,
 [the final reader after pruning](https://github.com/The-Ludus-Project/Ludus/issues/3859).
+Physical Vulkan, D3D12 and WebGPU evidence is
+[its own issue](https://github.com/The-Ludus-Project/Ludus/issues/3869).
 
 ## Programs written in LUSL
 
