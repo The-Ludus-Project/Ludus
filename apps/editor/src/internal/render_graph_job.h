@@ -39,6 +39,22 @@ struct RenderGraphJobRequest final
     GraphEditTrace EditTrace{};
 };
 
+/// The outermost authoring target. Imported scenes always use their host World.
+enum class GraphBindingTarget : foundation::uint8
+{
+    World,
+    Scene,
+};
+
+/// Prepare a read-only project binding lookup for Start. Supply a project-relative
+/// target path. Null graph and configuration names request the authored defaults.
+/// The job returns the selected root, configuration and eligible keys in Payload.bindings.
+[[nodiscard]] RenderGraphJobRequest MakeGraphBindingRequest(const QString& projectRoot,
+                                                            GraphBindingTarget kind,
+                                                            const QString& relativePath,
+                                                            const QString& graph = {},
+                                                            const QString& configuration = {});
+
 /// Copied CLI result. Payload holds the versioned success object; failures keep the
 /// stable error code, message and the authored-source location/diagnostics.
 struct RenderGraphJobResult final

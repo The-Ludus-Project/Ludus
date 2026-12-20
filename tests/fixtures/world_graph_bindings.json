@@ -1,0 +1,53 @@
+{
+  "bindings": {
+    "version": 1,
+    "graphs": {
+      "menu": "graphs/Main/main.lurender.json",
+      "study": "graphs/Alpha/main.lurender.json",
+      "common": "graphs/Common 共用/main.lurender.json"
+    },
+    "shared": {
+      "allowed": ["common"],
+      "default": {"graph": "common", "configuration": "Default"}
+    },
+    "targets": [
+      {
+        "world": "title.world.json",
+        "allowed": ["menu", "common"],
+        "default": {"graph": "menu", "configuration": "Night"}
+      },
+      {
+        "world": "slit.world.json",
+        "allowed": ["common", "engine:raster"],
+        "default": {"graph": "common", "configuration": "Night"}
+      },
+      {
+        "scene": "source/single-slit.luscene.json",
+        "allowed": ["study"],
+        "default": {"graph": "study", "configuration": "Default"}
+      }
+    ]
+  },
+  "root": {
+    "version": 1,
+    "id": "Main",
+    "default": "Default",
+    "configurations": [
+      {"id": "Default", "inputs": [], "outputs": [], "nodes": [], "edges": []},
+      {"id": "Night", "inputs": [], "outputs": [], "nodes": [], "edges": []}
+    ]
+  },
+  "cases": [
+    {"world": "title.world.json", "graph": "menu", "configuration": "Night", "allowed": ["menu", "common"]},
+    {"world": "title.world.json", "select": "Default", "graph": "menu", "configuration": "Default", "allowed": ["menu", "common"]},
+    {"world": "title.world.json", "request": "common", "graph": "common", "configuration": "Default", "allowed": ["menu", "common"]},
+    {"world": "slit.world.json", "graph": "common", "configuration": "Night", "allowed": ["common", "engine:raster"]},
+    {"world": "slit.world.json", "request": "engine:raster", "graph": "engine:raster", "configuration": "Default", "allowed": ["common", "engine:raster"]},
+    {"scene": "source/single-slit.luscene.json", "graph": "study", "configuration": "Default", "allowed": ["study"]},
+    {"world": "third.world.json", "graph": "common", "configuration": "Default", "allowed": ["common"]},
+    {"world": "third.world.json", "request": "menu", "error": "request.graph"},
+    {"world": "third.world.json", "request": "study", "error": "request.graph"},
+    {"world": "slit.world.json", "request": "study", "error": "request.graph"},
+    {"world": "title.world.json", "select": "Missing", "error": "request.configuration"}
+  ]
+}

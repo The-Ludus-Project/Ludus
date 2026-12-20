@@ -105,7 +105,10 @@ sizes and build jobs before admitting a document.
 
 ## World and scene graph bindings
 
-**Proposed in [#3880](https://github.com/The-Ludus-Project/Ludus/issues/3880).**
+**WB1 implemented.** The native Editor job and installed project tools share
+the [binding resolver and file format](../development/render-graph-authoring.md#resolve-a-world-or-scene-graph).
+Editor controls, viewport switching, cooking and player integration remain
+proposed in the [delivery plan](#delivery-and-acceptance).
 An author wants the title screen to run the Menu graph, the gallery to start
 with Main and either World to use a shared illustration graph. A new World
 must never pick Menu just because its package sorts first.
@@ -114,7 +117,7 @@ Today the [native viewport](editor-gui-systems.md#project-graph-owns-native-worl
 opens a [project graph](../development/render-graph-authoring.md#start-customizing-the-renderer).
 Discovery prefers `graphs/Main/main.lurender.json`, then the first named package,
 then the engine default. The [first-person player](playable-world-workflow.md)
-currently supports Engine Raster. The following file and controls are a proposal.
+currently supports Engine Raster. Saving a binding alone leaves both unchanged.
 
 ### One project owns the assignments
 
@@ -132,7 +135,7 @@ graph. Two Worlds can therefore import the same scene and draw it differently.
 A direct scene binding does not make that source playable. Loose files outside
 a project and custom applications that supply their own renderer are out of scope.
 
-Proposed version 1 example. Each short name in `graphs` identifies one root
+Version 1 example. Each short name in `graphs` identifies one root
 within this project. Each default names a root and its exact configuration.
 
 ```json
@@ -216,6 +219,8 @@ tools must agree on a common set of valid and invalid fixtures.
 
 ### Bind from either end
 
+**Proposed for WB2.** The CLI can already validate and save a binding.
+
 1. From **World → Render Graphs** choose **Customize for this World**.
    Start with a copy of the shared choices. Add an existing project root,
    choose its starting configuration and select **Make Default**. The same
@@ -247,6 +252,8 @@ targets listed and Cancel selected. Keep the cause and repair where the action
 started, including modal Details. Clear the error after successful repair.
 
 ### Present, play and package
+
+**Proposed for WB3 to WB5.** These consumers will use the WB1 result.
 
 **Viewport.** Keep source editing independent of activation. List only eligible
 roots for the active target. A request from Build & Preview, Live Preview,

@@ -1527,7 +1527,58 @@ class CompilerAcceptance(unittest.TestCase):
 
 
 class InstalledToolsTests(unittest.TestCase):
-    """The SDK installs a hand-listed subset of ludus_tools beside cmake/render_graph/build.py."""
+    """Exercise the host launcher and the SDK's smaller set of graph modules."""
+
+    def test_relocated_cli_and_native_job_golden_cases(self):
+        import subprocess
+        import sys
+        from test_render_graph_bindings import FIXTURE, stage_project
+
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name) / "project"
+        fixture = json.loads(FIXTURE.read_text())
+        policy = fixture["bindings"]
+        stage_project(root, fixture)
+
+        # CI installs ludus on PATH for the host package suite. A source-only
+        # run can also use the module without changing the working directory.
+        launcher = shutil.which("ludus")
+        command = [launcher] if launcher else [sys.executable, "-m", "ludus_tools"]
+        # A redirected console may not represent the project's Unicode paths.
+        env = dict(os.environ, PYTHONNOUSERSITE="1", PYTHONIOENCODING="ascii")
+        env.pop("PYTHONPATH", None)
+        if not launcher:
+            env["PYTHONPATH"] = str(ROOT / "scripts/python")
+
+        def run(action, *arguments, data=None, status=0):
+            result = subprocess.run([*command, "--json", "render-graph", action, "--project", str(root),
+                                     *arguments], cwd=root.parent, env=env, input=data, capture_output=True)
+            self.assertEqual(result.returncode, status, (result.stdout, result.stderr))
+            return json.loads(result.stdout)
+
+        self.assertEqual(run("save-bindings", data=json.dumps(policy).encode())["bindings"], policy)
+        original = (root / "ludus.rendering.json").read_bytes()
+        root = root.rename(root.with_name("relocated project"))
+        for row in fixture["cases"]:
+            with self.subTest(row=row):
+                kind = "world" if "world" in row else "scene"
+                args = ["--" + kind, row[kind]]
+                if "request" in row:
+                    args.extend(["--graph", row["request"]])
+                if "select" in row:
+                    args.extend(["--configuration", row["select"]])
+                if "error" in row:
+                    error = run("resolve", *args, status=1)["error"]
+                    self.assertEqual(error["location"]["field"], row["error"])
+                    self.assertIn("Choose", error["message"])
+                else:
+                    answer = run("resolve", *args)["bindings"]
+                    for field in ("graph", "configuration", "allowed"):
+                        self.assertEqual(answer[field], row[field])
+                    self.assertEqual(answer["target"], {kind: row[kind]})
+                    self.assertEqual(answer["root"], policy["graphs"].get(row["graph"]))
+        self.assertEqual((root / "ludus.rendering.json").read_bytes(), original)
 
     def test_installed_modules_import_without_the_source_tree(self):
         # A module-level import of an uninstalled module (render_graph_layout) only failed in the
@@ -1547,7 +1598,8 @@ class InstalledToolsTests(unittest.TestCase):
             # build.py's own imports, resolved against only the installed copy (-E -s also drop
             # PYTHONPATH and user site-packages, which may hold the full ludus_tools).
             probe = ('import sys; sys.path.insert(0, sys.argv[1]); '
-                     'from ludus_tools import render_graph_build, render_graph_execution; '
+                     'from ludus_tools import render_graph_build, render_graph_execution, render_graph_bindings; '
+                     'assert render_graph_bindings.__file__.startswith(sys.argv[1]), render_graph_bindings.__file__; '
                      'assert render_graph_build.__file__.startswith(sys.argv[1]), render_graph_build.__file__')
             result = subprocess.run([sys.executable, '-E', '-s', '-c', probe, temporary],
                                     capture_output=True, text=True, check=False)

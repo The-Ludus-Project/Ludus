@@ -80,6 +80,28 @@ QString DescribeRenderGraphDiagnostic(const QJsonObject& diagnostic)
     return description;
 }
 
+RenderGraphJobRequest MakeGraphBindingRequest(const QString& projectRoot,
+                                              GraphBindingTarget kind,
+                                              const QString& relativePath,
+                                              const QString& graph,
+                                              const QString& configuration)
+{
+    RenderGraphJobRequest request;
+    request.Action = QStringLiteral("resolve");
+    request.Arguments.append(QStringLiteral("--project=") + projectRoot);
+    const QString target = kind == GraphBindingTarget::World ? QStringLiteral("--world=") : QStringLiteral("--scene=");
+    request.Arguments.append(target + relativePath);
+    if (graph.isNull() == false)
+    {
+        request.Arguments.append(QStringLiteral("--graph=") + graph);
+    }
+    if (configuration.isNull() == false)
+    {
+        request.Arguments.append(QStringLiteral("--configuration=") + configuration);
+    }
+    return request;
+}
+
 RenderGraphJob::RenderGraphJob(QObject* parentOrNull) : QObject(parentOrNull) {}
 
 #if defined(Q_OS_WASM)

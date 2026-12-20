@@ -589,6 +589,19 @@ def cmd_install_butler(args) -> int:
 def cmd_render_graph(args) -> int:
     from . import render_graph
 
+    if args.graph_action in ("resolve", "save-bindings"):
+        from . import render_graph_bindings as bindings
+        if args.graph_action == "save-bindings":
+            result = bindings.save(args.project, sys.stdin.buffer.read(bindings.MAX_BYTES + 1))
+        else:
+            kind = "world" if args.world is not None else "scene"
+            result = bindings.resolve(args.project, kind, getattr(args, kind),
+                                      graph=args.graph, configuration=args.configuration)
+        # Escape Unicode paths in the response so a redirected legacy console
+        # cannot report failure after the file has already been replaced.
+        payload = {"schema": 1, "bindings": result} if args.json else result
+        print(_json.dumps(payload, indent=None if args.json else 2))
+        return EXIT_OK
     if args.graph_action == "update-template":
         from .render_graph_template_update import update_restir_sampling
         result = update_restir_sampling(args.manifest, apply=args.apply)
@@ -1008,6 +1021,17 @@ def build_parser() -> argparse.ArgumentParser:
     compare_capture.add_argument('--note', type=Path, help='check the producer investigation note')
     compare_capture.set_defaults(func=cmd_capture_evidence)
     graphs = sub.add_parser("render-graph", help="graph contracts and offline shader packages (no GPU execution)").add_subparsers(dest="graph_action", required=True)
+    resolve = graphs.add_parser("resolve", help="resolve project graph choices for a World or standalone scene")
+    resolve.add_argument("--project", required=True, help="project root directory")
+    target = resolve.add_mutually_exclusive_group(required=True)
+    target.add_argument("--world", help="project-relative .world.json path")
+    target.add_argument("--scene", help="project-relative .luscene.json path")
+    resolve.add_argument("--graph", help="allowed graph key, or discovered root path in legacy projects")
+    resolve.add_argument("--configuration", help="explicit root configuration ID")
+    resolve.set_defaults(func=cmd_render_graph)
+    save = graphs.add_parser("save-bindings", help="validate and save ludus.rendering.json from UTF-8 stdin")
+    save.add_argument("--project", required=True, help="project root directory")
+    save.set_defaults(func=cmd_render_graph)
     layout = graphs.add_parser("buffer-layout", help="reflect the storage stride of one Buffer struct")
     layout.add_argument("manifest")
     layout.add_argument("--root", required=True)
