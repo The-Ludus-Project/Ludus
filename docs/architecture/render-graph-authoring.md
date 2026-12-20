@@ -308,6 +308,313 @@ WB2, WB3 and WB4 can proceed independently after WB1. WB5 consumes WB4's
 table. Record GPU evidence per backend and capability in the
 [coverage ledger](../development/gpu-coverage-ledger.md).
 
+## Project render scripts and debug text
+
+**Proposal [#3888](https://github.com/The-Ludus-Project/Ludus/issues/3888).**
+Give a project two independent tools. A **render script** reads declared
+results or supplies typed inputs to an eligible graph. **Debug text** lets
+any enabled development script post an event or replace a named value in
+one view. The viewport can show either without opening a second window.
+The controls and example APIs below are proposed.
+
+### Three author journeys
+
+**Change the renderer without drawing text.** In the
+[Rendering workspace](editor-gui-systems.md#rendering-workspace-composition),
+right-click the exposure input and choose **Drive with script…**. Pick the
+Gallery World, Main / Indoor and **Before each render**. The editor creates a
+project script, connects a typed write port and opens the function next to
+the live image. Adjust exposure, apply the draft and orbit the camera.
+Compare with the authored default using **Bypass**. Bypass requires a valid
+default or previous producer. A required input without one explains how to
+supply it. Switching to another World that shares Main ends the override.
+
+**Show text without customizing a graph.** In a gameplay script, call
+`Debug.Print("Door opened")` on the transition and
+`Debug.Watch("door.distance", "Door distance", distance, "m")` as the
+player moves. Play with Stats closed. The event expires, the number updates
+in place and `Debug.Clear("door.distance")` removes it. Select the value
+in **Debug text** to freeze the display, copy the full value or open the
+emitting line. Freezing the display leaves the running simulation alone.
+
+**Measure a render.** Select an output and choose **Read with script…**.
+Pick **Once after accumulation**, add the other outputs needed for the
+comparison, then **Run**. Keep navigating while a private capture works.
+Inspect one identified result, adjust a tolerance and **Replay last inputs**
+without tracing again. Changing wavelength or camera requires a fresh run.
+See [the power example](#measure-diffraction-without-a-special-editor-panel).
+
+```text
+Rendering  /  Slit.world.json  /  Waves  /  PEC             [Run] [Cancel]
+┌ Graph ─────────────────────────────┬ Live view ─────────────────────────┐
+│ Sensor integral ──┐                │ Project · Power · capture 17      │
+│ Aperture flux ────┼─ Read results  │   Balance          +0.30 %       │
+│ Slice integral ───┘  after 256 spp │   Sampling         −0.08 %       │
+│                      3 × float32   │   Verdict    Refine grid         │
+├ Code · power.luau ─────────────────┴───────────────────────────────────┤
+│ OnResults     [Replay last inputs]    Capture 17 · 256 spp · 12 B    │
+└────────────────────────────────────────────────────────────────────────┘
+```
+
+The wireframe uses illustrative values and a three-scalar payload. Separate
+sample counts, run identity and transfer accounting are host metadata.
+A completion can arrive while a different frame is visible. Label the
+capture and mark it **Previous** on input changes. Never pass it off as a
+live reading. A missing or incompatible input disables replay with a repair.
+
+### Author once and bind explicitly
+
+Project tools own a versioned list of attachments alongside the rendering
+settings. Keep it in a separate optional `ludus.render-scripts.json` so a
+script edit cannot change [graph eligibility](#world-and-scene-graph-bindings).
+Use the existing script workspace for source and apply the existing project
+path rules. Leave the [gameplay manifest](behavior-s5.md) unchanged.
+Opening a project reads metadata only. Running code requires an enabled
+provider and an explicit trusted preview or launch.
+
+1. Resolve the outermost World or directly opened project scene first.
+   An import, library instance or streamed cell cannot start a script.
+   Take the admitted root and configuration from the same resolver used for
+   preview, capture and Play. With legacy discovery use the resolved canonical
+   root path until a project key exists. Force raster grants no project ports.
+2. Match attachments by stable ID, explicit target set, root and configuration.
+   Default to this target and configuration. **All eligible targets** is an
+   explicit choice. Show affected targets before widening access. A shared
+   graph has separate state per activation and view. An attachment cannot
+   launch a denied root or bypass its capabilities.
+3. The graph author exposes typed endpoints on the canvas. The attachment
+   requests a subset. Only the intersection is available. Resolve by root,
+   exact caller path, node, port and version. Check type, field layout,
+   dimensions, element stride, byte range, allowed phase and access. Display
+   names are for people. A renamed display label cannot grant a new binding.
+4. Compile attachments to ordered invocations and declared resource uses.
+   A canvas card shows where the host exchanges data with the graph. Pure
+   host events need no dummy GPU pass. Both **Scripts → Add render script**
+   and the canvas edit the same attachment. The card shows target, trigger,
+   access arrows, transfer size, producer, last result and **Go to code**.
+   Details and the context menu expose the same edits with Properties hidden.
+
+Save bindings and graph changes as one undoable project transaction.
+Keep drafts on conflicts. Offer **Rebind…** on rename, removal or a changed
+layout with the affected instances and targets. Confirm authored changes
+with Cancel selected. For example, “Power expects 3 floats. Summary now
+exports 2. Rebind Summary or restore Slice.” Show that repair in the
+originating dialog as well as on the card. Clear it on success.
+
+### When code runs
+
+The Qt-free host dispatches typed events. Keep the renderer independent of
+Luau and UI code. Start with strict Luau for short edit cycles and the same
+bounded input and command contract for statically registered C++ providers.
+Reuse [script provider](scripting.md) tooling, isolated state and generation
+replacement. Native code requires a trusted build. Do not load arbitrary
+project libraries into the Editor. Keep large reductions in native bulk
+operations or authored GPU kernels.
+
+| Editor trigger | Scope and timing | Example |
+| --- | --- | --- |
+| Graph activated | Once per accepted target, graph and script generation, after preparation | Initialize an exposure curve |
+| Host frame | Once per active project presentation callback, after ticks, before view preparation | Compute one shared animation value |
+| Before each render | Once per scheduled view and logical graph execution, before encoding | Stage a camera-dependent parameter |
+| Results ready | Once per completed request, after the last required transfer | Compute a residual or queue a later update |
+| Deactivated | Stop new work, invalidate commands and retire owned state | Clear the old view's watches |
+
+Use [presentation time](frame-update.md#presentation-and-rendering) from the
+editor viewport service or player host. Pass a bounded delta, frame serial,
+view and render serial. No simulation mutation. A skipped view receives no
+render event. Two views in one frame share frame values and each get their
+own render event. Retried submission and row bands reuse the same commands.
+Paused presentation has zero simulation delta. Servicing a completion,
+repainting text or opening a dock never advances animation or wakes an
+idle renderer. A private capture freezes time and frame inputs and owns a
+separate run ID, sample index and script state.
+
+**Results ready** has a request policy. Default to **On demand**. Also allow
+**Once after accumulation**, **Every N renders** and **Every render**.
+Count successful logical renders per view. Latch completion once per
+accumulation epoch. Show expected bytes per request and estimated bytes
+per second before enabling continuous reads. A manual run on an idle view
+may request one render. Suppress duplicate clicks while pending.
+
+### Resource access and ownership
+
+| Declared port | Author sees | Enforced boundary |
+| --- | --- | --- |
+| Read | Immutable typed snapshot, extent, units and source serial | Captured after the named writer, before overwrite or alias reuse |
+| Write | Staged parameter or upload into a declared range | Validated before its first consumer, with one writer per range and version |
+| Read and write | Prior completed snapshot and a distinct next input | Explicit feedback edge to a later render, with initial value and reset policy |
+| GPU work | Named optional branch and typed parameters | Precompiled compute passes with ordinary graph dependencies and barriers |
+
+For example, render 41 emits a luminance summary. While its copy is pending,
+render 42 uses the last accepted exposure. A valid result arriving before
+render 43 can drive 43. Record both serials. Reject out-of-order feedback.
+If a pass needs the result **in render 41**, express the dependency as GPU
+work in the graph. Waiting for a CPU callback halfway through encoding
+would serialize the queue.
+
+- **Prepare.** Check capability, typed range arithmetic, initialization,
+  overlap, ordering and cycles before publishing. Independent callbacks run
+  in stable attachment order within their phase. Stage writes into bounded
+  host storage. Validate and commit each command batch atomically on the
+  owner thread. Reject conflicting writers at build time. A changed input
+  invalidates only affected history. Diagnostic reads never reset it.
+- **Copy.** Begin with explicit persistent buffers, completed accumulation
+  and supported final texture exports. Use the existing
+  `RenderGraph::GetPersistentBuffer`, accumulation and export lifetime rules.
+  Schedule ordered copies through the RHI. A borrowed handle alone cannot
+  preserve old contents. Reserve the exact version until the copy is ordered
+  before reuse, or keep the capture graph private until readback finishes.
+  An intermediate needs a compiler-planned snapshot before its last use.
+  Reject unsupported transient reads with **Export this result**. Never
+  inspect an aliased allocation later by name.
+- **Deliver.** Poll bounded readback tickets between frames without waiting.
+  Group all requested fields from one producer epoch. Deliver only a complete
+  set. Tag it with session, target and binding revision, graph and script
+  generation, view, run, camera, extent, sample count and producer serial.
+  Decode using the declared schema. Scripts receive read-only data for the
+  callback and no device handles. Limit replay to one size-capped snapshot
+  per tool. A compatible script-only edit may replay it explicitly with
+  writes disabled and the original provenance visible.
+- **Budget.** Reserve bytes and ticket slots before requesting a copy.
+  Start with one in-flight set per attachment and view under a shared device
+  budget. Coalesce periodic requests to the latest eligible render and count
+  skips. Manual and completion requests reserve capacity or report the
+  required bytes and offer a smaller range or GPU summary. Never combine
+  chunks from different renders. Release every ticket on completion,
+  cancellation and failure, retaining GPU storage through retirement.
+- **Recover.** Apply instruction, memory, command and time budgets. A failed
+  callback discards its pending writes. Show the source line and **Retry**
+  or **Disable**. Native callbacks are trusted and measured, never forcibly
+  interrupted. Build script-only edits off the render path without rebuilding
+  shaders. Swap a valid candidate at a frame boundary. A failed candidate
+  leaves the previous script and drawable image labelled and usable.
+  World change, incompatible edit, resize, stop or device loss invalidates
+  outstanding deliveries. Even A → B → A gets a new generation.
+
+### Two text actions in one viewport
+
+An event needs attention briefly. A measurement needs a stable place to
+compare digits. Putting every update into a scrolling message stream buries
+events. Requiring the performance panel for a single variable enables
+unrelated instrumentation. Use the existing
+[viewport layout](https://github.com/The-Ludus-Project/Ludus/issues/3538)
+with a separately switchable **Debug text** entry in the Rendering menu.
+
+- **Print** uses the existing message area above the legend. Start with
+  two lines for three seconds of monotonic host time. Collapse repeated
+  messages with a count. Build and render failures take precedence. Offer
+  the full text in a bounded recent list when space runs out.
+- **Watch** updates a keyed **Project** group below the top-left Stats chip
+  or in its place when Stats is off. Keep first-seen order, tabular digits,
+  right-aligned values and visible units. Start with four rows and **+N more**.
+  Pin important rows. Collapse to a chip before colliding with controls or
+  higher-priority messages. Show state in words as well as color.
+- Scope keys by session, view and emitting owner. An updated key replaces
+  one row. Remove it on clear, detach or stop. A script can group a set of
+  related values under one run ID. Expiring events and persistent watches
+  never overwrite engine diagnostics. Display plain text only.
+- Let the layout owner place overlays after scene rendering. Keep pointer
+  navigation and picking available outside controls. Support keyboard focus,
+  copy, freeze, resume, clear and source navigation from the expanded panel.
+  Store pins and visibility locally. Keep overlays out of linear captures,
+  exports and ordinary screenshots unless explicitly requested.
+- Bound messages, UTF-8 bytes, keys and queued updates per owner and session.
+  Coalesce latest values before formatting. Report truncations and drops.
+  Refresh changed watches at most ten times per second initially. Post an
+  event on the next UI turn and use a deadline for expiry. Hidden text
+  schedules no paints or timing queries. Hiding text never cancels required
+  renderer logic. **Disable** stops optional producers and their transfers.
+
+### Measure diffraction without a special editor panel
+
+Use a monochromatic point source, a rectangular aperture in an ideal
+conducting plane and a parallel absorbing receiver. Freeze geometry,
+polarization, wavelength, source normalization, quadrature weights and
+seeds. Compare the exhaustive and slice estimators on identical sensor
+points, including the same eligible edges and visibility terms. The
+exhaustive result is a reference for the sampler. It can itself lose power.
+
+1. At each point sum coherent contributions first. Measure signed normal
+   flux from the total fields, using the same convention and units on both
+   planes. For peak electromagnetic phasors use half the real part of
+   `(E × conjugate(H)) · n`, with both normals facing away from the source.
+   For a stochastic field estimator use independent unbiased replicas for
+   the two factors at that point, averaging the swapped pair as well.
+   A direct unbiased flux estimator can bypass this step. Check independent
+   seeds, including a case with destructive interference.
+2. Average **flux** over spatial samples, then sum with physical area
+   weights once. An already averaged output needs no second sample divisor.
+   Integrate transmitted flux at the opening independently. The unobstructed
+   solid angle estimate is a geometric control only. Validate the aperture
+   field near the edge with an independent reference or report that physical
+   conservation is unresolved. A camera RGB image cannot supply these fields.
+3. Start with a small typed snapshot and a native compensated sum in double
+   precision. For large runs, enable a parallel reduction branch once at the
+   final sample. Reduce tiles, then partials until one record remains. Read
+   only that record. Compare both paths with the same frozen data.
+
+Proposed project code for three finite powers in watts, using the run's
+minimum resolvable power as a guard. The host publishes the watches together.
+
+```lua
+function OnResults(run)
+    local aperture = run:Scalar("aperture")
+    local exhaustive = run:Scalar("exhaustive")
+    local sampled = run:Scalar("sampled")
+    if aperture <= run.minimumPower or exhaustive <= run.minimumPower then
+        Debug.Clear("balance")
+        Debug.Clear("sampling")
+        Debug.Print("Insufficient reference power. Check illumination and units.")
+        return
+    end
+    Debug.Watch("balance", "Balance", 100 * (exhaustive - aperture) / aperture, "%")
+    Debug.Watch("sampling", "Sampling", 100 * (sampled - exhaustive) / exhaustive, "%")
+end
+```
+
+Reject incomplete or nonfinite snapshots before invocation. Widen the
+receiver, refine both grids and repeat independent runs. Report **Inconclusive**
+until omitted flux, discretization and statistical uncertainty are bounded.
+Compare each absolute residual and its uncertainty with its own predeclared
+tolerance. Pass only if the upper bound fits, fail if the lower bound exceeds
+it and otherwise request refinement. A finite screen also admits paths
+around its perimeter. Use the existing
+[closed-box check](../development/editor-workspace.md#measure-wave-power-around-a-pec-screen)
+for that model. Keep per-pixel differences available because opposite
+errors can cancel in an integral.
+
+### Delivery and performance checks
+
+These are proposed acceptance targets. Compare the same scene, backend,
+resolution and build with the feature absent, disabled, text only, a
+scalar read and a full diagnostic run. Record raw transfer bytes, GPU work,
+owner-thread p50/p95, completion latency, queue drops and peak memory.
+Aim for zero added dispatches, readbacks and timers when unused. For four
+active watches and one small result, target less than 0.1 ms additional
+owner-thread time at p95 on the named reference machine. Report the actual
+hardware and variance. Target under 100 ms from a warm script-only Apply to
+acknowledgement and measure first eligible effect separately. Never hide
+a blocking wait in a percentile. Use the
+[GPU ledger](../development/gpu-coverage-ledger.md) per backend and capability.
+
+| Work | Acceptance evidence |
+| --- | --- |
+| [RS1 · Resource contracts](https://github.com/The-Ludus-Project/Ludus/issues/3889) | Resolver matrix, typed permissions, invalid ranges and deterministic installed tooling |
+| [RS2 · Callback host](https://github.com/The-Ludus-Project/Ludus/issues/3890) | Native and Luau traces agree through two views, pause, rejection and reload |
+| [RS3 · Readback](https://github.com/The-Ludus-Project/Ludus/issues/3891) | Exact snapshot, bounded overload, delayed completion, cancellation and resize |
+| [RS4 · Writes and GPU work](https://github.com/The-Ludus-Project/Ludus/issues/3892) | Same-render GPU dependency, next-render feedback and zero idle dispatches |
+| [DT1 · Debug text](https://github.com/The-Ludus-Project/Ludus/issues/3893) | Text-only gameplay with Stats closed, narrow views, high DPI, flooding and teardown |
+| [RS5 · Editor workflow](https://github.com/The-Ludus-Project/Ludus/issues/3894) | Canvas-only creation, repair, undo, reopen and switching Worlds during a pending read |
+| [UTD · Project example](https://github.com/The-Ludus-Project/Ludus/issues/3895) | Matched CPU and GPU raw flux, replay, clipped receiver and biased estimator controls |
+| [RS6 · Player delivery](https://github.com/The-Ludus-Project/Ludus/issues/3896) | Hosted and relocated builds agree on required effects and omit debug-only work in shipping |
+
+Cook required render behavior through the admitted target and provider
+profile. Reject unsupported required dependencies before replacing a good
+build. Separate diagnostic roots from required outputs. Remove unreachable
+debug callbacks, formatting, resources, transfers and passes in shipping.
+Reject required logic that depends on a removed result. Development players
+opt into text explicitly. A project without attachments needs no script VM.
+
 ## Node and connection contracts
 
 ### Three GPU pipeline node types
