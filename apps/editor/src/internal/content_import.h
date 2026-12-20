@@ -4,6 +4,7 @@
 
 #include <ludus/content/content.h>
 
+#include <QByteArray>
 #include <QString>
 
 namespace ludus::editor
@@ -33,6 +34,19 @@ struct ContentImportHooks final
     bool (*Cancelled)(void*) noexcept = nullptr;
     void (*BeforePublish)(void*) noexcept = nullptr;
 };
+
+#if !defined(Q_OS_WASM)
+inline constexpr foundation::uint32 VORBIS_IMPORT_RATE = 48000;
+
+// Convert the bounded snapshot on the import worker. Success supplies a complete
+// WAV and the original end granule for the runtime decoder's frame count check.
+[[nodiscard]] ContentImportResult ConvertVorbis(const QByteArray& snapshot,
+                                                const ContentImportGate& gate,
+                                                const ContentImportHooks& hooks,
+                                                QByteArray& outWave,
+                                                foundation::uint64& outFrames);
+#endif
+
 [[nodiscard]] ContentImportResult ImportAudioSource(const ContentImportSource& source,
                                                     ContentImportGate& gate,
                                                     const content::Digest* expectedCatalog = nullptr,

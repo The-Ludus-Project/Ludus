@@ -111,7 +111,7 @@ void Run(JobState& state)
         {
             result.Message =
                 result.Status == content::Status::NotFound
-                    ? QStringLiteral("No catalog yet. Import WAV or FLAC to create one.")
+                    ? QStringLiteral("No catalog yet. Import audio to create one.")
                 : result.Status == content::Status::Cancelled
                     ? QStringLiteral("Catalog refresh cancelled; last valid list retained.")
                     : QStringLiteral("Catalog refresh failed; last valid list retained. Check content/catalog.json.");

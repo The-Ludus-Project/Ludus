@@ -848,6 +848,7 @@ target_link_libraries(ludus_editor_render_graph_authoring
 # The content browser, its catalog and imports.
 ludus_editor_add_objects(ludus_editor_content
     src/internal/content_browser.h src/content_catalog_model.cpp src/content_import.cpp src/content_workspace.cpp
+    $<$<NOT:$<BOOL:${EMSCRIPTEN}>>:src/vorbis_import.cpp>
     src/internal/content_types.h src/content_types.cpp src/content_filter.cpp src/content_asset_catalog.cpp
     src/internal/content_thumbnails.h src/content_thumbnails.cpp
     src/internal/cooked_content_watch.h src/cooked_content_watch.cpp
@@ -1618,6 +1619,20 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     set_tests_properties(ludus_editor_browser_content_tests PROPERTIES
         LABELS "unit;editor;browser" TIMEOUT "${content_editor_timeout}" ENVIRONMENT "${editor_test_environment}")
     if(APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        if(TARGET ludus_content_validate)
+            add_executable(ludus_editor_vorbis_fixture tests/vorbis_fixture.cpp)
+            target_include_directories(ludus_editor_vorbis_fixture PRIVATE src)
+            target_compile_definitions(ludus_editor_vorbis_fixture PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII)
+            target_link_libraries(ludus_editor_vorbis_fixture PRIVATE ludus_editor_content
+                ludus_editor_content_jobs ludus_editor_presentation ludus_editor_icon_resources)
+            ludus_apply_project_defaults(ludus_editor_vorbis_fixture)
+            add_dependencies(ludus_editor_vorbis_fixture ludus_content_validate)
+            add_test(NAME ludus_editor_vorbis_package COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_vorbis_package.py"
+                "$<TARGET_FILE:ludus_editor_vorbis_fixture>" "$<TARGET_FILE:ludus_content_validate>")
+            set_tests_properties(ludus_editor_vorbis_package PROPERTIES
+                LABELS "editor;audio;packaging" TIMEOUT 90 SKIP_RETURN_CODE 77)
+        endif()
         add_executable(ludus_editor_cooked_content_recovery_tests tests/cooked_content_recovery_tests.cpp)
         set_target_properties(ludus_editor_cooked_content_recovery_tests PROPERTIES AUTOMOC ON)
         target_include_directories(ludus_editor_cooked_content_recovery_tests PRIVATE src)
@@ -1809,6 +1824,9 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             target_compile_definitions(ludus_editor_tests PRIVATE "LUDUS_CONFIGURATION_TEST_DSYMUTIL=\"${LUDUS_DSYMUTIL}\"")
         endif()
         add_dependencies(ludus_editor_tests ludus_game_host_app ludus_game_fixture_A)
+    endif()
+    if(TARGET ludus_editor_vorbis_fixture)
+        add_dependencies(ludus_editor_tests ludus_editor_vorbis_fixture)
     endif()
     # The document core's tests carry the editor label, and CI lanes that build only ludus_editor_tests select editor
     # tests by label, so building the editor tests also builds the document core's test executables.

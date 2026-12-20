@@ -21,7 +21,8 @@ workspace uses its `content` root.
 ### A practical authoring loop
 
 1. Compose and keep editable projects in your DAW.
-2. Export supported WAV or FLAC source audio.
+2. Export WAV or FLAC, or [import an existing Vorbis bed](#import-an-ogg-vorbis-bed)
+   with the native editor.
 3. Import/register content and create a sound or music definition.
 4. Edit playback settings and audition using the supported runtime-backed preview.
 5. Save, reopen and validate the definition.
@@ -100,6 +101,31 @@ silence. Export effect tails deliberately; v1 dynamic sections use loop-ready
 files without separate tail regions. Do not independently normalize stems after
 balancing them together. Import validation reports alignment or peak problems;
 it does not silently trim silence or normalize audio.
+
+### Import an Ogg Vorbis bed
+
+For an existing stereo ambience, put `ffmpeg` on the native editor's `PATH`
+before launch. In **Content**, choose **Import audio**, select the `.ogg` and
+register a stable ID such as `source/forest`. Create a Music definition that
+refers to this ID. Use **Reimport selected** on the source row for edits.
+Keep the original Ogg with your masters.
+
+The importer accepts a complete, single, zero-origin Vorbis I stream at
+48 kHz stereo. It decodes the captured bytes with FFmpeg's native Vorbis
+decoder into little-endian signed PCM16 WAV at the same rate and channel
+count. Both the input and the resulting WAV must fit the 32 MiB import
+limit. No normalization, resampling or remixing is applied. Conversion
+has a 30-second timeout. The browser picker continues to accept WAV and
+FLAC. Playback and packaging require only the registered runtime files.
+
+Author loop points explicitly in Sound or Music as decoded frame indices
+`[begin, end)`. One frame contains both channels. Vorbis comments such as
+`LOOPSTART` and `LOOPEND` are ignored. The runtime decoder's WAV length must
+match the final Ogg granule. Some short exports can decode to fewer frames.
+If the counts differ, export a full-length WAV or FLAC from the master.
+Incomplete, chained, corrupt or incompatible replacements and those shorter
+than a saved loop leave the previous registration and definition intact.
+See the [package and loop check](../development/audio-content-evidence.md#native-vorbis-import-and-streaming).
 
 ## Sound definition version 1
 

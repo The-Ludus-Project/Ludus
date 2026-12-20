@@ -222,8 +222,12 @@ ContentWorkspace::ContentWorkspace(QWidget* parentOrNull, const foundation::file
     Refresh_ = button(QStringLiteral("Refresh"), "contentRefresh");
     Refresh_->setIcon(GetEditorIcon(EditorIcon::Refresh));
     Refresh_->setToolTip(QStringLiteral("Reload the project's cooked content catalog."));
-    Import_ = button(QStringLiteral("Import WAV / FLAC…"), "contentImport");
+    Import_ = button(QStringLiteral("Import audio…"), "contentImport");
+#if defined(Q_OS_WASM)
     Import_->setToolTip(QStringLiteral("Import a WAV or FLAC audio source into the project."));
+#else
+    Import_->setToolTip(QStringLiteral("Import WAV, FLAC or 48 kHz stereo Ogg Vorbis (requires FFmpeg)."));
+#endif
     Reimport_ = button(QStringLiteral("Reimport selected…"), "contentReimport");
     Reimport_->setToolTip(QStringLiteral("Reimport the selected audio source from its original file."));
     mFindUsersOrNull = button(QStringLiteral("Find direct users"), "contentFindUsers");
@@ -573,7 +577,11 @@ void ContentWorkspace::chooseImportFile(const QString& resourceId)
         {
             .Title = isReimport == true ? QStringLiteral("Reimport source") : QStringLiteral("Import source"),
             .Directory = {},
+#if defined(Q_OS_WASM)
             .Filter = QStringLiteral("Audio (*.wav *.flac)"),
+#else
+            .Filter = QStringLiteral("Audio (*.wav *.flac *.ogg)"),
+#endif
             .ProjectFolder = false,
             .IsAudioSource = true,
         },

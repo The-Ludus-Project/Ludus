@@ -50,11 +50,15 @@ PulseAudio or ALSA playback service. It reports startup failure explicitly.
 
 1. Export mono/stereo WAV or FLAC from REAPER or another DAW. Keep the DAW project
    separately. MIDI is rendered to audio for this first workflow.
+   For an existing 48 kHz stereo Ogg Vorbis bed, follow the
+   [native import steps](../architecture/audio-authoring.md#import-an-ogg-vorbis-bed).
+   The editor converts it to PCM16 WAV using FFmpeg.
 2. Open a game project in the optional Ludus editor. Its **Audio content** dock
    uses `<resolved source_dir>/content/catalog.json`.
 3. Choose **Import audio**, select the export and give it an ID such as
    `source/impact`. Reusing that ID replaces its registered source revision
-   while preserving the ID/path. Editor imports are limited to 32 MiB.
+   while preserving the ID. The catalog path identifies the new artifact.
+   Editor imports are limited to 32 MiB per input and output.
 4. Choose **New sound** or **New music**, give the definition an ID, and enter
    registered source IDs. Sound variations are comma separated (maximum 16).
    The starter editor profile uses buses `master`, `sfx`, `music` and groups
