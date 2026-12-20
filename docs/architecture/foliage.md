@@ -616,3 +616,30 @@ contracts. Its performance targets require new measurements.
   timings and its Nanite comparison come from the authors' scenes and
   cloud-gaming GPUs and do not set Ludus budgets.
   [Slides](https://media.gdcvault.com/gdc2023/Slides/BroadLeafRealTimeCinematic_Hu_Yixin.pdf).
+- Thanks to **Dietger van Antwerpen, Edd Biddulph, Pascal Gautron, Christoph
+  Kubisch, Jan Schmid, Martin Stich and Magnus Andersson** (NVIDIA), *Into the
+  Woods: Bringing Animated Forests to Real-Time Path Tracing*, NVIDIA RTX
+  Whitepapers, December 17, 2026, "What the demo does" items 1–5 and
+  "Implementation: a frame on the GPU". It summarizes their HPG 2026 paper,
+  *Real-time Path Tracing of Massive Dynamic Foliage*. The demo shares plant
+  geometry across instances and LODs, merges moving parts into fewer rigid
+  groups with distance and replaces distant leaves with masked proxy
+  triangles. It stops animating plants whose motion it estimates is
+  imperceptible and rebuilds only the TLAS partitions whose instances changed.
+  Its cluster and partitioned acceleration structures and opacity micromaps
+  need NVIDIA Vulkan extensions or a DirectX preview. Ludus has qualified
+  native ray queries only on Metal
+  ([#3852](https://github.com/The-Ludus-Project/Ludus/issues/3852)), so it
+  does not adopt those APIs. The portable ideas are conditional trials:
+  exact precomputed leaf-opacity classes in RT1 traversal
+  ([#3027](https://github.com/The-Ludus-Project/Ludus/issues/3027)), rigid
+  foliage groups and partitioned TLAS rebuilds in RT3
+  ([#1249](https://github.com/The-Ludus-Project/Ludus/issues/1249)), a
+  projected-motion wind cutoff in
+  [#1697](https://github.com/The-Ludus-Project/Ludus/issues/1697) and a far
+  forest tier in [#1701](https://github.com/The-Ludus-Project/Ludus/issues/1701).
+  Ludus already evaluates wind statelessly, as the demo does. Its 60 frames per
+  second and 6 GB come from an RTX 4090 with DLSS Ray Reconstruction blending
+  LOD transitions, so they set no Ludus budget.
+  [Blog](https://github.com/NVIDIA-RTX/Whitepapers/tree/main/blogs_demos/forest_blog),
+  [paper](https://doi.org/10.1145/3820021).
