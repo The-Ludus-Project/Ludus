@@ -2448,6 +2448,11 @@ struct ResampledLightSample
         MarkInvalid(inoutPath, depth, LUDUS_REFERENCE_FAILURE_INVALID_LIGHT_SAMPLE);
         return false;
     }
+    // A receiver lies on its own triangle, which subtends no projected solid angle there and gets no light from it, as
+    // UniformArea's geometry term gives. Rounding can leave the hit point just in front of an emissive receiver, where
+    // the triangle would fill the hemisphere; shadow rays skip their source triangle, so drop that selection here.
+    if (emitter == triangle)
+        return true;
     float contributionScale = contributionWeight / emissiveCategoryProbability;
     for (uint technique = REFERENCE_DIFFUSE_TECHNIQUE; technique <= REFERENCE_SPECULAR_TECHNIQUE; ++technique)
     {

@@ -1730,6 +1730,13 @@ rhi::RasterStatus SampleResampledEmitter(const ReferenceJob& job,
         return rhi::RasterStatus::Ready;
     }
     const ReferenceTriangle& emitter = job.Scene.Triangles[light.TriangleIndex];
+    // A receiver lies on its own triangle, which subtends no projected solid angle there and gets no light from it, as
+    // UniformArea's geometry term gives. Rounding can leave the hit point just in front of an emissive receiver, where
+    // the triangle would fill the hemisphere; shadow rays skip their source triangle, so drop that selection here.
+    if (&emitter == &triangle)
+    {
+        return rhi::RasterStatus::Ready;
+    }
     for (const ReferenceResampledLightSample& sample : light.Samples)
     {
         if (ValidContribution(sample.Radiance) == false)
