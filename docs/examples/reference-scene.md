@@ -348,7 +348,10 @@ the CPU capture; `native` requires native ray queries and never falls back;
 `gpu-compute` runs the GPU-compute reference with the cooked `renderer_reference`
 and `renderer_reference_reduce` kernels and requires compute storage. A bundle
 with an [absorbing medium](#absorbing-medium-capture) in a mode that cannot carry
-it is step 18.
+it is step 18. For the [regression report](#reproduce-an-rt1-regression),
+step 19 means the neutral room could not be cooked. Check its sources and
+output permissions. Step 20 means the sample could not collect complete
+prefixes. Check the capture log, output space and 131,072-record limit.
 
 `manifest.json` records every consulted source file's SHA-256, the bundle hash,
 source and cooked geometry counts, camera, attribution and approximations.
@@ -400,6 +403,103 @@ Material approximations are explicit:
 - L6 surface emission is two-sided; PBRT diffuse area lights default to one-sided.
 - Source integrator, sampling and film choices are replaced by the explicit L6
   capture profile above.
+
+## Reproduce an RT1 regression
+
+Build the sample against the installed Development SDK above. From the repository
+root, run the following command, substituting your preset for the Linux one.
+The sample uses the installed SceneCook library to cook the checked-in neutral
+room. The routine run needs Python 3.10 or later and the sample's usual
+raster device. It needs no downloaded scene or external renderer.
+
+```bash
+python3 examples/reference-scene/tests/regression.py \
+  --binary examples/reference-scene/out/build/linux-clang-development/reference_scene \
+  --output out/rt1
+```
+
+The installed consumer's `scene_rt1_regression` CTest runs the same CPU controls.
+[Fixture list v1](../../examples/reference-scene/tests/rt1_fixtures.py) pins the
+bundle SHA-256 values. All use seed 871, uniform area sampling, profile 8
+and roulette depth 3. The last column gives absolute and relative tolerances
+for paired raw RGB vector lengths, using the larger of the two lengths as scale.
+
+| Fixture | Square extent | Samples per pixel | Depth | Required observation | Absolute / relative |
+| --- | ---: | ---: | ---: | --- | --- |
+| Emitter | 8 | 2 | 1 | Every channel 0.5, entirely primary emission | 0 / 0 |
+| Clear receiver | 4 | 8 | 1 | Positive direct light at every pixel, no other contribution | 0.00001 / 0.00001 |
+| Blocked receiver | 4 | 8 | 1 | Same camera and lamp with an opaque blocker across every visibility segment, black throughout | 0 / 0 |
+| Neutral room | 12 | 8 | 4 | Visible lamp, direct and indirect light | 0.002 / 0.0001 |
+| Optional Staircase2 | 64 | 32 | 4 | Complete prepared scene and native traversal parity | 0.002 / 0.0001 |
+
+Append any of the following to the same command. Each requested check must
+succeed for publication. An unrequested path is marked `not_requested`.
+Use a separate output directory per scope to keep separate accepted reports.
+
+- `--gpu` pairs each routine CPU capture with GPU compute on the same device
+  and sample addresses. Both implementations can share a model error.
+- `--staircase2 out/staircase2` uses the [prepared scene](#full-prepared-scene-renderer-acceptance)
+  and requires native ray queries. This compares two traversals with CPU
+  shading. See the [recorded runs before and after the traversal repair](#recorded-acceptance-and-remaining-gap).
+- `--pbrt out/pbrt-build/pbrt` runs the [independent room comparison](#compare-a-neutral-room-with-pbrt-v4)
+  with the pinned external build, retaining LUHDR and PFM files by depth and
+  seed. Its total RGB intervals are the signed RT1 minus pbrt difference
+  plus or minus six estimated standard errors. The whole-image 1% limit
+  still applies. Independent sampling gives no paired failing sample.
+
+Start with `latest.json`. Its `attempt` names a directory containing
+`report.json` and each fixture's raw evidence. A failed attempt exits nonzero
+and leaves `accepted.json` and all earlier directories intact. For a pair,
+inspect `parity.components` for emission, direct, indirect and total errors.
+Each component must pass at every final pixel. On failure,
+`first_failing_prefix` identifies the earliest out-of-tolerance running mean
+in sample then top-left pixel order. Coordinates and sample indices start at
+zero. This locates an observable difference, which can follow the first
+differing ray or bounce. Repeat with the recorded binary and input hashes,
+device, settings and flags. Compare the raw values before any display transform.
+
+The driver uses `report-cpu`, `report-gpu-compute`, `report-acceptance` and
+`report-native` to advance only the sample target on one frozen capture.
+Ordinary modes keep their usual readback schedule. Each traversal directory
+holds `capture.log`, `capture.luhdr`, device and revision text and
+`prefixes.bin`. This sample-private file begins with `RT1AOV01` and four
+little-endian uint32 values for backend, raw driver version, software status
+known and software adapter. Each prefix contains one row-major record per
+pixel, a uint32 count then four float32 RGB means in the order above.
+The report uses the OS build for Metal and marks unknown driver versions
+unavailable. See the [GPU ledger](../development/gpu-coverage-ledger.md#ledger)
+for physical coverage.
+
+### Recorded REF2 run
+
+The installed Development SDK at `aef23976833a` with the v1 consumer on
+physical Apple M5, Metal 25G72, macOS 26.6 (2026-12-19) took 7.13 seconds
+for the four CPU controls and 19.15 seconds including paired GPU compute.
+These are single wall-clock observations including startup, cooking and
+reporting. All eight routine LUHDR files matched ordinary captures byte for
+byte. The maximum RGB vector differences were as follows.
+
+| Pair | Emission | Direct | Indirect | Total |
+| --- | ---: | ---: | ---: | ---: |
+| Emitter and blocked receiver | 0 | 0 | 0 | 0 |
+| Clear receiver | 0 | 2.581e-8 | 0 | 2.581e-8 |
+| Neutral room | 0 | 5.678e-7 | 8.775e-7 | 8.517e-7 |
+
+Before the traversal repair, the dense native run **failed**. At sample index 1
+and pixel (28, 8), direct RGB averaged (0.241897, 0.164139, 0.055561) on CPU and (0.347315, 0.347315,
+0.347315) with native queries. At 32 samples, emission matched, five direct
+and six indirect pixels exceeded tolerance, and eleven total pixels failed
+(maximum 0.052118, RMS 0.001196). The original acceptance command produced
+byte-identical CPU and native LUHDR files to their respective report runs.
+The frozen scene fingerprint was `491d86d4a067c46ccaea37f6b6cee2ac`.
+
+After the [traversal repair](#recorded-acceptance-and-remaining-gap), the same
+command on SDK `6a3cba676dd4` and the same adapter passed all four dense
+components at the original tolerances. The maximum RGB vector errors were
+0 for emission, 0.000017202 for direct, 0.000270562 for indirect and
+0.000270602 for total. Both dense LUHDR files again matched the original
+acceptance driver byte for byte. The four CPU controls took 2.18 seconds.
+A separate run with `--gpu` took 6.93 seconds and reproduced the table above.
 
 ## Full prepared-scene renderer acceptance
 

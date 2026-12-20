@@ -4,10 +4,17 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-find_package(Ludus CONFIG REQUIRED COMPONENTS GraphicsRenderer Resources Content FoundationFilesystem FoundationTime FoundationLogging)
-add_executable(reference_scene src/main.cpp)
-target_link_libraries(reference_scene PRIVATE Ludus::GraphicsRenderer Ludus::Resources Ludus::Content Ludus::FoundationFilesystem Ludus::FoundationTime Ludus::FoundationLogging)
+find_package(Ludus CONFIG REQUIRED COMPONENTS SceneCook FoundationThreading GraphicsRenderer Resources Content FoundationFilesystem FoundationTime FoundationLogging)
+add_executable(reference_scene src/main.cpp src/regression.cpp)
+target_link_libraries(reference_scene PRIVATE Ludus::FoundationThreading Ludus::GraphicsRenderer Ludus::Resources Ludus::Content Ludus::FoundationFilesystem Ludus::FoundationTime Ludus::FoundationLogging)
 ludus_apply_app_policy(reference_scene)
+
+# Build the offline fixture producer beside the capture consumer, without linking either to the other.
+add_executable(reference_scene_cook src/cook_room.cpp)
+target_link_libraries(reference_scene_cook PRIVATE Ludus::SceneCook Ludus::FoundationLogging)
+ludus_apply_app_policy(reference_scene_cook)
+add_dependencies(reference_scene reference_scene_cook)
+
 ludus_compile_renderer_shaders(TARGET reference_scene SHADERS
     renderer_flat renderer_composite renderer_lit renderer_shadow renderer_output)
 ludus_compile_renderer_shaders(TARGET reference_scene SHADERS renderer_gpu_preview_image)
@@ -17,8 +24,10 @@ ludus_compile_renderer_shaders(TARGET reference_scene SHADERS renderer_gpu_previ
 ludus_compile_renderer_shaders(TARGET reference_scene SHADERS renderer_reference renderer_reference_reduce)
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-    target_compile_options(reference_scene PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wformat=2 -Wundef
+    set(scene_warnings -Wall -Wextra -Wpedantic -Wshadow -Wformat=2 -Wundef
         -Wnull-dereference -Wdouble-promotion -Wimplicit-fallthrough -Woverloaded-virtual -Wnon-virtual-dtor -Werror)
+    target_compile_options(reference_scene PRIVATE ${scene_warnings})
+    target_compile_options(reference_scene_cook PRIVATE ${scene_warnings})
 endif()
 include(CTest)
 if(BUILD_TESTING)
@@ -52,6 +61,10 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_medium.py" "$<TARGET_FILE:reference_scene>"
         "${scene_reference_capture_timeout_seconds}")
     set_tests_properties(scene_absorbing_medium PROPERTIES TIMEOUT ${scene_absorbing_medium_timeout_seconds})
+    add_test(NAME scene_rt1_regression COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/regression.py" --binary "$<TARGET_FILE:reference_scene>"
+        --output "${CMAKE_CURRENT_BINARY_DIR}/rt1-regression")
+    set_tests_properties(scene_rt1_regression PROPERTIES TIMEOUT 60)
     add_test(NAME scene_acceptance_driver COMMAND "${Python3_EXECUTABLE}" -m unittest discover
         -s "${CMAKE_CURRENT_SOURCE_DIR}/tests" -p "test_*.py" -v)
     add_test(NAME scene_renderer_acceptance COMMAND "${Python3_EXECUTABLE}"
