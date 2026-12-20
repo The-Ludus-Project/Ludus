@@ -50,7 +50,7 @@ central document well, and **tool windows** dock around it (see
 | Error List | Render-graph, shader and build diagnostics; double-click navigates to the source |
 | Output | Selectable build/tool/runtime diagnostics |
 | Content | Content catalog, search and imports |
-| Render Preview | The World viewport rendered through the open render graph (Preview Runtime, status, image, World features and Shader sources) |
+| Render Preview | The World viewport rendered through the selected render graph (Preview Runtime, status, image, World features and Shader sources) |
 | Live Inspector | Copied runtime state and supported live property operations |
 | Timing | Runtime-reported frame pacing and interval statistics for the running session |
 | Profiling | Record editor CPU scopes, viewport GPU durations, or both into a Perfetto JSON trace |
@@ -668,7 +668,7 @@ The layout follows Visual Studio, built on Qt Widgets' own docking:
   canvas, in the source tree or by Error List navigation: its authored fields,
   canvas position, Remove Node, Add Node and the configuration's connections.
   Edits there are Render Graph edits: Ctrl+S and Ctrl+Z act on the graph.
-- **Render Preview** shows the World viewport through the open render graph.
+- **Render Preview** mirrors the graph selected for the World viewport.
   **Build → Build Render Graph and Preview** brings it forward; Live Preview
   rebuilds update it without moving focus or raising it. Its
   [Shader sources](code-editor.md#shader-sources-of-the-preview) list opens the
@@ -965,17 +965,18 @@ use **Add Entity** and the project's components instead. Existing default Worlds
 with empty entities remain readable without conversion.
 
 
-Native World viewports now use the [project render graph](render-graph-authoring.md#start-customizing-the-renderer),
-falling back to the engine default only when the project has none. Shader edits update
-that viewport automatically. Its selectors expose authored graph configurations and
-attachments. The **Stats** toggle shows live update FPS, CPU/GPU time and readback
+Native World viewports use the [project render graph](render-graph-authoring.md#start-customizing-the-renderer).
+With [World bindings](render-graph-authoring.md#choose-a-bound-viewport-graph), the toolbar lists the
+graphs and configurations available to this World. Opening a shader or restoring a
+source tab leaves that choice in place. Without bindings the Editor discovers the
+project graph and uses the engine default when the project has none. The **Stats** toggle shows live update FPS, CPU/GPU time and readback
 latency; see the [graph viewport measurement definitions](render-graph-authoring.md#start-customizing-the-renderer). The current static graph profile does not provide the former Lit material
 preview; its input and presentation limits are documented with that workflow.
 
 The viewport toolbar reads left to right in priority order: the configuration
 and output choice, size and view (projection, axis views, field of view and
 screenshot), then editing (object tool, **Edit Terrain…**, **Frame all**), the **Rendering ▾** menu, **Stats**,
-**Reference…** and finally navigation help. The configuration menu appears only
+**Reference…** and finally navigation help. For unbound projects the configuration menu appears only
 when the graph defines more than one configuration. When the viewport is too
 narrow, commands from the right end move into the **»** overflow menu whole,
 rather than being squeezed until their text is cut off.

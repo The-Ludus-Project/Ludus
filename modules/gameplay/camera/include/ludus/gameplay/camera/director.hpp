@@ -31,12 +31,26 @@ enum class CameraEasing : foundation::uint8
 /// Interpolation path of a pose blend.
 enum class CameraBlendPath : foundation::uint8
 {
-    /// Linear eye position and shortest-arc orientation.
+    /// Linear eye position; the orientation follows CameraTransition::Orientation.
     Linear,
     /// Interpolate the pivot linearly and the eye's camera-local offset from it, then rotate that offset by the
-    /// shortest-arc orientation: the eye swings around a shared pivot instead of cutting across it. Endpoints
+    /// blended orientation: the eye swings around a shared pivot instead of cutting across it. Endpoints
     /// without a pivot (fixed rigs) use their eye, which reduces to the linear path.
     AroundPivot,
+};
+
+/// Interpolation of the camera orientation during a pose blend.
+enum class CameraBlendOrientation : foundation::uint8
+{
+    /// Shortest-arc quaternion interpolation. Between endpoints that differ in both heading and pitch, the
+    /// intermediate views roll away from the world horizon even when both endpoints are level.
+    ShortestArc,
+    /// Interpolate heading about world +Y by the shortest arc (exactly half a turn turns clockwise seen from
+    /// above, toward negative yaw), and pitch and roll separately. Two level endpoints stay level throughout,
+    /// and roll changes monotonically between them. An endpoint within about 0.006 degrees of straight up or
+    /// down takes its heading from its right axis and contributes zero roll. Use for world-up rigs such as
+    /// orbit and follow cameras.
+    KeepHorizon,
 };
 
 /// How the director moves to a newly selected rig. A zero duration is an explicit cut.
@@ -48,6 +62,8 @@ struct CameraTransition final
     CameraEasing Easing = CameraEasing::SmoothStep;
     /// Pose interpolation path.
     CameraBlendPath Path = CameraBlendPath::Linear;
+    /// Orientation interpolation; ShortestArc keeps the published behavior of earlier releases.
+    CameraBlendOrientation Orientation = CameraBlendOrientation::ShortestArc;
     /// Exact memberwise comparison.
     [[nodiscard]] friend constexpr bool operator==(const CameraTransition&, const CameraTransition&) = default;
 };

@@ -9,6 +9,7 @@
 #endif
 #include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/profiling/profiling.hpp>
+#include <ludus/foundation/threading/thread.hpp>
 #include <ludus/foundation/time/time.hpp>
 
 #include <ludus/content/render_graph_format/plan.h>
@@ -17,6 +18,7 @@
 #include <ludus/graphics/renderer/lighting.hpp>
 #include <ludus/graphics/renderer/scene_shader.hpp>
 #include <ludus/graphics/renderer/tone_mapping.hpp>
+#include <ludus/graphics/rhi/lifetime.h>
 #include <ludus/graphics/rhi/ray.h>
 #include <ludus/graphics/rhi/rhi.h>
 #include <ludus/runtime/resources/scene.h>
@@ -629,6 +631,7 @@ struct RenderGraphPreview::State final
         /// Runtime package and generation identity, for ray path capture of this generation.
         QString PackagePath;
         QString OriginName;
+        bool IsDiagnostic = false;
         QByteArray GenerationIdentity;
         QByteArray RuntimeIdentity;
         RenderGraphPreviewSource Source;
@@ -734,6 +737,8 @@ struct RenderGraphPreview::State final
     bool IsInterfaceValid = false;
     /// Incremented per Attach; activation serials restart with every device session.
     uint64 Session = 0;
+    QString TargetChoice;
+    bool ShouldRetireTarget = false;
     QString RequestedPath;
     RenderGraphPreviewSource RequestedSource;
     QString RasterFallbackPath;
@@ -923,6 +928,35 @@ bool RenderGraphPreview::Attach(rhi::DeviceHandle device, rhi::SurfaceHandle sur
     {
         return false;
     }
+    if (initializeActivation(device) == false)
+    {
+        return false;
+    }
+    state.Display.Initialize(device, state.CompositeVertex, state.CompositeFragment);
+    state.Device = device;
+    state.Surface = surface;
+    state.IsResizeRejected = false;
+    state.IsAttached = true;
+    if (state.ReferenceSize.isEmpty() == false)
+    {
+        static_cast<void>(state.Activation.Resize(static_cast<uint32>(state.ReferenceSize.width()),
+                                                  static_cast<uint32>(state.ReferenceSize.height())));
+        state.AppliedReference = state.ReferenceSize;
+    }
+    ++state.Session;
+    mStatus.clear();
+    // Re-evaluate the enabled logical device, including a change of API or adapter.
+    if (state.RequestedPath.isEmpty() == false)
+    {
+        static_cast<void>(Load(state.RequestedPath, state.RasterFallbackPath, state.RequestedSource));
+    }
+    Q_EMIT Changed();
+    return true;
+}
+
+bool RenderGraphPreview::initializeActivation(rhi::DeviceHandle device)
+{
+    State& state = *mState;
     const rhi::RasterStatus initialized =
         state.Activation.Initialize(device,
                                     {state.Interface.GetData(), state.Interface.GetSize()},
@@ -956,26 +990,86 @@ bool RenderGraphPreview::Attach(rhi::DeviceHandle device, rhi::SurfaceHandle sur
             return false;
         }
     }
-    state.Display.Initialize(device, state.CompositeVertex, state.CompositeFragment);
-    state.Device = device;
-    state.Surface = surface;
-    state.IsResizeRejected = false;
-    state.IsAttached = true;
-    if (state.ReferenceSize.isEmpty() == false)
-    {
-        static_cast<void>(state.Activation.Resize(static_cast<uint32>(state.ReferenceSize.width()),
-                                                  static_cast<uint32>(state.ReferenceSize.height())));
-        state.AppliedReference = state.ReferenceSize;
-    }
-    ++state.Session;
-    mStatus.clear();
-    // Re-evaluate the enabled logical device, including a change of API or adapter.
-    if (state.RequestedPath.isEmpty() == false)
-    {
-        static_cast<void>(Load(state.RequestedPath, state.RasterFallbackPath, state.RequestedSource));
-    }
-    Q_EMIT Changed();
     return true;
+}
+
+void RenderGraphPreview::BeginTargetSession(const QString& choice)
+{
+    State& state = *mState;
+    ++state.OutputRevision;
+    ++state.Session;
+    state.TargetChoice = choice;
+    state.ShouldRetireTarget = state.IsAttached;
+    state.RequestedPath.clear();
+    state.RasterFallbackPath.clear();
+    state.RequestedSource = {};
+    state.ShouldReselectRenderer = false;
+    state.WaitingOrNull.Reset();
+    state.Waiting = {};
+    state.LoadProblem.clear();
+    state.HasExtraction = false;
+    state.UpdatedRevision = 0;
+    state.FailedOutputGeneration = 0;
+    state.FailedOutputRevision = 0;
+    state.IsInspectionRequested = false;
+    state.IsResizeRejected = false;
+    state.OutputName.clear();
+    state.HasPendingExtraction = false;
+    state.PendingExtraction = {};
+    state.Capture.Reset();
+    state.IsFrozen = false;
+    state.Freeze = {};
+    mHasPresentedView = false;
+    Q_EMIT RayPathCaptureChanged();
+    Q_EMIT Changed();
+}
+
+bool RenderGraphPreview::CanCaptureTarget() const noexcept
+{
+    const State& state = *mState;
+    return state.TargetChoice.isEmpty() == true ||
+           (state.ShouldForceRaster == false && state.Active.IsDiagnostic == false &&
+            state.ShouldRetireTarget == false && HasPresentedCatalogue() == true &&
+            state.RequestedPath == state.Active.PackagePath && state.RequestedPath.isEmpty() == false &&
+            state.RequestedSource.RuntimeIdentity == state.Active.Source.RuntimeIdentity);
+}
+
+void RenderGraphPreview::retainTargetImage() noexcept
+{
+    State& state = *mState;
+    if (state.HasGpuFrame == false || state.TargetChoice.isEmpty() == true || HasFailedDevice() == true)
+    {
+        return;
+    }
+    // World open destroys the old viewport device. Only here, before its lease ends, copy
+    // the completed display slot so the next device can show it while preparing its first frame.
+    rhi::ReadbackTicket ticket;
+    rhi::RasterStatus status = state.Display.RequestShownReadback(ticket);
+    if (status != rhi::RasterStatus::Pending)
+    {
+        return;
+    }
+    constexpr int64 DETACH_COPY_BUDGET_MILLISECONDS = 100;
+    QElapsedTimer elapsed;
+    elapsed.start();
+    while (status == rhi::RasterStatus::Pending && elapsed.elapsed() < DETACH_COPY_BUDGET_MILLISECONDS)
+    {
+        threading::YieldThread();
+        status = rhi::GetStatus(state.Device, ticket);
+    }
+    if (status == rhi::RasterStatus::Ready)
+    {
+        QImage image(state.Display.GetShownSize(), QImage::Format_RGBA8888);
+        if (image.isNull() == false &&
+            rhi::CopyReadback(state.Device, ticket, image.bits(), static_cast<usize>(image.sizeInBytes())) ==
+                rhi::RasterStatus::Ready)
+        {
+            mImage = Move(image);
+            mImageOrigin = mPublishedOrigin;
+            state.HasGpuFrame = false;
+        }
+    }
+    static_cast<void>(rhi::Release(state.Device, ticket));
 }
 
 void RenderGraphPreview::Detach() noexcept
@@ -998,6 +1092,7 @@ void RenderGraphPreview::Detach() noexcept
     {
         markRayPathStale(QStringLiteral("The viewport device stopped; capture again after it restarts."));
     }
+    retainTargetImage();
     // Drop the export and inspection consumers before the generations that own their textures.
     state.Display.Reset();
     state.IsCopyingDisplay = false;
@@ -1014,6 +1109,7 @@ void RenderGraphPreview::Detach() noexcept
     state.Device = {};
     state.Surface = {};
     state.IsAttached = false;
+    state.ShouldRetireTarget = false;
     state.Candidate = {};
     state.Active = {};
     state.UpdatedRevision = 0;
@@ -1190,7 +1286,7 @@ RenderGraphPreviewLoad RenderGraphPreview::Load(const QString& runtimePackagePat
         }
         if (selected == renderer::RenderGraphRenderer::Raster)
         {
-            if (rasterFallbackPath.isEmpty() == true)
+            if (rasterFallbackPath.isEmpty() == true || state.TargetChoice.isEmpty() == false)
             {
                 return rejectLoad(
                     RenderGraphPreviewLoad::Unsupported,
@@ -1320,6 +1416,7 @@ RenderGraphPreviewLoad RenderGraphPreview::Load(const QString& runtimePackagePat
         names.open(QIODevice::ReadOnly) == true ? names.read(MAX_PACKAGE_BYTES) : QByteArray();
     target.Catalogue =
         MakeTargetCatalogue(plan, package->GetGenerationIdentity(), namesDocument, decodedRuntimeIdentity);
+    target.IsDiagnostic = state.ShouldForceRaster;
     target.OriginName =
         selectedPath == GetDefaultRenderGraphRuntime() ? QStringLiteral("Engine default") : selectedPath;
     target.PackagePath = Move(selectedPath);
@@ -1335,6 +1432,13 @@ RenderGraphPreviewLoad RenderGraphPreview::Load(const QString& runtimePackagePat
     else
     {
         EndViewportTrace(source.EditTrace.Lifetime, "selected package does not match built candidate");
+        if (state.TargetChoice.isEmpty() == false && shouldUseFallback == false &&
+            runtimePackagePath != GetDefaultRenderGraphRuntime())
+        {
+            return rejectLoad(
+                RenderGraphPreviewLoad::Malformed,
+                QStringLiteral("The runtime differs from the selected build. Use Build & Preview again."));
+        }
     }
     LightTransformerPreviewSetup model;
     const bool hasModel = package->HasLightTransformer();
@@ -1367,7 +1471,7 @@ RenderGraphPreviewLoad RenderGraphPreview::Load(const QString& runtimePackagePat
                                  "device."));
         return RenderGraphPreviewLoad::Waiting;
     }
-    if (state.ReferenceSize.isEmpty() == true || state.Reader.IsBusy() == true ||
+    if (state.ShouldRetireTarget == true || state.ReferenceSize.isEmpty() == true || state.Reader.IsBusy() == true ||
         state.Inspector.IsSourcePending() == true || state.IsAwaitingProducer == true)
     {
         return RenderGraphPreviewLoad::Staged;
@@ -1687,6 +1791,10 @@ void RenderGraphPreview::SetViewportSize(const QSize& drawable)
 QSize RenderGraphPreview::GetTargetSize() const noexcept
 {
     const State& state = *mState;
+    if (state.ShouldRetireTarget == true && state.WaitingOrNull.Get() == nullptr)
+    {
+        return {};
+    }
     const State::Target& target = state.GetNextTarget();
     const QSize reference = state.GetReference(target);
     format::Resource resolved{};
@@ -1754,10 +1862,10 @@ bool RenderGraphPreview::HasPendingWork() const noexcept
 {
     const State& state = *mState;
     const renderer::RenderGraphCandidateState candidate = state.Activation.GetReport().Candidate;
-    return state.HasOpenSubmission == true || state.IsAwaitingProducer == true || state.Reader.IsBusy() == true ||
-           state.IsCopyingDisplay == true || state.Inspector.IsBusy() == true || state.HasPendingPreparation == true ||
-           state.Display.HasPendingSelectionOutline() == true || state.Capture.HasPendingWork() == true ||
-           candidate == renderer::RenderGraphCandidateState::Preparing ||
+    return state.ShouldRetireTarget == true || state.HasOpenSubmission == true || state.IsAwaitingProducer == true ||
+           state.Reader.IsBusy() == true || state.IsCopyingDisplay == true || state.Inspector.IsBusy() == true ||
+           state.HasPendingPreparation == true || state.Display.HasPendingSelectionOutline() == true ||
+           state.Capture.HasPendingWork() == true || candidate == renderer::RenderGraphCandidateState::Preparing ||
            (candidate == renderer::RenderGraphCandidateState::NeedsUpdate && state.HasExtraction == true);
 }
 bool RenderGraphPreview::HasGpuFrame() const noexcept
@@ -1915,6 +2023,12 @@ void RenderGraphPreview::tick(RenderGraphPreviewWork work)
                           .arg(DescribeRasterStatus(exported)));
             return;
         }
+        if (state.ShouldRetireTarget == true)
+        {
+            state.IsAwaitingProducer = false;
+            state.Trace.Cancel("target changed");
+            return;
+        }
         format::Resource description;
         const bool canUseGpuDisplay = state.ShouldPresentDirectly == true && aspect == rhi::TextureAspect::Color &&
                                       activeOrNull->GetResourceDescription(resource, description) == true &&
@@ -1975,6 +2089,23 @@ void RenderGraphPreview::tick(RenderGraphPreviewWork work)
         }
         finishCopy();
         return;
+    }
+    if (state.ShouldRetireTarget == true)
+    {
+        // Producer, export copies and inspection reads have drained. Display slots have their own
+        // consumer leases and stay visible. A fresh activation cannot inherit temporal history or
+        // send the incoming extraction to the outgoing graph, even for identical package bytes.
+        state.Inspector.Release();
+        state.Activation.Reset();
+        state.Active = {};
+        state.Candidate = {};
+        state.HasPendingPreparation = false;
+        state.AppliedReference = {};
+        if (initializeActivation(state.Device) == false)
+        {
+            return;
+        }
+        state.ShouldRetireTarget = false;
     }
     if (work == RenderGraphPreviewWork::FinishPending)
     {
@@ -2065,6 +2196,9 @@ void RenderGraphPreview::publishFrame(bool isGpuFrame)
         .Configuration = source.Configuration,
         .Output = state.OutputName.isEmpty() == true ? QStringLiteral("Final") : state.OutputName,
         .InputIdentity = source.InputIdentity,
+        .TargetChoice = state.Active.IsDiagnostic == true && state.TargetChoice.isEmpty() == false
+                            ? state.TargetChoice + QStringLiteral(" (Force raster diagnostic)")
+                            : state.TargetChoice,
     };
     if (isGpuFrame == false)
     {

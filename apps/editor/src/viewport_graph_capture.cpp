@@ -108,6 +108,12 @@ bool ReadPackageBytes(const QString& path, QByteArray& outBytes)
 
 QString FindViewportGraphCaptureProblem(const RenderGraphPreview& liveGraph)
 {
+    if (liveGraph.CanCaptureTarget() == false)
+    {
+        return liveGraph.ShouldForceRaster() == true
+                   ? DescribeForceRaster()
+                   : QStringLiteral("Wait for the selected World and graph to present before capturing.");
+    }
     const ViewportRasterSource source = GetViewportRasterSource(liveGraph);
     if (source.PackagePath.isEmpty() == true)
     {

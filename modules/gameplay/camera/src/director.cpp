@@ -24,12 +24,16 @@ namespace
 {
 /// Largest eye-to-pivot component, in world units, that an AroundPivot blend narrows to a local offset.
 constexpr float64 MAX_PIVOT_BLEND_OFFSET = 1.0e6;
+/// Horizontal length of a unit view axis below which KeepHorizon treats the view as vertical (about 0.006 degrees).
+constexpr float64 VERTICAL_VIEW_HORIZONTAL_LIMIT = 1.0e-4;
 
 [[nodiscard]] CameraStatus ValidateTransition(const CameraTransition& transition) noexcept
 {
     if (math::IsFinite(transition.DurationSeconds) == false || transition.DurationSeconds < 0 ||
         (transition.Easing != CameraEasing::Linear && transition.Easing != CameraEasing::SmoothStep) ||
-        (transition.Path != CameraBlendPath::Linear && transition.Path != CameraBlendPath::AroundPivot))
+        (transition.Path != CameraBlendPath::Linear && transition.Path != CameraBlendPath::AroundPivot) ||
+        (transition.Orientation != CameraBlendOrientation::ShortestArc &&
+         transition.Orientation != CameraBlendOrientation::KeepHorizon))
     {
         return CameraStatus::InvalidInput;
     }
@@ -125,21 +129,93 @@ TryBlendLens(const CameraLens& from, const CameraLens& to, float64 weight, Camer
     return CameraStatus::Success;
 }
 
+/// Heading about world +Y, pitch about the yawed +X and roll about the view axis: q = Ry(yaw) Rx(pitch) Rz(roll).
+struct HorizonAngles final
+{
+    float64 Yaw = 0;
+    float64 Pitch = 0;
+    float64 Roll = 0;
+};
+
+[[nodiscard]] HorizonAngles GetHorizonAngles(math::Quaternion orientation) noexcept
+{
+    const math::Vector3d rightWorld = Widen(math::Rotate(orientation, {1, 0, 0}));
+    const math::Vector3d upWorld = Widen(math::Rotate(orientation, {0, 1, 0}));
+    const math::Vector3d backWorld = Widen(math::Rotate(orientation, {0, 0, 1}));
+    const float64 horizontal = math::Sqrt(backWorld.X * backWorld.X + backWorld.Z * backWorld.Z);
+    const float64 pitch = math::Atan2(-backWorld.Y, horizontal);
+    if (horizontal < VERTICAL_VIEW_HORIZONTAL_LIMIT)
+    {
+        // Straight up or down, heading and roll turn about the same axis: fold the roll into the heading.
+        return { .Yaw = math::Atan2(-rightWorld.Z, rightWorld.X), .Pitch = pitch };
+    }
+    return
+    {
+        .Yaw = math::Atan2(backWorld.X, backWorld.Z),
+        .Pitch = pitch,
+        .Roll = math::Atan2(rightWorld.Y, upWorld.Y),
+    };
+}
+
+/// Signed turn from `from` to `to` in [-pi, pi); exactly half a turn maps to -pi.
+[[nodiscard]] float64 GetShortestTurn(float64 from, float64 to) noexcept
+{
+    const float64 turn = to - from;
+    return turn - (math::kTau * math::Floor((turn + math::kPi) / math::kTau));
+}
+
+// Thanks to Phil Wilkins, "Iterating on a Dynamic Camera System", GDC 2011, slides 14 and 17-35: blending camera
+// orientation as heading, pitch and roll, rather than as a quaternion, keeps a blend between two level cameras
+// from rolling. Ludus interpolates the heading angle by its shortest turn instead of the talk's 2D heading vector
+// and folds roll into heading for vertical views instead of adding a gimbal-lock transform. Reading details:
+// docs/architecture/camera-systems-gems-review.md#iterating-on-a-dynamic-camera-system.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): ordered from/to endpoints, as in math::SlerpShortest.
+[[nodiscard]] CameraStatus TryBlendHorizonOrientation(math::Quaternion from,
+                                                      math::Quaternion to,
+                                                      float64 weight,
+                                                      math::Quaternion& outOrientation) noexcept
+{
+    const HorizonAngles first = GetHorizonAngles(from);
+    const HorizonAngles second = GetHorizonAngles(to);
+    const float64 yaw = first.Yaw + GetShortestTurn(first.Yaw, second.Yaw) * weight;
+    const float64 pitch = math::Lerp(first.Pitch, second.Pitch, weight);
+    const float64 roll = first.Roll + GetShortestTurn(first.Roll, second.Roll) * weight;
+    math::Quaternion yawRotation;
+    math::Quaternion pitchRotation;
+    math::Quaternion rollRotation;
+    math::Quaternion orientation;
+    if (math::TryFromAxisAngle({0, 1, 0}, static_cast<float32>(yaw), yawRotation) != math::MathStatus::Success ||
+        math::TryFromAxisAngle({1, 0, 0}, static_cast<float32>(pitch), pitchRotation) != math::MathStatus::Success ||
+        math::TryFromAxisAngle({0, 0, 1}, static_cast<float32>(roll), rollRotation) != math::MathStatus::Success ||
+        math::TryNormalize(yawRotation * pitchRotation * rollRotation, orientation) != math::MathStatus::Success)
+    {
+        return CameraStatus::OutOfRange;
+    }
+    outOrientation = orientation;
+    return CameraStatus::Success;
+}
+
 /// Blend two published endpoints along the transition path.
 [[nodiscard]] CameraStatus TryBlendPose(const CameraPose& fromPose,
                                         const math::Vector3d& fromPivot,
                                         const CameraPose& toPose,
                                         const math::Vector3d& toPivot,
                                         float64 weight,
-                                        CameraBlendPath path,
+                                        const CameraTransition& transition,
                                         CameraPose& outPose,
                                         math::Vector3d& outPivot) noexcept
 {
-    const math::Quaternion orientation =
+    math::Quaternion orientation =
         math::SlerpShortest(fromPose.Orientation, toPose.Orientation, static_cast<float32>(weight));
+    if (transition.Orientation == CameraBlendOrientation::KeepHorizon &&
+        TryBlendHorizonOrientation(fromPose.Orientation, toPose.Orientation, weight, orientation) !=
+            CameraStatus::Success)
+    {
+        return CameraStatus::OutOfRange;
+    }
     const math::Vector3d pivot = LerpPosition(fromPivot, toPivot, weight);
     math::Vector3d eye = LerpPosition(fromPose.Position, toPose.Position, weight);
-    if (path == CameraBlendPath::AroundPivot)
+    if (transition.Path == CameraBlendPath::AroundPivot)
     {
         // Each endpoint's eye, expressed in its own camera frame relative to its pivot, keeps the shared pivot on
         // the same image location while the orientation turns.
@@ -578,7 +654,7 @@ CameraStatus CameraDirector::tryAdvance(const CameraFrameInput& input,
                              incoming.Sample.Pose,
                              incoming.Pivot,
                              eased,
-                             history.Blend.Path,
+                             history.Blend,
                              result.Pose,
                              pivot) != CameraStatus::Success ||
                 TryBlendLens(outgoing.Sample.Lens, incoming.Sample.Lens, eased, result.Lens) != CameraStatus::Success)

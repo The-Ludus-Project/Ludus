@@ -13,6 +13,7 @@
 #include <ludus/foundation/math/queries.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/graphics/renderer/reference.hpp>
+#include <ludus/graphics/renderer/reference_path_trace.hpp>
 #include <ludus/graphics/renderer/scene_shader.hpp>
 #include <ludus/graphics/rhi/compute.h>
 #include <ludus/graphics/rhi/lifetime.h>
@@ -285,6 +286,7 @@ rhi::RasterStatus ApplyReferenceComputeStatus(const StaticArray<uint8, REFERENCE
                                               ReferenceCaptureInfo& inoutInfo) noexcept;
 struct ReferenceJob;
 struct ReferencePath;
+struct ReferencePathTraceRecorder;
 [[nodiscard]] rhi::RasterStatus
 TraceReferenceStrandPath(const ReferenceJob& job, ReferenceCaptureInfo& inoutInfo, ReferencePath& inoutPath) noexcept;
 
@@ -750,9 +752,14 @@ struct ReferenceComputeInputs final
 /// Resume a GPU-compute job after only its target changed; returns Ready when complete.
 [[nodiscard]] rhi::RasterStatus ResumeReferenceCompute(ReferenceJob& inoutJob) noexcept;
 [[nodiscard]] rhi::RasterStatus GenerateReferencePrimary(const ReferenceJob&, ReferencePath&, rhi::RayInput&) noexcept;
-// Writes path diagnostics only to inoutInfo; the job itself is read-only.
+// Writes path diagnostics only to inoutInfo (and optional recorderOrNull); the job itself is read-only.
 [[nodiscard]] rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
                                                        ReferenceCaptureInfo& inoutInfo,
                                                        ReferencePath& inoutPath,
-                                                       const rhi::RayResult& result) noexcept;
+                                                       const rhi::RayResult& result,
+                                                       ReferencePathTraceRecorder* recorderOrNull = nullptr) noexcept;
+/// Synchronous single-pixel/single-sample CPU-oracle diagnostic replay (reference_path.cpp).
+[[nodiscard]] rhi::RasterStatus TraceReferencePathFromJob(const ReferenceJob& job,
+                                                          const ReferencePathTraceRequest& request,
+                                                          ReferencePathTraceResult& outResult) noexcept;
 } // namespace ludus::graphics::renderer::internal

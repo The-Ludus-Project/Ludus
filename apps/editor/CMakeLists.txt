@@ -219,6 +219,8 @@ set(editor_viewport_sources
     src/viewport_screenshot.cpp
     src/internal/ray_path_overlay.h
     src/ray_path_overlay.cpp
+    src/internal/rt1_ray_path_overlay.h
+    src/rt1_ray_path_overlay.cpp
     src/camera_composition_preview.cpp
     src/preview_viewport.cpp
     src/internal/viewport_pass_bars.h
@@ -276,6 +278,7 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
         src/internal/render_graph_library_capture.h src/render_graph_library_capture.cpp
         src/internal/graph_display_frames.h src/graph_display_frames.cpp
         src/internal/world_graph_view.h src/world_graph_view.cpp
+        src/internal/viewport_graph_binding.h src/viewport_graph_binding.cpp
         src/internal/rendering_workspace_status.h src/rendering_workspace_status.cpp
         src/internal/viewport_render_recovery.h src/viewport_render_recovery.cpp
         src/internal/render_graph_worker.h src/render_graph_worker.cpp)
@@ -917,6 +920,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/reference_comparison.cpp
     src/internal/reference_comparison.h
     src/reference_capture_window.cpp
+    src/internal/rt1_ray_path_view.h
+    src/rt1_ray_path_view.cpp
     src/internal/reference_capture_window.h
     src/captured_image_view.cpp
     src/internal/captured_image_view.h
@@ -2061,7 +2066,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             MANIFEST "${editor_masked_visibility_staged}/main.lushader.json" RUNTIME_PACKAGE)
         target_compile_definitions(ludus_editor_tests PRIVATE
             "LUDUS_EDITOR_MASKED_GRAPH_FIXTURE=\"${editor_masked_visibility_RUNTIME_PACKAGE}\"")
-        target_sources(ludus_editor_tests PRIVATE tests/ray_path_inspection_tests.cpp)
+        target_sources(ludus_editor_tests PRIVATE tests/ray_path_inspection_tests.cpp tests/rt1_ray_path_tests.cpp)
         ludus_stage_render_graph_fixture("${progressive_source}" "${progressive_staged}")
         configure_file("${progressive_source}/main_shaders/progressive_closest.slang"
             "${progressive_staged}/main_shaders/closest.slang" COPYONLY)

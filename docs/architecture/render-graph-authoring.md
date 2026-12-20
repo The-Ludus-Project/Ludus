@@ -105,20 +105,21 @@ sizes and build jobs before admitting a document.
 
 ## World and scene graph bindings
 
-**WB1 and WB2 implemented.** The native Editor job and installed project tools share
+**WB1, WB2 and WB3 implemented.** The native Editor job and installed project tools share
 the [binding resolver and file format](../development/render-graph-authoring.md#resolve-a-world-or-scene-graph).
-The Editor [authors and repairs bindings](../development/render-graph-authoring.md#bind-a-graph-to-worlds-and-scenes).
-Viewport switching, cooking and player integration remain
+The Editor [authors and repairs bindings](../development/render-graph-authoring.md#bind-a-graph-to-worlds-and-scenes),
+and the [native viewport](../development/render-graph-authoring.md#choose-a-bound-viewport-graph)
+uses the resolved choices. Cooking and player integration remain
 proposed in the [delivery plan](#delivery-and-acceptance).
 An author wants the title screen to run the Menu graph, the gallery to start
 with Main and either World to use a shared illustration graph. A new World
 must never pick Menu just because its package sorts first.
 
-Today the [native viewport](editor-gui-systems.md#project-graph-owns-native-world-output)
+Without bindings the [native viewport](editor-gui-systems.md#project-graph-owns-native-world-output)
 opens a [project graph](../development/render-graph-authoring.md#start-customizing-the-renderer).
 Discovery prefers `graphs/Main/main.lurender.json`, then the first named package,
 then the engine default. The [first-person player](playable-world-workflow.md)
-currently supports Engine Raster. Saving a binding alone leaves both unchanged.
+currently supports Engine Raster. Saving a binding changes the native viewport selection.
 
 ### One project owns the assignments
 
@@ -224,7 +225,7 @@ tools must agree on a common set of valid and invalid fixtures.
 [Bind a graph to Worlds and scenes](../development/render-graph-authoring.md#bind-a-graph-to-worlds-and-scenes).
 Supported removals and configuration renames stop with a repair instead of
 updating references. Missing files are shown with **Rebind** repairs. Play
-and the viewport do not use the result before WB3 and WB5.
+does not use the result before WB5.
 
 1. From **World → Render Graphs** choose **Customize for this World**.
    Start with a copy of the shared choices. Add an existing project root,
@@ -259,7 +260,7 @@ started, including modal Details. Clear the error after successful repair.
 
 ### Present, play and package
 
-**Proposed for WB3 to WB5.** These consumers will use the WB1 result.
+The native viewport uses the resolver. Play and packaging remain proposed for WB4 and WB5.
 
 **Viewport.** Keep source editing independent of activation. List only eligible
 roots for the active target. A request from Build & Preview, Live Preview,
@@ -323,7 +324,11 @@ table. Record GPU evidence per backend and capability in the
 
 ## Project render scripts and debug text
 
-**Proposal [#3888](https://github.com/The-Ludus-Project/Ludus/issues/3888).**
+**RS1 metadata is implemented.** The
+[project tools](../development/render-graph-authoring.md#declare-and-check-render-script-access)
+validate grants. The host, variables, lifecycle and editor interactions below
+are proposals from [#3888](https://github.com/The-Ludus-Project/Ludus/issues/3888)
+and [#3916](https://github.com/The-Ludus-Project/Ludus/issues/3916).
 Give a project two independent tools. A **render script** reads declared
 results or supplies typed inputs to an eligible graph. **Debug text** lets
 any enabled development script post an event or replace a named value in
@@ -414,22 +419,159 @@ with Cancel selected. For example, “Power expects 3 floats. Summary now
 exports 2. Rebind Summary or restore Slice.” Show that repair in the
 originating dialog as well as on the card. Clear it on success.
 
+### User-defined render variables
+
+**Proposed in [#3916](https://github.com/The-Ludus-Project/Ludus/issues/3916).**
+A project declares a value once and binds it wherever it is needed. The engine
+knows the type, lifetime and allowed operations. Names such as `AperturePower`
+and `ExposureGain` belong to the project. No field is added to World, a
+camera or a snapshot type. See the
+[editor walkthrough](editor-interaction-design.md#author-render-logic-in-the-editor)
+for creating, running and inspecting the example without a terminal.
+
+Answer three questions independently for each value.
+
+- **Where does it live?** Scope selects an instance and its reset boundary.
+- **What produces it?** A default, an editable input, a host operation or a
+  declared graph result supplies a value. Its trigger controls when it runs.
+- **Who can use it?** Explicit bindings grant read or write access. Visibility
+  in a picker grants neither. CPU or GPU placement is a separate decision.
+
+#### One declaration, several ways to use it
+
+Extend the optional project sidecar with a new schema version. Keep
+[version 1 grants](../development/render-graph-authoring.md#declare-and-check-render-script-access)
+valid and unchanged. Use its existing resolver, ports and budgets. Upgrade
+only on explicit save of a new feature, preview the diff and preserve the
+old file on cancellation or failure. Older tools reject the new version.
+No attachment still means no provider, slot table, dispatch or transfer.
+
+A declaration has a stable opaque project ID, namespace and display name,
+type, optional unit, scope, initialization policy, bounds and source owner.
+An operation has a stable ID, implementation, trigger, typed read set,
+one writer per output version and explicit target permissions. Store
+references by ID. Renaming a label preserves consumers. Duplication creates
+a new ID. Duplicate IDs, ambiguous names in a namespace and two sources
+claiming one declaration are errors. The editor shows all affected users
+before removal, narrowing access, changing type or moving scope.
+
+| Authoring route | Editable source | Other views |
+| --- | --- | --- |
+| Variables panel or canvas | Project declaration | Generated typed C++ and Luau views plus canvas pins |
+| C++ first | Project-owned declarative contract in source | Checked metadata, generated accessors and a linked row with **Go to declaration** |
+| Reusable operation | Typed ports and an existing project declaration | The same operation can feed another script, a graph input, a watch or a log |
+
+For C++ first, let an author insert a declaration from Code. Use an
+extractable, versioned declaration syntax with literal IDs and types.
+The installed build tool emits a checked manifest without executing a
+project callback. Opening a project reads only saved metadata. Mark
+outdated generated views and offer **Build & Apply**. Never parse arbitrary
+C++ expressions at project open or keep two writable copies. Luau users can
+define values in the editor and consume the generated contract directly.
+
+Start with Boolean, fixed-width integers, Float32, Float64, typed vectors,
+bounded records and fixed-capacity arrays with a checked active count.
+A computed slot starts **Unset** until its producer succeeds. An authored
+default is a real typed value. Missing, zero, pending and failed are
+distinct. Validate size, element count, nesting, total live instances,
+retained versions and upload cost before allocation. Host Float64 does
+not imply a double-precision shader port. Require a supported explicit
+conversion and show its precision cost. Keep textures and buffers behind
+versioned graph grants. A value cannot smuggle a device handle across scopes.
+
+#### Scope and lifetime
+
+| Scope | Instance key and end of life | Typical value |
+| --- | --- | --- |
+| Project | One running project session, cleared on close. Play and preview have distinct sessions | Quality preset |
+| World or direct scene | Outer target activation, cleared on exit even on A → B → A | Aperture integral |
+| Graph | One accepted graph instance and configuration, retired on replacement | Prepared lookup data |
+| View | Target and view identity, reset on view destruction or target change | Exposure history |
+| Frame | Session and presentation serial, shared by its views | Animation phase |
+| Render | View, graph instance and logical execution serial, shared by retries and bands | Current sensor sum |
+| Capture | One frozen run spanning its own samples and renders, retired on completion or cancellation | Reference estimate |
+
+Use the narrowest lifetime that covers the consumers. A capture forks
+the selected inputs and keeps private mutable state. No write leaks back
+to the live view. A graph and a view can be replaced independently.
+Resolve every instance from the invocation context. A frame-wide value
+cannot pick an arbitrary view's result. Require an explicit selection or
+reduction for many-to-one writes, with a policy for skipped views.
+
+A shorter-lived invocation may read an admitted longer-lived value.
+To reuse a render result in another frame, publish a **copy** to a named
+view or target slot at a declared boundary. Specify the first value,
+producer serial and missing-result behavior. Never extend a slot by
+retaining a borrowed reference. Freeze the exact read versions for a
+submitted render. After its frame ends, retire writable storage and keep
+only the bounded immutable inputs needed by outstanding work. Retire
+those copies on delivery, failure or cancellation. Reject stale generations.
+Preserve compatible state across a body-only reload by ID, type, unit,
+scope and instance. Recompute derived values on a producer change. Preview
+resets for incompatible edits and publish the validated replacement atomically.
+
+#### Dependency tracking
+
+Compile declarations, bindings and event order to typed slots, stable
+topological order and reverse edges at Apply or cook. Keep document IDs
+and labels off the hot path. Use the same validated plan in preview, Play
+and installed tools. The project host owns slot versions. World extraction
+publishes committed change sets. The graph compiler owns device resources,
+hazards and lifetimes. The UI consumes immutable inspection records.
+
+1. Pick a stable entity or a filtered collection and the exact fields to
+   watch. Offer **Any light** and **Any geometry** as explicit broader
+   choices. Distinguish membership, topology, deformation, placement,
+   material and light parameter changes. Track transformed inputs through
+   parent motion and imported asset revisions. A deleted required input
+   becomes unavailable and offers **Rebind**. Never follow a reused name.
+2. Evaluate once on first admitted use. At a commit boundary, coalesce
+   changed input revisions and enqueue only affected operations. Undo,
+   redo, a new collection member and an accepted source edit follow the
+   same path. Camera motion need not change a light-to-slit integral.
+   A trusted source lacking fine-grained revisions declares a coarser
+   dependency in the inspector. Do not silently miss changes.
+3. A derived operation reads only its declared snapshot. Cache by operation
+   revision, scope instance and input versions. Require explicit time,
+   random seed and history inputs for repeatable results. Skip an unchanged
+   key. Publish all outputs together, advancing consumer versions only for
+   changed typed values. Keep event effects such as logging separate so an
+   explicit Run still reports an unchanged result.
+4. Reject undeclared reads, competing writers, incompatible lifetimes and
+   same-execution cycles. Report the dependency path and offer **Use previous
+   result** only with a valid initial value and a later consumer boundary.
+   An earlier phase cannot read a future result by changing list order.
+5. For slow work, start one bounded job and keep only the newest pending
+   revision per instance. Observe cancellation and check every input version
+   again before publication. Required inputs gate their new render candidate.
+   Keep the last complete view while preparing, with its actual identity.
+   An optional diagnostic can stay pending independently. Never mix a
+   previous integral with new geometry to fill a missing result.
+
 ### When code runs
 
 The Qt-free host dispatches typed events. Keep the renderer independent of
-Luau and UI code. Start with strict Luau for short edit cycles and the same
-bounded input and command contract for statically registered C++ providers.
-Reuse [script provider](scripting.md) tooling, isolated state and generation
-replacement. Native code requires a trusted build. Do not load arbitrary
-project libraries into the Editor. Keep large reductions in native bulk
-operations or authored GPU kernels.
+Luau and UI code. Give built-in operations, project C++ and optional
+strict Luau the same typed event and command contract. Reuse
+[script provider](scripting.md) tooling and isolated generations. Native
+desktop preview runs project code in a trusted, separate worker. The player
+can register the corresponding provider statically. Never block encoding
+on a worker round trip. Batch independent operations on one snapshot.
+Prepare required values before admitting a render and label a pending
+candidate. An operation that needs guaranteed same-render execution after
+encoding starts must be GPU work. Keep bulk data on its producing side
+when possible and transfer only requested ranges or summaries.
 
 | Editor trigger | Scope and timing | Example |
 | --- | --- | --- |
 | Graph activated | Once per accepted target, graph and script generation, after preparation | Initialize an exposure curve |
+| When inputs change | First use and coalesced committed changes, before the next dependent invocation | Update only the selected light's integral |
 | Host frame | Once per active project presentation callback, after ticks, before view preparation | Compute one shared animation value |
 | Before each render | Once per scheduled view and logical graph execution, before encoding | Stage a camera-dependent parameter |
+| After render submission | Once on accepted logical submission, with identity and metadata only | Record the source serial |
+| Accumulation complete | Once per completed epoch, after the final sample | Request the final summary |
 | Results ready | Once per completed request, after the last required transfer | Compute a residual or queue a later update |
+| Run once | Explicit, isolated invocation with frozen inputs | Recheck one calculation |
 | Deactivated | Stop new work, invalidate commands and retire owned state | Clear the old view's watches |
 
 Use [presentation time](frame-update.md#presentation-and-rendering) from the
@@ -448,6 +590,58 @@ Count successful logical renders per view. Latch completion once per
 accumulation epoch. Show expected bytes per request and estimated bytes
 per second before enabling continuous reads. A manual run on an idle view
 may request one render. Suppress duplicate clicks while pending.
+
+#### Scheduling and reuse
+
+At a safe boundary, retire stale work and admit completed results with
+their original identities. Publish an accepted target and initialize its
+slots. Batch committed scene changes before host-frame consumers. Propagate
+derived dependencies before their first legal consumer in each phase.
+Freeze per-view inputs before encoding, then run graph work, optional
+reductions and requested copies in dependency order. Submission can
+publish metadata only. Deliver CPU values on a later service turn after
+completion. A job finishing mid-frame cannot change frozen inputs.
+Tie-break independent operations by saved order. Preserve version 1's
+one cadence per attachment and its ordered grants. A version 2 event
+selects a host operation. It cannot change an endpoint's permitted cadence.
+
+For a CPU integral followed by GPU rendering, use one host producer and
+separate write and read attachments. A GPU integral can stay resident as
+a declared dependency for the same render. The CPU receives it with the
+matching sensor summary when requested. A graph branch used once on
+accumulation completion precedes that result's readback. A CPU reduction
+over a snapshot runs off the viewport thread. In all cases the owner
+checks the run ID before comparing or carrying data forward.
+
+**Example trace.** A World owns `AperturePower`. The first run computes
+version 7 from the light, aperture, relevant blockers, polarization,
+wavelength and solver settings. Frames 41 and 42 reuse version 7 in both
+views. A slit edit produces version 8. Frame 41's late sensor result can
+complete its isolated capture with version 7 or be discarded if cancelled.
+It cannot be compared to version 8 or replace frame 42's live watch.
+A display-only tolerance edit replays the comparison with frozen values.
+A changed sampling domain requires fresh inputs.
+
+#### Save an accepted reference
+
+Use **Save as baseline** on a completed result. Reuse the
+[render comparison workflow](../development/editor-workspace.md#capture-the-render-graph)
+and its frozen capture identity. Add a versioned project result record
+containing the selected typed values, units, schema and method revisions,
+physical input and domain fingerprints, sample evidence, uncertainty and
+tolerances. Keep immutable evidence separate from the live slot store.
+Offer a new name by default. Confirm replacement with Cancel selected and
+preserve the old record on failure.
+
+On reopen, compare stable field IDs and compatible physical inputs. Allow
+an explicitly selected method change, such as exhaustive to slice sampling.
+List every difference, including seeds and sample counts. Distinguish
+allowed estimator differences from incompatible physics, units, receiver
+extent or quadrature conventions. A missing input, nonfinite value,
+unresolved uncertainty or near-zero reference prevents a relative pass.
+Report the absolute difference and the repair when possible. A replay can
+update inspection text but cannot upload, overwrite history or promote
+itself to a baseline. The headless comparator consumes the same records.
 
 ### Resource access and ownership
 
@@ -566,7 +760,15 @@ exhaustive result is a reference for the sampler. It can itself lose power.
    final sample. Reduce tiles, then partials until one record remains. Read
    only that record. Compare both paths with the same frozen data.
 
-Proposed project code for three finite powers in watts, using the run's
+In the editor, declare World-scoped `AperturePower`, capture-scoped
+`ExhaustivePower` and `SampledPower`, and capture-scoped comparison outputs.
+Bind them to the operation's local inputs `aperture`, `exhaustive` and
+`sampled`. Use **Compare** twice and wire each output to **Watch** and
+**Log**. The slot names and local aliases are chosen by the author.
+An independently verified exhaustive result can become a
+[saved reference](#save-an-accepted-reference) for a later slice run.
+
+Equivalent optional Luau for three finite powers in watts, using the run's
 minimum resolvable power as a guard. The host publishes the watches together.
 
 ```lua
@@ -612,6 +814,11 @@ a blocking wait in a percentile. Use the
 
 | Work | Acceptance evidence |
 | --- | --- |
+| [RV1 · Variable declarations](https://github.com/The-Ludus-Project/Ludus/issues/3917) | Stable IDs, scoped storage, generated bindings and installed-tool round trips |
+| [RV2 · Dependency scheduling](https://github.com/The-Ludus-Project/Ludus/issues/3918) | First use, coalesced changes, phase ordering, publication and stale work |
+| [RV3 · Editor authoring](https://github.com/The-Ludus-Project/Ludus/issues/3919) | Variables and Events, field picking, reusable operations and inspection |
+| [RV4 · Native iteration](https://github.com/The-Ludus-Project/Ludus/issues/3920) | Author, build, run and repair C++ entirely in the desktop editor |
+| [RV5 · Baselines](https://github.com/The-Ludus-Project/Ludus/issues/3921) | Save, relocate, reopen, verify provenance and compare scalar results |
 | [RS1 · Resource contracts](https://github.com/The-Ludus-Project/Ludus/issues/3889) | Resolver matrix, typed permissions, invalid ranges and deterministic installed tooling |
 | [RS2 · Callback host](https://github.com/The-Ludus-Project/Ludus/issues/3890) | Native and Luau traces agree through two views, pause, rejection and reload |
 | [RS3 · Readback](https://github.com/The-Ludus-Project/Ludus/issues/3891) | Exact snapshot, bounded overload, delayed completion, cancellation and resize |
@@ -620,6 +827,15 @@ a blocking wait in a percentile. Use the
 | [RS5 · Editor workflow](https://github.com/The-Ludus-Project/Ludus/issues/3894) | Canvas-only creation, repair, undo, reopen and switching Worlds during a pending read |
 | [UTD · Project example](https://github.com/The-Ludus-Project/Ludus/issues/3895) | Matched CPU and GPU raw flux, replay, clipped receiver and biased estimator controls |
 | [RS6 · Player delivery](https://github.com/The-Ludus-Project/Ludus/issues/3896) | Hosted and relocated builds agree on required effects and omit debug-only work in shipping |
+
+Measure a cold activation, 1,000 unchanged presentations, a burst of slit
+edits, one unrelated camera move and a delayed result in two views. Count
+invocations, invalidations, allocations, retained bytes and transfers per
+operation. Require zero evaluations of clean derived operations, zero
+full-scene polling and no per-frame allocation for the steady-state slot
+plan. A burst committed together produces one evaluation per affected
+instance. Record how much of the graph was revisited. Measure native build
+and worker costs separately from the warm acknowledgement target.
 
 Cook required render behavior through the admitted target and provider
 profile. Reject unsupported required dependencies before replacing a good

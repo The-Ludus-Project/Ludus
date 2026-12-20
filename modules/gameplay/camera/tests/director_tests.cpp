@@ -86,6 +86,33 @@ struct Frame final
     }
 };
 
+/// Fixed perspective rig oriented like a CameraControlView: heading about world +Y, then pitch about the yawed +X.
+CameraRigRequest MakeLookout(float32 yaw, float32 pitch, CameraBlendOrientation orientation)
+{
+    CameraRigRequest request
+    {
+        .Definition =
+        {
+            .Pose = { .Position = {0, 3, 4} },
+            .Lens = { .Projection = CameraProjection::PerspectiveInfinite, .VerticalFov = 1.0F, .NearPlane = 0.1F },
+        },
+        .Transition = { .DurationSeconds = 1, .Easing = CameraEasing::Linear, .Orientation = orientation },
+    };
+    math::Quaternion yawRotation;
+    math::Quaternion pitchRotation;
+    REQUIRE(math::TryFromAxisAngle({0, 1, 0}, yaw, yawRotation) == math::MathStatus::Success);
+    REQUIRE(math::TryFromAxisAngle({1, 0, 0}, pitch, pitchRotation) == math::MathStatus::Success);
+    REQUIRE(math::TryNormalize(yawRotation * pitchRotation, request.Definition.Pose.Orientation) ==
+            math::MathStatus::Success);
+    return request;
+}
+
+/// World-up component of the camera's right axis: sin(roll) cos(pitch), zero while the horizon is level.
+float32 GetHorizonTilt(const CameraSample& sample)
+{
+    return math::Rotate(sample.Pose.Orientation, {1, 0, 0}).Y;
+}
+
 /// Normalized device coordinates of a world point for a perspective sample (+Y up).
 math::Vector2 Project(const CameraSample& sample, math::Vector3d point)
 {
@@ -258,6 +285,72 @@ TEST_CASE("Orthographic magnification blends geometrically", "[camera][director]
     }
     REQUIRE(frame.Trace.IsBlending);
     REQUIRE(math::Abs(frame.Sample.Lens.VerticalSpan - 15.0F) < 1e-4F);
+}
+
+TEST_CASE("Keep-horizon blends hold level endpoints level", "[camera][director][transition]")
+{
+    // From the orbit's level view (yaw 0.4, pitch -0.2) to a level lookout 2.1 rad around and pitched to -0.7.
+    constexpr float32 LOOKOUT_TURN = 2.1F;
+    constexpr float32 LOOKOUT_PITCH = -0.7F;
+    constexpr float32 LEVEL_TILT = 1e-5F;
+    constexpr uint32 STEPS = 60;
+    const auto measureTilt = [&](CameraBlendOrientation policy) -> float32 {
+        CameraDirector director;
+        Frame frame{ .Director = director };
+        REQUIRE(director.SetBaseRig(MakeExplore()) == CameraStatus::Success);
+        REQUIRE(frame.Step(0) == CameraStatus::Success);
+        REQUIRE(math::Abs(GetHorizonTilt(frame.Sample)) < LEVEL_TILT);
+        const CameraRigRequest lookout = MakeLookout(frame.Control.Yaw + LOOKOUT_TURN, LOOKOUT_PITCH, policy);
+        REQUIRE(director.SetBaseRig(lookout) == CameraStatus::Success);
+        float32 maximumTilt = 0;
+        float32 previousForwardY = math::Rotate(frame.Sample.Pose.Orientation, {0, 0, -1}).Y;
+        for (uint32 i = 0; i < STEPS; ++i)
+        {
+            REQUIRE(frame.Step(1.0 / STEPS) == CameraStatus::Success);
+            maximumTilt = math::Max(maximumTilt, math::Abs(GetHorizonTilt(frame.Sample)));
+            const float32 forwardY = math::Rotate(frame.Sample.Pose.Orientation, {0, 0, -1}).Y;
+            if (policy == CameraBlendOrientation::KeepHorizon)
+            {
+                // Pitch only moves down toward the lookout.
+                REQUIRE(forwardY <= previousForwardY + 1e-6F);
+            }
+            previousForwardY = forwardY;
+        }
+        if (frame.Trace.IsBlending == true)
+        {
+            REQUIRE(frame.Step(1.0 / STEPS) == CameraStatus::Success);
+        }
+        REQUIRE(frame.Trace.IsBlending == false);
+        REQUIRE(math::Abs(math::Dot(frame.Sample.Pose.Orientation, lookout.Definition.Pose.Orientation)) > 1 - 1e-6F);
+        return maximumTilt;
+    };
+    // Shortest-arc interpolation rolls the horizon between two level views; keeping the horizon does not.
+    REQUIRE(measureTilt(CameraBlendOrientation::ShortestArc) > 0.05F);
+    REQUIRE(measureTilt(CameraBlendOrientation::KeepHorizon) < LEVEL_TILT);
+}
+
+TEST_CASE("Keep-horizon blends into a vertical view keep the heading", "[camera][director][transition]")
+{
+    constexpr float32 LEVEL_TILT = 1e-5F;
+    CameraDirector director;
+    Frame frame{ .Director = director };
+    REQUIRE(director.SetBaseRig(MakeExplore()) == CameraStatus::Success);
+    REQUIRE(frame.Step(0) == CameraStatus::Success);
+    // Straight down: heading comes from the right axis, which still points along the orbit's heading.
+    const CameraRigRequest down = MakeLookout(frame.Control.Yaw, -math::kHalfPiF, CameraBlendOrientation::KeepHorizon);
+    REQUIRE(director.SetBaseRig(down) == CameraStatus::Success);
+    for (int i = 0; i < 30; ++i)
+    {
+        REQUIRE(frame.Step(1.0 / 60.0) == CameraStatus::Success);
+        REQUIRE(frame.Trace.IsBlending);
+        REQUIRE(math::Abs(GetHorizonTilt(frame.Sample)) < LEVEL_TILT);
+        const math::Vector3 forward = math::Rotate(frame.Sample.Pose.Orientation, {0, 0, -1});
+        REQUIRE(math::Abs(math::Atan2(-forward.X, -forward.Z) - frame.Control.Yaw) < 1e-4F);
+    }
+
+    CameraRigRequest invalid = down;
+    invalid.Transition.Orientation = static_cast<CameraBlendOrientation>(2);
+    REQUIRE(director.SetBaseRig(invalid) == CameraStatus::InvalidInput);
 }
 
 TEST_CASE("Hitches clamp consumed time and pauses freeze blends", "[camera][director][timing]")
