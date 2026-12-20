@@ -485,15 +485,21 @@ byte. The maximum RGB vector differences were as follows.
 | Clear receiver | 0 | 2.581e-8 | 0 | 2.581e-8 |
 | Neutral room | 0 | 5.678e-7 | 8.775e-7 | 8.517e-7 |
 
-Before the traversal repair, the dense native run **failed**. At sample index 1 and pixel (28, 8), direct
-RGB averaged (0.241897, 0.164139, 0.055561) on CPU and (0.347315, 0.347315,
+Before the traversal repair, the dense native run **failed**. At sample index 1
+and pixel (28, 8), direct RGB averaged (0.241897, 0.164139, 0.055561) on CPU and (0.347315, 0.347315,
 0.347315) with native queries. At 32 samples, emission matched, five direct
 and six indirect pixels exceeded tolerance, and eleven total pixels failed
 (maximum 0.052118, RMS 0.001196). The original acceptance command produced
 byte-identical CPU and native LUHDR files to their respective report runs.
 The frozen scene fingerprint was `491d86d4a067c46ccaea37f6b6cee2ac`.
-The [repaired SDK](#recorded-acceptance-and-remaining-gap) subsequently passed
-the original native comparison on this adapter at profile 8.
+
+After the [traversal repair](#recorded-acceptance-and-remaining-gap), the same
+command on SDK `6a3cba676dd4` and the same adapter passed all four dense
+components at the original tolerances. The maximum RGB vector errors were
+0 for emission, 0.000017202 for direct, 0.000270562 for indirect and
+0.000270602 for total. Both dense LUHDR files again matched the original
+acceptance driver byte for byte. The four CPU controls took 2.18 seconds.
+A separate run with `--gpu` took 6.93 seconds and reproduced the table above.
 
 ## Full prepared-scene renderer acceptance
 
