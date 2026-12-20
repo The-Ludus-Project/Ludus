@@ -7,6 +7,7 @@
 #include "internal/render_graph_preview.h"
 #include "internal/render_preview.h"
 #include "internal/renderer_workspace.h"
+#include "internal/viewport_graph_binding.h"
 #include "internal/viewport_hud_text.h"
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/profiling/profiling.hpp>
@@ -226,17 +227,31 @@ WorldGraphControls WorldGraphView::TakeControls(QWidget* parent, RenderPreview& 
     QHBoxLayout* layout = new QHBoxLayout(controls);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(design::SPACING_SMALL);
+    ViewportGraphBinding* binding = mWorkspace.GetViewportBindingOrNull();
+    LUDUS_REQUIRE(binding != nullptr);
+    QComboBox* roots = new QComboBox(controls);
+    roots->setObjectName(QStringLiteral("worldGraphRoots"));
+    roots->setAccessibleName(QStringLiteral("Allowed render graphs"));
+    roots->setToolTip(QStringLiteral("Choose a renderer for this session. Reopen the World to use its saved default."));
+    layout->addWidget(roots);
     QComboBox* configurations = new QComboBox(controls);
     configurations->setObjectName(QStringLiteral("worldGraphConfigurations"));
     configurations->setProperty("visualRole", QStringLiteral("ghost"));
-    const auto refresh = [this, configurations]() {
+    const auto refresh = [this, binding, roots, configurations]() {
+        const QSignalBlocker rootBlocker(roots);
+        roots->clear();
+        roots->addItems(binding->GetGraphs());
+        roots->setCurrentText(binding->GetGraph());
+        roots->setVisible(binding->IsBound() == true && roots->count() != 0);
         const QSignalBlocker blocker(configurations);
         configurations->clear();
-        const QStringList identities = mWorkspace.GetConfigurations();
+        const QStringList identities =
+            binding->IsBound() == true ? binding->GetConfigurations() : mWorkspace.GetConfigurations();
         RenderGraphDocument& document = mWorkspace.GetDocument();
         QJsonObject graph;
         RenderGraphLightTransport transport;
-        if (identities.size() > 1 && document.GetGraph(document.GetRootGraph(), graph) == true)
+        if (identities.size() > 1 && binding->Matches(document, binding->GetConfiguration()) == true &&
+            document.GetGraph(document.GetRootGraph(), graph) == true)
         {
             transport = ReadRenderGraphLightTransport(graph);
         }
@@ -263,23 +278,38 @@ WorldGraphControls WorldGraphView::TakeControls(QWidget* parent, RenderPreview& 
             }
             configurations->addItem(label, identity);
         }
-        const foundation::int32 selected = configurations->findData(mWorkspace.GetConfiguration());
+        const foundation::int32 selected = configurations->findData(
+            binding->IsBound() == true ? binding->GetConfiguration() : mWorkspace.GetConfiguration());
         if (selected >= 0)
         {
             configurations->setCurrentIndex(selected);
         }
         // A single configuration offers no choice, and none leaves nothing to show.
-        configurations->setVisible(configurations->count() > 1);
+        configurations->setVisible(configurations->count() > 1 ||
+                                   (binding->IsBound() == true && configurations->count() == 1));
         FitComboBoxToCurrentText(*configurations);
     };
     connect(&mWorkspace, &RendererWorkspace::DocumentChanged, this, refresh);
+    connect(binding, &ViewportGraphBinding::Changed, controls, refresh);
+    connect(roots, &QComboBox::textActivated, binding, [binding](const QString& graph) { binding->Select(graph); });
     refresh();
-    connect(configurations, &QComboBox::currentIndexChanged, this, [this, configurations](foundation::int32 index) {
-        if (index >= 0)
-        {
-            mWorkspace.SetConfiguration(configurations->itemData(index).toString());
-        }
-    });
+    connect(configurations,
+            &QComboBox::currentIndexChanged,
+            this,
+            [this, binding, configurations](foundation::int32 index) {
+                if (index >= 0)
+                {
+                    const QString configuration = configurations->itemData(index).toString();
+                    if (binding->IsBound() == true)
+                    {
+                        binding->Select(binding->GetGraph(), configuration);
+                    }
+                    else
+                    {
+                        mWorkspace.SetConfiguration(configuration);
+                    }
+                }
+            });
     mTargets->setParent(controls);
     mTargets->show();
     layout->addWidget(configurations);
@@ -874,8 +904,18 @@ void WorldGraphView::refreshStatus()
             mHasFeatureLink = true;
         }
     }
-    if (mHasRecoveryNotice == false && mHasProblemChip == false && mWorkspace.IsUsingDefaultRenderer() == true &&
-        mWorkspace.IsBuiltIn() == false)
+    const ViewportGraphBinding* binding = mWorkspace.GetViewportBindingOrNull();
+    LUDUS_REQUIRE(binding != nullptr);
+    if (binding->IsBound() == true && binding->DescribeChoice().isEmpty() == false)
+    {
+        const QString shown = mPreview.GetPublishedOrigin().TargetChoice;
+        const bool isPending = binding->IsPending() == true || mPreview.HasPresentedCatalogue() == false;
+        const QString label = isPending == true ? QStringLiteral("Requested") : QStringLiteral("Selected");
+        text.prepend(QStringLiteral("%1 %2 · Last frame %3\n")
+                         .arg(label, binding->DescribeChoice(), shown.isEmpty() == true ? QStringLiteral("—") : shown));
+    }
+    if (binding->IsBound() == false && mHasRecoveryNotice == false && mHasProblemChip == false &&
+        mWorkspace.IsUsingDefaultRenderer() == true && mWorkspace.IsBuiltIn() == false)
     {
         if (text.isEmpty() == false)
         {

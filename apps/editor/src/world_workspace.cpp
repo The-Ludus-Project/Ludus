@@ -1,5 +1,10 @@
 #include "internal/world_workspace.h"
 
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+#    include "internal/renderer_workspace.h"
+#    include "internal/viewport_graph_binding.h"
+#endif
+
 #include "internal/world_play_behavior.h"
 #include "internal/world_rotation_timeline.h"
 
@@ -1926,6 +1931,7 @@ void WorldWorkspace::SetProject(const QString& root, foundation::uint64 epoch)
     Root_ = canonical;
     Epoch_ = epoch;
     Path_.clear();
+    Q_EMIT RenderTargetChanged(Path_);
     Selected_.clear();
     mSelectedEntities.clear();
     Disk_.clear();
@@ -2226,6 +2232,7 @@ bool WorldWorkspace::openWorld(const QString& path, bool hasConfirmedDiscard)
     mUnpublishedBrowserSave.clear();
 #endif
     Path_ = QFileInfo(destination).absoluteFilePath();
+    Q_EMIT RenderTargetChanged(Path_);
     Selected_.clear();
     mSelectedEntities.clear();
     Pending_ = false;
@@ -2276,6 +2283,7 @@ bool WorldWorkspace::Create(const QString& path)
     mUnpublishedBrowserSave.clear();
 #endif
     Path_ = QFileInfo(path).absoluteFilePath();
+    Q_EMIT RenderTargetChanged(Path_);
     Selected_.clear();
     mSelectedEntities.clear();
     Pending_ = false;
@@ -2781,6 +2789,7 @@ void WorldWorkspace::SceneCompleted(bool accepted)
         mUnpublishedBrowserSave.clear();
 #endif
         Path_ = conversion;
+        Q_EMIT RenderTargetChanged(Path_);
         Unsaved_ = true;
         Pending_ = false;
         Selected_.clear();
@@ -7114,6 +7123,7 @@ void WorldWorkspace::RestoreSession(const QJsonObject& state)
     }
     Render_->Preview().RestoreNavigation(state.value(QStringLiteral("boundCamera")).toObject());
     Scene_->RestoreNavigation(state.value(QStringLiteral("sceneCamera")).toObject());
+    Q_EMIT SessionNavigationRestored();
     const auto encoded = state.value(QStringLiteral("splitter")).toString().toLatin1();
     const auto bytes = QByteArray::fromBase64(encoded);
     if (bytes.size() <= 4096 && bytes.toBase64() == encoded)
@@ -7409,6 +7419,10 @@ bool WorldWorkspace::Save()
                                "and available space, then save again."));
         return false;
     }
+    if (Unsaved_ == true)
+    {
+        Q_EMIT RenderTargetChanged(Path_);
+    }
     Disk_ = bytes;
 #if defined(Q_OS_WASM)
     mUnpublishedBrowserSave.clear();
@@ -7612,6 +7626,21 @@ bool WorldWorkspace::ConfirmDiscard()
 }
 void WorldWorkspace::UseProjectGraph(RendererWorkspace& inoutWorkspace)
 {
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    ViewportGraphBinding* binding = inoutWorkspace.GetViewportBindingOrNull();
+    LUDUS_REQUIRE(binding != nullptr);
+    connect(this, &WorldWorkspace::RenderTargetChanged, binding, [binding](const QString& path) {
+        binding->Enter(path);
+    });
+    connect(this, &WorldWorkspace::SessionNavigationRestored, binding, [this, binding]() {
+        if (binding->IsBound() == true)
+        {
+            Render_->Preview().SetForceRaster(false);
+            Scene_->GetRenderPreview().SetForceRaster(false);
+        }
+    });
+    binding->Enter(Path_);
+#endif
     Render_->GetViewport().UseProjectGraph(inoutWorkspace);
     Scene_->GetViewport().UseProjectGraph(inoutWorkspace);
 }

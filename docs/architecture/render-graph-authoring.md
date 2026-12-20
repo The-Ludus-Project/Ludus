@@ -105,19 +105,20 @@ sizes and build jobs before admitting a document.
 
 ## World and scene graph bindings
 
-**WB1 implemented.** The native Editor job and installed project tools share
+**WB1 and WB3 implemented.** The native Editor job and installed project tools share
 the [binding resolver and file format](../development/render-graph-authoring.md#resolve-a-world-or-scene-graph).
-Editor controls, viewport switching, cooking and player integration remain
+The [native viewport](../development/render-graph-authoring.md#choose-a-bound-viewport-graph)
+uses the resolved choices. Binding authoring controls, cooking and player integration remain
 proposed in the [delivery plan](#delivery-and-acceptance).
 An author wants the title screen to run the Menu graph, the gallery to start
 with Main and either World to use a shared illustration graph. A new World
 must never pick Menu just because its package sorts first.
 
-Today the [native viewport](editor-gui-systems.md#project-graph-owns-native-world-output)
+Without bindings the [native viewport](editor-gui-systems.md#project-graph-owns-native-world-output)
 opens a [project graph](../development/render-graph-authoring.md#start-customizing-the-renderer).
 Discovery prefers `graphs/Main/main.lurender.json`, then the first named package,
 then the engine default. The [first-person player](playable-world-workflow.md)
-currently supports Engine Raster. Saving a binding alone leaves both unchanged.
+currently supports Engine Raster. Saving a binding changes the native viewport selection.
 
 ### One project owns the assignments
 
@@ -253,7 +254,7 @@ started, including modal Details. Clear the error after successful repair.
 
 ### Present, play and package
 
-**Proposed for WB3 to WB5.** These consumers will use the WB1 result.
+The native viewport uses the resolver. Play and packaging remain proposed for WB4 and WB5.
 
 **Viewport.** Keep source editing independent of activation. List only eligible
 roots for the active target. A request from Build & Preview, Live Preview,

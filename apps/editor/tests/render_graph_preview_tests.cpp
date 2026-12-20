@@ -42,6 +42,7 @@
 #include "internal/texture_inspection.h"
 #include "internal/texture_viewer.h"
 #include "internal/viewport_device_description.h"
+#include "internal/viewport_graph_binding.h"
 #include "internal/viewport_graph_capture.h"
 #include "internal/viewport_raster_capture.h"
 #include "internal/viewport_render_recovery.h"
@@ -2875,6 +2876,30 @@ TEST_CASE("canvas resource inspection opens the existing viewer and shares its G
 
 namespace
 {
+/// Sampled pixels of `image` that show the default graph's mapped green or blue emission.
+usize CountEmissionSamples(const QImage& image, bool isBlue)
+{
+    constexpr int32 PRIMARY_MARGIN = 55;
+    constexpr int32 DARK_MARGIN = 10;
+    constexpr int32 SAMPLE_STRIDE = 4;
+    const QColor expected = MapDefaultGraphColor(isBlue == true ? math::Vector3{0, 0, 1} : math::Vector3{0, 1, 0});
+    const int32 expectedPrimary = isBlue == true ? expected.blue() : expected.green();
+    usize count = 0;
+    for (int32 y = 0; y < image.height(); y += SAMPLE_STRIDE)
+    {
+        for (int32 x = 0; x < image.width(); x += SAMPLE_STRIDE)
+        {
+            const QColor pixel = image.pixelColor(x, y);
+            const int32 primary = isBlue == true ? pixel.blue() : pixel.green();
+            if (primary > expectedPrimary - PRIMARY_MARGIN && pixel.red() < expected.red() + DARK_MARGIN)
+            {
+                ++count;
+            }
+        }
+    }
+    return count;
+}
+
 QString CopyShaderHelperFixture(const QTemporaryDir& project)
 {
     const QString helper = QDir(project.path()).filePath(QStringLiteral("shader-helper"));
@@ -2888,6 +2913,272 @@ QString CopyShaderHelperFixture(const QTemporaryDir& project)
     return helper;
 }
 } // namespace
+
+TEST_CASE("A standalone project scene resolves its own allowed roots and loses revoked choices",
+          "[editor][render-graph][world-graph-bindings]")
+{
+    const ToolingPaths tooling{QString::fromUtf8(LUDUS_TEST_PYTHON), {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)};
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    const QString root = QFileInfo(project.path()).canonicalFilePath();
+    const QString scene =
+        QFileInfo(WriteBytes(project, QStringLiteral("scene.luscene.json"), "{}")).canonicalFilePath();
+    RendererWorkspace workspace(tooling);
+    workspace.SetProject(root, 1);
+    REQUIRE(workspace.CustomizeBuiltIn() == true);
+    const QString file = QStringLiteral("ludus.rendering.json");
+    const QByteArray policy = QByteArrayLiteral(R"({
+        "version":1, "graphs":{"room":"graphs/Main/main.lurender.json"},
+        "shared":{"allowed":["room"],"default":{"graph":"room","configuration":"Default"}},
+        "targets":[{"scene":"scene.luscene.json","allowed":["room","engine:raster"],
+                    "default":{"graph":"engine:raster","configuration":"Default"}}]})");
+    WriteBytes(project, file, policy);
+    ViewportGraphBinding& binding = *workspace.GetViewportBindingOrNull();
+    binding.Enter(scene, GraphBindingTarget::Scene);
+    const auto waitForResolution = [&]() {
+        for (const WaitBudget budget; binding.IsPending() == true && budget.HasTime() == true;)
+        {
+            QTest::qWait(1);
+        }
+        INFO(binding.GetProblem().toStdString());
+        REQUIRE(binding.IsPending() == false);
+        REQUIRE(binding.GetProblem().isEmpty() == true);
+    };
+    waitForResolution();
+    REQUIRE(binding.GetGraphs() == QStringList{QStringLiteral("room"), QStringLiteral("engine:raster")});
+    binding.Select(QStringLiteral("room"));
+    REQUIRE(binding.IsPending() == true);
+    QByteArray restricted = policy;
+    restricted.replace(R"(["room","engine:raster"])", R"(["engine:raster"])");
+    WriteBytes(project, file, restricted);
+    binding.Refresh();
+    waitForResolution();
+    CHECK(binding.GetGraphs() == QStringList{QStringLiteral("engine:raster")});
+    CHECK(binding.GetGraph() == QStringLiteral("engine:raster"));
+    binding.Select(QStringLiteral("room"));
+    CHECK(binding.IsPending() == false);
+    CHECK(workspace.BuildAndPreview() == false);
+    CHECK(workspace.GetDocument().IsLoaded() == true);
+}
+
+TEST_CASE("A late graph readback cannot publish after changing target sessions",
+          "[editor][render-graph][world-graph-bindings]")
+{
+    // A single transfer row keeps a read in flight even on a fast adapter.
+    rhi::StorageLimits storage;
+    storage.TransferBytes = SINGLE_ROW_TRANSFER_BYTES;
+    storage.TransferSlices = 1;
+    DeviceFixture device(storage);
+    if (device.IsAvailable == false)
+    {
+        SKIP("[capability-unavailable:portable-raster] No raster device for viewport readback.");
+    }
+    RenderGraphPreview preview = MakePreview();
+    REQUIRE(preview.Attach(device.Device, device.Surface) == true);
+    preview.SetExtraction(MakeExtraction({0, 1, 0, 1}, 1));
+    const QString runtime = QStringLiteral(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE);
+    REQUIRE(preview.Load(runtime) == RenderGraphPreviewLoad::Staged);
+    REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedRevision() == 1; }) == true);
+    const QImage green = preview.GetImage();
+    preview.SetExtraction(MakeExtraction({1, 0, 0, 1}, 2));
+    REQUIRE(TickUntil(preview, [&]() { return preview.IsCopyingOutput(); }) == true);
+    preview.BeginTargetSession(QStringLiteral("other.world.json"));
+    REQUIRE(TickUntil(preview, [&]() { return preview.HasPendingWork() == false; }) == true);
+    CHECK(preview.GetImage() == green);
+    CHECK(preview.GetPresentedRevision() == 1);
+    CHECK(preview.HasPresentedCatalogue() == false);
+    CHECK(preview.GetReport().ActiveGeneration == 0);
+    CHECK(preview.CanCaptureTarget() == false);
+    CHECK(preview.Load(runtime) == RenderGraphPreviewLoad::Malformed);
+    CHECK(preview.GetImage() == green);
+    preview.Detach();
+}
+
+#if defined(LUDUS_EDITOR_WORLD_DEMO)
+TEST_CASE("The interactive World viewport resolves restricted graphs independently of source tabs",
+          "[editor][render-graph][world-graph-bindings]")
+{
+    {
+        const DeviceFixture device;
+        if (device.IsAvailable == false)
+        {
+            SKIP("[capability-unavailable:portable-raster] No raster device for World graph changes.");
+        }
+    }
+    rhi::Shutdown();
+    const ToolingPaths tooling{QString::fromUtf8(LUDUS_TEST_PYTHON), {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)};
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    const QString root = QFileInfo(project.path()).canonicalFilePath();
+    const std::string_view room = ludus::world_demo::ExampleLevel();
+    const QByteArray level(room.data(), static_cast<qsizetype>(room.size()));
+    const QString first = QFileInfo(WriteBytes(project, QStringLiteral("first.world.json"), level)).canonicalFilePath();
+    const QString second =
+        QFileInfo(WriteBytes(project, QStringLiteral("second.world.json"), level)).canonicalFilePath();
+    QByteArray moved = level;
+    moved.replace(R"("camera_x": 0)", R"("camera_x": 4)");
+    REQUIRE(moved != level);
+    const QString third = QFileInfo(WriteBytes(project, QStringLiteral("third.world.json"), moved)).canonicalFilePath();
+    const QString shader = QStringLiteral("main_shaders/color.lusl");
+    const QString graphFile = QStringLiteral("graphs/Main/main.lurender.json");
+    const QString shaderFile = QStringLiteral("graphs/Main/") + shader;
+    QByteArray green;
+    QJsonObject restored;
+    {
+        RendererWorkspace author(tooling);
+        author.SetProject(root, 1);
+        REQUIRE(author.CustomizeBuiltIn() == true);
+        restored = author.GetSourceViewState();
+        green = author.GetDocument().GetSaved(shader);
+        REQUIRE(green.contains("return SampleMaterial(value);") == true);
+        green.replace("return SampleMaterial(value);",
+                      "SurfaceSample sample = SampleMaterial(value);\n"
+                      "    sample.BaseColor = float32x4(0, 0, 0, 1);\n"
+                      "    sample.Emission = float32x3(0, 1, 0);\n    return sample;");
+    }
+    WriteBytes(project, shaderFile, green);
+    const QByteArray policy = QByteArrayLiteral(R"({
+        "version":1, "graphs":{"room":"graphs/Main/main.lurender.json"},
+        "shared":{"allowed":["engine:raster"],"default":{"graph":"engine:raster","configuration":"Default"}},
+        "targets":[{"world":"second.world.json","allowed":["room","engine:raster"],
+                    "default":{"graph":"room","configuration":"ZPrepass"}}]})");
+    const QString file = QStringLiteral("ludus.rendering.json");
+    WriteBytes(project, file, policy);
+    RendererWorkspace workspace(tooling);
+    WorldWorkspace world(tooling, nullptr);
+    world.UseProjectGraph(workspace);
+    workspace.SetPreviewSource(&world.GetRenderPreview());
+    QObject::connect(&world, &WorldWorkspace::RenderPreviewChanged, &workspace, [&]() {
+        workspace.SetPreviewSource(&world.GetRenderPreview());
+    });
+    workspace.EnableWorldRendering();
+    workspace.SetProject(root, 1);
+    RenderGraphBuildSettings settings;
+    settings.ShouldOverrideTools = true;
+    settings.Tools.Helper = CopyShaderHelperFixture(project);
+    settings.Tools.Compiler = QStringLiteral(LUDUS_EDITOR_TEST_SLANG);
+    settings.Tools.Validator = QStringLiteral(LUDUS_EDITOR_TEST_SPIRV_VALIDATOR);
+    settings.Tools.SpirvCross = QStringLiteral(LUDUS_EDITOR_TEST_SPIRV_CROSS);
+    workspace.SetBuildSettings(settings);
+    world.SetProject(root, 1);
+    world.resize(960, 640);
+    world.show();
+    RenderGraphPreview& preview = *workspace.GetPreviewOrNull();
+    ViewportGraphBinding& binding = *workspace.GetViewportBindingOrNull();
+    // A cold package build compiles every shader profile before the viewport can stage it.
+    constexpr int64 BUILD_WAIT_MILLISECONDS = 180000;
+    const auto waitFor = [&](const auto& isReady, int64 timeout = PREVIEW_WAIT_MILLISECONDS) {
+        QElapsedTimer timer;
+        timer.start();
+        while (isReady() == false && timer.elapsed() < timeout)
+        {
+            QTest::qWait(1);
+            workspace.ServicePreview();
+        }
+        INFO(workspace.GetRenderProblem().toStdString());
+        INFO(preview.GetDisplayStatus().toStdString());
+        INFO(binding.DescribeChoice().toStdString());
+        INFO(preview.GetImageOrigin().TargetChoice.toStdString());
+        CAPTURE(binding.IsPending(),
+                workspace.IsBuildPending(),
+                preview.HasPresentedCatalogue(),
+                preview.IsAttached(),
+                preview.GetPresentedRevision());
+        REQUIRE(isReady() == true);
+    };
+    const auto open = [&](const QString& path) {
+        REQUIRE(world.Open(path) == true);
+        world.ResumePreview();
+        preview.SetDirectPresentation(false);
+    };
+    const auto isReady = [&]() {
+        return binding.IsPending() == false && preview.HasPresentedCatalogue() == true &&
+               preview.GetImageOrigin().TargetChoice == binding.DescribeChoice() &&
+               preview.GetImage().isNull() == false;
+    };
+    open(first);
+    waitFor(isReady);
+    REQUIRE(binding.GetGraphs() == QStringList{QStringLiteral("engine:raster")});
+    const QImage initial = preview.GetImage();
+    REQUIRE(workspace.OpenGraph(QDir(root).filePath(graphFile)) == true);
+    REQUIRE(workspace.RestoreSourceViewState(restored) == true);
+    CHECK(workspace.BuildAndPreview() == false);
+    CHECK(workspace.PreviewRuntime() == false);
+    workspace.SetLivePreview(true);
+    CHECK(workspace.IsLivePreviewEnabled() == false);
+    CHECK(preview.GetRequestedPackagePath() == GetDefaultRenderGraphRuntime());
+    open(second);
+    CHECK(GetViewportRasterSource(preview).PackagePath.isEmpty() == true);
+    open(first);
+    waitFor(isReady);
+    CHECK(binding.GetGraph() == QStringLiteral("engine:raster"));
+    CHECK(preview.GetImage() == initial);
+    open(second);
+    workspace.CancelJob();
+    CHECK(binding.IsPending() == false);
+    CHECK(preview.GetImage() == initial);
+    WriteBytes(project, shaderFile, QByteArrayLiteral("invalid shader"));
+    open(second);
+    waitFor([&]() { return binding.IsPending() == false && binding.GetProblem().isEmpty() == false; });
+    CHECK(preview.GetImage() == initial);
+    CHECK(preview.CanCaptureTarget() == false);
+    WriteBytes(project, shaderFile, green);
+    binding.Select(QStringLiteral("room"));
+    waitFor(isReady, BUILD_WAIT_MILLISECONDS);
+    REQUIRE(binding.GetConfiguration() == QStringLiteral("ZPrepass"));
+    REQUIRE(preview.GetActiveSource().Configuration == binding.GetConfiguration());
+    CHECK(preview.GetImage() != initial);
+    constexpr usize MINIMUM_EMISSION_SAMPLES = 20;
+    CHECK(CountEmissionSamples(preview.GetImage(), false) >= MINIMUM_EMISSION_SAMPLES);
+    REQUIRE(workspace.ReloadSourcesFromDisk() == true);
+    QByteArray blue = green;
+    blue.replace("float32x3(0, 1, 0)", "float32x3(0, 0, 1)");
+    REQUIRE(workspace.GetDocument().SetText(shader, blue) == RenderGraphDocumentStatus::Ok);
+    REQUIRE(workspace.BuildAndPreview() == true);
+    waitFor(
+        [&]() {
+            return isReady() == true && workspace.IsBuildPending() == false &&
+                   CountEmissionSamples(preview.GetImage(), true) >= MINIMUM_EMISSION_SAMPLES;
+        },
+        BUILD_WAIT_MILLISECONDS);
+    const QImage rendered = preview.GetImage();
+    const uint64 revision = preview.GetPresentedRevision();
+    world.GetRenderPreview().Orbit(20, 10);
+    waitFor([&]() { return preview.GetPresentedRevision() > revision && preview.GetImage() != rendered; });
+    const QSize before = preview.GetImage().size();
+    world.resize(1100, 760);
+    waitFor(
+        [&]() { return preview.GetImage().size() != before && preview.GetImage().size() == preview.GetTargetSize(); });
+    world.GetRenderPreview().SetForceRaster(true);
+    CHECK(GetViewportRasterSource(preview).PackagePath.isEmpty() == true);
+    CHECK(binding.GetGraph() == QStringLiteral("room"));
+    waitFor(
+        [&]() { return preview.GetImageOrigin().TargetChoice.contains(QStringLiteral("Force raster diagnostic")); });
+    world.GetRenderPreview().SetForceRaster(false);
+    binding.Select(QStringLiteral("engine:raster"));
+    waitFor(isReady);
+    CHECK(binding.GetGraph() == QStringLiteral("engine:raster"));
+    const uint64 switched = preview.GetPresentedRevision();
+    renderer::ViewDescription oldView;
+    REQUIRE(preview.TryGetPresentedView(oldView) == true);
+    open(third);
+    CHECK(preview.HasPresentedCatalogue() == false);
+    CHECK(workspace.GetDocument().GetDraft(shader) == blue);
+    waitFor(isReady);
+    renderer::ViewDescription newView;
+    REQUIRE(preview.TryGetPresentedView(newView) == true);
+    CHECK(newView.WorldToClip != oldView.WorldToClip);
+    CHECK(preview.GetPresentedRevision() > switched);
+    CHECK(preview.GetImageOrigin().TargetChoice.contains(QStringLiteral("third.world.json")) == true);
+    WriteBytes(project, file, QByteArrayLiteral("{"));
+    waitFor([&]() { return binding.GetProblem().isEmpty() == false; });
+    CHECK(preview.GetRequestedPackagePath().isEmpty() == true);
+    WriteBytes(project, file, policy);
+    waitFor(isReady);
+    world.StopPreview();
+    workspace.SetPreviewSource(nullptr);
+}
+#endif
 
 #if defined(Q_OS_LINUX)
 TEST_CASE("Vulkan sampled resource diagnostics locate the binding and preserve the drawable graph",
@@ -3927,30 +4218,6 @@ QQuickWindow* FindLiveViewportWindowOrNull()
         }
     }
     return nullptr;
-}
-
-/// Sampled pixels of `image` that show the default graph's mapped green or blue emission.
-usize CountEmissionSamples(const QImage& image, bool isBlue)
-{
-    constexpr int32 PRIMARY_MARGIN = 55;
-    constexpr int32 DARK_MARGIN = 10;
-    constexpr int32 SAMPLE_STRIDE = 4;
-    const QColor expected = MapDefaultGraphColor(isBlue == true ? math::Vector3{0, 0, 1} : math::Vector3{0, 1, 0});
-    const int32 expectedPrimary = isBlue == true ? expected.blue() : expected.green();
-    usize count = 0;
-    for (int32 y = 0; y < image.height(); y += SAMPLE_STRIDE)
-    {
-        for (int32 x = 0; x < image.width(); x += SAMPLE_STRIDE)
-        {
-            const QColor pixel = image.pixelColor(x, y);
-            const int32 primary = isBlue == true ? pixel.blue() : pixel.green();
-            if (primary > expectedPrimary - PRIMARY_MARGIN && pixel.red() < expected.red() + DARK_MARGIN)
-            {
-                ++count;
-            }
-        }
-    }
-    return count;
 }
 
 QByteArray ReadLiveShaderFile(const QString& path)
@@ -8911,12 +9178,12 @@ TEST_CASE("World renderer follows the viewport Force raster preference", "[edito
 }
 
 TEST_CASE("Graph GPU display snapshots retain consumers and bypass frame readback",
-          "[editor][render-graph][preview][gpu-display]")
+          "[editor][render-graph][preview][gpu-display][world-graph-bindings]")
 {
     DeviceFixture device;
     if (device.IsAvailable == false)
     {
-        SKIP("No headless GPU adapter");
+        SKIP("[capability-unavailable:portable-raster] No headless GPU adapter for display leases.");
     }
     RenderGraphPreview preview = MakePreview();
     REQUIRE(preview.Attach(device.Device, device.Surface) == true);
@@ -8996,7 +9263,19 @@ TEST_CASE("Graph GPU display snapshots retain consumers and bypass frame readbac
     CHECK(preview.Load(WriteBytes(directory, QStringLiteral("bad.lurgrt"), QByteArrayLiteral("bad"))) ==
           RenderGraphPreviewLoad::Malformed);
     CHECK(display.GetLatestSerial() == lastGood);
+    preview.BeginTargetSession(QStringLiteral("incoming.world.json"));
+    REQUIRE(TickUntil(preview, [&]() { return preview.HasPendingWork() == false; }) == true);
+    CHECK(display.GetLatestSerial() == lastGood);
+    CHECK(preview.GetReport().ActiveGeneration == 0);
+    for (usize i = 1; i < reads.Held.GetSize(); ++i)
+    {
+        rhi::NativeTextureInfo retained;
+        REQUIRE(rhi::GetNativeTextureInfo(reads.Held[i].Read, retained) == rhi::RasterStatus::Ready);
+        CHECK(retained.ProducerOrdinal == reads.Held[i].Image.ProducerOrdinal);
+    }
     preview.Detach();
+    REQUIRE(preview.GetImage().isNull() == false);
+    CHECK(preview.GetImage().pixelColor(WIDTH / 2, HEIGHT / 2) == QColor(0, 255, 0));
     CHECK(reads.Held[1].Token == 0);
     CHECK(reads.Held[2].Token == 0);
 }

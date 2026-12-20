@@ -2654,13 +2654,12 @@ PreviewViewport::PreviewViewport(RenderPreview* preview,
     renderingButton.setPopupMode(QToolButton::InstantPopup);
     renderingButton.setAccessibleName(QStringLiteral("Rendering settings"));
     mState->RenderingActionOrNull = rendering;
-    QAction* forceRaster = new QAction(QStringLiteral("Force raster"), this);
+    QAction* forceRaster = new QAction(QStringLiteral("Force raster (local diagnostic)"), this);
     forceRaster->setObjectName(QStringLiteral("viewportForceRasterAction"));
     forceRaster->setCheckable(true);
     forceRaster->setChecked(preview->ShouldForceRaster());
-    forceRaster->setToolTip(QStringLiteral("Draw the engine's default raster render graph instead of the selected "
-                                           "one. Unchecked draws the selected render graph, using raster only when "
-                                           "this GPU and API lack the raytracing it needs."));
+    forceRaster->setToolTip(QStringLiteral("Diagnose this viewport with engine raster. This does not change World "
+                                           "bindings. Turn it off before capturing a bound graph."));
     mState->RenderingFallbackSeparatorOrNull = renderingMenu->addSeparator();
     AddRenderingSwitch(*rendering, *renderingMenu, nullptr, *forceRaster);
     connect(forceRaster, &QAction::toggled, preview, &RenderPreview::SetForceRaster);

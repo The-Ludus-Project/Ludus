@@ -42,7 +42,8 @@ compatibility is never inferred from those labels.
    of the engine default creates the project's `graphs/Main/` package.
    With World active, Save writes World. Moving focus to a tool keeps the
    last editing document active.
-4. **Build & Preview** always targets the current graph, even from World.
+4. **Build & Preview** targets the open graph. In a bound project first
+   [select the same graph and configuration](#choose-a-bound-viewport-graph) in World.
    It builds the draft without saving it. With Live Preview enabled, pausing
    after a shader edit also builds accepted graph changes. Use **Build &
    Preview** for graph-only changes. Moving panes or nodes needs no compile.
@@ -1302,7 +1303,9 @@ viewport selection and the raster fallback.
 The World viewport selects its renderer automatically. An authored project graph
 with native-query raytracing passes runs only when the current logical device has enabled native
 triangle acceleration structures, inline ray queries and the required compute
-profile. Otherwise the viewport uses the engine's authored raster graph and keeps
+profile. A bound project reports an unsupported choice. Select another eligible
+graph or use **Force raster** for diagnosis. Without bindings the viewport uses
+the engine's authored raster graph and keeps
 rendering the current World and camera. A raster project graph continues to run as
 a raster graph. The preview status identifies the selected renderer and explains
 when hardware raytracing is unavailable on the current GPU/API.
@@ -1312,9 +1315,9 @@ raster graph instead of the selected project graph, whatever that graph contains
 a raytracing graph, a graph that traces rays in authored compute pipelines, or an
 authored raster graph. Use it to exercise the raster path on RT hardware, or to
 see a World whose inputs the project graph cannot draw, such as an Atmosphere,
-which needs the default graph's clustered deferred programs. This is a local saved
-viewport preference, restored with navigation settings; it does not edit the
-project's graph or shader manifest. Turn it off to return to Automatic and
+which needs the default graph's clustered deferred programs. This local diagnostic
+leaves the graph and shader manifest unchanged. Only unbound projects restore it
+with navigation settings. Turn it off to return to Automatic and
 re-evaluate the requested project graph. Device restarts
 also re-evaluate selection against the new device's enabled capabilities. Pending
 or failed replacements keep the last completed image until the new renderer
@@ -7822,8 +7825,8 @@ its `main.lurender.json` as the execution root while editing the library.
 
 Use the installed `ludus` CLI or replace `ludus` with `./scripts/ludus` in a
 checkout. These commands work without a GPU, shader compiler or saved Editor
-session. WB1 provides lookup and explicit save. The current viewport, Play and
-export still use their existing selection paths.
+session. The native Editor uses this result for [viewport selection](#choose-a-bound-viewport-graph).
+Play and export still use their existing selection paths.
 
 Start in the directory containing `ludus.project.json`. For a project with
 `assets/title.world.json` and a Menu package exposing `Flat`, put this example
@@ -7890,6 +7893,33 @@ shows both outcomes.
 | Targets | Up to 256 unique rows. Exactly one project-relative `.world.json` or `.luscene.json` path per row. |
 | References | Up to 1,024 UTF-8 bytes. Match spelling and case on disk. Use regular files with `/` separators, without links, empty components or dot segments. |
 | Choices | One to 65 distinct keys including any built-in choice. Every default belongs to its list. Root configurations use the graph's exact IDs and have no unbound inputs. Library files cannot be selected. |
+
+### Choose a bound viewport graph
+
+Open a saved World in the native Editor. In a project with `ludus.rendering.json`,
+the first two viewport selectors show the allowed root keys and configurations.
+The World owns the choice even when it imports a scene with its own binding.
+Reopening the World starts at its saved default. A change in the toolbar lasts
+for this visit. Saving new bindings rechecks that choice and drops it if revoked.
+
+You can open any project graph for source editing. To draw its draft, select
+the same root and configuration in the viewport, then use **Build & Preview**
+or enable **Live Preview**. If the root is missing from the list, change the
+[project binding](#resolve-a-world-or-scene-graph) first. Restoring a source tab
+cannot switch the viewport. New Worlds need their first save before lookup.
+
+While a switch builds, compare the requested pair with **Last frame**. The
+previous image stays visible during preparation and after failure. Repair the
+reported input and select the graph again to retry. After cancelling lookup,
+reopen the World. **Rendering → Force raster (local diagnostic)** previews the
+engine raster graph without editing the file. Turn it off and wait for the selected
+pair to present before comparing or capturing the graph.
+
+To check a native backend, run `ludus_editor_tests "[world-graph-bindings]"`
+with the Editor's test environment and a physical adapter. The interactive
+fixture switches between the engine renderer and a customized project graph,
+changes the camera and viewport size, and retries a failed shader edit.
+See the [coverage ledger](gpu-coverage-ledger.md#ledger) for qualification.
 
 ### Declare and check render script access
 

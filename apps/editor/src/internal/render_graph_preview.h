@@ -107,6 +107,7 @@ struct GraphFrameOrigin final
     QString Configuration;
     QString Output;
     QByteArray InputIdentity;
+    QString TargetChoice{}; ///< World or scene and selected renderer at submission, independent of later requests.
 };
 
 /// Result of an explicit request to preview a cooked runtime generation.
@@ -175,6 +176,9 @@ public:
     /// Draw the raster fallback instead of the requested package. Selection is queued between frames and
     /// the last drawable image is retained while the replacement prepares.
     void SetForceRaster(bool shouldForceRaster);
+    /// Revoke the previous target immediately. Retire it after its consumers finish, keeping the display snapshot.
+    void BeginTargetSession(const QString& choice);
+    [[nodiscard]] bool CanCaptureTarget() const noexcept;
     /// Record later frames Direct, through the serial OrderedGraph control or through the MergedOrderedGraph
     /// candidate (RenderGraphActivation::SetExecution). Applied between frames to the drawing generation and to
     /// every generation that activates later, so a resize or reload keeps the mode. A graph outside the ordered
@@ -469,6 +473,7 @@ Q_SIGNALS:
 
 private:
     struct State;
+    [[nodiscard]] bool initializeActivation(graphics::rhi::DeviceHandle device);
     [[nodiscard]] RenderGraphPreviewLoad stage();
     void tick(RenderGraphPreviewWork work);
     /// Read the failure summaries of the active generation's ray passes in turn and name the main reason.
@@ -478,6 +483,7 @@ private:
                      foundation::uint64 generation,
                      foundation::uint64 drawableRevision);
     void finishCopy();
+    void retainTargetImage() noexcept;
     void finishDisplayCopy();
     void publishFrame(bool isGpuFrame = false);
     [[nodiscard]] bool beginInspection();

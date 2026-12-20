@@ -135,6 +135,10 @@ void RenderingWorkspaceStatus::refresh()
                      .arg(mFrame.WorldRevision)
                      .arg(mFrame.Output, graph);
     }
+    if (hasFrame == true && mFrame.TargetChoice.isEmpty() == false)
+    {
+        origin.prepend(mFrame.TargetChoice + QStringLiteral(" · "));
+    }
     const QString caption = draft + QLatin1Char('\n') + origin;
     if (text() != caption)
     {

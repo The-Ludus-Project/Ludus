@@ -539,7 +539,7 @@ void MainWindow::renderGraphCommands()
     }
     mNewGraphAction->setEnabled(Renderer_->CanCreateGraph());
     mOpenGraphAction->setEnabled(Renderer_->CanCreateGraph());
-    mCancelGraphAction->setEnabled(Renderer_->IsJobActive());
+    mCancelGraphAction->setEnabled(Renderer_->IsJobActive() == true || Renderer_->IsBuildPending() == true);
     mLivePreviewGraphAction->setEnabled(Renderer_->GetDocument().IsLoaded());
     renderDocumentTitles();
 }
