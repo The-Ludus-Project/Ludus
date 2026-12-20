@@ -38,7 +38,8 @@ bool AreInteractionsEqual(SceneInteraction first, SceneInteraction second)
 }
 bool IsRecordCase(uint index)
 {
-    return index >= SCENE_QUERY_CASE_RECORD_ROUND_TRIP && index <= SCENE_QUERY_CASE_RECORD_FAILURE;
+    return (index >= SCENE_QUERY_CASE_RECORD_ROUND_TRIP && index <= SCENE_QUERY_CASE_RECORD_FAILURE) ||
+           (index >= SCENE_QUERY_CASE_ENCODE_KIND && index <= SCENE_QUERY_CASE_RECORD_EMPTY_VIEW);
 }
 
 // The query a case ends with. Every case reaches each query function through one call site: inlined into the linked
@@ -258,7 +259,21 @@ float3 RunSceneQueryCases(SceneContext scene,
         else if (operation == SceneQueryCaseOperation::DecodeRecord)
         {
             SceneQuery encoded = index == SCENE_QUERY_CASE_RECORD_FAILURE ? SceneQuery::Failure : firstStatus;
-            stored = EncodeSceneHitRecord(scene, sampleIndex, index, encoded, first);
+            // Exercise the writer before it packs the codec and view and discards unused payload words.
+            SceneContext writer = scene;
+            if (index == SCENE_QUERY_CASE_ENCODE_KIND)
+                first.Primitive.Kind = ScenePrimitiveKind(SCENE_QUERY_UNKNOWN_KIND);
+            else if (index == SCENE_QUERY_CASE_ENCODE_CODEC)
+                first.Codec = SceneHitCodec(uint(first.Codec) | (LUDUS_SCENE_HIT_HEADER_CODEC_MASK + 1));
+            else if (index == SCENE_QUERY_CASE_ENCODE_PAYLOAD)
+                first.Payload.w = 1;
+            else if (index == SCENE_QUERY_CASE_ENCODE_GENERATION)
+                first.Primitive.Generation.x ^= 1;
+            else if (index == SCENE_QUERY_CASE_ENCODE_DISTANCE)
+                first.DistanceWorld = -1;
+            else if (index == SCENE_QUERY_CASE_ENCODE_VIEW)
+                writer.Representations |= LUDUS_SCENE_HIT_HEADER_VIEW_MASK + 1;
+            stored = EncodeSceneHitRecord(writer, sampleIndex, index, encoded, first);
             hasStoredRecord = true;
             // Round trip through the graph buffer, as a later pass reads it.
             SceneQueryCaseRecord row = (SceneQueryCaseRecord)0;
@@ -297,9 +312,14 @@ float3 RunSceneQueryCases(SceneContext scene,
                 record.Identity.z = SCENE_INVALID_INDEX - 1;
             else if (index == SCENE_QUERY_CASE_RECORD_INSTANCE)
                 record.Identity.y += 1;
+            else if (index == SCENE_QUERY_CASE_RECORD_EMPTY_VIEW)
+            {
+                record.Header.x &= ~(LUDUS_SCENE_HIT_HEADER_VIEW_MASK << LUDUS_SCENE_HIT_HEADER_VIEW_SHIFT);
+                target.Representations = 0;
+            }
             // Decode the record as written for this case after mutating it, the way a later pass would read it.
             Ray readerRay = MakeDownRay(coveredX, 0, 0, SCENE_QUERY_SPAWN_LENGTH);
-            status = DecodeSceneHitRecord(scene, queries, record, decodeSample, decodeSlot, readerRay, interaction);
+            status = DecodeSceneHitRecord(target, queries, record, decodeSample, decodeSlot, readerRay, interaction);
             if (index == SCENE_QUERY_CASE_RECORD_ROUND_TRIP && status == SceneQuery::Surface)
             {
                 // The reader's ray is the producer's, so the whole interaction must survive the record.

@@ -440,7 +440,8 @@ void CheckSceneQueryParity(const PackageLocation& location, bool isNative, bool 
                                SCENE_QUERY_CASE_RECORD_BARYCENTRIC,
                                SCENE_QUERY_CASE_RECORD_RESERVED,
                                SCENE_QUERY_CASE_RECORD_PRIMITIVE,
-                               SCENE_QUERY_CASE_RECORD_INSTANCE})
+                               SCENE_QUERY_CASE_RECORD_INSTANCE,
+                               SCENE_QUERY_CASE_RECORD_EMPTY_VIEW})
     {
         // The row keeps the record as written; the reader's mutation of it fails with HitRecord.
         expected[index] = failed(LUDUS_SCENE_FAILURE_HIT_RECORD, {1, 0});
@@ -454,7 +455,16 @@ void CheckSceneQueryParity(const PackageLocation& location, bool isNative, bool 
         expected[index].Record = RecordKind::Surface;
         expected[index].Hit = covered;
     }
-    expected[SCENE_QUERY_CASE_RECORD_FAILURE] = failed(LUDUS_SCENE_FAILURE_STORED_RECORD, {1, 0});
+    for (const uint32 index : {SCENE_QUERY_CASE_RECORD_FAILURE,
+                               SCENE_QUERY_CASE_ENCODE_KIND,
+                               SCENE_QUERY_CASE_ENCODE_CODEC,
+                               SCENE_QUERY_CASE_ENCODE_PAYLOAD,
+                               SCENE_QUERY_CASE_ENCODE_GENERATION,
+                               SCENE_QUERY_CASE_ENCODE_DISTANCE,
+                               SCENE_QUERY_CASE_ENCODE_VIEW})
+    {
+        expected[index] = failed(LUDUS_SCENE_FAILURE_STORED_RECORD, {1, 0});
+    }
     expected[SCENE_QUERY_CASE_STALE_EXCLUSION] = failed(LUDUS_SCENE_FAILURE_HIT_RECORD, {1, 0});
     expected[SCENE_QUERY_CASE_UNKNOWN_EXCLUSION] = failed(LUDUS_SCENE_FAILURE_HIT_RECORD, {1, 0});
     expected[SCENE_QUERY_CASE_STALE_INTERACTION] = failed(LUDUS_SCENE_FAILURE_HIT_RECORD, {1, 0});
