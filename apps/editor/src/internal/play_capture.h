@@ -64,6 +64,10 @@ struct PlayCaptureBookmark
 /// Fresh presses of the interact action in a trace or capture's events.
 [[nodiscard]] foundation::int64 CountPlayInteractions(const QJsonObject& traceOrCapture);
 
+/// Returns the first press Script Debug cannot reproduce and a repair, or empty for a supported replay.
+/// A capture with unsupported bookmark inputs can still be replayed as held-action frames.
+[[nodiscard]] QString GetBookmarkReplayError(const QJsonObject& capture);
+
 /// @brief Makes a capture from a `trace` reply, the reviewer's expectation and a bookmark.
 ///
 /// An unstated expectation or a bookmark without an interaction and line is stored as null, which

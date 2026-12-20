@@ -39,7 +39,8 @@ struct PlayCaptureContext
 ///
 /// **Capture Play** saves the running generation's trace with the reviewer's stated expectation
 /// and a bookmark at the selected line before the last captured interaction. **Replay to Bookmark**
-/// refuses an incomplete or mismatched capture; otherwise it restarts behavior, replays the captured
+/// refuses incomplete or mismatched captures and presses that Script Debug cannot reproduce.
+/// For supported captures it restarts behavior, replays the captured
 /// presses before the bookmark and stops at its line. After Continue it compares the resumed
 /// decisions with the capture. **Summarize Rule Activity** is opt-in: each click reads the trace and shows
 /// the execution's fresh inputs, rule evaluations and door command outcomes, keeping earlier executions'

@@ -148,6 +148,12 @@ void PlayCapturePanel::replay()
              check.Reasons.join(QLatin1Char(' ')));
         return;
     }
+    const QString replayError = GetBookmarkReplayError(capture);
+    if (replayError.isEmpty() == false)
+    {
+        fail(replayError);
+        return;
+    }
     mCaptureFile = capture;
     mBookmark = GetPlayCaptureBookmark(capture);
     send(mController.PlayState().ScriptStatus.isEmpty() == true ? Step::Inspect : Step::Restart);

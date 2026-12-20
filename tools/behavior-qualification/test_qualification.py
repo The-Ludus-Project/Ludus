@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import play_capture
 import qualify
@@ -322,6 +323,24 @@ class PlayCaptureTests(unittest.TestCase):
                              ['decision', 1, 1, 1, 0, 200, 5], ['decision', 2, 0, 1, 0, 0, 0]]
         self.assertEqual(play_capture.frames(capture), '171041')
         self.assertEqual(play_capture.count_interactions(capture), 2)
+
+    def test_bookmark_refuses_changed_input_before_starting_a_host(self):
+        for held in (5, 6, 7):
+            for press in (1, 3):
+                with self.subTest(held=held, press=press), patch.object(play_capture, 'DebugHost') as host:
+                    capture = copy.deepcopy(self.capture)
+                    capture['events'][2 * (press - 1)] = ['edge', press, held]
+                    play_capture.check_capture(capture, capture['package'])
+                    self.assertIn(str(held), play_capture.frames(capture))
+                    with self.assertRaisesRegex(play_capture.CaptureError, f'press {press}'):
+                        play_capture.replay_to_bookmark(None, None, None, capture)
+                    host.assert_not_called()
+
+    def test_bookmark_ignores_modifiers_outside_fresh_presses(self):
+        self.capture['events'] = [['edge', 1, 4], ['edge', 2, 7], ['edge', 3, 1], ['interact', 3, 1],
+                                  ['edge', 4, 4]]
+        self.assertEqual(play_capture.count_interactions(self.capture), 3)
+        self.assertEqual(list(play_capture.interaction_actions(self.capture)), [4, 4, 4])
 
     def test_narrow_replay_misses_the_stated_command(self):
         rows = [[1, 0, 1, 0, 0, 0], [2, 0, 2, 0, 0, 0], [3, 0, 3, 0, 0, 0]]
