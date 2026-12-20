@@ -469,6 +469,9 @@ RasterStatus RasterDraw(const internal::RasterPacket&) noexcept;
 RasterStatus RasterPreparePass(const internal::RasterPassInfo&) noexcept;
 RasterStatus RasterBeginPass(const internal::RasterPassInfo&) noexcept;
 #if defined(LUDUS_PLATFORM_MACOS)
+/// Whether the current Metal device executes command buffers recorded through parallel render encoders.
+/// False on Apple's paravirtual device; PrepareMetalRecording then returns Unsupported.
+bool IsMetalWorkerRecordingSupported() noexcept;
 RasterStatus PrepareMetalRecording(foundation::usize workers) noexcept;
 RasterStatus RecordMetalGroup(const internal::RasterPassInfo&, const internal::RecordingGroup&) noexcept;
 #endif

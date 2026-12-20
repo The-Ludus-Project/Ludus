@@ -390,7 +390,8 @@ struct GraphCompileOptions final
     GraphQueueSchedule Schedule = GraphQueueSchedule::Serial;
     /// Metal investigation schedule. Zero selects direct serial encoding. One or two
     /// workers record consecutive draws in each eligible physical raster pass on
-    /// the same queue. Other backends return Unsupported for nonzero counts.
+    /// the same queue. Other backends return Unsupported for nonzero counts, and so
+    /// does Metal on Apple's paravirtual device once a raster group qualifies.
     /// Larger counts return InvalidDescription. The owner joins before submission.
     ludus::foundation::uint32 RecordingWorkers = 0;
     /// Minimum draws per worker. Smaller groups and compute stay serial. Must

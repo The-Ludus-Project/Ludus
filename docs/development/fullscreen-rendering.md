@@ -1477,7 +1477,10 @@ holds at most the frame draw limit. The owner joins every dispatched worker
 even on a partial launch. It waits for the slot's command buffer before
 recycling the lists. Discarding a compiled graph leaves earlier submissions
 alone. Device teardown drains workers and submitted frames before freeing the
-pools. Other backends return `Unsupported` for worker schedules. Retry compilation
+pools. Other backends return `Unsupported` for worker schedules. So does Metal on
+Apple's paravirtual device, which hosted macOS CI runners expose: every command
+buffer recorded through its parallel render encoders failed with an internal or
+invalid-resource error and left later submissions hung. Retry compilation
 with zero workers if the experiment is unsupported or lacks resources.
 
 On a Metal host with tests and shaders enabled, run the following from the
