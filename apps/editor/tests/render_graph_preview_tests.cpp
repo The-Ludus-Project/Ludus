@@ -1351,6 +1351,111 @@ TEST_CASE("World preview composites transparent items and retains the view if th
     preview.Detach();
 }
 
+TEST_CASE("World preview records the RG4b pair serially and merged with the direct image",
+          "[editor][render-graph][preview][ordered-graph]")
+{
+    DeviceFixture device;
+    if (device.IsAvailable == false)
+    {
+        SKIP("[capability-unavailable:portable-raster] No GPU adapter on this host");
+    }
+    // The opaque item and two transparent panes, one in front of it and one behind it, as in the RG4b suite.
+    RenderScene scene = MakeScene({0, 0, 1, 1});
+    scene.Objects[0].Transform.Translation.Z = .25F;
+    PreviewObject pane = scene.Objects[0];
+    pane.Id = QStringLiteral("nearPane");
+    pane.Name = QStringLiteral("Near pane");
+    pane.Tint = {1, 0, 0, .5F};
+    pane.Transform.Translation.Z = -.125F;
+    scene.Objects.append(pane);
+    pane.Id = QStringLiteral("farPane");
+    pane.Name = QStringLiteral("Far pane");
+    pane.Tint = {0, 1, 0, .5F};
+    pane.Transform.Translation.Z = .125F;
+    scene.Objects.append(pane);
+    RenderGraphExtraction extraction;
+    QString error;
+    REQUIRE(MakeRenderGraphExtraction(scene, {}, 1, extraction, error) == true);
+    RenderGraphPreview preview = MakePreview();
+    usize presented = 0;
+    QObject::connect(&preview, &RenderGraphPreview::FramePresented, [&presented]() { ++presented; });
+    REQUIRE(preview.Attach(device.Device, device.Surface) == true);
+    preview.SetExtraction(extraction);
+    REQUIRE(preview.Load(QStringLiteral(LUDUS_EDITOR_MERGE_GRAPH_FIXTURE)) == RenderGraphPreviewLoad::Staged);
+    REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedGeneration() == 1; }) == true);
+    INFO(preview.GetStatus().toStdString());
+    const QImage direct = preview.GetImage();
+    CHECK(preview.GetStatistics().GetExecution().isEmpty() == true);
+    // Each change redraws the unchanged World once in the new mode.
+    const auto present = [&](renderer::RenderGraphExecution execution) {
+        const usize before = presented;
+        preview.SetExecution(execution);
+        REQUIRE(TickUntilDisplay(preview, [&]() { return presented > before; }) == true);
+        const renderer::RenderGraphExecutionReport report = preview.GetExecutionReport();
+        CHECK(report.Execution == execution);
+        CHECK(report.Result == rhi::RasterStatus::Ready);
+        return report;
+    };
+    const renderer::RenderGraphExecutionReport serial = present(renderer::RenderGraphExecution::OrderedGraph);
+    CHECK(serial.RasterPasses == 2);
+    CHECK(preview.GetImage() == direct);
+    CHECK(preview.GetStatistics().GetExecution().contains(
+              QStringLiteral("Serial ordered graph: 2 passes, 2 physical")) == true);
+    const renderer::RenderGraphExecutionReport merged = present(renderer::RenderGraphExecution::MergedOrderedGraph);
+    CHECK(merged.RasterPasses == 1);
+    CHECK(merged.MergedPasses == 1);
+    CHECK(preview.GetImage() == direct);
+    const QString summary = preview.GetStatistics().GetExecution();
+    CHECK(summary.contains(QStringLiteral("Merged ordered graph: 2 passes, 1 physical")) == true);
+    CHECK(summary.contains(QStringLiteral("merged into")) == true);
+    // A reload activates a new generation, which adopts the merged mode without another request.
+    REQUIRE(preview.Load(QStringLiteral(LUDUS_EDITOR_MERGE_GRAPH_FIXTURE)) == RenderGraphPreviewLoad::Staged);
+    REQUIRE(TickUntilDisplay(preview, [&]() { return preview.GetPresentedGeneration() == 2; }) == true);
+    CHECK(preview.GetExecutionReport().Execution == renderer::RenderGraphExecution::MergedOrderedGraph);
+    CHECK(preview.GetExecutionReport().RasterPasses == 1);
+    CHECK(preview.GetImage() == direct);
+    // The World viewport always describes its editor grid, an overlay outside the ordered profile. Ordered
+    // recording leaves it out, so the merged lowering still admits the World and draws the image without it.
+    RenderGraphExtraction gridded = extraction;
+    gridded.View.WorldGrid = { .IsVisible = true, .FocusDistance = 5, .Width = WIDTH, .Height = HEIGHT };
+    gridded.Revision = 2;
+    const usize beforeGrid = presented;
+    preview.SetExtraction(gridded);
+    REQUIRE(TickUntilDisplay(preview, [&]() { return presented > beforeGrid; }) == true);
+    INFO(preview.GetDisplayStatus().toStdString());
+    CHECK(preview.GetExecutionReport().Result == rhi::RasterStatus::Ready);
+    CHECK(preview.GetExecutionReport().RasterPasses == 1);
+    CHECK(preview.GetImage() == direct);
+    CHECK(preview.GetStatistics().GetExecution().contains(QStringLiteral("editor grid hidden")) == true);
+    // Back to Direct, the same World revision is drawn at once with its grid, not refused as an ordered view.
+    const usize beforeDirect = presented;
+    preview.SetExecution(renderer::RenderGraphExecution::Direct);
+    REQUIRE(TickUntilDisplay(preview, [&]() { return presented > beforeDirect; }) == true);
+    CHECK(preview.GetDisplayStatus().contains(QStringLiteral("frame is kept")) == false);
+    CHECK(preview.GetStatus().contains(QStringLiteral("World revision 2")) == true);
+    preview.SetExecution(renderer::RenderGraphExecution::MergedOrderedGraph);
+    const usize beforeMerged = presented;
+    REQUIRE(TickUntilDisplay(preview, [&]() { return presented > beforeMerged; }) == true);
+    CHECK(preview.GetImage() == direct);
+    // The sampled-read control keeps its boundary and the summary names the read. Transparent draws are admitted
+    // only in all-raster graphs, so the control's two opaque passes draw the opaque item alone.
+    RenderScene opaque = MakeScene({0, 0, 1, 1});
+    RenderGraphExtraction opaqueExtraction;
+    REQUIRE(MakeRenderGraphExtraction(opaque, {}, 3, opaqueExtraction, error) == true);
+    preview.SetExtraction(opaqueExtraction);
+    REQUIRE(preview.Load(QStringLiteral(LUDUS_EDITOR_MERGE_SPLIT_GRAPH_FIXTURE)) == RenderGraphPreviewLoad::Staged);
+    REQUIRE(TickUntilDisplay(preview, [&]() { return preview.GetPresentedGeneration() == 3; }) == true);
+    CHECK(preview.GetExecutionReport().RasterPasses == 3);
+    CHECK(preview.GetStatistics().GetExecution().contains(QStringLiteral("stays split")) == true);
+    CHECK(preview.GetStatistics().GetExecution().contains(QStringLiteral("samples resource")) == true);
+    // Back to Direct: the row disappears.
+    const usize before = presented;
+    preview.SetExecution(renderer::RenderGraphExecution::Direct);
+    REQUIRE(TickUntilDisplay(preview, [&]() { return presented > before; }) == true);
+    CHECK(preview.GetStatistics().GetExecution().isEmpty() == true);
+    preview.Detach();
+}
+
 TEST_CASE("RG3b preview publishes only complete frames and matches the live path", "[editor][render-graph][preview]")
 {
     DeviceFixture device;

@@ -277,6 +277,7 @@ void GraphViewportStatistics::Reset() noexcept
     mInspectionReadbackMilliseconds.Reset();
     mConversionWorkMilliseconds.Reset();
     mConversionElapsedMilliseconds.Reset();
+    mExecution.clear();
     mPendingCpuMilliseconds = 0;
     mLastFrameNanoseconds = 0;
     mHasFrame = false;
@@ -356,6 +357,14 @@ const RollingAverage& GraphViewportStatistics::GetReadbackMilliseconds() const n
 {
     return mReadbackMilliseconds;
 }
+void GraphViewportStatistics::SetExecution(const QString& summary)
+{
+    mExecution = summary;
+}
+const QString& GraphViewportStatistics::GetExecution() const noexcept
+{
+    return mExecution;
+}
 namespace
 {
 using TimingFormatter = QString (*)(const RollingAverage&);
@@ -390,6 +399,17 @@ QString BuildGraphViewportStatistics(const GraphViewportStatistics& statistics,
         addMeasuredRow(QStringLiteral("Inspection readback"), statistics.GetInspectionReadbackMilliseconds());
         addMeasuredRow(QStringLiteral("Conversion worker"), statistics.GetConversionWorkMilliseconds());
         addMeasuredRow(QStringLiteral("Conversion elapsed"), statistics.GetConversionElapsedMilliseconds());
+    }
+    if (statistics.GetExecution().isEmpty() == false)
+    {
+        // One row per " · " clause: a merged summary on one line is wider than a laptop viewport, which would
+        // collapse the whole panel to its chip. The clauses after the first span both columns.
+        const QStringList clauses = statistics.GetExecution().split(QStringLiteral(" · "));
+        rows.append(FormatRow(QStringLiteral("Execution"), clauses.first()));
+        for (qsizetype clause = 1; clause < clauses.size(); ++clause)
+        {
+            rows.append(clauses[clause]);
+        }
     }
     const QString passes = FormatViewportPassLines(deviceStatistics);
     if (passes.isEmpty() == false)

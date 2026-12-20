@@ -9,6 +9,19 @@
 namespace ludus::graphics::renderer::internal
 {
 struct RenderGraphUpscaleDependencies;
+/// What one Ready upscale pass draws, for an ordered graph that declares the uses itself: the full-target quad
+/// sampling the bound source. Handles stay owned by the pass and its program.
+struct RenderGraphUpscaleDraw final
+{
+    rhi::RasterPipelineHandle Pipeline{};
+    /// Binding set sampling the source texture through its view.
+    rhi::BindingSetHandle Bindings{};
+    rhi::BufferHandle Vertices{};
+    rhi::BufferHandle Indices{};
+    foundation::usize VertexBytes = 0;
+    foundation::uint32 VertexCount = 0;
+    foundation::uint32 IndexCount = 0;
+};
 /// One graph's linear-clamp color resampling program for one target. Owner thread only.
 /// Shaders, layout, sampler and quad are leased from a RenderGraphProgramCache, and the raster pipeline
 /// is an owned rhi::RequestPipeline request, so programs with equal stages and target share one native
@@ -82,6 +95,8 @@ public:
     [[nodiscard]] rhi::RasterStatus Poll() noexcept;
     /// Encode only after Ready; no allocations or shader/pipeline creation.
     [[nodiscard]] rhi::RasterStatus Draw(rhi::TextureHandle destination) noexcept;
+    /// Describe the draw that Draw records, for an ordered graph; NotReady before Ready. Failure preserves outDraw.
+    [[nodiscard]] rhi::RasterStatus Describe(RenderGraphUpscaleDraw& outDraw) const noexcept;
 
 private:
     RenderGraphUpscaleProgram* mProgramOrNull = nullptr;

@@ -368,6 +368,72 @@ QString DescribeRenderGraphInterfaceMismatch()
                           "RendererStatic vertex schema and vertex inputs from a render graph template.");
 }
 
+QString DescribeRenderGraphExecution(const renderer::RenderGraphExecutionReport& report)
+{
+    if (report.Execution == renderer::RenderGraphExecution::Direct)
+    {
+        return {};
+    }
+    const QString mode = report.Execution == renderer::RenderGraphExecution::MergedOrderedGraph
+                             ? QStringLiteral("Merged ordered graph")
+                             : QStringLiteral("Serial ordered graph");
+    const auto passName = [&report](uint32 pass) {
+        return pass < report.PassNames.GetSize() ? QString::fromUtf8(report.PassNames[pass].GetData())
+                                                 : QStringLiteral("pass %1").arg(pass);
+    };
+    if (report.Result != rhi::RasterStatus::Ready)
+    {
+        const QString pass =
+            report.FailedPass == format::ABSENT ? QString() : QStringLiteral(" at %1").arg(passName(report.FailedPass));
+        return QStringLiteral("%1 rejected (%2%3); the shown frame is kept")
+            .arg(mode, DescribeRasterStatus(report.Result), pass);
+    }
+    uint32 cooked = 0;
+    while (cooked < report.PhysicalPassOf.GetSize() && report.PhysicalPassOf[cooked] != format::ABSENT)
+    {
+        ++cooked;
+    }
+    const QLocale locale;
+    QString summary = QStringLiteral("%1: %2 passes, %3 physical · stores %4, loads %5")
+                          .arg(mode)
+                          .arg(cooked)
+                          .arg(report.RasterPasses)
+                          .arg(locale.formattedDataSize(static_cast<qint64>(report.PlannedStoreBytes)),
+                               locale.formattedDataSize(static_cast<qint64>(report.PlannedLoadBytes)));
+    if (report.PlannedSampledBytes != 0)
+    {
+        summary += QStringLiteral(", sampled %1")
+                       .arg(locale.formattedDataSize(static_cast<qint64>(report.PlannedSampledBytes)));
+    }
+    for (uint32 pass = 0; pass < cooked; ++pass)
+    {
+        const renderer::RenderGraphPassBoundary boundary = report.Boundaries[pass];
+        if (boundary == renderer::RenderGraphPassBoundary::Merged)
+        {
+            const renderer::RenderGraphPhysicalPass& group = report.PhysicalPasses[report.PhysicalPassOf[pass]];
+            summary += QStringLiteral(" · %1 merged into %2").arg(passName(pass), passName(group.FirstPass));
+        }
+        else if (boundary == renderer::RenderGraphPassBoundary::InterveningRead ||
+                 boundary == renderer::RenderGraphPassBoundary::InterveningOperation)
+        {
+            summary += QStringLiteral(" · %1 stays split: %2 %3 resource %4 version %5")
+                           .arg(passName(pass),
+                                passName(report.BoundaryOperation[pass]),
+                                boundary == renderer::RenderGraphPassBoundary::InterveningRead
+                                    ? QStringLiteral("samples")
+                                    : QStringLiteral("runs between, after"))
+                           .arg(report.BoundaryResource[pass])
+                           .arg(report.BoundaryVersion[pass]);
+        }
+        else if (boundary == renderer::RenderGraphPassBoundary::Incompatible)
+        {
+            summary += QStringLiteral(" · %1 stays split: incompatible with %2")
+                           .arg(passName(pass), passName(report.BoundaryOperation[pass]));
+        }
+    }
+    return summary;
+}
+
 QString DescribeRenderGraphActivationFailure(const renderer::RenderGraphActivationReport& report,
                                              const QString& sourceName)
 {
@@ -598,6 +664,9 @@ struct RenderGraphPreview::State final
     bool IsClearGlassEnabled = false;
     bool IsScreenSpaceGiEnabled = false;
     bool IsDynamicGiEnabled = false;
+    /// Recording mode requested through SetExecution, and whether it still awaits a frame boundary.
+    renderer::RenderGraphExecution Execution = renderer::RenderGraphExecution::Direct;
+    bool IsExecutionPending = false;
     bool IsCopyingDisplay = false;
     bool HasGpuFrame = false;
     bool HasPendingPreparation = false;
@@ -865,6 +934,9 @@ bool RenderGraphPreview::Attach(rhi::DeviceHandle device, rhi::SurfaceHandle sur
                       .arg(DescribeRasterStatus(initialized)));
         return false;
     }
+    // Later generations adopt the requested recording mode when they activate.
+    static_cast<void>(state.Activation.SetExecution(state.Execution));
+    state.IsExecutionPending = state.Execution != renderer::RenderGraphExecution::Direct;
     // A large World's ray scene then copies its inputs on the renderer's worker instead of this thread.
     state.Activation.SetInputRetention(
     {
@@ -969,6 +1041,36 @@ void RenderGraphPreview::SetForceRaster(bool shouldForceRaster)
 bool RenderGraphPreview::ShouldForceRaster() const noexcept
 {
     return mState->ShouldForceRaster;
+}
+void RenderGraphPreview::SetExecution(renderer::RenderGraphExecution execution)
+{
+    State& state = *mState;
+    if (state.Execution == execution)
+    {
+        return;
+    }
+    state.Execution = execution;
+    state.IsExecutionPending = state.IsAttached == true;
+    if (state.IsExecutionPending == false)
+    {
+        state.Statistics.SetExecution({});
+    }
+    Q_EMIT Changed();
+}
+renderer::RenderGraphExecution RenderGraphPreview::GetExecution() const noexcept
+{
+    return mState->Execution;
+}
+renderer::RenderGraphExecutionReport RenderGraphPreview::GetExecutionReport() const noexcept
+{
+    const renderer::RenderGraph* graphOrNull = mState->Activation.GetActiveOrNull();
+    if (graphOrNull == nullptr)
+    {
+        renderer::RenderGraphExecutionReport report{};
+        report.Execution = renderer::RenderGraphExecution::Direct;
+        return report;
+    }
+    return graphOrNull->GetExecutionReport();
 }
 RenderGraphPreviewLoad RenderGraphPreview::Load(const QString& runtimePackagePath,
                                                 const QString& rasterFallbackPath,
@@ -2351,6 +2453,22 @@ void RenderGraphPreview::advance(bool shouldSubmitFrame)
         state.FailedOutputRevision = 0;
         Q_EMIT TargetsChanged();
     }
+    if (state.IsExecutionPending == true)
+    {
+        // Between frames: no submission is open here, so only an unready graph defers the change.
+        const rhi::RasterStatus selected = state.Activation.SetExecution(state.Execution);
+        if (selected != rhi::RasterStatus::InvalidState)
+        {
+            state.IsExecutionPending = false;
+            mPresentedSession = 0;
+            if (selected == rhi::RasterStatus::Unsupported)
+            {
+                setStatus(QStringLiteral("This graph is outside the ordered-graph profile (one offscreen chain of "
+                                         "color-and-depth and bilinear upscale passes); it keeps recording "
+                                         "directly."));
+            }
+        }
+    }
     const uint64 drawable = activeOrNull->GetDrawableSceneRevision();
     // While frozen the inspection view is rasterized from the free camera; the live graph waits.
     if (shouldSubmitFrame == false)
@@ -2398,10 +2516,26 @@ void RenderGraphPreview::submitFrame(renderer::RenderGraph& inoutGraph, uint64 g
     if (IsAccepted(rendered) == false)
     {
         state.Trace.Cancel("render submission rejected");
+        const renderer::RenderGraphExecutionReport rejected = inoutGraph.GetExecutionReport();
+        if (state.Execution != renderer::RenderGraphExecution::Direct && rejected.Execution == state.Execution &&
+            rejected.Result == rendered)
+        {
+            // The ordered lowering refused this World: name the pass, and the switch that draws it directly.
+            setStatus(QStringLiteral("%1. Turn off Rendering > Ordered graph to draw this World directly.")
+                          .arg(DescribeRenderGraphExecution(rejected)));
+            return;
+        }
         setStatus(QStringLiteral("The active generation could not render (%1); the shown frame is kept.")
                       .arg(DescribeRasterStatus(rendered)));
         return;
     }
+    // The report keeps the latest ordered lowering, so a direct frame (requested, or outside the profile) shows
+    // no row rather than a stale one.
+    const renderer::RenderGraphExecutionReport execution = inoutGraph.GetExecutionReport();
+    state.Statistics.SetExecution(
+        state.Execution != renderer::RenderGraphExecution::Direct && execution.Execution == state.Execution
+            ? DescribeRenderGraphExecution(execution) + QStringLiteral(" · editor grid hidden")
+            : QString());
     Q_EMIT SubmissionRecorded(state.Active.RuntimeIdentity);
     state.RenderedGeneration = generation;
     // Progressive samples of one drawable scene keep its view even after newer revisions evict it.

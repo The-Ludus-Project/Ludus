@@ -845,6 +845,14 @@ TEST_CASE("Graph statistics measure delivered updates and separate active CPU fr
     CHECK(statistics.GetInspectionCpuMilliseconds().GetAverage() == 6);
     device.GpuState = ViewportGpuTimeState::Unavailable;
     CHECK(FormatGraphViewportStatistics(statistics, device, 50'000'000).contains(QStringLiteral("GPU: n/a")));
+    // Each execution clause takes its own row, so a merged summary never widens the panel past the viewport.
+    statistics.SetExecution(QStringLiteral("Merged ordered graph: 2 passes, 1 physical · stores 72.00 KiB, loads "
+                                           "0 bytes · Main/panes merged into Main/raster"));
+    CHECK(FormatGraphViewportStatistics(statistics, device, 50'000'000)
+              .contains(QStringLiteral("Execution: Merged ordered graph: 2 passes, 1 physical\nstores 72.00 KiB, "
+                                       "loads 0 bytes\nMain/panes merged into Main/raster")) == true);
+    statistics.SetExecution({});
+    CHECK(FormatGraphViewportStatistics(statistics, device, 50'000'000).contains(QStringLiteral("Execution")) == false);
     // No new output is produced while an unchanged graph is idle. Its former rate must expire.
     CHECK(statistics.GetFramesPerSecond(100'000'000 + GraphViewportStatistics::IDLE_NANOSECONDS) == 0);
     statistics.CompleteFrame(2'000'000'000, 1);

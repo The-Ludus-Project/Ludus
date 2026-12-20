@@ -42,6 +42,11 @@ enum class RenderGraphPreviewWork : foundation::uint8
 
 /// Name of an RHI raster status as diagnostics show it, for example "CapacityExceeded".
 [[nodiscard]] QString DescribeRasterStatus(graphics::rhi::RasterStatus status);
+/// One-line summary of how the drawing generation records a frame, for the viewport Stats: the execution mode,
+/// cooked passes against RHI physical passes, which passes merged, the planned attachment store, load and sampled
+/// bytes, and the first boundary the report attributes to an intervening operation, named by cooked pass, logical
+/// resource and plan-dump version. Empty for Direct recording, which does not lower to an ordered graph.
+[[nodiscard]] QString DescribeRenderGraphExecution(const graphics::renderer::RenderGraphExecutionReport& report);
 /// Describe a rejected extraction, including measured memory admission and preservation of the last frame.
 [[nodiscard]] QString DescribeRenderGraphExtractionFailure(
     graphics::rhi::RasterStatus status,
@@ -170,6 +175,16 @@ public:
     /// Draw the raster fallback instead of the requested package. Selection is queued between frames and
     /// the last drawable image is retained while the replacement prepares.
     void SetForceRaster(bool shouldForceRaster);
+    /// Record later frames Direct, through the serial OrderedGraph control or through the MergedOrderedGraph
+    /// candidate (RenderGraphActivation::SetExecution). Applied between frames to the drawing generation and to
+    /// every generation that activates later, so a resize or reload keeps the mode. A graph outside the ordered
+    /// profile keeps recording Direct and reports so in the status. The next frame is redrawn. GUI thread only.
+    void SetExecution(graphics::renderer::RenderGraphExecution execution);
+    /// The last mode passed to SetExecution; Direct before the first call.
+    [[nodiscard]] graphics::renderer::RenderGraphExecution GetExecution() const noexcept;
+    /// The drawing generation's latest lowering (RenderGraph::GetExecutionReport); a Direct report when no
+    /// generation is active.
+    [[nodiscard]] graphics::renderer::RenderGraphExecutionReport GetExecutionReport() const noexcept;
     [[nodiscard]] bool ShouldForceRaster() const noexcept;
     /// Choose the World display attachment by expanded name; empty selects the exported output.
     /// Missing targets retain the last image and report a diagnostic. Applies after producer completion.
