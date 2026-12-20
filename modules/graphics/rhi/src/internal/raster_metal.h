@@ -614,7 +614,7 @@ RasterStatus ComputeEncode(const internal::ComputePacket& packet) noexcept
     {
         MetalComputePipeline& pipeline = GetRasterMetal().ComputePipelines[packet.Pipeline];
         MetalCommandPrefixes& prefixes = GetMetal().CommandPrefixes[GetMetal().Slot];
-        if (MAX_NATIVE_COMPUTE_PREFIXES - prefixes.Count < PREFIXES_PER_NATIVE_COMPUTE)
+        if (MAX_FRAME_COMMAND_PREFIXES - prefixes.Count < PREFIXES_PER_NATIVE_COMPUTE)
         {
             return RasterStatus::CapacityExceeded;
         }
@@ -1427,7 +1427,9 @@ void RasterReset() noexcept
 {
     // Foreign work may already be queued when a later graph encoder fails.
     // Submit the trailing RHI buffer before waiting/releasing any retained context.
-    if (GetMetal().HasNativeComputeSplit == true && GetMetal().Command != nil)
+    ResetMetalQueueDomains();
+    if ((GetMetal().HasNativeComputeSplit == true || GetMetal().HasQueueDomainSplit == true) &&
+        GetMetal().Command != nil)
     {
         ClosePassLabels();
         [GetMetal().Encoder endEncoding];

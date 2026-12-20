@@ -7,6 +7,7 @@
 #include <ludus/foundation/base/checked_integer.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/math/scalar.hpp>
+#include <ludus/graphics/renderer/render_graph_capture.hpp>
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/graphics/rhi/graph.h>
 #include <ludus/graphics/rhi/raster.h>
@@ -14,9 +15,9 @@
 #include <cstring>
 #include <new>
 
-// GPU-compute RT1 reference: renderer_reference.slang traverses the frozen median BVH
+// GPU-compute RT1 reference: renderer_reference.lusl traverses the frozen BVH
 // and integrates the same transport as the CPU oracle (reference_path.cpp). The host
-// only packs immutable inputs, submits one sample per pixel with a reduction pass, and
+// packs inputs, submits each row band separately, reduces once per sample and
 // reads back the reduced status and, periodically, the committed sums. Per-pixel
 // transactions follow Jakub Boksansky and Adam Marrs, "The Reference Path Tracer", Ray
 // Tracing Gems II, chapter 14, section 14.3.7 (progressive accumulation); thanks to them.
@@ -54,7 +55,7 @@ constexpr StaticArray<rhi::RasterBinding, LUDUS_REFERENCE_BINDING_COUNT> COMPUTE
     {LUDUS_REFERENCE_PARAMETERS_BINDING,
      rhi::RasterBindingKind::UniformBuffer,
      rhi::RasterVisibility::Compute,
-     sizeof(GpuPreviewUniform)},
+     sizeof(ReferenceComputeParameters)},
     {LUDUS_REFERENCE_SCENE_BINDING, rhi::RasterBindingKind::StorageRead, rhi::RasterVisibility::Compute, VECTOR_BYTES},
     {LUDUS_REFERENCE_ACCUMULATION_BINDING,
      rhi::RasterBindingKind::StorageReadWrite,
@@ -170,6 +171,42 @@ Status Fail(ReferenceJob& inoutJob, Status status) noexcept
     inoutJob.Stage = ReferenceStage::Failed;
     return status;
 }
+// Charge at least the measured depth-eight cost, scaling deeper captures conservatively.
+// Keep a whole row even when it alone exceeds the estimate. See renderer-systems.md.
+uint32 ChooseBandCount(const ReferenceCaptureDescription& description, uint32 requested) noexcept
+{
+    if (requested != 0)
+    {
+        return math::Min(description.Height, requested);
+    }
+    constexpr uint64 MEASURED_DEPTH = 8;
+    constexpr uint64 PIXEL_NANOSECONDS = 1'100;
+    const uint64 rowNanoseconds = uint64{description.Width} * PIXEL_NANOSECONDS *
+                                  math::Max(uint64{description.MaxDepth}, MEASURED_DEPTH) / MEASURED_DEPTH;
+    const uint64 rows = math::Max(uint64{1}, RENDER_GRAPH_CAPTURE_TILE_NANOSECONDS / rowNanoseconds);
+    return static_cast<uint32>(1 + (description.Height - 1) / rows);
+}
+
+Status CreateBandParameters(const ReferenceCaptureInfo& info, ReferenceComputeJob& inoutCompute) noexcept
+{
+    const uint64 height = info.Height;
+    ReferenceComputeParameters& uniform = inoutCompute.Uniform;
+    uniform.FirstRow = static_cast<uint32>(height * inoutCompute.BandIndex / info.GpuBandCount);
+    uniform.EndRow = static_cast<uint32>(height * (inoutCompute.BandIndex + 1) / info.GpuBandCount);
+    return rhi::CreateBuffer(inoutCompute.Device,
+                             {rhi::BufferRole::Uniform, sizeof(uniform)},
+                             {reinterpret_cast<const uint8*>(&uniform), sizeof(uniform)},
+                             inoutCompute.Parameters);
+}
+
+// Only one immutable uniform and binding set are live. The previous submission has completed.
+void RetireBand(ReferenceComputeJob& inoutCompute) noexcept
+{
+    static_cast<void>(rhi::Destroy(inoutCompute.Device, inoutCompute.Bindings));
+    static_cast<void>(rhi::Destroy(inoutCompute.Device, inoutCompute.Parameters));
+    inoutCompute.IsBindingsCreated = false;
+}
+
 // Import every buffer of the shared binding set, then order trace -> reduce writes.
 Status BuildDispatchGraph(const ReferenceComputePipelines& pipelines,
                           const ReferenceJob& job,
@@ -216,55 +253,53 @@ Status BuildDispatchGraph(const ReferenceComputePipelines& pipelines,
         status = rhi::ImportGraphBuffer(device, outGraph, compute.Status, statusVersion);
     }
     // Each pass writes the next accumulation/status versions; the reduction reads the transport's.
-    const auto appendPass = [&](const char* name,
-                                rhi::ComputePipelineHandle pipeline,
-                                uint32 groupsX,
-                                uint32 groupsY) noexcept {
-        rhi::GraphVersion nextAccumulation;
-        rhi::GraphVersion nextStatus;
-        Status result = rhi::NextGraphVersion(device, outGraph, accumulation, nextAccumulation);
-        if (result == Status::Ready)
-        {
-            result = rhi::NextGraphVersion(device, outGraph, statusVersion, nextStatus);
-        }
-        if (result != Status::Ready)
-        {
-            return result;
-        }
-        accumulation = nextAccumulation;
-        statusVersion = nextStatus;
-        // GraphUse::Visibility defaults to RasterVisibility::Both; every entry sets it explicitly.
-        // NOLINTBEGIN(bugprone-invalid-enum-default-initialization)
-        const StaticArray<rhi::GraphUse, LUDUS_REFERENCE_BINDING_COUNT> uses{{
-            {parameters, rhi::GraphAccessMode::Uniform, 0, sizeof(GpuPreviewUniform), rhi::RasterVisibility::Compute},
-            {scene, rhi::GraphAccessMode::StorageRead, 0, compute.SceneBytes, rhi::RasterVisibility::Compute},
-            {accumulation,
-             rhi::GraphAccessMode::StorageReadWrite,
-             0,
-             accumulationBytes,
-             rhi::RasterVisibility::Compute},
-            {statusVersion,
-             rhi::GraphAccessMode::StorageReadWrite,
-             0,
-             REFERENCE_COMPUTE_STATUS_BYTES,
-             rhi::RasterVisibility::Compute},
-            {texels, rhi::GraphAccessMode::StorageRead, 0, compute.TexelBytes, rhi::RasterVisibility::Compute},
-            {ltcTable, rhi::GraphAccessMode::StorageRead, 0, sizeof(LTC_TABLE), rhi::RasterVisibility::Compute},
-            {albedoTable,
-             rhi::GraphAccessMode::StorageRead,
-             0,
-             sizeof(GGX_ALBEDO_TABLE),
-             rhi::RasterVisibility::Compute},
-        }};
-        // NOLINTEND(bugprone-invalid-enum-default-initialization)
-        const rhi::ComputeDispatch dispatch{pipeline, compute.Bindings, {groupsX, groupsY, 1}};
-        rhi::GraphPassDescription description;
-        description.Name = name;
-        description.Uses = uses.GetData();
-        description.UseCount = uses.GetSize();
-        description.Dispatch = &dispatch;
-        return rhi::AddGraphPass(device, outGraph, description);
-    };
+    const auto appendPass =
+        [&](const char* name, rhi::ComputePipelineHandle pipeline, uint32 groupsX, uint32 groupsY) noexcept {
+            rhi::GraphVersion nextAccumulation;
+            rhi::GraphVersion nextStatus;
+            Status result = rhi::NextGraphVersion(device, outGraph, accumulation, nextAccumulation);
+            if (result == Status::Ready)
+            {
+                result = rhi::NextGraphVersion(device, outGraph, statusVersion, nextStatus);
+            }
+            if (result != Status::Ready)
+            {
+                return result;
+            }
+            accumulation = nextAccumulation;
+            statusVersion = nextStatus;
+            // GraphUse::Visibility defaults to RasterVisibility::Both; every entry sets it explicitly.
+            // NOLINTBEGIN(bugprone-invalid-enum-default-initialization)
+            const StaticArray<rhi::GraphUse, LUDUS_REFERENCE_BINDING_COUNT> uses{{
+                {parameters, rhi::GraphAccessMode::Uniform, 0, sizeof(compute.Uniform), rhi::RasterVisibility::Compute},
+                {scene, rhi::GraphAccessMode::StorageRead, 0, compute.SceneBytes, rhi::RasterVisibility::Compute},
+                {accumulation,
+                 rhi::GraphAccessMode::StorageReadWrite,
+                 0,
+                 accumulationBytes,
+                 rhi::RasterVisibility::Compute},
+                {statusVersion,
+                 rhi::GraphAccessMode::StorageReadWrite,
+                 0,
+                 REFERENCE_COMPUTE_STATUS_BYTES,
+                 rhi::RasterVisibility::Compute},
+                {texels, rhi::GraphAccessMode::StorageRead, 0, compute.TexelBytes, rhi::RasterVisibility::Compute},
+                {ltcTable, rhi::GraphAccessMode::StorageRead, 0, sizeof(LTC_TABLE), rhi::RasterVisibility::Compute},
+                {albedoTable,
+                 rhi::GraphAccessMode::StorageRead,
+                 0,
+                 sizeof(GGX_ALBEDO_TABLE),
+                 rhi::RasterVisibility::Compute},
+            }};
+            // NOLINTEND(bugprone-invalid-enum-default-initialization)
+            const rhi::ComputeDispatch dispatch{pipeline, compute.Bindings, {groupsX, groupsY, 1}};
+            rhi::GraphPassDescription description;
+            description.Name = name;
+            description.Uses = uses.GetData();
+            description.UseCount = uses.GetSize();
+            description.Dispatch = &dispatch;
+            return rhi::AddGraphPass(device, outGraph, description);
+        };
     if (status == Status::Ready)
     {
         // An optical capture reaches here only with the optical kernel (BeginReferenceCapture checks it).
@@ -272,9 +307,10 @@ Status BuildDispatchGraph(const ReferenceComputePipelines& pipelines,
         status = appendPass("Reference compute transport",
                             isOptical == true ? pipelines.OpticalTracePipeline : pipelines.TracePipeline,
                             (job.Description.Width + LUDUS_REFERENCE_GROUP_WIDTH - 1) / LUDUS_REFERENCE_GROUP_WIDTH,
-                            job.Description.Height);
+                            compute.Uniform.EndRow - compute.Uniform.FirstRow);
     }
-    if (status == Status::Ready)
+    // All bands read the same minimum count. Reduce the entire image once, including failed pixels.
+    if (status == Status::Ready && compute.Uniform.EndRow == job.Description.Height)
     {
         status = appendPass("Reference compute reduction", pipelines.ReducePipeline, 1, 1);
     }
@@ -332,7 +368,7 @@ Status AdvanceSetup(const ReferenceComputePipelines& pipelines, ReferenceJob& in
     {
         const usize pixels = usize(inoutJob.Description.Width) * inoutJob.Description.Height;
         const StaticArray<rhi::RasterBindingResource, LUDUS_REFERENCE_BINDING_COUNT> resources{{
-            {LUDUS_REFERENCE_PARAMETERS_BINDING, compute.Parameters, 0, sizeof(GpuPreviewUniform)},
+            {LUDUS_REFERENCE_PARAMETERS_BINDING, compute.Parameters, 0, sizeof(compute.Uniform)},
             {LUDUS_REFERENCE_SCENE_BINDING, compute.Scene, 0, compute.SceneBytes},
             {LUDUS_REFERENCE_ACCUMULATION_BINDING, compute.Accumulation, 0, pixels * REFERENCE_COMPUTE_PIXEL_BYTES},
             {LUDUS_REFERENCE_STATUS_BINDING, compute.Status, 0, REFERENCE_COMPUTE_STATUS_BYTES},
@@ -362,6 +398,16 @@ Status
 AdvanceDispatch(const ReferenceComputePipelines& pipelines, rhi::SurfaceHandle surface, ReferenceJob& inoutJob) noexcept
 {
     ReferenceComputeJob& compute = *inoutJob.Compute;
+    if (compute.Parameters == rhi::BufferHandle{})
+    {
+        const Status created = CreateBandParameters(inoutJob.Info, compute);
+        if (Accepted(created) == false)
+        {
+            return Fail(inoutJob, created);
+        }
+        inoutJob.Stage = ReferenceStage::Setup;
+        return Status::Pending;
+    }
     rhi::OrderedGraph graph;
     Status status = BuildDispatchGraph(pipelines, inoutJob, graph);
     rhi::SubmissionToken completion;
@@ -382,6 +428,7 @@ AdvanceDispatch(const ReferenceComputePipelines& pipelines, rhi::SurfaceHandle s
     {
         return Fail(inoutJob, status);
     }
+    ++inoutJob.Info.GpuTransportDispatches;
     compute.Dispatch = completion;
     inoutJob.Stage = ReferenceStage::WaitDispatch;
     return Status::Pending;
@@ -393,6 +440,13 @@ Status AdvanceWaitDispatch(ReferenceJob& inoutJob) noexcept
     if (completion != Status::Ready)
     {
         return completion == Status::Pending ? completion : Fail(inoutJob, completion);
+    }
+    if (compute.Uniform.EndRow < inoutJob.Description.Height)
+    {
+        RetireBand(compute);
+        ++compute.BandIndex;
+        inoutJob.Stage = ReferenceStage::Dispatch;
+        return Status::Pending;
     }
     const Status requested = rhi::RequestBufferReadback(compute.Device,
                                                         compute.Status,
@@ -426,6 +480,11 @@ Status AdvanceReadStatus(ReferenceJob& inoutJob) noexcept
         return Fail(inoutJob, status);
     }
     static_assert(STATUS_WORD_COUNT > FAILURE_REASON_WORD, "status words cover every decoded field");
+    if (compute.BandIndex != 0)
+    {
+        RetireBand(compute);
+        compute.BandIndex = 0;
+    }
     compute.Failure = ApplyReferenceComputeStatus(bytes, inoutJob.Info);
     if (compute.Failure == Status::Ready &&
         IsReadbackDue(inoutJob.Info.MinimumSamples, inoutJob.Description.TargetSamples) == false)
@@ -532,8 +591,7 @@ ReferenceComputeJob::~ReferenceComputeJob() noexcept
     {
         static_cast<void>(rhi::Release(Device, ticket));
     }
-    static_cast<void>(rhi::Destroy(Device, Bindings));
-    static_cast<void>(rhi::Destroy(Device, Parameters));
+    RetireBand(*this);
     static_cast<void>(rhi::Destroy(Device, Scene));
     static_cast<void>(rhi::Destroy(Device, Texels));
     static_cast<void>(rhi::Destroy(Device, Accumulation));
@@ -720,10 +778,10 @@ Status CreateReferenceComputeJob(const ReferenceComputeInputs& inputs, Reference
     const usize texelBytes = inputs.Texels.GetSize() * sizeof(math::Vector4);
     usize accumulationBytes = 0;
     usize gpuBytes = 0;
-    if (pixels > LUDUS_REFERENCE_INVALID_PIXEL ||
+    if (inputs.Parameters.GetSize() != sizeof(GpuPreviewUniform) || pixels > LUDUS_REFERENCE_INVALID_PIXEL ||
         TryMultiply(pixels, REFERENCE_COMPUTE_PIXEL_BYTES, accumulationBytes) == false ||
         TryAdd(sceneBytes, texelBytes, gpuBytes) == false || TryAdd(gpuBytes, accumulationBytes, gpuBytes) == false ||
-        TryAdd(gpuBytes, inputs.Parameters.GetSize() + REFERENCE_COMPUTE_STATUS_BYTES, gpuBytes) == false ||
+        TryAdd(gpuBytes, sizeof(ReferenceComputeParameters) + REFERENCE_COMPUTE_STATUS_BYTES, gpuBytes) == false ||
         inputs.Zeros.GetSize() < math::Max(accumulationBytes, REFERENCE_COMPUTE_STATUS_BYTES))
     {
         return Status::CapacityExceeded;
@@ -753,12 +811,13 @@ Status CreateReferenceComputeJob(const ReferenceComputeInputs& inputs, Reference
     {
         return status;
     }
+    const uint32 bands = ChooseBandCount(inoutJob.Description, inoutJob.Info.GpuBandCount);
     const uint64 resourceBudget = deviceInformation.Profile.Storage.ResourceBytes;
     const uint64 resourceRemaining = resourceBudget - math::Min(resourceBudget, usage.ResourceBytes);
     if (gpuBytes > resourceRemaining ||
         math::Max(math::Max(sceneBytes, texelBytes), accumulationBytes) > compute.MaxStorageRange ||
         (width + LUDUS_REFERENCE_GROUP_WIDTH - 1) / LUDUS_REFERENCE_GROUP_WIDTH > compute.MaxDispatch[0] ||
-        height > compute.MaxDispatch[1])
+        1 + (height - 1) / bands > compute.MaxDispatch[1])
     {
         return Status::CapacityExceeded;
     }
@@ -796,10 +855,9 @@ Status CreateReferenceComputeJob(const ReferenceComputeInputs& inputs, Reference
     }
     if (Accepted(status) == true)
     {
-        status = rhi::CreateBuffer(device,
-                                   {rhi::BufferRole::Uniform, inputs.Parameters.GetSize()},
-                                   {inputs.Parameters.GetDataOrNull(), inputs.Parameters.GetSize()},
-                                   job->Parameters);
+        inoutJob.Info.GpuBandCount = bands;
+        std::memcpy(job->Uniform.Scene.GetData(), inputs.Parameters.GetDataOrNull(), inputs.Parameters.GetSize());
+        status = CreateBandParameters(inoutJob.Info, *job);
     }
     if (Accepted(status) == true)
     {
@@ -856,7 +914,7 @@ Status ResumeReferenceCompute(ReferenceJob& inoutJob) noexcept
 {
     ReferenceComputeJob& compute = *inoutJob.Compute;
     const bool isIdle = inoutJob.Stage == ReferenceStage::Complete || inoutJob.Stage == ReferenceStage::Failed ||
-                        inoutJob.Stage == ReferenceStage::Dispatch;
+                        (inoutJob.Stage == ReferenceStage::Dispatch && compute.BandIndex == 0);
     inoutJob.Info.Complete = false;
     if (isIdle == false)
     {

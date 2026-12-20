@@ -3569,6 +3569,15 @@ Build/read failures and invalid/stale handles are explicit statuses.
 Ordered graphs import Ready scenes for compute-stage queries and require a declared
 read for each bound scene; see [R16a/R17a graph reads](../development/fullscreen-rendering.md#acceleration-structure-builds-and-graph-reads-r16ar17a).
 
+A ray can exclude one source triangle. Set `RayInput::ExcludedInstancePlusOne`
+to the instance index plus one and `ExcludedPrimitive` to its geometry-local
+index. Leave both zero for an ordinary ray. These fields use the two former
+reserved words. Rebuild the installed query kernel with the matching SDK.
+Submission validates the indices against the retained scene. The kernel asks
+for opaque candidates too, skips just that pair and keeps testing the interval.
+An opaque geometry prefix still bypasses the alpha test. A shadow ray can
+therefore find another blocker, including the same primitive on a second instance.
+
 ### Reference workflow and frozen profile
 
 After renderer initialization, call `EnableReferenceRendering` **before creating
@@ -3693,6 +3702,25 @@ world-space allowance differs from that article's RTX-specific object-space
 constants; it is not a proof of robustness for arbitrary unresolved thin geometry
 or every native intersector. The shifted-plane GPU regression and prepared-scene
 CPU/native acceptance retain the original radiance tolerances.
+
+Two additional rules cover the [Staircase2 replays](../examples/reference-scene.md#recorded-acceptance-and-remaining-gap).
+
+- A straight ray leaving a planar triangle cannot cross it again. Surface
+  shadow and continuation rays carry the originating triangle through the CPU,
+  native and compute queries. They still use the normal offset for neighbouring
+  faces. No minimum distance is added to hide a reported self-hit.
+- Overlapping triangles can have different shading even at exactly the same
+  point. For a plane with one constant world coordinate, the CPU and compute
+  intersections use the coordinate slab equation for distance. Interpolating
+  depth separately over each triangle can break an exact tie even in double
+  precision. The lowest accepted packed index wins. In native mode the hardware
+  closest hit selects the plane. During CPU shading a sorted index of those
+  planes lets the renderer check earlier triangles on that exact plane for
+  coverage, exclusion and opacity, then use the winning barycentrics. This
+  reserves one 32-bit index per triangle and may scan earlier faces on a large
+  plane. It builds no CPU BVH and never searches on misses or visibility rays.
+  Nearby planes stay distinct. This rule does not resolve arbitrary oblique
+  coplanar overlaps.
 
 Philox addresses are `(pixel, committed sample, dimension)` with versioned profile,
 sampler and seed. Successful tiles publish compensated raw emission/direct/indirect
@@ -3853,18 +3881,21 @@ variables after inlining every call, as Mesa does:
 Setup is the CPU oracle's: the same admitted geometry, materials, retained
 texture mip and binned-SAH BVH, packed once in the GPU preview's scene layout. Each
 `AdvanceReferenceCapture(capture, surface)` step polls setup or a readback, or
-submits one ordered graph with two compute passes in a frame of `surface`. The
-transport pass traces one sample for every pixel at the image's minimum committed
-count. It walks the BVH with float32 ports of the oracle's slab and watertight
+submits an ordered graph for one row band in a frame of `surface`. The transport
+pass adds the band's first row to the dispatch-local row before computing the
+global pixel index. Each pixel at the image's minimum committed count traces one
+sample. It walks the BVH with float32 ports of the oracle's slab and watertight
 triangle tests (`ray_bvh_traversal.slang`, shared with render-graph `ComputeBvh`
 ray passes). Each edge function is evaluated in a canonical vertex order, so
 multiply-add contraction cannot open cracks between triangles that share an edge. The
 pass applies the same masked opacity, light proposals, power MIS,
 visible-GGX/Lambert sampling and compensated roulette. It adds emission, direct
 and indirect transport to Kahan-compensated device sums. Every random value uses
-the oracle's Philox address, so both implementations trace matching paths. A
-single-group reduction totals per-pixel query and event counts into a 48-byte
-status record, the only per-sample readback. The committed sums, 48 of each
+the oracle's Philox address, so both implementations trace matching paths.
+Only the final band adds a single-group reduction over the full image. It totals
+per-pixel query and event counts into the same 48-byte status record. All bands
+therefore read the same minimum, and only that status readback advances
+`MinimumSamples`. Stopping between bands preserves the last published counts. The committed sums, 48 of each
 pixel's 96 accumulation bytes, are copied back in transfer-sized slices after
 power-of-two sample counts, every 16th sample, a failure and the target.
 `Ready` follows the final copy; until then `CopyReferencePixels` returns the
@@ -3881,14 +3912,16 @@ the uncommitted sample addresses; changing only the target continues the
 accumulation, and other changes rebuild the job transactionally. `Release`
 cancels future dispatches; the RHI retains accepted dispatches and readbacks
 through completion. The GPU budget charges the packed scene and texels, the
-224-byte parameters, 96 accumulation bytes per pixel and the status record. The
+256-byte parameters, 96 accumulation bytes per pixel and the status record. The
 RHI resource budget, storage range and dispatch limits can reject a capture
 sooner. Transfer rings, pipelines and driver padding are excluded. The trace kernel
 also binds the renderer's 3,407,872-byte LTC table at slot 5, uploaded once when
 rendering is enabled and charged to the GPU budget then. It reads the table only
 for `ResampledProjectedSolidAngle`, which a parameter flag selects at run time.
-Kernels cooked before the table binding fail `EnableReferenceRendering` with
-`InvalidDescription`.
+A single uniform and binding set are live per job. The renderer retires them
+after the band's submission completes, or reuses them for a one-band image.
+Recompile older kernels with the matching SDK. Reflection rejects the old
+parameter size at `EnableReferenceRendering` with `InvalidDescription`.
 
 Normalized vertex colors and decoded sRGB texels stay in [0,1] in both paths.
 The FoundationMath CPU/shader sRGB conversion preserves exact black and white
@@ -3907,15 +3940,60 @@ the third corner's weight by one minus the second's. The oracle's float64
 quotients, cast to float32, already satisfy that bound.
 Normalization and the environment CDF also use float32. These can change an
 individual path at grazing or near-edge hits; they do not change the declared
-integral. One dispatch covers the whole image; there is no tiling yet. Scaling
-the Staircase2 device time below (about 16 ms per sample at 512×225) linearly
-with pixel count puts one sample of the Editor's largest capture, 2048 pixels on
-the long side, at about 0.35 s for a 16:9 view and 0.6 s for a square one on that
-GPU. Both exceed the 0.25 s band that
-[render-graph captures](render-graph-frame-capture.md#decision) keep under the
-device watchdog. A slower adapter or a denser scene could reach the timeout.
-[#3256](https://github.com/The-Ludus-Project/Ludus/issues/3256) measures these
-dispatches and bands them by rows if they miss that target.
+integral.
+
+**Row budget.** The automatic schedule shares the 250 ms target of
+[render-graph captures](render-graph-frame-capture.md#decision).
+On Apple M5 Metal the original full-image dispatches at depth eight measured
+as follows for [#3256](https://github.com/The-Ludus-Project/Ludus/issues/3256).
+Each row covers three runs of four samples, with all 12 transport passes timed.
+
+| Scene | Image | Median (ms) | Maximum (ms) |
+| --- | --- | ---: | ---: |
+| Staircase2 | 2048×1152 | 1,036.513 | 1,114.401 |
+| Staircase2 | 2048×2048 | 1,927.349 | 2,169.602 |
+| Cornell shuffled | 2048×1152 | 254.422 | 303.497 |
+| Cornell shuffled | 2048×2048 | 896.639 | 1,063.019 |
+
+The slowest image averaged 517 ns per pixel. Allow 1,100 ns per pixel for
+variation across rows, multiplied by `max(8, MaxDepth) / 8` for deeper paths.
+Divide 250,000,000 ns by the estimated cost of a row and round down, keeping at
+least one row. Split the image into the fewest bands that fit, distributing
+rows evenly. At width 2048 and depth eight this permits 110 rows, so the two
+images take 11 and 19 bands per sample. A more expensive scene, slower adapter
+or single heavy row can still exceed the target. The estimate does not depend
+on timestamp support.
+
+`ReferenceRenderingOptions::GpuBandCount` defaults to zero for this schedule.
+Positive values request a fixed count capped at the height. The capture reports
+the actual count in `GpuBandCount` and cumulative accepted submissions in
+`GpuTransportDispatches`, including a partially submitted sample. For a control
+on a device that can safely run the full image, set
+`LUDUS_REFERENCE_BENCHMARK_BANDS=1` in the benchmark. Remove it for automatic
+bands. Use `out/bench/staircase2` or `cornell:shuffled` followed by
+`2048 1152 4 8 gpu 3` or `2048 2048 4 8 gpu 3`.
+
+**One band versus automatic bands.** On 2026-12-19 the same benchmark with the
+new kernels ran on an eight-core Apple M5 GPU, Metal on macOS 26.6 (25G72),
+Clang 23.1.3 Development. Each arrow compares the one-band control with the
+automatic schedule. Device times pool every transport dispatch across three
+four-sample captures. Wall and host times are medians per capture. Host time sums
+the durations of `AdvanceReferenceCapture` calls that submitted a band, excluding
+separate setup and polling calls. Wall time includes those calls and readbacks.
+
+| Scene | Image | Dispatches per capture | Median device ms | Maximum device ms | Wall s | Host submission ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Staircase2 | 2048×1152 | 4 → 44 | 1,006.345 → 86.477 | 1,129.227 → 134.006 | 9.577 → 10.403 | 20.0 → 366.2 |
+| Staircase2 | 2048×2048 | 4 → 76 | 1,770.966 → 85.219 | 1,943.634 → 150.242 | 13.500 → 16.773 | 27.4 → 386.7 |
+| Cornell shuffled | 2048×1152 | 4 → 44 | 238.177 → 23.428 | 268.003 → 46.099 | 3.996 → 5.591 | 20.6 → 238.8 |
+| Cornell shuffled | 2048×2048 | 4 → 76 | 843.663 → 44.624 | 955.308 → 91.211 | 10.618 → 11.232 | 13.0 → 361.3 |
+
+All 720 automatic dispatches stayed below 250 ms. The additional submissions
+cost wall time on this busy host. Other builds were active during both series,
+so the wall-time difference includes host scheduling noise. Each saved linear
+RGB32F image matched the one-band control byte for byte, and every run matched
+the original kernel's radiance checksum. See the
+[GPU coverage ledger](../development/gpu-coverage-ledger.md) for backend gaps.
 
 The CPU oracle and the GPU kernel share one BVH. It is built with a 16-bin
 surface area heuristic over triangle centroids (Wald, "On fast Construction of

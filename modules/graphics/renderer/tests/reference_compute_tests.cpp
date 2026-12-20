@@ -187,12 +187,14 @@ S Prepare(rhi::DeviceHandle device,
           bool shouldIncludeDegenerateTriangles = false,
           TraceKernels kernels = TraceKernels::Geometric,
           const ReferenceKernels& program = GetReferenceKernels(KernelSource::Lusl, ReferenceDiagnostic::None),
-          uint32 cpuTilePixels = CPU_TILE_PIXELS)
+          uint32 cpuTilePixels = CPU_TILE_PIXELS,
+          uint32 gpuBandCount = 0)
 {
     rr::Renderer& renderer = outSession.Renderer;
     REQUIRE(renderer.Initialize(device, shaders::renderer_flat::Vertex(), shaders::renderer_flat::Fragment()) ==
             S::Ready);
     rr::ReferenceRenderingOptions options{traversal, CPU_BUDGET, 0, cpuTilePixels, GPU_BUDGET};
+    options.GpuBandCount = gpuBandCount;
     S enabled = S::Ready;
     if (traversal != rr::ReferenceTraversal::GpuCompute)
     {
@@ -2697,6 +2699,98 @@ void CheckResampledLightSampling(ResampledLightScene scene, uint32 maximumDepth)
     }
 }
 } // namespace
+
+TEST_CASE("RT1 GPU row bands preserve raw AOV bits and publish only whole samples",
+          "[renderer][gpu][reference-compute][reference-bands]")
+{
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    rhi::DeviceHandle device;
+    rhi::SurfaceHandle surface;
+    if (StartComputeDevice(device, surface) == false)
+    {
+        SKIP("[capability-unavailable:compute-storage] No compute adapter");
+    }
+    constexpr uint32 WIDTH = 37;
+    constexpr uint32 HEIGHT = 11;
+    constexpr uint32 PARTIAL_BANDS = 3;
+    constexpr uint32 SAMPLES = 5;
+    constexpr usize PIXELS = WIDTH * HEIGHT;
+    rr::ReferenceCaptureDescription capture = MakePerspectiveCapture({.1F, -.2F, -2.5F}, WIDTH, HEIGHT);
+    capture.TargetSamples = SAMPLES;
+    capture.MaxDepth = L6_MULTIPLE_BOUNCE_DEPTH;
+    capture.Environment = {.3F, .4F, .5F};
+    capture.Seed = 1977;
+    Array<rr::ReferencePixel> control;
+    rr::ReferenceCaptureInfo controlInfo;
+    for (const uint32 bands : {1U, PARTIAL_BANDS, HEIGHT})
+    {
+        CAPTURE(bands);
+        Session session;
+        const S enabled = Prepare(device,
+                                  rr::ReferenceTraversal::GpuCompute,
+                                  session,
+                                  false,
+                                  TraceKernels::Geometric,
+                                  GetReferenceKernels(KernelSource::Lusl, ReferenceDiagnostic::None),
+                                  CPU_TILE_PIXELS,
+                                  bands);
+        if (enabled == S::Unsupported)
+        {
+            SKIP("[capability-unavailable:compute-storage] Compute storage is unavailable");
+        }
+        REQUIRE(enabled == S::Ready);
+        Array<rr::ReferencePixel> pixels;
+        rr::ReferenceCaptureInfo info;
+        Capture(session, capture, surface, pixels, info);
+        CHECK(info.GpuBandCount == bands);
+        CHECK(info.GpuTransportDispatches == SAMPLES * bands);
+        CHECK(info.MinimumSamples == SAMPLES);
+        CHECK(info.MaximumSamples == SAMPLES);
+        CHECK(info.CommittedSamples == PIXELS * SAMPLES);
+        CHECK(info.InvalidContributions == 0);
+        if (bands == 1)
+        {
+            control = Move(pixels);
+            controlInfo = info;
+            continue;
+        }
+        CHECK(CountDifferingPixels(control, pixels) == 0);
+        CHECK(info.ClosestQueries == controlInfo.ClosestQueries);
+        CHECK(info.VisibilityQueries == controlInfo.VisibilityQueries);
+        CHECK(info.RouletteTerminations == controlInfo.RouletteTerminations);
+        CHECK(info.NullBsdfSamples == controlInfo.NullBsdfSamples);
+
+        // Submit just the first band of sample two. Stop must leave the first readback intact.
+        rr::Renderer& renderer = session.Renderer;
+        rr::ReferenceCapture handle;
+        const S begun = renderer.BeginReferenceCapture(session.Snapshot, capture, handle);
+        REQUIRE((begun == S::Ready || begun == S::Pending));
+        const uint64 start = time::NowTicks();
+        do
+        {
+            REQUIRE(renderer.AdvanceReferenceCapture(handle, surface) == S::Pending);
+            REQUIRE(renderer.GetReferenceCaptureInfo(handle, info) == S::Ready);
+            threading::SleepFor(COMPLETION_POLL_INTERVAL);
+        } while (info.GpuTransportDispatches <= bands && time::NowTicks() - start < COLD_CAPTURE_TIMEOUT_NANOSECONDS);
+        REQUIRE(info.GpuTransportDispatches == bands + 1);
+        CHECK(info.MinimumSamples == 1);
+        CHECK(info.MaximumSamples == 1);
+        CHECK(info.CommittedSamples == PIXELS);
+        REQUIRE(renderer.CopyReferencePixels(handle, pixels.GetData(), pixels.GetSize()) == S::Ready);
+        for (const rr::ReferencePixel& pixel : pixels)
+        {
+            CHECK(pixel.Samples == 1);
+        }
+        REQUIRE(renderer.Release(handle) == S::Ready);
+    }
+}
 
 // A progressive estimate must not depend on how its work is split. Thanks to Aras Pranckevičius, whose small path
 // tracer shows both ways to break that: one random state shared by worker threads, replaced for its cache contention
@@ -8943,13 +9037,20 @@ struct MediumDevice final
     bool HasGpu = false;
 };
 /// Start one device with a CPU-oracle session and, where compute storage exists, a GPU-compute session with `kernels`.
-bool StartMediumDevice(MediumDevice& outDevice, TraceKernels kernels = TraceKernels::Geometric)
+bool StartMediumDevice(MediumDevice& outDevice, TraceKernels kernels = TraceKernels::Geometric, uint32 bands = 0)
 {
     if (StartComputeDevice(outDevice.Device, outDevice.Surface) == false)
     {
         return false;
     }
-    const S enabled = Prepare(outDevice.Device, rr::ReferenceTraversal::GpuCompute, outDevice.Gpu, false, kernels);
+    const S enabled = Prepare(outDevice.Device,
+                              rr::ReferenceTraversal::GpuCompute,
+                              outDevice.Gpu,
+                              false,
+                              kernels,
+                              GetReferenceKernels(KernelSource::Lusl, ReferenceDiagnostic::None),
+                              CPU_TILE_PIXELS,
+                              bands);
     REQUIRE((enabled == S::Ready || enabled == S::Unsupported));
     outDevice.HasGpu = enabled == S::Ready;
     if (outDevice.HasGpu == false)
@@ -9268,9 +9369,10 @@ TEST_CASE("Reference captures admit only closed bounded media on the supported t
         }
     } guard;
     MediumDevice devices;
-    if (StartMediumDevice(devices) == false)
+    constexpr uint32 BANDS = 3;
+    if (StartMediumDevice(devices, TraceKernels::Geometric, BANDS) == false)
     {
-        SKIP("No Metal adapter");
+        SKIP("[capability-unavailable:compute-storage] No Metal adapter");
     }
     const QuadItem emitter = MakeMediumEmitter();
     BuildMediumScene(devices, &emitter, 1);
@@ -9407,6 +9509,45 @@ TEST_CASE("Reference captures admit only closed bounded media on the supported t
         CHECK(info.Failure == rr::ReferenceFailure::InvalidMediumCrossing);
         CHECK(info.CommittedSamples == 0);
         REQUIRE(traversal->Renderer.Release(handle) == S::Ready);
+    }
+
+    // Only the bottom-right camera origin lies inside both boxes. Earlier rows must still commit.
+    Array<math::Vector3> partial;
+    AppendMediumBox({.8F, -2, -4}, {2, -.8F, 0}, partial);
+    AppendMediumBox({.9F, -1, -3.5F}, {1, -.9F, -.5F}, partial);
+    const rr::ReferenceMediumDescription lastPixelOverlap = MakeMedium(partial, {1, 1, 1});
+    capture.MediumOrNull = &lastPixelOverlap;
+    if (devices.HasGpu == true)
+    {
+        rr::Renderer& renderer = devices.Gpu.Renderer;
+        const S started = renderer.BeginReferenceCapture(devices.Gpu.Snapshot, capture, handle);
+        REQUIRE((started == S::Ready || started == S::Pending));
+        const uint32 lastPixel = capture.Width * capture.Height - 1;
+        Array<rr::ReferencePixel> pixels;
+        REQUIRE(pixels.TryResize(lastPixel + 1) == true);
+        for (uint32 attempt = 0; attempt < 2; ++attempt)
+        {
+            if (attempt != 0)
+            {
+                REQUIRE(renderer.UpdateReferenceCapture(handle, devices.Gpu.Snapshot, capture) == S::Pending);
+            }
+            REQUIRE(Run(renderer, handle, devices.Surface) == S::Failed);
+            REQUIRE(renderer.GetReferenceCaptureInfo(handle, info) == S::Ready);
+            CHECK(info.Failure == rr::ReferenceFailure::InvalidMediumCrossing);
+            CHECK(info.GpuTransportDispatches == (attempt + 1) * BANDS);
+            CHECK(info.FailurePixel == lastPixel);
+            CHECK(info.FailureSample == 0);
+            CHECK(info.FailureDepth == 0);
+            CHECK(info.MinimumSamples == 0);
+            CHECK(info.MaximumSamples == 1);
+            CHECK(info.CommittedSamples == lastPixel);
+            REQUIRE(renderer.CopyReferencePixels(handle, pixels.GetData(), pixels.GetSize()) == S::Ready);
+            for (uint32 pixel = 0; pixel <= lastPixel; ++pixel)
+            {
+                CHECK(pixels[pixel].Samples == (pixel == lastPixel ? 0U : 1U));
+            }
+        }
+        REQUIRE(renderer.Release(handle) == S::Ready);
     }
 }
 

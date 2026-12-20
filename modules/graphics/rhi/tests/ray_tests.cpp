@@ -206,6 +206,39 @@ TEST_CASE("Native RT0 filters opacity, traces offscreen instances and retains de
     CHECK(rhi::SubmitRayQueries(device, program, scene, rays, 7, batch) == rhi::RasterStatus::InvalidDescription);
     CHECK(rhi::GetStatus(device, batch) == rhi::RasterStatus::InvalidHandle);
     rays[0] = saved;
+    // Model a reported self-intersection with a known positive t. Skipping the source on
+    // the front instance must still find the same primitive on the back instance.
+    constexpr usize FILTER_COUNT = 4;
+    StaticArray<rhi::RayInput, FILTER_COUNT> filtered{};
+    for (rhi::RayInput& ray : filtered)
+    {
+        ray = rays[1];
+        ray.ExcludedInstancePlusOne = 1;
+    }
+    filtered[1].VisibilityOnly = 1;
+    filtered[2].VisibilityOnly = 1;
+    filtered[2].MaxDistance = .75F;
+    // The transparent texel on the front instance leaves only the excluded opaque instance.
+    filtered[3] = rays[0];
+    filtered[3].ExcludedInstancePlusOne = 2;
+    rhi::RayInput invalid = filtered[0];
+    invalid.ExcludedInstancePlusOne = 4;
+    CHECK(rhi::SubmitRayQueries(device, program, scene, &invalid, 1, batch) == rhi::RasterStatus::InvalidDescription);
+    invalid = filtered[0];
+    invalid.ExcludedPrimitive = 1;
+    CHECK(rhi::SubmitRayQueries(device, program, scene, &invalid, 1, batch) == rhi::RasterStatus::InvalidDescription);
+    REQUIRE(rhi::SubmitRayQueries(device, program, scene, filtered.GetData(), FILTER_COUNT, batch) ==
+            rhi::RasterStatus::Pending);
+    REQUIRE(Poll(device, batch) == rhi::RasterStatus::Ready);
+    StaticArray<rhi::RayResult, FILTER_COUNT> answers{};
+    REQUIRE(rhi::ReadRayResults(device, batch, answers.GetData(), FILTER_COUNT) == rhi::RasterStatus::Ready);
+    CHECK(answers[0].Hit == 1);
+    CHECK(answers[0].Instance == 1);
+    CHECK(answers[0].Distance == 1);
+    CHECK(answers[1].Hit == 1);
+    CHECK(answers[2].Hit == 0);
+    CHECK(answers[3].Hit == 0);
+    REQUIRE(rhi::Destroy(device, batch) == rhi::RasterStatus::Ready);
     REQUIRE(rhi::SubmitRayQueries(device, program, scene, rays, 7, batch) == rhi::RasterStatus::Pending);
     const auto detachedScene = scene;
     const auto detachedProgram = program;
@@ -402,11 +435,16 @@ TEST_CASE("Opaque geometry prefixes preserve full primitive identities and maske
         rhi::RaySceneHandle scene;
         REQUIRE(rhi::CreateRayScene(device, {&instance, 1, BYTE_BUDGET}, scene) == rhi::RasterStatus::Pending);
         REQUIRE(Poll(device, scene) == rhi::RasterStatus::Ready);
-        constexpr usize RAY_COUNT = 2;
+        constexpr usize RAY_COUNT = 4;
         StaticArray<rhi::RayInput, RAY_COUNT> rays{};
         rays[0].Origin[2] = 1;
         rays[1] = rays[0];
         rays[1].VisibilityOnly = 1;
+        rays[2] = rays[0];
+        rays[2].ExcludedInstancePlusOne = 1;
+        rays[2].ExcludedPrimitive = 1;
+        rays[3] = rays[2];
+        rays[3].ExcludedPrimitive = 0;
         rhi::RayQueryBatch batch;
         REQUIRE(rhi::SubmitRayQueries(device, program, scene, rays.GetData(), rays.GetSize(), batch) ==
                 rhi::RasterStatus::Pending);
@@ -419,6 +457,14 @@ TEST_CASE("Opaque geometry prefixes preserve full primitive identities and maske
         CHECK(results[0].Reserved == 0);
         CHECK(results[0].Distance == (expectedPrimitive == 0 ? 1.0F : .5F));
         CHECK(results[1].Hit == 1);
+        CHECK(results[2].Hit == 1);
+        CHECK(results[2].Primitive == 0);
+        CHECK(results[2].Distance == 1);
+        CHECK(results[3].Hit == (configuration == 0 ? 0U : 1U));
+        if (configuration != 0)
+        {
+            CHECK(results[3].Primitive == 1);
+        }
         REQUIRE(rhi::Destroy(device, batch) == rhi::RasterStatus::Ready);
         REQUIRE(rhi::Destroy(device, scene) == rhi::RasterStatus::Ready);
     }

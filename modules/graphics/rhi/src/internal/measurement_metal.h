@@ -84,7 +84,8 @@ RasterStatus TimingArm() noexcept
 void TimingBegin() noexcept {}
 void TimingEnd() noexcept
 {
-    if (GetMeasurementMetal().Timing.State == GpuTimingState::Armed && GetMetal().HasNativeComputeSplit == true)
+    if (GetMeasurementMetal().Timing.State == GpuTimingState::Armed &&
+        (GetMetal().HasNativeComputeSplit == true || GetMetal().HasQueueDomainSplit == true))
     {
         GetMeasurementMetal().Timing.State = GpuTimingState::Disjoint;
         return;

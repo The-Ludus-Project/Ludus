@@ -51,6 +51,9 @@
     },
     "detached-gpu-replay": {
       "gate": "The native viewer reopens a verified bundle outside the producer tree and reproduces a checked output on the named capture route"
+    },
+    "async-compute-queue": {
+      "gate": "DeviceFeatures::HasAsyncComputeQueue is enabled and an asynchronous ordered graph matches its serial control"
     }
   },
   "tests": [

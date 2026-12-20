@@ -833,7 +833,10 @@ retain separate logical ownership even when immutable byte files can be shared.
 
 Artifact keys include source input digests, importer and publisher code digests,
 canonical settings, schema/target profile, output digest and exact required child
-artifact keys. Required dependency UUIDs and their artifact keys are recorded
+artifact keys. The canonical settings record each import's options
+(`settings.import_options`, such as its chosen lighting environment), so a reimport
+can start from them and reproduce the keys; see
+[reimport with stored options](../development/best-effort-scene-import.md#reimport-with-stored-options). Required dependency UUIDs and their artifact keys are recorded
 before loading. The scene catalog is limited to 64 MiB/4096 records (see
 [limit ownership](content-resources.md#limit-ownership)); an admitted scene
 closure has at most 64 records, depth eight, and 64 MiB of payloads. Missing,

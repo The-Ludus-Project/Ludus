@@ -1,4 +1,4 @@
-// RT1 GPU reference kernels: TraceMain draws one sample for every pixel at the image's minimum committed count and
+// RT1 GPU reference kernels: TraceMain samples one band at the image's minimum committed count and
 // ReduceMain folds the per-pixel status. The renderer_reference and renderer_reference_reduce recipes compile this
 // file (LUSL L5d wave 2); the transport is in renderer_reference_transport.luslh.
 #define LUDUS_REFERENCE_REPEATED_CLOSEST_TRAVERSALS 0

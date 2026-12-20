@@ -125,7 +125,9 @@ struct ReferenceSceneData final
 {
     math::Aabb3 Bounds;
     Array<ReferenceTriangle> Triangles;
-    Array<uint32> Order, Emitters;
+    /// BVH primitive order, or the exact plane index for native queries (no CPU hierarchy).
+    Array<uint32> Order;
+    Array<uint32> Emitters;
     /// Inclusive cumulative integer selection weights, one per ascending `Emitters` entry.
     /// BuildReferenceEmitterSelection derives them from emitted luminance times area.
     Array<uint32> EmitterCdf;
@@ -262,7 +264,7 @@ enum class ReferenceStage : uint8
     Commit,
     Complete,
     Failed,
-    // GpuCompute: submit one sample per pixel, read its reduced status, then
+    // GpuCompute: submit the bands of one sample, read its reduced status, then
     // periodically read the committed sums back for copy/export.
     Dispatch,
     WaitDispatch,
@@ -307,6 +309,18 @@ struct ReferenceComputePipelines final
     uint32 Phase = 0;
     rhi::RasterStatus Setup = rhi::RasterStatus::Pending;
 };
+/// Preserve the packed preview fields, including the reference-specific uses of Tile.
+/// A trailing uint4 distinguishes band-aware kernels in binding reflection.
+struct ReferenceComputeParameters final
+{
+    StaticArray<uint8, LUDUS_GPU_PREVIEW_PARAMETERS_BYTES> Scene{};
+    uint32 FirstRow = 0;
+    uint32 EndRow = 0;
+    uint32 ReservedX = 0;
+    uint32 ReservedY = 0;
+};
+static_assert(sizeof(ReferenceComputeParameters) == LUDUS_GPU_PREVIEW_PARAMETERS_BYTES + sizeof(math::Vector4));
+
 /// One GPU-compute capture's device buffers and dispatch/readback progress.
 /// Destruction releases tickets and destroys handles; the RHI retains accepted
 /// GPU uses through their completion.
@@ -320,6 +334,8 @@ struct ReferenceComputeJob final
     rhi::BufferHandle Status{};
     rhi::BindingSetHandle Bindings{};
     bool IsBindingsCreated = false;
+    ReferenceComputeParameters Uniform;
+    uint32 BandIndex = 0;
     usize SceneBytes = 0;
     usize TexelBytes = 0;
     usize GpuBytes = 0;
@@ -653,6 +669,12 @@ struct ReferenceEmissiveTriangleSelection final
                                                                     uint32 triangle) noexcept;
 [[nodiscard]] rhi::RasterStatus
 TraceReferenceOracle(const ReferenceSceneData&, const rhi::RayInput&, rhi::RayResult&) noexcept;
+/// Group axis-aligned triangles by world plane, then by packed identity, for native closest hits.
+[[nodiscard]] rhi::RasterStatus BuildReferencePlaneIndex(ReferenceSceneData& inoutScene) noexcept;
+/// Resolve ambiguity on the validated hardware hit's exact plane only.
+void ResolveReferenceNativeTie(const ReferenceSceneData& scene,
+                               const rhi::RayInput& ray,
+                               rhi::RayResult& inoutHit) noexcept;
 [[nodiscard]] math::Vector4 SampleReferenceTexture(const ReferenceInstance&, math::Vector2) noexcept;
 [[nodiscard]] math::Vector3 SampleReferenceEmission(const ReferenceInstance&, math::Vector2) noexcept;
 /// Interpolates admitted [0,1] vertex multipliers, bounding finite rounding/extrapolation error.
@@ -732,5 +754,5 @@ struct ReferenceComputeInputs final
 [[nodiscard]] rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
                                                        ReferenceCaptureInfo& inoutInfo,
                                                        ReferencePath& inoutPath,
-                                                       const rhi::RayResult& hit) noexcept;
+                                                       const rhi::RayResult& result) noexcept;
 } // namespace ludus::graphics::renderer::internal

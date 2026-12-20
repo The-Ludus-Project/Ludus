@@ -1855,6 +1855,226 @@ TEST_CASE("Explicit environment selection survives World assembly and guards app
     std::filesystem::remove_all(work, ignored);
 }
 
+namespace
+{
+/// Characters of a lowercase hexadecimal SHA-256, as Editor responses spell digests.
+constexpr usize HEX_DIGEST_TEXT_BYTES = 64;
+
+/// Resource ID to artifact key of every record in a project's published catalog.
+std::map<std::string, std::string> ReadArtifactKeys(const std::string& root)
+{
+    Array<uint8> catalog;
+    AssetError error;
+    REQUIRE(ReadCatalog(root, catalog, error) == true);
+    detail::JsonTree tree;
+    detail::JsonIndex node = detail::NO_JSON_NODE;
+    content::MessageText message;
+    REQUIRE(detail::ParsePythonJson(ToSpan(catalog), tree, node, message) == true);
+    const detail::JsonIndex resources = tree.GetMember(node, "resources");
+    std::map<std::string, std::string> keys;
+    for (usize i = 0; i < tree.GetCount(resources); ++i)
+    {
+        keys.emplace(std::string(tree.GetKey(resources, i)),
+                     std::string(tree.GetText(tree.GetMember(tree.GetValue(resources, i), "key"))));
+    }
+    return keys;
+}
+
+/// Turn a project into one made before import options were recorded: drop `settings.import_options`
+/// from every build record and recompute the exact keys that depend on it, so the catalog still validates.
+void StripRecordedImportOptions(const std::filesystem::path& project)
+{
+    const std::filesystem::path path = project / "assets/catalog.json";
+    const std::string text = ReadWhole(path);
+    detail::JsonTree source;
+    detail::JsonIndex sourceRoot = detail::NO_JSON_NODE;
+    content::MessageText message;
+    REQUIRE(detail::ParsePythonJson(ToSpan(text), source, sourceRoot, message) == true);
+    detail::JsonTree tree;
+    const detail::JsonIndex catalog = tree.CopyFrom(source, sourceRoot);
+    const detail::JsonIndex resources = tree.GetMember(catalog, "resources");
+    const usize count = tree.GetCount(resources);
+    for (usize i = 0; i < count; ++i)
+    {
+        const detail::JsonIndex build = tree.GetMember(tree.GetValue(resources, i), "build");
+        const detail::JsonIndex settings = tree.GetMember(build, "settings");
+        // The tree has no member removal, so rebuild the settings without the recorded options.
+        const detail::JsonIndex legacy = tree.AddObject();
+        for (usize j = 0; j < tree.GetCount(settings); ++j)
+        {
+            // Adding nodes can move the tree's text storage, so copy each key before the next addition.
+            const std::string key(tree.GetKey(settings, j));
+            if (key != "import_options")
+            {
+                const detail::JsonIndex value = tree.CopyFrom(tree, tree.GetValue(settings, j));
+                tree.SetMember(legacy, key, value);
+            }
+        }
+        tree.SetMember(build, "settings", legacy);
+    }
+    // Each pass settles one more dependency level; MAX_DEPENDENCY_DEPTH bounds the chain.
+    constexpr usize KEY_PASSES = 10;
+    for (usize pass = 0; pass < KEY_PASSES; ++pass)
+    {
+        for (usize i = 0; i < count; ++i)
+        {
+            const detail::JsonIndex record = tree.GetValue(resources, i);
+            const detail::JsonIndex dependencies = tree.GetMember(record, "dependencies");
+            const detail::JsonIndex dependencyKeys = tree.AddObject();
+            for (usize j = 0; j < tree.GetCount(dependencies); ++j)
+            {
+                const std::string child(tree.GetText(tree.GetItem(dependencies, j)));
+                const detail::JsonIndex key =
+                    tree.CopyFrom(tree, tree.GetMember(tree.GetMember(resources, child), "key"));
+                tree.SetMember(dependencyKeys, child, key);
+            }
+            tree.SetMember(record, "dependency_keys", dependencyKeys);
+            detail::JsonTree keyTree;
+            const detail::JsonIndex keyRoot = keyTree.AddObject();
+            keyTree.SetMember(keyRoot, "schema", keyTree.AddInteger(1));
+            keyTree.SetMember(keyRoot, "kind", keyTree.CopyFrom(tree, tree.GetMember(record, "kind")));
+            keyTree.SetMember(keyRoot, "content", keyTree.CopyFrom(tree, tree.GetMember(record, "sha256")));
+            keyTree.SetMember(keyRoot, "dependencies", keyTree.CopyFrom(tree, dependencies));
+            keyTree.SetMember(keyRoot, "dependency_keys", keyTree.CopyFrom(tree, dependencyKeys));
+            keyTree.SetMember(keyRoot, "build", keyTree.CopyFrom(tree, tree.GetMember(record, "build")));
+            Array<uint8> keyBytes;
+            REQUIRE(detail::WriteCanonicalJson(keyTree, keyRoot, keyBytes) == true);
+            tree.SetMember(record, "key", tree.AddString(HexOf(ToText(keyBytes))));
+        }
+    }
+    Array<uint8> bytes;
+    REQUIRE(tree.IsOk() == true);
+    REQUIRE(detail::WriteCanonicalJson(tree, catalog, bytes) == true);
+    std::ofstream(path, std::ios::binary | std::ios::trunc) << ToText(bytes);
+}
+
+/// Write a one-texel PFM lighting image with the given linear RGB.
+void WriteEnvironmentImage(const std::filesystem::path& path, const StaticArray<float32, 3>& rgb)
+{
+    std::ofstream stream(path, std::ios::binary);
+    stream << "PF\n1 1\n-1\n";
+    stream.write(reinterpret_cast<const char*>(rgb.GetData()), rgb.GetSize() * sizeof(rgb[0]));
+}
+} // namespace
+
+TEST_CASE("Reimport starts from the stored import options and reproduces the artifact keys",
+          "[scene_assets][environment][reimport]")
+{
+    const std::filesystem::path work = MakeWorkDirectory();
+    const std::filesystem::path project = work / "project";
+    const std::filesystem::path source = work / "source";
+    std::filesystem::create_directories(project);
+    std::filesystem::copy(std::filesystem::path(LUDUS_SCENE_IMPORT_FIXTURES_DIR) / "gltf/instanced",
+                          source,
+                          std::filesystem::copy_options::recursive);
+    WriteEnvironmentImage(source / "sky.pfm", {{4, 2, 1}});
+    WriteEnvironmentImage(source / "dusk.pfm", {{1, 2, 4}});
+    const std::string root = project.string();
+    const std::string sourceText = source.string();
+    SequentialUuids counter;
+    UuidSource uuids{&SequentialUuids::Generate, &counter};
+    AssetOptions options;
+    options.UuidsOrNull = &uuids;
+    options.SourceEntry = "scene.gltf";
+    AssetError error;
+    Array<uint8> created;
+    REQUIRE(CreateLevel("Reimport", options, created, error) == true);
+
+    // Nothing imported yet: a reimport has nothing to start from.
+    StoredImportOptions stored;
+    REQUIRE(ReadStoredImportOptions(root, sourceText, options, stored, error) == true);
+    CHECK(stored.State == StoredImportOptionsState::NotImported);
+
+    options.EnvironmentFile = "sky.pfm";
+    Array<uint8> first;
+    const bool isImported = ImportScene(root, sourceText, ToSpan(created), options, first, error);
+    INFO(Describe(error));
+    REQUIRE(isImported == true);
+    const std::map<std::string, std::string> firstKeys = ReadArtifactKeys(root);
+
+    // A reimport that passes no options of its own reads the recorded environment back.
+    AssetOptions reimport;
+    reimport.UuidsOrNull = &uuids;
+    reimport.SourceEntry = "scene.gltf";
+    REQUIRE(ReadStoredImportOptions(root, sourceText, reimport, stored, error) == true);
+    CHECK(stored.State == StoredImportOptionsState::Recorded);
+    CHECK(stored.EnvironmentFile.GetView() == "sky.pfm");
+    CHECK(stored.IsEnvironmentFound == true);
+    CHECK(stored.ImportId.GetView().starts_with("scene/") == true);
+    reimport.EnvironmentFile = stored.EnvironmentFile.GetView();
+    Array<uint8> second;
+    REQUIRE(ImportScene(root, sourceText, ToSpan(first), reimport, second, error) == true);
+    CHECK(ReadArtifactKeys(root) == firstKeys);
+    Array<uint8> bundle;
+    REQUIRE(AssembleLevel(root, ToSpan(second), {}, bundle, error) == true);
+    ludus::resources::SceneDefinition decoded;
+    REQUIRE(ludus::resources::SceneDefinition::Decode(bundle.GetData(), bundle.GetSize(), decoded) ==
+            ludus::resources::Status::Ok);
+    REQUIRE(decoded.Environment.Pixels.GetSize() == 1);
+    CHECK(decoded.Environment.Pixels[0] * decoded.Environment.Rgb.X == math::Vector3{4, 2, 1});
+
+    // The stored options also reach the World through every Editor response.
+    EditorSceneRequest request;
+    request.Root = root;
+    request.Source = sourceText;
+    request.Level = ToSpan(second);
+    request.Operation = EditorSceneOperation::Assemble;
+    EditorSceneResult assembled;
+    REQUIRE(OperateEditorScene(request, {}, assembled, error) == true);
+    const std::string sources = GetResponseMember(assembled.Response, "import_sources");
+    CHECK(sources.find(R"("import_options":{"environment_file":"sky.pfm"})") != std::string::npos);
+    CHECK(sources.find(R"("importer":"gltf-best-effort-v1")") != std::string::npos);
+
+    // Changing an option previews it, then commits it as the new stored choice.
+    reimport.EnvironmentFile = "dusk.pfm";
+    request.Operation = EditorSceneOperation::PreviewImport;
+    EditorSceneResult preview;
+    REQUIRE(OperateEditorScene(request, reimport, preview, error) == true);
+    CHECK(GetResponseMember(preview.Response, "import_options") == "{\"environment_file\":\"dusk.pfm\"}\n");
+    const std::string digest = GetResponseMember(preview.Response, "source_digest");
+    reimport.ExpectedSourceDigest = digest;
+    request.Operation = EditorSceneOperation::Import;
+    EditorSceneResult candidate;
+    REQUIRE(OperateEditorScene(request, reimport, candidate, error) == true);
+    const std::string candidateLevel = GetResponseMember(candidate.Response, "level");
+    const std::string expected = GetResponseMember(candidate.Response, "catalog_expected");
+    request.Operation = EditorSceneOperation::CommitImport;
+    request.Level = ToSpan(candidateLevel);
+    request.Catalog = ToSpan(candidate.Catalog);
+    request.HasExpected = expected.size() == HEX_DIGEST_TEXT_BYTES;
+    request.Expected = expected;
+    EditorSceneResult committed;
+    REQUIRE(OperateEditorScene(request, reimport, committed, error) == true);
+    const std::map<std::string, std::string> changedKeys = ReadArtifactKeys(root);
+    CHECK(changedKeys.at(std::string(stored.ImportId.GetView())) !=
+          firstKeys.at(std::string(stored.ImportId.GetView())));
+    REQUIRE(ReadStoredImportOptions(root, sourceText, options, stored, error) == true);
+    CHECK(stored.EnvironmentFile.GetView() == "dusk.pfm");
+
+    // A recorded image that no longer exists cannot be reused silently.
+    std::filesystem::remove(source / "dusk.pfm");
+    REQUIRE(ReadStoredImportOptions(root, sourceText, options, stored, error) == true);
+    CHECK(stored.State == StoredImportOptionsState::Recorded);
+    CHECK(stored.EnvironmentFile.GetView() == "dusk.pfm");
+    CHECK(stored.IsEnvironmentFound == false);
+
+    // A project made before recorded options reports that, so the caller starts from the defaults.
+    StripRecordedImportOptions(project);
+    Array<uint8> verified;
+    REQUIRE(AssembleLevel(root, ToSpan(candidateLevel), {}, verified, error) == true);
+    REQUIRE(ReadStoredImportOptions(root, sourceText, options, stored, error) == true);
+    CHECK(stored.State == StoredImportOptionsState::NotRecorded);
+    CHECK(stored.EnvironmentFile.IsEmpty() == true);
+    request.Operation = EditorSceneOperation::Assemble;
+    request.Catalog = {};
+    request.HasExpected = false;
+    REQUIRE(OperateEditorScene(request, {}, assembled, error) == true);
+    CHECK(GetResponseMember(assembled.Response, "import_sources").find(R"("import_options":null)") !=
+          std::string::npos);
+    std::error_code ignored;
+    std::filesystem::remove_all(work, ignored);
+}
+
 TEST_CASE("A confirmed import must match the approved preview", "[scene_assets]")
 {
     const std::filesystem::path work = MakeWorkDirectory();

@@ -819,8 +819,9 @@ watchdog either.
 with GPU compute. Timing the Reference window's service loop showed that its display
 refresh every 250 ms copies the 2.7-megapixel image from the capture and tone maps
 it on the GUI thread. That takes 43 to 86 ms, followed by about 10 ms of status and
-control updates. Each GPU-compute sample is also one dispatch of about 54 ms, which
-[#3256](https://github.com/The-Ludus-Project/Ludus/issues/3256) would split.
+control updates. At the time of this measurement each GPU-compute sample took one
+dispatch of about 54 ms. RT1 now [splits large samples into row bands](renderer-systems.md#gpu-compute-reference).
+This change leaves the GUI refresh cost in place.
 
 ### Trial: bands sized from measured time
 
@@ -869,7 +870,6 @@ The misses that remain have their own causes:
   [#3829](https://github.com/The-Ludus-Project/Ludus/issues/3829).
 - **RT1 display refresh.** RT1 copies and tone maps its whole image on the GUI
   thread. That is [#3830](https://github.com/The-Ludus-Project/Ludus/issues/3830).
-  Its GPU-compute sample dispatch is [#3256](https://github.com/The-Ludus-Project/Ludus/issues/3256).
 - **Vulkan and Direct3D 12.** These were not measured: the project has no Windows
   or Linux machine with a display for the Editor. The
   [GPU coverage ledger](../development/gpu-coverage-ledger.md) records the gaps, and

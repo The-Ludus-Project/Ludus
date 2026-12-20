@@ -1641,13 +1641,13 @@ Status Renderer::State::BuildReferenceJob(usize snapshotSlot,
             return Status::Unsupported;
         }
     }
-    const uint64 bvhBytes =
-        isOracle ? uint64(triangles) * (2 * sizeof(internal::ReferenceBvhNode) + sizeof(uint32)) : 0;
+    const uint64 traversalBytes =
+        uint64(triangles) * (sizeof(uint32) + (isOracle == true ? 2 * sizeof(internal::ReferenceBvhNode) : 0));
     const uint64 fixedWide =
         sizeof(ReferenceJob) + uint64(instances) * sizeof(internal::ReferenceInstance) +
         uint64(pixels) * sizeof(internal::ReferenceAccumulator) + uint64(tile) * sizeof(internal::ReferencePath) +
         uint64(tile) * raysPerPath * (sizeof(rhi::RayInput) + sizeof(rhi::RayResult)) +
-        uint64(triangles) * sizeof(ReferenceTriangle) + bvhBytes + uint64(emitters) * 2 * sizeof(uint32) +
+        uint64(triangles) * sizeof(ReferenceTriangle) + traversalBytes + uint64(emitters) * 2 * sizeof(uint32) +
         uint64(mediumTriangles) * REFERENCE_MEDIUM_TRIANGLE_CORNERS * sizeof(math::Vector3) +
         uint64(description.ProbeRays.GetSize()) * sizeof(ReferenceProbeRay);
     const uint64 signatureBytes =
@@ -1923,13 +1923,11 @@ Status Renderer::State::BuildReferenceJob(usize snapshotSlot,
         }
         ++job->Scene.InstanceCount;
     }
-    if (isOracle == true)
+    status =
+        isOracle == true ? internal::BuildReferenceBvh(job->Scene) : internal::BuildReferencePlaneIndex(job->Scene);
+    if (status != Status::Ready)
     {
-        status = internal::BuildReferenceBvh(job->Scene);
-        if (status != Status::Ready)
-        {
-            return status;
-        }
+        return status;
     }
     if (hasSubsurface == true)
     {
@@ -1988,6 +1986,7 @@ Status Renderer::State::BuildReferenceJob(usize snapshotSlot,
     job->Stage = ReferenceStage::Primary;
     if (isGpuCompute == true)
     {
+        job->Info.GpuBandCount = Reference->Options.GpuBandCount;
         status = PrepareReferenceCompute(*job,
                                          remaining - job->Info.CpuBytes,
                                          Reference->Options.GpuByteBudget - Reference->GpuBytes);
