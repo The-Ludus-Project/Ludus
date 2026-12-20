@@ -111,6 +111,22 @@ def runtime_operations(plan):
     return [operation for operation in plan['passes'] if operation['kind'] in ('Raster', 'RayTracing', 'Upscale')]
 
 
+def _validate_deferred_attachments(operation):
+    # Thanks to Chao Wang, Cross-Platform Mobile and PC Rendering in ‘Earth Revival’, GDC 2023, slides 83–85.
+    # https://media.gdcvault.com/gdc2023/Slides/Cross-Platform%2BRendering_Wang_Chao.pdf#page=83
+    # Account for physical readers before discarding. We check authored actions against RenderGraph::Initialize
+    # because RenderGraphDeferredPass::Draw reloads both outputs for overlays inside one logical color pass.
+    for aspect, action, required in (('color', 'load', 'Clear'), ('color', 'store', 'Store'),
+                                     ('depth', 'store', 'Store')):
+        actual = operation['attachments'][aspect][action]
+        if actual != required:
+            reason = 'the lighting resolve clears its target' if action == 'load' else 'overlays reload color and depth'
+            build.fail('Capability', operation['id'],
+                       f'ClusteredDeferred {aspect} {action} is {actual}. Set it to {required} because {reason}.',
+                       location={'source': operation['source'], 'configuration': operation['asset_configuration'],
+                                 'node': operation['id'].rsplit('/', 1)[-1]})
+
+
 def lower_plan(package, configuration):
     roles = program_roles(package)
     plans = [p for p in package['plans'] if p['configuration'] == configuration]
@@ -280,6 +296,9 @@ def lower_plan(package, configuration):
                       r['state']['depth_write'] != transparent and
                       r['state']['blend'] == ('Premultiplied' if transparent else 'Opaque')
                       for r in choices), 'Configuration', operation['id'], 'recipe differs from admitted static Renderer state')
+        is_deferred = any(recipe.get('clustered_deferred', False) for recipe in choices)
+        if color and is_deferred:
+            _validate_deferred_attachments(operation)
         color_load = color['load'] if color else ('Load' if color_defined[physical] else 'Discard')
         color_store = color['store'] if color else ('Store' if color_defined[physical] else 'Discard')
         color_defined[physical] = color_store == 'Store' and (color_load == 'Clear' or color_load == 'Load' and color_defined[physical])
@@ -292,7 +311,7 @@ def lower_plan(package, configuration):
                              'Visibility': ABSENT, 'VisibilityDepth': ABSENT, 'AccumulationSamples': 0,
                              'ToneMappingExposure': float(operation.get('tone_mapping', {}).get('exposure', 0))})
         if 'tone_mapping' in operation:
-            build.require(any(recipe.get('clustered_deferred', False) for recipe in choices), 'Capability', operation['id'],
+            build.require(is_deferred, 'Capability', operation['id'],
                           'ToneMap after raster output requires the ClusteredDeferred scene profile; its lighting resolve applies the conversion')
     # Distinct explicitly authored shader pairs represent deliberate passes (for
     # example GBuffer and beauty), rather than an accidental duplicate scene route.

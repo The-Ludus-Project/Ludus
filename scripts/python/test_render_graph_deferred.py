@@ -1,4 +1,4 @@
-"""Deferred callback selection and stable cooked-role ABI regressions."""
+"""Deferred attachment validation, callback selection and stable cooked-role ABI regressions."""
 import json
 import os
 import tempfile
@@ -12,11 +12,57 @@ from ludus_tools import render_graph as graph
 from ludus_tools import render_graph_build as build
 from ludus_tools import render_graph_execution as execution
 from ludus_tools import render_graph_forward as forward
+from ludus_tools.errors import ToolingError
 
 
 class DeferredTests(unittest.TestCase):
+    def test_deferred_color_pass_keeps_attachments_for_overlays(self):
+        source = fixtures.ROOT / 'modules/graphics/renderer/render_graphs/default/main.lurender.json'
+        for configuration, depth_load in (('Default', 'Clear'), ('ZPrepass', 'Load')):
+            plan = graph.compile_graph(source, configuration=configuration)
+            draw = next(operation for operation in plan['passes'] if operation['id'] == 'Main/raster/draw')
+            state = {'color': 'RGBA8Unorm', 'depth': 'Depth32Float', **draw['pipeline']['state']}
+            recipes = [{'technique': draw['technique'], 'state': state, 'clustered_forward': True,
+                        'clustered_deferred': True}]
+            if configuration == 'ZPrepass':
+                recipes.append({'technique': 'DefaultStaticOpaque.DepthOnly', 'clustered_forward': True,
+                                'clustered_deferred': True, 'state': dict(state, color='None', depth_compare='Less')})
+            package = {'plans': [plan], 'recipes': recipes}
+            for aspect, action, required in (('depth', 'store', 'Store'), ('color', 'store', 'Store'),
+                                             ('color', 'load', 'Clear')):
+                with self.subTest(configuration=configuration, aspect=aspect, action=action):
+                    attachment = draw['attachments'][aspect]
+                    self.assertEqual(required, attachment[action])
+                    attachment[action] = 'Discard'
+                    message = f'Main/raster/draw.*{aspect} {action}.*Discard.*{required}'
+                    with self.assertRaisesRegex(ToolingError, message) as error:
+                        execution.lower_plan(package, configuration)
+                    self.assertEqual('RenderGraphBuildCapability', error.exception.code)
+                    self.assertEqual({'source': 'rasterize.lurender.json', 'configuration': draw['asset_configuration'],
+                                      'node': 'draw'}, error.exception.location)
+                    attachment[action] = required
+                    passes = execution.lower_plan(package, configuration)[2]
+                    self.assertEqual(depth_load, passes[-1]['DepthLoad'])
+
+    def test_flat_raster_can_discard_unobserved_depth(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source = graph.new_workspace(Path(temporary) / 'flat', output='offscreen')
+            library = source.with_name('rasterize.lurender.json')
+            document = json.loads(library.read_text())
+            color = next(item for item in document['configurations'] if item['id'] == 'ColorAndDepth')
+            color['nodes'][0]['depth_store'] = 'Discard'
+            library.write_bytes(graph.canonical_asset(document))
+            plan = graph.compile_graph(source)
+            draw = next(operation for operation in plan['passes'] if operation['kind'] == 'Raster')
+            state = dict(color='RGBA8Unorm', depth='Depth32Float', samples=1, topology='TriangleList',
+                         cull='None', front='CounterClockwise', depth_compare='Less', depth_write=True, blend='Opaque')
+            package = {'plans': [plan], 'recipes': [{'technique': draw['technique'], 'state': state}]}
+            passes = execution.lower_plan(package, 'Default')[2]
+            self.assertEqual('Discard', passes[0]['DepthStore'])
+
     def test_deferred_lighting_callback_survives_draft_program_pruning(self):
         fixture = fixtures.BuildTests()
+        self.addCleanup(fixture.doCleanups)
         fixture.setUp()
         try:
             fixture.graph = graph.new_workspace(fixture.root / 'deferred', output='offscreen',
