@@ -1,0 +1,55 @@
+// R15b queue-domain fixture (modules/graphics/rhi/tests/queue_domain_metal_tests.cpp). Each order
+// kernel applies a different non-commutative affine step to the first word of its bound range, so
+// any reordering of dependent passes across queues changes the bytes the test reads back. The spin
+// kernel is independent heavy work whose per-queue timeline measures overlap.
+RWStructuredBuffer<uint32> tripled;
+RWStructuredBuffer<uint32> quintupled;
+StructuredBuffer<uint32> source;
+RWStructuredBuffer<uint32> destination;
+RWStructuredBuffer<uint32> spun;
+
+static const uint32 TRIPLE_SCALE = 3;
+static const uint32 TRIPLE_OFFSET = 1;
+static const uint32 QUINTUPLE_SCALE = 5;
+static const uint32 QUINTUPLE_OFFSET = 2;
+static const uint32 COPY_OFFSET = 7;
+// Invocations per group and xorshift rounds per invocation of the spin kernel.
+static const uint32 SPIN_GROUP_SIZE = 64;
+static const uint32 SPIN_ROUNDS = 32768;
+// Marsaglia's 32-bit xorshift shifts ("Xorshift RNGs", Journal of Statistical Software 8(14), 2003).
+static const uint32 XORSHIFT_LEFT = 13;
+static const uint32 XORSHIFT_RIGHT = 17;
+static const uint32 XORSHIFT_FINAL_LEFT = 5;
+// Odd seed offset, so invocation zero does not start from the xorshift fixed point.
+static const uint32 SPIN_SEED = 2463534242;
+
+[stage(compute), threads(1, 1, 1)]
+void Triple()
+{
+    tripled[0] = tripled[0] * TRIPLE_SCALE + TRIPLE_OFFSET;
+}
+
+[stage(compute), threads(1, 1, 1)]
+void Quintuple()
+{
+    quintupled[0] = quintupled[0] * QUINTUPLE_SCALE + QUINTUPLE_OFFSET;
+}
+
+[stage(compute), threads(1, 1, 1)]
+void CopyFirst()
+{
+    destination[0] = source[0] + COPY_OFFSET;
+}
+
+[stage(compute), threads(SPIN_GROUP_SIZE, 1, 1)]
+void Spin(in uint32x3 invocation : DispatchThreadId)
+{
+    uint32 state = invocation.x + SPIN_SEED;
+    for (uint32 round = 0; round < SPIN_ROUNDS; ++round)
+    {
+        state = state ^ (state << XORSHIFT_LEFT);
+        state = state ^ (state >> XORSHIFT_RIGHT);
+        state = state ^ (state << XORSHIFT_FINAL_LEFT);
+    }
+    spun[invocation.x] = state;
+}

@@ -3,6 +3,7 @@
 #include "internal/lifecycle.h"
 #include "internal/native_interop.h"
 #include "internal/profile.h"
+#include "internal/queue_domains.h"
 #include "internal/spatial_upscale_backend.h"
 #include <cstring>
 #include <ludus/foundation/containers/array.hpp>
@@ -53,6 +54,12 @@ void Reset() noexcept
     RayCompactions = 0;
     RayCompactedBytes = 0;
     Dispatches = 0;
+    IsAsyncQueueAvailable = false;
+    QueueBeginResult = RasterStatus::Ready;
+    QueueEventCount = 0;
+    SelectedQueue = GraphQueue::Direct;
+    IsQueueProgramActive = false;
+    QueueValues = {};
     ComputeResult = RasterStatus::Ready;
     Next = RasterStatus::Ready;
     Submission = RasterStatus::Ready;
@@ -158,10 +165,100 @@ RasterStatus ComputeCreatePipeline(usize, const internal::ComputePipelineInfo&, 
 {
     return Created(internal::RasterKind::ComputePipeline, request);
 }
+namespace
+{
+void RecordQueueEvent(reference::QueueEventKind kind, GraphQueue queue, uint32 pass, uint64 value) noexcept
+{
+    if (reference::QueueEventCount < reference::QUEUE_JOURNAL_CAPACITY)
+    {
+        reference::QueueEvents[reference::QueueEventCount++] = {kind, queue, pass, value};
+    }
+}
+usize GetQueueSlot(GraphQueue queue) noexcept
+{
+    return static_cast<usize>(queue);
+}
+} // namespace
+QueueCapabilities QueueLimits() noexcept
+{
+    QueueCapabilities result;
+    result.Direct = { .IsCreated = true, .HasGraphics = true, .HasCompute = true, .HasTransfer = true };
+    if (reference::IsAsyncQueueAvailable == true && internal::IsAsyncComputeQueueRequested() == true)
+    {
+        result.AsyncComputeTopology = QueueTopology::SeparateQueue;
+        result.AsyncCompute = { .IsCreated = true, .HasGraphics = false, .HasCompute = true, .HasTransfer = true };
+    }
+    return result;
+}
+RasterStatus QueuePrepareGraph() noexcept
+{
+    return reference::IsAsyncQueueAvailable == true ? RasterStatus::Ready : RasterStatus::Unsupported;
+}
+RasterStatus QueueBeginGraph() noexcept
+{
+    if (reference::QueueBeginResult != RasterStatus::Ready)
+    {
+        return reference::QueueBeginResult;
+    }
+    if (reference::IsQueueProgramActive == true)
+    {
+        return RasterStatus::InvalidState;
+    }
+    reference::IsQueueProgramActive = true;
+    reference::SelectedQueue = GraphQueue::Direct;
+    const uint64 start = ++reference::QueueValues[GetQueueSlot(GraphQueue::Direct)];
+    RecordQueueEvent(reference::QueueEventKind::Begin, GraphQueue::Direct, GRAPH_EXTERNAL_INDEX, start);
+    return RasterStatus::Ready;
+}
+RasterStatus QueueSelect(GraphQueue queue) noexcept
+{
+    if (reference::IsQueueProgramActive == false)
+    {
+        return RasterStatus::InvalidState;
+    }
+    reference::SelectedQueue = queue;
+    return RasterStatus::Ready;
+}
+RasterStatus QueueSignal(uint32 afterPass, uint64& outValue) noexcept
+{
+    if (reference::IsQueueProgramActive == false)
+    {
+        return RasterStatus::InvalidState;
+    }
+    outValue = ++reference::QueueValues[GetQueueSlot(reference::SelectedQueue)];
+    RecordQueueEvent(reference::QueueEventKind::Signal, reference::SelectedQueue, afterPass, outValue);
+    return RasterStatus::Ready;
+}
+RasterStatus QueueWait(GraphQueue signalQueue, uint64 value, uint32 beforePass) noexcept
+{
+    if (reference::IsQueueProgramActive == false || signalQueue == reference::SelectedQueue || value == 0 ||
+        value > reference::QueueValues[GetQueueSlot(signalQueue)])
+    {
+        return RasterStatus::InvalidState;
+    }
+    RecordQueueEvent(reference::QueueEventKind::Wait, reference::SelectedQueue, beforePass, value);
+    return RasterStatus::Ready;
+}
+RasterStatus QueueEndGraph() noexcept
+{
+    if (reference::IsQueueProgramActive == false)
+    {
+        return RasterStatus::Ready;
+    }
+    reference::IsQueueProgramActive = false;
+    reference::SelectedQueue = GraphQueue::Direct;
+    const uint64 join = ++reference::QueueValues[GetQueueSlot(GraphQueue::AsyncCompute)];
+    RecordQueueEvent(reference::QueueEventKind::End, GraphQueue::Direct, GRAPH_EXTERNAL_INDEX, join);
+    return RasterStatus::Ready;
+}
 RasterStatus ComputeEncode(const internal::ComputePacket& packet) noexcept
 {
     reference::DispatchPacket = packet;
     ++reference::Dispatches;
+    if (reference::IsQueueProgramActive == true)
+    {
+        RecordQueueEvent(reference::QueueEventKind::Dispatch, reference::SelectedQueue, GRAPH_EXTERNAL_INDEX, 0);
+    }
     return reference::ComputeResult;
 }
 void ComputeBufferBarrier(usize, GraphAccessMode) noexcept {}

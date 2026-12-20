@@ -164,6 +164,8 @@ struct VulkanState final
     VkQueue Queue = VK_NULL_HANDLE;
     PresentationExtensions Feedback;
     uint32 Family = 0;
+    /// Index of Queue within Family: 0 for an owned device, the source's index for an imported one.
+    uint32 QueueIndex = 0;
     bool HasQueueCompute = false;
     bool IsRayEnabled = false;
     bool IsRayApiAvailable = false;
@@ -1260,6 +1262,7 @@ static bool InitializeInstance(const ApplicationInfo& app) noexcept
         GetVulkan().Physical = static_cast<VkPhysicalDevice>(imported->Identity.PhysicalDevice.GetObject());
         GetVulkan().Queue = static_cast<VkQueue>(imported->Identity.CommandQueue.GetObject());
         GetVulkan().Family = imported->Identity.QueueFamily;
+        GetVulkan().QueueIndex = imported->Identity.QueueIndex;
         GetVulkan().NativeInstanceVersion = imported->InstanceApiVersion;
         volkLoadDevice(GetVulkan().Device);
         // Only an extension the source declares enabled may be called; otherwise duration-only.
@@ -1835,6 +1838,7 @@ static bool ConnectPrimarySurface(const WindowInfo& window, bool& outIsAdapterAm
             {
                 GetVulkan().Physical = devices[i];
                 GetVulkan().Family = static_cast<uint32>(j);
+                GetVulkan().QueueIndex = 0;
                 GetVulkan().HasQueueCompute = (properties[j].queueFlags & VK_QUEUE_COMPUTE_BIT) != 0;
                 // Required workloads filter candidates before committing to a
                 // queue/adapter, so a later usable candidate remains reachable.

@@ -141,9 +141,15 @@ struct Pipeline final
 };
 constexpr usize PREFIXES_PER_NATIVE_COMPUTE = 3;
 constexpr usize MAX_NATIVE_COMPUTE_PREFIXES = MAX_NATIVE_COMPUTE_PASSES_PER_FRAME * PREFIXES_PER_NATIVE_COMPUTE;
+/// R15b: asynchronous graph executions one frame can hold; each submits a direct and an asynchronous buffer.
+constexpr usize MAX_QUEUE_GRAPHS_PER_FRAME = 8;
+constexpr usize PREFIXES_PER_QUEUE_GRAPH = 2;
+constexpr usize MAX_FRAME_COMMAND_PREFIXES =
+    MAX_NATIVE_COMPUTE_PREFIXES + MAX_QUEUE_GRAPHS_PER_FRAME * PREFIXES_PER_QUEUE_GRAPH;
+/// Command buffers a frame submitted before its final one, kept for error checks and teardown waits.
 struct MetalCommandPrefixes final
 {
-    id<MTLCommandBuffer> CommandsOrNull[MAX_NATIVE_COMPUTE_PREFIXES]{};
+    id<MTLCommandBuffer> CommandsOrNull[MAX_FRAME_COMMAND_PREFIXES]{};
     usize Count = 0;
 };
 /// @brief Presentation record of one surface (R14b): its borrowed target, drawable layer or
@@ -183,6 +189,12 @@ struct MetalState final
     id<MTLCommandBuffer> Submitted[FRAMES]{};
     MetalCommandPrefixes CommandPrefixes[FRAMES]{};
     bool HasNativeComputeSplit = false;
+    /// R15b: second command queue for asynchronous compute; created only when the session requested it.
+    id<MTLCommandQueue> AsyncQueueOrNull = nil;
+    /// The open frame submitted a queue program's direct prefix.
+    bool HasQueueDomainSplit = false;
+    /// Queue programs of the open frame.
+    usize QueueGraphCount = 0;
     id<MTLCommandBuffer> Command = nil;
     id<MTLRenderCommandEncoder> Encoder = nil;
     StaticArray<MetalSurface, MAX_DEVICE_SURFACES> Surfaces{};
@@ -212,6 +224,10 @@ MetalState& GetMetal() noexcept
 {
     return gMetalStates[internal::GetBoundOwnerSlot()];
 }
+// R15b queue domains, defined in queue_domains_metal.h.
+void CreateMetalQueueDomains() noexcept;
+void ReleaseMetalQueueDomains() noexcept;
+void ResetMetalQueueDomains() noexcept;
 #if defined(LUDUS_RHI_TEST_READBACK)
 void ObserveFrame(MetalFrameEvent event, id objectOrNull) noexcept
 {
@@ -851,6 +867,10 @@ static bool InitializeDevice() noexcept
         {
             GetMetal().Queue = [GetMetal().Device newCommandQueue];
         }
+        if (GetMetal().Queue != nil)
+        {
+            CreateMetalQueueDomains();
+        }
         return GetMetal().Queue != nil;
     }
 }
@@ -913,6 +933,7 @@ void Shutdown() noexcept
         ReleaseMetalCaptureAdapter();
         ReleaseFrameResources();
         DisconnectSurfaces();
+        ReleaseMetalQueueDomains();
         GetMetal().Queue = nil;
         GetMetal().Device = nil;
         GetMetal().IsConnected = false;
@@ -1058,6 +1079,8 @@ FrameStatus Begin() noexcept
         GetMetal().Submitted[GetMetal().Slot] = nil;
         GetMetal().CommandPrefixes[GetMetal().Slot] = {};
         GetMetal().HasNativeComputeSplit = false;
+        GetMetal().HasQueueDomainSplit = false;
+        GetMetal().QueueGraphCount = 0;
         if (target.ShouldPresentToSurface == false)
         {
             if (OpenFrameCommand() == false)
@@ -1496,6 +1519,7 @@ bool ReadHeadlessPixels(std::span<uint8> pixels) noexcept
 } // namespace ludus::graphics::rhi::backend
 
 #include "internal/gpu_scope_metal.h"
+#include "internal/queue_domains_metal.h"
 #include "internal/raster_metal.h"
 #include "internal/spatial_upscale_metal.h"
 

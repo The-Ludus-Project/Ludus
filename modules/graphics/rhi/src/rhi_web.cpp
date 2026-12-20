@@ -439,6 +439,20 @@ IndirectCapabilities IndirectLimits() noexcept
 {
     return MakeWebGlCurrent() == true ? IndirectCapabilities{} : webgpu::IndirectLimits();
 }
+// R15b: thanks to W3C GPU for the Web Working Group, "WebGPU", GPUDevice.queue: a device exposes
+// one queue. WebGL 2 has one implicit context queue without compute.
+QueueCapabilities QueueLimits() noexcept
+{
+    QueueCapabilities result;
+    result.Direct =
+    {
+        .IsCreated = true,
+        .HasGraphics = true,
+        .HasCompute = MakeWebGlCurrent() == false,
+        .HasTransfer = true,
+    };
+    return result;
+}
 RasterStatus ComputeCreatePipeline(usize slot, const internal::ComputePipelineInfo& info, uint32 request) noexcept
 {
     return MakeWebGlCurrent() == true ? RasterStatus::Unsupported : webgpu::ComputeCreatePipeline(slot, info, request);

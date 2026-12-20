@@ -227,6 +227,29 @@ struct GraphUse final
     /// Vertex/index/indirect and attachment uses ignore it.
     RasterVisibility Visibility = RasterVisibility::Both;
 };
+/// Queue domain of an authored pass (R15b). Values are append-only.
+enum class GraphQueue : ludus::foundation::uint8
+{
+    /// The direct queue: raster passes, transfers, presentation and every pass of a serial schedule.
+    Direct,
+    /// The session's asynchronous compute queue. Only ordinary compute dispatches may select it;
+    /// it is honored only by GraphQueueSchedule::Asynchronous.
+    AsyncCompute,
+};
+/// Queue schedule of one compiled graph (R15b). Values are append-only.
+enum class GraphQueueSchedule : ludus::foundation::uint8
+{
+    /// Serial single-queue control: every live pass runs on the direct queue in authored order,
+    /// whatever its authored GraphQueue. The same pass list compiles under both schedules.
+    Serial,
+    /// Passes run on their authored queue. Each cross-queue dependency is ordered by a native
+    /// wait of the dependent queue on a signal of the other queue after the earlier pass. The
+    /// asynchronous queue first waits for the direct queue's work submitted before the graph, and
+    /// the direct queue joins the asynchronous queue's completion at the end of the graph, so the
+    /// frame's SubmissionToken completes only after both queues. Requires
+    /// DeviceFeatures::HasAsyncComputeQueue.
+    Asynchronous,
+};
 /// Copied authored pass; no callbacks, lambdas or borrowed data survive AddGraphPass.
 struct GraphPassDescription final
 {
@@ -251,6 +274,10 @@ struct GraphPassDescription final
     /// Optional single compute dispatch. Non-null forbids raster attachments/draws;
     /// copied and retained before return. Null selects the existing raster pass.
     const ComputeDispatch* Dispatch = nullptr;
+    /// Queue under GraphQueueSchedule::Asynchronous (R15b). AsyncCompute requires a Dispatch
+    /// whose pipeline is not a native compute adapter; AddGraphPass rejects it otherwise with
+    /// InvalidDescription. A serial schedule runs the pass on the direct queue.
+    GraphQueue Queue = GraphQueue::Direct;
 };
 /// Resource roots observable after this execution.
 enum class GraphRoot : ludus::foundation::uint8
@@ -287,6 +314,9 @@ struct GraphPassDiagnostic final
     bool Culled = false;
     /// First pass in its raster group; GRAPH_EXTERNAL_INDEX for culled/compute passes.
     ludus::foundation::uint32 RasterGroup = GRAPH_EXTERNAL_INDEX;
+    /// Queue the compiled schedule runs this pass on (R15b); Direct for culled passes and for
+    /// every pass of a serial schedule.
+    GraphQueue Queue = GraphQueue::Direct;
 };
 /// Full diagnostic for one logical graph resource.
 struct GraphResourceDiagnostic final
@@ -295,6 +325,15 @@ struct GraphResourceDiagnostic final
     ludus::foundation::uint32 FirstUse = GRAPH_EXTERNAL_INDEX;
     /// Last live authored use, or GRAPH_EXTERNAL_INDEX when unused.
     ludus::foundation::uint32 LastUse = GRAPH_EXTERNAL_INDEX;
+    /// Queue of the first live use (R15b): the queue that first owns the resource in this graph.
+    /// Direct when unused and under a serial schedule.
+    GraphQueue FirstQueue = GraphQueue::Direct;
+    /// Queue of the last live use (R15b). The completion join returns every resource to the
+    /// direct queue's ordering after the graph.
+    GraphQueue LastQueue = GraphQueue::Direct;
+    /// Consecutive live uses in authored order that run on different queues (R15b). Each one
+    /// is a queue handoff that a cross-queue wait orders.
+    ludus::foundation::uint32 QueueHandoffs = 0;
 };
 /// One bounded report entry; pass indices are zero-based authored positions.
 struct GraphDependency final
@@ -312,6 +351,28 @@ struct GraphDependency final
     /// Later semantic access.
     GraphAccessMode Destination = GraphAccessMode::Sampled;
 };
+/// One cross-queue dependency of an asynchronous schedule and the native wait that orders it (R15b).
+/// A dependency on an import (GRAPH_EXTERNAL_INDEX Before) is ordered after the direct queue's work
+/// submitted before the graph; a final external use (GRAPH_EXTERNAL_INDEX After) is ordered by the
+/// completion join. A native wait orders every earlier pass of the signaling queue, so one encoded
+/// wait can satisfy several dependencies.
+struct GraphQueueWait final
+{
+    /// Index of the dependency behind this wait, in GetGraphDependency order.
+    ludus::foundation::uint32 Dependency = 0;
+    /// Pass after which SignalQueue signals; GRAPH_EXTERNAL_INDEX for the direct queue's work
+    /// submitted before the graph.
+    ludus::foundation::uint32 Signal = GRAPH_EXTERNAL_INDEX;
+    /// Pass before which WaitQueue waits; GRAPH_EXTERNAL_INDEX for the completion join after the graph.
+    ludus::foundation::uint32 Wait = GRAPH_EXTERNAL_INDEX;
+    /// Queue that runs the earlier access and signals.
+    GraphQueue SignalQueue = GraphQueue::Direct;
+    /// Queue that runs the dependent access and waits.
+    GraphQueue WaitQueue = GraphQueue::Direct;
+    /// True when this entry's wait is encoded. False when an earlier encoded wait of WaitQueue on
+    /// the same or a later signal of SignalQueue already orders the dependency.
+    bool IsEncoded = false;
+};
 /// Owner-thread investigation controls; all schedules preserve authored draw order.
 struct GraphCompileOptions final
 {
@@ -322,6 +383,11 @@ struct GraphCompileOptions final
     /// side effects are required. An offscreen group may discard depth at its end.
     /// Compute and incompatible passes always retain their boundaries.
     bool MergeRasterPasses = false;
+    /// Queue schedule (R15b). Serial is the single-queue control. Asynchronous requires the
+    /// device's DeviceFeatures::HasAsyncComputeQueue; compilation otherwise returns Unsupported
+    /// and preserves setup. Asynchronous with nonzero RecordingWorkers also returns Unsupported:
+    /// worker recording is qualified on one queue only.
+    GraphQueueSchedule Schedule = GraphQueueSchedule::Serial;
     /// Metal investigation schedule. Zero selects direct serial encoding. One or two
     /// workers record consecutive draws in each eligible physical raster pass on
     /// the same queue. Other backends return Unsupported for nonzero counts.
@@ -365,6 +431,21 @@ struct GraphReport final
     ludus::foundation::uint32 ErrorResource = GRAPH_EXTERNAL_INDEX;
     /// Conservative whole-buffer tracking is always used in this initial profile.
     bool WholeBufferHazards = true;
+    /// Compiled queue schedule (R15b).
+    GraphQueueSchedule Schedule = GraphQueueSchedule::Serial;
+    /// Live passes the schedule runs on the asynchronous compute queue (R15b).
+    ludus::foundation::uint32 AsyncComputePasses = 0;
+    /// Cross-queue dependencies, each reported by GetGraphQueueWait (R15b).
+    ludus::foundation::uint32 QueueWaitCount = 0;
+    /// Native cross-queue waits encoded per execution (R15b), including the asynchronous queue's
+    /// wait for the direct queue's earlier work and the completion join.
+    ludus::foundation::uint32 EncodedQueueWaits = 0;
+    /// The direct queue joins the asynchronous queue at the end of the graph (R15b); true whenever
+    /// AsyncComputePasses is nonzero. The frame's SubmissionToken then covers both queues.
+    bool HasCompletionJoin = false;
+    /// Adjacent live passes on the direct queue that switch between compute and raster work (R15b).
+    /// Some drivers serialize at such a switch; compare the count of both schedules.
+    ludus::foundation::uint32 DirectQueueKindSwitches = 0;
     /// Number of initialized entries in Names/Sources/Lines/Culled/RasterGroup, at most 32.
     ludus::foundation::uint32 ReportedPasses = 0;
     /// Number of initialized FirstUse/LastUse entries, at most 16.
@@ -403,6 +484,17 @@ GetGraphResourceDiagnostic(DeviceHandle, OrderedGraph, ludus::foundation::uint32
 /// Index follows deterministic dependency order; owner-thread only, no allocation.
 [[nodiscard]] RasterStatus
 GetGraphDependency(DeviceHandle, OrderedGraph, ludus::foundation::uint32, GraphDependency&) noexcept;
+/// Copy one cross-queue dependency after a compile attempt (R15b); failures preserve output.
+/// Entries follow dependency order; owner-thread only, no allocation.
+/// @param device Owner of the graph.
+/// @param graph Graph whose report is copied.
+/// @param index Zero-based entry below GraphReport::QueueWaitCount.
+/// @param outWait Receives the entry on Ready.
+/// @return Ready; NotReady before a compile attempt; InvalidDescription for an out-of-range index.
+[[nodiscard]] RasterStatus GetGraphQueueWait(DeviceHandle device,
+                                             OrderedGraph graph,
+                                             ludus::foundation::uint32 index,
+                                             GraphQueueWait& outWait) noexcept;
 /// Reserve a graph under StorageLimits::Graphs; null output required, failure preserves it.
 [[nodiscard]] RasterStatus CreateOrderedGraph(DeviceHandle, OrderedGraph&) noexcept;
 /// Import current buffer contents and freeze their accepted revision, retaining the
