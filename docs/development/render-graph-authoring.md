@@ -7991,6 +7991,12 @@ above one compresses toward white instead of clipping, and the exported image ho
 display-encoded values. Remove or [disable](#disable-a-node) the ToneMap to export
 clamped linear radiance instead, or change its exposure and curve in Properties.
 
+On the `ClusteredDeferred` color pass, set the color load to `Clear` and both
+color and depth stores to `Store`. The overlay pass loads both results, even
+when the graph exports only color. The runtime cook rejects incompatible
+actions and identifies the pipeline to repair. With **ZPrepass**, keep the
+color pass's depth load at `Load` to reuse the prepass depth.
+
 The logical color/depth node runs an opaque material pass followed by a fullscreen
 clustered lighting resolve. Its three single-sample RGBA16F targets store world
 normal/roughness, linear base color/metallic, and emission/coverage. The resolve
