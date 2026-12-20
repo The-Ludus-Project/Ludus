@@ -33,10 +33,66 @@
     "id": "Main",
     "default": "Default",
     "configurations": [
-      {"id": "Default", "inputs": [], "outputs": [], "nodes": [], "edges": []},
+      {
+        "id": "Default", "inputs": [], "outputs": [],
+        "nodes": [
+          {"id": "scene", "kind": "Scene"},
+          {"id": "camera", "kind": "Camera", "active": true, "role": "Offscreen", "target_type": "ColorTexture"},
+          {"id": "color", "kind": "Target", "type": "ColorTexture", "format": "RGBA8Unorm", "extent": [8, 4], "samples": 1, "imported": false, "initialized": false, "presentation": false},
+          {"id": "depth", "kind": "Target", "type": "DepthTexture", "format": "Depth32Float", "extent": [8, 4], "samples": 1, "imported": false, "initialized": false, "presentation": false},
+          {"id": "draw", "kind": "Raster", "mode": "ColorAndDepth", "vertex_layout": "RendererStatic", "material": "DefaultOpaque", "depth_load": "Clear", "depth_store": "Store", "color_load": "Clear", "color_store": "Store"},
+          {"id": "map", "kind": "ToneMap", "exposure": 1},
+          {"id": "result", "kind": "Export", "type": "ColorTexture"}
+        ],
+        "edges": [
+          {"from": "color.texture", "to": "camera.target"},
+          {"from": "camera.view", "to": "draw.view"},
+          {"from": "scene.scene", "to": "draw.scene"},
+          {"from": "depth.texture", "to": "draw.depth"},
+          {"from": "color.texture", "to": "draw.color"},
+          {"from": "draw.color", "to": "map.color"},
+          {"from": "map.color", "to": "result.texture"}
+        ],
+        "script_endpoints": {
+          "version": 1,
+          "ports": [
+            {"id": "gain", "kind": "Input", "producer": "Main/map", "port": "exposure", "version": 0, "layout": "Float32", "access": "Write", "cadence": "BeforeRender"},
+            {"id": "image", "kind": "Export", "producer": "Main/map", "port": "color", "version": 2, "resource": "Main/color", "layout": {"format": "RGBA8Unorm", "extent": [8, 4]}, "access": "Read", "cadence": "OnDemand"}
+          ]
+        }
+      },
       {"id": "Night", "inputs": [], "outputs": [], "nodes": [], "edges": []}
     ]
   },
+  "scripts": {
+    "version": 1,
+    "attachments": [
+      {
+        "id": "gallery", "source": "meter.luau", "targets": [{"world": "slit.world.json"}],
+        "graph": "common", "root": "graphs/Common 共用/main.lurender.json", "configuration": "Default",
+        "ports": [{"id": "gain", "kind": "Input", "producer": "Main/map", "port": "exposure", "version": 0, "layout": "Float32", "access": "Write", "cadence": "BeforeRender"}]
+      },
+      {
+        "id": "direct", "source": "meter.luau", "targets": [{"scene": "source/single-slit.luscene.json"}],
+        "graph": "study", "root": "graphs/Alpha/main.lurender.json", "configuration": "Default",
+        "ports": [{"id": "image", "kind": "Export", "producer": "Main/map", "port": "color", "version": 2, "resource": "Main/color", "layout": {"format": "RGBA8Unorm", "extent": [8, 4]}, "access": "Read", "cadence": "OnDemand"}]
+      }
+    ]
+  },
+  "script_cases": [
+    {"world": "title.world.json", "request": "common", "invocations": []},
+    {"world": "slit.world.json", "invocations": []},
+    {"world": "slit.world.json", "select": "Default", "invocations": [
+      {"id": "gallery", "source": "meter.luau", "cadence": "BeforeRender", "bytes": 4,
+       "ports": [{"id": "gain", "kind": "Input", "producer": "Main/map", "port": "exposure", "version": 0, "layout": "Float32", "access": "Write", "cadence": "BeforeRender"}]}
+    ]},
+    {"world": "slit.world.json", "request": "engine:raster", "invocations": []},
+    {"scene": "source/single-slit.luscene.json", "invocations": [
+      {"id": "direct", "source": "meter.luau", "cadence": "OnDemand", "bytes": 128,
+       "ports": [{"id": "image", "kind": "Export", "producer": "Main/map", "port": "color", "version": 2, "resource": "Main/color", "layout": {"format": "RGBA8Unorm", "extent": [8, 4]}, "access": "Read", "cadence": "OnDemand"}]}
+    ]},
+    {"world": "slit.world.json", "request": "study", "error": "request.graph"}
+  ],
   "cases": [
     {"world": "title.world.json", "graph": "menu", "configuration": "Night", "allowed": ["menu", "common"]},
     {"world": "title.world.json", "select": "Default", "graph": "menu", "configuration": "Default", "allowed": ["menu", "common"]},

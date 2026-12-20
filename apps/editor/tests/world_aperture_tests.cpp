@@ -31,6 +31,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QLineEdit>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -338,7 +339,21 @@ TEST_CASE("Project bindings distinguish the single slit scene from its importing
     const RenderGraphJobResult saved = runJob(save);
     INFO(saved.Message.toUtf8().constData());
     REQUIRE(saved.IsSuccessful == true);
-    const QJsonArray cases = fixture.value(QStringLiteral("cases")).toArray();
+    GraphBindingQuery query = GraphBindingQuery::Choices;
+    QJsonArray cases = fixture.value(QStringLiteral("cases")).toArray();
+    SECTION("Graph choices without a script sidecar") {}
+    SECTION("Script grants follow the outermost target and configuration")
+    {
+        query = GraphBindingQuery::ScriptGrants;
+        cases = fixture.value(QStringLiteral("script_cases")).toArray();
+        QFile source(project.filePath(QStringLiteral("meter.luau")));
+        REQUIRE(source.open(QIODevice::WriteOnly) == true);
+        REQUIRE(source.write("error('resolution must never run this script')") > 0);
+        QFile sidecar(project.filePath(QStringLiteral("ludus.render-scripts.json")));
+        REQUIRE(sidecar.open(QIODevice::WriteOnly) == true);
+        const QByteArray metadata = QJsonDocument(fixture.value(QStringLiteral("scripts")).toObject()).toJson();
+        REQUIRE(sidecar.write(metadata) == metadata.size());
+    }
     REQUIRE(cases.isEmpty() == false);
     for (const QJsonValue value : cases)
     {
@@ -352,7 +367,8 @@ TEST_CASE("Project bindings distinguish the single slit scene from its importing
                                            kind,
                                            target,
                                            row.value(QStringLiteral("request")).toString(),
-                                           row.value(QStringLiteral("select")).toString()));
+                                           row.value(QStringLiteral("select")).toString(),
+                                           query));
         INFO(target.toUtf8().constData());
         INFO(result.Message.toUtf8().constData());
         if (row.contains(QStringLiteral("error")) == true)
@@ -364,6 +380,13 @@ TEST_CASE("Project bindings distinguish the single slit scene from its importing
         }
         REQUIRE(result.IsSuccessful == true);
         const QJsonObject choice = result.Payload.value(QStringLiteral("bindings")).toObject();
+        if (query == GraphBindingQuery::ScriptGrants)
+        {
+            const QJsonObject scripts = choice.value(QStringLiteral("scripts")).toObject();
+            CHECK(scripts.value(QStringLiteral("version")).toInt() == 1);
+            CHECK(scripts.value(QStringLiteral("invocations")) == row.value(QStringLiteral("invocations")));
+            continue;
+        }
         for (const QString& field :
              {QStringLiteral("graph"), QStringLiteral("configuration"), QStringLiteral("allowed")})
         {

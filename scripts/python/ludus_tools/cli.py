@@ -589,14 +589,18 @@ def cmd_install_butler(args) -> int:
 def cmd_render_graph(args) -> int:
     from . import render_graph
 
-    if args.graph_action in ("resolve", "save-bindings"):
+    if args.graph_action in ("resolve", "resolve-scripts", "save-bindings"):
         from . import render_graph_bindings as bindings
         if args.graph_action == "save-bindings":
             result = bindings.save(args.project, sys.stdin.buffer.read(bindings.MAX_BYTES + 1))
         else:
             kind = "world" if args.world is not None else "scene"
-            result = bindings.resolve(args.project, kind, getattr(args, kind),
-                                      graph=args.graph, configuration=args.configuration)
+            if args.graph_action == "resolve-scripts":
+                from .render_graph_scripts import resolve
+            else:
+                resolve = bindings.resolve
+            result = resolve(args.project, kind, getattr(args, kind),
+                             graph=args.graph, configuration=args.configuration)
         # Escape Unicode paths in the response so a redirected legacy console
         # cannot report failure after the file has already been replaced.
         payload = {"schema": 1, "bindings": result} if args.json else result
@@ -1021,7 +1025,7 @@ def build_parser() -> argparse.ArgumentParser:
     compare_capture.add_argument('--note', type=Path, help='check the producer investigation note')
     compare_capture.set_defaults(func=cmd_capture_evidence)
     graphs = sub.add_parser("render-graph", help="graph contracts and offline shader packages (no GPU execution)").add_subparsers(dest="graph_action", required=True)
-    resolve = graphs.add_parser("resolve", help="resolve project graph choices for a World or standalone scene")
+    resolve = argparse.ArgumentParser(add_help=False)
     resolve.add_argument("--project", required=True, help="project root directory")
     target = resolve.add_mutually_exclusive_group(required=True)
     target.add_argument("--world", help="project-relative .world.json path")
@@ -1029,6 +1033,8 @@ def build_parser() -> argparse.ArgumentParser:
     resolve.add_argument("--graph", help="allowed graph key, or discovered root path in legacy projects")
     resolve.add_argument("--configuration", help="explicit root configuration ID")
     resolve.set_defaults(func=cmd_render_graph)
+    graphs.add_parser("resolve", parents=[resolve], help="resolve project graph choices for a World or standalone scene")
+    graphs.add_parser("resolve-scripts", parents=[resolve], help="check render script grants without running scripts")
     save = graphs.add_parser("save-bindings", help="validate and save ludus.rendering.json from UTF-8 stdin")
     save.add_argument("--project", required=True, help="project root directory")
     save.set_defaults(func=cmd_render_graph)
