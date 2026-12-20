@@ -201,7 +201,7 @@ called, if at all, by an application loop:
 | Camera | `TryEvaluateCamera` (stateless) | World reference extraction, cornell-box, editor |
 | [Camera rigs and director](camera-systems.md) | `TryAdvanceCameraRig`, `CameraDirector::TryUpdate`, `TryAdvanceControlView` | The first-person player advances the control view before motion. Stateful rig and director calls are exercised in module tests. |
 | Collision queries | `CollisionWorld` raycasts and casts | Editor walk preview through `first_person_player`'s `WalkingController::Advance` |
-| [Fluid field](fluid-field.md) | `Field::TryAdvance` | Module and SDK tests, Wasm probe |
+| [Fluid field](fluid-field.md) | `Field::TryAdvance` | [World reference](../examples/world-demo.md#room-water) `GameWorld::RunTick` in Motion, by the fixed tick duration; native Raster Play's fluid surfaces at fixed World ticks. Module and SDK tests, Wasm probe. |
 | [Animation](skeletal-animation.md) | `TryEvaluateComponentPose` | Module and SDK tests |
 | [Sequencer](sequencer-cinematics.md) | `TryEvaluateSequenceObject`, `TryEvaluateSequenceCamera` | Offline sequence capture samples cameras before rendering each output frame. Object sampling is exercised in tests. |
 | [Network link simulator](networking.md) | `LinkSimulator::Send`, `Receive` | Core, session, replication and SDK tests |

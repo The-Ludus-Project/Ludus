@@ -70,7 +70,7 @@ def _entry(directory, name, field, *, optional=False):
         _reject(field, f"cannot inspect {name!r} ({error})", "Restore the path and check read access.")
 
 
-def _reference(root, relative, field, *, kind=None):
+def _reference(root, relative, field, *, kind=None, suffix=None):
     if (type(relative) is not str or not relative.isprintable() or "\\" in relative or ":" in relative
             or len(relative.encode("utf-8")) > MAX_PATH_BYTES
             or any(part in ("", ".", "..") or part.endswith((" ", ".")) for part in relative.split("/"))):
@@ -81,7 +81,7 @@ def _reference(root, relative, field, *, kind=None):
         if parts[-1] != ROOT_NAME:
             _reject(field, f"{relative!r} is not a package root", f"Choose a package's {ROOT_NAME}.")
     else:
-        suffix = TARGET_SUFFIX[kind]
+        suffix = suffix or TARGET_SUFFIX[kind]
         if not parts[-1].endswith(suffix) or parts[-1] == suffix:
             _reject(field, f"wrong {kind} path {relative!r}", f"Choose a named {suffix} file.")
     path = root
@@ -257,30 +257,47 @@ def _legacy(root):
 def resolve(directory, kind, target, *, graph=None, configuration=None):
     """Resolve one explicit project target without reading editor state or modifying sources."""
     root = _project(directory)
+    return resolve_target(root, None, kind, target, graph=graph, configuration=configuration)
+
+
+def load_policy(root):
+    """Snapshot declared choices or discover legacy keys once for a multi-target lookup."""
+    loaded = _load(root)
+    if loaded is not None:
+        return loaded
+    allowed = _legacy(root)
+    return {"shared": {"allowed": allowed, "default": {"graph": allowed[0]}}}, _builtin(), None
+
+
+def project_graph(root, policy, key):
+    """Check graph identity without granting any target access. Cache legacy interfaces on demand."""
+    document, roots, rows = policy
+    if rows is None and key not in roots and key in document["shared"]["allowed"]:
+        roots[key] = _root_info(root, key, "request.graph")
+    if key not in roots:
+        _reject("request.graph", f"unknown graph {key!r}", "Choose a declared or discovered project graph.")
+    return roots[key]
+
+
+def resolve_target(root, policy, kind, target, *, graph=None, configuration=None):
+    """Resolve against one previously loaded project policy when checking multiple targets."""
     if kind not in TARGET_SUFFIX:
         _reject("target", f"unknown kind {kind!r}", "Choose world or scene.")
     _reference(root, target, kind, kind=kind)
-    loaded = _load(root)
-    if loaded is None:
-        source = "legacy"
-        allowed = _legacy(root)
-        default = {"graph": allowed[0]}
-        roots = _builtin()
-    else:
-        document, roots, rows = loaded
-        row = rows.get((kind, target))
-        source = "shared" if row is None else "target"
-        choice = document["shared"] if row is None else row
-        allowed = choice["allowed"]
-        default = choice["default"]
+    if policy is None:
+        policy = load_policy(root)
+    document, _, rows = policy
+    row = None if rows is None else rows.get((kind, target))
+    source = "legacy" if rows is None else "shared" if row is None else "target"
+    choice = document["shared"] if row is None else row
+    allowed = choice["allowed"]
+    default = choice["default"]
 
     key = default["graph"] if graph is None else graph
     if key not in allowed:
         _reject("request.graph", f"{key!r} is unavailable for {target!r}",
                 "Choose an allowed graph or edit the target's bindings.")
-    if source == "legacy" and key != RASTER:
-        roots[key] = _root_info(root, key, "request.graph")
-    info = roots[key]
+    info = project_graph(root, policy, key)
     if configuration is None:
         configuration = info["default"]
         if key == default["graph"] and "configuration" in default:

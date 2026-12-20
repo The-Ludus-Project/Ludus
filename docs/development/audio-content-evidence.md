@@ -417,6 +417,38 @@ The actual capture/report paths were first generated in `/tmp` and copied into
 `out/profile` for `engine.command_check_build_budget`; the committed budget and
 its evaluator were unchanged.
 
+## Native Vorbis import and streaming
+
+On macOS or Linux, configure a native build with the editor, tests and smoke
+apps enabled. Put an FFmpeg build with both the native Vorbis decoder and
+the Xiph libvorbis encoder and decoder on `PATH`. The test skips if the host
+lacks FFmpeg or the libvorbis pair. A skip provides no qualification.
+
+```sh
+build=out/build/macos-clang-development
+cmake --build "$build" --target ludus_editor_vorbis_fixture
+ctest --test-dir "$build" -R '^ludus_editor_vorbis_package$' --no-tests=error -V
+```
+
+The [fixture generator and verifier](../../apps/editor/tests/verify_vorbis_package.py)
+synthesizes two original stereo sweeps under the repository license. It
+imports both revisions as `source/bed` through the editor's shared importer.
+The macOS run with FFmpeg 9.0 measured 96,000 frames at 48 kHz per revision.
+The largest difference from Xiph libvorbis was one PCM16 count in either
+channel, within the two-count allowance for decoder rounding and quantization.
+Missing FFmpeg, truncation, a bad page checksum, chaining, a 44.1 kHz export
+and a replacement shorter than the loop all preserved the accepted files.
+
+The test auditions `music/bed` through `Loader::PlayMusic`, packages that
+root with `scripts/package-audio-content`, archives it and removes the input
+and staging trees before extraction. With FFmpeg off the playback path, both
+offline renders reached frame 153,600 in the mixed state with no terminal
+reason. After the first 512 frames for the start fade, the verifier checks
+both channels against the independent decode at every frame, wrapping at
+the authored interval `[12013, 81017)` twice. Conflicting Ogg loop comments
+have no effect. This covers file-backed streaming and offline mix output.
+It does not measure device playback.
+
 ## Native output, formats and memory
 
 Generated original tones are reproducible with

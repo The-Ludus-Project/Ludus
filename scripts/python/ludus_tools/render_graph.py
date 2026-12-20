@@ -24,6 +24,7 @@ import sys
 from .errors import ToolingError
 from .render_graph_diagnostics import DiagnosticBatch, SourceLocations, make_error
 from . import render_graph_options as options
+from . import render_graph_endpoints as endpoints
 from . import render_graph_pipeline as pipeline
 from . import render_graph_buffers as buffers
 from . import render_graph_scene as scene_bundle
@@ -289,11 +290,13 @@ def _validate_document(value, where):
     claimed = set()
     diagnostics = DiagnosticBatch()
     for config_index, config in enumerate(value["configurations"]):
-        _keys(config, ("id", "inputs", "outputs", "nodes", "edges"), where, ("layout", "options"))
+        _keys(config, ("id", "inputs", "outputs", "nodes", "edges"), where, ("layout", "options", "script_endpoints"))
         _identifier(config["id"], where)
         _require(config["id"] not in claimed, "DuplicateIdentity", where, config["id"])
         claimed.add(config["id"])
         location = where + "#" + config["id"]
+        if "script_endpoints" in config:
+            endpoints.validate(config["script_endpoints"], location, sys.modules[__name__])
         options.validate(config.get("options", []), {}, location, sys.modules[__name__])
         _ports(config["inputs"], location, where, config_index, diagnostics, version=value["version"])
         _ports(config["outputs"], location, where, config_index, diagnostics, outputs=True, version=value["version"])
@@ -930,6 +933,7 @@ class _Compiler:
         self.expanded = 0
         self.instances = {}
         self.activity = []
+        self.script_outputs = {}
 
     def add_pass(self, entry):
         _require(len(self.passes) < MAX_PASSES, "Capacity", entry["id"], "serial pass capacity exceeded")
@@ -958,6 +962,10 @@ class _Compiler:
         self.instances[prefix] = (self.library.label(path), config["id"], {n["id"] for n in config["nodes"]})
         if requested_outputs is None:
             requested_outputs = {port['id'] for port in config['outputs']}
+        # Permissions belong to the selected root only. Imported libraries cannot grant access.
+        if depth == 0 and "script_endpoints" in config:
+            self.script_outputs = {(port["producer"], port["port"]): None
+                                   for port in config["script_endpoints"]["ports"] if port["kind"] != "Input"}
         order, incoming, used = self.library.execution_order(path, config, requested_outputs)
         # Authoritative activity for this exact caller/output/override context. Retained IDs
         # share the existing expanded-node budget; no second graph walk or runtime schedule.
@@ -1376,6 +1384,10 @@ class _Compiler:
                                "asset": self.library.assets[path]["id"], "asset_configuration": config["id"],
                                "dependencies": [value.producer] if value.producer else [],
                                "resource": value.resource, "version": value.version})
+            if self.script_outputs and kind != "Subgraph":
+                for key, value in outputs.items():
+                    if (where, key) in self.script_outputs:
+                        self.script_outputs[where, key] = value
             values.update({node["id"] + "." + key: value for key, value in outputs.items()})
         return {p["id"]: values[p["source"]] for p in config["outputs"] if p['id'] in requested_outputs}
 
@@ -1488,6 +1500,8 @@ def compile_graph(path, *, configuration=None, root=None):
         for key, value in outputs.items():
             compiler.root(asset["id"] + "/output/" + key, "Export", value)
         compiler.finish()
+        if "script_endpoints" in config:
+            endpoints.link(config["script_endpoints"], library.label(path) + "#" + selected, compiler)
         library.verify_snapshot()
     except ToolingError as error:
         raise _locate(error, library, compiler.instances)
@@ -1504,6 +1518,7 @@ def compile_graph(path, *, configuration=None, root=None):
             "dependencies": [{"source": library.label(p), "sha256": hashlib.sha256(library.bytes[p]).hexdigest()}
                              for p in sorted(library.bytes, key=library.label)],
             "source": library.label(path), "activity": compiler.activity,
+            **({"script_endpoints": config["script_endpoints"]} if "script_endpoints" in config else {}),
             "passes": compiler.passes, "resources": compiler.resources, "roots": compiler.roots,
             "cameras": compiler.cameras, "techniques": sorted(compiler.techniques),
             "checks_pending": ["ShaderBuild", "DeviceCapabilities", "SceneCoverage", "GpuExecution"]}

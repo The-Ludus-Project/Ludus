@@ -218,7 +218,10 @@ TEST_CASE("A single graph row offers folder removal separately from file removal
     REQUIRE(treeOrNull != nullptr);
     QTreeWidgetItem* graphsOrNull = FindExplorerItem(treeOrNull->topLevelItem(0), QStringLiteral("Render Graphs"));
     REQUIRE(graphsOrNull != nullptr);
-    QTreeWidgetItem* mainOrNull = FindExplorerItem(graphsOrNull, QStringLiteral("main"));
+    QTreeWidgetItem* packageOrNull = FindExplorerItem(graphsOrNull, QStringLiteral("Lighting"));
+    REQUIRE(packageOrNull != nullptr);
+    packageOrNull->setExpanded(true);
+    QTreeWidgetItem* mainOrNull = FindExplorerItem(packageOrNull, QStringLiteral("main"));
     REQUIRE(mainOrNull != nullptr);
     const QPoint position = treeOrNull->visualItemRect(mainOrNull).center();
     QContextMenuEvent contextMenu(QContextMenuEvent::Mouse, position, treeOrNull->viewport()->mapToGlobal(position));
@@ -237,6 +240,107 @@ TEST_CASE("A single graph row offers folder removal separately from file removal
     CHECK(requests.first().at(2).toBool() == true);
     CHECK(requests.last().at(2).toBool() == false);
     menuOrNull->close();
+}
+
+TEST_CASE("A collapsed render graph directory offers only whole-folder removal and refresh",
+          "[editor][project-explorer]")
+{
+    QTemporaryDir project;
+    const QString root = QFileInfo(project.path()).canonicalFilePath();
+    const QString graph = QDir(root).filePath(QStringLiteral("graphs/Lighting/main.lurender.json"));
+    const QString library = QDir(root).filePath(QStringLiteral("graphs/Lighting/library.lurender.json"));
+    WriteExplorerFile(graph);
+    WriteExplorerFile(library);
+    WriteExplorerFile(QDir(root).filePath(QStringLiteral("other/Lighting/main.lurender.json")));
+    ProjectExplorer explorer;
+    explorer.SetProject(root, QStringLiteral("Test"));
+    explorer.resize(600, 600);
+    explorer.show();
+    QApplication::processEvents();
+    QTreeWidget* treeOrNull = explorer.findChild<QTreeWidget*>(QStringLiteral("projectExplorerTree"));
+    REQUIRE(treeOrNull != nullptr);
+    QTreeWidgetItem* graphsOrNull = FindExplorerItem(treeOrNull->topLevelItem(0), QStringLiteral("Render Graphs"));
+    REQUIRE(graphsOrNull != nullptr);
+    REQUIRE(graphsOrNull->childCount() == 2);
+    QTreeWidgetItem* folder = graphsOrNull->child(0);
+    CHECK(folder->text(0) == QStringLiteral("Lighting"));
+    CHECK(folder->data(0, DOCUMENT_QUALIFIER_ROLE).toString() == QStringLiteral("graphs"));
+    CHECK(graphsOrNull->child(1)->data(0, DOCUMENT_QUALIFIER_ROLE).toString() == QStringLiteral("other"));
+    CHECK(folder->isExpanded() == false);
+    REQUIRE(folder->childCount() == 2);
+    CHECK(folder->child(0)->text(0) == QStringLiteral("library"));
+    CHECK(folder->child(1)->text(0) == QStringLiteral("main"));
+    treeOrNull->setCurrentItem(graphsOrNull->child(1));
+    const QPoint position = treeOrNull->visualItemRect(folder).center();
+    QContextMenuEvent contextMenu(QContextMenuEvent::Mouse, position, treeOrNull->viewport()->mapToGlobal(position));
+    QApplication::sendEvent(treeOrNull->viewport(), &contextMenu);
+    QMenu* menuOrNull = explorer.findChild<QMenu*>(QStringLiteral("projectExplorerContextMenu"));
+    REQUIRE(menuOrNull != nullptr);
+    CHECK(menuOrNull->findChild<QAction*>(QStringLiteral("projectExplorerOpen")) == nullptr);
+    CHECK(menuOrNull->findChild<QAction*>(QStringLiteral("projectExplorerDuplicate")) == nullptr);
+    CHECK(menuOrNull->findChild<QAction*>(QStringLiteral("projectExplorerRemove")) == nullptr);
+    QAction* removeOrNull = menuOrNull->findChild<QAction*>(QStringLiteral("projectExplorerRemoveGraphFolder"));
+    REQUIRE(removeOrNull != nullptr);
+    QSignalSpy requests(&explorer, &ProjectExplorer::RemoveRequested);
+    removeOrNull->trigger();
+    REQUIRE(requests.size() == 1);
+    CHECK(requests.first().at(0).value<ProjectItemKind>() == ProjectItemKind::RenderGraph);
+    CHECK(requests.first().at(1).toStringList() == QStringList{library});
+    CHECK(requests.first().at(2).toBool() == true);
+    explorer.SetProject({}, {});
+    removeOrNull->trigger();
+    CHECK(requests.size() == 1);
+    menuOrNull->close();
+}
+
+TEST_CASE("Graph folder search and refresh retain selection and expansion by path", "[editor][project-explorer]")
+{
+    QTemporaryDir project;
+    const QString root = QFileInfo(project.path()).canonicalFilePath();
+    const QString local = QDir(root).filePath(QStringLiteral("local.lurender.json"));
+    const QString first = QDir(root).filePath(QStringLiteral("a/Shared/main.lurender.json"));
+    const QString second = QDir(root).filePath(QStringLiteral("b/Shared/main.lurender.json"));
+    const QString library = QDir(root).filePath(QStringLiteral("b/Shared/library.lurender.json"));
+    for (const QString& path : {local, first, second, library})
+    {
+        WriteExplorerFile(path);
+    }
+    ProjectExplorer explorer;
+    explorer.SetProject(root, QStringLiteral("Test"));
+    QTreeWidget* treeOrNull = explorer.findChild<QTreeWidget*>(QStringLiteral("projectExplorerTree"));
+    QLineEdit* filterOrNull = explorer.findChild<QLineEdit*>(QStringLiteral("projectExplorerFilter"));
+    REQUIRE(treeOrNull != nullptr);
+    REQUIRE(filterOrNull != nullptr);
+    QTreeWidgetItem* graphsOrNull = FindExplorerItem(treeOrNull->topLevelItem(0), QStringLiteral("Render Graphs"));
+    REQUIRE(graphsOrNull != nullptr);
+    REQUIRE(graphsOrNull->childCount() == 3);
+    CHECK(graphsOrNull->child(0)->text(0) == QStringLiteral("local"));
+    CHECK(explorer.GetFiles(ProjectItemKind::RenderGraph) == QStringList{local, first, library, second});
+    graphsOrNull->child(1)->setExpanded(true);
+    treeOrNull->setCurrentItem(graphsOrNull->child(2));
+    filterOrNull->setText(QStringLiteral("library.lurender.json"));
+    CHECK(graphsOrNull->child(0)->isHidden() == true);
+    CHECK(graphsOrNull->child(1)->isHidden() == true);
+    CHECK(graphsOrNull->child(2)->isHidden() == false);
+    CHECK(graphsOrNull->child(2)->isExpanded() == true);
+    CHECK(graphsOrNull->child(2)->child(1)->isHidden() == true);
+    explorer.Refresh();
+    graphsOrNull = FindExplorerItem(treeOrNull->topLevelItem(0), QStringLiteral("Render Graphs"));
+    REQUIRE(graphsOrNull != nullptr);
+    REQUIRE(graphsOrNull->childCount() == 3);
+    CHECK(graphsOrNull->child(2)->isSelected() == true);
+    CHECK(graphsOrNull->child(2)->isExpanded() == true);
+    filterOrNull->setText(QStringLiteral("b/Shared/"));
+    CHECK(graphsOrNull->child(1)->isHidden() == true);
+    CHECK(graphsOrNull->child(2)->child(1)->isHidden() == false);
+    filterOrNull->clear();
+    CHECK(graphsOrNull->child(1)->isHidden() == false);
+    CHECK(graphsOrNull->child(1)->isExpanded() == true);
+    CHECK(graphsOrNull->child(2)->isExpanded() == false);
+    QSignalSpy opens(&explorer, &ProjectExplorer::OpenRequested);
+    REQUIRE(explorer.ActivateItem(ProjectItemKind::RenderGraph, second) == true);
+    REQUIRE(opens.size() == 1);
+    CHECK(opens.first().at(1).toString() == second);
 }
 
 TEST_CASE("Explorer menus target the clicked file and expose each authoring category", "[editor][project-explorer]")
@@ -350,7 +454,6 @@ TEST_CASE("Explorer rows show document names, tell shared names apart by folder 
     CHECK(cornell->toolTip(0) == QDir::toNativeSeparators(QStringLiteral("assets/cornell-box.world.json")));
     // Two worlds named sponza: the folder tells them apart.
     QStringList sponzaQualifiers;
-    QStringList graphQualifiers;
     for (ludus::foundation::int32 index = 0; index < worlds->childCount(); ++index)
     {
         if (worlds->child(index)->text(0) == QStringLiteral("sponza"))
@@ -366,14 +469,16 @@ TEST_CASE("Explorer rows show document names, tell shared names apart by folder 
     CHECK(worlds->child(2)->text(0) == QStringLiteral("sponza"));
     CHECK(sponzaQualifiers.contains(QStringLiteral("assets")) == true);
     CHECK(sponzaQualifiers.contains(QStringLiteral("project folder")) == true);
-    // Graph packages are told apart by their own folder name, not the whole path.
+    REQUIRE(graphs->childCount() == 2);
+    CHECK(graphs->child(0)->text(0) == QStringLiteral("deferred"));
+    CHECK(graphs->child(1)->text(0) == QStringLiteral("forward"));
     for (ludus::foundation::int32 index = 0; index < graphs->childCount(); ++index)
     {
-        CHECK(graphs->child(index)->text(0) == QStringLiteral("main"));
-        graphQualifiers.append(graphs->child(index)->data(0, DOCUMENT_QUALIFIER_ROLE).toString());
+        REQUIRE(graphs->child(index)->childCount() == 1);
+        const QTreeWidgetItem* main = graphs->child(index)->child(0);
+        CHECK(main->text(0) == QStringLiteral("main"));
+        CHECK(main->data(0, DOCUMENT_QUALIFIER_ROLE).toString().isEmpty() == true);
     }
-    graphQualifiers.sort();
-    CHECK(graphQualifiers == QStringList{QStringLiteral("deferred"), QStringLiteral("forward")});
     // No row shows its extension, whatever its kind: the group and icon say what it is and the tooltip has the
     // whole file name. A manifest and a Slang source that share a name and a folder are told apart by type.
     for (QTreeWidgetItemIterator iterator(tree); *iterator != nullptr; ++iterator)

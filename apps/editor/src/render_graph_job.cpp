@@ -84,10 +84,12 @@ RenderGraphJobRequest MakeGraphBindingRequest(const QString& projectRoot,
                                               GraphBindingTarget kind,
                                               const QString& relativePath,
                                               const QString& graph,
-                                              const QString& configuration)
+                                              const QString& configuration,
+                                              GraphBindingQuery query)
 {
     RenderGraphJobRequest request;
-    request.Action = QStringLiteral("resolve");
+    request.Action =
+        query == GraphBindingQuery::ScriptGrants ? QStringLiteral("resolve-scripts") : QStringLiteral("resolve");
     request.Arguments.append(QStringLiteral("--project=") + projectRoot);
     const QString target = kind == GraphBindingTarget::World ? QStringLiteral("--world=") : QStringLiteral("--scene=");
     request.Arguments.append(target + relativePath);

@@ -52,6 +52,13 @@ enum class GraphBindingTarget : foundation::uint8
 /// Prepare save-bindings for Start: the tools validate document and replace ludus.rendering.json atomically.
 [[nodiscard]] RenderGraphJobRequest MakeGraphBindingSaveRequest(const QString& projectRoot, const QByteArray& document);
 
+/// ScriptGrants also links the selected graph's declared script ports without reading or running script code.
+enum class GraphBindingQuery : foundation::uint8
+{
+    Choices,
+    ScriptGrants,
+};
+
 /// Prepare a read-only project binding lookup for Start. Supply a project-relative
 /// target path. Null graph and configuration names request the authored defaults.
 /// The job returns the selected root, configuration and eligible keys in Payload.bindings.
@@ -59,7 +66,8 @@ enum class GraphBindingTarget : foundation::uint8
                                                             GraphBindingTarget kind,
                                                             const QString& relativePath,
                                                             const QString& graph = {},
-                                                            const QString& configuration = {});
+                                                            const QString& configuration = {},
+                                                            GraphBindingQuery query = GraphBindingQuery::Choices);
 
 /// Copied CLI result. Payload holds the versioned success object; failures keep the
 /// stable error code, message and the authored-source location/diagnostics.

@@ -935,6 +935,8 @@ install(FILES scripts/python/ludus_tools/__init__.py scripts/python/ludus_tools/
     scripts/python/ludus_tools/light_transformer.py scripts/python/ludus_tools/light_transformer_encoder.py
     scripts/python/ludus_tools/buildlock.py scripts/python/ludus_tools/render_graph.py
     scripts/python/ludus_tools/render_graph_bindings.py
+    scripts/python/ludus_tools/render_graph_endpoints.py
+    scripts/python/ludus_tools/render_graph_scripts.py
     scripts/python/ludus_tools/render_graph_language.py
     scripts/python/ludus_tools/render_graph_layout.py
     scripts/python/ludus_tools/render_graph_upscale.py scripts/python/ludus_tools/render_graph_sizes.py

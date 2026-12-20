@@ -293,6 +293,15 @@ static SceneInteraction MakeSceneTriangleInteraction(SceneContext scene,
     result.IsValid = true;
     return result;
 }
+// Apply the same triangle contract before packing, after unpacking and at direct interaction consumers.
+static bool IsSceneTriangleHitValid(SceneContext scene, ScenePrimitive primitive, float distanceWorld, uint4 payload)
+{
+    float2 barycentric = asfloat(payload.xy);
+    return scene.Representations == SCENE_REPRESENTATION_TRIANGLES && isfinite(distanceWorld) == true &&
+           distanceWorld >= 0 && all(payload.zw == uint2(0)) == true && all(isfinite(barycentric)) == true &&
+           all(barycentric >= 0) == true && barycentric.x + barycentric.y <= 1 &&
+           IsSceneTrianglePrimitiveCurrent(scene, primitive) == true;
+}
 // The packed triangle and barycentrics of a current, well-formed triangle interaction, without failing.
 static bool IsSceneTriangleInteractionCurrent(SceneContext scene,
                                               SceneInteraction interaction,
@@ -302,14 +311,10 @@ static bool IsSceneTriangleInteractionCurrent(SceneContext scene,
     outTriangle = SCENE_INVALID_INDEX;
     outBarycentric = float2(0);
     if (interaction.IsValid == false || interaction.Codec != SceneHitCodec::Triangle ||
-        any(interaction.Payload.zw != uint2(0)) == true ||
-        IsSceneTrianglePrimitiveCurrent(scene, interaction.Primitive) == false)
-        return false;
-    float2 barycentric = asfloat(interaction.Payload.xy);
-    if (all(isfinite(barycentric)) == false || any(barycentric < 0) == true || barycentric.x + barycentric.y > 1)
+        IsSceneTriangleHitValid(scene, interaction.Primitive, interaction.DistanceWorld, interaction.Payload) == false)
         return false;
     outTriangle = interaction.Primitive.PrimitiveIndex;
-    outBarycentric = barycentric;
+    outBarycentric = asfloat(interaction.Payload.xy);
     return true;
 }
 // Resolve an interaction for a consumer, latching InvalidArgument for an invalid or empty interaction, HitRecord for
@@ -534,33 +539,38 @@ ScenePrimitive GetSurfaceHitPrimitive(SceneContext scene, SurfaceHit hit)
 
 /// Encode the result of a query for a later pass of the same frame. sampleIndex and slot (for example the launch
 /// pixel or a path vertex) bind the record to where it is stored; the view, generation and codec revision bind it to
-/// the scene. A Surface result with an invalid interaction is stored as a failure. Charges no query.
+/// the scene. An unsupported view or a Surface result with a stale or malformed interaction is stored as a
+/// failure. Charges no query.
 SceneHitRecord
 EncodeSceneHitRecord(SceneContext scene, uint sampleIndex, uint slot, SceneQuery result, SceneInteraction interaction)
 {
-    bool isSurface = result == SceneQuery::Surface && interaction.IsValid == true;
-    SceneQuery stored = isSurface == true            ? SceneQuery::Surface
-                        : result == SceneQuery::Miss ? SceneQuery::Miss
-                                                     : SceneQuery::Failure;
-    uint codec = isSurface == true ? uint(interaction.Codec) : LUDUS_SCENE_HIT_CODEC_NONE;
-    uint payloadWords = codec == LUDUS_SCENE_HIT_CODEC_TRIANGLE ? LUDUS_SCENE_HIT_TRIANGLE_PAYLOAD_WORDS : 0;
+    // Kind is implicit in the codec. Validate the full tags and payload before narrowing any fields.
+    bool isSupportedView =
+        scene.Version == SCENE_INTERFACE_VERSION && (scene.Representations & ~SCENE_QUERY_KNOWN_REPRESENTATIONS) == 0;
+    uint triangleIndex;
+    float2 barycentric;
+    bool isSurface = isSupportedView == true && result == SceneQuery::Surface &&
+                     IsSceneTriangleInteractionCurrent(scene, interaction, triangleIndex, barycentric) == true;
+    SceneQuery stored = isSurface == true                                       ? SceneQuery::Surface
+                        : isSupportedView == true && result == SceneQuery::Miss ? SceneQuery::Miss
+                                                                                : SceneQuery::Failure;
+    uint codec = isSurface == true ? LUDUS_SCENE_HIT_CODEC_TRIANGLE : LUDUS_SCENE_HIT_CODEC_NONE;
+    uint payloadWords = isSurface == true ? LUDUS_SCENE_HIT_TRIANGLE_PAYLOAD_WORDS : 0;
     SceneHitRecord record;
-    record.Header =
-        uint4(SCENE_HIT_RECORD_REVISION | (uint(stored) << LUDUS_SCENE_HIT_HEADER_RESULT_SHIFT) |
-                  ((codec & LUDUS_SCENE_HIT_HEADER_CODEC_MASK) << LUDUS_SCENE_HIT_HEADER_CODEC_SHIFT) |
-                  (payloadWords << LUDUS_SCENE_HIT_HEADER_PAYLOAD_SHIFT) |
-                  (isSurface == true && interaction.IsFrontFace == true ? LUDUS_SCENE_HIT_HEADER_FRONT_FACE : 0) |
-                  ((scene.Representations & LUDUS_SCENE_HIT_HEADER_VIEW_MASK) << LUDUS_SCENE_HIT_HEADER_VIEW_SHIFT),
-              isSurface == true ? interaction.Primitive.Generation : scene.Generation,
-              sampleIndex);
+    record.Header = uint4(
+        SCENE_HIT_RECORD_REVISION | (uint(stored) << LUDUS_SCENE_HIT_HEADER_RESULT_SHIFT) |
+            (codec << LUDUS_SCENE_HIT_HEADER_CODEC_SHIFT) | (payloadWords << LUDUS_SCENE_HIT_HEADER_PAYLOAD_SHIFT) |
+            (isSurface == true && interaction.IsFrontFace == true ? LUDUS_SCENE_HIT_HEADER_FRONT_FACE : 0) |
+            ((scene.Representations & LUDUS_SCENE_HIT_HEADER_VIEW_MASK) << LUDUS_SCENE_HIT_HEADER_VIEW_SHIFT),
+        scene.Generation,
+        sampleIndex);
     record.Identity = uint4(slot, SCENE_INVALID_INDEX, SCENE_INVALID_INDEX, 0);
     record.Payload = uint4(0);
     if (isSurface == true)
     {
-        record.Identity.yzw = uint3(interaction.Primitive.InstanceIndex,
-                                    interaction.Primitive.PrimitiveIndex,
-                                    asuint(interaction.DistanceWorld));
-        record.Payload = uint4(interaction.Payload.xy, 0, 0);
+        record.Identity.yzw =
+            uint3(interaction.Primitive.InstanceIndex, triangleIndex, asuint(interaction.DistanceWorld));
+        record.Payload = uint4(asuint(barycentric), 0, 0);
     }
     return record;
 }
@@ -624,10 +634,8 @@ SceneQuery DecodeSceneHitRecord(SceneContext scene,
     float distanceWorld = asfloat(record.Identity.w);
     float2 barycentric = asfloat(record.Payload.xy);
     if (result != uint(SceneQuery::Surface) || codec != LUDUS_SCENE_HIT_CODEC_TRIANGLE ||
-        payloadWords != LUDUS_SCENE_HIT_TRIANGLE_PAYLOAD_WORDS || any(record.Payload.zw != uint2(0)) == true ||
-        IsSceneTrianglePrimitiveCurrent(scene, primitive) == false || isfinite(distanceWorld) == false ||
-        distanceWorld < 0 || all(isfinite(barycentric)) == false || any(barycentric < 0) == true ||
-        barycentric.x + barycentric.y > 1)
+        payloadWords != LUDUS_SCENE_HIT_TRIANGLE_PAYLOAD_WORDS ||
+        IsSceneTriangleHitValid(scene, primitive, distanceWorld, record.Payload) == false)
     {
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_HIT_RECORD);
         return SceneQuery::Failure;

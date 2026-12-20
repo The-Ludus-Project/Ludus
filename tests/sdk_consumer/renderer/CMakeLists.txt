@@ -154,6 +154,19 @@ elseif(APPLE)
 else()
     set(RG2_TEST_PROFILES "[\"spirv\"]")
 endif()
+set(rg3_embedded "${CMAKE_CURRENT_BINARY_DIR}/rg3-embedded")
+file(MAKE_DIRECTORY "${rg3_embedded}")
+function(embed_runtime_package target rg3_name)
+    string(TOUPPER "${rg3_name}" rg3_constant)
+    add_custom_command(OUTPUT "${rg3_embedded}/${rg3_name}_package.h"
+        COMMAND "${CMAKE_COMMAND}" "-DINPUT=${${rg3_name}_RUNTIME_PACKAGE}"
+            "-DOUTPUT=${rg3_embedded}/${rg3_name}_package.h" -DNAME=${rg3_constant}_PACKAGE
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/embed_bytes.cmake"
+        DEPENDS "${${rg3_name}_RUNTIME_PACKAGE}" "${CMAKE_CURRENT_SOURCE_DIR}/embed_bytes.cmake"
+        VERBATIM)
+    target_sources(${target} PRIVATE "${rg3_embedded}/${rg3_name}_package.h")
+endfunction()
+
 if(NOT EMSCRIPTEN)
     # The installed scene helper uses hardware ray tracing, supported only by native Metal/Vulkan.
     # Browser qualification uses the portable offscreen runtime graphs below.
@@ -166,6 +179,9 @@ if(NOT EMSCRIPTEN)
     configure_file("${scene_ray_source}/main.lushader.json.in" "${scene_ray_staged}/main.lushader.json" @ONLY)
     ludus_compile_render_graph(TARGET ludus_sdk_scene_shader_contract_consumer NAME rg2_scene_ray
         MANIFEST "${scene_ray_staged}/main.lushader.json" RUNTIME_PACKAGE)
+    embed_runtime_package(ludus_sdk_scene_shader_contract_consumer rg2_scene_ray)
+    add_test(NAME ludus_sdk_scene_shader_contract COMMAND ludus_sdk_scene_shader_contract_consumer)
+    target_include_directories(ludus_sdk_scene_shader_contract_consumer PRIVATE "${rg3_embedded}")
     # A scene compute pass (ComputePipeline with a Scene input) through the installed helper.
     set(scene_compute_source "${CMAKE_CURRENT_SOURCE_DIR}/../rg2/scene_compute")
     set(scene_compute_staged "${CMAKE_CURRENT_BINARY_DIR}/rg3-inputs/scene_compute")
@@ -214,8 +230,6 @@ add_executable(ludus_sdk_render_graph_runtime_consumer ../render_graph_runtime.c
 target_link_libraries(ludus_sdk_render_graph_runtime_consumer PRIVATE Ludus::GraphicsRenderer Ludus::FoundationTime)
 target_compile_options(ludus_sdk_render_graph_runtime_consumer PRIVATE -Wall -Wextra -Wpedantic -Werror -fno-exceptions)
 ludus_compile_renderer_shaders(TARGET ludus_sdk_render_graph_runtime_consumer SHADERS renderer_composite)
-set(rg3_embedded "${CMAKE_CURRENT_BINARY_DIR}/rg3-embedded")
-file(MAKE_DIRECTORY "${rg3_embedded}")
 set(rg3_fixtures offscreen masked_color)
 if(NOT EMSCRIPTEN)
     list(APPEND rg3_fixtures transparent)
@@ -241,14 +255,7 @@ foreach(rg3_fixture IN LISTS rg3_fixtures)
     configure_file("${rg3_input}/main.lushader.json.in" "${rg3_staged}/main.lushader.json" @ONLY)
     ludus_compile_render_graph(TARGET ludus_sdk_render_graph_runtime_consumer NAME ${rg3_name}
         MANIFEST "${rg3_staged}/main.lushader.json" RUNTIME_PACKAGE)
-    string(TOUPPER "${rg3_name}" rg3_constant)
-    add_custom_command(OUTPUT "${rg3_embedded}/${rg3_name}_package.h"
-        COMMAND "${CMAKE_COMMAND}" "-DINPUT=${${rg3_name}_RUNTIME_PACKAGE}"
-            "-DOUTPUT=${rg3_embedded}/${rg3_name}_package.h" -DNAME=${rg3_constant}_PACKAGE
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/embed_bytes.cmake"
-        DEPENDS "${${rg3_name}_RUNTIME_PACKAGE}" "${CMAKE_CURRENT_SOURCE_DIR}/embed_bytes.cmake"
-        VERBATIM)
-    target_sources(ludus_sdk_render_graph_runtime_consumer PRIVATE "${rg3_embedded}/${rg3_name}_package.h")
+    embed_runtime_package(ludus_sdk_render_graph_runtime_consumer "${rg3_name}")
 endforeach()
 target_include_directories(ludus_sdk_render_graph_runtime_consumer PRIVATE "${rg3_embedded}")
 if(EMSCRIPTEN)

@@ -319,6 +319,7 @@ class BuildTests(unittest.TestCase):
         client.write_text('native client')
         first, _ = build.tool_identity(self.helper, self.compiler, None, None, worker_socket='/unused/compiler.sock')
         self.assertIn('generator/render_graph_diagnostics.py', first)
+        self.assertIn('generator/render_graph_endpoints.py', first)
         self.assertIn('generator/render_graph_upscale.py', first)
         client.write_text('changed native client')
         second, _ = build.tool_identity(self.helper, self.compiler, None, None, worker_socket='/unused/compiler.sock')
@@ -1563,14 +1564,18 @@ class InstalledToolsTests(unittest.TestCase):
         self.assertIn("graphs/Common 共用/main.lurender.json", [item["root"] for item in described["candidates"]])
         original = (root / "ludus.rendering.json").read_bytes()
         root = root.rename(root.with_name("relocated project"))
+        def arguments(row):
+            kind = "world" if "world" in row else "scene"
+            args = ["--" + kind, row[kind]]
+            if "request" in row:
+                args.extend(["--graph", row["request"]])
+            if "select" in row:
+                args.extend(["--configuration", row["select"]])
+            return kind, args
+
         for row in fixture["cases"]:
             with self.subTest(row=row):
-                kind = "world" if "world" in row else "scene"
-                args = ["--" + kind, row[kind]]
-                if "request" in row:
-                    args.extend(["--graph", row["request"]])
-                if "select" in row:
-                    args.extend(["--configuration", row["select"]])
+                kind, args = arguments(row)
                 if "error" in row:
                     error = run("resolve", *args, status=1)["error"]
                     self.assertEqual(error["location"]["field"], row["error"])
@@ -1581,6 +1586,19 @@ class InstalledToolsTests(unittest.TestCase):
                         self.assertEqual(answer[field], row[field])
                     self.assertEqual(answer["target"], {kind: row[kind]})
                     self.assertEqual(answer["root"], policy["graphs"].get(row["graph"]))
+        (root / "meter.luau").write_text("error('resolution must never run this script')")
+        (root / "ludus.render-scripts.json").write_text(json.dumps(fixture["scripts"]))
+        for row in fixture["script_cases"]:
+            with self.subTest(row=row):
+                _, args = arguments(row)
+                if "error" in row:
+                    error = run("resolve-scripts", *args, status=1)["error"]
+                    self.assertEqual(error["location"]["field"], row["error"])
+                else:
+                    answer = run("resolve-scripts", *args)["bindings"]
+                    self.assertEqual(answer["scripts"]["version"], 1)
+                    self.assertEqual(answer["scripts"]["invocations"], row["invocations"])
+                    self.assertEqual(run("resolve-scripts", *args)["bindings"], answer)
         self.assertEqual((root / "ludus.rendering.json").read_bytes(), original)
 
     def test_installed_modules_import_without_the_source_tree(self):
@@ -1601,10 +1619,10 @@ class InstalledToolsTests(unittest.TestCase):
             # build.py's own imports, resolved against only the installed copy (-E -s also drop
             # PYTHONPATH and user site-packages, which may hold the full ludus_tools).
             probe = ('import sys; sys.path.insert(0, sys.argv[1]); '
-                     'from ludus_tools import render_graph_build, render_graph_execution, render_graph_bindings; '
-                     'assert render_graph_bindings.__file__.startswith(sys.argv[1]), render_graph_bindings.__file__; '
-                     'assert render_graph_build.__file__.startswith(sys.argv[1]), render_graph_build.__file__')
-            result = subprocess.run([sys.executable, '-E', '-s', '-c', probe, temporary],
+                     'from ludus_tools import render_graph_build, render_graph_execution, render_graph_bindings, render_graph_scripts; '
+                     'modules = (render_graph_bindings, render_graph_build, render_graph_scripts); '
+                     'sys.exit(0 if all(m.__file__.startswith(sys.argv[1]) for m in modules) else 1)')
+            result = subprocess.run([sys.executable, '-O', '-E', '-s', '-c', probe, temporary],
                                     capture_output=True, text=True, check=False)
             self.assertEqual(0, result.returncode, result.stderr)
 

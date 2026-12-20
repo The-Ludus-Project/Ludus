@@ -51,7 +51,14 @@
 #define SCENE_QUERY_CASE_V2_UNKNOWN_VIEW 40      // v2 on a view with a representation no provider serves
 #define SCENE_QUERY_CASE_EMPTY_VIEW 41           // v2 on a view that admits no representation
 #define SCENE_QUERY_CASE_V1_TIE 42               // v1 TraceClosest keeps its own tie rule
-#define SCENE_QUERY_CASE_COUNT 43
+#define SCENE_QUERY_CASE_ENCODE_KIND 43          // an unknown representation with a valid triangle codec
+#define SCENE_QUERY_CASE_ENCODE_CODEC 44         // an unknown codec whose low bits name the triangle codec
+#define SCENE_QUERY_CASE_ENCODE_PAYLOAD 45       // nonzero unused words before encoding
+#define SCENE_QUERY_CASE_ENCODE_GENERATION 46    // a stale primitive supplied to the writer
+#define SCENE_QUERY_CASE_ENCODE_DISTANCE 47      // negative distance supplied to the writer
+#define SCENE_QUERY_CASE_ENCODE_VIEW 48          // unknown view bit beyond the header field
+#define SCENE_QUERY_CASE_RECORD_EMPTY_VIEW 49    // a triangle record claiming an empty view
+#define SCENE_QUERY_CASE_COUNT 50
 
 // SceneQueryCaseRecord.Diagnostics.y when the case latched no failure.
 #define SCENE_QUERY_NO_FAILURE 0xffffffffU

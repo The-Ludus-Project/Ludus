@@ -91,11 +91,16 @@ dialog. If their open package has edits, **Save and Move to Trash** saves the
 package first. The Editor reloads a surviving root graph or opens the project
 default. When the project has no default graph, it uses the built-in graph.
 
-To remove a whole package, right-click one graph under **Render Graphs** and
-choose **Remove Render Graph Folder**. Check the folder path in the confirmation.
-For example, choosing either `main` or `library` in `graphs/Lighting/` moves the entire
-`Lighting` folder, including shaders, hidden files and subfolders. Other graphs in that
-folder move too. Close any Code tabs using files inside it and switch away from
+**Render Graphs** groups files by their containing directory. Expand a folder
+to open a graph. Search matches the full relative path and expands matching
+folders. Clear the search to restore the previous expansion state. Graphs at
+the project root appear directly under **Render Graphs**.
+
+To remove a whole package, right-click its folder or one of its graph files
+and choose **Remove Render Graph Folder**. Check the folder path in the
+confirmation. For example, removing `Lighting` moves all of `graphs/Lighting/`,
+including shaders, hidden files and subfolders, even when search hides them.
+Close any Code tabs using files inside it and switch away from
 any World or script loaded from it first. Choose **Save and Move to Trash** to
 include pending graph edits. The folder action is unavailable for graphs at the
 project root. **Remove** and the Delete shortcut still move only selected files.
@@ -6347,7 +6352,9 @@ the model and focused search buffer; changed paths update their roles. Structura
 changes restore selection by ID. Activate a Sound or Music row to open the
 existing Audio workspace, which retains its unsaved-change policy.
 
-**Import WAV / FLAC** asks for a stable resource ID. **Reimport selected** retains
+**Import audio** asks for a stable resource ID. The native editor accepts
+WAV and FLAC and can [convert a stereo Ogg Vorbis bed](../architecture/audio-authoring.md#import-an-ogg-vorbis-bed)
+with FFmpeg. **Reimport selected** retains
 the current audio-source ID and asks for its new export. It acts on the current row,
 including when several rows are selected. Both entry points,
 including the existing Audio import button (which opens Content), share the bounded decoder,
@@ -6363,9 +6370,10 @@ available and the old source active. When keyboard focus is in Content, the Edit
 requests a screen-reader announcement of the rejection and repair guidance on
 Qt 6.8 or later.
 
-The copied source is published to an immutable `sources/<key>.wav` or `.flac`
-file. The SHA-256 key includes source bytes, format, importer version and native
-copy profile. Only a successful compare-and-swap catalog replacement makes that
+The runtime source is published to an immutable `sources/<key>.wav` or `.flac`
+file. The SHA-256 key includes the runtime bytes, format, importer version and
+native copy profile. For Vorbis the key uses the converted WAV. The editor
+rechecks the original Ogg bytes before publication. Only a successful compare-and-swap catalog replacement makes that
 version active. Failed catalog publication retains the previous source and
 reports the unreferenced candidate path. Old versions and candidates are retained;
 this slice does not automatically delete them. There is no multi-file filesystem
