@@ -1,3 +1,4 @@
+#include "internal/graph_bindings_document.h"
 #include "internal/renderer_workspace.h"
 
 #include "internal/render_graph_configuration_template.h"
@@ -294,6 +295,12 @@ bool RendererWorkspace::RenameSelectedConfiguration(const QString& name)
     }
     const QString file = mSelectedFile;
     const QString configuration = mSelectedConfiguration;
+    const QString bindingBlock = name == configuration ? QString() : getConfigurationBindingBlock(configuration);
+    if (bindingBlock.isEmpty() == false)
+    {
+        mStatus->setText(bindingBlock);
+        return false;
+    }
     QString error;
     const RenderGraphDocumentStatus status = mDocument.RenameConfiguration(file, configuration, name, error);
     if (status != RenderGraphDocumentStatus::Ok)
@@ -615,6 +622,36 @@ bool RendererWorkspace::confirmTemplateRepair(RenderGraphTemplateBudgetIncrease&
     return true;
 }
 
+QString RendererWorkspace::getConfigurationBindingBlock(const QString& configuration) const
+{
+    const QString rootPath = GetProjectRootGraphPath();
+    if (mGraphBindingsOrNull == nullptr || rootPath.isEmpty() == true || mSelectedFile != mDocument.GetRootGraph())
+    {
+        return {};
+    }
+    // Check the saved file and the unsaved draft: either would otherwise name a configuration that is gone.
+    QVector<GraphBindingScope> scopes;
+    for (const GraphBindings* bindings : {&mGraphBindingsOrNull->GetSaved(), &mGraphBindingsOrNull->GetDraft()})
+    {
+        const QString key = bindings->FindKey(rootPath);
+        for (const GraphBindingScope& scope : FindGraphConfigurationUses(*bindings, key, configuration))
+        {
+            if (key.isEmpty() == false && scopes.contains(scope) == false)
+            {
+                scopes.append(scope);
+            }
+        }
+    }
+    if (scopes.isEmpty() == true)
+    {
+        return {};
+    }
+    return QStringLiteral("%1 is the starting configuration of these graph bindings:\n%2\nIn Project Settings → "
+                          "Render graph bindings, choose another starting configuration for each and save, then "
+                          "change %1. The graph was not changed.")
+        .arg(configuration, DescribeGraphBindingScopes(scopes));
+}
+
 bool RendererWorkspace::RemoveSelectedConfiguration()
 {
     if (CanCreateSubgraph() == false || selectedConfiguration().isEmpty() == true)
@@ -630,6 +667,12 @@ bool RendererWorkspace::RemoveSelectedConfiguration()
     const RenderGraphLightTransport transport = ReadRenderGraphLightTransport(graph);
     // Deleting a mapped configuration clears the render modes in the same edit (RemoveConfiguration).
     const bool isRenderMode = transport.Rgb == configuration || transport.Wave == configuration;
+    const QString bindingBlock = getConfigurationBindingBlock(configuration);
+    if (bindingBlock.isEmpty() == false)
+    {
+        mStatus->setText(bindingBlock);
+        return false;
+    }
     QString error;
     const RenderGraphDocumentStatus status = mDocument.RemoveConfiguration(file, configuration, error);
     if (status != RenderGraphDocumentStatus::Ok)

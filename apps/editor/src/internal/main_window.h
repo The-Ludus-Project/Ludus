@@ -82,6 +82,10 @@ class ScriptWorkspace;
 class StateView;
 class RendererWorkspace;
 class ProjectRenderingSettings;
+class GraphBindingsDocument;
+class GraphBindingsSettings;
+struct GraphBindingScope;
+enum class WorldGraphBindingCommand : foundation::uint8;
 class SettingsColumn;
 class StatusChip;
 class TimingPanel;
@@ -311,6 +315,15 @@ private:
     void openCodeFile(const QString& path, bool isPreview, foundation::int32 line = 0, foundation::int32 column = 0);
     void changeProjectItem(ProjectItemAction action, ProjectItemKind kind, const QString& path);
     void removeProjectItems(ProjectItemKind kind, const QStringList& paths, bool shouldRemoveFolder);
+    /// Explain why removing these project paths would leave ludus.rendering.json naming a missing World, scene or
+    /// graph root, with the repair; empty when nothing binds them.
+    [[nodiscard]] QString getGraphBindingRemovalBlock(const QStringList& paths) const;
+    /// Show Project Settings' Render graph bindings with scope selected and the choices focused.
+    void showGraphBindings(const GraphBindingScope& scope);
+    /// The World route: show the open World's graph choices, give it its own, or return it to the shared ones.
+    void editWorldGraphBindings(WorldGraphBindingCommand command);
+    /// The canvas route: bind a project root (project-relative main.lurender.json) to Worlds and scenes.
+    void bindRenderGraph(const QString& rootPath, const QString& configuration);
     void activateErrorEntry(const ErrorListEntry& entry);
     /// Offer the preview warning's luminaire repair in a confirmation box (Cancel is the default) and apply it to the
     /// World on acceptance. Returns false when the warning offers no repair.
@@ -363,6 +376,7 @@ private:
         World,
         Renderer,
         Project,
+        GraphBindings,
     };
     [[nodiscard]] HistoryTarget getHistoryTarget() const;
     /// Command name Undo (or Redo, with isRedo) would act on in target; empty when target has none.
@@ -407,6 +421,9 @@ private:
     RendererWorkspace* Renderer_;
     ConfigurationWorkspace* Configuration_ = nullptr;
     ProjectRenderingSettings* mRenderingSettingsOrNull = nullptr;
+    /// The project's World and scene graph bindings draft, shared by Project Settings, the World and the canvas.
+    GraphBindingsDocument* mGraphBindingsOrNull = nullptr;
+    GraphBindingsSettings* mGraphBindingsSettingsOrNull = nullptr;
     QWidget* ProjectSettings_ = nullptr;
     AudioWorkspace* Audio_ = nullptr;
     ContentWorkspace* Content_ = nullptr;

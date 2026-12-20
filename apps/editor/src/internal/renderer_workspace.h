@@ -77,6 +77,7 @@ class CodeEditorArea;
 class CodeReferencesWindow;
 class CodeDocumentTab;
 class CodeDocumentController;
+class GraphBindingsDocument;
 class CodeFormatter;
 class RenderGraphShaderAssistance;
 struct ErrorListEntry;
@@ -482,6 +483,15 @@ public:
     /// unedited default is shown (when this build has one), otherwise GetRuntimePackagePath().
     [[nodiscard]] QString GetPreviewPackagePath() const;
     [[nodiscard]] QString GetStatusText() const;
+    /// Report the outcome of a command that started on this graph (for example binding it to Worlds) in the
+    /// Renderer's own status line.
+    void ShowStatus(const QString& message);
+    /// The project's graph bindings draft, borrowed for the window's lifetime: configuration renames and
+    /// deletions it names as a starting choice are refused here with their repair. Null disables the check.
+    void SetGraphBindings(const GraphBindingsDocument* bindingsOrNull);
+    /// The open graph's project-relative main.lurender.json when it is a project package root; empty for the
+    /// built-in graph, a library file or a graph outside the project.
+    [[nodiscard]] QString GetProjectRootGraphPath() const;
     /// Current source, activation, build or extraction diagnostic, even while another graph keeps rendering.
     [[nodiscard]] QString GetRenderProblem() const;
     /// Whether GetRenderProblem is the activation failure the shell's Error List shows, so the workspace's own status
@@ -643,6 +653,9 @@ Q_SIGNALS:
     void RenderingWorkspaceVisibilityChanged(bool isVisible);
     void ShaderCodeWorkspaceRequested();
     void GraphWorkspaceRequested();
+    /// The canvas's Bind to World or Scene… asks to bind rootPath (project-relative main.lurender.json), starting
+    /// from the displayed configuration.
+    void BindToTargetsRequested(const QString& rootPath, const QString& configuration);
     /// Ask the shell to show this Source editor beside the existing World document.
     void CodeViewportRequested();
     /// Request that the shell toggle its reversible focus layout for this document.
@@ -670,6 +683,9 @@ Q_SIGNALS:
     void RenderProblemChanged();
 
 private:
+    /// Why renaming or deleting configuration of the root graph would leave ludus.rendering.json naming a
+    /// configuration that no longer exists, with the repair; empty when no binding starts with it.
+    [[nodiscard]] QString getConfigurationBindingBlock(const QString& configuration) const;
     [[nodiscard]] bool startJob(const QString& action,
                                 const QStringList& arguments,
                                 bool shouldCaptureSnapshot,
@@ -887,6 +903,7 @@ private:
     static constexpr foundation::int32 NODE_ROLE = Qt::UserRole + 2;
     ToolingPaths mTooling;
     QString mProjectRoot;
+    const GraphBindingsDocument* mGraphBindingsOrNull = nullptr;
     foundation::uint64 mEpoch = 0;
     foundation::uint64 mNextRequest = 0;
     foundation::uint64 mActiveRequest = 0;

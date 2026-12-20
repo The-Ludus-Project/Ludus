@@ -589,10 +589,12 @@ def cmd_install_butler(args) -> int:
 def cmd_render_graph(args) -> int:
     from . import render_graph
 
-    if args.graph_action in ("resolve", "save-bindings"):
+    if args.graph_action in ("resolve", "save-bindings", "describe-bindings"):
         from . import render_graph_bindings as bindings
         if args.graph_action == "save-bindings":
             result = bindings.save(args.project, sys.stdin.buffer.read(bindings.MAX_BYTES + 1))
+        elif args.graph_action == "describe-bindings":
+            result = bindings.describe(args.project)
         else:
             kind = "world" if args.world is not None else "scene"
             result = bindings.resolve(args.project, kind, getattr(args, kind),
@@ -1032,6 +1034,10 @@ def build_parser() -> argparse.ArgumentParser:
     save = graphs.add_parser("save-bindings", help="validate and save ludus.rendering.json from UTF-8 stdin")
     save.add_argument("--project", required=True, help="project root directory")
     save.set_defaults(func=cmd_render_graph)
+    describe = graphs.add_parser("describe-bindings",
+                                 help="report saved bindings, root configurations, Worlds, scenes and a first-setup proposal")
+    describe.add_argument("--project", required=True, help="project root directory")
+    describe.set_defaults(func=cmd_render_graph)
     layout = graphs.add_parser("buffer-layout", help="reflect the storage stride of one Buffer struct")
     layout.add_argument("manifest")
     layout.add_argument("--root", required=True)

@@ -813,6 +813,8 @@ ludus_editor_add_objects(ludus_editor_render_graph_authoring
     src/internal/render_graph_luminaire_coverage.h src/render_graph_luminaire_coverage.cpp
     src/internal/world_lighting_coverage.h src/world_lighting_coverage.cpp
     src/renderer_workspace_resolution.cpp
+    src/internal/graph_bindings.h src/graph_bindings.cpp
+    src/internal/graph_bindings_document.h src/graph_bindings_document.cpp
     src/internal/render_graph_creation.h src/render_graph_creation.cpp
     src/internal/render_graph_template_registry.h src/render_graph_template_registry.cpp
     src/internal/render_graph_quick_add.h src/render_graph_quick_add.cpp
@@ -1054,6 +1056,11 @@ ludus_editor_add_objects(ludus_editor_application
     src/play_progress.cpp
     src/play_sky_controls.cpp
     src/main_window_project_files.cpp
+    src/main_window_graph_bindings.cpp
+    src/internal/graph_bindings_settings.h
+    src/graph_bindings_settings.cpp
+    src/internal/graph_binding_dialog.h
+    src/graph_binding_dialog.cpp
     src/internal/recent_project_delegate.h
     src/recent_project_delegate.cpp
     src/internal/command_palette.h
@@ -1683,6 +1690,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_terrain_cook_tests.cpp
         tests/world_terrain_stroke_tests.cpp
         tests/world_aperture_tests.cpp
+        tests/graph_bindings_tests.cpp
         tests/wave_power_tests.cpp
         tests/world_absorbing_medium_tests.cpp
         tests/material_inspection_tests.cpp

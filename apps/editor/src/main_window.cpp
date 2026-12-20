@@ -21,6 +21,8 @@
 #include "internal/editor_icons.h"
 #include "internal/engine_pin.h"
 #include "internal/error_list.h"
+#include "internal/graph_bindings_document.h"
+#include "internal/graph_bindings_settings.h"
 #if LUDUS_TARGET_OS != LUDUS_OS_WEB
 #    include "internal/biome_workflow.h"
 #    include "internal/localization_workflow.h"
@@ -1468,6 +1470,12 @@ bool MainWindow::SaveProjectSettings()
         StatusLabel_->setText(QStringLiteral("The renderer could not be saved. Resolution edits remain in its draft."));
         return false;
     }
+    // Bindings save through the project tools, which validate the whole draft first. A failure stays in the
+    // Render graph bindings section with its field and repair; the descriptor still saves.
+    if (mGraphBindingsOrNull->IsDirty() == true && mGraphBindingsOrNull->GetDraft().IsPresent == true)
+    {
+        static_cast<void>(mGraphBindingsOrNull->Save());
+    }
     const ResultCode result = Controller_->Save();
     if (result == ResultCode::Conflict)
     {
@@ -1609,6 +1617,9 @@ void MainWindow::OnStateChanged()
         }
         if (restore)
         {
+            // The bindings file sits beside ludus.project.json; a reload restarts its draft from disk.
+            mGraphBindingsOrNull->SetProject(
+                QFileInfo(QFileInfo(state.DescriptorPath).absolutePath()).canonicalFilePath());
             SetProjectWorkspace(root, true);
             // After the saved tab layout is restored, reopen any unsaved buffer
             // the journal held and re-anchor its draft to the current baseline.
@@ -1630,6 +1641,7 @@ void MainWindow::OnStateChanged()
     else
     {
         SetProjectWorkspace({}, false);
+        mGraphBindingsOrNull->SetProject({});
         World_->SetProject({}, state.ProjectEpoch);
         Scripts_->SetProject({}, {}, {});
         Renderer_->SetProject({}, state.ProjectEpoch);
@@ -2100,9 +2112,11 @@ void MainWindow::RenderCapabilities()
     mUseEditorEngineButtonOrNull->setVisible(shouldOfferEditorEngine);
     mUseEditorEngineButtonOrNull->setEnabled(shouldOfferEditorEngine && SetupProjectAction_->isEnabled());
     const bool canSaveRendering = caps.CanEdit == true && Renderer_->IsDirty() == true && Renderer_->CanSave() == true;
-    ProjectSaveButton_->setEnabled((caps.CanSave == true || canSaveRendering == true) &&
+    const bool canSaveBindings = caps.CanEdit == true && mGraphBindingsOrNull->IsDirty() == true;
+    ProjectSaveButton_->setEnabled((caps.CanSave == true || canSaveRendering == true || canSaveBindings == true) &&
                                    Content_->Importing() == false);
     mRenderingSettingsOrNull->SetProjectEditable(caps.CanEdit);
+    mGraphBindingsSettingsOrNull->SetProjectEditable(caps.CanEdit);
 #if defined(Q_OS_WASM)
     ProjectSaveButton_->setText(QStringLiteral("Save and download"));
 #endif
@@ -2726,7 +2740,9 @@ void MainWindow::OnSetupProject()
 bool MainWindow::ConfirmProjectChange(const QString& action)
 {
     CommitProjectFields();
-    if (Controller_->State().Document != DocumentState::ProjectLoaded || Controller_->State().Dirty() == false)
+    const bool areBindingsDirty = mGraphBindingsOrNull->IsDirty() == true;
+    if (Controller_->State().Document != DocumentState::ProjectLoaded ||
+        (Controller_->State().Dirty() == false && areBindingsDirty == false))
     {
         return true;
     }
@@ -2738,7 +2754,19 @@ bool MainWindow::ConfirmProjectChange(const QString& action)
                               QMessageBox::Cancel);
     if (choice == QMessageBox::Save)
     {
-        return SaveProjectSettings();
+        if (areBindingsDirty == true && mGraphBindingsOrNull->SaveAndWait() == false)
+        {
+            // Keep the draft and the project open: the section shows the failing field and its repair.
+            showGraphBindings(mGraphBindingsSettingsOrNull->GetSelectedScope());
+            QMessageBox::warning(this,
+                                 QStringLiteral("Graph bindings not saved"),
+                                 mGraphBindingsOrNull->GetMessage().isEmpty() == true
+                                     ? QStringLiteral("The graph bindings could not be saved. Repair them in Project "
+                                                      "Settings, then try again.")
+                                     : mGraphBindingsOrNull->GetMessage());
+            return false;
+        }
+        return Controller_->State().Dirty() == false || SaveProjectSettings();
     }
     return choice == QMessageBox::Discard;
 }

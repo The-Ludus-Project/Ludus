@@ -46,6 +46,12 @@ enum class GraphBindingTarget : foundation::uint8
     Scene,
 };
 
+/// Prepare describe-bindings for Start: the saved bindings or their first validation error, root configurations,
+/// project Worlds and scene sources and a first-setup proposal, in Payload.bindings. Never writes files.
+[[nodiscard]] RenderGraphJobRequest MakeGraphBindingDescriptionRequest(const QString& projectRoot);
+/// Prepare save-bindings for Start: the tools validate document and replace ludus.rendering.json atomically.
+[[nodiscard]] RenderGraphJobRequest MakeGraphBindingSaveRequest(const QString& projectRoot, const QByteArray& document);
+
 /// Prepare a read-only project binding lookup for Start. Supply a project-relative
 /// target path. Null graph and configuration names request the authored defaults.
 /// The job returns the selected root, configuration and eligible keys in Payload.bindings.
@@ -101,6 +107,10 @@ public:
     [[nodiscard]] bool Start(const ToolingPaths& tooling, const RenderGraphJobRequest& request);
     void Cancel();
     [[nodiscard]] bool IsActive() const noexcept;
+    /// Block the calling (GUI) thread until the active job finishes or milliseconds pass, emitting Finished
+    /// before returning. For short explicit operations whose caller must know the outcome now. True when no job
+    /// remains active.
+    [[nodiscard]] bool WaitForFinished(foundation::int32 milliseconds);
     /// Parse one CLI JSON document into a result; shared with tests for CLI equivalence.
     [[nodiscard]] static RenderGraphJobResult
     ParseOutput(const RenderGraphJobRequest& request, const QByteArray& output, foundation::int32 exitCode);

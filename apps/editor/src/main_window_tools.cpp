@@ -16,6 +16,7 @@
 #include "internal/editor_commands.h"
 #include "internal/error_list.h"
 #include "internal/external_code_editor.h"
+#include "internal/graph_bindings_document.h"
 #include "internal/main_window.h"
 #include "internal/options_dialog.h"
 #include "internal/project_explorer.h"
@@ -520,7 +521,8 @@ void MainWindow::renderDocumentTitles()
     render(Scripts_, QStringLiteral("Scripts"), Scripts_->Dirty());
     render(ProjectSettings_,
            QStringLiteral("Project Settings"),
-           Controller_->State().Dirty() == true || Renderer_->IsDirty() == true);
+           Controller_->State().Dirty() == true || Renderer_->IsDirty() == true ||
+               (mGraphBindingsOrNull != nullptr && mGraphBindingsOrNull->IsDirty() == true));
     render(Configuration_, QStringLiteral("Configuration"), Configuration_->Dirty());
 }
 

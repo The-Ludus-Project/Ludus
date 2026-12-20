@@ -6,6 +6,7 @@
 #include "internal/controller.h"
 #include "internal/document_well.h"
 #include "internal/editor_files.h"
+#include "internal/graph_bindings_document.h"
 #include "internal/main_window.h"
 #include "internal/project_explorer.h"
 #include "internal/project_files.h"
@@ -356,6 +357,35 @@ void MainWindow::removeProjectItems(ProjectItemKind kind, const QStringList& pat
             return;
         }
         relativePaths.append(QDir(root).relativeFilePath(path));
+    }
+    // Supported removals never leave ludus.rendering.json naming a missing World, scene or graph root: stop before
+    // moving anything and lead to the binding that needs repair.
+    const QString bindingBlock =
+        getGraphBindingRemovalBlock(folder.isEmpty() == true ? paths : QStringList{folder} + paths);
+    if (bindingBlock.isEmpty() == false)
+    {
+        QMessageBox blocked(QMessageBox::Information,
+                            QStringLiteral("Files are bound to render graphs"),
+                            QStringLiteral("These files are still used by the project's render graph bindings."),
+                            QMessageBox::Cancel,
+                            this);
+        blocked.setTextFormat(Qt::PlainText);
+        blocked.setInformativeText(bindingBlock);
+        const QPushButton* open = blocked.addButton(QStringLiteral("Open Graph Bindings"), QMessageBox::AcceptRole);
+        blocked.setDefaultButton(QMessageBox::Cancel);
+        blocked.exec();
+        if (blocked.clickedButton() == open)
+        {
+            GraphBindingScope scope;
+            const QString relative = QDir(mGraphBindingsOrNull->GetProjectRoot())
+                                         .relativeFilePath(QFileInfo(paths.first()).canonicalFilePath());
+            if (kind == ProjectItemKind::World)
+            {
+                scope = GraphBindingScope{ .Kind = GraphBindingTarget::World, .Path = relative };
+            }
+            showGraphBindings(scope);
+        }
+        return;
     }
     if (isOtherDocumentOpen() == true)
     {

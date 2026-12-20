@@ -17,6 +17,8 @@
 #include "internal/editor_style.h"
 #include "internal/engine_pin.h"
 #include "internal/error_list.h"
+#include "internal/graph_bindings_document.h"
+#include "internal/graph_bindings_settings.h"
 #include "internal/item_selection.h"
 #include "internal/main_window.h"
 #include "internal/notice_banner.h"
@@ -577,6 +579,21 @@ void MainWindow::BuildUi()
     mRenderingSettingsOrNull = new ProjectRenderingSettings(*Renderer_, renderingSection);
     renderingSection->GetFooter().addWidget(mRenderingSettingsOrNull);
     column->ShareLabelColumn(mRenderingSettingsOrNull->GetForm());
+    // Render graph bindings: which project graphs each World and standalone scene can select and start with.
+    SettingsSection* bindingsSection = new SettingsSection(QStringLiteral("Render graph bindings"), column);
+    bindingsSection->setObjectName(QStringLiteral("projectGraphBindingsSection"));
+    projectLayout->insertWidget(projectLayout->count() - 1, bindingsSection);
+    mGraphBindingsOrNull = new GraphBindingsDocument(Controller_->Tooling(), this);
+    mGraphBindingsSettingsOrNull = new GraphBindingsSettings(*mGraphBindingsOrNull, bindingsSection);
+    bindingsSection->GetFooter().addWidget(mGraphBindingsSettingsOrNull);
+    connect(mGraphBindingsOrNull, &GraphBindingsDocument::Changed, this, &MainWindow::RenderDocumentActions);
+    connect(mGraphBindingsOrNull, &GraphBindingsDocument::Changed, this, &MainWindow::renderDocumentTitles);
+    connect(mGraphBindingsSettingsOrNull, &GraphBindingsSettings::OpenFileRequested, this, [this](const QString& path) {
+        openCodeFile(path, false);
+    });
+    Renderer_->SetGraphBindings(mGraphBindingsOrNull);
+    connect(Renderer_, &RendererWorkspace::BindToTargetsRequested, this, &MainWindow::bindRenderGraph);
+    connect(World_, &WorldWorkspace::GraphBindingsRequested, this, &MainWindow::editWorldGraphBindings);
     // The render-graph preview borrows the device and extraction of whichever viewport the
     // World shows (its imported scene or its schema-bound panel) and follows it when it changes.
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)

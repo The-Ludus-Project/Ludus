@@ -289,3 +289,131 @@ def resolve(directory, kind, target, *, graph=None, configuration=None):
     return {"version": VERSION, "source": source, "target": {kind: target}, "allowed": allowed,
             "default": default, "graph": key, "root": info["root"], "configuration": configuration,
             "configurations": info["configurations"]}
+
+
+MAX_PROJECT_FILES = 4096
+MAX_PROJECT_DEPTH = 12
+# Folders the Editor and build own; they never hold authored Worlds or scene sources.
+SKIPPED_FOLDERS = {"out", "build", "node_modules"}
+
+
+def _key(name, used):
+    """Derive a stable graph key from a package folder name for first setup."""
+    letters = "".join(character if character.isascii() and (character.isalnum() or character in "_-") else "-"
+                      for character in name).strip("-_").lower()
+    while "--" in letters:
+        letters = letters.replace("--", "-")
+    if not letters or not letters[0].isalpha():
+        letters = "graph-" + letters if letters else "graph"
+    letters = letters[:63].rstrip("-_")
+    key = letters
+    suffix = 2
+    while key.casefold() in used:
+        tail = f"-{suffix}"
+        key = letters[:63 - len(tail)] + tail
+        suffix += 1
+    used.add(key.casefold())
+    return key
+
+
+def _lenient_root(root, relative, field):
+    try:
+        return _root_info(root, relative, field)
+    except ToolingError as error:
+        return {"root": relative, "error": error.message}
+
+
+def _targets(root):
+    """Bounded list of project Worlds and scene sources, project-relative and sorted."""
+    found = {"world": [], "scene": []}
+    count = 0
+    pending = [(root, "", 0)]
+    while pending:
+        directory, prefix, depth = pending.pop()
+        try:
+            with os.scandir(directory) as entries:
+                listed = sorted(entries, key=lambda entry: entry.name)
+        except OSError:
+            continue
+        for entry in listed:
+            if entry.name.startswith(".") or entry.is_symlink():
+                continue
+            relative = prefix + entry.name
+            if entry.is_dir(follow_symlinks=False):
+                if depth < MAX_PROJECT_DEPTH and not (depth == 0 and entry.name in SKIPPED_FOLDERS):
+                    pending.append((Path(entry.path), relative + "/", depth + 1))
+                continue
+            for kind, suffix in TARGET_SUFFIX.items():
+                if entry.name.endswith(suffix) and entry.name != suffix:
+                    count += 1
+                    if count > MAX_PROJECT_FILES:
+                        return found, True
+                    found[kind].append(relative)
+    for paths in found.values():
+        paths.sort()
+    return found, False
+
+
+def describe(directory):
+    """Return what an editor needs to author bindings without writing anything.
+
+    Reports the saved document or its first validation error (with the parsed draft when it is still a JSON
+    object), each declared and discovered root's configurations, the project's Worlds and scene sources, and a
+    first-setup proposal that keeps today's discovery default.
+    """
+    root = _project(directory)
+    candidates = []
+    used = set()
+    for relative in _legacy(root):
+        if relative == RASTER:
+            continue
+        candidate = _lenient_root(root, relative, "graphs")
+        candidate["key"] = _key(relative.split("/")[-2], used)
+        candidates.append(candidate)
+    targets, truncated = _targets(root)
+    result = {"version": VERSION, "file": FILE_NAME, "present": False, "document": None, "error": None,
+              "roots": {RASTER: _builtin()[RASTER]}, "candidates": candidates, "worlds": targets["world"],
+              "scenes": targets["scene"], "truncated": truncated}
+    usable = [candidate for candidate in candidates if "error" not in candidate]
+    default = usable[0] if usable else None
+    result["proposal"] = {
+        "version": VERSION,
+        "graphs": {candidate["key"]: candidate["root"] for candidate in usable},
+        "shared": {"allowed": [candidate["key"] for candidate in usable] or [RASTER],
+                   "default": {"graph": default["key"] if default else RASTER,
+                               "configuration": default["default"] if default else "Default"}},
+        "targets": []}
+    try:
+        path = _file(root)
+    except ToolingError as error:
+        result["present"] = True
+        result["error"] = {"field": error.location["field"], "message": error.message}
+        return result
+    if path is None:
+        return result
+    result["present"] = True
+    try:
+        with path.open("rb") as stream:
+            data = stream.read(MAX_BYTES + 1)
+    except OSError as error:
+        result["error"] = {"field": "document", "message": f"{FILE_NAME} document: cannot read ({error}). "
+                                                           "Check read access and retry."}
+        return result
+    try:
+        document, roots, _ = _validate(root, data)
+        result["document"] = document
+        result["roots"].update({key: info for key, info in roots.items() if key != RASTER})
+    except ToolingError as error:
+        result["error"] = {"field": error.location["field"], "message": error.message}
+        try:
+            draft = render_graph_build.document(data, FILE_NAME) if len(data) <= MAX_BYTES else None
+        except ToolingError:
+            draft = None
+        if type(draft) is dict:
+            result["document"] = draft
+            graphs = draft.get("graphs")
+            if type(graphs) is dict:
+                for key, relative in list(graphs.items())[:MAX_ROOTS]:
+                    if type(key) is str and type(relative) is str and key != RASTER:
+                        result["roots"][key] = _lenient_root(root, relative, "graphs." + key)
+    return result

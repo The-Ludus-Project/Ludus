@@ -105,9 +105,10 @@ sizes and build jobs before admitting a document.
 
 ## World and scene graph bindings
 
-**WB1 implemented.** The native Editor job and installed project tools share
+**WB1 and WB2 implemented.** The native Editor job and installed project tools share
 the [binding resolver and file format](../development/render-graph-authoring.md#resolve-a-world-or-scene-graph).
-Editor controls, viewport switching, cooking and player integration remain
+The Editor [authors and repairs bindings](../development/render-graph-authoring.md#bind-a-graph-to-worlds-and-scenes).
+Viewport switching, cooking and player integration remain
 proposed in the [delivery plan](#delivery-and-acceptance).
 An author wants the title screen to run the Menu graph, the gallery to start
 with Main and either World to use a shared illustration graph. A new World
@@ -219,12 +220,17 @@ tools must agree on a common set of valid and invalid fixtures.
 
 ### Bind from either end
 
-**Proposed for WB2.** The CLI can already validate and save a binding.
+**WB2 implemented.** The Editor workflow is in
+[Bind a graph to Worlds and scenes](../development/render-graph-authoring.md#bind-a-graph-to-worlds-and-scenes).
+Supported removals and configuration renames stop with a repair instead of
+updating references. Missing files are shown with **Rebind** repairs. Play
+and the viewport do not use the result before WB3 and WB5.
 
 1. From **World → Render Graphs** choose **Customize for this World**.
    Start with a copy of the shared choices. Add an existing project root,
    choose its starting configuration and select **Make Default**. The same
-   controls in **Project Settings → Rendering** accept a World or direct scene.
+   controls in **Project Settings → Render graph bindings** accept a World or
+   direct scene.
 2. From the root canvas context menu choose **Bind to World or Scene…**.
    Show where the graph is already available, including through inheritance.
    **Only selected targets** removes it from shared and all other lists.
