@@ -466,3 +466,53 @@ Reviewed December 12, 2026. **Adopted** as guidance; no trial.
    Revisit a target-velocity feed-forward option in the rig definition only
    when a named game's vehicle or sprint follow visibly trails its framing
    point.
+
+#### Iterating on a Dynamic Camera System
+
+Reviewed December 20, 2026. **Adopted** one blend policy, **tracked** one framing
+gap, rest already covered or deferred.
+
+1. **Source.** Phil Wilkins, *Iterating on a Dynamic Camera System*, GDC 2011,
+   Sony Santa Monica: the God of War series camera. The slides and speaker notes
+   were read in full: selection (slides 3-7), blending (9-35), animated, dynamic
+   and combat cameras (37-83) and targeting (85-141). The talk reports
+   production experience and videos, with no measurements.
+2. **Adopted.** Euler-style blending avoids the roll a quaternion blend adds
+   between level cameras (slides 14, 17-35). A Ludus director test confirmed
+   it: a shortest-arc blend between level orbit and fixed views tilted the right
+   axis to a world-up component of 0.145. `CameraBlendOrientation::KeepHorizon`
+   interpolates heading by its shortest turn, and pitch and roll separately. Ludus
+   folds roll into heading at vertical views instead of the talk's gimbal
+   transform. It does not adopt the 2D heading vector, whose shrinking length
+   the talk used to warn about fragile half-turn blends. See
+   [transitions and cuts](camera-systems.md#transitions-and-cuts) and
+   [#3911](https://github.com/The-Ludus-Project/Ludus/issues/3911).
+3. **Tracked.** Prioritized framing keeps the highest-priority target in frame
+   by framing lower levels first. It eases targets in from the hero, so a spawn
+   at the frame edge does not pop, and it clamps targets in front of the camera
+   (slides 97-141). Ludus's C3 fit centers an unweighted mean without history
+   (`FitCameraFraming`). Read from the code, it shares all three failures; no
+   fixture reproduces them yet. Tracked in
+   [#3912](https://github.com/The-Ludus-Project/Ludus/issues/3912) for C8 and C9
+   group shots.
+4. **Already covered.** Priority selection and game-owned zones with filters
+   (slides 3-7) match the director's override priority and zone adapter. A
+   single fixed constraint order without oscillation-prone feedback (slide 63)
+   matches the evaluation pipeline. An undamped player target (slide 87) matches
+   damping on few channels. A drive rail and dolly use a local nearest-point
+   search from the previous parameter (slides 39, 55), which C7
+   ([#2943](https://github.com/The-Ludus-Project/Ludus/issues/2943)) already
+   specifies.
+5. **Deferred.** Revisit each when its trigger arrives:
+   - A blend tree with averaged, zone-position weights (slides 9-12).
+     Trigger: a game that crossfades two shots by position across a zone.
+     Ludus evaluates at most two rigs.
+   - Jump correction that ignores the vertical jump arc (slide 88).
+     Trigger: a third-person follow driven by the jumping walking controller,
+     such as the World Demo director ([#2806](https://github.com/The-Ludus-Project/Ludus/issues/2806)).
+   - Two-sphere damping of animation-socket targets (slides 92-96).
+     Trigger: framing targets taken from animated joints.
+   - A synchronized combat rig whose shot keeps the environment camera's
+     position and refits the field of view (slides 69-83).
+     Trigger: C8 shot resources for animated encounters. Ludus keeps collision
+     instead of the talk's no-collision choice.

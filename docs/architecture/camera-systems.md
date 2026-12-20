@@ -341,6 +341,11 @@ Re-evaluate bounds if the basis changes. Orthographic fit solves the required
 vertical span from both axes and aspect. Honor dolly/FOV limits and return
 `FramingLimited` if the group cannot fit. A zero-radius single target is valid.
 
+The current group fit centers the unweighted mean of the targets and keeps no
+history. A prioritized fit that keeps the highest-priority target in frame,
+eases target admission and removal, and clamps targets in front of the eye is
+tracked in [#3912](https://github.com/The-Ludus-Project/Ludus/issues/3912).
+
 Look-ahead uses a supplied or explicitly filtered velocity with displacement
 and time limits. Reset it on teleports and target identity changes. Disable or
 reduce it for noisy animation sockets; do not estimate it by dividing a position
@@ -433,7 +438,10 @@ at every rate" checks the lag relation. -->
 
 A normal blend updates outgoing and incoming rigs, then blends their samples.
 Use a normalized elapsed time and a named monotonic easing curve. Linear position
-plus shortest-path quaternion interpolation is the baseline. A target-centered
+plus shortest-path quaternion interpolation is the baseline. Between two level
+views that differ in heading and pitch, that arc rolls the horizon mid-blend, so
+world-up rigs select the keep-horizon orientation policy: heading about world up
+by its shortest turn, with pitch and roll interpolated separately. A target-centered
 orbit blend is an optional named policy for a shared valid pivot; it interpolates
 radius and orientation around that pivot, handles near-zero radii explicitly,
 and still passes through the final collision solver.
@@ -991,7 +999,9 @@ Nearest-point dolly tracking is unstable where many path points are equally
 near the target, such as an arc around it; Unity's
 [Cinemachine Spline Dolly documentation](https://docs.unity3d.com/Packages/com.unity.cinemachine@3.1/manual/CinemachineSplineDolly.html)
 warns of the same case. Ludus limits the search to a window around the previous
-path position and reports when the window loses the target.
+path position and reports when the window loses the target. The God of War drive
+rail and dolly used the same local search from the previous parameter, with light
+damping of its output ([review](camera-systems-gems-review.md#iterating-on-a-dynamic-camera-system)).
 
 Set gear belongs to its owners and is authored explicitly. Soft boxes, fresnel
 spots, reflectors, flags and negative fill are World lights, bounce surfaces and
@@ -1438,8 +1448,12 @@ release's transition.
 **Transitions.** A blend advances the previous rig and the new one, eases the
 normalized time (linear or smoothstep), slerps orientation and interpolates the eye
 linearly or `AroundPivot` (the eye's offset from the pivot is interpolated in camera
-space, so a shared pivot keeps its place on screen). Lens magnification is linear in
-log projection scale. If the selection changes during a blend, the last published
+space, so a shared pivot keeps its place on screen). Set
+`CameraTransition::Orientation` to `KeepHorizon` for world-up rigs: the default
+`ShortestArc` slerp rolls the horizon by about 9° in a 1 s blend from a level orbit
+view to a level view turned 2.1 rad and pitched 0.5 rad further down, while
+`KeepHorizon` interpolates heading about world +Y, pitch and roll separately and
+stays level. Lens magnification is linear in log projection scale. If the selection changes during a blend, the last published
 sample becomes a frozen outgoing endpoint, so the new blend starts exactly from what
 was shown; at most two rigs are ever evaluated. An outgoing rig that loses or
 teleports its target also freezes. Changing projection kind or clip planes cannot
