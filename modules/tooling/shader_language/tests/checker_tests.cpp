@@ -12,6 +12,7 @@ using ludus::tooling::shader_language::Check;
 using ludus::tooling::shader_language::DiagnosticCode;
 using ludus::tooling::shader_language::NO_NODE;
 using ludus::tooling::shader_language::NO_SYMBOL;
+using ludus::tooling::shader_language::ParameterDirection;
 using ludus::tooling::shader_language::PreprocessRequest;
 using ludus::tooling::shader_language::PreprocessResult;
 using ludus::tooling::shader_language::SemanticModel;
@@ -357,6 +358,133 @@ void Store(in float32 value, out float32 outValue) { outValue = value; }
     RequireError("const uint32 size = u; static_assert(size == 4, \"size\");", DiagnosticCode::NotConstant);
     RequireError("const uint32 size = u; static const uint32 SIZE = size;", DiagnosticCode::NotConstant);
     RequireError("static const float32 HALF = x * 0.5;", DiagnosticCode::NotConstant);
+}
+
+TEST_CASE("LUSL checker keeps const parameters read-only", "[shader-language][checker]")
+{
+    const std::string functions = R"(struct LightSample
+{
+    float32x3 Radiance;
+    float32 Pdf;
+    float32 Weights[COUNT];
+    float32 GetPdf() { return Pdf; }
+    [mutating] void Clear() { Pdf = 0; }
+};
+void Scale(inout float32 inoutValue) { inoutValue *= 2.0; }
+void Store(in float32 value, out float32 outValue) { outValue = value; }
+)";
+    const std::string open =
+        "float32 G(const LightSample sample, const in uniform uint32 mode, const float32x3 v)\n{\n";
+    // Reads, value copies, non-mutating methods and `in` arguments; a copy is an ordinary local.
+    RequireTopLevelValid(functions + open +
+                         "    LightSample copy = sample;\n    copy.Clear();\n    copy.Pdf = sample.GetPdf();\n"
+                         "    float32 stored = 0;\n    Store(sample.Radiance.x * v.y, out stored);\n"
+                         "    const float32 weight = sample.Weights[mode];\n    return stored + weight;\n}\n");
+
+    // The parameter, its fields, its elements and its components are read-only.
+    const std::string close = "    return 0.0;\n}\n";
+    RequireTopLevelError(functions + open + "    sample = sample;\n" + close, DiagnosticCode::NotAssignable);
+    RequireTopLevelError(functions + open + "    sample.Pdf = 0;\n" + close, DiagnosticCode::NotAssignable);
+    RequireTopLevelError(functions + open + "    sample.Radiance.x += 1.0;\n" + close, DiagnosticCode::NotAssignable);
+    RequireTopLevelError(functions + open + "    sample.Weights[mode] = 0;\n" + close, DiagnosticCode::NotAssignable);
+    RequireTopLevelError(functions + open + "    v.xy = 0;\n" + close, DiagnosticCode::NotAssignable);
+    RequireTopLevelError(functions + open + "    mode++;\n" + close, DiagnosticCode::NotAssignable);
+    RequireTopLevelError(functions + open + "    --mode;\n" + close, DiagnosticCode::NotAssignable);
+    RequireTopLevelError(functions + open + "    sample.Clear();\n" + close, DiagnosticCode::NotAssignable);
+    RequireTopLevelError(functions + open + "    Scale(inout sample.Pdf);\n" + close, DiagnosticCode::NotAssignable);
+    RequireTopLevelError(functions + open + "    Store(1.0, out sample.Weights[0]);\n" + close,
+                         DiagnosticCode::NotAssignable);
+
+    // An unqualified or `in` parameter stays a mutable copy.
+    RequireTopLevelValid("float32 G(float32 x, in float32 y) { x = y; y += 1.0; return x + y; }\n");
+}
+
+TEST_CASE("LUSL checker names a const parameter and its declaration", "[shader-language][checker]")
+{
+    const CheckedSource checked(std::string(PRELUDE) +
+                                "float32x3 Shade(const float32x3 normalWorld)\n{\n    normalWorld = 0;\n"
+                                "    return normalWorld;\n}\n");
+    const ludus::tooling::shader_language::Diagnostic* diagnosticOrNull =
+        checked.FindDiagnosticOrNull(DiagnosticCode::NotAssignable);
+    INFO(checked.DescribeDiagnostics());
+    REQUIRE(diagnosticOrNull != nullptr);
+    const std::string_view message = diagnosticOrNull->Message.GetView();
+    CHECK(message.find("'normalWorld' is the read-only parameter 'const float32x3 normalWorld'") !=
+          std::string_view::npos);
+    CHECK(message.find("copy it into a local variable") != std::string_view::npos);
+    CHECK(message.find("remove 'const'") != std::string_view::npos);
+}
+
+TEST_CASE("LUSL checker rejects const on written parameters", "[shader-language][checker]")
+{
+    for (const std::string_view direction : {"out", "inout"})
+    {
+        const CheckedSource checked(std::string(PRELUDE) + "void Store(const " + std::string(direction) +
+                                    " float32 outValue) { outValue = 1.0; }\n");
+        const ludus::tooling::shader_language::Diagnostic* diagnosticOrNull =
+            checked.FindDiagnosticOrNull(DiagnosticCode::DirectionMismatch);
+        INFO(checked.DescribeDiagnostics());
+        REQUIRE(diagnosticOrNull != nullptr);
+        const std::string_view message = diagnosticOrNull->Message.GetView();
+        CHECK(message.find("is both 'const' and '" + std::string(direction) + "'") != std::string_view::npos);
+        CHECK(message.find("remove 'const' to keep writing it") != std::string_view::npos);
+        CHECK(message.find("remove '" + std::string(direction) + "' to make it a read-only input") !=
+              std::string_view::npos);
+        // The fix removes `const`, which keeps the parameter's meaning for its callers.
+        REQUIRE(diagnosticOrNull->Fix.EditCount == 1);
+        CHECK(diagnosticOrNull->Fix.Edits[0].Inserted.GetView().empty() == true);
+        // The body may still write the parameter: only the qualifier is reported.
+        CHECK(checked.CountDiagnostics(DiagnosticCode::NotAssignable) == 0);
+    }
+}
+
+TEST_CASE("LUSL checker keeps const out of function signatures", "[shader-language][checker]")
+{
+    // `const` does not make an overload: the two declarations conflict.
+    const CheckedSource overloads(std::string(PRELUDE) + "float32 Half(const float32 x) { return x * 0.5; }\n"
+                                                         "float32 Half(float32 x) { return x * 0.5; }\n");
+    INFO(overloads.DescribeDiagnostics());
+    CHECK(overloads.GetStatus() == Status::Failed);
+    CHECK(overloads.HasDiagnostic(DiagnosticCode::Redeclaration) == true);
+    // A declaration and its definition match with or without `const`; the definition's spelling governs its body.
+    RequireTopLevelValid("float32 Half(const float32 x);\nfloat32 Half(float32 x) { x *= 0.5; return x; }\n"
+                         "float32 Twice(float32 x);\nfloat32 Twice(const float32 x) { return x * 2.0; }\n"
+                         "float32 G(float32 y) { return Half(y) + Twice(y); }\n");
+    RequireTopLevelError("float32 Twice(float32 x);\nfloat32 Twice(const float32 x) { x *= 2.0; return x; }\n",
+                         DiagnosticCode::NotAssignable);
+    // An unmarked parameter is `in` to callers, so a `const` definition matches an `in` declaration.
+    RequireTopLevelValid("float32 Quarter(in float32 x);\nfloat32 Quarter(const float32 x) { return x * 0.25; }\n"
+                         "float32 G(float32 y) { return Quarter(y); }\n");
+    RequireTopLevelError("float32 Third(in float32 x) { return x; }\nfloat32 Third(const float32 x) { return x; }\n",
+                         DiagnosticCode::Redeclaration);
+    // A call binds the same parameters, by position or by name, with or without `const`.
+    RequireTopLevelValid("float32 Mix(const float32 low, in float32 high, const in float32 weight = 0.5)\n"
+                         "{\n    return low + (high - low) * weight;\n}\n"
+                         "void G(float32 x)\n{\n    float32 a = Mix(x, 1.0);\n"
+                         "    float32 b = Mix(weight = 0.25, high = x, low = 0.0);\n}\n");
+}
+
+TEST_CASE("LUSL checker records const parameters", "[shader-language][checker]")
+{
+    const CheckedSource checked(std::string(PRELUDE) + "float32 G(const float32 bright, in float32 plain)\n"
+                                                       "{\n    return bright + plain;\n}\n");
+    INFO(checked.DescribeDiagnostics());
+    REQUIRE(checked.GetStatus() == Status::Ready);
+    const SemanticModel& model = checked.GetModel();
+    const ludus::foundation::uint32 bright = checked.FindNode(SyntaxKind::Parameter, "bright");
+    const ludus::foundation::uint32 plain = checked.FindNode(SyntaxKind::Parameter, "plain");
+    REQUIRE(bright != NO_NODE);
+    REQUIRE(plain != NO_NODE);
+    REQUIRE(model.NodeSymbols[bright] != NO_SYMBOL);
+    REQUIRE(model.NodeSymbols[plain] != NO_SYMBOL);
+    const Symbol& readOnly = model.Symbols[model.NodeSymbols[bright]];
+    const Symbol& writable = model.Symbols[model.NodeSymbols[plain]];
+    CHECK(readOnly.Kind == SymbolKind::Parameter);
+    CHECK(readOnly.IsConstParameter == true);
+    // A const parameter is a runtime value, not a constant.
+    CHECK(readOnly.IsConstant == false);
+    CHECK(readOnly.Direction == ParameterDirection::Unmarked);
+    CHECK(writable.IsConstParameter == false);
 }
 
 TEST_CASE("LUSL checker records whether a const local is a runtime value", "[shader-language][checker]")

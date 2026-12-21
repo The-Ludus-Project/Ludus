@@ -235,7 +235,7 @@ the name.
 | LUSL0512 | `unknown-named-argument` | A named argument that matches no parameter |
 | LUSL0513 | `duplicate-argument` | A parameter bound twice |
 | LUSL0514 | `missing-argument` | A parameter without default and without argument |
-| LUSL0515 | `direction-mismatch` | An `out`/`inout` mark that does not match its parameter |
+| LUSL0515 | `direction-mismatch` | An `out`/`inout` mark that does not match its parameter, or `const` on an `out` or `inout` parameter |
 | LUSL0516 | `aliased-arguments` | Writable arguments that may overlap |
 | LUSL0517 | `array-size-literal` | An array size written as a literal |
 | LUSL0518 | `not-constant` | A constant expression is required |
@@ -304,7 +304,7 @@ The grammar covers L1 LUSL:
 
 | Area | What parses |
 | --- | --- |
-| Declarations | Variables with `static`, `const` or `groupshared`, arrays and `= void`; functions with `in`, `out` and `inout` parameters, semantics and defaults; `struct` with fields, `static const` members, methods and a base list (`struct Paint : Material`); `interface` with method and constant requirements; `extension Type : Interface { ... }`; `template <Interface T>`, `template <Concept T>` and `template <typename T> requires constraint` functions; `concept Name<T> = constraint;`; `if constexpr`; conformance tests `(T : Interface)` and concept applications `Concept<T>`; `enum class` with an underlying type; `extern slang "path" { ... }`; `static_assert`; attribute lists such as `[stage(compute), threads(8, 8, 1)]` |
+| Declarations | Variables with `static`, `const` or `groupshared`, arrays and `= void`; functions with `in`, `out` and `inout` parameters, `const` input parameters, semantics and defaults; `struct` with fields, `static const` members, methods and a base list (`struct Paint : Material`); `interface` with method and constant requirements; `extension Type : Interface { ... }`; `template <Interface T>`, `template <Concept T>` and `template <typename T> requires constraint` functions; `concept Name<T> = constraint;`; `if constexpr`; conformance tests `(T : Interface)` and concept applications `Concept<T>`; `enum class` with an underlying type; `extern slang "path" { ... }`; `static_assert`; attribute lists such as `[stage(compute), threads(8, 8, 1)]` |
 | Types | Names, scoped names (`A::B`) and type arguments (`Texture2D<float32x4>`, `Outer<Inner<T>>`) |
 | Statements | Blocks, assignments and compound assignments, `++` and `--`, call statements, `if`/`else`, `for`, `while`, `do`/`while`, `switch` with `case`, `default` and `[[fallthrough]]`, `break`, `continue`, `return`, `discard` |
 | Expressions | C precedence, `?:`, unary `+ - ~`, calls, member access, indexing, scoped names, named arguments (`ray = r`), call-site marks (`out radiance`), designated initializers (`{ .A = a, .B = b }`) |
@@ -418,6 +418,18 @@ bool CheckShade(const language::PreprocessRequest& request, const language::Prep
   `static const`, at any scope, still requires a constant initializer. The local
   keeps its initializer's uniformity and coordinate spaces
   ([design](../../architecture/shading-language.md#runtime-const-locals)).
+- **`const` parameters:** `const` before an input parameter, as in
+  `float32x3 Shade(const float32x3 normalWorld)` or `const in uniform uint32 mode`,
+  makes the function's copy read-only with the same rules as a `const` local:
+  writing it or a subobject, calling a `[mutating]` method on it, or passing it
+  as `out` or `inout` is `not-assignable`. `const` with `out` or `inout` is
+  `direction-mismatch`, with a fix that removes `const`. A `const` after the
+  direction or `uniform` gets a fix that moves it to the front. `const` is not
+  part of the signature: it does not make an overload, and declarations,
+  definitions and interface requirements match with or without it. An
+  unmarked parameter and an `in` parameter match as well. Lowering
+  emits an ordinary `in` parameter
+  ([design](../../architecture/shading-language.md#const-parameters)).
 - **Top-level variables** are `static const` (with a constant initializer),
   `groupshared`, or [resource bindings](#resources-and-bindings). Other globals
   come from render-graph bindings or `extern slang` blocks.
@@ -478,7 +490,8 @@ bool CheckShade(const language::PreprocessRequest& request, const language::Prep
   needing the fewest constant adaptations wins. A tie is an ambiguity error.
   Overloads must differ in parameter types: two that differ only in
   directions are a redeclaration, because call-site marks do not take part in
-  the choice.
+  the choice. Two that differ only in parameter `const` are a redeclaration
+  too.
 - **Writable arguments:** an `out` or `inout` parameter needs the matching mark
   on its argument (`out radiance`), and an input parameter takes no mark. A
   marked argument must be assignable.
@@ -1349,7 +1362,7 @@ luslc lsp --root shaders --include-directory _ludus_ray
   | Request | Result |
   | --- | --- |
   | `textDocument/definition` | The declaration of the name under the cursor, also in included files |
-  | `textDocument/hover` | The declaration (`float32 Scale(in float32 value)`, `float32 power`) or the expression's type |
+  | `textDocument/hover` | The declaration (`float32 Scale(in float32 value)`, `float32 power`, `const Light light` for a `const` parameter) or the expression's type |
   | `textDocument/documentSymbol` | Module-level declarations, with struct, enum and interface members |
   | `textDocument/formatting` | One edit with the [formatter](#formatting)'s layout, or none |
   | `textDocument/completion` | After `.`, the fields and methods of the struct; otherwise keywords, built-in and resource types, and the module's names |
