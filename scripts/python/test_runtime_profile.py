@@ -548,6 +548,18 @@ class Parsers(unittest.TestCase):
         self.assertEqual(complete["scope=Job/median_ns"], 2000.0)
         self.assertEqual(complete["scope=Job/max_ns"], 2000.0)
 
+    def test_perfetto_counts_other_instants_apart_from_frames(self):
+        document = trace_document()
+        document["traceEvents"] += [
+            {"pid": 1, "tid": 0, "ts": 31.0, "ph": "i", "name": "WorldUnpresentedFrame", "s": "t"},
+            {"pid": 1, "tid": 0, "ts": 32.0, "ph": "i", "name": "WorldUnpresentedFrame", "s": "t"},
+        ]
+        metrics = runtime_profile.parse_perfetto_scopes(document)
+        self.assertEqual(metrics["mark=WorldUnpresentedFrame/count"], 2.0)
+        self.assertEqual(metrics["frames/count"], 3.0)
+        self.assertEqual(metrics["frames/interval_median_ns"], 10000.0)
+        self.assertNotIn("mark=FrameMark/count", metrics)
+
     def test_perfetto_maxima_expose_a_spike_hidden_by_p95(self):
         document = trace_document(frame_count=22)
         baseline = runtime_profile.parse_perfetto_scopes(document)
