@@ -1,16 +1,19 @@
 """Resolve project render-script attachments against WB1 and the RG0 compiler.
 
-No VM, script source reads, shader builds or device work at this boundary.
+Resolution never opens providers. Explicit build/save may extract literal C++
+metadata. Neither path starts a VM, compiles shaders or submits device work.
 """
 from __future__ import annotations
 
+import json
 import stat
 
 from . import render_graph, render_graph_bindings as bindings, render_graph_build
 from . import render_graph_endpoints as endpoints
+from . import render_variables as variables
 from .errors import ToolingError
 
-FILE_NAME = "ludus.render-scripts.json"
+FILE_NAME = variables.FILE_NAME
 VERSION = 1
 MAX_BYTES = 256 * 1024
 MAX_ATTACHMENTS = 64
@@ -21,22 +24,41 @@ def _reject(field, cause, repair):
     endpoints.reject(FILE_NAME, field, cause, repair)
 
 
-def _read(root):
+def _file(root):
     try:
         info = bindings._entry(root, FILE_NAME, "document", optional=True)
-        if info is None:
-            return []
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-            _reject("document", "invalid sidecar", "Use a regular project file without links.")
-        data = render_graph_build.read(root / FILE_NAME, MAX_BYTES)
+    except ToolingError as error:
+        _reject("document", error.message, "Use a regular project file without links.")
+    if info is None:
+        return None
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        _reject("document", "invalid sidecar", "Use a regular project file without links.")
+    return root / FILE_NAME
+
+
+def _parse(data):
+    try:
         document = render_graph_build.document(data, FILE_NAME)
     except ToolingError as error:
-        if error.code == "RenderGraphScript":
-            raise
         _reject("document", error.message, "Use a readable UTF-8 JSON file up to 256 KiB with unique keys.")
-    endpoints.fields(document, {"version", "attachments"}, FILE_NAME, "document")
-    endpoints.integer(document["version"], VERSION, VERSION, FILE_NAME, "version")
-    return document["attachments"]
+    version = document.get("version") if type(document) is dict else None
+    endpoints.integer(version, VERSION, variables.VERSION, FILE_NAME, "version")
+    expected = {"version", "attachments"}
+    if version == variables.VERSION:
+        expected.update(("variables", "sources"))
+    endpoints.fields(document, expected, FILE_NAME, "document")
+    return document
+
+
+def _read(root):
+    path = _file(root)
+    if path is None:
+        return {"version": VERSION, "attachments": []}
+    try:
+        data = render_graph_build.read(path, MAX_BYTES)
+    except ToolingError as error:
+        _reject("document", error.message, "Use a readable UTF-8 file up to 256 KiB.")
+    return _parse(data)
 
 
 def _targets(root, policy, item, field):
@@ -59,9 +81,14 @@ def _targets(root, policy, item, field):
     return seen
 
 
-def _validate_attachment(root, policy, item, field, claimed):
+def _validate_attachment(root, policy, item, field, claimed, version):
     """Check project metadata even for inactive attachments, without compiling unrelated plans."""
-    endpoints.fields(item, {"id", "source", "targets", "graph", "root", "configuration", "ports"}, FILE_NAME, field)
+    expected = {"id", "source", "targets", "graph", "root", "configuration", "ports"}
+    if version == variables.VERSION and type(item) is dict and "bindings" in item:
+        expected.add("bindings")
+        if item.get("ports") == []:
+            expected.add("cadence")
+    endpoints.fields(item, expected, FILE_NAME, field)
     endpoints.identifier(item["id"], FILE_NAME, field + ".id", render_graph, claimed=claimed)
     endpoints.identifier(item["configuration"], FILE_NAME, field + ".configuration", render_graph)
     if type(item["graph"]) is not str or item["graph"] == bindings.RASTER:
@@ -79,7 +106,11 @@ def _validate_attachment(root, policy, item, field, claimed):
         bindings._reference(root, item["source"], field + ".source", kind="script", suffix=".luau")
     except ToolingError as error:
         _reject(field + ".source", error.message, "Select a regular project-relative .luau file.")
-    endpoints.validate_ports(item["ports"], FILE_NAME, field + ".ports", render_graph)
+    if "cadence" in item:
+        if not item["bindings"] or item["cadence"] not in endpoints.WRITE_PHASES + endpoints.READ_PHASES:
+            _reject(field, "missing invocation contract", "Supply bindings and one named RS1 cadence.")
+    else:
+        endpoints.validate_ports(item["ports"], FILE_NAME, field + ".ports", render_graph)
     return targets
 
 
@@ -107,34 +138,90 @@ def _reserve(writers, port, field):
     writers.setdefault(identity, []).append((start, end, field))
 
 
-def resolve(directory, kind, target, *, graph=None, configuration=None):
+def _prepare(root, policy, document, *, refresh=False):
+    claimed = set()
+    attachments = []
+    for index, item in endpoints.rows(document["attachments"], MAX_ATTACHMENTS, FILE_NAME, "attachments", minimum=0):
+        field = f"attachments[{index}]"
+        targets = _validate_attachment(root, policy, item, field, claimed, document["version"])
+        attachments.append((field, item, targets))
+    slots = variables.catalog(root, document, refresh=refresh) if document["version"] == variables.VERSION else {}
+    return attachments, slots
+
+
+def save(directory, data, *, apply=False):
+    """Preview normalized metadata, or publish after checking every distinct invocation set."""
+    root = bindings._project(directory)
+    if len(data) > MAX_BYTES:
+        _reject("document", "draft exceeds 256 KiB", "Reduce the number or size of declarations.")
+    document = _parse(data)
+    policy = bindings.load_policy(root)
+    attachments, slots = _prepare(root, policy, document, refresh=True)
+    encoded = (json.dumps(document, sort_keys=True, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
+    if len(encoded) > MAX_BYTES:
+        _reject("document", "extracted metadata exceeds 256 KiB", "Reduce the number or size of declarations.")
+    groups = {}
+    for _, item, targets in attachments:
+        group = groups.setdefault((item["graph"], item["root"], item["configuration"]), set())
+        # Wildcards must also work without contributions from a specifically
+        # targeted producer, including when a new eligible World is added.
+        group.update(targets or {None})
+    for (graph, path, configuration), targets in groups.items():
+        choice = {"graph": graph, "root": path, "configuration": configuration}
+        selections = set()
+        plan = render_graph.compile_graph(root / path, configuration=configuration)
+        for target in sorted(targets, key=lambda value: value or ()):
+            selected = tuple(field for field, item, allowed in attachments
+                             if item["graph"] == graph and item["configuration"] == configuration
+                             and (allowed is None or target in allowed))
+            if selected not in selections:
+                _link(root, choice, target, document["version"], attachments, slots, plan=plan)
+                selections.add(selected)
+    if apply:
+        _file(root)
+        try:
+            render_graph_build.atomic(root / FILE_NAME, encoded)
+        except OSError as error:
+            _reject("document", f"cannot save ({error})", "Check project write access and retry.")
+    return document
+
+
+def resolve(directory, kind, target, *, graph=None, configuration=None, check_sources=False):
     """Return ordered invocations only for the exact admitted target, root and configuration."""
     root = bindings._project(directory)
     policy = bindings.load_policy(root)
     choice = bindings.resolve_target(root, policy, kind, target, graph=graph, configuration=configuration)
-    invocations = []
-    scripts = {"version": VERSION, "invocations": invocations}
-    result = {**choice, "scripts": scripts}
     if choice["graph"] == bindings.RASTER:
-        return result
+        return {**choice, "scripts": {"version": VERSION, "invocations": []}}
+    document = _read(root)
+    attachments, slots = _prepare(root, policy, document)
+    if check_sources:
+        for index, source in enumerate(document.get("sources", [])):
+            field = f"sources[{index}]"
+            current = variables.extract(root, source["path"], field)
+            if json.dumps(current, sort_keys=True) != json.dumps(source["variables"], sort_keys=True):
+                _reject(field, "outdated generated declarations", "Preview save-scripts and apply the updated metadata.")
+    return _link(root, choice, (kind, target), document["version"], attachments, slots)
 
-    claimed = set()
+
+def _link(root, choice, target, version, attachments, slots, *, plan=None):
+    invocations = []
+    scripts = {"version": version, "invocations": invocations}
     writers = {}
     grants = None
     total = 0
-    for index, item in endpoints.rows(_read(root), MAX_ATTACHMENTS, FILE_NAME, "attachments", minimum=0):
-        field = f"attachments[{index}]"
-        targets = _validate_attachment(root, policy, item, field, claimed)
-        if targets is not None and (kind, target) not in targets:
+    for field, item, targets in attachments:
+        if targets is not None and target not in targets:
             continue
         if item["graph"] != choice["graph"] or item["configuration"] != choice["configuration"]:
             continue
         if grants is None:
-            plan = render_graph.compile_graph(root / choice["root"], configuration=choice["configuration"])
+            if plan is None:
+                plan = render_graph.compile_graph(root / choice["root"], configuration=choice["configuration"])
             grants = {port["id"]: port for port in plan.get("script_endpoints", {}).get("ports", [])}
             scripts["semantic_digest"] = plan["semantic_digest"]
 
-        cadence = item["ports"][0]["cadence"]
+        cadence = item["ports"][0]["cadence"] if item["ports"] else item["cadence"]
         size = 0
         for number, port in enumerate(item["ports"]):
             key = f"{field}.ports[{number}]"
@@ -150,4 +237,10 @@ def resolve(directory, kind, target, *, graph=None, configuration=None):
             _reject(field + ".ports", "combined transfer exceeds budget", "Reduce the active ranges or export sizes.")
         invocations.append({"id": item["id"], "source": item["source"], "cadence": cadence,
                             "bytes": size, "ports": item["ports"]})
-    return result
+        if "bindings" in item:
+            invocations[-1]["bindings"] = [dict(request) for request in item["bindings"]]
+    if version == variables.VERSION:
+        plan = variables.link(slots, invocations, scripts.get("semantic_digest"))
+        if plan is not None:
+            scripts["variables"] = plan
+    return {**choice, "scripts": scripts}

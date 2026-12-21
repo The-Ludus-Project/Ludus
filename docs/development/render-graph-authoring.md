@@ -8019,6 +8019,143 @@ The second reads an entire final texture.
 | Metadata | 256 KiB sidecar, up to 64 attachments. Each declaration or request lists 1–64 ports. Use the binding path and identifier rules above, with distinct IDs even across case variants. Both schemas reject unknown fields, duplicate keys and unsupported versions. The existing graph file budget still applies. |
 | Transfers | Up to 64 MiB in total for the selected invocations, counting each requested range, scalar and image. This is an admission bound. No transfer is performed. |
 
+### Declare project render variables
+
+Use version 2 of `ludus.render-scripts.json` for host values. Version 1 and the
+graph endpoint schema stay unchanged. To extend the Menu example above, save
+a separate draft with `version` set to 2. Add these two top-level members
+beside `attachments`.
+
+```json
+"variables": [
+  {"id":"gain01", "namespace":"Camera", "name":"Exposure gain",
+   "type":"Float32", "unit":"ratio", "scope":"View", "default":1,
+   "bounds":[0,16], "readers":["meter"], "writer":null}
+],
+"sources": []
+```
+
+Add this member to the `meter` attachment. Keep its original graph port.
+Reading a variable and writing a graph input require separate permissions.
+The host must supply the computation that maps one to the other.
+
+```json
+"bindings": [
+  {"id":"gain01", "type":"Float32", "unit":"ratio", "scope":"View", "access":"Read"}
+]
+```
+
+Preview the normalized file, inspect the diff, then explicitly apply it.
+Use a separate input file so shell redirection cannot truncate the original.
+Omitting `--apply` leaves the project untouched. Validation or replacement
+failure preserves the previous sidecar.
+
+```bash
+ludus render-graph save-scripts --project . < draft.json > preview.json
+ludus render-graph save-scripts --project . --apply < preview.json
+ludus --json render-graph resolve-scripts --project . --world assets/title.world.json
+ludus render-graph compile-variables --project . --world assets/title.world.json > variables.hpp
+```
+
+The project-owned `variables` array is the editable metadata for the editor
+route. For a C++ owner instead, remove that row and use
+`"sources":[{"path":"scripts/meter.cpp","variables":[]}]`. Put a single
+literal annotation per line in the named file.
+
+```cpp
+// ludus-variable-v1 {"id":"gain01","namespace":"Camera","name":"Exposure gain","type":"Float32","unit":"ratio","scope":"View","default":1,"bounds":[0,16],"readers":["meter"],"writer":null}
+```
+
+Only explicit save and compile read C++ declarations. The marker is a
+line-based data format independent of preprocessing, including in disabled
+blocks. Save regenerates each source's `variables` array. Edit its C++ owner
+and preview again if compile reports stale metadata. Resolution reads saved
+metadata and checks paths without opening provider code. No command builds,
+loads or runs a provider. A missing sidecar or no active variable bindings
+creates no slot plan. The ordinary `resolve` command ignores the sidecar.
+
+**Declaration contract**
+
+- Keep IDs stable across moves and label changes. Use graph identifiers for
+  IDs and namespaces, and unique display names within a namespace. Names
+  and optional units are printable, trimmed text up to 128 characters.
+  Pin the unit in each binding, using `""` for a unitless value. Grant
+  access by attachment ID in `readers` and one `writer` (or `null`).
+  Request `Read` or `Write` once per ID in each attachment. A variables-only
+  attachment uses `ports: []`, a named RS1 `cadence` and nonempty bindings.
+  Scope, unit and type must match exactly. To repair a denied binding,
+  correct the owner's grant or remove the request.
+- Use Boolean, Int8/16/32/64, UInt8/16/32/64, Float32 or Float64.
+  Numeric scalar `bounds` are an optional inclusive pair. Float32 values
+  round to binary32. A typed `default` initializes a real value, including
+  zero. A null default requires a producer and starts Unset. The selected
+  plan rejects missing required producers, same-execution cycles, reads
+  before production and ambiguous writes from narrower scopes.
+- A vector such as `{"vector":"Float32","length":3}` takes exactly 2–4
+  components according to its length. A record such as
+  `{"record":[{"id":"power","type":"Float64"}]}` takes an object with
+  those exact fields (1–32). An array such as
+  `{"array":"UInt32","capacity":8}` takes a list of 0–8 elements.
+  Maximum capacity is 256. Nesting is limited to four aggregate levels.
+  Values carry no device handles or implicit shader conversions.
+- The 256 KiB sidecar admits 64 declarations across at most 64 C++ files
+  (1 MiB each). The logical payload limit is 4 KiB per value and 16 KiB
+  per catalog, counting full array capacity plus a UInt32 active count.
+  Native storage also includes alignment, keys and revisions. Graph port
+  and transfer limits still apply independently.
+
+**Use the compiled plan**
+
+Link the installed `Ludus::RenderVariables` target and include the generated
+header for one selected plan. `bindings.scripts.variables` lists slots in
+stable ID order, a dependency order of invocation indices and a digest.
+Recompile when the contract changes. The generated namespace
+`ludus::runtime::variables::generated` provides `Storage`, `Slot0::Value`,
+`Slot1::Value` and so on. Record members follow declaration order starting
+at `Field0`. Arrays have `Count` and `Elements`. In the one-slot example,
+the host can read the first invocation's granted input as follows.
+
+```cpp
+using namespace ludus::runtime::variables;
+generated::Storage storage;
+Context context{.Session = 1, .Target = 1, .View = 1};
+Column<generated::Slot0>::Instance instance;
+generated::Slot0::Value gain{};
+ludus::foundation::uint64 version = 0;
+if (storage.Values0.Open(context, instance) == true &&
+    storage.Values0.Read(instance, 0, gain, version) == State::Ready)
+{
+    // Consume this revision of gain.
+}
+```
+
+Use one host thread and issue fresh nonzero IDs at the
+[scope boundaries](../architecture/render-graph-authoring.md#scope-and-lifetime).
+`Target` means an outer World or direct scene activation. Renew it even on
+re-entry. Use a new `Graph` for an accepted configuration, keep `View`
+independent, share `Frame` across views, and reuse `Render` across retries.
+Open at admission and cache handles. Reads and writes check numeric grants
+without looking up names. Keep live storage out of project files. For a
+transaction, stage a copy and publish it only if every operation succeeds.
+
+Each column has 16 entries shared by live instances and frozen versions.
+Use `Fork` to copy selected inputs to a private `Capture` before opening its
+other slots. Use `Freeze` for delayed consumers and `Retire` for each ended
+instance, including outstanding copies when delivered or cancelled. A full
+column refuses admission. Release completed work before retrying.
+
+To carry a result forward, give a View or Target a typed default, no writer,
+and `"carry":{"from":"result01","missing":"Keep"}` naming a written Render
+of the same type and unit. The host explicitly selects the producer at
+the boundary and calls `Carry` with an increasing serial per destination.
+`Keep` retains the previous value on an unavailable result. `Reset` restores
+the default. No automatic reduction or callback scheduling occurs in RV1.
+
+The native `ludus_render_variables_tests` fixture compiles a generated header.
+`InstalledToolsTests.test_relocated_render_variables` exercises the installed
+CLI with a moved project, compares the header across a rename and checks
+failed saves and stale sources. These are host checks with no GPU work.
+
 ### World viewport output selector
 
 The viewport's output selector lists **Final output** and every attachment of the active
