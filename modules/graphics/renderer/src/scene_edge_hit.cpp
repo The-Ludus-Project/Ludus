@@ -33,12 +33,13 @@ bool IsEdgeHitFaceMasked(const ReferenceSceneData& scene, const ReferenceTriangl
     return triangle.Instance < scene.Instances.GetSize() && scene.Instances[triangle.Instance].Surface != nullptr &&
            scene.Instances[triangle.Instance].Surface->Alpha == MaterialAlpha::Masked;
 }
-/// The shader's FindEdgeHitFaces: every triangle of `instance` with both ends as corners, in traversal order.
+/// The shader's FindEdgeHitFaces: every triangle of `instance` with both ends as corners, in traversal order, with
+/// request.StackCapacity traversal stack entries.
 EdgeHitStatus FindEdgeHitFaces(const ReferenceSceneData& scene,
+                               const EdgeHitRequest& request,
                                math::Vector3 beginWorld,
                                math::Vector3 endWorld,
                                uint32 instance,
-                               uint32 stackCapacity,
                                EdgeHitSearchCost& inoutCost,
                                EdgeHitFaces& outFaces,
                                uint32& outFaceCount) noexcept
@@ -71,7 +72,7 @@ EdgeHitStatus FindEdgeHitFaces(const ReferenceSceneData& scene,
         }
         if (node.Count == 0)
         {
-            if (stackCount + NODE_CHILDREN > stackCapacity)
+            if (stackCount + NODE_CHILDREN > request.StackCapacity)
             {
                 return EdgeHitStatus::Capacity;
             }
@@ -185,7 +186,7 @@ EdgeHitStatus MakeEdgeHit(const ReferenceSceneData& scene,
     EdgeHitFaces faces{{EDGE_HIT_NO_TRIANGLE, EDGE_HIT_NO_TRIANGLE}};
     uint32 faceCount = 0;
     const EdgeHitStatus search =
-        FindEdgeHitFaces(scene, beginWorld, endWorld, instance, request.StackCapacity, outCost, faces, faceCount);
+        FindEdgeHitFaces(scene, request, beginWorld, endWorld, instance, outCost, faces, faceCount);
     if (search != EdgeHitStatus::Ready)
     {
         return search;

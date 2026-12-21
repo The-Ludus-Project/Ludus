@@ -18,7 +18,7 @@
 namespace ludus::graphics::renderer::internal
 {
 /// MakeEdgeHit outcomes, numbered as the shader's WaveQuery.
-enum class EdgeHitStatus : uint32
+enum class EdgeHitStatus : uint8
 {
     Ready = LUDUS_WAVE_QUERY_READY,
     /// Bad input or scene data: a corner or triangle out of range, non-finite or degenerate geometry, a malformed
