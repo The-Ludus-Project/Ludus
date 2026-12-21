@@ -117,6 +117,8 @@ std::string_view GetDiagnosticCodeName(DiagnosticCode code) noexcept
             return "syntax-node-limit";
         case DiagnosticCode::SyntaxDepthLimit:
             return "syntax-depth-limit";
+        case DiagnosticCode::PositionalInitializer:
+            return "positional-initializer";
         case DiagnosticCode::FormattedSourceLimit:
             return "formatted-source-limit";
         case DiagnosticCode::UnknownName:

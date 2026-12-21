@@ -136,6 +136,9 @@ enum class DiagnosticCode : foundation::uint16
     SyntaxNodeLimit = 310,
     /// Statements or expressions nest deeper than MAX_SYNTAX_DEPTH.
     SyntaxDepthLimit = 311,
+    /// An initializer list with a positional element, such as `{ a, b }`. Structs name each field
+    /// (`{ .A = a }`); arrays are declared `= 0` and assigned element by element.
+    PositionalInitializer = 312,
 
     /// The formatted text would exceed `shader_compiler::MAX_SOURCE_BYTES`.
     FormattedSourceLimit = 401,

@@ -209,6 +209,7 @@ the name.
 | LUSL0309 | `unscoped-enum` | `enum` without `class` |
 | LUSL0310 | `syntax-node-limit` | `MAX_SYNTAX_NODES` exceeded |
 | LUSL0311 | `syntax-depth-limit` | `MAX_SYNTAX_DEPTH` exceeded |
+| LUSL0312 | `positional-initializer` | A positional element in an initializer list, such as `{ a, b }`; build a struct with `{ .Name = value }`, or declare an array `= 0` and assign each element |
 | LUSL0401 | `formatted-source-limit` | The formatted text would exceed `shader_compiler::MAX_SOURCE_BYTES` |
 | LUSL0501 | `unknown-name` | No visible declaration of the name; [HLSL spellings](#hlsl-spellings) name their LUSL repair |
 | LUSL0502 | `unknown-type` | Not a built-in or declared type; [HLSL spellings](#hlsl-spellings) name their LUSL repair |
@@ -454,6 +455,9 @@ bool CheckShade(const language::PreprocessRequest& request, const language::Prep
 - Matrices build from rows or from every component.
 - Structs use designated initializers, such as `{ .PositionWorld = p }`, whose
   omitted fields take their default or zero.
+- Arrays have no initializer list. Declare the array `= 0` and assign each
+  element: `float32x3 corners[CORNER_COUNT] = 0;` then `corners[0] = a;`.
+  A positional list such as `{ a, b }` is LUSL0312.
 
 ### Calls
 
