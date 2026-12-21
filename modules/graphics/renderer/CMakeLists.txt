@@ -61,7 +61,7 @@ target_link_libraries(ludus_renderer_probe_volume PRIVATE
 target_compile_options(ludus_renderer_probe_volume PRIVATE $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-ffp-contract=off>)
 ludus_apply_project_defaults(ludus_renderer_probe_volume)
 
-add_library(ludus_graphics_renderer STATIC src/light_transformer_graph.cpp src/light_transformer_encoded_queries.cpp src/light_transformer_encoder.cpp src/light_transformer_topology.cpp src/light_transformer.cpp src/point_neighbors.cpp src/render_script_work.cpp src/surface_points.cpp src/gpu_denoiser.cpp src/denoising.cpp src/render_graph.cpp src/render_graph_forward.cpp src/render_graph_deferred.cpp src/raster_mesh_lights.cpp src/raster_mesh_light_polygons.cpp src/raster_mesh_light_grid.cpp src/raster_mesh_light_shadows.cpp src/directional_near_cascade.cpp src/render_graph_scene_resources.cpp src/texture_mip_chain.cpp src/visibility_buffer.cpp src/render_graph_ray.cpp src/render_graph_ray_path.cpp src/render_graph_capture.cpp src/render_graph_failures.cpp src/render_graph_upscale.cpp src/render_graph_ordered.cpp src/render_graph_program_cache.cpp src/render_graph_metalfx.cpp src/render_graph_ray_scene.cpp src/gpu_preview_ray.cpp src/gpu_preview_camera.cpp src/gpu_preview_graph.cpp src/render_graph_storage.cpp src/scene_shader.cpp src/render_graph_activation.cpp src/render_graph_pool.cpp src/renderer.cpp src/world_grid.cpp src/uniform_set_table.cpp src/viewport.cpp src/views.cpp src/overlays.cpp src/selection_outline.cpp src/lighting.cpp src/hair_card.cpp src/skin_diffusion.cpp src/static_lighting.cpp src/static_lighting_corners.cpp "$<TARGET_OBJECTS:ludus_renderer_probe_grid>" "$<TARGET_OBJECTS:ludus_renderer_probe_volume>" src/environment.cpp src/atmosphere_environment.cpp src/sdr_compositor.cpp src/reference_bsdf.cpp src/reference_fiber.cpp src/reference_strand_intersection.cpp src/reference_strand_scene.cpp src/reference_strand_capture.cpp src/reference_coating.cpp src/reference_dielectric.cpp src/reference_medium.cpp src/reference_subsurface.cpp src/ltc_table.cpp "$<TARGET_OBJECTS:ludus_renderer_ltc_table_data>" src/ggx_albedo_table.cpp "${ludus_ggx_albedo_table_source}" src/reference_scene.cpp src/reference_path.cpp src/reference_path_trace.cpp src/reference_light_sampling.cpp src/reference_compute.cpp src/metropolis.cpp)
+add_library(ludus_graphics_renderer STATIC src/light_transformer_graph.cpp src/light_transformer_encoded_queries.cpp src/light_transformer_encoder.cpp src/light_transformer_topology.cpp src/light_transformer.cpp src/point_neighbors.cpp src/render_script_work.cpp src/surface_points.cpp src/gpu_denoiser.cpp src/denoising.cpp src/render_graph.cpp src/render_graph_forward.cpp src/render_graph_deferred.cpp src/raster_mesh_lights.cpp src/raster_mesh_light_polygons.cpp src/raster_mesh_light_grid.cpp src/raster_mesh_light_shadows.cpp src/directional_near_cascade.cpp src/render_graph_scene_resources.cpp src/texture_mip_chain.cpp src/visibility_buffer.cpp src/render_graph_ray.cpp src/render_graph_ray_path.cpp src/render_graph_capture.cpp src/result_readback.cpp src/render_graph_failures.cpp src/render_graph_upscale.cpp src/render_graph_ordered.cpp src/render_graph_program_cache.cpp src/render_graph_metalfx.cpp src/render_graph_ray_scene.cpp src/gpu_preview_ray.cpp src/gpu_preview_camera.cpp src/gpu_preview_graph.cpp src/render_graph_storage.cpp src/scene_shader.cpp src/render_graph_activation.cpp src/render_graph_pool.cpp src/renderer.cpp src/world_grid.cpp src/uniform_set_table.cpp src/viewport.cpp src/views.cpp src/overlays.cpp src/selection_outline.cpp src/lighting.cpp src/hair_card.cpp src/skin_diffusion.cpp src/static_lighting.cpp src/static_lighting_corners.cpp "$<TARGET_OBJECTS:ludus_renderer_probe_grid>" "$<TARGET_OBJECTS:ludus_renderer_probe_volume>" src/environment.cpp src/atmosphere_environment.cpp src/sdr_compositor.cpp src/reference_bsdf.cpp src/reference_fiber.cpp src/reference_strand_intersection.cpp src/reference_strand_scene.cpp src/reference_strand_capture.cpp src/reference_coating.cpp src/reference_dielectric.cpp src/reference_medium.cpp src/reference_subsurface.cpp src/ltc_table.cpp "$<TARGET_OBJECTS:ludus_renderer_ltc_table_data>" src/ggx_albedo_table.cpp "${ludus_ggx_albedo_table_source}" src/reference_scene.cpp src/reference_path.cpp src/reference_path_trace.cpp src/reference_light_sampling.cpp src/reference_compute.cpp src/metropolis.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/render_graph_browser_selection.cpp src/dynamic_diffuse.cpp src/render_graph_screen_space_gi.cpp src/render_graph_atmosphere.cpp src/voxel_cloud.cpp src/render_graph_clear_glass.cpp src/render_graph_world_features.cpp src/world_feature.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/terrain_normals.cpp src/terrain_levels.cpp)
 # The renderer binds the LUSL recipes its callers compile by the recipes' generated slot tables
@@ -132,6 +132,7 @@ target_sources(ludus_graphics_renderer PUBLIC FILE_SET public_headers TYPE HEADE
     include/ludus/graphics/renderer/render_graph.hpp
     include/ludus/graphics/renderer/render_graph_activation.hpp
     include/ludus/graphics/renderer/render_graph_capture.hpp
+    include/ludus/graphics/renderer/result_readback.hpp
     include/ludus/graphics/renderer/denoising.hpp
     include/ludus/graphics/renderer/world_feature.hpp
     include/ludus/graphics/renderer/renderer.hpp
@@ -410,6 +411,7 @@ if(LUDUS_BUILD_TESTS)
         tests/render_graph_ray_path_decode_tests.cpp
         tests/render_graph_activation_tests.cpp
         tests/render_graph_pool_tests.cpp
+        tests/result_readback_tests.cpp
         tests/scene_shader_tests.cpp
         tests/scene_query_oracle_tests.cpp
         tests/scene_edge_hit_tests.cpp
@@ -3014,6 +3016,17 @@ if(LUDUS_BUILD_TESTS)
     ludus_enable_test_exceptions(ludus_surface_points_tests)
     add_test(NAME ludus_surface_points_tests COMMAND ludus_surface_points_tests)
     set_tests_properties(ludus_surface_points_tests PROPERTIES LABELS "unit;renderer;build-contract")
+endif()
+if(TARGET ludus_rhi_render_tests)
+    # RS3 result readback on a physical or software adapter: copy bytes, latency and pending polls.
+    add_executable(ludus_result_readback_render_tests tests/result_readback_render_tests.cpp)
+    target_link_libraries(ludus_result_readback_render_tests PRIVATE Ludus::GraphicsRenderer Ludus::FoundationContainers
+        Ludus::FoundationMath Ludus::FoundationThreading Ludus::FoundationTime Catch2::Catch2WithMain)
+    ludus_apply_project_defaults(ludus_result_readback_render_tests)
+    ludus_enable_test_exceptions(ludus_result_readback_render_tests)
+    add_test(NAME ludus_result_readback_render_tests COMMAND ludus_result_readback_render_tests)
+    set_tests_properties(ludus_result_readback_render_tests PROPERTIES LABELS "renderer;gpu" TIMEOUT 120
+        SKIP_REGULAR_EXPRESSION [=[\[capability-unavailable:portable-raster\]]=])
 endif()
 if(TARGET ludus_rhi_render_tests)
     add_executable(ludus_point_neighbors_render_tests tests/point_neighbors_render_tests.cpp)

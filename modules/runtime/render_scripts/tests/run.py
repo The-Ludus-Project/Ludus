@@ -64,6 +64,21 @@ api.Report(event.SimulationDelta)
 api.Report(event.Request)
 api.Report(event.Epoch)
 api.Report(event.Result or -1)""",
+        "results": """local results = event.Results
+if results == nil then
+    api.Report(-1)
+    return
+end
+api.Report(#results)
+for _, value in results do
+    api.Report(value)
+end
+api.Report(event.Frame)
+api.Report(event.Render)
+api.Report(event.Revision)
+api.Report(event.Request)
+api.Report(event.State)
+api.SetState(event.State + 1)""",
         "ordered": "api.WriteUInt32(2, 7)\napi.WriteFloat32(1, 0.5)",
         "conditional": """api.SetState(event.State + 1)
 api.WriteFloat32(if event.Render == 1 then 2 else 1, event.State)""",

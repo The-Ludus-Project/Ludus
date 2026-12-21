@@ -1249,3 +1249,118 @@ float32x4 Main(in Varying input)
         CHECK(status == compiler::Status::Ready);
     }
 }
+
+namespace
+{
+/// The renderer's generated scene declarations, byte for byte.
+std::string ReadSceneHeader()
+{
+    foundation::filesystem::Directory directory;
+    REQUIRE(directory.Open(LUDUS_RENDERER_SHADER_DIRECTORY).Succeeded() == true);
+    foundation::filesystem::File file;
+    REQUIRE(directory.OpenRead("scene_shader.luslh", file).Succeeded() == true);
+    std::string text(static_cast<foundation::usize>(file.Size()), '\0');
+    const foundation::filesystem::ReadResult read =
+        file.ReadAt(0, std::span<foundation::uint8>(reinterpret_cast<foundation::uint8*>(text.data()), text.size()));
+    REQUIRE(read.Outcome.Succeeded() == true);
+    return text;
+}
+
+/// Compile a compute shader that starts visibility at a loaded hit's raw position, beside `sceneHeader`.
+/// A small Slang file stands in for the renderer's scene implementation, which the path-less
+/// `extern slang` block of the scene header leaves to the render-graph build.
+compiler::Status CompileVisibilityOrigin(compiler::Compiler& inoutSlang,
+                                         const std::string& sceneHeader,
+                                         compiler::LanguageStyle style,
+                                         compiler::Result& outResult)
+{
+    Files files;
+    files.Add("shaders/math.slang", ReadMathShader("math.slang"));
+    files.Add("shaders/complex.slang", ReadMathShader("complex.slang"));
+    files.Add("shaders/math.luslh", ReadMathShader("math.luslh"));
+    files.Add("shaders/scene_shader.luslh", sceneHeader);
+    files.Add("shaders/scene_stub.slang", R"(enum SceneQuery : uint { Miss = 0, Surface = 1, Failure = 2 };
+struct SceneContext { uint Version; };
+struct RayLaunch { uint2 PositionPixel; };
+struct RayQueryContext { uint VisibilityQueries; };
+struct IncidentLightSample { float3 PositionWorld; };
+struct SurfaceHit { float3 PositionWorld; };
+SceneQuery LoadVisibilitySurface(SceneContext scene, RayLaunch launch, inout RayQueryContext queries, out SurfaceHit hit)
+{
+    hit.PositionWorld = float3(float(launch.PositionPixel.x), 0.0f, 0.0f);
+    return SceneQuery.Surface;
+}
+SceneQuery TestVisibility(SceneContext scene, inout RayQueryContext queries, float3 originWorld, IncidentLightSample light)
+{
+    queries.VisibilityQueries += 1;
+    return originWorld.x > light.PositionWorld.x ? SceneQuery.Miss : SceneQuery.Surface;
+}
+SceneContext GetStubScene() { SceneContext value; value.Version = 1; return value; }
+RayLaunch GetStubLaunch() { RayLaunch value; value.PositionPixel = uint2(1, 0); return value; }
+RayQueryContext GetStubQueries() { RayQueryContext value; value.VisibilityQueries = 0; return value; }
+IncidentLightSample GetStubLight() { IncidentLightSample value; value.PositionWorld = float3(0.0f); return value; }
+)");
+    files.Add(std::string(ROOT), R"(#include "scene_shader.luslh"
+extern slang "scene_stub.slang"
+{
+    SceneContext GetStubScene();
+    RayLaunch GetStubLaunch();
+    RayQueryContext GetStubQueries();
+    IncidentLightSample GetStubLight();
+};
+RWStructuredBuffer<float32> visibility;
+[stage(compute), threads(1, 1, 1)]
+void Main(in uint32x3 dispatchThread : DispatchThreadId)
+{
+    SceneContext scene = GetStubScene();
+    RayLaunch launch = GetStubLaunch();
+    RayQueryContext queries = GetStubQueries();
+    IncidentLightSample light = GetStubLight();
+    SurfaceHit hit = void;
+    if (LoadVisibilitySurface(scene, launch, inout queries, out hit) != SceneQuery::Surface)
+    {
+        return;
+    }
+    visibility[dispatchThread.x] = TestVisibility(scene, inout queries, hit.PositionWorld, light) == SceneQuery::Miss ? 1.0 : 0.0;
+}
+)");
+    compiler::Request options;
+    options.OutputTarget = compiler::Target::Spirv;
+    options.Style = style;
+    return CompileLanguage(inoutSlang, files, options, outResult);
+}
+} // namespace
+
+TEST_CASE("ShaderCompiler maps the visibility-origin warning without changing the build",
+          "[shader-language][emitter-targets][visibility-origin]")
+{
+    compiler::Compiler& slang = GetCompiler();
+    std::string lookalike = ReadSceneHeader();
+    lookalike += "// A project copy of the SDK header.\n";
+    for (const compiler::LanguageStyle style :
+         {compiler::LanguageStyle::Strict, compiler::LanguageStyle::Warn, compiler::LanguageStyle::Off})
+    {
+        INFO("style " << static_cast<int>(style));
+        compiler::Result warned;
+        const compiler::Status warnedStatus = CompileVisibilityOrigin(slang, ReadSceneHeader(), style, warned);
+        const std::string diagnostics = GetDiagnostics(warned);
+        INFO(diagnostics);
+        REQUIRE(warnedStatus == compiler::Status::Ready);
+        CHECK(diagnostics.find("shaders/main.lusl(22,73): warning LUSL0561: starting visibility at the raw surface "
+                               "position can hit the same triangle; pass the surface hit as 'receiver = hit'") !=
+              std::string::npos);
+        compiler::Result silent;
+        const compiler::Status silentStatus = CompileVisibilityOrigin(slang, lookalike, style, silent);
+        INFO(GetDiagnostics(silent));
+        REQUIRE(silentStatus == compiler::Status::Ready);
+        CHECK(GetDiagnostics(silent).find("LUSL0561") == std::string::npos);
+        // The advisory changes nothing a build publishes.
+        CHECK(warned.Artifact.IsEmpty() == false);
+        CHECK(warned.Artifact.GetSize() == silent.Artifact.GetSize());
+        CHECK(std::memcmp(warned.Artifact.GetData(), silent.Artifact.GetData(), warned.Artifact.GetSize()) == 0);
+        CHECK(warned.Reflection.GetSize() == silent.Reflection.GetSize());
+        CHECK(std::memcmp(warned.Reflection.GetData(), silent.Reflection.GetData(), warned.Reflection.GetSize()) == 0);
+        CHECK(std::string_view(warned.GeneratedSource.GetData(), warned.GeneratedSource.GetSize()) ==
+              std::string_view(silent.GeneratedSource.GetData(), silent.GeneratedSource.GetSize()));
+    }
+}

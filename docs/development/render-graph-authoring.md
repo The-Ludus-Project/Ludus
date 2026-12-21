@@ -8115,7 +8115,8 @@ itself: see [Play a World with its bound render graph](../architecture/playable-
 
 RS1 checks metadata. It never opens the script source, evaluates Luau, loads a
 provider, submits GPU work or changes graph eligibility. See [Run a scalar callback](#run-a-scalar-callback-in-a-source-build) for the opt-in host.
-Readback, uploads and Editor controls remain [planned work](../architecture/render-graph-authoring.md#project-render-scripts-and-debug-text).
+[Read GPU results](#read-gpu-results-with-a-render-script) covers the source-build readback service.
+Uploads and Editor controls remain [planned work](../architecture/render-graph-authoring.md#project-render-scripts-and-debug-text).
 An absent `ludus.render-scripts.json` grants nothing. Ordinary `resolve` still
 works independently of this sidecar.
 
@@ -8215,10 +8216,11 @@ The second reads an entire final texture.
 The opt-in RS2 host runs on the presentation owner thread. Its headless
 test graph consumes the `gain` input above. The project editor and player
 do not yet run these callbacks. This stage covers scalar commands and
-CPU-supplied completion events. The RV2
+CPU-supplied completion events. [Device reads](#read-gpu-results-with-a-render-script)
+supply those events from completed renders. The RV2
 [dependency schedule](#schedule-operations-from-changes-and-render-events)
-can run `InputsChanged` programs as its operations. Device reads, uploads and
-installed player packaging have
+can run `InputsChanged` programs as its operations. Uploads and installed
+player packaging have
 [separate milestones](../architecture/render-graph-authoring.md#delivery-and-performance-checks).
 
 After normal checkout setup, prepare the paired compiler and analyzer.
@@ -8297,7 +8299,8 @@ preparation. Call only on that owner thread, outside encoding.
 
 The read-only Luau event mirrors the C++ numeric fields, with instance
 fields directly on `event` and `Phase` numbered from zero in declaration
-order. `Result` is absent until results are ready. Use `api.WriteFloat32`
+order. `Result` and the read-only `Results` array are absent until results
+are ready. `Result` is the first value. Use `api.WriteFloat32`
 or `api.WriteUInt32` once per granted input, `api.Report` for a finite
 numeric diagnostic and `api.SetState` for a finite callback-local scalar.
 State is shared across host phases and separate per view for view events.
@@ -8306,13 +8309,84 @@ A VM fault requires a fresh Apply. Native adapters must bound their own
 work and stage all effects through `Commands`. They have no plugin loader.
 
 Each generation supports 64 programs, eight view IDs and one outstanding
-CPU request per view. Finish the request before reserving another.
+CPU request per view. Deliver or cancel the request before reserving another.
 The default per-program VM heap is 1 MiB, with a separate bytecode copy
 bounded by the same size. Initialization and each call allow 10,000 Luau
 interpreter steps by default, plus the runtime safepoint guard. The event
 budget is 64 commands including diagnostics. Reduce work, live data or
 message volume on rejection. The test reports cook and replacement
 latency separately and measures 1,000 disabled and enabled presentations.
+
+### Read GPU results with a render script
+
+RS3 copies selected results of a completed render without waiting for the GPU
+and reduces them on the CPU. The renderer-owned `ResultReadback` service in
+`<ludus/graphics/renderer/result_readback.hpp>` orders the copies. The RS2 host
+delivers each result once to the `ResultsReady` callback. No GPU work happens
+until a stream asks for a read. The project editor and player do not yet
+schedule reads; a native host drives the loop below.
+
+1. Call `ResultReadback::Initialize` once per device. Give each attachment a
+   `ReadbackSchedule` per view with the grant's cadence. Use `OnDemand`,
+   `AfterAccumulation`, `EveryRender` or `EveryNRenders` with 2–65,535.
+   Call `Demand` for a manual run. A second click while a read is armed or in
+   flight returns `Busy`.
+2. After each service turn, call `ShouldRead` with whether a render was
+   submitted, the epoch, whether its final sample was submitted and
+   `HasOutstanding` for that attachment and view. True means request one set
+   now. Periodic reads that fall due while a set is in flight are coalesced
+   to the newest render and counted by `GetSkippedReads`.
+3. Between frames, after the producing render completed and before the next
+   `Render`, resolve each granted source with `ResolveGraphReadback`. Use a
+   persistent buffer range, a ray pass's accumulation buffer or a final
+   RGBA8 export rectangle. `Pending` means the producer has not completed.
+   Describe the typed fields: `Float32`, `Int32`, `UInt32` or `Unorm8`, as one
+   `Value` or a compensated `Sum` over a stride. Call `Request` with the
+   render's identity and the request serial sent with `Submitted`.
+4. Keep rendering. On later service turns call `Poll`. A `Ready` result
+   carries values in field order with its original view, frame, render,
+   revision, epoch, sample and request. Pass them to `Host::Dispatch` as a
+   `ResultsReady` event with `Results`. On `Failed` or `DeviceLost`, call
+   `Host::Cancel` with the same identity so the view can request again.
+5. On resize, input edits that invalidate a read, retirement or device
+   teardown, call `Cancel` with the owner and optional view, or `Reset`.
+   Released copies are never delivered.
+
+| Outcome | Meaning and repair |
+| --- | --- |
+| `Busy` | This attachment and view already have a set in flight. Wait for it; the request counts as skipped. |
+| `Capacity` | Bytes, set slots or RHI readback slices are exhausted. Use `Measure` for the required bytes, then read a smaller range or reduce on the GPU. |
+| `Unsupported` | Only RGBA8Unorm and RGBA8Srgb 2D textures are copied. Depth, RGBA16Float and transient attachments need an RGBA8 export or a buffer summary. |
+| `InvalidRequest` | A range, alignment, stride or field lies outside its source, or the request serial is reused. Repair the selection. |
+| `Previous` | The host's revision changed after the render was prepared. The callback compares against the captured revision; its state change is discarded. Label it Previous. |
+
+A set holds 1–4 sources and up to 32 fields. Each source uses one RHI readback
+slice, at most `TransferBytes`, 256 KiB by default. A texture rectangle counts
+each row at the RHI's 256-byte staging pitch. The device has four slices
+shared with other readbacks. The default service budget is all four slices.
+One set per attachment and view is in flight, and at most eight sets per
+service. Texture copies are tightly packed top-down rows, so only the
+requested rectangle is copied. Each copy is submitted when requested. The
+RHI orders it before later writes to the source and keeps the copied version
+alive after the graph resizes or destroys it. `Unorm8` reads stored codes;
+an sRGB export reports encoded values, not linear light.
+
+`GetReport` counts requested, delivered, failed, cancelled and skipped sets,
+copied bytes, pending polls and the longest request-to-delivery latency.
+The `[readback]` cases of `ludus_renderer_tests` drive completion order,
+queue pressure, cancellation, source retirement and device loss on the
+reference backend. `ludus_result_readback_render_tests` reads a 64 KiB buffer
+and a 32×16 rectangle on a device adapter and compares a scalar and three sums
+with the CPU. The `ludus_render_script_tests` loop checks typed delivery, a
+frame completing after the next one, an edit between submission and copy, and
+cancellation in native and Luau callbacks.
+
+On an Apple M5 under Metal (macOS 26.6, debug build), 17 sets of 67,584
+copied bytes each matched the CPU sums in two runs. Mean request-to-delivery
+latency was 1.2 ms with one pending poll per set, and 3.1 ms with two on a
+heavily loaded machine. The longest delivery took 7.1 ms. 100 idle polls
+copied nothing. The [GPU coverage ledger](gpu-coverage-ledger.md#ledger)
+records Vulkan, D3D12 and WebGPU as gaps.
 
 ### Declare project render variables
 

@@ -363,4 +363,87 @@ TEST_CASE("A Slang header edit refreshes an unchanged shader in its selected pro
     REQUIRE(hasWarning(QStringLiteral("FIRST")) == true);
     CHECK(assistance.GetSelectedContext() == QStringLiteral("Depth"));
 }
+
+TEST_CASE("A raw surface visibility origin shows one warning in the shader editor and Error List",
+          "[editor][render-graph][assistance][visibility-origin]")
+{
+    if (qEnvironmentVariableIsEmpty("LUDUS_LUSLC") == true)
+    {
+        SKIP("Set LUDUS_LUSLC to exercise the LUSL language server.");
+    }
+    QTemporaryDir temporary;
+    REQUIRE(temporary.isValid() == true);
+    const QDir package(MakeAssistancePackage(temporary, {{"color.slang", "color.lusl"}}));
+    // The SDK's own scene declarations, byte for byte, as an installed helper directory holds them.
+    const QDir helper(temporary.filePath(QStringLiteral("helper")));
+    REQUIRE(
+        QFile::copy(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/modules/graphics/renderer/shaders/scene_shader.luslh"),
+                    helper.filePath(QStringLiteral("scene_shader.luslh"))) == true);
+    REQUIRE(QFile::copy(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/modules/foundation/math/shaders/math.luslh"),
+                        helper.filePath(QStringLiteral("math.luslh"))) == true);
+    const QString source = QStringLiteral("main_shaders/color.lusl");
+    const QByteArray origin = "hit.PositionWorld";
+    const QByteArray warned = "#include \"scene_shader.luslh\"\n"
+                              "float32 Shade(in SceneContext scene, in RayLaunch launch, inout RayQueryContext "
+                              "inoutQueries,\n"
+                              "              in IncidentLightSample light)\n"
+                              "{\n"
+                              "    SurfaceHit hit = void;\n"
+                              "    if (LoadVisibilitySurface(scene, launch, inout inoutQueries, out hit) != "
+                              "SceneQuery::Surface)\n"
+                              "    {\n"
+                              "        return 0.0;\n"
+                              "    }\n"
+                              "    return TestVisibility(scene, inout inoutQueries, " +
+                              origin +
+                              ", light) == SceneQuery::Miss ? 1.0 : 0.0;\n"
+                              "}\n"
+                              "float32x4 PSMain()\n"
+                              "{\n"
+                              "    return float32x4(0.0);\n"
+                              "}\n";
+    WriteSource(package, source, warned);
+
+    CodeEditorArea area;
+    RendererWorkspace workspace({QString::fromUtf8(LUDUS_TEST_PYTHON), {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)});
+    workspace.SetCodeEditorArea(area);
+    workspace.SetProject(temporary.path(), 1);
+    workspace.SetBuildSettings(MakeSettings(temporary));
+    workspace.SetLivePreview(false);
+    REQUIRE(workspace.OpenGraph(package.filePath(QStringLiteral("main.lurender.json"))) == true);
+    REQUIRE(workspace.OpenGraphSource(source) == true);
+    REQUIRE(area.GetActiveTabOrNull() != nullptr);
+    CodeEditor& editor = area.GetActiveTabOrNull()->GetEditor();
+    Q_EMIT editor.AssistanceRequested(false);
+    const auto hasWarning = [&editor]() {
+        return editor.GetAnalysisSource() == QStringLiteral("luslc") && editor.GetAnalysisDiagnosticCount() == 1 &&
+               editor.GetAnalysisDiagnostic(0).Message.contains(QStringLiteral("surface-visibility-origin")) == true;
+    };
+    REQUIRE(QTest::qWaitFor(hasWarning, PREPARATION_WAIT_MILLISECONDS));
+    const CodeAnalysisDiagnostic warning = editor.GetAnalysisDiagnostic(0);
+    CHECK(warning.Severity == CodeDiagnosticSeverity::Warning);
+    CHECK(warning.Message.contains(QStringLiteral("'receiver = hit'")) == true);
+    // The underline covers the whole authored member read.
+    const ludus::foundation::int32 start = static_cast<ludus::foundation::int32>(warned.indexOf(origin));
+    CHECK(warning.Start == start);
+    CHECK(warning.End == start + static_cast<ludus::foundation::int32>(origin.size()));
+    const QList<ErrorListEntry> entries = workspace.GetAnalysisEntries();
+    REQUIRE(entries.size() == 1);
+    CHECK(entries[0].Severity == ErrorListSeverity::Warning);
+    CHECK(entries[0].File == source);
+    CHECK(entries[0].Location == QStringLiteral("10:54"));
+
+    // Passing the hit as the receiver clears the warning from the draft, without a save.
+    QByteArray repaired = warned;
+    repaired.replace(origin, "hit");
+    QTextCursor cursor(editor.document());
+    cursor.select(QTextCursor::Document);
+    cursor.insertText(QString::fromUtf8(repaired));
+    REQUIRE(QTest::qWaitFor(
+        [&]() {
+            return editor.GetAnalysisSource() == QStringLiteral("luslc") && editor.GetAnalysisDiagnosticCount() == 0 &&
+                   workspace.GetAnalysisEntries().isEmpty() == true;
+        },
+        PREPARATION_WAIT_MILLISECONDS));
+}
 #endif

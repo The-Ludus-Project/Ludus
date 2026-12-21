@@ -235,6 +235,13 @@ public:
             {
                 mSink.ReportOutOfMemory();
             }
+            // The visibility advisory runs last, after every error rule, so its bounded warnings
+            // never displace an error.
+            if (isFlowClean == true && mSink.HasOutOfMemory() == false &&
+                internal::AnalyzeVisibilityOrigins(inputs, mSink) == false)
+            {
+                mSink.ReportOutOfMemory();
+            }
         }
         return finish();
     }

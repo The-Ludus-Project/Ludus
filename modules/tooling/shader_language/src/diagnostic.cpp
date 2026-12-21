@@ -231,6 +231,8 @@ std::string_view GetDiagnosticCodeName(DiagnosticCode code) noexcept
             return "non-uniform-barrier";
         case DiagnosticCode::InvalidBarrier:
             return "invalid-barrier";
+        case DiagnosticCode::SurfaceVisibilityOrigin:
+            return "surface-visibility-origin";
         case DiagnosticCode::NamingStyle:
             return "naming-style";
         case DiagnosticCode::BareBoolOperand:
@@ -300,7 +302,8 @@ void DiagnosticSink::Report(Severity level,
                             const SourceLocation& location,
                             const SourceLocation& expansionLocation,
                             const DiagnosticMessage& message,
-                            const DiagnosticFix& fix) noexcept
+                            const DiagnosticFix& fix,
+                            foundation::uint32 spanBytes) noexcept
 {
     if (level == Severity::Error)
     {
@@ -315,6 +318,7 @@ void DiagnosticSink::Report(Severity level,
     diagnostic.Code = code;
     diagnostic.Level = level;
     diagnostic.Location = location;
+    diagnostic.SpanBytes = spanBytes;
     diagnostic.ExpansionLocation = expansionLocation;
     diagnostic.Message = message;
     diagnostic.Fix = fix;

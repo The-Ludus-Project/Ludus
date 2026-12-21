@@ -55,12 +55,26 @@ public:
                      const DiagnosticMessage& message) noexcept;
 
     /// Record a diagnostic of `level` with an optional fix; only errors fail the request.
+    /// `spanBytes` is Diagnostic::SpanBytes, zero for a position.
     void Report(Severity level,
                 DiagnosticCode code,
                 const SourceLocation& location,
                 const SourceLocation& expansionLocation,
                 const DiagnosticMessage& message,
-                const DiagnosticFix& fix) noexcept;
+                const DiagnosticFix& fix,
+                foundation::uint32 spanBytes = 0) noexcept;
+
+    /// Diagnostics retained so far, at most MAX_DIAGNOSTICS.
+    [[nodiscard]] foundation::usize GetRetainedCount() const noexcept
+    {
+        return mDiagnostics.GetSize();
+    }
+
+    /// Count a warning that a bounded pass found but does not retain.
+    void CountDroppedWarning() noexcept
+    {
+        ++mDroppedCount;
+    }
 
     /// True once any error was reported, including dropped ones.
     [[nodiscard]] bool HasErrors() const noexcept

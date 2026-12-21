@@ -70,9 +70,19 @@ bytes. The root must be a `.lusl` module.
 - **Read masks**: `SourceReadMask` and `ConfigurationReadMask` record which
   files and configuration values the source used. Build identity uses them as
   dependencies.
+- **SDK headers**: `SdkHeaders` has one entry per request file. A file the
+  preprocessor read whose bytes are exactly the renderer's generated
+  `scene_shader.luslh` is `SdkHeader::SceneShader`; any edited copy is `None`.
+  The checker trusts engine declarations for the
+  [visibility-origin warning](../../architecture/shading-language.md#visibility-origin-warning)
+  only from such a file. The match is a SHA-256 of files of the header's exact
+  size, so recognition reads no extra files and links no renderer code.
 - **Diagnostics** carry a stable code, a location and a message. For a token
   produced by macro expansion, `Location` is where it is spelled (inside the
-  definition) and `ExpansionLocation` is the outermost macro use.
+  definition) and `ExpansionLocation` is the outermost macro use. `SpanBytes`,
+  when nonzero, is the length of the authored text the finding covers from
+  `Location`, such as a whole `hit.PositionWorld`; the language server reports it
+  as the diagnostic's range.
 
 Equal requests produce equal results on every host. Calls are reentrant and
 keep no state.
@@ -266,6 +276,7 @@ the name.
 | LUSL0558 | `atomic-storage-access` | Atomic storage used by a compound assignment, `++`/`--`, an `out`/`inout` argument, or as a whole array or buffer |
 | LUSL0559 | `non-uniform-barrier` | A `barrier` statement, or a call of a function that reaches one, in non-uniform control flow; the message names the deciding line and the varying value |
 | LUSL0560 | `invalid-barrier` | A vertex or fragment entry point that reaches a `barrier` statement |
+| LUSL0561 | `surface-visibility-origin` | **Warning** in every style setting: `TestVisibility` starts at the raw `PositionWorld` of an intact engine surface hit, which can hit the same triangle; pass `receiver = hit` instead, or keep an explicit origin if intended. Only the SDK's own scene header is recognized; see [the warning's rules](../../architecture/shading-language.md#visibility-origin-warning) |
 | LUSL0601 | `naming-style` | A name that breaks the naming rules (style) |
 | LUSL0602 | `bare-bool-operand` | A `bool` used directly as a condition or `&&`/`||` operand (style) |
 | LUSL0701 | `extern-slang-not-found` | The file an `extern slang` block names is not in the snapshot |
