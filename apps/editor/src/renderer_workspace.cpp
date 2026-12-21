@@ -2414,6 +2414,16 @@ bool RendererWorkspace::ReloadSourcesFromDisk()
     return true;
 }
 
+void RendererWorkspace::ReleaseSourceWatch()
+{
+    mSourceWatch.Clear();
+}
+
+void RendererWorkspace::RestoreSourceWatch()
+{
+    mSourceWatch.SetDocument(mDocument, mProjectRoot);
+}
+
 void RendererWorkspace::ReloadAfterGraphRemoval()
 {
     // Results from a build of the removed sources must never attach to the replacement.
