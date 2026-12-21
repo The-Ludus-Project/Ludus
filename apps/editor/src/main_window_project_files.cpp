@@ -466,6 +466,11 @@ void MainWindow::removeProjectItems(ProjectItemKind kind, const QStringList& pat
     }
 
     ProjectFileResult result;
+    // The Rendering workspace watches its package folder, and Windows refuses to rename a watched directory.
+    if (shouldRemoveFolder == true)
+    {
+        Renderer_->ReleaseSourceWatch();
+    }
     const bool isRemoved = shouldRemoveFolder == true
                                ? ProjectFiles::RemoveRenderGraphFolder(root, paths.first(), result)
                                : ProjectFiles::Remove(root, paths, result);
@@ -476,6 +481,10 @@ void MainWindow::removeProjectItems(ProjectItemKind kind, const QStringList& pat
             Renderer_->ReloadAfterGraphRemoval();
             break;
         }
+    }
+    if (shouldRemoveFolder == true)
+    {
+        Renderer_->RestoreSourceWatch();
     }
     mProjectExplorer->Refresh();
     if (isRemoved == false)

@@ -358,6 +358,11 @@ public:
     /// Reopen the saved package after Project Explorer removes files from it, or load the
     /// current project default when the root was removed. The caller has saved any edits.
     void ReloadAfterGraphRemoval();
+    /// Stop watching the authored package before Project Explorer moves its whole folder: Windows cannot rename a
+    /// directory while a file-system watcher holds it. RestoreSourceWatch watches the current document again.
+    void ReleaseSourceWatch();
+    /// Watch the current document's sources again after ReleaseSourceWatch; never writes files.
+    void RestoreSourceWatch();
     /// True while the engine default is shown and Save has not created a project copy yet.
     [[nodiscard]] bool IsBuiltIn() const;
     /// Explicitly copy the shown engine default, with any draft edits, into graphs/Main/ in

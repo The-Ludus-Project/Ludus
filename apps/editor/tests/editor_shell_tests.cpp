@@ -1419,7 +1419,19 @@ TEST_CASE("Project Explorer can remove all files of a loaded render graph packag
     }
     REQUIRE(deleteActionOrNull != nullptr);
     bool hasSaveAndMove = false;
-    QTimer::singleShot(0, &window, [&hasSaveAndMove]() {
+    // A failed move reports in a second dialog. Close it and report its text instead of waiting for the timeout.
+    QString followUp;
+    QTimer followUpTimer;
+    followUpTimer.setSingleShot(true);
+    QObject::connect(&followUpTimer, &QTimer::timeout, &window, [&followUp]() {
+        QMessageBox* dialogOrNull = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+        if (dialogOrNull != nullptr)
+        {
+            followUp = dialogOrNull->text();
+            dialogOrNull->reject();
+        }
+    });
+    QTimer::singleShot(0, &window, [&hasSaveAndMove, &followUpTimer]() {
         QMessageBox* dialogOrNull = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
         if (dialogOrNull != nullptr)
         {
@@ -1428,6 +1440,7 @@ TEST_CASE("Project Explorer can remove all files of a loaded render graph packag
                 if (button->text() == QStringLiteral("Save and Move to Trash"))
                 {
                     hasSaveAndMove = true;
+                    followUpTimer.start(0);
                     button->click();
                     return;
                 }
@@ -1445,7 +1458,9 @@ TEST_CASE("Project Explorer can remove all files of a loaded render graph packag
     {
         deleteActionOrNull->trigger();
     }
+    followUpTimer.stop();
     REQUIRE(hasSaveAndMove == true);
+    CHECK(followUp.isEmpty() == true);
     CHECK(explorer->GetFiles(ProjectItemKind::RenderGraph).isEmpty() == true);
     CHECK(QFileInfo::exists(graph) == false);
     CHECK(QFileInfo::exists(subgraph) == false);
