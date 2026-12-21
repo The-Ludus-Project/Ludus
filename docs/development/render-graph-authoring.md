@@ -5964,7 +5964,7 @@ wrappers include it automatically. Authors do not read private packed buffers.
 | SelectEmissiveTriangle / EvaluateEmissiveTriangleSelectionPmf | [Power-weighted emissive triangle](#select-emissive-triangles-by-power) at an explicit dimension / that selection's probability for a triangle |
 | EvaluateEnvironment | Background radiance along a world direction: the Atmosphere's sky when the World has one that lights the scene, otherwise the World environment. See [World features](#world-features) |
 | ApplyAerialPerspective | Haze between a ray origin and a visible surface point: the surface radiance attenuated by the air plus the sky light it scatters. See [World features](#world-features) |
-| TraceClosest / TestVisibility | Closest or occlusion query with explicit miss/surface/failure status. `TestVisibility` accepts a `SurfaceHit` or a world-space ray origin. |
+| TraceClosest / TestVisibility | Closest or occlusion query with explicit miss/surface/failure status. `TestVisibility` accepts a `SurfaceHit` receiver or a world-space ray origin; see [Choose a visibility receiver](#choose-a-visibility-receiver). |
 | FindVisibleLineIntervals / ClearLineVisibility | Visible parts of a world-space segment from a receiver, as sorted parameter intervals; see [Find the visible parts of a segment](#find-the-visible-parts-of-a-segment) |
 | SpawnSurfaceRay | Error-bound origin offset for a unit world direction and explicit maximum distance |
 | SampleUniformFloat01 | Uniform float in `[0, 1)` at an explicit pixel sample dimension or from the invocation stream |
@@ -5981,6 +5981,25 @@ wrappers include it automatically. Authors do not read private packed buffers.
 | MakeOrthonormalBasis | FoundationMath's right-handed tangent and bitangent for a unit normal (Duff et al. 2017), exact at both poles; see [Orthonormal basis](../modules/foundation/math.md#orthonormal-basis) |
 | WaveConnectionField / TryMakeUtdEdge / EvaluateUtdEdgeField | Coherent single-wavelength light connections: the direct field plus UTD edge-diffracted fields, squared once; see [Write wave shading in a custom graph](#write-wave-shading-in-a-custom-graph) |
 | ComputeMultipleImportanceWeight / ComputeMultipleImportancePowerWeight | FoundationMath's balance, power, cutoff and maximum MIS heuristics for two or three strategies; see [Multiple importance sampling weights](../modules/foundation/math.md#multiple-importance-sampling-weights) |
+
+#### Choose a visibility receiver
+
+`TestVisibility` starts its shadow ray from one of two kinds of origin:
+
+| Origin | Argument | Ray start |
+| --- | --- | --- |
+| A point on a scene surface, such as a hit from `TraceClosest`, `GetSurfaceHit` or `LoadVisibilitySurface` | `receiver = hit` | `SpawnSurfaceRay`'s offset from the hit's triangle, so the surface cannot shadow itself |
+| A free point, a volume sample or a point you offset yourself | `originWorld = pointWorld` | Exactly that world-space point in metres |
+
+Passing `hit.PositionWorld` as `originWorld` starts the ray on the hit's own
+triangle, which can then occlude it. Both forms take an `IncidentLightSample`
+(`SampleLight(...).Incident`) or a legacy `LightSample`. In the Editor's code
+editor, signature help for a LUSL program shows these choices while you type the
+call (Ctrl+Shift+Space, or after `(` and `,`): every overload that still fits the
+arguments written so far, the active parameter's meaning, and the overload the
+call resolves to. The explanation is the scene header's own documentation; see
+the [scene shader contract](../architecture/shared-scene-shader-contract.md)
+for the full rules.
 
 #### Name results and kinds with the scene enumerations
 
