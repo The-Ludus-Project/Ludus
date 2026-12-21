@@ -17,6 +17,7 @@
 #include "internal/code_text.h"
 #include "internal/code_workspace_edit_preview.h"
 #include "internal/document_history.h"
+#include "internal/language_client.h"
 #include "internal/lusl_formatting.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -2232,6 +2233,118 @@ TEST_CASE("A LUSL diagnostic fix from luslc applies as one undoable edit and cle
     REQUIRE(host.Undo() == true);
     CHECK(host.GetState().Text == source);
     CHECK(host.CanUndo() == false);
+}
+
+TEST_CASE("LUSL signature help from luslc explains visibility receivers and drops cancelled and stale replies",
+          "[editor][text][assistance][lusl]")
+{
+    // The build tree's luslc with the SDK scene header, as a render-graph program's context stages it.
+    const QString server = qEnvironmentVariable("LUDUS_LUSLC");
+    if (server.isEmpty() == true)
+    {
+        SKIP("Set LUDUS_LUSLC to exercise the LUSL language server.");
+    }
+    QTemporaryDir temporary;
+    const QString root = QFileInfo(temporary.path()).canonicalFilePath();
+    for (const char* header : {LUDUS_SCENE_SHADER_HEADER, LUDUS_MATH_SHADER_HEADER})
+    {
+        const QString source = QString::fromUtf8(header);
+        REQUIRE(QFile::copy(source, QDir(root).filePath(QFileInfo(source).fileName())) == true);
+    }
+    const QByteArray head =
+        "#include \"scene_shader.luslh\"\n"
+        "float32x3 Shade(in SceneContext scene, in SurfaceHit hit, in IncidentLightSample incident,\n"
+        "                inout RayQueryContext inoutQueries)\n{\n"
+        "    SceneQuery query = TestVisibility(scene, inout inoutQueries, ";
+    const QByteArray tail = "\n    return float32x3(0.0);\n}\n";
+    const QByteArray source = head + tail;
+    MemoryCodeDocument host(source);
+    CodeEditor editor;
+    CodeDocumentController document(editor);
+    document.Bind(&host);
+    editor.SetLanguage(CodeLanguage::Lusl);
+    QFile unit(QDir(root).filePath(QStringLiteral("program.lusl")));
+    REQUIRE(unit.open(QIODevice::WriteOnly) == true);
+    REQUIRE(unit.write(source) == source.size());
+    unit.close();
+    CodeAssistance assistance(editor, document);
+    QObject::connect(&assistance, &CodeAssistance::ContextRequested, &editor, [&]() {
+        assistance.SetContext(server,
+                              root,
+                              QUrl::fromLocalFile(unit.fileName()).toString(),
+                              {},
+                              {},
+                              {QStringLiteral("lsp"), QStringLiteral("--root"), root},
+                              {},
+                              GetLuslServerProfile());
+    });
+    editor.resize(900, 480);
+    editor.show();
+    editor.setFocus();
+    QTextCursor cursor(editor.document());
+    cursor.setPosition(static_cast<int32>(head.size()));
+    editor.setTextCursor(cursor);
+    assistance.Request(true);
+    QLabel* signatureOrNull = editor.findChild<QLabel*>(QStringLiteral("codeSignatureHelp"));
+    REQUIRE(signatureOrNull != nullptr);
+    REQUIRE(QTest::qWaitFor([signatureOrNull]() { return signatureOrNull->isVisible() == true; }, 15000));
+    // The unfinished call lists every receiver form; the first declared is the exact point origin.
+    QString text = signatureOrNull->text();
+    CHECK(text.contains(QStringLiteral("<b><u>in float32x3 originWorld</u></b>")) == true);
+    CHECK(text.contains(QStringLiteral("cannot shadow itself")) == true);
+    CHECK(text.contains(QStringLiteral("no offset is applied")) == true);
+    CHECK(text.contains(QStringLiteral("1 / 4")) == true);
+    QTest::keyClick(&editor, Qt::Key_PageDown, Qt::AltModifier);
+    text = signatureOrNull->text();
+    CHECK(text.contains(QStringLiteral("<b><u>in SurfaceHit receiver</u></b>")) == true);
+    CHECK(text.contains(QStringLiteral("offset from its triangle by SpawnSurfaceRay")) == true);
+    CHECK(text.contains(QStringLiteral("2 / 4")) == true);
+    QTest::keyClick(&editor, Qt::Key_Escape);
+    REQUIRE(signatureOrNull->isVisible() == false);
+
+    // A request dismissed before its reply arrives shows nothing.
+    LanguageClient* clientOrNull = assistance.findChild<LanguageClient*>();
+    REQUIRE(clientOrNull != nullptr);
+    int32 replies = 0;
+    bool hasShownStale = false;
+    bool shouldWatchStale = false;
+    QObject::connect(clientOrNull,
+                     &LanguageClient::Replied,
+                     &editor,
+                     [&](int32, LanguageRequestKind kind, const QJsonValue&) {
+                         if (kind != LanguageRequestKind::SignatureHelp)
+                         {
+                             return;
+                         }
+                         ++replies;
+                         hasShownStale = hasShownStale == true ||
+                                         (shouldWatchStale == true && signatureOrNull->isVisible() == true &&
+                                          signatureOrNull->text().contains(QStringLiteral("TestVisibility(")) == true);
+                     });
+    assistance.Request(true);
+    QTest::keyClick(&editor, Qt::Key_Escape);
+    QTest::qWait(500);
+    CHECK(signatureOrNull->isVisible() == false);
+
+    // A reply for text that changed before it arrived is stale: only the call now at the caret shows.
+    assistance.Request(true);
+    shouldWatchStale = true;
+    const QByteArray nested = head + "SpawnSurfaceRay(hit, ";
+    const usize caret = static_cast<usize>(nested.size());
+    REQUIRE(document.ApplyServiceText(document.Capture().Identity, nested + tail, {caret, caret}) ==
+            CodeEditStatus::Ok);
+    REQUIRE(QTest::qWaitFor(
+        [signatureOrNull]() {
+            return signatureOrNull->isVisible() == true &&
+                   signatureOrNull->text().contains(QStringLiteral("<b><u>in float32x3 directionWorld</u></b>")) ==
+                       true;
+        },
+        15000));
+    QTest::qWait(300);
+    CHECK(replies >= 1);
+    CHECK(hasShownStale == false);
+    CHECK(signatureOrNull->text().contains(QStringLiteral("TestVisibility(")) == false);
+    QTest::keyClick(&editor, Qt::Key_Escape);
 }
 
 TEST_CASE("Replies for a document the editor no longer shows are discarded", "[editor][text][assistance]")

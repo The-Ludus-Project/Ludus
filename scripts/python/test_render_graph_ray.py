@@ -2215,9 +2215,6 @@ void ShadeMiss(SceneContext scene, Ray ray, inout RayQueryContext queries, inout
                     self.assertEqual(prior, (output / 'current.json').read_bytes())
 
 
-if __name__ == '__main__':
-    unittest.main()
-
 class OrderedRayTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -2424,3 +2421,59 @@ class OrderedRayTests(unittest.TestCase):
         with mock.patch.object(build, 'MAX_ARTIFACT_BYTES', max(sizes['PerProgram'].values())):
             with self.assertRaisesRegex(ToolingError, 'kernel_linking'):
                 build.build_package(manifest, self.root / 'build-oversized', **options)
+
+
+# Request id for the signature help request the test cancels; far above the peer's own serial numbers.
+CANCELLED_REQUEST_ID = 1000
+
+
+@unittest.skipUnless(os.environ.get('LUDUS_LUSLC'), 'set LUDUS_LUSLC to drive the LUSL language server')
+class LanguageServerSignatureHelpTests(unittest.TestCase):
+    """luslc lsp in a LUSL ray program's exported editing context: the server and SDK headers the editor starts."""
+
+    def test_visibility_receiver_help_in_an_exported_ray_context(self):
+        from test_shader_context import ShaderLanguagePeer, position_after, read_expected_type
+        from ludus_tools.shader_context import export_context
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / 'source'
+            shutil.copytree(ROOT / 'tests/sdk_consumer/rg2/traversal_parity_lusl', source)
+            manifest = source / 'main.lushader.json'
+            manifest.write_text((source / 'main.lushader.json.in').read_text().replace('@RG2_TEST_PROFILES@', '["metal"]'))
+            helper = os.environ.get('LUDUS_RG1_HELPER') or stage_helper(root / 'sdk')
+            payload = export_context(manifest, root / 'language', 'main_shaders/callbacks.lusl', helper=helper)
+            self.assertEqual(payload['language'], 'lusl')
+            arguments = payload['server_arguments']
+            peer = ShaderLanguagePeer(os.environ['LUDUS_LUSLC'], Path(arguments[2]), arguments)
+            self.addCleanup(peer.close)
+            uri = payload['uri']
+            text = (source / 'main_shaders/callbacks.lusl').read_text(encoding='utf-8')
+            call = 'TestVisibility(scene, inout inoutQueries, '
+            receiver = position_after(text[:text.index(call) + len(call) + len('hit')])
+            peer.notify('textDocument/didOpen', {'textDocument': {'uri': uri, 'languageId': 'lusl', 'version': 1,
+                                                                  'text': text}})
+            help = peer.call('textDocument/signatureHelp', {'textDocument': {'uri': uri}, 'position': receiver})
+            # The SDK header's own comment explains the resolved surface receiver; the point origin is listed beside it.
+            signature = help['signatures'][help['activeSignature']]
+            self.assertEqual(read_expected_type(help), 'SurfaceHit')
+            self.assertIn('cannot shadow itself', signature['documentation'])
+            self.assertTrue(any('originWorld' in item['label'] for item in help['signatures']), help)
+            self.assertNotIn('EdgeHit', json.dumps(help))
+
+            # A cancelled request is still answered for the text the server read; the reply after the change
+            # describes the new text, so a client that drops the cancelled id shows no stale signature.
+            peer.send({'id': CANCELLED_REQUEST_ID, 'method': 'textDocument/signatureHelp',
+                       'params': {'textDocument': {'uri': uri}, 'position': receiver}})
+            peer.notify('$/cancelRequest', {'id': CANCELLED_REQUEST_ID})
+            changed = text.replace(call + 'hit,', call + 'hit.PositionWorld,', 1)
+            peer.notify('textDocument/didChange', {'textDocument': {'uri': uri, 'version': 2},
+                                                   'contentChanges': [{'text': changed}]})
+            point = position_after(changed[:changed.index(call) + len(call) + len('hit.PositionWorld')])
+            help = peer.call('textDocument/signatureHelp', {'textDocument': {'uri': uri}, 'position': point})
+            self.assertEqual(read_expected_type(help), 'float32x3')
+            signature = help['signatures'][help['activeSignature']]
+            self.assertIn('no offset is applied', json.dumps(signature['parameters']))
+
+
+if __name__ == '__main__':
+    unittest.main()

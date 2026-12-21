@@ -1,13 +1,17 @@
 // The LUSL language server (docs/modules/tooling/shader-language.md#language-server).
 //
 // Thanks to Microsoft, Language Server Protocol 3.17 (Base Protocol, text synchronization,
-// publishDiagnostics, definition, hover, documentSymbol, formatting, completion and codeAction),
-// https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/,
+// publishDiagnostics, definition, hover, documentSymbol, formatting, completion, signatureHelp and
+// codeAction), https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/,
 // whose message shapes this follows. Positions are UTF-16, the protocol's default encoding. Code
 // actions follow its "Code Action Request" and "TextDocumentEdit": a quick fix carries the
-// diagnostic it repairs and a WorkspaceEdit versioned for the checked text.
+// diagnostic it repairs and a WorkspaceEdit versioned for the checked text. Signature help follows
+// its "Signature Help Request": parameter labels are UTF-16 offsets into the signature label when
+// the client accepts them, and each signature names its own active parameter.
 
 #include "language_server.hpp"
+
+#include "signature_text.hpp"
 
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/parsing/json.hpp>
@@ -89,6 +93,10 @@ constexpr uint32 MAX_COMPONENTS = 4;
 constexpr std::string_view QUICK_FIX_KIND = "quickfix";
 /// Longest before or after spelling a code action title quotes; longer repairs name the diagnostic.
 constexpr usize MAX_TITLE_SPAN_BYTES = 64;
+/// Overloads one signature help answer lists.
+constexpr usize MAX_SIGNATURES = 16;
+/// Earlier overloads a signature's documentation is looked up through.
+constexpr usize MAX_DOCUMENTATION_STEPS = MAX_SIGNATURES;
 
 [[nodiscard]] bool IsIdentifierByte(char value) noexcept
 {
@@ -235,6 +243,21 @@ struct Position final
         ++i;
     }
     return position;
+}
+
+/// The length of `text` in UTF-16 code units.
+[[nodiscard]] uint64 GetUtf16Length(std::string_view text) noexcept
+{
+    uint64 units = 0;
+    for (const char value : text)
+    {
+        const uint8 byte = static_cast<uint8>(value);
+        if ((byte & CONTINUATION_MASK) != CONTINUATION_BYTE)
+        {
+            units += byte >= FOUR_BYTE_LEAD ? SURROGATE_PAIR_UNITS : 1;
+        }
+    }
+    return units;
 }
 
 /// The byte offset of `position` in `text`, clamped to the line's end.
@@ -569,6 +592,10 @@ private:
         {
             respondCompletion(request);
         }
+        else if (method == "textDocument/signatureHelp")
+        {
+            respondSignatureHelp(request);
+        }
         else if (method == "textDocument/codeAction")
         {
             respondCodeActions(request);
@@ -613,6 +640,16 @@ private:
                                    .Get("documentChanges")
                                    .Boolean(canVersionEdits) == true &&
                            canVersionEdits == true;
+        // Offsets name a parameter's place in the label even when its spelling repeats there.
+        bool canUseLabelOffsets = false;
+        mCanUseLabelOffsets = parameters.Get("capabilities")
+                                      .Get("textDocument")
+                                      .Get("signatureHelp")
+                                      .Get("signatureInformation")
+                                      .Get("parameterInformation")
+                                      .Get("labelOffsetSupport")
+                                      .Boolean(canUseLabelOffsets) == true &&
+                              canUseLabelOffsets == true;
         parsing::JsonWriter writer = makeWriter();
         beginResponse(writer, id);
         writer.Raw("{\"capabilities\":{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{\"openClose\":true,"
@@ -621,6 +658,7 @@ private:
         writer.Raw(
             "},\"definitionProvider\":true,\"hoverProvider\":true,\"documentSymbolProvider\":true,"
             "\"documentFormattingProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\"]},"
+            "\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"],\"retriggerCharacters\":[\")\",\"=\"]},"
             "\"codeActionProvider\":{\"codeActionKinds\":[\"quickfix\"]}},\"serverInfo\":{\"name\":\"luslc\"}}}");
         writeMessage(writer);
     }
@@ -1472,6 +1510,419 @@ private:
         }
     }
 
+    // ----- Signature help -------------------------------------------------------------------------
+
+    /// One overload a signature help answer may list.
+    struct Overload final
+    {
+        uint32 Symbol = language::NO_SYMBOL;
+        /// The parameter the caret's argument binds to; the parameter count when it binds to none.
+        uint32 ActiveParameter = 0;
+        /// False when an argument written in the call cannot bind to this overload.
+        bool IsViable = true;
+    };
+
+    /// The CallExpression whose callee is the token at byte `calleeOffset` of the analyzed
+    /// document, or NO_NODE.
+    [[nodiscard]] uint32 findCall(usize calleeOffset) const noexcept
+    {
+        const uint32 callee = findToken(calleeOffset);
+        if (callee == language::NO_TOKEN)
+        {
+            return language::NO_NODE;
+        }
+        const Array<language::SyntaxNode>& nodes = mAnalysis.Tree.Nodes;
+        for (uint32 i = 0; i < nodes.GetSize(); ++i)
+        {
+            if (nodes[i].Kind == language::SyntaxKind::CallExpression && nodes[i].FirstChild != language::NO_NODE &&
+                nodes[nodes[i].FirstChild].Token == callee)
+            {
+                return i;
+            }
+        }
+        return language::NO_NODE;
+    }
+
+    /// The template a specialization instance `symbol` was made from, or `symbol` itself.
+    [[nodiscard]] uint32 getTemplate(uint32 symbol) const noexcept
+    {
+        for (const language::Specialization& specialization : mAnalysis.Model.Specializations)
+        {
+            if (specialization.Function == symbol)
+            {
+                return specialization.Template;
+            }
+        }
+        return symbol;
+    }
+
+    /// The position of the parameter `name` of `function`, or its parameter count.
+    [[nodiscard]] uint32 findParameter(const language::Symbol& function, std::string_view name) const noexcept
+    {
+        for (uint32 i = 0; i < function.MemberCount; ++i)
+        {
+            const language::Symbol& parameter =
+                mAnalysis.Model.Symbols[mAnalysis.Model.Members[function.FirstMember + i]];
+            if (spellToken(parameter.NameToken) == name)
+            {
+                return i;
+            }
+        }
+        return function.MemberCount;
+    }
+
+    /// False when a value of type `argument` certainly cannot be passed for a parameter of type
+    /// `parameter`. Untyped constants and unknown types stay possible; the checker decides exactly.
+    [[nodiscard]] bool canPass(uint32 argument, uint32 parameter) const noexcept
+    {
+        const Array<language::SemanticType>& types = mAnalysis.Model.Types;
+        if (argument == parameter || argument >= types.GetSize() || parameter >= types.GetSize())
+        {
+            return true;
+        }
+        const language::SemanticType& source = types[argument];
+        const language::SemanticType& target = types[parameter];
+        const bool isUntyped =
+            source.Kind == language::TypeKind::UntypedInteger || source.Kind == language::TypeKind::UntypedFloat;
+        const bool isInferredLength = source.Kind == language::TypeKind::Array &&
+                                      target.Kind == language::TypeKind::Array && target.Count == 0 &&
+                                      source.Element == target.Element;
+        return isUntyped == true || isInferredLength == true || source.Kind == language::TypeKind::Error ||
+               target.Kind == language::TypeKind::Error || target.Kind == language::TypeKind::TypeParameter;
+    }
+
+    /// Bind the arguments of `site` to `inoutOverload`: whether those written before and after the
+    /// caret's can bind, by name or position and by type where the call was checked, and which
+    /// parameter the caret's argument takes. For the overload the checker resolved, the checker's
+    /// own binding of the caret's argument is used.
+    void bindOverload(const CallSite& site, uint32 call, uint32 resolved, Overload& inoutOverload) const noexcept
+    {
+        const language::SemanticModel& model = mAnalysis.Model;
+        const language::Symbol& function = model.Symbols[inoutOverload.Symbol];
+        const uint32 count = function.MemberCount;
+        for (usize i = 0; i < site.LabelCount; ++i)
+        {
+            inoutOverload.IsViable = inoutOverload.IsViable == true && findParameter(function, site.Labels[i]) < count;
+        }
+        if (site.Label.empty() == false)
+        {
+            inoutOverload.ActiveParameter = findParameter(function, site.Label);
+            inoutOverload.IsViable = inoutOverload.IsViable == true && inoutOverload.ActiveParameter < count;
+        }
+        else
+        {
+            inoutOverload.ActiveParameter = site.IsArgumentWritten == true ? site.PositionalBefore : 0;
+            inoutOverload.IsViable =
+                inoutOverload.IsViable == true && (site.IsArgumentWritten == false || site.PositionalBefore < count);
+        }
+        if (call == language::NO_NODE)
+        {
+            return;
+        }
+        const Array<language::SyntaxNode>& nodes = mAnalysis.Tree.Nodes;
+        uint32 positional = 0;
+        uint32 index = 0;
+        for (uint32 argument = nodes[nodes[call].FirstChild].NextSibling; argument != language::NO_NODE;
+             argument = nodes[argument].NextSibling, ++index)
+        {
+            const bool isNamed = nodes[argument].Token != language::NO_TOKEN;
+            const uint32 parameter =
+                isNamed == true ? findParameter(function, spellToken(nodes[argument].Token)) : positional++;
+            if (index == site.ArgumentsBefore)
+            {
+                // The caret's argument may be unfinished; the checker's binding names its parameter.
+                if (inoutOverload.Symbol == resolved && argument < model.NodeParameters.GetSize() &&
+                    model.NodeParameters[argument] != language::NO_SYMBOL)
+                {
+                    inoutOverload.ActiveParameter = model.NodeParameters[argument];
+                }
+                continue;
+            }
+            if (parameter >= count)
+            {
+                inoutOverload.IsViable = false;
+                continue;
+            }
+            const uint32 value = nodes[argument].FirstChild;
+            const uint32 type = value < model.NodeTypes.GetSize() ? model.NodeTypes[value] : language::NO_TYPE;
+            const uint32 parameterType = model.Symbols[model.Members[function.FirstMember + parameter]].Type;
+            inoutOverload.IsViable = inoutOverload.IsViable == true && canPass(type, parameterType) == true;
+        }
+        inoutOverload.IsViable = inoutOverload.IsViable == true || inoutOverload.Symbol == resolved;
+    }
+
+    /// Read the `///` comment of the declaration of `symbol`; empty for a declaration a macro wrote.
+    void readSymbolDocumentation(uint32 symbol, Documentation& outDocumentation) const noexcept
+    {
+        ReadDocumentation({}, 0, outDocumentation);
+        const uint32 declaration = mAnalysis.Model.Symbols[symbol].Declaration;
+        if (declaration >= mAnalysis.Tree.Nodes.GetSize())
+        {
+            return;
+        }
+        const uint32 first = mAnalysis.Tree.Nodes[declaration].FirstToken;
+        if (first >= mAnalysis.Preprocessed.Tokens.GetSize() ||
+            mAnalysis.Preprocessed.Tokens[first].ExpansionIndex != language::NO_EXPANSION)
+        {
+            return;
+        }
+        const language::SourceLocation& location = mAnalysis.Preprocessed.Tokens[first].Location;
+        ReadDocumentation(mAnalysis.Files.GetText(location.FileIndex), location.ByteOffset, outDocumentation);
+    }
+
+    /// The overload of the same name declared directly before `symbol`, with only whitespace (and
+    /// the earlier declaration's `;`) between them, or NO_SYMBOL. Such a group of overloads shares
+    /// the comment written above its first declaration.
+    [[nodiscard]] uint32 findPrecedingOverload(uint32 symbol) const noexcept
+    {
+        const language::SemanticModel& model = mAnalysis.Model;
+        const Array<language::Token>& tokens = mAnalysis.Preprocessed.Tokens;
+        const Array<language::SyntaxNode>& nodes = mAnalysis.Tree.Nodes;
+        const uint32 declaration = model.Symbols[symbol].Declaration;
+        if (declaration >= nodes.GetSize() || nodes[declaration].FirstToken >= tokens.GetSize())
+        {
+            return language::NO_SYMBOL;
+        }
+        const language::Token& start = tokens[nodes[declaration].FirstToken];
+        const std::string_view name = spellToken(model.Symbols[symbol].NameToken);
+        const std::string_view text = mAnalysis.Files.GetText(start.Location.FileIndex);
+        for (uint32 other = 0; other < model.Symbols.GetSize(); ++other)
+        {
+            const language::Symbol& candidate = model.Symbols[other];
+            if (other == symbol || candidate.Kind != language::SymbolKind::Function ||
+                candidate.Declaration >= nodes.GetSize() ||
+                nodes[candidate.Declaration].LastToken >= tokens.GetSize() || spellToken(candidate.NameToken) != name)
+            {
+                continue;
+            }
+            const language::Token& end = tokens[nodes[candidate.Declaration].LastToken];
+            const usize endOffset = usize{end.Location.ByteOffset} + end.SpellingSize;
+            if (end.Location.FileIndex != start.Location.FileIndex || end.ExpansionIndex != language::NO_EXPANSION ||
+                endOffset > start.Location.ByteOffset || start.ExpansionIndex != language::NO_EXPANSION)
+            {
+                continue;
+            }
+            std::string_view gap = text.substr(endOffset, start.Location.ByteOffset - endOffset);
+            if (gap.starts_with(";") == true)
+            {
+                gap.remove_prefix(1);
+            }
+            if (IsBlank(gap) == true)
+            {
+                return other;
+            }
+        }
+        return language::NO_SYMBOL;
+    }
+
+    /// The documentation of overload `symbol`: its own `///` comment, or that of the group of
+    /// overloads it is written in.
+    void readOverloadDocumentation(uint32 symbol, Documentation& outDocumentation) const noexcept
+    {
+        uint32 current = symbol;
+        for (usize step = 0; step < MAX_DOCUMENTATION_STEPS && current != language::NO_SYMBOL; ++step)
+        {
+            readSymbolDocumentation(current, outDocumentation);
+            if (outDocumentation.IsEmpty() == false)
+            {
+                return;
+            }
+            current = findPrecedingOverload(current);
+        }
+    }
+
+    /// Write one SignatureInformation: the declaration as hover spells it, its documentation and
+    /// its parameters, with `overload`'s active parameter.
+    void writeSignature(parsing::JsonWriter& inoutWriter, const Overload& overload) noexcept
+    {
+        const language::SemanticModel& model = mAnalysis.Model;
+        const language::Symbol& function = model.Symbols[overload.Symbol];
+        const auto typeName = [this](uint32 type) { // ludus-style: inferred-type: lambda closure
+            return language::FormatTypeName(mAnalysis.Model, type, mAnalysis.Request, mAnalysis.Preprocessed);
+        };
+        Array<char> label;
+        StaticArray<uint64, language::MAX_FUNCTION_PARAMETERS> starts{};
+        StaticArray<uint64, language::MAX_FUNCTION_PARAMETERS> ends{};
+        StaticArray<usize, language::MAX_FUNCTION_PARAMETERS> byteStarts{};
+        StaticArray<usize, language::MAX_FUNCTION_PARAMETERS> byteEnds{};
+        const uint32 count = function.MemberCount < language::MAX_FUNCTION_PARAMETERS
+                                 ? function.MemberCount
+                                 : language::MAX_FUNCTION_PARAMETERS;
+        const language::TypeNameText returnType = typeName(function.Type);
+        bool isOk = AppendText(returnType.GetView(), label) == true && AppendText(" ", label) == true &&
+                    AppendText(spellToken(function.NameToken), label) == true && AppendText("(", label) == true;
+        for (uint32 i = 0; i < count && isOk == true; ++i)
+        {
+            const language::Symbol& parameter = model.Symbols[model.Members[function.FirstMember + i]];
+            const language::TypeNameText parameterType = typeName(parameter.Type);
+            isOk = (i == 0 || AppendText(", ", label) == true);
+            byteStarts[i] = label.GetSize();
+            starts[i] = GetUtf16Length(GetView(label));
+            isOk = isOk == true &&
+                   AppendText(parameter.Direction == language::ParameterDirection::Out     ? "out "
+                              : parameter.Direction == language::ParameterDirection::Inout ? "inout "
+                                                                                           : "in ",
+                              label) == true &&
+                   AppendText(parameterType.GetView(), label) == true && AppendText(" ", label) == true &&
+                   AppendText(spellToken(parameter.NameToken), label) == true;
+            byteEnds[i] = label.GetSize();
+            ends[i] = GetUtf16Length(GetView(label));
+        }
+        isOk = isOk == true && AppendText(")", label) == true;
+        Documentation documentation;
+        readOverloadDocumentation(overload.Symbol, documentation);
+        inoutWriter.Raw("{\"label\":");
+        inoutWriter.String(GetView(label));
+        if (documentation.GetSummary().empty() == false)
+        {
+            inoutWriter.Raw(",\"documentation\":");
+            inoutWriter.String(documentation.GetSummary());
+        }
+        inoutWriter.Raw(",\"parameters\":[");
+        for (uint32 i = 0; i < count && isOk == true; ++i)
+        {
+            inoutWriter.Raw(i == 0 ? "{\"label\":" : ",{\"label\":");
+            if (mCanUseLabelOffsets == true)
+            {
+                inoutWriter.Raw("[");
+                inoutWriter.Integer(starts[i]);
+                inoutWriter.Raw(",");
+                inoutWriter.Integer(ends[i]);
+                inoutWriter.Raw("]");
+            }
+            else
+            {
+                inoutWriter.String(GetView(label).substr(byteStarts[i], byteEnds[i] - byteStarts[i]));
+            }
+            const language::Symbol& parameter = model.Symbols[model.Members[function.FirstMember + i]];
+            const std::string_view parameterDocumentation = documentation.GetParameter(spellToken(parameter.NameToken));
+            if (parameterDocumentation.empty() == false)
+            {
+                inoutWriter.Raw(",\"documentation\":");
+                inoutWriter.String(parameterDocumentation);
+            }
+            inoutWriter.Raw("}");
+        }
+        inoutWriter.Raw("],\"activeParameter\":");
+        inoutWriter.Integer(overload.ActiveParameter);
+        inoutWriter.Raw("}");
+    }
+
+    /// The overloads named like the call at `site`, declared before it, in declaration order: the
+    /// viable ones when any is, otherwise all. Returns the count; `outActive` is the checker's
+    /// resolved overload when it is listed, otherwise the first.
+    [[nodiscard]] usize collectOverloads(const CallSite& site,
+                                         StaticArray<Overload, MAX_SIGNATURES>& outOverloads,
+                                         usize& outActive) const noexcept
+    {
+        const language::SemanticModel& model = mAnalysis.Model;
+        const uint32 call = findCall(site.CalleeOffset);
+        const uint32 callee = findToken(site.CalleeOffset);
+        uint32 resolved = language::NO_SYMBOL;
+        if (call != language::NO_NODE && call < model.NodeCallKinds.GetSize() &&
+            model.NodeCallKinds[call] == language::CallKind::Function)
+        {
+            resolved = getTemplate(model.NodeSymbols[call]);
+        }
+        usize count = 0;
+        bool hasViable = false;
+        for (uint32 symbol = 0; symbol < model.Symbols.GetSize() && count < MAX_SIGNATURES; ++symbol)
+        {
+            const language::Symbol& declared = model.Symbols[symbol];
+            // C order: a function is visible after its declaration.
+            const bool isCandidate = declared.Kind == language::SymbolKind::Function &&
+                                     declared.Parent == language::NO_SYMBOL &&
+                                     declared.NameToken != language::NO_TOKEN &&
+                                     (callee == language::NO_TOKEN || declared.NameToken < callee) &&
+                                     spellToken(declared.NameToken) == site.Callee && getTemplate(symbol) == symbol;
+            if (isCandidate == false)
+            {
+                continue;
+            }
+            Overload overload{ .Symbol = symbol, .ActiveParameter = 0, .IsViable = true };
+            bindOverload(site, call, resolved, overload);
+            hasViable = hasViable == true || overload.IsViable == true;
+            outOverloads[count] = overload;
+            ++count;
+        }
+        usize kept = 0;
+        outActive = 0;
+        for (usize i = 0; i < count; ++i)
+        {
+            if (hasViable == true && outOverloads[i].IsViable == false)
+            {
+                continue;
+            }
+            outActive = outOverloads[i].Symbol == resolved ? kept : outActive;
+            outOverloads[kept] = outOverloads[i];
+            ++kept;
+        }
+        return kept;
+    }
+
+    /// Signature help: the overloads of the call around the caret, from the declarations the
+    /// document loads. An unfinished call is checked in a private copy closed after its completed
+    /// arguments, or with the function being edited emptied; published diagnostics keep the real text.
+    void respondSignatureHelp(const Message& message) noexcept
+    {
+        const parsing::JsonValue parameters = message.Parameters;
+        const usize document = getDocument(parameters);
+        Position position;
+        if (document == MAX_DOCUMENTS || readPosition(parameters.Get("position"), position) == false)
+        {
+            respondNull(message.Id);
+            return;
+        }
+        const std::string_view text = GetView(mDocuments[document].Text);
+        CallSite site;
+        if (FindCallSite(text, GetOffset(text, position), site) == false || ensureAnalysis(document) == false)
+        {
+            respondNull(message.Id);
+            return;
+        }
+        const bool isPrivate = mAnalysis.HasModel == false;
+        if (isPrivate == true)
+        {
+            Array<char> repaired;
+            if (MakeClosedCallText(text, site, repaired) == true)
+            {
+                static_cast<void>(analyze(document, GetView(repaired)));
+            }
+            if (mAnalysis.HasModel == false && MakeEmptiedBodyText(text, site, repaired) == true)
+            {
+                static_cast<void>(analyze(document, GetView(repaired)));
+            }
+        }
+        StaticArray<Overload, MAX_SIGNATURES> overloads{};
+        usize active = 0;
+        const usize count = mAnalysis.HasModel == true ? collectOverloads(site, overloads, active) : 0;
+        if (count == 0)
+        {
+            respondNull(message.Id);
+        }
+        else
+        {
+            parsing::JsonWriter writer = makeWriter();
+            beginResponse(writer, message.Id);
+            writer.Raw("{\"signatures\":[");
+            for (usize i = 0; i < count; ++i)
+            {
+                writer.Raw(i == 0 ? "" : ",");
+                writeSignature(writer, overloads[i]);
+            }
+            writer.Raw("],\"activeSignature\":");
+            writer.Integer(active);
+            writer.Raw(",\"activeParameter\":");
+            writer.Integer(overloads[active].ActiveParameter);
+            writer.Raw("}}");
+            writeMessage(writer);
+        }
+        if (isPrivate == true)
+        {
+            mAnalysis.Document = MAX_DOCUMENTS;
+        }
+    }
+
     // ----- Code actions ---------------------------------------------------------------------------
 
     /// A byte range of the analyzed document, end exclusive.
@@ -1761,6 +2212,8 @@ private:
     bool mHasExited = false;
     /// The client applies `documentChanges`, whose versions guard against stale edits.
     bool mCanVersionEdits = false;
+    /// The client reads parameter labels as offsets into the signature label.
+    bool mCanUseLabelOffsets = false;
     Array<char> mInput;
     Array<uint8> mOutput;
     Array<Document> mDocuments;
