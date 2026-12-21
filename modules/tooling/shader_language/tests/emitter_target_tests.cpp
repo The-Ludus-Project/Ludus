@@ -128,7 +128,7 @@ struct Lobe
     float32x3 NormalWorld = float32x3(0.0, 0.0, 1.0);
     float32 Weights[TAP_COUNT];
     bool IsFront;
-    float32 Evaluate(in float32 cosine, in float32 scale = 1.0)
+    float32 Evaluate(const in float32 cosine, in float32 scale = 1.0)
     {
         return Weights[0] * cosine * scale;
     }
@@ -152,7 +152,7 @@ float32 Constant()
 {
     return 1.0;
 }
-float32 Scale(in float32 value, in float32 factor = 2.0, in float32 bias = 0.0)
+float32 Scale(const float32 value, in float32 factor = 2.0, const in float32 bias = 0.0)
 {
     return value * factor + bias;
 }
@@ -164,12 +164,12 @@ int32 Wrap(in int32 a, in int32 b)
     int32x2 v = int32x2(a, b) * 3;
     return -c + v.x;
 }
-bool Trace(in float32x3 origin, out float32x3 outRadiance)
+bool Trace(const float32x3 origin, out float32x3 outRadiance)
 {
     outRadiance = origin * 0.5;
     return true;
 }
-Lobe MakeLobe(in float32 weight)
+Lobe MakeLobe(const in float32 weight)
 {
     Lobe lobe = { .IsFront = true };
     lobe.Weights[0] = weight;

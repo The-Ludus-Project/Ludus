@@ -186,6 +186,13 @@ struct Symbol final
     /// array, decide a `static_assert` or initialize a compile-time constant, and HasIntegerValue
     /// is false.
     bool IsRuntimeConstant = false;
+    /// True for an `in` Parameter declared `const`. The function body cannot assign it, its fields
+    /// or its elements, call a mutating method on it or pass it as an `out` or `inout` argument.
+    /// Like a top-level `const` on a C++ value parameter it is not part of the function's
+    /// signature: it does not distinguish overloads, redeclarations or interface conformance, and
+    /// lowering emits the parameter as an ordinary `in` parameter. IsConstant stays false: the
+    /// argument is a runtime value whose uniformity is the caller's.
+    bool IsConstParameter = false;
     /// True when declared inside an `extern slang` block.
     bool IsExtern = false;
     /// True for an `extern slang` struct declared without a body (`struct Name;`), whose layout

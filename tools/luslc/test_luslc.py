@@ -506,6 +506,27 @@ class LanguageServerTests(unittest.TestCase):
         self.assertNotIn("scaled", labels)
         self.assertEqual(server.close(), 0)
 
+    def test_describes_const_parameters(self):
+        server = self.server
+        server.request("initialize", {"processId": None, "rootUri": self.root.as_uri(), "capabilities": {}})
+        server.notify("initialized", {})
+        uri = (self.root / "main.lusl").as_uri()
+        text = ('#include "common.luslh"\n'
+                "float32 Shade(const in Light light, in float32 gain)\n{\n"
+                "    return Scale(light.Power) * gain;\n}\n")
+        server.notify("textDocument/didOpen", {"textDocument": {"uri": uri, "languageId": "lusl", "version": 1,
+                                                                "text": text}})
+        self.assertEqual(server.diagnostics()["diagnostics"], [])
+
+        read_only = server.request("textDocument/hover", {"textDocument": {"uri": uri},
+                                                           "position": {"line": 3, "character": 18}})
+        self.assertIn("const Light light", read_only["result"]["contents"]["value"])
+        writable = server.request("textDocument/hover", {"textDocument": {"uri": uri},
+                                                          "position": {"line": 3, "character": 33}})
+        self.assertIn("float32 gain", writable["result"]["contents"]["value"])
+        self.assertNotIn("const", writable["result"]["contents"]["value"])
+        self.assertEqual(server.close(), 0)
+
     def test_offers_diagnostic_fixes_as_code_actions(self):
         server = self.server
         initialized = server.request("initialize", {

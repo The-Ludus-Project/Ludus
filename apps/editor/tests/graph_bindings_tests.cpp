@@ -749,9 +749,12 @@ TEST_CASE("The graph canvas binds its root to a World and a scene with Propertie
     EditorFixture editor;
     GraphBindingsDocument& document = editor.GetDocument();
     RendererWorkspace& renderer = editor.GetRenderer();
-    renderer.SetLivePreview(false);
     REQUIRE(renderer.OpenGraph(QDir(editor.Root).filePath(QString(MENU_ROOT))) == true);
-    QApplication::processEvents();
+    // Opening a graph with World rendering on turns Live Preview on, and the build it cancelled still reports later.
+    // A finishing build rewrites the status line, so stop live builds and let the last one report before binding.
+    renderer.SetLivePreview(false);
+    REQUIRE(QTest::qWaitFor([&renderer]() { return renderer.IsBuildPending() == false; }, TOOL_TIMEOUT_MILLISECONDS) ==
+            true);
     const bool wasGraphDirty = renderer.IsDirty();
 
     // Cancel leaves the draft alone.
