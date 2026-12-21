@@ -13,7 +13,8 @@ import struct
 
 from compile_raster import (DuplicateRasterBinding, glsl_interface, glsl_varyings, raster_interface,
                             share_glsl_fetch_samplers, uniform_shape, wgsl_contract)
-from compile_shader import compact_metal_indentation, entry, relative_line_directives, restore_metal_noinline, run
+from compile_shader import (compact_metal_indentation, entry, explain_unsupported_float64, reject_metal_float64,
+                            relative_line_directives, restore_metal_noinline, run)
 
 
 def varying_interface(point, stage):
@@ -383,11 +384,15 @@ def compile_graph_stage(args, lock):
         run([args.compiler, args.source, '-target', variant_target, '-profile', profile, '-entry', args.name,
              '-stage', stage, '-o', str(path), *extra, *variant_options])
     compiler_diagnostics = ''
-    if getattr(args, 'worker_socket', None) and not native_pipeline:
-        from native_worker import compile_stage
-        compile_stage(args.worker_socket, args, lock, intermediate, reflection, depfile)
-    else:
-        compiler_diagnostics = run(command)
+    try:
+        if getattr(args, 'worker_socket', None) and not native_pipeline:
+            from native_worker import compile_stage
+            compile_stage(args.worker_socket, args, lock, intermediate, reflection, depfile)
+        else:
+            compiler_diagnostics = run(command)
+    except RuntimeError as error:
+        # Slang aborts on a float64 value for Metal and WGSL; name the target and the repair instead.
+        raise RuntimeError(explain_unsupported_float64(str(error), slang_target)) from error
     document = json.loads(reflection.read_text())
     points = document.get('entryPoints', [])
     if len(points) != 1 or points[0].get('stage') != stage or points[0].get('name') != args.name:
@@ -440,6 +445,8 @@ def compile_graph_stage(args, lock):
         intermediate.write_bytes(module)
         run([args.spirv_cross, str(intermediate), '--msl', '--msl-version', '20400', '--msl-decoration-binding', '--output', str(artifact)])
         code = relative_line_directives(artifact.read_text(), [Path(args.source).parent])
+        # SPIR-V carries float64, and SPIRV-Cross spells it `double`, which Metal rejects at load.
+        reject_metal_float64(code)
         code = restore_spirv_metal_noinline(code, isolated)
         if native_rays:
             code = isolate_metal_ray_queries(code)
