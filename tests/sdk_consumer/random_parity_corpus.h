@@ -971,8 +971,25 @@ struct ParityComparison final
                 std::memcpy(&value, &actual[index].Values[lane], sizeof(value));
                 std::memcpy(&reference, &expected[index].Values[lane], sizeof(reference));
                 constexpr float32 RELATIVE_TOLERANCE = 1e-5F;
-                if (math::IsFinite(value) == true &&
-                    math::Abs(value - reference) <= RELATIVE_TOLERANCE * math::Max(1.0F, math::Abs(reference)))
+                float32 tolerance = RELATIVE_TOLERANCE * math::Max(1.0F, math::Abs(reference));
+                // Lanes 0 and 1 of the polar and exponential cases are radius * cos and radius * sin of an
+                // angle in [-pi, pi]. WGSL ("Floating Point Accuracy", W3C WebGPU Shading Language) and
+                // Vulkan ("Precision and Operation of SPIR-V Instructions") bound f32 sin and cos there
+                // only by an absolute error of 2^-11, which SwiftShader's WebGPU reaches; scale it by the
+                // radius, which is at most |real| + |imaginary| of the expected pair.
+                const bool isSineCosine = (kind == LUDUS_RANDOM_PARITY_CASE_COMPLEX_POLAR ||
+                                           kind == LUDUS_RANDOM_PARITY_CASE_COMPLEX_FUNCTIONS) &&
+                                          lane < 2;
+                if (isSineCosine == true)
+                {
+                    constexpr float32 SINE_COSINE_ABSOLUTE_ERROR = 1.0F / 2048.0F;
+                    float32 real = 0;
+                    float32 imaginary = 0;
+                    std::memcpy(&real, &expected[index].Values[0], sizeof(real));
+                    std::memcpy(&imaginary, &expected[index].Values[1], sizeof(imaginary));
+                    tolerance += SINE_COSINE_ABSOLUTE_ERROR * (math::Abs(real) + math::Abs(imaginary));
+                }
+                if (math::IsFinite(value) == true && math::Abs(value - reference) <= tolerance)
                     continue;
             }
             if (actual[index].Values[lane] == expected[index].Values[lane])
