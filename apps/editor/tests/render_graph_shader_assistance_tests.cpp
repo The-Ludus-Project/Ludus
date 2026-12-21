@@ -272,7 +272,21 @@ TEST_CASE("Shared header edits refresh inactive shader tabs and Error List from 
         return editor.GetAnalysisDiagnosticCount() == 1 &&
                editor.GetAnalysisDiagnostic(0).Message.contains(QStringLiteral("unknown-name: 'SHARED_VALUE'"));
     };
-    REQUIRE(QTest::qWaitFor([&]() { return hasError(first); }, PREPARATION_WAIT_MILLISECONDS));
+    // Report what the editor received, so a platform-only timeout names its stage.
+    const auto describe = [assistanceOrNull, preparationOrNull](const CodeEditor& editor) {
+        QString text = QStringLiteral("status: ") + assistanceOrNull->GetStatusLabel()->text() +
+                       QStringLiteral("\npreparation active: ") +
+                       (preparationOrNull->IsActive() == true ? QStringLiteral("yes") : QStringLiteral("no")) +
+                       QStringLiteral("\nanalysis source: ") + editor.GetAnalysisSource();
+        for (ludus::foundation::int32 i = 0; i < editor.GetAnalysisDiagnosticCount(); ++i)
+        {
+            text += QStringLiteral("\ndiagnostic: ") + editor.GetAnalysisDiagnostic(i).Message;
+        }
+        return text.toStdString();
+    };
+    const bool hasFirstError = QTest::qWaitFor([&]() { return hasError(first); }, PREPARATION_WAIT_MILLISECONDS);
+    INFO(describe(first));
+    REQUIRE(hasFirstError == true);
     CodeEditor& second = open(transitive);
     CodeEditor& unrelated = open(QStringLiteral("main_shaders/geometry.slang"));
     QSignalSpy unrelatedChanges(&unrelated, &CodeEditor::ShaderContextStateChanged);
