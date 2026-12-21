@@ -1584,11 +1584,16 @@ bool RunEdgeFieldSweep(const EdgeFieldSweep& sweep,
             const usize freeSpaceDestination = destination + 2 * WORDS_PER_RECORD;
             const WaveField gpuFreeSpace{ReadFloat(results, freeSpaceDestination),
                                          ReadFloat(results, freeSpaceDestination + 1)};
+            const WaveField gpuFreeSpaceDoubleFloat{ReadFloat(results, freeSpaceDestination + 2),
+                                                    ReadFloat(results, freeSpaceDestination + 3)};
             const math::Vector3d offsetWorld = receiverWorld - outIncidenceWorld;
             const float64 distanceWorld = math::Sqrt(math::Dot(offsetWorld, offsetWorld));
             const float64 tolerance =
                 FREE_SPACE_DISTANCE_ROUNDOFF * (1 + 2 * math::kPi * distanceWorld / wavelengthWorld);
             CHECK(MeasureParityFieldDistance(freeSpace, gpuFreeSpace) * distanceWorld < tolerance);
+            constexpr float64 DOUBLE_FLOAT_FREE_SPACE_TOLERANCE = 1e-6;
+            CHECK(MeasureParityFieldDistance(freeSpace, gpuFreeSpaceDoubleFloat) * distanceWorld <
+                  DOUBLE_FLOAT_FREE_SPACE_TOLERANCE);
         }
         outConnections.Cpu[index] = connection.Field;
         outConnections.Gpu[index] = gpuConnection;

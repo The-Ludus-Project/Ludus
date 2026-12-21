@@ -58,3 +58,14 @@
 #define LUDUS_RANDOM_PARITY_CASE_COMPLEX_POLAR 20
 #define LUDUS_RANDOM_PARITY_CASE_COMPLEX_FUNCTIONS 21
 #define LUDUS_RANDOM_PARITY_CASE_COMPLEX_SCALE 22
+
+// DoubleFloat (binary32 pair) parity cases; checked bit for bit against the C++ mirror.
+// ADD_SUB: operand = (a.High, a.Low, b.High, b.Low) -> (Add(a,b).High, Add(a,b).Low, Sub(a,b).High, Sub(a,b).Low).
+// MUL_DIV: operand = (a.High, a.Low, b.High, b.Low) -> (Mul(a,b).High, Mul(a,b).Low, Div(a,b).High, Div(a,b).Low).
+// SQRT_COMPARE: operand = (a.High, a.Low, b.High, b.Low) -> (Sqrt(a).High, Sqrt(a).Low, Compare(a,b), Abs(b).High).
+// PHASE: header.yzw = receiverWorld bits, operand.xyz = sourceWorld bits, operand.w = wavelengthWorld bits
+//        -> (frac.High, frac.Low, phase.Real, phase.Imaginary).
+#define LUDUS_RANDOM_PARITY_CASE_DOUBLE_FLOAT_ADD_SUB 23
+#define LUDUS_RANDOM_PARITY_CASE_DOUBLE_FLOAT_MUL_DIV 24
+#define LUDUS_RANDOM_PARITY_CASE_DOUBLE_FLOAT_SQRT_COMPARE 25
+#define LUDUS_RANDOM_PARITY_CASE_DOUBLE_FLOAT_PHASE 26

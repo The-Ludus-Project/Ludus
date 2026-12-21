@@ -1,4 +1,5 @@
 #include "complex.slang"
+#include "double_float.slang"
 #include "math.slang"
 #include "multiple_importance.slang"
 #include "random_parity_layout.h"
@@ -182,6 +183,34 @@ uint4 EvaluateCase(uint index, uint4 header, uint4 operand)
             Complex32 right =
                 MakeComplex32(ComputeComplexSquaredMagnitude32(first), ConjugateComplex32(first).Imaginary);
             return asuint(float4(left.Real, left.Imaginary, right.Real, right.Imaginary));
+        }
+        case LUDUS_RANDOM_PARITY_CASE_DOUBLE_FLOAT_ADD_SUB: {
+            DoubleFloat first = MakeDoubleFloat(asfloat(operand.x), asfloat(operand.y));
+            DoubleFloat second = MakeDoubleFloat(asfloat(operand.z), asfloat(operand.w));
+            DoubleFloat sum = AddDoubleFloat(first, second);
+            DoubleFloat difference = SubtractDoubleFloat(first, second);
+            return asuint(float4(sum.High, sum.Low, difference.High, difference.Low));
+        }
+        case LUDUS_RANDOM_PARITY_CASE_DOUBLE_FLOAT_MUL_DIV: {
+            DoubleFloat first = MakeDoubleFloat(asfloat(operand.x), asfloat(operand.y));
+            DoubleFloat second = MakeDoubleFloat(asfloat(operand.z), asfloat(operand.w));
+            DoubleFloat product = MultiplyDoubleFloat(first, second);
+            DoubleFloat quotient = DivideDoubleFloat(first, second);
+            return asuint(float4(product.High, product.Low, quotient.High, quotient.Low));
+        }
+        case LUDUS_RANDOM_PARITY_CASE_DOUBLE_FLOAT_SQRT_COMPARE: {
+            DoubleFloat first = MakeDoubleFloat(asfloat(operand.x), asfloat(operand.y));
+            DoubleFloat second = MakeDoubleFloat(asfloat(operand.z), asfloat(operand.w));
+            DoubleFloat root = ComputeDoubleFloatSquareRoot(ComputeDoubleFloatAbs(first));
+            uint compared = uint(CompareDoubleFloat(first, second));
+            DoubleFloat magnitude = ComputeDoubleFloatAbs(second);
+            return uint4(asuint(root.High), asuint(root.Low), compared, asuint(magnitude.High));
+        }
+        case LUDUS_RANDOM_PARITY_CASE_DOUBLE_FLOAT_PHASE: {
+            DoubleFloat distance = ComputeDoubleFloatDistance(asfloat(operand.xyz), asfloat(header.yzw));
+            DoubleFloat fractional = ComputeDoubleFloatFractionalCycles(distance, MakeDoubleFloat(asfloat(operand.w)));
+            Complex32 phase = EvaluateDoubleFloatPhase(NegateDoubleFloat(fractional));
+            return asuint(float4(fractional.High, fractional.Low, phase.Real, phase.Imaginary));
         }
         case LUDUS_RANDOM_PARITY_CASE_PHILOX:
             return Philox4x32(operand, key);

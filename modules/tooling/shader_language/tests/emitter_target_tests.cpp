@@ -442,6 +442,7 @@ TEST_CASE("The SDK math declarations match math.slang on every target", "[shader
     Files files;
     files.Add("shaders/math.slang", ReadMathShader("math.slang"));
     files.Add("shaders/complex.slang", ReadMathShader("complex.slang"));
+    files.Add("shaders/double_float.slang", ReadMathShader("double_float.slang"));
     files.Add("shaders/math.luslh", ReadMathShader("math.luslh"));
     // Use the portable declarations so Slang checks them against their definitions.
     files.Add(std::string(ROOT), R"(#include "math.luslh"
@@ -496,6 +497,7 @@ TEST_CASE("The SDK math declarations support half-precision shaders", "[shader-l
     Files files;
     files.Add("shaders/math.slang", ReadMathShader("math.slang"));
     files.Add("shaders/complex.slang", ReadMathShader("complex.slang"));
+    files.Add("shaders/double_float.slang", ReadMathShader("double_float.slang"));
     files.Add("shaders/math.luslh", ReadMathShader("math.luslh"));
     files.Add(std::string(ROOT), R"(#include "math.luslh"
 groupshared float32 result = 0;
@@ -526,6 +528,7 @@ TEST_CASE("The SDK math declarations support native fixed-width shaders", "[shad
     Files files;
     files.Add("shaders/math.slang", ReadMathShader("math.slang"));
     files.Add("shaders/complex.slang", ReadMathShader("complex.slang"));
+    files.Add("shaders/double_float.slang", ReadMathShader("double_float.slang"));
     files.Add("shaders/math.luslh", ReadMathShader("math.luslh"));
     files.Add(std::string(ROOT), R"(#include "math.luslh"
 groupshared float32 result = 0;

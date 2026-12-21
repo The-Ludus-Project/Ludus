@@ -39,6 +39,7 @@ def main():
     shutil.copytree(args.graph / 'main_shaders', source_root)
     for path in (ROOT / 'modules/foundation/math/shaders/math.luslh', ROOT / 'modules/foundation/math/shaders/math.slang',
                  ROOT / 'modules/foundation/math/shaders/complex.slang',
+                 ROOT / 'modules/foundation/math/shaders/double_float.slang',
                  SHADERS / 'luminaire_flow.luslh', SHADERS / 'validate_flow.lusl'):
         shutil.copyfile(path, source_root / path.name)
     source, slots = lusl_compute.compile_compute(lusl_compute.resolve_luslc(args.luslc), args.compiler, source_root,

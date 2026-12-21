@@ -635,6 +635,7 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
         INCLUDES "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
         DEPENDS "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/multiple_importance.slang"
                 "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/complex.slang"
+                "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/double_float.slang"
                 "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/ray_triangle.slang")
     if(APPLE AND LUDUS_SPIRV_CROSS)
         add_subdirectory(tests/lusl_textures)
