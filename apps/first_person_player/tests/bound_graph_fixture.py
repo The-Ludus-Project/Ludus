@@ -255,7 +255,9 @@ def verify(player, default_graph, helper, compiler, luslc):
                             "[bound-graph:Malformed]", what)
 
         # A damaged runtime fails the entry into green at a frame boundary; repair restores the round trip.
-        runtime = next(package.glob(f"graphs/*{bound.RUNTIME_SUFFIX}"))
+        # Damage green's default runtime, found through the table; Dim's other configuration is not used.
+        selection = bound.select_choice(bound.verify_package(package), "world", GREEN)
+        runtime = package / selection["runtime"]
         accepted = runtime.read_bytes()
         runtime.write_bytes(accepted[:-1] + bytes([accepted[-1] ^ 1]))
         verify_rejected_transition(relocated, route, unrelated, package, raster)
