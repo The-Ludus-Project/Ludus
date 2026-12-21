@@ -136,6 +136,14 @@ int32 PushArguments(lua_State* state) noexcept
         lua_setreadonly(state, -1, 1);
         lua_setfield(state, -2, "Results");
     }
+    lua_createtable(state, static_cast<int32>(event.InputCount), 0);
+    for (uint32 i = 0; i < event.InputCount; ++i)
+    {
+        lua_pushnumber(state, event.Inputs[i]);
+        lua_rawseti(state, -2, static_cast<int32>(i + 1));
+    }
+    lua_setreadonly(state, -1, 1);
+    lua_setfield(state, -2, "Inputs");
     lua_setreadonly(state, -1, 1);
     lua_newtable(state);
     lua_pushcfunction(state, WriteFloat, "WriteFloat32");

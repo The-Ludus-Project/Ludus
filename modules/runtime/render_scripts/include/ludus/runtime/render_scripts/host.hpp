@@ -5,6 +5,7 @@
 #include <ludus/foundation/base/pointer.hpp>
 
 #include <ludus/foundation/containers/fixed_array.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
 
 namespace ludus::runtime::render_scripts
 {
@@ -14,7 +15,7 @@ using namespace foundation;
 enum class Phase : uint8
 {
     Activated,            ///< Candidate initialization before publication.
-    InputsChanged,        ///< Committed revision supplied by the dependency owner.
+    InputsChanged,        ///< Committed revision or one RV2 scheduled evaluation with its inputs.
     HostFrame,            ///< Shared presentation after simulation.
     BeforeRender,         ///< Prepare one logical execution.
     Submitted,            ///< Accepted enqueue, no CPU data.
@@ -57,6 +58,9 @@ struct Instance
     bool operator==(const Instance&) const noexcept = default;
 };
 
+/// Scalar inputs passed with one InputsChanged evaluation.
+inline constexpr usize MAX_EVENT_INPUTS = 16;
+
 /// Value-only presentation snapshot, never a device or gameplay object.
 struct Event
 {
@@ -76,6 +80,10 @@ struct Event
     /// ResultsReady only: up to MAX_RESULTS finite values in declared field order, borrowed for the dispatch.
     /// Empty delivers the Result scalar alone.
     BorrowedView<const float64> Results{nullptr, 0};
+    /// Frozen scalar inputs of an InputsChanged evaluation in the operation's declared read order.
+    /// Luau receives them as the one-based `event.Inputs` array. Other phases deliver none.
+    StaticArray<float64, MAX_EVENT_INPUTS> Inputs{};
+    uint32 InputCount = 0; ///< Active prefix of Inputs, at most MAX_EVENT_INPUTS.
 };
 
 /// Scalar graph inputs supported by the host, plus numeric diagnostic messages.
@@ -152,8 +160,9 @@ using Callback = Status (*)(const Event&, Commands&) noexcept;
 /// One entry in resolved order. Supply exactly one provider. Apply borrows inputs only during the call.
 struct Program
 {
-    Phase Trigger = Phase::Observe;     ///< One resolved cadence or an unprivileged host observer.
-    BorrowedView<const Kind> Ports;     ///< Ordered RS1 scalar input layouts, empty for host events.
+    Phase Trigger = Phase::Observe; ///< One resolved cadence or an unprivileged host observer.
+    /// Ordered scalar layouts: RS1 graph inputs, or the outputs of an InputsChanged operation.
+    BorrowedView<const Kind> Ports;
     Callback NativeOrNull = nullptr;    ///< Trusted static function, no dynamic loading.
     BorrowedView<const uint8> Bytecode; ///< Only trusted paired compiler output, never arbitrary files.
 };
@@ -184,6 +193,8 @@ public:
     /// captured revision, frame and render, even when a later render of the view was already prepared.
     /// A live result whose captured revision is older than the committed one returns Previous with its
     /// messages and no state change. A capture freezes its revision and never reports Previous.
+    /// An InputsChanged event needs a strictly increasing Revision, such as an RV2 run identity,
+    /// and finite Inputs; its programs may write their declared outputs.
     [[nodiscard]] Status Dispatch(const Event& event, Batch& outBatch) noexcept;
     /// Release an outstanding request whose copy failed, was cancelled or can never complete, so the view
     /// can request again. Name it as Submitted did, by owner, view, frame, render and request serial.

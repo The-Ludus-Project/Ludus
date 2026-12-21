@@ -139,7 +139,8 @@ struct Generation
         if (program.Trigger > Phase::Observe || program.Ports.IsValid() == false ||
             program.Bytecode.IsValid() == false || hasNative == hasBytecode ||
             (program.Ports.IsEmpty() == false && program.Trigger != Phase::Activated &&
-             program.Trigger != Phase::HostFrame && program.Trigger != Phase::BeforeRender))
+             program.Trigger != Phase::InputsChanged && program.Trigger != Phase::HostFrame &&
+             program.Trigger != Phase::BeforeRender))
         {
             return Status::InvalidPlan;
         }
@@ -337,7 +338,20 @@ struct Generation
             {
                 return Status::Ignored;
             }
+            if (input.InputCount > MAX_EVENT_INPUTS)
+            {
+                return Status::InvalidValue;
+            }
+            for (uint32 i = 0; i < input.InputCount; ++i)
+            {
+                if (math::IsFinite(input.Inputs[i]) == false)
+                {
+                    return Status::InvalidValue;
+                }
+            }
             event.Revision = input.Revision;
+            event.Inputs = input.Inputs;
+            event.InputCount = input.InputCount;
             const Status status = Deliver(event, Shared, outBatch);
             if (status == Status::Committed)
             {

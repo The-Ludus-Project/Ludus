@@ -428,10 +428,14 @@ originating dialog as well as on the card. Clear it on success.
 
 ### User-defined render variables
 
-**RV1 implements the declaration and storage portion of [#3916](https://github.com/The-Ludus-Project/Ludus/issues/3916).**
+**RV1 and RV2 implement the declaration, storage and scheduling portions of [#3916](https://github.com/The-Ludus-Project/Ludus/issues/3916).**
 The [installed tools and native contract](../development/render-graph-authoring.md#declare-project-render-variables)
-cover explicit build and host admission. Automatic scheduling, passing
-variables to callbacks, live inspection and the editor journeys below remain planned.
+cover explicit build and host admission. The
+[dependency schedule](../development/render-graph-authoring.md#schedule-operations-from-changes-and-render-events)
+compiles watched sources and reverse edges and runs operations from changes and
+render events. Scalar inputs reach Luau and native callbacks through the RS2 host.
+The editor viewport and player do not run the schedule yet. Live inspection and
+the editor journeys below remain planned.
 A project declares a value once and binds it wherever it is needed. The engine
 knows the type, lifetime and allowed operations. Names such as `AperturePower`
 and `ExposureGain` belong to the project. No field is added to World, a

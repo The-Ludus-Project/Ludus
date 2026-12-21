@@ -5,6 +5,7 @@
 #include <ludus/foundation/logging/log_system.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/runtime/render_scripts/host.hpp>
+#include <ludus/runtime/render_variables/schedule.hpp>
 
 #include <cstdio>
 #include <limits>
@@ -419,6 +420,174 @@ void CheckReplacement() noexcept
     LUDUS_REQUIRE(host.Retire(RELOAD, batch) == Status::Committed && host.GetLiveBytes() == 0);
 }
 
+// RV2 replay: one dependency plan through native callbacks and through Luau bytecode.
+// Channels: slit, lamp, power, ratio, label and check. Operations in topological order.
+namespace variables = ludus::runtime::variables;
+constexpr uint32 SLIT = 0;
+constexpr uint32 LAMP = 1;
+constexpr uint32 CHANNELS = 6;
+constexpr usize STEPS = 4;
+constexpr usize MAX_RECORDS = 32;
+constexpr StaticArray<variables::Operation, STEPS> SCHEDULE{{
+    {variables::Trigger::InputsChanged, 0, 2, 2, 0, 2, 1},
+    {variables::Trigger::InputsChanged, 3, 1, 4, 0, 4, 1},
+    {variables::Trigger::InputsChanged, 5, 1, 6, 0, 6, 1},
+    {variables::Trigger::RunOnce, 7, 1, 8, 0, 8, 1},
+}};
+constexpr StaticArray<uint32, 9> REFERENCES{{SLIT, LAMP, 2, 2, 3, 3, 4, 2, 5}};
+constexpr StaticArray<uint32, CHANNELS + 1> DEPENDENT_START{{0, 1, 2, 4, 5, 5, 5}};
+constexpr StaticArray<uint32, 5> DEPENDENTS{{0, 0, 1, 3, 2}};
+constexpr Kind OUTPUT[] = {Kind::Float32};
+
+Status Integral(const Event& event, Commands& inoutCommands) noexcept
+{
+    return inoutCommands.Write(1, Kind::Float32, event.Inputs[1] * (1 + event.Inputs[0]));
+}
+
+Status Normalize(const Event& event, Commands& inoutCommands) noexcept
+{
+    return inoutCommands.Write(1, Kind::Float32, event.Inputs[0] >= 10 ? 1 : 0);
+}
+
+Status Describe(const Event& event, Commands& inoutCommands) noexcept
+{
+    return inoutCommands.Write(1, Kind::Float32, event.Inputs[0] + 100);
+}
+
+Status Verify(const Event& event, Commands& inoutCommands) noexcept
+{
+    return inoutCommands.Write(1, Kind::Float32, event.Inputs[0] * 2);
+}
+
+struct Record
+{
+    uint32 Operation = 0;
+    variables::Reason Why = variables::Reason::FirstUse;
+    float64 Value = 0;
+    bool operator==(const Record&) const noexcept = default;
+};
+
+/// Adapts one isolated RS2 generation per operation to the RV2 evaluator contract.
+class Provider final : public variables::Evaluator
+{
+public:
+    StaticArray<Host, STEPS> Hosts;
+    StaticArray<float64, CHANNELS> Values{};
+    StaticArray<Record, MAX_RECORDS> Trace{};
+    usize TraceCount = 0;
+    float64 Staged = 0;
+    uint64 StagedRun = 0;
+
+    void Load(usize operation, const Program& program) noexcept
+    {
+        Batch batch;
+        LUDUS_REQUIRE(Hosts[operation].Apply(LIVE, {&program, 1}, {}, batch) == Status::Committed);
+    }
+
+    variables::Outcome Evaluate(const variables::Invocation& invocation) noexcept override
+    {
+        const variables::Operation& plan = SCHEDULE[invocation.Operation];
+        Event event{ .Owner = LIVE, .Trigger = Phase::InputsChanged, .Revision = static_cast<uint32>(invocation.Run) };
+        for (uint32 i = 0; i < plan.InputCount; ++i)
+        {
+            event.Inputs[i] = Values[REFERENCES[plan.FirstInput + i]];
+        }
+        event.InputCount = plan.InputCount;
+        Batch batch;
+        if (Hosts[invocation.Operation].Dispatch(event, batch) != Status::Committed || batch.GetSize() != 1)
+        {
+            return variables::Outcome::Failed;
+        }
+        Staged = batch[0].Value;
+        StagedRun = invocation.Run;
+        LUDUS_REQUIRE(TraceCount < MAX_RECORDS);
+        Trace[TraceCount++] = {invocation.Operation, invocation.Why, Staged};
+        return variables::Outcome::Staged;
+    }
+
+    bool Publish(variables::Ticket ticket, uint64& outChanged) noexcept override
+    {
+        float64& value = Values[REFERENCES[SCHEDULE[ticket.Operation].FirstOutput]];
+        outChanged = value != Staged ? 1 : 0;
+        value = Staged;
+        return ticket.Run == StagedRun;
+    }
+
+    void Discard(variables::Ticket) noexcept override {}
+};
+
+void Replay(Provider& inoutProvider) noexcept
+{
+    variables::Schedule schedule;
+    const variables::Plan plan
+    {
+        .Operations = {SCHEDULE.GetData(), SCHEDULE.GetSize()},
+        .References = {REFERENCES.GetData(), REFERENCES.GetSize()},
+        .DependentStart = {DEPENDENT_START.GetData(), DEPENDENT_START.GetSize()},
+        .Dependents = {DEPENDENTS.GetData(), DEPENDENTS.GetSize()},
+        .ChannelCount = CHANNELS,
+    };
+    inoutProvider.Values[SLIT] = 1;
+    inoutProvider.Values[LAMP] = 6;
+    const StaticArray<uint32, 1> lamp{{LAMP}};
+    const BorrowedView<const uint32> changed{lamp.GetData(), lamp.GetSize()};
+    LUDUS_REQUIRE(schedule.Activate(plan, inoutProvider) == variables::Progress::Ready);
+    LUDUS_REQUIRE(schedule.Present(1) == variables::Progress::Ready);
+    // Two edits before one presentation coalesce into one evaluation.
+    for (uint32 lampValue = 7; lampValue <= 8; ++lampValue)
+    {
+        inoutProvider.Values[LAMP] = lampValue;
+        LUDUS_REQUIRE(schedule.Change(changed) == variables::Progress::Ready);
+    }
+    LUDUS_REQUIRE(schedule.Present(2) == variables::Progress::Ready);
+    inoutProvider.Values[LAMP] = 6;
+    LUDUS_REQUIRE(schedule.Change(changed) == variables::Progress::Ready);
+    LUDUS_REQUIRE(schedule.Present(3) == variables::Progress::Ready);
+    LUDUS_REQUIRE(schedule.Remove(LAMP) == variables::Progress::Ready);
+    LUDUS_REQUIRE(schedule.Present(4) == variables::Progress::Ready);
+    LUDUS_REQUIRE(schedule.Run(3) == variables::Progress::Blocked);
+    LUDUS_REQUIRE(schedule.Restore(LAMP) == variables::Progress::Ready);
+    LUDUS_REQUIRE(schedule.Present(5) == variables::Progress::Ready);
+    LUDUS_REQUIRE(schedule.Refresh(0) == variables::Progress::Ready);
+    LUDUS_REQUIRE(schedule.Present(6) == variables::Progress::Ready);
+    LUDUS_REQUIRE(schedule.Run(3) == variables::Progress::Ready);
+    LUDUS_REQUIRE(schedule.Run(3) == variables::Progress::Ready);
+    const variables::Counters& counters = schedule.GetCounters();
+    LUDUS_REQUIRE(counters.Unchanged == 5 && counters.Skipped == 2 && counters.Blocked == 4);
+    Batch retired;
+    for (Host& host : inoutProvider.Hosts)
+    {
+        LUDUS_REQUIRE(host.Retire(LIVE, retired) == Status::Committed);
+    }
+}
+
+void CheckSchedule() noexcept
+{
+    Provider native;
+    native.Load(0, {Phase::InputsChanged, OUTPUT, Integral, {}});
+    native.Load(1, {Phase::InputsChanged, OUTPUT, Normalize, {}});
+    native.Load(2, {Phase::InputsChanged, OUTPUT, Describe, {}});
+    native.Load(3, {Phase::InputsChanged, OUTPUT, Verify, {}});
+    Provider luau;
+    constexpr StaticArray<const char*, STEPS> NAMES{{"integral", "normalize", "describe", "verify"}};
+    for (usize i = 0; i < STEPS; ++i)
+    {
+        Fixture fixture;
+        luau.Load(i, {Phase::InputsChanged, OUTPUT, nullptr, fixture.Read(NAMES[i])});
+    }
+    Replay(native);
+    Replay(luau);
+    // FirstUse x3, Changed x2 (the ratio stays 1), undo x2, rebind x1, refresh x1, run x2.
+    constexpr usize EXPECTED = 11;
+    LUDUS_REQUIRE(native.TraceCount == EXPECTED && luau.TraceCount == EXPECTED);
+    for (usize i = 0; i < EXPECTED; ++i)
+    {
+        LUDUS_REQUIRE(native.Trace[i] == luau.Trace[i]);
+    }
+    LUDUS_REQUIRE(native.Values == luau.Values && luau.Values[2] == 12 && luau.Values[5] == 24);
+    LUDUS_LOG_INFO(CATEGORY, "RV2 replay matched {} native and Luau evaluations", EXPECTED);
+}
+
 void Measure(bool isEnabled) noexcept
 {
     constexpr usize COUNT = 1000;
@@ -467,6 +636,7 @@ int main()
     config.EnableDebugger = false;
     LUDUS_REQUIRE(logging::LogSystem::Initialize(config).Status == logging::LogStatus::Ok);
     CheckReplacement();
+    CheckSchedule();
     ExerciseLoop();
     CheckResults();
     CheckOrder();

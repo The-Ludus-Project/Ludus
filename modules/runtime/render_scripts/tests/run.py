@@ -91,6 +91,11 @@ api.WriteFloat32(if event.Render == 1 then 2 else 1, event.State)""",
         "loop": "while true do end",
         "heap": 'local s = "text"\nfor i = 1, 20 do s ..= s end\napi.Report(#s)',
         "flood": "for i = 1, 100 do api.Report(i) end",
+        # RV2 operations: the same formulas as the native adapters in host_tests.cpp.
+        "integral": "api.WriteFloat32(1, event.Inputs[2] * (1 + event.Inputs[1]))",
+        "normalize": "api.WriteFloat32(1, if event.Inputs[1] >= 10 then 1 else 0)",
+        "describe": "api.WriteFloat32(1, event.Inputs[1] + 100)",
+        "verify": "api.WriteFloat32(1, event.Inputs[1] * 2)",
     }
     for name, body in sources.items():
         (directory / name).write_bytes(compile_body("--!strict\n" + body, tools))

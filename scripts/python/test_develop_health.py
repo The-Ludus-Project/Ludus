@@ -346,6 +346,8 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertEqual(command("browser", "compile-and-package"),
                          "gh workflow run webgpu-probe.yml --ref codex/fix -f compile_and_package_only=true")
         self.assertEqual(command("browser", "Packaged browser tests (software GPU)"),
+                         "gh workflow run webgpu-probe.yml --ref codex/fix -f browser_tests_only=true")
+        self.assertEqual(command("browser", "L0 ICU backend probe (wasm)"),
                          "gh workflow run webgpu-probe.yml --ref codex/fix")
         self.assertEqual(command("windows", "MSVC host and D3D12 / Editor ASan"),
                          "gh workflow run windows-direct3d12.yml --ref codex/fix -f editor_only=true")

@@ -586,6 +586,17 @@ private:
         {
             return false;
         }
+#if defined(LUDUS_PLATFORM_WINDOWS)
+        // `--root C:\path` names the directory that file URIs decode to `C:/path`. Documents match
+        // the root, and result URIs are built from it, by '/'-separated prefix.
+        for (usize i = 0; i < mRootPath.GetSize(); ++i)
+        {
+            if (mRootPath[i] == '\\')
+            {
+                mRootPath[i] = '/';
+            }
+        }
+#endif
         while (mRootPath.GetSize() > 1 && mRootPath[mRootPath.GetSize() - 1] == '/')
         {
             mRootPath.RemoveLast();

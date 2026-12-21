@@ -32,9 +32,19 @@ def stage(root):
                 default=[{"axis": [0, -2.5], "id": 2**64 - 1, "done": True}], readers=["gallery"], writer="producer")
     source = root / "owner.cpp"
     source.write_text("#error never compile or execute providers\n// ludus-variable-v1 " + json.dumps(code) + "\n")
-    reader["bindings"] = [request(row, "Read") for row in rows + [code]]
+    # RV2: a derived World integral of watched sources, with a prior-version history read.
+    integral = dict(id="w0", namespace="Aperture", name="Power", scope="Target", type="Float64", unit="W",
+                    default=None, readers=["gallery"], writer="integral")
+    history = dict(integral, id="w1", name="Previous power", default=0.0, readers=["integral"])
+    derived = dict(writer, id="integral", cadence="InputsChanged", watch=[
+        {"entity": "slit", "changes": ["Placement", "Topology"]},
+        {"entity": "lamp", "component": "Light", "fields": ["Intensity", "Wavelength"]},
+        {"collection": "AnyGeometry", "changes": ["Membership"]},
+        {"setting": "samples"}])
+    derived["bindings"] = [request(integral, "Write"), request(history, "Write"), request(history, "Previous")]
+    reader["bindings"] = [request(row, "Read") for row in rows + [code, integral]]
     writer["bindings"] = [request(row, "Write") for row in rows + [code] if row["writer"]]
-    return {"version": 2, "attachments": [reader, writer], "variables": rows,
+    return {"version": 2, "attachments": [reader, writer, derived], "variables": rows + [integral, history],
             "sources": [{"path": source.name, "variables": []}]}
 
 

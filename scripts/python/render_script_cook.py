@@ -15,7 +15,7 @@ from ludus_tools.errors import ToolingError
 ROOT = Path(__file__).resolve().parents[2]
 MAX_SOURCE_BYTES = 128 * 1024
 SIGNATURE = """--!strict
-return function(event: {Phase: number, Session: number, Target: number, Graph: number, Generation: number, Capture: number, Revision: number, Frame: number, Delta: number, SimulationDelta: number, View: number, Render: number, Sample: number, Epoch: number, Request: number, Result: number?, Results: {number}?, State: number}, api: {WriteFloat32: (number, number) -> (), WriteUInt32: (number, number) -> (), SetState: (number) -> (), Report: (number) -> ()}): ()
+return function(event: {Phase: number, Session: number, Target: number, Graph: number, Generation: number, Capture: number, Revision: number, Frame: number, Delta: number, SimulationDelta: number, View: number, Render: number, Sample: number, Epoch: number, Request: number, Result: number?, Results: {number}?, State: number, Inputs: {number}}, api: {WriteFloat32: (number, number) -> (), WriteUInt32: (number, number) -> (), SetState: (number) -> (), Report: (number) -> ()}): ()
 """
 
 

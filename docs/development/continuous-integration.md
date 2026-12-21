@@ -508,6 +508,10 @@ To submit a fix while develop is red:
    `windows-direct3d12.yml` and `recovery` is `filesystem-recovery.yml`.
    Branch dispatches never deploy the wiki or promote.
    For browser compile-and-package evidence, use `-f compile_and_package_only=true`.
+   **Packaged browser tests (software GPU)** uses `-f browser_tests_only=true`, which runs
+   compile-and-package with the batch's checks and then the packaged tests. A full dispatch
+   also runs the advisory analyzer review, which batches skip, and no longer fits the
+   compile-and-package job's 40-minute limit.
 
    Batches use `main`'s job names. When `develop` has merged a batch job into
    another one that runs the same tests, a branch dispatch runs only the new
