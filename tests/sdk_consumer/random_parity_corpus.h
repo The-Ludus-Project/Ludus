@@ -37,6 +37,9 @@ using foundation::usize;
 
 /// Mismatches recorded in detail by CompareResults; the total count is unbounded.
 inline constexpr usize MAX_REPORTED_MISMATCHES = 16;
+/// Floating-point lanes pass within this multiple of max(1, |CPU result|); complex lanes also report
+/// against it alone, without the sine/cosine allowance, in ComplexPrecision.
+inline constexpr float32 PARITY_RELATIVE_TOLERANCE = 1e-5F;
 
 /// One kernel input: (kind, key low, key high, bound) then a kind-specific operand.
 struct ParityCase final
@@ -927,12 +930,27 @@ struct ParityMismatch final
     uint32 Expected = 0;
 };
 
+/// Complex32 result components measured against PARITY_RELATIVE_TOLERANCE times max(1, |CPU result|) alone.
+/// Acceptance also allows the API sine/cosine error on the polar and exponential lanes; this records
+/// whether an adapter needed it, for qualifying physical adapters.
+struct ComplexPrecision final
+{
+    /// Complex result components compared.
+    usize ComponentCount = 0;
+    /// Components outside the strict bound: both results finite and further apart than the bound, or
+    /// either result not finite and the bits differ.
+    usize StrictExcessCount = 0;
+    /// Largest |GPU - CPU| / max(1, |CPU|) over components whose CPU and GPU results are both finite.
+    float32 MaximumNormalizedError = 0;
+};
+
 /// Outcome of CompareResults: every mismatching word is counted, the first
 /// MAX_REPORTED_MISMATCHES are recorded.
 struct ParityComparison final
 {
     usize MismatchCount = 0;
     StaticArray<ParityMismatch, MAX_REPORTED_MISMATCHES> Reported{};
+    ComplexPrecision Complex{};
 };
 
 /// Compares GPU results with the corpus expectations word by word.
@@ -970,8 +988,26 @@ struct ParityComparison final
                 float32 reference = 0;
                 std::memcpy(&value, &actual[index].Values[lane], sizeof(value));
                 std::memcpy(&reference, &expected[index].Values[lane], sizeof(reference));
-                constexpr float32 RELATIVE_TOLERANCE = 1e-5F;
-                float32 tolerance = RELATIVE_TOLERANCE * math::Max(1.0F, math::Abs(reference));
+                const float32 scale = math::Max(1.0F, math::Abs(reference));
+                float32 tolerance = PARITY_RELATIVE_TOLERANCE * scale;
+                if (isComplex == true)
+                {
+                    ComplexPrecision& precision = comparison.Complex;
+                    ++precision.ComponentCount;
+                    const bool isFinite = math::IsFinite(value) == true && math::IsFinite(reference) == true;
+                    const bool isWithinStrictBound = isFinite == true
+                                                         ? math::Abs(value - reference) <= tolerance
+                                                         : actual[index].Values[lane] == expected[index].Values[lane];
+                    if (isWithinStrictBound == false)
+                    {
+                        ++precision.StrictExcessCount;
+                    }
+                    if (isFinite == true)
+                    {
+                        precision.MaximumNormalizedError =
+                            math::Max(precision.MaximumNormalizedError, math::Abs(value - reference) / scale);
+                    }
+                }
                 // Lanes 0 and 1 of the polar and exponential cases are radius * cos and radius * sin of an
                 // angle in [-pi, pi]. WGSL ("Floating Point Accuracy", W3C WebGPU Shading Language) and
                 // Vulkan ("Precision and Operation of SPIR-V Instructions") bound f32 sin and cos there
