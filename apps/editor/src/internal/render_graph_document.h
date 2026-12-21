@@ -105,6 +105,20 @@ struct RenderGraphLibraryRemoval final
     QString RetainedBy;
 };
 
+/// What a cross-package PasteNodes added to the destination package. Identities and paths name
+/// the destination: renamed copies appear under their new names. Shared (identical) items are omitted.
+struct RenderGraphShaderImport final
+{
+    /// Program IDs added to the destination manifest.
+    QStringList Programs;
+    /// Package-relative shader sources added to the destination.
+    QStringList Sources;
+    /// Schema and Graph setting IDs added to the destination manifest.
+    QStringList Declarations;
+    /// "old → new" for each program, source, schema or setting imported under a numbered name.
+    QStringList Renamed;
+};
+
 enum class RenderGraphDocumentStatus : foundation::uint8
 {
     Ok,
@@ -161,6 +175,9 @@ public:
                                    : package_policy::MAX_BUILD_SOURCE_FILE_BYTES);
     static constexpr qsizetype MAX_TOTAL_BYTES = static_cast<qsizetype>(package_policy::MAX_GRAPH_BYTES) +
                                                  static_cast<qsizetype>(package_policy::MAX_BUILD_SOURCE_BYTES);
+    /// Node clipboard payload limit: the copied group plus the shader sources a cross-package
+    /// paste imports, which can be at most one package's worth of graph and build sources.
+    static constexpr qsizetype MAX_NODE_TRANSFER_BYTES = MAX_TOTAL_BYTES;
     static constexpr foundation::usize HISTORY_CAPACITY = 64;
     /// Authoring limits mirrored from the shared render_graph.py format validator.
     static constexpr foundation::int32 MAX_CONFIGURATIONS = 8;
@@ -416,15 +433,23 @@ public:
                                                       QJsonObject& outPayload,
                                                       QString& outError) const;
     /// Paste nodes with unique IDs and remapped internal edges at a canvas position.
-    /// References reuse destination assets; cross-package dependencies must match.
-    /// One undo step, no disk writes. Failure preserves the draft and outNodes.
+    /// Within the copying package, nodes keep naming its shader programs. In another package, the
+    /// programs pipeline nodes use arrive with their sources, include closure, schemas and Graph
+    /// settings (ImportRenderGraphShaderTransfer): identical ones are shared and different ones are
+    /// imported under numbered names, never replacing authored content; outImportOrNull reports
+    /// what was added. A needed budgets.programs increase or unused-settings removal reports
+    /// Capacity through inoutBudgetOrNull until approved. Subgraph assets and Raster techniques
+    /// are not imported and must match. One undo step, no disk writes. Failure preserves the
+    /// draft, outNodes and outImportOrNull; outError names the repair.
     [[nodiscard]] RenderGraphDocumentStatus PasteNodes(const QString& file,
                                                        const QString& configuration,
                                                        const QJsonObject& payload,
                                                        foundation::int32 x,
                                                        foundation::int32 y,
                                                        QStringList& outNodes,
-                                                       QString& outError);
+                                                       QString& outError,
+                                                       RenderGraphShaderImport* outImportOrNull = nullptr,
+                                                       RenderGraphTemplateBudgetIncrease* inoutBudgetOrNull = nullptr);
     /// Remove a group and its incident edges/output sources as one undo step.
     /// All IDs must exist; failure preserves the complete draft.
     [[nodiscard]] RenderGraphDocumentStatus

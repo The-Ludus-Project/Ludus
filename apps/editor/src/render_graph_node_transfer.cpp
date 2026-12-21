@@ -1,5 +1,9 @@
 #include "internal/render_graph_document.h"
+
+#include <ludus/foundation/base/core.h>
+
 #include "internal/render_graph_pipeline_node.h"
+#include "internal/render_graph_shader_transfer.h"
 #include "internal/render_graph_wire_routes.h"
 
 #include <QCryptographicHash>
@@ -43,6 +47,13 @@ QByteArray ComputeDigest(const QByteArray& bytes)
     return QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex();
 }
 
+QString GetRootManifest(const RenderGraphDocument& document)
+{
+    QString manifest = document.GetRootGraph();
+    manifest.chop(QStringLiteral(".lurender.json").size());
+    return manifest + QStringLiteral(".lushader.json");
+}
+
 bool CollectDependencies(const RenderGraphDocument& document,
                          const QJsonArray& nodes,
                          QJsonObject& inoutDependencies,
@@ -83,17 +94,12 @@ bool CollectDependencies(const RenderGraphDocument& document,
                 return false;
             }
         }
-        if (IsPipelineNode(kind) == true && node.value(QStringLiteral("shaders")).toArray().isEmpty() == true)
+        if (kind == QStringLiteral("Raster"))
         {
-            continue;
-        }
-        if (IsPipelineNode(kind) == true || kind == QStringLiteral("Raster"))
-        {
-            // Programs remain shared references. Across packages require the same manifest
-            // contract and shader bytes, rather than silently rebinding equal program names.
-            QString manifest = document.GetRootGraph();
-            manifest.chop(QStringLiteral(".lurender.json").size());
-            manifest += QStringLiteral(".lushader.json");
+            // Pipeline programs travel with the payload (CaptureRenderGraphShaderTransfer). A Raster
+            // node selects manifest techniques by material and mode instead, which paste does not
+            // import: across packages it requires the same manifest contract and shader bytes.
+            const QString manifest = GetRootManifest(document);
             if (document.GetDraft(manifest).isEmpty() == true)
             {
                 return false;
@@ -695,12 +701,17 @@ RenderGraphDocumentStatus RenderGraphDocument::CopyNodes(const QString& file,
                         {QStringLiteral("edges"), edges},
                         {QStringLiteral("positions"), layout},
                         {QStringLiteral("dependencies"), dependencies}};
-    if (QJsonDocument(payload).toJson(QJsonDocument::Compact).size() > MAX_FILE_BYTES)
+    const QJsonObject shaders = CaptureRenderGraphShaderTransfer(mDraft, GetRootManifest(*this), copied);
+    if (shaders.isEmpty() == false)
+    {
+        payload.insert(QStringLiteral("shaders"), shaders);
+    }
+    if (QJsonDocument(payload).toJson(QJsonDocument::Compact).size() > MAX_NODE_TRANSFER_BYTES)
     {
         outError = QStringLiteral("The selected group exceeds the clipboard payload limit.");
         return RenderGraphDocumentStatus::Capacity;
     }
-    outPayload = payload;
+    outPayload = Move(payload);
     outError.clear();
     return RenderGraphDocumentStatus::Ok;
 }
@@ -711,16 +722,18 @@ RenderGraphDocumentStatus RenderGraphDocument::PasteNodes(const QString& file,
                                                           int32 x,
                                                           int32 y,
                                                           QStringList& outNodes,
-                                                          QString& outError)
+                                                          QString& outError,
+                                                          RenderGraphShaderImport* outImportOrNull,
+                                                          RenderGraphTemplateBudgetIncrease* inoutBudgetOrNull)
 {
     outError = QStringLiteral("The clipboard does not contain a valid render-graph node group.");
-    const QJsonArray copied = payload.value(QStringLiteral("nodes")).toArray();
+    QJsonArray copied = payload.value(QStringLiteral("nodes")).toArray();
     const QJsonArray copiedEdges = payload.value(QStringLiteral("edges")).toArray();
     const QJsonArray copiedPositions = payload.value(QStringLiteral("positions")).toArray();
     if (payload.value(QStringLiteral("kind")).toString() != TRANSFER_KIND ||
         payload.value(QStringLiteral("version")).toInt() != 1 || copied.isEmpty() == true ||
         copied.size() > MAX_NODES || copiedEdges.size() > MAX_EDGES || copiedPositions.size() != copied.size() ||
-        QJsonDocument(payload).toJson(QJsonDocument::Compact).size() > MAX_FILE_BYTES)
+        QJsonDocument(payload).toJson(QJsonDocument::Compact).size() > MAX_NODE_TRANSFER_BYTES)
     {
         return RenderGraphDocumentStatus::InvalidEdit;
     }
@@ -754,6 +767,25 @@ RenderGraphDocumentStatus RenderGraphDocument::PasteNodes(const QString& file,
             outError = QStringLiteral("Paste needs matching project asset %1. Sources are reused, not imported.")
                            .arg(dependency.key());
             return RenderGraphDocumentStatus::InvalidEdit;
+        }
+    }
+    // Within one package the pasted nodes keep naming the shared programs; another package receives
+    // copies of the programs they use, under numbered names where its own differ.
+    RenderGraphSnapshot candidate = mDraft;
+    RenderGraphShaderImport imported;
+    if (isSamePackage == false)
+    {
+        const RenderGraphDocumentStatus importStatus =
+            ImportRenderGraphShaderTransfer(candidate,
+                                            GetRootManifest(*this),
+                                            payload.value(QStringLiteral("shaders")).toObject(),
+                                            copied,
+                                            imported,
+                                            outError,
+                                            inoutBudgetOrNull);
+        if (importStatus != RenderGraphDocumentStatus::Ok)
+        {
+            return importStatus;
         }
     }
     QSet<QString> used;
@@ -853,7 +885,6 @@ RenderGraphDocumentStatus RenderGraphDocument::PasteNodes(const QString& file,
     record.insert(QStringLiteral("edges"), edges);
     configurations.replace(index, record);
     graph.insert(QStringLiteral("configurations"), configurations);
-    RenderGraphSnapshot candidate = mDraft;
     candidate.Files.insert(file, EncodeCanonicalJson(graph));
     mLastMove.clear();
     const RenderGraphDocumentStatus status = commit(candidate, "Paste Nodes", false);
@@ -861,10 +892,16 @@ RenderGraphDocumentStatus RenderGraphDocument::PasteNodes(const QString& file,
     {
         outNodes = created;
         outError.clear();
+        if (outImportOrNull != nullptr)
+        {
+            *outImportOrNull = Move(imported);
+        }
     }
     else
     {
-        outError = QStringLiteral("The pasted group cannot fit in the current graph source or package limits.");
+        outError = imported.Sources.isEmpty() == true
+                       ? QStringLiteral("The pasted group cannot fit in the current graph source or package limits.")
+                       : DescribePackageCapacity();
     }
     return status;
 }
