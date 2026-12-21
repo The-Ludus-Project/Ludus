@@ -242,6 +242,10 @@ TEST_CASE("Scene shader API exposes the engine functions templates share", "[edi
     CHECK(reference.contains(QStringLiteral("struct WaveConnectionField")) == true);
     CHECK(reference.contains(QStringLiteral("TryMakeUtdEdge")) == true);
     CHECK(reference.contains(QStringLiteral("AddUtdEdgeToWaveConnectionField")) == true);
+    // Checked diffraction points on mesh edges (scene_edge_hit.slang).
+    CHECK(reference.contains(QStringLiteral("struct EdgeHit")) == true);
+    CHECK(reference.contains(QStringLiteral("MakeEdgeHit")) == true);
+    CHECK(reference.contains(QStringLiteral("IsEdgeHitCurrent")) == true);
     CHECK(reference.contains(QStringLiteral("ScaleWaveWavelengthWorld")) == true);
     CHECK(reference.contains(QStringLiteral("ConvertSpectralRadiance")) == true);
 }

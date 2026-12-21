@@ -302,6 +302,9 @@ static const uint32 PROJECTED_POLYGON_VERTEX_CAPACITY = 8;
 
 /// Wave polarization, relay, connection and sampling helpers (wave_*.slang).
 @declare WaveQuery WavePolarization MakeWaveSensorPolarization ApplyWaveFresnelMueller ApplyWaveLinearPolarizer
+/// Checked diffraction points on mesh edges (scene_edge_hit.slang): the incident triangle identities of
+/// a UTD diffraction point, resolved in the scene generation without a ray query.
+@declare EdgeHit MakeEdgeHit IsEdgeHitCurrent
 @declare ComputeWaveFresnelCoefficients ConvertWaveReflectanceToIndex MeasureWaveLinearPolarizer
 @declare MeasureWaveUnpolarized RotateWaveStokes ScatterStandardBsdfPolarization ScatterDielectricPolarization
 @declare WaveJonesAnisotropy WaveJonesMatrix ScatterWaveJonesPolarization MakeWaveConnectionAxis
