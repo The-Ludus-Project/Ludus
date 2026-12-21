@@ -1164,6 +1164,10 @@ private:
     /// The qualifier a hover shows before the type of `declared`, as its declaration spells it.
     [[nodiscard]] std::string_view getConstantQualifier(const language::Symbol& declared) const noexcept
     {
+        if (declared.Kind == language::SymbolKind::Parameter)
+        {
+            return declared.IsConstParameter == true ? "const " : std::string_view{};
+        }
         if (declared.Kind != language::SymbolKind::Variable || declared.IsConstant == false)
         {
             return {};

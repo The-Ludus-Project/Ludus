@@ -136,6 +136,90 @@ TEST_CASE("LUSL interfaces lower to Slang interfaces, extensions and generics", 
     CHECK(Contains(text, "ShadeClearcoat<CarPaint>(paint, float3(1.0f))"));
 }
 
+TEST_CASE("LUSL const parameters leave conformance and lowering unchanged", "[shader-language][interfaces]")
+{
+    const std::string use = R"(float32x3 Use(in CarPaint paint, in Plastic plastic)
+{
+    return Shade(material = paint, normalWorld = float32x3(1.0)) + Shade(plastic, float32x3(0.0)) +
+           ShadeClearcoat(paint, float32x3(1.0));
+}
+)";
+    const std::string original = std::string(MATERIALS) + use;
+    // Replace the first `limit` occurrences of `from`, counted from the start of the text.
+    const auto qualify = [&original](std::string_view from, // ludus-style: inferred-type: lambda closure
+                                     std::string_view to,
+                                     ludus::foundation::usize limit) {
+        std::string text = original;
+        std::string::size_type at = 0;
+        for (ludus::foundation::usize i = 0; i < limit; ++i)
+        {
+            at = text.find(from, at);
+            if (at == std::string::npos)
+            {
+                break;
+            }
+            text.replace(at, from.size(), to);
+            at += to.size();
+        }
+        return text;
+    };
+    const std::string expected = Lower(original);
+    const std::string_view normal = "in float32x3 normalWorld";
+    const std::string_view constNormal = "const in float32x3 normalWorld";
+    const ludus::foundation::usize everywhere = 16;
+    // `const` on every parameter that names normalWorld: requirements, implementations and templates.
+    std::string everyParameter = qualify(normal, constNormal, everywhere);
+    for (std::string::size_type at = everyParameter.find("in M material"); at != std::string::npos;
+         at = everyParameter.find("in M material", at + 1))
+    {
+        everyParameter.replace(at, std::string_view("in").size(), "const");
+    }
+    // `const` on the two interface requirements only, so the implementations conform without it.
+    const std::string requirementsOnly = qualify(normal, constNormal, 2);
+    // `const` on the implementations only, by qualifying `lightWorld` in their definitions.
+    const std::string implementationsOnly =
+        qualify("in float32x3 lightWorld)\n    {", "const float32x3 lightWorld)\n    {", everywhere);
+    for (const std::string& text : {everyParameter, requirementsOnly, implementationsOnly})
+    {
+        INFO(text);
+        CHECK(text != original);
+        const CheckedSource checked(text);
+        INFO(checked.DescribeDiagnostics());
+        REQUIRE(checked.GetStatus() == language::Status::Ready);
+        CHECK(checked.GetModel().Conformances.GetSize() == 5);
+        // The emitted Slang is byte-for-byte the same as without `const`.
+        CHECK(Lower(text) == expected);
+    }
+}
+
+TEST_CASE("LUSL const parameters are read-only in templates and methods", "[shader-language][interfaces]")
+{
+    const CheckedSource templateBody(std::string(MATERIALS) + R"(template <Material M>
+float32x3 Reshade(const M material, const in float32x3 normalWorld)
+{
+    normalWorld = material.Evaluate(normalWorld, normalWorld);
+    return normalWorld;
+}
+float32x3 Use(in CarPaint paint)
+{
+    return Reshade(paint, float32x3(1.0));
+}
+)");
+    CHECK(templateBody.FindDiagnosticOrNull(language::DiagnosticCode::NotAssignable) != nullptr);
+
+    const CheckedSource method(R"(struct Layer
+{
+    float32 Weight;
+    [mutating] void Blend(const float32 amount)
+    {
+        Weight += amount;
+        amount = 0.0;
+    }
+};
+)");
+    CHECK(method.CountDiagnostics(language::DiagnosticCode::NotAssignable) == 1);
+}
+
 TEST_CASE("LUSL checks interface conformance", "[shader-language][interfaces]")
 {
     const CheckedSource missing(R"(interface Material

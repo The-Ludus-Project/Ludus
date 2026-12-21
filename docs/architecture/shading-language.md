@@ -434,7 +434,9 @@ Declarations without an initializer:
 ### Functions, parameters and calls
 
 Parameters are copied: `in` (the default), `out` (written, must be definitely
-assigned) and `inout`. There are no references.
+assigned) and `inout`. There are no references. An input parameter may also be
+`const`, which keeps the function's own copy read-only
+([const parameters](#const-parameters)).
 
 Call sites mark writable arguments, positionally or by name:
 
@@ -460,6 +462,45 @@ bool hasHit = TraceRadiance(scene, ray, out radiance);
   named callers, and the diagnostic names the old and new spelling.
 - **Overload resolution** considers names as well as types. Named arguments
   work for interface methods and constructors too.
+
+#### Const parameters
+
+`const` marks an input parameter that the function body must not change, such
+as a normal that a long shading function should not reuse as scratch space:
+
+```c
+float32x3 Shade(const float32x3 normalWorld, const in uniform uint32 mode);
+```
+
+`const` comes first, before the direction and `uniform`. It applies to `in`
+parameters, written or implied, of functions, methods, interface method
+requirements and templates. `const` with `out` or `inout` contradicts the
+direction and is `direction-mismatch`. Its fix removes `const`; the message
+also names the other repair, removing the direction to make a read-only input.
+
+In the body, the parameter follows the [rules of a `const` local](#runtime-const-locals):
+the parameter and its fields, elements and components are read-only. Reads and
+value copies are allowed. Assignments, increments and decrements, mutating
+method calls, and uses as `out` or `inout` arguments are `not-assignable`,
+and the message spells the parameter's `const` declaration.
+
+As with a top-level `const` on a C++ value parameter, `const` is not part of
+the function's signature. Neither is the choice between writing `in` and
+leaving it implied: callers see both as `in`.
+
+- It does not distinguish overloads, so two functions that differ only in
+  `const` are a redeclaration.
+- A declaration and its definition match with or without it, and the
+  definition's spelling governs the body.
+- An implementation conforms to an interface requirement whether or not
+  either side uses `const`.
+
+The argument stays a runtime value: uniformity, coordinate-space and
+definite-assignment analysis treat a `const` parameter as any other `in`
+parameter. Lowering emits it as an ordinary `in` parameter, so the Slang is the
+same with and without `const`. The checker records it as
+`Symbol::IsConstParameter`. [Issue 3952](https://github.com/The-Ludus-Project/Ludus/issues/3952)
+delivered it.
 
 Struct values are built with designated initializers. Omitted members take their
 declared default or zero, consistent with the zero rule. Positional brace

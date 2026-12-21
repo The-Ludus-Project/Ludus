@@ -134,6 +134,22 @@ TEST_CASE("LUSL const locals keep the spaces of their declared types", "[shader-
                     "    const float32 light = Shade(normalView, lightWorld);\n    return float32x4(light);");
 }
 
+TEST_CASE("LUSL const parameters keep the spaces of their declared types", "[shader-language][spaces]")
+{
+    const std::string shade = "float32 ShadeConst(const float32x3<World> normalWorld, const in float32x3<World> "
+                              "lightWorld)\n{\n    return dot(normalWorld, lightWorld);\n}\n";
+    const CheckedSource matched(std::string(PRELUDE) + shade +
+                                "float32 Use(in float32x3<World> normalWorld)\n{\n"
+                                "    return ShadeConst(normalWorld, normalWorld);\n}\n");
+    INFO(matched.DescribeDiagnostics());
+    CHECK(matched.GetStatus() == Status::Ready);
+    const CheckedSource mismatched(std::string(PRELUDE) + shade +
+                                   "float32 Use(in float32x3<World> normalWorld, in float32x3<View> normalView)\n{\n"
+                                   "    return ShadeConst(normalView, normalWorld);\n}\n");
+    CHECK(mismatched.GetStatus() == Status::Failed);
+    CHECK(mismatched.CountDiagnostics(DiagnosticCode::SpaceMismatch) == 1);
+}
+
 TEST_CASE("LUSL space errors name both spaces and the repair", "[shader-language][spaces]")
 {
     const CheckedSource product(
