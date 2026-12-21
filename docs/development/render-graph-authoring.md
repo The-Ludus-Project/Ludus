@@ -8129,8 +8129,10 @@ The second reads an entire final texture.
 The opt-in RS2 host runs on the presentation owner thread. Its headless
 test graph consumes the `gain` input above. The project editor and player
 do not yet run these callbacks. This stage covers scalar commands and
-CPU-supplied completion events. Device reads, uploads, the dependency
-scheduler and installed player packaging have
+CPU-supplied completion events. The RV2
+[dependency schedule](#schedule-operations-from-changes-and-render-events)
+can run `InputsChanged` programs as its operations. Device reads, uploads and
+installed player packaging have
 [separate milestones](../architecture/render-graph-authoring.md#delivery-and-performance-checks).
 
 After normal checkout setup, prepare the paired compiler and analyzer.
@@ -8356,12 +8358,140 @@ and `"carry":{"from":"result01","missing":"Keep"}` naming a written Render
 of the same type and unit. The host explicitly selects the producer at
 the boundary and calls `Carry` with an increasing serial per destination.
 `Keep` retains the previous value on an unavailable result. `Reset` restores
-the default. No automatic reduction or callback scheduling occurs in RV1.
+the default. No automatic reduction occurs. The schedule below decides when
+operations run; carrying a result stays an explicit host call.
 
 The native `ludus_render_variables_tests` fixture compiles a generated header.
 `InstalledToolsTests.test_relocated_render_variables` exercises the installed
 CLI with a moved project, compares the header across a rename and checks
 failed saves and stale sources. These are host checks with no GPU work.
+
+### Schedule operations from changes and render events
+
+RV2 compiles when each host operation runs and which edits wake it. A source
+build or an installed project runs it on the presentation owner thread. The
+editor viewport and player do not drive it yet. Editor authoring and inspection
+are [RV3](https://github.com/The-Ludus-Project/Ludus/issues/3919).
+
+A portless attachment with variable bindings is an operation. Its `cadence`
+chooses when it runs.
+
+| Cadence | Runs |
+| --- | --- |
+| `Activated` | Once, before the first presentation |
+| `InputsChanged` | On first use, then once at the next boundary after a watched source or read variable publishes a new version |
+| `HostFrame` | Once per presentation |
+| `BeforeRender` | Once per scheduled view and logical render |
+| `OnDemand`, `AfterAccumulation`, `EveryRender` or `{"every": N}` | Once per finished render of a prepared view |
+| `RunOnce` | Only when the host calls `Run` |
+
+Add `watch` to choose the exact sources. Variables read with `Read` are
+watched automatically. This integral wakes for slit placement and shape,
+two light fields, added or removed geometry and its own sample count.
+Camera motion does not wake it. It also keeps its previous result.
+
+```json
+{"id":"integral", "source":"integral.luau", "targets":[{"world":"assets/slit.world.json"}],
+ "graph":"main", "root":"graphs/main.lurender.json", "configuration":"Default",
+ "ports":[], "cadence":"InputsChanged",
+ "watch":[
+   {"entity":"slit", "changes":["Placement", "Topology"]},
+   {"entity":"lamp", "component":"Light", "fields":["Intensity", "Wavelength"]},
+   {"collection":"AnyGeometry", "changes":["Membership"]},
+   {"setting":"samples"}],
+ "bindings":[
+   {"id":"power01", "type":"Float64", "scope":"Target", "unit":"W", "access":"Write"},
+   {"id":"history01", "type":"Float64", "scope":"Target", "unit":"W", "access":"Write"},
+   {"id":"history01", "type":"Float64", "scope":"Target", "unit":"W", "access":"Previous"}]}
+```
+
+**Watched sources**
+
+- `{"entity": ID, "changes": [...]}` watches one stable entity for any of
+  `Topology`, `Deformation`, `Placement`, `Material` and `Light`. Placement
+  includes parent motion. Topology and Material include imported asset
+  revisions. The World host reports them as changes of that entity.
+- `{"entity": ID, "component": ID, "fields": [...]}` watches named fields.
+- `{"collection": "AnyLight" | "AnyGeometry" | {"components": [...]}, "changes": [...]}`
+  watches a filtered set, adding `Membership` for added and removed members.
+- `{"setting": ID}` watches an operation-local producer setting.
+  `{"host": "Time" | "Camera" | "Seed"}` makes time, the camera or a random
+  seed an explicit input. Report `Time` only while simulation advances, so a
+  paused presentation wakes nothing.
+
+Use graph identifiers. An operation accepts up to 32 selectors and watches
+each source once. An `InputsChanged` operation must watch a source or read a
+variable. A source without field revisions should report a coarser change
+rather than miss one.
+
+**Order and feedback**
+
+- Phases run in the order `Activated`, `InputsChanged`, `HostFrame`,
+  `BeforeRender`. A consumer can read a producer in the same or an earlier
+  phase. Completion and `RunOnce` results serve only consumers with the same
+  cadence. Carry them to reuse them elsewhere.
+- A cycle is rejected with its path, such as `integral -> residual -> integral`.
+  To feed a result back, request `Previous` access. It reads the version
+  published before the run, adds no edge and never wakes the operation. It
+  needs a reader grant and a typed default as the initial value. It may
+  accompany the operation's `Write` of the same ID, but not a `Read`.
+
+The resolved plan adds `channels`, `schedule` and `dependents`. `channels` lists
+the sorted source and variable keys, such as `entity:slit:Placement`. `schedule`
+holds one entry per invocation in stable topological order. Each entry names
+its trigger and its input, previous and output channels. `dependents` lists the
+reverse edges: the entries reading each channel. Indices never depend on file
+order or labels. `compile-variables` emits the same tables with `MakePlan()`
+and `ATTACHMENTS`, which maps a schedule position to its attachment index for
+column grants.
+
+**Drive the schedule**
+
+Include `<ludus/runtime/render_variables/schedule.hpp>` with the generated
+header. Implement `Evaluator` with three owner-thread calls. `Evaluate`
+receives the frozen read versions and the reason: `FirstUse`, `ExplicitRun`,
+`Changed`, `Presentation`, `Render` or `Completion`. It stages outputs or, if
+`CanDefer`, starts one worker job and returns `Deferred`. `Publish` commits
+staged outputs together and sets one bit per changed output. Only changed
+outputs advance versions and wake consumers. `Discard` drops a result or asks
+a job to stop without waiting.
+
+1. Call `Activate(generated::MakePlan(), evaluator)` and map source keys to
+   channel indices once from the JSON plan. Nothing runs yet.
+2. Report each committed edit set with `Change`. Several changes before a
+   boundary coalesce. Undo and redo are ordinary changes. A deleted required
+   source uses `Remove`, which blocks its consumers, and `Restore` after rebinding.
+3. Call `Present` once per presentation. It runs first uses and changed
+   operations in topological order, then `HostFrame`. Call `Prepare` for each
+   scheduled view and render before encoding. `Pending` means a required input
+   is computing: keep presenting the last complete view. `Blocked` names a
+   removed source or a failed producer. A repeated admitted render is `Reused`.
+   Call `Finish` after a render completes and `CloseView` when a view is destroyed.
+4. Keep the invocation's `Ticket` (operation and run) with each job. Poll
+   worker completions between frames and report them with `Complete`. A
+   result whose inputs changed meanwhile is discarded as `Stale`. The next
+   boundary evaluates the newest revision. `Cancel`, a failed job or a failed
+   evaluation marks the outputs failed until `Retry`, `Run` or a new input
+   version. `Refresh` re-evaluates a current operation. `Run` executes an
+   `Activated`, `InputsChanged` or `RunOnce` operation now. A repeated `Run`
+   while its job is pending starts nothing. `Retire` discards outstanding jobs.
+
+A schedule holds 64 operations, 128 channels, 1,024 channel references,
+64 outputs per operation, four running jobs and eight prepared views. It uses
+about 29 KiB of fixed storage and allocates nothing. `GetCounters` reports
+evaluations per reason, skipped, blocked, stale and visited operations. Clean
+boundaries visit nothing.
+
+In the RS2 host, `InputsChanged` programs may declare outputs as ports. The
+evaluator passes up to 16 finite scalar inputs in read order. Luau reads them as
+the one-based `event.Inputs` array and writes output ordinals with
+`api.WriteFloat32` or `api.WriteUInt32`.
+
+`ludus_render_variables_tests` covers first use, coalesced edits, undo, removal,
+two views, retried renders, pause, jobs, stale results, cancellation, refresh,
+failure recovery and a `WorkerQueue` job. It reports cold, burst and
+1,000-frame timings. `ludus_render_script_tests` replays one trace through
+native and Luau providers and requires identical results.
 
 ### Stage script writes and optional GPU work
 

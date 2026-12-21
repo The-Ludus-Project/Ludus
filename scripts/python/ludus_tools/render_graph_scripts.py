@@ -88,6 +88,8 @@ def _validate_attachment(root, policy, item, field, claimed, version):
         expected.add("bindings")
         if item.get("ports") == []:
             expected.add("cadence")
+            if "watch" in item:
+                expected.add("watch")
     endpoints.fields(item, expected, FILE_NAME, field)
     endpoints.identifier(item["id"], FILE_NAME, field + ".id", render_graph, claimed=claimed)
     endpoints.identifier(item["configuration"], FILE_NAME, field + ".configuration", render_graph)
@@ -107,8 +109,11 @@ def _validate_attachment(root, policy, item, field, claimed, version):
     except ToolingError as error:
         _reject(field + ".source", error.message, "Select a regular project-relative .luau file.")
     if "cadence" in item:
-        if not item["bindings"] or item["cadence"] not in endpoints.WRITE_PHASES + endpoints.READ_PHASES:
-            _reject(field, "missing invocation contract", "Supply bindings and one named RS1 cadence.")
+        if not item["bindings"] or item["cadence"] not in (endpoints.WRITE_PHASES + endpoints.READ_PHASES
+                                                           + variables.HOST_PHASES):
+            _reject(field, "missing invocation contract", "Supply bindings and one named RS1 or RV2 cadence.")
+        if "watch" in item:
+            variables.watch(item, field + ".watch")
     else:
         endpoints.validate_ports(item["ports"], FILE_NAME, field + ".ports", render_graph)
     return targets
@@ -239,6 +244,8 @@ def _link(root, choice, target, version, attachments, slots, *, plan=None):
                             "bytes": size, "ports": item["ports"]})
         if "bindings" in item:
             invocations[-1]["bindings"] = [dict(request) for request in item["bindings"]]
+        if "watch" in item:
+            invocations[-1]["watch"] = item["watch"]
     if version == variables.VERSION:
         plan = variables.link(slots, invocations, scripts.get("semantic_digest"))
         if plan is not None:

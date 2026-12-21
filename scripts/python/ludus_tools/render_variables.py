@@ -1,4 +1,5 @@
-"""RV1. Normalize project-owned declarations and link selected RS1 grants to numeric slots."""
+"""RV1/RV2. Normalize project-owned declarations, link selected RS1 grants to numeric slots and
+compile the dependency schedule: watched sources, stable topological order and reverse edges."""
 from __future__ import annotations
 
 import hashlib
@@ -30,6 +31,19 @@ INTEGERS = {prefix + str(bits): (-(1 << (bits - 1)), (1 << (bits - 1)) - 1) if p
             else (0, (1 << bits) - 1) for bits in (8, 16, 32, 64) for prefix in ("Int", "UInt")}
 WIDTHS = {"Boolean": 1, "Float32": 4, "Float64": 8,
           **{name: (high.bit_length() + 7) // 8 for name, (_, high) in INTEGERS.items()}}
+# RV2 dependency plan. The native Schedule (schedule.hpp) holds the same bounds.
+HOST_PHASES = ("InputsChanged", "RunOnce")
+PHASE_ORDER = ("Activated", "InputsChanged", "HostFrame", "BeforeRender")
+TRIGGERS = {"Activated": "Activated", "InputsChanged": "InputsChanged", "HostFrame": "HostFrame",
+            "BeforeRender": "BeforeRender", "RunOnce": "RunOnce"}
+ACCESS = ("Read", "Write", "Previous")
+CHANGES = ("Membership", "Topology", "Deformation", "Placement", "Material", "Light")
+COLLECTIONS = ("AnyLight", "AnyGeometry")
+HOST_INPUTS = ("Time", "Camera", "Seed")
+MAX_WATCH = 32
+MAX_CHANNELS = 128
+MAX_REFERENCES = 1024
+MAX_OUTPUTS = 64
 
 
 def reject(field, cause, repair):
@@ -215,11 +229,16 @@ def catalog(root, document, *, refresh=False):
                 reject(slot["id"] + ".carry", "incompatible carry source", "Choose a written Render of the same type and unit.")
     for index, item in enumerate(document["attachments"]):
         field = f"attachments[{index}].bindings"
-        claimed = set()
+        current, previous, reads = set(), set(), set()
         for i, request in endpoints.rows(item.get("bindings", []), MAX_VARIABLES, FILE_NAME, field, minimum=0):
             key = f"{field}[{i}]"
             endpoints.fields(request, {"id", "type", "scope", "unit", "access"}, FILE_NAME, key)
-            _identifier(request["id"], key + ".id", claimed)
+            # One current access per ID. A prior-version read may accompany the write it feeds back.
+            _identifier(request["id"], key + ".id", previous if request["access"] == "Previous" else current)
+            if request["access"] == "Read":
+                reads.add(request["id"].casefold())
+            if request["id"].casefold() in reads and request["id"].casefold() in previous:
+                reject(key + ".access", "current and previous read", "Read either the current or the previous version.")
             slot = slots.get(request["id"])
             if slot is None:
                 reject(key, "missing variable", "Restore the declaration or rebind by ID.")
@@ -228,19 +247,114 @@ def catalog(root, document, *, refresh=False):
                 if request[name] != slot[name]:
                     reject(key + "." + name, f"changed {name}", "Rebind to the current declaration or restore it.")
             access = request["access"]
-            if not ((access == "Read" and item["id"] in slot["readers"]) or
+            if not ((access in ("Read", "Previous") and item["id"] in slot["readers"]) or
                     (access == "Write" and item["id"] == slot["writer"])):
                 reject(key + ".access", "denied access", "Grant this attachment the requested access or remove the binding.")
+            if access == "Previous" and slot["default"] is None:
+                reject(key + ".access", "feedback without an initial value",
+                       "Give the variable a typed default or read its current version.")
     return slots
 
 
+def watch(item, field):
+    """Normalize one operation's watched sources to sorted channel keys. Never reads the World."""
+    channels = []
+    for index, source in endpoints.rows(item.get("watch", []), MAX_WATCH, FILE_NAME, field, minimum=0):
+        key = f"{field}[{index}]"
+        if type(source) is dict and "entity" in source and "component" in source:
+            endpoints.fields(source, {"entity", "component", "fields"}, FILE_NAME, key)
+            _identifier(source["entity"], key + ".entity")
+            _identifier(source["component"], key + ".component")
+            claimed = set()
+            for i, name in endpoints.rows(source["fields"], endpoints.MAX_FIELDS, FILE_NAME, key + ".fields"):
+                _identifier(name, f"{key}.fields[{i}]", claimed)
+            channels += [f"entity:{source['entity']}:{source['component']}.{name}" for name in source["fields"]]
+            continue
+        if type(source) is dict and ("entity" in source or "collection" in source):
+            kind = "entity" if "entity" in source else "collection"
+            endpoints.fields(source, {kind, "changes"}, FILE_NAME, key)
+            target = source[kind]
+            if kind == "entity":
+                _identifier(target, key + ".entity")
+            elif type(target) is dict:
+                endpoints.fields(target, {"components"}, FILE_NAME, key + ".collection")
+                claimed = set()
+                for i, name in endpoints.rows(target["components"], endpoints.MAX_FIELDS, FILE_NAME,
+                                              key + ".collection.components"):
+                    _identifier(name, f"{key}.collection.components[{i}]", claimed)
+                target = "+".join(sorted(target["components"]))
+            elif target not in COLLECTIONS:
+                reject(key + ".collection", "unknown collection", f"Choose {COLLECTIONS} or list components.")
+            allowed = CHANGES if kind == "collection" else CHANGES[1:]
+            claimed = set()
+            for i, change in endpoints.rows(source["changes"], len(allowed), FILE_NAME, key + ".changes"):
+                if change not in allowed or change in claimed:
+                    reject(f"{key}.changes[{i}]", "unknown or repeated change", f"Choose distinct values from {allowed}.")
+                claimed.add(change)
+            channels += [f"{kind}:{target}:{change}" for change in source["changes"]]
+            continue
+        if type(source) is dict and "setting" in source:
+            endpoints.fields(source, {"setting"}, FILE_NAME, key)
+            _identifier(source["setting"], key + ".setting")
+            channels.append(f"setting:{item['id']}.{source['setting']}")
+            continue
+        endpoints.fields(source, {"host"}, FILE_NAME, key)
+        if source["host"] not in HOST_INPUTS:
+            reject(key + ".host", "unknown host input", f"Choose one of {HOST_INPUTS}.")
+        channels.append(f"host:{source['host']}")
+    if len(set(channels)) != len(channels):
+        reject(field, "source watched twice", "Watch each entity field, change or input once.")
+    return sorted(channels)
+
+
+def _cycle(dependencies, invocations):
+    """Name one dependency path that returns to its start."""
+    path = [min(dependencies)]
+    while path.count(path[-1]) < 2:
+        path.append(min(dependencies[path[-1]]))
+    start = path.index(path[-1])
+    return " -> ".join(invocations[i]["id"] for i in path[start:])
+
+
+def _schedule(slots, invocations, order, reads, previous, outputs):
+    """Channel keys sort by kind and ID, so indices never depend on attachment or label order."""
+    watched = {i: watch(item, f"invocations[{i}].watch") for i, item in enumerate(invocations)}
+    keys = set().union(*watched.values()) | {f"variable:{s['id']}" for group in (reads, previous, outputs)
+                                             for rows in group.values() for s in rows}
+    channels = sorted(keys)
+    if len(channels) > MAX_CHANNELS:
+        reject("bindings", f"{len(channels)} dependency channels", f"Watch at most {MAX_CHANNELS} sources and variables.")
+    number = {key: i for i, key in enumerate(channels)}
+    schedule = []
+    references = 0
+    for index in order:
+        item = invocations[index]
+        cadence = item["cadence"]
+        inputs = sorted(number[k] for k in watched[index] + [f"variable:{s['id']}" for s in reads[index]])
+        entry = {"invocation": index, "trigger": TRIGGERS.get(cadence, "Completion") if type(cadence) is str
+                 else "Completion", "inputs": inputs,
+                 "previous": sorted(number[f"variable:{s['id']}"] for s in previous[index]),
+                 "outputs": sorted(number[f"variable:{s['id']}"] for s in outputs[index])}
+        if entry["trigger"] == "InputsChanged" and not inputs:
+            reject(item["id"], "nothing to watch", "Watch a source, read a variable or run once on graph activation.")
+        references += len(inputs) + len(entry["previous"]) + len(entry["outputs"])
+        schedule.append(entry)
+    if references > MAX_REFERENCES:
+        reject("bindings", f"{references} dependency references", f"Keep at most {MAX_REFERENCES} across the plan.")
+    dependents = [[p for p, entry in enumerate(schedule) if channel in entry["inputs"]] for channel in range(len(channels))]
+    return channels, schedule, dependents
+
+
 def link(slots, invocations, graph_digest):
-    """Link active dependencies only. A carry crosses executions and never adds a same-render edge."""
+    """Link active dependencies only. A carry or a prior-version read crosses executions and never
+    adds a same-render edge."""
     producers = {}
     reads = {}
+    previous = {}
     outputs = {}
     for index, item in enumerate(invocations):
         reads[index] = []
+        previous[index] = []
         outputs[index] = []
         for request in item.get("bindings", []):
             slot = slots[request["id"]]
@@ -250,10 +364,10 @@ def link(slots, invocations, graph_digest):
                 outputs[index].append(slot)
                 producers[number] = index
             else:
-                reads[index].append(slot)
+                (previous if access == "Previous" else reads)[index].append(slot)
             request.clear()
             request.update(slot=number, access=access)
-    if not producers and not any(reads.values()):
+    if not producers and not any(reads.values()) and not any(previous.values()):
         return None
     dependencies = {i: set() for i in reads}
     for index, inputs in reads.items():
@@ -268,8 +382,8 @@ def link(slots, invocations, graph_digest):
     while dependencies:
         ready = sorted(i for i, pending in dependencies.items() if not pending)
         if not ready:
-            cycle = ", ".join(invocations[i]["id"] for i in dependencies)
-            reject("bindings", f"cyclic dependencies involving {cycle}", "Remove a dependency or carry a prior result.")
+            reject("bindings", f"cyclic dependencies {_cycle(dependencies, invocations)}",
+                   "Remove a dependency, read the previous version with an initial value or carry a prior result.")
         for index in ready:
             order.append(index)
             del dependencies[index]
@@ -283,17 +397,23 @@ def link(slots, invocations, graph_digest):
             if producer is not None:
                 start = invocations[producer]["cadence"]
                 end = invocations[index]["cadence"]
-                phases = endpoints.WRITE_PHASES
+                phases = PHASE_ORDER
                 if start != end and (start not in phases or (end in phases and phases.index(start) > phases.index(end))):
                     reject(slot["id"], "producer is not available at this cadence",
-                           "Move the writer earlier or carry a completed result.")
+                           "Move the writer earlier, read its previous version or carry a completed result.")
+        for slot in reads[index] + previous[index]:
             for output in outputs[index]:
                 if not KEYS[slot["scope"]] <= KEYS[output["scope"]]:
                     reject(output["id"], f"ambiguous write from {slot['scope']} to {output['scope']}",
                            "Use a matching scope or explicitly carry a selected render result.")
+    for index, rows in outputs.items():
+        if len(rows) > MAX_OUTPUTS:
+            reject(invocations[index]["id"], "too many outputs", f"Write at most {MAX_OUTPUTS} variables per operation.")
+    channels, schedule, dependents = _schedule(slots, invocations, order, reads, previous, outputs)
     rows = list(slots.values())
     semantic = [{k: v for k, v in row.items() if k not in ("owner", "name", "namespace")} for row in rows]
-    grants = [(item["id"], item["cadence"], item["ports"], item.get("bindings", [])) for item in invocations]
+    grants = [(item["id"], item["cadence"], item["ports"], item.get("bindings", []), schedule_entry)
+              for item, schedule_entry in zip(invocations, sorted(schedule, key=lambda entry: entry["invocation"]))]
     encoded = json.dumps([VERSION, MAX_INSTANCES, graph_digest, semantic, grants], sort_keys=True, separators=(",", ":")).encode()
     return {"slots": rows, "order": order, "digest": hashlib.sha256(encoded).hexdigest(),
-            "max_instances": MAX_INSTANCES}
+            "max_instances": MAX_INSTANCES, "channels": channels, "schedule": schedule, "dependents": dependents}

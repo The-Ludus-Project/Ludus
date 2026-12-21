@@ -531,7 +531,7 @@ TEST_CASE("Atmosphere environment lookups match the per-pixel sky evaluator at t
     CHECK(math::Abs(skyMeans[OVERCAST] - skyMeans[NOON]) > MINIMUM_CLOUD_CHANGE * skyMeans[NOON]);
 }
 
-TEST_CASE("Atmosphere environment GPU cost for steady and changing skies", "[render-graph][atmosphere][gpu][benchmark]")
+TEST_CASE("Atmosphere environment GPU cost for steady and changing skies", "[.benchmark][atmosphere][gpu]")
 {
     if (IsRecipeBenchmark() == false)
     {
