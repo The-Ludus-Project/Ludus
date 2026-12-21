@@ -266,6 +266,14 @@ float3 GetUtdCorner(TriangleData triangle, uint corner)
 {
     return corner == 0 ? triangle.Position0World : (corner == 1 ? triangle.Position1World : triangle.Position2World);
 }
+/// Whether the bounds from minimumWorld to maximumWorld hold both ends of an edge (IsWaveEdgeInsideBounds in the CPU
+/// oracle). A face's bounds, and so every hierarchy node above it, contain both of its corners exactly, so an edge
+/// search descends only into nodes that pass.
+bool IsUtdEdgeInsideBounds(float3 minimumWorld, float3 maximumWorld, float3 beginWorld, float3 endWorld)
+{
+    return any(beginWorld < minimumWorld) == false && any(beginWorld > maximumWorld) == false &&
+           any(endWorld < minimumWorld) == false && any(endWorld > maximumWorld) == false;
+}
 /// Faces of the edge from `beginWorld` to `endWorld` outside `region`; mirrors FindWaveEdgeFacesOutsideRegion. Ready
 /// publishes the first face found and the count, capped at two: a count of two means at least two.
 [noinline] WaveQuery FindWaveEdgeFacesOutsideRegion(SceneContext scene,
@@ -291,9 +299,7 @@ float3 GetUtdCorner(TriangleData triangle, uint corner)
         GeometryHierarchyNode node = GetGeometryHierarchyNode(scene, nodeIndex);
         if (nodeIndex >= nodeCount || node.IsValid == false)
             return WaveQuery::Invalid;
-        // A face's bounds, and so every node above it, contain both of its corners exactly.
-        if (any(beginWorld < node.MinimumWorld) == true || any(beginWorld > node.MaximumWorld) == true ||
-            any(endWorld < node.MinimumWorld) == true || any(endWorld > node.MaximumWorld) == true)
+        if (IsUtdEdgeInsideBounds(node.MinimumWorld, node.MaximumWorld, beginWorld, endWorld) == false)
             continue;
         if (node.TriangleCount == 0)
         {

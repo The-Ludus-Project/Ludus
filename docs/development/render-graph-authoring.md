@@ -14612,7 +14612,7 @@ sampling. The mode changes only what each path carries and how contributions com
 
 Scene shaders reach these helpers through `scene_shader.slang`, which generated
 wrappers include. LUSL programs include `scene_shader.luslh`. They are defined in
-`wave_field.slang`, `wave_utd_edge.slang`, `wave_sampling.slang`,
+`wave_field.slang`, `wave_utd_edge.slang`, `scene_edge_hit.slang`, `wave_sampling.slang`,
 `wave_polarization.slang` and `spectral_sensor.slang`, which the Editor's Shader API
 panel lists.
 [Wave-aware light sampling](#wave-aware-light-sampling) lists the light-point proposal's
@@ -14626,6 +14626,7 @@ helpers.
 | `EvaluateUtdEdgeField(edge, source, receiver, wavelengthWorld)` | One edge's diffracted field for a point source, relative to the unobstructed field, and its diffraction point |
 | `BeginWaveConnectionField(source, receiver, wavelengthWorld, isVisible)` / `BeginDistantWaveConnectionField(propagation, receiver, wavelengthWorld, isVisible)` | A connection holding its direct field: `(1, 0)` when the straight connection is visible, otherwise zero. The distant form takes a directional light's unit propagation direction |
 | `AddUtdEdgeToWaveConnectionField(inout connection, edge)` | Add one edge's diffracted field. Returns whether the edge diffracts this connection |
+| `MakeEdgeHit(scene, triangleIndex, beginCorner, endCorner, point, out edgeHit)`, `IsEdgeHitCurrent(scene, edgeHit)` | [Check a diffraction point](#check-a-diffraction-point-on-a-mesh-edge) against the mesh edge it lies on and name the triangles that meet there, without a ray query |
 | `GetWaveConnectionPower(connection)` | The squared magnitude of the field: the factor that multiplies the connection's unshadowed contribution |
 | `EvaluateWaveFreeSpaceField(source, receiver, wavelengthWorld)` | `exp(-i*k*r)/r`, the unobstructed field of a unit point source: the reference that every relative field above is divided by |
 | `SampleWavelengthNanometers`, `EvaluateUpliftedSpectrum`, `ConvertSpectralRadiance`, `EvaluateSensorSensitivity` | The [spectral camera](#spectral-optical-connections): a uniform wavelength draw, the spectral value of an authored RGB colour and the RGB estimate of a spectral radiance |
@@ -14717,6 +14718,53 @@ when their corner positions are bit-for-bit equal.
 the diffracted path from the source through the diffraction point to the receiver.
 Test that path's visibility yourself when other geometry may block it, and add the
 field only when it is clear.
+
+#### Check a diffraction point on a mesh edge
+
+`UtdEdge` and `UtdEdgeField` carry geometry only: they do not say which triangles
+own the edge. `MakeEdgeHit` attaches those identities to a diffraction point, so
+later visibility tests can treat the edge's own faces as the point's surface
+instead of as blockers. Pass the packed `GetTriangle` index you built the edge from,
+the two local corners (0 to 2) of its endpoints and the unshifted `PointWorld` of a
+diffracting `EvaluateUtdEdgeField` result:
+
+```slang
+EdgeHit edgeHit;
+WaveQuery status = MakeEdgeHit(scene, triangleIndex, beginCorner, endCorner, field.PointWorld, edgeHit);
+if (status == WaveQuery::Ready)
+{
+    // edgeHit.TriangleIndices: one face (knife edge) or two (wedge), ascending.
+}
+```
+
+The function walks the scene's geometry hierarchy, so it finds faces anywhere in
+the scene, not only near the current interaction. A face belongs to the edge when
+both of its corners equal the edge's corners bit for bit, in either order, and it
+belongs to the seed triangle's graph instance. A coincident face of another
+instance stays an ordinary occluder. The function never welds nearby positions and
+never moves the point.
+
+| Result | When |
+| --- | --- |
+| `Ready` | One opaque face (knife edge) or two faces at a real angle (wedge). `PositionWorld` is your point, unchanged; `PositionErrorWorld` bounds its binary32 reconstruction error per component, in metres |
+| `Invalid` | Bad input or scene data: a triangle or corner out of range, equal corners, a non-finite or degenerate triangle, or a point off the edge line or past an end by more than its error bound |
+| `Unsupported` | Outside this profile: a point whose error interval reaches a vertex (corner diffraction), three or more faces, a duplicate or coplanar pair, a zero-angle fin, an alpha-masked face, or a query view with representations other than triangles |
+| `Capacity` | The hierarchy walk needed more than `LUDUS_REFERENCE_STACK_SIZE` stack entries |
+
+Every outcome other than `Ready` clears `edgeHit`. Construction spends no surface or
+visibility query; its cost is one bounded hierarchy walk, at most one visit per
+node. An `EdgeHit` belongs to one scene generation. Before using one that another
+pass stored, call `IsEdgeHitCurrent`: it rejects another generation and faces that
+no longer have the stored instance and corners. It reads only the named triangles,
+so it cannot notice a new face joining the edge.
+
+Admitting the edge as a silhouette of the source's exterior sector stays with the
+UTD solver. Visibility from a checked edge to the light and to the sensor is
+[proposed](../architecture/shared-scene-shader-contract.md#construct-a-checked-edge)
+(issue 3942). The CPU twin (`scene_edge_hit.h`) and the `edge_hit` fixture's GPU
+records agree on every classification, face, instance, generation and hierarchy
+cost; the [GPU coverage ledger](gpu-coverage-ledger.md) lists the backends where
+that parity has run.
 
 #### Toggle RGB and Wave with a Graph setting
 

@@ -1042,6 +1042,28 @@ extern slang
                                                 in bool hasAnalyzer);
     float32x4 ApplyWaveFresnelMueller(in float32x4 coefficients, in float32x4 stokes);
     float32 ApplyWaveLinearPolarizer(in float32x4 stokes, in float32 angle);
+    /// Checked diffraction points on mesh edges (scene_edge_hit.slang): the incident triangle identities of
+    /// a UTD diffraction point, resolved in the scene generation without a ray query.
+    struct EdgeHit
+    {
+        float32x3 PositionWorld;
+        float32x3 PositionErrorWorld;
+        uint32x2 Generation;
+        uint32 InstanceIndex;
+        uint32 SeedTriangleIndex;
+        uint32 BeginCorner;
+        uint32 EndCorner;
+        uint32x2 TriangleIndices;
+        uint32 FaceCount;
+        bool IsValid;
+    };
+    WaveQuery MakeEdgeHit(in SceneContext scene,
+                          in uint32 triangleIndex,
+                          in uint32 beginCorner,
+                          in uint32 endCorner,
+                          in float32x3 pointWorld,
+                          out EdgeHit outEdgeHit);
+    bool IsEdgeHitCurrent(in SceneContext scene, in EdgeHit edgeHit);
     float32x4 ComputeWaveFresnelCoefficients(in float32 cosine, in float32x2 eta);
     float32x2 ConvertWaveReflectanceToIndex(in float32 reflectance);
     float32 MeasureWaveLinearPolarizer(in WavePolarization state, in float32x3 axisWorld);

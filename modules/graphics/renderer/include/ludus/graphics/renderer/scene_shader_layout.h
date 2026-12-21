@@ -15,6 +15,12 @@
 // intervals whose gap is at most this merge, and visible intervals no longer than this are
 // dropped, so the rule only removes visible length. PL0 dropped at most 2.1e-7 m (section 4.3).
 #define LUDUS_SCENE_LINE_INTERVAL_MERGE_TOLERANCE 0.000001
+// MakeEdgeHit (scene_edge_hit.slang) bounds each component of a diffraction point's error by this many binary32
+// unit roundoffs of |begin| + |end| + |point| in that component, metres. It covers the UTD solver's
+// BeginWorld + tangent * along (about 7 roundings) and the projection that checks the point (about 6).
+#define LUDUS_SCENE_EDGE_HIT_ERROR_ROUNDINGS 16
+// The binary32 unit roundoff, 2^-24, that LUDUS_SCENE_EDGE_HIT_ERROR_ROUNDINGS counts.
+#define LUDUS_SCENE_EDGE_HIT_UNIT_ROUNDOFF 5.9604644775390625e-8
 
 // How a surface hit's material was resolved (SceneMaterialKind in scene_shader.slang): the triangle's own slot,
 // the default material for an unassigned slot, or the error material for an invalid assignment.
