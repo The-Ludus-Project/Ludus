@@ -5,7 +5,7 @@
 // flag-free on the browser's default adapter for physical qualification: it then also requires a
 // non-fallback adapter and every Complex32 component within 1e-5 times max(1, |CPU result|), without
 // the sine/cosine allowance the acceptance comparison grants. See
-// docs/development/gpu-coverage-ledger.md#physical-webgpu-random-parity.
+// docs/architecture/randomness.md#gpu-addressed-sampling.
 import assert from 'node:assert/strict';
 import {readFile, writeFile, mkdir, access} from 'node:fs/promises';
 import {createServer} from 'node:http';
