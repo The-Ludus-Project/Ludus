@@ -5,6 +5,7 @@ root interfaces, not shader compilation, device support or scene coverage.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -201,16 +202,49 @@ def _file(root):
     return root / FILE_NAME if info is not None else None
 
 
+def _read(path):
+    try:
+        with path.open("rb") as stream:
+            return stream.read(MAX_BYTES + 1)
+    except OSError as error:
+        _reject("document", f"cannot read ({error})", "Check read access and retry.")
+
+
 def _load(root):
     path = _file(root)
     if path is None:
         return None
-    try:
-        with path.open("rb") as stream:
-            data = stream.read(MAX_BYTES + 1)
-    except OSError as error:
-        _reject("document", f"cannot read ({error})", "Check read access and retry.")
-    return _validate(root, data)
+    return _validate(root, _read(path))
+
+
+def project_root(directory):
+    """The resolved project directory, or a RenderGraphBinding error naming the repair."""
+    return _project(directory)
+
+
+def load_revision(root):
+    """Load the policy once with the SHA-256 of the exact bytes validated.
+
+    The revision is None for a legacy project without a bindings file. A cook freezes this
+    pair and compares a second load at publication, so an edit during the cook is detected.
+    """
+    path = _file(root)
+    if path is None:
+        return load_policy(root), None
+    data = _read(path)
+    return _validate(root, data), hashlib.sha256(data).hexdigest()
+
+
+def check_target(root, kind, relative):
+    """Check that a World or scene target is a regular project file spelled as on disk."""
+    if kind not in TARGET_SUFFIX:
+        _reject("target", f"unknown kind {kind!r}", "Choose world or scene.")
+    _reference(root, relative, kind, kind=kind)
+
+
+def list_targets(root):
+    """Project Worlds and scene sources by kind, sorted, and whether the bounded walk stopped early."""
+    return _targets(root)
 
 
 def read(directory):

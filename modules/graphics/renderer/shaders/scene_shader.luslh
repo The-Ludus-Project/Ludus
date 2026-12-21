@@ -350,6 +350,19 @@ extern slang
     Ray MakeCameraRay(in RayLaunch launch, in float32x2 samplePixel);
     Ray SpawnSurfaceRay(in SurfaceHit hit, in float32x3 directionWorld, in float32 maximumDistanceWorld);
     SceneQuery TraceClosest(in SceneContext scene, inout RayQueryContext queries, in Ray ray, out SurfaceHit outHit);
+    /// Trace visibility toward a sampled light: Miss for a clear connection, Surface for an occluder, or
+    /// Failure with queries.HasFailed latched. Each call uses the invocation's visibility query budget.
+    /// For a point on a scene surface pass the SurfaceHit as receiver: the ray starts at SpawnSurfaceRay's
+    /// offset from the hit's triangle, so the surface cannot shadow itself. A raw hit.PositionWorld lies on
+    /// that triangle and can hit it again.
+    /// Pass originWorld for an exact point that is no surface hit, such as a free point, a volume sample or
+    /// a point you offset yourself; the ray starts there unchanged.
+    /// @param scene The scene the callback received.
+    /// @param queries The invocation's query state; a failure latches queries.HasFailed.
+    /// @param receiver The surface hit the ray leaves, offset from its triangle by SpawnSurfaceRay.
+    /// @param originWorld The exact world-space start point in metres; no offset is applied.
+    /// @param light An IncidentLightSample (SampleLight's Incident), or a legacy LightSample with explicit
+    /// coordinates. A finite light is aimed at its sampled endpoint, an infinite one along its direction.
     SceneQuery TestVisibility(in SceneContext scene,
                               inout RayQueryContext queries,
                               in float32x3 originWorld,
@@ -1042,6 +1055,28 @@ extern slang
                                                 in bool hasAnalyzer);
     float32x4 ApplyWaveFresnelMueller(in float32x4 coefficients, in float32x4 stokes);
     float32 ApplyWaveLinearPolarizer(in float32x4 stokes, in float32 angle);
+    /// Checked diffraction points on mesh edges (scene_edge_hit.slang): the incident triangle identities of
+    /// a UTD diffraction point, resolved in the scene generation without a ray query.
+    struct EdgeHit
+    {
+        float32x3 PositionWorld;
+        float32x3 PositionErrorWorld;
+        uint32x2 Generation;
+        uint32 InstanceIndex;
+        uint32 SeedTriangleIndex;
+        uint32 BeginCorner;
+        uint32 EndCorner;
+        uint32x2 TriangleIndices;
+        uint32 FaceCount;
+        bool IsValid;
+    };
+    WaveQuery MakeEdgeHit(in SceneContext scene,
+                          in uint32 triangleIndex,
+                          in uint32 beginCorner,
+                          in uint32 endCorner,
+                          in float32x3 pointWorld,
+                          out EdgeHit outEdgeHit);
+    bool IsEdgeHitCurrent(in SceneContext scene, in EdgeHit edgeHit);
     float32x4 ComputeWaveFresnelCoefficients(in float32 cosine, in float32x2 eta);
     float32x2 ConvertWaveReflectanceToIndex(in float32 reflectance);
     float32 MeasureWaveLinearPolarizer(in WavePolarization state, in float32x3 axisWorld);

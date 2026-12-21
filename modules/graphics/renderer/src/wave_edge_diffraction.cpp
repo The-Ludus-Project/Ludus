@@ -869,6 +869,14 @@ bool IsWaveTriangleConducting(const ReferenceSceneData& scene, const ReferenceTr
     return model == content::scene_format::MaterialModel::Conductor ||
            model == content::scene_format::MaterialModel::AnisotropicMetal;
 }
+bool IsWaveEdgeInsideBounds(const math::Aabb3& bounds, math::Vector3 begin, math::Vector3 end) noexcept
+{
+    const auto contains = [&bounds](math::Vector3 position) noexcept {
+        return position.X >= bounds.Min.X && position.X <= bounds.Max.X && position.Y >= bounds.Min.Y &&
+               position.Y <= bounds.Max.Y && position.Z >= bounds.Min.Z && position.Z <= bounds.Max.Z;
+    };
+    return contains(begin) == true && contains(end) == true;
+}
 uint32 FindWaveTriangleCorner(const ReferenceTriangle& triangle, math::Vector3 position) noexcept
 {
     for (uint32 corner = 0; corner < TRIANGLE_CORNERS; ++corner)
@@ -888,10 +896,6 @@ rhi::RasterStatus FindWaveEdgeFacesOutsideRegion(const ReferenceSceneData& scene
                                                  StaticArray<WaveEdgeFace, WAVE_MAX_EXCLUDED_TRIANGLES>& outFaces,
                                                  uint32& outCount) noexcept
 {
-    const auto contains = [](const math::Aabb3& bounds, math::Vector3 position) noexcept {
-        return position.X >= bounds.Min.X && position.X <= bounds.Max.X && position.Y >= bounds.Min.Y &&
-               position.Y <= bounds.Max.Y && position.Z >= bounds.Min.Z && position.Z <= bounds.Max.Z;
-    };
     StaticArray<WaveEdgeFace, WAVE_MAX_EXCLUDED_TRIANGLES> faces{};
     uint32 count = 0;
     StaticArray<uint32, LUDUS_REFERENCE_STACK_SIZE> stack;
@@ -905,8 +909,7 @@ rhi::RasterStatus FindWaveEdgeFacesOutsideRegion(const ReferenceSceneData& scene
             return rhi::RasterStatus::InvalidDescription;
         }
         const ReferenceBvhNode& node = scene.Nodes[nodeIndex];
-        // A face's bounds, and so every node above it, contain both of its corners exactly.
-        if (contains(node.Bounds, begin) == false || contains(node.Bounds, end) == false)
+        if (IsWaveEdgeInsideBounds(node.Bounds, begin, end) == false)
         {
             continue;
         }

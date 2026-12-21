@@ -401,8 +401,13 @@ Keep its optical position and the identities of its incident faces together.
 
 #### Construct a checked edge
 
-Proposed logical operations for the triangle scene interface, owned by
-Renderer. `queries` is the invocation's existing `inout RayQueryContext`.
+Logical operations for the triangle scene interface, owned by Renderer.
+`queries` is the invocation's existing `inout RayQueryContext`.
+`MakeEdgeHit` and `IsEdgeHitCurrent` are implemented in
+`scene_edge_hit.slang` with a binary64 CPU twin (issue 3941); see
+[Check a diffraction point on a mesh edge](../development/render-graph-authoring.md#check-a-diffraction-point-on-a-mesh-edge)
+for use, limits and evidence. The three visibility overloads remain
+proposed (issue 3942).
 
 ```text
 MakeEdgeHit(scene, triangleIndex, beginCorner, endCorner, pointWorld, out EdgeHit outEdgeHit) -> WaveQuery

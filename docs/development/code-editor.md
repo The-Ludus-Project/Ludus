@@ -220,10 +220,12 @@ The pinned servers support only part of the command table:
 | Feature | `slangd` | `luslc lsp` |
 | --- | --- | --- |
 | Completion, Show Hover, Go to Definition, Go to Symbol | Yes | Yes |
-| Signature help, semantic colors, inlay hints | Yes | No |
+| Signature help | Yes | Yes |
+| Semantic colors, inlay hints | Yes | No |
 | Go to Declaration, Go to Type Definition, Go to Implementation | No | No |
 | Go to Symbol in Workspace, Find References | No | No |
-| Rename Symbol, code actions, server folding ranges | No | No |
+| Code actions | No | Yes (quick fixes) |
+| Rename Symbol, server folding ranges | No | No |
 
 The unsupported commands work with any server that offers them.
 

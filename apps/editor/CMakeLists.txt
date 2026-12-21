@@ -403,6 +403,7 @@ function(ludus_editor_add_shader_api target)
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/primary_hit_record.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_query.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/emitter_chord.slang"
+              "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_edge_hit.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/spectral_sensor.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/wave_field.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/wave_utd_edge.slang"
@@ -1601,6 +1602,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         "LUDUS_LANGUAGE_SERVER_FIXTURE=\"${CMAKE_CURRENT_BINARY_DIR}/generated/language_server_fixture.py\""
         "LUDUS_DAP_FIXTURE=\"${CMAKE_CURRENT_BINARY_DIR}/generated/dap_server_fixture.py\""
         "LUDUS_TEST_PYTHON=\"${Python3_EXECUTABLE}\"")
+    # The LUSL signature help case serves the SDK scene header and the math header it includes.
+    target_compile_definitions(ludus_code_editor_tests PRIVATE
+        "LUDUS_SCENE_SHADER_HEADER=\"${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_shader.luslh\""
+        "LUDUS_MATH_SHADER_HEADER=\"${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/math.luslh\"")
     target_compile_definitions(ludus_code_editor_tests PRIVATE
         "LUDUS_FORMATTER_FIXTURE=\"${CMAKE_CURRENT_BINARY_DIR}/generated/formatter_fixture.py\"")
     target_compile_definitions(ludus_code_editor_tests PRIVATE
