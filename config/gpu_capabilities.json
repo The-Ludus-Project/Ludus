@@ -79,7 +79,7 @@
       ]
     },
     {
-      "pattern": "^ludus_(graphics_terrain_gpu_tests|world_live_graph)$",
+      "pattern": "^ludus_(graphics_terrain_gpu_tests|result_readback_render_tests|world_live_graph)$",
       "capabilities": [
         "portable-raster"
       ]

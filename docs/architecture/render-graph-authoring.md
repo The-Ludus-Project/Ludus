@@ -331,7 +331,9 @@ for the available display controls. The
 validate grants. The [Qt-free RS2 host](../development/render-graph-authoring.md#run-a-scalar-callback-in-a-source-build)
 runs scalar callbacks and exposes lifecycle events in source builds. RV1 adds
 [project declarations and scoped native storage](../development/render-graph-authoring.md#declare-project-render-variables).
-Automatic scheduling, device transfers and the remaining editor interactions below
+RS3 adds [asynchronous reads of completed results](../development/render-graph-authoring.md#read-gpu-results-with-a-render-script)
+with bounded copies and CPU reductions.
+Automatic scheduling, uploads and the remaining editor interactions below
 are proposals from [#3888](https://github.com/The-Ludus-Project/Ludus/issues/3888)
 and [#3916](https://github.com/The-Ludus-Project/Ludus/issues/3916).
 Give a project two independent tools. A **render script** reads declared

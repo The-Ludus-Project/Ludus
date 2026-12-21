@@ -127,6 +127,14 @@ int32 PushArguments(lua_State* state) noexcept
     if (event.Trigger == Phase::ResultsReady)
     {
         PushField(state, "Result", event.Result);
+        lua_createtable(state, static_cast<int32>(event.Results.GetSize()), 0);
+        for (usize i = 0; i < event.Results.GetSize(); ++i)
+        {
+            lua_pushnumber(state, event.Results[i]);
+            lua_rawseti(state, -2, static_cast<int32>(i + 1));
+        }
+        lua_setreadonly(state, -1, 1);
+        lua_setfield(state, -2, "Results");
     }
     lua_setreadonly(state, -1, 1);
     lua_newtable(state);

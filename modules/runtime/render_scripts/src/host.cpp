@@ -247,12 +247,33 @@ struct Generation
             {
                 return Status::Stale;
             }
-            if (math::IsFinite(input.Result) == false)
+            // Deliver at most once: the request is released whatever the callback does.
+            inoutView.Pending = {};
+            if (input.Results.IsValid() == false || input.Results.GetSize() > MAX_RESULTS)
             {
                 return Status::InvalidValue;
             }
-            event.Result = input.Result;
-            inoutView.Pending = {};
+            for (const float64 value : input.Results)
+            {
+                if (math::IsFinite(value) == false)
+                {
+                    return Status::InvalidValue;
+                }
+            }
+            event.Result = input.Results.IsEmpty() == true ? input.Result : input.Results[0];
+            if (math::IsFinite(event.Result) == false)
+            {
+                return Status::InvalidValue;
+            }
+            event.Results = input.Results;
+            if (Owner.Capture == 0 && event.Revision != Revision)
+            {
+                // Compare against the captured inputs only; never write it into live state.
+                event.Trigger = input.Trigger;
+                States discarded = inoutView.Local;
+                const Status status = Deliver(event, discarded, outBatch);
+                return status == Status::Committed ? Status::Previous : status;
+            }
         }
         else if (input.Trigger == Phase::Submitted && IsSameRender(input, event) == true)
         {
@@ -291,6 +312,20 @@ struct Generation
         }
         event.Trigger = input.Trigger;
         return Deliver(event, inoutView.Local, outBatch);
+    }
+
+    Status Cancel(const Event& request) noexcept
+    {
+        for (View& view : Views)
+        {
+            if (view.Prepared.View == request.View && request.Request != 0 && view.Pending.Request == request.Request &&
+                IsSameRender(request, view.Pending) == true)
+            {
+                view.Pending = {};
+                return Status::Committed;
+            }
+        }
+        return Status::Stale;
     }
 
     Status Dispatch(const Event& input, Batch& outBatch) noexcept
@@ -428,6 +463,19 @@ Status Host::Dispatch(const Event& event, Batch& outBatch) noexcept
     mIsBusy = true;
     const Guard guard{mIsBusy};
     return mLive->Dispatch(event, outBatch);
+}
+
+Status Host::Cancel(const Event& request) noexcept
+{
+    if (mIsBusy == true)
+    {
+        return Status::Busy;
+    }
+    if (mLive.Get() == nullptr || request.Owner != mLive->Owner)
+    {
+        return Status::Stale;
+    }
+    return mLive->Cancel(request);
 }
 
 Status Host::Retire(Instance owner, Batch& outBatch) noexcept
