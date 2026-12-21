@@ -7836,7 +7836,8 @@ checkout. These commands work without a GPU, shader compiler or saved Editor
 session. The Editor edits the same file
 ([Bind a graph to Worlds and scenes](#bind-a-graph-to-worlds-and-scenes)) and uses
 the result for [viewport selection](#choose-a-bound-viewport-graph).
-Play and export still use their existing selection paths.
+[Cooking](#cook-bound-graph-choices) packages the same choices. Play still
+uses its existing selection path.
 
 Start in the directory containing `ludus.project.json`. For a project with
 `assets/title.world.json` and a Menu package exposing `Flat`, put this example
@@ -8024,6 +8025,72 @@ with the Editor's test environment and a physical adapter. The interactive
 fixture switches between the engine renderer and a customized project graph,
 changes the camera and viewport size, and retries a failed shader edit.
 See the [coverage ledger](gpu-coverage-ledger.md#ledger) for qualification.
+
+### Cook bound graph choices
+
+`cook-bindings` turns the saved bindings into a portable package. It
+holds one table of the Worlds and direct scenes it includes, each with only
+its admitted graph and configuration choices and its default, and the cooked
+runtime of every choice. The command needs the project's shader tools for
+project graphs. Engine Raster choices cook without them. It never changes
+project files. Run it from the project root:
+
+```bash
+ludus render-graph cook-bindings out/bound-graphs --project .
+ludus render-graph cook-bindings out/title-only --project . --world assets/title.world.json
+ludus render-graph cook-bindings out/title-ink --project . --world assets/title.world.json --graph ink --configuration Outline
+ludus render-graph verify-bindings out/bound-graphs --world assets/gallery.world.json --graph menu
+```
+
+1. **Pick the targets.** Without `--world` or `--scene` the package includes
+   every saved World and every scene with its own row. Name targets, repeating
+   the options, to cook only those. A package carries only the roots its
+   targets can select. Imported libraries, nested graphs and shader sources
+   stay part of each root's build.
+2. **Cook one choice.** `--graph`, `--configuration` or
+   `--presented-generation` cooks one choice for the one named target. That
+   choice must be allowed and becomes the package's default for the target.
+   With `--presented-generation`, the build the viewport shows must match the
+   saved sources. Otherwise save, Build & Preview and cook again.
+3. **Read the result.** The JSON result names the package `identity`,
+   its `scope` (`project`, `targets` or `choice`) and the binding revision.
+   `invalidated` lists each target whose choices, default or runtime
+   bytes differ from the previous package. `graph_cache_hits` and
+   `graph_cache_misses` count reused and rebuilt shader stages.
+4. **Check a request.** `verify-bindings` checks every file of a moved
+   package without the project, caches or tools. With a target, it admits
+   that request as a player does: the default, or a named graph and
+   configuration from that target's own list. A choice allowed only for
+   another target is denied, even when the package carries its bytes.
+
+The output directory keeps one build tree per root, so a repeated cook
+reuses unchanged shader stages. A clean output tree cooks identical table
+bytes. Each published generation is named by its table identity.
+`current.json`, written last, names it and the previous good generation.
+These requests stop before publication and keep both:
+
+| Rejected request | Repair |
+| --- | --- |
+| A missing, misspelled or outside target, or a malformed or unreadable bindings file | Fix the reference or the file. Errors name the field, as for [resolve](#resolve-a-world-or-scene-graph). |
+| A graph or configuration the target may not select | Choose an allowed one or bind the graph to the target. |
+| One choice for several targets, a repeated target, or a presented generation for Engine Raster (`Mixed`) | Name one target, or cook every admitted choice. |
+| A root without `main.lushader.json`, or a profile its manifest or runtime lacks (`Unsupported`) | Build & Preview the root, or add the profile. |
+| Graph sources, bindings or a presented build that changed during the cook (`Stale`) | Save, wait for the viewport, and cook again. |
+| Cancelling, or an output inside a graph package | Cook again into an output outside the project's packages. |
+
+Without `ludus.rendering.json` the package follows legacy discovery. Keys
+are root paths and Engine Raster projects need no shader tools. Each table
+row records its policy source (`legacy`, `shared` or `target`).
+
+**Packaging boundary.** `bindings.json` records format `LudusBoundGraphs`
+version 1, the binding SHA-256, the targets and each graph's root, build
+manifest, generation and source digests. Runtimes are stored once under
+`graphs/` by their SHA-256, each with its resource names. The table
+holds no editor state, absolute path or tool location. Play on Device checks
+its requested root and configuration through the same bindings and records
+the revision in its demo. The Editor submits `MakeGraphBindingCookRequest`
+through `RenderGraphJob`. The player that reads the table is the
+[WB5 work item](https://github.com/The-Ludus-Project/Ludus/issues/3885).
 
 ### Declare and check render script access
 

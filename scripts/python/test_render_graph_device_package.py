@@ -23,6 +23,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ludus_tools import cli, device_package, render_graph, render_graph_build as build  # noqa: E402
+from ludus_tools import render_graph_bindings as bindings  # noqa: E402
 from ludus_tools.errors import ToolingError  # noqa: E402
 
 CAMERA = {'eye': [3, 2, 4], 'target': [0, 0.5, 0], 'up': [0, 1, 0], 'fov': 0.9, 'width': 1640, 'height': 1180}
@@ -171,6 +172,44 @@ class DevicePackageTests(unittest.TestCase):
         with redirect_stdout(output):
             self.assertEqual(cli.main(['--json', 'device', 'verify', str(moved)]), 0)
         self.assertEqual(json.loads(output.getvalue())['device_package']['identity'], result['identity'])
+
+    def test_saved_bindings_admit_or_deny_the_requested_root(self):
+        """WB4: a bound project admits only roots the World may select; legacy projects keep any root."""
+        self.prepare()
+        self.assertEqual(device_package.current_package(self.output)['graph']['binding'],
+                         {'source': 'legacy', 'sha256': None, 'graph': None})
+        prior = self.pointer()
+        render_graph.new_workspace(self.root / 'graphs/Menu', renderer_static=True, profiles=['metal'])
+        policy = {'version': 1, 'graphs': {'device': 'renderer/main.lurender.json',
+                                           'menu': 'graphs/Menu/main.lurender.json'},
+                  'shared': {'allowed': ['menu'], 'default': {'graph': 'menu', 'configuration': 'Default'}},
+                  'targets': []}
+        bindings.save(self.root, json.dumps(policy).encode())
+        error = self.assert_error_code('RenderGraphBinding', self.prepare)
+        self.assertIn("'device' is unavailable for 'room.world.json'", error.message)
+        undeclared = dict(policy, graphs={'menu': policy['graphs']['menu']})
+        bindings.save(self.root, json.dumps(undeclared).encode())
+        self.assert_error_code('RenderGraphBindingCookOutOfScope', self.prepare)
+        self.assertEqual(self.pointer(), prior)
+        policy['targets'] = [{'world': 'room.world.json', 'allowed': ['device'],
+                              'default': {'graph': 'device', 'configuration': 'Default'}}]
+        bindings.save(self.root, json.dumps(policy).encode())
+        saved = (self.root / bindings.FILE_NAME).read_bytes()
+        self.assert_error_code('RenderGraphBinding', lambda: self.prepare(configuration='Missing'))
+        self.prepare()
+        binding = device_package.current_package(self.output)['graph']['binding']
+        self.assertEqual(binding, {'source': 'file', 'sha256': hashlib.sha256(saved).hexdigest(), 'graph': 'device'})
+        prior = self.pointer()
+        widened = dict(policy, shared=dict(policy['shared'], allowed=['menu', 'device']))
+        self.builder.on_build = lambda: bindings.save(self.root, json.dumps(widened).encode())
+        self.assert_error('Stale', self.prepare, contains='graph bindings changed')
+        self.assertEqual(self.pointer(), prior)
+
+    def assert_error_code(self, code, call):
+        with self.assertRaises(ToolingError) as raised:
+            call()
+        self.assertEqual(raised.exception.code, code, raised.exception.message)
+        return raised.exception
 
     def test_project_files_and_launch_settings_are_unchanged(self):
         launch = self.root / 'ludus.start.json'

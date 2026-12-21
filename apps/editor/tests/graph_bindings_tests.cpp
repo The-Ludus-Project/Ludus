@@ -211,16 +211,23 @@ QString GetBindingsPath(const GraphBindingsDocument& document)
     return GetProjectDirectory(document).filePath(GetGraphBindingsFileName());
 }
 
-/// The bindings the tools resolve for one target: {graph, configuration, allowed}.
-QJsonObject Resolve(const QString& projectRoot, const GraphBindingScope& scope)
+/// Run one project tools request to completion through the Editor's job and copy its result.
+RenderGraphJobResult RunJob(const RenderGraphJobRequest& request)
 {
     RenderGraphJob job;
     RenderGraphJobResult result;
     QObject::connect(&job, &RenderGraphJob::Finished, [&result](const RenderGraphJobResult& response) {
         result = response;
     });
-    REQUIRE(job.Start(GetTooling(), MakeGraphBindingRequest(projectRoot, scope.Kind, scope.Path)) == true);
+    REQUIRE(job.Start(GetTooling(), request) == true);
     REQUIRE(QTest::qWaitFor([&job]() { return job.IsActive() == false; }, TOOL_TIMEOUT_MILLISECONDS) == true);
+    return result;
+}
+
+/// The bindings the tools resolve for one target: {graph, configuration, allowed}.
+QJsonObject Resolve(const QString& projectRoot, const GraphBindingScope& scope)
+{
+    const RenderGraphJobResult result = RunJob(MakeGraphBindingRequest(projectRoot, scope.Kind, scope.Path));
     INFO(result.Message.toStdString());
     REQUIRE(result.IsSuccessful == true);
     return result.Payload.value(QStringLiteral("bindings")).toObject();
@@ -812,6 +819,53 @@ TEST_CASE("The graph canvas binds its root to a World and a scene with Propertie
     // One Undo removes the whole binding.
     REQUIRE(document.Undo() == true);
     CHECK(document.GetDraft().IsPresent == false);
+}
+
+TEST_CASE("The Editor cooks bound graph choices through the project tools and keeps the last good package",
+          "[editor][world-graph-bindings]")
+{
+    // WB4 (issue 3884): Engine Raster choices cook without shader tools, so the job runs on every host.
+    QTemporaryDir directory;
+    const QString root = StageProject(directory);
+    const QByteArray document = QByteArrayLiteral(R"json({"version":1,
+"graphs":{"main":"graphs/Main/main.lurender.json","menu":"graphs/Menu/main.lurender.json"},
+"shared":{"allowed":["engine:raster"],"default":{"graph":"engine:raster","configuration":"Default"}},
+"targets":[{"world":"title.world.json","allowed":["menu"],"default":{"graph":"menu","configuration":"Night"}}]})json");
+    const RenderGraphJobResult saved = RunJob(MakeGraphBindingSaveRequest(root, document));
+    INFO(saved.Message.toStdString());
+    REQUIRE(saved.IsSuccessful == true);
+
+    QTemporaryDir output;
+    const QString cooked = QDir(output.path()).filePath(QStringLiteral("bound"));
+    const RenderGraphJobResult result = RunJob(MakeGraphBindingCookRequest(root, cooked, {QString(ARENA_WORLD)}, {}));
+    INFO(result.Message.toStdString());
+    REQUIRE(result.IsSuccessful == true);
+    const QJsonObject report = result.Payload.value(QStringLiteral("bound_graphs")).toObject();
+    CHECK(report.value(QStringLiteral("scope")).toString() == QStringLiteral("targets"));
+    CHECK(report.value(QStringLiteral("graphs")).toArray() == QJsonArray{GetEngineRasterGraphKey()});
+    CHECK(report.value(QStringLiteral("artifacts")).toInt() == 0);
+    CHECK(report.value(QStringLiteral("binding")).toObject().value(QStringLiteral("source")).toString() ==
+          QStringLiteral("file"));
+    const QString pointer = QDir(cooked).filePath(QStringLiteral("current.json"));
+    const QByteArray published = ReadBytes(pointer);
+
+    // Menu is bound only to the title World: the arena may not select it, and the package is unchanged.
+    const RenderGraphJobResult denied = RunJob(MakeGraphBindingCookRequest(root,
+                                                                           cooked,
+                                                                           {QString(ARENA_WORLD)},
+                                                                           {},
+                                                                           QStringLiteral("menu"),
+                                                                           QString(DEFAULT_CONFIGURATION)));
+    CHECK(denied.IsSuccessful == false);
+    CHECK(denied.Code == QStringLiteral("RenderGraphBinding"));
+    CHECK(denied.Message.contains(QStringLiteral("'menu' is unavailable")) == true);
+    const RenderGraphJobResult mixed = RunJob(MakeGraphBindingCookRequest(root,
+                                                                          cooked,
+                                                                          {QString(ARENA_WORLD), QString(TITLE_WORLD)},
+                                                                          {},
+                                                                          GetEngineRasterGraphKey()));
+    CHECK(mixed.Code == QStringLiteral("RenderGraphBindingCookMixed"));
+    CHECK(ReadBytes(pointer) == published);
 }
 
 TEST_CASE("Removing a bound World or graph package is blocked with the binding repair",

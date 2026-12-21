@@ -277,7 +277,7 @@ out/project-tooling-venv/bin/python -m pip install --no-deps ./scripts/python
 """),
     Check('game-project-tooling', 'Verify installed macOS game-project tooling', needs=('sdk-install', 'project-tooling-cli'),
           run=r"""./scripts/install-sdk macos-clang-development
-PATH="$PWD/out/host-tools/venv/bin:$PWD/out/host-tools/bin:$PATH" PYTHONPATH=scripts/python out/host-tools/venv/bin/python -m unittest test_project_setup test_engine_pin test_macos_project_tooling test_creation_engine test_ludus_tools test_ludus_project_ops test_ludus_cli test_render_graph test_render_graph_build test_render_graph_execution test_render_graph_authoring test_render_graph_buffers test_render_graph_device_package -v
+PATH="$PWD/out/host-tools/venv/bin:$PWD/out/host-tools/bin:$PATH" PYTHONPATH=scripts/python out/host-tools/venv/bin/python -m unittest test_project_setup test_engine_pin test_macos_project_tooling test_creation_engine test_ludus_tools test_ludus_project_ops test_ludus_cli test_render_graph test_render_graph_build test_render_graph_execution test_render_graph_authoring test_render_graph_buffers test_render_graph_device_package test_render_graph_binding_cook -v
 out/host-tools/venv/bin/python tests/sdk_consumer/verify_macos_project_tooling.py --sdk "$PWD/out/install/macos-clang-development" --tools "$PWD" --cli "$PWD/out/project-tooling-venv/bin/ludus"
 """),
     Check('rg1-packages', 'Qualify installed RG1 Metal and WGSL packages', needs=('sdk-install', 'project-tooling-cli'),
@@ -298,7 +298,7 @@ out/host-tools/venv/bin/python tests/sdk_consumer/verify_render_graph_execution.
                'LUDUS_RG1_CROSS': '$GITHUB_WORKSPACE/out/shader-tools/spirv-cross/bin/spirv-cross',
                'LUDUS_RG1_HELPER': '$GITHUB_WORKSPACE/out/install/macos-clang-development/lib/cmake/Ludus/shaders',
                'LUDUS_LUSLC': '$GITHUB_WORKSPACE/out/install/macos-clang-development/bin/luslc'},
-          run=r"""PYTHONPATH=scripts/python out/host-tools/venv/bin/python -m unittest test_render_graph_ray test_render_graph_compute test_render_graph_build test_render_graph_query_slots test_shader_target -v
+          run=r"""PYTHONPATH=scripts/python out/host-tools/venv/bin/python -m unittest test_render_graph_ray test_render_graph_compute test_render_graph_build test_render_graph_query_slots test_shader_target test_render_graph_binding_cook -v
 """),
     Check('release-packages', 'Verify signed macOS game release packages', needs=('sdk-install', 'project-tooling-cli'), env={'QT_QPA_PLATFORM': 'cocoa'}, timeout_minutes=30,
           run=r"""./init.sh --cli --preset macos-clang-release --preset-only --locked --no-system-install
