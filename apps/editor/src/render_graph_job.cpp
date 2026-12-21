@@ -104,6 +104,36 @@ RenderGraphJobRequest MakeGraphBindingRequest(const QString& projectRoot,
     return request;
 }
 
+RenderGraphJobRequest MakeGraphBindingCookRequest(const QString& projectRoot,
+                                                  const QString& outputDirectory,
+                                                  const QStringList& worlds,
+                                                  const QStringList& scenes,
+                                                  const QString& graph,
+                                                  const QString& configuration)
+{
+    RenderGraphJobRequest request;
+    request.Action = QStringLiteral("cook-bindings");
+    request.Arguments.append(outputDirectory);
+    request.Arguments.append(QStringLiteral("--project=") + projectRoot);
+    for (const QString& world : worlds)
+    {
+        request.Arguments.append(QStringLiteral("--world=") + world);
+    }
+    for (const QString& scene : scenes)
+    {
+        request.Arguments.append(QStringLiteral("--scene=") + scene);
+    }
+    if (graph.isNull() == false)
+    {
+        request.Arguments.append(QStringLiteral("--graph=") + graph);
+    }
+    if (configuration.isNull() == false)
+    {
+        request.Arguments.append(QStringLiteral("--configuration=") + configuration);
+    }
+    return request;
+}
+
 RenderGraphJobRequest MakeGraphBindingDescriptionRequest(const QString& projectRoot)
 {
     RenderGraphJobRequest request;
