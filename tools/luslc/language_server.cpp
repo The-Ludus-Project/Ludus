@@ -215,13 +215,12 @@ struct Position final
     uint64 Character = 0;
 };
 
-/// The position of byte `offset` in `text`, continuing from `position`, the position of byte `from`.
-[[nodiscard]] Position AdvancePosition(std::string_view text, Position position, usize from, usize offset) noexcept
+/// The position just past `bytes`, which start at `position`.
+[[nodiscard]] Position AdvancePosition(std::string_view bytes, Position position) noexcept
 {
-    usize i = from;
-    while (i < offset && i < text.size())
+    for (const char character : bytes)
     {
-        const uint8 byte = static_cast<uint8>(text[i]);
+        const uint8 byte = static_cast<uint8>(character);
         if (byte == '\n')
         {
             ++position.Line;
@@ -231,7 +230,6 @@ struct Position final
         {
             position.Character += byte >= FOUR_BYTE_LEAD ? SURROGATE_PAIR_UNITS : 1;
         }
-        ++i;
     }
     return position;
 }
@@ -239,7 +237,7 @@ struct Position final
 /// The position of byte `offset` in `text`.
 [[nodiscard]] Position GetPosition(std::string_view text, usize offset) noexcept
 {
-    return AdvancePosition(text, Position{}, 0, offset);
+    return AdvancePosition(text.substr(0, offset), Position{});
 }
 
 /// The byte offset of `position` in `text`, clamped to the line's end.
@@ -829,7 +827,9 @@ private:
     {
         const Position start = GetPosition(text, first);
         // A range is short: continue from its start rather than rescanning the document.
-        const Position end = last >= first ? AdvancePosition(text, start, first, last) : GetPosition(text, last);
+        const Position end = last >= first && first <= text.size()
+                                 ? AdvancePosition(text.substr(first, last - first), start)
+                                 : GetPosition(text, last);
         inoutWriter.Raw("{\"start\":{\"line\":");
         inoutWriter.Integer(start.Line);
         inoutWriter.Raw(",\"character\":");
