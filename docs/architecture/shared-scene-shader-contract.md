@@ -384,6 +384,140 @@ range is not the camera far plane. Surface secondary rays have their own explici
 maximum range. Finite transport cutoffs are reported as such, not exact infinity.
 No hard-coded world epsilon is part of the public API.
 
+### Edge visibility for diffraction (proposed)
+
+Choose the receiver from the geometry that owns the ray origin.
+
+| Origin | Argument to `TestVisibility` | Treatment |
+| --- | --- | --- |
+| Reconstructed sensor or other triangle surface | `receiver = hit` | Existing `SurfaceHit` overload uses `SpawnSurfaceRay` |
+| Free point, volume sample, deliberately offset point or caller-managed edge | `originWorld = pointWorld` | Existing explicit start in world metres, no inferred offset or exclusions |
+| Interior diffraction point on a known mesh edge | `receiver = edgeHit` | Proposed checked incident-face handling below |
+
+Passing `hit.PositionWorld` alone discards the surface information needed
+to avoid self-intersection. The [proposed LUSL warning and quick fix](shading-language.md#visibility-origin-warning-proposed)
+address that mistake. A diffraction point has no unique surface normal.
+Keep its optical position and the identities of its incident faces together.
+
+#### Construct a checked edge
+
+Proposed logical operations for the triangle scene interface, owned by
+Renderer. `queries` is the invocation's existing `inout RayQueryContext`.
+
+```text
+MakeEdgeHit(scene, triangleIndex, beginCorner, endCorner, pointWorld, out EdgeHit outEdgeHit) -> WaveQuery
+TestVisibility(scene, inout queries, EdgeHit receiver, IncidentLightSample light) -> SceneQuery
+TestVisibility(scene, inout queries, EdgeHit receiver, LightSample light) -> SceneQuery
+TestVisibilityToEdge(scene, inout queries, SurfaceHit receiver, EdgeHit edge) -> SceneQuery
+```
+
+1. Start with a packed `GetTriangle` index and two distinct local corner
+   indices in [0, 2]. Use the endpoints and opposite corners with
+   `TryMakeUtdEdge` and take the unshifted `PointWorld` from a diffracting
+   `EvaluateUtdEdgeField` result. Retain the seed triangle and corner pair.
+   `UtdEdge` and `UtdEdgeField` alone carry no primitive identity.
+   Silhouette and exterior-sector admission stay with the UTD solver.
+2. Resolve the complete adjacency in the same scene generation. Share the
+   UTD corner matching and bounded geometry hierarchy walk, including
+   faces outside the current interaction region. Match both world corners
+   bitwise in either order within one instance. Check instance identity
+   from packed scene data inside Renderer. Never weld nearby positions,
+   merge coincident instances or accept a caller's arbitrary skip list.
+   Classify one opaque incident face as a knife edge and two as a wedge.
+   Reject duplicate or flat faces, ambiguous topology, masked incident
+   faces and three or more owners. Other instances remain occluders.
+   Analytic boundaries, mixed providers and edge-to-edge chains are
+   outside this first overload.
+3. Check finite coordinates, nondegenerate geometry and the projected
+   along-edge interval and perpendicular residual using bounds from the
+   triangle positions and reconstruction arithmetic. Require agreement
+   with the line and a strictly interior interval clear of **both** ends.
+   Reject off-edge input. An interval touching a vertex requires corner
+   diffraction, outside this profile. Never clamp to an endpoint.
+4. On `WaveQuery::Ready`, publish an invocation-local `EdgeHit` with
+   `PositionWorld` (the original point), componentwise position error
+   in metres, generation, instance, seed corners and one or two packed
+   triangle indices in deterministic order. Fill the unused slot with
+   `SCENE_INVALID_INDEX`. Clear the output on `Invalid` (bad data),
+   `Unsupported` (outside this profile) or `Capacity` (incomplete search).
+   Construction spends no ray query. Bound and measure hierarchy visits
+   and stack use separately. At use, validate generation and membership
+   against the scene, including completeness if fields can be edited.
+
+#### Test the three connections
+
+Let S be the sampled source, Q the edge point and R the sensor hit. For
+finite sources keep the **same S** throughout a connection. A sample's
+direction, sidedness and distance must be evaluated for its actual start.
+
+| Path | Query and numerical endpoints |
+| --- | --- |
+| Direct S–R | Use `TestVisibility` from R with the surface overload and a sample at R. Apply no edge exclusions. |
+| Incident S–Q | Trace from Q toward S with the new overload. For a point source aim at its position. For a mesh sample offset the sampled triangle toward Q. For an infinite sample use its direction and scene exit range. Adapt legacy samples through the same endpoint code. |
+| Diffracted Q–R | Use `TestVisibilityToEdge` from R toward Q. Spawn at R with `SpawnSurfaceRay` toward the geometric Q, then aim at Q. Q is the terminal edge. No artificial emitter or light PDF is required. |
+
+For finite segments recompute direction and length from the numerical
+endpoints, excluding the terminal point as in `MakeSceneShadowRay`.
+Keep Q on the edge. Handle residual self-hits at either end by identity.
+For each incident face bound the signed distance of Q from its plane
+and the directional dot product with its geometric normal, including
+roundoff. For a transverse ray, dividing the distance bound by the lower
+bound on the absolute dot product bounds the possible contact distance
+from Q. Require that bound to be smaller than the distance to either
+edge vertex and the contact interval to be disjoint from the opposite
+endpoint's error interval. A straight ray can then meet that
+planar face only there. Only in that case may the existing two-slot
+triangle filter skip the face throughout traversal. Reuse the filtered
+trace behind `TestVisibilityExcludingTriangles` without changing its
+explicit whole-ray semantics.
+
+Fail explicitly for unresolved grazing, coplanar travel, collapsed or
+overlapping endpoints and unsupported geometry. Never increase a global
+minimum distance, move Q along an averaged normal or drop a whole mesh.
+Every unrelated candidate remains eligible, even at a tie or inside
+the contact interval. Apply ordinary mask coverage. If precision cannot
+separate a real blocker from a numerical endpoint, refine or fail.
+
+Each traced leg consumes one visibility query, including a miss, and no
+surface query. Preserve existing validation, budget checks and first
+latched failure. `Miss` means clear, `Surface` means blocked and
+`Failure` invalidates the sample. Report unsupported cases at construction
+or latch a specific query failure with a repair at use. A blocked direct
+path removes only the ballistic term. Add a diffracted field only for an
+admitted edge with **both** legs clear. A blocked leg removes only that
+edge. An ordinary non-diffracting candidate contributes zero. Never use
+failure as a shadow or a substitute for visibility.
+
+Use geometric S, Q and R for the [UTD field](../development/render-graph-authoring.md#utd-edge-diffraction-connections),
+including spreading and the stable equivalent of
+`|S-Q| + |Q-R| - |S-R|` for relative phase. Keep the plane-wave limit
+for distant illumination. Numerical ray lengths and the shadow range
+never enter phase, sampling probabilities or attenuation.
+
+#### Acceptance boundary
+
+- Exercise knife edges and wedges in both orientations, reversed corners,
+  both vertex limits, resolvable grazing and indeterminate cases. Cover
+  stale and forged identities, nonmanifold input, capacity and budget
+  failures. Place an independent blocker on each leg in turn, including
+  a nearby parallel sheet, equal-distance candidate, mask and second
+  instance. Repeat across scales, translations and filtered traversals.
+- Use `tests/scenes/diffraction/single-slit.luscene.json` with the point
+  source, 5 cm opening and 5 mm wavelength. Load the wall through
+  `LoadVisibilitySurface`. Compare the raw call, its applied fix and a
+  handwritten surface call at fixed points inside and outside the direct
+  strip. Require the corrected visibility mask to match the geometric
+  oracle away from boundaries, even on devices where the raw call happens
+  to work. Check that a blocked direct path can retain diffracted power.
+  Compare GPU leg classifications, complex fields and raw linear power
+  against a matched CPU oracle with declared tolerances.
+  Vary numerical offsets with geometry fixed to detect phase drift.
+- Preserve existing overloads, explicit exclusions and copied graph
+  sources. Reflect the Slang owner via `scene_shader.luslh.in`, regenerate
+  `scene_shader.luslh`, and verify Shader API, signature help, source
+  staging and a clean installed SDK consumer. Record evidence and gaps
+  [per backend and capability](../development/gpu-coverage-ledger.md).
+
 ## Proposal probabilities and estimator rules
 
 V1 ships a deterministic UniformSources distribution: choose among admitted

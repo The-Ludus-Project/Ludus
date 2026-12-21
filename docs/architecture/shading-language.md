@@ -832,9 +832,109 @@ Signed `+`, `-` and `*` wrap on every target, as unsigned arithmetic does:
     compiler's;
   - a language-server mode of the same library in L4.
 
+### Visibility origin warning (proposed)
+
+After `LoadVisibilitySurface` returns `SceneQuery::Surface`, these calls
+select different overloads. In the single-slit experiment the first ray
+could hit the sensor itself. The second uses the triangle's error bound
+through `SpawnSurfaceRay` and removed the shadow acne.
+
+```c
+TestVisibility(scene = scene, queries = inout inoutQueries,
+               originWorld = hit.PositionWorld, light = incidentLightSample);
+TestVisibility(scene = scene, queries = inout inoutQueries,
+               receiver = hit, light = incidentLightSample);
+```
+
+Propose `LUSL0561` (`surface-visibility-origin`), a semantic **warning**.
+Underline `hit.PositionWorld` and explain “Starting visibility at the raw
+surface position can hit the same triangle. Pass the surface hit as
+`receiver` to offset the ray, or keep an explicit origin if intended.”
+The checker can prove the argument's origin. It cannot predict a runtime
+intersection or certify the validity of a hit. Keep the call legal in
+every style mode, including strict. Preserve success, generated code,
+reflection and render publication when there are only warnings.
+
+#### When to warn
+
+1. Identify the engine declarations once per snapshot. Associate the
+   staged or installed scene header with its SDK declaration identities
+   at include resolution, for example by matching its generated content
+   digest in the engine include set. Pass that information through the
+   source snapshot to `ShaderLanguage` without linking the renderer.
+   A path-less `extern slang` block, basename or spelling alone is
+   insufficient. If the SDK identity is unknown, stay silent.
+2. After successful overload resolution, use the binding from written
+   argument to formal parameter. Require the engine `TestVisibility`
+   overload with `float32x3 originWorld` and either `IncidentLightSample`
+   or legacy `LightSample`. This covers positional, mixed and reordered
+   named calls. Skip incomplete, ambiguous and erroneous calls.
+3. Require a direct read of the canonical `SurfaceHit.PositionWorld`
+   field from an intact hit. Strip parentheses and resolve type aliases.
+   Track the declaration and its current value within the function.
+   Seed from engine hit producers (`LoadVisibilitySurface`, `TraceClosest`,
+   `LoadPrimaryHitSurface`, `GetSurfaceHit`) and engine callback parameters
+   guaranteed to carry a surface hit. An arbitrary helper parameter's
+   type alone supplies no such guarantee. Propagate whole-hit copies.
+   Kill the fact on partial writes, unknown assignments or writable
+   escapes, including `out` and `inout` calls other than recognized
+   producers. Keep it at joins only if all incoming paths agree. Treat
+   loop-carried uncertainty as unknown. A constructed or edited hit may
+   already contain an offset.
+
+Stop at the member read in this first version. A vector local, even one
+copied from a hit, an arithmetic offset, cast, swizzle, helper result,
+volume sample, edge point or unrelated `PositionWorld` stays silent.
+Leave `SampleLight`, `TestVisibilityExcludingTriangles`, user overloads
+and the typed receiver calls alone. Never infer the rule from vector
+type, variable name or textual matching.
+
+#### Edits and feedback
+
+Offer **Use surface hit as visibility receiver** only for a stable local
+or parameter read whose replacement uniquely binds the engine surface
+overload with the same light type and unchanged other bindings. For
+`TestVisibility(scene, inout queries, hit.PositionWorld, light)`, delete
+only the member suffix. For a named argument also replace just the label
+`originWorld` with `receiver`. Use one bounded `DiagnosticFix` with
+nonoverlapping byte edits. Preserve parentheses, whitespace outside the
+edits, comments, order and writable marks. Withhold the fix if it would
+remove a comment, change evaluation, span expansions
+or files, touch generated or read-only text, or exceed edit limits.
+Keep a proven warning even where no safe edit exists.
+
+Use the same diagnostic through `luslc check`, lowering, shader worker,
+language server and Editor. Test identical code, severity and authored
+location after source mapping, including headers. Coalesce repeated
+reports for one range and configuration. Convert bytes to UTF-16 for
+the [language server](../modules/tooling/shader-language.md#language-server).
+Return a preferred versioned `quickfix` only for the current synchronized
+document. Withhold it for clients unable to check the document version.
+Reject stale text, include snapshots and configuration changes.
+Show the change before applying it in the Editor with explicit confirmation
+and Cancel by default. One undo restores both tokens. Recheck the draft
+after apply, undo and redo, clearing or restoring the warning in the
+editor and Error List without a save.
+
+Add `textDocument/signatureHelp` to `luslc lsp` and reuse the Editor's
+signature display. Derive candidates from the loaded declarations. Map
+the active argument by name or position, including nested calls. Show
+viable alternatives during incomplete input and highlight the resolved
+one when known. Explain surface offset, exact point origins and, when
+available, [checked edge receivers](shared-scene-shader-contract.md#edge-visibility-for-diffraction-proposed).
+Keep deliberate point calls easy to discover.
+
+Reuse existing binding and flow facts. Bound work by visited syntax and
+live locals, with no per-call file reads, full rechecks or downstream
+shader builds. Compare cold checks and repeated edit latency on the same
+large graph before and after, recording median, p95, memory and diagnostic
+truncation. Exercise many calls at the diagnostic limit and verify real
+errors remain visible.
+
 ### Style rules
 
-The checker separates style rules from language rules:
+The checker separates style rules from language errors. The proposed
+visibility advisory is independent of both categories.
 
 - **Style rules:**
   - **Naming**, from the engine's Slang naming rules:
@@ -844,7 +944,7 @@ The checker separates style rules from language rules:
     - UPPER_CASE constants;
     - boolean names that read as questions (`isVisible`, `hasHit`).
   - **[Bare `bool` operands](#conversions-and-literals).**
-- **Language rules** are everything else:
+- **Language errors** include violations of these rules:
   - no unary `!`;
   - no implicit conversions;
   - call-site `out`/`inout` marks and the aliasing check;
