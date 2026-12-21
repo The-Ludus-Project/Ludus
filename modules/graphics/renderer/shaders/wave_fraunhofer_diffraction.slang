@@ -115,8 +115,9 @@ float2 MeasureFraunhoferArc(float2 first, float2 last)
 {
     float2 forward = DivideWaveField(float2(1 - last.y, last.x), float2(1 - first.y, first.x));
     float2 backward = DivideWaveField(float2(1 + last.y, -last.x), float2(1 + first.y, -first.x));
-    return float2(log(length(forward)) - log(length(backward)),
-                  atan2(forward.y, forward.x) - atan2(backward.y, backward.x));
+    return float2(log(ComputeComplexMagnitude32(ToWaveComplex(forward))) -
+                      log(ComputeComplexMagnitude32(ToWaveComplex(backward))),
+                  ComputeComplexPhase32(ToWaveComplex(forward)) - ComputeComplexPhase32(ToWaveComplex(backward)));
 }
 /// (1/2pi) times the boundary integral over [beginWorld, endWorld]; mirrors EvaluateSegment in the CPU oracle.
 float2 EvaluateFraunhoferSegment(WaveEdgeConnection connection,

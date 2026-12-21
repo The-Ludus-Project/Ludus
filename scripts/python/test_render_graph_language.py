@@ -7,6 +7,7 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -290,6 +291,22 @@ class RenderGraphLanguageTests(unittest.TestCase):
                                         techniques=techniques).decode()
         self.assertIn('DeferredLightingOutput ResolveDeferredLighting(in DeferredVarying value);', header)
         self.assertIn('Varying VertexMain(in Input value);', header)
+
+    def test_payload_strips_only_captured_sdk_includes(self):
+        source = 'main_shaders/payload.lusl'
+        self.write(source, '#include "math.luslh"\nstruct ScenePayload { float32x3 Radiance; };\n')
+        (self.helper / 'math.luslh').write_text('extern slang "math.slang" {}\nextern slang "complex.slang" {}\n')
+        (self.helper / 'complex.slang').write_text('struct Complex32 { float Real; float Imaginary; };\n')
+        fields = b'#line 2 "main_shaders/payload.lusl"\nstruct ScenePayload { float3 Radiance; };\n'
+        includes = b'#include "../_ludus_ray/math.slang"\n#include "../_ludus_ray/complex.slang"\n'
+        for extra in (b'', b'#include "math.slang"\n', b'#include "../_ludus_ray/unknown.slang"\n'):
+            with self.subTest(extra=extra):
+                snapshot = build.Snapshot(self.root)
+                interface = {'payload': source}
+                techniques = {'RendererTriangles.RayTracing': {'scene_interface': interface}}
+                with patch.object(language, '_lower', return_value=(includes + extra + fields, [])):
+                    language.lower_payload(snapshot, techniques, self.helper, build, luslc=self.luslc)
+                self.assertEqual(snapshot.files[interface['payload']], extra + fields)
 
     def test_settings_and_payload_headers_emit_extern_declarations(self):
         self.assertIsNone(language.settings_header([]))

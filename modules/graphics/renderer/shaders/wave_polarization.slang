@@ -96,25 +96,14 @@ float4 ApplyWaveQuarterWaveRetarderToCovector(float4 covector)
 /// imaginary part, has the positive imaginary root. Recovers the smaller component from 2 real imaginary = value.y.
 float2 ComputeWavePrincipalSquareRoot(float2 value)
 {
-    float magnitude = length(value);
-    if (magnitude == 0)
-        return float2(0, 0);
-    if (value.x >= 0)
-    {
-        float real = sqrt((magnitude + value.x) * 0.5);
-        return float2(real, value.y / (2 * real));
-    }
-    float imaginary = sqrt((magnitude - value.x) * 0.5);
-    imaginary = value.y < 0 ? -imaginary : imaginary;
-    return float2(value.y / (2 * imaginary), imaginary);
+    return PackWaveField(ComputeComplexSquareRoot32(ToWaveComplex(value)));
 }
 /// numerator / denominator, or zero for a zero denominator: a zero relative index has no transmitted wave.
 float2 DivideWavePolarizationField(float2 numerator, float2 denominator)
 {
-    float squaredMagnitude = dot(denominator, denominator);
-    if (squaredMagnitude <= 0)
+    if (all(denominator == 0))
         return float2(0, 0);
-    return MultiplyWaveField(numerator, float2(denominator.x, -denominator.y)) / squaredMagnitude;
+    return DivideWaveField(numerator, denominator);
 }
 /// cos_t of an interface with relative index eta at the clamped incident cosine: the principal square root of
 /// 1 - sin_i^2 / eta^2, whose real part is nonnegative.
@@ -167,7 +156,8 @@ float4 ApplyWaveFresnelMueller(float4 coefficients, float4 stokes)
     float parallelSquared = dot(coefficients.zw, coefficients.zw);
     float m00 = 0.5 * (parallelSquared + perpendicularSquared);
     float m01 = 0.5 * (parallelSquared - perpendicularSquared);
-    float2 cross = MultiplyWaveField(coefficients.xy, float2(coefficients.z, -coefficients.w));
+    float2 cross =
+        MultiplyWaveField(coefficients.xy, PackWaveField(ConjugateComplex32(ToWaveComplex(coefficients.zw))));
     return float4(m00 * stokes.x + m01 * stokes.y,
                   m01 * stokes.x + m00 * stokes.y,
                   cross.x * stokes.z + cross.y * stokes.w,
@@ -186,7 +176,8 @@ float4 MakeWaveReflectionMueller(float4 coefficients)
 {
     float perpendicularSquared = dot(coefficients.xy, coefficients.xy);
     float parallelSquared = dot(coefficients.zw, coefficients.zw);
-    float2 cross = MultiplyWaveField(coefficients.xy, float2(coefficients.z, -coefficients.w));
+    float2 cross =
+        MultiplyWaveField(coefficients.xy, PackWaveField(ConjugateComplex32(ToWaveComplex(coefficients.zw))));
     return NormalizeWaveMueller(0.5 * (parallelSquared + perpendicularSquared),
                                 0.5 * (parallelSquared - perpendicularSquared),
                                 cross.x,
@@ -229,7 +220,8 @@ float4 MakeWaveDielectricMueller(float cosine, float eta, bool isThin, bool isVi
     {
         float perpendicularReflectance = dot(coefficients.xy, coefficients.xy);
         float parallelReflectance = dot(coefficients.zw, coefficients.zw);
-        float2 cross = MultiplyWaveField(coefficients.xy, float2(coefficients.z, -coefficients.w));
+        float2 cross =
+            MultiplyWaveField(coefficients.xy, PackWaveField(ConjugateComplex32(ToWaveComplex(coefficients.zw))));
         float crossTransmittance = WAVE_POLARIZATION_TRANSMITTANCE_SCALE * clampedCosine * reducedCrossTransmittance;
         float perpendicular = 2 * perpendicularReflectance / (1 + perpendicularReflectance);
         float parallel = 2 * parallelReflectance / (1 + parallelReflectance);
@@ -336,7 +328,7 @@ void ScatterWavePolarization(inout WavePolarization inoutState,
 /// The complex conjugate of a field.
 float2 ConjugateWavePolarizationField(float2 value)
 {
-    return float2(value.x, -value.y);
+    return PackWaveField(ConjugateComplex32(ToWaveComplex(value)));
 }
 /// A coherent Jones matrix [[Isotropic + Linear, Diagonal + Rotation], [Diagonal - Rotation, Isotropic - Linear]] of
 /// exp(-i k r) fields in a transverse frame (WaveJonesMatrix in wave_polarization.h).

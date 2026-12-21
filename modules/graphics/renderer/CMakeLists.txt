@@ -596,7 +596,7 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
     # Lavapipe was still compiling or executing the first wave parity dispatch at the 120 s deadline.
     set_source_files_properties(tests/reference_compute_tests.cpp tests/render_graph_clear_glass_tests.cpp
         tests/wave_tracing_parity_tests.cpp
-        tests/metropolis_parity_tests.cpp tests/orthonormal_basis_gpu_tests.cpp tests/anisotropic_ggx_gpu_tests.cpp
+        tests/gpu_random_tests.cpp tests/metropolis_parity_tests.cpp tests/orthonormal_basis_gpu_tests.cpp tests/anisotropic_ggx_gpu_tests.cpp
         tests/restir_selection_tests.cpp tests/wave_polarization_sweep_gpu_tests.cpp
         tests/hybrid_shadow_tests.cpp tests/hybrid_area_shadow_tests.cpp tests/hybrid_reflection_tests.cpp tests/hybrid_indirect_diffuse_tests.cpp
         PROPERTIES COMPILE_DEFINITIONS
@@ -628,6 +628,7 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
         SOURCE "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/random_parity.slang" COMPUTE ComputeMain
         INCLUDES "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
         DEPENDS "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/multiple_importance.slang"
+                "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/complex.slang"
                 "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/ray_triangle.slang")
     if(APPLE AND LUDUS_SPIRV_CROSS)
         add_subdirectory(tests/lusl_textures)

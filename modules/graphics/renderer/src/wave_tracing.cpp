@@ -1,3 +1,4 @@
+#include "internal/wave_field.h"
 #include <ludus/graphics/renderer/wave_tracing.hpp>
 
 #include <ludus/foundation/math/scalar.hpp>
@@ -106,7 +107,7 @@ bool TryEvaluateWaveAperture(const WaveAperture& aperture,
         }
     }
     if (math::IsFinite(field.Real) == false || math::IsFinite(field.Imaginary) == false ||
-        math::IsFinite(field.Real * field.Real + field.Imaginary * field.Imaginary) == false)
+        math::IsFinite(internal::GetFieldPower(field)) == false)
     {
         return false;
     }

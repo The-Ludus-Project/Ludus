@@ -6185,6 +6185,7 @@ requiring hardware ray queries.
 Templates are starting points that users copy and edit, so a function that more
 than one graph needs belongs to the engine, not to a template. The scene interface
 already includes `scene_shader.slang`, FoundationMath's
+[complex arithmetic](../modules/foundation/math.md#complex-numbers),
 [MIS weights](../modules/foundation/math.md#multiple-importance-sampling-weights),
 [prepared categorical sampling](../modules/foundation/math.md#prepared-categorical-choices),
 [stochastic pairwise MIS](../modules/foundation/math.md#stochastic-pairwise-mis),
@@ -12929,11 +12930,36 @@ The Graph sources tree supports the same copy/paste operations for node rows in
 one configuration. Right-clicking a selected row keeps the selected group; a
 right-click on an unselected row selects that row. Mixed file/configuration
 selections stay visible but do not form a copyable node group. Paste can target a
-different configuration or graph file. Shader programs and Subgraph assets remain
-shared references: copying does not duplicate their sources. Across packages,
-referenced graph files, shader sources and the root shader manifest must match
-in the destination. Missing or mismatched dependencies reject the paste with a
-message, preserving the destination draft and history.
+different configuration or graph file. Within one package, shader programs and
+Subgraph assets remain shared references: copying does not duplicate their
+sources.
+
+Pasting into another package imports the shaders the pasted pipeline nodes use,
+in the same undo step as the nodes:
+
+- the shader manifest programs that their shader slots and program options name;
+- those programs' sources and the files they `#include`, and the `shader_struct`
+  source of a pasted Buffer;
+- the schemas that the programs' `input` and `output` name, and the Graph
+  settings that the imported sources or programs mention.
+
+The destination keeps everything it already has. An identical program, file,
+schema or setting is shared (a shared setting keeps its destination value). One
+with the same name but different contents is not replaced: the imported copy
+takes the first free numbered name, such as `Compute2`, `shaders/compute_2.slang`,
+`Hits2` or `COUNT_2`, and the pasted nodes, include directives and identifiers in
+the imported sources use that name. The status bar lists what was imported and
+renamed. When the destination's `budgets.programs` is too small, or its Graph
+settings would exceed the editor limit, a confirmation dialog offers
+**Increase and paste** or **Remove and paste**; Cancel keeps the draft unchanged.
+
+Paste does not change package-wide ray technique fields, such as the scene
+interface's query budgets or payload. If a pasted pass needs more than the
+destination allows, **Build Graph** reports it; raise it in
+**Properties → Scene query budgets** on a ray pipeline. Subgraph assets and legacy Raster nodes are not imported. Their
+graph files, shader sources and root shader manifest must match in the
+destination; otherwise the paste is rejected with a message naming the
+mismatched file, preserving the destination draft and history.
 
 ### Add an optional post-process subgraph
 

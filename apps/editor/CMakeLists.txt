@@ -416,6 +416,7 @@ function(ludus_editor_add_shader_api target)
         FILES "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/stochastic_pairwise_mis.slang"
               "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/multiple_importance.slang"
               "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/prepared_categorical.slang"
+              "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/complex.slang"
               "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/orthonormal_basis.slang"
               "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/ray_triangle.slang")
 endfunction()
@@ -741,6 +742,7 @@ ludus_editor_add_objects(ludus_editor_render_graph_model
     src/internal/render_graph_shader_creation.h src/render_graph_shader_cleanup.cpp src/render_graph_shader_creation.cpp
     src/internal/render_graph_shader_includes.h src/render_graph_shader_includes.cpp
     src/internal/render_graph_shader_move.h src/render_graph_shader_move.cpp
+    src/internal/render_graph_shader_transfer.h src/render_graph_shader_transfer.cpp
     src/internal/render_graph_shader_usages.h src/render_graph_shader_usages.cpp
     src/render_graph_scene_authoring.cpp src/internal/render_graph_scene_bundle.h src/render_graph_scene_bundle.cpp
     src/render_graph_techniques.cpp

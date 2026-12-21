@@ -262,10 +262,10 @@ OpticalMaterial MakeOpticalMaterial(in MaterialSample material)
     return result;
 }
 
-Complex GetConductorEta(in OpticalMaterial material, in float32 wavelengthNanometers)
+Complex32 GetConductorEta(in OpticalMaterial material, in float32 wavelengthNanometers)
 {
-    return MakeComplex(SelectBandChannel(material.ConductorEtaRgb, wavelengthNanometers),
-                       SelectBandChannel(material.ConductorExtinctionRgb, wavelengthNanometers));
+    return MakeComplex32(SelectBandChannel(material.ConductorEtaRgb, wavelengthNanometers),
+                         SelectBandChannel(material.ConductorExtinctionRgb, wavelengthNanometers));
 }
 
 /// Mean of the conductor's unpolarized reflectance over its three channels.
@@ -274,7 +274,7 @@ float32 ComputeMeanConductorReflectance(in OpticalMaterial material, in float32 
     float32 sum = 0;
     for (uint32 channel = 0; channel < RGB_CHANNEL_COUNT; ++channel)
     {
-        Complex eta = MakeComplex(material.ConductorEtaRgb[channel], material.ConductorExtinctionRgb[channel]);
+        Complex32 eta = MakeComplex32(material.ConductorEtaRgb[channel], material.ConductorExtinctionRgb[channel]);
         sum += ComputeUnpolarizedReflectance(cosine, eta);
     }
     return sum / float32(RGB_CHANNEL_COUNT);
@@ -284,7 +284,7 @@ float32 ComputeDielectricReflectance(in OpticalMaterial material, in float32 cos
 {
     if (material.HasDielectricInterface == false)
         return 0;
-    return ComputeUnpolarizedReflectance(cosine, MakeComplex(material.DielectricEta, 0));
+    return ComputeUnpolarizedReflectance(cosine, MakeComplex32(material.DielectricEta, 0));
 }
 
 Grating MakeGrating()
@@ -590,7 +590,7 @@ Interaction MakeInteraction(in ShadingVertex vertex,
     bool isConductorLobe = vertex.Lobe == OpticalLobe::ConductorDirect ||
         vertex.Lobe == OpticalLobe::ConductorScattered || vertex.Lobe == OpticalLobe::Grating;
     result.Eta = isConductorLobe == true ? GetConductorEta(material, wavelengthNanometers)
-        : MakeComplex(material.DielectricEta, 0);
+        : MakeComplex32(material.DielectricEta, 0);
     float32 share = isConductorLobe == true ? material.ConductorWeight : 1 - material.ConductorWeight;
     if (vertex.Lobe == OpticalLobe::ConductorDirect || vertex.Lobe == OpticalLobe::DielectricDirect)
     {
