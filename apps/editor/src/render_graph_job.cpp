@@ -104,12 +104,16 @@ RenderGraphJobRequest MakeGraphBindingRequest(const QString& projectRoot,
     return request;
 }
 
+// Each parameter maps to its own CLI flag, as in the cook-bindings command line, so a swap changes the request
+// text that the tools validate and reject.
+// NOLINTBEGIN(bugprone-easily-swappable-parameters): mirrors the CLI's positional output and repeated target flags.
 RenderGraphJobRequest MakeGraphBindingCookRequest(const QString& projectRoot,
                                                   const QString& outputDirectory,
                                                   const QStringList& worlds,
                                                   const QStringList& scenes,
                                                   const QString& graph,
                                                   const QString& configuration)
+// NOLINTEND(bugprone-easily-swappable-parameters)
 {
     RenderGraphJobRequest request;
     request.Action = QStringLiteral("cook-bindings");
