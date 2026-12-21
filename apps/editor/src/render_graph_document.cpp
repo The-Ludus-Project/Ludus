@@ -7,6 +7,7 @@
 #include "internal/render_graph_scene_bundle.h"
 #include "internal/render_graph_shader_creation.h"
 #include "internal/render_graph_shader_edits.h"
+#include "internal/render_graph_shader_move.h"
 #include "internal/render_graph_upscale_node.h"
 #include "internal/render_graph_wire_routes.h"
 
@@ -1132,11 +1133,12 @@ RenderGraphDocumentStatus RenderGraphDocument::ReplaceNode(const QString& file,
                                                            const QString& configuration,
                                                            const QJsonObject& node,
                                                            QString* outErrorOrNull,
-                                                           RenderGraphShaderLanguage newShaderLanguage)
+                                                           RenderGraphShaderLanguage newShaderLanguage,
+                                                           const QString& newShaderFolder)
 {
     if (IsPipelineNode(node.value(QStringLiteral("kind")).toString()) == true)
     {
-        return ApplyPipeline(file, configuration, node, outErrorOrNull, newShaderLanguage);
+        return ApplyPipeline(file, configuration, node, outErrorOrNull, newShaderLanguage, newShaderFolder);
     }
     if (node.value(QStringLiteral("kind")) == QStringLiteral("Subgraph"))
     {
@@ -1205,7 +1207,8 @@ RenderGraphDocumentStatus RenderGraphDocument::ApplyPipeline(const QString& file
                                                              const QString& configuration,
                                                              const QJsonObject& node,
                                                              QString* outErrorOrNull,
-                                                             RenderGraphShaderLanguage newShaderLanguage)
+                                                             RenderGraphShaderLanguage newShaderLanguage,
+                                                             const QString& newShaderFolder)
 {
     if (outErrorOrNull != nullptr)
     {
@@ -1256,7 +1259,8 @@ RenderGraphDocumentStatus RenderGraphDocument::ApplyPipeline(const QString& file
                                                                     manifest,
                                                                     mPackageRoot,
                                                                     newShaderLanguage,
-                                                                    outErrorOrNull);
+                                                                    outErrorOrNull,
+                                                                    newShaderFolder);
     if (status != RenderGraphDocumentStatus::Ok)
     {
         return status;
@@ -2167,6 +2171,55 @@ RenderGraphDocumentStatus RenderGraphDocument::CreateSharedShaderSource(const QS
                : status == RenderGraphDocumentStatus::Capacity
                    ? DescribePackageCapacity()
                    : QStringLiteral("Could not add the file to the draft. Reopen the graph and try again.");
+    return status;
+}
+
+RenderGraphDocumentStatus
+RenderGraphDocument::MoveShaderSource(const QString& source, const QString& destination, QString& outError)
+{
+    outError.clear();
+    if (IsLoaded() == false || mDraft.Files.contains(source) == false)
+    {
+        outError = QStringLiteral("'%1' is no longer in the package. Reopen the graph and try again.").arg(source);
+        return RenderGraphDocumentStatus::NotFound;
+    }
+    if (destination == source)
+    {
+        return RenderGraphDocumentStatus::Ok;
+    }
+    const RenderGraphDocumentStatus pathStatus = CheckRenderGraphShaderPath(mDraft.Files,
+                                                                            GetFiles(RenderGraphSource::Saved),
+                                                                            mPackageRoot,
+                                                                            destination,
+                                                                            source,
+                                                                            outError);
+    if (pathStatus != RenderGraphDocumentStatus::Ok)
+    {
+        return pathStatus;
+    }
+    RenderGraphSnapshot candidate = mDraft;
+    const RenderGraphDocumentStatus moveStatus = MoveRenderGraphShaderSource(candidate, source, destination, outError);
+    if (moveStatus != RenderGraphDocumentStatus::Ok)
+    {
+        return moveStatus;
+    }
+    const bool isRename = QFileInfo(source).path() == QFileInfo(destination).path();
+    const RenderGraphDocumentStatus status = commit(candidate,
+                                                    isRename == true ? "Rename Shader File" : "Move Shader File",
+                                                    false,
+                                                    {source, {}},
+                                                    {destination, {}},
+                                                    {},
+                                                    {},
+                                                    CommitKind::Authoring);
+    if (status == RenderGraphDocumentStatus::Capacity)
+    {
+        outError = DescribePackageCapacity();
+    }
+    else if (status != RenderGraphDocumentStatus::Ok)
+    {
+        outError = QStringLiteral("Could not apply the move to the draft. Reopen the graph and try again.");
+    }
     return status;
 }
 

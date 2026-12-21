@@ -240,6 +240,14 @@ public:
                                                                      QString& outError,
                                                                      const QByteArray& initialSource = {},
                                                                      const QString& includeTarget = {});
+    /// Rename or move package shader file `source` to package-relative `destination` as one undoable edit: the
+    /// file, every manifest program `source` and Buffer `shader_struct.source` naming it, and every literal include
+    /// that reaches it or that it makes (see MoveRenderGraphShaderSource). Save writes the new file and removes the
+    /// old one; missing folders are created. The suffix must not change, and includes may not climb with `..`.
+    /// An equal destination succeeds without history. On failure the draft and history are unchanged and outError
+    /// names the file to change and the repair. Undo/Redo carry the source and destination as text hints.
+    [[nodiscard]] RenderGraphDocumentStatus
+    MoveShaderSource(const QString& source, const QString& destination, QString& outError);
     /// Add named Buffer access for one scene function and lift any explicit legacy opt-out for its
     /// programs. Applies the source and manifest edits as one undo step; Save publishes them.
     [[nodiscard]] RenderGraphDocumentStatus
@@ -250,14 +258,16 @@ public:
     /// Replace a node atomically, preserving connected port identities and types.
     /// Subgraph replacements automatically disconnect missing/incompatible ports and clear
     /// affected configuration-output sources while retaining their declarations, in the same undo step.
-    /// For pipeline nodes, newShaderLanguage selects the source language for newly created programs.
+    /// For pipeline nodes, newShaderLanguage selects the source language for newly created programs and
+    /// newShaderFolder the package folder they go to (empty for the package root).
     /// On failure the draft/history is preserved; optional error names the affected endpoint and repair.
     [[nodiscard]] RenderGraphDocumentStatus
     ReplaceNode(const QString& file,
                 const QString& configuration,
                 const QJsonObject& node,
                 QString* outErrorOrNull = nullptr,
-                RenderGraphShaderLanguage newShaderLanguage = RenderGraphShaderLanguage::Lusl);
+                RenderGraphShaderLanguage newShaderLanguage = RenderGraphShaderLanguage::Lusl,
+                const QString& newShaderFolder = {});
     /// Replace a configuration's public finite choices in one undo step. Targets forward to
     /// node.OptionId; incompatible bindings or existing caller overrides reject the edit.
     /// Failure preserves the complete draft and history. Save remains explicit. GUI thread only.
@@ -278,8 +288,9 @@ public:
                                                        QString& outError);
     /// Apply a pipeline and create missing shader programs and source templates as one
     /// undoable draft edit, including the selected technique and recipe. Program placeholders receive generated names.
-    /// New programs use newShaderLanguage and grow budgets.programs within supported build limits.
-    /// A larger authored budget is retained. Existing sources keep their language.
+    /// New programs use newShaderLanguage, go to package folder newShaderFolder (empty for the package root; Save
+    /// creates it) and grow budgets.programs within supported build limits.
+    /// A larger authored budget is retained. Existing sources keep their language and folder.
     /// Existing programs must match stage and source. Failure preserves all draft files; Save publishes new files
     /// without replacement.
     [[nodiscard]] RenderGraphDocumentStatus
@@ -287,7 +298,8 @@ public:
                   const QString& configuration,
                   const QJsonObject& node,
                   QString* outErrorOrNull = nullptr,
-                  RenderGraphShaderLanguage newShaderLanguage = RenderGraphShaderLanguage::Lusl);
+                  RenderGraphShaderLanguage newShaderLanguage = RenderGraphShaderLanguage::Lusl,
+                  const QString& newShaderFolder = {});
     /// Unpack full Scene wires touching a node into typed members as one undoable edit.
     /// Preserves the selected scene/data. Failure preserves all draft files. No disk writes.
     [[nodiscard]] RenderGraphDocumentStatus

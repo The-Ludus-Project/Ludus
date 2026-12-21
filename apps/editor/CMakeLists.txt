@@ -741,6 +741,7 @@ ludus_editor_add_objects(ludus_editor_render_graph_model
     src/internal/render_graph_light_transport.h src/render_graph_light_transport.cpp
     src/internal/render_graph_shader_creation.h src/render_graph_shader_cleanup.cpp src/render_graph_shader_creation.cpp
     src/internal/render_graph_shader_includes.h src/render_graph_shader_includes.cpp
+    src/internal/render_graph_shader_move.h src/render_graph_shader_move.cpp
     src/internal/render_graph_shader_transfer.h src/render_graph_shader_transfer.cpp
     src/internal/render_graph_shader_usages.h src/render_graph_shader_usages.cpp
     src/render_graph_scene_authoring.cpp src/internal/render_graph_scene_bundle.h src/render_graph_scene_bundle.cpp
@@ -814,6 +815,7 @@ ludus_editor_add_objects(ludus_editor_render_graph_authoring
     src/renderer_workspace_light_transport.cpp
     src/renderer_workspace_buffer_sizing.cpp
     src/renderer_workspace_shader_tabs.cpp
+    src/renderer_workspace_shader_move.cpp
     src/renderer_workspace_shader_navigation.cpp
     src/internal/render_graph_json_references.h src/render_graph_json_references.cpp
     src/renderer_workspace_availability.cpp

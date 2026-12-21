@@ -245,6 +245,24 @@ void MainWindow::changeProjectItem(ProjectItemAction action, ProjectItemKind kin
                                  FILE_MESSAGE_MILLISECONDS);
         return;
     }
+    if (action == ProjectItemAction::RenameOrMove)
+    {
+        // A package shader moves inside its render-graph draft, so programs and includes follow it; Save writes it.
+        openProjectItem(ProjectItemKind::Shader, path);
+        const RenderGraphDocument& document = Renderer_->GetDocument();
+        const QString relative =
+            document.IsLoaded() == true ? QDir(document.GetPackageRoot()).relativeFilePath(path) : QString();
+        if (kind != ProjectItemKind::Shader || document.GetFiles().contains(relative) == false)
+        {
+            statusBar()->showMessage(
+                QStringLiteral("Rename or Move works on shader files of a render-graph package. Open the package's "
+                               "graph first, or move this file outside the editor and update what includes it."),
+                FILE_MESSAGE_MILLISECONDS);
+            return;
+        }
+        static_cast<void>(Renderer_->RequestMoveShaderSource(relative));
+        return;
+    }
     ProjectFileResult result;
     if (action == ProjectItemAction::Duplicate)
     {

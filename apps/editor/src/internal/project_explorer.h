@@ -50,6 +50,8 @@ enum class ProjectItemAction : foundation::uint8
     CreateMusic,
     Duplicate,
     Remove,
+    /// Rename or move a shader file inside its render-graph package draft, so its references follow it.
+    RenameOrMove,
 };
 
 /// Most project files one scan lists; the tree says when a project has more.

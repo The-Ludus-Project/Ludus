@@ -814,6 +814,25 @@ RenderGraphPipelineEditor::createTable(const QString& name, const QStringList& f
         };
         connect(table, &QTableWidget::currentCellChanged, programName, showProgram);
         connect(table, &QTableWidget::itemChanged, programName, showProgram);
+        // The source file is named and placed independently of the program ID. The field and its
+        // button stack so a narrow Properties dock keeps both inside its edge.
+        mProgramSourceOrNull = new QLineEdit(panel);
+        mProgramSourceOrNull->setObjectName(QStringLiteral("renderGraphProgramSource"));
+        mProgramSourceOrNull->setAccessibleName(QStringLiteral("Program source file"));
+        mProgramSourceOrNull->setReadOnly(true);
+        mProgramSourceOrNull->setPlaceholderText(QStringLiteral("Source file of the selected program"));
+        mMoveSourceOrNull = new QPushButton(QStringLiteral("Rename or Move File…"), panel);
+        mMoveSourceOrNull->setObjectName(QStringLiteral("renderGraphMoveShaderSource"));
+        connect(mMoveSourceOrNull, &QPushButton::clicked, this, [this]() {
+            if (mProgramSourceOrNull->text().isEmpty() == false)
+            {
+                Q_EMIT ShaderSourceMoveRequested(mProgramSourceOrNull->text());
+            }
+        });
+        layout->addWidget(mProgramSourceOrNull);
+        layout->addWidget(mMoveSourceOrNull, 0, Qt::AlignLeft);
+        connect(table, &QTableWidget::currentCellChanged, this, &RenderGraphPipelineEditor::showProgramSource);
+        connect(table, &QTableWidget::itemChanged, this, &RenderGraphPipelineEditor::showProgramSource);
     }
     if (name == QStringLiteral("outputs"))
     {
@@ -937,6 +956,17 @@ RenderGraphPipelineEditor::createTable(const QString& name, const QStringList& f
         language->addItem(QStringLiteral("LUSL (.lusl)"), QVariant::fromValue(RenderGraphShaderLanguage::Lusl));
         language->addItem(QStringLiteral("Slang (.slang)"), QVariant::fromValue(RenderGraphShaderLanguage::Slang));
         buttons->addWidget(language);
+        mNewShaderFolderOrNull = new QComboBox(panel);
+        mNewShaderFolderOrNull->setObjectName(QStringLiteral("renderGraphNewShaderFolder"));
+        mNewShaderFolderOrNull->setAccessibleName(QStringLiteral("New shader folder"));
+        mNewShaderFolderOrNull->setEditable(true);
+        mNewShaderFolderOrNull->setInsertPolicy(QComboBox::NoInsert);
+        mNewShaderFolderOrNull->lineEdit()->setPlaceholderText(QStringLiteral("Package root"));
+        mNewShaderFolderOrNull->setToolTip(
+            QStringLiteral("Package folder for new shader sources, such as shaders/lighting. Leave it empty for the "
+                           "package root; Save creates missing folders."));
+        connect(mNewShaderFolderOrNull, &QComboBox::editTextChanged, this, [this]() { mHasChosenFolder = true; });
+        buttons->addWidget(mNewShaderFolderOrNull);
     }
     connect(add, &QPushButton::clicked, this, [this, table, defaults, fields, name, kind, connectResourceType]() {
         const bool isShaders = name == QStringLiteral("shaders");
@@ -1797,6 +1827,62 @@ void RenderGraphPipelineEditor::publishEdit()
     const QComboBox* language =
         mShaders->parentWidget()->findChild<QComboBox*>(QStringLiteral("renderGraphNewShaderLanguage"));
     LUDUS_REQUIRE(language != nullptr);
-    Q_EMIT Edited(candidate, language->currentData().value<RenderGraphShaderLanguage>());
+    QString folder = mNewShaderFolderOrNull != nullptr ? mNewShaderFolderOrNull->currentText().trimmed() : QString();
+    while (folder.endsWith(QLatin1Char('/')) == true)
+    {
+        folder.chop(1);
+    }
+    Q_EMIT Edited(candidate, language->currentData().value<RenderGraphShaderLanguage>(), folder);
+}
+
+void RenderGraphPipelineEditor::SetShaderSources(const QMap<QString, QString>& programSources,
+                                                 const QStringList& folders)
+{
+    mProgramSources = programSources;
+    if (mNewShaderFolderOrNull != nullptr)
+    {
+        const QSignalBlocker blocker(mNewShaderFolderOrNull);
+        QString folder = mNewShaderFolderOrNull->currentText();
+        if (mHasChosenFolder == false)
+        {
+            folder.clear();
+            for (const QJsonValueConstRef shader : mNode.value(QStringLiteral("shaders")).toArray())
+            {
+                const QString source =
+                    programSources.value(shader.toObject().value(QStringLiteral("program")).toString());
+                if (source.isEmpty() == false)
+                {
+                    folder = source.contains(QLatin1Char('/')) == true
+                                 ? source.left(source.lastIndexOf(QLatin1Char('/')))
+                                 : QString();
+                    break;
+                }
+            }
+        }
+        mNewShaderFolderOrNull->clear();
+        mNewShaderFolderOrNull->addItem(QString());
+        mNewShaderFolderOrNull->setItemData(0, QStringLiteral("Package root"), Qt::ToolTipRole);
+        mNewShaderFolderOrNull->addItems(folders);
+        mNewShaderFolderOrNull->setEditText(folder);
+    }
+    showProgramSource();
+}
+
+void RenderGraphPipelineEditor::showProgramSource()
+{
+    if (mProgramSourceOrNull == nullptr || mMoveSourceOrNull == nullptr)
+    {
+        return;
+    }
+    const QTableWidgetItem* itemOrNull = mShaders->item(mShaders->currentRow(), 2);
+    const QString source = itemOrNull != nullptr ? mProgramSources.value(itemOrNull->text()) : QString();
+    mProgramSourceOrNull->setText(source);
+    mProgramSourceOrNull->setCursorPosition(0);
+    mMoveSourceOrNull->setEnabled(source.isEmpty() == false);
+    mMoveSourceOrNull->setToolTip(source.isEmpty() == false
+                                      ? QStringLiteral("Rename this program's source file or move it to a package "
+                                                       "folder. Includes and manifest references follow it.")
+                                      : QStringLiteral("Select a shader row whose program exists to rename or move "
+                                                       "its source file."));
 }
 } // namespace ludus::editor

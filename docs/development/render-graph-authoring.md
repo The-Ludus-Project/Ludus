@@ -178,7 +178,14 @@ instances copy the source languages used by the template. For a scene ray
 pipeline with a custom payload, declare its layout in LUSL as described in the
 [shader language guide](../modules/tooling/shader-language.md#render-graph-programs).
 The initial `Program` value
-receives a unique name from the node and shader IDs. Program IDs belong to the root
+receives a unique name from the node and shader IDs, such as `Shader_edges_trace`;
+a row whose ID repeats the node's ID gets `Shader_edges`. The new file takes that
+name without the `Shader_` prefix (`edges_trace.lusl`). To put new files in a
+folder, type or pick a package-relative folder such as `passes/edges` in the
+folder box beside the language before clicking **Add**; an empty box (shown as
+*Package root*) keeps them beside the manifest. The box lists the
+folders that already hold shaders and starts at the folder of the node's first
+shader. **Save** creates a new folder. Program IDs belong to the root
 shader manifest and are shared across all imported graphs and configurations;
 graph-local node names do not create separate program namespaces. Generated names
 choose an available suffix on creation and shader-row rename, including when a
@@ -12017,6 +12024,36 @@ ordinary-line and plain-Qt comparison probes are opt-in `[.benchmark]` tests in
 For a layout that sets a Buffer's capacity, use the [struct sizing
 workflow](#size-an-ordered-buffer-from-a-shader-struct), which also accepts
 structs already declared in ordered Slang shader programs.
+
+### Rename or move a shader file
+
+A program ID and its source file are separate names. The manifest `source` field
+holds the file's package-relative path, which may be in any folder below the
+package root.
+
+1. Choose **Rename or Move File…** from one of these places. In a pipeline's
+   Shaders table (Properties or the canvas **Edit Node…** dialog), select a row
+   first. In **Code**, use the **Source** menu. In **Project**, right-click the
+   shader file and choose **Rename or Move...**.
+2. Enter the new package-relative path, such as `passes/edges/edge_table.lusl`,
+   and click **Move**.
+
+The Editor updates the moved file in one undoable step, and **Save** writes the
+new file and removes the old one. The update covers every program `source` and
+Buffer `shader_struct.source` that names the file. It also covers each package
+`#include` or `extern slang` that reaches the file, and the moved file's own
+includes. Comments, line endings and other includes stay unchanged. The suffix
+must stay the same; to change the language, create a new program.
+
+The build resolves an include only in the including file's folder or below. A
+move is refused when an include would then need `..`. The message names the
+including files and the fix: move the file into or below their folder, or move
+those files too. A move is also refused when another file in the draft or on
+disk already has that path, or a name that differs only in letter case.
+
+When you rename a program, its file is renamed too, but only while the file
+still has the generated name (or the older `shader_<program>` name). A file you
+named yourself keeps its path.
 
 ### Edit shader sources in a code editor
 
