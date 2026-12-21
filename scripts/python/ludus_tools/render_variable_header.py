@@ -73,8 +73,10 @@ def generate(scripts):
     masks = [{"Read": 0, "Write": 0} for _ in slots]
     for index, item in enumerate(scripts["invocations"]):
         for binding in item.get("bindings", []):
-            masks[binding["slot"]][binding["access"]] |= 1 << index
-    lines = ["#pragma once", "#include <ludus/runtime/render_variables/storage.hpp>",
+            # A prior-version read uses the ordinary read grant on the retained copy.
+            masks[binding["slot"]]["Write" if binding["access"] == "Write" else "Read"] |= 1 << index
+    lines = ["#pragma once", "#include <ludus/runtime/render_variables/schedule.hpp>",
+             "#include <ludus/runtime/render_variables/storage.hpp>",
              "#include <ludus/foundation/math/scalar.hpp>", "namespace ludus::runtime::variables::generated {",
              f'inline constexpr const char* DIGEST = "{plan["digest"]}";',
              f'inline constexpr foundation::usize INSTANCE_LIMIT = {plan["max_instances"]};']
@@ -106,5 +108,40 @@ def generate(scripts):
         ])
     lines.append("struct Storage final {")
     lines.extend(f"    Column<Slot{i}> Values{i};" for i in range(len(slots)))
-    lines.extend(["};", "}", ""])
+    lines.append("};")
+    lines.extend(_schedule(plan))
+    lines.extend(["}", ""])
     return "\n".join(lines)
+
+
+def _table(name, kind, values):
+    """A zero-length plan table keeps one unused element; MakePlan passes the real count."""
+    items = ", ".join(values) if values else "0"
+    return (f"inline constexpr foundation::StaticArray<{kind}, {max(1, len(values))}> {name}{{{{{items}}}}};",
+            f"inline constexpr foundation::usize {name}_COUNT = {len(values)};")
+
+
+def _schedule(plan):
+    """RV2 tables for Schedule::Activate. Channel keys stay in the JSON plan, never in C++."""
+    operations = []
+    references = []
+    for entry in plan["schedule"]:
+        ranges = []
+        for group in ("inputs", "previous", "outputs"):
+            ranges += [str(len(references)), str(len(entry[group]))]
+            references += [str(channel) for channel in entry[group]]
+        operations.append("Operation{Trigger::" + entry["trigger"] + ", " + ", ".join(ranges) + "}")
+    starts = [0]
+    for readers in plan["dependents"]:
+        starts.append(starts[-1] + len(readers))
+    lines = [f"inline constexpr foundation::uint32 CHANNEL_COUNT = {len(plan['channels'])};"]
+    for name, kind, values in (
+            ("OPERATIONS", "Operation", operations), ("REFERENCES", "foundation::uint32", references),
+            ("DEPENDENT_START", "foundation::uint32", [str(start) for start in starts]),
+            ("DEPENDENTS", "foundation::uint32", [str(p) for readers in plan["dependents"] for p in readers]),
+            ("ATTACHMENTS", "foundation::usize", [str(entry["invocation"]) for entry in plan["schedule"]])):
+        lines.extend(_table(name, kind, values))
+    lines.append("inline Plan MakePlan() noexcept { return Plan{{OPERATIONS.GetData(), OPERATIONS_COUNT}, "
+                 "{REFERENCES.GetData(), REFERENCES_COUNT}, {DEPENDENT_START.GetData(), DEPENDENT_START_COUNT}, "
+                 "{DEPENDENTS.GetData(), DEPENDENTS_COUNT}, CHANNEL_COUNT}; }")
+    return lines

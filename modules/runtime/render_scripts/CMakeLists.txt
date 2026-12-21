@@ -10,7 +10,8 @@ ludus_apply_project_defaults(ludus_render_scripts)
 
 find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
 add_executable(ludus_render_script_tests tests/host_tests.cpp)
-target_link_libraries(ludus_render_script_tests PRIVATE Ludus::RenderScripts Ludus::FoundationTime Ludus::FoundationLogging)
+target_link_libraries(ludus_render_script_tests PRIVATE Ludus::RenderScripts Ludus::RenderVariables Ludus::FoundationTime
+    Ludus::FoundationLogging)
 ludus_apply_project_defaults(ludus_render_script_tests)
 # Not Catch2, but the compile policy gives every *_tests target the test exception setting.
 ludus_enable_test_exceptions(ludus_render_script_tests)

@@ -1642,7 +1642,7 @@ class InstalledToolsTests(unittest.TestCase):
                 error = run("save-scripts", "--apply", data=json.dumps(applied).encode(), status=1)["error"]
                 self.assertEqual(error["code"], "RenderGraphScript")
                 self.assertEqual((root / sidecar).read_bytes(), original)
-        reader, writer = applied["attachments"]
+        reader, writer, _ = applied["attachments"]
         with patch.dict(writer, targets=[{"world": "third.world.json"}]):
             error = run("save-scripts", "--apply", data=json.dumps(applied).encode(), status=1)["error"]
             self.assertIn("missing active input", error["message"])
