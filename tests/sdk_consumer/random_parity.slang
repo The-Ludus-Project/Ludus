@@ -1,3 +1,4 @@
+#include "complex.slang"
 #include "math.slang"
 #include "multiple_importance.slang"
 #include "random_parity_layout.h"
@@ -147,6 +148,41 @@ uint4 EvaluateCase(uint index, uint4 header, uint4 operand)
                          IsMultipleImportanceRuleValid(rule) == true ? 1 : 0);
         }
 
+        case LUDUS_RANDOM_PARITY_CASE_COMPLEX_SUM: {
+            Complex32 first = MakeComplex32(asfloat(operand.x), asfloat(operand.y));
+            Complex32 second = MakeComplex32(asfloat(operand.z), asfloat(operand.w));
+            Complex32 left = AddComplex32(first, second);
+            Complex32 right = SubtractComplex32(first, second);
+            return asuint(float4(left.Real, left.Imaginary, right.Real, right.Imaginary));
+        }
+        case LUDUS_RANDOM_PARITY_CASE_COMPLEX_PRODUCT: {
+            Complex32 first = MakeComplex32(asfloat(operand.x), asfloat(operand.y));
+            Complex32 second = MakeComplex32(asfloat(operand.z), asfloat(operand.w));
+            Complex32 left = MultiplyComplex32(first, second);
+            Complex32 right = DivideComplex32(first, second);
+            return asuint(float4(left.Real, left.Imaginary, right.Real, right.Imaginary));
+        }
+        case LUDUS_RANDOM_PARITY_CASE_COMPLEX_POLAR: {
+            Complex32 first = MakeComplex32(asfloat(operand.x), asfloat(operand.y));
+            Complex32 second = MakeComplex32(asfloat(operand.z), asfloat(operand.w));
+            Complex32 left = MakeComplexPolar32(second.Real, first.Imaginary);
+            Complex32 right = MakeComplex32(ComputeComplexMagnitude32(first), ComputeComplexPhase32(first));
+            return asuint(float4(left.Real, left.Imaginary, right.Real, right.Imaginary));
+        }
+        case LUDUS_RANDOM_PARITY_CASE_COMPLEX_FUNCTIONS: {
+            Complex32 first = MakeComplex32(asfloat(operand.x), asfloat(operand.y));
+            Complex32 left = ComputeComplexExponential32(first);
+            Complex32 right = ComputeComplexSquareRoot32(first);
+            return asuint(float4(left.Real, left.Imaginary, right.Real, right.Imaginary));
+        }
+        case LUDUS_RANDOM_PARITY_CASE_COMPLEX_SCALE: {
+            Complex32 first = MakeComplex32(asfloat(operand.x), asfloat(operand.y));
+            Complex32 second = MakeComplex32(asfloat(operand.z), asfloat(operand.w));
+            Complex32 left = ScaleComplex32(first, second.Real);
+            Complex32 right =
+                MakeComplex32(ComputeComplexSquaredMagnitude32(first), ConjugateComplex32(first).Imaginary);
+            return asuint(float4(left.Real, left.Imaginary, right.Real, right.Imaginary));
+        }
         case LUDUS_RANDOM_PARITY_CASE_PHILOX:
             return Philox4x32(operand, key);
         case LUDUS_RANDOM_PARITY_CASE_SAMPLE: {

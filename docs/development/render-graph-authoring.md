@@ -6178,6 +6178,7 @@ requiring hardware ray queries.
 Templates are starting points that users copy and edit, so a function that more
 than one graph needs belongs to the engine, not to a template. The scene interface
 already includes `scene_shader.slang`, FoundationMath's
+[complex arithmetic](../modules/foundation/math.md#complex-numbers),
 [MIS weights](../modules/foundation/math.md#multiple-importance-sampling-weights),
 [prepared categorical sampling](../modules/foundation/math.md#prepared-categorical-choices),
 [stochastic pairwise MIS](../modules/foundation/math.md#stochastic-pairwise-mis),

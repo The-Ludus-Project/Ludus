@@ -326,8 +326,13 @@ def lower_payload(snapshot, techniques, helper, build, *, luslc=None, style='str
             continue
         if in_sdk:
             continue
-        if re.match(r'^\s*#\s*include\s+"[^"]*(?:_ludus_sdk|math\.slang)"', line):
-            continue
+        # luslc emits extern Slang includes before the first #line. Only remove helpers
+        # resolved from this SDK snapshot. Authored includes must still fail payload validation.
+        include = re.fullmatch(r'\s*#\s*include\s+"([^"]+)"\s*', line)
+        if include:
+            child = posixpath.normpath(posixpath.join(posixpath.dirname(generated), include[1]))
+            if child.startswith(SDK_DIRECTORY + '/') and child in files and child in snapshot.external:
+                continue
         filtered.append(line)
     snapshot.capture(generated, ''.join(filtered).encode('utf-8'), generated=True)
     interface['language_payload'] = payload

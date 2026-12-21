@@ -106,3 +106,43 @@ extern slang "math.slang"
 /// (`float32x3<LinearRgb> tint = float32x3(1.0, 0.5, 0.25);`). Slang names the same values with
 /// the ColorRgb and ColorRgba aliases (math.slang).
 space LinearRgb;
+
+extern slang "complex.slang"
+{
+    struct Complex32
+    {
+        float32 Real;
+        float32 Imaginary;
+    };
+    Complex32 MakeComplex32(in float32 real, in float32 imaginary);
+    Complex32 AddComplex32(in Complex32 first, in Complex32 second);
+    Complex32 SubtractComplex32(in Complex32 first, in Complex32 second);
+    Complex32 ScaleComplex32(in Complex32 value, in float32 factor);
+    Complex32 MultiplyComplex32(in Complex32 first, in Complex32 second);
+    Complex32 DivideComplex32(in Complex32 numerator, in Complex32 denominator);
+    Complex32 ConjugateComplex32(in Complex32 value);
+    float32 ComputeComplexSquaredMagnitude32(in Complex32 value);
+    float32 ComputeComplexMagnitude32(in Complex32 value);
+    float32 ComputeComplexPhase32(in Complex32 value);
+    Complex32 MakeComplexPolar32(in float32 radius, in float32 phase);
+    Complex32 ComputeComplexExponential32(in Complex32 value);
+    Complex32 ComputeComplexSquareRoot32(in Complex32 value);
+    struct Complex64
+    {
+        float64 Real;
+        float64 Imaginary;
+    };
+    Complex64 MakeComplex64(in float64 real, in float64 imaginary);
+    Complex64 AddComplex64(in Complex64 first, in Complex64 second);
+    Complex64 SubtractComplex64(in Complex64 first, in Complex64 second);
+    Complex64 ScaleComplex64(in Complex64 value, in float64 factor);
+    Complex64 MultiplyComplex64(in Complex64 first, in Complex64 second);
+    Complex64 DivideComplex64(in Complex64 numerator, in Complex64 denominator);
+    Complex64 ConjugateComplex64(in Complex64 value);
+    float64 ComputeComplexSquaredMagnitude64(in Complex64 value);
+    float64 ComputeComplexMagnitude64(in Complex64 value);
+    float64 ComputeComplexPhase64(in Complex64 value);
+    Complex64 MakeComplexPolar64(in float64 radius, in float64 phase);
+    Complex64 ComputeComplexExponential64(in Complex64 value);
+    Complex64 ComputeComplexSquareRoot64(in Complex64 value);
+};

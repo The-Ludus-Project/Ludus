@@ -41,6 +41,82 @@ value maps to 0.5, even though the width overflows the input type. Finite values
 outside the interval clamp to 0 or 1. Reversed or equal edges and non-finite
 inputs leave the output unchanged.
 
+## Complex numbers
+
+Use `<ludus/foundation/math/complex.hpp>` with `Ludus::FoundationMath`. Include
+`math.luslh` from LUSL or `complex.slang` from Slang. The scene interface already
+imports these functions. Each value represents **Real + i Imaginary**. The
+suffix gives the precision of **each component**.
+
+| Type | Components | C++ size | Shader use |
+| --- | --- | --- | --- |
+| `Complex32` | two binary32 | 8 bytes | Portable compute path |
+| `Complex64` | two binary64 | 16 bytes | Offline compilation for native FP64 targets only |
+
+```cpp
+namespace math = ludus::foundation::math;
+const math::Complex64 incident{3, 4};
+const math::Complex64 reference{1, -2};
+math::Complex64 relative{};
+if (math::TryDivideComplex(incident, reference, relative) == math::MathStatus::Success)
+{
+    // relative is -1 + 2i
+    const math::Complex64 delayed = math::MultiplyComplex(relative, math::MakeComplexPolar(1.0, -0.5));
+}
+```
+
+The shader names carry the width to coexist with older project copies of
+`Complex`, `MakeComplex` and `DivideComplex`. For example, in LUSL or Slang
+use `Complex32 z = MakeComplex32(3, 4);` and
+`Complex32 root = ComputeComplexSquareRoot32(z);`. Append `32` or `64` to
+these C++ operations to obtain their shader names.
+
+| Operations | Contract |
+| --- | --- |
+| `AddComplex`, `SubtractComplex`, `MultiplyComplex`, `ScaleComplex`, `ConjugateComplex` | Cartesian arithmetic. Scale takes a real factor. Conjugation negates the imaginary component. |
+| `DivideComplex` | Requires a nonzero divisor. Scale by its largest absolute component before squaring. Divide the numerator first when the scale is at least one, otherwise divide the result last. |
+| `ComputeComplexMagnitude`, `ComputeComplexSquaredMagnitude` | Scaled Euclidean length and direct sum of squares respectively. Only the latter requires representable squares. |
+| `ComputeComplexPhase`, `MakeComplexPolar` | Radians in (−π, π], zero at the origin, +π for negative real with either imaginary zero. Polar takes a nonnegative radius and a phase in radians. |
+| `ComputeComplexExponential` | exp(real) times the unit phasor at the imaginary argument. |
+| `ComputeComplexSquareRoot` | Principal root with nonnegative real part, positive imaginary on the negative axis for either zero sign. Zero maps to zero. Solve the larger component first and recover the smaller from the imaginary part of the square. |
+
+Use finite inputs and representable intermediate and output components. An
+unchecked operation outside its domain has no portable result. C++
+`TryDivideComplex` preserves its output on nonfinite input, a zero divisor or a
+nonfinite result. Tiny components may round away during normalization. GPU
+targets may flush subnormals to zero. Validate denominators on the target.
+The polarization adapter maps a zero index to no transmitted wave. Gaussian
+normalization rejects a singular field and preserves its prior output.
+
+### Ownership and precision
+
+FoundationMath owns algebra, phase and branch choices. Renderer adapters keep
+the public `WaveField` aggregate and the shader `float2(real, imaginary)` ABI.
+The wave operators still choose the propagation sign exp(−i k r), irradiance
+normalization, Jones conventions and wavelength units. The Steinberg graph
+uses `Complex32` for the refractive index. Its independent CPU oracle, the
+frozen Slang comparison graph and FFT references remain separate. Real
+reflectance formulas parameterized by index and extinction stay in materials.
+For [scoped render variables](../../architecture/render-graph-authoring.md#user-defined-render-variables)
+describe the two components explicitly. These types introduce no persistent
+wire format, variable lifetime or automatic host-to-shader layout conversion.
+
+LUSL lowers `float64` to Slang `double`. Slang 2026.1.2 can emit invalid
+binary64 GLSL.std.450 transcendental instructions. The FP64 implementation
+uses half-angle reduction for phase, a reduced sine/cosine series for polar
+construction and binary exponent scaling for exp. Supply a phase reduced to
+one turn and a real exponent whose exponential is normal and finite.
+The native RHI has no FP64 admission contract yet. Keep graph programs on
+`Complex32` until [device support is qualified](https://github.com/The-Ludus-Project/Ludus/issues/3932).
+Metal and WebGPU do not support these double operations. There is no automatic
+narrowing or CPU dispatch.
+
+The installed random parity consumer and native renderer exercise the same
+binary32 cases. Each component must be finite and within
+`1e-5 * max(1, abs(cpu))` of the C++ value. This allows differences from
+fused operations and transcendental approximations. See the
+[GPU ledger](../../development/gpu-coverage-ledger.md#ledger) for backend evidence.
+
 ## Quick examples
 
 ### 2D affine transform

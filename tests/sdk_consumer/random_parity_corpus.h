@@ -5,6 +5,7 @@
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/addressed_random.hpp>
+#include <ludus/foundation/math/complex.hpp>
 #include <ludus/foundation/math/multiple_importance.hpp>
 #include <ludus/foundation/math/ray_triangle.hpp>
 #include <ludus/foundation/math/scalar.hpp>
@@ -631,6 +632,39 @@ inline void AddRayTriangleCase(ParityCorpus& inoutCorpus,
         .Expected = {},
     });
 }
+inline void AddComplexCases(ParityCorpus& inoutCorpus, math::Complex32 first, math::Complex32 second) noexcept
+{
+    const auto add = [&](uint32 kind, math::Complex32 left, math::Complex32 right) noexcept {
+        inoutCorpus.Add(
+        {
+            .Kind = kind,
+            .Key = {},
+            .Bound = 0,
+            .Operand = {{GetPairwiseBits(first.Real),
+                         GetPairwiseBits(first.Imaginary),
+                         GetPairwiseBits(second.Real),
+                         GetPairwiseBits(second.Imaginary)}},
+            .Expected = {{GetPairwiseBits(left.Real),
+                          GetPairwiseBits(left.Imaginary),
+                          GetPairwiseBits(right.Real),
+                          GetPairwiseBits(right.Imaginary)}},
+        });
+    };
+    add(LUDUS_RANDOM_PARITY_CASE_COMPLEX_SUM, math::AddComplex(first, second), math::SubtractComplex(first, second));
+    add(LUDUS_RANDOM_PARITY_CASE_COMPLEX_PRODUCT,
+        math::MultiplyComplex(first, second),
+        math::DivideComplex(first, second));
+    add(LUDUS_RANDOM_PARITY_CASE_COMPLEX_POLAR,
+        math::MakeComplexPolar(second.Real, first.Imaginary),
+        math::Complex32(math::ComputeComplexMagnitude(first), math::ComputeComplexPhase(first)));
+    add(LUDUS_RANDOM_PARITY_CASE_COMPLEX_FUNCTIONS,
+        math::ComputeComplexExponential(first),
+        math::ComputeComplexSquareRoot(first));
+    add(LUDUS_RANDOM_PARITY_CASE_COMPLEX_SCALE,
+        math::ScaleComplex(first, second.Real),
+        math::Complex32(math::ComputeComplexSquaredMagnitude(first), math::ConjugateComplex(first).Imaginary));
+}
+
 // A slanted triangle seen from a grid of origins, every miss class, and hits on an edge and a vertex with exactly
 // representable intermediates. Inside or outside is decided away from the boundary, or exactly on it, so a GPU's
 // fused multiply-adds cannot move a sample across it; distances and barycentrics compare within a tolerance.
@@ -873,6 +907,12 @@ inline void AddRayTriangleCases(ParityCorpus& inoutCorpus) noexcept
     AddPairwiseCases(outCorpus);
     AddMultipleImportanceCases(outCorpus);
     AddRayTriangleCases(outCorpus);
+    AddComplexCases(outCorpus, {0, 0}, {1, 0});
+    AddComplexCases(outCorpus, {-2, -0.0F}, {2, -1});
+    AddComplexCases(outCorpus, {-1, -2}, {1, 1});
+    AddComplexCases(outCorpus, {0, 1}, {0, -1});
+    AddComplexCases(outCorpus, {1, -1}, {1e-25F, 1e-25F});
+    AddComplexCases(outCorpus, {1, 2}, {1e25F, -1e25F});
     outCorpus.PadToGroup();
     return outCorpus.HasFailedAllocation() == false;
 }
@@ -922,7 +962,9 @@ struct ParityComparison final
                                          lane < (kind == LUDUS_RANDOM_PARITY_CASE_PAIRWISE_SHIFT ? 2 : 3);
             // A GPU may fuse the cross and dot products; the hit flag in lane 3 still compares exactly.
             const bool isRayTriangleFloat = kind == LUDUS_RANDOM_PARITY_CASE_RAY_TRIANGLE && lane < 3;
-            if (isPairwiseFloat == true || isRayTriangleFloat == true)
+            const bool isComplex =
+                kind >= LUDUS_RANDOM_PARITY_CASE_COMPLEX_SUM && kind <= LUDUS_RANDOM_PARITY_CASE_COMPLEX_SCALE;
+            if (isPairwiseFloat == true || isRayTriangleFloat == true || isComplex == true)
             {
                 float32 value = 0;
                 float32 reference = 0;
