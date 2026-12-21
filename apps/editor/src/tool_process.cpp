@@ -246,6 +246,14 @@ void ToolProcess::SendRequest()
         {
             request.insert(QStringLiteral("capture_next_frame"), Launch_.CaptureNextFrameDirectory);
         }
+        if (Launch_.WorldGraph.isEmpty() == false)
+        {
+            request.insert(QStringLiteral("graph"), Launch_.WorldGraph);
+        }
+        if (Launch_.WorldGraphConfiguration.isEmpty() == false)
+        {
+            request.insert(QStringLiteral("configuration"), Launch_.WorldGraphConfiguration);
+        }
     }
     if (Launch_.ShouldWaitForGameWindow == true)
     {

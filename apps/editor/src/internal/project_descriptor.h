@@ -57,6 +57,8 @@ enum class ResultCode : foundation::uint8
     ReleaseFailed,
     GenerationInvalid,
     Superseded,
+    /// Play's World cannot start with its bound render graph (WB5); the message names the repair.
+    GraphUnavailable,
     CleanupUnknown,
 };
 

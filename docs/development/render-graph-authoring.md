@@ -8108,8 +8108,8 @@ manifest, generation and source digests. Runtimes are stored once under
 holds no editor state, absolute path or tool location. Play on Device checks
 its requested root and configuration through the same bindings and records
 the revision in its demo. The Editor submits `MakeGraphBindingCookRequest`
-through `RenderGraphJob`. The player that reads the table is the
-[WB5 work item](https://github.com/The-Ludus-Project/Ludus/issues/3885).
+through `RenderGraphJob`. The macOS first-person player reads the table
+itself: see [Play a World with its bound render graph](../architecture/playable-world-workflow.md#play-a-world-with-its-bound-render-graph).
 
 ### Declare and check render script access
 

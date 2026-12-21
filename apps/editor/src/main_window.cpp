@@ -628,6 +628,7 @@ void MainWindow::BuildMenus()
     BuildDebugAction_->setShortcut(QKeySequence(Qt::Key_F5));
     connect(BuildDebugAction_, &QAction::triggered, this, [this]() { launchAfterPreview(LaunchAction::Debug); });
     connect(Controller_, &EditorController::DebuggerSetupRequested, this, &MainWindow::OnDebuggerSetupRequested);
+    connect(Controller_, &EditorController::WorldGraphUnavailable, this, &MainWindow::onWorldGraphUnavailable);
     connect(Controller_, &EditorController::CiPinOffered, this, &MainWindow::OnCiPinOffered);
     connect(Controller_, &EditorController::CiPinFinished, this, &MainWindow::OnCiPinFinished);
     StopAction_ = buildMenu->addAction(QStringLiteral("&Stop"));

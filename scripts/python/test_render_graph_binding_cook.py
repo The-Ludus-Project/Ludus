@@ -34,10 +34,14 @@ def digest(data):
 
 
 class FakeRootCompiler:
-    """RG1 build and RG3 cook: a runtime is a digest of its package's file contents and configuration."""
+    """RG1 build and RG3 cook: a runtime is a digest of its package's file contents and configuration.
 
-    def __init__(self, on_compile=None):
+    helpers adds closure entries that are not package files, as RG1 records staged SDK helpers.
+    """
+
+    def __init__(self, on_compile=None, helpers=None):
         self.on_compile = on_compile
+        self.helpers = helpers or {}
         self.calls = []
         self.trees = set()
 
@@ -45,6 +49,7 @@ class FakeRootCompiler:
         self.calls.append(Path(package_root).name)
         files = sorted(path for path in Path(package_root).rglob('*') if path.is_file())
         sources = {path.relative_to(package_root).as_posix(): digest(path.read_bytes()) for path in files}
+        sources.update(self.helpers)
         content = digest(b''.join(path.read_bytes() for path in files))
         if self.on_compile is not None:
             self.on_compile()
@@ -267,6 +272,20 @@ class BindingCookTests(unittest.TestCase):
         self.reject('RenderGraphBindingCookUnsupported', self.cook)
         self.assertEqual(self.pointer(), prior)
         self.assertEqual(sorted(path.name for path in self.output.iterdir() if path.name.startswith('.bound-')), [])
+
+    def test_sdk_helpers_and_generated_sources_in_a_closure_are_not_package_files(self):
+        # RG1 records staged SDK helpers (ForwardLit's _ludus_forward) and generated LUSL output in the
+        # closure. They never exist in the package, so they are not stale package sources.
+        helpers = {'_ludus_forward/complex.slang': 'a' * 64, 'shaders/palette.lusl.slang': 'b' * 64}
+        result = self.cook(root_compiler=FakeRootCompiler(helpers=helpers))
+        self.assertEqual(bound.current_package(self.output)['identity'], result['identity'])
+        prior = self.pointer()
+        # A package file at a closure path is still compared with what the build read.
+        forward = self.root / COMMON / '_ludus_forward'
+        forward.mkdir()
+        (forward / 'complex.slang').write_text('// authored\n')
+        self.reject('RenderGraphBindingCookStale', lambda: self.cook(root_compiler=FakeRootCompiler(helpers=helpers)))
+        self.assertEqual(self.pointer(), prior)
 
     def test_matching_presented_generation_admits_its_single_choice(self):
         package = self.root / COMMON

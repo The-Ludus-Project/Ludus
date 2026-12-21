@@ -441,4 +441,99 @@ class WorldReleaseTests(unittest.TestCase):
             world_release.copy_player_frameworks(prefix, self.root / "escape", runner, {})
 
 
+
+class WorldReleaseBoundGraphTests(unittest.TestCase):
+    """WB5: the app ships only the Starting World's bound choice, and verification admits exactly that choice."""
+
+    def setUp(self):
+        from ludus_tools import render_graph, render_graph_bindings as bindings
+        from test_render_graph_binding_cook import COMMON, FIXTURE, FakeRootCompiler, stage_project
+
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.base = Path(directory.name).resolve()
+        self.root = self.base / "project"
+        fixture = json.loads(FIXTURE.read_text())
+        stage_project(self.root, fixture)
+        render_graph.new_workspace(self.base / "template", renderer_static=True, profiles=["metal"])
+        manifest = (self.base / "template/main.lushader.json").read_bytes()
+        for relative in fixture["bindings"]["graphs"].values():
+            (self.root / relative).with_name("main.lushader.json").write_bytes(manifest)
+        (self.root / COMMON / "palette.slang").write_text("float3 Palette() { return float3(1, 0, 1); }\n")
+        self.policy = fixture["bindings"]
+        self.bindings = bindings
+        bindings.save(self.root, json.dumps(self.policy).encode())
+        self.compiler = FakeRootCompiler()
+        self.features = [world_release.SDK_FEATURE, world_release.BOUND_GRAPH_FEATURE]
+
+    def start(self, world):
+        (self.root / world_release.START_FILE).write_text(json.dumps(dict(
+            version=1, world=world, spawn="entry", controller="firstPerson", renderer="raster")))
+        return world_release.read_start(self.root)
+
+    def package(self, world, payload="payload", features=None):
+        payload = self.base / payload
+        scratch = self.base / f"{payload.name}-scratch"
+        scratch.mkdir()
+        graph = world_release.package_bound_graph(
+            root=self.root, start=self.start(world), payload=payload, scratch=scratch,
+            features=self.features if features is None else features, root_compiler=self.compiler)
+        return payload, graph
+
+    def digests(self, payload):
+        return {entry["path"]: entry["sha256"] for entry in inventory(payload)}
+
+    def test_starting_world_default_ships_alone_and_verifies_against_the_record(self):
+        payload, graph = self.package("title.world.json")
+        self.assertEqual((graph["graph"], graph["configuration"]), ("menu", "Night"))
+        self.assertRegex(graph["binding"], "^[0-9a-f]{64}$")
+        tables = sorted((payload / world_release.BOUND_GRAPHS).glob("*.json"))
+        self.assertEqual([path.name for path in tables], ["bindings.json"])
+        table = json.loads(tables[0].read_text())
+        self.assertEqual((table["scope"], table["profile"]), ("choice", "metal"))
+        self.assertEqual([row["path"] for row in table["targets"]], ["title.world.json"])
+        world_release._verify_bound_graph(payload, "title.world.json", graph, self.digests(payload))
+
+        for change, message in (({"configuration": "Default"}, "differs from the recorded World graph"),
+                                ({"binding": "legacy"}, "differs from the recorded World graph"),
+                                ({"table": "0" * 64}, "packaged bound graph is invalid")):
+            with self.subTest(change=change), self.assertRaisesRegex(ToolingError, message):
+                world_release._verify_bound_graph(payload, "title.world.json", {**graph, **change},
+                                                  self.digests(payload))
+        # The table admits only the Starting World: another World is out of scope.
+        with self.assertRaisesRegex(ToolingError, "packaged bound graph is invalid"):
+            world_release._verify_bound_graph(payload, "slit.world.json", graph, self.digests(payload))
+        with self.assertRaisesRegex(ToolingError, "without a recorded World graph"):
+            world_release._verify_bound_graph(payload, "title.world.json", None, self.digests(payload))
+        (payload / world_release.BOUND_GRAPHS / "graphs/extra.lurgrt").write_bytes(b"extra")
+        with self.assertRaisesRegex(ToolingError, "packaged bound graph is invalid"):
+            world_release._verify_bound_graph(payload, "title.world.json", graph, self.digests(payload))
+
+    def test_legacy_and_engine_raster_starts_ship_no_table(self):
+        self.policy["targets"][1]["default"] = {"graph": "engine:raster", "configuration": "Default"}
+        self.bindings.save(self.root, json.dumps(self.policy).encode())
+        payload, graph = self.package("slit.world.json")
+        self.assertIsNone(graph)
+        self.assertFalse((payload / world_release.BOUND_GRAPHS).exists())
+        (self.root / self.bindings.FILE_NAME).unlink()
+        payload, graph = self.package("title.world.json", payload="legacy", features=[world_release.SDK_FEATURE])
+        self.assertIsNone(graph)
+        self.assertEqual(self.compiler.calls, [])
+
+    def test_an_sdk_without_bound_graph_support_is_refused_before_cooking(self):
+        with self.assertRaisesRegex(ToolingError, "PlayableWorldBoundGraphs") as raised:
+            self.package("title.world.json", features=[world_release.SDK_FEATURE])
+        self.assertEqual(raised.exception.code, "SdkIncompatible")
+        self.assertEqual(self.compiler.calls, [])
+
+    def test_a_disallowed_default_is_reported_before_cooking(self):
+        # A hand edit that the Editor's save would reject: the default is not among the allowed graphs.
+        self.policy["targets"][0]["allowed"] = ["common"]
+        (self.root / self.bindings.FILE_NAME).write_text(json.dumps(self.policy))
+        with self.assertRaises(ToolingError) as raised:
+            self.package("title.world.json")
+        self.assertEqual(raised.exception.code, "GraphUnavailable")
+        self.assertIn("World > Render Graphs", raised.exception.message)
+
+
 if __name__ == "__main__": unittest.main()

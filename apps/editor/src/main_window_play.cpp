@@ -7,6 +7,8 @@
 #include "internal/builtin_world.h"
 #include "internal/controller.h"
 #include "internal/document_well.h"
+#include "internal/graph_bindings.h"
+#include "internal/graph_bindings_document.h"
 #include "internal/graphics_capture_panel.h"
 #include "internal/main_window.h"
 
@@ -17,6 +19,7 @@
 #include "internal/playable_world.h"
 #include "internal/profiling_panel.h"
 #include "internal/render_scene.h"
+#include "internal/setup_guidance.h"
 #include "internal/tool_process.h"
 #include "internal/world_celestial_light.h"
 #include "internal/world_document.h"
@@ -663,6 +666,11 @@ void MainWindow::launchBuiltInWorld(PlayMode mode, const QString& spawn, bool sh
     }
     launch.SpawnEntity = spawn;
     launch.CaptureNextFrameDirectory = captureDirectory;
+    // A one-run choice applies to this launch only; the next Play starts with the World's bound default again.
+    launch.WorldGraph = mNextPlayGraph;
+    mNextPlayGraph.clear();
+    mLastPlayMode = mode;
+    mLastPlaySpawn = spawn;
     const foundation::uint64 generation = ++mPlayWaitGeneration;
     mPlayWorldName = GetWorldName(launch.WorldPath);
     mPlaySpawnName = GetEntityName(World_->Document(), launch.SpawnEntity);
@@ -725,6 +733,56 @@ void MainWindow::showPlayStage(PlayProgressStage stage)
     RenderStatus();
     // Stop and Cancel retire a Play that is still waiting, before any job exists to stop.
     RenderCapabilities();
+}
+
+void MainWindow::onWorldGraphUnavailable(const QString& world, const QString& graph, const QString& message)
+{
+    GraphBindingScope scope;
+    scope.Kind = GraphBindingTarget::World;
+    scope.Path = world;
+    const GraphBindingChoice& choice = mGraphBindingsOrNull->GetSaved().GetEffectiveChoice(scope);
+    // Offer Engine Raster only where the binding admits it, and never again after it was the refused choice.
+    const bool canPlayRaster = mGraphBindingsOrNull->GetSaved().IsPresent == true &&
+                               choice.Allowed.contains(GetEngineRasterGraphKey()) == true &&
+                               graph != GetEngineRasterGraphKey();
+    QMessageBox* dialog =
+        new QMessageBox(QMessageBox::Warning,
+                        QStringLiteral("Render Graph Unavailable"),
+                        QStringLiteral("%1 can't start with its bound render graph.").arg(GetWorldName(world)),
+                        QMessageBox::Cancel,
+                        this);
+    dialog->setObjectName(QStringLiteral("worldGraphUnavailableDialog"));
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setInformativeText(
+        ReplaceResultCodeNames(message) +
+        (canPlayRaster == true ? QStringLiteral("\n\nEngine Raster is allowed for this World. Play Once with Engine "
+                                                "Raster keeps the binding unchanged.")
+         : graph == GetEngineRasterGraphKey()
+             ? QStringLiteral("\n\nEngine Raster itself could not start. Repair the World or its bindings.")
+             : QStringLiteral("\n\nEngine Raster is not among this World's graphs, so Play cannot substitute it.")));
+    QPushButton* rasterOrNull = nullptr;
+    if (canPlayRaster == true)
+    {
+        rasterOrNull = dialog->addButton(QStringLiteral("Play Once with Engine Raster"), QMessageBox::AcceptRole);
+        rasterOrNull->setObjectName(QStringLiteral("playOnceWithRasterButton"));
+    }
+    QPushButton* repair = dialog->addButton(QStringLiteral("Open Render Graph Bindings"), QMessageBox::ActionRole);
+    repair->setObjectName(QStringLiteral("openGraphBindingsButton"));
+    dialog->setDefaultButton(QMessageBox::Cancel);
+    const QString spawn = mLastPlaySpawn;
+    const PlayMode mode = mLastPlayMode;
+    connect(dialog, &QMessageBox::finished, this, [this, dialog, rasterOrNull, repair, scope, spawn, mode](int) {
+        if (rasterOrNull != nullptr && dialog->clickedButton() == rasterOrNull)
+        {
+            mNextPlayGraph = GetEngineRasterGraphKey();
+            launchBuiltInWorld(mode, spawn, false);
+        }
+        else if (dialog->clickedButton() == repair)
+        {
+            showGraphBindings(scope);
+        }
+    });
+    dialog->open();
 }
 
 void MainWindow::renderPlayProgress()
