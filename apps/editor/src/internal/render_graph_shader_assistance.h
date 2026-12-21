@@ -8,8 +8,11 @@
 #include "internal/render_graph_job.h"
 #include "internal/render_graph_target_code.h"
 
+#include <QByteArray>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QMap>
+#include <QStringList>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QWidget>
@@ -131,6 +134,8 @@ private:
     [[nodiscard]] QString findPreferredContext(const QJsonObject& payload) const;
     void publishContexts();
     void prepare();
+    void cancelPreparation();
+    void updateDependencies();
     void accept(const RenderGraphJobResult& result);
     void acceptTarget(const RenderGraphJobResult& result);
     void cancelTarget();
@@ -150,6 +155,13 @@ private:
     ToolingPaths mTooling;
     RenderGraphJob mJob;
     QTimer mDeadline;
+    QTimer mDependencyDelay;
+    /// Authored inputs of this tab's compiler snapshot, shared with the draft until edited.
+    QMap<QString, QByteArray> mDependencies;
+    QByteArray mSourceDraft;
+    QStringList mDirectIncludes;
+    /// This preparation must publish even without a live completion or navigation request.
+    bool mShouldStartAnalysis = false;
     RenderGraphJob mTargetJob;
     QTimer mTargetDeadline;
     RenderGraphTargetCode mTargetCode;

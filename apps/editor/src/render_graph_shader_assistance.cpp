@@ -4,6 +4,7 @@
 
 #include "internal/code_text.h"
 #include "internal/render_graph_document.h"
+#include "internal/render_graph_shader_includes.h"
 #include "internal/render_graph_shader_language.h"
 
 #include <QByteArrayView>
@@ -75,6 +76,8 @@ protected:
 };
 
 constexpr int32 PREPARATION_TIMEOUT_MILLISECONDS = 15000;
+/// Coalesce edits before capturing and staging a new package for each consumer.
+constexpr int32 DEPENDENCY_DELAY_MILLISECONDS = 250;
 /// A target compile runs the real build stage compiler, which takes longer than preparing a
 /// language context.
 constexpr int32 TARGET_CODE_TIMEOUT_MILLISECONDS = 60000;
@@ -148,11 +151,15 @@ RenderGraphShaderAssistance::RenderGraphShaderAssistance(RenderGraphDocument& in
     // The host places the status line (GetStatusLabel), under the editor, so the header stays one row.
     connect(&mAssistance, &CodeAssistance::StatusChanged, this, &RenderGraphShaderAssistance::setStatus);
     connect(&mAssistance, &CodeAssistance::ContextRequested, this, &RenderGraphShaderAssistance::prepare);
+    mDependencyDelay.setSingleShot(true);
+    mDependencyDelay.setInterval(DEPENDENCY_DELAY_MILLISECONDS);
+    connect(&mDependencyDelay, &QTimer::timeout, this, &RenderGraphShaderAssistance::prepare);
     connect(&mAssistance, &CodeAssistance::ContextCancelled, this, [this]() {
-        ++mNextRequest;
-        mHasPending = false;
-        mDeadline.stop();
-        mJob.Cancel();
+        // Dismissing completion must not discard a pending dependency refresh.
+        if (mShouldStartAnalysis == false)
+        {
+            cancelPreparation();
+        }
     });
     connect(mContexts, &QComboBox::activated, this, [this](int32 index) {
         SelectContext(mContexts->itemData(index).toString());
@@ -170,8 +177,7 @@ RenderGraphShaderAssistance::RenderGraphShaderAssistance(RenderGraphDocument& in
     mDeadline.setSingleShot(true);
     mDeadline.setInterval(PREPARATION_TIMEOUT_MILLISECONDS);
     connect(&mDeadline, &QTimer::timeout, this, [this]() {
-        mHasPending = false;
-        mJob.Cancel();
+        mShouldStartAnalysis = false;
         mAssistance.Cancel();
         setStatus(QStringLiteral("Shader context preparation timed out. Check the graph and Retry assistance."));
     });
@@ -191,6 +197,14 @@ RenderGraphShaderAssistance::RenderGraphShaderAssistance(RenderGraphDocument& in
 #endif
 }
 
+void RenderGraphShaderAssistance::cancelPreparation()
+{
+    ++mNextRequest;
+    mHasPending = false;
+    mDeadline.stop();
+    mJob.Cancel();
+}
+
 void RenderGraphShaderAssistance::SelectContext(const QString& identity)
 {
 #if defined(Q_OS_WASM)
@@ -202,15 +216,13 @@ void RenderGraphShaderAssistance::SelectContext(const QString& identity)
     }
     if (identity.isEmpty() == false)
     {
-        // A preparation still running belongs to the previous context: cancel it and retire its
-        // request ID, so its result cannot be accepted for this one.
-        ++mNextRequest;
-        mHasPending = false;
-        mDeadline.stop();
-        mJob.Cancel();
+        // Clearing the context also retires the previous preparation request.
+        mDependencyDelay.stop();
+        mShouldStartAnalysis = false;
         mAssistance.ClearContext();
         cancelTarget();
         mSelectedContext = identity;
+        mShouldStartAnalysis = mFile.endsWith(QStringLiteral(".luslh")) == false;
         mPreferredContext.clear();
         const QSignalBlocker blocker(mContexts);
         const int32 index = mContexts->findData(identity);
@@ -332,10 +344,8 @@ void RenderGraphShaderAssistance::Update(const QString& project,
 {
     if (project != mProject || epoch != mEpoch || manifest != mManifest || file != mFile || settings != mSettings)
     {
-        ++mNextRequest;
-        mHasPending = false;
-        mDeadline.stop();
-        mJob.Cancel();
+        mDependencyDelay.stop();
+        mShouldStartAnalysis = false;
         mAssistance.ClearContext();
         cancelTarget();
         mTargetCode = {};
@@ -351,6 +361,9 @@ void RenderGraphShaderAssistance::Update(const QString& project,
         mManifest = manifest;
         mFile = file;
         mSettings = settings;
+        mDependencies.clear();
+        mSourceDraft.clear();
+        mDirectIncludes.clear();
 #if defined(Q_OS_WASM)
         setStatus(QStringLiteral("Shader completion and signature help are available in the native editor."));
 #else
@@ -358,8 +371,72 @@ void RenderGraphShaderAssistance::Update(const QString& project,
 #endif
         Q_EMIT TargetCodeChanged();
     }
+#if !defined(Q_OS_WASM)
+    if (IsRenderGraphShaderSource(file) == true && file.endsWith(QStringLiteral(".luslh")) == false)
+    {
+        updateDependencies();
+    }
+#endif
     setVisible(IsRenderGraphShaderSource(file));
     publishContexts();
+}
+
+void RenderGraphShaderAssistance::updateDependencies()
+{
+    bool hasChanged = false;
+    for (QMap<QString, QByteArray>::const_iterator input = mDependencies.cbegin(); input != mDependencies.cend();
+         ++input)
+    {
+        if (mDocument.GetDraft(input.key()) != input.value())
+        {
+            hasChanged = true;
+            break;
+        }
+    }
+    const QByteArray source = mDocument.GetDraft(mFile);
+    if (hasChanged == false && source == mSourceDraft)
+    {
+        return;
+    }
+
+    // An inactive tab may never have requested a compiler context. Follow
+    // literal includes from the draft, stopping at cycles and SDK boundaries.
+    const RenderGraphSnapshot draft = mDocument.CaptureRecoverySnapshot(RenderGraphSource::Draft);
+    QStringList direct;
+    static_cast<void>(GetRenderGraphShaderIncludes(draft.Files, mFile, direct));
+    mSourceDraft = source;
+    if (hasChanged == false && direct == mDirectIncludes)
+    {
+        // Ordinary typing only changes the server overlay. Keep the compiler's
+        // linked inputs and avoid walking their transitive includes again.
+        return;
+    }
+    const bool shouldRefresh = hasChanged == true || mSelectedContext.isEmpty() == false || mJob.IsActive() == true;
+    mDirectIncludes = direct;
+    QMap<QString, QByteArray> dependencies;
+    QStringList pending = direct;
+    while (pending.isEmpty() == false)
+    {
+        const QString file = pending.takeLast();
+        if (file == mFile || dependencies.contains(file) == true)
+        {
+            continue;
+        }
+        dependencies.insert(file, draft.Files.value(file));
+        QStringList includes;
+        static_cast<void>(GetRenderGraphShaderIncludes(draft.Files, file, includes));
+        pending.append(includes);
+    }
+    mDependencies = Move(dependencies);
+    if (shouldRefresh == true)
+    {
+        // The consumer's own URI, version and bytes can all match a late report
+        // for an obsolete header. Retire that client before the debounce window.
+        cancelPreparation();
+        mShouldStartAnalysis = true;
+        mAssistance.ClearContext();
+        mDependencyDelay.start();
+    }
 }
 
 void RenderGraphShaderAssistance::RequestResourceApi()
@@ -384,6 +461,7 @@ QJsonArray RenderGraphShaderAssistance::GetResourceApi() const
 void RenderGraphShaderAssistance::prepare()
 {
 #if !defined(Q_OS_WASM)
+    mDependencyDelay.stop();
     if (mJob.IsActive() == true)
     {
         // Only one captured-package generation runs at once. A later intent is
@@ -395,6 +473,7 @@ void RenderGraphShaderAssistance::prepare()
     mResult = {};
     if (mTemporary.isValid() == false)
     {
+        mShouldStartAnalysis = false;
         mAssistance.Cancel();
         setStatus(QStringLiteral("Cannot capture the shader draft. Check temporary storage and retry."));
         return;
@@ -408,6 +487,7 @@ void RenderGraphShaderAssistance::prepare()
                          request,
                          error) == false)
     {
+        mShouldStartAnalysis = false;
         mAssistance.Cancel();
         setStatus(error);
         return;
@@ -415,6 +495,7 @@ void RenderGraphShaderAssistance::prepare()
     setStatus(QStringLiteral("Preparing shader context from this draft…"));
     if (mJob.Start(mTooling, request) == false)
     {
+        mShouldStartAnalysis = false;
         mAssistance.Cancel();
         setStatus(QStringLiteral("Cannot run shader context tooling. Repair project setup and retry."));
         return;
@@ -659,12 +740,18 @@ void RenderGraphShaderAssistance::accept(const RenderGraphJobResult& result)
     }
     if (result.Request.Revision != mDocument.GetRevision() || result.Request.InputIdentity != getIdentity())
     {
+        if (mShouldStartAnalysis == true)
+        {
+            mDependencyDelay.start();
+            return;
+        }
         setStatus(
             QStringLiteral("Shader inputs changed. Request completion or Retry assistance to refresh Shader API."));
         return;
     }
     if (result.IsSuccessful == false)
     {
+        mShouldStartAnalysis = false;
         mAssistance.Cancel();
         setStatus(result.Message +
                   QStringLiteral(" Repair the graph/shader inputs or tool selection, then Retry assistance."));
@@ -685,6 +772,7 @@ void RenderGraphShaderAssistance::accept(const RenderGraphJobResult& result)
     Q_EMIT ResourceApiChanged();
     setContexts(mResult);
     publish();
+    mShouldStartAnalysis = false;
 }
 
 void RenderGraphShaderAssistance::PreferContext(const QString& identity)
@@ -829,6 +917,7 @@ void RenderGraphShaderAssistance::publish()
     suffix.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
     suffix.replace(QLatin1Char('\r'), QLatin1Char('\n'));
     QMap<QString, CodeNavigationSource> navigationSources;
+    QMap<QString, QByteArray> capturedDependencies;
     QString alternateUri;
     qsizetype totalBytes = 0;
     for (const QJsonValueConstRef value : mResult.value(QStringLiteral("navigation_sources")).toArray())
@@ -868,12 +957,22 @@ void RenderGraphShaderAssistance::publish()
             continue;
         }
         navigationSources.insert(sourceUri.toString(), {isAuthored == true ? authored : QString{}, text});
+        // Include inputs supplied by the compiler, such as linked Slang stages.
+        if (isAuthored == true && authored != mFile)
+        {
+            capturedDependencies.insert(authored, mDocument.GetDraft(authored));
+        }
         if (isLusl == false && isAuthored == true && authored == mFile)
         {
             // The captured authored file is beside the generated unit. Its
             // language-server overlay uses the same generated surroundings.
             alternateUri = QUrl::fromLocalFile(capturedPath).toString();
         }
+    }
+    // A different selected program can drop inputs from the previous snapshot.
+    if (navigationSources.isEmpty() == false)
+    {
+        mDependencies = Move(capturedDependencies);
     }
     // The operands each context's generated surroundings declare, for ranking call arguments
     // and marking names some contexts lack (code editor M7, #3039). A context the export
@@ -914,7 +1013,7 @@ void RenderGraphShaderAssistance::publish()
                            navigationSources,
                            isLusl == true ? GetLuslServerProfile() : GetSlangServerProfile(),
                            alternateUri,
-                           false,
+                           mShouldStartAnalysis,
                            completionContexts);
 }
 } // namespace ludus::editor
