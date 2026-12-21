@@ -617,8 +617,12 @@ runs the same corpus through WebGPU in the `Browser backends and packages`
 workflow: `tests/sdk_consumer/random-parity-browser-test.mjs` loads it in the
 pinned Chromium and compares every result word with the CPU reference compiled
 into the same WebAssembly module. Integer words, versions and flags must match
-exactly. Pairwise weights, ray distances and barycentrics, and complex
-components pass within `1e-5 * max(1, abs(cpu))`. Multiple importance weights
+exactly. Pairwise weights, ray distances and barycentrics, complex components
+and wave results pass within `1e-5 * max(1, abs(cpu))`. The wave cases run the
+renderer's installed `wave_polarization.slang` on Complex32 indices: transmitted
+cosines, reduced transmittances, Fresnel coefficients and conductor Mueller
+matrices against float64 references in the corpus. The wave operators and the
+Steinberg physical-optics template share those Fresnel coefficients. Multiple importance weights
 pass within `1e-5 * abs(cpu)`, because WGSL bounds f32 division only by 2.5 ULP;
 zero weights stay exact. The complex polar and exponential lanes also allow the
 API sine/cosine bound described in

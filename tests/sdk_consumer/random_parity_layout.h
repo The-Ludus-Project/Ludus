@@ -58,3 +58,12 @@
 #define LUDUS_RANDOM_PARITY_CASE_COMPLEX_POLAR 20
 #define LUDUS_RANDOM_PARITY_CASE_COMPLEX_FUNCTIONS 21
 #define LUDUS_RANDOM_PARITY_CASE_COMPLEX_SCALE 22
+
+// Wave optics with a Complex32 relative index, through the renderer's installed wave_polarization.slang, whose Fresnel
+// coefficients the wave operators and the Steinberg physical-optics template share: header.y = incident cosine bits,
+// operand.xy = (real, imaginary) index bits. Transmission returns (cos_t real, cos_t imaginary, reduced T_s, reduced
+// T_p); Fresnel returns (f_ss real, f_ss imaginary, f_pp real, f_pp imaginary); conductor returns the normalized
+// Mueller matrix (1, m01 / m00, m22 / m00, m23 / m00).
+#define LUDUS_RANDOM_PARITY_CASE_WAVE_TRANSMISSION 23
+#define LUDUS_RANDOM_PARITY_CASE_WAVE_FRESNEL 24
+#define LUDUS_RANDOM_PARITY_CASE_WAVE_CONDUCTOR 25
