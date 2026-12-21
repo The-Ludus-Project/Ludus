@@ -37,8 +37,9 @@ using foundation::usize;
 
 /// Mismatches recorded in detail by CompareResults; the total count is unbounded.
 inline constexpr usize MAX_REPORTED_MISMATCHES = 16;
-/// Floating-point lanes pass within this multiple of max(1, |CPU result|); complex lanes also report
-/// against it alone, without the sine/cosine allowance, in ComplexPrecision.
+/// Floating-point lanes pass within this multiple of max(1, |CPU result|), and multiple importance
+/// weights within this multiple of the weight. Complex lanes also report against it alone, without the
+/// sine/cosine allowance, in ComplexPrecision.
 inline constexpr float32 PARITY_RELATIVE_TOLERANCE = 1e-5F;
 
 /// One kernel input: (kind, key low, key high, bound) then a kind-specific operand.
@@ -982,13 +983,20 @@ struct ParityComparison final
             const bool isRayTriangleFloat = kind == LUDUS_RANDOM_PARITY_CASE_RAY_TRIANGLE && lane < 3;
             const bool isComplex =
                 kind >= LUDUS_RANDOM_PARITY_CASE_COMPLEX_SUM && kind <= LUDUS_RANDOM_PARITY_CASE_COMPLEX_SCALE;
-            if (isPairwiseFloat == true || isRayTriangleFloat == true || isComplex == true)
+            // The two weights divide twice. WGSL ("Floating Point Accuracy", W3C WebGPU Shading Language) bounds
+            // f32 division by 2.5 ULP, and Dawn's Metal backend on an Apple M5 rounds three-strategy weights one
+            // ULP from C++. Weights lie in [0, 1], so the bound scales with the weight itself: zero weights still
+            // compare exactly. The version and rule-valid lanes always do.
+            const bool isMultipleImportanceWeight = kind == LUDUS_RANDOM_PARITY_CASE_MULTIPLE_IMPORTANCE && lane < 2;
+            if (isPairwiseFloat == true || isRayTriangleFloat == true || isComplex == true ||
+                isMultipleImportanceWeight == true)
             {
                 float32 value = 0;
                 float32 reference = 0;
                 std::memcpy(&value, &actual[index].Values[lane], sizeof(value));
                 std::memcpy(&reference, &expected[index].Values[lane], sizeof(reference));
-                const float32 scale = math::Max(1.0F, math::Abs(reference));
+                const float32 scale =
+                    isMultipleImportanceWeight == true ? math::Abs(reference) : math::Max(1.0F, math::Abs(reference));
                 float32 tolerance = PARITY_RELATIVE_TOLERANCE * scale;
                 if (isComplex == true)
                 {

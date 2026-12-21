@@ -39,7 +39,8 @@ const args = isDefaultAdapter ? [] : ['--enable-unsafe-webgpu', '--enable-featur
 const report = {kind:isDefaultAdapter ? 'real Chromium WebGPU on the default adapter; physical only when the adapter is' : 'real Chromium WebGPU on SwiftShader; physical GPU acceptance separate', args, host:{platform:platform(),release:release(),arch:arch()}, cases:[], console:[]};
 let browser, page;
 try {
-  browser = await chromium.launch({headless:true, args});
+  // The headless shell exposes no hardware adapter; the full browser in headless mode does.
+  browser = await chromium.launch({headless:true, args, ...(isDefaultAdapter ? {channel:'chromium'} : {})});
   const pin = JSON.parse(await readFile(new URL('../../config/shader_toolchain.json',import.meta.url))).wgsl_validator;
   assert.equal(browser.version(),pin.chromium_version);
   report.version = browser.version();
