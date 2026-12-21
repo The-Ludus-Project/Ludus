@@ -1,0 +1,299 @@
+"""RV1. Normalize project-owned declarations and link selected RS1 grants to numeric slots."""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import struct
+
+from . import render_graph, render_graph_bindings as bindings, render_graph_build as build
+from . import render_graph_endpoints as endpoints
+from .errors import ToolingError
+
+FILE_NAME = "ludus.render-scripts.json"
+VERSION = 2
+MAX_VARIABLES = 64
+MAX_INSTANCES = 16
+MAX_ELEMENTS = 256
+MAX_DEPTH = 4
+MAX_SLOT_BYTES = 4096
+MAX_CATALOG_BYTES = 16384
+MAX_SOURCE_BYTES = 1024 * 1024
+MARKER = b"// ludus-variable-v1 "
+# Relative dimensions within one project/capture branch. A render invocation also
+# knows its frame even though retries in later presentations reuse the render key.
+KEYS = {"Project": set(), "Target": {"target"}, "Graph": {"target", "graph"},
+        "View": {"target", "view"}, "Frame": {"frame"},
+        "Render": {"target", "graph", "view", "frame", "render"}, "Capture": {"capture"}}
+SCOPES = tuple(KEYS)
+INTEGERS = {prefix + str(bits): (-(1 << (bits - 1)), (1 << (bits - 1)) - 1) if prefix == "Int"
+            else (0, (1 << bits) - 1) for bits in (8, 16, 32, 64) for prefix in ("Int", "UInt")}
+WIDTHS = {"Boolean": 1, "Float32": 4, "Float64": 8,
+          **{name: (high.bit_length() + 7) // 8 for name, (_, high) in INTEGERS.items()}}
+
+
+def reject(field, cause, repair):
+    endpoints.reject(FILE_NAME, field, cause, repair)
+
+
+def _identifier(value, field, claimed=None):
+    endpoints.identifier(value, FILE_NAME, field, render_graph, claimed=claimed)
+
+
+def _layout(kind, field, depth=0):
+    """Bound the expanded payload before traversing defaults or generating native storage."""
+    if type(kind) is str and kind in WIDTHS:
+        return WIDTHS[kind]
+    if type(kind) is not dict or depth >= MAX_DEPTH:
+        reject(field, "unsupported variable type or depth", "Use a scalar or up to four vector, array or record levels.")
+    if "vector" in kind:
+        endpoints.fields(kind, {"vector", "length"}, FILE_NAME, field)
+        endpoints.integer(kind["length"], 2, 4, FILE_NAME, field + ".length")
+        if type(kind["vector"]) is not str or kind["vector"] not in WIDTHS:
+            reject(field, "invalid component", "Choose a scalar vector component.")
+        return kind["length"] * WIDTHS[kind["vector"]]
+    if "array" in kind:
+        endpoints.fields(kind, {"array", "capacity"}, FILE_NAME, field)
+        endpoints.integer(kind["capacity"], 1, MAX_ELEMENTS, FILE_NAME, field + ".capacity")
+        return WIDTHS["UInt32"] + kind["capacity"] * _layout(kind["array"], field + ".array", depth + 1)
+    endpoints.fields(kind, {"record"}, FILE_NAME, field)
+    size = 0
+    claimed = set()
+    for index, member in endpoints.rows(kind["record"], endpoints.MAX_FIELDS, FILE_NAME, field + ".record"):
+        key = f"{field}.record[{index}]"
+        endpoints.fields(member, {"id", "type"}, FILE_NAME, key)
+        _identifier(member["id"], key + ".id", claimed)
+        size += _layout(member["type"], key + ".type", depth + 1)
+    return size
+
+
+def _value(kind, value, field):
+    if type(kind) is dict:
+        if "record" in kind:
+            endpoints.fields(value, {m["id"] for m in kind["record"]}, FILE_NAME, field)
+            return {m["id"]: _value(m["type"], value[m["id"]], field + "." + m["id"]) for m in kind["record"]}
+        if "vector" in kind:
+            element, minimum, limit = kind["vector"], kind["length"], kind["length"]
+        else:
+            element, minimum, limit = kind["array"], 0, kind["capacity"]
+        return [_value(element, v, f"{field}[{i}]")
+                for i, v in endpoints.rows(value, limit, FILE_NAME, field, minimum=minimum)]
+    if kind in INTEGERS:
+        endpoints.integer(value, *INTEGERS[kind], FILE_NAME, field)
+        return value
+    if kind == "Boolean":
+        if type(value) is bool:
+            return value
+    elif type(value) in (float, int):
+        try:
+            number = float(value)
+            if kind == "Float32":
+                number = struct.unpack("<f", struct.pack("<f", number))[0]
+            if math.isfinite(number):
+                return number
+        except OverflowError:
+            pass
+    reject(field, f"invalid {kind}", f"Use a finite, representable {kind} value.")
+
+
+def _declaration(row, field, owner, ids, names, operations):
+    expected = {"id", "namespace", "name", "type", "scope", "default", "readers", "writer"}
+    optional = {"unit", "bounds", "carry"}
+    endpoints.fields(row, expected | (optional.intersection(row) if type(row) is dict else set()), FILE_NAME, field)
+    _identifier(row["id"], field + ".id", ids)
+    _identifier(row["namespace"], field + ".namespace")
+    for key in ("name", "unit"):
+        text = row.get(key, "")
+        if type(text) is not str or not text.isprintable() or text != text.strip() or len(text) > 128 or (
+                key == "name" and not text):
+            reject(field + "." + key, "invalid label", "Use printable text up to 128 characters without outer spaces.")
+    identity = (row["namespace"].casefold(), bindings._portable(row["name"]))
+    if identity in names:
+        reject(field + ".name", "ambiguous name", "Rename the variable or choose another namespace.")
+    names.add(identity)
+    if row["scope"] not in SCOPES:
+        reject(field + ".scope", "unknown scope", f"Select one of {SCOPES}.")
+    kind = row["type"]
+    size = _layout(kind, field + ".type")
+    if size > MAX_SLOT_BYTES:
+        reject(field + ".type", f"{size} bytes per instance", f"Reduce capacity to fit {MAX_SLOT_BYTES} bytes.")
+    slot = dict(row, bytes=size, owner=owner, unit=row.get("unit", ""))
+    if row["default"] is not None:
+        slot["default"] = _value(kind, row["default"], field + ".default")
+    if "bounds" in row:
+        bounds = row["bounds"]
+        if type(kind) is not str or kind == "Boolean" or type(bounds) is not list or len(bounds) != 2:
+            reject(field + ".bounds", "invalid bounds", "Give a numeric scalar an inclusive [minimum, maximum] pair.")
+        low, high = slot["bounds"] = [_value(kind, v, field + ".bounds") for v in bounds]
+        if low > high or (slot["default"] is not None and not low <= slot["default"] <= high):
+            reject(field + ".bounds", "inverted bounds or default outside range", "Order bounds and fit the default.")
+    seen = set()
+    for index, reader in endpoints.rows(row["readers"], len(operations), FILE_NAME, field + ".readers", minimum=0):
+        _identifier(reader, f"{field}.readers[{index}]", seen)
+        if reader not in operations:
+            reject(field + ".readers", "unknown reader", "Reference an existing attachment ID.")
+    slot["readers"] = sorted(row["readers"])
+    if row["writer"] is not None:
+        _identifier(row["writer"], field + ".writer")
+        if row["writer"] not in operations:
+            reject(field + ".writer", "unknown writer", "Reference an existing attachment ID.")
+    elif slot["default"] is None:
+        reject(field + ".default", "unset without producer", "Bind one writer or supply a typed default.")
+    if "carry" in row:
+        carry = row["carry"]
+        endpoints.fields(carry, {"from", "missing"}, FILE_NAME, field + ".carry")
+        _identifier(carry["from"], field + ".carry.from")
+        if (row["writer"] is not None or row["default"] is None or row["scope"] not in ("View", "Target")
+                or carry["missing"] not in ("Keep", "Reset")):
+            reject(field + ".carry", "ambiguous carry", "Use an initialized View or Target, no writer and Keep or Reset.")
+    return slot
+
+
+def extract(root, path, field):
+    """Explicit build only. A whole-line JSON annotation is data, irrespective of C++ preprocessing."""
+    try:
+        source = bindings._reference(root, path, field, kind="declaration", suffix=".cpp")
+        lines = build.read(source, MAX_SOURCE_BYTES).splitlines()
+        rows = []
+        for line_number, line in enumerate(lines, 1):
+            line = line.lstrip()
+            if line.startswith(b"// ludus-variable-"):
+                if not line.startswith(MARKER):
+                    reject(field, f"unknown annotation at line {line_number}", "Use // ludus-variable-v1 followed by JSON.")
+                rows.append(build.document(line[len(MARKER):], f"{path}:{line_number}"))
+                if len(rows) > MAX_VARIABLES:
+                    reject(field, "too many declarations", f"Keep at most {MAX_VARIABLES} variables.")
+    except ToolingError as error:
+        if error.code == "RenderGraphScript":
+            raise
+        reject(field, error.message, "Restore the project .cpp file and correct its literal JSON annotations.")
+    if not rows:
+        reject(field, "missing declarations", "Add a // ludus-variable-v1 JSON line or remove the source.")
+    return rows
+
+
+def catalog(root, document, *, refresh=False):
+    """Return one project-wide table. Slot numbers never depend on selection, labels or file order."""
+    operations = {item["id"] for item in document["attachments"]}
+    slots = {}
+    ids, names, paths = set(), set(), set()
+    total = 0
+
+    def append(rows, field, owner, minimum):
+        nonlocal total
+        for i, row in endpoints.rows(rows, MAX_VARIABLES, FILE_NAME, field, minimum=minimum):
+            key = f"{field}[{i}]"
+            slot = _declaration(row, key, owner, ids, names, operations)
+            total += slot["bytes"]
+            if len(slots) >= MAX_VARIABLES or total > MAX_CATALOG_BYTES:
+                reject(key, "catalog overflow", f"Keep at most {MAX_VARIABLES} slots and {MAX_CATALOG_BYTES} bytes.")
+            slots[slot["id"]] = slot
+
+    append(document["variables"], "variables", "Project", 0)
+    for i, source in endpoints.rows(document["sources"], MAX_VARIABLES, FILE_NAME, "sources", minimum=0):
+        field = f"sources[{i}]"
+        endpoints.fields(source, {"path", "variables"}, FILE_NAME, field)
+        path = source["path"]
+        if refresh:
+            source["variables"] = extract(root, path, field + ".path")
+        else:
+            try:
+                bindings._reference(root, path, field + ".path", kind="declaration", suffix=".cpp")
+            except ToolingError as error:
+                reject(field + ".path", error.message, "Restore the source or update its path and rebuild.")
+        if path in paths:
+            reject(field, "duplicate owner", "List each source once.")
+        paths.add(path)
+        append(source["variables"], field + ".variables", path, 1)
+    slots = dict(sorted(slots.items()))
+    for index, slot in enumerate(slots.values()):
+        slot["slot"] = index
+        if "carry" in slot:
+            start = slots.get(slot["carry"]["from"])
+            if (not start or start["scope"] != "Render" or start["writer"] is None
+                    or start["type"] != slot["type"] or start["unit"] != slot["unit"]):
+                reject(slot["id"] + ".carry", "incompatible carry source", "Choose a written Render of the same type and unit.")
+    for index, item in enumerate(document["attachments"]):
+        field = f"attachments[{index}].bindings"
+        claimed = set()
+        for i, request in endpoints.rows(item.get("bindings", []), MAX_VARIABLES, FILE_NAME, field, minimum=0):
+            key = f"{field}[{i}]"
+            endpoints.fields(request, {"id", "type", "scope", "unit", "access"}, FILE_NAME, key)
+            _identifier(request["id"], key + ".id", claimed)
+            slot = slots.get(request["id"])
+            if slot is None:
+                reject(key, "missing variable", "Restore the declaration or rebind by ID.")
+            _layout(request["type"], key + ".type")
+            for name in ("type", "scope", "unit"):
+                if request[name] != slot[name]:
+                    reject(key + "." + name, f"changed {name}", "Rebind to the current declaration or restore it.")
+            access = request["access"]
+            if not ((access == "Read" and item["id"] in slot["readers"]) or
+                    (access == "Write" and item["id"] == slot["writer"])):
+                reject(key + ".access", "denied access", "Grant this attachment the requested access or remove the binding.")
+    return slots
+
+
+def link(slots, invocations, graph_digest):
+    """Link active dependencies only. A carry crosses executions and never adds a same-render edge."""
+    producers = {}
+    reads = {}
+    outputs = {}
+    for index, item in enumerate(invocations):
+        reads[index] = []
+        outputs[index] = []
+        for request in item.get("bindings", []):
+            slot = slots[request["id"]]
+            number = slot["slot"]
+            access = request["access"]
+            if access == "Write":
+                outputs[index].append(slot)
+                producers[number] = index
+            else:
+                reads[index].append(slot)
+            request.clear()
+            request.update(slot=number, access=access)
+    if not producers and not any(reads.values()):
+        return None
+    dependencies = {i: set() for i in reads}
+    for index, inputs in reads.items():
+        for slot in inputs:
+            producer = producers.get(slot["slot"])
+            if producer is None:
+                if slot["default"] is None:
+                    reject(slot["id"], "missing active input", "Activate its writer for this target or supply a default.")
+            else:
+                dependencies[index].add(producer)
+    order = []
+    while dependencies:
+        ready = sorted(i for i, pending in dependencies.items() if not pending)
+        if not ready:
+            cycle = ", ".join(invocations[i]["id"] for i in dependencies)
+            reject("bindings", f"cyclic dependencies involving {cycle}", "Remove a dependency or carry a prior result.")
+        for index in ready:
+            order.append(index)
+            del dependencies[index]
+        for pending in dependencies.values():
+            pending.difference_update(ready)
+    # Grants on a later result cannot feed an earlier invocation. Distinct completion
+    # triggers have no guaranteed relative order, even when they coincide once.
+    for index, inputs in reads.items():
+        for slot in inputs:
+            producer = producers.get(slot["slot"])
+            if producer is not None:
+                start = invocations[producer]["cadence"]
+                end = invocations[index]["cadence"]
+                phases = endpoints.WRITE_PHASES
+                if start != end and (start not in phases or (end in phases and phases.index(start) > phases.index(end))):
+                    reject(slot["id"], "producer is not available at this cadence",
+                           "Move the writer earlier or carry a completed result.")
+            for output in outputs[index]:
+                if not KEYS[slot["scope"]] <= KEYS[output["scope"]]:
+                    reject(output["id"], f"ambiguous write from {slot['scope']} to {output['scope']}",
+                           "Use a matching scope or explicitly carry a selected render result.")
+    rows = list(slots.values())
+    semantic = [{k: v for k, v in row.items() if k not in ("owner", "name", "namespace")} for row in rows]
+    grants = [(item["id"], item["cadence"], item["ports"], item.get("bindings", [])) for item in invocations]
+    encoded = json.dumps([VERSION, MAX_INSTANCES, graph_digest, semantic, grants], sort_keys=True, separators=(",", ":")).encode()
+    return {"slots": rows, "order": order, "digest": hashlib.sha256(encoded).hexdigest(),
+            "max_instances": MAX_INSTANCES}

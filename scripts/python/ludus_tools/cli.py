@@ -589,7 +589,12 @@ def cmd_install_butler(args) -> int:
 def cmd_render_graph(args) -> int:
     from . import render_graph
 
-    if args.graph_action in ("resolve", "resolve-scripts", "save-bindings", "describe-bindings"):
+    if args.graph_action == "save-scripts":
+        from . import render_graph_scripts as scripts
+        document = scripts.save(args.project, sys.stdin.buffer.read(scripts.MAX_BYTES + 1), apply=args.apply)
+        print(_json.dumps({"schema": 1, "document": document} if args.json else document, indent=2))
+        return EXIT_OK
+    if args.graph_action in ("resolve", "resolve-scripts", "compile-variables", "save-bindings", "describe-bindings"):
         from . import render_graph_bindings as bindings
         if args.graph_action == "save-bindings":
             result = bindings.save(args.project, sys.stdin.buffer.read(bindings.MAX_BYTES + 1))
@@ -597,12 +602,22 @@ def cmd_render_graph(args) -> int:
             result = bindings.describe(args.project)
         else:
             kind = "world" if args.world is not None else "scene"
-            if args.graph_action == "resolve-scripts":
+            options = {}
+            if args.graph_action in ("resolve-scripts", "compile-variables"):
+                options["check_sources"] = args.graph_action == "compile-variables"
                 from .render_graph_scripts import resolve
             else:
                 resolve = bindings.resolve
             result = resolve(args.project, kind, getattr(args, kind),
-                             graph=args.graph, configuration=args.configuration)
+                             graph=args.graph, configuration=args.configuration, **options)
+        if args.graph_action == "compile-variables":
+            from .render_variable_header import generate
+            header = generate(result["scripts"])
+            if args.json:
+                print(_json.dumps({"schema": 1, "header": header, "bindings": result}))
+            else:
+                print(header, end="")
+            return EXIT_OK
         # Escape Unicode paths in the response so a redirected legacy console
         # cannot report failure after the file has already been replaced.
         payload = {"schema": 1, "bindings": result} if args.json else result
@@ -1037,6 +1052,11 @@ def build_parser() -> argparse.ArgumentParser:
     resolve.set_defaults(func=cmd_render_graph)
     graphs.add_parser("resolve", parents=[resolve], help="resolve project graph choices for a World or standalone scene")
     graphs.add_parser("resolve-scripts", parents=[resolve], help="check render script grants without running scripts")
+    graphs.add_parser("compile-variables", parents=[resolve], help="emit a native header for the selected variable grants")
+    scripts = graphs.add_parser("save-scripts", help="preview render declarations and extract literal C++ metadata from a stdin draft")
+    scripts.add_argument("--project", required=True)
+    scripts.add_argument("--apply", action="store_true", help="atomically replace ludus.render-scripts.json")
+    scripts.set_defaults(func=cmd_render_graph)
     save = graphs.add_parser("save-bindings", help="validate and save ludus.rendering.json from UTF-8 stdin")
     save.add_argument("--project", required=True, help="project root directory")
     save.set_defaults(func=cmd_render_graph)

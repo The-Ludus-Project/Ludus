@@ -1601,6 +1601,62 @@ class InstalledToolsTests(unittest.TestCase):
                     self.assertEqual(run("resolve-scripts", *args)["bindings"], answer)
         self.assertEqual((root / "ludus.rendering.json").read_bytes(), original)
 
+    def test_relocated_render_variables(self):
+        import subprocess
+        import sys
+        from test_render_variables import stage, resolve
+        from ludus_tools import render_variable_header
+
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name) / "project"
+        draft = stage(root)
+        launcher = shutil.which("ludus")
+        command = [launcher] if launcher else [sys.executable, "-m", "ludus_tools"]
+        env = dict(os.environ, PYTHONNOUSERSITE="1", PYTHONIOENCODING="ascii", PYTHONOPTIMIZE="1")
+        env.pop("PYTHONPATH", None)
+        if not launcher:
+            env["PYTHONPATH"] = str(ROOT / "scripts/python")
+
+        def run(action, *args, data=None, status=0):
+            result = subprocess.run([*command, "--json", "render-graph", action, "--project", str(root), *args],
+                                    cwd=root.parent, env=env, input=data, capture_output=True)
+            self.assertEqual(result.returncode, status, (result.stdout, result.stderr))
+            return json.loads(result.stdout)
+
+        selected = ("--world", "slit.world.json", "--configuration", "Default")
+        sidecar = "ludus.render-scripts.json"
+        preview = run("save-scripts", data=json.dumps(draft).encode())["document"]
+        self.assertFalse((root / sidecar).exists())
+        applied = run("save-scripts", "--apply", data=json.dumps(preview).encode())["document"]
+        self.assertEqual(preview, applied)
+        header = render_variable_header.generate(resolve(root))
+        root = root.rename(root.with_name("moved project"))
+        self.assertEqual(run("compile-variables", *selected)["header"], header)
+        applied["variables"][0]["name"] = "Renamed"
+        run("save-scripts", "--apply", data=json.dumps(applied).encode())
+        self.assertEqual(run("compile-variables", *selected)["header"], header)
+        original = (root / sidecar).read_bytes()
+        for changes in ({"type": "Float64"}, {"scope": "Graph"}, {"default": 1e100}, {"readers": []}):
+            with self.subTest(changes=changes), patch.dict(applied["variables"][0], changes):
+                error = run("save-scripts", "--apply", data=json.dumps(applied).encode(), status=1)["error"]
+                self.assertEqual(error["code"], "RenderGraphScript")
+                self.assertEqual((root / sidecar).read_bytes(), original)
+        reader, writer = applied["attachments"]
+        with patch.dict(writer, targets=[{"world": "third.world.json"}]):
+            error = run("save-scripts", "--apply", data=json.dumps(applied).encode(), status=1)["error"]
+            self.assertIn("missing active input", error["message"])
+        with (patch.dict(applied["variables"][0], writer="gallery", readers=["producer"]),
+              patch.dict(reader["bindings"][0], access="Write"),
+              patch.dict(writer["bindings"][0], access="Read")):
+            error = run("save-scripts", "--apply", data=json.dumps(applied).encode(), status=1)["error"]
+            self.assertIn("cyclic", error["message"])
+        self.assertEqual((root / sidecar).read_bytes(), original)
+        source = root / "owner.cpp"
+        source.write_text(source.read_text().replace("Collection", "Stale"))
+        self.assertIn("variables", run("resolve-scripts", *selected)["bindings"]["scripts"])
+        self.assertIn("save-scripts", run("compile-variables", *selected, status=1)["error"]["message"])
+
     def test_installed_modules_import_without_the_source_tree(self):
         # A module-level import of an uninstalled module (render_graph_layout) only failed in the
         # batch's installed-SDK consumers; integration PRs do not run them.
@@ -1619,8 +1675,8 @@ class InstalledToolsTests(unittest.TestCase):
             # build.py's own imports, resolved against only the installed copy (-E -s also drop
             # PYTHONPATH and user site-packages, which may hold the full ludus_tools).
             probe = ('import sys; sys.path.insert(0, sys.argv[1]); '
-                     'from ludus_tools import render_graph_build, render_graph_execution, render_graph_bindings, render_graph_scripts; '
-                     'modules = (render_graph_bindings, render_graph_build, render_graph_scripts); '
+                     'from ludus_tools import render_graph_build, render_graph_execution, render_graph_bindings, render_graph_scripts, render_variable_header; '
+                     'modules = (render_graph_bindings, render_graph_build, render_graph_scripts, render_variable_header); '
                      'sys.exit(0 if all(m.__file__.startswith(sys.argv[1]) for m in modules) else 1)')
             result = subprocess.run([sys.executable, '-O', '-E', '-s', '-c', probe, temporary],
                                     capture_output=True, text=True, check=False)
