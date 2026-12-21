@@ -130,6 +130,7 @@ template <class Scalar>
 /// Quotient for finite inputs and a nonzero denominator. Normalize before squaring and allow headroom for the sum.
 /// Components below the precision of the normalized operands can underflow. Use TryDivideComplex at input boundaries.
 template <class Scalar>
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): division uses conventional numerator / denominator order.
 [[nodiscard]] ComplexValue<Scalar> DivideComplex(ComplexValue<Scalar> numerator,
                                                  ComplexValue<Scalar> denominator) noexcept
 {
