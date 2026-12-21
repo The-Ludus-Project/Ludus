@@ -432,6 +432,25 @@ TEST_CASE("RS3 readback reserves budgets and coalesces a busy view without parti
         renderer::ResultReadback wide;
         REQUIRE(wide.Initialize(session.Device) == ReadbackStatus::Ready);
         CHECK(wide.Request(oversized) == ReadbackStatus::Capacity);
+
+        // A one-texel-wide column packs into few bytes but stages each row at the RHI's 256-byte pitch.
+        constexpr usize STAGING_ROW_BYTES = 256;
+        renderer::ReadbackSource column;
+        column.Kind = renderer::ReadbackSourceKind::Texture;
+        column.Region.Width = 1;
+        column.Region.Height = static_cast<uint32>(capabilities.TransferBytes / STAGING_ROW_BYTES + 1);
+        const renderer::ReadbackField red{ .Source = 0, .Element = renderer::ReadbackElement::Unorm8 };
+        const renderer::ReadbackRequest tall
+        {
+            .Identity = MakeIdentity(4, FIRST_FRAME, 6),
+            .Sources = {&column, 1},
+            .Fields = {&red, 1},
+        };
+        REQUIRE(renderer::ResultReadback::Measure(tall, required) == ReadbackStatus::Ready);
+        CHECK(required < capabilities.TransferBytes);
+        const usize copiesBefore = rhi::reference::Copies;
+        CHECK(wide.Request(tall) == ReadbackStatus::Capacity);
+        CHECK(rhi::reference::Copies == copiesBefore);
     }
     readback.Reset();
     REQUIRE(rhi::Destroy(session.Device, buffer) == rhi::RasterStatus::Ready);

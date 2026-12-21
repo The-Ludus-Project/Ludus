@@ -8272,7 +8272,8 @@ schedule reads; a native host drives the loop below.
 | `Previous` | The host's revision changed after the render was prepared. The callback compares against the captured revision; its state change is discarded. Label it Previous. |
 
 A set holds 1–4 sources and up to 32 fields. Each source uses one RHI readback
-slice, at most `TransferBytes`, 256 KiB by default. The device has four slices
+slice, at most `TransferBytes`, 256 KiB by default. A texture rectangle counts
+each row at the RHI's 256-byte staging pitch. The device has four slices
 shared with other readbacks. The default service budget is all four slices.
 One set per attachment and view is in flight, and at most eight sets per
 service. Texture copies are tightly packed top-down rows, so only the

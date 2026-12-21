@@ -14,6 +14,8 @@ namespace
 {
 constexpr usize WORD_BYTES = 4;
 constexpr usize TEXEL_BYTES = 4;
+/// The RHI stages texture readback rows at this pitch (lifetime.h RequestTextureReadback).
+constexpr usize STAGING_ROW_ALIGNMENT = 256;
 constexpr float64 UNORM8_MAXIMUM = 255.0;
 
 usize GetElementBytes(ReadbackElement element) noexcept
@@ -80,6 +82,23 @@ bool GetSourceBytes(const ReadbackSource& source, usize& outBytes) noexcept
     }
     outBytes = bytes;
     return true;
+}
+
+/// Bytes a valid source occupies in one RHI readback slice: texture rows are padded to the staging pitch.
+bool GetSliceBytes(const ReadbackSource& source, usize& outBytes) noexcept
+{
+    if (source.Kind != ReadbackSourceKind::Texture)
+    {
+        return GetSourceBytes(source, outBytes);
+    }
+    const usize rowBytes = static_cast<usize>(source.Region.Width) * TEXEL_BYTES;
+    usize paddedRow = 0;
+    if (TryAdd(rowBytes, STAGING_ROW_ALIGNMENT - 1, paddedRow) == false)
+    {
+        return false;
+    }
+    paddedRow -= paddedRow % STAGING_ROW_ALIGNMENT;
+    return TryMultiply(paddedRow, static_cast<usize>(source.Region.Height), outBytes);
 }
 
 /// Whether a field's elements lie inside a copied source of the given bytes.
@@ -272,9 +291,9 @@ ReadbackStatus ResultReadback::Request(const ReadbackRequest& request) noexcept
     bool hasOversizedSource = false;
     for (const ReadbackSource& source : request.Sources)
     {
-        usize sourceBytes = 0;
-        (void)GetSourceBytes(source, sourceBytes);
-        hasOversizedSource = hasOversizedSource == true || sourceBytes > mSliceBytes;
+        usize sliceBytes = 0;
+        hasOversizedSource =
+            hasOversizedSource == true || GetSliceBytes(source, sliceBytes) == false || sliceBytes > mSliceBytes;
     }
     if (mSets.GetSize() >= mBudget.Sets || bytes > mByteLimit - mReport.ReservedBytes || hasOversizedSource == true)
     {
