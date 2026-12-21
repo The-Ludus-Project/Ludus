@@ -592,6 +592,7 @@ add_subdirectory(modules/runtime/resources)
 # runtime library and the loader live under the native branch below.
 add_subdirectory(modules/runtime/game_api)
 add_subdirectory(modules/runtime/property_binding)
+add_subdirectory(modules/runtime/render_variables)
 
 if(NOT EMSCRIPTEN OR LUDUS_BUILD_WEB_TEXT)
     add_subdirectory(modules/text)
@@ -942,6 +943,8 @@ install(FILES scripts/python/ludus_tools/__init__.py scripts/python/ludus_tools/
     scripts/python/ludus_tools/render_graph_bindings.py
     scripts/python/ludus_tools/render_graph_endpoints.py
     scripts/python/ludus_tools/render_graph_scripts.py
+    scripts/python/ludus_tools/render_variables.py
+    scripts/python/ludus_tools/render_variable_header.py
     scripts/python/ludus_tools/render_graph_language.py
     scripts/python/ludus_tools/render_graph_layout.py
     scripts/python/ludus_tools/render_graph_upscale.py scripts/python/ludus_tools/render_graph_sizes.py

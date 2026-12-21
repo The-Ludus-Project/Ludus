@@ -321,8 +321,10 @@ table. Record GPU evidence per backend and capability in the
 **RS1 metadata and the RS2 source-tree callback host are implemented.** The
 [project tools](../development/render-graph-authoring.md#declare-and-check-render-script-access)
 validate grants. The [Qt-free host](../development/render-graph-authoring.md#run-a-scalar-callback-in-a-source-build)
-runs scalar callbacks and exposes lifecycle events. Variables, scheduling,
-device transfers and editor interactions below are proposals from [#3888](https://github.com/The-Ludus-Project/Ludus/issues/3888)
+runs scalar callbacks and exposes lifecycle events. RV1 adds
+[project declarations and scoped native storage](../development/render-graph-authoring.md#declare-project-render-variables).
+Automatic scheduling, device transfers and editor interactions below
+are proposals from [#3888](https://github.com/The-Ludus-Project/Ludus/issues/3888)
 and [#3916](https://github.com/The-Ludus-Project/Ludus/issues/3916).
 Give a project two independent tools. A **render script** reads declared
 results or supplies typed inputs to an eligible graph. **Debug text** lets
@@ -416,7 +418,10 @@ originating dialog as well as on the card. Clear it on success.
 
 ### User-defined render variables
 
-**Proposed in [#3916](https://github.com/The-Ludus-Project/Ludus/issues/3916).**
+**RV1 implements the declaration and storage portion of [#3916](https://github.com/The-Ludus-Project/Ludus/issues/3916).**
+The [installed tools and native contract](../development/render-graph-authoring.md#declare-project-render-variables)
+cover explicit build and host admission. Automatic scheduling, passing
+variables to callbacks, live inspection and the editor journeys below remain planned.
 A project declares a value once and binds it wherever it is needed. The engine
 knows the type, lifetime and allowed operations. Names such as `AperturePower`
 and `ExposureGain` belong to the project. No field is added to World, a
