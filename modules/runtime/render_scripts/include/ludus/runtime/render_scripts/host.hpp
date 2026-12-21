@@ -40,7 +40,11 @@ enum class Status : uint8
     Memory,       ///< Reduce VM live storage or free host memory.
     Fault,        ///< Repair the failed script and apply a fresh generation.
     Busy,         ///< Defer nested dispatch until the current call returns.
+    Previous,     ///< Delivered against captured inputs that are no longer live. State unchanged; label it Previous.
 };
+
+/// Typed values one completed request can deliver, matching renderer::MAX_READBACK_FIELDS.
+inline constexpr usize MAX_RESULTS = 32;
 
 /// One project activation. Use distinct hosts for live presentation and frozen captures.
 struct Instance
@@ -71,8 +75,11 @@ struct Event
     uint32 Sample = 0;                ///< Zero-based sample index.
     uint32 Epoch = 0;                 ///< Nonzero accumulation identity when applicable.
     uint32 Request = 0;               ///< Nonzero on submission with requested completion.
-    float64 Result = 0;               ///< CPU scalar available only at ResultsReady.
+    float64 Result = 0;               ///< First of Results, or the only CPU scalar, at ResultsReady.
     float64 State = 0;                ///< Callback-local scalar, private to this view or shared host phase.
+    /// ResultsReady only: up to MAX_RESULTS finite values in declared field order, borrowed for the dispatch.
+    /// Empty delivers the Result scalar alone.
+    BorrowedView<const float64> Results{nullptr, 0};
     /// Frozen scalar inputs of an InputsChanged evaluation in the operation's declared read order.
     /// Luau receives them as the one-based `event.Inputs` array. Other phases deliver none.
     StaticArray<float64, MAX_EVENT_INPUTS> Inputs{};
@@ -182,9 +189,17 @@ public:
     Apply(Instance owner, BorrowedView<const Program> programs, Limits limits, Batch& outBatch) noexcept;
     /// Deliver inputs, presentation, render or completion. The host freezes time and revision
     /// at preparation. Later events name that render by owner, view, frame and render serial.
+    /// ResultsReady releases the request once its identity matches, whatever the outcome. It carries the
+    /// captured revision, frame and render, even when a later render of the view was already prepared.
+    /// A live result whose captured revision is older than the committed one returns Previous with its
+    /// messages and no state change. A capture freezes its revision and never reports Previous.
     /// An InputsChanged event needs a strictly increasing Revision, such as an RV2 run identity,
     /// and finite Inputs; its programs may write their declared outputs.
     [[nodiscard]] Status Dispatch(const Event& event, Batch& outBatch) noexcept;
+    /// Release an outstanding request whose copy failed, was cancelled or can never complete, so the view
+    /// can request again. Name it as Submitted did, by owner, view, frame, render and request serial.
+    /// @return Committed when released; Stale for an unknown, delivered or already released request; Busy nested.
+    [[nodiscard]] Status Cancel(const Event& request) noexcept;
     /// Cancel pending work and release storage even if the final handler fails.
     [[nodiscard]] Status Retire(Instance owner, Batch& outBatch) noexcept;
     /// Live VM allocation bytes, zero when disabled or native-only.
