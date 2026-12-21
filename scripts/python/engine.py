@@ -653,6 +653,56 @@ def macos_sdk_candidates(preferred: Path) -> list[Path]:
     return result
 
 
+VENDOR_AVAILABILITY_OFF = re.compile(r"^[ \t]*#[ \t]*define[ \t]+_LIBCPP_HAS_VENDOR_AVAILABILITY_ANNOTATIONS[ \t]+0[ \t]*$",
+                                     re.MULTILINE)
+VENDOR_AVAILABILITY_ON = "#define _LIBCPP_HAS_VENDOR_AVAILABILITY_ANNOTATIONS 1"
+LIBCXX_OVERLAY_MARKER = ".ludus-libcxx-overlay.json"
+
+
+def macos_libcxx_headers(root: Path, libcxx: Path) -> Path:
+    """Return libc++ headers that only declare what the deployment target's system libc++ exports.
+
+    Ludus links Apple's ``/usr/lib/libc++`` on macOS, so the headers must select
+    declarations by ``-mmacosx-version-min``. Homebrew configures libc++ with
+    vendor availability annotations; the official llvm-project archives do not,
+    so their headers call functions that only newer system libraries export
+    (LLVM 21 moved ``std::hash`` of pointers to ``std::__1::__hash_memory``).
+    For those headers, return ``out/host-tools/libcxx-availability``: links to
+    every header plus a ``__config_site`` with the annotations on, so libc++'s
+    ``__configuration/availability.h`` maps each feature to its macOS release.
+    Other headers are returned unchanged.
+    """
+    config_site = libcxx / "__config_site"
+    try:
+        text = config_site.read_text(encoding="utf-8")
+    except OSError:
+        return libcxx
+    if VENDOR_AVAILABILITY_OFF.search(text) is None:
+        return libcxx
+    overlay = root / "out/host-tools/libcxx-availability"
+    identity = {"headers": str(libcxx.resolve()), "config_site": init_cache.file_digest(config_site)}
+    marker = overlay / LIBCXX_OVERLAY_MARKER
+    with contextlib.suppress(OSError, ValueError):
+        if json.loads(marker.read_text(encoding="utf-8")) == identity:
+            return overlay
+    if overlay.is_symlink() or (overlay.exists() and not marker.is_file()):
+        raise EngineError(f"cannot replace {overlay}: it was not created by init.sh. Remove it and rerun ./init.sh.")
+    staging = overlay.with_name(overlay.name + ".tmp")
+    shutil.rmtree(staging, ignore_errors=True)
+    staging.mkdir(parents=True)
+    for entry in libcxx.iterdir():
+        if entry.name != "__config_site":
+            (staging / entry.name).symlink_to(entry.resolve())
+    (staging / "__config_site").write_text(
+        VENDOR_AVAILABILITY_OFF.sub(VENDOR_AVAILABILITY_ON + "  // Ludus: annotated for Apple's system libc++ (engine.py)",
+                                    text),
+        encoding="utf-8")
+    (staging / LIBCXX_OVERLAY_MARKER).write_text(json.dumps(identity) + "\n", encoding="utf-8")
+    shutil.rmtree(overlay, ignore_errors=True)
+    staging.rename(overlay)
+    return overlay
+
+
 def probe_macos_sdk(root: Path, sdk: Path, libcxx: Path) -> tuple[int, str]:
     # Compile and link rather than checking a version label: Apple SDK math
     # headers can require compiler-resource macros absent from older Clang.
@@ -662,15 +712,19 @@ def probe_macos_sdk(root: Path, sdk: Path, libcxx: Path) -> tuple[int, str]:
     # (Catch2 needs DBL_MAX_10_EXP). Thanks to Ian Anderson (LLVM), "[libc++]
     # Remove libc++'s <float.h>", llvm/llvm-project#175849 (LLVM 23):
     # https://github.com/llvm/llvm-project/pull/175849
+    # The unordered_map of pointers links std::__1::__hash_memory when the headers
+    # ignore the deployment target, which a macOS 15 SDK's libc++ does not export.
     for metadata in (sdk / "SDKSettings.json", libcxx / "__config"):
         if not metadata.is_file():
             return 1, f"Incomplete SDK/header installation: missing {metadata}"
-    source = ("#include <cmath>\n#include <cfloat>\n#include <string_view>\n"
+    source = ("#include <cmath>\n#include <cfloat>\n#include <string_view>\n#include <unordered_map>\n"
               "#ifndef NAN\n#error LudusSDK_missing_NAN\n#endif\n"
               "#ifndef INFINITY\n#error LudusSDK_missing_INFINITY\n#endif\n"
               "#ifndef DBL_MAX_10_EXP\n#error LudusSDK_missing_DBL_MAX_10_EXP\n#endif\n"
               "int main() { volatile double n = NAN; volatile double i = INFINITY; "
-              "return std::isnan(n) && std::isinf(i) && std::string_view(\"sdk\").size() == 3 ? 0 : 1; }\n")
+              "std::unordered_map<const void*, int> hashed; hashed.emplace(&hashed, 1); "
+              "return std::isnan(n) && std::isinf(i) && std::string_view(\"sdk\").size() == 3 "
+              "&& hashed.size() == 1 ? 0 : 1; }\n")
     import tempfile
     with tempfile.TemporaryDirectory(prefix="ludus-sdk-probe-") as temporary:
         return capture_command_quiet(
@@ -690,7 +744,8 @@ def macos_sdk_probe_inputs(root: Path, sdk: Path, libcxx: Path) -> dict[str, obj
         compiler_identity = "missing"
     return {"compiler": compiler_identity, "sdk": str(sdk),
             "sdk_settings": init_cache.file_digest(sdk / "SDKSettings.json"), "libcxx": str(libcxx),
-            "libcxx_config": init_cache.file_digest(libcxx / "__config")}
+            "libcxx_config": init_cache.file_digest(libcxx / "__config"),
+            "libcxx_config_site": init_cache.file_digest(libcxx / "__config_site")}
 
 
 def probe_macos_sdk_once(root: Path, sdk: Path, libcxx: Path) -> tuple[int, str]:
@@ -723,6 +778,7 @@ def configure_macos_sdk(root: Path, llvm_major: int) -> None:
     if not libcxx.is_dir():
         raise EngineError(f"Clang libc++ headers are missing: {libcxx}. "
                           f"Restore llvm@{llvm_major} and rerun ./init.sh.")
+    libcxx = macos_libcxx_headers(root, libcxx)
     candidates = [Path(sdk).resolve()] if explicit else macos_sdk_candidates(Path(sdk))
     failures = []
     for candidate in candidates:
