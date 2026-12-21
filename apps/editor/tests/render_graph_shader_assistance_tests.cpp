@@ -1,9 +1,13 @@
 #include "internal/code_assistance.h"
 #include "internal/code_document_controller.h"
+#include "internal/code_document_tab.h"
 #include "internal/code_editor.h"
+#include "internal/code_editor_area.h"
+#include "internal/error_list.h"
 #include "internal/render_graph_code_document.h"
 #include "internal/render_graph_document.h"
 #include "internal/render_graph_shader_assistance.h"
+#include "internal/renderer_workspace.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -16,9 +20,11 @@
 #include <QLineEdit>
 #include <QList>
 #include <QPair>
+#include <QSignalSpy>
 #include <QStringList>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTextCursor>
 
 using namespace ludus::editor;
 
@@ -72,6 +78,13 @@ QString MakeAssistancePackage(const QTemporaryDir& temporary, const QList<QPair<
                                    "/modules/graphics/renderer/include/ludus/graphics/renderer/scene_shader_layout.h"),
                     QDir(helper).filePath(QStringLiteral("scene_shader_layout.h"))) == true);
     return package;
+}
+
+void WriteSource(const QDir& package, const QString& file, const QByteArray& text)
+{
+    QFile output(package.filePath(file));
+    REQUIRE(output.open(QIODevice::WriteOnly) == true);
+    REQUIRE(output.write(text) == text.size());
 }
 
 RenderGraphBuildSettings MakeSettings(const QTemporaryDir& temporary)
@@ -213,5 +226,141 @@ TEST_CASE("Choosing a shader context from the status bar picker drops the previo
     CHECK(editor.GetShaderContextState().Selected == QStringLiteral("Depth"));
     CHECK(contextsOrNull->currentData().toString() == QStringLiteral("Depth"));
     CHECK(editor.GetShaderContextState().Contexts.size() == 2);
+}
+
+TEST_CASE("Shared header edits refresh inactive shader tabs and Error List from the current draft",
+          "[editor][render-graph][assistance][header-diagnostics]")
+{
+    if (qEnvironmentVariableIsEmpty("LUDUS_LUSLC") == true)
+    {
+        SKIP("Set LUDUS_LUSLC to exercise the LUSL language server.");
+    }
+    QTemporaryDir temporary;
+    REQUIRE(temporary.isValid() == true);
+    const QDir package(
+        MakeAssistancePackage(temporary, {{"color.slang", "color.lusl"}, {"depth.slang", "depth.lusl"}}));
+    const QString direct = QStringLiteral("main_shaders/color.lusl");
+    const QString transitive = QStringLiteral("main_shaders/depth.lusl");
+    const QString header = QStringLiteral("main_shaders/shared.luslh");
+    const QByteArray missing = "#pragma once\n";
+    const QByteArray repaired = missing + "static const float64 SHARED_VALUE = 1.0;\n";
+    WriteSource(package, header, missing);
+    WriteSource(package, QStringLiteral("main_shaders/bridge.luslh"), "#include \"shared.luslh\" // shared value\n");
+    WriteSource(package, direct, "#include \"shared.luslh\"\nfloat64 PSMain() { return SHARED_VALUE; }\n");
+    WriteSource(package, transitive, "#include \"bridge.luslh\"\nfloat64 DepthMain() { return SHARED_VALUE; }\n");
+
+    CodeEditorArea area;
+    RendererWorkspace workspace({QString::fromUtf8(LUDUS_TEST_PYTHON), {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)});
+    workspace.SetCodeEditorArea(area);
+    workspace.SetProject(temporary.path(), 1);
+    workspace.SetBuildSettings(MakeSettings(temporary));
+    workspace.SetLivePreview(false);
+    REQUIRE(workspace.OpenGraph(package.filePath(QStringLiteral("main.lurender.json"))) == true);
+    const auto open = [&workspace, &area](const QString& file) -> CodeEditor& {
+        REQUIRE(workspace.OpenGraphSource(file) == true);
+        REQUIRE(area.GetActiveTabOrNull() != nullptr);
+        return area.GetActiveTabOrNull()->GetEditor();
+    };
+    CodeEditor& first = open(direct);
+    RenderGraphShaderAssistance* assistanceOrNull =
+        area.GetActiveTabOrNull()->findChild<RenderGraphShaderAssistance*>();
+    REQUIRE(assistanceOrNull != nullptr);
+    RenderGraphJob* preparationOrNull = assistanceOrNull->findChild<RenderGraphJob*>();
+    REQUIRE(preparationOrNull != nullptr);
+    Q_EMIT first.AssistanceRequested(false);
+    const auto hasError = [](const CodeEditor& editor) {
+        return editor.GetAnalysisDiagnosticCount() == 1 &&
+               editor.GetAnalysisDiagnostic(0).Message.contains(QStringLiteral("unknown-name: 'SHARED_VALUE'"));
+    };
+    REQUIRE(QTest::qWaitFor([&]() { return hasError(first); }, PREPARATION_WAIT_MILLISECONDS));
+    CodeEditor& second = open(transitive);
+    CodeEditor& unrelated = open(QStringLiteral("main_shaders/geometry.slang"));
+    QSignalSpy unrelatedChanges(&unrelated, &CodeEditor::ShaderContextStateChanged);
+    CodeEditor& shared = open(header);
+    const auto edit = [&shared](const QByteArray& text) {
+        QTextCursor cursor(shared.document());
+        cursor.select(QTextCursor::Document);
+        cursor.insertText(QString::fromUtf8(text));
+    };
+    const auto isClean = [&]() {
+        return first.GetAnalysisSource() == QStringLiteral("luslc") &&
+               second.GetAnalysisSource() == QStringLiteral("luslc") && first.GetAnalysisDiagnosticCount() == 0 &&
+               second.GetAnalysisDiagnosticCount() == 0 && workspace.GetAnalysisEntries().isEmpty() == true;
+    };
+    edit(repaired);
+    REQUIRE(workspace.GetDocument().GetDraft(header) == repaired);
+    REQUIRE(QTest::qWaitFor(isClean, PREPARATION_WAIT_MILLISECONDS));
+    QFile disk(package.filePath(header));
+    REQUIRE(disk.open(QIODevice::ReadOnly) == true);
+    CHECK(disk.readAll() == missing);
+    disk.close();
+    REQUIRE(workspace.Save() == true);
+    edit(missing);
+    REQUIRE(QTest::qWaitFor([&]() { return hasError(first) == true && hasError(second) == true; },
+                            PREPARATION_WAIT_MILLISECONDS));
+    REQUIRE(workspace.GetAnalysisEntries().size() == 2);
+    workspace.Undo();
+    REQUIRE(workspace.GetDocument().GetDraft(header) == repaired);
+    REQUIRE(QTest::qWaitFor(isClean, PREPARATION_WAIT_MILLISECONDS));
+    workspace.Redo();
+    REQUIRE(QTest::qWaitFor([&]() { return hasError(first) == true && hasError(second) == true; },
+                            PREPARATION_WAIT_MILLISECONDS));
+    // Supersede a running preparation, then repair again before the next capture.
+    edit("#pragma once\nstatic const float64 SHARED_VALUE = STALE_NAME;\n");
+    REQUIRE(QTest::qWaitFor([preparationOrNull]() { return preparationOrNull->IsActive(); },
+                            PREPARATION_WAIT_MILLISECONDS));
+    edit(missing);
+    edit(repaired);
+    REQUIRE(QTest::qWaitFor(isClean, PREPARATION_WAIT_MILLISECONDS));
+    CHECK(unrelatedChanges.isEmpty() == true);
+    CHECK(&area.GetActiveTabOrNull()->GetEditor() == &shared);
+}
+
+TEST_CASE("A Slang header edit refreshes an unchanged shader in its selected program",
+          "[editor][render-graph][assistance][header-diagnostics][slang-native]")
+{
+    const QString server = qEnvironmentVariable("LUDUS_TEST_SLANGD");
+    if (server.isEmpty() == true)
+    {
+        SKIP("Set LUDUS_TEST_SLANGD to exercise the installed Slang server.");
+    }
+    QTemporaryDir temporary;
+    REQUIRE(temporary.isValid() == true);
+    const QDir package(MakeAssistancePackage(temporary, {{"depth.slang", "color.slang"}}));
+    const QString source = QStringLiteral("main_shaders/color.slang");
+    const QString header = QStringLiteral("main_shaders/mode.slang");
+    WriteSource(package, header, "#define FIRST 1\n");
+    WriteSource(package, source, "#include \"mode.slang\"\n#if FIRST\n#endif\n#if SECOND\n#endif\n");
+    RenderGraphDocument graph;
+    REQUIRE(graph.Load(package.path(), QStringLiteral("main.lurender.json")) == RenderGraphDocumentStatus::Ok);
+    RenderGraphCodeDocument host(graph);
+    host.Bind(source, 1);
+    CodeEditor editor;
+    CodeDocumentController controller(editor);
+    controller.Bind(&host);
+    editor.SetLanguage(CodeLanguage::Slang);
+    const ToolingPaths tooling{QString::fromUtf8(LUDUS_TEST_PYTHON), {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)};
+    RenderGraphShaderAssistance assistance(graph, editor, controller, tooling);
+    RenderGraphBuildSettings settings = MakeSettings(temporary);
+    settings.Tools.Compiler = QFileInfo(server).dir().filePath(QStringLiteral("slangc"));
+    const auto update = [&]() {
+        assistance.Update(temporary.path(), 1, QStringLiteral("main.lushader.json"), source, settings);
+    };
+    update();
+    assistance.SelectContext(QStringLiteral("Depth"));
+    const auto hasWarning = [&editor](const QString& name) {
+        return QTest::qWaitFor(
+            [&]() {
+                return editor.GetAnalysisDiagnosticCount() == 1 &&
+                       editor.GetAnalysisDiagnostic(0).Message.contains(name);
+            },
+            PREPARATION_WAIT_MILLISECONDS);
+    };
+    REQUIRE(hasWarning(QStringLiteral("SECOND")) == true);
+    REQUIRE(graph.SetText(header, "#define SECOND 1\n") == RenderGraphDocumentStatus::Ok);
+    controller.Synchronize();
+    update();
+    REQUIRE(hasWarning(QStringLiteral("FIRST")) == true);
+    CHECK(assistance.GetSelectedContext() == QStringLiteral("Depth"));
 }
 #endif

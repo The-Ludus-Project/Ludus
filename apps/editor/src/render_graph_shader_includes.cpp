@@ -29,7 +29,7 @@ QList<RenderGraphShaderInclude> ListRenderGraphShaderIncludes(const QMap<QString
                                              QRegularExpression::MultilineOption);
     static const QRegularExpression EXTERN_SLANG(
         QStringLiteral("\\bextern[ \\t\\r\\n]+slang[ \\t\\r\\n]*\"([^\"\\n]+)\""));
-    static const QRegularExpression QUOTED(QStringLiteral("^\\s*\"([^\"]+)\"\\s*$"));
+    static const QRegularExpression QUOTED(QStringLiteral("^\\s*\"([^\"]+)\"\\s*(?://.*)?$"));
     const bool isLusl = IsLuslShaderSource(file);
     const QString text = QString::fromUtf8(files.value(file));
     QList<RenderGraphShaderInclude> includes;
