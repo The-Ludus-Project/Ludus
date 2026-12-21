@@ -51,3 +51,10 @@
 // header.yzw. The result is (distance bits, barycentric x bits, barycentric y bits, hit flag).
 #define LUDUS_RANDOM_PARITY_CASE_RAY_TRIANGLE 16
 #define LUDUS_RANDOM_PARITY_CASE_RAY_TRIANGLE_VERTICES 17
+
+// Operand holds two Cartesian pairs. Each case returns two pairs or four scalar results.
+#define LUDUS_RANDOM_PARITY_CASE_COMPLEX_SUM 18
+#define LUDUS_RANDOM_PARITY_CASE_COMPLEX_PRODUCT 19
+#define LUDUS_RANDOM_PARITY_CASE_COMPLEX_POLAR 20
+#define LUDUS_RANDOM_PARITY_CASE_COMPLEX_FUNCTIONS 21
+#define LUDUS_RANDOM_PARITY_CASE_COMPLEX_SCALE 22

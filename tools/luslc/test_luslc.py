@@ -46,6 +46,40 @@ class LuslcTests(unittest.TestCase):
         self.assertIn("static const uint COUNT = 4u;", result.stdout)
         self.assertIn("float Scale(float value, float factor)", result.stdout)
 
+    def test_complex_widths_lower_from_sdk_without_colliding_with_copied_graphs(self):
+        if not REPOSITORY:
+            self.skipTest("requires the SDK math declarations")
+        shaders = pathlib.Path(REPOSITORY) / "modules/foundation/math/shaders"
+        for name in ("math.luslh", "math.slang", "complex.slang"):
+            self.write(name, (shaders / name).read_text(encoding="utf-8"))
+        for width, scalar in ((32, "float"), (64, "double")):
+            with self.subTest(width=width):
+                self.write("probe.lusl", f'''#include "math.luslh"
+struct Complex
+{{
+    float32 Real;
+    float32 Imaginary;
+}};
+Complex MakeComplex(in Complex value)
+{{
+    return value;
+}}
+RWStructuredBuffer<float{width}x2> values;
+[stage(compute), threads(1, 1, 1)]
+void ComputeMain()
+{{
+    Complex{width} value = MakeComplex{width}(values[0].x, values[0].y);
+    Complex{width} root = ComputeComplexSquareRoot{width}(value);
+    Complex{width} result = DivideComplex{width}(ComputeComplexExponential{width}(value), root);
+    values[0] = float{width}x2(result.Real + ComputeComplexPhase{width}(value), result.Imaginary);
+}}
+''')
+                result = run("lower", "probe.lusl", root=self.root)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('#include "complex.slang"', result.stdout)
+                self.assertIn(f"RWStructuredBuffer<{scalar}2>", result.stdout)
+                self.assertIn(f"ComputeComplexExponential{width}(value)", result.stdout)
+
     def test_output_file_and_check(self):
         self.write("shade.lusl", "static const uint32 COUNT = 4;\n")
         output = self.root / "out" / "shade.lusl.slang"

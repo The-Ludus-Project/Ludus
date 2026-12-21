@@ -21,8 +21,7 @@ bool IsWaveTriangleConducting(SceneContext scene, uint triangleIndex);
 /// The principal square root, with a nonnegative real part.
 float2 ComputeWaveFieldSquareRoot(float2 value)
 {
-    float angle = atan2(value.y, value.x) * 0.5;
-    return sqrt(length(value)) * float2(cos(angle), sin(angle));
+    return PackWaveField(ComputeComplexSquareRoot32(ToWaveComplex(value)));
 }
 void TransformWaveLine(inout WaveConnectionGrid inoutGrid, uint offset, uint stride, bool isInverse)
 {
@@ -939,8 +938,9 @@ EllipticalCone MakeWaveAstigmaticLegEnvelopeCone(WaveConnectionChain chain,
                         float2 exponent = beamInverseXX * (positionXWorld * positionXWorld) +
                                           beamInverseXY * (2 * positionXWorld * positionYWorld) +
                                           beamInverseYY * (positionYWorld * positionYWorld);
-                        grid.Values[cell] = exp(-exponent.x * 0.5) *
-                                            MultiplyWaveField(beamNormalization, MakeWavePhase(-exponent.y * 0.5));
+                        grid.Values[cell] = MultiplyWaveField(
+                            beamNormalization,
+                            PackWaveField(ComputeComplexExponential32(ToWaveComplex(-0.5 * exponent))));
                     }
                     else if (hasField == false)
                         grid.Values[cell] =
@@ -1020,8 +1020,9 @@ EllipticalCone MakeWaveAstigmaticLegEnvelopeCone(WaveConnectionChain chain,
     float2 field =
         grid.Values[(LUDUS_WAVE_CONNECTION_AXIS / 2) * LUDUS_WAVE_CONNECTION_AXIS + LUDUS_WAVE_CONNECTION_AXIS / 2];
     float2 normalization = EvaluateWaveGaussian(0, distanceWorld - waistDepthWorld, sigmaWorldSquared, wavenumber);
-    float2 result =
-        MultiplyWaveField(field, float2(normalization.x, -normalization.y)) / dot(normalization, normalization);
+    if (all(normalization == 0))
+        return WaveQuery::Invalid;
+    float2 result = DivideWaveField(field, normalization);
     if (IsFiniteBits(result.x) == false || IsFiniteBits(result.y) == false)
         return WaveQuery::Invalid;
     inoutField = result;

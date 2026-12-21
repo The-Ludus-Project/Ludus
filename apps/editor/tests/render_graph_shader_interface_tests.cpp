@@ -218,6 +218,8 @@ TEST_CASE("Scene shader API exposes the engine functions templates share", "[edi
     CHECK(reference.contains(QStringLiteral("ComputeMultipleImportancePowerWeight")) == true);
     CHECK(reference.contains(QStringLiteral("MakeMultipleImportanceRule")) == true);
     CHECK(reference.contains(QStringLiteral("MakeOrthonormalBasis")) == true);
+    CHECK(reference.contains(QStringLiteral("ComputeComplexExponential32")) == true);
+    CHECK(reference.contains(QStringLiteral("DivideComplex64")) == true);
     CHECK(reference.contains(QStringLiteral("TraceAndStorePrimaryHit")) == true);
     CHECK(reference.contains(QStringLiteral("LoadPrimaryHitSurface")) == true);
     CHECK(reference.contains(QStringLiteral("struct PrimaryHitRecord")) == true);

@@ -1,5 +1,6 @@
 #include "internal/wave_edge_diffraction.h"
 #include "../shaders/wave_connection_layout.h"
+#include "internal/wave_field.h"
 #include <ludus/foundation/math/enclosure.hpp>
 
 // Thanks to Shlomi Steinberg and Matt Pharr, "Wave Tracing: Generalizing The Path Integral To Wave Optics",
@@ -62,33 +63,6 @@ constexpr float64 SLOPE_CUBIC_INDEX_DIVISOR = 480;
 constexpr float64 SLOPE_CUBIC_INVERSE_DIVISOR = 72;
 constexpr float64 SLOPE_CUBIC_CUBE_DIVISOR = 180;
 
-WaveField AddFields(WaveField first, WaveField second) noexcept
-{
-    return {first.Real + second.Real, first.Imaginary + second.Imaginary};
-}
-WaveField MultiplyFields(WaveField first, WaveField second) noexcept
-{
-    return {first.Real * second.Real - first.Imaginary * second.Imaginary,
-            first.Real * second.Imaginary + first.Imaginary * second.Real};
-}
-WaveField ScaleField(WaveField field, float64 scale) noexcept
-{
-    return {field.Real * scale, field.Imaginary * scale};
-}
-WaveField DivideFields(WaveField numerator, WaveField denominator) noexcept
-{
-    const float64 power = denominator.Real * denominator.Real + denominator.Imaginary * denominator.Imaginary;
-    return {(numerator.Real * denominator.Real + numerator.Imaginary * denominator.Imaginary) / power,
-            (numerator.Imaginary * denominator.Real - numerator.Real * denominator.Imaginary) / power};
-}
-WaveField MakePhase(float64 phase) noexcept
-{
-    return {math::Cos(phase), math::Sin(phase)};
-}
-WaveField SubtractFields(WaveField first, WaveField second) noexcept
-{
-    return {first.Real - second.Real, first.Imaginary - second.Imaginary};
-}
 /// A Jones matrix a I + l Z + d X + r Y in the Pauli-like basis Z = diag(1, -1), X = [[0, 1], [1, 0]] and
 /// Y = [[0, 1], [-1, 0]]: [[a + l, d + r], [d - r, a - l]].
 struct WaveJones final
@@ -1044,9 +1018,9 @@ WaveField EvaluateUtdTransitionRatio(float64 argument) noexcept
     WaveField denominator = z;
     for (uint32 level = LUDUS_WAVE_UTD_FRACTION_DEPTH; level > 0; --level)
     {
-        denominator = AddFields(z, DivideFields({static_cast<float64>(level) * 0.5, 0}, denominator));
+        denominator = AddFields(z, DivideWaveFields({static_cast<float64>(level) * 0.5, 0}, denominator));
     }
-    return DivideFields(rotation, denominator);
+    return DivideWaveFields(rotation, denominator);
 }
 
 namespace
@@ -1182,7 +1156,7 @@ UtdEdgeField ComposeUtdEdgeField(const UtdEdge& edge,
     if (isSlopeWanted == true)
     {
         // The plus term's epsilon grows with the angle difference and the minus term's falls.
-        const WaveField termsSlope{plusSlope.Real - minusSlope.Real, plusSlope.Imaginary - minusSlope.Imaginary};
+        const WaveField termsSlope = SubtractFields(plusSlope, minusSlope);
         outSlopesOrNull->Angle = MultiplyFields(MultiplyFields(leading, termsSlope), delay);
     }
     if (edge.IsConducting == true)
@@ -1410,7 +1384,7 @@ bool AddUtdEdgeToWaveConnectionField(WaveConnectionField& inoutConnection, const
 
 float64 GetWaveConnectionPower(const WaveConnectionField& connection) noexcept
 {
-    return connection.Field.Real * connection.Field.Real + connection.Field.Imaginary * connection.Field.Imaginary;
+    return GetFieldPower(connection.Field);
 }
 
 WaveField
@@ -2511,8 +2485,7 @@ rhi::RasterStatus EvaluateWaveEdgeChainOperator(const ReferenceSceneData& scene,
             }
             return rhi::RasterStatus::Ready;
         }
-        diffracted = {diffracted.Real * legBallistic + legField.Real * ballisticProduct,
-                      diffracted.Imaginary * legBallistic + legField.Imaginary * ballisticProduct};
+        diffracted = AddFields(ScaleField(diffracted, legBallistic), ScaleField(legField, ballisticProduct));
         // The carried frames share the first leg's coordinates, so the legs' anisotropies combine as their fields do.
         anisotropy =
         {
@@ -2655,9 +2628,7 @@ bool IsWaveJonesIsotropic(const WaveJonesAnisotropy& anisotropy) noexcept
 }
 float64 GetWaveJonesPower(WaveField field, const WaveJonesAnisotropy& anisotropy) noexcept
 {
-    const auto power = [](WaveField value) noexcept {
-        return value.Real * value.Real + value.Imaginary * value.Imaginary;
-    };
+    const auto power = [](WaveField value) noexcept { return GetFieldPower(value); };
     return power(field) + power(anisotropy.Linear) + power(anisotropy.Diagonal) + power(anisotropy.Rotation);
 }
 math::Vector3d MakeWaveFrameAxis(math::Vector3d directionWorld) noexcept
@@ -2682,7 +2653,6 @@ WaveField EvaluateSoftPecEdgeField(const SoftPecEdgeQuery& query) noexcept
     edge.IsConducting = true;
     const internal::UtdEdgeField response =
         internal::EvaluateUtdEdgeField(edge, query.SourceWorld, query.ReceiverWorld, query.WavelengthWorld);
-    return {response.Field.Real - response.ReflectionField.Real,
-            response.Field.Imaginary - response.ReflectionField.Imaginary};
+    return internal::SubtractFields(response.Field, response.ReflectionField);
 }
 } // namespace ludus::graphics::renderer

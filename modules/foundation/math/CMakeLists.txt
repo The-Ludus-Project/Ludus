@@ -50,6 +50,7 @@ target_sources(
         FILES
             include/ludus/foundation/math/status.hpp
             include/ludus/foundation/math/scalar.hpp
+            include/ludus/foundation/math/complex.hpp
             include/ludus/foundation/math/vector.hpp
             include/ludus/foundation/math/quaternion.hpp
             include/ludus/foundation/math/gaussian.hpp
@@ -126,6 +127,7 @@ if(LUDUS_BUILD_TESTS)
         ludus_foundation_math_tests
         PRIVATE
             tests/scalar_tests.cpp
+            tests/complex_tests.cpp
             tests/vector_tests.cpp
             tests/quaternion_tests.cpp
             tests/matrix_tests.cpp
@@ -203,4 +205,4 @@ endif()
 
 install(FILES shaders/prepared_categorical.slang include/ludus/foundation/math/detail/prepared_categorical_layout.h
     DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Ludus/shaders")
-install(FILES shaders/elliptical_cone.slang shaders/math.slang shaders/math.luslh shaders/gaussian.slang shaders/projected_solid_angle.slang shaders/linearly_transformed_cosine.slang shaders/weighted_reservoir.slang shaders/metropolis.slang shaders/shading_normal.slang shaders/stochastic_pairwise_mis.slang shaders/multiple_importance.slang shaders/orthonormal_basis.slang shaders/ray_triangle.slang DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Ludus/shaders")
+install(FILES shaders/elliptical_cone.slang shaders/math.slang shaders/complex.slang shaders/math.luslh shaders/gaussian.slang shaders/projected_solid_angle.slang shaders/linearly_transformed_cosine.slang shaders/weighted_reservoir.slang shaders/metropolis.slang shaders/shading_normal.slang shaders/stochastic_pairwise_mis.slang shaders/multiple_importance.slang shaders/orthonormal_basis.slang shaders/ray_triangle.slang DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Ludus/shaders")

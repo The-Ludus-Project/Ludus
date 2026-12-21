@@ -6,6 +6,7 @@
 #include "internal/spectral_sensor.h"
 #include "internal/wave_connection.h"
 #include "internal/wave_edge_diffraction.h"
+#include "internal/wave_field.h"
 #include "internal/wave_fraunhofer_diffraction.h"
 #include "internal/wave_polarization.h"
 #include "internal/wave_sampling.h"
@@ -780,9 +781,9 @@ rhi::RasterStatus ResolveOpticalTransmission(ReferenceCaptureInfo& inoutInfo,
                                             : ReferenceFailure::InvalidShadowSegment));
     }
     const bool isPolarizing = IsWaveJonesIsotropic(polarized.Anisotropy) == false;
-    const float32 transmission =
-        isPolarizing == true ? static_cast<float32>(GetWaveJonesPower(field, polarized.Anisotropy))
-                             : static_cast<float32>(field.Real * field.Real + field.Imaginary * field.Imaginary);
+    const float32 transmission = isPolarizing == true
+                                     ? static_cast<float32>(GetWaveJonesPower(field, polarized.Anisotropy))
+                                     : static_cast<float32>(GetFieldPower(field));
     if (math::IsFinite(transmission) == false || transmission < 0)
     {
         return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidDirectContribution);
