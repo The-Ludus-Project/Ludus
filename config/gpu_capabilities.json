@@ -121,6 +121,12 @@
       ]
     },
     {
+      "pattern": "^ludus_render_script_work_tests$",
+      "capabilities": [
+        "compute-storage"
+      ]
+    },
+    {
       "pattern": "^ludus_reference_fiber_compute$",
       "capabilities": [
         "compute-storage"

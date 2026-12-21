@@ -19,6 +19,14 @@
     "source": "renderer_point_neighbors.lusl",
     "compute": "ComputeMain"
   },
+  "renderer_script_writes": {
+    "source": "renderer_script_writes.lusl",
+    "compute": "ComputeMain"
+  },
+  "renderer_script_sum": {
+    "source": "renderer_script_sum.lusl",
+    "compute": "ComputeMain"
+  },
   "renderer_flat": {
     "source": "renderer_flat.lusl",
     "vertex": "VertexMain",

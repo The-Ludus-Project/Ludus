@@ -5,7 +5,8 @@ viewport camera, the project graph with its configuration and Graph settings, an
 and artifact revisions. It reuses the Editor's World extraction and SceneCook (`ludus_editor
 --capture-device-world`), the RG1 graph and shader build, the RG3 runtime cook and the pinned
 shader chain, then compiles each Metal stage for the device with the platform's own Metal compiler.
-It never selects Engine Raster or any other renderer in place of the project graph.
+It never selects Engine Raster or any other renderer in place of the project graph. A project with
+saved graph bindings must admit the root and configuration for the World (render_graph_binding_cook).
 
 Publication follows the RG1 build tree contract (see docs/architecture/playable-world-workflow.md,
 "Play on Device"): each verified demo is an immutable generation named by its manifest identity, and
@@ -23,6 +24,7 @@ import shutil
 import subprocess
 import tempfile
 
+from . import render_graph_binding_cook as bound
 from . import render_graph_build as build
 from . import render_graph_execution as execution
 from . import render_graph_reload as reload
@@ -476,6 +478,8 @@ def prepare(*, root, world, camera, graph, output, configuration='Default', targ
         build.validate_manifest(value)
     except ToolingError as error:
         fail('Source', f'{graph_label}: {error.message}', location={'source': graph_label})
+    # The saved graph bindings must admit this root and configuration for the World (WB4).
+    binding = bound.admit_root_choice(root, 'world', world, manifest_path, configuration)
     profile = TARGETS[target]['profile']
     require(profile in value['profiles'], 'Unsupported', f'{graph_label} does not build the {profile} profile. Add '
             f'"{profile}" to its profiles and prepare again.', location={'source': graph_label})
@@ -533,6 +537,9 @@ def prepare(*, root, world, camera, graph, output, configuration='Default', targ
             checkpoint(cancel)
             require(reload.fingerprint(package_root) == sources_before, 'Stale', f'The sources of {graph_label} '
                     'changed during preparation. Save them and prepare again.', location={'source': graph_label})
+            require(bound.binding_revision(root) == {key: binding[key] for key in ('source', 'sha256')}, 'Stale',
+                    'The graph bindings changed during preparation. Save them and prepare again.',
+                    location={'source': 'ludus.rendering.json'})
             if applied_world is None:
                 saved_digest, _ = digest_file(root / world, MAX_WORLD_BYTES, 'World')
                 require(saved_digest == capture['savedFileSha256'], 'Stale', f'{world} changed during '
@@ -565,7 +572,7 @@ def prepare(*, root, world, camera, graph, output, configuration='Default', targ
                           'interface_identity': summary['interface_identity'], 'runtime': GRAPH_RUNTIME,
                           'runtime_sha256': summary['runtime_sha256'], 'settings': settings,
                           'uniform_values': summary['uniform_values'], 'passes': summary['operations'],
-                          'sources': summary['provenance']},
+                          'sources': summary['provenance'], 'binding': binding},
                 'shaders': shaders,
                 'tools': {'graph': summary['tools'], 'metal': identity},
                 'payloads': payloads,

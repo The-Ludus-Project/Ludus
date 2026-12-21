@@ -1342,6 +1342,7 @@ luslc lsp --root shaders --include-directory _ludus_ray
   | `textDocument/documentSymbol` | Module-level declarations, with struct, enum and interface members |
   | `textDocument/formatting` | One edit with the [formatter](#formatting)'s layout, or none |
   | `textDocument/completion` | After `.`, the fields and methods of the struct; otherwise keywords, built-in and resource types, and the module's names |
+  | `textDocument/signatureHelp` | The overloads of the function call around the caret, with their `///` documentation and the active parameter; see [Signature help](#signature-help) |
   | `textDocument/codeAction` | One preferred `quickfix` per diagnostic in the range whose [fix](#fixes) the server can offer, titled with the change (``Change `fixed4` to `float4` ``) |
 
   Other requests answer `MethodNotFound`. `shutdown` then `exit` ends the
@@ -1356,6 +1357,9 @@ luslc lsp --root shaders --include-directory _ludus_ray
   the client sends its full text. A diagnostic without a fix, a fix that a
   macro or configuration value withdrew, a fix in an included file and a
   request whose `context.only` excludes `quickfix` get no action.
+- **Signature help.** `initialize` advertises `signatureHelpProvider`,
+  triggered by `(` and `,` and retriggered by `)` and `=`; see
+  [Signature help](#signature-help).
 - **Limits.** Messages are bounded by twice `shader_compiler::MAX_SOURCE_BYTES`,
   and the snapshot keeps the compiler's file and byte limits. Built-in
   functions have no declaration to navigate to.
@@ -1365,6 +1369,7 @@ luslc lsp --root shaders --include-directory _ludus_ray
   exit status. It applies the `logical-not`, `mul(matrix, vector)` and `fixed4`
   code actions, one after non-ASCII text on its line, until the document checks
   clean, and checks versioned answers after a change and the cases with no action.
+  Its signature help cases use the SDK scene header (below).
 
 **In the editor.** The code editor registers LUSL (`.lusl`, `.luslh`; a
 generated `.lusl.slang` module stays Slang):
@@ -1374,8 +1379,8 @@ generated `.lusl.slang` module stays Slang):
   for Slang.
 - **Format Document** runs the LUSL formatter in process as one undoable edit;
   a source that does not lex is retained, with the reason in the status bar.
-- **Completion, signature help, Go to Definition and quick fixes** in a
-  render-graph program's LUSL source use `luslc lsp`. A quick fix applies as one
+- **Completion, [signature help](#signature-help), Go to Definition and quick
+  fixes** in a render-graph program's LUSL source use `luslc lsp`. A quick fix applies as one
   undoable edit, and the next check clears its diagnostic
   (`ludus_code_editor_tests`). `ludus render-graph shader-context`
   stages what the program's lowering reads (the source, its headers, the SDK
@@ -1384,6 +1389,66 @@ generated `.lusl.slang` module stays Slang):
   for the editor to start. The editor edits the source itself, with no wrapper
   around it. `luslc` comes from the project SDK's `bin` directory or
   `LUDUS_LUSLC`; a missing executable is reported with that repair.
+
+### Signature help
+
+`textDocument/signatureHelp` answers for the innermost function call whose
+argument list holds the caret. Nothing is answered after the call's `)`, in a
+comment, on a preprocessor line, for a method call (`value.Name(`) or for a
+built-in function.
+
+- **Candidates** are the loaded declarations of that name visible at the call:
+  functions of the document, its headers and their `extern slang` blocks, in
+  declaration order. A specialized template is listed once.
+- **Active parameter.** A named argument (`receiver = hit`) selects its
+  parameter; a positional one takes the next position, so named arguments may
+  be reordered or mixed with positional ones as calls allow. Nested calls
+  answer for the innermost. When the checker resolved the call, its binding of
+  the caret's argument names the parameter and the resolved overload is the
+  active signature.
+- **Viable overloads.** The answer lists the overloads that the written
+  arguments other than the caret's can still bind to: by name, by position and,
+  where the call was checked, by type. If none fits, every overload is listed.
+  An unfinished call is checked in a private copy that ends after its completed
+  arguments, closed with `)` and the enclosing blocks; if that copy does not
+  parse, the function being edited is emptied instead. Published diagnostics
+  always describe the real text.
+- **Documentation** is the declaration's own `///` comment. `@param name`
+  entries describe that parameter; other lines describe the signature. An
+  overload written directly after another of the same name, with nothing but
+  whitespace between them, shares the comment above the first. A declaration
+  written by a macro has none. Signature help never adds text of its own, so a
+  project header that declares a function with an SDK name shows only its own
+  comment.
+- **Positions** are UTF-16, like every request. Parameter labels are UTF-16
+  offsets into the signature label when the client sets `labelOffsetSupport`,
+  and their spelling otherwise. Each signature carries its own
+  `activeParameter`.
+- **Requests** are answered in order for the text the server holds when it
+  reads them. `$/cancelRequest` needs no answer: the request it names has been
+  answered already, and the client discards replies it no longer wants.
+- **Limits.** At most 16 overloads are listed, and 64 delimiters may be open
+  before the caret. A comment contributes at most 64 lines and 4 KiB of text.
+
+The SDK scene header documents `TestVisibility` this way: pass a `SurfaceHit` as
+`receiver` for a point on a scene surface, which starts the ray at
+`SpawnSurfaceRay`'s offset, or `originWorld` for an exact free point; both take
+an `IncidentLightSample` or a legacy `LightSample`. See
+[Choose a visibility receiver](../../development/render-graph-authoring.md#choose-a-visibility-receiver).
+
+`luslc_tests` checks the scene header's overloads for positional, named,
+reordered and mixed calls, unfinished calls, a nested call, a line with
+non-ASCII text before the caret, both label forms and the places with no
+answer. An extended copy of the header with an `EdgeHit` receiver lists and
+explains that overload, while the current header mentions no edge receiver. A
+project header that declares its own `TestVisibility` keeps its own comment.
+`ludus_code_editor_tests` drives the same server from the code editor: it shows
+the overloads, cycles them with Alt+PageUp/PageDown and discards a reply that
+was dismissed with Esc or whose call changed before it arrived.
+`test_render_graph_ray` exports a LUSL ray program's editing context and starts
+`luslc lsp` with its arguments, as the editor does; the macOS batch runs it with
+the installed `luslc` and SDK shader directory. An unfinished call costs one
+private check of its repaired copy, as member completion on unparsed text does.
 
 ## LUSL in compiler requests
 

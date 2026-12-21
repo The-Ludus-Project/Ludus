@@ -69,6 +69,18 @@ enum class GraphBindingQuery : foundation::uint8
                                                             const QString& configuration = {},
                                                             GraphBindingQuery query = GraphBindingQuery::Choices);
 
+/// Prepare cook-bindings for Start (WB4): resolve the saved ludus.rendering.json for the named project-relative Worlds
+/// and direct scenes (all saved Worlds and bound scenes when both lists are empty) and publish their admitted graph
+/// choices as a verified table under outputDirectory, which the job owns. A non-null graph or configuration asks for
+/// that single choice of the one named target. Payload.bound_graphs reports the identity, scope and the targets whose
+/// choices changed. A rejected request keeps the previous package. Never writes project files.
+[[nodiscard]] RenderGraphJobRequest MakeGraphBindingCookRequest(const QString& projectRoot,
+                                                                const QString& outputDirectory,
+                                                                const QStringList& worlds,
+                                                                const QStringList& scenes,
+                                                                const QString& graph = {},
+                                                                const QString& configuration = {});
+
 /// Copied CLI result. Payload holds the versioned success object; failures keep the
 /// stable error code, message and the authored-source location/diagnostics.
 struct RenderGraphJobResult final

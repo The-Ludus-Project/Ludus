@@ -1,0 +1,41 @@
+// One level of the optional multi-workgroup Float32 sum branch for render scripts (RS4,
+// docs/architecture/render-graph-authoring.md#resource-access-and-ownership). parameters[0] =
+// {elementCount, elementsPerGroup, 0, 0}. Workgroup g adds source[g * elementsPerGroup ..] with a strided
+// loop and a shared-memory tree, then writes sums[g]. The renderer dispatches it twice in one ordered graph:
+// tiles to partials, then one workgroup over the partials to a single record, so the CPU reads one value.
+// The LUSL compiler assigns the three buffer slots in declaration order and the renderer binds the generated
+// renderer_script_sum_slots.h constants.
+static const uint32 GROUP_SIZE = 256;
+
+StructuredBuffer<uint32x4> parameters;
+StructuredBuffer<float32> source;
+RWStructuredBuffer<float32> sums;
+groupshared float32 partial[GROUP_SIZE] = void;
+
+[stage(compute), threads(256, 1, 1)]
+void ComputeMain(in uint32 groupIndex : GroupIndex, in uint32x3 group : GroupId)
+{
+    uint32x4 counts = parameters[0];
+    // The host keeps elementCount + elementsPerGroup inside uint32.
+    uint32 first = group.x * counts.y;
+    uint32 end = min(first + counts.y, counts.x);
+    float32 total = 0;
+    for (uint32 element = first + groupIndex; element < end; element = element + GROUP_SIZE)
+    {
+        total = total + source[element];
+    }
+    partial[groupIndex] = total;
+    barrier groupshared;
+    for (uint32 stride = GROUP_SIZE / 2; stride > 0; stride = stride >> 1)
+    {
+        if (groupIndex < stride)
+        {
+            partial[groupIndex] = partial[groupIndex] + partial[groupIndex + stride];
+        }
+        barrier groupshared;
+    }
+    if (groupIndex == 0)
+    {
+        sums[group.x] = partial[0];
+    }
+}

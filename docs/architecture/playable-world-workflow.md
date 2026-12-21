@@ -268,6 +268,10 @@ an explicit snapshot and target, with no dependency on open Editor windows.
 | Offline tools | Use the [graph and shader build](render-graph-authoring.md#deterministic-shader-and-graph-build) for the target GPU profile. Stage the lowered graph, pipeline recipes, target shader artifacts and reachable cooked assets with the player. Compile for iPadOS even when the host also uses Metal. |
 | Mobile player | Validate the package, load the World and instantiate the graph through Renderer and RHI. Allocate fresh device resources and temporal history. Own the camera, frame loop, touch and presentation through the [mobile lifecycle](mobile-application-lifecycle.md) and [touch contract](touch-input.md). |
 
+In a project with [World graph bindings](render-graph-authoring.md#world-and-scene-graph-bindings),
+the demo's root and configuration must be allowed for the World. The demo
+records the binding revision. A binding saved during preparation makes it stale.
+
 If a World edit is still preparing or a graph build failed while the viewport
 retained its previous image, show the mismatch in the device panel. Wait for
 a matching ready frame or offer **Build & Preview** and **Cancel**. Require

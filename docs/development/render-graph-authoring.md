@@ -5964,7 +5964,7 @@ wrappers include it automatically. Authors do not read private packed buffers.
 | SelectEmissiveTriangle / EvaluateEmissiveTriangleSelectionPmf | [Power-weighted emissive triangle](#select-emissive-triangles-by-power) at an explicit dimension / that selection's probability for a triangle |
 | EvaluateEnvironment | Background radiance along a world direction: the Atmosphere's sky when the World has one that lights the scene, otherwise the World environment. See [World features](#world-features) |
 | ApplyAerialPerspective | Haze between a ray origin and a visible surface point: the surface radiance attenuated by the air plus the sky light it scatters. See [World features](#world-features) |
-| TraceClosest / TestVisibility | Closest or occlusion query with explicit miss/surface/failure status. `TestVisibility` accepts a `SurfaceHit` or a world-space ray origin. |
+| TraceClosest / TestVisibility | Closest or occlusion query with explicit miss/surface/failure status. `TestVisibility` accepts a `SurfaceHit` receiver or a world-space ray origin; see [Choose a visibility receiver](#choose-a-visibility-receiver). |
 | FindVisibleLineIntervals / ClearLineVisibility | Visible parts of a world-space segment from a receiver, as sorted parameter intervals; see [Find the visible parts of a segment](#find-the-visible-parts-of-a-segment) |
 | SpawnSurfaceRay | Error-bound origin offset for a unit world direction and explicit maximum distance |
 | SampleUniformFloat01 | Uniform float in `[0, 1)` at an explicit pixel sample dimension or from the invocation stream |
@@ -5981,6 +5981,25 @@ wrappers include it automatically. Authors do not read private packed buffers.
 | MakeOrthonormalBasis | FoundationMath's right-handed tangent and bitangent for a unit normal (Duff et al. 2017), exact at both poles; see [Orthonormal basis](../modules/foundation/math.md#orthonormal-basis) |
 | WaveConnectionField / TryMakeUtdEdge / EvaluateUtdEdgeField | Coherent single-wavelength light connections: the direct field plus UTD edge-diffracted fields, squared once; see [Write wave shading in a custom graph](#write-wave-shading-in-a-custom-graph) |
 | ComputeMultipleImportanceWeight / ComputeMultipleImportancePowerWeight | FoundationMath's balance, power, cutoff and maximum MIS heuristics for two or three strategies; see [Multiple importance sampling weights](../modules/foundation/math.md#multiple-importance-sampling-weights) |
+
+#### Choose a visibility receiver
+
+`TestVisibility` starts its shadow ray from one of two kinds of origin:
+
+| Origin | Argument | Ray start |
+| --- | --- | --- |
+| A point on a scene surface, such as a hit from `TraceClosest`, `GetSurfaceHit` or `LoadVisibilitySurface` | `receiver = hit` | `SpawnSurfaceRay`'s offset from the hit's triangle, so the surface cannot shadow itself |
+| A free point, a volume sample or a point you offset yourself | `originWorld = pointWorld` | Exactly that world-space point in metres |
+
+Passing `hit.PositionWorld` as `originWorld` starts the ray on the hit's own
+triangle, which can then occlude it. Both forms take an `IncidentLightSample`
+(`SampleLight(...).Incident`) or a legacy `LightSample`. In the Editor's code
+editor, signature help for a LUSL program shows these choices while you type the
+call (Ctrl+Shift+Space, or after `(` and `,`): every overload that still fits the
+arguments written so far, the active parameter's meaning, and the overload the
+call resolves to. The explanation is the scene header's own documentation; see
+the [scene shader contract](../architecture/shared-scene-shader-contract.md)
+for the full rules.
 
 #### Name results and kinds with the scene enumerations
 
@@ -7836,7 +7855,8 @@ checkout. These commands work without a GPU, shader compiler or saved Editor
 session. The Editor edits the same file
 ([Bind a graph to Worlds and scenes](#bind-a-graph-to-worlds-and-scenes)) and uses
 the result for [viewport selection](#choose-a-bound-viewport-graph).
-Play and export still use their existing selection paths.
+[Cooking](#cook-bound-graph-choices) packages the same choices. Play still
+uses its existing selection path.
 
 Start in the directory containing `ludus.project.json`. For a project with
 `assets/title.world.json` and a Menu package exposing `Flat`, put this example
@@ -8025,6 +8045,72 @@ fixture switches between the engine renderer and a customized project graph,
 changes the camera and viewport size, and retries a failed shader edit.
 See the [coverage ledger](gpu-coverage-ledger.md#ledger) for qualification.
 
+### Cook bound graph choices
+
+`cook-bindings` turns the saved bindings into a portable package. It
+holds one table of the Worlds and direct scenes it includes, each with only
+its admitted graph and configuration choices and its default, and the cooked
+runtime of every choice. The command needs the project's shader tools for
+project graphs. Engine Raster choices cook without them. It never changes
+project files. Run it from the project root:
+
+```bash
+ludus render-graph cook-bindings out/bound-graphs --project .
+ludus render-graph cook-bindings out/title-only --project . --world assets/title.world.json
+ludus render-graph cook-bindings out/title-ink --project . --world assets/title.world.json --graph ink --configuration Outline
+ludus render-graph verify-bindings out/bound-graphs --world assets/gallery.world.json --graph menu
+```
+
+1. **Pick the targets.** Without `--world` or `--scene` the package includes
+   every saved World and every scene with its own row. Name targets, repeating
+   the options, to cook only those. A package carries only the roots its
+   targets can select. Imported libraries, nested graphs and shader sources
+   stay part of each root's build.
+2. **Cook one choice.** `--graph`, `--configuration` or
+   `--presented-generation` cooks one choice for the one named target. That
+   choice must be allowed and becomes the package's default for the target.
+   With `--presented-generation`, the build the viewport shows must match the
+   saved sources. Otherwise save, Build & Preview and cook again.
+3. **Read the result.** The JSON result names the package `identity`,
+   its `scope` (`project`, `targets` or `choice`) and the binding revision.
+   `invalidated` lists each target whose choices, default or runtime
+   bytes differ from the previous package. `graph_cache_hits` and
+   `graph_cache_misses` count reused and rebuilt shader stages.
+4. **Check a request.** `verify-bindings` checks every file of a moved
+   package without the project, caches or tools. With a target, it admits
+   that request as a player does: the default, or a named graph and
+   configuration from that target's own list. A choice allowed only for
+   another target is denied, even when the package carries its bytes.
+
+The output directory keeps one build tree per root, so a repeated cook
+reuses unchanged shader stages. A clean output tree cooks identical table
+bytes. Each published generation is named by its table identity.
+`current.json`, written last, names it and the previous good generation.
+These requests stop before publication and keep both:
+
+| Rejected request | Repair |
+| --- | --- |
+| A missing, misspelled or outside target, or a malformed or unreadable bindings file | Fix the reference or the file. Errors name the field, as for [resolve](#resolve-a-world-or-scene-graph). |
+| A graph or configuration the target may not select | Choose an allowed one or bind the graph to the target. |
+| One choice for several targets, a repeated target, or a presented generation for Engine Raster (`Mixed`) | Name one target, or cook every admitted choice. |
+| A root without `main.lushader.json`, or a profile its manifest or runtime lacks (`Unsupported`) | Build & Preview the root, or add the profile. |
+| Graph sources, bindings or a presented build that changed during the cook (`Stale`) | Save, wait for the viewport, and cook again. |
+| Cancelling, or an output inside a graph package | Cook again into an output outside the project's packages. |
+
+Without `ludus.rendering.json` the package follows legacy discovery. Keys
+are root paths and Engine Raster projects need no shader tools. Each table
+row records its policy source (`legacy`, `shared` or `target`).
+
+**Packaging boundary.** `bindings.json` records format `LudusBoundGraphs`
+version 1, the binding SHA-256, the targets and each graph's root, build
+manifest, generation and source digests. Runtimes are stored once under
+`graphs/` by their SHA-256, each with its resource names. The table
+holds no editor state, absolute path or tool location. Play on Device checks
+its requested root and configuration through the same bindings and records
+the revision in its demo. The Editor submits `MakeGraphBindingCookRequest`
+through `RenderGraphJob`. The player that reads the table is the
+[WB5 work item](https://github.com/The-Ludus-Project/Ludus/issues/3885).
+
 ### Declare and check render script access
 
 RS1 checks metadata. It never opens the script source, evaluates Luau, loads a
@@ -8096,7 +8182,8 @@ Inspect the reported field, correct the reference or rebind it and run again.
 - Use one cadence per attachment. Stage writes at `Activated`, `HostFrame` or
   `BeforeRender` on version 0. Read a named writer's positive version with
   `OnDemand`, `AfterAccumulation`, `EveryRender` or `{"every":4}` (2–65,535).
-  Reads cannot drive writes in the same invocation. RS1 has no feedback edges.
+  Reads cannot drive writes in the same invocation. The sidecar has no feedback
+  edges. [RS4 staging](#stage-script-writes-and-optional-gpu-work) declares them in C++.
   A second active writer to any part of the same input or buffer range fails,
   including through another endpoint ID or cadence.
 
@@ -8565,6 +8652,90 @@ two views, retried renders, pause, jobs, stale results, cancellation, refresh,
 failure recovery and a `WorkerQueue` job. It reports cold, burst and
 1,000-frame timings. `ludus_render_script_tests` replays one trace through
 native and Luau providers and requires identical results.
+
+### Stage script writes and optional GPU work
+
+RS4 supplies the native pieces that turn committed script values into graph
+work. The project editor and player do not yet call them. RS5 and RS6 connect
+them to callbacks, sidecar declarations and the World viewport. Until then,
+declare branches and feedback edges in C++ as shown here. The sidecar schema
+for them is not final.
+
+**Stage a render on the owner thread**
+
+Link `Ludus::RenderScriptStaging` and include
+`<ludus/runtime/render_script_staging/staging.hpp>`. The target is Qt-free
+and has no RHI dependency.
+
+1. Describe every input, write range, optional branch and feedback edge in a
+   `PlanDescription`. An input names its shader word type, host type, explicit
+   `Conversion`, initial value and producer. `RoundToNearest` is allowed only
+   from `Float64` to `Float32`. A range names a destination resource, its byte
+   size, a record offset and count, and 1–32 typed fields of four bytes each.
+   A branch names the resources it reads and the private result it writes.
+   A feedback edge connects one branch to one `Producer::Feedback` input.
+2. Call `Stager::Compile` with an increasing generation. It rejects duplicate
+   IDs, unaligned or overlapping ranges, duplicate producers, a branch that
+   reads its own or a later result (`Cycle`), and an edge to a missing branch
+   (`MissingBranch`). A failed compile keeps the previous plan.
+3. For each render, call `Begin` with a nonzero view and an increasing render
+   serial for that view. Then `WriteInput` with a nonzero increasing version,
+   `WriteRange` with the range version the script read, and `RequestBranch`.
+   A range write bumps that version. Writing from an older version returns
+   `Stale`. Bytes are copied at once, so the caller may reuse its buffer.
+4. `Commit` returns the frozen `Stage`: every input word in declaration
+   order, written ranges, requested branches, `HasInputChanges` and
+   `ShouldResetSamples`. One failed write rejects the whole batch at commit.
+   The accepted inputs, versions and history stay as they were. Copy
+   `Stage::Bytes` before the next `Begin`.
+5. When a requested branch's result has been read back, call
+   `PublishFeedback` with the view, the render that produced it and the edge.
+   The value applies to the next committed render of that view. A render that
+   is already open keeps the previous value. Results from a render that did
+   not request the branch are rejected, as are older, duplicate and mistyped
+   results. `ResetView` restores initial values and clears pending feedback.
+   `ResetPolicy::RestoreInitial` also restores a feedback input when the
+   samples reset.
+
+**Encode the GPU work**
+
+Include `<ludus/graphics/renderer/render_script_work.hpp>`. Create one
+`RenderScriptPrograms` per device from the `renderer_script_writes` and
+`renderer_script_sum` recipes. Compile them with
+`ludus_compile_renderer_shaders`.
+
+- `RenderScriptUpload::Prepare` copies up to 32 word-aligned,
+  non-overlapping segments of at most 64 KiB in total into a private staging
+  buffer. Each render then calls `Append`, which adds one *Apply script
+  writes* compute pass that produces the destination's next graph version.
+  Consumers read that version, so the graph orders the write before them
+  without a CPU wait. A second producer of the same version returns
+  `InvalidDescription`. Prepare uploads only for a render that has input
+  changes or range writes.
+- `RenderScriptSum::Initialize` binds a `float32` source of up to
+  1,024 × 65,535 elements. `Append` adds two passes, *Script sum tiles* and
+  *Script sum result*, that read the consumer's output version. Append the
+  branch every render. Add a `GraphRoot::Readback` on its result only when
+  `Stage::Branches` requests it. Otherwise the compiler culls both passes,
+  so an unrequested render dispatches no branch work. Read back the single
+  `float32` after the submission completes and send it to `PublishFeedback`.
+
+A diagnostic-only request writes no consumer input and leaves
+`ShouldResetSamples` false, so accumulation continues.
+
+**Check the evidence**
+
+```bash
+cmake --build --preset macos-clang-debug --target ludus_render_script_staging_tests ludus_render_script_work_tests
+ctest --preset macos-clang-debug -R '^ludus_render_script_(staging|work)_tests$' --output-on-failure
+```
+
+The staging test runs without a GPU. It covers plan rejection, per-view
+conversions, read/modify/write versions, atomic batch failure, late and
+stale renders, feedback eligibility, resets and 1,000 clean renders. The
+Metal test renders per-view exposure, a table update and a 5,003-element
+sum in one submission. It checks the dependencies and culled passes, and
+compares with a static control both bitwise and by CPU and GPU timings.
 
 ### World viewport output selector
 

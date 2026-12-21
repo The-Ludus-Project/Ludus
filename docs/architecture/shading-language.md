@@ -923,6 +923,9 @@ viable alternatives during incomplete input and highlight the resolved
 one when known. Explain surface offset, exact point origins and, when
 available, [checked edge receivers](shared-scene-shader-contract.md#edge-visibility-for-diffraction-proposed).
 Keep deliberate point calls easy to discover.
+Implemented: the explanation is the SDK header's own `///` comment on
+`TestVisibility`, so a project declaration of the same name shows only its
+own comment; see [signature help](../modules/tooling/shader-language.md#signature-help).
 
 Reuse existing binding and flow facts. Bound work by visited syntax and
 live locals, with no per-call file reads, full rechecks or downstream

@@ -105,12 +105,12 @@ sizes and build jobs before admitting a document.
 
 ## World and scene graph bindings
 
-**WB1, WB2 and WB3 implemented.** The native Editor job and installed project tools share
+**WB1 to WB4 implemented.** The native Editor job and installed project tools share
 the [binding resolver and file format](../development/render-graph-authoring.md#resolve-a-world-or-scene-graph).
 The Editor [authors and repairs bindings](../development/render-graph-authoring.md#bind-a-graph-to-worlds-and-scenes),
-and the [native viewport](../development/render-graph-authoring.md#choose-a-bound-viewport-graph)
-uses the resolved choices. Cooking and player integration remain
-proposed in the [delivery plan](#delivery-and-acceptance).
+the [native viewport](../development/render-graph-authoring.md#choose-a-bound-viewport-graph)
+uses the resolved choices and [cooking](../development/render-graph-authoring.md#cook-bound-graph-choices)
+packages them. Player integration remains proposed in the [delivery plan](#delivery-and-acceptance).
 An author wants the title screen to run the Menu graph, the gallery to start
 with Main and either World to use a shared illustration graph. A new World
 must never pick Menu just because its package sorts first.
@@ -260,7 +260,7 @@ started, including modal Details. Clear the error after successful repair.
 
 ### Present, play and package
 
-The native viewport uses the resolver. Play and packaging remain proposed for WB4 and WB5.
+The native viewport uses the resolver and the cook (WB4) is implemented. Play remains proposed for WB5.
 
 **Viewport.** Keep source editing independent of activation. List only eligible
 roots for the active target. A request from Build & Preview, Live Preview,
@@ -303,6 +303,14 @@ build identity without merging permissions. The Qt-free player validates table
 references and membership before activation, even when another World shipped
 the requested bytes. It needs no editor state, source paths or shader compiler.
 
+The [cook command](../development/render-graph-authoring.md#cook-bound-graph-choices)
+implements this boundary. It addresses each runtime by the SHA-256 of its
+bytes and records each root's generation and source digests in the table.
+It reports the targets whose choices changed since the previous package.
+Its verifier performs the membership check a player needs. Play on Device admits its
+root and configuration through the bindings and records their revision.
+Legacy projects keep discovery, and Engine Raster choices carry no artifact.
+
 ### Delivery and acceptance
 
 Use a redistributable project with the four cases above. Give each root a
@@ -333,7 +341,9 @@ runs scalar callbacks and exposes lifecycle events in source builds. RV1 adds
 [project declarations and scoped native storage](../development/render-graph-authoring.md#declare-project-render-variables).
 RS3 adds [asynchronous reads of completed results](../development/render-graph-authoring.md#read-gpu-results-with-a-render-script)
 with bounded copies and CPU reductions.
-Automatic scheduling, uploads and the remaining editor interactions below
+RS4 adds [staged writes, an optional GPU branch and later-render feedback](../development/render-graph-authoring.md#stage-script-writes-and-optional-gpu-work)
+as native building blocks. The editor and player do not yet schedule them.
+Automatic scheduling and the remaining editor interactions below
 are proposals from [#3888](https://github.com/The-Ludus-Project/Ludus/issues/3888)
 and [#3916](https://github.com/The-Ludus-Project/Ludus/issues/3916).
 Give a project two independent tools. A **render script** reads declared
