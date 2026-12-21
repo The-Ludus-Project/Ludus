@@ -393,15 +393,15 @@ public:
         return variables::Outcome::Staged;
     }
 
-    bool Publish(uint32 operation, uint64 run, uint64& outChanged) noexcept override
+    bool Publish(variables::Ticket ticket, uint64& outChanged) noexcept override
     {
-        float64& value = Values[REFERENCES[SCHEDULE[operation].FirstOutput]];
+        float64& value = Values[REFERENCES[SCHEDULE[ticket.Operation].FirstOutput]];
         outChanged = value != Staged ? 1 : 0;
         value = Staged;
-        return run == StagedRun;
+        return ticket.Run == StagedRun;
     }
 
-    void Discard(uint32, uint64) noexcept override {}
+    void Discard(variables::Ticket) noexcept override {}
 };
 
 void Replay(Provider& inoutProvider) noexcept

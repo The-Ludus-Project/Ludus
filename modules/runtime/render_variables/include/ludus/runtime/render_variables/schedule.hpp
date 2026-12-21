@@ -105,6 +105,15 @@ struct Plan final
     uint32 ChannelCount = 0;
 };
 
+/// Identity of one evaluation, kept by a worker job until it reports completion.
+struct Ticket final
+{
+    /// Plan position of the operation.
+    uint32 Operation = 0;
+    /// Schedule-issued nonzero identity, increasing across activations.
+    uint64 Run = 0;
+};
+
 /// One evaluation request with its frozen read set.
 struct Invocation final
 {
@@ -145,11 +154,11 @@ class Evaluator
 public:
     /// Evaluate or start a job for one operation. Never block on a worker.
     [[nodiscard]] virtual Outcome Evaluate(const Invocation& invocation) noexcept = 0;
-    /// Publish all staged outputs of run together. Set bit i of outChanged when output i holds a
-    /// different typed value. Returning false rejects the whole result and publishes nothing.
-    [[nodiscard]] virtual bool Publish(uint32 operation, uint64 run, uint64& outChanged) noexcept = 0;
+    /// Publish all staged outputs of one evaluation together. Set bit i of outChanged when output i
+    /// holds a different typed value. Returning false rejects the whole result and publishes nothing.
+    [[nodiscard]] virtual bool Publish(Ticket ticket, uint64& outChanged) noexcept = 0;
     /// Drop staged outputs, or ask a running job to stop. Never block on the job.
-    virtual void Discard(uint32 operation, uint64 run) noexcept = 0;
+    virtual void Discard(Ticket ticket) noexcept = 0;
 
 protected:
     /// Owned and destroyed by the host, never through this interface.
@@ -239,7 +248,7 @@ public:
     [[nodiscard]] Progress Refresh(uint32 operation) noexcept;
     /// Report a finished job on the owner thread. Publishes only if run is current and every
     /// input version still matches; otherwise discards it and keeps the newest revision dirty.
-    [[nodiscard]] Progress Complete(uint32 operation, uint64 run, bool isSuccess) noexcept;
+    [[nodiscard]] Progress Complete(Ticket ticket, bool isSuccess) noexcept;
     /// Cancel a running job. The outputs fail until Retry, Run or a new input version.
     [[nodiscard]] Progress Cancel(uint32 operation) noexcept;
     /// Evaluate a failed or cancelled operation again at the next boundary.

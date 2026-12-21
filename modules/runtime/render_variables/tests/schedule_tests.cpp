@@ -218,23 +218,23 @@ public:
         return Outcome::Staged;
     }
 
-    bool Publish(uint32 operation, uint64 run, uint64& outChanged) noexcept override
+    bool Publish(Ticket ticket, uint64& outChanged) noexcept override
     {
-        const float64 value = run == JobRun ? JobValue : Staged;
-        if (run != JobRun && run != StagedRun)
+        const float64 value = ticket.Run == JobRun ? JobValue : Staged;
+        if (ticket.Run != JobRun && ticket.Run != StagedRun)
         {
             return false;
         }
-        const uint32 output = GetOutput(operation);
+        const uint32 output = GetOutput(ticket.Operation);
         outChanged = Values[output] != value ? 1 : 0;
         Values[output] = value;
         return true;
     }
 
-    void Discard(uint32, uint64 run) noexcept override
+    void Discard(Ticket ticket) noexcept override
     {
         ++Discarded;
-        if (run == JobRun)
+        if (ticket.Run == JobRun)
         {
             JobRun = 0;
         }
@@ -418,12 +418,12 @@ TEST_CASE("RV2 runs slow work as one job, keeps the newest revision and never wa
     Edit(schedule, aperture, LAMP, 9);
     REQUIRE(schedule.Present(2) == Progress::Ready);
     CHECK(aperture.Calls[INTEGRAL] == 1);
-    CHECK(schedule.Complete(INTEGRAL, first + 1, true) == Progress::Stale);
-    CHECK(schedule.Complete(INTEGRAL, first, true) == Progress::Stale);
+    CHECK(schedule.Complete({INTEGRAL, first + 1}, true) == Progress::Stale);
+    CHECK(schedule.Complete({INTEGRAL, first}, true) == Progress::Stale);
     CHECK(aperture.Values[POWER] == 0);
     REQUIRE(schedule.Present(3) == Progress::Ready);
     CHECK(aperture.Calls[INTEGRAL] == 2);
-    REQUIRE(schedule.Complete(INTEGRAL, aperture.JobRun, true) == Progress::Ready);
+    REQUIRE(schedule.Complete({INTEGRAL, aperture.JobRun}, true) == Progress::Ready);
     CHECK(aperture.Values[POWER] == 18);
     REQUIRE(schedule.Present(4) == Progress::Ready);
     CHECK(schedule.Prepare(1, 1) == Progress::Ready);
@@ -435,14 +435,14 @@ TEST_CASE("RV2 runs slow work as one job, keeps the newest revision and never wa
     const uint64 cancelled = aperture.JobRun;
     REQUIRE(schedule.Cancel(INTEGRAL) == Progress::Ready);
     CHECK(schedule.Cancel(INTEGRAL) == Progress::Stale);
-    CHECK(schedule.Complete(INTEGRAL, cancelled, true) == Progress::Stale);
+    CHECK(schedule.Complete({INTEGRAL, cancelled}, true) == Progress::Stale);
     (void)GetVersion(schedule, POWER, State::Failed);
     REQUIRE(schedule.Present(5) == Progress::Ready);
     CHECK(aperture.Calls[INTEGRAL] == 3);
     REQUIRE(schedule.Retry(INTEGRAL) == Progress::Ready);
     REQUIRE(schedule.Present(6) == Progress::Ready);
     const uint64 unchanged = schedule.GetCounters().Unchanged;
-    REQUIRE(schedule.Complete(INTEGRAL, aperture.JobRun, true) == Progress::Ready);
+    REQUIRE(schedule.Complete({INTEGRAL, aperture.JobRun}, true) == Progress::Ready);
     CHECK(schedule.GetCounters().Unchanged == unchanged + 1);
     CHECK(schedule.Prepare(1, 2) == Progress::Ready);
 
@@ -452,7 +452,7 @@ TEST_CASE("RV2 runs slow work as one job, keeps the newest revision and never wa
     const uint64 retired = aperture.JobRun;
     schedule.Retire();
     CHECK(aperture.JobRun == 0);
-    CHECK(schedule.Complete(INTEGRAL, retired, true) == Progress::Stale);
+    CHECK(schedule.Complete({INTEGRAL, retired}, true) == Progress::Stale);
     CHECK(schedule.Present(8) == Progress::Inactive);
 }
 
@@ -577,7 +577,7 @@ TEST_CASE("RV2 publishes a worker result between frames without waiting")
         },
         [](void* contextOrNull) noexcept {
             Job& work = *static_cast<Job*>(contextOrNull);
-            work.Result = work.Owner.Complete(INTEGRAL, work.Run, true);
+            work.Result = work.Owner.Complete({INTEGRAL, work.Run}, true);
         },
         &job);
     REQUIRE(submitted == WorkerQueueStatus::Ready);

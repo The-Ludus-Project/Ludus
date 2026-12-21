@@ -30,11 +30,16 @@ Progress GetWorse(Progress left, Progress right) noexcept
     return left == Progress::Pending || right == Progress::Pending ? Progress::Pending : Progress::Ready;
 }
 
-bool Contains(BorrowedView<const uint32> references, uint32 first, uint32 count, uint32 channel) noexcept
+BorrowedView<const uint32> GetRange(BorrowedView<const uint32> references, uint32 first, uint32 count) noexcept
 {
-    for (uint32 i = first; i < first + count; ++i)
+    return {references.GetDataOrNull() + first, count};
+}
+
+bool Contains(BorrowedView<const uint32> channels, uint32 channel) noexcept
+{
+    for (const uint32 candidate : channels)
     {
-        if (references[i] == channel)
+        if (candidate == channel)
         {
             return true;
         }
@@ -92,7 +97,7 @@ bool Schedule::checkPlan(const Plan& plan) noexcept
             }
             if (i < operation.InputCount &&
                 ((mChannels[channel].HasWriter == true && mChannels[channel].Writer >= position) ||
-                 Contains(plan.References, operation.FirstInput, i, channel) == true))
+                 Contains(GetRange(plan.References, operation.FirstInput, i), channel) == true))
             {
                 return false;
             }
@@ -109,7 +114,7 @@ bool Schedule::checkPlan(const Plan& plan) noexcept
         for (uint32 position = 0; position < operationCount; ++position)
         {
             const Operation& operation = plan.Operations[position];
-            if (Contains(plan.References, operation.FirstInput, operation.InputCount, channel) == true)
+            if (Contains(GetRange(plan.References, operation.FirstInput, operation.InputCount), channel) == true)
             {
                 if (cursor == end || plan.Dependents[cursor] != position)
                 {
@@ -169,7 +174,7 @@ void Schedule::Retire() noexcept
         for (usize position = mIsRunning.FindNextSet(0); position < MAX_OPERATIONS;
              position = mIsRunning.FindNextSet(position + 1))
         {
-            mEvaluatorOrNull->Discard(static_cast<uint32>(position), mJobs[position].Run);
+            mEvaluatorOrNull->Discard({static_cast<uint32>(position), mJobs[position].Run});
         }
     }
     mPlan = {};
@@ -310,7 +315,7 @@ Progress Schedule::start(uint32 operation, Reason why, uint64 view, uint64 rende
     if (outcome == Outcome::Deferred)
     {
         // A job the schedule did not allow cannot publish.
-        mEvaluatorOrNull->Discard(operation, run);
+        mEvaluatorOrNull->Discard({operation, run});
     }
     fail(operation, State::Failed);
     return Progress::Blocked;
@@ -319,7 +324,7 @@ Progress Schedule::start(uint32 operation, Reason why, uint64 view, uint64 rende
 Progress Schedule::publish(uint32 operation, uint64 run) noexcept
 {
     uint64 changed = 0;
-    if (mEvaluatorOrNull->Publish(operation, run, changed) == false)
+    if (mEvaluatorOrNull->Publish({operation, run}, changed) == false)
     {
         fail(operation, State::Failed);
         return Progress::Blocked;
@@ -663,12 +668,14 @@ Progress Schedule::Retry(uint32 operation) noexcept
     return Refresh(operation);
 }
 
-Progress Schedule::Complete(uint32 operation, uint64 run, bool isSuccess) noexcept
+Progress Schedule::Complete(Ticket ticket, bool isSuccess) noexcept
 {
     if (mIsBusy == true)
     {
         return Progress::Busy;
     }
+    const uint32 operation = ticket.Operation;
+    const uint64 run = ticket.Run;
     if (isKnown(operation) == false || mIsRunning.IsSet(operation) == false || mJobs[operation].Run != run)
     {
         return Progress::Stale;
@@ -679,7 +686,7 @@ Progress Schedule::Complete(uint32 operation, uint64 run, bool isSuccess) noexce
     --mJobCount;
     if (isSuccess == false)
     {
-        mEvaluatorOrNull->Discard(operation, run);
+        mEvaluatorOrNull->Discard(ticket);
         fail(operation, State::Failed);
         return Progress::Blocked;
     }
@@ -690,7 +697,7 @@ Progress Schedule::Complete(uint32 operation, uint64 run, bool isSuccess) noexce
         if (input.Version != mStarted[i] || input.Status != State::Ready)
         {
             // Keep only the newest revision: evaluate it at the next boundary.
-            mEvaluatorOrNull->Discard(operation, run);
+            mEvaluatorOrNull->Discard(ticket);
             ++mCounters.Stale;
             mDirty.Set(operation);
             return Progress::Stale;
@@ -711,7 +718,7 @@ Progress Schedule::Cancel(uint32 operation) noexcept
     }
     mIsRunning.Reset(operation);
     --mJobCount;
-    mEvaluatorOrNull->Discard(operation, mJobs[operation].Run);
+    mEvaluatorOrNull->Discard({operation, mJobs[operation].Run});
     fail(operation, State::Failed);
     return Progress::Ready;
 }

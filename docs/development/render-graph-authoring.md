@@ -8466,7 +8466,8 @@ a job to stop without waiting.
    is computing: keep presenting the last complete view. `Blocked` names a
    removed source or a failed producer. A repeated admitted render is `Reused`.
    Call `Finish` after a render completes and `CloseView` when a view is destroyed.
-4. Poll worker completions between frames and report them with `Complete`. A
+4. Keep the invocation's `Ticket` (operation and run) with each job. Poll
+   worker completions between frames and report them with `Complete`. A
    result whose inputs changed meanwhile is discarded as `Stale`. The next
    boundary evaluates the newest revision. `Cancel`, a failed job or a failed
    evaluation marks the outputs failed until `Retry`, `Run` or a new input
