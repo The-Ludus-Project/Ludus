@@ -586,6 +586,18 @@ private:
         {
             return false;
         }
+#if defined(LUDUS_PLATFORM_WINDOWS)
+        // A native `--root` (`C:\project`) must prefix the '/'-separated paths that
+        // DecodeFileUri gives open documents, or no document is inside the root and
+        // their includes cannot resolve against the snapshot.
+        for (usize i = 0; i < mRootPath.GetSize(); ++i)
+        {
+            if (mRootPath[i] == '\\')
+            {
+                mRootPath[i] = '/';
+            }
+        }
+#endif
         while (mRootPath.GetSize() > 1 && mRootPath[mRootPath.GetSize() - 1] == '/')
         {
             mRootPath.RemoveLast();
