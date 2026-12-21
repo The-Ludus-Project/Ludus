@@ -104,6 +104,46 @@ immutable directory via the atomically replaced `current.json`; failed analysis,
 compilation or integrity checks leave the previous pointer and forwarding headers.
 Concurrent cooks must use separate output directories or an owner-serialized build.
 
+## Project diagnostics
+
+A native handler can call `transaction.GetDebugText()` and a Luau handler
+can use the read-only `Debug` table. See the
+[Play example and display limits](playable-world-workflow.md#show-project-debug-text-in-play).
+The owner publishes `outcome.Debug.GetUpdates()` only after committing the
+invocation. Invocation session, view, instance and execution identify the
+destination and producer. Luau records the calling asset and authored line
+and uses the tick as the source serial.
+
+Other native producers can link `Ludus::FoundationLogging` and include
+`<ludus/foundation/logging/debug_text.hpp>` without a VM or render script.
+Use a fresh sink per update on the owner thread. For a single hosted window
+the connection isolates session 1 and view 1. Assign distinct nonzero
+owner IDs and increase the generation when replacing an owner.
+
+```cpp
+using namespace ludus::foundation::logging;
+DebugTextSink sink({ .Owner = owner, .Generation = generation });
+if (sink.Watch("door.distance", "Distance", { .Number = distanceMetres }, "m",
+               { .Serial = tick, .Freshness = DebugFreshness::Current }) == false)
+{
+    ++rejectedSamples;
+}
+for (const DebugUpdate& update : sink.GetUpdates())
+{
+    if (channel.SendDebugText(update) != ludus::platform::HostedSurfaceStatus::Ok)
+    {
+        ++unsentUpdates;
+    }
+}
+```
+
+Use the hosted window's `NativeWindowInfo::HostedSurfaceOrNull` on its
+pump thread for `channel`. Check for null first. A rejected submission
+returns false and records a drop, so still drain the sink. A full transport
+returns `Busy`. Send a sink's `Retire()` update at detach. Closing the
+connection ends all its owners. The protocol carries only bounded copied
+values and numeric identities. It never accepts a file path from the player.
+
 ## Runtime ownership and effects
 
 Include only `ludus/runtime/behavior/behavior.h` and the generated contract/package

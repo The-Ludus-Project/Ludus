@@ -108,6 +108,12 @@ void PreviewViewport::mousePressEvent(QMouseEvent* event)
         // A fresh press can arrive after a release that went to another window on cancellation.
         mObjectPointerButtons = Qt::NoButton;
     }
+    if (event->button() == Qt::LeftButton && mHasPlayPointerCapture == false &&
+        tryInspectDebugText(event->globalPosition()) == true)
+    {
+        event->accept();
+        return;
+    }
     mLastPositionGlobal = event->globalPosition();
     setFocus(Qt::MouseFocusReason);
     if (mPlayEndpointOrNull != nullptr)

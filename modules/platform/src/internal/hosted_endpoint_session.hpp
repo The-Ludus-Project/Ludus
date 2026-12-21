@@ -7,7 +7,9 @@
 
 #include <ludus/foundation/base/core.h>
 
+#include <ludus/foundation/containers/ring_buffer.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/logging/debug_text.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/input/keyboard_event.h>
 #include <ludus/platform/hosted_capture.h>
@@ -127,6 +129,8 @@ public:
         return mDroppedRecordingEvents;
     }
 
+    [[nodiscard]] bool TryTakeDebugText(foundation::logging::DebugUpdate& outUpdate) noexcept;
+
     /// @brief Take the oldest received capture report.
     ///
     /// Capture reports outlive a disconnection, like recording events; Configure() discards them.
@@ -190,6 +194,7 @@ private:
     void receiveFromWindow() noexcept;
     [[nodiscard]] bool applyWindowMessage(const Message& message) noexcept;
     [[nodiscard]] bool applyRecordingMessage(const Message& message) noexcept;
+    void pushDebugText(const foundation::logging::DebugUpdate& update) noexcept;
     void pushRecordingEvent(const HostedRecordingEvent& event, bool isAcknowledgement) noexcept;
     [[nodiscard]] bool applyCaptureReport(const HostedCaptureReport& report) noexcept;
     [[nodiscard]] bool tryAttachHandles(const Message& message, HostedSurfaceImages& inoutImages) noexcept;
@@ -265,6 +270,8 @@ private:
     /// Highest capture started this session: a report of a later one violates the protocol.
     foundation::uint64 mLastStartedCapture = 0;
     foundation::StaticArray<HostedCaptureReport, MAX_CAPTURE_REPORTS> mCaptureReports = {};
+    static constexpr usize MAX_DEBUG_QUEUE = 32;
+    foundation::RingBuffer<foundation::logging::DebugUpdate, MAX_DEBUG_QUEUE> mDebugQueue;
     usize mCaptureReportFirst = 0;
     usize mCaptureReportCount = 0;
     foundation::uint64 mDroppedCaptureReports = 0;

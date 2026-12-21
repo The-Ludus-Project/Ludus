@@ -1,5 +1,7 @@
 #include "internal/window_hosted.hpp"
 
+#include <ludus/foundation/logging/debug_text.hpp>
+
 #if LUDUS_TARGET_OS == LUDUS_OS_MACOS
 #    include "internal/hosted_mach.hpp"
 #elif LUDUS_TARGET_OS == LUDUS_OS_WINDOWS
@@ -268,6 +270,7 @@ private:
             case MessageKind::Present:
             case MessageKind::RecordingAcknowledgement:
             case MessageKind::RecordingSample:
+            case MessageKind::DebugText:
             case MessageKind::CaptureReport:
                 break;
         }
@@ -965,6 +968,14 @@ public:
         mCaptureRequestFirst = (mCaptureRequestFirst + 1) % MAX_HOSTED_CAPTURE_REQUESTS;
         --mCaptureRequestCount;
         return true;
+    }
+
+    HostedSurfaceStatus SendDebugText(const foundation::logging::DebugUpdate& update) noexcept override
+    {
+        Message message;
+        message.Kind = MessageKind::DebugText;
+        message.DebugText = update;
+        return sendRecording(message);
     }
 
     HostedSurfaceStatus SendCaptureReport(const HostedCaptureReport& report) noexcept override

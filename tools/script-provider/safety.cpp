@@ -76,7 +76,9 @@ bool Boundaries() noexcept
     constexpr uint64 FAULT_ASSETS[] = {0x1003, 0x1004};
     for (uint64 asset : FAULT_ASSETS)
     {
-        const uint32 cases = asset == 0x1003 ? 4 : 8;
+        constexpr uint32 READONLY_CASES = 5;
+        constexpr uint32 NUMERIC_CASES = 8;
+        const uint32 cases = asset == 0x1003 ? READONLY_CASES : NUMERIC_CASES;
         for (uint32 amount = 1; amount <= cases; ++amount)
         {
             if (Load(provider) != Status::Completed)

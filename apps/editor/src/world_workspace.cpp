@@ -21,6 +21,7 @@
 #include "internal/preview_viewport.h"
 #include "internal/render_scene.h"
 #include "internal/theme_fonts.h"
+#include "internal/viewport_debug_text.h"
 #include "internal/world_celestial_light.h"
 #include "internal/world_earth_location.h"
 #include "internal/world_earth_time_field.h"
@@ -1548,6 +1549,10 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     for (PreviewViewport* viewport : {&Render_->GetViewport(), &Scene_->GetViewport()})
     {
         viewport->SetFocusViewportAvailable(true);
+        connect(&viewport->GetDebugText(),
+                &ViewportDebugText::SourceRequested,
+                this,
+                &WorldWorkspace::BehaviorScriptRequested);
         connect(viewport, &PreviewViewport::FocusViewportRequested, this, &WorldWorkspace::FocusViewportRequested);
     }
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)

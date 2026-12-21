@@ -129,6 +129,9 @@ def specs(items):
     return ',\n'.join(output)
 
 
+DEBUG_API = "{Print: (string) -> (), Watch: (string, string, number | boolean | string, string?) -> (), Clear: (string) -> ()}"
+
+
 def generate(value):
     digest = sha(canonical(value))
     header = '// Generated project contract. Thanks to Julien Hamaide, Automatic Lua Binding System,\n// Game Programming Gems 7, section 7.1, pp.503-516; explicit schemas and ordinary wrappers.\n#pragma once\n#include <ludus/runtime/behavior/behavior.h>\nnamespace '+value['namespace']+' {\nusing namespace ludus::runtime::behavior;\n'
@@ -185,7 +188,8 @@ def generate(value):
         for i, op in enumerate(value['operations']):
             header += '{'+f'{op["id"]},"{op["name"]}",{op["phase"]},{op["capability"]}ULL,'+(f'Arguments{i}' if op['arguments'] else '{}')+'},\n'
         header += '};\n'
-    header += '/// Immutable generated contract; its storage has static lifetime.\ninline const Contract SCHEMA = {'+'"'+digest+'",'+','.join(role.capitalize()+'Fields' if value[role] else '{}' for role in ('config','state','event'))+','+('Operations' if value['operations'] else '{}')+'};\n}\n'
+    line_offset = definitions.count('\n') - 1
+    header += '/// Immutable generated contract; its storage has static lifetime.\ninline const Contract SCHEMA = {'+'"'+digest+'",'+','.join(role.capitalize()+'Fields' if value[role] else '{}' for role in ('config','state','event'))+','+('Operations' if value['operations'] else '{}')+','+str(line_offset)+'};\n}\n'
     return digest, header, definitions
 
 
@@ -206,7 +210,7 @@ def editor_definitions(contract_path, profile_path=None):
         definitions = definitions.replace("    RequestDoorOpen:", f"    --- Open Binding example for the offline SDK reference. {example}\n    RequestDoorOpen:")
     return {
         "contract": digest,
-        "definitions": re.sub(r"^type ", "export type ", definitions, flags=re.MULTILINE),
+        "definitions": re.sub(r"^type ", "export type ", definitions, flags=re.MULTILINE) + f"declare Debug: {DEBUG_API}\n",
         "example": example,
         "profile": profile,
     }
@@ -450,12 +454,15 @@ def cook(contract_path, package_path, output, profile_path, compiler, analyzer):
             results = []
             analysis = directory / 'analysis'; analysis.mkdir()
             sources = directory / 'sources'; sources.mkdir()
+            # Only the analyzer needs a stand-in for the host global. Keep compiled line numbers
+            # unchanged and never shadow the read-only VM table in the actual program.
+            analysis_prefix = definitions + f"local Debug: {DEBUG_API} = nil :: any\nlocal _hostDebug = Debug\n"
             for program in programs:
                 view=program['text']
                 for asset, start, end in reversed(imports(view)):
                     view=view[:start]+'\"./'+asset+'\"'+view[end:]
                 # Exact text on every host: newline translation would change long-string literals.
-                (analysis/(program['asset']+'.luau')).write_text(definitions+view.removeprefix('--!strict\n'),newline='')
+                (analysis/(program['asset']+'.luau')).write_text(analysis_prefix+view.removeprefix('--!strict\n'),newline='')
             for program in programs:
                 source = sources / (program['asset']+'.luau')
                 source.write_text(definitions + program['text'].removeprefix('--!strict\n'), newline='')
@@ -465,7 +472,7 @@ def cook(contract_path, package_path, output, profile_path, compiler, analyzer):
                                           capture_output=True, timeout=30, cwd=analysis)
                 if analyzed.returncode != 0:
                     for index, diagnostic in enumerate(map_analyzer_errors(analyzed.stderr + analyzed.stdout, programs,
-                                                                           definitions.count('\n'))):
+                                                                           analysis_prefix.count('\n'))):
                         if index >= 64:
                             break
                         write_editor_diagnostic(diagnostic)

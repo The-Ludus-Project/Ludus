@@ -2,6 +2,7 @@
 
 #include "internal/preview_shading.h"
 #include "internal/render_preview.h"
+#include "internal/viewport_debug_text.h"
 #include "internal/viewport_frame_source.h"
 #include "internal/viewport_object_interaction.h"
 #include "internal/viewport_size.h"
@@ -102,6 +103,10 @@ public:
                     QWidget* parentOrNull = nullptr,
                     bool isAutomatic = true);
     ~PreviewViewport() override;
+    [[nodiscard]] LUDUS_INLINE ViewportDebugText& GetDebugText() noexcept
+    {
+        return mDebugText;
+    }
     /// Present frames from another source from now on. Every read of the current source is
     /// ended first, so its last image disappears when the next source's first frame is shown;
     /// switch once that source has a pending frame. Null returns to the project's GPU display
@@ -291,6 +296,8 @@ protected:
 private:
     struct State;
     foundation::UniquePtr<State> mState;
+    ViewportDebugText mDebugText{*this};
+    [[nodiscard]] bool tryInspectDebugText(QPointF globalPosition);
     ViewportObjectInteraction* mObjectInteraction;
     void updateObjectInteractionAvailability();
     /// Open hand over a transform handle, closed hand while dragging one; the default cursor otherwise.

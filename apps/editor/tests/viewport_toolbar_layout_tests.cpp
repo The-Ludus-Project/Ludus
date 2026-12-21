@@ -5,10 +5,12 @@
 #include "internal/preview_viewport.h"
 #include "internal/render_preview.h"
 #include "internal/renderer_workspace.h"
+#include "internal/viewport_debug_text.h"
 #include "internal/viewport_overlay_layout.h"
 #include "internal/world_graph_view.h"
 
 #include <ludus/foundation/base/types.h>
+#include <ludus/foundation/logging/debug_text.hpp>
 
 #include <QAbstractButton>
 #include <QAction>
@@ -275,6 +277,39 @@ TEST_CASE("Viewport toolbar keeps every label whole and apart at every width", "
     CHECK(configurations->toolTip().isEmpty() == false);
 }
 
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+TEST_CASE("Debug text visibility is independent of Stats and shader status", "[editor][viewport][debug-text]")
+{
+    RenderPreview preview;
+    PreviewViewport viewport(&preview, static_cast<QWidget*>(nullptr), false);
+    QAction* showOrNull = viewport.findChild<QAction*>(QStringLiteral("viewportShowDebugText"));
+    REQUIRE(showOrNull != nullptr);
+    REQUIRE(showOrNull->isChecked());
+    const QString status = viewport.GetShaderStatusText();
+    ViewportDebugText& display = viewport.GetDebugText();
+    display.Begin({ .Session = 1, .View = 1 });
+    ludus::foundation::logging::DebugTextSink producer;
+    REQUIRE(producer.Print("Door opened"));
+    REQUIRE(producer.Watch("door", "Door", { .Number = 1 }, "m"));
+    for (const ludus::foundation::logging::DebugUpdate& update : producer.GetUpdates())
+    {
+        display.Accept(update);
+    }
+    showOrNull->trigger();
+    CHECK(display.HasPendingRefresh() == false);
+    showOrNull->trigger();
+    CHECK(display.GetProject().contains(QStringLiteral("Door: 1 m")));
+    CHECK(display.GetEvents() == QStringLiteral("Door opened"));
+    CHECK(preview.IsStatisticsVisible() == false);
+    CHECK(viewport.GetStatisticsText().isEmpty());
+    CHECK(viewport.GetShaderStatusText() == status);
+    CHECK(preview.HasGpuProfilingPending() == false);
+    CHECK(preview.GetStatistics().CpuMilliseconds.GetCount() == 0);
+    display.End();
+    CHECK(display.HasPendingRefresh() == false);
+}
+#endif
+
 TEST_CASE("The Rendering menu gathers the renderer settings and trials with their ticks",
           "[editor][viewport][toolbar][layout]")
 {
@@ -310,10 +345,10 @@ TEST_CASE("The Rendering menu gathers the renderer settings and trials with thei
                        QStringLiteral("DDGI (trial)"),
                        QStringLiteral("Glass refraction (trial)"),
                        QStringLiteral("|"),
-                       QStringLiteral("Force raster")};
+                       QStringLiteral("Force raster (local diagnostic)")};
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     // The RG4b recording switches follow the renderer fallback.
-    labels << QStringLiteral("Ordered graph") << QStringLiteral("Merge passes");
+    labels << QStringLiteral("Ordered graph") << QStringLiteral("Merge passes") << QStringLiteral("Debug text");
 #endif
     CHECK(GetMenuLabels(*menu) == labels);
     // Every switch keeps its own tooltip, so a hovered row says what it does as its old button did.

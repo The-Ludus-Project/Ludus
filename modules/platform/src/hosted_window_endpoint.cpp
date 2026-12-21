@@ -1,5 +1,7 @@
 #include <ludus/platform/hosted_window.h>
 
+#include <ludus/foundation/logging/debug_text.hpp>
+
 #include <new>
 
 #if defined(LUDUS_PLATFORM_HOSTED)
@@ -410,6 +412,11 @@ HostedEndpointStatus HostedWindowEndpoint::SendCaptureRequest(const HostedCaptur
     return mState.Get() == nullptr ? HostedEndpointStatus::InvalidState : mState->Session.SendCaptureRequest(request);
 }
 
+bool HostedWindowEndpoint::TryTakeDebugText(foundation::logging::DebugUpdate& outUpdate) noexcept
+{
+    return mState.Get() != nullptr && mState->Session.TryTakeDebugText(outUpdate) == true;
+}
+
 bool HostedWindowEndpoint::TryTakeCaptureReport(HostedCaptureReport& outReport) noexcept
 {
     return mState.Get() != nullptr && mState->Session.TryTakeCaptureReport(outReport) == true;
@@ -513,6 +520,10 @@ HostedEndpointStatus
 HostedWindowEndpoint::SendCaptureRequest([[maybe_unused]] const HostedCaptureRequest& request) noexcept
 {
     return HostedEndpointStatus::InvalidState;
+}
+bool HostedWindowEndpoint::TryTakeDebugText([[maybe_unused]] foundation::logging::DebugUpdate& outUpdate) noexcept
+{
+    return false;
 }
 bool HostedWindowEndpoint::TryTakeCaptureReport([[maybe_unused]] HostedCaptureReport& outReport) noexcept
 {

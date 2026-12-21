@@ -7,6 +7,7 @@
 
 #include <ludus/foundation/base/pointer.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/logging/debug_text.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/input/key.h>
 #include <ludus/input/keyboard_event.h>
@@ -1553,6 +1554,74 @@ TEST_CASE("A window without a capture bridge answers capture requests itself", "
     // No bridge takes the requests the window answered.
     HostedCaptureRequest request;
     CHECK_FALSE(GetCaptureChannel(pair).TryTakeCaptureRequest(request));
+}
+
+TEST_CASE("Hosted gameplay delivers typed text without images or a recorder", "[platform][hosted][debug-text]")
+{
+    namespace debug = ludus::foundation::logging;
+    SurfacePair pair;
+    Connect(pair, false);
+    debug::DebugTextSink sink({ .Session = 7, .View = 2, .Owner = 8, .Generation = 3 });
+    REQUIRE(sink.Watch("door",
+                       "Distance",
+                       { .Number = 1.25 },
+                       "m",
+                       { .Asset = 42, .Serial = 55, .Line = 12, .Freshness = debug::DebugFreshness::Previous }));
+    REQUIRE(sink.Print("Door opened"));
+    REQUIRE(sink.Clear("other"));
+    for (const debug::DebugUpdate& update : sink.GetUpdates())
+    {
+        REQUIRE(pair.GetChannel().SendDebugText(update) == HostedSurfaceStatus::Ok);
+    }
+    pair.PumpEndpoint();
+    debug::DebugUpdate received;
+    REQUIRE(pair.Session.TryTakeDebugText(received));
+    CHECK(received.Scope.Session == 7);
+    CHECK(received.Scope.View == 2);
+    CHECK(received.Scope.Owner == 8);
+    CHECK(received.Scope.Generation == 3);
+    CHECK(received.Source.Asset == 42);
+    CHECK(received.Source.Serial == 55);
+    CHECK(received.Source.Line == 12);
+    CHECK(received.Source.Freshness == debug::DebugFreshness::Previous);
+    CHECK(received.Number == 1.25);
+    CHECK(received.Unit.GetView() == "m");
+    REQUIRE(pair.Session.TryTakeDebugText(received));
+    CHECK(received.Text.GetView() == "Door opened");
+    REQUIRE(pair.Session.TryTakeDebugText(received));
+    CHECK(received.Action == debug::DebugAction::Clear);
+    CHECK_FALSE(pair.Session.TryTakeDebugText(received));
+    received.Scope.Owner = 0;
+    CHECK(pair.GetChannel().SendDebugText(received) == HostedSurfaceStatus::InvalidArgument);
+}
+
+TEST_CASE("Hosted debug text preserves owner retirement through a message flood", "[platform][hosted][debug-text]")
+{
+    namespace debug = ludus::foundation::logging;
+    SurfacePair pair;
+    Connect(pair, false);
+    debug::DebugTextSink sink;
+    REQUIRE(sink.Print("burst"));
+    constexpr uint32 BURST_SIZE = 100;
+    for (uint32 index = 0; index < BURST_SIZE; ++index)
+    {
+        REQUIRE(pair.GetChannel().SendDebugText(sink.GetUpdates()[0]) == HostedSurfaceStatus::Ok);
+        pair.PumpEndpoint();
+    }
+    sink.Retire();
+    REQUIRE(pair.GetChannel().SendDebugText(sink.GetUpdates()[0]) == HostedSurfaceStatus::Ok);
+    pair.PumpEndpoint();
+    debug::DebugUpdate received;
+    uint32 delivered = 0;
+    uint32 dropped = 0;
+    while (pair.Session.TryTakeDebugText(received) == true)
+    {
+        dropped += received.Dropped;
+        ++delivered;
+    }
+    CHECK(received.Action == debug::DebugAction::Retire);
+    CHECK(dropped > 0);
+    CHECK(delivered + dropped == BURST_SIZE + 1);
 }
 
 TEST_CASE("Capture reports reach the endpoint and outlive the window's disconnection", "[platform][hosted][capture]")

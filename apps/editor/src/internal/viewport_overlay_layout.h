@@ -50,6 +50,9 @@ struct ViewportOverlayInputs final
     QSizeF MessageSize;
     /// Size of the debug view's legend panel.
     QSizeF LegendSize;
+    /// Independent watch group and its fallback chip.
+    QSizeF ProjectSize{};
+    QSizeF ProjectChipSize{};
 };
 
 /// Rectangles of the overlays in the viewport's logical pixels. A rectangle is empty when its overlay is absent or
@@ -59,6 +62,8 @@ struct ViewportOverlayLayout final
     /// Where the statistics panel is drawn, at the size of StatisticsForm.
     QRectF Statistics;
     ViewportStatisticsForm StatisticsForm = ViewportStatisticsForm::AsChosen;
+    QRectF Project;
+    ViewportStatisticsForm ProjectForm = ViewportStatisticsForm::Hidden;
     QRectF Orientation;
     QRectF Message;
     QRectF Legend;

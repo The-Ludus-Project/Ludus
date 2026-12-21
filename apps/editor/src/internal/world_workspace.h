@@ -365,7 +365,7 @@ Q_SIGNALS:
     void DocumentChanged();
     void BrowseSequencesRequested();
     void SequenceSaved(const QString& path);
-    void BehaviorScriptRequested(const QString& asset);
+    void BehaviorScriptRequested(const QString& asset, int line = 0);
     void BehaviorResultRequested(const QString& entity);
     void MaterialPropertiesRequested();
     /// "Show in Materials" moved the World lists to the Materials tab; a tool window hosting them brings them forward.

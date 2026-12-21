@@ -9,6 +9,7 @@
 #include <ludus/foundation/base/core.h>
 
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/logging/debug_text.hpp>
 
 namespace ludus::platform
 {
@@ -260,6 +261,14 @@ enum class HostedSurfaceStatus : foundation::uint8
 class HostedSurfaceChannel
 {
 public:
+    /// Send one development diagnostic independently of images and recording, on the window thread.
+    /// Ok copies the update. Busy leaves it unsent to preserve surface traffic. Other failures
+    /// indicate a disconnected channel, malformed update or unsupported host.
+    [[nodiscard]] virtual HostedSurfaceStatus SendDebugText(const foundation::logging::DebugUpdate&) noexcept
+    {
+        return HostedSurfaceStatus::Unavailable;
+    }
+
     /// @brief Send a new generation to the consumer.
     ///
     /// On macOS the Mach send rights travel through the session's Mach rendezvous
