@@ -21,6 +21,31 @@ def run(*arguments, root):
     return subprocess.run([LUSLC, *arguments, "--root", str(root)], capture_output=True, text=True, check=False)
 
 
+# A shader that starts visibility at the raw position of the hit the SDK loads (LUSL0561).
+VISIBILITY_ORIGIN_SOURCE = (
+    '#include "scene_shader.luslh"\n'
+    "float32 Shade(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries,\n"
+    "              in IncidentLightSample light)\n"
+    "{\n"
+    "    SurfaceHit hit = void;\n"
+    "    if (LoadVisibilitySurface(scene, launch, inout inoutQueries, out hit) != SceneQuery::Surface)\n"
+    "    {\n"
+    "        return 0.0;\n"
+    "    }\n"
+    "    return TestVisibility(scene, inout inoutQueries, hit.PositionWorld, light) == SceneQuery::Miss ? 1.0 : 0.0;\n"
+    "}\n")
+
+
+def stage_sdk_scene_headers(root):
+    """Copy the SDK scene and math declarations, byte for byte, into `root`, with the Slang files
+    the math declarations name."""
+    repository = pathlib.Path(REPOSITORY)
+    math = repository / "modules/foundation/math/shaders"
+    for source in (repository / "modules/graphics/renderer/shaders/scene_shader.luslh",
+                   math / "math.luslh", math / "math.slang", math / "complex.slang"):
+        (root / source.name).write_bytes(source.read_bytes())
+
+
 class LuslcTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -80,6 +105,28 @@ void ComputeMain()
                 self.assertIn('#include "complex.slang"', result.stdout)
                 self.assertIn(f"RWStructuredBuffer<{scalar}2>", result.stdout)
                 self.assertIn(f"ComputeComplexExponential{width}(value)", result.stdout)
+
+    def test_raw_surface_origin_warns_without_changing_the_result(self):
+        if not REPOSITORY:
+            self.skipTest("requires the SDK scene declarations")
+        stage_sdk_scene_headers(self.root)
+        self.write("shade.lusl", VISIBILITY_ORIGIN_SOURCE)
+        for style in ("strict", "warn", "off"):
+            with self.subTest(style=style):
+                checked = run("check", "shade.lusl", "--style", style, root=self.root)
+                self.assertEqual(checked.returncode, 0, checked.stderr)
+                self.assertEqual(checked.stderr.count("warning LUSL0561"), 1, checked.stderr)
+                self.assertIn("shade.lusl:10:54: warning LUSL0561 surface-visibility-origin:", checked.stderr)
+                self.assertIn("'receiver = hit'", checked.stderr)
+        warned = run("lower", "shade.lusl", root=self.root)
+        self.assertEqual(warned.returncode, 0, warned.stderr)
+        self.assertIn("warning LUSL0561", warned.stderr)
+        # A project copy of the header is not the SDK's: no advisory, the same lowered text.
+        (self.root / "scene_shader.luslh").write_bytes(
+            (self.root / "scene_shader.luslh").read_bytes() + b"// A project copy.\n")
+        copied = run("lower", "shade.lusl", root=self.root)
+        self.assertEqual((copied.returncode, copied.stderr), (0, ""))
+        self.assertEqual(copied.stdout, warned.stdout)
 
     def test_output_file_and_check(self):
         self.write("shade.lusl", "static const uint32 COUNT = 4;\n")
@@ -544,6 +591,26 @@ class LanguageServerTests(unittest.TestCase):
         reply = server.request("textDocument/codeAction", {"textDocument": {"uri": uri}, "range": everything,
                                                            "context": {"diagnostics": []}})
         self.assertEqual(reply["result"], [])
+        self.assertEqual(server.close(), 0)
+
+    def test_reports_the_raw_surface_origin_span(self):
+        if not REPOSITORY:
+            self.skipTest("requires the SDK scene declarations")
+        stage_sdk_scene_headers(self.root)
+        server = self.server
+        server.request("initialize", {"processId": None, "rootUri": self.root.as_uri(), "capabilities": {}})
+        server.notify("initialized", {})
+        uri = (self.root / "shade.lusl").as_uri()
+        server.notify("textDocument/didOpen", {"textDocument": {"uri": uri, "languageId": "lusl", "version": 1,
+                                                                "text": VISIBILITY_ORIGIN_SOURCE}})
+        diagnostics = server.diagnostics()["diagnostics"]
+        self.assertEqual([item["code"] for item in diagnostics], ["LUSL0561"])
+        warning = diagnostics[0]
+        self.assertEqual(warning["severity"], 2)
+        # The whole authored `hit.PositionWorld`, not only its first word.
+        self.assertEqual(warning["range"], {"start": {"line": 9, "character": 53},
+                                            "end": {"line": 9, "character": 70}})
+        self.assertIn("'receiver = hit'", warning["message"])
         self.assertEqual(server.close(), 0)
 
     def test_exit_without_shutdown_fails(self):
