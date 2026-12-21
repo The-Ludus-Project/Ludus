@@ -1,0 +1,46 @@
+// Copy staged render-script words into one persistent graph buffer before its first consumer (RS4,
+// docs/architecture/render-graph-authoring.md#resource-access-and-ownership). The host validates every
+// range and builds `staged` once per render that writes: a header {segmentCount, totalWords,
+// destinationWords, 0}, segmentCount records {destinationWord, payloadWord, wordCount, firstWord}, then
+// the payload. firstWord is the running total of earlier wordCounts, so each invocation copies one word.
+// The pass writes a new graph version of `destination`; words outside the segments keep the prior version.
+// The LUSL compiler assigns the two buffer slots in declaration order and the renderer binds the generated
+// renderer_script_writes_slots.h constants.
+static const uint32 GROUP_SIZE = 64;
+static const uint32 HEADER_WORDS = 4;
+static const uint32 SEGMENT_WORDS = 4;
+static const uint32 HEADER_TOTAL = 1;
+static const uint32 HEADER_DESTINATION = 2;
+static const uint32 SEGMENT_PAYLOAD = 1;
+static const uint32 SEGMENT_COUNT = 2;
+static const uint32 SEGMENT_FIRST = 3;
+
+StructuredBuffer<uint32> staged;
+RWStructuredBuffer<uint32> destination;
+
+[stage(compute), threads(64, 1, 1)]
+void ComputeMain(in uint32x3 dispatchThreadId : DispatchThreadId)
+{
+    uint32 segmentCount = staged[0];
+    uint32 word = dispatchThreadId.x;
+    if (word >= staged[HEADER_TOTAL])
+    {
+        return;
+    }
+    for (uint32 segment = 0; segment < segmentCount; ++segment)
+    {
+        uint32 record = HEADER_WORDS + segment * SEGMENT_WORDS;
+        uint32 first = staged[record + SEGMENT_FIRST];
+        uint32 count = staged[record + SEGMENT_COUNT];
+        if (word >= first && word - first < count)
+        {
+            uint32 target = staged[record] + word - first;
+            // The host bounds every segment; the guard keeps a malformed header inside the allocation.
+            if (target < staged[HEADER_DESTINATION])
+            {
+                destination[target] = staged[staged[record + SEGMENT_PAYLOAD] + word - first];
+            }
+            return;
+        }
+    }
+}

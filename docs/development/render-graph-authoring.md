@@ -8181,7 +8181,8 @@ Inspect the reported field, correct the reference or rebind it and run again.
 - Use one cadence per attachment. Stage writes at `Activated`, `HostFrame` or
   `BeforeRender` on version 0. Read a named writer's positive version with
   `OnDemand`, `AfterAccumulation`, `EveryRender` or `{"every":4}` (2–65,535).
-  Reads cannot drive writes in the same invocation. RS1 has no feedback edges.
+  Reads cannot drive writes in the same invocation. The sidecar has no feedback
+  edges. [RS4 staging](#stage-script-writes-and-optional-gpu-work) declares them in C++.
   A second active writer to any part of the same input or buffer range fails,
   including through another endpoint ID or cadence.
 
@@ -8577,6 +8578,90 @@ two views, retried renders, pause, jobs, stale results, cancellation, refresh,
 failure recovery and a `WorkerQueue` job. It reports cold, burst and
 1,000-frame timings. `ludus_render_script_tests` replays one trace through
 native and Luau providers and requires identical results.
+
+### Stage script writes and optional GPU work
+
+RS4 supplies the native pieces that turn committed script values into graph
+work. The project editor and player do not yet call them. RS5 and RS6 connect
+them to callbacks, sidecar declarations and the World viewport. Until then,
+declare branches and feedback edges in C++ as shown here. The sidecar schema
+for them is not final.
+
+**Stage a render on the owner thread**
+
+Link `Ludus::RenderScriptStaging` and include
+`<ludus/runtime/render_script_staging/staging.hpp>`. The target is Qt-free
+and has no RHI dependency.
+
+1. Describe every input, write range, optional branch and feedback edge in a
+   `PlanDescription`. An input names its shader word type, host type, explicit
+   `Conversion`, initial value and producer. `RoundToNearest` is allowed only
+   from `Float64` to `Float32`. A range names a destination resource, its byte
+   size, a record offset and count, and 1–32 typed fields of four bytes each.
+   A branch names the resources it reads and the private result it writes.
+   A feedback edge connects one branch to one `Producer::Feedback` input.
+2. Call `Stager::Compile` with an increasing generation. It rejects duplicate
+   IDs, unaligned or overlapping ranges, duplicate producers, a branch that
+   reads its own or a later result (`Cycle`), and an edge to a missing branch
+   (`MissingBranch`). A failed compile keeps the previous plan.
+3. For each render, call `Begin` with a nonzero view and an increasing render
+   serial for that view. Then `WriteInput` with a nonzero increasing version,
+   `WriteRange` with the range version the script read, and `RequestBranch`.
+   A range write bumps that version. Writing from an older version returns
+   `Stale`. Bytes are copied at once, so the caller may reuse its buffer.
+4. `Commit` returns the frozen `Stage`: every input word in declaration
+   order, written ranges, requested branches, `HasInputChanges` and
+   `ShouldResetSamples`. One failed write rejects the whole batch at commit.
+   The accepted inputs, versions and history stay as they were. Copy
+   `Stage::Bytes` before the next `Begin`.
+5. When a requested branch's result has been read back, call
+   `PublishFeedback` with the view, the render that produced it and the edge.
+   The value applies to the next committed render of that view. A render that
+   is already open keeps the previous value. Results from a render that did
+   not request the branch are rejected, as are older, duplicate and mistyped
+   results. `ResetView` restores initial values and clears pending feedback.
+   `ResetPolicy::RestoreInitial` also restores a feedback input when the
+   samples reset.
+
+**Encode the GPU work**
+
+Include `<ludus/graphics/renderer/render_script_work.hpp>`. Create one
+`RenderScriptPrograms` per device from the `renderer_script_writes` and
+`renderer_script_sum` recipes. Compile them with
+`ludus_compile_renderer_shaders`.
+
+- `RenderScriptUpload::Prepare` copies up to 32 word-aligned,
+  non-overlapping segments of at most 64 KiB in total into a private staging
+  buffer. Each render then calls `Append`, which adds one *Apply script
+  writes* compute pass that produces the destination's next graph version.
+  Consumers read that version, so the graph orders the write before them
+  without a CPU wait. A second producer of the same version returns
+  `InvalidDescription`. Prepare uploads only for a render that has input
+  changes or range writes.
+- `RenderScriptSum::Initialize` binds a `float32` source of up to
+  1,024 × 65,535 elements. `Append` adds two passes, *Script sum tiles* and
+  *Script sum result*, that read the consumer's output version. Append the
+  branch every render. Add a `GraphRoot::Readback` on its result only when
+  `Stage::Branches` requests it. Otherwise the compiler culls both passes,
+  so an unrequested render dispatches no branch work. Read back the single
+  `float32` after the submission completes and send it to `PublishFeedback`.
+
+A diagnostic-only request writes no consumer input and leaves
+`ShouldResetSamples` false, so accumulation continues.
+
+**Check the evidence**
+
+```bash
+cmake --build --preset macos-clang-debug --target ludus_render_script_staging_tests ludus_render_script_work_tests
+ctest --preset macos-clang-debug -R '^ludus_render_script_(staging|work)_tests$' --output-on-failure
+```
+
+The staging test runs without a GPU. It covers plan rejection, per-view
+conversions, read/modify/write versions, atomic batch failure, late and
+stale renders, feedback eligibility, resets and 1,000 clean renders. The
+Metal test renders per-view exposure, a table update and a 5,003-element
+sum in one submission. It checks the dependencies and culled passes, and
+compares with a static control both bitwise and by CPU and GPU timings.
 
 ### World viewport output selector
 
