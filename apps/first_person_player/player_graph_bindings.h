@@ -60,6 +60,15 @@ struct BoundGraphChoice final
     }
 };
 
+/// A requested graph and configuration; either may be empty to take the World's default.
+struct BoundGraphName
+{
+    /// The graph key, such as "dim" or "engine:raster"; empty selects the World's default graph.
+    std::string_view Graph;
+    /// The configuration name; empty selects the default for the chosen graph.
+    std::string_view Configuration;
+};
+
 /// A verified table. Every view it returns borrows its owned document and stays valid until Load or destruction.
 class PlayerGraphBindings final
 {
@@ -77,8 +86,7 @@ public:
     /// An empty graph selects the World's default. An empty configuration selects the default's configuration for
     /// the default graph and the graph's declared default for another graph. Failure preserves outChoice.
     [[nodiscard]] BoundGraphStatus SelectWorld(std::string_view worldPath,
-                                               std::string_view graph,
-                                               std::string_view configuration,
+                                               const BoundGraphName& requested,
                                                BoundGraphChoice& outChoice) const noexcept;
     /// The World's admitted choices in table order; OutOfScope when the World is not a target.
     [[nodiscard]] BoundGraphStatus ListWorldChoices(std::string_view worldPath,

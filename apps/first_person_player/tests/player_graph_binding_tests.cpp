@@ -82,6 +82,7 @@ std::span<const uint8> AsBytes(std::string_view text)
     return {reinterpret_cast<const uint8*>(text.data()), text.size()};
 }
 
+// NOLINTBEGIN(bugprone-easily-swappable-parameters): a path then its contents, named at every call.
 void WriteText(const String& directory, std::string_view relative, std::string_view text)
 {
     String path;
@@ -97,6 +98,7 @@ void WriteRuntime(const String& directory, std::string_view artifact, std::strin
     REQUIRE(relative.TryAppendMany(parts) == StringStatus::Ok);
     WriteText(directory, relative.GetView(), bytes);
 }
+// NOLINTEND(bugprone-easily-swappable-parameters)
 
 /// A scratch package directory holding the table and every runtime.
 struct PackageDirectory final
@@ -131,25 +133,26 @@ TEST_CASE("Each World starts with its own default and the table records its bind
     CHECK(bindings.GetProfile() == "metal");
 
     BoundGraphChoice title;
-    REQUIRE(bindings.SelectWorld(TITLE, {}, {}, title) == BoundGraphStatus::Ok);
+    REQUIRE(bindings.SelectWorld(TITLE, {}, title) == BoundGraphStatus::Ok);
     CHECK(title.Graph == "menu");
     CHECK(title.Configuration == "Flat");
     CHECK(title.Artifact == MENU);
     CHECK(title.RuntimeBytes == MENU_BYTES.size());
 
     BoundGraphChoice gallery;
-    REQUIRE(bindings.SelectWorld(GALLERY, {}, {}, gallery) == BoundGraphStatus::Ok);
+    REQUIRE(bindings.SelectWorld(GALLERY, {}, gallery) == BoundGraphStatus::Ok);
     CHECK(gallery.Graph == "main");
     CHECK(gallery.Artifact == MAIN);
 
     // Switching roots without a configuration uses the graph's declared default.
     BoundGraphChoice ink;
-    REQUIRE(bindings.SelectWorld(GALLERY, "ink", {}, ink) == BoundGraphStatus::Ok);
+    REQUIRE(bindings.SelectWorld(GALLERY, { .Graph = "ink", .Configuration = {} }, ink) == BoundGraphStatus::Ok);
     CHECK(ink.Configuration == "Outline");
     CHECK(ink.Artifact == INK);
 
     BoundGraphChoice raster;
-    REQUIRE(bindings.SelectWorld(TITLE, BOUND_GRAPH_ENGINE_RASTER, {}, raster) == BoundGraphStatus::Ok);
+    REQUIRE(bindings.SelectWorld(TITLE, { .Graph = BOUND_GRAPH_ENGINE_RASTER, .Configuration = {} }, raster) ==
+            BoundGraphStatus::Ok);
     CHECK(raster.IsEngineRaster() == true);
     CHECK(bindings.HasProfile(raster, "metal") == true);
 
@@ -166,12 +169,15 @@ TEST_CASE("A World cannot select a graph another World ships, an unknown configu
     BoundGraphChoice choice;
     choice.Graph = "unchanged";
     // The table carries Menu's bytes for Title; Gallery still denies it.
-    CHECK(bindings.SelectWorld(GALLERY, "menu", {}, choice) == BoundGraphStatus::Denied);
-    CHECK(bindings.SelectWorld(GALLERY, "menu", "Flat", choice) == BoundGraphStatus::Denied);
-    CHECK(bindings.SelectWorld(GALLERY, BOUND_GRAPH_ENGINE_RASTER, {}, choice) == BoundGraphStatus::Denied);
-    CHECK(bindings.SelectWorld(TITLE, "menu", "Missing", choice) == BoundGraphStatus::Denied);
-    CHECK(bindings.SelectWorld(TITLE, "absent", {}, choice) == BoundGraphStatus::Denied);
-    CHECK(bindings.SelectWorld("assets/new.world.json", {}, {}, choice) == BoundGraphStatus::OutOfScope);
+    CHECK(bindings.SelectWorld(GALLERY, { .Graph = "menu", .Configuration = {} }, choice) == BoundGraphStatus::Denied);
+    CHECK(bindings.SelectWorld(GALLERY, { .Graph = "menu", .Configuration = "Flat" }, choice) ==
+          BoundGraphStatus::Denied);
+    CHECK(bindings.SelectWorld(GALLERY, { .Graph = BOUND_GRAPH_ENGINE_RASTER, .Configuration = {} }, choice) ==
+          BoundGraphStatus::Denied);
+    CHECK(bindings.SelectWorld(TITLE, { .Graph = "menu", .Configuration = "Missing" }, choice) ==
+          BoundGraphStatus::Denied);
+    CHECK(bindings.SelectWorld(TITLE, { .Graph = "absent", .Configuration = {} }, choice) == BoundGraphStatus::Denied);
+    CHECK(bindings.SelectWorld("assets/new.world.json", {}, choice) == BoundGraphStatus::OutOfScope);
     CHECK(choice.Graph == "unchanged");
     foundation::Array<BoundGraphChoice> choices;
     CHECK(bindings.ListWorldChoices("assets/new.world.json", choices) == BoundGraphStatus::OutOfScope);
@@ -220,7 +226,7 @@ TEST_CASE("Corrupt, unsupported and inconsistent tables are rejected and preserv
     }
     // Every rejection preserved the previously verified table.
     BoundGraphChoice title;
-    REQUIRE(bindings.SelectWorld(TITLE, {}, {}, title) == BoundGraphStatus::Ok);
+    REQUIRE(bindings.SelectWorld(TITLE, {}, title) == BoundGraphStatus::Ok);
     CHECK(title.Graph == "menu");
 }
 
@@ -242,19 +248,20 @@ TEST_CASE("Runtimes are read only with their recorded size and content identity"
     REQUIRE(bindings.Load(package.Path.GetView()) == BoundGraphStatus::Ok);
 
     BoundGraphChoice title;
-    REQUIRE(bindings.SelectWorld(TITLE, {}, {}, title) == BoundGraphStatus::Ok);
+    REQUIRE(bindings.SelectWorld(TITLE, {}, title) == BoundGraphStatus::Ok);
     foundation::Array<uint8> bytes;
     REQUIRE(bindings.ReadRuntime(title, bytes) == BoundGraphStatus::Ok);
     CHECK(std::string_view(reinterpret_cast<const char*>(bytes.GetData()), bytes.GetSize()) == MENU_BYTES);
 
     BoundGraphChoice raster;
-    REQUIRE(bindings.SelectWorld(TITLE, BOUND_GRAPH_ENGINE_RASTER, {}, raster) == BoundGraphStatus::Ok);
+    REQUIRE(bindings.SelectWorld(TITLE, { .Graph = BOUND_GRAPH_ENGINE_RASTER, .Configuration = {} }, raster) ==
+            BoundGraphStatus::Ok);
     CHECK(bindings.ReadRuntime(raster, bytes) == BoundGraphStatus::Unreadable);
 
     // Same size, other bytes: the content identity no longer matches.
     WriteRuntime(package.Path, MAIN, "main-DEFAULT-runtime");
     BoundGraphChoice gallery;
-    REQUIRE(bindings.SelectWorld(GALLERY, {}, {}, gallery) == BoundGraphStatus::Ok);
+    REQUIRE(bindings.SelectWorld(GALLERY, {}, gallery) == BoundGraphStatus::Ok);
     foundation::Array<uint8> damaged;
     CHECK(bindings.ReadRuntime(gallery, damaged) == BoundGraphStatus::Damaged);
     CHECK(damaged.GetSize() == 0);

@@ -109,7 +109,8 @@ bool PlayerGraphSelection::prepare(const PlayerWorld& world,
     const std::string_view graph = isStart == true ? mRequest.Graph : std::string_view{};
     const std::string_view configuration = isStart == true ? mRequest.Configuration : std::string_view{};
     BoundGraphChoice choice;
-    const BoundGraphStatus selected = mBindings.SelectWorld(source, graph, configuration, choice);
+    const BoundGraphStatus selected =
+        mBindings.SelectWorld(source, { .Graph = graph, .Configuration = configuration }, choice);
     if (selected == BoundGraphStatus::OutOfScope)
     {
         LUDUS_LOG_ERROR(LOG_PLAYER_GRAPHS,

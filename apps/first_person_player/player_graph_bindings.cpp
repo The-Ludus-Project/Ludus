@@ -87,15 +87,28 @@ constexpr usize DECIMAL_DIGITS = 10;
            runtime.substr(ARTIFACT_DIRECTORY.size(), artifact.size()) == artifact;
 }
 
-// Python compares (kind, path) tuples by code point; UTF-8 byte order is the same order.
-[[nodiscard]] int CompareTarget(std::string_view kind,
-                                std::string_view path,
-                                std::string_view otherKind,
-                                std::string_view otherPath) noexcept
+// A target row's sort key.
+struct TargetKey
 {
-    const int byKind = kind.compare(otherKind);
-    return byKind != 0 ? byKind : path.compare(otherPath);
-}
+    std::string_view Kind;
+    std::string_view Path;
+
+    // Python compares (kind, path) tuples by code point; UTF-8 byte order is the same order.
+    [[nodiscard]] bool IsAfter(const TargetKey& previous) const noexcept
+    {
+        const int byKind = Kind.compare(previous.Kind);
+        return byKind != 0 ? byKind > 0 : Path.compare(previous.Path) > 0;
+    }
+};
+
+// The table's top-level sections that artifacts and target rows are checked against.
+struct TableSections
+{
+    JsonValue Graphs;
+    JsonValue Artifacts;
+    JsonValue Payloads;
+    JsonValue Profile;
+};
 
 [[nodiscard]] std::string_view GetString(JsonValue value) noexcept
 {
@@ -195,8 +208,11 @@ constexpr usize DECIMAL_DIGITS = 10;
     return BoundGraphStatus::Ok;
 }
 
-[[nodiscard]] BoundGraphStatus ValidateArtifacts(JsonValue artifacts, JsonValue payloads, JsonValue profile) noexcept
+[[nodiscard]] BoundGraphStatus ValidateArtifacts(const TableSections& sections) noexcept
 {
+    const JsonValue artifacts = sections.Artifacts;
+    const JsonValue payloads = sections.Payloads;
+    const JsonValue profile = sections.Profile;
     std::string_view requiredProfile;
     if (profile.Null() == false && profile.String(requiredProfile) == false)
     {
@@ -271,8 +287,10 @@ constexpr usize DECIMAL_DIGITS = 10;
     return false;
 }
 
-[[nodiscard]] BoundGraphStatus ValidateChoices(JsonValue row, JsonValue graphs, JsonValue artifacts) noexcept
+[[nodiscard]] BoundGraphStatus ValidateChoices(JsonValue row, const TableSections& sections) noexcept
 {
+    const JsonValue graphs = sections.Graphs;
+    const JsonValue artifacts = sections.Artifacts;
     const JsonValue choices = row.Get("choices");
     if (choices.Array() == false || choices.Count() == 0 || choices.Count() > MAX_CHOICES)
     {
@@ -330,14 +348,13 @@ constexpr usize DECIMAL_DIGITS = 10;
     return BoundGraphStatus::Malformed;
 }
 
-[[nodiscard]] BoundGraphStatus ValidateTargets(JsonValue targets, JsonValue graphs, JsonValue artifacts) noexcept
+[[nodiscard]] BoundGraphStatus ValidateTargets(JsonValue targets, const TableSections& sections) noexcept
 {
     if (targets.Array() == false || targets.Count() == 0 || targets.Count() > MAX_TARGETS)
     {
         return BoundGraphStatus::Malformed;
     }
-    std::string_view previousKind;
-    std::string_view previousPath;
+    TargetKey previous;
     for (usize t = 0; t < targets.Count(); ++t)
     {
         const JsonValue row = targets.At(t);
@@ -354,13 +371,12 @@ constexpr usize DECIMAL_DIGITS = 10;
         const bool isScene = kind == SCENE_KIND && path.ends_with(SCENE_SUFFIX) == true;
         const bool isKnownSource = source == "legacy" || source == "shared" || source == "target";
         if ((isWorld == false && isScene == false) || isKnownSource == false ||
-            (t != 0 && CompareTarget(kind, path, previousKind, previousPath) <= 0))
+            (t != 0 && TargetKey{ .Kind = kind, .Path = path }.IsAfter(previous) == false))
         {
             return BoundGraphStatus::Malformed;
         }
-        previousKind = kind;
-        previousPath = path;
-        const BoundGraphStatus choices = ValidateChoices(row, graphs, artifacts);
+        previous = { .Kind = kind, .Path = path };
+        const BoundGraphStatus choices = ValidateChoices(row, sections);
         if (choices != BoundGraphStatus::Ok)
         {
             return choices;
@@ -516,6 +532,13 @@ BoundGraphStatus PlayerGraphBindings::validate() const noexcept
     {
         return BoundGraphStatus::Malformed;
     }
+    const TableSections sections =
+    {
+        .Graphs = graphs,
+        .Artifacts = artifacts,
+        .Payloads = payloads,
+        .Profile = root.Get("profile"),
+    };
     BoundGraphStatus status = ValidateGraphs(graphs);
     if (status == BoundGraphStatus::Ok)
     {
@@ -523,11 +546,11 @@ BoundGraphStatus PlayerGraphBindings::validate() const noexcept
     }
     if (status == BoundGraphStatus::Ok)
     {
-        status = ValidateArtifacts(artifacts, payloads, root.Get("profile"));
+        status = ValidateArtifacts(sections);
     }
     if (status == BoundGraphStatus::Ok)
     {
-        status = ValidateTargets(targets, graphs, artifacts);
+        status = ValidateTargets(targets, sections);
     }
     if (status != BoundGraphStatus::Ok)
     {
@@ -613,10 +636,11 @@ bool PlayerGraphBindings::makeChoice(JsonValue choice, BoundGraphChoice& outChoi
 }
 
 BoundGraphStatus PlayerGraphBindings::SelectWorld(std::string_view worldPath,
-                                                  std::string_view graph,
-                                                  std::string_view configuration,
+                                                  const BoundGraphName& requested,
                                                   BoundGraphChoice& outChoice) const noexcept
 {
+    const std::string_view graph = requested.Graph;
+    const std::string_view configuration = requested.Configuration;
     const JsonValue row = findWorld(worldPath);
     if (row.Valid() == false)
     {
