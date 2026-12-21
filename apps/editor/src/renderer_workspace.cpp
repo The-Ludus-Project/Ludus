@@ -937,6 +937,19 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
     connect(newSharedSource, &QAction::triggered, this, [this]() {
         openNewSharedShaderSource(*this, GetSourceFile());
     });
+    QAction* moveSource = sourceMenu->addAction(QStringLiteral("Rename or Move File…"));
+    moveSource->setObjectName(QStringLiteral("renderGraphMoveShaderFromSource"));
+    moveSource->setToolTip(QStringLiteral("Rename this shader file or move it to a package folder."));
+    connect(moveSource, &QAction::triggered, this, [this]() {
+        const QString file = GetSourceFile();
+        if (IsRenderGraphShaderSource(file) == false)
+        {
+            mSourceStatus->setText(QStringLiteral("Open a shader file (.lusl, .luslh or .slang) to rename or move it. "
+                                                  "Manifests and graphs keep their paths."));
+            return;
+        }
+        static_cast<void>(openMoveShaderSource(*this, file));
+    });
     QAction* insertSharedInclude = sourceMenu->addAction(QStringLiteral("Insert Shared Include…"));
     insertSharedInclude->setObjectName(QStringLiteral("renderGraphInsertSharedInclude"));
     connect(insertSharedInclude, &QAction::triggered, this, [this]() {
@@ -4272,44 +4285,55 @@ void RendererWorkspace::populateNodeFields(QFormLayout& outFields, QWidget& inou
                         });
             }
         }
-        connect(
-            editor,
-            &RenderGraphPipelineEditor::Edited,
-            this,
-            [this, editor](const QJsonObject& candidate, RenderGraphShaderLanguage newShaderLanguage) {
-                QString error;
-                const QJsonObject previous = selectedNode();
-                const QString invocation = QStringLiteral("invocation");
-                const bool hasChangedProfile =
-                    IsSceneComputeNode(previous) != IsSceneComputeNode(candidate) ||
-                    (candidate.value(QStringLiteral("kind")) == QStringLiteral("GraphicsPipeline") &&
-                     (previous.value(invocation).toObject().value(QStringLiteral("coverage")) !=
-                          candidate.value(invocation).toObject().value(QStringLiteral("coverage")) ||
-                      previous.value(invocation).toObject().value(QStringLiteral("mode")) !=
-                          candidate.value(invocation).toObject().value(QStringLiteral("mode"))));
-                const RenderGraphDocumentStatus status =
-                    mDocument.ReplaceNode(mSelectedFile, mSelectedConfiguration, candidate, &error, newShaderLanguage);
-                if (status != RenderGraphDocumentStatus::Ok)
-                {
-                    mStatus->setText(error);
-                    renderInspector();
-                    Q_EMIT NodeFieldsChanged(nullptr);
-                    Q_EMIT NodeOperationFailed(error);
-                    return;
-                }
-                if (hasChangedProfile == true)
-                {
-                    // A profile or selection edit changes related controls on both surfaces.
-                    documentEdited(status);
-                    return;
-                }
-                editor->SetShaderAssignments(selectedNode().value(QStringLiteral("shaders")).toArray());
-                // Refresh the other surface while retaining the controls that submitted this edit.
-                documentEdited(status, mInspector->isAncestorOf(editor) == false, editor);
-            });
+        connect(editor,
+                &RenderGraphPipelineEditor::Edited,
+                this,
+                [this, editor](const QJsonObject& candidate,
+                               RenderGraphShaderLanguage newShaderLanguage,
+                               const QString& newShaderFolder) {
+                    QString error;
+                    const QJsonObject previous = selectedNode();
+                    const QString invocation = QStringLiteral("invocation");
+                    const bool hasChangedProfile =
+                        IsSceneComputeNode(previous) != IsSceneComputeNode(candidate) ||
+                        (candidate.value(QStringLiteral("kind")) == QStringLiteral("GraphicsPipeline") &&
+                         (previous.value(invocation).toObject().value(QStringLiteral("coverage")) !=
+                              candidate.value(invocation).toObject().value(QStringLiteral("coverage")) ||
+                          previous.value(invocation).toObject().value(QStringLiteral("mode")) !=
+                              candidate.value(invocation).toObject().value(QStringLiteral("mode"))));
+                    const RenderGraphDocumentStatus status = mDocument.ReplaceNode(mSelectedFile,
+                                                                                   mSelectedConfiguration,
+                                                                                   candidate,
+                                                                                   &error,
+                                                                                   newShaderLanguage,
+                                                                                   newShaderFolder);
+                    if (status != RenderGraphDocumentStatus::Ok)
+                    {
+                        mStatus->setText(error);
+                        renderInspector();
+                        Q_EMIT NodeFieldsChanged(nullptr);
+                        Q_EMIT NodeOperationFailed(error);
+                        return;
+                    }
+                    if (hasChangedProfile == true)
+                    {
+                        // A profile or selection edit changes related controls on both surfaces.
+                        documentEdited(status);
+                        return;
+                    }
+                    editor->SetShaderAssignments(selectedNode().value(QStringLiteral("shaders")).toArray());
+                    editor->SetShaderSources(getProgramSources(), getShaderFolders());
+                    // Refresh the other surface while retaining the controls that submitted this edit.
+                    documentEdited(status, mInspector->isAncestorOf(editor) == false, editor);
+                });
         connect(editor, &RenderGraphPipelineEditor::ShaderOpenRequested, this, [this, editor](const QString& shaderId) {
             openNodeShader(shaderId, editor);
         });
+        editor->SetShaderSources(getProgramSources(), getShaderFolders());
+        connect(editor,
+                &RenderGraphPipelineEditor::ShaderSourceMoveRequested,
+                this,
+                [this, editor](const QString& file) { static_cast<void>(openMoveShaderSource(*editor, file)); });
         connect(editor, &RenderGraphPipelineEditor::SharedShaderFileRequested, this, [this, editor]() {
             const QString current = GetSourceFile();
             const QStringList sources = GetSelectedShaderSources();

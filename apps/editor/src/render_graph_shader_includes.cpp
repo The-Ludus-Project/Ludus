@@ -22,18 +22,65 @@ QString ResolveRenderGraphSourcePath(const QString& owner, const QString& path)
     return QDir::cleanPath(QDir(QFileInfo(owner).path()).filePath(path));
 }
 
-QList<RenderGraphShaderInclude> ListRenderGraphShaderIncludes(const QMap<QString, QByteArray>& files,
-                                                              const QString& file)
+namespace
+{
+/// The quoted name of one include directive or LUSL `extern slang` import, as a span of the decoded text.
+struct IncludeNameSpan final
+{
+    QString Name;         ///< Empty for a computed directive.
+    qsizetype Start = -1; ///< Offset of the name inside the quotes; -1 for a computed directive.
+    qsizetype Length = 0;
+};
+
+/// Every directive of `text` in ListRenderGraphShaderIncludes order: includes, then LUSL imports.
+QList<IncludeNameSpan> FindIncludeNameSpans(const QString& text, bool isLusl)
 {
     static const QRegularExpression INCLUDES(QStringLiteral("^\\s*#\\s*include\\b([^\\n]*)"),
                                              QRegularExpression::MultilineOption);
     static const QRegularExpression EXTERN_SLANG(
         QStringLiteral("\\bextern[ \\t\\r\\n]+slang[ \\t\\r\\n]*\"([^\"\\n]+)\""));
     static const QRegularExpression QUOTED(QStringLiteral("^\\s*\"([^\"]+)\"\\s*(?://.*)?$"));
+    QList<IncludeNameSpan> spans;
+    QRegularExpressionMatchIterator matches = INCLUDES.globalMatch(text);
+    while (matches.hasNext() == true)
+    {
+        const QRegularExpressionMatch directive = matches.next();
+        const QRegularExpressionMatch match = QUOTED.match(directive.captured(1));
+        IncludeNameSpan span;
+        if (match.hasMatch() == true)
+        {
+            span.Name = match.captured(1);
+            span.Start = directive.capturedStart(1) + match.capturedStart(1);
+            span.Length = match.capturedLength(1);
+        }
+        spans.append(span);
+    }
+    if (isLusl == true)
+    {
+        matches = EXTERN_SLANG.globalMatch(text);
+        while (matches.hasNext() == true)
+        {
+            const QRegularExpressionMatch match = matches.next();
+            spans.append(IncludeNameSpan
+            {
+                .Name = match.captured(1),
+                .Start = match.capturedStart(1),
+                .Length = match.capturedLength(1),
+            });
+        }
+    }
+    return spans;
+}
+} // namespace
+
+QList<RenderGraphShaderInclude> ListRenderGraphShaderIncludes(const QMap<QString, QByteArray>& files,
+                                                              const QString& file)
+{
     const bool isLusl = IsLuslShaderSource(file);
-    const QString text = QString::fromUtf8(files.value(file));
     QList<RenderGraphShaderInclude> includes;
-    const auto classify = [&files, &file, &includes, isLusl](const QString& name) {
+    for (const IncludeNameSpan& span : FindIncludeNameSpans(QString::fromUtf8(files.value(file)), isLusl))
+    {
+        const QString& name = span.Name;
         RenderGraphShaderInclude include;
         include.Name = name;
         const QString relative = name.isEmpty() == true ? QString() : ResolveRenderGraphSourcePath(file, name);
@@ -53,22 +100,49 @@ QList<RenderGraphShaderInclude> ListRenderGraphShaderIncludes(const QMap<QString
             include.Kind = RenderGraphShaderIncludeKind::Provided;
         }
         includes.append(include);
-    };
-    QRegularExpressionMatchIterator matches = INCLUDES.globalMatch(text);
-    while (matches.hasNext() == true)
-    {
-        const QRegularExpressionMatch match = QUOTED.match(matches.next().captured(1));
-        classify(match.hasMatch() == true ? match.captured(1) : QString());
-    }
-    if (isLusl == true)
-    {
-        matches = EXTERN_SLANG.globalMatch(text);
-        while (matches.hasNext() == true)
-        {
-            classify(matches.next().captured(1));
-        }
     }
     return includes;
+}
+
+QByteArray ReplaceRenderGraphShaderIncludeNames(const QByteArray& source, const QString& file, const QStringList& names)
+{
+    // Decode as ListRenderGraphShaderIncludes does, so both see the same directives.
+    QString text = QString::fromUtf8(source);
+    QList<IncludeNameSpan> edits;
+    const QList<IncludeNameSpan> spans = FindIncludeNameSpans(text, IsLuslShaderSource(file));
+    for (qsizetype index = 0; index < spans.size() && index < names.size(); ++index)
+    {
+        const IncludeNameSpan& span = spans.at(index);
+        if (span.Start >= 0 && names.at(index).isEmpty() == false && names.at(index) != span.Name)
+        {
+            edits.append(IncludeNameSpan{ .Name = names.at(index), .Start = span.Start, .Length = span.Length });
+        }
+    }
+    if (edits.isEmpty() == true)
+    {
+        return source;
+    }
+    // Imports follow includes in directive order but may precede them in the text: apply the last span first
+    // so earlier offsets stay valid.
+    while (edits.isEmpty() == false)
+    {
+        qsizetype last = 0;
+        for (qsizetype index = 1; index < edits.size(); ++index)
+        {
+            if (edits.at(index).Start > edits.at(last).Start)
+            {
+                last = index;
+            }
+        }
+        const IncludeNameSpan edit = edits.takeAt(last);
+        text.replace(edit.Start, edit.Length, edit.Name);
+    }
+    QByteArray bytes = text.toUtf8();
+    if (source.startsWith("\xef\xbb\xbf") == true && bytes.startsWith("\xef\xbb\xbf") == false)
+    {
+        bytes.prepend("\xef\xbb\xbf");
+    }
+    return bytes;
 }
 
 bool GetRenderGraphShaderIncludes(const QMap<QString, QByteArray>& files, const QString& file, QStringList& outIncludes)

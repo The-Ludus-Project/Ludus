@@ -8,13 +8,17 @@
 
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QMap>
 #include <QString>
 #include <QStringList>
 #include <QWidget>
 
 QT_BEGIN_NAMESPACE
+class QComboBox;
 class QFormLayout;
 class QLabel;
+class QLineEdit;
+class QPushButton;
 class QTableWidget;
 class QTabWidget;
 QT_END_NAMESPACE
@@ -40,17 +44,24 @@ public:
 
     /// Adopt document-assigned program names without emitting another edit or replacing controls.
     void SetShaderAssignments(const QJsonArray& shaders);
+    /// Show each assigned program's package-relative source (program ID to path) beside the selected row, and offer
+    /// `folders` (package-relative, empty for the root) for new programs. Until the author picks a folder, new
+    /// programs follow the folder of this pipeline's first assigned source. Emits nothing.
+    void SetShaderSources(const QMap<QString, QString>& programSources, const QStringList& folders);
     /// Add shared scene-ray budget controls once, after construction, for a ray pipeline.
     /// Commits propose manifest edits separately from node state; the document owns acceptance.
     void AddSceneQueryBudgets(const RenderGraphSceneQueryBudgets& budgets);
 
 Q_SIGNALS:
-    /// A completed edit proposes the node and its current selection for new program sources.
-    void Edited(const QJsonObject& node, RenderGraphShaderLanguage newShaderLanguage);
+    /// A completed edit proposes the node and the language and package folder (empty for the root) of new program
+    /// sources.
+    void Edited(const QJsonObject& node, RenderGraphShaderLanguage newShaderLanguage, const QString& newShaderFolder);
     /// Double-clicking a shader part requests its current source by assignment ID; no draft edit is made.
     void ShaderOpenRequested(const QString& shaderId);
     /// Request a package-local include from the owning workspace.
     void SharedShaderFileRequested();
+    /// Request renaming or moving the selected row's package-relative source file; no draft edit is made.
+    void ShaderSourceMoveRequested(const QString& source);
     /// A completed budget edit proposes the shared technique's limits; no node fields change.
     void SceneQueryBudgetsEdited(const RenderGraphSceneQueryBudgets& budgets);
 
@@ -67,11 +78,19 @@ private:
     void addRayStateProperties(QFormLayout& outForm);
     void addSceneComputeStateProperties(QFormLayout& outForm);
     void publishEdit();
+    /// Show the selected shader row's source and whether it can be moved.
+    void showProgramSource();
     void connectChoices(QTableWidget& inoutTable, foundation::int32 row);
     QJsonObject mNode;
     QTabWidget* mTabs;
     QWidget* mPartsOrNull = nullptr;
     QWidget mRetiredParts;
+    // Initialized before the tables: creating the Shaders table sets these controls.
+    QMap<QString, QString> mProgramSources;
+    QLineEdit* mProgramSourceOrNull = nullptr;
+    QPushButton* mMoveSourceOrNull = nullptr;
+    QComboBox* mNewShaderFolderOrNull = nullptr;
+    bool mHasChosenFolder = false;
     QTableWidget* mInputs;
     QTableWidget* mOutputs;
     QTableWidget* mShaders;

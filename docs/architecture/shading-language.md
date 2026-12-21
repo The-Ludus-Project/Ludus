@@ -1105,7 +1105,7 @@ atomics, barriers) and [1730](https://github.com/The-Ludus-Project/Ludus/issues/
   `.lusl` source is the owner, its Slang consumers include the generated
   module, and its reflection-generated declarations retire. The installed SDK
   ships the generated Slang for Slang projects.
-- **Editor authoring.** Shader creation writes `shader_<name>.slang` and
+- **Editor authoring.** Shader creation writes `<name>.lusl` (or `.slang`) in a chosen package folder, and
   render-graph templates instantiate Slang files. New programs default to
   `.lusl`, with Slang still selectable, so the Editor does not keep making
   Slang after its templates migrate.

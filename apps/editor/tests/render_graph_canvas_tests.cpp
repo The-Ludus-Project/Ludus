@@ -2936,6 +2936,153 @@ TEST_CASE("Source creates a shared LUSL include using the language picker", "[ed
     CHECK(reopened.GetDraft(file) == workspace.GetDocument().GetDraft(file));
 }
 
+TEST_CASE("Shaders table creates sources in a folder and renames or moves them with Properties hidden",
+          "[editor][render-graph][pipeline][shader-move]")
+{
+    QTemporaryDir project;
+    const QString package = MakePackage(project);
+    RendererWorkspace workspace({});
+    workspace.SetProject(project.path(), 1);
+    REQUIRE(workspace.OpenGraph(QDir(package).filePath(GetRootGraph())) == true);
+    workspace.SetLivePreview(false);
+    workspace.findChild<QComboBox*>(QStringLiteral("renderGraphNewKind"))
+        ->setCurrentText(QStringLiteral("ComputePipeline"));
+    workspace.findChild<QPushButton*>(QStringLiteral("renderGraphAddNode"))->click();
+    const QString created = QStringLiteral("passes/computepipeline_shader.lusl");
+    const QString moved = QStringLiteral("passes/edges/edge_kernel.lusl");
+    bool hasExercised = false;
+    const auto exercise = [&workspace, &hasExercised, created, moved](QWidget& inoutHost) {
+        RenderGraphPipelineEditor* editor = inoutHost.findChild<RenderGraphPipelineEditor*>();
+        REQUIRE(editor != nullptr);
+        QComboBox* folder = editor->findChild<QComboBox*>(QStringLiteral("renderGraphNewShaderFolder"));
+        QPushButton* addShader = editor->findChild<QPushButton*>(QStringLiteral("renderGraphAdd_shaders"));
+        QTableWidget* shaders = editor->findChild<QTableWidget*>(QStringLiteral("shaders"));
+        REQUIRE(folder != nullptr);
+        REQUIRE(addShader != nullptr);
+        REQUIRE(shaders != nullptr);
+        CHECK(folder->currentText().isEmpty() == true);
+        CHECK(folder->findText(QStringLiteral("main_shaders")) >= 0);
+        folder->setEditText(QStringLiteral("passes/"));
+        addShader->click();
+        REQUIRE(workspace.GetDocument().GetFiles().contains(created) == true);
+        // Controls may be rebuilt after the edit; find them again on the same host.
+        editor = inoutHost.findChild<RenderGraphPipelineEditor*>();
+        REQUIRE(editor != nullptr);
+        shaders = editor->findChild<QTableWidget*>(QStringLiteral("shaders"));
+        REQUIRE(shaders != nullptr);
+        shaders->setCurrentCell(0, 2);
+        QLineEdit* source = editor->findChild<QLineEdit*>(QStringLiteral("renderGraphProgramSource"));
+        QPushButton* move = editor->findChild<QPushButton*>(QStringLiteral("renderGraphMoveShaderSource"));
+        REQUIRE(source != nullptr);
+        REQUIRE(move != nullptr);
+        CHECK(source->text() == created);
+        REQUIRE(move->isEnabled() == true);
+        const uint64 revision = workspace.GetDocument().GetRevision();
+        QTimer::singleShot(0, &workspace, [&workspace, revision, moved]() {
+            QDialog* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            REQUIRE(dialog != nullptr);
+            QLineEdit* path = dialog->findChild<QLineEdit*>(QStringLiteral("renderGraphMoveShaderPath"));
+            QLabel* problem = dialog->findChild<QLabel*>(QStringLiteral("renderGraphMoveShaderError"));
+            QPushButton* apply = dialog->findChild<QPushButton*>(QStringLiteral("renderGraphApplyShaderMove"));
+            REQUIRE(path != nullptr);
+            REQUIRE(problem != nullptr);
+            REQUIRE(apply != nullptr);
+            CHECK(path->selectedText() == QStringLiteral("computepipeline_shader"));
+            // A rejected path keeps the dialog open with the repair beside the field.
+            path->setText(QStringLiteral("main_shaders/color.slang"));
+            apply->click();
+            CHECK(problem->text().isEmpty() == false);
+            CHECK(QApplication::activeModalWidget() == dialog);
+            CHECK(workspace.GetDocument().GetRevision() == revision);
+            path->setText(moved);
+            apply->click();
+        });
+        move->click();
+        CHECK(workspace.GetDocument().GetFiles().contains(created) == false);
+        CHECK(workspace.GetDocument().GetFiles().contains(moved) == true);
+        CHECK(workspace.GetSelectedShaderSources() == QStringList{moved});
+        hasExercised = true;
+    };
+    SECTION("Properties")
+    {
+        QWidget* properties = workspace.findChild<QWidget*>(QStringLiteral("renderGraphProperties"));
+        REQUIRE(properties != nullptr);
+        exercise(*properties);
+    }
+    SECTION("canvas with Properties hidden")
+    {
+        workspace.resize(1200, 800);
+        workspace.show();
+        QWidget* properties = workspace.findChild<QWidget*>(QStringLiteral("renderGraphProperties"));
+        REQUIRE(properties != nullptr);
+        properties->hide();
+        QCoreApplication::processEvents();
+        RenderGraphCanvas& canvas = workspace.GetCanvas();
+        canvas.Rebuild();
+        QTimer::singleShot(0, &canvas, [&canvas, &exercise, properties]() {
+            QMenu* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+            REQUIRE(menu != nullptr);
+            QAction* edit = menu->findChild<QAction*>(QStringLiteral("renderGraphEditNodeAction"));
+            REQUIRE(edit != nullptr);
+            QTimer::singleShot(0, &canvas, [&exercise, properties]() {
+                QDialog* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                REQUIRE(dialog != nullptr);
+                CHECK(properties->isVisible() == false);
+                exercise(*dialog);
+                dialog->reject();
+            });
+            menu->close();
+            edit->trigger();
+        });
+        const QPoint point =
+            canvas.mapFromScene(canvas.GetNodePosition(QStringLiteral("computepipeline")) + QPointF(20, 10));
+        QContextMenuEvent context(QContextMenuEvent::Mouse, point, canvas.viewport()->mapToGlobal(point));
+        QApplication::sendEvent(canvas.viewport(), &context);
+    }
+    REQUIRE(hasExercised == true);
+    workspace.Undo();
+    CHECK(workspace.GetDocument().GetFiles().contains(created) == true);
+    workspace.Redo();
+    REQUIRE(workspace.Save() == true);
+    CHECK(QFileInfo::exists(QDir(package).filePath(moved)) == true);
+    CHECK(QFileInfo::exists(QDir(package).filePath(created)) == false);
+}
+
+TEST_CASE("Source renames or moves the shown shader file and keeps showing it", "[editor][render-graph][shader-move]")
+{
+    QTemporaryDir project;
+    const QString package = MakePackage(project);
+    RendererWorkspace workspace({});
+    workspace.SetProject(project.path(), 1);
+    REQUIRE(workspace.OpenGraph(QDir(package).filePath(GetRootGraph())) == true);
+    workspace.SetLivePreview(false);
+    REQUIRE(workspace.ShowSourceView() == true);
+    QComboBox* sources = workspace.findChild<QComboBox*>(QStringLiteral("renderGraphSourceFile"));
+    REQUIRE(sources != nullptr);
+    const QString original = QStringLiteral("main_shaders/color.slang");
+    const QString destination = QStringLiteral("raster/color.slang");
+    sources->setCurrentText(original);
+    QAction* move = workspace.findChild<QAction*>(QStringLiteral("renderGraphMoveShaderFromSource"));
+    REQUIRE(move != nullptr);
+    QTimer::singleShot(0, &workspace, [destination]() {
+        QDialog* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        REQUIRE(dialog != nullptr);
+        QLineEdit* path = dialog->findChild<QLineEdit*>(QStringLiteral("renderGraphMoveShaderPath"));
+        QPushButton* apply = dialog->findChild<QPushButton*>(QStringLiteral("renderGraphApplyShaderMove"));
+        REQUIRE(path != nullptr);
+        REQUIRE(apply != nullptr);
+        path->setText(destination);
+        apply->click();
+    });
+    move->trigger();
+    CHECK(workspace.GetSourceFile() == destination);
+    CHECK(sources->findText(original) < 0);
+    CHECK(workspace.GetDocument().GetDraft(QStringLiteral("main.lushader.json")).contains(destination.toUtf8()) ==
+          true);
+    workspace.Undo();
+    CHECK(workspace.GetDocument().GetFiles().contains(original) == true);
+}
+
 TEST_CASE("Shader API can upgrade a legacy callback and undo the complete edit",
           "[editor][render-graph][shader-creation]")
 {

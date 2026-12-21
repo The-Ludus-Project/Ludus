@@ -35,6 +35,7 @@
 
 #include <QByteArray>
 #include <QJsonObject>
+#include <QMap>
 #include <QPointF>
 #include <QPointer>
 #include <QSharedPointer>
@@ -230,6 +231,11 @@ public:
     }
     /// Open an exact package-relative source in Code, retaining the current canvas location.
     [[nodiscard]] bool OpenGraphSource(const QString& file, bool isPreview = false);
+    /// Ask for a new package-relative path for shader file `file` of the loaded package and rename or move it as one
+    /// undoable edit (RenderGraphDocument::MoveShaderSource). The dialog keeps a rejected path and its repair visible.
+    /// An open Code tab of the file follows it. False when the file is not a shader of the package or the author
+    /// cancels. GUI thread only.
+    bool RequestMoveShaderSource(const QString& file);
     [[nodiscard]] bool IsGraphCodeActive() const;
     void SetCodeFocused(bool isFocused);
     /// Open a root .lurender.json inside the project; its directory is the package root.
@@ -828,6 +834,12 @@ private:
     [[nodiscard]] QString
     stageSharedShaderSource(QWidget& inoutParent, const QString& nearbyFile, SharedShaderFilePurpose purpose);
     void openNewSharedShaderSource(QWidget& inoutParent, const QString& nearbyFile);
+    /// The rename or move dialog behind RequestMoveShaderSource, parented to the surface that asked.
+    bool openMoveShaderSource(QWidget& inoutParent, const QString& file);
+    /// Program ID to package-relative source in the root manifest.
+    [[nodiscard]] QMap<QString, QString> getProgramSources() const;
+    /// Package folders that hold shader files, sorted; the root is not listed.
+    [[nodiscard]] QStringList getShaderFolders() const;
     [[nodiscard]] QString insertSharedShaderInclude(QWidget& inoutParent, const QString& target);
     void addShaderBufferAccess();
     void populateBufferSizing(const QJsonObject& node, QFormLayout& outFields, QWidget& inoutParent);
