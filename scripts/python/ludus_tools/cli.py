@@ -594,10 +594,12 @@ def cmd_render_graph(args) -> int:
         document = scripts.save(args.project, sys.stdin.buffer.read(scripts.MAX_BYTES + 1), apply=args.apply)
         print(_json.dumps({"schema": 1, "document": document} if args.json else document, indent=2))
         return EXIT_OK
-    if args.graph_action in ("resolve", "resolve-scripts", "compile-variables", "save-bindings"):
+    if args.graph_action in ("resolve", "resolve-scripts", "compile-variables", "save-bindings", "describe-bindings"):
         from . import render_graph_bindings as bindings
         if args.graph_action == "save-bindings":
             result = bindings.save(args.project, sys.stdin.buffer.read(bindings.MAX_BYTES + 1))
+        elif args.graph_action == "describe-bindings":
+            result = bindings.describe(args.project)
         else:
             kind = "world" if args.world is not None else "scene"
             options = {}
@@ -1058,6 +1060,10 @@ def build_parser() -> argparse.ArgumentParser:
     save = graphs.add_parser("save-bindings", help="validate and save ludus.rendering.json from UTF-8 stdin")
     save.add_argument("--project", required=True, help="project root directory")
     save.set_defaults(func=cmd_render_graph)
+    describe = graphs.add_parser("describe-bindings",
+                                 help="report saved bindings, root configurations, Worlds, scenes and a first-setup proposal")
+    describe.add_argument("--project", required=True, help="project root directory")
+    describe.set_defaults(func=cmd_render_graph)
     layout = graphs.add_parser("buffer-layout", help="reflect the storage stride of one Buffer struct")
     layout.add_argument("manifest")
     layout.add_argument("--root", required=True)

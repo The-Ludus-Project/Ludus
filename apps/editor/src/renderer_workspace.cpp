@@ -5676,6 +5676,19 @@ void RendererWorkspace::showNodeContextMenu(const QPoint& globalPosition,
         options->setObjectName(QStringLiteral("renderGraphExposedOptionsAction"));
         options->setEnabled(CanCreateSubgraph());
         connect(options, &QAction::triggered, this, &RendererWorkspace::editExposedOptionsOnCanvas);
+        // WB2: choose which Worlds and scenes can select this root, from the graph itself.
+        const QString rootPath = GetProjectRootGraphPath();
+        QAction* bind = menu.addAction(QStringLiteral("Bind to World or Scene..."));
+        bind->setObjectName(QStringLiteral("renderGraphBindToTargets"));
+        bind->setEnabled(rootPath.isEmpty() == false && mGraphBindingsOrNull != nullptr);
+        bind->setToolTip(rootPath.isEmpty() == true
+                             ? QStringLiteral("Open a project package's main.lurender.json to bind it to Worlds and "
+                                              "scenes.")
+                             : QStringLiteral("Choose the Worlds and scenes that can select this graph, and what they "
+                                              "start with. Changes join the Project Settings draft."));
+        connect(bind, &QAction::triggered, this, [this, rootPath]() {
+            Q_EMIT BindToTargetsRequested(rootPath, mCanvas->GetConfiguration());
+        });
         menu.addSeparator();
         if (QJsonDocument::fromJson(mDocument.GetDraft(manifestFile()))
                 .object()
@@ -6570,6 +6583,34 @@ QString RendererWorkspace::GetPreviewPackagePath() const
 QString RendererWorkspace::GetStatusText() const
 {
     return mStatus->text();
+}
+
+void RendererWorkspace::ShowStatus(const QString& message)
+{
+    mStatus->setText(message);
+}
+
+void RendererWorkspace::SetGraphBindings(const GraphBindingsDocument* bindingsOrNull)
+{
+    mGraphBindingsOrNull = bindingsOrNull;
+}
+
+QString RendererWorkspace::GetProjectRootGraphPath() const
+{
+    if (mDocument.IsLoaded() == false || mDocument.IsBuiltIn() == true || mProjectRoot.isEmpty() == true ||
+        QFileInfo(mDocument.GetRootGraph()).fileName() != QStringLiteral("main.lurender.json"))
+    {
+        return {};
+    }
+    const QString canonical =
+        QFileInfo(QDir(mDocument.GetPackageRoot()).filePath(mDocument.GetRootGraph())).canonicalFilePath();
+    QString relative = canonical.isEmpty() == true ? QString() : QDir(mProjectRoot).relativeFilePath(canonical);
+    if (relative.isEmpty() == true || relative.startsWith(QStringLiteral("../")) == true ||
+        QDir::isAbsolutePath(relative) == true)
+    {
+        return {};
+    }
+    return relative;
 }
 
 void RendererWorkspace::renderCanvas()

@@ -1559,6 +1559,9 @@ class InstalledToolsTests(unittest.TestCase):
             return json.loads(result.stdout)
 
         self.assertEqual(run("save-bindings", data=json.dumps(policy).encode())["bindings"], policy)
+        described = run("describe-bindings")["bindings"]
+        self.assertEqual((described["present"], described["document"], described["error"]), (True, policy, None))
+        self.assertIn("graphs/Common 共用/main.lurender.json", [item["root"] for item in described["candidates"]])
         original = (root / "ludus.rendering.json").read_bytes()
         root = root.rename(root.with_name("relocated project"))
         def arguments(row):

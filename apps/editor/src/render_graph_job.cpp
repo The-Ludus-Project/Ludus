@@ -104,6 +104,23 @@ RenderGraphJobRequest MakeGraphBindingRequest(const QString& projectRoot,
     return request;
 }
 
+RenderGraphJobRequest MakeGraphBindingDescriptionRequest(const QString& projectRoot)
+{
+    RenderGraphJobRequest request;
+    request.Action = QStringLiteral("describe-bindings");
+    request.Arguments.append(QStringLiteral("--project=") + projectRoot);
+    return request;
+}
+
+RenderGraphJobRequest MakeGraphBindingSaveRequest(const QString& projectRoot, const QByteArray& document)
+{
+    RenderGraphJobRequest request;
+    request.Action = QStringLiteral("save-bindings");
+    request.Arguments.append(QStringLiteral("--project=") + projectRoot);
+    request.StandardInput = document;
+    return request;
+}
+
 RenderGraphJob::RenderGraphJob(QObject* parentOrNull) : QObject(parentOrNull) {}
 
 #if defined(Q_OS_WASM)
@@ -115,6 +132,11 @@ bool RenderGraphJob::Start(const ToolingPaths&, const RenderGraphJobRequest&)
 }
 
 void RenderGraphJob::Cancel() {}
+
+bool RenderGraphJob::WaitForFinished(int32)
+{
+    return true;
+}
 
 void RenderGraphJob::finish(int32, bool) {}
 #else
@@ -277,6 +299,17 @@ void RenderGraphJob::Cancel()
         mIsCancelled = true;
         mProcessOrNull->kill();
     }
+}
+
+bool RenderGraphJob::WaitForFinished(int32 milliseconds)
+{
+    if (mProcessOrNull != nullptr)
+    {
+        // QProcess emits started, readyRead and finished from inside its wait functions, so stdin is written
+        // and finish() publishes before this returns.
+        static_cast<void>(mProcessOrNull->waitForFinished(milliseconds));
+    }
+    return mProcessOrNull == nullptr;
 }
 
 void RenderGraphJob::finish(int32 exitCode, bool isCrashed)

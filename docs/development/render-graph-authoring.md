@@ -7825,7 +7825,9 @@ its `main.lurender.json` as the execution root while editing the library.
 
 Use the installed `ludus` CLI or replace `ludus` with `./scripts/ludus` in a
 checkout. These commands work without a GPU, shader compiler or saved Editor
-session. The native Editor uses this result for [viewport selection](#choose-a-bound-viewport-graph).
+session. The Editor edits the same file
+([Bind a graph to Worlds and scenes](#bind-a-graph-to-worlds-and-scenes)) and uses
+the result for [viewport selection](#choose-a-bound-viewport-graph).
 Play and export still use their existing selection paths.
 
 Start in the directory containing `ludus.project.json`. For a project with
@@ -7893,6 +7895,100 @@ shows both outcomes.
 | Targets | Up to 256 unique rows. Exactly one project-relative `.world.json` or `.luscene.json` path per row. |
 | References | Up to 1,024 UTF-8 bytes. Match spelling and case on disk. Use regular files with `/` separators, without links, empty components or dot segments. |
 | Choices | One to 65 distinct keys including any built-in choice. Every default belongs to its list. Root configurations use the graph's exact IDs and have no unbound inputs. Library files cannot be selected. |
+
+### Bind a graph to Worlds and scenes
+
+The Editor edits `ludus.rendering.json` as one **Project Settings** draft with
+its own Undo history. Three routes change the same draft. They work with
+Properties hidden. Nothing is written until you save Project Settings. Saving
+uses the same validation as `save-bindings`. The draft never changes a World,
+scene or graph package. Opening or editing a graph never binds it.
+
+1. **First setup.** Open **Project → Project Settings → Render graph bindings**
+   and choose **Set Up Bindings**. The proposal declares every package
+   discovery finds today as a shared choice and keeps today's starting graph.
+   The [resolve](#resolve-a-world-or-scene-graph) and `describe-bindings`
+   commands report the same proposal. Engine Raster is offered under
+   **Add**. Before setup, the project keeps legacy discovery.
+2. **Choose a target.** **Targets** lists the shared choices, every World or
+   scene with its own row and the Worlds and scenes that inherit. Each entry
+   names its starting graph. **Customize** gives the selected target its own
+   list, copied from the shared choices. **Use Shared Choices** removes the
+   row so the target inherits again. Return moves from Targets to the graph
+   list.
+3. **Edit the list.** **Add** a declared graph, a package found in the project
+   or Engine Raster. Select a graph and choose **Make Default** with its
+   starting configuration. Press **Remove** or Delete to remove a graph.
+   The list's default and its last graph cannot be removed. The message
+   names the repair. Below the lists, the panel shows every target that can
+   select the graph, including through inheritance. It also lists packages
+   that are not yet bound.
+4. **Save or back out.** Use **Edit → Undo/Redo** with focus in the section,
+   or the History panel. **Save Bindings** or the project Save button writes
+   the file. **Discard Changes** returns to the saved file in one undoable step.
+   Closing the project with unsaved bindings asks before discarding them.
+
+From a World, choose **World → Render Graphs → Customize for this World**.
+Without a file, this command also sets bindings up in the same Undo step.
+**Use Shared Choices** returns the World to inheritance. **Show Graph Bindings**
+opens its row. Save the World inside the project first.
+
+From a project root graph, right-click the canvas background and choose
+**Bind to World or Scene…**. Check the shared choices, Worlds and scenes
+that should be able to select the graph. Then choose its options:
+
+- **Only selected targets** removes the graph from the shared choices and from every
+  other list.
+- **Start selected targets with this graph** sets the starting configuration.
+
+The preview lists every target that gains or loses the graph or changes its
+starting graph before anything changes. It includes targets that inherit.
+A list that would lose its starting graph or become empty needs a
+replacement. **Bind** stays unavailable until you choose one. **Cancel** is the
+default button. A refused request stays in the dialog with its reason.
+**Bind** makes one Project Settings edit. Undo it there before saving.
+
+Common setups:
+
+| Goal | Steps |
+| --- | --- |
+| A menu-only graph | Open `graphs/Menu/main.lurender.json`. Choose **Bind to World or Scene…**, check the title World, then check **Only selected targets** and **Start selected targets with this graph**. Other Worlds cannot select Menu. |
+| One graph for two Worlds | Check both Worlds and leave **Only selected targets** clear. Each World gets its own list with the graph added. Its starting graph is unchanged. The shared choices and other targets are unchanged. |
+| Make a project-wide graph exclusive | Bind it with **Only selected targets**. The preview lists every target that loses it, including inheriting ones. If the shared choices started with it, choose a replacement for them. Other targets keep their own starting graphs. |
+
+The Editor stops a change that would leave the saved file or draft naming a
+missing file or configuration:
+
+- Removing a bound World, scene or graph package from **Project Explorer**
+  stops before anything moves. **Open Graph Bindings** opens the binding to
+  repair.
+- Renaming or deleting a root configuration that a list starts with is
+  refused in the graph's status line, with the affected targets.
+
+After an external move, the missing World, scene or graph stays listed and
+is marked missing:
+
+- **Rebind Target…** moves a row to the World or scene at its new path.
+- **Rebind Graph…** points a key at the package's new root.
+- **Remove Graph** removes a graph that no list starts with.
+
+A failed save keeps the file and the draft. It names the field to repair.
+
+New graph packages and copied packages start unbound. New and duplicated Worlds
+inherit the shared choices. An external edit to `ludus.rendering.json` replaces
+a draft without unsaved changes. A draft with unsaved changes is kept. Choose
+**Reload** to use the file, or **Replace File** to save your draft over it.
+An unreadable file is shown with its error, **Open as Text** and Reload. It is
+never replaced by discovery.
+
+```bash
+ludus --json render-graph describe-bindings --project .
+```
+
+`describe-bindings` writes nothing. It returns the saved document, or its
+first error and the field. It also returns each root's configurations, the
+project's Worlds and scene sources, and the first-setup proposal. The Editor
+reads this answer, and other tools can use it.
 
 ### Choose a bound viewport graph
 

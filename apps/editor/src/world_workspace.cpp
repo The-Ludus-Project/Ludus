@@ -1087,6 +1087,37 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
         reimportAction->setEnabled(Import_->isEnabled() == true && Scene_->ImportSources().isEmpty() == false);
     });
     connect(reimportMenu, &QMenu::aboutToShow, this, [this, reimportMenu]() { populateReimportMenu(*reimportMenu); });
+    // Render Graphs: which project graphs this World can select (WB2). The choices live in Project Settings.
+    QMenu* graphsMenu = new QMenu(QStringLiteral("Render Graphs"), worldMenu);
+    graphsMenu->setObjectName(QStringLiteral("worldRenderGraphsMenu"));
+    graphsMenu->setToolTipsVisible(true);
+    QAction* graphsAction = worldMenu->addMenu(graphsMenu);
+    graphsAction->setObjectName(QStringLiteral("worldRenderGraphsAction"));
+    graphsAction->setToolTip(QStringLiteral("Choose which project render graphs this World can select and starts "
+                                            "with. The choices are saved with Project Settings."));
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): objectName, label, then tool tip
+    const auto addGraphCommand = [this, graphsMenu](const QString& name,
+                                                    const QString& text,
+                                                    const QString& toolTip,
+                                                    WorldGraphBindingCommand command) {
+        QAction* action = graphsMenu->addAction(text);
+        action->setObjectName(name);
+        action->setToolTip(toolTip);
+        connect(action, &QAction::triggered, this, [this, command]() { Q_EMIT GraphBindingsRequested(command); });
+    };
+    addGraphCommand(QStringLiteral("worldCustomizeGraphBindings"),
+                    QStringLiteral("Customize for this World"),
+                    QStringLiteral("Give this World its own render graph choices, starting as a copy of the shared "
+                                   "ones, and edit them in Project Settings."),
+                    WorldGraphBindingCommand::Customize);
+    addGraphCommand(QStringLiteral("worldUseSharedGraphChoices"),
+                    QStringLiteral("Use Shared Choices"),
+                    QStringLiteral("Remove this World's own render graph choices so it inherits the shared ones."),
+                    WorldGraphBindingCommand::UseShared);
+    addGraphCommand(QStringLiteral("worldShowGraphBindings"),
+                    QStringLiteral("Show Graph Bindings"),
+                    QStringLiteral("Show the render graphs this World can select in Project Settings."),
+                    WorldGraphBindingCommand::Show);
     CancelScene_ = compact(new QPushButton(QStringLiteral("Cancel scene operation"), this));
     CancelScene_->setObjectName(QStringLiteral("worldCancelScene"));
     // It shows for the length of every scene operation. Keeping its room in the row's height means a row that wraps
