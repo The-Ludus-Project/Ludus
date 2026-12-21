@@ -564,7 +564,9 @@ void RendererWorkspace::promptConfigurationTemplate(const QString& templateIdent
     dialog.exec();
 }
 
-bool RendererWorkspace::confirmTemplateRepair(RenderGraphTemplateBudgetIncrease& inoutBudget, QWidget* parent)
+bool RendererWorkspace::confirmTemplateRepair(RenderGraphTemplateBudgetIncrease& inoutBudget,
+                                              QWidget* parent,
+                                              RepairOrigin origin)
 {
     const bool shouldIncreasePrograms = inoutBudget.RequiredPrograms > inoutBudget.CurrentPrograms &&
                                         inoutBudget.ApprovedPrograms < inoutBudget.RequiredPrograms;
@@ -577,33 +579,42 @@ bool RendererWorkspace::confirmTemplateRepair(RenderGraphTemplateBudgetIncrease&
     {
         return false;
     }
+    const bool isPaste = origin == RepairOrigin::Paste;
+    const QString subject = isPaste == true ? QStringLiteral("This paste") : QStringLiteral("This template");
+    const QString action = isPaste == true ? QStringLiteral("paste the nodes") : QStringLiteral("apply the template");
+    const QString edit = isPaste == true ? QStringLiteral("paste") : QStringLiteral("template");
+    const QString verb = isPaste == true ? QStringLiteral("paste") : QStringLiteral("apply");
     QMessageBox confirmation(QMessageBox::Question, QString{}, QString{}, QMessageBox::Cancel, parent);
-    QPushButton* accept = confirmation.addButton(shouldIncreasePrograms == true ? QStringLiteral("Increase and apply")
-                                                                                : QStringLiteral("Remove and apply"),
-                                                 QMessageBox::AcceptRole);
+    QPushButton* accept = confirmation.addButton(
+        (shouldIncreasePrograms == true ? QStringLiteral("Increase and %1") : QStringLiteral("Remove and %1"))
+            .arg(verb),
+        QMessageBox::AcceptRole);
     if (shouldIncreasePrograms == true)
     {
         confirmation.setWindowTitle(QStringLiteral("Increase shader program budget?"));
-        confirmation.setText(QStringLiteral("This template needs %1 shader programs, but the current limit is %2. "
-                                            "Increase budgets.programs from %2 to %1 and apply the template?\n\n"
-                                            "The increase and template can be undone together. "
+        confirmation.setText(QStringLiteral("%3 needs %1 shader programs, but the current limit is %2. "
+                                            "Increase budgets.programs from %2 to %1 and %4?\n\n"
+                                            "The increase and %5 can be undone together. "
                                             "Save publishes both changes.")
                                  .arg(inoutBudget.RequiredPrograms)
-                                 .arg(inoutBudget.CurrentPrograms));
-        confirmation.setObjectName(QStringLiteral("renderGraphTemplateBudgetConfirmation"));
+                                 .arg(inoutBudget.CurrentPrograms)
+                                 .arg(subject, action, edit));
+        confirmation.setObjectName(isPaste == true ? QStringLiteral("renderGraphPasteBudgetConfirmation")
+                                                   : QStringLiteral("renderGraphTemplateBudgetConfirmation"));
     }
     else
     {
         confirmation.setWindowTitle(QStringLiteral("Remove unused settings?"));
-        confirmation.setText(QStringLiteral("This template needs %1 settings, more than the editor supports. "
+        confirmation.setText(QStringLiteral("%4 needs %1 settings, more than the editor supports. "
                                             "No shader in this package uses these %2 settings:\n\n%3\n\n"
-                                            "Remove them and apply the template?\n\n"
-                                            "The removal and template can be undone together. "
+                                            "Remove them and %5?\n\n"
+                                            "The removal and %6 can be undone together. "
                                             "Save publishes both changes.")
                                  .arg(inoutBudget.RequiredSettings)
                                  .arg(inoutBudget.UnusedSettings.size())
-                                 .arg(inoutBudget.UnusedSettings.join(QStringLiteral(", "))));
-        confirmation.setObjectName(QStringLiteral("renderGraphTemplateSettingsConfirmation"));
+                                 .arg(inoutBudget.UnusedSettings.join(QStringLiteral(", ")), subject, action, edit));
+        confirmation.setObjectName(isPaste == true ? QStringLiteral("renderGraphPasteSettingsConfirmation")
+                                                   : QStringLiteral("renderGraphTemplateSettingsConfirmation"));
     }
     confirmation.setDefaultButton(QMessageBox::Cancel);
     confirmation.exec();
@@ -843,20 +854,38 @@ bool RendererWorkspace::PasteNodes(QPointF position)
         return false;
     }
     const QByteArray bytes = dataOrNull->data(NODE_MIME);
-    if (bytes.size() > RenderGraphDocument::MAX_FILE_BYTES)
+    if (bytes.size() > RenderGraphDocument::MAX_NODE_TRANSFER_BYTES)
     {
         mStatus->setText(QStringLiteral("The clipboard node group exceeds the supported source size."));
         return false;
     }
+    const QJsonObject payload = QJsonDocument::fromJson(bytes).object();
     QStringList created;
     QString error;
-    const RenderGraphDocumentStatus status = mDocument.PasteNodes(mCanvas->GetFile(),
-                                                                  mCanvas->GetConfiguration(),
-                                                                  QJsonDocument::fromJson(bytes).object(),
-                                                                  qRound(position.x()),
-                                                                  qRound(position.y()),
-                                                                  created,
-                                                                  error);
+    RenderGraphShaderImport imported;
+    RenderGraphTemplateBudgetIncrease budget;
+    const auto paste = [&]() {
+        return mDocument.PasteNodes(mCanvas->GetFile(),
+                                    mCanvas->GetConfiguration(),
+                                    payload,
+                                    qRound(position.x()),
+                                    qRound(position.y()),
+                                    created,
+                                    error,
+                                    &imported,
+                                    &budget);
+    };
+    RenderGraphDocumentStatus status = paste();
+    // An attempt reports at most one repair (program budget, then settings); each is offered once.
+    constexpr int32 MAX_PASTE_REPAIRS = 2;
+    for (int32 repair = 0; repair < MAX_PASTE_REPAIRS && status == RenderGraphDocumentStatus::Capacity; ++repair)
+    {
+        if (confirmTemplateRepair(budget, this, RepairOrigin::Paste) == false)
+        {
+            break;
+        }
+        status = paste();
+    }
     if (status != RenderGraphDocumentStatus::Ok)
     {
         mStatus->setText(error);
@@ -870,6 +899,32 @@ bool RendererWorkspace::PasteNodes(QPointF position)
     mCanvas->SelectNodes(created);
     mCanvas->RevealNode(created.first());
     mViews->setCurrentWidget(mCanvas);
+    if (imported.Programs.isEmpty() == false || imported.Sources.isEmpty() == false ||
+        imported.Declarations.isEmpty() == false)
+    {
+        QString notice =
+            QStringLiteral("Pasted %1 nodes and imported their shaders into this package").arg(created.size());
+        QStringList parts;
+        if (imported.Programs.isEmpty() == false)
+        {
+            parts.append(QStringLiteral("programs %1").arg(imported.Programs.join(QStringLiteral(", "))));
+        }
+        if (imported.Sources.isEmpty() == false)
+        {
+            parts.append(QStringLiteral("sources %1").arg(imported.Sources.join(QStringLiteral(", "))));
+        }
+        if (imported.Declarations.isEmpty() == false)
+        {
+            parts.append(QStringLiteral("declarations %1").arg(imported.Declarations.join(QStringLiteral(", "))));
+        }
+        notice += QStringLiteral(": ") + parts.join(QStringLiteral("; ")) + QLatin1Char('.');
+        if (imported.Renamed.isEmpty() == false)
+        {
+            notice += QStringLiteral(" Renamed because this package already uses the names: %1.")
+                          .arg(imported.Renamed.join(QStringLiteral(", ")));
+        }
+        mStatus->setText(notice + QStringLiteral(" Undo removes the paste and imports together; Save publishes them."));
+    }
     return true;
 }
 
