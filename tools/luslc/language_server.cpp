@@ -1522,6 +1522,15 @@ private:
         bool IsViable = true;
     };
 
+    /// The checked call at the caret: its CallExpression and the overload the checker chose.
+    struct CheckedCall final
+    {
+        /// The CallExpression node, or NO_NODE when the analyzed text has no such call.
+        uint32 Node = language::NO_NODE;
+        /// The function template the checker resolved the call to, or NO_SYMBOL.
+        uint32 Resolved = language::NO_SYMBOL;
+    };
+
     /// The CallExpression whose callee is the token at byte `calleeOffset` of the analyzed
     /// document, or NO_NODE.
     [[nodiscard]] uint32 findCall(usize calleeOffset) const noexcept
@@ -1595,7 +1604,7 @@ private:
     /// caret's can bind, by name or position and by type where the call was checked, and which
     /// parameter the caret's argument takes. For the overload the checker resolved, the checker's
     /// own binding of the caret's argument is used.
-    void bindOverload(const CallSite& site, uint32 call, uint32 resolved, Overload& inoutOverload) const noexcept
+    void bindOverload(const CallSite& site, const CheckedCall& checked, Overload& inoutOverload) const noexcept
     {
         const language::SemanticModel& model = mAnalysis.Model;
         const language::Symbol& function = model.Symbols[inoutOverload.Symbol];
@@ -1615,14 +1624,14 @@ private:
             inoutOverload.IsViable =
                 inoutOverload.IsViable == true && (site.IsArgumentWritten == false || site.PositionalBefore < count);
         }
-        if (call == language::NO_NODE)
+        if (checked.Node == language::NO_NODE)
         {
             return;
         }
         const Array<language::SyntaxNode>& nodes = mAnalysis.Tree.Nodes;
         uint32 positional = 0;
         uint32 index = 0;
-        for (uint32 argument = nodes[nodes[call].FirstChild].NextSibling; argument != language::NO_NODE;
+        for (uint32 argument = nodes[nodes[checked.Node].FirstChild].NextSibling; argument != language::NO_NODE;
              argument = nodes[argument].NextSibling, ++index)
         {
             const bool isNamed = nodes[argument].Token != language::NO_TOKEN;
@@ -1631,7 +1640,7 @@ private:
             if (index == site.ArgumentsBefore)
             {
                 // The caret's argument may be unfinished; the checker's binding names its parameter.
-                if (inoutOverload.Symbol == resolved && argument < model.NodeParameters.GetSize() &&
+                if (inoutOverload.Symbol == checked.Resolved && argument < model.NodeParameters.GetSize() &&
                     model.NodeParameters[argument] != language::NO_SYMBOL)
                 {
                     inoutOverload.ActiveParameter = model.NodeParameters[argument];
@@ -1648,7 +1657,7 @@ private:
             const uint32 parameterType = model.Symbols[model.Members[function.FirstMember + parameter]].Type;
             inoutOverload.IsViable = inoutOverload.IsViable == true && canPass(type, parameterType) == true;
         }
-        inoutOverload.IsViable = inoutOverload.IsViable == true || inoutOverload.Symbol == resolved;
+        inoutOverload.IsViable = inoutOverload.IsViable == true || inoutOverload.Symbol == checked.Resolved;
     }
 
     /// Read the `///` comment of the declaration of `symbol`; empty for a declaration a macro wrote.
@@ -1703,7 +1712,7 @@ private:
                 continue;
             }
             std::string_view gap = text.substr(endOffset, start.Location.ByteOffset - endOffset);
-            if (gap.starts_with(";") == true)
+            if (gap.starts_with(';') == true)
             {
                 gap.remove_prefix(1);
             }
@@ -1816,13 +1825,12 @@ private:
                                          usize& outActive) const noexcept
     {
         const language::SemanticModel& model = mAnalysis.Model;
-        const uint32 call = findCall(site.CalleeOffset);
+        CheckedCall checked{ .Node = findCall(site.CalleeOffset), .Resolved = language::NO_SYMBOL };
         const uint32 callee = findToken(site.CalleeOffset);
-        uint32 resolved = language::NO_SYMBOL;
-        if (call != language::NO_NODE && call < model.NodeCallKinds.GetSize() &&
-            model.NodeCallKinds[call] == language::CallKind::Function)
+        if (checked.Node != language::NO_NODE && checked.Node < model.NodeCallKinds.GetSize() &&
+            model.NodeCallKinds[checked.Node] == language::CallKind::Function)
         {
-            resolved = getTemplate(model.NodeSymbols[call]);
+            checked.Resolved = getTemplate(model.NodeSymbols[checked.Node]);
         }
         usize count = 0;
         bool hasViable = false;
@@ -1840,7 +1848,7 @@ private:
                 continue;
             }
             Overload overload{ .Symbol = symbol, .ActiveParameter = 0, .IsViable = true };
-            bindOverload(site, call, resolved, overload);
+            bindOverload(site, checked, overload);
             hasViable = hasViable == true || overload.IsViable == true;
             outOverloads[count] = overload;
             ++count;
@@ -1853,7 +1861,7 @@ private:
             {
                 continue;
             }
-            outActive = outOverloads[i].Symbol == resolved ? kept : outActive;
+            outActive = outOverloads[i].Symbol == checked.Resolved ? kept : outActive;
             outOverloads[kept] = outOverloads[i];
             ++kept;
         }

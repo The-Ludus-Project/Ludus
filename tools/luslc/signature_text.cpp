@@ -100,7 +100,7 @@ constexpr std::string_view PARAMETER_TAG = "@param";
 }
 
 /// How a closed copy of the text closes the delimiter `kind` at `offset`.
-[[nodiscard]] DelimiterRole GetRole(std::string_view text, usize offset, char kind) noexcept
+[[nodiscard]] DelimiterRole GetRole(char kind, std::string_view text, usize offset) noexcept
 {
     usize wordStart = 0;
     const std::string_view word = GetPrecedingWord(text, offset, wordStart);
@@ -219,7 +219,7 @@ bool FindCallSite(std::string_view text, usize caret, CallSite& outCall) noexcep
             }
             stack[depth] = OpenEntry
             {
-                .Delimiter = { .Offset = offset, .Kind = value, .Role = GetRole(text, offset, value) },
+                .Delimiter = { .Offset = offset, .Kind = value, .Role = GetRole(value, text, offset) },
                 .ArgumentStart = offset + 1,
                 .LastComma = NO_OFFSET,
                 .Arguments = 0,
