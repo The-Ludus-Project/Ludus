@@ -889,10 +889,10 @@ endpoint reports Unavailable.
   message with the reason (WrongUser, BadToken, IncompatibleVersion,
   MalformedHello or HandshakeTimeout) and is disconnected. The endpoint keeps
   listening for the real window and counts each refusal.
-- **Protocol.** The protocol is version 9 on Unix and version 10 on Windows.
-  Rebuild both endpoints together. The previous version's Release named no
-  frame sequence, the one before it lacked the Presented message, and the one
-  before that per-pass raster statistics.
+- **Protocol.** The protocol is version 10 on Unix and version 11 on Windows.
+  Rebuild both endpoints together. This version adds [project debug text](playable-world-workflow.md#show-project-debug-text-in-play).
+  The preceding three versions added the Release frame sequence, Presented
+  and per-pass raster statistics, in reverse chronological order.
   Windows version 4 added NT handle values and a duplication acknowledgment.
   Version 1 had no hosted surface, version 2 no consumer adapter in the Welcome,
   version 3 (4 on Windows) no [hosted recording](#hosted-recording), version
@@ -915,6 +915,7 @@ endpoint reports Unavailable.
 | Key | endpoint → window | physical `input::Key`, Down/Up, repeat flag |
 | RelativePointerMotion | endpoint → window | signed horizontal and vertical binary32 motion, sent only during capture to a child that opted in |
 | Close | endpoint → window | none |
+| DebugText | window → endpoint | session, view, owner, generation, source asset, serial, line, freshness, action, value kind, binary64 bits, repeat and drop counts, length-prefixed zero-padded key, label, unit and text |
 | Images | window → endpoint | generation, width and height (1 to 32768), format (RGBA8), handle kind, Vulkan allocation and adapter identity fields or Windows handle values and adapter LUID |
 | ImagesCopied | endpoint → window | generation whose NT handles the editor duplicated, Windows only |
 | Present | window → endpoint | generation, image index, frame sequence |

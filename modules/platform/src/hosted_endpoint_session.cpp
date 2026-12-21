@@ -1,5 +1,7 @@
 #include "internal/hosted_endpoint_session.hpp"
 
+#include <ludus/foundation/logging/debug_text.hpp>
+
 #include <cstring>
 
 namespace ludus::platform::hosted
@@ -70,6 +72,7 @@ void EndpointSession::Configure(const Token& token, uint32 expectedUserId, const
     mCaptureReportFirst = 0;
     mCaptureReportCount = 0;
     mDroppedCaptureReports = 0;
+    mDebugQueue.Clear();
 }
 
 void EndpointSession::SetConsumerAdapter(const HostedAdapterIdentity& adapter) noexcept
@@ -146,6 +149,50 @@ void EndpointSession::pushRecordingEvent(const HostedRecordingEvent& event, bool
     }
     mRecordingEvents[(mRecordingFirst + mRecordingCount) % MAX_RECORDING_EVENTS] = event;
     ++mRecordingCount;
+}
+
+void EndpointSession::pushDebugText(const foundation::logging::DebugUpdate& update) noexcept
+{
+    using foundation::logging::DebugAction;
+    using foundation::logging::DebugUpdate;
+    if (mDebugQueue.TryAdd(update) == true)
+    {
+        return;
+    }
+    // Under pressure, let a clear or retirement displace an ordinary sample. Preserve FIFO
+    // order for the survivors so a pending watch cannot resurrect an owner after retirement.
+    DebugUpdate discarded = update;
+    if (update.Action == DebugAction::Retire || update.Action == DebugAction::Clear)
+    {
+        for (usize index = 0; index < mDebugQueue.GetSize(); ++index)
+        {
+            const DebugAction action = mDebugQueue[index].Action;
+            if (action != DebugAction::Retire && (action != DebugAction::Clear || update.Action == DebugAction::Retire))
+            {
+                discarded = mDebugQueue[index];
+                for (usize next = index + 1; next < mDebugQueue.GetSize(); ++next)
+                {
+                    mDebugQueue[next - 1] = mDebugQueue[next];
+                }
+                mDebugQueue[mDebugQueue.GetSize() - 1] = update;
+                break;
+            }
+        }
+    }
+    DebugUpdate& first = mDebugQueue.GetFirst();
+    constexpr uint32 MAX_DROPS = ~uint32{0};
+    first.Dropped = discarded.Dropped >= MAX_DROPS - first.Dropped ? MAX_DROPS : first.Dropped + discarded.Dropped + 1;
+}
+
+bool EndpointSession::TryTakeDebugText(foundation::logging::DebugUpdate& outUpdate) noexcept
+{
+    if (mDebugQueue.IsEmpty() == true)
+    {
+        return false;
+    }
+    outUpdate = mDebugQueue.GetFirst();
+    mDebugQueue.RemoveFirst();
+    return true;
 }
 
 bool EndpointSession::TryTakeCaptureReport(HostedCaptureReport& outReport) noexcept
@@ -482,6 +529,11 @@ bool EndpointSession::applyWindowMessage(const Message& message) noexcept
     if (message.Kind == MessageKind::RecordingSample || message.Kind == MessageKind::RecordingAcknowledgement)
     {
         return applyRecordingMessage(message);
+    }
+    if (message.Kind == MessageKind::DebugText)
+    {
+        pushDebugText(message.DebugText);
+        return true;
     }
     if (message.Kind == MessageKind::CaptureReport)
     {

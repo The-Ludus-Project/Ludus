@@ -223,6 +223,8 @@ set(editor_viewport_sources
     src/rt1_ray_path_overlay.cpp
     src/camera_composition_preview.cpp
     src/preview_viewport.cpp
+    src/internal/viewport_debug_text.h
+    src/viewport_debug_text.cpp
     src/internal/viewport_pass_bars.h
     src/viewport_pass_bars.cpp
     src/internal/viewport_hud_text.h
@@ -1736,6 +1738,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/theme_preference_tests.cpp
         tests/viewport_legibility_tests.cpp
         tests/viewport_overlay_layout_tests.cpp
+        tests/viewport_debug_text_tests.cpp
         tests/viewport_toolbar_layout_tests.cpp
         tests/editor_icons_tests.cpp
         tests/editor_visual_consistency_tests.cpp

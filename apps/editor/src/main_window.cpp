@@ -342,8 +342,8 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
     connect(Controller_, &EditorController::WorldPlayTraceStarted, World_, &WorldWorkspace::BeginSwitchTrace);
     connect(Controller_, &EditorController::WorldPlayTraceOutput, World_, &WorldWorkspace::AppendSwitchTrace);
     connect(Controller_, &EditorController::WorldPlayTraceEnded, World_, &WorldWorkspace::EndSwitchTrace);
-    connect(World_, &WorldWorkspace::BehaviorScriptRequested, this, [this](const QString& asset) {
-        if (Scripts_->OpenAsset(asset) == true)
+    connect(World_, &WorldWorkspace::BehaviorScriptRequested, this, [this](const QString& asset, int line) {
+        if (Scripts_->OpenAsset(asset, line) == true)
         {
             static_cast<void>(mDocuments->OpenDocument(Scripts_));
         }

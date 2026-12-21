@@ -3,6 +3,7 @@
 #include <ludus/foundation/base/types.h>
 
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/logging/debug_text.hpp>
 #include <ludus/graphics/rhi/hosted_surface.h>
 #include <ludus/graphics/rhi/native_interop.h>
 #include <ludus/platform/hosted_window.h>
@@ -135,6 +136,7 @@ public:
 Q_SIGNALS:
     /// GetState() changed.
     void StateChanged();
+    void DebugTextReceived(const foundation::logging::DebugUpdate& update);
 
 private:
     /// Frames a viewport may hold at once: two slots, plus one being replaced.

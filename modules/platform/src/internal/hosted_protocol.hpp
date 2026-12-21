@@ -1,6 +1,6 @@
 #pragma once
 
-// Hosted-window channel protocol, version 8 (private to Platform; version 9 on Windows).
+// Hosted-window channel protocol, version 10 (private to Platform; version 11 on Windows).
 //
 // The editor endpoint and the hosted window speak this bounded binary protocol
 // over one Unix stream socket. It is separate from the GameHost control protocol
@@ -25,12 +25,14 @@
 // Windows) adds Presented: the endpoint reports each compositor submission that sampled an
 // announced image, before that image's Release. Version 9 (10 on Windows) adds the frame
 // sequence to Release, so a duplicate or late release cannot return a later use of its image.
+// Version 10 (11 on Windows) adds owner-scoped development text from the window.
 // A peer of another version is refused as IncompatibleVersion.
 
 #include <ludus/foundation/base/core.h>
 
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/logging/debug_text.hpp>
 #include <ludus/foundation/strings/static_string.hpp>
 #include <ludus/input/key.h>
 #include <ludus/input/keyboard_event.h>
@@ -53,9 +55,9 @@ using foundation::usize;
 
 /// Wire protocol version carried by Hello and Welcome.
 #if LUDUS_TARGET_OS == LUDUS_OS_WINDOWS
-inline constexpr uint16 PROTOCOL_VERSION = 10;
+inline constexpr uint16 PROTOCOL_VERSION = 11;
 #else
-inline constexpr uint16 PROTOCOL_VERSION = 9;
+inline constexpr uint16 PROTOCOL_VERSION = 10;
 #endif
 /// First field of every Hello payload: "LHWN" read as little-endian bytes.
 inline constexpr uint32 HELLO_MAGIC = 0x4E57484C;
@@ -137,6 +139,8 @@ enum class MessageKind : uint16
     /// Endpoint -> window: the compositor submitted a frame sampling an announced image (generation,
     /// image, sequence). Sent at most once per Present, always before that image's Release.
     Presented = 19,
+    /// Window -> endpoint: one typed project diagnostic.
+    DebugText = 20,
 };
 
 /// Payload sizes; each kind has exactly one.
@@ -179,6 +183,10 @@ inline constexpr usize CAPTURE_REQUEST_PAYLOAD_BYTES = 1 + 7 + (3 * 8) + HOSTED_
 /// requested frame, captured frame and hosted sequence; skipped frames and hosted generation;
 /// the zero-padded producer name.
 inline constexpr usize CAPTURE_REPORT_PAYLOAD_BYTES = 8 + (5 * 8) + (2 * 4) + HOSTED_CAPTURE_PRODUCER_NAME_BYTES;
+/// Scope, asset, serial and binary64 bits; line, count and drops; three tags and four counted strings.
+inline constexpr usize DEBUG_PAYLOAD_BYTES =
+    7 * sizeof(uint64) + 3 * sizeof(uint32) + 7 * sizeof(uint8) + 2 * foundation::logging::DEBUG_NAME_BYTES +
+    foundation::logging::DEBUG_UNIT_BYTES + foundation::logging::DEBUG_TEXT_BYTES;
 /// Largest payload of any message of this version.
 inline constexpr usize MAX_PAYLOAD_BYTES = RECORDING_SAMPLE_PAYLOAD_BYTES;
 /// Largest encoded message of this version.
@@ -188,6 +196,7 @@ inline constexpr usize MAX_MESSAGE_BYTES = HEADER_BYTES + MAX_PAYLOAD_BYTES;
 inline constexpr usize MAX_FRAME_PAYLOAD_BYTES = 255;
 /// Largest frame of any version; receive buffers hold at least this much.
 inline constexpr usize MAX_FRAME_BYTES = HEADER_BYTES + MAX_FRAME_PAYLOAD_BYTES;
+static_assert(DEBUG_PAYLOAD_BYTES <= MAX_PAYLOAD_BYTES);
 static_assert(RESET_PAYLOAD_BYTES <= MAX_PAYLOAD_BYTES && WELCOME_PAYLOAD_BYTES <= MAX_PAYLOAD_BYTES &&
               POINTER_HELLO_PAYLOAD_BYTES <= MAX_PAYLOAD_BYTES && IMAGES_PAYLOAD_BYTES <= MAX_PAYLOAD_BYTES &&
               RECORDING_ACKNOWLEDGEMENT_PAYLOAD_BYTES <= MAX_PAYLOAD_BYTES &&
@@ -283,6 +292,7 @@ struct Message final
     HostedCaptureRequest CaptureRequest = {};
     /// CaptureReport.
     HostedCaptureReport CaptureReport = {};
+    foundation::logging::DebugUpdate DebugText{};
 };
 
 /// Result of decoding the front of a byte stream.

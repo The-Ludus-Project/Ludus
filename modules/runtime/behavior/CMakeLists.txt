@@ -39,7 +39,7 @@ target_sources(ludus_runtime_behavior PUBLIC FILE_SET public_headers TYPE HEADER
     include/ludus/runtime/behavior/dialogue.h)
 target_compile_definitions(ludus_runtime_behavior PRIVATE "LUDUS_BEHAVIOR_PROFILE=\"${behavior_profile}\"")
 target_include_directories(ludus_runtime_behavior PRIVATE "${PROJECT_SOURCE_DIR}/modules/runtime/scripting/src")
-target_link_libraries(ludus_runtime_behavior PUBLIC Ludus::FoundationBase PRIVATE
+target_link_libraries(ludus_runtime_behavior PUBLIC Ludus::FoundationBase Ludus::FoundationLogging PRIVATE
     Ludus::FoundationMath Ludus::FoundationMemory
     "$<BUILD_INTERFACE:ludus_runtime_scripting>" "$<BUILD_INTERFACE:Luau.VM>"
     "$<INSTALL_INTERFACE:LudusBehaviorProfile>")

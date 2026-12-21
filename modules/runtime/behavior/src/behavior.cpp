@@ -9,6 +9,7 @@
 
 #include <ludus/foundation/base/byte_order.hpp>
 #include <ludus/foundation/base/core.h>
+#include <ludus/foundation/logging/debug_text.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 
 #include <cstring>
@@ -319,7 +320,12 @@ CommandStatus detail::ValidateCommand(const Contract& contract,
 }
 
 Transaction::Transaction(const Contract& contract, const Invocation& input, Services services) noexcept
-    : mContract(contract), mInput(input), mServices(services), mCandidate{ .State = input.State }
+    : mContract(contract), mInput(input), mServices(services),
+      mCandidate
+      {
+          .State = input.State,
+          .Debug = logging::DebugTextSink({input.Session, input.View, input.Instance, input.Execution}),
+      }
 {
 }
 Record& Transaction::State() noexcept
@@ -692,6 +698,90 @@ struct LuauProvider::Impl
         lua_setreadonly(state, -1, 1);
         return 1;
     }
+    static BorrowedView<const char> ReadText(lua_State* state, int32 index) noexcept
+    {
+        if (lua_type(state, index) != LUA_TSTRING)
+        {
+            scripting::Reject(state, 1, "Debug expects plain text");
+        }
+        usize size = 0;
+        const char* bytes = lua_tolstring(state, index, &size);
+        if (size != 0 && bytes[size - 1] == '\0')
+        {
+            return {nullptr, 1};
+        }
+        return {bytes, size};
+    }
+
+    static logging::DebugSource GetSource(lua_State* state, const Context& context) noexcept
+    {
+        logging::DebugSource source;
+        source.Serial = context.Candidate->Input().Tick;
+        lua_Debug information{};
+        if (lua_getinfo(state, 1, "sl", &information) != 0 && information.source != nullptr)
+        {
+            for (const scripting::Program& program : context.Owner->Programs)
+            {
+                if (program.Source != nullptr && std::strcmp(program.Source, information.source) == 0)
+                {
+                    source.Asset = program.Asset;
+                    const uint32 offset = context.Owner->Schema.SourceLineOffset;
+                    if (information.currentline > 0 && static_cast<uint32>(information.currentline) > offset)
+                    {
+                        source.Line = static_cast<uint32>(information.currentline) - offset;
+                    }
+                    break;
+                }
+            }
+        }
+        return source;
+    }
+
+    static int32 Print(lua_State* state) noexcept
+    {
+        const Context& context = Current(state);
+        static_cast<void>(context.Candidate->GetDebugText().Print(ReadText(state, 1), GetSource(state, context)));
+        return 0;
+    }
+
+    static int32 Watch(lua_State* state) noexcept
+    {
+        constexpr int32 VALUE_INDEX = 3;
+        constexpr int32 UNIT_INDEX = 4;
+        const Context& context = Current(state);
+        logging::DebugValue value;
+        switch (lua_type(state, VALUE_INDEX))
+        {
+            case LUA_TNUMBER:
+                value.Number = lua_tonumber(state, VALUE_INDEX);
+                break;
+            case LUA_TBOOLEAN:
+                value.Kind = logging::DebugValueKind::Boolean;
+                value.Number = lua_toboolean(state, VALUE_INDEX) != 0 ? 1 : 0;
+                break;
+            case LUA_TSTRING:
+                value.Kind = logging::DebugValueKind::Text;
+                value.Text = ReadText(state, VALUE_INDEX);
+                break;
+            default:
+                scripting::Reject(state, 1, "Debug.Watch expects a number, boolean or string");
+        }
+        BorrowedView<const char> unit;
+        if (lua_isnoneornil(state, UNIT_INDEX) == 0)
+        {
+            unit = ReadText(state, UNIT_INDEX);
+        }
+        static_cast<void>(context.Candidate->GetDebugText()
+                              .Watch(ReadText(state, 1), ReadText(state, 2), value, unit, GetSource(state, context)));
+        return 0;
+    }
+
+    static int32 Clear(lua_State* state) noexcept
+    {
+        static_cast<void>(Current(state).Candidate->GetDebugText().Clear(ReadText(state, 1)));
+        return 0;
+    }
+
     static int32 Install(lua_State* state) noexcept
     {
         const auto* owner = static_cast<const Impl*>(scripting::GetCallContext(state).User);
@@ -713,6 +803,16 @@ struct LuauProvider::Impl
         }
         lua_setreadonly(state, -1, 1);
         lua_setglobal(state, "__ludus_api");
+        constexpr int32 DEBUG_FUNCTIONS = 3;
+        lua_createtable(state, 0, DEBUG_FUNCTIONS);
+        lua_pushcfunction(state, Print, "Debug.Print");
+        lua_setfield(state, -2, "Print");
+        lua_pushcfunction(state, Watch, "Debug.Watch");
+        lua_setfield(state, -2, "Watch");
+        lua_pushcfunction(state, Clear, "Debug.Clear");
+        lua_setfield(state, -2, "Clear");
+        lua_setreadonly(state, -1, 1);
+        lua_setglobal(state, "Debug");
         return 0;
     }
     static int32 Arguments(lua_State* state) noexcept
