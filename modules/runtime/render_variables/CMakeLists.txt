@@ -1,10 +1,11 @@
-add_library(ludus_render_variables INTERFACE)
+add_library(ludus_render_variables STATIC src/schedule.cpp)
 add_library(Ludus::RenderVariables ALIAS ludus_render_variables)
 set_target_properties(ludus_render_variables PROPERTIES EXPORT_NAME RenderVariables)
-target_sources(ludus_render_variables INTERFACE FILE_SET public_headers TYPE HEADERS BASE_DIRS include
-    FILES include/ludus/runtime/render_variables/storage.hpp)
-target_link_libraries(ludus_render_variables INTERFACE Ludus::FoundationContainers Ludus::FoundationIdentity Ludus::FoundationMath)
-install(TARGETS ludus_render_variables EXPORT LudusTargets
+target_sources(ludus_render_variables PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include
+    FILES include/ludus/runtime/render_variables/storage.hpp include/ludus/runtime/render_variables/schedule.hpp)
+target_link_libraries(ludus_render_variables PUBLIC Ludus::FoundationContainers Ludus::FoundationIdentity Ludus::FoundationMath)
+ludus_apply_project_defaults(ludus_render_variables)
+install(TARGETS ludus_render_variables EXPORT LudusTargets ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
     FILE_SET public_headers DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 
 if(LUDUS_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
@@ -18,9 +19,10 @@ if(LUDUS_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
             "${tooling}/ludus_tools/render_graph_scripts.py" "${tooling}/ludus_tools/render_variables.py"
             "${tooling}/ludus_tools/render_variable_header.py" "${PROJECT_SOURCE_DIR}/tests/fixtures/world_graph_bindings.json"
         VERBATIM)
-    add_executable(ludus_render_variables_tests tests/storage_tests.cpp "${header}")
+    add_executable(ludus_render_variables_tests tests/storage_tests.cpp tests/schedule_tests.cpp "${header}")
     target_include_directories(ludus_render_variables_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-    target_link_libraries(ludus_render_variables_tests PRIVATE Ludus::RenderVariables Catch2::Catch2WithMain)
+    target_link_libraries(ludus_render_variables_tests PRIVATE Ludus::RenderVariables Ludus::FoundationThreading
+        Ludus::FoundationTime Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_render_variables_tests)
     ludus_enable_test_exceptions(ludus_render_variables_tests)
     add_test(NAME ludus_render_variables_tests COMMAND ludus_render_variables_tests)
