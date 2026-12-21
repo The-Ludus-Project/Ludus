@@ -24,7 +24,12 @@ class ViewportDebugText final : public QObject
     Q_OBJECT
 public:
     explicit ViewportDebugText(QWidget& inoutViewport);
-    void Begin(foundation::uint64 session, foundation::uint64 view);
+    struct Destination final
+    {
+        foundation::uint64 Session = 0;
+        foundation::uint64 View = 0;
+    };
+    void Begin(Destination destination);
     void End();
     void Accept(const foundation::logging::DebugUpdate& update);
     void Inspect();
@@ -75,8 +80,7 @@ private:
     QTimer mRefresh;
     qint64 mNextWatch = 0;
     qint64 mFrozenAt = 0;
-    foundation::uint64 mSession = 0;
-    foundation::uint64 mView = 0;
+    Destination mDestination;
     foundation::uint64 mLastIdentity = 0;
     foundation::uint64 mDropped = 0;
     QHash<foundation::uint64, Owner> mOwners;

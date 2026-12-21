@@ -74,17 +74,15 @@ ViewportDebugText::ViewportDebugText(QWidget& inoutViewport) : QObject(&inoutVie
     connect(&mRefresh, &QTimer::timeout, this, &ViewportDebugText::refresh);
 }
 
-void ViewportDebugText::Begin(uint64 session, uint64 view)
+void ViewportDebugText::Begin(Destination destination)
 {
     End();
-    mSession = session;
-    mView = view;
+    mDestination = destination;
 }
 
 void ViewportDebugText::End()
 {
-    mSession = 0;
-    mView = 0;
+    mDestination = {};
     mOwners.clear();
     mIsFrozen = false;
     Clear();
@@ -105,7 +103,8 @@ void ViewportDebugText::Clear()
 void ViewportDebugText::Accept(const DebugUpdate& update)
 {
     const DebugTextScope& scope = update.Scope;
-    if (mSession == 0 || scope.Session != mSession || scope.View != mView || scope.Owner == 0 || scope.Generation == 0)
+    if (mDestination.Session == 0 || scope.Session != mDestination.Session || scope.View != mDestination.View ||
+        scope.Owner == 0 || scope.Generation == 0)
     {
         return;
     }

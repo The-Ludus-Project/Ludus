@@ -39,7 +39,7 @@ struct DebugValue final
 {
     DebugValueKind Kind = DebugValueKind::Number; ///< Active representation.
     float64 Number = 0;                           ///< Number or Boolean.
-    BorrowedView<const char> Text{};              ///< Used for Text only.
+    BorrowedView<const char> Text{nullptr, 0};    ///< Used for Text only.
 };
 
 /// Producer's assessment of the sample at publication.
@@ -91,8 +91,10 @@ struct DebugUpdate final
 class DebugTextSink final
 {
 public:
-    /// Bind to the given nonzero identities. A dedicated connection can use the default route.
-    LUDUS_INLINE explicit DebugTextSink(DebugTextScope scope = {}) noexcept : mScope(scope) {}
+    /// Use the default route for a dedicated connection.
+    DebugTextSink() noexcept = default;
+    /// Bind to the given nonzero identities.
+    LUDUS_INLINE explicit DebugTextSink(DebugTextScope scope) noexcept : mScope(scope) {}
     /// Post a transient plain-text event. Consecutive identical events share a count.
     [[nodiscard]] bool Print(BorrowedView<const char> text, DebugSource source = {}) noexcept;
     /// Stage a typed sample. Repeated keys replace their slot before formatting.

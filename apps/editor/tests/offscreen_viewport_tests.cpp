@@ -810,7 +810,7 @@ TEST_CASE("Statistics overlay paints over the offscreen readback canvas",
     REQUIRE(canvas != nullptr);
     const QImage hidden = canvas->grab().toImage();
     ViewportDebugText& display = viewport.GetDebugText();
-    display.Begin(1, 1);
+    display.Begin({ .Session = 1, .View = 1 });
     ludus::foundation::logging::DebugTextSink producer;
     REQUIRE(producer.Watch("door", "Door", { .Number = 1 }, "m"));
     REQUIRE(producer.Print("Door opened"));

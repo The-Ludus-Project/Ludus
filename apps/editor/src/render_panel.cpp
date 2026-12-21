@@ -328,7 +328,7 @@ PlayViewportStartResult RenderPanel::BeginPlayOn(PreviewViewport& inoutViewport,
         return { .Reason = mPlayOrNull->GetUnavailableReason() };
     }
     // A fresh hosted connection carries one game session and one view.
-    inoutViewport.GetDebugText().Begin(1, 1);
+    inoutViewport.GetDebugText().Begin({ .Session = 1, .View = 1 });
     mPlayViewportOrNull = &inoutViewport;
     mPlayPreviewOrNull = &inoutPreview;
     mIsPlaying = true;

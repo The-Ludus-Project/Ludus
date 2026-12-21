@@ -42,8 +42,8 @@ TEST_CASE("Project debug text isolates sessions, views and owners through freeze
     QWidget parent;
     ViewportDebugText left(parent);
     ViewportDebugText right(parent);
-    left.Begin(1, 1);
-    right.Begin(1, 2);
+    left.Begin({ .Session = 1, .View = 1 });
+    right.Begin({ .Session = 1, .View = 2 });
     DebugTextSink first;
     REQUIRE(first.Watch("distance", "Door", { .Number = 1 }, "m"));
     REQUIRE(first.Watch("distance",
@@ -130,7 +130,7 @@ TEST_CASE("Print expires on a paused host without an idle refresh", "[editor][vi
 {
     QWidget parent;
     ViewportDebugText display(parent);
-    display.Begin(1, 1);
+    display.Begin({ .Session = 1, .View = 1 });
     DebugTextSink gameplay;
     REQUIRE(gameplay.Print("Door opened"));
     REQUIRE(gameplay.Print("Door opened"));
@@ -147,7 +147,7 @@ TEST_CASE("Project flood stays bounded and malformed keys cannot alias valid key
 {
     QWidget parent;
     ViewportDebugText display(parent);
-    display.Begin(1, 1);
+    display.Begin({ .Session = 1, .View = 1 });
     DebugTextSink owner;
     CHECK_FALSE(owner.Watch("a\0b", "Invalid", {}));
     CHECK_FALSE(owner.Print("\xFF"));

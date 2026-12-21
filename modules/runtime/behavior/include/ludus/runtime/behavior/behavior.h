@@ -139,7 +139,7 @@ struct Outcome
     uint32 Count = 0;          ///< Number of staged commands.
 
     /// Publish only when the owner accepts this outcome.
-    logging::DebugTextSink Debug{};
+    logging::DebugTextSink Debug;
 };
 /// Owner-thread service boundary. It must finish without entering a VM or mutating the world.
 struct Services

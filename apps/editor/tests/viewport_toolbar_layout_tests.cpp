@@ -287,7 +287,7 @@ TEST_CASE("Debug text visibility is independent of Stats and shader status", "[e
     REQUIRE(showOrNull->isChecked());
     const QString status = viewport.GetShaderStatusText();
     ViewportDebugText& display = viewport.GetDebugText();
-    display.Begin(1, 1);
+    display.Begin({ .Session = 1, .View = 1 });
     ludus::foundation::logging::DebugTextSink producer;
     REQUIRE(producer.Print("Door opened"));
     REQUIRE(producer.Watch("door", "Door", { .Number = 1 }, "m"));
