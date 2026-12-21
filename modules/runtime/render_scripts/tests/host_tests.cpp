@@ -1,0 +1,373 @@
+#include <ludus/foundation/base/core.h>
+#include <ludus/foundation/containers/sort.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/logging/log_format.hpp>
+#include <ludus/foundation/logging/log_system.hpp>
+#include <ludus/foundation/time/time.hpp>
+#include <ludus/runtime/render_scripts/host.hpp>
+
+#include <cstdio>
+
+namespace
+{
+using namespace ludus::foundation;
+using namespace ludus::runtime::render_scripts;
+constexpr logging::LogCategory CATEGORY{"RenderScripts"};
+constexpr Instance LIVE{1, 2, 3, 1, 0};
+constexpr Instance CAPTURE{1, 2, 3, 1, 17};
+constexpr Instance RELOAD{1, 2, 3, 2, 0};
+constexpr usize FIXTURE_BYTES = 8192;
+constexpr usize TRACE_FIELDS = 13;
+constexpr Kind GAIN[] = {Kind::Float32};
+
+struct Fixture
+{
+    StaticArray<uint8, FIXTURE_BYTES> Code{};
+    BorrowedView<const uint8> Read(const char* name) noexcept
+    {
+        std::FILE* fileOrNull = std::fopen(name, "rb");
+        LUDUS_REQUIRE(fileOrNull != nullptr);
+        const usize size = std::fread(Code.GetData(), 1, Code.GetSize(), fileOrNull);
+        LUDUS_REQUIRE(std::fclose(fileOrNull) == 0 && size > 0 && size < Code.GetSize());
+        return {Code.GetData(), size};
+    }
+};
+
+Status Trace(const Event& event, Commands& inoutCommands) noexcept
+{
+    (void)inoutCommands.Report(static_cast<uint8>(event.Trigger));
+    (void)inoutCommands.Report(event.Owner.Generation);
+    (void)inoutCommands.Report(event.Revision);
+    (void)inoutCommands.Report(event.Frame);
+    (void)inoutCommands.Report(event.View);
+    (void)inoutCommands.Report(event.Render);
+    (void)inoutCommands.Report(event.Sample);
+    (void)inoutCommands.Report(event.Owner.Capture);
+    (void)inoutCommands.Report(event.Delta);
+    (void)inoutCommands.Report(event.SimulationDelta);
+    (void)inoutCommands.Report(event.Request);
+    (void)inoutCommands.Report(event.Epoch);
+    return inoutCommands.Report(event.Trigger == Phase::ResultsReady ? event.Result : -1);
+}
+
+Status Meter(const Event& event, Commands& inoutCommands) noexcept
+{
+    (void)inoutCommands.SetState(event.State + 1);
+    return inoutCommands.Write(1, Kind::Float32, event.View + event.State + event.Frame);
+}
+
+Status RejectWrite(const Event&, Commands& inoutCommands) noexcept
+{
+    (void)inoutCommands.Report(1);
+    (void)inoutCommands.Write(2, Kind::Float32, 1);
+    return Status::Committed;
+}
+
+Status RejectLayout(const Event&, Commands& inoutCommands) noexcept
+{
+    return inoutCommands.Write(1, Kind::UInt32, 1);
+}
+
+Status RejectValue(const Event&, Commands& inoutCommands) noexcept
+{
+    return inoutCommands.Write(1, Kind::Float32, 1e100);
+}
+
+void Compare(const Batch& left, const Batch& right) noexcept
+{
+    LUDUS_REQUIRE(left.GetSize() == right.GetSize());
+    for (usize i = 0; i < left.GetSize(); ++i)
+    {
+        LUDUS_REQUIRE(left[i] == right[i]);
+    }
+}
+
+// The test graph consumes the last staged command as Main/map.exposure.
+// A repeated band reads the same frozen value without replaying diagnostic effects.
+struct Presentation
+{
+    Host Native;
+    Host Luau;
+    Batch Expected;
+    Batch Actual;
+    Instance Owner;
+    float64 Exposure = 1;
+
+    void Activate(Instance owner) noexcept
+    {
+        Owner = owner;
+        Fixture trace;
+        Fixture meter;
+        const Program native[] = {{Phase::Observe, {}, Trace, {}}, {Phase::BeforeRender, GAIN, Meter, {}}};
+        const Program luau[] = {{Phase::Observe, {}, nullptr, trace.Read("trace")},
+                                {Phase::BeforeRender, GAIN, nullptr, meter.Read("meter1")}};
+        LUDUS_REQUIRE(Native.Apply(owner, native, {}, Expected) == Status::Committed);
+        LUDUS_REQUIRE(Luau.Apply(owner, luau, {}, Actual) == Status::Committed);
+        Compare(Expected, Actual);
+        LUDUS_REQUIRE(Actual.GetSize() == TRACE_FIELDS && Actual[0].Value == 0);
+        LUDUS_REQUIRE(Native.GetLiveBytes() == 0 && Luau.GetLiveBytes() != 0);
+    }
+
+    void Send(Event event, Status expected = Status::Committed) noexcept
+    {
+        event.Owner = Owner;
+        LUDUS_REQUIRE(Native.Dispatch(event, Expected) == expected);
+        LUDUS_REQUIRE(Luau.Dispatch(event, Actual) == expected);
+        Compare(Expected, Actual);
+        if (expected == Status::Committed)
+        {
+            LUDUS_REQUIRE(Actual.GetSize() >= TRACE_FIELDS && Actual[0].Value == static_cast<uint8>(event.Trigger));
+        }
+        if ((expected == Status::Committed || expected == Status::Reused) && event.Trigger == Phase::BeforeRender)
+        {
+            LUDUS_REQUIRE(Actual.GetSize() == TRACE_FIELDS + 1);
+            const Command& command = Actual[TRACE_FIELDS];
+            LUDUS_REQUIRE(command.Attachment == 1 && command.Port == 1 && command.Type == Kind::Float32);
+            Exposure = command.Value;
+        }
+    }
+
+    void Retire() noexcept
+    {
+        LUDUS_REQUIRE(Native.Retire(Owner, Expected) == Status::Committed);
+        LUDUS_REQUIRE(Luau.Retire(Owner, Actual) == Status::Committed);
+        Compare(Expected, Actual);
+        LUDUS_REQUIRE(Actual[0].Value == static_cast<uint8>(Phase::Retired));
+        LUDUS_REQUIRE(Luau.GetLiveBytes() == 0);
+        LUDUS_REQUIRE(Luau.Retire(Owner, Actual) == Status::Stale);
+    }
+};
+
+void ExerciseLoop() noexcept
+{
+    Presentation live;
+    live.Activate(LIVE);
+    const Event inputs{ .Trigger = Phase::InputsChanged, .Revision = 8 };
+    live.Send(inputs);
+    live.Send(inputs, Status::Ignored);
+    const Event frame{ .Trigger = Phase::HostFrame, .Frame = 1, .Delta = 10, .SimulationDelta = 0 };
+    live.Send(frame);
+    LUDUS_REQUIRE(live.Actual[2].Value == 8 && live.Actual[8].Value == 0.25 && live.Actual[9].Value == 0);
+    live.Send(frame, Status::Ignored);
+    Event render{ .Trigger = Phase::BeforeRender, .Frame = 1, .View = 1, .Render = 1, .Epoch = 7 };
+    live.Send(render);
+    LUDUS_REQUIRE(live.Exposure == 2);
+    live.Send(render, Status::Reused);
+    LUDUS_REQUIRE(live.Exposure == 2);
+    Event second = render;
+    second.View = 2;
+    live.Send(second);
+    LUDUS_REQUIRE(live.Exposure == 3);
+    live.Send(render, Status::Reused);
+    LUDUS_REQUIRE(live.Exposure == 2);
+    render.Trigger = Phase::Submitted;
+    render.Request = 5;
+    render.Result = 99;
+    live.Send(render);
+    LUDUS_REQUIRE(live.Actual[12].Value == -1);
+    live.Send(render, Status::Ignored);
+    render.Trigger = Phase::AccumulationComplete;
+    live.Send(render);
+    live.Send(render, Status::Ignored);
+
+    Presentation capture;
+    capture.Activate(CAPTURE);
+    capture.Send(frame);
+    capture.Send({ .Trigger = Phase::HostFrame, .Frame = 2 }, Status::Ignored);
+    Event sample{ .Trigger = Phase::BeforeRender, .Frame = 1, .View = 1, .Render = 1, .Sample = 11 };
+    capture.Send(sample);
+    LUDUS_REQUIRE(capture.Exposure == 2 && capture.Actual[6].Value == 11 && capture.Actual[7].Value == 17);
+    sample.Trigger = Phase::Submitted;
+    sample.Request = 5;
+    capture.Send(sample);
+    capture.Retire();
+    sample.Trigger = Phase::ResultsReady;
+    capture.Send(sample, Status::Stale);
+
+    live.Send({ .Trigger = Phase::HostFrame, .Frame = 2, .SimulationDelta = 0.01 });
+    live.Send(second, Status::Reused);
+    LUDUS_REQUIRE(live.Actual[3].Value == 1 && live.Exposure == 3);
+    ++second.Sample;
+    live.Send(second, Status::Stale);
+    live.Send({ .Trigger = Phase::Submitted, .Frame = 2, .View = 2, .Render = 2 }, Status::Stale);
+    live.Send({ .Trigger = Phase::BeforeRender, .Frame = 2, .View = 1, .Render = 2 });
+    LUDUS_REQUIRE(live.Exposure == 4 && live.Actual[9].Value == 0.01);
+    live.Send({ .Trigger = Phase::Submitted, .Frame = 2, .View = 1, .Render = 2, .Request = 6 }, Status::Capacity);
+    render.Trigger = Phase::ResultsReady;
+    live.Send(render);
+    LUDUS_REQUIRE(live.Actual[3].Value == 1 && live.Actual[12].Value == 99);
+    live.Send(render, Status::Stale);
+    live.Send({ .Trigger = Phase::Submitted, .Frame = 2, .View = 1, .Render = 2, .Request = 6 });
+    live.Retire();
+}
+
+void CheckFailure(const char* name, Status failure, Callback nativeOrNull = nullptr, Limits limits = {}) noexcept
+{
+    Host host;
+    Batch batch;
+    Fixture fixture;
+    const Program candidate[] = {{Phase::Activated, {}, Trace, {}},
+                                 {Phase::Activated, GAIN, nullptr, fixture.Read(name)}};
+    LUDUS_REQUIRE(batch.TryAdd({0, 0, Kind::Message, 42}) == true);
+    LUDUS_REQUIRE(host.Apply(LIVE, candidate, limits, batch) == failure);
+    LUDUS_REQUIRE(host.GetLiveBytes() == 0 && batch.GetSize() == 1 && batch[0].Value == 42);
+    if (nativeOrNull != nullptr)
+    {
+        const Program native[] = {candidate[0], {Phase::Activated, GAIN, nativeOrNull, {}}};
+        LUDUS_REQUIRE(host.Apply(LIVE, native, limits, batch) == failure);
+        LUDUS_REQUIRE(batch.GetSize() == 1 && batch[0].Value == 42);
+    }
+}
+
+void CheckRollback() noexcept
+{
+    Host host;
+    Fixture meter;
+    Fixture conditional;
+    const Program programs[] = {
+        {Phase::BeforeRender, GAIN, nullptr, meter.Read("meter1")},
+        {Phase::BeforeRender, GAIN, nullptr, conditional.Read("conditional")},
+    };
+    Batch batch;
+    LUDUS_REQUIRE(host.Apply(LIVE, programs, {}, batch) == Status::Committed);
+    const Event frame{ .Owner = LIVE, .Trigger = Phase::HostFrame, .Frame = 1 };
+    LUDUS_REQUIRE(host.Dispatch(frame, batch) == Status::Committed);
+    Event render{ .Owner = LIVE, .Trigger = Phase::BeforeRender, .Frame = 1, .View = 1, .Render = 1 };
+    LUDUS_REQUIRE(host.Dispatch(render, batch) == Status::Denied && batch.IsEmpty() == true);
+    render.Render = 2;
+    LUDUS_REQUIRE(host.Dispatch(render, batch) == Status::Committed);
+    // Neither private scalar from the rejected render advanced.
+    LUDUS_REQUIRE(batch.GetSize() == 2 && batch[0].Value == 2 && batch[1].Value == 0);
+    LUDUS_REQUIRE(host.Retire(LIVE, batch) == Status::Committed);
+}
+
+void CheckOrder() noexcept
+{
+    constexpr Kind INPUTS[] = {Kind::Float32, Kind::UInt32};
+    Host host;
+    Fixture fixture;
+    const Program programs[] = {
+        {Phase::HostFrame, INPUTS, nullptr, fixture.Read("ordered")},
+        {Phase::HostFrame, GAIN, Meter, {}},
+    };
+    Batch batch;
+    LUDUS_REQUIRE(host.Apply(LIVE, programs, {}, batch) == Status::Committed);
+    LUDUS_REQUIRE(host.Dispatch(
+                      {
+                          .Owner = LIVE,
+                          .Trigger = Phase::HostFrame,
+                          .Frame = 1,
+                      },
+                      batch) == Status::Committed);
+    LUDUS_REQUIRE(batch.GetSize() == 3);
+    LUDUS_REQUIRE((batch[0] == Command{0, 1, Kind::Float32, 0.5}));
+    LUDUS_REQUIRE((batch[1] == Command{0, 2, Kind::UInt32, 7}));
+    LUDUS_REQUIRE((batch[2] == Command{1, 1, Kind::Float32, 1}));
+    LUDUS_REQUIRE(host.Retire(LIVE, batch) == Status::Committed);
+}
+
+void CheckReplacement() noexcept
+{
+    Host host;
+    Batch batch;
+    Fixture fixture;
+    const Program first[] = {{Phase::BeforeRender, GAIN, nullptr, fixture.Read("meter1")}};
+    LUDUS_REQUIRE(host.Apply(LIVE, first, {}, batch) == Status::Committed);
+    Event frame{ .Owner = LIVE, .Trigger = Phase::HostFrame, .Frame = 1 };
+    LUDUS_REQUIRE(host.Dispatch(frame, batch) == Status::Committed);
+    Event render{ .Owner = LIVE, .Trigger = Phase::BeforeRender, .Frame = 1, .View = 1, .Render = 1 };
+    LUDUS_REQUIRE(host.Dispatch(render, batch) == Status::Committed && batch[0].Value == 2);
+    const usize bytes = host.GetLiveBytes();
+    const Program failed[] = {{Phase::Activated, {}, nullptr, fixture.Read("fault")}};
+    LUDUS_REQUIRE(host.Apply(RELOAD, failed, {}, batch) == Status::Fault);
+    LUDUS_REQUIRE(host.GetLiveBytes() == bytes && batch[0].Value == 2);
+    render.Render = 2;
+    LUDUS_REQUIRE(host.Dispatch(render, batch) == Status::Committed && batch[0].Value == 3);
+    render.Trigger = Phase::Submitted;
+    render.Request = 1;
+    LUDUS_REQUIRE(host.Dispatch(render, batch) == Status::Committed);
+    // Synchronize only the test driver with the project edit in run.py.
+    LUDUS_REQUIRE(std::putchar('1') == '1' && std::fflush(stdout) == 0);
+    LUDUS_REQUIRE(std::getchar() == '2');
+    const Program replacement[] = {{Phase::BeforeRender, GAIN, nullptr, fixture.Read("meter2")}};
+    const uint64 start = time::NowTicks();
+    LUDUS_REQUIRE(host.Apply(RELOAD, replacement, {}, batch) == Status::Committed);
+    const uint64 applied = time::NowTicks();
+    frame.Owner = RELOAD;
+    LUDUS_REQUIRE(host.Dispatch(frame, batch) == Status::Committed);
+    render.Trigger = Phase::ResultsReady;
+    LUDUS_REQUIRE(host.Dispatch(render, batch) == Status::Stale);
+    render.Owner = RELOAD;
+    render.Trigger = Phase::BeforeRender;
+    LUDUS_REQUIRE(host.Dispatch(render, batch) == Status::Committed && batch[0].Value == 4);
+    const uint64 completed = time::NowTicks();
+    LUDUS_REQUIRE(std::putchar('2') == '2' && std::fflush(stdout) == 0);
+    LUDUS_LOG_INFO(CATEGORY, "Warm apply {} ns, first changed exposure {} ns", applied - start, completed - start);
+    LUDUS_REQUIRE(host.Apply(LIVE, first, {}, batch) == Status::Stale);
+    LUDUS_REQUIRE(host.Retire(RELOAD, batch) == Status::Committed && host.GetLiveBytes() == 0);
+}
+
+void Measure(bool isEnabled) noexcept
+{
+    constexpr usize COUNT = 1000;
+    constexpr usize P95 = 949;
+    StaticArray<uint64, COUNT> durations{};
+    Host host;
+    Batch batch;
+    if (isEnabled == true)
+    {
+        Fixture fixture;
+        const Program program[] = {{Phase::BeforeRender, GAIN, nullptr, fixture.Read("meter1")}};
+        LUDUS_REQUIRE(host.Apply(LIVE, program, {}, batch) == Status::Committed);
+    }
+    const Status expected = isEnabled == true ? Status::Committed : Status::Ignored;
+    for (uint32 i = 1; i <= COUNT; ++i)
+    {
+        const uint64 start = time::NowTicks();
+        LUDUS_REQUIRE(host.Dispatch({ .Owner = LIVE, .Trigger = Phase::HostFrame, .Frame = i }, batch) == expected);
+        LUDUS_REQUIRE(host.Dispatch(
+                          {
+                              .Owner = LIVE,
+                              .Trigger = Phase::BeforeRender,
+                              .Frame = i,
+                              .View = 1,
+                              .Render = i,
+                          },
+                          batch) == expected);
+        LUDUS_REQUIRE(host.Dispatch({ .Owner = LIVE, .Trigger = Phase::Submitted, .Frame = i, .View = 1, .Render = i },
+                                    batch) == expected);
+        durations[i - 1] = time::NowTicks() - start;
+    }
+    Sort(durations.GetData(), durations.GetSize(), [](uint64 left, uint64 right) noexcept { return left < right; });
+    LUDUS_LOG_INFO(CATEGORY,
+                   "Enabled {} p50 {} ns p95 {} ns VM {} bytes",
+                   isEnabled,
+                   durations[COUNT / 2],
+                   durations[P95],
+                   host.GetLiveBytes());
+}
+} // namespace
+
+int main()
+{
+    logging::LogConfig config;
+    config.EnableFile = false;
+    config.EnableDebugger = false;
+    LUDUS_REQUIRE(logging::LogSystem::Initialize(config).Status == logging::LogStatus::Ok);
+    CheckReplacement();
+    ExerciseLoop();
+    CheckOrder();
+    CheckRollback();
+    CheckFailure("duplicate", Status::Denied);
+    CheckFailure("denied", Status::Denied, RejectWrite);
+    CheckFailure("wrong", Status::Denied, RejectLayout);
+    CheckFailure("invalid", Status::InvalidValue, RejectValue);
+    CheckFailure("loop", Status::Instructions);
+    CheckFailure("steps", Status::Instructions, nullptr, { .Instructions = 300 });
+    CheckFailure("heap", Status::Memory);
+    CheckFailure("flood", Status::Capacity, nullptr, { .Messages = TRACE_FIELDS + 1 });
+    Measure(false);
+    Measure(true);
+    logging::LogSystem::Shutdown();
+    return 0;
+}

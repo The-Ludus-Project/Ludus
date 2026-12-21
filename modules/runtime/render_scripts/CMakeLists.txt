@@ -1,0 +1,17 @@
+# Source-tree host. Installed player packaging is tracked in RS6.
+add_library(ludus_render_scripts STATIC src/host.cpp src/luau.cpp)
+add_library(Ludus::RenderScripts ALIAS ludus_render_scripts)
+target_sources(ludus_render_scripts PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include FILES
+    include/ludus/runtime/render_scripts/host.hpp)
+target_include_directories(ludus_render_scripts PRIVATE src "${PROJECT_SOURCE_DIR}/modules/runtime/scripting/src")
+target_link_libraries(ludus_render_scripts PUBLIC Ludus::FoundationContainers PRIVATE
+    Ludus::FoundationMath ludus_runtime_scripting Luau.VM)
+ludus_apply_project_defaults(ludus_render_scripts)
+
+find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+add_executable(ludus_render_script_tests tests/host_tests.cpp)
+target_link_libraries(ludus_render_script_tests PRIVATE Ludus::RenderScripts Ludus::FoundationTime Ludus::FoundationLogging)
+ludus_apply_project_defaults(ludus_render_script_tests)
+add_test(NAME ludus_render_script_tests
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/run.py" "$<TARGET_FILE:ludus_render_script_tests>")
+set_tests_properties(ludus_render_script_tests PROPERTIES TIMEOUT 90 LABELS "unit;scripting;render-graph")
