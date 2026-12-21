@@ -395,8 +395,8 @@ Choose the receiver from the geometry that owns the ray origin.
 | Interior diffraction point on a known mesh edge | `receiver = edgeHit` | Proposed checked incident-face handling below |
 
 Passing `hit.PositionWorld` alone discards the surface information needed
-to avoid self-intersection. The [proposed LUSL warning and quick fix](shading-language.md#visibility-origin-warning-proposed)
-address that mistake. A diffraction point has no unique surface normal.
+to avoid self-intersection. The [LUSL warning](shading-language.md#visibility-origin-warning) reports that mistake,
+and its proposed quick fix will repair it. A diffraction point has no unique surface normal.
 Keep its optical position and the identities of its incident faces together.
 
 #### Construct a checked edge

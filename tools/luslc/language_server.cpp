@@ -215,11 +215,10 @@ struct Position final
     uint64 Character = 0;
 };
 
-/// The position of byte `offset` in `text`.
-[[nodiscard]] Position GetPosition(std::string_view text, usize offset) noexcept
+/// The position of byte `offset` in `text`, continuing from `position`, the position of byte `from`.
+[[nodiscard]] Position AdvancePosition(std::string_view text, Position position, usize from, usize offset) noexcept
 {
-    Position position;
-    usize i = 0;
+    usize i = from;
     while (i < offset && i < text.size())
     {
         const uint8 byte = static_cast<uint8>(text[i]);
@@ -235,6 +234,12 @@ struct Position final
         ++i;
     }
     return position;
+}
+
+/// The position of byte `offset` in `text`.
+[[nodiscard]] Position GetPosition(std::string_view text, usize offset) noexcept
+{
+    return AdvancePosition(text, Position{}, 0, offset);
 }
 
 /// The byte offset of `position` in `text`, clamped to the line's end.
@@ -823,7 +828,8 @@ private:
     void writeRange(parsing::JsonWriter& inoutWriter, std::string_view text, usize first, usize last) noexcept
     {
         const Position start = GetPosition(text, first);
-        const Position end = GetPosition(text, last);
+        // A range is short: continue from its start rather than rescanning the document.
+        const Position end = last >= first ? AdvancePosition(text, start, first, last) : GetPosition(text, last);
         inoutWriter.Raw("{\"start\":{\"line\":");
         inoutWriter.Integer(start.Line);
         inoutWriter.Raw(",\"character\":");
@@ -853,6 +859,20 @@ private:
         return diagnostic.Location.FileIndex == 0 ? diagnostic.Location.ByteOffset : 0;
     }
 
+    /// The end of the range shown for `diagnostic` starting at `first`: its authored span when it has
+    /// one in the analyzed document, otherwise the word there.
+    [[nodiscard]] static usize
+    getDiagnosticEnd(std::string_view text, const language::Diagnostic& diagnostic, usize first) noexcept
+    {
+        const usize spanBytes = diagnostic.SpanBytes;
+        if (diagnostic.Location.FileIndex == 0 && spanBytes != 0 && first <= text.size() &&
+            spanBytes <= text.size() - first)
+        {
+            return first + spanBytes;
+        }
+        return getWordEnd(text, first);
+    }
+
     /// Write `diagnostic` as publishDiagnostics reports it.
     void writeDiagnostic(parsing::JsonWriter& inoutWriter, const language::Diagnostic& diagnostic) noexcept
     {
@@ -875,7 +895,7 @@ private:
         code.Append("LUSL");
         code.AppendUnsigned(static_cast<uint64>(diagnostic.Code), DIAGNOSTIC_CODE_DIGITS);
         inoutWriter.Raw("{\"range\":");
-        writeRange(inoutWriter, text, first, getWordEnd(text, first));
+        writeRange(inoutWriter, text, first, getDiagnosticEnd(text, diagnostic, first));
         inoutWriter.Raw(",\"severity\":");
         inoutWriter.Integer(diagnostic.Level == language::Severity::Error ? SEVERITY_ERROR : SEVERITY_WARNING);
         inoutWriter.Raw(",\"code\":");

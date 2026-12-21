@@ -832,7 +832,10 @@ Signed `+`, `-` and `*` wrap on every target, as unsigned arithmetic does:
     compiler's;
   - a language-server mode of the same library in L4.
 
-### Visibility origin warning (proposed)
+### Visibility origin warning
+
+Status: the warning is implemented (#3938). The quick fix and signature help
+under [Edits and feedback](#edits-and-feedback) are still proposed (#3939, #3940).
 
 After `LoadVisibilitySurface` returns `SceneQuery::Surface`, these calls
 select different overloads. In the single-slit experiment the first ray
@@ -846,8 +849,8 @@ TestVisibility(scene = scene, queries = inout inoutQueries,
                receiver = hit, light = incidentLightSample);
 ```
 
-Propose `LUSL0561` (`surface-visibility-origin`), a semantic **warning**.
-Underline `hit.PositionWorld` and explain “Starting visibility at the raw
+`LUSL0561` (`surface-visibility-origin`) is a semantic **warning**.
+It underlines `hit.PositionWorld` and explains “Starting visibility at the raw
 surface position can hit the same triangle. Pass the surface hit as
 `receiver` to offset the ray, or keep an explicit origin if intended.”
 The checker can prove the argument's origin. It cannot predict a runtime
@@ -888,6 +891,39 @@ volume sample, edge point or unrelated `PositionWorld` stays silent.
 Leave `SampleLight`, `TestVisibilityExcludingTriangles`, user overloads
 and the typed receiver calls alone. Never infer the rule from vector
 type, variable name or textual matching.
+
+#### How the checker applies it
+
+- **SDK identity.** The preprocessor records, per snapshot file, whether its
+  text is byte for byte the renderer's generated `scene_shader.luslh`
+  (`PreprocessResult::SdkHeaders`). It compares the SHA-256 of a file of the
+  exact size with a digest CMake takes from the checked-in header when it
+  configures `Ludus::ShaderLanguage`, so the front end links neither Renderer
+  nor Content. Source, staged and installed copies match; an edited project
+  copy, a lookalike or a header of another engine version does not, and the
+  warning stays silent. Regenerating the header reconfigures the build.
+- **Declarations.** Only functions, structs and fields declared in that file
+  count: the four `TestVisibility` origin overloads, `SurfaceHit` and its
+  `PositionWorld`. Aliases resolve to their canonical type.
+- **Seeds.** `TraceClosest`, `TraceClosestExcludingTriangles`,
+  `LoadVisibilitySurface`, `LoadPrimaryHitSurface` and `TryGetSurfaceHit`
+  produce a hit through their `out` argument and `GetSurfaceHit` through its
+  value. A closest-hit callback's hit counts when the function has the exact
+  callback contract (`in SceneContext`, `in SurfaceHit`,
+  `inout RayQueryContext`, `inout` payload struct, `void`) and the module never
+  calls it; a called function is a helper whose hit may be edited.
+- **Flow.** A forward must-analysis per function body tracks up to 256 hit
+  locals and parameters. Joins intersect, a conditional operand (`?:`, the
+  right side of `&&`/`||`) only invalidates, and a loop or `switch`
+  invalidates, at its entry, every hit it writes anywhere, so no fixed point is
+  needed. Arguments are evaluated before the call is checked, so an argument
+  that writes the hit silences it.
+- **Bounds.** The pass runs last, only when the flow rules found no error, and
+  visits each statement once per specialization. Reports coalesce per authored
+  token. At most 64 warnings are retained, and 64 diagnostic slots stay free
+  for later stages, so errors after the warning still show; further findings
+  are counted as dropped. `Diagnostic::SpanBytes` carries the underlined
+  `hit.PositionWorld`, which the language server converts to its range.
 
 #### Edits and feedback
 
@@ -933,8 +969,8 @@ errors remain visible.
 
 ### Style rules
 
-The checker separates style rules from language errors. The proposed
-visibility advisory is independent of both categories.
+The checker separates style rules from language errors. The
+[visibility advisory](#visibility-origin-warning) is independent of both categories.
 
 - **Style rules:**
   - **Naming**, from the engine's Slang naming rules:

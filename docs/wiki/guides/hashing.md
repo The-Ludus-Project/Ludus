@@ -25,6 +25,7 @@ target_link_libraries(my_game PRIVATE Ludus::FoundationHash)
 | Reproducible noncryptographic fingerprint | `StableFingerprint128` | XXH3-128, seed zero/default secret; caller defines canonical input bytes |
 | Hash-table lookup for hostile input | `KeyedTableHash64` | SipHash-2-4 with a caller-supplied secret key |
 | Runtime name identity | `NameId` from a scoped table | Table token plus entry index, not a hash |
+| Exact content identity | `ComputeSha256`, `Sha256Hasher` (`ludus/foundation/hash/sha256.hpp`) | FIPS 180-4 SHA-256; Content's `Hasher` and the LUSL SDK header check use it |
 | Content integrity or authentication | The owning subsystem's digest/security protocol | Do not replace Content's SHA-256 or an authentication scheme with these fingerprints |
 
 Hashing does not normalize Unicode, lowercase names or apply filesystem rules.
