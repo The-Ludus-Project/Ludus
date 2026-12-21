@@ -1,5 +1,6 @@
 """RG3 mapped diagnostics, draft equivalence, migration and runtime generation regressions."""
 import contextlib
+import importlib.util
 import io
 import json
 from pathlib import Path
@@ -154,6 +155,23 @@ class ShaderDiagnosticTests(unittest.TestCase):
         for output in (truncated, edited):
             diagnostics = build.map_shader_diagnostics(output, {'id': 'P'}, 'metal', ['a.slang'], {'a.slang': source})
             self.assertEqual({'source': 'a.slang', 'line': 1}, diagnostics[0]['location'])
+
+    def test_float64_on_metal_maps_to_the_authored_line(self):
+        driver = importlib.util.spec_from_file_location(
+            'ludus_shader_driver', Path(__file__).resolve().parents[2] / 'cmake/shaders/compile_shader.py')
+        module = importlib.util.module_from_spec(driver)
+        driver.loader.exec_module(module)
+        crash = ("main_shaders/generate.lusl(14): note 99999: an internal error threw an exception while working on "
+                 "code near this location\n    double2 value = double2(0.0l);\n                    ^\n"
+                 "(0): error 99999: Slang compilation aborted due to an exception of N5Slang13InternalErrorE: "
+                 "unexpected: 'double' type emitted\n")
+        output = 'Ludus shader build: ' + module.explain_unsupported_float64(crash, 'metal')
+        diagnostics = build.map_shader_diagnostics(output, {'id': 'Generate'}, 'metal', ['main_shaders/generate.lusl'],
+                                                   {'main_shaders/generate.lusl': b'x\n' * 13 + b'float64x2 value = 0;\n'})
+        self.assertEqual(1, len(diagnostics))
+        self.assertEqual('error', diagnostics[0]['severity'])
+        self.assertEqual({'source': 'main_shaders/generate.lusl', 'line': 14}, diagnostics[0]['location'])
+        self.assertTrue(diagnostics[0]['message'].startswith('float64 is not available on Metal'))
 
     def test_bounded_diagnostics(self):
         output = ''.join(f'a.slang({i}): error 1: x\n' for i in range(100))

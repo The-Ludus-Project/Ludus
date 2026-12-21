@@ -209,6 +209,66 @@ def relative_line_directives(code, roots):
     return code
 
 
+# Metal Shading Language and WGSL have no 64-bit floating-point type. The pinned Slang (2026.1.2)
+# does not diagnose a `double` (LUSL `float64`) that reaches its Metal or WGSL emitter: it aborts
+# with an internal error naming only the type, after a note "near" the code it was emitting. Turn
+# that crash into a Ludus error at the note's location that names the target and the repair. The
+# SPIR-V -> SPIRV-Cross Metal path translates `double` without complaint, so check its output too.
+SLANG_DOUBLE_EMITTED = "unexpected: 'double' type emitted"
+SLANG_INTERNAL_NOTE = re.compile(
+    r'^(?P<location>[^\s()][^()\n]*\(\d+(?:,\s*\d+)?\)): note \d+: '
+    r'an internal error threw an exception while working on code near this location$', re.M)
+SLANG_INTERNAL_ABORT = re.compile(
+    r'^\(0\): error \d+: Slang compilation aborted due to an exception[^\n]*\n?'
+    r'(?:For assistance, file an issue[^\n]*\n?)?', re.M)
+FLOAT64_UNAVAILABLE = {
+    'metal': 'float64 is not available on Metal: Metal Shading Language has no 64-bit floating-point type.',
+    'wgsl': 'float64 is not available on WebGPU: WGSL has no 64-bit floating-point type.',
+    None: 'float64 is not available on Metal or WebGPU: neither shading language has a 64-bit floating-point type.',
+}
+FLOAT64_REPAIR = (' Use float32 for the value at or near this line and for the constants it reads (TAU, not TAU_F64);'
+                  ' widening float32 inputs to float64 adds no precision. Keep float64 arithmetic in the CPU oracle.')
+METAL_DOUBLE_TYPE = re.compile(r'\bdouble(?:[234](?:x[234])?)?\b')
+LINE_MARKER = re.compile(r'^[ \t]*#line\s+(\d+)\s+"([^"]+)"')
+
+
+def float64_unavailable_message(target=None):
+    """The diagnostic text for a float64 value compiled for `target` ('metal', 'wgsl' or None for either)."""
+    return FLOAT64_UNAVAILABLE.get(target, FLOAT64_UNAVAILABLE[None]) + FLOAT64_REPAIR
+
+
+def explain_unsupported_float64(output, target=None):
+    """Replace Slang's internal error for a `double` emitted to Metal or WGSL with a located Ludus error.
+
+    The note's `file(line)` becomes `file(line): error: ...`, so the render-graph build maps it to the
+    authored source; Slang's echoed source line and caret stay beneath it. Without a note the error is
+    appended unlocated. Any other output is returned unchanged.
+    """
+    if SLANG_DOUBLE_EMITTED not in output:
+        return output
+    message = float64_unavailable_message(target)
+    output = SLANG_INTERNAL_ABORT.sub('', output)
+    note = SLANG_INTERNAL_NOTE.search(output)
+    if note is None:
+        return output.rstrip('\n') + ('\n' if output.strip() else '') + 'error: ' + message
+    return output[:note.start()] + f"{note['location']}: error: {message}" + output[note.end():]
+
+
+def reject_metal_float64(code):
+    """Fail when translated Metal source declares a `double` type, naming its `#line` location if any."""
+    location = None
+    for text in code.split('\n'):
+        marker = LINE_MARKER.match(text)
+        if marker is not None:
+            location = [marker[2], int(marker[1])]
+            continue
+        if METAL_DOUBLE_TYPE.search(text.split('//', 1)[0]) is not None:
+            prefix = f'{location[0]}({location[1]}): ' if location is not None else ''
+            raise RuntimeError(f'{prefix}error: ' + float64_unavailable_message('metal'))
+        if location is not None:
+            location[1] += 1
+
+
 # WGSL constant expressions hold only finite values, so Dawn rejects a constant bitcast to NaN or
 # infinity when it creates the shader module ("value nan cannot be represented as 'f32'"). Desktop
 # targets accept the same source, so check the emitted text before a browser first loads it.
@@ -746,5 +806,5 @@ if __name__ == '__main__':
     try:
         main()
     except (OSError, RuntimeError, ValueError, KeyError) as error:
-        print('Ludus shader build: ' + str(error), file=sys.stderr)
+        print('Ludus shader build: ' + explain_unsupported_float64(str(error)), file=sys.stderr)
         sys.exit(1)

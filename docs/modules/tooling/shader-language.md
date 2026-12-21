@@ -1211,6 +1211,18 @@ run across the current profiles.
 [Vulkan 16-bit storage](https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDevice16BitStorageFeatures.html) ·
 [DXC 16-bit scalar types](https://github.com/microsoft/DirectXShaderCompiler/wiki/16-Bit-Scalar-Types)
 
+`float64` (`double`) has no Metal or WGSL spelling: neither language has a
+64-bit floating-point type. The pinned Slang aborts with an internal error when
+a `float64` value reaches either emitter, so the shader build replaces that
+crash with `float64 is not available on Metal` (or `on WebGPU`) at the line Slang
+was compiling, and the render-graph Error List shows it there. Ray programs
+that reach Metal through SPIR-V and SPIRV-Cross report the same error. Use
+`float32` and the `float32` constants (`TAU`, not `TAU_F64`) in shaders that
+run on these devices. Converting `float32` inputs to `float64` adds no
+precision. Keep `float64` arithmetic in CPU oracles.
+[Metal Shading Language Specification, section 2.1 "Scalar Data Types"](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf) ·
+[WGSL plain types](https://www.w3.org/TR/WGSL/#plain-types-section)
+
 For a target-specific variant, check arithmetic width and buffer layout
 separately in the emitted shader. Verify the required features are enabled and
 check the output on the target device from an installed-SDK build.
