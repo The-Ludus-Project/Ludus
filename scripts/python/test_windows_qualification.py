@@ -37,6 +37,23 @@ class WindowsQualificationTests(unittest.TestCase):
             with self.subTest(name), self.assertRaisesRegex(RuntimeError, "shard|inventory"):
                 qualification.find_shards("suite", broken)
 
+    def test_sanitized_lane_leaves_the_dxil_frame_suites_to_the_ninja_lane(self):
+        expected, sharded = qualification.select_tests(is_sanitized=False)
+        self.assertEqual(sharded, qualification.SHARDED_TARGET_TESTS)
+        for test in qualification.ASAN_SKIPPED_TESTS:
+            self.assertIn(test, expected)
+        self.assertNotIn("ludus_asan_control", expected)
+
+        expected, sharded = qualification.select_tests(is_sanitized=True)
+        self.assertEqual(sharded, ())
+        for test in qualification.ASAN_SKIPPED_TESTS + qualification.ALLOCATION_TARGET_TESTS:
+            self.assertNotIn(test, expected)
+        for test in qualification.SANITIZER_TARGET_TESTS + ("ludus_asan_control",
+                                                           "ludus_render_graph_dxil_system_warp_tests",
+                                                           "ludus_shader_reload_gpu"):
+            self.assertIn(test, expected)
+        self.assertEqual(len(expected), len(set(expected)))
+
     def test_required_ctest_cases_must_run_and_pass(self):
         with tempfile.TemporaryDirectory() as directory:
             report = Path(directory) / "ctest.xml"

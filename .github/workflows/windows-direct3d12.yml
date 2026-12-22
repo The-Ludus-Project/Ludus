@@ -44,8 +44,9 @@ jobs:
   msvc:
     name: MSVC host and D3D12 / ${{ matrix.generator }}${{ matrix.flavor && format(' ({0})', matrix.flavor) || '' }}
     runs-on: windows-2022
-    # Sanitized WARP and Editor runs can take more than an hour on hosted runners.
-    timeout-minutes: ${{ (matrix.generator == 'MSVC ASan' || matrix.generator == 'Editor ASan') && 90 || 60 }}
+    # Sanitized WARP and Editor runs can take more than an hour on hosted runners. The runtime ASan lane needed 79-86 min
+    # of 90 and then timed out at 90 on slower runners (batch 50939666369), so it has 120 min.
+    timeout-minutes: ${{ matrix.generator == 'MSVC ASan' && 120 || matrix.generator == 'Editor ASan' && 90 || 60 }}
     strategy:
       fail-fast: false
       matrix:
