@@ -1280,6 +1280,7 @@ compiler::Status CompileVisibilityOrigin(compiler::Compiler& inoutSlang,
     Files files;
     files.Add("shaders/math.slang", ReadMathShader("math.slang"));
     files.Add("shaders/complex.slang", ReadMathShader("complex.slang"));
+    files.Add("shaders/double_float.slang", ReadMathShader("double_float.slang"));
     files.Add("shaders/math.luslh", ReadMathShader("math.luslh"));
     files.Add("shaders/scene_shader.luslh", sceneHeader);
     files.Add("shaders/scene_stub.slang", R"(enum SceneQuery : uint { Miss = 0, Surface = 1, Failure = 2 };

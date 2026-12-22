@@ -547,6 +547,7 @@ TEST_CASE("The warning keeps every style setting's outcome, through macros and l
         // Lowering resolves the files the math declarations name.
         snapshot.AddFile("math.slang", ReadFile(LUDUS_MATH_SHADER_DIRECTORY, "math.slang"));
         snapshot.AddFile("complex.slang", ReadFile(LUDUS_MATH_SHADER_DIRECTORY, "complex.slang"));
+        snapshot.AddFile("double_float.slang", ReadFile(LUDUS_MATH_SHADER_DIRECTORY, "double_float.slang"));
         REQUIRE(snapshot.Run() == Status::Ready);
         const Status outcome = LowerToSlang(snapshot.GetRequest(), LoweringOptions{}, outResult);
         std::string diagnostics;

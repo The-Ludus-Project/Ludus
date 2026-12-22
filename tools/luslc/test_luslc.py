@@ -42,7 +42,7 @@ def stage_sdk_scene_headers(root):
     repository = pathlib.Path(REPOSITORY)
     math = repository / "modules/foundation/math/shaders"
     for source in (repository / "modules/graphics/renderer/shaders/scene_shader.luslh",
-                   math / "math.luslh", math / "math.slang", math / "complex.slang"):
+                   math / "math.luslh", math / "math.slang", math / "complex.slang", math / "double_float.slang"):
         (root / source.name).write_bytes(source.read_bytes())
 
 
