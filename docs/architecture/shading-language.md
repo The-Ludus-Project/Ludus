@@ -485,6 +485,19 @@ Every binding operator contains `=`. Only the two that write back end in `>`.
 | `out` | `name => destination` | An assignable destination whose old value is unused |
 | `inout` | `name <=> state` | An initialized, assignable value to read and write back |
 
+**Parameter names.** In LUSL, drop direction prefixes from parameter names.
+Keep the direction keyword in the declaration and use the same lowerCamelCase
+style for all parameters. Write `out float32 areaWorld`,
+`inout RayQueryContext queries` and `out bool isVisible`. Boolean names still
+read as questions. The binding operator shows direction at the call site.
+Inside the function, the Editor uses
+[semantic highlighting](code-editor.md#lusl-parameter-highlighting)
+to distinguish inputs, outputs and state updates.
+
+This change is specific to LUSL. Keep the existing `out` and `inout` prefix
+conventions in C, C++ and Slang. Declarations in `extern slang` continue
+to mirror the external interface, including its parameter names.
+
 Consider a sensor footprint calculation. Today the reader must look up which
 pixel corner `extent` represents. The failure path repeats `inout` next to
 the caller's variable name.
@@ -502,15 +515,15 @@ if (TryComputeSensorFootprint(launch, float32x2(0), extent,
 ```c
 // Proposed LUSL
 if (TryComputeSensorFootprint(
-        launch        = launch,
-        lowerPixel    = float32x2(0),
-        upperPixel    = extent,
-        outLowerWorld => sensorMinWorld,
-        outUpperWorld => sensorMaxWorld,
-        outAreaWorld  => sensorAreaWorld) == false)
+        launch     = launch,
+        lowerPixel = float32x2(0),
+        upperPixel = extent,
+        lowerWorld => sensorMinWorld,
+        upperWorld => sensorMaxWorld,
+        areaWorld  => sensorAreaWorld) == false)
 {
     FailSceneQuery(
-        queries <=> inoutQueries,
+        queries <=> queries,
         reason   = SCENE_FAILURE_INVALID_ARGUMENT);
     return float32x3(0);
 }
@@ -524,30 +537,30 @@ in source, even when the names match. The left side identifies the parameter
 and the right side identifies the caller's variable. Either can be renamed
 independently. The language has no shorthand for an omitted side.
 
-For example, type `inoutQ` at the start of an argument to `RejectKnifeSample`.
-The Editor offers `inoutQueries <=> inoutQueries`. Accepting it replaces the
+For example, type `quer` at the start of an argument to `RejectKnifeSample`.
+The Editor offers `queries <=> queries`. Accepting it replaces the
 typed prefix with the full binding in one undoable edit.
 
 ```c
 return RejectKnifeSample(
-    inoutQueries <=> inoutQueries,
-    reason        = SCENE_FAILURE_INVALID_ARGUMENT);
+    queries <=> queries,
+    reason   = SCENE_FAILURE_INVALID_ARGUMENT);
 ```
 
 The LUSL language service matches an unbound parameter to a visible variable
 with the same spelling and a compatible type. The declared direction selects
 the operator, so the same feature offers `launch = launch` for an input and
-`outRay => outRay` for an output. Apply the usual access, initialization and
+`ray => ray` for an output. Apply the usual access, initialization and
 alias checks. If the signature is ambiguous or the variable is unsuitable,
 leave ordinary completion available without guessing a binding. Dismissing
 the suggestion leaves the typed text intact.
 
 **Binding and checking.** Recognize the operators only after an argument
 label. Resolve overloads by names and types as today, then check direction.
-For example, `TraceRadiance(scene, ray, outRadiance => radiance)` still has
+For example, `TraceRadiance(scene, ray, radiance => radiance)` still has
 positional inputs. Its repair is
-`TraceRadiance(scene = scene, ray = ray, outRadiance => radiance)`.
-The target syntax also rejects `outRadiance = out radiance` and a mismatched
+`TraceRadiance(scene = scene, ray = ray, radiance => radiance)`.
+The target syntax also rejects `radiance = out radiance` and a mismatched
 operator. Preserve defaults, exactly-once evaluation in written order,
 definite assignment and the checks on overlapping destinations.
 
@@ -564,15 +577,20 @@ returns the original value needs names for all three arguments. The
 two-argument form can stay positional. The atomic destination retains its
 special storage rules.
 
-**Rollout.** Keep existing projects buildable while adding support. A repair
-must use the resolved signature and preserve expression order and comments.
-If resolution is ambiguous, explain which binding needs clarification and
-leave the source intact.
+**Rollout.** Keep existing projects buildable while adding support. A parameter
+rename changes the interface. Preview the declaration, its bound uses and
+named labels together. For example, migrating `outAreaWorld = out sensorAreaWorld`
+to `areaWorld => sensorAreaWorld` leaves the caller's variable intact.
+Preserve expression order and comments. If a new name would collide, a
+reference is ambiguous or callers cannot be updated safely, explain the
+conflict and leave the affected rename unapplied. Never strip text from
+unrelated identifiers such as `outgoingWorld`.
 
 1. [Compiler and built-in signatures (#3999)](https://github.com/The-Ludus-Project/Ludus/issues/3999)
    implement and test both the migration path and the target rules.
 2. [Formatter, Editor and migration tools (#4000)](https://github.com/The-Ludus-Project/Ludus/issues/4000)
-   offer same-name completion and a previewable, undoable repair for the whole call.
+   provide parameter highlighting, same-name completion and a previewable,
+   undoable migration.
 3. [Migration and enforcement (#4001)](https://github.com/The-Ludus-Project/Ludus/issues/4001)
    update generators, shipped shaders and author guidance together. Verify
    fresh and previously copied graphs with the installed SDK before switching.
@@ -1131,10 +1149,12 @@ The checker separates style rules from language errors. The
 [visibility advisory](#visibility-origin-warning) is independent of both categories.
 
 - **Style rules:**
-  - **Naming**, from the engine's Slang naming rules:
+  - **Current naming**, from the engine's Slang naming rules:
     - PascalCase types, functions and struct members;
     - lowerCamelCase parameters and locals;
-    - `outName` out parameters;
+    - `outName` and `inoutName` for writable parameters until the
+      [directional argument bindings proposal](#directional-argument-bindings)
+      removes those prefixes in LUSL;
     - UPPER_CASE constants;
     - boolean names that read as questions (`isVisible`, `hasHit`).
   - **[Bare `bool` operands](#conversions-and-literals).**

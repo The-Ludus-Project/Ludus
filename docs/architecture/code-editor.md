@@ -299,6 +299,36 @@ the opening line before collapsing it.
 the server provides them. Syntax tokens stay the base layer, so the colors don't
 flicker while a server is starting or has stopped.
 
+#### LUSL parameter highlighting
+
+Proposed with [directional argument bindings](shading-language.md#directional-argument-bindings)
+in [#4000](https://github.com/The-Ludus-Project/Ludus/issues/4000).
+Show the direction of a parameter at its declaration and throughout the
+function body, even when the signature has scrolled out of view.
+
+```c
+void AccumulatePower(in float32 contribution, inout float32 total, out float32 previous)
+{
+    previous = total;
+    total += contribution;
+}
+```
+
+The LUSL language service resolves each identifier to its declaration.
+Both uses of `total` carry the `inout` role, including the read on the first
+line. `previous` carries the `out` role and `contribution` the input role.
+The role describes the parameter's direction throughout the call. A local,
+field or argument label with the same spelling must not inherit that role.
+In `queries <=> queries`, the left name belongs to the callee. Resolve the
+right name in the caller's scope.
+
+Map the three roles to distinct [theme](#theme) styles in the native and web
+Editor. Show the direction keyword on hover so readers can check it without
+relying on color. Apply tokens only to the matching document revision and
+shader context. Fall back to syntax highlighting when semantic information
+is stale or unavailable. Neither the theme nor the language service changes
+the saved text.
+
 ### Language services
 
 **Generic client.** Turn `SlangLanguageService` into a `LanguageClient` that

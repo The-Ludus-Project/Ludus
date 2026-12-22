@@ -721,6 +721,12 @@ blocks are exempt, because they mirror Slang names.
 | `static const` constants | UPPER_CASE |
 | `bool` fields, parameters and locals | A question: `IsVisible`, `isVisible`, `outIsVisible`, also with Has, Should or Can |
 
+The table describes the current compiler. The
+[LUSL proposal](../../architecture/shading-language.md#directional-argument-bindings)
+would remove direction prefixes from parameter names and add
+[Editor highlighting](../../architecture/code-editor.md#lusl-parameter-highlighting)
+for their uses. Keep the current prefixes until the migration ships.
+
 Naming diagnostics suggest a conforming name; renaming is left to the author
 because it changes every use. A `bool` value used directly as a condition or as
 an `&&`/`||` operand is reported too: write `isVisible == true`.
