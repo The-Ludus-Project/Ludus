@@ -3273,16 +3273,18 @@ TEST_CASE("Reference capture window keeps its settings in a column beside the im
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     QTabWidget* workflowsOrNull = window.findChild<QTabWidget*>(QStringLiteral("referenceWorkflows"));
     REQUIRE(workflowsOrNull != nullptr);
-    REQUIRE(workflowsOrNull->count() == 5);
+    constexpr int32 RECONSTRUCTION_TAB = 4;
+    constexpr int32 RT1_RAY_PATH_TAB = 5;
+    REQUIRE(workflowsOrNull->count() == RT1_RAY_PATH_TAB + 1);
     CHECK(workflowsOrNull->tabText(3) == QStringLiteral("Wave power"));
     CHECK(workflowsOrNull->tabText(0) == QStringLiteral("Capture images"));
     CHECK(workflowsOrNull->tabText(1) == QStringLiteral("Surface light comparison"));
     CHECK(workflowsOrNull->tabText(2) == QStringLiteral("World power"));
-    CHECK(workflowsOrNull->tabText(4) == QStringLiteral("Reconstruction comparison"));
+    CHECK(workflowsOrNull->tabText(RECONSTRUCTION_TAB) == QStringLiteral("Reconstruction comparison"));
+    CHECK(workflowsOrNull->tabText(RT1_RAY_PATH_TAB) == QStringLiteral("RT1 ray path"));
     // The reconstruction page is wider than the floating window, so it scrolls instead of setting the window's
     // minimum width (checked above).
-    QScrollArea* reconstructionScrollOrNull =
-        qobject_cast<QScrollArea*>(workflowsOrNull->widget(workflowsOrNull->count() - 1));
+    QScrollArea* reconstructionScrollOrNull = qobject_cast<QScrollArea*>(workflowsOrNull->widget(RECONSTRUCTION_TAB));
     REQUIRE(reconstructionScrollOrNull != nullptr);
     CHECK(reconstructionScrollOrNull->widget()->objectName() == QStringLiteral("reconstructionComparisonView"));
     QWidget* capturePageOrNull = workflowsOrNull->currentWidget();
