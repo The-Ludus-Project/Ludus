@@ -1045,13 +1045,18 @@ TEST_CASE("Scene wave graph lights, blocks and diffracts a directional light fro
     }
 }
 
-TEST_CASE("Scene wave graph diffracts a directional light's plane wave past a half screen",
+// Each operator prepares its own graph, so each is its own case with its own CTest deadline.
+TEST_CASE("Scene wave graph with UTD edge diffraction diffracts a directional light's plane wave past a half screen",
           "[renderer][gpu][wave-tracing][wave-distant][graph]")
 {
-    const WaveConnection connection =
-        GENERATE(WaveConnection::UtdEdgeDiffraction, WaveConnection::FraunhoferEdgeDiffraction);
-    CAPTURE(static_cast<uint32>(connection));
-    CheckEdgeConnectionGraph(connection, WaveSceneLight::Directional);
+    CheckEdgeConnectionGraph(WaveConnection::UtdEdgeDiffraction, WaveSceneLight::Directional);
+}
+
+TEST_CASE("Scene wave graph with Fraunhofer edge diffraction diffracts a directional light's plane wave past a half "
+          "screen",
+          "[renderer][gpu][wave-tracing][wave-distant][graph]")
+{
+    CheckEdgeConnectionGraph(WaveConnection::FraunhoferEdgeDiffraction, WaveSceneLight::Directional);
 }
 
 namespace
