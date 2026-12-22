@@ -526,9 +526,7 @@ void RenderGraphPipelineEditor::addShadersHelp()
 {
     // One line people read, with the rules for program IDs and signatures a click away rather than a paragraph.
     QWidget* panel = mShaders->parentWidget();
-    QLabel* summary =
-        new QLabel(QStringLiteral("Each row runs one program at a stage. New programs get a LUSL or Slang source."),
-                   panel);
+    QLabel* summary = new QLabel(QStringLiteral("Select a row to see which function runs for that stage."), panel);
     summary->setObjectName(QStringLiteral("renderGraphShadersHelp"));
     summary->setWordWrap(true);
     QToolButton* more = new QToolButton(panel);
@@ -802,37 +800,7 @@ RenderGraphPipelineEditor::createTable(const QString& name, const QStringList& f
     }
     if (name == QStringLiteral("shaders"))
     {
-        QLineEdit* programName = new QLineEdit(panel);
-        programName->setObjectName(QStringLiteral("renderGraphProgramName"));
-        programName->setReadOnly(true);
-        programName->setPlaceholderText(QStringLiteral("Select a shader to inspect and copy its full program ID"));
-        layout->addWidget(programName);
-        const auto showProgram = [table, programName]() {
-            const QTableWidgetItem* itemOrNull = table->item(table->currentRow(), 2);
-            programName->setText(itemOrNull != nullptr ? itemOrNull->text() : QString());
-            programName->setCursorPosition(0);
-        };
-        connect(table, &QTableWidget::currentCellChanged, programName, showProgram);
-        connect(table, &QTableWidget::itemChanged, programName, showProgram);
-        // The source file is named and placed independently of the program ID. The field and its
-        // button stack so a narrow Properties dock keeps both inside its edge.
-        mProgramSourceOrNull = new QLineEdit(panel);
-        mProgramSourceOrNull->setObjectName(QStringLiteral("renderGraphProgramSource"));
-        mProgramSourceOrNull->setAccessibleName(QStringLiteral("Program source file"));
-        mProgramSourceOrNull->setReadOnly(true);
-        mProgramSourceOrNull->setPlaceholderText(QStringLiteral("Source file of the selected program"));
-        mMoveSourceOrNull = new QPushButton(QStringLiteral("Rename or Move File…"), panel);
-        mMoveSourceOrNull->setObjectName(QStringLiteral("renderGraphMoveShaderSource"));
-        connect(mMoveSourceOrNull, &QPushButton::clicked, this, [this]() {
-            if (mProgramSourceOrNull->text().isEmpty() == false)
-            {
-                Q_EMIT ShaderSourceMoveRequested(mProgramSourceOrNull->text());
-            }
-        });
-        layout->addWidget(mProgramSourceOrNull);
-        layout->addWidget(mMoveSourceOrNull, 0, Qt::AlignLeft);
-        connect(table, &QTableWidget::currentCellChanged, this, &RenderGraphPipelineEditor::showProgramSource);
-        connect(table, &QTableWidget::itemChanged, this, &RenderGraphPipelineEditor::showProgramSource);
+        addShaderDetails(*table);
     }
     if (name == QStringLiteral("outputs"))
     {
@@ -1738,16 +1706,6 @@ void RenderGraphPipelineEditor::SetShaderAssignments(const QJsonArray& shaders)
     {
         mShaders->item(row, 2)->setText(shaders.at(row).toObject().value(QStringLiteral("program")).toString());
     }
-    QLineEdit* programNameOrNull =
-        mShaders->parentWidget()->findChild<QLineEdit*>(QStringLiteral("renderGraphProgramName"));
-    if (programNameOrNull != nullptr)
-    {
-        const int32 currentRow = mShaders->currentRow();
-        programNameOrNull->setText(currentRow >= 0 && currentRow < shaders.size()
-                                       ? shaders.at(currentRow).toObject().value(QStringLiteral("program")).toString()
-                                       : QString());
-        programNameOrNull->setCursorPosition(0);
-    }
     if (mPartsOrNull != nullptr)
     {
         ShowParts();
@@ -1835,10 +1793,55 @@ void RenderGraphPipelineEditor::publishEdit()
     Q_EMIT Edited(candidate, language->currentData().value<RenderGraphShaderLanguage>(), folder);
 }
 
-void RenderGraphPipelineEditor::SetShaderSources(const QMap<QString, QString>& programSources,
-                                                 const QStringList& folders)
+void RenderGraphPipelineEditor::addShaderDetails(QTableWidget& inoutTable)
 {
-    mProgramSources = programSources;
+    QWidget* panel = inoutTable.parentWidget();
+    QFormLayout* details = new QFormLayout();
+    details->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    details->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    const auto addField = [details, panel](const QString& label, const QString& name) {
+        QLineEdit* field = new QLineEdit(panel);
+        field->setObjectName(name);
+        field->setAccessibleName(label);
+        field->setReadOnly(true);
+        details->addRow(label, field);
+        return field;
+    };
+    mProgramNameOrNull = addField(QStringLiteral("Program ID"), QStringLiteral("renderGraphProgramName"));
+    mEntryPointOrNull = addField(QStringLiteral("Entry point"), QStringLiteral("renderGraphEntryPoint"));
+    mProgramSourceOrNull = addField(QStringLiteral("Source file"), QStringLiteral("renderGraphProgramSource"));
+    mOpenEntryPointOrNull = new QPushButton(QStringLiteral("Open Entry Point"), panel);
+    mOpenEntryPointOrNull->setObjectName(QStringLiteral("renderGraphOpenEntryPoint"));
+    connect(mOpenEntryPointOrNull, &QPushButton::clicked, this, [this]() {
+        const QString slot = mShaderStages.value(mShaders->currentRow()).Slot;
+        if (slot.isEmpty() == false)
+        {
+            Q_EMIT ShaderOpenRequested(slot);
+        }
+    });
+    mMoveSourceOrNull = new QPushButton(QStringLiteral("Rename or Move File…"), panel);
+    mMoveSourceOrNull->setObjectName(QStringLiteral("renderGraphMoveShaderSource"));
+    connect(mMoveSourceOrNull, &QPushButton::clicked, this, [this]() {
+        if (mProgramSourceOrNull->text().isEmpty() == false)
+        {
+            Q_EMIT ShaderSourceMoveRequested(mProgramSourceOrNull->text());
+        }
+    });
+    FlowLayout* actions = new FlowLayout(nullptr, design::SPACING_SMALL);
+    actions->addWidget(mOpenEntryPointOrNull);
+    actions->addWidget(mMoveSourceOrNull);
+    details->addRow(actions);
+    static_cast<QVBoxLayout*>(panel->layout())->addLayout(details);
+    connect(&inoutTable, &QTableWidget::currentCellChanged, this, &RenderGraphPipelineEditor::showShaderDetails);
+}
+
+void RenderGraphPipelineEditor::SetShaderStages(const QList<RenderGraphNodeStage>& stages, const QStringList& folders)
+{
+    mShaderStages = stages;
+    if (mShaders->currentRow() < 0 && mShaders->rowCount() > 0)
+    {
+        mShaders->setCurrentCell(0, 2);
+    }
     if (mNewShaderFolderOrNull != nullptr)
     {
         const QSignalBlocker blocker(mNewShaderFolderOrNull);
@@ -1846,10 +1849,9 @@ void RenderGraphPipelineEditor::SetShaderSources(const QMap<QString, QString>& p
         if (mHasChosenFolder == false)
         {
             folder.clear();
-            for (const QJsonValueConstRef shader : mNode.value(QStringLiteral("shaders")).toArray())
+            for (const RenderGraphNodeStage& stage : stages)
             {
-                const QString source =
-                    programSources.value(shader.toObject().value(QStringLiteral("program")).toString());
+                const QString& source = stage.Source;
                 if (source.isEmpty() == false)
                 {
                     folder = source.contains(QLatin1Char('/')) == true
@@ -1865,19 +1867,24 @@ void RenderGraphPipelineEditor::SetShaderSources(const QMap<QString, QString>& p
         mNewShaderFolderOrNull->addItems(folders);
         mNewShaderFolderOrNull->setEditText(folder);
     }
-    showProgramSource();
+    showShaderDetails();
 }
 
-void RenderGraphPipelineEditor::showProgramSource()
+void RenderGraphPipelineEditor::showShaderDetails()
 {
-    if (mProgramSourceOrNull == nullptr || mMoveSourceOrNull == nullptr)
-    {
-        return;
-    }
-    const QTableWidgetItem* itemOrNull = mShaders->item(mShaders->currentRow(), 2);
-    const QString source = itemOrNull != nullptr ? mProgramSources.value(itemOrNull->text()) : QString();
-    mProgramSourceOrNull->setText(source);
-    mProgramSourceOrNull->setCursorPosition(0);
+    const RenderGraphNodeStage stage = mShaderStages.value(mShaders->currentRow());
+    const bool hasSelection = mShaders->currentRow() >= 0;
+    const auto showField = [hasSelection](QLineEdit* field, const QString& value, const QString& missing) {
+        field->setText(value);
+        field->setCursorPosition(0);
+        field->setToolTip(value);
+        field->setPlaceholderText(hasSelection == true ? missing : QStringLiteral("Select a shader row"));
+    };
+    showField(mProgramNameOrNull, stage.Program, QStringLiteral("Choose a program"));
+    showField(mEntryPointOrNull, stage.Function, QStringLiteral("No entry point defined"));
+    showField(mProgramSourceOrNull, stage.Source, QStringLiteral("No source file assigned"));
+    mOpenEntryPointOrNull->setEnabled(stage.Function.isEmpty() == false && stage.Source.isEmpty() == false);
+    const QString& source = stage.Source;
     mMoveSourceOrNull->setEnabled(source.isEmpty() == false);
     mMoveSourceOrNull->setToolTip(source.isEmpty() == false
                                       ? QStringLiteral("Rename this program's source file or move it to a package "

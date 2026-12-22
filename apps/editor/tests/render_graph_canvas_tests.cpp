@@ -2976,6 +2976,10 @@ TEST_CASE("Shaders table creates sources in a folder and renames or moves them w
         REQUIRE(source != nullptr);
         REQUIRE(move != nullptr);
         CHECK(source->text() == created);
+        QLineEdit* entry = editor->findChild<QLineEdit*>(QStringLiteral("renderGraphEntryPoint"));
+        REQUIRE(entry != nullptr);
+        CHECK(entry->text() == QStringLiteral("ShaderMain"));
+        CHECK(entry->isReadOnly() == true);
         REQUIRE(move->isEnabled() == true);
         const uint64 revision = workspace.GetDocument().GetRevision();
         QTimer::singleShot(0, &workspace, [&workspace, revision, moved]() {

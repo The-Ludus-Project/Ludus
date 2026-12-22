@@ -189,9 +189,15 @@ shader. **Save** creates a new folder. Program IDs belong to the root
 shader manifest and are shared across all imported graphs and configurations;
 graph-local node names do not create separate program namespaces. Generated names
 choose an available suffix on creation and shader-row rename, including when a
-source file already occupies the suggested name. Select a shader row to inspect
-and copy its full program ID above the table; shader cards also show it in their
-tooltip. Rejected edits show their cause and repair instruction above the fields
+source file already occupies the suggested name.
+
+In **Properties** or the node’s **Details** dialog, select a row in **Shaders**.
+The fields above the table show the **Program ID**, **Entry point** and **Source file**
+for that stage, including any active program override. You can copy each value.
+Choose **Open Entry Point** to jump to the function this pass uses, even when
+several programs share one file.
+
+Rejected edits show their cause and repair instruction above the fields
 in **Details**, preserving the accepted draft. To share a shader, enter an existing
 program name with a matching stage. New sources appear immediately in **Source**;
 **Save** writes them beside the manifest. Creation, manifest registration and node

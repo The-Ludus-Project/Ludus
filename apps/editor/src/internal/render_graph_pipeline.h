@@ -5,10 +5,11 @@
 #include "internal/render_graph_pipeline_node.h"
 #include "internal/render_graph_scene_query_budgets.h"
 #include "internal/render_graph_shader_language.h"
+#include "internal/render_graph_shader_usages.h"
 
 #include <QJsonArray>
 #include <QJsonObject>
-#include <QMap>
+#include <QList>
 #include <QString>
 #include <QStringList>
 #include <QWidget>
@@ -44,10 +45,10 @@ public:
 
     /// Adopt document-assigned program names without emitting another edit or replacing controls.
     void SetShaderAssignments(const QJsonArray& shaders);
-    /// Show each assigned program's package-relative source (program ID to path) beside the selected row, and offer
+    /// Show the same program, entry point and source as stage navigation for each slot in row order. Offer
     /// `folders` (package-relative, empty for the root) for new programs. Until the author picks a folder, new
     /// programs follow the folder of this pipeline's first assigned source. Emits nothing.
-    void SetShaderSources(const QMap<QString, QString>& programSources, const QStringList& folders);
+    void SetShaderStages(const QList<RenderGraphNodeStage>& stages, const QStringList& folders);
     /// Add shared scene-ray budget controls once, after construction, for a ray pipeline.
     /// Commits propose manifest edits separately from node state; the document owns acceptance.
     void AddSceneQueryBudgets(const RenderGraphSceneQueryBudgets& budgets);
@@ -56,7 +57,7 @@ Q_SIGNALS:
     /// A completed edit proposes the node and the language and package folder (empty for the root) of new program
     /// sources.
     void Edited(const QJsonObject& node, RenderGraphShaderLanguage newShaderLanguage, const QString& newShaderFolder);
-    /// Double-clicking a shader part requests its current source by assignment ID; no draft edit is made.
+    /// Open the selected entry point by assignment ID without editing the draft.
     void ShaderOpenRequested(const QString& shaderId);
     /// Request a package-local include from the owning workspace.
     void SharedShaderFileRequested();
@@ -78,15 +79,20 @@ private:
     void addRayStateProperties(QFormLayout& outForm);
     void addSceneComputeStateProperties(QFormLayout& outForm);
     void publishEdit();
-    /// Show the selected shader row's source and whether it can be moved.
-    void showProgramSource();
+    /// Build the copyable shader details and navigation controls in the Shaders part.
+    void addShaderDetails(QTableWidget& inoutTable);
+    /// Refresh the selected stage without editing the assignment.
+    void showShaderDetails();
     void connectChoices(QTableWidget& inoutTable, foundation::int32 row);
     QJsonObject mNode;
     QTabWidget* mTabs;
     QWidget* mPartsOrNull = nullptr;
     QWidget mRetiredParts;
     // Initialized before the tables: creating the Shaders table sets these controls.
-    QMap<QString, QString> mProgramSources;
+    QList<RenderGraphNodeStage> mShaderStages;
+    QLineEdit* mProgramNameOrNull = nullptr;
+    QLineEdit* mEntryPointOrNull = nullptr;
+    QPushButton* mOpenEntryPointOrNull = nullptr;
     QLineEdit* mProgramSourceOrNull = nullptr;
     QPushButton* mMoveSourceOrNull = nullptr;
     QComboBox* mNewShaderFolderOrNull = nullptr;
