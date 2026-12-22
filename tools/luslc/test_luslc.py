@@ -733,6 +733,19 @@ class SignatureHelpTests(unittest.TestCase):
         self.assertEqual(capabilities["signatureHelpProvider"],
                          {"triggerCharacters": ["(", ","], "retriggerCharacters": [")", "="]})
 
+    def test_shows_declared_coordinate_spaces_in_hover_and_signatures(self):
+        server, _ = self.start()
+        source = ("space Pixel;\nuint32<Pixel> Column(in uint32x2<Pixel> positionPixel)\n"
+                  "{\n    return positionPixel.x;\n}\nuint32 Read(in uint32x2<Pixel> inputPixel)\n"
+                  "{\n    return Column(in" + CARET + "putPixel);\n}\n")
+        signature, parameter, _ = self.active(self.ask(server, source)["result"])
+        self.assertEqual(signature["label"], "uint32<Pixel> Column(in uint32x2<Pixel> positionPixel)")
+        self.assertEqual(parameter, "in uint32x2<Pixel> positionPixel")
+        _, position = split_caret(source)
+        hover = server.request("textDocument/hover", {"textDocument": {"uri": (self.root / "shade.lusl").as_uri()},
+                                                       "position": position})
+        self.assertIn("uint32x2<Pixel> inputPixel", hover["result"]["contents"]["value"])
+
     def test_explains_surface_and_point_origins_for_complete_calls(self):
         server, _ = self.start()
         # Positional: the checker resolved the surface overload; the point overload stays listed.

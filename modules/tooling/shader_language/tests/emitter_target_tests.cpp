@@ -115,6 +115,7 @@ Files MakeFeatureFiles()
         "shaders/math.luslh",
         "#pragma once\nextern slang \"math.slang\"\n{\n    float32 ComputeLuminance(in float32x3 linearRgb);\n};\n");
     files.Add(std::string(ROOT), R"(#include "math.luslh"
+space Pixel;
 static const uint32 TAP_COUNT = 4;
 static const uint32 TILE = 8;
 static const int32 LOWEST = -2147483647 - 1;
@@ -215,7 +216,10 @@ float32 Pick(in uint32 index, in uint32 count)
 [stage(compute), threads(TILE, 1, 1)]
 void Main(in uint32x3 dispatchThread : DispatchThreadId)
 {
-    tile[dispatchThread.x] = Pick(index = dispatchThread.x % TAP_COUNT, count = dispatchThread.y);
+    const uint32x2<Pixel> positionPixel = dispatchThread.xy;
+    const int32x2<Pixel> offsetPixel = int32x2(positionPixel);
+    const uint32<Pixel> columnPixel = uint32(offsetPixel.x);
+    tile[columnPixel] = Pick(index = columnPixel % TAP_COUNT, count = dispatchThread.y);
     shared.Weights[dispatchThread.x % TAP_COUNT] = tile[0];
 }
 )");
