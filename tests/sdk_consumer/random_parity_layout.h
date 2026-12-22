@@ -59,13 +59,23 @@
 #define LUDUS_RANDOM_PARITY_CASE_COMPLEX_FUNCTIONS 21
 #define LUDUS_RANDOM_PARITY_CASE_COMPLEX_SCALE 22
 
-// DoubleFloat (binary32 pair) parity cases; checked bit for bit against the C++ mirror.
+// Wave optics with a Complex32 relative index, through the renderer's installed wave_polarization.slang, whose Fresnel
+// coefficients the wave operators and the Steinberg physical-optics template share: header.y = incident cosine bits,
+// operand.xy = (real, imaginary) index bits. Transmission returns (cos_t real, cos_t imaginary, reduced T_s, reduced
+// T_p); Fresnel returns (f_ss real, f_ss imaginary, f_pp real, f_pp imaginary); conductor returns the normalized
+// Mueller matrix (1, m01 / m00, m22 / m00, m23 / m00).
+#define LUDUS_RANDOM_PARITY_CASE_WAVE_TRANSMISSION 23
+#define LUDUS_RANDOM_PARITY_CASE_WAVE_FRESNEL 24
+#define LUDUS_RANDOM_PARITY_CASE_WAVE_CONDUCTOR 25
+
+// DoubleFloat (binary32 pair) parity cases; checked bit for bit against the C++ mirror (with hardware / and sqrt
+// residual words compared within tight double-float bounds).
 // ADD_SUB: operand = (a.High, a.Low, b.High, b.Low) -> (Add(a,b).High, Add(a,b).Low, Sub(a,b).High, Sub(a,b).Low).
 // MUL_DIV: operand = (a.High, a.Low, b.High, b.Low) -> (Mul(a,b).High, Mul(a,b).Low, Div(a,b).High, Div(a,b).Low).
 // SQRT_COMPARE: operand = (a.High, a.Low, b.High, b.Low) -> (Sqrt(a).High, Sqrt(a).Low, Compare(a,b), Abs(b).High).
 // PHASE: header.yzw = receiverWorld bits, operand.xyz = sourceWorld bits, operand.w = wavelengthWorld bits
 //        -> (frac.High, frac.Low, phase.Real, phase.Imaginary).
-#define LUDUS_RANDOM_PARITY_CASE_DOUBLE_FLOAT_ADD_SUB 23
-#define LUDUS_RANDOM_PARITY_CASE_DOUBLE_FLOAT_MUL_DIV 24
-#define LUDUS_RANDOM_PARITY_CASE_DOUBLE_FLOAT_SQRT_COMPARE 25
-#define LUDUS_RANDOM_PARITY_CASE_DOUBLE_FLOAT_PHASE 26
+#define LUDUS_RANDOM_PARITY_CASE_DOUBLE_FLOAT_ADD_SUB 26
+#define LUDUS_RANDOM_PARITY_CASE_DOUBLE_FLOAT_MUL_DIV 27
+#define LUDUS_RANDOM_PARITY_CASE_DOUBLE_FLOAT_SQRT_COMPARE 28
+#define LUDUS_RANDOM_PARITY_CASE_DOUBLE_FLOAT_PHASE 29

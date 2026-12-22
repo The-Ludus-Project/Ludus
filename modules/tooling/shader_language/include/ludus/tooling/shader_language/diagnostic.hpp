@@ -264,6 +264,11 @@ enum class DiagnosticCode : foundation::uint16
     NonUniformBarrier = 559,
     /// A `barrier` statement reached from a vertex or fragment entry point.
     InvalidBarrier = 560,
+    /// A warning, never an error: an engine `TestVisibility` call starts its ray at the
+    /// `PositionWorld` member of an intact engine `SurfaceHit`, so the ray can hit that surface's own
+    /// triangle. Passing the hit as `receiver` offsets the origin by the hit's error bound. Reported
+    /// only when the declarations come from a recognized SDK header (SdkHeader::SceneShader).
+    SurfaceVisibilityOrigin = 561,
 
     /// A name breaks the naming rules: PascalCase types, functions and fields, lowerCamelCase
     /// parameters and locals, `out`/`inout` prefixes, UPPER_CASE constants, question-like booleans.
@@ -373,6 +378,10 @@ struct Diagnostic final
     Severity Level = Severity::Error;
     /// Where the problem is spelled; invalid for request-level problems.
     SourceLocation Location;
+    /// Bytes of the authored span that starts at `Location`, in the same file, such as
+    /// `hit.PositionWorld`; zero when the diagnostic names a position only. Editors underline the
+    /// span, or the word at `Location` when it is zero.
+    foundation::uint32 SpanBytes = 0;
     /// Outermost macro use that produced the spelled tokens; invalid when not from an expansion.
     SourceLocation ExpansionLocation;
     /// Human-readable explanation, clipped to its capacity.

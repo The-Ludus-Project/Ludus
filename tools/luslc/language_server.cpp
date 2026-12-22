@@ -223,14 +223,12 @@ struct Position final
     uint64 Character = 0;
 };
 
-/// The position of byte `offset` in `text`.
-[[nodiscard]] Position GetPosition(std::string_view text, usize offset) noexcept
+/// The position just past `bytes`, which start at `position`.
+[[nodiscard]] Position AdvancePosition(std::string_view bytes, Position position) noexcept
 {
-    Position position;
-    usize i = 0;
-    while (i < offset && i < text.size())
+    for (const char character : bytes)
     {
-        const uint8 byte = static_cast<uint8>(text[i]);
+        const uint8 byte = static_cast<uint8>(character);
         if (byte == '\n')
         {
             ++position.Line;
@@ -240,9 +238,14 @@ struct Position final
         {
             position.Character += byte >= FOUR_BYTE_LEAD ? SURROGATE_PAIR_UNITS : 1;
         }
-        ++i;
     }
     return position;
+}
+
+/// The position of byte `offset` in `text`.
+[[nodiscard]] Position GetPosition(std::string_view text, usize offset) noexcept
+{
+    return AdvancePosition(text.substr(0, offset), Position{});
 }
 
 /// The length of `text` in UTF-16 code units.
@@ -872,7 +875,10 @@ private:
     void writeRange(parsing::JsonWriter& inoutWriter, std::string_view text, usize first, usize last) noexcept
     {
         const Position start = GetPosition(text, first);
-        const Position end = GetPosition(text, last);
+        // A range is short: continue from its start rather than rescanning the document.
+        const Position end = last >= first && first <= text.size()
+                                 ? AdvancePosition(text.substr(first, last - first), start)
+                                 : GetPosition(text, last);
         inoutWriter.Raw("{\"start\":{\"line\":");
         inoutWriter.Integer(start.Line);
         inoutWriter.Raw(",\"character\":");
@@ -902,6 +908,20 @@ private:
         return diagnostic.Location.FileIndex == 0 ? diagnostic.Location.ByteOffset : 0;
     }
 
+    /// The end of the range shown for `diagnostic` starting at `first`: its authored span when it has
+    /// one in the analyzed document, otherwise the word there.
+    [[nodiscard]] static usize
+    getDiagnosticEnd(std::string_view text, const language::Diagnostic& diagnostic, usize first) noexcept
+    {
+        const usize spanBytes = diagnostic.SpanBytes;
+        if (diagnostic.Location.FileIndex == 0 && spanBytes != 0 && first <= text.size() &&
+            spanBytes <= text.size() - first)
+        {
+            return first + spanBytes;
+        }
+        return getWordEnd(text, first);
+    }
+
     /// Write `diagnostic` as publishDiagnostics reports it.
     void writeDiagnostic(parsing::JsonWriter& inoutWriter, const language::Diagnostic& diagnostic) noexcept
     {
@@ -924,7 +944,7 @@ private:
         code.Append("LUSL");
         code.AppendUnsigned(static_cast<uint64>(diagnostic.Code), DIAGNOSTIC_CODE_DIGITS);
         inoutWriter.Raw("{\"range\":");
-        writeRange(inoutWriter, text, first, getWordEnd(text, first));
+        writeRange(inoutWriter, text, first, getDiagnosticEnd(text, diagnostic, first));
         inoutWriter.Raw(",\"severity\":");
         inoutWriter.Integer(diagnostic.Level == language::Severity::Error ? SEVERITY_ERROR : SEVERITY_WARNING);
         inoutWriter.Raw(",\"code\":");
@@ -1164,6 +1184,10 @@ private:
     /// The qualifier a hover shows before the type of `declared`, as its declaration spells it.
     [[nodiscard]] std::string_view getConstantQualifier(const language::Symbol& declared) const noexcept
     {
+        if (declared.Kind == language::SymbolKind::Parameter)
+        {
+            return declared.IsConstParameter == true ? "const " : std::string_view{};
+        }
         if (declared.Kind != language::SymbolKind::Variable || declared.IsConstant == false)
         {
             return {};

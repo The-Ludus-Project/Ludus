@@ -55,6 +55,8 @@ const char* ResultCodeName(ResultCode code) noexcept
             return "GenerationInvalid";
         case ResultCode::Superseded:
             return "Superseded";
+        case ResultCode::GraphUnavailable:
+            return "GraphUnavailable";
         case ResultCode::CleanupUnknown:
             return "CleanupUnknown";
     }

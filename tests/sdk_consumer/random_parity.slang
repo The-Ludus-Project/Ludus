@@ -6,6 +6,7 @@
 #include "raster_bindings.slang"
 #include "ray_triangle.slang"
 #include "stochastic_pairwise_mis.slang"
+#include "wave_polarization.slang"
 #include "weighted_reservoir.slang"
 
 // Test-only kernel for the native renderer test (gpu_random_tests.cpp) and the
@@ -184,6 +185,16 @@ uint4 EvaluateCase(uint index, uint4 header, uint4 operand)
                 MakeComplex32(ComputeComplexSquaredMagnitude32(first), ConjugateComplex32(first).Imaginary);
             return asuint(float4(left.Real, left.Imaginary, right.Real, right.Imaginary));
         }
+        case LUDUS_RANDOM_PARITY_CASE_WAVE_TRANSMISSION: {
+            float cosine = asfloat(header.y);
+            float2 eta = asfloat(operand.xy);
+            float2 transmittedCosine = ComputeWaveTransmittedCosine(cosine, eta);
+            return asuint(float4(transmittedCosine, ComputeWaveReducedTransmittances(cosine, eta)));
+        }
+        case LUDUS_RANDOM_PARITY_CASE_WAVE_FRESNEL:
+            return asuint(ComputeWaveFresnelCoefficients(asfloat(header.y), asfloat(operand.xy)));
+        case LUDUS_RANDOM_PARITY_CASE_WAVE_CONDUCTOR:
+            return asuint(MakeWaveConductorMueller(asfloat(header.y), asfloat(operand.xy)));
         case LUDUS_RANDOM_PARITY_CASE_DOUBLE_FLOAT_ADD_SUB: {
             DoubleFloat first = MakeDoubleFloat(asfloat(operand.x), asfloat(operand.y));
             DoubleFloat second = MakeDoubleFloat(asfloat(operand.z), asfloat(operand.w));

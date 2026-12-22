@@ -114,7 +114,13 @@ narrowing or CPU dispatch.
 The installed random parity consumer and native renderer exercise the same
 binary32 cases. Each component must be finite and within
 `1e-5 * max(1, abs(cpu))` of the C++ value. This allows differences from
-fused operations and transcendental approximations. See the
+fused operations and transcendental approximations. WGSL and Vulkan bound f32
+`sin` and `cos` on [−π, π] only by an absolute 2⁻¹¹. The real and imaginary
+parts of polar and exponential results therefore also accept that error times
+`abs(real) + abs(imaginary)`. The comparison separately counts components outside
+the bound without that allowance. Physical qualification requires that count to
+be zero; see [GPU addressed sampling](../../architecture/randomness.md#gpu-addressed-sampling)
+for the browser command. See the
 [GPU ledger](../../development/gpu-coverage-ledger.md#ledger) for backend evidence.
 
 ## Double-float (binary32 pair)
@@ -197,7 +203,7 @@ reassociation and correctly rounded fused multiply-add (`fma`).
 - **Metal compute and ray passes:** compiled with `MTLMathModeSafe`
   (`ConfigureMetalComputeLibrary`). Verified on Apple M5 with both direct
   Slang→MSL and Slang→SPIR-V→SPIRV-Cross→MSL: `fma` stays fused and error terms
-  stay intact. In the 173,376-case installed parity corpus on Apple M5, all
+  stay intact. In the 173,440-case installed parity corpus on Apple M5, all
   `Add`, `Subtract`, `Multiply`, `Abs`, `Compare`, and `EvaluateDoubleFloatPhase`
   results matched the C++ mirror bit for bit; `sqrt(pi)` and the
   1,000,000-wavelength fractional-cycle `Low` word differed by 1 ulp (`3.6e-15`

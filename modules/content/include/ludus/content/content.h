@@ -2,6 +2,7 @@
 
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/base/pointer.hpp>
+#include <ludus/foundation/hash/sha256.hpp>
 
 #include <ludus/content/limits.h>
 
@@ -114,10 +115,8 @@ public:
     [[nodiscard]] Digest Finish() const noexcept;
 
 private:
-    uint32 mState[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
-    uint8 mTail[64]{};
-    usize mCount = 0;
-    uint64 mBytes = 0;
+    /// The SHA-256 owner; Content's digest records keep their own Digest type.
+    foundation::Sha256Hasher mHasher;
 };
 [[nodiscard]] Digest Hash(std::span<const uint8> data) noexcept;
 [[nodiscard]] bool ValidId(std::string_view value) noexcept;

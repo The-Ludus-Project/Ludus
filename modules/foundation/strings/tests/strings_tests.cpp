@@ -2,6 +2,7 @@
 
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/hash/hash.hpp>
+#include <ludus/foundation/hash/sha256.hpp>
 #include <ludus/foundation/memory/allocation_domain.hpp>
 #include <ludus/foundation/strings/shared_string.hpp>
 #include <ludus/foundation/strings/static_string.hpp>
@@ -1064,6 +1065,51 @@ TEST_CASE("tables serialize mutations and frozen reads need no allocations", "[s
     }
     REQUIRE(good.load());
     REQUIRE(heap.Attempts == attempts);
+}
+
+TEST_CASE("SHA-256 matches the FIPS 180-4 examples in one call and in pieces", "[strings][hash][sha256]")
+{
+    // NIST, "Secure Hash Standard (SHS)", FIPS PUB 180-4, and the SHA-256 examples of NIST's
+    // Cryptographic Standards and Guidelines:
+    // https://csrc.nist.gov/projects/cryptographic-standards-and-guidelines/example-values
+    const auto toHex = [](const Sha256Digest& digest) {
+        constexpr std::string_view DIGITS = "0123456789abcdef";
+        std::string text;
+        for (const uint8 byte : digest.Bytes)
+        {
+            text += DIGITS[byte >> 4U];
+            text += DIGITS[byte & 0x0fU];
+        }
+        return text;
+    };
+    const auto bytesOf = [](std::string_view text) {
+        return std::span<const uint8>(reinterpret_cast<const uint8*>(text.data()), text.size());
+    };
+    REQUIRE(toHex(ComputeSha256({})) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    REQUIRE(toHex(ComputeSha256(bytesOf("abc"))) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    // 56 bytes: the length no longer fits the first padded block.
+    const std::string_view twoBlocks = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
+    REQUIRE(toHex(ComputeSha256(bytesOf(twoBlocks))) ==
+            "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
+    // Split at every position, so partial and whole blocks both reach the compression.
+    for (usize split = 0; split <= twoBlocks.size(); ++split)
+    {
+        Sha256Hasher hasher;
+        REQUIRE(hasher.Add(bytesOf(twoBlocks.substr(0, split))) == true);
+        REQUIRE(hasher.Add(bytesOf(twoBlocks.substr(split))) == true);
+        REQUIRE(hasher.Finish() == ComputeSha256(bytesOf(twoBlocks)));
+    }
+    // One million 'a' bytes, added in uneven pieces.
+    const std::string piece(997, 'a');
+    Sha256Hasher hasher;
+    usize remaining = 1000000;
+    while (remaining != 0)
+    {
+        const usize count = remaining < piece.size() ? remaining : piece.size();
+        REQUIRE(hasher.Add(bytesOf(std::string_view(piece).substr(0, count))) == true);
+        remaining -= count;
+    }
+    REQUIRE(toHex(hasher.Finish()) == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
 }
 
 TEST_CASE("hash policies use exact counted bytes and official golden vectors", "[strings][hash]")

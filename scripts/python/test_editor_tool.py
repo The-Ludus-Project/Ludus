@@ -597,6 +597,92 @@ class RealProcessTests(unittest.TestCase):
         self.assertEqual(layer, "1")
         self.assertIsNone(hosted)
 
+    @unittest.skipUnless(sys.platform == "darwin", "Built-in World Play uses Metal")
+    def test_builtin_world_plays_its_bound_graph_after_a_preflight(self) -> None:
+        """WB5: the World's admitted choice is cooked alone and checked by the player before launch."""
+        from ludus_tools import render_graph_bindings as bindings
+        from test_render_graph_bindings import FIXTURE, stage_project
+
+        digest = self.write_project()
+        fixture = json.loads(FIXTURE.read_text())
+        stage_project(self.source, fixture)
+        bindings.save(self.source, json.dumps(fixture["bindings"]).encode())
+        editor = self.make_runtime(
+            "import sys\nfrom pathlib import Path\nPath(sys.argv[5]).write_bytes(b'prepared World')\n")
+        editor = editor.rename(self.root / "prepare.py")
+        cooked = self.root / "cook.json"
+        package = self.root / "out/play/generations/" / ("c" * 64)
+        # The Play job runs the cook from its tooling root's scripts; this fake records the request.
+        fake = self.root / "scripts/python/ludus_tools"
+        fake.mkdir(parents=True)
+        (fake / "__init__.py").write_text("")
+        (fake / "__main__.py").write_text(
+            "import json, sys\n"
+            f"open({str(cooked)!r}, 'w').write(json.dumps(sys.argv[1:]))\n"
+            "print(json.dumps({'bound_graphs': {'package': %r, 'binding': {'source': 'file', 'sha256': 'ab' * 32}}}))\n"
+            % str(package))
+        calls = self.root / "player.jsonl"
+        player = self.make_runtime(
+            "import json, os, sys\n"
+            f"open({str(calls)!r}, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
+            "if '--check-bound-graph' in sys.argv: sys.exit(int(os.environ.get('FAKE_CHECK_EXIT', '0')))\n"
+            "print('World ready.', flush=True)\n")
+        context = self.context(player)
+        context.editor_executable = editor
+        context.builtin_player = player
+        play = {"world": "title.world.json", "spawn": "start"}
+
+        client = self.client(context)
+        client.send({**self.request("play_world", digest), **play})
+        events = client.events()
+        self.assertEqual(events[-1]["code"], "Ok", events[-1])
+        cook = json.loads(cooked.read_text())
+        self.assertEqual(cook[:4], ["--json", "render-graph", "cook-bindings", str(self.source / "out/play/bound-graphs")])
+        self.assertIn("--world=title.world.json", cook)
+        self.assertIn("--graph=menu", cook)
+        self.assertIn("--configuration=Night", cook)
+        self.assertIn("--profile=metal", cook)
+        check, launch = [json.loads(line) for line in calls.read_text().splitlines()]
+        graph = ["--bound-graphs", str(package), "--graph", "menu", "--configuration", "Night",
+                 "--binding-revision", "ab" * 32]
+        self.assertEqual(check[1:], ["start", *graph, "--check-bound-graph"])
+        self.assertEqual(launch[1:], ["start", *graph])
+
+        # A graph that another World allows is denied for this one before anything is cooked or launched.
+        calls.unlink()
+        cooked.unlink()
+        client = self.client(context)
+        client.send({**self.request("play_world", digest, job="0000000000000002"), **play, "graph": "study"})
+        events = client.events()
+        self.assertEqual(events[-1]["code"], "GraphUnavailable", events[-1])
+        self.assertIn("World > Render Graphs", events[-1]["message"])
+        self.assertFalse(cooked.exists())
+        self.assertFalse(calls.exists())
+
+        # A choice the player cannot draw is explained before the window opens.
+        with patch.dict(os.environ, {"FAKE_CHECK_EXIT": "3"}):
+            client = self.client(context)
+            client.send({**self.request("play_world", digest, job="0000000000000003"), **play})
+            events = client.events()
+        self.assertEqual(events[-1]["code"], "GraphUnavailable", events[-1])
+        self.assertEqual(len(calls.read_text().splitlines()), 1)
+
+        # Engine Raster is denied where the World does not allow it. Without ludus.rendering.json it plays
+        # with no cook and no graph arguments, as before bindings existed.
+        cooked.unlink()
+        calls.unlink()
+        client = self.client(context)
+        client.send({**self.request("play_world", digest, job="0000000000000004"), **play, "graph": "engine:raster"})
+        events = client.events()
+        self.assertEqual(events[-1]["code"], "GraphUnavailable", events[-1])
+        (self.source / bindings.FILE_NAME).unlink()
+        client = self.client(context)
+        client.send({**self.request("play_world", digest, job="0000000000000005"), **play})
+        events = client.events()
+        self.assertEqual(events[-1]["code"], "Ok", events[-1])
+        self.assertFalse(cooked.exists())
+        self.assertEqual([json.loads(line)[1:] for line in calls.read_text().splitlines()], [["start"]])
+
     # --- configure --------------------------------------------------------- #
     def test_configure_discovers_targets_and_succeeds(self) -> None:
         digest = self.write_project()
@@ -1212,6 +1298,19 @@ class HostedWindowRequestTests(unittest.TestCase):
             {**play, "capture_next_frame": "/tmp/a", "hosted_window": address},
         ):
             with self.assertRaises(editor_tool.ProtocolError):
+                editor_tool._validate_request(message)
+
+    def test_graph_choice_is_bounded_and_only_for_play_world(self) -> None:
+        play = {**self.base("play_world"), "world": "room.world.json", "spawn": "start"}
+        editor_tool._validate_request({**play, "graph": "menu", "configuration": "Night"})
+        for message in (
+            {**self.base(), "graph": "menu"},
+            {**play, "graph": ""},
+            {**play, "graph": 3},
+            {**play, "configuration": "a\nb"},
+            {**play, "graph": "g" * 200},
+        ):
+            with self.subTest(message=message), self.assertRaises(editor_tool.ProtocolError):
                 editor_tool._validate_request(message)
 
     def test_capture_layer_needs_a_hosted_window_and_a_boolean(self) -> None:

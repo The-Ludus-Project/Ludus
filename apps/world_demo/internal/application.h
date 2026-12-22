@@ -136,7 +136,23 @@ private:
     [[nodiscard]] AppState playFrame(const graphics::rhi::StartupInfo& startup,
                                      bool isWindowVisible,
                                      foundation::time::Timestamp now) noexcept;
-    [[nodiscard]] bool render(const platform::browser::WindowState& window) noexcept;
+    /// How far one frame got before presentation.
+    enum class FramePreparation : uint8
+    {
+        /// A device or renderer failure; the application shuts down.
+        Failed,
+        /// The surface target is unavailable this frame; nothing is presented.
+        Skipped,
+        /// The frame target is set; present() submits the frame.
+        Ready,
+    };
+    /// Run one frame's events, simulation, extraction and renderer update inside the WorldFrame scope.
+    [[nodiscard]] AppState runFrame() noexcept;
+    /// Update the renderer and set the frame target. Presentation is left to present().
+    [[nodiscard]] FramePreparation prepareRender(const platform::browser::WindowState& window) noexcept;
+    /// Acquire the surface and present the prepared frame.
+    /// @return False on a presentation failure; true when the frame presented or the renderer was not ready.
+    [[nodiscard]] bool present() noexcept;
     void browserInput(const platform::browser::WindowState& window) noexcept;
     /// Admit a game flow request; a Load restarts the example room.
     void requestFlow(FlowRequestKind kind) noexcept;
@@ -165,6 +181,12 @@ private:
     /// Attached only in a hosted window; a detached bridge ignores every frame.
     graphics::rhi::HostedGraphicsCapture mCapture;
     bool mIsRendererReady = false;
+    /// This frame's renderer update succeeded and its presentation runs after the WorldFrame scope.
+    bool mIsPresentPending = false;
+    /// This frame reached the renderer update, so it either presents or is marked unpresented.
+    bool mHasReachedRender = false;
+    /// This frame armed the hosted recorder and capture, which end after presentation.
+    bool mIsRecordingFrame = false;
     platform::LoopPacing mPacing{platform::LoopPacingMode::Presentation};
     foundation::time::Timestamp mPresentReturn;
     foundation::time::Timestamp mFirstWorldActivation;

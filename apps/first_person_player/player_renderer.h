@@ -1,7 +1,9 @@
 #pragma once
 
 #include "player_scene.h"
+#include <ludus/foundation/base/pointer.hpp>
 #include <ludus/graphics/renderer/overlays.hpp>
+#include <ludus/graphics/renderer/render_graph_activation.hpp>
 
 #include <string_view>
 
@@ -10,6 +12,10 @@ namespace ludus::first_person
 inline constexpr foundation::uint32 MARKER_SIDE_PIXELS = 24;
 inline constexpr foundation::uint32 MARKER_INSET_PIXELS = 48;
 inline constexpr foundation::uint32 MIN_TRIAL_EXTENT = 2 * (MARKER_INSET_PIXELS + MARKER_SIDE_PIXELS);
+/// Whether the player can draw a cooked project graph: its CPU vertex, instance, scene-input and per-draw uniform
+/// interface must equal Engine Raster's, which the player's scene extraction fills. A graph that declares its own
+/// per-draw values or another scene interface needs a player that supplies them.
+[[nodiscard]] bool IsPlayerGraphInterface(const graphics::renderer::RenderGraphPackage& package) noexcept;
 class PlayerRenderer final
 {
 public:
@@ -19,6 +25,12 @@ public:
     /// Replay the first drawable view and save GPU samples and its sRGB export in an empty directory.
     [[nodiscard]] bool MeasureRaster(graphics::rhi::SurfaceHandle surface, std::string_view directory) noexcept;
     [[nodiscard]] bool Open(graphics::rhi::DeviceHandle device) noexcept;
+    /// Draw a cooked project graph instead of Engine Raster. Call before the first Resize. Takes the package even on
+    /// failure; false when it is empty or IsPlayerGraphInterface rejects it, and the renderer keeps Engine Raster.
+    [[nodiscard]] bool
+    UseCookedGraph(foundation::core::UniquePtr<graphics::renderer::RenderGraphPackage> package) noexcept;
+    /// Whether a cooked project graph replaces Engine Raster.
+    [[nodiscard]] bool HasCookedGraph() const noexcept;
     [[nodiscard]] bool Resize(foundation::uint32 width, foundation::uint32 height) noexcept;
     /// Publish the scene and view to the Raster graph and wait for it. Ready once drawable; CapacityExceeded when the
     /// World does not fit the device's admission budgets (MakePlayerDeviceDescription); another status otherwise.
@@ -45,6 +57,8 @@ private:
     graphics::renderer::OverlayList mFadeList;
     bool mHasFade = false;
     graphics::rhi::DeviceHandle mDevice;
+    // Owns the plan and stages mGraph borrows, so it is declared first and destroyed after mGraph.
+    foundation::core::UniquePtr<graphics::renderer::RenderGraphPackage> mCookedGraphOrNull;
     graphics::renderer::RenderGraph mGraph;
     graphics::renderer::Renderer mCompositor;
     graphics::renderer::Presentation mPresentation;
@@ -59,6 +73,7 @@ private:
     foundation::uint64 mInstanceRevision = 1;
     foundation::uint32 mWidth = 0;
     foundation::uint32 mHeight = 0;
+    bool mIsSrgbExport = true;
     bool mShouldPreparePresentation = false;
     bool mHasPresentation = false;
 };

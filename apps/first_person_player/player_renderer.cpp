@@ -1,5 +1,6 @@
 #include "player_renderer.h"
 #include <ludus/content/scene_format/luscn.h>
+#include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/logging/log_format.hpp>
 #include <ludus/foundation/math/vector.hpp>
@@ -57,18 +58,50 @@ bool PlayerRenderer::Open(rhi::DeviceHandle device) noexcept
                      [&] { return mCompositor.PollViews(); }) == true;
 }
 
+bool IsPlayerGraphInterface(const rr::RenderGraphPackage& package) noexcept
+{
+    const BorrowedView<const uint8> identity = package.GetInterfaceIdentity();
+    if (package.IsLoaded() == false || identity.GetSize() != graph::INTERFACE_IDENTITY.GetSize())
+    {
+        return false;
+    }
+    for (usize i = 0; i < identity.GetSize(); ++i)
+    {
+        if (identity[i] != graph::INTERFACE_IDENTITY[i])
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool PlayerRenderer::UseCookedGraph(core::UniquePtr<rr::RenderGraphPackage> package) noexcept
+{
+    if (mWidth != 0 || package.Get() == nullptr || IsPlayerGraphInterface(*package) == false)
+    {
+        return false;
+    }
+    mCookedGraphOrNull = Move(package);
+    return true;
+}
+
+bool PlayerRenderer::HasCookedGraph() const noexcept
+{
+    return mCookedGraphOrNull.Get() != nullptr;
+}
+
 bool PlayerRenderer::Resize(uint32 width, uint32 height) noexcept
 {
     if (mWidth == 0)
     {
-        const rr::RenderGraphPlan plan = graph::MakePlan();
-        if (WaitReady(mGraph.Initialize(mDevice,
-                                        plan,
-                                        graph::MakePrograms(shaders::renderer_composite::Vertex(),
-                                                            shaders::renderer_composite::Fragment()),
-                                        nullptr,
-                                        width,
-                                        height),
+        const rr::RenderGraphPlan plan =
+            mCookedGraphOrNull.Get() != nullptr ? mCookedGraphOrNull->GetPlan() : graph::MakePlan();
+        const rr::RenderGraphPrograms programs =
+            mCookedGraphOrNull.Get() != nullptr
+                ? mCookedGraphOrNull->GetPrograms(shaders::renderer_composite::Vertex(),
+                                                  shaders::renderer_composite::Fragment())
+                : graph::MakePrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+        if (WaitReady(mGraph.Initialize(mDevice, plan, programs, nullptr, width, height),
                       [&] { return mGraph.Poll(); }) == false)
         {
             return false;
@@ -80,6 +113,7 @@ bool PlayerRenderer::Resize(uint32 width, uint32 height) noexcept
                 plan.Resources[i].Kind == content::render_graph_format::Aspect::Color)
             {
                 mColorResource = static_cast<uint32>(i);
+                mIsSrgbExport = plan.Resources[i].Encoding == content::render_graph_format::ColorEncoding::Rgba8Unorm;
                 hasColorExport = true;
                 break;
             }
@@ -112,7 +146,8 @@ bool PlayerRenderer::preparePresentation() noexcept
     rr::ViewMapping mapping;
     rhi::TextureHandle output;
     rhi::TextureAspect aspect;
-    // The default graph exports sRGB codes from its enabled PBR Neutral ToneMap node.
+    // The default graph exports sRGB codes from its enabled PBR Neutral ToneMap node. A cooked graph that exports a
+    // floating-point color presents display-linear values.
     if (rr::ResolveViewMapping({static_cast<float32>(mWidth), static_cast<float32>(mHeight), rr::ScreenFit::Stretch},
                                {0, 0, mWidth, mHeight},
                                mWidth,
@@ -121,7 +156,8 @@ bool PlayerRenderer::preparePresentation() noexcept
         mGraph.GetExportAllocation(mColorResource, output, aspect) != Status::Ready ||
         WaitReady(mCompositor.PrepareSdrPresentation(output,
                                                      mapping,
-                                                     rr::PresentationTransfer::Srgb,
+                                                     mIsSrgbExport == true ? rr::PresentationTransfer::Srgb
+                                                                           : rr::PresentationTransfer::Linear,
                                                      rhi::RasterTarget::Surface,
                                                      mPresentation),
                   [&] { return mCompositor.GetStatus(mPresentation); }) == false)

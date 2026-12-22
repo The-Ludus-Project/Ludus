@@ -105,12 +105,13 @@ sizes and build jobs before admitting a document.
 
 ## World and scene graph bindings
 
-**WB1 to WB4 implemented.** The native Editor job and installed project tools share
+**WB1 to WB5 implemented.** The native Editor job and installed project tools share
 the [binding resolver and file format](../development/render-graph-authoring.md#resolve-a-world-or-scene-graph).
 The Editor [authors and repairs bindings](../development/render-graph-authoring.md#bind-a-graph-to-worlds-and-scenes),
 the [native viewport](../development/render-graph-authoring.md#choose-a-bound-viewport-graph)
-uses the resolved choices and [cooking](../development/render-graph-authoring.md#cook-bound-graph-choices)
-packages them. Player integration remains proposed in the [delivery plan](#delivery-and-acceptance).
+uses the resolved choices, [cooking](../development/render-graph-authoring.md#cook-bound-graph-choices)
+packages them and the macOS first-person player
+[plays each World with its bound graph](playable-world-workflow.md#play-a-world-with-its-bound-render-graph).
 An author wants the title screen to run the Menu graph, the gallery to start
 with Main and either World to use a shared illustration graph. A new World
 must never pick Menu just because its package sorts first.
@@ -225,7 +226,7 @@ tools must agree on a common set of valid and invalid fixtures.
 [Bind a graph to Worlds and scenes](../development/render-graph-authoring.md#bind-a-graph-to-worlds-and-scenes).
 Supported removals and configuration renames stop with a repair instead of
 updating references. Missing files are shown with **Rebind** repairs. Play
-does not use the result before WB5.
+and World Release use the saved result.
 
 1. From **World → Render Graphs** choose **Customize for this World**.
    Start with a copy of the shared choices. Add an existing project root,
@@ -260,7 +261,8 @@ started, including modal Details. Clear the error after successful repair.
 
 ### Present, play and package
 
-The native viewport uses the resolver and the cook (WB4) is implemented. Play remains proposed for WB5.
+The native viewport uses the resolver, the cook (WB4) is implemented and Play and
+World Release honour the bindings (WB5) on the macOS Metal player.
 
 **Viewport.** Keep source editing independent of activation. List only eligible
 roots for the active target. A request from Build & Preview, Live Preview,
@@ -288,6 +290,16 @@ the selected graph, stop before launch and explain which profile is missing.
 Offer an explicit one-run Engine Raster choice only if allowed, or open the
 binding for repair. A running player checks every switch against the destination
 World, commits the pair together and keeps the old pair on failure.
+
+WB5 implements this for the macOS Metal first-person player. Play cooks the
+World's single admitted choice for `metal` and runs the player's
+`--check-bound-graph` admission before the window opens. Each World owns its
+renderer, so a doorway prepares the destination's graph, extraction, camera
+and history together and swaps them at a frame boundary only when its first
+frame succeeds. A shared root still starts with fresh history. The player
+admits only cooked graphs with Engine Raster's CPU interface; another
+interface is reported as an unavailable choice. See
+[Play a World with its bound render graph](playable-world-workflow.md#play-a-world-with-its-bound-render-graph).
 
 **Cook.** Freeze the policy revision, targets, choices, exact sources and build
 profile. A full export includes the reachable choices for its included targets.
@@ -339,9 +351,11 @@ for the available display controls. The
 validate grants. The [Qt-free RS2 host](../development/render-graph-authoring.md#run-a-scalar-callback-in-a-source-build)
 runs scalar callbacks and exposes lifecycle events in source builds. RV1 adds
 [project declarations and scoped native storage](../development/render-graph-authoring.md#declare-project-render-variables).
+RS3 adds [asynchronous reads of completed results](../development/render-graph-authoring.md#read-gpu-results-with-a-render-script)
+with bounded copies and CPU reductions.
 RS4 adds [staged writes, an optional GPU branch and later-render feedback](../development/render-graph-authoring.md#stage-script-writes-and-optional-gpu-work)
 as native building blocks. The editor and player do not yet schedule them.
-Automatic scheduling, device transfers and the remaining editor interactions below
+Automatic scheduling and the remaining editor interactions below
 are proposals from [#3888](https://github.com/The-Ludus-Project/Ludus/issues/3888)
 and [#3916](https://github.com/The-Ludus-Project/Ludus/issues/3916).
 Give a project two independent tools. A **render script** reads declared

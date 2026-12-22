@@ -45,8 +45,23 @@ target_link_libraries(ludus_player_switches PUBLIC Ludus::GameplayPlayableWorld 
     PRIVATE Ludus::FoundationLogging)
 ludus_apply_project_defaults(ludus_player_switches)
 
+# The player's reader for cooked LudusBoundGraphs tables: admits each World's graph choice before activation (WB5).
+add_library(ludus_player_graph_bindings STATIC player_graph_bindings.cpp)
+target_include_directories(ludus_player_graph_bindings PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(ludus_player_graph_bindings PUBLIC Ludus::FoundationParsingJson Ludus::FoundationFilesystem
+    PRIVATE Ludus::Content Ludus::RenderGraphFormat Ludus::FoundationStrings)
+ludus_apply_project_defaults(ludus_player_graph_bindings)
+
 if(LUDUS_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED CONFIG)
+
+    add_executable(ludus_player_graph_binding_tests tests/player_graph_binding_tests.cpp)
+    target_link_libraries(ludus_player_graph_binding_tests PRIVATE ludus_player_graph_bindings ludus_test_files
+        Catch2::Catch2WithMain)
+    ludus_apply_project_defaults(ludus_player_graph_binding_tests)
+    ludus_enable_test_exceptions(ludus_player_graph_binding_tests)
+    add_test(NAME ludus_player_graph_binding_tests COMMAND ludus_player_graph_binding_tests)
+    set_tests_properties(ludus_player_graph_binding_tests PROPERTIES LABELS "unit;world" TIMEOUT 30)
     if(TARGET ludus_player_ambience)
         add_executable(ludus_player_ambience_tests tests/player_ambience_tests.cpp)
         target_include_directories(ludus_player_ambience_tests PRIVATE "${PROJECT_SOURCE_DIR}/modules/audio/tests")
@@ -135,17 +150,19 @@ endif()
 if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
     add_executable(ludus_first_person_player
         main.cpp raster_trial.cpp player_capture.cpp player_scene.cpp player_renderer.cpp player_behavior.cpp player_world.cpp
-        player_route.cpp player_prompt.mm input_trial.cpp route_hitch.cpp player_sky_control.cpp)
+        player_route.cpp player_prompt.mm input_trial.cpp route_hitch.cpp player_sky_control.cpp player_graph_selection.cpp)
     target_sources(ludus_first_person_player PRIVATE player_capture.h player_prompt.h player_pickup.h player_route.h player_world.h
-        route_hitch.h)
+        route_hitch.h player_graph_selection.h)
     target_link_libraries(ludus_first_person_player PRIVATE Ludus::GameplayTraversal Ludus::GameplayPlayableWorld
-        ludus_player_ambience ludus_player_pickups
+        ludus_player_ambience ludus_player_pickups ludus_player_graph_bindings
         ludus_player_cloud_weather ludus_player_fluid_surface ludus_player_sequences ludus_player_switches ludus_player_earth_sky
         Ludus::GraphicsRenderer Ludus::Platform Ludus::FoundationFilesystem Ludus::FoundationTime
         Ludus::FoundationLogging Ludus::FoundationProfiling Ludus::SceneFormat)
     ludus_apply_project_defaults(ludus_first_person_player)
     if(LUDUS_BUILD_FLAVOR STREQUAL "Release")
         ludus_sdk_register_feature(PlayableWorldRaster)
+        # WB5: the player admits a World's cooked bound graph table (world_release.BOUND_GRAPH_FEATURE).
+        ludus_sdk_register_feature(PlayableWorldBoundGraphs)
         # World Release copies the player into Ludus World.app/Contents/MacOS and the SDK runtime libraries it
         # names below into Contents/Frameworks (scripts/python/ludus_tools/world_release.py).
         set_target_properties(ludus_first_person_player PROPERTIES INSTALL_RPATH "@executable_path/../Frameworks")
@@ -246,4 +263,14 @@ if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
     get_property(player_graph GLOBAL PROPERTY LUDUS_DEFAULT_RENDER_GRAPH_DIR)
     ludus_compile_render_graph(TARGET ludus_first_person_player NAME player_raster
         MANIFEST "${player_graph}/main.lushader.json")
+    if(LUDUS_BUILD_TESTS AND LUDUS_COMPILED_LOG_LEVEL LESS_EQUAL 2 AND TARGET luslc)
+        # WB5: two Worlds with distinct bound graphs, cooked for Metal with the same helpers and tools.
+        add_test(NAME ludus_first_person_world_bound_graphs
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/bound_graph_fixture.py"
+                "$<TARGET_FILE:ludus_first_person_player>" --default-graph "${player_graph}"
+                --helper "${CMAKE_CURRENT_BINARY_DIR}/ludus-graphs/ludus_first_person_player/player_raster/helper"
+                --compiler "${LUDUS_SLANG_COMPILER}" --luslc "$<TARGET_FILE:luslc>")
+        set_tests_properties(ludus_first_person_world_bound_graphs PROPERTIES TIMEOUT 600
+            LABELS "native;renderer;gpu;world-graph-bindings")
+    endif()
 endif()

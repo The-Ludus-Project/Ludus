@@ -1404,6 +1404,13 @@ private:
         {
             return NO_NODE;
         }
+        // `const` comes first, as on a local: `const in uniform T name`
+        // (docs/architecture/shading-language.md#const-parameters).
+        if (isWord("const") == true)
+        {
+            mTree.Nodes[node].IsConst = true;
+            ++mPosition;
+        }
         if (isWord("in") == true || isWord("out") == true || isWord("inout") == true)
         {
             mTree.Nodes[node].Direction = isWord("in") == true    ? ParameterDirection::In
@@ -1414,6 +1421,12 @@ private:
         if (isWord("uniform") == true)
         {
             mTree.Nodes[node].IsUniform = true;
+            ++mPosition;
+        }
+        if (isWord("const") == true)
+        {
+            reportMisplacedConst(node);
+            mTree.Nodes[node].IsConst = true;
             ++mPosition;
         }
         addChild(node, parseType());
@@ -1438,6 +1451,30 @@ private:
         }
         finish(node);
         return node;
+    }
+
+    /// @brief Report a `const` at the current token that follows the direction or `uniform` of
+    /// parameter `parameter`, or repeats its leading `const`.
+    ///
+    /// The fix removes a repeat, or moves the keyword to the front of the parameter, where LUSL
+    /// spells it.
+    void reportMisplacedConst(uint32 parameter) noexcept
+    {
+        const uint32 current = static_cast<uint32>(mPosition);
+        internal::FixBuilder fix(mRequest, mInput);
+        if (mTree.Nodes[parameter].IsConst == true)
+        {
+            fix.Remove(current);
+            reportWithFix(DiagnosticCode::UnexpectedToken, ComposeMessage("'const' appears twice"), fix.GetFix());
+            return;
+        }
+        fix.Remove(current);
+        fix.InsertBefore(mTree.Nodes[parameter].FirstToken, "const ");
+        reportWithFix(DiagnosticCode::UnexpectedToken,
+                      ComposeMessage("'const' comes first on a parameter: write 'const ",
+                                     spell(mTree.Nodes[parameter].FirstToken),
+                                     " ...'"),
+                      fix.GetFix());
     }
 
     // ----- Types ---------------------------------------------------------------------------------

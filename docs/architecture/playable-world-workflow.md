@@ -20,7 +20,9 @@ controller, default spawn and renderer. The proposed
 [World and scene graph bindings](render-graph-authoring.md#world-and-scene-graph-bindings)
 let the project choose a different default graph and set of allowed graphs
 for each World. Play resolves the World it launches, independently of the
-graph open for editing. The current first-person player supports Engine Raster.
+graph open for editing. The macOS first-person player draws each World with
+its [bound graph](#play-a-world-with-its-bound-render-graph) when that graph
+shares Engine Raster's interface, and with Engine Raster otherwise.
 Platform, package and developer
 launch options belong in their existing project or Release surfaces. An author
 can learn the common path from one button and still find the individual choices
@@ -189,7 +191,9 @@ previous saved inputs and package.
 Release runs the same World preparation and paired script cook as Play. It
 packages the SDK's native player, the prepared snapshot with its runtime
 dependencies, and the saved starting spawn. It signs the app ad hoc and verifies
-the ZIP from a clean extraction. Extract `game.zip` and open **Ludus World.app**
+the ZIP from a clean extraction. A project with `ludus.rendering.json` also
+packages the Starting World's [bound graph](#play-a-world-with-its-bound-render-graph).
+Extract `game.zip` and open **Ludus World.app**
 from any folder. The app starts in the saved World without an Editor, SDK or
 project source tree. `build-info.json` records the SDK and target identities,
 World and start digests, and the exact runtime snapshot digest.
@@ -623,7 +627,10 @@ The first Play opens **Set Up Play**. It reads saved Worlds and never edits one.
   chosen for you; the saved spawn or the selected entity comes first when the
   World has several. **Show in World** opens the World and selects the spawn
   while the dialog stays open.
-- **Renderer** is **Engine Raster**. The project's own render graph is unchanged.
+- **Renderer** is **Engine Raster** unless the project has `ludus.rendering.json`.
+  Then each World plays with its
+  [bound graph](#play-a-world-with-its-bound-render-graph). The graph open
+  for editing is unchanged.
   When the World has components the built-in Raster player does not draw or
   use, a note under the Renderer names them, such as **Engine Raster plays
   sponza without GI Probe Volume on GI Probe Volume**. The game leaves them out;
@@ -703,6 +710,94 @@ fields.
 Current limits: the spawn check does not yet preview the player's collision box
 in the viewport. Play starts saved Worlds only, and the setup choices
 are not yet on a **Project Settings → Play** page.
+
+## Play a World with its bound render graph
+
+A project with `ludus.rendering.json` plays each World with the graph its
+[binding](render-graph-authoring.md#world-and-scene-graph-bindings) selects.
+Play, **Play This World**, doorway transitions and World Release use the
+saved bindings, never the graph open for editing or the `renderer` field of
+`ludus.start.json`. A project without `ludus.rendering.json` plays every World
+with Engine Raster, as before.
+
+**Supported profile.** The macOS first-person player draws with Metal. It
+admits a cooked graph whose CPU interface is Engine Raster's: one `RendererStatic`
+scene draw, its camera and an exported color target, as in the engine's
+[default graph](../development/render-graph-authoring.md#start-customizing-the-renderer)
+and its edited copies. A graph with another interface, a graph without the
+`metal` profile and every other platform are reported before launch as
+unavailable. Nothing substitutes Engine Raster for them.
+
+1. Bind graphs to Worlds in **World → Render Graphs** or **Project Settings →
+   Render graph bindings**, and save Project Settings.
+2. Choose **Play** or **Play This World**. **Output** names the World's choice,
+   for example `title.world.json plays with menu#Night (target binding)`.
+   Engine Raster needs no shader tools. Another choice is cooked alone into
+   `out/play/bound-graphs` with the project's shader tools, reusing each root's
+   graph build. The player then admits the choice against the cooked table
+   without opening a window.
+3. When the choice cannot play, **Render Graph Unavailable** names the World,
+   the graph and the reason. **Open Render Graph Bindings** opens the World's
+   binding for repair. **Play Once with Engine Raster** appears only when the
+   World allows Engine Raster; it plays this run only and leaves the binding
+   unchanged. **Cancel** is the default.
+
+While the game runs, each doorway admits the destination World's default
+from the same table. The destination's renderer, extraction, camera and
+history are prepared together and presented at a frame boundary only after
+their first frame succeeds. A destination that fails, including a graph that
+belongs to another World, keeps the current World, its image and its input,
+and logs the reason. Its GPU resources are retired after their work completes.
+Every entry into a World starts fresh history, even when both Worlds share a
+root.
+
+**Release.** For `macos-world-release`, the selected macOS Release SDK must list
+`PlayableWorldBoundGraphs` when the Starting World's default is not Engine
+Raster. Release cooks that one choice for `metal` into
+`Ludus World.app/Contents/Resources/bound-graphs`. `build-info.json` records
+the graph, configuration, binding revision and table identity, and package
+verification admits exactly that choice from the moved archive. A Starting
+World that defaults to Engine Raster ships no table.
+
+**Run the player directly.** The player accepts a cooked generation from
+[`cook-bindings`](../development/render-graph-authoring.md#cook-bound-graph-choices):
+
+```sh
+./ludus_first_person_player walk.luplay SPAWN_ENTITY_KEY \
+  --bound-graphs out/play/bound-graphs/generations/IDENTITY \
+  [--graph KEY] [--configuration ID] [--binding-revision SHA256|legacy] [--check-bound-graph]
+```
+
+The player reads the World's project path from the snapshot manifest. Without
+`--graph` the World's default plays; `--graph` and `--configuration` apply to
+the starting World only, and doorway destinations play their defaults.
+`--binding-revision` rejects a table cooked from other saved bindings.
+`--check-bound-graph` admits the starting World's choice and exits. Each
+rejection starts with `[bound-graph:Status]`:
+
+| Status | Meaning and repair |
+| --- | --- |
+| `Unreadable`, `Malformed`, `UnsupportedVersion`, `CapacityExceeded` | The table is missing, damaged, from another version or larger than the player reads (256 artifacts or sources per graph). Cook it again. |
+| `OutOfScope` | The World is not in the table. Cook it with this World. |
+| `Denied` | The graph is not allowed for this World, even if another World ships its bytes. Choose an allowed graph or bind it. |
+| `Stale` | The table was cooked from other saved bindings. Play again. |
+| `Damaged` | A runtime does not match its recorded size or SHA-256. Cook it again. |
+| `Unavailable` | The choice has no `metal` runtime or another CPU interface. Choose another graph. |
+
+The two-World fixture binds blue to Engine Raster and green to a quarter-exposure
+copy of the default graph. It cooks the copy with the real graph build and
+compares the default and explicit choices with Engine Raster. It checks the
+denied, stale and corrupt requests, keeps blue when green's runtime is damaged
+and recovers after repair. It runs the player from a relocated app and from a
+moved World Release app.
+
+```sh
+ctest --test-dir out/build/macos-clang-debug -R ludus_first_person_world_bound_graphs --output-on-failure
+```
+
+The Metal result is recorded in the
+[GPU coverage ledger](../development/gpu-coverage-ledger.md). Other backends
+have no first-person player yet.
 
 ## Follow Play as it starts
 

@@ -45,6 +45,22 @@ struct PreprocessRequest final
     foundation::BorrowedView<const foundation::BorrowedView<const char>> IncludeDirectories;
 };
 
+/// @brief An engine SDK header that Preprocess recognized by its exact content.
+///
+/// Recognition compares the SHA-256 digest of a whole file with the digest of the header this
+/// library was built with, so a source, staged or installed copy of that header is recognized
+/// under any path, while an edited copy, a lookalike or another SDK version is not. Diagnostics
+/// that rely on the meaning of engine declarations, such as `surface-visibility-origin`, stay
+/// silent unless their declarations come from a recognized header.
+enum class SdkHeader : foundation::uint8
+{
+    /// Not a recognized header, or a file Preprocess did not read.
+    None,
+    /// The renderer's generated `scene_shader.luslh`: the shared scene shader interface
+    /// (docs/architecture/shared-scene-shader-contract.md).
+    SceneShader,
+};
+
 /// @brief Output of Preprocess.
 ///
 /// On Ready, `Tokens` is the complete translation unit after includes, conditionals and macro
@@ -66,6 +82,10 @@ struct PreprocessResult final
     /// One 0/1 byte per configuration value, set when the source expanded or tested it. Build
     /// identity records these values.
     foundation::Array<foundation::uint8> ConfigurationReadMask;
+    /// One entry per request file: the SDK header the file is, by its exact content; SdkHeader::None
+    /// for other files and for files Preprocess did not read. Kept on every outcome, like the read
+    /// masks.
+    foundation::Array<SdkHeader> SdkHeaders;
     /// Reported problems in the order found; at most MAX_DIAGNOSTICS.
     foundation::Array<Diagnostic> Diagnostics;
     /// Number of diagnostics found after `Diagnostics` reached MAX_DIAGNOSTICS.

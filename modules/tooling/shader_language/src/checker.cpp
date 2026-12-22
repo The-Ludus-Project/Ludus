@@ -235,6 +235,13 @@ public:
             {
                 mSink.ReportOutOfMemory();
             }
+            // The visibility advisory runs last, after every error rule, so its bounded warnings
+            // never displace an error.
+            if (isFlowClean == true && mSink.HasOutOfMemory() == false &&
+                internal::AnalyzeVisibilityOrigins(inputs, mSink) == false)
+            {
+                mSink.ReportOutOfMemory();
+            }
         }
         return finish();
     }
@@ -3304,8 +3311,18 @@ private:
         return signature;
     }
 
+    /// @brief The direction a caller sees for `parameter`: an unmarked parameter is `in`.
+    ///
+    /// Parameter `const` and the choice between writing `in` and leaving it implied are spellings of
+    /// the definition, not of the signature, so overloads, redeclarations and interface conformance
+    /// compare this direction (docs/architecture/shading-language.md#const-parameters).
+    [[nodiscard]] static ParameterDirection getCallDirection(const Symbol& parameter) noexcept
+    {
+        return parameter.Direction == ParameterDirection::Unmarked ? ParameterDirection::In : parameter.Direction;
+    }
+
     /// True when two functions take the same parameter types; with `isDirectionCompared`, also
-    /// the same directions.
+    /// the same directions as callers see them.
     [[nodiscard]] bool areSameParameters(uint32 left, uint32 right, bool isDirectionCompared) const noexcept
     {
         const Symbol& a = mModel.Symbols[left];
@@ -3318,7 +3335,7 @@ private:
         {
             const Symbol& p = mModel.Symbols[mModel.Members[a.FirstMember + i]];
             const Symbol& q = mModel.Symbols[mModel.Members[b.FirstMember + i]];
-            if (p.Type != q.Type || (isDirectionCompared == true && p.Direction != q.Direction))
+            if (p.Type != q.Type || (isDirectionCompared == true && getCallDirection(p) != getCallDirection(q)))
             {
                 return false;
             }
@@ -3663,9 +3680,38 @@ private:
         declared.HasDefault = defaultValue != NO_NODE;
         declared.Value = value;
         declared.IsUniform = syntax.IsUniform == true && checkUniformParameter(node, stage) == true;
+        declared.IsConstParameter = syntax.IsConst == true && checkConstParameter(node) == true;
         ++getSymbol(function).MemberCount;
         mModel.NodeTypes[node] = type;
         (void)bindSymbol(symbol);
+    }
+
+    /// @brief True when `const` may qualify parameter `node`: an `in` parameter.
+    ///
+    /// An `out` or `inout` parameter exists to be written, so `const` contradicts it. The fix
+    /// removes `const`, which keeps the parameter's meaning for its callers; the message also names
+    /// the other repair, dropping the direction to make a read-only input.
+    [[nodiscard]] bool checkConstParameter(uint32 node) noexcept
+    {
+        const SyntaxNode& syntax = getNode(node);
+        if (syntax.Direction != ParameterDirection::Out && syntax.Direction != ParameterDirection::Inout)
+        {
+            return true;
+        }
+        const std::string_view direction = syntax.Direction == ParameterDirection::Out ? "out" : "inout";
+        internal::FixBuilder fix(mRequest, mInput);
+        fix.Remove(syntax.FirstToken);
+        report(DiagnosticCode::DirectionMismatch,
+               node,
+               ComposeMessage("parameter '",
+                              spell(syntax.Token),
+                              "' is both 'const' and '",
+                              direction,
+                              "'; remove 'const' to keep writing it, or remove '",
+                              direction,
+                              "' to make it a read-only input"),
+               fix.GetFix());
+        return false;
     }
 
     /// True when `uniform` may qualify parameter `node`: an `in` parameter of an ordinary function.
@@ -7076,6 +7122,23 @@ private:
                                           spellNode(node),
                                           "' is a uniform declared by Slang and is read-only; copy it into a local "
                                           "variable to change the value"));
+                    return false;
+                }
+                // A const parameter is read-only in the body, like a const local
+                // (docs/architecture/shading-language.md#const-parameters).
+                if (declared.Kind == SymbolKind::Parameter && declared.IsConstParameter == true)
+                {
+                    const TypeNameText type = nameOf(declared.Type);
+                    report(DiagnosticCode::NotAssignable,
+                           node,
+                           ComposeMessage("'",
+                                          spellNode(node),
+                                          "' is the read-only parameter 'const ",
+                                          type.GetView(),
+                                          " ",
+                                          spellNode(node),
+                                          "'; copy it into a local variable to change the value, or remove 'const' "
+                                          "from the parameter"));
                     return false;
                 }
                 if (declared.Kind == SymbolKind::Parameter ||

@@ -749,9 +749,12 @@ TEST_CASE("The graph canvas binds its root to a World and a scene with Propertie
     EditorFixture editor;
     GraphBindingsDocument& document = editor.GetDocument();
     RendererWorkspace& renderer = editor.GetRenderer();
-    renderer.SetLivePreview(false);
     REQUIRE(renderer.OpenGraph(QDir(editor.Root).filePath(QString(MENU_ROOT))) == true);
-    QApplication::processEvents();
+    // Opening a graph with World rendering on turns Live Preview on, and the build it cancelled still reports later.
+    // A finishing build rewrites the status line, so stop live builds and let the last one report before binding.
+    renderer.SetLivePreview(false);
+    REQUIRE(QTest::qWaitFor([&renderer]() { return renderer.IsBuildPending() == false; }, TOOL_TIMEOUT_MILLISECONDS) ==
+            true);
     const bool wasGraphDirty = renderer.IsDirty();
 
     // Cancel leaves the draft alone.
@@ -905,5 +908,76 @@ TEST_CASE("Removing a bound World or graph package is blocked with the binding r
     CHECK(graph.contains(QString(MENU_ROOT)) == true);
     CHECK(QFileInfo::exists(root.filePath(QString(MENU_ROOT))) == true);
     CHECK(root.exists(QStringLiteral(".ludus-trash")) == false);
+}
+
+TEST_CASE("A World whose bound graph cannot play offers its bindings and, where allowed, one Engine Raster run",
+          "[editor][world-graph-bindings][shell]")
+{
+    EditorFixture editor;
+    // Title allows Engine Raster beside Main; Arena inherits the shared choices, which do not.
+    GraphBindings bindings = MakeSharedBindings();
+    bindings.Targets = {GraphBindingRow
+    {
+        .Target = World(TITLE_WORLD),
+        .Choice =
+            GraphBindingChoice
+            {
+                .Allowed = {QStringLiteral("main"), GetEngineRasterGraphKey()},
+                .DefaultGraph = QStringLiteral("main"),
+                .DefaultConfiguration = QString(DEFAULT_CONFIGURATION),
+            },
+    }};
+    WriteBytes(QDir(editor.Root).filePath(GetGraphBindingsFileName()),
+               QJsonDocument(WriteGraphBindings(bindings)).toJson());
+    editor.Controller.OpenProject(QDir(editor.Root).filePath(QStringLiteral("ludus.project.json")));
+    QApplication::processEvents();
+    WaitForIdle(editor.GetDocument());
+    REQUIRE(editor.GetDocument().GetSaved() == bindings);
+
+    // The dialog opened last is the one this report shows; earlier ones delete themselves when closed.
+    const auto report = [&editor](const QString& world, const QString& graph) -> QMessageBox& {
+        Q_EMIT editor.Controller.WorldGraphUnavailable(
+            world,
+            graph,
+            QStringLiteral("[bound-graph:Unavailable] main#Default has no metal runtime."));
+        QApplication::processEvents();
+        QMessageBox* dialogOrNull = nullptr;
+        for (QMessageBox* candidate :
+             editor.Window.findChildren<QMessageBox*>(QStringLiteral("worldGraphUnavailableDialog")))
+        {
+            if (candidate->isVisible() == true)
+            {
+                dialogOrNull = candidate;
+            }
+        }
+        REQUIRE(dialogOrNull != nullptr);
+        return *dialogOrNull;
+    };
+
+    QMessageBox& title = report(QString(TITLE_WORLD), QStringLiteral("main"));
+    CHECK(title.defaultButton() == title.button(QMessageBox::Cancel));
+    CHECK(title.informativeText().contains(QStringLiteral("no metal runtime")) == true);
+    CHECK(title.findChild<QPushButton*>(QStringLiteral("playOnceWithRasterButton")) != nullptr);
+    title.button(QMessageBox::Cancel)->click();
+    QApplication::processEvents();
+
+    // Engine Raster itself was refused, or the World does not allow it: no one-run substitute is offered.
+    const auto requireNoRaster = [&report](const QString& world, const QString& graph, const QString& reason) {
+        QMessageBox& dialog = report(world, graph);
+        CHECK(dialog.findChild<QPushButton*>(QStringLiteral("playOnceWithRasterButton")) == nullptr);
+        CHECK(dialog.informativeText().contains(reason) == true);
+        dialog.button(QMessageBox::Cancel)->click();
+        QApplication::processEvents();
+    };
+    requireNoRaster(QString(TITLE_WORLD), GetEngineRasterGraphKey(), QStringLiteral("itself could not start"));
+    requireNoRaster(QString(ARENA_WORLD), QStringLiteral("main"), QStringLiteral("cannot substitute"));
+
+    // The repair opens the World's own bindings where the author acted, with Properties hidden.
+    QMessageBox& repair = report(QString(TITLE_WORLD), QStringLiteral("main"));
+    FindWidget<QPushButton>(repair, QStringLiteral("openGraphBindingsButton"))->click();
+    QApplication::processEvents();
+    CHECK(editor.GetSettings().isVisible() == true);
+    CHECK(editor.GetSettings().GetSelectedScope() == World(TITLE_WORLD));
+    CHECK(editor.GetDocument().GetSaved() == bindings);
 }
 } // namespace ludus::editor

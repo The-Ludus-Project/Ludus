@@ -8,6 +8,7 @@
 #include <ludus/runtime/render_variables/schedule.hpp>
 
 #include <cstdio>
+#include <limits>
 
 namespace
 {
@@ -49,6 +50,22 @@ Status Trace(const Event& event, Commands& inoutCommands) noexcept
     (void)inoutCommands.Report(event.Request);
     (void)inoutCommands.Report(event.Epoch);
     return inoutCommands.Report(event.Trigger == Phase::ResultsReady ? event.Result : -1);
+}
+
+// Mirrors the "results" Luau fixture: the typed values, the originating render and the private state.
+Status ReadResults(const Event& event, Commands& inoutCommands) noexcept
+{
+    (void)inoutCommands.Report(static_cast<float64>(event.Results.GetSize()));
+    for (const float64 value : event.Results)
+    {
+        (void)inoutCommands.Report(value);
+    }
+    (void)inoutCommands.Report(event.Frame);
+    (void)inoutCommands.Report(event.Render);
+    (void)inoutCommands.Report(event.Revision);
+    (void)inoutCommands.Report(event.Request);
+    (void)inoutCommands.Report(event.State);
+    return inoutCommands.SetState(event.State + 1);
 }
 
 Status Meter(const Event& event, Commands& inoutCommands) noexcept
@@ -200,6 +217,101 @@ void ExerciseLoop() noexcept
     live.Send(render, Status::Stale);
     live.Send({ .Trigger = Phase::Submitted, .Frame = 2, .View = 1, .Render = 2, .Request = 6 });
     live.Retire();
+}
+
+// RS3 delivery: a typed result names its originating frame, render and captured revision, arrives once,
+// never writes into live state after an input edit and releases its request on every outcome.
+void CheckResults() noexcept
+{
+    constexpr uint32 FIRST_REVISION = 7;
+    constexpr uint32 EDITED_REVISION = 8;
+    constexpr uint32 FRAME = 41;
+    constexpr usize HEADER = 1;
+    constexpr usize TRAILER = 5;
+    constexpr float64 VALUES[] = {1.5, -2, 0.25};
+    constexpr usize VALUE_COUNT = sizeof(VALUES) / sizeof(VALUES[0]);
+    Host native;
+    Host luau;
+    Batch expected;
+    Batch actual;
+    Fixture fixture;
+    const Program nativeProgram[] = {{Phase::ResultsReady, {}, ReadResults, {}}};
+    const Program luauProgram[] = {{Phase::ResultsReady, {}, nullptr, fixture.Read("results")}};
+    LUDUS_REQUIRE(native.Apply(LIVE, nativeProgram, {}, expected) == Status::Committed);
+    LUDUS_REQUIRE(luau.Apply(LIVE, luauProgram, {}, actual) == Status::Committed);
+    const auto send = [&](Event event, Status status) noexcept {
+        event.Owner = LIVE;
+        LUDUS_REQUIRE(native.Dispatch(event, expected) == status);
+        LUDUS_REQUIRE(luau.Dispatch(event, actual) == status);
+        Compare(expected, actual);
+    };
+    const auto cancel = [&](Event event, Status status) noexcept {
+        event.Owner = LIVE;
+        LUDUS_REQUIRE(native.Cancel(event) == status);
+        LUDUS_REQUIRE(luau.Cancel(event) == status);
+    };
+    const auto render = [&](uint32 frame, uint32 serial, uint32 request) noexcept {
+        send({ .Trigger = Phase::HostFrame, .Frame = frame }, Status::Committed);
+        send({ .Trigger = Phase::BeforeRender, .Frame = frame, .View = 1, .Render = serial }, Status::Committed);
+        send({ .Trigger = Phase::Submitted, .Frame = frame, .View = 1, .Render = serial, .Request = request },
+             Status::Committed);
+        return Event{ .Trigger = Phase::ResultsReady, .Frame = frame, .View = 1, .Render = serial, .Request = request };
+    };
+    send({ .Trigger = Phase::InputsChanged, .Revision = FIRST_REVISION }, Status::Committed);
+
+    // Frame 41's copy completes after frame 42 was prepared and submitted; it still names frame 41.
+    Event first = render(FRAME, 1, 1);
+    send({ .Trigger = Phase::HostFrame, .Frame = FRAME + 1 }, Status::Committed);
+    send({ .Trigger = Phase::BeforeRender, .Frame = FRAME + 1, .View = 1, .Render = 2 }, Status::Committed);
+    send({ .Trigger = Phase::Submitted, .Frame = FRAME + 1, .View = 1, .Render = 2 }, Status::Committed);
+    first.Results = {VALUES, VALUE_COUNT};
+    send(first, Status::Committed);
+    LUDUS_REQUIRE(actual.GetSize() == HEADER + VALUE_COUNT + TRAILER && actual[0].Value == VALUE_COUNT);
+    for (usize i = 0; i < VALUE_COUNT; ++i)
+    {
+        LUDUS_REQUIRE(actual[HEADER + i].Value == VALUES[i]);
+    }
+    const usize trailer = HEADER + VALUE_COUNT;
+    LUDUS_REQUIRE(actual[trailer].Value == FRAME && actual[trailer + 1].Value == 1);
+    LUDUS_REQUIRE(actual[trailer + 2].Value == FIRST_REVISION && actual[trailer + 3].Value == 1);
+    LUDUS_REQUIRE(actual[trailer + 4].Value == 0);
+    // Exactly one delivery.
+    send(first, Status::Stale);
+    LUDUS_REQUIRE(actual.GetSize() == HEADER + VALUE_COUNT + TRAILER);
+
+    // A light edit between submission and copy: compare against revision 7 only and keep live state.
+    Event edited = render(FRAME + 2, 3, 2);
+    send({ .Trigger = Phase::InputsChanged, .Revision = EDITED_REVISION }, Status::Committed);
+    edited.Results = {VALUES, 1};
+    send(edited, Status::Previous);
+    LUDUS_REQUIRE(actual[HEADER + 1 + 2].Value == FIRST_REVISION && actual[HEADER + 1 + 4].Value == 1);
+    send(edited, Status::Stale);
+
+    // A failed or cancelled copy releases the request; a late completion cannot publish.
+    const Event cancelled = render(FRAME + 3, 4, 3);
+    cancel(cancelled, Status::Committed);
+    cancel(cancelled, Status::Stale);
+    send(cancelled, Status::Stale);
+
+    // Bounded, finite values. A rejected delivery still releases its request.
+    StaticArray<float64, MAX_RESULTS + 1> many{};
+    Event oversized = render(FRAME + 4, 5, 4);
+    oversized.Results = {many.GetData(), many.GetSize()};
+    send(oversized, Status::InvalidValue);
+    const float64 notFinite[] = {std::numeric_limits<float64>::quiet_NaN()};
+    Event invalid = render(FRAME + 5, 6, 5);
+    invalid.Results = notFinite;
+    send(invalid, Status::InvalidValue);
+    send(invalid, Status::Stale);
+
+    // Only the first delivery advanced the private state.
+    Event last = render(FRAME + 6, 7, 6);
+    last.Results = {VALUES, 1};
+    send(last, Status::Committed);
+    LUDUS_REQUIRE(actual[HEADER + 1 + 2].Value == EDITED_REVISION && actual[HEADER + 1 + 4].Value == 1);
+    LUDUS_REQUIRE(native.Retire(LIVE, expected) == Status::Committed);
+    LUDUS_REQUIRE(luau.Retire(LIVE, actual) == Status::Committed);
+    cancel(last, Status::Stale);
 }
 
 void CheckFailure(const char* name, Status failure, Callback nativeOrNull = nullptr, Limits limits = {}) noexcept
@@ -526,6 +638,7 @@ int main()
     CheckReplacement();
     CheckSchedule();
     ExerciseLoop();
+    CheckResults();
     CheckOrder();
     CheckRollback();
     CheckFailure("duplicate", Status::Denied);

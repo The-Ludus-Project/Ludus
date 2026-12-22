@@ -84,6 +84,37 @@ TEST_CASE("LUSL parser reads functions, parameters and attributes", "[shader-lan
           "(type float32x3)) (parameter inout seed (type uint32) (number-literal 1)))");
 }
 
+TEST_CASE("LUSL parser reads const parameters", "[shader-language][parser]")
+{
+    CHECK(ParseFirst("float32x3 Shade(const float32x3 normalWorld, const in uniform uint32 mode);") ==
+          "(function-declaration Shade (type float32x3) (parameter const normalWorld (type float32x3)) (parameter "
+          "const in mode (type uint32)))");
+    // The checker, not the parser, rejects `const` on a written parameter.
+    CHECK(ParseFirst("void Store(const out float32 outValue);") ==
+          "(function-declaration Store (type void) (parameter const out outValue (type float32)))");
+}
+
+TEST_CASE("LUSL parser moves a misplaced parameter const to the front", "[shader-language][parser]")
+{
+    // `const` follows the direction: the fix removes it there and inserts it before `in`.
+    const ParsedSource misplaced("float32 F(in const float32 x);");
+    REQUIRE(misplaced.GetTree().Diagnostics.GetSize() == 1);
+    const Diagnostic& moved = misplaced.GetTree().Diagnostics[0];
+    CHECK(moved.Code == DiagnosticCode::UnexpectedToken);
+    CHECK(moved.Message.GetView().find("write 'const in ...'") != std::string_view::npos);
+    REQUIRE(moved.Fix.EditCount == 2);
+    CHECK(moved.Fix.Edits[1].Inserted.GetView() == "const ");
+
+    // A repeated `const` is removed.
+    const ParsedSource repeated("float32 F(const uniform const float32 x);");
+    REQUIRE(repeated.GetTree().Diagnostics.GetSize() == 1);
+    const Diagnostic& removed = repeated.GetTree().Diagnostics[0];
+    CHECK(removed.Message.GetView().find("'const' appears twice") != std::string_view::npos);
+    REQUIRE(removed.Fix.EditCount == 1);
+    CHECK(removed.Fix.Edits[0].Inserted.GetView().empty() == true);
+    RequireSyntaxError("float32 F(in uniform const float32 x);", DiagnosticCode::UnexpectedToken);
+}
+
 TEST_CASE("LUSL parser reads structs, enums, extern blocks and static asserts", "[shader-language][parser]")
 {
     CHECK(ParseFirst("struct Hit\n{\n    float32x3 PositionWorld;\n    uint32 Count = 1;\n    float32 Get() { return "

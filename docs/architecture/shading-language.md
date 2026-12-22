@@ -434,7 +434,9 @@ Declarations without an initializer:
 ### Functions, parameters and calls
 
 Parameters are copied: `in` (the default), `out` (written, must be definitely
-assigned) and `inout`. There are no references.
+assigned) and `inout`. There are no references. An input parameter may also be
+`const`, which keeps the function's own copy read-only
+([const parameters](#const-parameters)).
 
 Call sites mark writable arguments, positionally or by name:
 
@@ -460,6 +462,45 @@ bool hasHit = TraceRadiance(scene, ray, out radiance);
   named callers, and the diagnostic names the old and new spelling.
 - **Overload resolution** considers names as well as types. Named arguments
   work for interface methods and constructors too.
+
+#### Const parameters
+
+`const` marks an input parameter that the function body must not change, such
+as a normal that a long shading function should not reuse as scratch space:
+
+```c
+float32x3 Shade(const float32x3 normalWorld, const in uniform uint32 mode);
+```
+
+`const` comes first, before the direction and `uniform`. It applies to `in`
+parameters, written or implied, of functions, methods, interface method
+requirements and templates. `const` with `out` or `inout` contradicts the
+direction and is `direction-mismatch`. Its fix removes `const`; the message
+also names the other repair, removing the direction to make a read-only input.
+
+In the body, the parameter follows the [rules of a `const` local](#runtime-const-locals):
+the parameter and its fields, elements and components are read-only. Reads and
+value copies are allowed. Assignments, increments and decrements, mutating
+method calls, and uses as `out` or `inout` arguments are `not-assignable`,
+and the message spells the parameter's `const` declaration.
+
+As with a top-level `const` on a C++ value parameter, `const` is not part of
+the function's signature. Neither is the choice between writing `in` and
+leaving it implied: callers see both as `in`.
+
+- It does not distinguish overloads, so two functions that differ only in
+  `const` are a redeclaration.
+- A declaration and its definition match with or without it, and the
+  definition's spelling governs the body.
+- An implementation conforms to an interface requirement whether or not
+  either side uses `const`.
+
+The argument stays a runtime value: uniformity, coordinate-space and
+definite-assignment analysis treat a `const` parameter as any other `in`
+parameter. Lowering emits it as an ordinary `in` parameter, so the Slang is the
+same with and without `const`. The checker records it as
+`Symbol::IsConstParameter`. [Issue 3952](https://github.com/The-Ludus-Project/Ludus/issues/3952)
+delivered it.
 
 Struct values are built with designated initializers. Omitted members take their
 declared default or zero, consistent with the zero rule. Positional brace
@@ -832,7 +873,10 @@ Signed `+`, `-` and `*` wrap on every target, as unsigned arithmetic does:
     compiler's;
   - a language-server mode of the same library in L4.
 
-### Visibility origin warning (proposed)
+### Visibility origin warning
+
+Status: the warning (#3938) and signature help (#3940) are implemented. The
+quick fix under [Edits and feedback](#edits-and-feedback) is still proposed (#3939).
 
 After `LoadVisibilitySurface` returns `SceneQuery::Surface`, these calls
 select different overloads. In the single-slit experiment the first ray
@@ -846,8 +890,8 @@ TestVisibility(scene = scene, queries = inout inoutQueries,
                receiver = hit, light = incidentLightSample);
 ```
 
-Propose `LUSL0561` (`surface-visibility-origin`), a semantic **warning**.
-Underline `hit.PositionWorld` and explain “Starting visibility at the raw
+`LUSL0561` (`surface-visibility-origin`) is a semantic **warning**.
+It underlines `hit.PositionWorld` and explains “Starting visibility at the raw
 surface position can hit the same triangle. Pass the surface hit as
 `receiver` to offset the ray, or keep an explicit origin if intended.”
 The checker can prove the argument's origin. It cannot predict a runtime
@@ -888,6 +932,39 @@ volume sample, edge point or unrelated `PositionWorld` stays silent.
 Leave `SampleLight`, `TestVisibilityExcludingTriangles`, user overloads
 and the typed receiver calls alone. Never infer the rule from vector
 type, variable name or textual matching.
+
+#### How the checker applies it
+
+- **SDK identity.** The preprocessor records, per snapshot file, whether its
+  text is byte for byte the renderer's generated `scene_shader.luslh`
+  (`PreprocessResult::SdkHeaders`). It compares the SHA-256 of a file of the
+  exact size with a digest CMake takes from the checked-in header when it
+  configures `Ludus::ShaderLanguage`, so the front end links neither Renderer
+  nor Content. Source, staged and installed copies match; an edited project
+  copy, a lookalike or a header of another engine version does not, and the
+  warning stays silent. Regenerating the header reconfigures the build.
+- **Declarations.** Only functions, structs and fields declared in that file
+  count: the four `TestVisibility` origin overloads, `SurfaceHit` and its
+  `PositionWorld`. Aliases resolve to their canonical type.
+- **Seeds.** `TraceClosest`, `TraceClosestExcludingTriangles`,
+  `LoadVisibilitySurface`, `LoadPrimaryHitSurface` and `TryGetSurfaceHit`
+  produce a hit through their `out` argument and `GetSurfaceHit` through its
+  value. A closest-hit callback's hit counts when the function has the exact
+  callback contract (`in SceneContext`, `in SurfaceHit`,
+  `inout RayQueryContext`, `inout` payload struct, `void`) and the module never
+  calls it; a called function is a helper whose hit may be edited.
+- **Flow.** A forward must-analysis per function body tracks up to 256 hit
+  locals and parameters. Joins intersect, a conditional operand (`?:`, the
+  right side of `&&`/`||`) only invalidates, and a loop or `switch`
+  invalidates, at its entry, every hit it writes anywhere, so no fixed point is
+  needed. Arguments are evaluated before the call is checked, so an argument
+  that writes the hit silences it.
+- **Bounds.** The pass runs last, only when the flow rules found no error, and
+  visits each statement once per specialization. Reports coalesce per authored
+  token. At most 64 warnings are retained, and 64 diagnostic slots stay free
+  for later stages, so errors after the warning still show; further findings
+  are counted as dropped. `Diagnostic::SpanBytes` carries the underlined
+  `hit.PositionWorld`, which the language server converts to its range.
 
 #### Edits and feedback
 
@@ -936,8 +1013,8 @@ errors remain visible.
 
 ### Style rules
 
-The checker separates style rules from language errors. The proposed
-visibility advisory is independent of both categories.
+The checker separates style rules from language errors. The
+[visibility advisory](#visibility-origin-warning) is independent of both categories.
 
 - **Style rules:**
   - **Naming**, from the engine's Slang naming rules:
