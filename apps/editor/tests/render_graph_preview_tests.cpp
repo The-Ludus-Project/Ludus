@@ -4031,9 +4031,14 @@ TEST_CASE("World viewport follows project shaders and keeps drawable output afte
             QTest::qWait(1);
             workspace.ServicePreview();
         }
-        INFO(workspace.GetStatusText().toStdString());
-        INFO(workspace.GetPreviewOrNull()->GetStatus().toStdString());
-        return isReady();
+        // Scoped messages would end with this call, before the caller's assertion could report them.
+        const bool hasFinished = isReady();
+        if (hasFinished == false)
+        {
+            UNSCOPED_INFO("Timed out: " << workspace.GetStatusText().toStdString() << "; "
+                                        << workspace.GetPreviewOrNull()->GetStatus().toStdString());
+        }
+        return hasFinished;
     };
     WorldGraphView* graphView = viewport.findChild<WorldGraphView*>();
     REQUIRE(graphView != nullptr);
@@ -4097,6 +4102,21 @@ TEST_CASE("World viewport follows project shaders and keeps drawable output afte
     }
     const QImage lastGood = graphView->GetImage();
     const uint64 generation = workspace.GetPreviewOrNull()->GetPresentedGeneration();
+    const QWidget* noticeOrNull = viewport.findChild<QWidget*>(QStringLiteral("viewportRenderRecovery"));
+    REQUIRE(noticeOrNull != nullptr);
+    // A failed edit shows the recovery notice below the graph view, which then redraws the retained generation in the
+    // remaining height. An image compared as soon as the edit fails is from before or after that redraw, depending on
+    // the machine (batch 51151353932), so wait for the shorter image and check what it shows.
+    const auto checkRetained = [&](uint64 expectedGeneration, bool isBlue) {
+        const RenderGraphPreview& preview = *workspace.GetPreviewOrNull();
+        REQUIRE(waitFor([&]() {
+                    const QSize shown = graphView->GetImage().size();
+                    return noticeOrNull->isVisible() == true && shown == preview.GetTargetSize() &&
+                           shown.height() < lastGood.height();
+                }) == true);
+        CHECK(preview.GetPresentedGeneration() == expectedGeneration);
+        CHECK(countPrimarySamples(graphView->GetImage(), isBlue) >= COLORED_SAMPLE_MINIMUM);
+    };
     // camera -> raster -> tonemap already supplies the displayed World. Dropping the tone-mapped
     // color back on camera.target must leave that published generation drawable.
     const uint64 beforeCycle = workspace.GetDocument().GetRevision();
@@ -4118,18 +4138,19 @@ TEST_CASE("World viewport follows project shaders and keeps drawable output afte
     REQUIRE(graphFile.write(oversizedGraph) == oversizedGraph.size());
     graphFile.close();
     REQUIRE(waitFor([&]() { return workspace.GetRenderProblem().isEmpty() == false; }) == true);
-    CHECK(graphView->GetImage() == lastGood);
+    checkRetained(generation, false);
     REQUIRE(graphFile.open(QIODevice::WriteOnly | QIODevice::Truncate) == true);
     REQUIRE(graphFile.write(graphBytes) == graphBytes.size());
     graphFile.close();
     REQUIRE(waitFor([&]() { return workspace.GetRenderProblem().isEmpty() == true; }) == true);
+    // Without the notice the retained generation fills the view again and draws the same pixels.
+    REQUIRE(waitFor([&]() { return graphView->GetImage() == lastGood; }) == true);
     saveShader(QByteArrayLiteral("float4 PSMain(RasterVarying value) { return brokenIdentifier; }"));
     REQUIRE(waitFor([&]() {
                 return workspace.IsJobActive() == false && workspace.GetLastResult().IsSuccessful == false &&
                        workspace.GetLastResult().Request.Request != 0;
             }) == true);
-    CHECK(graphView->GetImage() == lastGood);
-    CHECK(workspace.GetPreviewOrNull()->GetPresentedGeneration() == generation);
+    checkRetained(generation, false);
     saveShader(shader);
     REQUIRE(waitFor([&]() { return workspace.GetPreviewOrNull()->GetPresentedGeneration() > generation; }) == true);
     QComboBox* sourceFiles = workspace.findChild<QComboBox*>(QStringLiteral("renderGraphSourceFile"));
@@ -4149,7 +4170,6 @@ TEST_CASE("World viewport follows project shaders and keeps drawable output afte
     REQUIRE(original.open(QIODevice::ReadOnly) == true);
     CHECK(original.readAll() == blue);
     original.close();
-    const QImage savedImage = graphView->GetImage();
     const uint64 savedGeneration = workspace.GetPreviewOrNull()->GetPresentedGeneration();
     const QByteArray savedGraph = workspace.GetDocument().GetSaved(workspace.GetDocument().GetRootGraph());
     const uint64 beforeInvalidGraph = workspace.GetLastResult().Request.Request;
@@ -4160,8 +4180,7 @@ TEST_CASE("World viewport follows project shaders and keeps drawable output afte
                 return workspace.IsJobActive() == false && workspace.GetLastResult().IsSuccessful == false &&
                        workspace.GetLastResult().Request.Request > beforeInvalidGraph;
             }) == true);
-    CHECK(graphView->GetImage() == savedImage);
-    CHECK(workspace.GetPreviewOrNull()->GetPresentedGeneration() == savedGeneration);
+    checkRetained(savedGeneration, true);
     REQUIRE(workspace.GetDocument().SetText(workspace.GetDocument().GetRootGraph(), savedGraph) ==
             RenderGraphDocumentStatus::Ok);
     // Direct document edits above bypass the source controller. Rebind through the selector
@@ -4178,8 +4197,7 @@ TEST_CASE("World viewport follows project shaders and keeps drawable output afte
                 return workspace.IsJobActive() == false && workspace.GetLastResult().IsSuccessful == false &&
                        workspace.GetLastResult().Request.Request > beforeInvalidShader;
             }) == true);
-    CHECK(graphView->GetImage() == savedImage);
-    CHECK(workspace.GetPreviewOrNull()->GetPresentedGeneration() == savedGeneration);
+    checkRetained(savedGeneration, true);
     sourceText->setPlainText(QString::fromUtf8(blue));
     REQUIRE(workspace.Save() == true);
     REQUIRE(waitFor([&]() { return workspace.GetPreviewOrNull()->GetPresentedGeneration() > savedGeneration; }) ==
