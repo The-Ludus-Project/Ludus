@@ -484,6 +484,12 @@ bool CheckShade(const language::PreprocessRequest& request, const language::Prep
 
 ### Calls
 
+The compiler currently accepts both `TraceRadiance(scene, ray, out radiance)`
+and `TraceRadiance(scene = scene, ray = ray, outRadiance = out radiance)`
+for the example in [Functions, parameters and calls](../../architecture/shading-language.md#functions-parameters-and-calls).
+The [directional argument bindings proposal](../../architecture/shading-language.md#directional-argument-bindings)
+describes a future change. The compiler does not yet accept `=>` or `<=>` here.
+
 - **Binding:** positional arguments bind first, then named ones. Each parameter
   binds once, and unbound parameters need defaults.
 - **Overload choice:** among the overloads that accept the arguments, the one
@@ -714,6 +720,12 @@ blocks are exempt, because they mirror Slang names.
 | `out` and `inout` parameters | `out` or `inout` then PascalCase: `outRadiance`, `inoutSeed` |
 | `static const` constants | UPPER_CASE |
 | `bool` fields, parameters and locals | A question: `IsVisible`, `isVisible`, `outIsVisible`, also with Has, Should or Can |
+
+The table describes the current compiler. The
+[LUSL proposal](../../architecture/shading-language.md#directional-argument-bindings)
+would remove direction prefixes from parameter names and add
+[Editor highlighting](../../architecture/code-editor.md#lusl-parameter-highlighting)
+for their uses. Keep the current prefixes until the migration ships.
 
 Naming diagnostics suggest a conforming name; renaming is left to the author
 because it changes every use. A `bool` value used directly as a condition or as
