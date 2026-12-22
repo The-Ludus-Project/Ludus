@@ -30,7 +30,7 @@ inline constexpr foundation::uint32 RENDER_GRAPH_CAPTURE_QUERY_NANOSECONDS = 8;
 inline constexpr foundation::uint32 RENDER_GRAPH_CAPTURE_QUERIES_PER_LIGHT = 2;
 /// Default measured time each band of a capture targets (RenderGraphCaptureSettings::TileNanoseconds): a
 /// quarter second, eight times below the two-second Windows TDR default, which also leaves a margin for a band
-/// that takes longer than the one it was sized from.
+/// that takes longer than predicted.
 inline constexpr foundation::uint64 RENDER_GRAPH_CAPTURE_TILE_NANOSECONDS = 250'000'000;
 
 /// Estimate the bands per sample (RenderGraph::SetRayTileCount) that keep each band of a capture under
@@ -44,27 +44,6 @@ inline constexpr foundation::uint64 RENDER_GRAPH_CAPTURE_TILE_NANOSECONDS = 250'
 /// @param workload Pixels and lights of one sample, from RenderGraph::GetRayWorkload.
 /// @return From one to MAX_RENDER_GRAPH_RAY_TILES; MAX_RENDER_GRAPH_RAY_TILES when the estimate needs more.
 [[nodiscard]] foundation::uint32 ComputeRenderGraphCaptureTileCount(const RenderGraphRayWorkload& workload) noexcept;
-
-/// One measured sample of an automatically banded capture, and the layout limits for the next.
-struct RenderGraphCaptureTileMeasurement final
-{
-    /// Bands per sample of the measured sample, at least one.
-    foundation::uint32 TileCount = 1;
-    /// Longest measured band of that sample, from submission until its completion was observed, in nanoseconds.
-    foundation::uint64 LongestTileNanoseconds = 0;
-    /// Time each band should take, in nanoseconds; zero is read as one.
-    foundation::uint64 TargetNanoseconds = RENDER_GRAPH_CAPTURE_TILE_NANOSECONDS;
-    /// Finest layout the graph accepts, from one to MAX_RENDER_GRAPH_RAY_TILES.
-    foundation::uint32 MaximumTileCount = MAX_RENDER_GRAPH_RAY_TILES;
-};
-
-/// Resize a capture's bands from one measured sample: scale the band count so the longest band would take
-/// TargetNanoseconds. Charging every band the longest one's time overestimates a sample whose cost is uneven
-/// across rows, which keeps the costly rows' bands under the target.
-/// @param measurement The measured sample and the layout limits.
-/// @return ceil(TileCount x LongestTileNanoseconds / TargetNanoseconds), clamped to one to MaximumTileCount.
-[[nodiscard]] foundation::uint32
-ComputeRenderGraphCaptureMeasuredTileCount(const RenderGraphCaptureTileMeasurement& measurement) noexcept;
 
 /// Opaque identity bytes recorded in a capture file, normally a SHA-256 digest.
 using RenderGraphCaptureIdentity =
@@ -82,15 +61,17 @@ struct RenderGraphCaptureSettings final
     /// at the end. Each progress read-back pauses rendering until it completes, then GetPixels shows it.
     foundation::uint32 PreviewInterval = 0;
     /// Bands per sample, from one to MAX_RENDER_GRAPH_RAY_TILES, each rendered by its own submission. More than
-    /// one band needs RenderGraphPrograms::HasRayTiles. Zero sizes the bands from measured time: the first sample
-    /// renders one band per row of the output, at most MAX_RENDER_GRAPH_RAY_TILES, and at each later sample
-    /// boundary ComputeRenderGraphCaptureMeasuredTileCount resizes them toward TileNanoseconds. A graph whose
-    /// samples cannot be split renders whole samples when ComputeRenderGraphCaptureTileCount estimates one band.
+    /// one band needs RenderGraphPrograms::HasRayTiles. Zero sizes every band from measured time, toward
+    /// TileNanoseconds: the first sample uses short bands of at most about one row, and later samples split the rows
+    /// that measured as costly into column tiles and merge the cheap ones (RenderGraph::SetRayTileGrid). The layout
+    /// changes neither the means nor the counts. A graph whose samples cannot be split renders whole samples when
+    /// ComputeRenderGraphCaptureTileCount estimates one band.
     foundation::uint32 TileCount = 0;
     /// Measured time each band targets when TileCount is zero, in nanoseconds, from a band's submission until
     /// Service observes its completion. That span includes waits behind other work on the queue and between
-    /// Service calls, so it errs toward more bands. A capture that shares a queue with an interactive view
-    /// should target less than the view's frame budget; see docs/architecture/render-graph-frame-capture.md.
+    /// Service calls, so it errs toward more bands. A band is at least one kernel workgroup, or 64 pixels, however
+    /// long that takes. A capture that shares a queue with an interactive view should target less than the view's
+    /// frame budget; see docs/architecture/render-graph-frame-capture.md.
     foundation::uint64 TileNanoseconds = RENDER_GRAPH_CAPTURE_TILE_NANOSECONDS;
     /// Identity of the runtime package, recorded in the file; zero when unknown.
     RenderGraphCaptureIdentity PackageIdentity{};
@@ -153,8 +134,8 @@ struct RenderGraphCaptureInfo final
     foundation::uint32 WarmupSamples = 0; ///< Declared discarded startup invocations; included in raw file counts.
     /// Samples submitted for every pixel so far: frames, or complete rounds of bands.
     foundation::uint32 SubmittedSamples = 0;
-    /// Bands per sample, each submitted alone; zero until the scene is ready. With measured bands it is the layout
-    /// of the sample being submitted.
+    /// Bands per sample, each submitted alone; zero until the scene is ready. With measured bands it is the count of
+    /// the last sample submitted for every pixel; during the first sample, the bands submitted so far, at least one.
     foundation::uint32 TileCount = 0;
     /// Longest band of the last measured sample, in nanoseconds (RenderGraphCaptureSettings::TileNanoseconds);
     /// zero before a sample finished or when the bands are not measured.

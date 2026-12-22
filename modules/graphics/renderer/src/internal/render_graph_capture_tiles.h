@@ -1,0 +1,62 @@
+#pragma once
+
+#include <ludus/foundation/base/core.h>
+#include <ludus/foundation/containers/array.hpp>
+#include <ludus/graphics/renderer/render_graph.hpp>
+
+namespace ludus::graphics::renderer::internal
+{
+using foundation::float32;
+using foundation::float64;
+using foundation::uint32;
+using foundation::uint64;
+
+/// Smallest pixel area of one capture grid cell: a full 64 x 1 or 8 x 8 workgroup.
+inline constexpr uint32 MIN_CAPTURE_TILE_CELL_PIXELS = 64;
+/// Cells of the first band of a capture, before anything was measured.
+inline constexpr uint32 FIRST_CAPTURE_TILE_CELLS = 4;
+/// Most cells of a band over cells no sample has measured: 2048 pixels, about one row of a full-HD image. It bounds
+/// the time of a band that runs from a cheap part of the image, such as a sky, into a costly one.
+inline constexpr uint32 MAX_UNMEASURED_CAPTURE_TILE_CELLS = 32;
+/// A band over unmeasured cells holds at most this many times the cells of the band before it.
+inline constexpr uint32 CAPTURE_TILE_GROWTH = 2;
+
+/// Cells over a width x height image that fill whole workgroups of the ray kernel, so a band narrower than the
+/// image leaves no threads idle.
+/// @pre Every extent is at least one.
+[[nodiscard]] RenderGraphRayTileGrid
+MakeCaptureTileGrid(uint32 width, uint32 height, uint32 workgroupWidth, uint32 workgroupHeight) noexcept;
+
+/// Sizes a frame capture's bands (RenderGraph::SetRayTileCells) so each takes about a target time. It keeps the
+/// measured time of every grid cell. The first sample explores with short bands sized from the band before and the
+/// row above; later samples pack measured cells: a costly grid row is split into column tiles of equal predicted
+/// time, cheap rows are merged. Each band's time replaces its cells' previous one, so a band that waited behind
+/// other GPU work is split for one sample and then measured again.
+class CaptureTilePlan final
+{
+public:
+    /// Forget every measurement and cover a new grid.
+    /// @param targetNanoseconds Time each band should take; zero is read as one.
+    /// @return False when the cell times cannot be allocated; the plan is then unusable.
+    [[nodiscard]] bool TryInitialize(const RenderGraphRayTileGrid& grid, uint64 targetNanoseconds) noexcept;
+    /// Cells of the band that starts at firstCell: part of one grid row, or whole rows from a row's start.
+    /// @pre TryInitialize succeeded and firstCell is inside the grid.
+    [[nodiscard]] uint32 ChooseCells(uint32 firstCell) const noexcept;
+    /// Charge a completed band's time evenly to its cells.
+    /// @pre The band is inside the grid and holds at least one cell.
+    void RecordBand(uint32 firstCell, uint32 cells, uint64 nanoseconds) noexcept;
+
+private:
+    /// Expected nanoseconds of a cell: measured in an earlier sample, or the larger of the last band's rate and the
+    /// cell above.
+    [[nodiscard]] float64 predictCell(uint32 cell) const noexcept;
+
+    RenderGraphRayTileGrid mGrid{};
+    float64 mTargetNanoseconds = 1;
+    /// Nanoseconds of each cell in its latest band; negative until measured.
+    foundation::Array<float32> mCellNanoseconds;
+    float64 mLastCellNanoseconds = 0;
+    /// Cells of the latest band; zero before the first.
+    uint32 mLastCells = 0;
+};
+} // namespace ludus::graphics::renderer::internal

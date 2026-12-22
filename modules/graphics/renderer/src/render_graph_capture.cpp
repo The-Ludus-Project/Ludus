@@ -1,5 +1,7 @@
 #include <ludus/graphics/renderer/render_graph_capture.hpp>
 
+#include "internal/render_graph_capture_tiles.h"
+
 #include <ludus/foundation/base/byte_order.hpp>
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/containers/span_compatibility.hpp>
@@ -152,23 +154,6 @@ foundation::uint32 ComputeRenderGraphCaptureTileCount(const RenderGraphRayWorklo
     return static_cast<uint32>(math::Clamp(tiles, uint64{1}, uint64{MAX_RENDER_GRAPH_RAY_TILES}));
 }
 
-foundation::uint32
-ComputeRenderGraphCaptureMeasuredTileCount(const RenderGraphCaptureTileMeasurement& measurement) noexcept
-{
-    const uint64 maximum =
-        math::Clamp(uint64{measurement.MaximumTileCount}, uint64{1}, uint64{MAX_RENDER_GRAPH_RAY_TILES});
-    const uint64 count = math::Max(uint64{measurement.TileCount}, uint64{1});
-    const uint64 target = math::Max(measurement.TargetNanoseconds, uint64{1});
-    const uint64 longest = measurement.LongestTileNanoseconds;
-    // count x longest would overflow only far beyond the largest layout.
-    if (longest / target >= maximum)
-    {
-        return static_cast<uint32>(maximum);
-    }
-    const uint64 tiles = (count * longest + target - 1) / target;
-    return static_cast<uint32>(math::Clamp(tiles, uint64{1}, maximum));
-}
-
 struct RenderGraphCapture::State final
 {
     rhi::DeviceHandle Device{};
@@ -188,12 +173,19 @@ struct RenderGraphCapture::State final
     rhi::BufferHandle Accumulation{};
     /// The package's ray kernels dispatch tile regions (RenderGraphPrograms::HasRayTiles).
     bool HasRayTiles = false;
-    /// Automatic bands follow measured band times: TileCount is zero and the graph accepted one band per row.
+    /// Workgroup of the package's ray kernel, in pixels; measured bands are built from whole workgroups.
+    uint32 WorkgroupWidth = 1;
+    uint32 WorkgroupHeight = 1;
+    /// Automatic bands follow measured band times: TileCount is zero and the graph accepted the cell grid.
     bool IsMeasuringTiles = false;
-    /// The last band of a sample was submitted; once it completes, the next sample's bands are resized.
+    /// The last band of a sample was submitted; once it completes, the sample's longest band is known.
     bool IsSampleSubmitted = false;
-    /// Finest layout the graph accepted for measured bands.
-    uint32 FinestTileCount = 1;
+    internal::CaptureTilePlan TilePlan;
+    /// Grid cells of the measured band in flight.
+    uint32 TileFirstCell = 0;
+    uint32 TileCells = 0;
+    /// Bands of the current sample submitted so far.
+    uint32 SubmittedTiles = 0;
     /// NowTicks before the band in flight was recorded and submitted.
     uint64 TileStartTicks = 0;
     /// Longest completed band of the sample being submitted, in nanoseconds.
@@ -240,26 +232,36 @@ struct RenderGraphCapture::State final
             return false;
         }
         // Observed completion, so the span also holds queue waits and the gap until this Service call.
-        LongestTileNanoseconds = math::Max(LongestTileNanoseconds, foundation::time::NowTicks() - TileStartTicks);
+        const uint64 nanoseconds = foundation::time::NowTicks() - TileStartTicks;
+        LongestTileNanoseconds = math::Max(LongestTileNanoseconds, nanoseconds);
+        if (IsMeasuringTiles == true)
+        {
+            TilePlan.RecordBand(TileFirstCell, TileCells, nanoseconds);
+        }
         return true;
     }
-    /// Split each sample into the settings' bands. Automatic bands start at one per row and are resized from
-    /// measured time (ResizeTiles); a graph that refuses bands falls back to the workload estimate.
+    /// Split each sample into the settings' bands. Automatic bands are sized one by one from measured time
+    /// (CaptureTilePlan); a graph that refuses bands falls back to the workload estimate.
     void ChooseTiles() noexcept
     {
         uint32 count = Settings.TileCount;
         if (count == 0 && HasRayTiles == true)
         {
-            const uint32 finest = math::Clamp(Info.Height, uint32{1}, MAX_RENDER_GRAPH_RAY_TILES);
-            const Status tiled = Graph.SetRayTileCount(finest);
+            const RenderGraphRayTileGrid grid =
+                internal::MakeCaptureTileGrid(Info.Width, Info.Height, WorkgroupWidth, WorkgroupHeight);
+            const Status tiled = Graph.SetRayTileGrid(grid);
             if (tiled == Status::Ready)
             {
+                if (TilePlan.TryInitialize(grid, Settings.TileNanoseconds) == false)
+                {
+                    Fail(RenderGraphCaptureProblem::GraphFailure, Status::OutOfMemory);
+                    return;
+                }
                 IsMeasuringTiles = true;
-                FinestTileCount = finest;
-                Info.TileCount = finest;
+                Info.TileCount = 1;
                 return;
             }
-            // Unsupported: a pass that bands cannot split (RenderGraph::SetRayTileCount).
+            // Unsupported: a pass that bands cannot split (RenderGraph::SetRayTileGrid).
             if (tiled != Status::Unsupported)
             {
                 Fail(RenderGraphCaptureProblem::GraphFailure, tiled);
@@ -290,29 +292,12 @@ struct RenderGraphCapture::State final
         }
         Info.TileCount = count;
     }
-    /// After a measured sample completed, size the next sample's bands toward Settings.TileNanoseconds.
-    void ResizeTiles() noexcept
+    /// Size the next band from the measured cells and remember which cells it holds.
+    [[nodiscard]] Status PrepareMeasuredTile() noexcept
     {
-        Info.LongestTileNanoseconds = LongestTileNanoseconds;
-        const uint32 count = ComputeRenderGraphCaptureMeasuredTileCount(
-        {
-            .TileCount = Info.TileCount,
-            .LongestTileNanoseconds = LongestTileNanoseconds,
-            .TargetNanoseconds = Settings.TileNanoseconds,
-            .MaximumTileCount = FinestTileCount,
-        });
-        LongestTileNanoseconds = 0;
-        if (count == Info.TileCount)
-        {
-            return;
-        }
-        const Status tiled = Graph.SetRayTileCount(count);
-        if (tiled != Status::Ready)
-        {
-            Fail(RenderGraphCaptureProblem::GraphFailure, tiled);
-            return;
-        }
-        Info.TileCount = count;
+        TileFirstCell = Graph.GetNextRayTileCell();
+        TileCells = TilePlan.ChooseCells(TileFirstCell);
+        return Graph.SetRayTileCells(TileCells);
     }
     void BeginReadback(bool isFinal) noexcept
     {
@@ -455,6 +440,8 @@ Status RenderGraphCapture::Start(rhi::DeviceHandle device,
     state.ReferenceWidth = referenceWidth;
     state.ReferenceHeight = referenceHeight;
     state.HasRayTiles = programs.HasRayTiles;
+    state.WorkgroupWidth = math::Max(programs.RayCompute.WorkgroupSize[0], uint32{1});
+    state.WorkgroupHeight = math::Max(programs.RayCompute.WorkgroupSize[1], uint32{1});
     if (settings.TargetSamples < MIN_RENDER_GRAPH_CAPTURE_SAMPLES ||
         settings.TargetSamples > MAX_RENDER_GRAPH_CAPTURE_SAMPLES || settings.TileCount > MAX_RENDER_GRAPH_RAY_TILES ||
         referenceWidth == 0 || referenceHeight == 0)
@@ -604,11 +591,8 @@ RenderGraphCapturePhase RenderGraphCapture::Service() noexcept
                 state.IsSampleSubmitted = false;
                 if (state.IsMeasuringTiles == true)
                 {
-                    state.ResizeTiles();
-                    if (state.Info.Phase == RenderGraphCapturePhase::Failed)
-                    {
-                        break;
-                    }
+                    state.Info.LongestTileNanoseconds = state.LongestTileNanoseconds;
+                    state.LongestTileNanoseconds = 0;
                 }
             }
             const uint32 submitted = state.Info.SubmittedSamples;
@@ -624,6 +608,15 @@ RenderGraphCapturePhase RenderGraphCapture::Service() noexcept
             rhi::SubmissionToken completion;
             // Recording counts toward the band: it holds the caller's thread as the GPU work holds the queue.
             const uint64 startTicks = foundation::time::NowTicks();
+            if (state.IsMeasuringTiles == true)
+            {
+                const Status sized = state.PrepareMeasuredTile();
+                if (sized != Status::Ready)
+                {
+                    state.Fail(RenderGraphCaptureProblem::GraphFailure, sized);
+                    break;
+                }
+            }
             const Status rendered =
                 state.Graph.Render(state.Surface, state.ReferenceWidth, state.ReferenceHeight, completion);
             if (rendered == Status::NotReady)
@@ -641,6 +634,16 @@ RenderGraphCapturePhase RenderGraphCapture::Service() noexcept
             const uint32 samples = state.Graph.GetSubmittedRaySamples();
             state.IsSampleSubmitted = samples != state.Info.SubmittedSamples;
             state.Info.SubmittedSamples = samples;
+            if (state.IsMeasuringTiles == true)
+            {
+                ++state.SubmittedTiles;
+                // The first sample reports its bands so far; later ones the count of the last whole sample.
+                if (state.IsSampleSubmitted == true || samples == 0)
+                {
+                    state.Info.TileCount = state.SubmittedTiles;
+                }
+                state.SubmittedTiles = state.IsSampleSubmitted == true ? 0 : state.SubmittedTiles;
+            }
             break;
         }
         case RenderGraphCapturePhase::ReadingBack:

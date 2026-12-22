@@ -56,9 +56,9 @@ public:
                                                                           foundation::uint32 pass,
                                                                           rhi::BufferHandle& outBuffer) noexcept;
     [[nodiscard]] rhi::RasterStatus Poll() noexcept;
-    // Prepare band `tile` of `count` row bands of a tiled capture from the committed camera; a count of one
-    // releases the band. Ready once it is bound, Pending while its uniform or bindings are created.
-    [[nodiscard]] rhi::RasterStatus PrepareTiles(foundation::uint32 count, foundation::uint32 tile) noexcept;
+    // Prepare one band of a tiled capture from the committed camera; the whole image releases the band. Ready once
+    // it is bound, Pending while its uniform or bindings are created.
+    [[nodiscard]] rhi::RasterStatus PrepareTile(const GpuPreviewTileRegion& region) noexcept;
     // Emissive triangles plus analytic lights of the ready job's scene.
     [[nodiscard]] foundation::uint32 GetLightCount() const noexcept;
     // Borrow the job's failure summary for the current camera history. Unsupported when the kernel declares none.

@@ -568,7 +568,8 @@ submission: one `RenderGraph::Render`, one command buffer.
 - `RenderGraphCaptureSettings::TileCount` defaults to zero, which means
   `ComputeRenderGraphCaptureTileCount` of the scene's workload. #3214 replaced
   this with bands sized from measured time and raised `MAX_RENDER_GRAPH_RAY_TILES`
-  to 1024. See [Editor frame interval during captures](#editor-frame-interval-during-captures).
+  to 1024, and #3829 sizes each band from a grid of cells. See
+  [Column tiles for costly rows](#column-tiles-for-costly-rows).
 - That estimate charges each pixel one camera query plus two shadow queries per
   light. The shadow queries are capped at the capture maximum of 256, since a
   kernel cannot exceed its linked budget. Each query costs the measured 8 ns, and
