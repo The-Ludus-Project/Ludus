@@ -318,6 +318,11 @@ Parsing enforces LUSL's syntactic rules:
 - positional arguments before named ones;
 - only calls, assignments and `++`/`--` as statements.
 
+The parser currently accepts unbraced branch and loop bodies. Use
+[braced blocks](../../architecture/shading-language.md#control-flow-blocks)
+now to prepare for the planned grammar change. Formatting a file preserves
+its tokens, so it cannot add missing braces.
+
 `dynamic` dispatch and generic structs are reported as later-phase constructs.
 After an error the parser skips to the next statement or declaration and
 continues, so one request reports several independent errors. A Failed tree is
