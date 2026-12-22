@@ -438,7 +438,9 @@ assigned) and `inout`. There are no references. An input parameter may also be
 `const`, which keeps the function's own copy read-only
 ([const parameters](#const-parameters)).
 
-Call sites mark writable arguments, positionally or by name:
+The current compiler accepts writable arguments positionally or by name.
+The [proposed call syntax](#directional-argument-bindings) changes how callers
+spell these bindings.
 
 ```c
 float32x3 radiance;  // no initializer: the out argument below is its first write
@@ -462,6 +464,97 @@ bool hasHit = TraceRadiance(scene, ray, out radiance);
   named callers, and the diagnostic names the old and new spelling.
 - **Overload resolution** considers names as well as types. Named arguments
   work for interface methods and constructors too.
+
+#### Directional argument bindings
+
+**Proposed in [#3998](https://github.com/The-Ludus-Project/Ludus/issues/3998).**
+Use the [current call syntax](../modules/tooling/shader-language.md#calls)
+until compiler and migration support ship.
+
+If the selected signature has any `out` or `inout` parameter, **name every
+supplied argument**, including inputs. Input-only calls keep their existing
+rules, so expressions such as `length(positionWorld.xz)` stay short. This is
+a language rule at every style setting.
+
+The parameter name goes on the left and the caller's expression on the right.
+Every binding operator contains `=`. Only the two that write back end in `>`.
+
+| Declared direction | Proposed binding | What the caller supplies |
+| --- | --- | --- |
+| `in` or omitted | `name = expression` | A value to read |
+| `out` | `name => destination` | An assignable destination whose old value is unused |
+| `inout` | `name <=> state` | An initialized, assignable value to read and write back |
+
+Consider a sensor footprint calculation. Today the reader must look up which
+pixel corner `extent` represents. The failure path repeats `inout` next to
+the caller's variable name.
+
+```c
+// Current LUSL
+if (TryComputeSensorFootprint(launch, float32x2(0), extent,
+                              out sensorMinWorld, out sensorMaxWorld, out sensorAreaWorld) == false)
+{
+    FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_ARGUMENT);
+    return float32x3(0);
+}
+```
+
+```c
+// Proposed LUSL
+if (TryComputeSensorFootprint(
+        launch        = launch,
+        lowerPixel    = float32x2(0),
+        upperPixel    = extent,
+        outLowerWorld => sensorMinWorld,
+        outUpperWorld => sensorMaxWorld,
+        outAreaWorld  => sensorAreaWorld) == false)
+{
+    FailSceneQuery(
+        queries <=> inoutQueries,
+        reason   = SCENE_FAILURE_INVALID_ARGUMENT);
+    return float32x3(0);
+}
+```
+
+The success flag is still the return value. The proposed formatter aligns the `=`
+characters in multiline calls. A short call can stay on one line. Even when
+the names match, write both, as in `NextRandom(inoutSeed <=> inoutSeed)`.
+There is no shorthand or change to declaration names in this proposal.
+
+**Binding and checking.** Recognize the operators only after an argument
+label. Resolve overloads by names and types as today, then check direction.
+For example, `TraceRadiance(scene, ray, outRadiance => radiance)` still has
+positional inputs. Its repair is
+`TraceRadiance(scene = scene, ray = ray, outRadiance => radiance)`.
+The target syntax also rejects `outRadiance = out radiance` and a mismatched
+operator. Preserve defaults, exactly-once evaluation in written order,
+definite assignment and the checks on overlapping destinations.
+
+**Scope.** Declarations keep `in`, `out` and `inout`. Copy-in and copy-out
+semantics stay the same regardless of how the backend passes values. An input
+can hold a handle to writable storage. For example, a call to
+`DepositPower(words, index, power)` can still update a buffer through `words`.
+The operators describe parameter direction alone.
+
+Apply the rule to LUSL calls through `extern slang` as well. Slang source
+keeps its own syntax. Built-ins that take an `out` result need stable argument
+names before enforcement. For example, the form of `InterlockedAdd` that
+returns the original value needs names for all three arguments. The
+two-argument form can stay positional. The atomic destination retains its
+special storage rules.
+
+**Rollout.** Keep existing projects buildable while adding support. A repair
+must use the resolved signature and preserve expression order and comments.
+If resolution is ambiguous, explain which binding needs clarification and
+leave the source intact.
+
+1. [Compiler and built-in signatures (#3999)](https://github.com/The-Ludus-Project/Ludus/issues/3999)
+   implement and test both the migration path and the target rules.
+2. [Formatter, Editor and migration tools (#4000)](https://github.com/The-Ludus-Project/Ludus/issues/4000)
+   offer authors a preview and an undoable repair for the whole call.
+3. [Migration and enforcement (#4001)](https://github.com/The-Ludus-Project/Ludus/issues/4001)
+   update generators, shipped shaders and author guidance together. Verify
+   fresh and previously copied graphs with the installed SDK before switching.
 
 #### Const parameters
 

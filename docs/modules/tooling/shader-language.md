@@ -484,6 +484,12 @@ bool CheckShade(const language::PreprocessRequest& request, const language::Prep
 
 ### Calls
 
+The compiler currently accepts both `TraceRadiance(scene, ray, out radiance)`
+and `TraceRadiance(scene = scene, ray = ray, outRadiance = out radiance)`
+for the example in [Functions, parameters and calls](../../architecture/shading-language.md#functions-parameters-and-calls).
+The [directional argument bindings proposal](../../architecture/shading-language.md#directional-argument-bindings)
+describes a future change. The compiler does not yet accept `=>` or `<=>` here.
+
 - **Binding:** positional arguments bind first, then named ones. Each parameter
   binds once, and unbound parameters need defaults.
 - **Overload choice:** among the overloads that accept the arguments, the one
