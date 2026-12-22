@@ -40,6 +40,7 @@ void CheckCanonical(math::DoubleFloat value)
     CHECK(std::abs(value.Low) <= 0.5F * ulp);
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): expected value followed by ulp bound.
 void CheckRelativeError(math::DoubleFloat actual, float64 expected, float64 maxDoubleFloatUlps)
 {
     CheckCanonical(actual);

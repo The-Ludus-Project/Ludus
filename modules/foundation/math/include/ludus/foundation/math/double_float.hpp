@@ -117,13 +117,14 @@ inline constexpr DoubleFloat DOUBLE_FLOAT_HALF_PI{0x1.921fb6p+0F, -0x1.777a5cp-2
 
 /// Euclidean distance between two binary32 3D positions computed in DoubleFloat.
 /// Intermediate squared components must fit in binary32 finite range without overflowing.
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): explicit Cartesian coordinates (first xyz, second xyz).
+// NOLINTBEGIN(bugprone-easily-swappable-parameters): explicit Cartesian coordinates (first xyz, second xyz).
 [[nodiscard]] DoubleFloat ComputeDoubleFloatDistance(float32 firstX,
                                                      float32 firstY,
                                                      float32 firstZ,
                                                      float32 secondX,
                                                      float32 secondY,
                                                      float32 secondZ) noexcept;
+// NOLINTEND(bugprone-easily-swappable-parameters)
 
 /// Fractional cycles of distance / wavelength in [0, 1).
 /// Preserves ~(48 - log2(distance / wavelength)) fractional bits for positive finite inputs below 2^48 cycles.

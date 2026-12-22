@@ -199,13 +199,14 @@ DoubleFloat ComputeDoubleFloatSquareRoot(DoubleFloat value) noexcept
     return ComputeQuickTwoSum(rootHigh, correction);
 }
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): explicit Cartesian coordinates (first xyz, second xyz).
+// NOLINTBEGIN(bugprone-easily-swappable-parameters): explicit Cartesian coordinates (first xyz, second xyz).
 DoubleFloat ComputeDoubleFloatDistance(float32 firstX,
                                        float32 firstY,
                                        float32 firstZ,
                                        float32 secondX,
                                        float32 secondY,
                                        float32 secondZ) noexcept
+// NOLINTEND(bugprone-easily-swappable-parameters)
 {
     const DoubleFloat deltaX = SubtractFloat32Exact(secondX, firstX);
     const DoubleFloat deltaY = SubtractFloat32Exact(secondY, firstY);
