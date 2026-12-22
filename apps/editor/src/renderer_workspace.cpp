@@ -38,6 +38,7 @@
 #include "internal/render_graph_shader_assistance.h"
 #include "internal/render_graph_shader_creation.h"
 #include "internal/render_graph_shader_edits.h"
+#include "internal/render_graph_shader_entries.h"
 #include "internal/render_graph_shader_interface.h"
 #include "internal/render_graph_shader_language.h"
 #include "internal/render_graph_shader_usages.h"
@@ -4329,6 +4330,37 @@ void RendererWorkspace::populateNodeFields(QFormLayout& outFields, QWidget& inou
                     editor->SetShaderAssignments(selectedNode().value(QStringLiteral("shaders")).toArray());
                     refreshShaders();
                     // Refresh the other surface while retaining the controls that submitted this edit.
+                    documentEdited(status, mInspector->isAncestorOf(editor) == false, editor);
+                });
+        connect(editor,
+                &RenderGraphPipelineEditor::EntryChoicesRequested,
+                this,
+                [this, editor](const RenderGraphNodeStage& stage) {
+                    editor->SetEntryChoices(ListShaderEntries(mDocument, stage));
+                });
+        connect(editor,
+                &RenderGraphPipelineEditor::EntryEditRequested,
+                this,
+                [this, editor, refreshShaders](const ShaderEntryEdit& edit) {
+                    QString error;
+                    const RenderGraphDocumentStatus status =
+                        mDocument.EditShaderEntry({mSelectedFile, mSelectedConfiguration, mSelectedNode}, edit, error);
+                    if (status != RenderGraphDocumentStatus::Ok)
+                    {
+                        refreshShaders();
+                        editor->ShowEntryError(error);
+                        mStatus->setText(error);
+                        Q_EMIT NodeOperationFailed(error);
+                        return;
+                    }
+                    if (edit.Action == ShaderEntryAction::Unassign ||
+                        (edit.Action == ShaderEntryAction::Delete && edit.Function == edit.Stage.Function))
+                    {
+                        documentEdited(status);
+                        return;
+                    }
+                    editor->SetShaderAssignments(selectedNode().value(QStringLiteral("shaders")).toArray());
+                    refreshShaders();
                     documentEdited(status, mInspector->isAncestorOf(editor) == false, editor);
                 });
         connect(editor, &RenderGraphPipelineEditor::ShaderOpenRequested, this, [this, editor](const QString& shaderId) {

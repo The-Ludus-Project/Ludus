@@ -2980,6 +2980,51 @@ TEST_CASE("Shaders table creates sources in a folder and renames or moves them w
         REQUIRE(entry != nullptr);
         CHECK(entry->text() == QStringLiteral("ShaderMain"));
         CHECK(entry->isReadOnly() == true);
+        QComboBox* choices = editor->findChild<QComboBox*>(QStringLiteral("renderGraphEntryChoices"));
+        QPushButton* addEntry = editor->findChild<QPushButton*>(QStringLiteral("renderGraphAddEntry"));
+        QPushButton* deleteEntry = editor->findChild<QPushButton*>(QStringLiteral("renderGraphDeleteEntry"));
+        QLabel* entryError = editor->findChild<QLabel*>(QStringLiteral("renderGraphEntryError"));
+        REQUIRE(choices != nullptr);
+        REQUIRE(addEntry != nullptr);
+        REQUIRE(deleteEntry != nullptr);
+        REQUIRE(entryError != nullptr);
+        REQUIRE(choices->count() == 1);
+        const auto enterName = [&workspace, addEntry](const QString& name) {
+            QTimer::singleShot(0, &workspace, [name]() {
+                QInputDialog* inputOrNull = qobject_cast<QInputDialog*>(QApplication::activeModalWidget());
+                REQUIRE(inputOrNull != nullptr);
+                inputOrNull->setTextValue(name);
+                inputOrNull->accept();
+            });
+            addEntry->click();
+        };
+        const uint64 beforeEntry = workspace.GetDocument().GetRevision();
+        enterName(QStringLiteral("ShaderMain"));
+        CHECK(workspace.GetDocument().GetRevision() == beforeEntry);
+        CHECK(entryError->text().contains(QStringLiteral("ShaderMain")) == true);
+        enterName(QStringLiteral("SecondKernel"));
+        REQUIRE(workspace.GetDocument().GetRevision() == beforeEntry + 1);
+        CHECK(entryError->text().isEmpty() == true);
+        CHECK(entry->text() == QStringLiteral("SecondKernel"));
+        CHECK(workspace.GetDocument().GetDraft(created).contains("void SecondKernel()") == true);
+        REQUIRE(choices->count() == 2);
+        choices->setCurrentIndex(0);
+        Q_EMIT choices->activated(0);
+        CHECK(entry->text() == QStringLiteral("ShaderMain"));
+        QTimer::singleShot(0, &workspace, []() {
+            QWidget* dialogOrNull = QApplication::activeModalWidget();
+            REQUIRE(dialogOrNull != nullptr);
+            QComboBox* functions = dialogOrNull->findChild<QComboBox*>(QStringLiteral("renderGraphDeleteFunction"));
+            QPushButton* confirm =
+                dialogOrNull->findChild<QPushButton*>(QStringLiteral("renderGraphConfirmDeleteEntry"));
+            REQUIRE(functions != nullptr);
+            REQUIRE(confirm != nullptr);
+            functions->setCurrentText(QStringLiteral("SecondKernel"));
+            confirm->click();
+        });
+        deleteEntry->click();
+        CHECK(choices->count() == 1);
+        CHECK(workspace.GetDocument().GetDraft(created).contains("SecondKernel") == false);
         REQUIRE(move->isEnabled() == true);
         const uint64 revision = workspace.GetDocument().GetRevision();
         QTimer::singleShot(0, &workspace, [&workspace, revision, moved]() {

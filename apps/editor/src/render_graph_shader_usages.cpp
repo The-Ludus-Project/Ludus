@@ -2,6 +2,7 @@
 
 #include "internal/render_graph_document.h"
 #include "internal/render_graph_pipeline_node.h"
+#include "internal/render_graph_shader_entries.h"
 #include "internal/render_graph_shader_includes.h"
 #include "internal/render_graph_shader_language.h"
 
@@ -839,6 +840,12 @@ int32 FindRenderGraphEntryFunctionLine(const QByteArray& source, const QString& 
     {
         return 0;
     }
+    const int32 definition = FindShaderDefinitionLine(source, function);
+    if (definition > 0)
+    {
+        return definition;
+    }
+    // Keep best-effort navigation for prototypes and incomplete sources.
     const QRegularExpression name(QStringLiteral("\\b%1\\s*\\(").arg(QRegularExpression::escape(function)));
     const QStringList lines = QString::fromUtf8(source).split(QLatin1Char('\n'));
     int32 declaration = 0;

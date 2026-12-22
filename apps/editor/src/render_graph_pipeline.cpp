@@ -526,7 +526,7 @@ void RenderGraphPipelineEditor::addShadersHelp()
 {
     // One line people read, with the rules for program IDs and signatures a click away rather than a paragraph.
     QWidget* panel = mShaders->parentWidget();
-    QLabel* summary = new QLabel(QStringLiteral("Select a row to see which function runs for that stage."), panel);
+    QLabel* summary = new QLabel(QStringLiteral("Select a row, then choose or add an entry point."), panel);
     summary->setObjectName(QStringLiteral("renderGraphShadersHelp"));
     summary->setWordWrap(true);
     QToolButton* more = new QToolButton(panel);
@@ -540,6 +540,9 @@ void RenderGraphPipelineEditor::addShadersHelp()
         QStringLiteral("Program IDs are shared by every graph and configuration in the root shader manifest. Enter "
                        "an existing program ID to reuse it, or Program to generate a unique ID. For shared structs "
                        "and helpers, create a shared shader file and include it from your program."),
+        QStringLiteral("Selecting an entry changes only this slot. Unassign keeps the program and source. "
+                       "Remove + Clean Up also reclaims unused, untouched generated files. Delete Entry Point "
+                       "removes one function after checking references."),
         QStringLiteral("Renaming a shader moves its source; changing its stage reuses it. Double-click a chip under "
                        "Assigned shaders to open its source in Source; Save writes the files.")};
     if (mNode.value(QStringLiteral("kind")).toString() == QStringLiteral("RayTracingPipeline"))
@@ -664,6 +667,10 @@ void RenderGraphPipelineEditor::ShowParts()
 bool RenderGraphPipelineEditor::eventFilter(QObject* watched, QEvent* event)
 {
     LUDUS_REQUIRE(watched != nullptr && event != nullptr);
+    if (watched == mEntryPointOrNull && event->type() == QEvent::FocusIn)
+    {
+        Q_EMIT EntryChoicesRequested(mShaderStages.value(mShaders->currentRow()));
+    }
     if (event->type() == QEvent::MouseButtonDblClick && static_cast<QMouseEvent*>(event)->button() == Qt::LeftButton)
     {
         const QString shaderId = watched->property("renderGraphShaderId").toString();
@@ -918,6 +925,9 @@ RenderGraphPipelineEditor::createTable(const QString& name, const QStringList& f
     const QString kind = mNode.value(QStringLiteral("kind")).toString();
     if (name == QStringLiteral("shaders"))
     {
+        remove->setText(QStringLiteral("Remove + Clean Up"));
+        remove->setToolTip(QStringLiteral(
+            "Remove this row and reclaim unused generated drafts. Use Unassign to keep the program and file."));
         QComboBox* language = new QComboBox(panel);
         language->setObjectName(QStringLiteral("renderGraphNewShaderLanguage"));
         language->setAccessibleName(QStringLiteral("New shader language"));
@@ -1808,7 +1818,25 @@ void RenderGraphPipelineEditor::addShaderDetails(QTableWidget& inoutTable)
         return field;
     };
     mProgramNameOrNull = addField(QStringLiteral("Program ID"), QStringLiteral("renderGraphProgramName"));
-    mEntryPointOrNull = addField(QStringLiteral("Entry point"), QStringLiteral("renderGraphEntryPoint"));
+    mEntryPointOrNull = new QComboBox(panel);
+    mEntryPointOrNull->setObjectName(QStringLiteral("renderGraphEntryChoices"));
+    mEntryPointOrNull->setAccessibleName(QStringLiteral("Entry point"));
+    mEntryPointOrNull->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    mEntryPointOrNull->setEditable(true);
+    mEntryPointOrNull->setCompleter(nullptr);
+    mEntryPointOrNull->lineEdit()->setReadOnly(true);
+    mEntryPointOrNull->lineEdit()->setObjectName(QStringLiteral("renderGraphEntryPoint"));
+    mEntryPointOrNull->lineEdit()->setAccessibleName(QStringLiteral("Entry point"));
+    mEntryPointOrNull->installEventFilter(this);
+    details->addRow(QStringLiteral("Entry point"), mEntryPointOrNull);
+    connect(mEntryPointOrNull, &QComboBox::activated, this, [this]() {
+        const RenderGraphNodeStage stage = mShaderStages.value(mShaders->currentRow());
+        const QString function = mEntryPointOrNull->currentText();
+        if (function != stage.Function)
+        {
+            Q_EMIT EntryEditRequested({stage, ShaderEntryAction::Assign, function});
+        }
+    });
     mProgramSourceOrNull = addField(QStringLiteral("Source file"), QStringLiteral("renderGraphProgramSource"));
     mOpenEntryPointOrNull = new QPushButton(QStringLiteral("Open Entry Point"), panel);
     mOpenEntryPointOrNull->setObjectName(QStringLiteral("renderGraphOpenEntryPoint"));
@@ -1829,8 +1857,29 @@ void RenderGraphPipelineEditor::addShaderDetails(QTableWidget& inoutTable)
     });
     FlowLayout* actions = new FlowLayout(nullptr, design::SPACING_SMALL);
     actions->addWidget(mOpenEntryPointOrNull);
+    const auto addAction = [this, actions, panel](const QString& label, const QString& name, ShaderEntryAction action) {
+        QPushButton* button = new QPushButton(label, panel);
+        button->setObjectName(name);
+        connect(button, &QPushButton::clicked, this, [this, action]() { requestEntryEdit(action); });
+        actions->addWidget(button);
+        return button;
+    };
+    mAddEntryOrNull =
+        addAction(QStringLiteral("Add Entry Point…"), QStringLiteral("renderGraphAddEntry"), ShaderEntryAction::Add);
+    mUnassignOrNull =
+        addAction(QStringLiteral("Unassign"), QStringLiteral("renderGraphUnassignEntry"), ShaderEntryAction::Unassign);
+    mUnassignOrNull->setToolTip(QStringLiteral("Remove this row, keeping its program and shader file."));
+    mDeleteEntryOrNull = addAction(QStringLiteral("Delete Entry Point…"),
+                                   QStringLiteral("renderGraphDeleteEntry"),
+                                   ShaderEntryAction::Delete);
     actions->addWidget(mMoveSourceOrNull);
     details->addRow(actions);
+    mEntryErrorOrNull = new QLabel(panel);
+    mEntryErrorOrNull->setObjectName(QStringLiteral("renderGraphEntryError"));
+    mEntryErrorOrNull->setWordWrap(true);
+    mEntryErrorOrNull->setTextFormat(Qt::PlainText);
+    mEntryErrorOrNull->hide();
+    details->addRow(mEntryErrorOrNull);
     static_cast<QVBoxLayout*>(panel->layout())->addLayout(details);
     connect(&inoutTable, &QTableWidget::currentCellChanged, this, &RenderGraphPipelineEditor::showShaderDetails);
 }
@@ -1881,7 +1930,11 @@ void RenderGraphPipelineEditor::showShaderDetails()
         field->setPlaceholderText(hasSelection == true ? missing : QStringLiteral("Select a shader row"));
     };
     showField(mProgramNameOrNull, stage.Program, QStringLiteral("Choose a program"));
-    showField(mEntryPointOrNull, stage.Function, QStringLiteral("No entry point defined"));
+    SetEntryChoices({});
+    if (stage.Source.isEmpty() == false)
+    {
+        Q_EMIT EntryChoicesRequested(stage);
+    }
     showField(mProgramSourceOrNull, stage.Source, QStringLiteral("No source file assigned"));
     mOpenEntryPointOrNull->setEnabled(stage.Function.isEmpty() == false && stage.Source.isEmpty() == false);
     const QString& source = stage.Source;

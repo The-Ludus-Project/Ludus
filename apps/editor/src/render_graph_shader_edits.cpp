@@ -8,32 +8,45 @@
 
 namespace ludus::editor
 {
-namespace
-{
-QString MaskShaderComments(const QString& source, bool shouldMaskStrings = false)
+bool MaskShaderSource(const QString& source, QString& outDeclarations, QString& outCode)
 {
     static const QRegularExpression TOKENS(
-        QStringLiteral(R"token("(?:\\.|[^"\\])*"|/\*[\s\S]*?(?:\*/|\z)|//[^\r\n]*)token"));
-    QString text = source;
+        QStringLiteral(R"token("(?:\\.|[^"\\])*"|/\*[\s\S]*?(?:\*/|\z)|//[^\r\n]*|")token"));
+    outDeclarations = source;
+    outCode = source;
+    bool isComplete = true;
     QRegularExpressionMatchIterator matches = TOKENS.globalMatch(source);
     while (matches.hasNext() == true)
     {
         const QRegularExpressionMatch match = matches.next();
-        if (shouldMaskStrings == false && source.at(match.capturedStart()) != QLatin1Char('/'))
+        const bool isComment = source.at(match.capturedStart()) == QLatin1Char('/');
+        if (match.capturedLength() == 1 || (match.capturedView().startsWith(QStringLiteral("/*")) == true &&
+                                            match.capturedView().sliced(2).endsWith(QStringLiteral("*/")) == false))
         {
-            continue;
+            isComplete = false;
         }
         for (qsizetype offset = match.capturedStart(); offset < match.capturedEnd(); ++offset)
         {
             if (source.at(offset) != QLatin1Char('\n') && source.at(offset) != QLatin1Char('\r'))
             {
-                text[offset] = QLatin1Char(' ');
+                outCode[offset] = QLatin1Char(' ');
+                if (isComment == true)
+                {
+                    outDeclarations[offset] = QLatin1Char(' ');
+                }
             }
         }
     }
-    return text;
+    return isComplete;
 }
-} // namespace
+
+QString MaskShaderComments(const QString& source, bool shouldMaskStrings)
+{
+    QString declarations;
+    QString code;
+    static_cast<void>(MaskShaderSource(source, declarations, code));
+    return shouldMaskStrings == true ? code : declarations;
+}
 
 QString GetSharedShaderIncludePath(const QString& target, const QString& header)
 {

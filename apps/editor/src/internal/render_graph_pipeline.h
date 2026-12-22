@@ -4,6 +4,7 @@
 
 #include "internal/render_graph_pipeline_node.h"
 #include "internal/render_graph_scene_query_budgets.h"
+#include "internal/render_graph_shader_entries.h"
 #include "internal/render_graph_shader_language.h"
 #include "internal/render_graph_shader_usages.h"
 
@@ -49,6 +50,9 @@ public:
     /// `folders` (package-relative, empty for the root) for new programs. Until the author picks a folder, new
     /// programs follow the folder of this pipeline's first assigned source. Emits nothing.
     void SetShaderStages(const QList<RenderGraphNodeStage>& stages, const QStringList& folders);
+    /// Refresh the selected slot from the latest draft, including unsaved code edits.
+    void SetEntryChoices(const ShaderEntryChoices& choices);
+    void ShowEntryError(const QString& error);
     /// Add shared scene-ray budget controls once, after construction, for a ray pipeline.
     /// Commits propose manifest edits separately from node state; the document owns acceptance.
     void AddSceneQueryBudgets(const RenderGraphSceneQueryBudgets& budgets);
@@ -57,6 +61,8 @@ Q_SIGNALS:
     /// A completed edit proposes the node and the language and package folder (empty for the root) of new program
     /// sources.
     void Edited(const QJsonObject& node, RenderGraphShaderLanguage newShaderLanguage, const QString& newShaderFolder);
+    void EntryChoicesRequested(const RenderGraphNodeStage& stage);
+    void EntryEditRequested(const ShaderEntryEdit& edit);
     /// Open the selected entry point by assignment ID without editing the draft.
     void ShaderOpenRequested(const QString& shaderId);
     /// Request a package-local include from the owning workspace.
@@ -83,6 +89,7 @@ private:
     void addShaderDetails(QTableWidget& inoutTable);
     /// Refresh the selected stage without editing the assignment.
     void showShaderDetails();
+    void requestEntryEdit(ShaderEntryAction action);
     void connectChoices(QTableWidget& inoutTable, foundation::int32 row);
     QJsonObject mNode;
     QTabWidget* mTabs;
@@ -91,7 +98,11 @@ private:
     // Initialized before the tables: creating the Shaders table sets these controls.
     QList<RenderGraphNodeStage> mShaderStages;
     QLineEdit* mProgramNameOrNull = nullptr;
-    QLineEdit* mEntryPointOrNull = nullptr;
+    QComboBox* mEntryPointOrNull = nullptr;
+    QPushButton* mAddEntryOrNull = nullptr;
+    QPushButton* mDeleteEntryOrNull = nullptr;
+    QPushButton* mUnassignOrNull = nullptr;
+    QLabel* mEntryErrorOrNull = nullptr;
     QPushButton* mOpenEntryPointOrNull = nullptr;
     QLineEdit* mProgramSourceOrNull = nullptr;
     QPushButton* mMoveSourceOrNull = nullptr;
