@@ -2915,7 +2915,7 @@ QString CopyShaderHelperFixture(const QTemporaryDir& project)
 } // namespace
 
 TEST_CASE("A standalone project scene resolves its own allowed roots and loses revoked choices",
-          "[editor][render-graph][world-graph-bindings]")
+          "[editor][render-graph][world-graph][world-graph-bindings]")
 {
     const ToolingPaths tooling{QString::fromUtf8(LUDUS_TEST_PYTHON), {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)};
     QTemporaryDir project;
@@ -2962,7 +2962,7 @@ TEST_CASE("A standalone project scene resolves its own allowed roots and loses r
 }
 
 TEST_CASE("A late graph readback cannot publish after changing target sessions",
-          "[editor][render-graph][world-graph-bindings]")
+          "[editor][render-graph][world-graph][world-graph-bindings]")
 {
     // A single transfer row keeps a read in flight even on a fast adapter.
     rhi::StorageLimits storage;
@@ -2996,7 +2996,7 @@ TEST_CASE("A late graph readback cannot publish after changing target sessions",
 
 #if defined(LUDUS_EDITOR_WORLD_DEMO)
 TEST_CASE("The interactive World viewport resolves restricted graphs independently of source tabs",
-          "[editor][render-graph][world-graph-bindings]")
+          "[editor][render-graph][world-graph][world-graph-bindings]")
 {
     {
         const DeviceFixture device;
@@ -3894,7 +3894,7 @@ TEST_CASE("Graph viewport Stats toggle is visible and persists with navigation",
 
 #if defined(Q_OS_MACOS) || defined(Q_OS_LINUX)
 TEST_CASE("ReSTIR DI reports a rejected provider at the project binding and keeps the preview",
-          "[editor][render-graph][restir-proposal-preview]")
+          "[editor][render-graph][world-graph][restir-proposal-preview]")
 {
     DeviceFixture device({}, true);
     rhi::RayCapabilities capabilities;
