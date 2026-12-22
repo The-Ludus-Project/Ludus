@@ -241,6 +241,40 @@ LUSL keeps a C preprocessor, run before parsing:
   - Loop and branch attributes such as `[unroll]` and `[loop]` pass through to
     Slang from an allowlist.
 
+#### Control flow blocks
+
+**Planned syntax.** The current parser still accepts unbraced statements.
+[Migrate existing shaders and fixtures](https://github.com/The-Ludus-Project/Ludus/issues/4004)
+before [enforcing blocks in the compiler and Editor](https://github.com/The-Ludus-Project/Ludus/issues/4005).
+
+Every `if` (including `if constexpr`), final `else`, `for`, `while` and `do`
+requires a braced body. This makes the extent of a branch explicit even when
+it contains only a `return` or `continue`. An `else` can introduce another
+`if` directly. Each arm of the chain still has its own block.
+
+```c
+if (distance <= 0.0)
+{
+    continue;
+}
+else if (distance > maximumDistance)
+{
+    return false;
+}
+```
+
+Use an empty block for an intentionally empty body. A lone semicolon is
+invalid. In a `do` loop the trailing `while (condition);` closes the loop
+and takes no second body. The rules for `switch` cases stay unchanged.
+
+After preprocessing, the parser reports a missing block at the first token
+where it expected `{` and tells the author to wrap the body in braces.
+This is a syntax error under every [style setting](#style-rules).
+The [formatter](#tooling) changes whitespace only. Put braces on their own
+lines, keep expressions on one line when they fit and leave no blank lines
+between arms. For C++ and Slang, the equivalent convention belongs in
+formatting or lint checks.
+
 #### Runtime const locals
 
 A function-local `const` accepts any well-typed initializer, including a
