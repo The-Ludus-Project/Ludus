@@ -395,6 +395,8 @@ const char* GetStatusName(Status status) noexcept
             return "Interrupted";
         case Status::Paused:
             return "Paused";
+        case Status::UnresolvedReference:
+            return "UnresolvedReference";
     }
     return "Unknown";
 }

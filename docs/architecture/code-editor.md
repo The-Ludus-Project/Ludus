@@ -813,10 +813,11 @@ These features are what VS Code cannot offer:
   [M7 batch 8](code-editor-decision-log.md#m7-batch-8-references-in-render-graph-package-json-ce14-2026-12-06)
   and
   [M7 batch 9](code-editor-decision-log.md#m7-batch-9-references-in-world-json-ce14-2026-12-06)
-  decision-log entries. Luau has none yet: behavior contracts type only
-  `uint32`, `bool` and the opaque `EntityRef` handle, so the contract types
-  come first ([#3012](https://github.com/The-Ludus-Project/Ludus/issues/3012), then
-  [#3013](https://github.com/The-Ludus-Project/Ludus/issues/3013)); see the
+  decision-log entries. Luau has none yet. Behavior contracts declare
+  [asset and World entity references](behavior-s4.md#named-references)
+  ([#3012](https://github.com/The-Ludus-Project/Ludus/issues/3012)), which the
+  cook and World load check. Completion and live checks in the editor follow in
+  [#3013](https://github.com/The-Ludus-Project/Ludus/issues/3013); see the
   [Luau references decision-log entry](code-editor-decision-log.md#m7-luau-references-wait-for-contract-types-ce12-2026-12-07).
 - **Usages across editors.** "Used by" on a shader or script lists the render
   graphs, worlds and behaviors that reference it, and opens them. Package
