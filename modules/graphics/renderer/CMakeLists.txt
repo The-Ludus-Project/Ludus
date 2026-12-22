@@ -1653,18 +1653,6 @@ if(TARGET ludus_renderer_render_tests)
         "if(LUDUS_WAVE_GRAPH_CASES)\n"
         "    set_tests_properties(\${LUDUS_WAVE_GRAPH_CASES} PROPERTIES LABELS \"${renderer_reference_labels}\")\n"
         "endif()\n")
-    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND (LUDUS_ENABLE_ASAN OR LUDUS_ENABLE_UBSAN))
-        # The plane-wave case prepares two graphs (UTD and Fraunhofer). Under ASan on lavapipe it took 585 s, then
-        # exceeded 600 s (batches 46349958975, 46429621684); allow one further cold preparation budget.
-        math(EXPR wave_plane_case_timeout_seconds
-            "${renderer_test_template_timeout_seconds} + ${renderer_test_reference_cold_gpu_timeout_seconds}")
-        set(wave_plane_test "ludus_wave_graph_pixels: Scene wave graph diffracts a directional light's plane wave past a half screen")
-        file(APPEND "${wave_graph_labels_file}"
-            "list(FIND LUDUS_WAVE_GRAPH_CASES \"${wave_plane_test}\" wave_plane_test_index)\n"
-            "if(NOT wave_plane_test_index EQUAL -1)\n"
-            "    set_tests_properties(\"${wave_plane_test}\" PROPERTIES TIMEOUT ${wave_plane_case_timeout_seconds})\n"
-            "endif()\n")
-    endif()
     set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${wave_graph_labels_file}")
     add_executable(ludus_metropolis_graph_tests tests/metropolis_graph_tests.cpp)
     target_link_libraries(ludus_metropolis_graph_tests PRIVATE Ludus::GraphicsRenderer

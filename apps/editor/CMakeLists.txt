@@ -1941,7 +1941,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         get_target_property(editor_reference_cold_timeout Ludus::GraphicsRenderer LUDUS_REFERENCE_TEST_COLD_TIMEOUT_SECONDS)
         target_include_directories(ludus_editor_tests PRIVATE "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/tests")
         set_source_files_properties(tests/viewport_reference_capture_tests.cpp tests/render_graph_preview_tests.cpp
-            tests/world_aperture_tests.cpp PROPERTIES COMPILE_DEFINITIONS
+            tests/world_aperture_tests.cpp tests/reconstruction_comparison_tests.cpp PROPERTIES COMPILE_DEFINITIONS
             "LUDUS_EDITOR_REFERENCE_TEST_COLD_TIMEOUT_SECONDS=${editor_reference_cold_timeout}")
         target_sources(ludus_editor_tests PRIVATE tests/viewport_performance_tests.cpp tests/viewport_density_tests.cpp
             tests/render_graph_preview_tests.cpp tests/restir_benchmark_tests.cpp
@@ -2284,6 +2284,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         "[reference-capture]~[reference-compute],[reference-power]~[reference-compute],[world-power]~[reference-compute]")
     if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT WIN32)
         string(APPEND editor_shard_filter "~[reference-capture]~[reference-power]~[world-power]~[world-depth-separation]")
+        # Shard 3 still grew from 489.5 s to 596.0 s of its 600 s under Linux ASan (batch 50939666369 and run
+        # 51030883391). Project graphs drawn in the World viewport were about half of it, so they get their own test.
+        set(editor_world_graph_filter "${editor_shard_filter}~[.][world-graph]")
+        string(APPEND editor_shard_filter "~[world-graph]")
     endif()
     if(LUDUS_EDITOR_RENDER_PREVIEW AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         string(APPEND editor_shard_filter "~[resource-contract]")
@@ -2320,6 +2324,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             set_tests_properties(ludus_editor_graphics_capture PROPERTIES LABELS "editor;macos;gpu"
                 ENVIRONMENT "${editor_test_environment};MTL_CAPTURE_ENABLED=1" TIMEOUT 180 RESOURCE_LOCK ludus_editor)
         endif()
+        add_test(NAME ludus_editor_world_graphs COMMAND ludus_editor_tests --order decl
+            "${editor_world_graph_filter}" --durations yes)
+        set_tests_properties(ludus_editor_world_graphs PROPERTIES LABELS "unit;editor"
+            ENVIRONMENT "${editor_test_environment}" TIMEOUT "${editor_shard_timeout}" SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
         add_test(NAME ludus_editor_reference_measurements COMMAND ludus_editor_tests --order decl
             "${editor_measurement_filter}" --durations yes)
         set_tests_properties(ludus_editor_reference_measurements PROPERTIES LABELS "unit;editor"

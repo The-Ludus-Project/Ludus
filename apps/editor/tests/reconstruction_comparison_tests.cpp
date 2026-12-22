@@ -57,7 +57,9 @@ namespace rhi = ludus::graphics::rhi;
 constexpr uint32 TEST_WIDTH = 32;
 constexpr uint32 TEST_HEIGHT = 24;
 constexpr uint32 TEST_SAMPLES = 16;
-constexpr int32 TIMEOUT_MILLISECONDS = 30'000;
+constexpr int32 MILLISECONDS_PER_SECOND = 1000;
+/// Preparing a capture or a replay route compiles GPU pipelines, which exceeded 30 s on lavapipe under ASan.
+constexpr int32 TIMEOUT_MILLISECONDS = LUDUS_EDITOR_REFERENCE_TEST_COLD_TIMEOUT_SECONDS * MILLISECONDS_PER_SECOND;
 constexpr float32 CHECKER_DARK_RADIANCE = 0.25F;
 constexpr float32 CHECKER_BRIGHT_RADIANCE = 2.0F;
 constexpr float32 NOISE_AMPLITUDE = 0.45F;
@@ -667,6 +669,8 @@ TEST_CASE("Reconstruction comparison tab replays frozen live capture through Raw
         QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
         QTest::qWait(1);
     }
+    const std::string captureError = window.GetCapture().GetError().toStdString();
+    CAPTURE(timer.elapsed(), captureError);
     REQUIRE(window.GetCapture().GetPhase() == ViewportReferencePhase::Complete);
 
     tabsOrNull->setCurrentWidget(viewOrNull);

@@ -1045,13 +1045,18 @@ TEST_CASE("Scene wave graph lights, blocks and diffracts a directional light fro
     }
 }
 
-TEST_CASE("Scene wave graph diffracts a directional light's plane wave past a half screen",
+// Each operator prepares its own graph, so each is its own case with its own CTest deadline.
+TEST_CASE("Scene wave graph with UTD edge diffraction diffracts a directional light's plane wave past a half screen",
           "[renderer][gpu][wave-tracing][wave-distant][graph]")
 {
-    const WaveConnection connection =
-        GENERATE(WaveConnection::UtdEdgeDiffraction, WaveConnection::FraunhoferEdgeDiffraction);
-    CAPTURE(static_cast<uint32>(connection));
-    CheckEdgeConnectionGraph(connection, WaveSceneLight::Directional);
+    CheckEdgeConnectionGraph(WaveConnection::UtdEdgeDiffraction, WaveSceneLight::Directional);
+}
+
+TEST_CASE("Scene wave graph with Fraunhofer edge diffraction diffracts a directional light's plane wave past a half "
+          "screen",
+          "[renderer][gpu][wave-tracing][wave-distant][graph]")
+{
+    CheckEdgeConnectionGraph(WaveConnection::FraunhoferEdgeDiffraction, WaveSceneLight::Directional);
 }
 
 namespace
@@ -1784,18 +1789,38 @@ TEST_CASE("Scene wave graph's bidirectional light vertices estimate the camera-s
     CheckCornerAgreement(CornerLight::Lamp);
 }
 
-TEST_CASE("Scene wave graph's light subpaths estimate the camera-subpath integral",
-          "[renderer][gpu][wave-tracing][wave-bidirectional][wave-light-subpaths][graph][reference-compute]")
+namespace
 {
-    // WT_BIDIRECTIONAL 2 continues each light subpath past its first rough vertex (render-graph-authoring.md, "Deeper
-    // light subpaths"). It estimates scalar transport, so it is compared with the scalar camera-subpath and
-    // WT_BIDIRECTIONAL 1 cooks. The mirrored lamp relays light subpaths through a smooth conductor.
-    const CornerLight light = GENERATE(CornerLight::Lamp, CornerLight::Directional, CornerLight::MirroredLamp);
-    CAPTURE(static_cast<uint32>(light));
+/// WT_BIDIRECTIONAL 2 continues each light subpath past its first rough vertex (render-graph-authoring.md, "Deeper
+/// light subpaths"). It estimates scalar transport, so it is compared with the scalar camera-subpath and
+/// WT_BIDIRECTIONAL 1 cooks. Each light makes four captures, so each is its own TEST_CASE with its own CTest deadline:
+/// together they took 517.6 s of 600 s under ASan on lavapipe (run 51030883391).
+void CheckLightSubpathAgreement(CornerLight light)
+{
     CheckCornerAgreement(light, WaveConnection::ScalarAngularSpectrum, WaveConnection::LightSubpathsAngularSpectrum);
     CheckCornerAgreement(light,
                          WaveConnection::ScalarBidirectionalAngularSpectrum,
                          WaveConnection::LightSubpathsAngularSpectrum);
+}
+} // namespace
+
+TEST_CASE("Scene wave graph's light subpaths estimate the camera-subpath integral: a lamp",
+          "[renderer][gpu][wave-tracing][wave-bidirectional][wave-light-subpaths][graph][reference-compute]")
+{
+    CheckLightSubpathAgreement(CornerLight::Lamp);
+}
+
+TEST_CASE("Scene wave graph's light subpaths estimate the camera-subpath integral: a directional light",
+          "[renderer][gpu][wave-tracing][wave-bidirectional][wave-light-subpaths][graph][reference-compute]")
+{
+    CheckLightSubpathAgreement(CornerLight::Directional);
+}
+
+// The mirrored lamp relays light subpaths through a smooth conductor.
+TEST_CASE("Scene wave graph's light subpaths estimate the camera-subpath integral: a mirrored lamp",
+          "[renderer][gpu][wave-tracing][wave-bidirectional][wave-light-subpaths][graph][reference-compute]")
+{
+    CheckLightSubpathAgreement(CornerLight::MirroredLamp);
 }
 
 TEST_CASE("Scene wave graph's bidirectional multiple-edge UTD estimates the camera-subpath integral",
