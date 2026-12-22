@@ -634,10 +634,12 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
     # shared with the WebGPU browser fixture in tests/sdk_consumer.
     ludus_compile_shader(TARGET ludus_renderer_render_tests NAME random_parity
         SOURCE "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/random_parity.slang" COMPUTE ComputeMain
-        INCLUDES "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
+        INCLUDES "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders" "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
         DEPENDS "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/multiple_importance.slang"
                 "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/complex.slang"
-                "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/ray_triangle.slang")
+                "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/ray_triangle.slang"
+                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/wave_polarization.slang"
+                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/wave_field.slang")
     if(APPLE AND LUDUS_SPIRV_CROSS)
         add_subdirectory(tests/lusl_textures)
     endif()

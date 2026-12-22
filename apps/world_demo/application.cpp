@@ -445,12 +445,14 @@ AppState Application::Frame() noexcept
         mCapture.EndFrame();
     }
     // The frame marker observes presented frames. A frame the renderer refused (for example while earlier
-    // frames are still in flight) still ran simulation and extraction, so it is marked separately.
+    // frames are still in flight) still ran simulation and extraction, so it is marked separately. Two
+    // conditions, not an else chain: both marks expand to ((void)0) without profiling, which
+    // bugprone-branch-clone reports for identical branches.
     if (hasPresented == true)
     {
         LUDUS_PROFILE_FRAME();
     }
-    else if (mHasReachedRender == true)
+    if (hasPresented == false && mHasReachedRender == true)
     {
         LUDUS_PROFILE_MARK(WorldUnpresentedFrame);
     }

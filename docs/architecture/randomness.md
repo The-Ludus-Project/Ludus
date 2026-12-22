@@ -615,10 +615,35 @@ runs the corpus on Metal (macOS) and Vulkan (Linux GPU CI) and skips only when n
 Metal adapter exists. The installed-SDK fixture `tests/sdk_consumer/random_parity.cpp`
 runs the same corpus through WebGPU in the `Browser backends and packages`
 workflow: `tests/sdk_consumer/random-parity-browser-test.mjs` loads it in the
-pinned Chromium and requires every result word to match the CPU reference
-compiled into the same WebAssembly module. CI uses Chromium's SwiftShader
-adapter, so this establishes the WGSL translation and WebGPU compute path;
-hardware WebGPU adapters are not yet qualified.
+pinned Chromium and compares every result word with the CPU reference compiled
+into the same WebAssembly module. Integer words, versions and flags must match
+exactly. Pairwise weights, ray distances and barycentrics, complex components
+and wave results pass within `1e-5 * max(1, abs(cpu))`. The wave cases run the
+renderer's installed `wave_polarization.slang` on Complex32 indices: transmitted
+cosines, reduced transmittances, Fresnel coefficients and conductor Mueller
+matrices against float64 references in the corpus. The wave operators and the
+Steinberg physical-optics template share those Fresnel coefficients. Multiple importance weights
+pass within `1e-5 * abs(cpu)`, because WGSL bounds f32 division only by 2.5 ULP;
+zero weights stay exact. The complex polar and exponential lanes also allow the
+API sine/cosine bound described in
+[FoundationMath](../modules/foundation/math.md#ownership-and-precision). CI uses Chromium's
+SwiftShader adapter, so this establishes the WGSL translation and WebGPU
+compute path.
+
+To qualify a hardware adapter, run the test on the default adapter:
+
+```bash
+LUDUS_BROWSER_DEFAULT_ADAPTER=1 node tests/sdk_consumer/random-parity-browser-test.mjs \
+    <raster-web-sdk-consumer directory> out/random-parity-physical
+```
+
+This launches the pinned Chromium without SwiftShader flags. The headless shell
+has no hardware adapter, so it uses the full browser in headless mode. The test
+then requires a non-fallback, non-SwiftShader adapter. Every Complex32 component
+must also lie within `1e-5 * max(1, abs(cpu))`, without the sine/cosine allowance.
+`report.json` records the adapter, browser and host. Add the result to the
+[GPU coverage ledger](../development/gpu-coverage-ledger.md#ledger). The Apple M5
+run there passed; other hardware adapters are not yet qualified.
 Benchmark the limb cost and register pressure before optimizing. Keep CPU parity
 required only for consumers that actually need it; any alternate cosmetic hash
 is a separately versioned visual algorithm, never an unnoticed replacement for
@@ -770,7 +795,7 @@ first persistence consumer.
 | Authored policies and planning models | Game/domain and tools | Persist the required bag/no-repeat/pity/cooldown or decision state; let planners read the same immutable outcome model without advancing live RNG; isolate rollout domains. |
 | Optional automatic seed acquisition | Platform and application setup | Add checked OS/browser secure bytes when automatic seeds are required; acquire and record one root seed; report failure without an implicit fallback. Explicit deterministic seeds remain valid. |
 | Observation and qualification | Runtime/tools and validation tooling | Add bounded logical-context tracing and per-owner raw-draw counts where needed; complete consumer save/isolation regressions, native/web acceptance and offline statistical qualification; record representative performance baselines before optimization. |
-| Hardware WebGPU qualification | Graphics validation | Software-adapter WebGPU parity runs in the browser job. Run `tests/sdk_consumer/random-parity-browser-test.mjs` on representative hardware WebGPU adapters and record the results before claiming parity on them. |
+| Hardware WebGPU qualification | Graphics validation | Software-adapter WebGPU parity runs in the browser job, and Apple M5 passed on hardware. Run `tests/sdk_consumer/random-parity-browser-test.mjs` with `LUDUS_BROWSER_DEFAULT_ADAPTER=1` on other representative hardware adapters, and add the dispatch-partition control, before claiming parity on them. |
 
 Deliver this work in the following order:
 
