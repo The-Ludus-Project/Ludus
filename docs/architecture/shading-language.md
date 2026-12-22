@@ -517,9 +517,30 @@ if (TryComputeSensorFootprint(
 ```
 
 The success flag is still the return value. The proposed formatter aligns the `=`
-characters in multiline calls. A short call can stay on one line. Even when
-the names match, write both, as in `NextRandom(inoutSeed <=> inoutSeed)`.
-There is no shorthand or change to declaration names in this proposal.
+characters in multiline calls. A short call can stay on one line.
+
+**Same-name completion.** Keep both sides of every named binding explicit
+in source, even when the names match. The left side identifies the parameter
+and the right side identifies the caller's variable. Either can be renamed
+independently. The language has no shorthand for an omitted side.
+
+For example, type `inoutQ` at the start of an argument to `RejectKnifeSample`.
+The Editor offers `inoutQueries <=> inoutQueries`. Accepting it replaces the
+typed prefix with the full binding in one undoable edit.
+
+```c
+return RejectKnifeSample(
+    inoutQueries <=> inoutQueries,
+    reason        = SCENE_FAILURE_INVALID_ARGUMENT);
+```
+
+The LUSL language service matches an unbound parameter to a visible variable
+with the same spelling and a compatible type. The declared direction selects
+the operator, so the same feature offers `launch = launch` for an input and
+`outRay => outRay` for an output. Apply the usual access, initialization and
+alias checks. If the signature is ambiguous or the variable is unsuitable,
+leave ordinary completion available without guessing a binding. Dismissing
+the suggestion leaves the typed text intact.
 
 **Binding and checking.** Recognize the operators only after an argument
 label. Resolve overloads by names and types as today, then check direction.
@@ -551,7 +572,7 @@ leave the source intact.
 1. [Compiler and built-in signatures (#3999)](https://github.com/The-Ludus-Project/Ludus/issues/3999)
    implement and test both the migration path and the target rules.
 2. [Formatter, Editor and migration tools (#4000)](https://github.com/The-Ludus-Project/Ludus/issues/4000)
-   offer authors a preview and an undoable repair for the whole call.
+   offer same-name completion and a previewable, undoable repair for the whole call.
 3. [Migration and enforcement (#4001)](https://github.com/The-Ludus-Project/Ludus/issues/4001)
    update generators, shipped shaders and author guidance together. Verify
    fresh and previously copied graphs with the installed SDK before switching.

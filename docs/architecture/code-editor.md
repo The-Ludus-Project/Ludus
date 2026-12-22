@@ -333,7 +333,9 @@ generation). It adds:
   server, snippets, words in open buffers, and Ludus project symbols (see
   [engine context](#engine-context)). They are ranked with the command
   palette's fuzzy matcher, show resolved documentation lazily, and insert
-  snippets with tab stops.
+  snippets with tab stops. The proposed LUSL
+  [same-name completion](shading-language.md#directional-argument-bindings)
+  inserts the full named argument, including its direction operator.
 - **Signature help**, kept as implemented, plus active-parameter highlighting.
 - **Live diagnostics**: shown with a different source label from build results.
   The Error List groups them as "Analysis" and "Build"; the build report stays
