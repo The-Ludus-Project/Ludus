@@ -905,8 +905,14 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
         "${renderer_pixel_exclusions}~[render-graph]" --durations yes)
     # The cloud-layer frame cases took about 55 s of the render-graph group on hosted macOS, which used 118.4 s and then
     # timed out at its 120 s deadline (batches 50878360374 and 50939666369), so they run as their own test.
+    # The rest then took 219-268 s of its 300 s deadline under the Linux sanitizers (batches 50995707165 and
+    # 50939666369), so the atmosphere and clustered deferred cases, with the largest shaders, are separate as well.
     add_test(NAME ludus_renderer_graph_pixels COMMAND ludus_renderer_render_tests
-        "[render-graph]${renderer_pixel_exclusions}~[cloud-layer]" --durations yes)
+        "[render-graph]${renderer_pixel_exclusions}~[cloud-layer]~[atmosphere]~[clustered-deferred]" --durations yes)
+    add_test(NAME ludus_renderer_atmosphere_pixels COMMAND ludus_renderer_render_tests
+        "[render-graph][atmosphere]${renderer_pixel_exclusions}~[cloud-layer]" --durations yes)
+    add_test(NAME ludus_renderer_clustered_deferred_pixels COMMAND ludus_renderer_render_tests
+        "[render-graph][clustered-deferred]${renderer_pixel_exclusions}~[cloud-layer]~[atmosphere]" --durations yes)
     add_test(NAME ludus_renderer_cloud_layer_pixels COMMAND ludus_renderer_render_tests
         "[render-graph][cloud-layer]${renderer_pixel_exclusions}" --durations yes)
     # Catch2's installed discovery helpers also ship with the Conan package, whose
@@ -980,12 +986,14 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
     add_test(NAME ludus_renderer_deferred_shadow_parity COMMAND ludus_renderer_render_tests "[deferred-shadow-parity]"
         --durations yes)
     set_tests_properties(ludus_renderer_pixels ludus_renderer_graph_pixels ludus_renderer_cloud_layer_pixels
+        ludus_renderer_atmosphere_pixels ludus_renderer_clustered_deferred_pixels
         ludus_renderer_skin_parity ludus_renderer_deferred_shadow_parity
         PROPERTIES LABELS "renderer;gpu" TIMEOUT ${renderer_test_raster_timeout_seconds})
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND (LUDUS_ENABLE_ASAN OR LUDUS_ENABLE_UBSAN))
         # Batch 47478164690 reached 180 s in this group after passing the atmosphere parity and several skin cases.
         # Give the combined cold lavapipe graph cases their own bounded deadline under sanitizers.
-        set_property(TEST ludus_renderer_graph_pixels ludus_renderer_cloud_layer_pixels PROPERTY TIMEOUT 300)
+        set_property(TEST ludus_renderer_graph_pixels ludus_renderer_cloud_layer_pixels
+            ludus_renderer_atmosphere_pixels ludus_renderer_clustered_deferred_pixels PROPERTY TIMEOUT 300)
     endif()
     set_tests_properties(ludus_renderer_physical_optics_parity
         PROPERTIES LABELS "renderer;gpu" TIMEOUT 60)
@@ -995,6 +1003,7 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
         PROPERTIES LABELS "renderer;gpu" TIMEOUT ${renderer_test_case_timeout_seconds})
     if(APPLE)
         set_property(TEST ludus_renderer_pixels ludus_renderer_graph_pixels ludus_renderer_cloud_layer_pixels
+            ludus_renderer_atmosphere_pixels ludus_renderer_clustered_deferred_pixels
             ludus_renderer_skin_parity ludus_renderer_deferred_shadow_parity ludus_renderer_polygon_sampling_parity ludus_renderer_metropolis_parity
             ludus_renderer_physical_optics_parity
             APPEND PROPERTY LABELS macos)
