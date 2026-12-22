@@ -166,6 +166,11 @@ struct ToolLaunch
     /// frame into before it exits (the standalone capture fallback). Empty plays normally.
     QString CaptureNextFrameDirectory;
     QString SkyControlDirectory;
+    /// PlayWorld: an explicit graph choice for this run, such as the one-run engine:raster. Empty plays the World's
+    /// bound default (docs/architecture/playable-world-workflow.md, "Play a World with its bound render graph").
+    QString WorldGraph;
+    /// PlayWorld with WorldGraph: its configuration; empty follows the binding's selection rules.
+    QString WorldGraphConfiguration;
     uint64 Job = 0; // 16-hex-encoded on the wire
 };
 

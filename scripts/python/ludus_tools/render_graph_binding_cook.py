@@ -257,9 +257,17 @@ def _snapshot(package_root):
 
 
 def _check_sources(root, graph_root, package_root, sources, frozen):
-    """The build's closure must match the job's starting snapshot and the files at publication."""
+    """The build's closure must match the job's starting snapshot and the files at publication.
+
+    The closure also names inputs that are not package files: SDK helpers staged under reserved
+    `_ludus_*` paths and sources the build generates. RG1 verifies those against the tools at
+    publication. A closure entry that was not in the package when the job started and is still
+    absent is one of them; a package file that appeared, changed or vanished is stale.
+    """
     for relative, expected in sources.items():
         path = package_root / relative
+        if relative not in frozen and not path.is_file():
+            continue
         actual = digest_file(path, build.MAX_FILE, 'graph source')[0] if path.is_file() else None
         require(actual == expected and frozen.get(relative, expected) == expected, 'Stale',
                 f'{(package_root / relative).relative_to(root).as_posix()} changed while {graph_root} was cooked. '

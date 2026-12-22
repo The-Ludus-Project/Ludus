@@ -269,6 +269,11 @@ Q_SIGNALS:
     void WorldPlayTraceEnded();
     void ScriptCookDiagnosticsReady(const QString& diagnostics, bool isSuccessful);
     void DebuggerSetupRequested();
+    /// A PlayWorld job stopped before launch because the World cannot start with its bound render graph.
+    /// @param world The project-relative World that Play prepared.
+    /// @param graph The explicit graph the failed run requested; empty for the World's bound default.
+    /// @param message The job's explanation, which names the missing support and the repair.
+    void WorldGraphUnavailable(const QString& world, const QString& graph, const QString& message);
     /// A ChangePlatforms job finished. On success the project has been reloaded and `text` is the tooling
     /// summary, including any workflow edits to make by hand; on failure `text` is the reason.
     void PlatformsChangeFinished(bool isSuccessful, const QString& text);
@@ -369,6 +374,8 @@ private:
     QString ScriptCookOutput_;
     QString PendingCreatedProject_;
     bool PendingDebuggerPrompt_ = false;
+    bool mShouldPromptWorldGraph = false;
+    QString mPlayWorldGraph;
 };
 
 } // namespace ludus::editor

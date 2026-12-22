@@ -132,6 +132,9 @@ private Q_SLOTS:
     void OnCopyJobDetails();
     void OnSetupProject();
     void OnDebuggerSetupRequested();
+    /// Explain a Play that stopped because the World's bound render graph cannot play, and offer a one-run Engine
+    /// Raster Play when the World allows it or the World's bindings for repair (main_window_play.cpp).
+    void onWorldGraphUnavailable(const QString& world, const QString& graph, const QString& message);
     /// Ask before moving the project's CI pin to this editor's engine (main_window_ci_pin.cpp).
     void OnCiPinOffered(const CiPinOffer& offer);
     void OnCiPinFinished(bool isSuccessful, const QString& text);
@@ -699,6 +702,11 @@ private:
     QString mPlaySpawnName;
     /// What Engine Raster leaves out of the Starting World, for the Play notice; empty when nothing.
     QString mPlayRasterNote;
+    /// The explicit graph the next launchBuiltInWorld requests once, such as engine:raster after a refusal.
+    QString mNextPlayGraph;
+    /// The last built-in Play's mode and spawn, so a one-run Engine Raster Play repeats it.
+    PlayMode mLastPlayMode{}; // InViewport; the enum is only declared here.
+    QString mLastPlaySpawn;
     bool mIsPlayProgressInViewport = false;
     /// The Live Play tooltip, restored when a project with a custom game opens after a built-in one.
     QString mLivePlayToolTip;

@@ -81,6 +81,7 @@ constexpr int32 IDENTIFIER_CAPITALS = 2;
         case ResultCode::ReleaseFailed:
         case ResultCode::GenerationInvalid:
         case ResultCode::Superseded:
+        case ResultCode::GraphUnavailable:
         case ResultCode::CleanupUnknown:
             break;
     }
@@ -214,6 +215,8 @@ QString DescribeResultCode(ResultCode code)
             return QStringLiteral("The live code update can't be used");
         case ResultCode::Superseded:
             return QStringLiteral("A newer request replaced this one");
+        case ResultCode::GraphUnavailable:
+            return QStringLiteral("The World's render graph can't play");
         case ResultCode::CleanupUnknown:
             return QStringLiteral("Cleanup couldn't be confirmed");
     }

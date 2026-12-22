@@ -154,7 +154,13 @@ EditorController::EditorController(ToolingPaths tooling, QObject* parent, const 
             }
             const bool prompt = PendingDebuggerPrompt_;
             PendingDebuggerPrompt_ = false;
+            const bool shouldPromptWorldGraph = mShouldPromptWorldGraph;
+            mShouldPromptWorldGraph = false;
             Publish();
+            if (shouldPromptWorldGraph == true && State_.Result.Code == ResultCode::GraphUnavailable)
+            {
+                Q_EMIT WorldGraphUnavailable(mWorldTracePath, mPlayWorldGraph, State_.Result.Message);
+            }
             // A failed repair offers the move only when the project's pin check caused the failure.
             if (ciPinOffer.has_value() == true &&
                 (State_.Result.Kind == Outcome::Success ||
@@ -460,6 +466,7 @@ void EditorController::StartJob(ActionKind kind, ToolOperation operation, const 
         return; // duplicate/invalid starts cannot create a second job
     }
     PendingDebuggerPrompt_ = false;
+    mShouldPromptWorldGraph = false;
     PendingSetupDetails_.clear();
     State_ = BeginJob(State_, kind);
     mIsGameWindowLaunch = options.ShouldWaitForGameWindow;
@@ -692,6 +699,7 @@ void EditorController::PlayWorld(const ToolLaunch& launch)
     if (CanPlayWorld() == true)
     {
         mWorldTracePath = launch.WorldPath;
+        mPlayWorldGraph = launch.WorldGraph;
         StartJob(ActionKind::PlayWorld, ToolOperation::PlayWorld, launch);
     }
 }
@@ -984,6 +992,8 @@ void EditorController::OnToolEvent(const ProtocolEvent& event)
             {
                 result.Kind = Outcome::CleanupUnknown;
             }
+            mShouldPromptWorldGraph = State_.ActiveAction == ActionKind::PlayWorld && State_.StopLatched == false &&
+                                      result.Kind == Outcome::Failed && result.Code == ResultCode::GraphUnavailable;
             PendingDebuggerPrompt_ = State_.ActiveAction == ActionKind::BuildDebug && State_.StopLatched == false &&
                                      result.Kind == Outcome::Failed && result.Code == ResultCode::MissingDebugger &&
                                      result.CleanupConfirmed;
