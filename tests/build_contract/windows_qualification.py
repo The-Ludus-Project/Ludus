@@ -15,6 +15,8 @@ PRESET = "windows-msvc-runtime"
 COMMAND_TIMEOUT_SECONDS = 45 * 60
 # Passing MSVC ASan builds took almost 44 minutes in batches 47931290929 and 47969453767.
 MSVC_ASAN_BUILD_TIMEOUT_SECONDS = 55 * 60
+# On a slow hosted runner the sanitized tests reached 45 minutes with 19 of 88 left (run 51152724642).
+MSVC_ASAN_TEST_TIMEOUT_SECONDS = 60 * 60
 TARGET_TESTS = (
     "ludus_foundation_strings_tests", "ludus_foundation_math_tests", "ludus_gaussian_tests",
     "ludus_foundation_geometry_tests", "ludus_foundation_parsing_tests",
@@ -270,7 +272,9 @@ def qualify(args):
         expected += tuple(find_shards(target, inventory["tests"]))
     require_inventory(expected, [test["name"] for test in inventory["tests"]])
     report = args.output / "ctest.xml"
-    run(*ctest, "--output-on-failure", "--no-tests=error", "--output-junit", str(report), environment=environment)
+    test_timeout = MSVC_ASAN_TEST_TIMEOUT_SECONDS if sanitizer_tests else COMMAND_TIMEOUT_SECONDS
+    run(*ctest, "--output-on-failure", "--no-tests=error", "--output-junit", str(report), environment=environment,
+        timeout=test_timeout)
     results = check_results(report, expected)
     packed_world = results["ludus_world_packed_room_d3d12"]
     if args.adapter == "warp" and "Direct3D 12 software adapter" not in packed_world:
