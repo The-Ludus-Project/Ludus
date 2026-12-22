@@ -923,6 +923,41 @@ formatter and the Vulkan return-code injection exercise diagnostic and
 recovery paths without an actual GPU reset. Track native fault qualification
 in the [GPU coverage ledger](../development/gpu-coverage-ledger.md#ledger).
 
+#### Qualify Metal encoder diagnostics
+
+For a controlled run, first render a known-good World in the Editor. Save
+the presented generation and a deep copy of the preview image. Submit the
+replacement once. Before destroying the device, compare the native
+`Faulted` encoder label with `GetGpuFaultPass` and the Editor status. A
+`Completed` or `Affected` label alone cannot identify the faulting pass.
+Check that the original generation and pixels survive the failure and that
+the image survives detach. Recreate the logical device in the same process,
+check that its fault report is empty and render the good World again.
+
+Record the native error separately from the RHI status. Metal device removal
+maps to `DeviceLost`. Other command-buffer errors, including a timeout, end
+the session with `RenderingUnavailable`. A successful restart after a timeout
+establishes logical device recovery. Physical removal or reset needs separate
+evidence.
+
+For a repeatable timing control, use the
+[doorway replay](../development/render-graph-authoring.md#doorway-replay-on-metal)
+with `LUDUS_MEASURE_DIRECTIONAL_REPLAY=1`. In each process select the final
+64 `cascade,0` rows, where the camera and light stay fixed and near cascades
+are enabled. Drop the first four of those frames and use field 13 (one-based)
+for completed GPU nanoseconds. Interleave builds, compare the pixel captures
+and report the sample count, median and percentiles for each setting.
+
+In the [Apple M5 run](https://github.com/The-Ludus-Project/Ludus/issues/3193#issuecomment-7967685876),
+the kernel recorded a GPU restart. Metal discarded the command buffer as a
+recovery victim. The RHI logged 15 of 136 encoder records, all `Completed`,
+and found no named `Faulted` encoder in the remaining records. Neither the
+unlabeled encoder nor `Main/raster/draw` identified the cause. The Editor
+kept the first 96 × 64 image through detach and a new logical device
+reproduced it. A separate synthetic control put a named `Faulted` encoder
+last among 136 records. The RHI logged `World/Lighting` in slot 16 and the
+Editor message helper included the name.
+
 ## Editor, hosted game and SDK workflow
 
 Offer explicit target roles: editor scene viewport, hosted game producer and
