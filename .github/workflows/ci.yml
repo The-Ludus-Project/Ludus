@@ -184,8 +184,8 @@ jobs:
   # Keep arm64 native coverage on macOS 15; SDKs still declare a 14.0 deployment floor.
   # Native/SDK acceptance, the longest and most often failing ARM job, runs beside
   # the sanitizers so its failures report without waiting for them. Hosted ARM
-  # capacity can still expire a queued job; batch-runner-retry.yml re-runs such a
-  # job after the batch completes, when it asks for one runner alone. The nightly
+  # capacity can still expire a queued job; batch-runner-retry.yml re-runs such
+  # jobs after the batch completes, when nothing else is running. The nightly
   # analyzer waits for the shorter sanitizer lane, so this workflow holds at most
   # two ARM runners. A preceding failure must not suppress the analyzer's evidence.
   # Thanks to GitHub, "Evaluate expressions in workflows and actions", status checks:

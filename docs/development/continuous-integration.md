@@ -357,7 +357,9 @@ each stage:
    `sdk-<commit>` release is already published.
 2. **build**: one job per platform. The job installs the official LLVM archive
    that `config/sdk_toolchain.json` pins. The packaged commit's copy of that file
-   wins; the trusted copy covers older commits that lack it. The job then builds,
+   wins; the trusted copy covers older commits that lack it. The macOS job also
+   installs the pinned Slang and SPIRV-Cross, because its SDKs include compiled
+   renderer shaders. The job then builds,
    installs and archives every published flavor from a second checkout of the
    commit. It rejects an installed SDK whose manifest names another commit,
    target, flavor or compiler.
@@ -981,16 +983,31 @@ When no hosted runner accepts a queued job, GitHub cancels it with the annotatio
 On 2026-11-02 this cancelled native, sanitizer, analyzer and macOS documentation
 jobs that were queued together. `.github/workflows/batch-runner-retry.yml` runs
 trusted `main` code after a batch run completes without success. It re-runs only
-a job that was cancelled without a runner and carries that annotation, with the
-jobs that depend on it; the others keep their results. GitHub re-runs jobs only in
-a completed run, so the retried job asks for one runner after everything else has
+jobs that were cancelled without a runner and carry that annotation, with the
+jobs that depend on them; the others keep their results. GitHub re-runs jobs only in
+a completed run, so the retried jobs ask for runners after everything else has
 finished. A re-run attempt copies each job it does not run under a new id without
 the original's annotations, so a later round still retries a copy whose name and
 completion time match a job already found without a runner.
 
-The retry waits five minutes, re-runs one job per round and stops after two
-rounds (`MAX_ACQUISITION_RETRIES` in `scripts/python/batch_ci.py`), so an outage
-cannot hold the promotion slot indefinitely. It does not retry when another job
+The retry waits five minutes, re-runs every such job in one round and stops after
+two rounds (`MAX_ACQUISITION_RETRIES` in `scripts/python/batch_ci.py`), so an outage
+cannot hold the promotion slot indefinitely. Batch 51246438429 lost two jobs when
+each round re-ran only one: a newer batch started before the second round, and a
+candidate with no failing test was not promoted. GitHub's only request for several
+jobs at once re-runs the run's failed jobs, and its documentation does not say
+whether that includes cancelled ones. If GitHub refuses the request or re-runs none
+of the lost jobs, the retry re-runs one job per round as before.
+
+A completed batch releases the promotion slot, so a waiting scheduled tick would
+start the next candidate before the delay ends. A scheduled tick therefore captures
+nothing when the previous batch lost jobs only for lack of a runner, completed
+within the last 30 minutes (`RETRY_DEFERRAL_SECONDS`) and has a retry left. Its
+notice names that batch, `develop` stays unattempted, and a later tick captures it.
+A manual dispatch never waits, and a tick that cannot read the previous batch
+captures as usual.
+
+The retry does not run when another job
 failed, when **Cancel failed batch** stopped the run, or when a newer batch is
 already validating a later `develop` commit. The native **Ubuntu Clang** gate
 fails whenever a job it reads did not succeed, so neither the retry nor the

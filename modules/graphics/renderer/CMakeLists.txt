@@ -427,6 +427,7 @@ if(LUDUS_BUILD_TESTS)
         tests/raster_mesh_light_shadows_tests.cpp
         tests/reference_bvh_tests.cpp
         tests/reference_skin_exit_reuse_tests.cpp
+        tests/reference_subsurface_slab_tests.cpp
         tests/polygonal_light_sampling_oracle_tests.cpp
         tests/steinberg_physical_optics_oracle_tests.cpp
         tests/guided_fg_oracle_tests.cpp
