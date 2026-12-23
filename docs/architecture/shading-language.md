@@ -1522,7 +1522,9 @@ product responsible for defining the public LUSL API. Wave 5 retires the old
 [Import checks](../../tools/lusl-declarations/check_public_imports.py) still
 compare the selected signatures and layout values with compiler reflection.
 They accept a label that differs from the implementation only by its `out` or
-`inout` prefix.
+`inout` prefix. When an input already takes the unprefixed name, record the
+published label under `labels` in
+[public_imports.json](../../tools/lusl-declarations/public_imports.json).
 The [SDK install rule](../../modules/foundation/math/CMakeLists.txt) must keep
 shipping `math.slang`. A Slang game can compile without the Ludus checkout
 and without running the library generator.

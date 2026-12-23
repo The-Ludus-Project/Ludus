@@ -47,7 +47,13 @@ def check(tool):
                     raise TemplateError(f'{path}: {module} no longer exports {name}')
                 for record in declarations[name]:
                     # Compare the types, directions and names, apart from the direction prefix.
-                    declaration = drop_direction_prefixes(' '.join(' '.join(spell(record)).split()))
+                    # `labels` maps a parameter whose unprefixed name an input already takes.
+                    declaration = ' '.join(' '.join(spell(record)).split())
+                    for parameter, label in contract.get('labels', {}).get(name, {}).items():
+                        declaration, count = re.subn(rf'\b{parameter}\b', label, declaration)
+                        if count != 1:
+                            raise TemplateError(f'{path}: {name} has no parameter {parameter}; update its label')
+                    declaration = drop_direction_prefixes(declaration)
                     if declaration not in header:
                         raise TemplateError(f'{path}: public import differs from {module}: {declaration}')
         for module, macros in contract.get('macros', {}).items():

@@ -300,6 +300,10 @@
       "#include \"shading_normal.slang\"",
       "#include \"ltc_table.slang\""
     ],
+    "labels": {
+      "TryPrepareProjectedSolidAnglePolygon": {"preparedPolygon": "outPolygon"},
+      "TryPrepareLinearlyTransformedCosinePolygon": {"preparedPolygon": "outPolygon"}
+    },
     "exports": {
       "scene_shader.slang": [
         "SCENE_INTERFACE_VERSION",
