@@ -1,5 +1,6 @@
 #include "entropy_fixture.h"
 #include "internal/builtin_world.h"
+#include "internal/playable_world.h"
 #include "internal/render_graph_extraction.h"
 #include "internal/render_graph_preview.h"
 #include "internal/render_preview.h"
@@ -32,6 +33,7 @@ using foundation::usize;
 
 /// Hits come from float32 transforms and a float32 pixel ray.
 constexpr float64 PICK_TOLERANCE = 1e-4;
+constexpr foundation::uint32 VIEW_PIXELS = 256;
 const QRectF FRAME_PIXEL{0, 0, 800, 600};
 
 QByteArray ReadSchema()
@@ -187,6 +189,25 @@ TEST_CASE("Analytic presets create an exact sphere and an upward unbounded plane
         CHECK(renderer::IsAnalyticSurfaceValid(surface) == true);
         REQUIRE(surface.MaterialIndex < extraction.ShaderInputs.Materials.GetSize());
         CHECK(extraction.ShaderInputs.Materials[surface.MaterialIndex].BaseColor.X == Catch::Approx(0.8F));
+    }
+
+    // A World of only unbounded planes still has a finite projection for the render graph.
+    RenderScene planeOnly = scene;
+    planeOnly.AnalyticSurfaces.removeFirst();
+    CHECK(planeOnly.TryGetBounds({}, bounds) == false);
+    PreviewViewOptions options;
+    options.Width = VIEW_PIXELS;
+    options.Height = VIEW_PIXELS;
+    options.ShouldUseFiniteFar = true;
+    CHECK(planeOnly.View(options, view, error) == true);
+
+    // The packaged Raster player has no ray query, so Play and export list each surface as left out.
+    const QList<RasterPlayOmission> omissions = CollectRasterPlayOmissions(world);
+    CHECK(omissions.size() == 2);
+    for (const RasterPlayOmission& omission : omissions)
+    {
+        CHECK(omission.Component == GetAnalyticSurfaceComponentId());
+        CHECK(omission.ComponentLabel == QStringLiteral("Analytic Surface"));
     }
 
     // A disabled surface leaves the scene and its identity changes.

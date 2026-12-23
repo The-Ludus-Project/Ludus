@@ -90,6 +90,8 @@ constexpr foundation::int64 BYTES_PER_KIBIBYTE = 1024;
 constexpr foundation::int64 MAX_LABEL_BYTES = 128;
 /// Component definitions one schema may have, including those the default schema gains when it loads.
 constexpr qsizetype MAX_SCHEMA_COMPONENTS = 32;
+/// Asset declarations one schema may have.
+constexpr qsizetype MAX_SCHEMA_ASSETS = 4096;
 /// Longest UTF-8 component or property help text.
 constexpr foundation::int64 MAX_HELP_BYTES = 512;
 /// Longest UTF-8 property unit.
@@ -838,11 +840,13 @@ bool WorldDocument::LoadSchema(const QByteArray& bytes, QString& error)
             isBuiltInSchema = true;
         }
     }
-    if (components.size() > MAX_SCHEMA_COMPONENTS || schema.value(QStringLiteral("assets")).toArray().size() > 4096)
+    if (components.size() > MAX_SCHEMA_COMPONENTS ||
+        schema.value(QStringLiteral("assets")).toArray().size() > MAX_SCHEMA_ASSETS)
     {
         return Fail(error,
-                    QStringLiteral("Schema supports 0–%1 components and at most 4096 declared assets.")
-                        .arg(MAX_SCHEMA_COMPONENTS));
+                    QStringLiteral("Schema supports 0–%1 components and at most %2 declared assets.")
+                        .arg(MAX_SCHEMA_COMPONENTS)
+                        .arg(MAX_SCHEMA_ASSETS));
     }
     QSet<QString> ids;
     for (const auto value : components)

@@ -2477,12 +2477,13 @@ bool RenderScene::View(const PreviewViewOptions& options, rr::ViewDescription& o
         else if (TryGetBounds({}, boundsWorld) == false)
         {
             // A sky-only World (loaded, no objects, an Atmosphere request) has no geometry to
-            // bound. The existing minimum far distance admits its camera rays and the editor's
-            // depth-tested grid. Any other scene without bounds, including one never loaded,
-            // keeps the documented failure.
-            const bool isSkyOnlyWorld = Identity.isEmpty() == false && Objects.isEmpty() == true &&
-                                        (Atmosphere.IsEnabled == true || AtmosphereStatus.isEmpty() == false);
-            if (isSkyOnlyWorld == false)
+            // bound, and neither has one of unbounded analytic planes. The existing minimum far
+            // distance admits its camera rays and the editor's depth-tested grid. Any other scene
+            // without bounds, including one never loaded, keeps the documented failure.
+            const bool isUnboundedWorld = Identity.isEmpty() == false && Objects.isEmpty() == true &&
+                                          (Atmosphere.IsEnabled == true || AtmosphereStatus.isEmpty() == false ||
+                                           AnalyticSurfaces.isEmpty() == false);
+            if (isUnboundedWorld == false)
             {
                 return Fail(outError,
                             QStringLiteral("The World has no finite geometry bounds for a finite projection."));

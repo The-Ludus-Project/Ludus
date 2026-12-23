@@ -47,7 +47,7 @@ struct SceneAnalyticHit
 {
     uint Index; ///< GetAnalyticSurface index, or SCENE_INVALID_INDEX for a miss.
     float DistanceWorld;
-    float3 PositionLocal; ///< Unit position on a sphere; x and y on a plane, with z zero.
+    float3 PointLocal; ///< Unit position on a sphere; x and y on a plane, with z zero.
 };
 
 static uint4 LoadSceneAnalyticHeader(SceneContext scene)
@@ -183,7 +183,7 @@ TraceSceneAnalytics(SceneContext scene, Ray ray, float maximumDistanceWorld, boo
         chosenKey = key;
         result.Index = index;
         result.DistanceWorld = distanceWorld;
-        result.PositionLocal = positionLocal;
+        result.PointLocal = positionLocal;
         if (isVisibility == true)
             return result;
     }

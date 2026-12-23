@@ -148,10 +148,10 @@ rhi::RasterStatus Submit(renderer::RenderGraph& inoutGraph,
 // One record of vectors, as the fixture's record structs lay them out.
 struct RecordView final
 {
-    const uint32* Words = nullptr;
+    const uint32* WordsOrNull = nullptr;
     [[nodiscard]] uint32 GetUint(usize vector, usize component) const
     {
-        return Words[vector * VECTOR_WORDS + component];
+        return WordsOrNull[vector * VECTOR_WORDS + component];
     }
     [[nodiscard]] float64 GetFloat(usize vector, usize component) const
     {
@@ -182,7 +182,9 @@ Array<uint32> ReadBuffer(rhi::DeviceHandle device,
                          usize words)
 {
     uint32 resource = INVALID_INDEX;
-    for (const auto* pass = plan.Passes.GetData(); pass != plan.Passes.GetData() + plan.Passes.GetSize(); ++pass)
+    for (const ludus::content::render_graph_format::Pass* pass = plan.Passes.GetData();
+         pass != plan.Passes.GetData() + plan.Passes.GetSize();
+         ++pass)
     {
         resource = pass->WorkItemCount == workItems ? pass->Buffer0 : resource;
     }

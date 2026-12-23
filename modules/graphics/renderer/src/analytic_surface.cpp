@@ -36,7 +36,9 @@ bool TryInvertShape(const math::Affine3& shapeToWorld, WorldToShape& outInverse)
         return false;
     }
     const float64 scale = 1 / determinant;
-    outInverse = {yz * scale, math::Cross(z, x) * scale, math::Cross(x, y) * scale};
+    outInverse.RowX = yz * scale;
+    outInverse.RowY = math::Cross(z, x) * scale;
+    outInverse.RowZ = math::Cross(x, y) * scale;
     return true;
 }
 math::Vector3d ToShape(const WorldToShape& inverse, math::Vector3d offsetWorld) noexcept

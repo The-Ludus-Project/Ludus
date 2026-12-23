@@ -417,6 +417,10 @@ inline constexpr usize OBJECT_TRANSFORM_COMPONENTS = 12;
 inline constexpr uint32 ANALYTIC_SPHERE = 2;
 /// AnalyticSurfaceRecord::Kind of the unbounded local plane z = 0; its +Z side is the front.
 inline constexpr uint32 ANALYTIC_PLANE = 3;
+/// Number of float32 components in AnalyticSurfaceRecord::Linear, three columns of three.
+inline constexpr usize ANALYTIC_LINEAR_COMPONENTS = 9;
+/// Number of float32 components in AnalyticSurfaceRecord::Translation.
+inline constexpr usize ANALYTIC_TRANSLATION_COMPONENTS = 3;
 /// Version 21 trailer, followed by Count AnalyticSurfaceRecords.
 struct AnalyticSurfaceTableRecord final
 {
@@ -425,11 +429,12 @@ struct AnalyticSurfaceTableRecord final
 /// Version 21 analytic surface: exact geometry without a mesh. Planes have no extent, so no bounds include them.
 struct AnalyticSurfaceRecord final
 {
-    uint64 SourceId;        ///< Stable nonzero identity unique among analytic surfaces and placed objects.
-    uint32 Kind;            ///< ANALYTIC_SPHERE or ANALYTIC_PLANE.
-    uint32 Material;        ///< Index into the materials.
-    float32 Linear[9];      ///< Invertible local-to-world linear columns; a sphere's radius is its scale.
-    float32 Translation[3]; ///< World translation in metres.
+    uint64 SourceId; ///< Stable nonzero identity unique among analytic surfaces and placed objects.
+    uint32 Kind;     ///< ANALYTIC_SPHERE or ANALYTIC_PLANE.
+    uint32 Material; ///< Index into the materials.
+    /// Invertible local-to-world linear columns; a sphere's radius is its scale.
+    float32 Linear[ANALYTIC_LINEAR_COMPONENTS];
+    float32 Translation[ANALYTIC_TRANSLATION_COMPONENTS]; ///< World translation in metres.
 };
 
 /// Fixed triangle chart tile width: a two-texel interior and one-texel gutter.

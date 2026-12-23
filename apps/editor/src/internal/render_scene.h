@@ -153,8 +153,8 @@ struct PreviewViewOptions final
     const gameplay::camera::CameraSample* EditorCameraOrNull = nullptr;
     /// Replace an infinite perspective lens by a finite one whose far plane encloses the World's
     /// geometry from the camera, keeping the viewport's reverse-Z depth. A loaded sky-only World
-    /// (no objects, an Atmosphere request) uses the minimum far distance; any other scene without
-    /// geometry bounds, including an unloaded one, fails.
+    /// (no objects, an Atmosphere request) or one of only analytic planes uses the minimum far
+    /// distance; any other scene without geometry bounds, including an unloaded one, fails.
     bool ShouldUseFiniteFar = false;
     /// Produce DepthConvention::Conventional (near 0, far 1, Less) instead of the viewport's
     /// reverse-Z. Implies ShouldUseFiniteFar, so clip z can be rewritten as w - z exactly.

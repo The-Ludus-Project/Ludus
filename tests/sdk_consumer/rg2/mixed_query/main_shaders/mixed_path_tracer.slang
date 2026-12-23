@@ -1,5 +1,5 @@
-#include "mixed_query_cases.h"
 #include "mixed_path_record.slang"
+#include "mixed_query_cases.h"
 
 // A path tracer with next-event estimation and BSDF continuation over scene query interface v2. It names no geometric
 // representation: the package's scene_query_providers decide what the queries see, and this source stays the same for a

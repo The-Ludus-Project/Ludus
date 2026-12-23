@@ -1,8 +1,8 @@
 #pragma once
 // Scene query interface v2 with its triangle and analytic providers: generation-scoped primitive references,
 // primitive exclusions, reconstructed interactions, a versioned 48-byte hit record codec and an explicit adapter to
-// the interface v1 SurfaceHit. scene_shader.slang includes this file, so every scene compute and ray program can opt in by calling
-// these functions; the v1 operations, records and packages are unchanged. The contract is
+// the interface v1 SurfaceHit. scene_shader.slang includes this file, so every scene compute and ray program can opt in
+// by calling these functions; the v1 operations, records and packages are unchanged. The contract is
 // docs/architecture/shared-scene-shader-contract.md#mixed-geometry-queries-proposed-v2 and the authoring guide is
 // docs/development/render-graph-authoring.md#query-scenes-through-interface-v2.
 //
@@ -172,7 +172,7 @@ struct SceneProviderHit
     ScenePrimitiveKind Kind; ///< None for a miss.
     uint Index;              ///< Packed triangle or analytic surface.
     float DistanceWorld;
-    float3 Parameters;     ///< Barycentrics in xy for a triangle; SceneAnalyticHit.PositionLocal otherwise.
+    float3 Parameters;     ///< Barycentrics in xy for a triangle; SceneAnalyticHit.PointLocal otherwise.
     bool HasExceededStack; ///< The triangle provider overflowed its stack, so a closer or blocking hit may be missing.
 };
 // Excluded primitives resolved to each provider's own indices.
@@ -274,11 +274,8 @@ static bool IsSceneHitCloser(SceneContext scene, SceneProviderHit candidate, Sce
            IsSceneTieKeyBefore(GetSceneHitTieKey(scene, candidate), GetSceneHitTieKey(scene, chosen)) == true;
 }
 // Fold the analytic provider's answer into inoutHit.
-static void ReduceSceneAnalytics(SceneContext scene,
-                                 Ray ray,
-                                 bool isVisibility,
-                                 uint2 excluded,
-                                 inout SceneProviderHit inoutHit)
+static void
+ReduceSceneAnalytics(SceneContext scene, Ray ray, bool isVisibility, uint2 excluded, inout SceneProviderHit inoutHit)
 {
     if ((scene.Representations & SCENE_REPRESENTATION_ANALYTIC) == 0 ||
         (isVisibility == true && inoutHit.Kind != ScenePrimitiveKind::None))
@@ -292,7 +289,7 @@ static void ReduceSceneAnalytics(SceneContext scene,
     candidate.Kind = ScenePrimitiveKind(uint(GetAnalyticSurface(scene, traced.Index).Kind));
     candidate.Index = traced.Index;
     candidate.DistanceWorld = traced.DistanceWorld;
-    candidate.Parameters = traced.PositionLocal;
+    candidate.Parameters = traced.PointLocal;
     if (IsSceneHitCloser(scene, candidate, inoutHit) == true)
         inoutHit = candidate;
 }
@@ -534,9 +531,8 @@ static bool IsSceneTriangleHitValid(SceneContext scene, ScenePrimitive primitive
 {
     float2 barycentric = asfloat(payload.xy);
     return IsSceneRepresentationAdmitted(scene, SCENE_REPRESENTATION_TRIANGLES) == true &&
-           isfinite(distanceWorld) == true &&
-           distanceWorld >= 0 && all(payload.zw == uint2(0)) == true && all(isfinite(barycentric)) == true &&
-           all(barycentric >= 0) == true && barycentric.x + barycentric.y <= 1 &&
+           isfinite(distanceWorld) == true && distanceWorld >= 0 && all(payload.zw == uint2(0)) == true &&
+           all(isfinite(barycentric)) == true && all(barycentric >= 0) == true && barycentric.x + barycentric.y <= 1 &&
            IsSceneTrianglePrimitiveCurrent(scene, primitive) == true;
 }
 // The packed triangle and barycentrics of a current, well-formed triangle interaction, without failing.
@@ -570,8 +566,7 @@ static bool IsSceneInteractionCurrent(SceneContext scene, SceneInteraction inter
 }
 // Admit an interaction for a consumer, latching InvalidArgument for an invalid or empty interaction, HitRecord for
 // another generation, an unknown representation or codec or malformed data.
-static bool
-RequireSceneInteraction(SceneContext scene, inout RayQueryContext queries, SceneInteraction interaction)
+static bool RequireSceneInteraction(SceneContext scene, inout RayQueryContext queries, SceneInteraction interaction)
 {
     if (queries.HasFailed == true || IsSceneQueryViewServed(scene, queries) == false)
         return false;
@@ -802,9 +797,9 @@ float3 EvaluateInteractionEmission(SceneContext scene,
         return float3(0);
     return EvaluateEmission(scene, hit, directionAwayWorld);
 }
-/// EvaluateLightAlongRay for the result of a v2 closest query: the emission or background a continuation ray reaches and
-/// the density with which SampleLight would have proposed it, for MIS. An analytic surface is no light, so its result is
-/// zero. A failed query, or an invalid, stale or malformed interaction, gives zero.
+/// EvaluateLightAlongRay for the result of a v2 closest query: the emission or background a continuation ray reaches
+/// and the density with which SampleLight would have proposed it, for MIS. An analytic surface is no light, so its
+/// result is zero. A failed query, or an invalid, stale or malformed interaction, gives zero.
 RayLightEvaluation EvaluateInteractionLightAlongRay(SceneContext scene,
                                                     inout RayQueryContext queries,
                                                     float3 receiverPositionWorld,
@@ -886,8 +881,9 @@ EncodeSceneHitRecord(SceneContext scene, uint sampleIndex, uint slot, SceneQuery
     record.Payload = uint4(0);
     if (isSurface == true)
     {
-        record.Identity.yzw =
-            uint3(interaction.Primitive.InstanceIndex, interaction.Primitive.PrimitiveIndex, asuint(interaction.DistanceWorld));
+        record.Identity.yzw = uint3(interaction.Primitive.InstanceIndex,
+                                    interaction.Primitive.PrimitiveIndex,
+                                    asuint(interaction.DistanceWorld));
         record.Payload = interaction.Payload;
     }
     return record;

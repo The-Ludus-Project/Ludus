@@ -1,7 +1,7 @@
 #pragma once
 
-// One query case. Diagnostics: status, failure reason or MIXED_QUERY_NO_FAILURE, surface and visibility queries. The ray
-// words repeat the query the case ends with, so the CPU oracle answers the same ray.
+// One query case. Diagnostics: status, failure reason or MIXED_QUERY_NO_FAILURE, surface and visibility queries. The
+// ray words repeat the query the case ends with, so the CPU oracle answers the same ray.
 struct MixedQueryCaseRecord
 {
     uint4 Diagnostics;

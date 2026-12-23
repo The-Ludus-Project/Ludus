@@ -189,15 +189,14 @@ float3 RunMixedQueryCases(SceneContext scene,
         else if (index == MIXED_QUERY_CASE_RECORD_KIND)
             record.Identity.z = 0;
         status = DecodeSceneHitRecord(scene, queries, record, launch.SampleIndex, index, firstRay, interaction);
-        isRoundTripEqual = status == SceneQuery::Surface &&
-                           AreScenePrimitivesEqual(interaction.Primitive, first.Primitive) == true &&
-                           all(asuint(interaction.PositionWorld) == asuint(first.PositionWorld)) == true &&
-                           all(asuint(interaction.GeometricNormalWorld) == asuint(first.GeometricNormalWorld)) == true &&
-                           all(asuint(interaction.TexcoordUv) == asuint(first.TexcoordUv)) == true &&
-                           all(interaction.SourceId == first.SourceId) == true &&
-                           interaction.MaterialIndex == first.MaterialIndex &&
-                           interaction.IsFrontFace == first.IsFrontFace &&
-                           asuint(interaction.DistanceWorld) == asuint(first.DistanceWorld);
+        isRoundTripEqual =
+            status == SceneQuery::Surface && AreScenePrimitivesEqual(interaction.Primitive, first.Primitive) == true &&
+            all(asuint(interaction.PositionWorld) == asuint(first.PositionWorld)) == true &&
+            all(asuint(interaction.GeometricNormalWorld) == asuint(first.GeometricNormalWorld)) == true &&
+            all(asuint(interaction.TexcoordUv) == asuint(first.TexcoordUv)) == true &&
+            all(interaction.SourceId == first.SourceId) == true && interaction.MaterialIndex == first.MaterialIndex &&
+            interaction.IsFrontFace == first.IsFrontFace &&
+            asuint(interaction.DistanceWorld) == asuint(first.DistanceWorld);
     }
     if (index == MIXED_QUERY_CASE_ADAPTER)
     {
@@ -222,9 +221,8 @@ float3 RunMixedQueryCases(SceneContext scene,
         result.Payload = stored.Payload;
         result.Source = uint4(interaction.SourceId, uint(interaction.Primitive.Kind), interaction.IsFrontFace ? 1 : 0);
         result.PositionAndDistanceWorld = float4(interaction.PositionWorld, interaction.DistanceWorld);
-        result.NormalAndCosineWorld =
-            float4(interaction.GeometricNormalWorld,
-                   dot(interaction.GeometricNormalWorld, interaction.ShadingNormalWorld));
+        result.NormalAndCosineWorld = float4(interaction.GeometricNormalWorld,
+                                             dot(interaction.GeometricNormalWorld, interaction.ShadingNormalWorld));
         result.MaterialColor = float4(material.BaseColor, material.Roughness);
         result.Material =
             uint4(interaction.SourceMaterialIndex, material.IsValid ? 1 : 0, isRoundTripEqual == true ? 1 : 0, 0);

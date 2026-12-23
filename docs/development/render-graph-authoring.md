@@ -6348,7 +6348,8 @@ Limits of this release:
 - Raster passes, the CPU reference capture, wave power and World power budgets do
   not draw or measure analytic surfaces. The captures refuse such a World and
   name the surface.
-- Analytic surfaces are not lights and do not collide in Play.
+- Analytic surfaces are not lights and do not collide in Play. The built-in Raster
+  player does not draw them; Play setup and packaging list each one as left out.
 - v2's own limits on native traversal and
   [ray path capture](#capture-ray-paths-for-inspection) apply.
 - A packaged World needs at least one mesh besides its analytic surfaces.

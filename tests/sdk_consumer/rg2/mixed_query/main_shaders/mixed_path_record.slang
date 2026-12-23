@@ -1,7 +1,7 @@
 #pragma once
 
-// One path sample: raw linear radiance and its vertex count, the primitive of each vertex, and the random stream the CPU
-// oracle replays: seed words, sample index, failure reason or MIXED_QUERY_NO_FAILURE.
+// One path sample: raw linear radiance and its vertex count, the primitive of each vertex, and the random stream the
+// CPU oracle replays: seed words, sample index, failure reason or MIXED_QUERY_NO_FAILURE.
 struct MixedPathRecord
 {
     float4 RadianceAndCount;

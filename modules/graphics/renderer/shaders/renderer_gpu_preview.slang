@@ -781,10 +781,8 @@ TraceVisibility(float3 originWorld, float3 directionWorld, float nearDistanceWor
 // representable-neighbor offset convention from FoundationMath, not RTX bounds.
 /// Move positionWorld off its surface toward the side of directionWorld by the projection of the conservative
 /// per-axis positionErrorWorld on the unit normal, then one ulp further, so a ray that leaves cannot hit the surface.
-float3 OffsetPositionByErrorWorld(float3 positionWorld,
-                                  float3 normalWorld,
-                                  float3 positionErrorWorld,
-                                  float3 directionWorld)
+float3
+OffsetPositionByErrorWorld(float3 positionWorld, float3 normalWorld, float3 positionErrorWorld, float3 directionWorld)
 {
     float3 offsetWorld =
         normalWorld * dot(abs(normalWorld), positionErrorWorld) * (dot(normalWorld, directionWorld) < 0 ? -1 : 1);
