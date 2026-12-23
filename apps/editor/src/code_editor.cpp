@@ -118,7 +118,6 @@ constexpr int32 CALLOUT_MARGIN = 6;
 constexpr int32 CALLOUT_PADDING = 6;
 constexpr int32 CALLOUT_ARROW_SIZE = 5;
 constexpr int32 CALLOUT_CORNER_RADIUS = 4;
-constexpr int32 CALLOUT_MAX_LINES = 3;
 constexpr int32 CALLOUT_FILL_PERCENT = 16;
 constexpr int32 CALLOUT_BORDER_ALPHA = 170;
 constexpr int32 PERCENT = 100;
@@ -168,6 +167,53 @@ QString MakeToolTipImageHtml(const QImage& image)
         .arg(qRound(logical.height()));
 }
 } // namespace
+
+/// The plain-text layout with room for the diagnostic callout: the block that carries the
+/// callout reports its height plus the callout's reserved space, so the lines below move down
+/// instead of being painted over.
+class CodeEditorDocumentLayout final : public QPlainTextDocumentLayout
+{
+public:
+    using QPlainTextDocumentLayout::QPlainTextDocumentLayout;
+
+    /// Changes the block (by number, negative for none) that reserves extra space below its text
+    /// and the reserved height. Returns true when the layout changed.
+    [[nodiscard]] bool SetReservedSpace(int32 blockNumber, qreal height)
+    {
+        if (blockNumber == mReservedBlockNumber && height == mReservedHeight)
+        {
+            return false;
+        }
+        mReservedBlockNumber = blockNumber;
+        mReservedHeight = height;
+        return true;
+    }
+
+    [[nodiscard]] int32 GetReservedBlockNumber() const noexcept
+    {
+        return mReservedBlockNumber;
+    }
+
+    [[nodiscard]] qreal GetReservedHeight() const noexcept
+    {
+        return mReservedHeight;
+    }
+
+    [[nodiscard]] QRectF blockBoundingRect(const QTextBlock& block) const override
+    {
+        QRectF rectangle = QPlainTextDocumentLayout::blockBoundingRect(block);
+        if (block.isValid() == true && block.blockNumber() == mReservedBlockNumber && block.isVisible() == true &&
+            rectangle.isValid() == true)
+        {
+            rectangle.setHeight(rectangle.height() + mReservedHeight);
+        }
+        return rectangle;
+    }
+
+private:
+    int32 mReservedBlockNumber = -1;
+    qreal mReservedHeight = 0.0;
+};
 
 class CodeEditorGutter final : public QWidget
 {
@@ -254,6 +300,9 @@ CodeEditor::CodeEditor(QWidget* parentOrNull)
       mChooseFormatterAction(new QAction(QStringLiteral("Choose Formatter..."), this)), mMultiCursor(*this)
 {
     setTabChangesFocus(isCodeTabMovingFocus);
+    mLayoutOrNull = new CodeEditorDocumentLayout(document());
+    mLayoutOrNull->setPaintDevice(viewport());
+    document()->setDocumentLayout(mLayoutOrNull);
     mCompletionList = new QListWidget(this);
     mCompletionList->setWindowFlags(Qt::ToolTip);
     mCompletionList->setAttribute(Qt::WA_ShowWithoutActivating);
@@ -625,6 +674,8 @@ void CodeEditor::GoToDiagnostic(bool shouldGoBackward)
 void CodeEditor::paintEvent(QPaintEvent* event)
 {
     LUDUS_PROFILE_SCOPE(CodeEditorPaint);
+    // Reserve the callout's space before the text is laid out for this paint.
+    updateDiagnosticCalloutSpace();
     QPlainTextEdit::paintEvent(event);
     if (mShouldShowIndentGuides == true)
     {
@@ -692,9 +743,6 @@ void CodeEditor::paintIndentGuides(const QPaintEvent* event)
     }
 }
 
-/// The message of the diagnostics on the caret's line, under that line and pointing at the error.
-/// Painted over the lines below instead of shifting them, so the text never jumps; it goes away
-/// when the caret moves off the line or the line is edited.
 QRect CodeEditor::getFoldPlaceholderRect(const QTextBlock& block) const
 {
     if (block.isValid() == false || mStructure->GetHiddenLineCount(block.blockNumber()) == 0)
@@ -938,16 +986,28 @@ void CodeEditor::paintFoldPlaceholders(const QPaintEvent* event)
     }
 }
 
-void CodeEditor::paintDiagnosticCallout()
+/// The callout's content and size for the caret's line, or an invisible callout when that line
+/// has no diagnostic message to show.
+struct DiagnosticCallout final
 {
+    QTextBlock Block;
+    QTextCursor Anchor;
+    QString Text;
+    CodeDiagnosticSeverity Severity = CodeDiagnosticSeverity::Warning;
+    int32 BoxWidth = 0;
+    int32 BoxHeight = 0;
+    bool IsVisible = false;
+};
+
+[[nodiscard]] DiagnosticCallout CodeEditor::getDiagnosticCallout() const
+{
+    DiagnosticCallout callout;
     if (mDiagnostics.isEmpty() == true || mHasEditedSinceReport == true)
     {
-        return;
+        return callout;
     }
     const QTextBlock block = textCursor().block();
     QStringList messages;
-    QTextCursor anchor;
-    CodeDiagnosticSeverity severity = CodeDiagnosticSeverity::Warning;
     for (const DiagnosticMarker& marker : mDiagnostics)
     {
         if (document()->findBlock(marker.Range.selectionStart()) != block || marker.Message.isEmpty() == true)
@@ -958,37 +1018,72 @@ void CodeEditor::paintDiagnosticCallout()
         {
             messages.append(marker.Message);
         }
-        if (anchor.isNull() == true)
+        if (callout.Anchor.isNull() == true)
         {
-            anchor = marker.Range;
-            anchor.setPosition(marker.Range.selectionStart());
+            callout.Anchor = marker.Range;
+            callout.Anchor.setPosition(marker.Range.selectionStart());
         }
-        severity = marker.Severity == CodeDiagnosticSeverity::Error ? CodeDiagnosticSeverity::Error : severity;
+        callout.Severity =
+            marker.Severity == CodeDiagnosticSeverity::Error ? CodeDiagnosticSeverity::Error : callout.Severity;
     }
-    if (messages.isEmpty() == true)
+    const int32 textWidthLimit = viewport()->width() - 2 * (CALLOUT_MARGIN + CALLOUT_PADDING);
+    if (messages.isEmpty() == true || textWidthLimit <= 0 || block.isVisible() == false)
+    {
+        return callout;
+    }
+    callout.Block = block;
+    callout.Text = messages.join(QChar::LineFeed);
+    // Every wrapped line is shown: the reserved space below the line fits the whole message.
+    const QRect textRect = QFontMetrics(font()).boundingRect(QRect(0, 0, textWidthLimit, 0),
+                                                             Qt::TextWordWrap | Qt::AlignLeft,
+                                                             callout.Text);
+    callout.BoxWidth = textRect.width() + 2 * CALLOUT_PADDING;
+    callout.BoxHeight = textRect.height() + 2 * CALLOUT_PADDING;
+    callout.IsVisible = true;
+    return callout;
+}
+
+void CodeEditor::updateDiagnosticCalloutSpace()
+{
+    if (mLayoutOrNull == nullptr)
     {
         return;
     }
-    const QFontMetrics metrics(font());
+    const DiagnosticCallout callout = getDiagnosticCallout();
+    const int32 blockNumber = callout.IsVisible == true ? callout.Block.blockNumber() : -1;
+    const qreal height = callout.IsVisible == true ? callout.BoxHeight + 2 * CALLOUT_ARROW_SIZE : 0.0;
+    if (mLayoutOrNull->SetReservedSpace(blockNumber, height) == true)
+    {
+        viewport()->update();
+        mGutter->update();
+    }
+}
+
+/// The message of the diagnostics on the caret's line, under that line and pointing at the error.
+/// The layout reserves the callout's full height below that line, so the lines below move down
+/// and the callout never covers them; it goes away when the caret moves off the line or the line
+/// is edited.
+void CodeEditor::paintDiagnosticCallout()
+{
+    const DiagnosticCallout callout = getDiagnosticCallout();
+    if (callout.IsVisible == false)
+    {
+        return;
+    }
     const int32 viewportWidth = viewport()->width();
-    const int32 textWidthLimit = viewportWidth - 2 * (CALLOUT_MARGIN + CALLOUT_PADDING);
-    if (textWidthLimit <= 0)
-    {
-        return;
-    }
-    const QString text = messages.join(QLatin1Char('\n'));
-    QRect textRect = metrics.boundingRect(QRect(0, 0, textWidthLimit, 0), Qt::TextWordWrap | Qt::AlignLeft, text);
-    textRect.setHeight(qMin(textRect.height(), metrics.lineSpacing() * CALLOUT_MAX_LINES));
-    const int32 boxWidth = textRect.width() + 2 * CALLOUT_PADDING;
-    const int32 boxHeight = textRect.height() + 2 * CALLOUT_PADDING;
-    const QRectF blockRect = blockBoundingGeometry(block).translated(contentOffset());
-    const int32 errorX = cursorRect(anchor).left();
+    const QRectF blockRect = blockBoundingGeometry(callout.Block).translated(contentOffset());
+    // The block's rectangle includes the reserved space; the text ends above it.
+    const qreal reserved =
+        mLayoutOrNull != nullptr && mLayoutOrNull->GetReservedBlockNumber() == callout.Block.blockNumber()
+            ? mLayoutOrNull->GetReservedHeight()
+            : 0.0;
+    const int32 errorX = cursorRect(callout.Anchor).left();
     const int32 boxLeft = qBound(CALLOUT_MARGIN,
                                  errorX - CALLOUT_PADDING,
-                                 qMax(viewportWidth - boxWidth - CALLOUT_MARGIN, CALLOUT_MARGIN));
-    const int32 boxTop = static_cast<int32>(blockRect.bottom()) + CALLOUT_ARROW_SIZE;
-    const QRect box(boxLeft, boxTop, boxWidth, boxHeight);
-    const QColor accent = getDiagnosticColor(severity);
+                                 qMax(viewportWidth - callout.BoxWidth - CALLOUT_MARGIN, CALLOUT_MARGIN));
+    const int32 boxTop = static_cast<int32>(blockRect.bottom() - reserved) + CALLOUT_ARROW_SIZE;
+    const QRect box(boxLeft, boxTop, callout.BoxWidth, callout.BoxHeight);
+    const QColor accent = getDiagnosticColor(callout.Severity);
     QColor fill = palette().color(QPalette::Base);
     fill = QColor::fromRgb(
         (fill.red() * (PERCENT - CALLOUT_FILL_PERCENT) + accent.red() * CALLOUT_FILL_PERCENT) / PERCENT,
@@ -1014,7 +1109,7 @@ void CodeEditor::paintDiagnosticCallout()
     painter.setPen(palette().color(QPalette::Text));
     painter.drawText(box.adjusted(CALLOUT_PADDING, CALLOUT_PADDING, -CALLOUT_PADDING, -CALLOUT_PADDING),
                      Qt::TextWordWrap | Qt::AlignLeft | Qt::AlignTop,
-                     text);
+                     callout.Text);
 }
 
 void CodeEditor::SetLanguage(CodeLanguage language)
@@ -2007,6 +2102,7 @@ void CodeEditor::resizeEvent(QResizeEvent* event)
 {
     QPlainTextEdit::resizeEvent(event);
     updateGutterWidth();
+    updateDiagnosticCalloutSpace();
     mVisibleSyntaxUpdate.start(0);
 }
 

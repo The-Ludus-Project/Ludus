@@ -37,7 +37,9 @@ QT_END_NAMESPACE
 
 namespace ludus::editor
 {
+class CodeEditorDocumentLayout;
 class CodeEditorGutter;
+struct DiagnosticCallout;
 class CodeSyntaxHighlighter;
 class CodeSyntaxService;
 class CodeSyntaxToken;
@@ -559,6 +561,10 @@ private:
     void updateInlayHintPresentation();
     [[nodiscard]] QRect getFoldPlaceholderRect(const QTextBlock& block) const;
     void paintDiagnosticCallout();
+    /// Measure the callout the caret's line shows, if any.
+    [[nodiscard]] DiagnosticCallout getDiagnosticCallout() const;
+    /// Keep the space reserved below the caret's line in step with its callout.
+    void updateDiagnosticCalloutSpace();
     void keyPressEvent(QKeyEvent* event) override;
     void keyReleaseEvent(QKeyEvent* event) override;
     void handleKeyPress(QKeyEvent* event);
@@ -643,6 +649,7 @@ private:
     QPoint mScrubPress;
     QTimer mSelectionUpdate;
     QTimer mVisibleSyntaxUpdate;
+    CodeEditorDocumentLayout* mLayoutOrNull = nullptr;
     QList<DiagnosticMarker> mDiagnostics;
     QList<DiagnosticMarker> mAnalysis;
     QString mAnalysisSource;
