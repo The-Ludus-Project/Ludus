@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "programs": [
+    {
+      "asset": "0000000000000010",
+      "revision": 1,
+      "source": "named.luau",
+      "entrypoint": true,
+      "imports": []
+    },
+    {
+      "asset": "0000000000000020",
+      "revision": 1,
+      "source": "untyped.luau",
+      "entrypoint": true,
+      "imports": []
+    }
+  ]
+}

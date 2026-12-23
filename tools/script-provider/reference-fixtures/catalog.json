@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "resources": {
+    "material/brass": {
+      "dependencies": [],
+      "kind": "material"
+    },
+    "material/paint": {
+      "dependencies": [],
+      "kind": "material"
+    },
+    "mesh/handle": {
+      "dependencies": [],
+      "kind": "mesh"
+    },
+    "texture/unused": {
+      "dependencies": [],
+      "kind": "texture"
+    }
+  }
+}

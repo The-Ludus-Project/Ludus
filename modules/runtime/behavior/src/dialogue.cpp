@@ -88,6 +88,11 @@ constexpr uint64 LAST_IDENTITY = ~uint64{0};
     {
         const DialogueArgument& argument = arguments[index];
         const FieldSpec& field = operation.Arguments[index];
+        // A dialogue argument carries a participant or a scalar; it cannot name an asset or a World entity.
+        if (field.Type == Kind::Asset || field.Type == Kind::WorldEntity)
+        {
+            return false;
+        }
         if (field.Type == Kind::Entity)
         {
             if (IsParticipant(argument.Actor) == false || argument.Scalar != 0)
@@ -150,12 +155,6 @@ constexpr uint64 LAST_IDENTITY = ~uint64{0};
     return {};
 }
 
-[[nodiscard]] bool AreEntitiesEqual(EntityRef first, EntityRef second) noexcept
-{
-    return first.World == second.World && first.Session == second.Session && first.Execution == second.Execution &&
-           first.Slot == second.Slot && first.Generation == second.Generation;
-}
-
 [[nodiscard]] bool IsAddressLive(const DialogueContext& context) noexcept
 {
     const DialogueAddress& address = context.Address;
@@ -164,7 +163,7 @@ constexpr uint64 LAST_IDENTITY = ~uint64{0};
     return address.Chapter != 0 && player.World != 0 && player.Session != 0 && player.Execution != 0 &&
            player.World == addressed.World && player.Session == addressed.Session &&
            player.Execution == addressed.Execution && player.Generation != 0 && addressed.Generation != 0 &&
-           AreEntitiesEqual(player, addressed) == false && context.Entities.IsAlive != nullptr &&
+           detail::AreEntitiesEqual(player, addressed) == false && context.Entities.IsAlive != nullptr &&
            context.Entities.IsAlive(context.Entities.User, player) == true &&
            context.Entities.IsAlive(context.Entities.User, addressed) == true;
 }
@@ -433,8 +432,9 @@ DialogueOutcome DialogueRunner::GetOutcome() const noexcept
 
 bool DialogueRunner::matches(const DialogueContext& context) const noexcept
 {
-    return mAddress.Chapter == context.Address.Chapter && AreEntitiesEqual(mAddress.Player, context.Address.Player) &&
-           AreEntitiesEqual(mAddress.Addressed, context.Address.Addressed) && IsAddressLive(context) == true;
+    return mAddress.Chapter == context.Address.Chapter &&
+           detail::AreEntitiesEqual(mAddress.Player, context.Address.Player) &&
+           detail::AreEntitiesEqual(mAddress.Addressed, context.Address.Addressed) && IsAddressLive(context) == true;
 }
 
 void DialogueRunner::close() noexcept
