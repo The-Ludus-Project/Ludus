@@ -167,6 +167,30 @@ class HealthTests(unittest.TestCase):
         with self.assertRaises(develop_health.HealthError):
             develop_health.read_health(FakeGitHub())
 
+    def test_an_empty_or_short_listing_is_not_an_open_develop(self):
+        for total in (0, 422, None):
+            with self.subTest(total=total):
+                client = FakeGitHub()
+                client.responses[client.batch_page(1)] = {"total_count": total, "workflow_runs": []}
+                with self.assertRaises(develop_health.HealthError):
+                    develop_health.read_health(client)
+        # The listing ends after one of two runs, and the listed one validated nothing.
+        client = FakeGitHub()
+        client.add_batches((30, "success", no_op_jobs()))
+        client.responses[client.batch_page(2)]["total_count"] = 2
+        with self.assertRaises(develop_health.HealthError):
+            develop_health.read_health(client)
+        # A complete listing without a validated batch still leaves develop open.
+        client.responses[client.batch_page(2)]["total_count"] = 1
+        self.assertIsNone(develop_health.read_health(client).run_id)
+        # Missing jobs must not turn a red batch into one that validated nothing.
+        client = FakeGitHub()
+        client.add_batches((30, "failure", validated_jobs()))
+        client.responses["actions/runs/30/jobs?filter=latest&per_page=100&page=1"] = {
+            "total_count": 71, "jobs": []}
+        with self.assertRaises(develop_health.HealthError):
+            develop_health.read_health(client)
+
 
 class GateTests(unittest.TestCase):
     RED = develop_health.Health(20, "https://example.test/runs/20", tuple(sorted(FAILED)))
