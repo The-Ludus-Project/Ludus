@@ -616,3 +616,183 @@ float32x4 Read(in float32x2 uv)
         requireAdvice("void F(in sampler2D image) { }", DiagnosticCode::UnknownType, "SamplerState");
     }
 }
+
+TEST_CASE("LUSL checker reports specific reasons for multi-overload call failures", "[shader-language][checker]")
+{
+    constexpr std::string_view SAMPLE_LIGHT_DECLS = R"(struct SceneContext
+{
+    uint32 Handle;
+};
+struct SurfaceHit
+{
+    float32x3 PositionWorld;
+};
+struct RayLaunch
+{
+    uint32 Index;
+};
+struct RayQueryContext
+{
+    uint32 State;
+};
+struct SceneLightSample
+{
+    float32 Weight;
+};
+enum class LightSelectionPolicy : uint32
+{
+    Uniform = 0,
+};
+SceneLightSample SampleLight(in SceneContext scene,
+                             in float32x3 positionWorld,
+                             in RayLaunch launch,
+                             in uint32 selectionDimension,
+                             in uint32 incidentDimension,
+                             in LightSelectionPolicy policy,
+                             inout RayQueryContext inoutQueries)
+{
+    SceneLightSample sample = {.Weight = 0.0};
+    return sample;
+}
+SceneLightSample SampleLight(in SceneContext scene,
+                             in SurfaceHit shadingHit,
+                             in RayLaunch launch,
+                             in uint32 selectionDimension,
+                             in uint32 incidentDimension,
+                             in LightSelectionPolicy policy,
+                             inout RayQueryContext inoutQueries)
+{
+    SceneLightSample sample = {.Weight = 0.0};
+    return sample;
+}
+SceneLightSample SampleLight(in SceneContext scene,
+                             in float32x3 positionWorld,
+                             in LightSelectionPolicy policy,
+                             inout RayQueryContext inoutQueries)
+{
+    SceneLightSample sample = {.Weight = 0.0};
+    return sample;
+}
+SceneLightSample SampleLight(in SceneContext scene,
+                             in SurfaceHit shadingHit,
+                             in LightSelectionPolicy policy,
+                             inout RayQueryContext inoutQueries)
+{
+    SceneLightSample sample = {.Weight = 0.0};
+    return sample;
+}
+)";
+
+    const auto checkMessage =
+        [&](const std::string& source) -> std::string { // ludus-style: inferred-type: lambda closure
+        const CheckedSource checked(source);
+        INFO(checked.DescribeDiagnostics());
+        const ludus::tooling::shader_language::Diagnostic* diagnosticOrNull =
+            checked.FindDiagnosticOrNull(DiagnosticCode::NoMatchingOverload);
+        REQUIRE(diagnosticOrNull != nullptr);
+        return std::string(diagnosticOrNull->Message.GetView());
+    };
+
+    SECTION("unknown named argument suggests the matching missing inout parameter")
+    {
+        const std::string source = std::string(SAMPLE_LIGHT_DECLS) + R"(SceneLightSample Call(in SceneContext scene,
+                      in SurfaceHit hit,
+                      inout RayQueryContext inoutQueries)
+{
+    return SampleLight(scene=scene,
+                       shadingHit=hit,
+                       policy=LightSelectionPolicy::Uniform,
+                       queries=inout inoutQueries);
+}
+)";
+        const std::string message = checkMessage(source);
+        CHECK(message ==
+              "none of the 4 overloads of 'SampleLight' has a parameter 'queries'; did you mean 'inoutQueries'?");
+    }
+
+    SECTION("unknown named argument without a clear match still names the unknown parameter")
+    {
+        const std::string source = std::string(SAMPLE_LIGHT_DECLS) + R"(SceneLightSample Call(in SceneContext scene)
+{
+    return SampleLight(scene=scene, zzzzz=123);
+}
+)";
+        const std::string message = checkMessage(source);
+        CHECK(message == "none of the 4 overloads of 'SampleLight' has a parameter 'zzzzz'");
+    }
+
+    SECTION("single closest overload surfaces its type mismatch")
+    {
+        const std::string source = std::string(SAMPLE_LIGHT_DECLS) + R"(SceneLightSample Call(in SceneContext scene,
+                      in SurfaceHit hit,
+                      inout RayQueryContext inoutQueries)
+{
+    return SampleLight(scene=scene,
+                       shadingHit=hit,
+                       policy=true,
+                       inoutQueries=inout inoutQueries);
+}
+)";
+        const std::string message = checkMessage(source);
+        CHECK(message == "none of the 4 overloads of 'SampleLight' accept these arguments; closest overload expects "
+                         "LightSelectionPolicy for parameter 'policy', found bool");
+    }
+
+    SECTION("single closest overload surfaces its missing required parameter")
+    {
+        const std::string source = std::string(SAMPLE_LIGHT_DECLS) + R"(SceneLightSample Call(in SceneContext scene,
+                      in SurfaceHit hit)
+{
+    return SampleLight(scene=scene, shadingHit=hit, policy=LightSelectionPolicy::Uniform);
+}
+)";
+        const std::string message = checkMessage(source);
+        CHECK(message == "none of the 4 overloads of 'SampleLight' accept these arguments; closest overload is missing "
+                         "required parameter 'inoutQueries'");
+    }
+
+    SECTION("single closest overload surfaces duplicate parameter binding")
+    {
+        const std::string source = std::string(SAMPLE_LIGHT_DECLS) + R"(SceneLightSample Call(in SceneContext scene,
+                      in SurfaceHit hit,
+                      inout RayQueryContext inoutQueries)
+{
+    return SampleLight(scene,
+                       hit,
+                       LightSelectionPolicy::Uniform,
+                       inout inoutQueries,
+                       scene=scene);
+}
+)";
+        const std::string message = checkMessage(source);
+        CHECK(message == "none of the 4 overloads of 'SampleLight' accept these arguments; parameter 'scene' is bound "
+                         "more than once");
+    }
+
+    SECTION("arity mismatch across overloads reports expected argument count")
+    {
+        const std::string source = R"(float32 Combine(in float32 a) { return a; }
+float32 Combine(in float32 a, in float32 b) { return a + b; }
+float32 Call()
+{
+    return Combine(1.0, 2.0, 3.0);
+}
+)";
+        const std::string message = checkMessage(source);
+        CHECK(message ==
+              "none of the 2 overloads of 'Combine' accept these arguments; closest overload takes 2 arguments, got 3");
+    }
+
+    SECTION("equally non-matching overloads fall back cleanly")
+    {
+        const std::string source = R"(float32 Pick(in float32 x) { return x; }
+int32 Pick(in int32 x) { return x; }
+void Call()
+{
+    Pick(true);
+}
+)";
+        const std::string message = checkMessage(source);
+        CHECK(message == "none of the 2 overloads of 'Pick' accept these arguments");
+    }
+}
