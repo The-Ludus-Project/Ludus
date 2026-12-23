@@ -267,102 +267,102 @@ float2 NormalizeApproximatelyAndFlip(float2 value, float2 semiCircle)
     return value * scaling;
 }
 #line 189 "projected_solid_angle.lusl"
-float2 MakeEllipseFromEdge(float3 vertex0, float3 vertex1, out uint outKind)
+float2 MakeEllipseFromEdge(float3 vertex0, float3 vertex1, out uint kind)
 {
     float3 normal = ComputeStableCross(vertex0, vertex1);
     if (normal.z == 0.0f)
     {
-        outKind = PROJECTED_ELLIPSE_DEGENERATE;
+        kind = PROJECTED_ELLIPSE_DEGENERATE;
         return float2(0.0f);
     }
-    outKind = (normal.z < 0.0f) ? PROJECTED_ELLIPSE_INNER : PROJECTED_ELLIPSE_OUTER;
+    kind = (normal.z < 0.0f) ? PROJECTED_ELLIPSE_INNER : PROJECTED_ELLIPSE_OUTER;
     return normal.xy * (1.0f / normal.z);
 }
 #line 202 "projected_solid_angle.lusl"
-void CompareAndSwap(inout ProjectedSolidAnglePolygon inoutPolygon, uint left, uint right)
+void CompareAndSwap(inout ProjectedSolidAnglePolygon polygon, uint left, uint right)
 {
-    float2 leftVertex = inoutPolygon.VerticesXy[left];
-    float2 rightVertex = inoutPolygon.VerticesXy[right];
+    float2 leftVertex = polygon.VerticesXy[left];
+    float2 rightVertex = polygon.VerticesXy[right];
     float normalZ = ComputeDifferenceOfProducts(leftVertex.x, -rightVertex.y, leftVertex.y, -rightVertex.x);
-    bool shouldSwap = (normalZ == 0.0f) ? (inoutPolygon.EllipseKinds[right] == PROJECTED_ELLIPSE_DEGENERATE) : (normalZ > 0.0f);
-    float2 leftEllipse = inoutPolygon.Ellipses[left];
-    float2 rightEllipse = inoutPolygon.Ellipses[right];
-    uint leftKind = inoutPolygon.EllipseKinds[left];
-    uint rightKind = inoutPolygon.EllipseKinds[right];
-    inoutPolygon.VerticesXy[left] = (shouldSwap == true) ? rightVertex : leftVertex;
-    inoutPolygon.VerticesXy[right] = (shouldSwap == true) ? leftVertex : rightVertex;
-    inoutPolygon.Ellipses[left] = (shouldSwap == true) ? rightEllipse : leftEllipse;
-    inoutPolygon.Ellipses[right] = (shouldSwap == true) ? leftEllipse : rightEllipse;
-    inoutPolygon.EllipseKinds[left] = (shouldSwap == true) ? rightKind : leftKind;
-    inoutPolygon.EllipseKinds[right] = (shouldSwap == true) ? leftKind : rightKind;
+    bool shouldSwap = (normalZ == 0.0f) ? (polygon.EllipseKinds[right] == PROJECTED_ELLIPSE_DEGENERATE) : (normalZ > 0.0f);
+    float2 leftEllipse = polygon.Ellipses[left];
+    float2 rightEllipse = polygon.Ellipses[right];
+    uint leftKind = polygon.EllipseKinds[left];
+    uint rightKind = polygon.EllipseKinds[right];
+    polygon.VerticesXy[left] = (shouldSwap == true) ? rightVertex : leftVertex;
+    polygon.VerticesXy[right] = (shouldSwap == true) ? leftVertex : rightVertex;
+    polygon.Ellipses[left] = (shouldSwap == true) ? rightEllipse : leftEllipse;
+    polygon.Ellipses[right] = (shouldSwap == true) ? leftEllipse : rightEllipse;
+    polygon.EllipseKinds[left] = (shouldSwap == true) ? rightKind : leftKind;
+    polygon.EllipseKinds[right] = (shouldSwap == true) ? leftKind : rightKind;
 }
 #line 220 "projected_solid_angle.lusl"
-void SortConvexPolygonVertices(inout ProjectedSolidAnglePolygon inoutPolygon)
+void SortConvexPolygonVertices(inout ProjectedSolidAnglePolygon polygon)
 {
-    uint count = inoutPolygon.VertexCount;
+    uint count = polygon.VertexCount;
     if (count == 3u)
     {
-        CompareAndSwap(inoutPolygon, 1u, 2u);
+        CompareAndSwap(polygon, 1u, 2u);
     }
     else
     {
 #line 227 "projected_solid_angle.lusl"
         if (count == 4u)
         {
-            CompareAndSwap(inoutPolygon, 1u, 3u);
+            CompareAndSwap(polygon, 1u, 3u);
         }
         else
         {
 #line 231 "projected_solid_angle.lusl"
             if (count == 5u)
             {
-                CompareAndSwap(inoutPolygon, 2u, 4u);
-                CompareAndSwap(inoutPolygon, 1u, 3u);
-                CompareAndSwap(inoutPolygon, 1u, 2u);
-                CompareAndSwap(inoutPolygon, 0u, 3u);
-                CompareAndSwap(inoutPolygon, 3u, 4u);
+                CompareAndSwap(polygon, 2u, 4u);
+                CompareAndSwap(polygon, 1u, 3u);
+                CompareAndSwap(polygon, 1u, 2u);
+                CompareAndSwap(polygon, 0u, 3u);
+                CompareAndSwap(polygon, 3u, 4u);
             }
             else
             {
 #line 239 "projected_solid_angle.lusl"
                 if (count == 6u)
                 {
-                    CompareAndSwap(inoutPolygon, 3u, 5u);
-                    CompareAndSwap(inoutPolygon, 2u, 4u);
-                    CompareAndSwap(inoutPolygon, 1u, 5u);
-                    CompareAndSwap(inoutPolygon, 0u, 4u);
-                    CompareAndSwap(inoutPolygon, 4u, 5u);
-                    CompareAndSwap(inoutPolygon, 1u, 3u);
+                    CompareAndSwap(polygon, 3u, 5u);
+                    CompareAndSwap(polygon, 2u, 4u);
+                    CompareAndSwap(polygon, 1u, 5u);
+                    CompareAndSwap(polygon, 0u, 4u);
+                    CompareAndSwap(polygon, 4u, 5u);
+                    CompareAndSwap(polygon, 1u, 3u);
                 }
                 else
                 {
 #line 248 "projected_solid_angle.lusl"
                     if (count == 7u)
                     {
-                        CompareAndSwap(inoutPolygon, 2u, 5u);
-                        CompareAndSwap(inoutPolygon, 1u, 6u);
-                        CompareAndSwap(inoutPolygon, 5u, 6u);
-                        CompareAndSwap(inoutPolygon, 3u, 4u);
-                        CompareAndSwap(inoutPolygon, 0u, 4u);
-                        CompareAndSwap(inoutPolygon, 4u, 6u);
-                        CompareAndSwap(inoutPolygon, 1u, 3u);
-                        CompareAndSwap(inoutPolygon, 3u, 5u);
-                        CompareAndSwap(inoutPolygon, 4u, 5u);
+                        CompareAndSwap(polygon, 2u, 5u);
+                        CompareAndSwap(polygon, 1u, 6u);
+                        CompareAndSwap(polygon, 5u, 6u);
+                        CompareAndSwap(polygon, 3u, 4u);
+                        CompareAndSwap(polygon, 0u, 4u);
+                        CompareAndSwap(polygon, 4u, 6u);
+                        CompareAndSwap(polygon, 1u, 3u);
+                        CompareAndSwap(polygon, 3u, 5u);
+                        CompareAndSwap(polygon, 4u, 5u);
                     }
                     else
                     {
 #line 260 "projected_solid_angle.lusl"
                         if (count == 8u)
                         {
-                            CompareAndSwap(inoutPolygon, 2u, 6u);
-                            CompareAndSwap(inoutPolygon, 3u, 7u);
-                            CompareAndSwap(inoutPolygon, 1u, 5u);
-                            CompareAndSwap(inoutPolygon, 0u, 4u);
-                            CompareAndSwap(inoutPolygon, 4u, 6u);
-                            CompareAndSwap(inoutPolygon, 5u, 7u);
-                            CompareAndSwap(inoutPolygon, 6u, 7u);
-                            CompareAndSwap(inoutPolygon, 4u, 5u);
-                            CompareAndSwap(inoutPolygon, 1u, 3u);
+                            CompareAndSwap(polygon, 2u, 6u);
+                            CompareAndSwap(polygon, 3u, 7u);
+                            CompareAndSwap(polygon, 1u, 5u);
+                            CompareAndSwap(polygon, 0u, 4u);
+                            CompareAndSwap(polygon, 4u, 6u);
+                            CompareAndSwap(polygon, 5u, 7u);
+                            CompareAndSwap(polygon, 6u, 7u);
+                            CompareAndSwap(polygon, 4u, 5u);
+                            CompareAndSwap(polygon, 1u, 3u);
                         }
                     }
                 }
@@ -370,33 +370,33 @@ void SortConvexPolygonVertices(inout ProjectedSolidAnglePolygon inoutPolygon)
         }
     }
 #line 272 "projected_solid_angle.lusl"
-    CompareAndSwap(inoutPolygon, 0u, 2u);
+    CompareAndSwap(polygon, 0u, 2u);
     if (count >= 4u)
     {
-        CompareAndSwap(inoutPolygon, 2u, 3u);
+        CompareAndSwap(polygon, 2u, 3u);
     }
-    CompareAndSwap(inoutPolygon, 0u, 1u);
+    CompareAndSwap(polygon, 0u, 1u);
 }
 #line 280 "projected_solid_angle.lusl"
-void AdvanceSectorEllipses(ProjectedSolidAnglePolygon polygon, uint i, inout SectorEllipses inoutEllipses)
+void AdvanceSectorEllipses(ProjectedSolidAnglePolygon polygon, uint i, inout SectorEllipses ellipses)
 {
     if (i == 0u)
     {
-        inoutEllipses.Inner = polygon.InnerEllipse0;
-        inoutEllipses.Outer = polygon.Ellipses[0u];
-        inoutEllipses.OuterKind = polygon.EllipseKinds[0u];
+        ellipses.Inner = polygon.InnerEllipse0;
+        ellipses.Outer = polygon.Ellipses[0u];
+        ellipses.OuterKind = polygon.EllipseKinds[0u];
     }
     else
     {
 #line 288 "projected_solid_angle.lusl"
         if (polygon.EllipseKinds[i] == PROJECTED_ELLIPSE_INNER)
         {
-            inoutEllipses.Inner = polygon.Ellipses[i];
+            ellipses.Inner = polygon.Ellipses[i];
         }
         else
         {
-            inoutEllipses.Outer = polygon.Ellipses[i];
-            inoutEllipses.OuterKind = polygon.EllipseKinds[i];
+            ellipses.Outer = polygon.Ellipses[i];
+            ellipses.OuterKind = polygon.EllipseKinds[i];
         }
     }
 }
@@ -459,10 +459,10 @@ float2 SampleSectorBetweenEllipses(float2 randomNumbers, float targetArea, float
     return currentDirection * sqrt(MixWithMultiplyAdd(innerFactor, outerFactor, randomNumbers.y));
 }
 #line 373 "projected_solid_angle.lusl"
-uint ClipPolygonToUpperHemisphere(float3 positions[7], uint vertexCount, out float3 outPositions[8])
+uint ClipPolygonToUpperHemisphere(float3 positions[7], uint vertexCount, out float3 clippedPositions[8])
 {
 #line 377 "projected_solid_angle.lusl"
-    outPositions = LudusProjectedSolidAngleZero0();
+    clippedPositions = LudusProjectedSolidAngleZero0();
     uint outCount = 0u;
     [unroll]
     for (uint i = 0u; i < MAX_PROJECTED_POLYGON_INPUT_VERTICES; i++)
@@ -476,13 +476,13 @@ uint ClipPolygonToUpperHemisphere(float3 positions[7], uint vertexCount, out flo
         float3 end = positions[((i + 1u) < vertexCount) ? (i + 1u) : 0u];
         if (start.z >= 0.0f)
         {
-            outPositions[outCount] = start;
+            clippedPositions[outCount] = start;
             outCount++;
         }
         if (((start.z > 0.0f) && (end.z < 0.0f)) || ((start.z < 0.0f) && (end.z > 0.0f)))
         {
             float t = start.z / (start.z - end.z);
-            outPositions[outCount] = float3(MixWithMultiplyAdd(start.x, end.x, t), MixWithMultiplyAdd(start.y, end.y, t), 0.0f);
+            clippedPositions[outCount] = float3(MixWithMultiplyAdd(start.x, end.x, t), MixWithMultiplyAdd(start.y, end.y, t), 0.0f);
 #line 397 "projected_solid_angle.lusl"
             outCount++;
         }
@@ -490,7 +490,7 @@ uint ClipPolygonToUpperHemisphere(float3 positions[7], uint vertexCount, out flo
     return (outCount >= 3u) ? outCount : 0u;
 }
 #line 403 "projected_solid_angle.lusl"
-bool TryClipProjectedPolygonToUpperHemisphere(ProjectedPolygonInput polygon, inout ProjectedPolygonInput inoutPolygon)
+bool TryClipProjectedPolygonToUpperHemisphere(ProjectedPolygonInput polygon, inout ProjectedPolygonInput clippedPolygon)
 {
 #line 406 "projected_solid_angle.lusl"
     uint MINIMUM_VERTEX_COUNT = 3u;
@@ -513,7 +513,7 @@ bool TryClipProjectedPolygonToUpperHemisphere(ProjectedPolygonInput polygon, ino
     }
     if (maximumMagnitude == 0.0f)
     {
-        inoutPolygon = LudusProjectedSolidAngleZero2();
+        clippedPolygon = LudusProjectedSolidAngleZero2();
         return true;
     }
     float3 positions[7];
@@ -533,7 +533,7 @@ bool TryClipProjectedPolygonToUpperHemisphere(ProjectedPolygonInput polygon, ino
     {
         result.PositionsTangent[i] = clipped[i];
     }
-    inoutPolygon = result;
+    clippedPolygon = result;
     return true;
 }
 #line 455 "projected_solid_angle.lusl"
@@ -705,9 +705,9 @@ ProjectedSolidAnglePolygon MakeEmptyProjectedSolidAnglePolygon(bool isMirrored)
     return result;
 }
 #line 630 "projected_solid_angle.lusl"
-bool TryPrepareProjectedSolidAnglePolygon(ProjectedPolygonInput polygon, out ProjectedSolidAnglePolygon outPolygon)
+bool TryPrepareProjectedSolidAnglePolygon(ProjectedPolygonInput polygon, out ProjectedSolidAnglePolygon preparedPolygon)
 {
-    outPolygon = MakeEmptyProjectedSolidAnglePolygon(false);
+    preparedPolygon = MakeEmptyProjectedSolidAnglePolygon(false);
     if ((polygon.VertexCount < 3u) || (polygon.VertexCount > MAX_PROJECTED_POLYGON_INPUT_VERTICES))
     {
         return false;
@@ -741,7 +741,7 @@ bool TryPrepareProjectedSolidAnglePolygon(ProjectedPolygonInput polygon, out Pro
     ProjectedSolidAnglePolygon result = MakeEmptyProjectedSolidAnglePolygon(isMirrored);
     if (count == 0u)
     {
-        outPolygon = result;
+        preparedPolygon = result;
         return true;
     }
 #line 667 "projected_solid_angle.lusl"
@@ -817,14 +817,14 @@ bool TryPrepareProjectedSolidAnglePolygon(ProjectedPolygonInput polygon, out Pro
             result.ProjectedSolidAngle += result.SectorProjectedSolidAngles[i];
         }
     }
-    outPolygon = result;
+    preparedPolygon = result;
     return true;
 }
 #line 744 "projected_solid_angle.lusl"
-bool TrySampleProjectedSolidAnglePolygon(ProjectedSolidAnglePolygon polygon, float2 randomNumbers, out float3 outDirectionTangent)
+bool TrySampleProjectedSolidAnglePolygon(ProjectedSolidAnglePolygon polygon, float2 randomNumbers, out float3 directionTangent)
 {
 #line 748 "projected_solid_angle.lusl"
-    outDirectionTangent = float3(0.0f);
+    directionTangent = float3(0.0f);
     uint count = polygon.VertexCount;
     if ((((((all(randomNumbers >= float2(0.0f)) == true) && (all(randomNumbers <= float2(1.0f)) == true)) == false) || ((polygon.ProjectedSolidAngle > 0.0f) == false)) || (count < 3u)) || (count > MAX_PROJECTED_POLYGON_VERTICES))
     {
@@ -896,7 +896,7 @@ bool TrySampleProjectedSolidAnglePolygon(ProjectedSolidAnglePolygon polygon, flo
     {
         return false;
     }
-    outDirectionTangent = direction;
+    directionTangent = direction;
     return true;
 }
 #line 829 "projected_solid_angle.lusl"

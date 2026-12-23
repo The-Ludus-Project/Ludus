@@ -189,13 +189,13 @@ float ComputeSlabProfileScale(float albedo, float thicknessWorld, float distance
     return (tail > 0.0f) ? (min(tail, fractions.Transmitted) / tail) : 0.0f;
 }
 #line 231 "reference_subsurface.lusl"
-uint VisitSubsurfaceHits(BvhRay ray, uint region, SubsurfaceProbeMode mode, uint stopIndex, out BvhHit outHit)
+uint VisitSubsurfaceHits(BvhRay ray, uint region, SubsurfaceProbeMode mode, uint stopIndex, out BvhHit hit)
 {
-    outHit = LudusReferenceSubsurfaceZero0();
-    outHit.Triangle = 4294967295u;
-    outHit.DistanceWorld = (mode == SubsurfaceProbeMode::FindNearest) ? ray.MaximumDistanceWorld : 0.0f;
-    outHit.Barycentric = float2(0.0f);
-    outHit.HasExceededStack = false;
+    hit = LudusReferenceSubsurfaceZero0();
+    hit.Triangle = 4294967295u;
+    hit.DistanceWorld = (mode == SubsurfaceProbeMode::FindNearest) ? ray.MaximumDistanceWorld : 0.0f;
+    hit.Barycentric = float2(0.0f);
+    hit.HasExceededStack = false;
     uint visited = 0u;
     if ((Counts.y == 0u) || (ray.MaximumDistanceWorld <= 0.0f))
     {
@@ -220,7 +220,7 @@ uint VisitSubsurfaceHits(BvhRay ray, uint region, SubsurfaceProbeMode mode, uint
         {
             if (pending > BVH_MAXIMUM_PENDING)
             {
-                outHit.HasExceededStack = true;
+                hit.HasExceededStack = true;
                 return visited;
             }
             bool isReversed = ray.DirectionWorld[node.SplitAxis] < 0.0f;
@@ -240,13 +240,13 @@ uint VisitSubsurfaceHits(BvhRay ray, uint region, SubsurfaceProbeMode mode, uint
             }
 #line 271 "reference_subsurface.lusl"
             bool isIndexedHit = (mode == SubsurfaceProbeMode::Select) && (visited == stopIndex);
-            bool isNearest = (mode == SubsurfaceProbeMode::FindNearest) && ((distanceWorld < outHit.DistanceWorld) || ((distanceWorld == outHit.DistanceWorld) && (triangle < outHit.Triangle)));
+            bool isNearest = (mode == SubsurfaceProbeMode::FindNearest) && ((distanceWorld < hit.DistanceWorld) || ((distanceWorld == hit.DistanceWorld) && (triangle < hit.Triangle)));
 #line 275 "reference_subsurface.lusl"
             if ((isIndexedHit == true) || (isNearest == true))
             {
-                outHit.Triangle = triangle;
-                outHit.DistanceWorld = distanceWorld;
-                outHit.Barycentric = barycentric;
+                hit.Triangle = triangle;
+                hit.DistanceWorld = distanceWorld;
+                hit.Barycentric = barycentric;
                 if (isIndexedHit == true)
                 {
 #line 281 "reference_subsurface.lusl"

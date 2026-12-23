@@ -81,11 +81,11 @@ float32 ComputeBvhEdgeFunction(float32x2 first, float32x2 second)
 bool IntersectBvhTriangle(uint32 triangle,
                           BvhRay ray,
                           float32 limitWorld,
-                          out float32 outDistanceWorld,
-                          out float32x2 outBarycentric)
+                          out float32 distanceWorld,
+                          out float32x2 barycentric)
 {
-    outDistanceWorld = 0;
-    outBarycentric = float32x2(0);
+    distanceWorld = 0;
+    barycentric = float32x2(0);
     uint32 z = 0;
     for (uint32 axis = 1; axis < 3; ++axis)
     {
@@ -129,24 +129,24 @@ bool IntersectBvhTriangle(uint32 triangle,
         return false;
     // Match the oracle's slab distance on exact coordinate planes. Barycentric
     // depth interpolation can otherwise reorder two coincident surfaces.
-    float32 distanceWorld = dot(edge, pz) / determinant;
+    float32 hitDistanceWorld = dot(edge, pz) / determinant;
     if (any(isConstant) == true)
     {
         uint32 axis = isConstant.x == true ? 0 : (isConstant.y == true ? 1 : 2);
         if (ray.DirectionWorld[axis] == 0)
             return false;
-        distanceWorld = (firstWorld[axis] - ray.OriginWorld[axis]) / ray.DirectionWorld[axis];
+        hitDistanceWorld = (firstWorld[axis] - ray.OriginWorld[axis]) / ray.DirectionWorld[axis];
     }
-    if (distanceWorld < ray.MinimumDistanceWorld || distanceWorld > limitWorld)
+    if (hitDistanceWorld < ray.MinimumDistanceWorld || hitDistanceWorld > limitWorld)
         return false;
-    outDistanceWorld = distanceWorld;
+    distanceWorld = hitDistanceWorld;
     // Near the edge opposite corner 0, edge.x is zero or negligible and the two separately rounded
     // quotients can sum above one (Metal's fast-math division makes that more frequent), which
     // GetSurfaceHit rejects. Bound the third by 1 - second: 1 - second is exact or within half an
     // ulp, so the float32 sum rounds to at most one. The adjustment is within rounding error.
     float32 second = saturate(edge.y / determinant);
     float32 third = min(saturate(edge.z / determinant), 1 - second);
-    outBarycentric = float32x2(second, third);
+    barycentric = float32x2(second, third);
     return true;
 }
 /// How TraceBvhInTieOrder chooses between two accepted hits at exactly the same distance.
@@ -208,7 +208,7 @@ BvhHit TraceBvhInTieOrder(BvhRay ray, bool isVisibility, uint32x2 excludedTriang
                 continue;
             float32 distanceWorld;
             float32x2 barycentric;
-            if (IntersectBvhTriangle(triangle, ray, closestWorld, out distanceWorld, out barycentric) == false ||
+            if (IntersectBvhTriangle(triangle = triangle, ray = ray, limitWorld = closestWorld, distanceWorld => distanceWorld, barycentric => barycentric) == false ||
                 (distanceWorld == closestWorld && order.IsBefore(triangle, chosen) == false))
                 continue;
             if (IsBvhCandidateAccepted(triangle, barycentric) == false)

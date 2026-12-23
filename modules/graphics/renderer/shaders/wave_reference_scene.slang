@@ -121,12 +121,12 @@ bool IsWaveTriangleConducting(SceneContext scene, uint triangleIndex)
 }
 #line 165 "wave_reference_scene.lusl"
 [noinline]
-WaveQuery EvaluateReferenceWaveBoundaryConnection(bool hasFiniteEndpoint, float3 sourceWorld, float3 receiverWorld, float3 towardLightWorld, float distanceWorld, float wavelengthWorld, WaveConnectionOperator distantOperator, bool isConducting, out float2 outField, out WaveJonesAnisotropy outAnisotropy, out float3 outAxisXWorld)
+WaveQuery EvaluateReferenceWaveBoundaryConnection(bool hasFiniteEndpoint, float3 sourceWorld, float3 receiverWorld, float3 towardLightWorld, float distanceWorld, float wavelengthWorld, WaveConnectionOperator distantOperator, bool isConducting, out float2 field, out WaveJonesAnisotropy anisotropy, out float3 axisXWorld)
 {
 #line 177 "wave_reference_scene.lusl"
-    outField = float2(0.0f);
-    outAnisotropy = LudusWaveReferenceSceneZero2();
-    outAxisXWorld = MakeWaveConnectionAxis(-towardLightWorld);
+    field = float2(0.0f);
+    anisotropy = LudusWaveReferenceSceneZero2();
+    axisXWorld = MakeWaveConnectionAxis(-towardLightWorld);
     SceneContext scene = LudusWaveReferenceSceneZero3();
     WaveConnectionChain chain;
     WaveConnectionOperator connectionOperator = distantOperator;
@@ -172,15 +172,15 @@ WaveQuery EvaluateReferenceWaveBoundaryConnection(bool hasFiniteEndpoint, float3
         }
     }
 #line 197 "wave_reference_scene.lusl"
-    outAxisXWorld = MakeWaveConnectionAxis(chain.DirectionWorld[0u]);
-    return EvaluateWaveBoundaryChain(scene, chain, wavelengthWorld, connectionOperator, isConducting, outAnisotropy, outField);
+    axisXWorld = MakeWaveConnectionAxis(chain.DirectionWorld[0u]);
+    return EvaluateWaveBoundaryChain(scene, chain, wavelengthWorld, connectionOperator, isConducting, anisotropy, field);
 }
 #line 207 "wave_reference_scene.lusl"
-WaveQuery EvaluateReferenceWaveConnection(bool hasFiniteEndpoint, float3 sourceWorld, float3 receiverWorld, float3 towardLightWorld, float distanceWorld, float wavelengthWorld, WaveConnectionOperator distantOperator, out float2 outField)
+WaveQuery EvaluateReferenceWaveConnection(bool hasFiniteEndpoint, float3 sourceWorld, float3 receiverWorld, float3 towardLightWorld, float distanceWorld, float wavelengthWorld, WaveConnectionOperator distantOperator, out float2 field)
 {
 #line 216 "wave_reference_scene.lusl"
     WaveJonesAnisotropy ignoredAnisotropy;
     float3 ignoredAxisXWorld;
-    return EvaluateReferenceWaveBoundaryConnection(hasFiniteEndpoint, sourceWorld, receiverWorld, towardLightWorld, distanceWorld, wavelengthWorld, distantOperator, false, outField, ignoredAnisotropy, ignoredAxisXWorld);
+    return EvaluateReferenceWaveBoundaryConnection(hasFiniteEndpoint, sourceWorld, receiverWorld, towardLightWorld, distanceWorld, wavelengthWorld, distantOperator, false, field, ignoredAnisotropy, ignoredAxisXWorld);
 }
 // clang-format on

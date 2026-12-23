@@ -55,6 +55,16 @@ def read_configuration(root: Path, head: str | None) -> str | None:
     return path.read_text(encoding="utf-8") if path.is_file() else None
 
 
+def published_modules(root: Path, head: str | None = None) -> frozenset[str]:
+    """The Slang modules generated from LUSL owners; an unreadable list names none."""
+    try:
+        configuration = json.loads(read_configuration(root, head) or "{}")
+    except json.JSONDecodeError:
+        return frozenset()
+    generated = configuration.get("generated") if isinstance(configuration, dict) else None
+    return frozenset(name for name in generated if isinstance(name, str)) if isinstance(generated, list) else frozenset()
+
+
 def configuration_findings(configuration: object, files: set[str]) -> list[str]:
     """Validate the list's shape: each entry names an existing path, and retained ones a reason."""
     if not isinstance(configuration, dict):

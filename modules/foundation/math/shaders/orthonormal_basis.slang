@@ -9,12 +9,12 @@
 // https://jcgt.org/published/0006/01/01/ : their branchless construction, which removes the cancellation of
 // Frisvad's original formula near the negative z pole. This version treats negative zero as nonnegative.
 #line 13 "orthonormal_basis.lusl"
-void MakeOrthonormalBasis(float3 normal, out float3 outTangent, out float3 outBitangent)
+void MakeOrthonormalBasis(float3 normal, out float3 tangent, out float3 bitangent)
 {
     float orientation = (normal.z >= 0.0f) ? 1.0f : (-1.0f);
     float a = (-1.0f) / (orientation + normal.z);
     float b = (normal.x * normal.y) * a;
-    outTangent = float3(1.0f + (((orientation * normal.x) * normal.x) * a), orientation * b, (-orientation) * normal.x);
-    outBitangent = float3(b, orientation + ((normal.y * normal.y) * a), -normal.y);
+    tangent = float3(1.0f + (((orientation * normal.x) * normal.x) * a), orientation * b, (-orientation) * normal.x);
+    bitangent = float3(b, orientation + ((normal.y * normal.y) * a), -normal.y);
 }
 // clang-format on

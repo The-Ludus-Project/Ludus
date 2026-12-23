@@ -15,11 +15,11 @@ bool TryIntersectRayTriangle(float32x3 origin,
                              float32x3 position0,
                              float32x3 position1,
                              float32x3 position2,
-                             out float32 outDistance,
-                             out float32x2 outBarycentric)
+                             out float32 distance,
+                             out float32x2 barycentric)
 {
-    outDistance = 0;
-    outBarycentric = float32x2(0);
+    distance = 0;
+    barycentric = float32x2(0);
     float32x3 edge1 = position1 - position0;
     float32x3 edge2 = position2 - position0;
     float32x3 normal = cross(edge1, edge2);
@@ -28,16 +28,16 @@ bool TryIntersectRayTriangle(float32x3 origin,
     // Both comparisons are false for NaN, so a nonfinite normal or direction is rejected here.
     if ((normalLengthSquared > 0) == false || (denominator > 0 || denominator < 0) == false)
         return false;
-    float32 distance = dot(normal, position0 - origin) / denominator;
-    if (IsFiniteBits(distance) == false || (distance > 0) == false)
+    float32 planeDistance = dot(normal, position0 - origin) / denominator;
+    if (IsFiniteBits(planeDistance) == false || (planeDistance > 0) == false)
         return false;
-    float32x3 offset = origin + direction * distance - position0;
-    float32x2 barycentric =
+    float32x3 offset = origin + direction * planeDistance - position0;
+    float32x2 hitBarycentric =
         float32x2(dot(normal, cross(offset, edge2)), dot(normal, cross(edge1, offset))) / normalLengthSquared;
-    if (IsFiniteBits(barycentric.x) == false || IsFiniteBits(barycentric.y) == false || any(barycentric < float32x2(0)) == true ||
-        barycentric.x + barycentric.y > 1)
+    if (IsFiniteBits(hitBarycentric.x) == false || IsFiniteBits(hitBarycentric.y) == false || any(hitBarycentric < float32x2(0)) == true ||
+        hitBarycentric.x + hitBarycentric.y > 1)
         return false;
-    outDistance = distance;
-    outBarycentric = barycentric;
+    distance = planeDistance;
+    barycentric = hitBarycentric;
     return true;
 }

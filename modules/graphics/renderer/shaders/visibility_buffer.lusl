@@ -196,9 +196,9 @@ static const float32 VISIBILITY_COVERAGE_TOLERANCE_PIXELS = 1.0 / 16;
 void MeasureVisibilityEdgeMiss(RayLaunch launch,
                                float32x3 startWorld,
                                float32x3 endWorld,
-                               out float32 outSegment,
-                               out float32 outMissSquared,
-                               out float32 outFootprintSquared)
+                               out float32 segment,
+                               out float32 missSquared,
+                               out float32 footprintSquared)
 {
     const Ray ray = launch.CameraRay;
     const float32x3 edgeWorld = endWorld - startWorld;
@@ -207,21 +207,21 @@ void MeasureVisibilityEdgeMiss(RayLaunch launch,
     // The squared distance from the ray's line is a convex quadratic in the segment parameter, minimised at the
     // unconstrained solution and clamped to the segment; an edge parallel to the ray takes its start.
     const float32 denominator = dot(edgeWorld, edgeWorld) - edgeAlongRay * edgeAlongRay;
-    outSegment = 0;
+    segment = 0;
     if (denominator > 0)
-        outSegment =
+        segment =
         saturate((edgeAlongRay * dot(startOffsetWorld, ray.DirectionWorld) - dot(edgeWorld, startOffsetWorld)) /
                  denominator);
-    const float32x3 pointWorld = startWorld + edgeWorld * outSegment;
+    const float32x3 pointWorld = startWorld + edgeWorld * segment;
     const float32 distanceWorld = dot(pointWorld - ray.OriginWorld, ray.DirectionWorld);
     const float32x3 rayPointWorld = ray.OriginWorld + ray.DirectionWorld * distanceWorld;
     const float32x3 missWorld = pointWorld - rayPointWorld;
-    outMissSquared = dot(missWorld, missWorld);
+    missSquared = dot(missWorld, missWorld);
     const Ray right = MakeCameraRay(launch, float32x2(1.5, 0.5));
     const Ray below = MakeCameraRay(launch, float32x2(0.5, 1.5));
     const float32x3 rightOffsetWorld = right.OriginWorld + right.DirectionWorld * distanceWorld - rayPointWorld;
     const float32x3 belowOffsetWorld = below.OriginWorld + below.DirectionWorld * distanceWorld - rayPointWorld;
-    outFootprintSquared = min(dot(rightOffsetWorld, rightOffsetWorld), dot(belowOffsetWorld, belowOffsetWorld));
+    footprintSquared = min(dot(rightOffsetWorld, rightOffsetWorld), dot(belowOffsetWorld, belowOffsetWorld));
 }
 /// True when an edge's miss is within VISIBILITY_COVERAGE_TOLERANCE_PIXELS and, relative to its footprint, smaller
 /// than the best accepted so far. Compares the ratios by cross-multiplication, so no footprint divides.
@@ -246,9 +246,9 @@ bool TryFindVisibilityEdgePoint(RayLaunch launch,
                                 float32x3 position0World,
                                 float32x3 position1World,
                                 float32x3 position2World,
-                                out float32x2 outBarycentric)
+                                out float32x2 barycentric)
 {
-    outBarycentric = float32x2(0);
+    barycentric = float32x2(0);
     bool hasBest = false;
     float32 bestMissSquared = 0;
     float32 bestFootprintSquared = 0;
@@ -256,28 +256,28 @@ bool TryFindVisibilityEdgePoint(RayLaunch launch,
     float32 missSquared;
     float32 footprintSquared;
     // Corner 0 to corner 1.
-    MeasureVisibilityEdgeMiss(launch, position0World, position1World, out segment, out missSquared, out footprintSquared);
+    MeasureVisibilityEdgeMiss(launch = launch, startWorld = position0World, endWorld = position1World, segment => segment, missSquared => missSquared, footprintSquared => footprintSquared);
     if (IsCloserVisibilityEdge(missSquared, footprintSquared, hasBest, bestMissSquared, bestFootprintSquared) == true)
     {
-        outBarycentric = float32x2(segment, 0);
+        barycentric = float32x2(segment, 0);
         hasBest = true;
         bestMissSquared = missSquared;
         bestFootprintSquared = footprintSquared;
     }
     // Corner 1 to corner 2.
-    MeasureVisibilityEdgeMiss(launch, position1World, position2World, out segment, out missSquared, out footprintSquared);
+    MeasureVisibilityEdgeMiss(launch = launch, startWorld = position1World, endWorld = position2World, segment => segment, missSquared => missSquared, footprintSquared => footprintSquared);
     if (IsCloserVisibilityEdge(missSquared, footprintSquared, hasBest, bestMissSquared, bestFootprintSquared) == true)
     {
-        outBarycentric = float32x2(1 - segment, segment);
+        barycentric = float32x2(1 - segment, segment);
         hasBest = true;
         bestMissSquared = missSquared;
         bestFootprintSquared = footprintSquared;
     }
     // Corner 2 to corner 0.
-    MeasureVisibilityEdgeMiss(launch, position2World, position0World, out segment, out missSquared, out footprintSquared);
+    MeasureVisibilityEdgeMiss(launch = launch, startWorld = position2World, endWorld = position0World, segment => segment, missSquared => missSquared, footprintSquared => footprintSquared);
     if (IsCloserVisibilityEdge(missSquared, footprintSquared, hasBest, bestMissSquared, bestFootprintSquared) == true)
     {
-        outBarycentric = float32x2(0, 1 - segment);
+        barycentric = float32x2(0, 1 - segment);
         hasBest = true;
     }
     return hasBest;
@@ -289,14 +289,14 @@ bool TryFindVisibilityEdgePoint(RayLaunch launch,
 /// launch must share generation, camera and extent; the graph runtime enforces the producer pairing.
 SceneQuery LoadVisibilitySurfaceWithoutCapture(SceneContext scene,
                                                RayLaunch launch,
-                                               inout RayQueryContext inoutQueries,
-                                               out SurfaceHit outHit)
+                                               inout RayQueryContext queries,
+                                               out SurfaceHit hit)
 {
-    outHit = 0;
-    if (inoutQueries.HasFailed == true || any(launch.ExtentPixel == uint32x2(0)) == true ||
+    hit = 0;
+    if (queries.HasFailed == true || any(launch.ExtentPixel == uint32x2(0)) == true ||
         any(launch.PositionPixel >= launch.ExtentPixel) == true)
     {
-        FailSceneQuery(inout inoutQueries, LUDUS_SCENE_FAILURE_INVALID_ARGUMENT);
+        FailSceneQuery(queries <=> queries, reason = LUDUS_SCENE_FAILURE_INVALID_ARGUMENT);
         return SceneQuery::Failure;
     }
     uint32x4 bytes = uint32x4(round(saturate(GraphVisibility.Load(int32x3(int32x2(launch.PositionPixel), 0))) * VISIBILITY_BYTE_SCALE));
@@ -307,7 +307,7 @@ SceneQuery LoadVisibilitySurfaceWithoutCapture(SceneContext scene,
     float32 depth = GraphVisibilityDepth.Load(int32x3(int32x2(launch.PositionPixel), 0));
     if (triangleIndex == SCENE_INVALID_INDEX || IsFiniteBits(depth) == false || depth < 0 || depth > 1)
     {
-        FailSceneQuery(inout inoutQueries, LUDUS_SCENE_FAILURE_STORED_RECORD);
+        FailSceneQuery(queries <=> queries, reason = LUDUS_SCENE_FAILURE_STORED_RECORD);
         return SceneQuery::Failure;
     }
     TriangleData triangle = GetTriangle(scene, triangleIndex);
@@ -317,7 +317,7 @@ SceneQuery LoadVisibilitySurfaceWithoutCapture(SceneContext scene,
     float32 denominator = dot(normalWorld, normalWorld);
     if (denominator <= 0 || IsFiniteBits(denominator) == false)
     {
-        FailSceneQuery(inout inoutQueries, LUDUS_SCENE_FAILURE_STORED_RECORD);
+        FailSceneQuery(queries <=> queries, reason = LUDUS_SCENE_FAILURE_STORED_RECORD);
         return SceneQuery::Failure;
     }
     // The stored identity and the pixel centre locate the first hit: where the pixel-centre camera ray meets the
@@ -341,22 +341,22 @@ SceneQuery LoadVisibilitySurfaceWithoutCapture(SceneContext scene,
     }
     // The raster covered the pixel centre with this triangle, so a ray that misses it, as rasterizer vertex snapping
     // and rounding allow at edges, passes just outside its boundary; the hit is the boundary point nearest the ray.
-    if (isInside == false && TryFindVisibilityEdgePoint(launch,
-                                                        triangle.Position0World,
-                                                        triangle.Position1World,
-                                                        triangle.Position2World,
-                                                        out barycentric) == false)
+    if (isInside == false && TryFindVisibilityEdgePoint(launch         = launch,
+                                                        position0World = triangle.Position0World,
+                                                        position1World = triangle.Position1World,
+                                                        position2World = triangle.Position2World,
+                                                        barycentric    => barycentric) == false)
     {
-        FailSceneQuery(inout inoutQueries, LUDUS_SCENE_FAILURE_STORED_RECORD);
+        FailSceneQuery(queries <=> queries, reason = LUDUS_SCENE_FAILURE_STORED_RECORD);
         return SceneQuery::Failure;
     }
-    outHit = GetSurfaceHit(scene, triangleIndex, barycentric);
-    outHit.IncomingRay = launch.CameraRay;
-    outHit.DistanceWorld = dot(outHit.PositionWorld - launch.CameraRay.OriginWorld, launch.CameraRay.DirectionWorld);
-    outHit.IsFrontFace = dot(outHit.GeometricNormalWorld, -launch.CameraRay.DirectionWorld) > 0;
-    if (outHit.IsValid == false || IsFiniteBits(outHit.DistanceWorld) == false || outHit.DistanceWorld < 0)
+    hit = GetSurfaceHit(scene, triangleIndex, barycentric);
+    hit.IncomingRay = launch.CameraRay;
+    hit.DistanceWorld = dot(hit.PositionWorld - launch.CameraRay.OriginWorld, launch.CameraRay.DirectionWorld);
+    hit.IsFrontFace = dot(hit.GeometricNormalWorld, -launch.CameraRay.DirectionWorld) > 0;
+    if (hit.IsValid == false || IsFiniteBits(hit.DistanceWorld) == false || hit.DistanceWorld < 0)
     {
-        FailSceneQuery(inout inoutQueries, LUDUS_SCENE_FAILURE_STORED_RECORD);
+        FailSceneQuery(queries <=> queries, reason = LUDUS_SCENE_FAILURE_STORED_RECORD);
         return SceneQuery::Failure;
     }
     return SceneQuery::Surface;

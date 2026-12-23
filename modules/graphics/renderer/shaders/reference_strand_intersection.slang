@@ -293,11 +293,11 @@ struct StrandCandidate
     bool IsCap;
 };
 #line 239 "reference_strand_intersection.lusl"
-bool StoreStrandCandidate(ProjectedStrandSpan projected, ReferenceStrandSpan span, ReferenceStrandRay ray, StrandCurveSample sample, StrandCandidate candidate, inout ReferenceStrandHit inoutHit)
+bool StoreStrandCandidate(ProjectedStrandSpan projected, ReferenceStrandSpan span, ReferenceStrandRay ray, StrandCurveSample sample, StrandCandidate candidate, inout ReferenceStrandHit hit)
 {
 #line 246 "reference_strand_intersection.lusl"
     float distanceWorld = projected.AnchorDistanceWorld + candidate.DistanceView;
-    if (((distanceWorld < ray.MinimumDistanceWorld) || (distanceWorld > inoutHit.DistanceWorld)) || (((distanceWorld == inoutHit.DistanceWorld) && (inoutHit.IsCap == true)) && (candidate.IsCap == false)))
+    if (((distanceWorld < ray.MinimumDistanceWorld) || (distanceWorld > hit.DistanceWorld)) || (((distanceWorld == hit.DistanceWorld) && (hit.IsCap == true)) && (candidate.IsCap == false)))
     {
         return true;
     }
@@ -338,17 +338,17 @@ bool StoreStrandCandidate(ProjectedStrandSpan projected, ReferenceStrandSpan spa
             signedOffset = clamp(offset, (-1.0f), 1.0f);
         }
     }
-    inoutHit.TangentWorld = ReconstructStrandWorld(projected, ray.DirectionWorld, tangentRay);
-    inoutHit.NormalWorld = ReconstructStrandWorld(projected, ray.DirectionWorld, normalRay);
-    inoutHit.DistanceWorld = distanceWorld;
-    inoutHit.Parameter = candidate.Parameter;
-    inoutHit.SignedOffset = signedOffset;
-    inoutHit.Strand = span.Strand;
-    inoutHit.IsCap = candidate.IsCap;
+    hit.TangentWorld = ReconstructStrandWorld(projected, ray.DirectionWorld, tangentRay);
+    hit.NormalWorld = ReconstructStrandWorld(projected, ray.DirectionWorld, normalRay);
+    hit.DistanceWorld = distanceWorld;
+    hit.Parameter = candidate.Parameter;
+    hit.SignedOffset = signedOffset;
+    hit.Strand = span.Strand;
+    hit.IsCap = candidate.IsCap;
     return true;
 }
 #line 284 "reference_strand_intersection.lusl"
-bool IntersectStrandCaps(ProjectedStrandSpan projected, ReferenceStrandSpan span, ReferenceStrandRay ray, inout ReferenceStrandHit inoutHit, inout bool inoutHasHit)
+bool IntersectStrandCaps(ProjectedStrandSpan projected, ReferenceStrandSpan span, ReferenceStrandRay ray, inout ReferenceStrandHit hit, inout bool hasHit)
 {
 #line 290 "reference_strand_intersection.lusl"
     for (uint end = 0u; end <= 1u; end++)
@@ -373,19 +373,19 @@ bool IntersectStrandCaps(ProjectedStrandSpan projected, ReferenceStrandSpan span
         float radius = ComputeStrandRadius(span, parameter);
         float distanceRay = sample.PositionView.z + height;
         float distanceWorld = projected.AnchorDistanceWorld + distanceRay;
-        if (((distanceWorld < ray.MinimumDistanceWorld) || (distanceWorld > inoutHit.DistanceWorld)) || (dot(radialRay, radialRay) > (radius * radius)))
+        if (((distanceWorld < ray.MinimumDistanceWorld) || (distanceWorld > hit.DistanceWorld)) || (dot(radialRay, radialRay) > (radius * radius)))
         {
             continue;
         }
 #line 307 "reference_strand_intersection.lusl"
         StrandCandidate candidate = LudusReferenceStrandIntersectionInit0(distanceRay, parameter, true);
-        if (StoreStrandCandidate(projected, span, ray, sample, candidate, inoutHit) == false)
+        if (StoreStrandCandidate(projected, span, ray, sample, candidate, hit) == false)
         {
 #line 309 "reference_strand_intersection.lusl"
             return false;
         }
 #line 310 "reference_strand_intersection.lusl"
-        inoutHasHit = true;
+        hasHit = true;
     }
     return true;
 }
@@ -438,7 +438,7 @@ StrandSideSample RefineStrandSideBracket(ProjectedStrandSpan projected, Referenc
     return (abs(lower.Equation) <= abs(upper.Equation)) ? lower : upper;
 }
 #line 354 "reference_strand_intersection.lusl"
-bool RecoverStrandSideBracket(ProjectedStrandSpan projected, ReferenceStrandSpan span, ReferenceStrandRay ray, StrandParameterInterval interval, StrandSideSample sample, inout ReferenceStrandHit inoutHit, inout bool inoutHasHit)
+bool RecoverStrandSideBracket(ProjectedStrandSpan projected, ReferenceStrandSpan span, ReferenceStrandRay ray, StrandParameterInterval interval, StrandSideSample sample, inout ReferenceStrandHit hit, inout bool hasHit)
 {
 #line 362 "reference_strand_intersection.lusl"
     float3 positionRay = sample.Curve.PositionView;
@@ -453,7 +453,7 @@ bool RecoverStrandSideBracket(ProjectedStrandSpan projected, ReferenceStrandSpan
     uint side = (height < 0.0f) ? 1u : 2u;
     float distanceRay = positionRay.z + height;
     float distanceWorld = distanceRay + projected.AnchorDistanceWorld;
-    if ((((side & interval.Halves) == 0u) || (distanceWorld < ray.MinimumDistanceWorld)) || (distanceWorld > inoutHit.DistanceWorld))
+    if ((((side & interval.Halves) == 0u) || (distanceWorld < ray.MinimumDistanceWorld)) || (distanceWorld > hit.DistanceWorld))
     {
         return true;
     }
@@ -467,17 +467,17 @@ bool RecoverStrandSideBracket(ProjectedStrandSpan projected, ReferenceStrandSpan
     }
 #line 377 "reference_strand_intersection.lusl"
     StrandCandidate candidate = LudusReferenceStrandIntersectionInit0(distanceRay, sample.Parameter, false);
-    if (StoreStrandCandidate(projected, span, ray, sample.Curve, candidate, inoutHit) == false)
+    if (StoreStrandCandidate(projected, span, ray, sample.Curve, candidate, hit) == false)
     {
 #line 379 "reference_strand_intersection.lusl"
         return false;
     }
 #line 380 "reference_strand_intersection.lusl"
-    inoutHasHit = true;
+    hasHit = true;
     return true;
 }
 #line 384 "reference_strand_intersection.lusl"
-bool IntersectStrandLeaf(ProjectedStrandSpan projected, ReferenceStrandSpan span, ReferenceStrandRay ray, StrandParameterInterval interval, inout ReferenceStrandHit inoutHit, inout bool inoutHasHit)
+bool IntersectStrandLeaf(ProjectedStrandSpan projected, ReferenceStrandSpan span, ReferenceStrandRay ray, StrandParameterInterval interval, inout ReferenceStrandHit hit, inout bool hasHit)
 {
 #line 391 "reference_strand_intersection.lusl"
     if (projected.MaximumSpeedView.z > 0.0f)
@@ -487,7 +487,7 @@ bool IntersectStrandLeaf(ProjectedStrandSpan projected, ReferenceStrandSpan span
         if ((lower.Equation < 0.0f) != (upper.Equation < 0.0f))
         {
             StrandSideSample root = RefineStrandSideBracket(projected, span, lower, upper);
-            return RecoverStrandSideBracket(projected, span, ray, interval, root, inoutHit, inoutHasHit);
+            return RecoverStrandSideBracket(projected, span, ray, interval, root, hit, hasHit);
         }
     }
     uint LAST_NODE = 2u;
@@ -518,20 +518,20 @@ bool IntersectStrandLeaf(ProjectedStrandSpan projected, ReferenceStrandSpan span
             float3 radialRay = float3(-sample.PositionView.xy, float(sign) * chord);
             float distanceRay = sample.PositionView.z + radialRay.z;
             float distanceWorld = projected.AnchorDistanceWorld + distanceRay;
-            if (((((interval.Halves & sideFlag) == 0u) || (distanceWorld < ray.MinimumDistanceWorld)) || (distanceWorld > inoutHit.DistanceWorld)) || (abs(dot(radialRay, sample.SpeedView)) > ((0.00012f * radius) * speed)))
+            if (((((interval.Halves & sideFlag) == 0u) || (distanceWorld < ray.MinimumDistanceWorld)) || (distanceWorld > hit.DistanceWorld)) || (abs(dot(radialRay, sample.SpeedView)) > ((0.00012f * radius) * speed)))
             {
 #line 425 "reference_strand_intersection.lusl"
                 continue;
             }
 #line 426 "reference_strand_intersection.lusl"
             StrandCandidate candidate = LudusReferenceStrandIntersectionInit0(distanceRay, parameter, false);
-            if (StoreStrandCandidate(projected, span, ray, sample, candidate, inoutHit) == false)
+            if (StoreStrandCandidate(projected, span, ray, sample, candidate, hit) == false)
             {
 #line 428 "reference_strand_intersection.lusl"
                 return false;
             }
 #line 429 "reference_strand_intersection.lusl"
-            inoutHasHit = true;
+            hasHit = true;
         }
     }
     return true;
@@ -563,21 +563,21 @@ bool HasStrandAxialContinuum(ProjectedStrandSpan projected, ReferenceStrandSpan 
     return ((projected.AnchorDistanceWorld + upper) >= ray.MinimumDistanceWorld) && ((projected.AnchorDistanceWorld + lower) <= ray.MaximumDistanceWorld);
 }
 #line 454 "reference_strand_intersection.lusl"
-ReferenceStrandIntersection IntersectReferenceStrand(ReferenceStrandSpan span, ReferenceStrandRay ray, out ReferenceStrandHit outHit)
+ReferenceStrandIntersection IntersectReferenceStrand(ReferenceStrandSpan span, ReferenceStrandRay ray, out ReferenceStrandHit hit)
 {
 #line 457 "reference_strand_intersection.lusl"
     ProjectedStrandSpan projected = ProjectReferenceStrand(span, ray);
-    outHit = LudusReferenceStrandIntersectionZero4();
+    hit = LudusReferenceStrandIntersectionZero4();
     if (HasStrandAxialContinuum(projected, span, ray) == true)
     {
 #line 460 "reference_strand_intersection.lusl"
         return ReferenceStrandIntersection::Unresolved;
     }
 #line 461 "reference_strand_intersection.lusl"
-    ReferenceStrandHit hit = LudusReferenceStrandIntersectionZero4();
-    hit.DistanceWorld = ray.MaximumDistanceWorld;
+    ReferenceStrandHit nearestHit = LudusReferenceStrandIntersectionZero4();
+    nearestHit.DistanceWorld = ray.MaximumDistanceWorld;
     bool hasHit = false;
-    if (IntersectStrandCaps(projected, span, ray, hit, hasHit) == false)
+    if (IntersectStrandCaps(projected, span, ray, nearestHit, hasHit) == false)
     {
 #line 465 "reference_strand_intersection.lusl"
         return ReferenceStrandIntersection::Unresolved;
@@ -603,7 +603,7 @@ ReferenceStrandIntersection IntersectReferenceStrand(ReferenceStrandSpan span, R
         StrandCurveSample middle = EvaluateStrandCurve(projected, midpoint);
         float2 radii = EncloseStrandValue(ComputeStrandRadius(span, midpoint), abs(projected.RadiusRateWorld) * halfWidth);
 #line 482 "reference_strand_intersection.lusl"
-        float2 distances = EncloseStrandInterval(ray.MinimumDistanceWorld - projected.AnchorDistanceWorld, hit.DistanceWorld - projected.AnchorDistanceWorld);
+        float2 distances = EncloseStrandInterval(ray.MinimumDistanceWorld - projected.AnchorDistanceWorld, nearestHit.DistanceWorld - projected.AnchorDistanceWorld);
 #line 484 "reference_strand_intersection.lusl"
         interval.Halves = GetPossibleStrandHalves(projected, middle, radii, distances, halfWidth, interval.Halves);
         if (interval.Halves == 0u)
@@ -614,7 +614,7 @@ ReferenceStrandIntersection IntersectReferenceStrand(ReferenceStrandSpan span, R
 #line 487 "reference_strand_intersection.lusl"
         if (interval.Depth == 19u)
         {
-            if (IntersectStrandLeaf(projected, span, ray, interval, hit, hasHit) == false)
+            if (IntersectStrandLeaf(projected, span, ray, interval, nearestHit, hasHit) == false)
             {
 #line 490 "reference_strand_intersection.lusl"
                 return ReferenceStrandIntersection::Unresolved;
@@ -633,7 +633,7 @@ ReferenceStrandIntersection IntersectReferenceStrand(ReferenceStrandSpan span, R
         return ReferenceStrandIntersection::Miss;
     }
 #line 500 "reference_strand_intersection.lusl"
-    outHit = hit;
+    hit = nearestHit;
     return ReferenceStrandIntersection::Hit;
 }
 // clang-format on

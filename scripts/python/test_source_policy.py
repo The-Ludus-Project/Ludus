@@ -900,6 +900,23 @@ class LuslMigrationGateTests(unittest.TestCase):
                 self.assertEqual(len(failures), 1, failures)
                 self.assertIn(name, failures[0])
 
+    def test_published_module_takes_parameter_names_from_its_lusl_owner(self):
+        body = "void Split(uint value, out uint low) { low = value; }\n"
+        with tempfile.TemporaryDirectory() as directory:
+            root, git = self.make_repository(directory, self.ORACLE)
+            base = git("rev-parse", "HEAD")
+            name = "modules/foundation/math/shaders/math.slang"
+            module = root / name
+            module.parent.mkdir(parents=True)
+            module.with_suffix(".lusl").write_text("uint32 Value() { return 1; }\n")
+            module.write_text(f"// Generated from math.lusl by the Ludus LUSL compiler; do not edit.\n{body}")
+            authored = "examples/hand_written.slang"
+            (root / authored).parent.mkdir(parents=True, exist_ok=True)
+            (root / authored).write_text(body)
+            (root / "config/lusl_migration.json").write_text(json.dumps(
+                {"migrated": [{"path": "modules"}], "retained": self.ORACLE, "generated": [name]}))
+            self.assertEqual(check(root, base), [f"{authored}:1: out parameters use outPascalCase"])
+
     def test_new_slang_files_in_migrated_directories_are_rejected(self):
         for name in ["apps/game/shaders/added.slang", "apps/game/shaders/nested/added.slangh"]:
             with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:

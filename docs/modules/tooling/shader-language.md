@@ -1122,7 +1122,7 @@ groupshared uint32 bins[BIN_COUNT] = 0;
 RWStructuredBuffer<uint32> counters;
 
 uint32 ticket = 0;
-InterlockedAdd(counters[0], 1, out ticket);
+InterlockedAdd(destination = counters[0], value = 1, original => ticket);
 InterlockedMax(bins[groupIndex % BIN_COUNT], value);
 ```
 
@@ -1420,9 +1420,9 @@ The IR is internal. It is the seam for direct backends later.
 | Shifts by a runtime count | The count masked to the operand's width: `value << (count & 31u)` |
 | `[[fallthrough]]` | The next case's statements are copied into the case, each case's statements in their own block, so no target needs switch fallthrough |
 | `image.GetDimensions()` | A generated `_luslDimensionsN(image)` per resource type that calls Slang's `GetDimensions(out ...)` and returns the size |
-| `InterlockedAdd(counters[i], 1, out original)` | `original = counters[i].add(1u)` on `Atomic<T>` storage; Slang's `InterlockedAdd(...)` for `extern slang` storage |
+| `InterlockedAdd(destination = counters[i], value = 1, original => original)` | `original = counters[i].add(1u)` on `Atomic<T>` storage; Slang's `InterlockedAdd(...)` for `extern slang` storage |
 | An `Interlocked` call with a call inside an argument, when the arguments are reordered, the operation is an exchange, or the original's target contains the call | A block that first evaluates the values and the indices of both targets into `_luslArgumentN` locals, in written order. A `for` header has no room for the block, so reordered arguments with calls are `invalid-atomic` there |
-| `InterlockedExchange(counters[i], value, out original)` | A `__target_switch`: SPIR-V, whose compare-exchange is strong, exchanges through a compare-exchange loop, because the pinned Slang (2026.1.2) crashes emitting SPIR-V 1.3 for a buffer-element exchange whose original is used; other targets call `exchange`. `groupshared` exchanges lower directly |
+| `InterlockedExchange(destination = counters[i], value = value, original => original)` | A `__target_switch`: SPIR-V, whose compare-exchange is strong, exchanges through a compare-exchange loop, because the pinned Slang (2026.1.2) crashes emitting SPIR-V 1.3 for a buffer-element exchange whose original is used; other targets call `exchange`. `groupshared` exchanges lower directly |
 | `barrier groupshared;`, `barrier all;` | `GroupMemoryBarrierWithGroupSync();`, `AllMemoryBarrierWithGroupSync();` |
 | `groupshared T name = 0;` | Every compute entry point that reaches the variable, through any calls, clears it first: each thread zeroes a strided slice of its elements, then `GroupMemoryBarrierWithGroupSync()`. The entry point reuses its `GroupIndex` parameter, or gains a hidden `SV_GroupIndex` one. `= void` variables are not cleared |
 | Fields inside methods | `this.Field`, `this.Method(...)` |

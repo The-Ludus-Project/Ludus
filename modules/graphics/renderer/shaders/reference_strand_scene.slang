@@ -51,7 +51,7 @@ ReferenceStrandSpan LoadReferenceStrand(uint word)
     return span;
 }
 #line 90 "reference_strand_scene.lusl"
-bool IntersectReferenceStrandBounds(ReferenceStrandSpan span, BvhRay ray, float closest, out float outEntryDistanceWorld)
+bool IntersectReferenceStrandBounds(ReferenceStrandSpan span, BvhRay ray, float closest, out float entryDistanceWorld)
 {
 #line 95 "reference_strand_scene.lusl"
     float3 lowerWorld = span.ControlWorld[0u];
@@ -69,14 +69,14 @@ bool IntersectReferenceStrandBounds(ReferenceStrandSpan span, BvhRay ray, float 
         lowerWorld[axis] = ComputeStrandFloatDown(lowerWorld[axis]);
         upperWorld[axis] = -ComputeStrandFloatDown(-upperWorld[axis]);
     }
-    return TryIntersectBvhBox(ray, lowerWorld, upperWorld, closest, outEntryDistanceWorld);
+    return TryIntersectBvhBox(ray, lowerWorld, upperWorld, closest, entryDistanceWorld);
 }
 #line 113 "reference_strand_scene.lusl"
-ReferenceStrandIntersection TraceReferenceStrandScene(uint firstWord, ReferenceStrandRay ray, out ReferenceStrandHit outHit, uint excludedPrimitive)
+ReferenceStrandIntersection TraceReferenceStrandScene(uint firstWord, ReferenceStrandRay ray, out ReferenceStrandHit hit, uint excludedPrimitive)
 {
 #line 118 "reference_strand_scene.lusl"
     uint4 header = ReadReferenceStrandWord(firstWord);
-    outHit = LudusReferenceStrandSceneZero0();
+    hit = LudusReferenceStrandSceneZero0();
     if (header.y == 0u)
     {
 #line 121 "reference_strand_scene.lusl"
@@ -151,8 +151,8 @@ ReferenceStrandIntersection TraceReferenceStrandScene(uint firstWord, ReferenceS
                 continue;
             }
 #line 166 "reference_strand_scene.lusl"
-            ReferenceStrandHit hit;
-            ReferenceStrandIntersection result = IntersectReferenceStrand(span, closest, hit);
+            ReferenceStrandHit candidateHit;
+            ReferenceStrandIntersection result = IntersectReferenceStrand(span, closest, candidateHit);
             if (result == ReferenceStrandIntersection::Unresolved)
             {
                 hasUnresolved = true;
@@ -161,12 +161,12 @@ ReferenceStrandIntersection TraceReferenceStrandScene(uint firstWord, ReferenceS
             else
             {
 #line 173 "reference_strand_scene.lusl"
-                if ((result == ReferenceStrandIntersection::Hit) && ((hit.DistanceWorld < closest.MaximumDistanceWorld) || (index < chosen)))
+                if ((result == ReferenceStrandIntersection::Hit) && ((candidateHit.DistanceWorld < closest.MaximumDistanceWorld) || (index < chosen)))
                 {
 #line 176 "reference_strand_scene.lusl"
-                    accepted = hit;
+                    accepted = candidateHit;
                     accepted.Primitive = index;
-                    closest.MaximumDistanceWorld = hit.DistanceWorld;
+                    closest.MaximumDistanceWorld = candidateHit.DistanceWorld;
                     chosen = index;
                 }
             }
@@ -185,13 +185,13 @@ ReferenceStrandIntersection TraceReferenceStrandScene(uint firstWord, ReferenceS
         return ReferenceStrandIntersection::Miss;
     }
 #line 187 "reference_strand_scene.lusl"
-    outHit = accepted;
+    hit = accepted;
     return ReferenceStrandIntersection::Hit;
 }
 #line 191 "reference_strand_scene.lusl"
-ReferenceStrandIntersection TraceReferenceStrandScene(uint firstWord, ReferenceStrandRay ray, out ReferenceStrandHit outHit)
+ReferenceStrandIntersection TraceReferenceStrandScene(uint firstWord, ReferenceStrandRay ray, out ReferenceStrandHit hit)
 {
 #line 195 "reference_strand_scene.lusl"
-    return TraceReferenceStrandScene(firstWord, ray, outHit, 4294967295u);
+    return TraceReferenceStrandScene(firstWord, ray, hit, 4294967295u);
 }
 // clang-format on

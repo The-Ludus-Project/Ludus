@@ -618,8 +618,11 @@ Inside the function, the Editor uses
 to distinguish inputs, outputs and state updates.
 
 This change is specific to LUSL. Keep the existing `out` and `inout` prefix
-conventions in C, C++ and Slang. Declarations in `extern slang` continue
-to mirror the external interface, including its parameter names.
+conventions in C, C++ and hand-written Slang. A Slang module published from a
+LUSL owner takes the owner's names; Slang calls are positional, so its callers
+do not change. Declarations in `extern slang` keep their published labels, so
+`MultiplyWide(a = left, b = right, outLow => low, outHigh => high)` still names
+`outLow` while its LUSL implementation declares `low`.
 
 Consider a sensor footprint calculation. With marked arguments the reader had to
 look up which pixel corner `extent` represents, and the failure path repeated
@@ -1518,6 +1521,8 @@ product responsible for defining the public LUSL API. Wave 5 retires the old
 [foundation_math.luslh imports](../../modules/foundation/math/shaders/foundation_math.luslh).
 [Import checks](../../tools/lusl-declarations/check_public_imports.py) still
 compare the selected signatures and layout values with compiler reflection.
+They accept a label that differs from the implementation only by its `out` or
+`inout` prefix.
 The [SDK install rule](../../modules/foundation/math/CMakeLists.txt) must keep
 shipping `math.slang`. A Slang game can compile without the Ludus checkout
 and without running the library generator.

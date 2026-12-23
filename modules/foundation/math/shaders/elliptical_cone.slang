@@ -66,12 +66,12 @@ float ComputeConeMaximumComponent(float3 value)
 {
     return max(abs(value.x), max(abs(value.y), abs(value.z)));
 }
-bool ClipConeLowerBound(float coefficient, float value, inout float inoutNear, inout float inoutFar)
+bool ClipConeLowerBound(float coefficient, float value, inout float near, inout float far)
 {
     if (coefficient > 0.0f)
     {
 #line 70 "elliptical_cone.lusl"
-        inoutNear = max(inoutNear, value / coefficient);
+        near = max(near, value / coefficient);
     }
     else
     {
@@ -79,7 +79,7 @@ bool ClipConeLowerBound(float coefficient, float value, inout float inoutNear, i
         if (coefficient < 0.0f)
         {
 #line 72 "elliptical_cone.lusl"
-            inoutFar = min(inoutFar, value / coefficient);
+            far = min(far, value / coefficient);
         }
         else
         {
@@ -92,11 +92,11 @@ bool ClipConeLowerBound(float coefficient, float value, inout float inoutNear, i
         }
     }
 #line 75 "elliptical_cone.lusl"
-    return inoutNear <= inoutFar;
+    return near <= far;
 }
-bool TryComputeConeBarycentric(float3 first, float3 second, float3 third, float3 point, out float3 outBarycentric)
+bool TryComputeConeBarycentric(float3 first, float3 second, float3 third, float3 point, out float3 barycentric)
 {
-    outBarycentric = float3(0.0f);
+    barycentric = float3(0.0f);
     float3 normal = ComputeStableCross(second - first, third - first);
     float denominator = dot(normal, normal);
     if ((denominator <= 0.0f) || (IsFiniteBits(denominator) == false))
@@ -112,29 +112,29 @@ bool TryComputeConeBarycentric(float3 first, float3 second, float3 third, float3
         return false;
     }
 #line 89 "elliptical_cone.lusl"
-    outBarycentric = float3((1.0f - secondWeight) - thirdWeight, secondWeight, thirdWeight);
+    barycentric = float3((1.0f - secondWeight) - thirdWeight, secondWeight, thirdWeight);
     return true;
 }
-void AddConeCandidate(float distance, float3 barycentric, inout ConeTriangleIntersection inoutIntersection)
+void AddConeCandidate(float distance, float3 barycentric, inout ConeTriangleIntersection intersection)
 {
-    if ((inoutIntersection.IsHit == false) || (distance < inoutIntersection.NearWorld))
+    if ((intersection.IsHit == false) || (distance < intersection.NearWorld))
     {
-        inoutIntersection.NearWorld = distance;
-        inoutIntersection.NearBarycentric = barycentric;
+        intersection.NearWorld = distance;
+        intersection.NearBarycentric = barycentric;
     }
-    if ((inoutIntersection.IsHit == false) || (distance > inoutIntersection.FarWorld))
+    if ((intersection.IsHit == false) || (distance > intersection.FarWorld))
     {
-        inoutIntersection.FarWorld = distance;
-        inoutIntersection.FarBarycentric = barycentric;
+        intersection.FarWorld = distance;
+        intersection.FarBarycentric = barycentric;
     }
-    inoutIntersection.IsHit = true;
+    intersection.IsHit = true;
 }
-void AddConeEdgeParameter(float parameter, float3 first, float3 delta, float3 firstBarycentric, float3 deltaBarycentric, inout ConeTriangleIntersection inoutIntersection)
+void AddConeEdgeParameter(float parameter, float3 first, float3 delta, float3 firstBarycentric, float3 deltaBarycentric, inout ConeTriangleIntersection intersection)
 {
 #line 113 "elliptical_cone.lusl"
-    AddConeCandidate(first.z + (parameter * delta.z), firstBarycentric + (deltaBarycentric * parameter), inoutIntersection);
+    AddConeCandidate(first.z + (parameter * delta.z), firstBarycentric + (deltaBarycentric * parameter), intersection);
 }
-bool IntersectConeEdge(EllipticalCone cone, float3 first, float3 second, float3 firstBarycentric, float3 secondBarycentric, inout ConeTriangleIntersection inoutIntersection)
+bool IntersectConeEdge(EllipticalCone cone, float3 first, float3 second, float3 firstBarycentric, float3 secondBarycentric, inout ConeTriangleIntersection intersection)
 {
 #line 122 "elliptical_cone.lusl"
     float3 delta = second - first;
@@ -162,13 +162,13 @@ bool IntersectConeEdge(EllipticalCone cone, float3 first, float3 second, float3 
     if (nearValue <= 0.0f)
     {
 #line 139 "elliptical_cone.lusl"
-        AddConeEdgeParameter(nearParameter, first, delta, firstBarycentric, deltaBarycentric, inoutIntersection);
+        AddConeEdgeParameter(nearParameter, first, delta, firstBarycentric, deltaBarycentric, intersection);
     }
 #line 140 "elliptical_cone.lusl"
     if (farValue <= 0.0f)
     {
 #line 141 "elliptical_cone.lusl"
-        AddConeEdgeParameter(farParameter, first, delta, firstBarycentric, deltaBarycentric, inoutIntersection);
+        AddConeEdgeParameter(farParameter, first, delta, firstBarycentric, deltaBarycentric, intersection);
     }
 #line 142 "elliptical_cone.lusl"
     if (a == 0.0f)
@@ -179,7 +179,7 @@ bool IntersectConeEdge(EllipticalCone cone, float3 first, float3 second, float3 
             if ((root >= nearParameter) && (root <= farParameter))
             {
 #line 148 "elliptical_cone.lusl"
-                AddConeEdgeParameter(root, first, delta, firstBarycentric, deltaBarycentric, inoutIntersection);
+                AddConeEdgeParameter(root, first, delta, firstBarycentric, deltaBarycentric, intersection);
             }
         }
 #line 150 "elliptical_cone.lusl"
@@ -205,19 +205,19 @@ bool IntersectConeEdge(EllipticalCone cone, float3 first, float3 second, float3 
     if ((firstRoot >= nearParameter) && (firstRoot <= farParameter))
     {
 #line 162 "elliptical_cone.lusl"
-        AddConeEdgeParameter(firstRoot, first, delta, firstBarycentric, deltaBarycentric, inoutIntersection);
+        AddConeEdgeParameter(firstRoot, first, delta, firstBarycentric, deltaBarycentric, intersection);
     }
 #line 163 "elliptical_cone.lusl"
     if ((secondRoot >= nearParameter) && (secondRoot <= farParameter))
     {
 #line 164 "elliptical_cone.lusl"
-        AddConeEdgeParameter(secondRoot, first, delta, firstBarycentric, deltaBarycentric, inoutIntersection);
+        AddConeEdgeParameter(secondRoot, first, delta, firstBarycentric, deltaBarycentric, intersection);
     }
 #line 165 "elliptical_cone.lusl"
     return true;
 }
 #line 168 "elliptical_cone.lusl"
-void AddConePlaneCandidate(float distance, float3 normal, float planeDistance, float3 first, float3 second, float3 third, inout ConeTriangleIntersection inoutIntersection)
+void AddConePlaneCandidate(float distance, float3 normal, float planeDistance, float3 first, float3 second, float3 third, inout ConeTriangleIntersection intersection)
 {
 #line 176 "elliptical_cone.lusl"
     float transverseSquared = dot(normal.xy, normal.xy);
@@ -232,10 +232,10 @@ void AddConePlaneCandidate(float distance, float3 normal, float planeDistance, f
     if (TryComputeConeBarycentric(first, second, third, point, barycentric) == true)
     {
 #line 182 "elliptical_cone.lusl"
-        AddConeCandidate(distance, barycentric, inoutIntersection);
+        AddConeCandidate(distance, barycentric, intersection);
     }
 }
-bool TryIntersectEllipticalConeTriangle(EllipticalCone cone, ConeTriangle triangle, inout ConeTriangleIntersection inoutIntersection)
+bool TryIntersectEllipticalConeTriangle(EllipticalCone cone, ConeTriangle triangle, inout ConeTriangleIntersection intersection)
 {
 #line 189 "elliptical_cone.lusl"
     if ((((IsValidEllipticalCone(cone) == false) || (IsFiniteBits(triangle.FirstWorld) == false)) || (IsFiniteBits(triangle.SecondWorld) == false)) || (IsFiniteBits(triangle.ThirdWorld) == false))
@@ -261,7 +261,7 @@ bool TryIntersectEllipticalConeTriangle(EllipticalCone cone, ConeTriangle triang
     normalized.RadiusWorld /= scale;
     normalized.NearWorld /= scale;
     normalized.FarWorld /= scale;
-    ConeTriangleIntersection intersection = LudusEllipticalConeZero0();
+    ConeTriangleIntersection candidateIntersection = LudusEllipticalConeZero0();
     float3 normal = ComputeStableCross(second - first, third - first);
     if (dot(normal, normal) > 0.0f)
     {
@@ -278,9 +278,9 @@ bool TryIntersectEllipticalConeTriangle(EllipticalCone cone, ConeTriangle triang
         if ((ClipConeLowerBound(normal.z + (transverse * cone.Slope), planeDistance - (transverse * normalized.RadiusWorld), nearDistance, farDistance) == true) && (ClipConeLowerBound((-normal.z) + (transverse * cone.Slope), (-planeDistance) - (transverse * normalized.RadiusWorld), nearDistance, farDistance) == true))
         {
 #line 227 "elliptical_cone.lusl"
-            AddConePlaneCandidate(nearDistance, normal, planeDistance, first, second, third, intersection);
-            AddConePlaneCandidate(farDistance, normal, planeDistance, first, second, third, intersection);
-            if (((IntersectConeEdge(normalized, first, second, float3(1.0f, 0.0f, 0.0f), float3(0.0f, 1.0f, 0.0f), intersection) == false) || (IntersectConeEdge(normalized, second, third, float3(0.0f, 1.0f, 0.0f), float3(0.0f, 0.0f, 1.0f), intersection) == false)) || (IntersectConeEdge(normalized, third, first, float3(0.0f, 0.0f, 1.0f), float3(1.0f, 0.0f, 0.0f), intersection) == false))
+            AddConePlaneCandidate(nearDistance, normal, planeDistance, first, second, third, candidateIntersection);
+            AddConePlaneCandidate(farDistance, normal, planeDistance, first, second, third, candidateIntersection);
+            if (((IntersectConeEdge(normalized, first, second, float3(1.0f, 0.0f, 0.0f), float3(0.0f, 1.0f, 0.0f), candidateIntersection) == false) || (IntersectConeEdge(normalized, second, third, float3(0.0f, 1.0f, 0.0f), float3(0.0f, 0.0f, 1.0f), candidateIntersection) == false)) || (IntersectConeEdge(normalized, third, first, float3(0.0f, 0.0f, 1.0f), float3(1.0f, 0.0f, 0.0f), candidateIntersection) == false))
             {
 #line 232 "elliptical_cone.lusl"
                 return false;
@@ -288,24 +288,24 @@ bool TryIntersectEllipticalConeTriangle(EllipticalCone cone, ConeTriangle triang
         }
     }
 #line 235 "elliptical_cone.lusl"
-    intersection.NearWorld = (intersection.IsHit == true) ? clamp((intersection.NearWorld * scale) - (CONE_AXIAL_ROUNDOFF_SCALE * scale), cone.NearWorld, cone.FarWorld) : 0.0f;
+    candidateIntersection.NearWorld = (candidateIntersection.IsHit == true) ? clamp((candidateIntersection.NearWorld * scale) - (CONE_AXIAL_ROUNDOFF_SCALE * scale), cone.NearWorld, cone.FarWorld) : 0.0f;
 #line 239 "elliptical_cone.lusl"
-    intersection.FarWorld = (intersection.IsHit == true) ? clamp((intersection.FarWorld * scale) + (CONE_AXIAL_ROUNDOFF_SCALE * scale), intersection.NearWorld, cone.FarWorld) : 0.0f;
+    candidateIntersection.FarWorld = (candidateIntersection.IsHit == true) ? clamp((candidateIntersection.FarWorld * scale) + (CONE_AXIAL_ROUNDOFF_SCALE * scale), candidateIntersection.NearWorld, cone.FarWorld) : 0.0f;
 #line 244 "elliptical_cone.lusl"
-    inoutIntersection = intersection;
+    intersection = candidateIntersection;
     return true;
 }
 #line 248 "elliptical_cone.lusl"
-bool TryTestEllipticalConeBounds(EllipticalCone cone, float3 minimumWorld, float3 maximumWorld, out bool outCanIntersect)
+bool TryTestEllipticalConeBounds(EllipticalCone cone, float3 minimumWorld, float3 maximumWorld, out bool canIntersect)
 {
 #line 253 "elliptical_cone.lusl"
-    outCanIntersect = false;
+    canIntersect = false;
     if (((IsValidEllipticalCone(cone) == false) || (IsFiniteBits(minimumWorld) == false)) || (IsFiniteBits(maximumWorld) == false))
     {
         return false;
     }
 #line 257 "elliptical_cone.lusl"
-    bool canIntersect = all(minimumWorld <= maximumWorld) == true;
+    bool isCandidate = all(minimumWorld <= maximumWorld) == true;
     float3 centre = ((minimumWorld * 0.5f) + (maximumWorld * 0.5f)) - cone.OriginWorld;
     float3 halfExtent = (maximumWorld * 0.5f) - (minimumWorld * 0.5f);
     float3 axisYWorld = cross(cone.DirectionWorld, cone.AxisXWorld) / cone.MinorToMajor;
@@ -315,10 +315,10 @@ bool TryTestEllipticalConeBounds(EllipticalCone cone, float3 minimumWorld, float
     if (((centreDistance + halfDistance) < cone.NearWorld) || ((centreDistance - halfDistance) > cone.FarWorld))
     {
 #line 265 "elliptical_cone.lusl"
-        canIntersect = false;
+        isCandidate = false;
     }
 #line 266 "elliptical_cone.lusl"
-    for (uint side = 0u; (canIntersect == true) && (side < CONE_SIDE_COUNT); side++)
+    for (uint side = 0u; (isCandidate == true) && (side < CONE_SIDE_COUNT); side++)
     {
         float x = (side < 4u) ? (((side % 2u) == 0u) ? 1.0f : (-1.0f)) : (((side % 2u) == 0u) ? CONE_DIAGONAL_COMPONENT : (-CONE_DIAGONAL_COMPONENT));
 #line 270 "elliptical_cone.lusl"
@@ -329,11 +329,11 @@ bool TryTestEllipticalConeBounds(EllipticalCone cone, float3 minimumWorld, float
         if ((dot(centre, sideNormal) - dot(halfExtent, abs(sideNormal))) > cone.RadiusWorld)
         {
 #line 278 "elliptical_cone.lusl"
-            canIntersect = false;
+            isCandidate = false;
         }
     }
 #line 280 "elliptical_cone.lusl"
-    outCanIntersect = canIntersect;
+    canIntersect = isCandidate;
     return true;
 }
 // clang-format on

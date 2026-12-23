@@ -148,38 +148,38 @@ ProjectedPolygonInput MakeReferenceTrianglePolygon(ReferenceReceiverFrame frame,
     return polygon;
 }
 #line 178 "reference_light_sampling.lusl"
-bool TryPrepareReferenceTriangleLight(ReferenceReceiverFrame frame, float3 position0World, float3 position1World, float3 position2World, out ReferenceTriangleLight outLight)
+bool TryPrepareReferenceTriangleLight(ReferenceReceiverFrame frame, float3 position0World, float3 position1World, float3 position2World, out ReferenceTriangleLight light)
 {
 #line 184 "reference_light_sampling.lusl"
-    outLight = MakeEmptyReferenceTriangleLight(frame);
+    light = MakeEmptyReferenceTriangleLight(frame);
     ProjectedPolygonInput polygon = MakeReferenceTrianglePolygon(frame, position0World, position1World, position2World);
-    if (TryPrepareProjectedSolidAnglePolygon(polygon, outLight.Diffuse) == false)
+    if (TryPrepareProjectedSolidAnglePolygon(polygon, light.Diffuse) == false)
     {
 #line 187 "reference_light_sampling.lusl"
         return false;
     }
 #line 188 "reference_light_sampling.lusl"
-    outLight.DiffuseIntegral = outLight.Diffuse.ProjectedSolidAngle / PI;
+    light.DiffuseIntegral = light.Diffuse.ProjectedSolidAngle / PI;
     if (frame.HasSpecular == false)
     {
 #line 190 "reference_light_sampling.lusl"
         return true;
     }
 #line 191 "reference_light_sampling.lusl"
-    if (TryPrepareLinearlyTransformedCosinePolygon(polygon, frame.Specular, outLight.Specular) == false)
+    if (TryPrepareLinearlyTransformedCosinePolygon(polygon, frame.Specular, light.Specular) == false)
     {
 #line 192 "reference_light_sampling.lusl"
         return false;
     }
 #line 193 "reference_light_sampling.lusl"
-    outLight.SpecularIntegral = GetLinearlyTransformedCosinePolygonIntegral(outLight.Specular);
+    light.SpecularIntegral = GetLinearlyTransformedCosinePolygonIntegral(light.Specular);
     return true;
 }
 #line 199 "reference_light_sampling.lusl"
-bool TryApproximateReferenceTriangleIntegrals(ReferenceReceiverFrame frame, float3 position0World, float3 position1World, float3 position2World, out float2 outIntegrals)
+bool TryApproximateReferenceTriangleIntegrals(ReferenceReceiverFrame frame, float3 position0World, float3 position1World, float3 position2World, out float2 integrals)
 {
 #line 205 "reference_light_sampling.lusl"
-    outIntegrals = float2(0.0f);
+    integrals = float2(0.0f);
     ProjectedPolygonInput polygon = MakeReferenceTrianglePolygon(frame, position0World, position1World, position2World);
     ApproximatePolygonIntegral diffuse;
     if (TryApproximateClampedCosinePolygonIntegral(polygon, diffuse) == false)
@@ -190,11 +190,11 @@ bool TryApproximateReferenceTriangleIntegrals(ReferenceReceiverFrame frame, floa
 #line 210 "reference_light_sampling.lusl"
     bool hasVertexAboveHorizon = ((polygon.PositionsTangent[0u].z > 0.0f) || (polygon.PositionsTangent[1u].z > 0.0f)) || (polygon.PositionsTangent[2u].z > 0.0f);
 #line 212 "reference_light_sampling.lusl"
-    float2 integrals = float2(0.0f);
+    float2 lobeIntegrals = float2(0.0f);
     if (hasVertexAboveHorizon == true)
     {
 #line 214 "reference_light_sampling.lusl"
-        integrals.x = max(diffuse.Integral, REFERENCE_APPROXIMATE_TARGET_DEFENSIVE_FRACTION * diffuse.UnitTripleProduct);
+        lobeIntegrals.x = max(diffuse.Integral, REFERENCE_APPROXIMATE_TARGET_DEFENSIVE_FRACTION * diffuse.UnitTripleProduct);
     }
     if (frame.HasSpecular == true)
     {
@@ -205,9 +205,9 @@ bool TryApproximateReferenceTriangleIntegrals(ReferenceReceiverFrame frame, floa
             return false;
         }
 #line 221 "reference_light_sampling.lusl"
-        integrals.y = specular.Integral;
+        lobeIntegrals.y = specular.Integral;
     }
-    outIntegrals = integrals;
+    integrals = lobeIntegrals;
     return true;
 }
 #line 228 "reference_light_sampling.lusl"
@@ -251,11 +251,11 @@ float EvaluateReferenceSurrogateProbability(float emissiveCategoryProbability, f
     return emissiveCategoryProbability * resampledProbability;
 }
 #line 271 "reference_light_sampling.lusl"
-bool TryIntersectReferenceTrianglePlane(float3 originWorld, float3 directionWorld, float3 position0World, float3 position1World, float3 position2World, out float outDistanceWorld, out float2 outBarycentric)
+bool TryIntersectReferenceTrianglePlane(float3 originWorld, float3 directionWorld, float3 position0World, float3 position1World, float3 position2World, out float distanceWorld, out float2 barycentric)
 {
 #line 279 "reference_light_sampling.lusl"
-    outDistanceWorld = 0.0f;
-    outBarycentric = float2(0.0f);
+    distanceWorld = 0.0f;
+    barycentric = float2(0.0f);
     float3 edge1World = position1World - position0World;
     float3 edge2World = position2World - position0World;
     float3 normalWorld = cross(edge1World, edge2World);
@@ -267,23 +267,23 @@ bool TryIntersectReferenceTrianglePlane(float3 originWorld, float3 directionWorl
         return false;
     }
 #line 288 "reference_light_sampling.lusl"
-    float distanceWorld = dot(normalWorld, position0World - originWorld) / denominator;
-    if ((IsFiniteBits(distanceWorld) == false) || ((distanceWorld > 0.0f) == false))
+    float planeDistanceWorld = dot(normalWorld, position0World - originWorld) / denominator;
+    if ((IsFiniteBits(planeDistanceWorld) == false) || ((planeDistanceWorld > 0.0f) == false))
     {
 #line 290 "reference_light_sampling.lusl"
         return false;
     }
 #line 291 "reference_light_sampling.lusl"
-    float3 offsetWorld = (originWorld + (directionWorld * distanceWorld)) - position0World;
-    float2 barycentric = float2(dot(normalWorld, cross(offsetWorld, edge2World)) / normalLengthSquared, dot(normalWorld, cross(edge1World, offsetWorld)) / normalLengthSquared);
+    float3 offsetWorld = (originWorld + (directionWorld * planeDistanceWorld)) - position0World;
+    float2 hitBarycentric = float2(dot(normalWorld, cross(offsetWorld, edge2World)) / normalLengthSquared, dot(normalWorld, cross(edge1World, offsetWorld)) / normalLengthSquared);
 #line 294 "reference_light_sampling.lusl"
-    if (((((IsFiniteBits(barycentric.x) == false) || (IsFiniteBits(barycentric.y) == false)) || (barycentric.x < 0.0f)) || (barycentric.y < 0.0f)) || ((barycentric.x + barycentric.y) > 1.0f))
+    if (((((IsFiniteBits(hitBarycentric.x) == false) || (IsFiniteBits(hitBarycentric.y) == false)) || (hitBarycentric.x < 0.0f)) || (hitBarycentric.y < 0.0f)) || ((hitBarycentric.x + hitBarycentric.y) > 1.0f))
     {
         return false;
     }
 #line 297 "reference_light_sampling.lusl"
-    outDistanceWorld = distanceWorld;
-    outBarycentric = barycentric;
+    distanceWorld = planeDistanceWorld;
+    barycentric = hitBarycentric;
     return true;
 }
 // clang-format on

@@ -247,7 +247,7 @@ WaveEdgeSide ClassifyFraunhoferSegment(SceneContext scene, WaveEdgeConnection co
     return (isLeftOwned == true) ? WaveEdgeSide::ObstacleLeft : WaveEdgeSide::ObstacleRight;
 }
 #line 319 "wave_fraunhofer_diffraction.lusl"
-WaveQuery AddFraunhoferRegionFields(SceneContext scene, WaveEdgeConnection connection, WaveInteractionRegion region, inout float2 inoutField)
+WaveQuery AddFraunhoferRegionFields(SceneContext scene, WaveEdgeConnection connection, WaveInteractionRegion region, inout float2 field)
 {
 #line 324 "wave_fraunhofer_diffraction.lusl"
     float3 axisYWorld = cross(connection.DirectionWorld, connection.AxisXWorld);
@@ -543,7 +543,7 @@ WaveQuery AddFraunhoferRegionFields(SceneContext scene, WaveEdgeConnection conne
             if (isDiffractedClear == true)
             {
 #line 577 "wave_fraunhofer_diffraction.lusl"
-                inoutField += edgeField;
+                field += edgeField;
             }
         }
     }

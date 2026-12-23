@@ -280,15 +280,15 @@ WavePolarization MakeWaveEllipticalSensorPolarization(float3 propagationWorld, f
     return result;
 }
 #line 305 "wave_polarization.lusl"
-void ScatterWavePolarization(inout WavePolarization inoutState, float3 incidentWorld, float3 normalWorld, float4 mueller, float polarizingWeight)
+void ScatterWavePolarization(inout WavePolarization state, float3 incidentWorld, float3 normalWorld, float4 mueller, float polarizingWeight)
 {
 #line 311 "wave_polarization.lusl"
-    float3 axisYWorld = cross(inoutState.PropagationWorld, inoutState.AxisWorld);
+    float3 axisYWorld = cross(state.PropagationWorld, state.AxisWorld);
     float3 perpendicularWorld = cross(incidentWorld, normalWorld);
     if (dot(perpendicularWorld, perpendicularWorld) <= WAVE_POLARIZATION_PARALLEL_SINE_SQUARED)
     {
 #line 314 "wave_polarization.lusl"
-        perpendicularWorld = cross(incidentWorld, inoutState.PropagationWorld);
+        perpendicularWorld = cross(incidentWorld, state.PropagationWorld);
     }
 #line 315 "wave_polarization.lusl"
     if (dot(perpendicularWorld, perpendicularWorld) <= WAVE_POLARIZATION_PARALLEL_SINE_SQUARED)
@@ -298,15 +298,15 @@ void ScatterWavePolarization(inout WavePolarization inoutState, float3 incidentW
     }
 #line 317 "wave_polarization.lusl"
     perpendicularWorld = normalize(perpendicularWorld);
-    float3 parallelOutWorld = cross(perpendicularWorld, inoutState.PropagationWorld);
-    float4 covector = RotateWaveStokesToAxis(inoutState.Covector, float2(dot(parallelOutWorld, inoutState.AxisWorld), dot(parallelOutWorld, axisYWorld)));
+    float3 parallelOutWorld = cross(perpendicularWorld, state.PropagationWorld);
+    float4 covector = RotateWaveStokesToAxis(state.Covector, float2(dot(parallelOutWorld, state.AxisWorld), dot(parallelOutWorld, axisYWorld)));
 #line 322 "wave_polarization.lusl"
     float weight = clamp(polarizingWeight, 0.0f, 1.0f);
     float4 polarized = float4(covector.x + (mueller.y * covector.y), (mueller.y * covector.x) + covector.y, (mueller.z * covector.z) - (mueller.w * covector.w), (mueller.w * covector.z) + (mueller.z * covector.w));
 #line 327 "wave_polarization.lusl"
-    inoutState.Covector = (polarized * weight) + float4(covector.x * (1.0f - weight), 0.0f, 0.0f, 0.0f);
-    inoutState.AxisWorld = normalize(cross(perpendicularWorld, incidentWorld));
-    inoutState.PropagationWorld = incidentWorld;
+    state.Covector = (polarized * weight) + float4(covector.x * (1.0f - weight), 0.0f, 0.0f, 0.0f);
+    state.AxisWorld = normalize(cross(perpendicularWorld, incidentWorld));
+    state.PropagationWorld = incidentWorld;
 }
 #line 332 "wave_polarization.lusl"
 float2 ConjugateWavePolarizationField(float2 value)
@@ -322,7 +322,7 @@ struct WaveJonesMatrix
     float2 Rotation;
 };
 #line 349 "wave_polarization.lusl"
-float ScatterWaveJonesPolarization(inout WavePolarization inoutState, WaveJonesMatrix jones, float3 axisXWorld)
+float ScatterWaveJonesPolarization(inout WavePolarization state, WaveJonesMatrix jones, float3 axisXWorld)
 {
     float power = ((dot(jones.Isotropic, jones.Isotropic) + dot(jones.Linear, jones.Linear)) + dot(jones.Diagonal, jones.Diagonal)) + dot(jones.Rotation, jones.Rotation);
 #line 353 "wave_polarization.lusl"
@@ -332,9 +332,9 @@ float ScatterWaveJonesPolarization(inout WavePolarization inoutState, WaveJonesM
         return 0.0f;
     }
 #line 355 "wave_polarization.lusl"
-    float3 axisWorld = MakeWavePolarizationAxis(inoutState.PropagationWorld, axisXWorld);
-    float3 stateYWorld = cross(inoutState.PropagationWorld, inoutState.AxisWorld);
-    float4 covector = RotateWaveStokesToAxis(inoutState.Covector, float2(dot(axisWorld, inoutState.AxisWorld), dot(axisWorld, stateYWorld)));
+    float3 axisWorld = MakeWavePolarizationAxis(state.PropagationWorld, axisXWorld);
+    float3 stateYWorld = cross(state.PropagationWorld, state.AxisWorld);
+    float4 covector = RotateWaveStokesToAxis(state.Covector, float2(dot(axisWorld, state.AxisWorld), dot(axisWorld, stateYWorld)));
 #line 360 "wave_polarization.lusl"
     float2 first = ConjugateWavePolarizationField(jones.Isotropic + jones.Linear);
     float2 upper = ConjugateWavePolarizationField(jones.Diagonal + jones.Rotation);
@@ -355,9 +355,9 @@ float ScatterWaveJonesPolarization(inout WavePolarization inoutState, WaveJonesM
 #line 378 "wave_polarization.lusl"
     float resultBottomRight = (MultiplyWaveField(ConjugateWavePolarizationField(upper), productTopRight) + MultiplyWaveField(ConjugateWavePolarizationField(last), productBottomRight)).x;
 #line 381 "wave_polarization.lusl"
-    inoutState.Covector = float4(0.5f * (resultTopLeft + resultBottomRight), 0.5f * (resultTopLeft - resultBottomRight), resultTopRight.x, resultTopRight.y) / power;
+    state.Covector = float4(0.5f * (resultTopLeft + resultBottomRight), 0.5f * (resultTopLeft - resultBottomRight), resultTopRight.x, resultTopRight.y) / power;
 #line 386 "wave_polarization.lusl"
-    inoutState.AxisWorld = axisWorld;
+    state.AxisWorld = axisWorld;
     return power;
 }
 #line 392 "wave_polarization.lusl"
@@ -394,11 +394,11 @@ float4 MakeWavePhaseMueller(WavePhaseModel model, float cosine)
     return NormalizeWaveMueller(1.0f + cosineSquared, cosineSquared - 1.0f, 2.0f * cosine, 0.0f);
 }
 #line 430 "wave_polarization.lusl"
-void ScatterWavePhasePolarization(inout WavePolarization inoutState, float3 incidentWorld, WavePhaseModel model)
+void ScatterWavePhasePolarization(inout WavePolarization state, float3 incidentWorld, WavePhaseModel model)
 {
-    float cosine = clamp(dot(incidentWorld, inoutState.PropagationWorld), -1.0f, 1.0f);
+    float cosine = clamp(dot(incidentWorld, state.PropagationWorld), -1.0f, 1.0f);
     float polarizingWeight = (model == WavePhaseModel::Rayleigh) ? 1.0f : 0.0f;
-    ScatterWavePolarization(inoutState, incidentWorld, inoutState.PropagationWorld, MakeWavePhaseMueller(model, cosine), polarizingWeight);
+    ScatterWavePolarization(state, incidentWorld, state.PropagationWorld, MakeWavePhaseMueller(model, cosine), polarizingWeight);
 }
 #line 441 "wave_polarization.lusl"
 float MeasureWaveUnpolarized(WavePolarization state)
@@ -442,21 +442,21 @@ float ComputeWavePlateRetardance(float3 propagationWorld, float3 normalWorld, fl
     return wavenumberThickness * (extraordinary - ordinary);
 }
 #line 495 "wave_polarization.lusl"
-void ApplyWaveBirefringentPlate(inout WavePolarization inoutState, float3 normalWorld, float3 opticAxisWorld, float2 indices, float wavenumberThickness)
+void ApplyWaveBirefringentPlate(inout WavePolarization state, float3 normalWorld, float3 opticAxisWorld, float2 indices, float wavenumberThickness)
 {
 #line 501 "wave_polarization.lusl"
-    float retardance = ComputeWavePlateRetardance(inoutState.PropagationWorld, normalWorld, opticAxisWorld, indices, wavenumberThickness);
+    float retardance = ComputeWavePlateRetardance(state.PropagationWorld, normalWorld, opticAxisWorld, indices, wavenumberThickness);
 #line 506 "wave_polarization.lusl"
-    float3 ordinaryWorld = MakeWavePolarizationAxis(inoutState.PropagationWorld, cross(inoutState.PropagationWorld, opticAxisWorld));
+    float3 ordinaryWorld = MakeWavePolarizationAxis(state.PropagationWorld, cross(state.PropagationWorld, opticAxisWorld));
 #line 508 "wave_polarization.lusl"
-    float3 axisYWorld = cross(inoutState.PropagationWorld, inoutState.AxisWorld);
-    float4 covector = RotateWaveStokesToAxis(inoutState.Covector, float2(dot(ordinaryWorld, inoutState.AxisWorld), dot(ordinaryWorld, axisYWorld)));
+    float3 axisYWorld = cross(state.PropagationWorld, state.AxisWorld);
+    float4 covector = RotateWaveStokesToAxis(state.Covector, float2(dot(ordinaryWorld, state.AxisWorld), dot(ordinaryWorld, axisYWorld)));
 #line 512 "wave_polarization.lusl"
     float cosine = cos(retardance);
     float sine = sin(retardance);
-    inoutState.Covector = float4(covector.x, covector.y, (cosine * covector.z) - (sine * covector.w), (sine * covector.z) + (cosine * covector.w));
+    state.Covector = float4(covector.x, covector.y, (cosine * covector.z) - (sine * covector.w), (sine * covector.z) + (cosine * covector.w));
 #line 518 "wave_polarization.lusl"
-    inoutState.AxisWorld = ordinaryWorld;
+    state.AxisWorld = ordinaryWorld;
 }
 #line 526 "wave_polarization.lusl"
 float MeasureWaveEllipticalPolarizer(WavePolarization state, float3 axisWorld, float ellipticity)

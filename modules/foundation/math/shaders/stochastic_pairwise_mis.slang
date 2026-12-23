@@ -25,7 +25,7 @@ bool ArePairwiseInputsValid(float neighborConfidence, float confidenceSum, float
     return (((((((((IsPairwiseFinite(neighborConfidence) == true) && (IsPairwiseFinite(confidenceSum) == true)) && (IsPairwiseFinite(canonicalConfidence) == true)) && (IsPairwiseFinite(sourceTarget) == true)) && (IsPairwiseFinite(destinationTarget) == true)) && (neighborConfidence >= 0.0f)) && (neighborConfidence <= confidenceSum)) && (canonicalConfidence > 0.0f)) && (sourceTarget >= 0.0f)) && (destinationTarget >= 0.0f);
 }
 #line 39 "stochastic_pairwise_mis.lusl"
-bool TryComputePairwiseConfidenceScale(uint drawCount, uint neighborCount, inout float inoutScale)
+bool TryComputePairwiseConfidenceScale(uint drawCount, uint neighborCount, inout float scale)
 {
     if (drawCount == 0u)
     {
@@ -34,11 +34,11 @@ bool TryComputePairwiseConfidenceScale(uint drawCount, uint neighborCount, inout
     }
 #line 43 "stochastic_pairwise_mis.lusl"
     float value = (neighborCount == 0u) ? 0.0f : min(float(drawCount) / float(neighborCount), 1.0f);
-    inoutScale = value;
+    scale = value;
     return true;
 }
 #line 53 "stochastic_pairwise_mis.lusl"
-bool TryComputePairwiseCanonicalBase(float confidenceSum, float canonicalConfidence, inout float inoutWeight)
+bool TryComputePairwiseCanonicalBase(float confidenceSum, float canonicalConfidence, inout float weight)
 {
     if (ArePairwiseInputsValid(0.0f, confidenceSum, canonicalConfidence, 0.0f, 0.0f) == false)
     {
@@ -48,11 +48,11 @@ bool TryComputePairwiseCanonicalBase(float confidenceSum, float canonicalConfide
 #line 57 "stochastic_pairwise_mis.lusl"
     float scale = max(confidenceSum, canonicalConfidence);
     float value = (canonicalConfidence / scale) / ((confidenceSum / scale) + (canonicalConfidence / scale));
-    inoutWeight = value;
+    weight = value;
     return true;
 }
 #line 73 "stochastic_pairwise_mis.lusl"
-bool TryComputePairwiseNeighborMis(float neighborConfidence, float confidenceSum, float canonicalConfidence, float sourceTargetInDestinationMeasure, float destinationTarget, inout float inoutWeight)
+bool TryComputePairwiseNeighborMis(float neighborConfidence, float confidenceSum, float canonicalConfidence, float sourceTargetInDestinationMeasure, float destinationTarget, inout float weight)
 {
 #line 80 "stochastic_pairwise_mis.lusl"
     if (ArePairwiseInputsValid(neighborConfidence, confidenceSum, canonicalConfidence, sourceTargetInDestinationMeasure, destinationTarget) == false)
@@ -79,11 +79,11 @@ bool TryComputePairwiseNeighborMis(float neighborConfidence, float confidenceSum
         }
     }
 #line 100 "stochastic_pairwise_mis.lusl"
-    inoutWeight = value;
+    weight = value;
     return true;
 }
 #line 111 "stochastic_pairwise_mis.lusl"
-bool TryComputePairwiseCanonicalTerm(float neighborConfidence, float confidenceSum, float canonicalConfidence, float sourceTargetInDestinationMeasure, float destinationTarget, inout float inoutWeight)
+bool TryComputePairwiseCanonicalTerm(float neighborConfidence, float confidenceSum, float canonicalConfidence, float sourceTargetInDestinationMeasure, float destinationTarget, inout float weight)
 {
 #line 118 "stochastic_pairwise_mis.lusl"
     if (ArePairwiseInputsValid(neighborConfidence, confidenceSum, canonicalConfidence, sourceTargetInDestinationMeasure, destinationTarget) == false)
@@ -110,11 +110,11 @@ bool TryComputePairwiseCanonicalTerm(float neighborConfidence, float confidenceS
         }
     }
 #line 138 "stochastic_pairwise_mis.lusl"
-    inoutWeight = value;
+    weight = value;
     return true;
 }
 #line 150 "stochastic_pairwise_mis.lusl"
-bool TryComputeStochasticMisWeight(float misWeight, float selectionPmf, uint drawCount, inout float inoutWeight)
+bool TryComputeStochasticMisWeight(float misWeight, float selectionPmf, uint drawCount, inout float weight)
 {
     if ((IsPairwiseFinite(misWeight) == false) || (IsPairwiseFinite(selectionPmf) == false))
     {
@@ -135,11 +135,11 @@ bool TryComputeStochasticMisWeight(float misWeight, float selectionPmf, uint dra
         return false;
     }
 #line 159 "stochastic_pairwise_mis.lusl"
-    inoutWeight = value;
+    weight = value;
     return true;
 }
 #line 169 "stochastic_pairwise_mis.lusl"
-bool TryComputePairwiseShiftedTarget(float sourceTarget, float forwardJacobian, inout float inoutTarget)
+bool TryComputePairwiseShiftedTarget(float sourceTarget, float forwardJacobian, inout float target)
 {
     if ((IsPairwiseFinite(sourceTarget) == false) || (IsPairwiseFinite(forwardJacobian) == false))
     {
@@ -160,11 +160,11 @@ bool TryComputePairwiseShiftedTarget(float sourceTarget, float forwardJacobian, 
         return false;
     }
 #line 178 "stochastic_pairwise_mis.lusl"
-    inoutTarget = value;
+    target = value;
     return true;
 }
 #line 189 "stochastic_pairwise_mis.lusl"
-bool TryComputePairwiseResamplingWeight(float misWeight, float destinationTarget, float sourceContributionWeight, float forwardJacobian, inout float inoutWeight)
+bool TryComputePairwiseResamplingWeight(float misWeight, float destinationTarget, float sourceContributionWeight, float forwardJacobian, inout float weight)
 {
 #line 195 "stochastic_pairwise_mis.lusl"
     if ((((IsPairwiseFinite(misWeight) == false) || (IsPairwiseFinite(destinationTarget) == false)) || (IsPairwiseFinite(sourceContributionWeight) == false)) || (IsPairwiseFinite(forwardJacobian) == false))
@@ -185,11 +185,11 @@ bool TryComputePairwiseResamplingWeight(float misWeight, float destinationTarget
         return false;
     }
 #line 203 "stochastic_pairwise_mis.lusl"
-    inoutWeight = value;
+    weight = value;
     return true;
 }
 #line 214 "stochastic_pairwise_mis.lusl"
-bool TryComputePairwiseContributionWeight(float weightSum, float selectedTarget, inout float inoutWeight)
+bool TryComputePairwiseContributionWeight(float weightSum, float selectedTarget, inout float weight)
 {
     if (IsPairwiseFinite(weightSum) == false)
     {
@@ -226,7 +226,7 @@ bool TryComputePairwiseContributionWeight(float weightSum, float selectedTarget,
         }
     }
 #line 231 "stochastic_pairwise_mis.lusl"
-    inoutWeight = value;
+    weight = value;
     return true;
 }
 // clang-format on

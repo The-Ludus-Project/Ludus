@@ -39,7 +39,7 @@ extern slang
 /// Empty and invalid inputs preserve the previous table. Zero weights have no tickets.
 PreparedCategoricalStatus TryPrepareCategorical(in float32 weights[CATEGORY_CAPACITY],
                                                 uint32 count,
-                                                inout PreparedCategoricalTable inoutTable)
+                                                inout PreparedCategoricalTable table)
 {
     if (count > LUDUS_PREPARED_CATEGORICAL_CAPACITY)
     {
@@ -66,13 +66,13 @@ PreparedCategoricalStatus TryPrepareCategorical(in float32 weights[CATEGORY_CAPA
     // Use the direct weighted sampler's exponent scaling, including its subnormal decoding.
     const int32 exponentOffset = ComputeWeightExponentOffset(largestWeightBits);
     const float32 subnormalScale = ComputeSubnormalWeightScale(exponentOffset);
-    PreparedCategoricalTable table = 0;
+    PreparedCategoricalTable preparedTable = 0;
     float32 total = 0;
     [loop] for (uint32 index = 0; index < count; ++index)
     {
         const float32 weight = ScaleNonnegativeWeight(weights[index], exponentOffset, subnormalScale);
         total = AccumulateCategoricalWeight(total, weight);
-        table.Words[LUDUS_PREPARED_CATEGORICAL_FIRST_BOUND_WORD + index] = asuint(total);
+        preparedTable.Words[LUDUS_PREPARED_CATEGORICAL_FIRST_BOUND_WORD + index] = asuint(total);
     }
 
     const uint32 proportionalTickets = LUDUS_PREPARED_CATEGORICAL_TICKET_COUNT - positiveCount;
@@ -82,15 +82,15 @@ PreparedCategoricalStatus TryPrepareCategorical(in float32 weights[CATEGORY_CAPA
         const uint32 word = LUDUS_PREPARED_CATEGORICAL_FIRST_BOUND_WORD + index;
         const uint32 magnitudeBits = asuint(weights[index]) & FLOAT_MAGNITUDE_BITS;
         reserved += magnitudeBits != 0 ? 1 : 0;
-        const float32 cumulative = asfloat(table.Words[word]);
+        const float32 cumulative = asfloat(preparedTable.Words[word]);
         const float32 scaled = ScaleCategoricalTicketBound(cumulative, total, proportionalTickets);
         // Clamp the rounded proportional part so the reserved tickets always fit.
         const uint32 share = cumulative == total ? proportionalTickets : min(uint32(scaled), proportionalTickets);
-        table.Words[word] = share + reserved;
+        preparedTable.Words[word] = share + reserved;
     }
-    table.Words[LUDUS_PREPARED_CATEGORICAL_VERSION_WORD] = LUDUS_PREPARED_CATEGORICAL_VERSION;
-    table.Words[LUDUS_PREPARED_CATEGORICAL_COUNT_WORD] = count;
-    inoutTable = table;
+    preparedTable.Words[LUDUS_PREPARED_CATEGORICAL_VERSION_WORD] = LUDUS_PREPARED_CATEGORICAL_VERSION;
+    preparedTable.Words[LUDUS_PREPARED_CATEGORICAL_COUNT_WORD] = count;
+    table = preparedTable;
     return PreparedCategoricalStatus::Ready;
 }
 
@@ -116,7 +116,7 @@ float32 EvaluatePreparedCategoricalPmf(in PreparedCategoricalTable table, uint32
 
 /// Invert the prepared CDF with one equiprobable ticket in [0, LUDUS_PREPARED_CATEGORICAL_TICKET_COUNT).
 /// Invalid tickets or an incompatible/empty table preserve inoutIndex. Pass tables from successful preparation.
-bool TrySelectPreparedCategorical(in PreparedCategoricalTable table, uint32 ticket, inout uint32 inoutIndex)
+bool TrySelectPreparedCategorical(in PreparedCategoricalTable table, uint32 ticket, inout uint32 index)
 {
     const uint32 count = table.Words[LUDUS_PREPARED_CATEGORICAL_COUNT_WORD];
     if (IsPreparedCategorical(table, count) == false || ticket >= LUDUS_PREPARED_CATEGORICAL_TICKET_COUNT)
@@ -137,6 +137,6 @@ bool TrySelectPreparedCategorical(in PreparedCategoricalTable table, uint32 tick
             first = middle + 1;
         }
     }
-    inoutIndex = first;
+    index = first;
     return true;
 }

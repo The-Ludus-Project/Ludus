@@ -205,19 +205,19 @@ struct MeshLightStream
     MeshLightEdgeSum Specular;
 };
 #line 122 "renderer_mesh_lights.lusl"
-void AddMeshLightEdgeVertex(inout MeshLightEdgeSum inoutSum, float3 positionTangent)
+void AddMeshLightEdgeVertex(inout MeshLightEdgeSum sum, float3 positionTangent)
 {
     float3 directionTangent = NormalizeProjectedDirection(positionTangent);
-    if (inoutSum.Count > 0u)
+    if (sum.Count > 0u)
     {
-        inoutSum.Integral += ComputeRasterProjectedSolidAngleEdge(inoutSum.PreviousTangent, directionTangent);
+        sum.Integral += ComputeRasterProjectedSolidAngleEdge(sum.PreviousTangent, directionTangent);
     }
     else
     {
-        inoutSum.FirstTangent = directionTangent;
+        sum.FirstTangent = directionTangent;
     }
-    inoutSum.PreviousTangent = directionTangent;
-    inoutSum.Count++;
+    sum.PreviousTangent = directionTangent;
+    sum.Count++;
 }
 #line 137 "renderer_mesh_lights.lusl"
 float CloseMeshLightEdgeSum(MeshLightEdgeSum sum)
@@ -230,52 +230,52 @@ float CloseMeshLightEdgeSum(MeshLightEdgeSum sum)
     return min(abs(integral) * 0.5f, PI);
 }
 #line 147 "renderer_mesh_lights.lusl"
-void ClipMeshLightEdge(float3 startTangent, float3 endTangent, inout MeshLightEdgeSum inoutSum)
+void ClipMeshLightEdge(float3 startTangent, float3 endTangent, inout MeshLightEdgeSum sum)
 {
     if (((startTangent.z > 0.0f) && (endTangent.z < 0.0f)) || ((startTangent.z < 0.0f) && (endTangent.z > 0.0f)))
     {
         float t = startTangent.z / (startTangent.z - endTangent.z);
-        AddMeshLightEdgeVertex(inoutSum, float3(lerp(startTangent.xy, endTangent.xy, t), 0.0f));
+        AddMeshLightEdgeVertex(sum, float3(lerp(startTangent.xy, endTangent.xy, t), 0.0f));
     }
     if (endTangent.z >= 0.0f)
     {
-        AddMeshLightEdgeVertex(inoutSum, endTangent);
+        AddMeshLightEdgeVertex(sum, endTangent);
     }
 }
 #line 161 "renderer_mesh_lights.lusl"
-void AddMeshLightClippedCorner(inout MeshLightStream inoutStream, float3 positionTangent, LinearlyTransformedCosine distribution, bool hasSpecular)
+void AddMeshLightClippedCorner(inout MeshLightStream stream, float3 positionTangent, LinearlyTransformedCosine distribution, bool hasSpecular)
 {
 #line 166 "renderer_mesh_lights.lusl"
-    AddMeshLightEdgeVertex(inoutStream.Diffuse, positionTangent);
+    AddMeshLightEdgeVertex(stream.Diffuse, positionTangent);
     if (hasSpecular == false)
     {
         return;
     }
     float3 transformedTangent = MultiplyColumns(distribution.InverseTransform, positionTangent);
-    if (inoutStream.TransformedClip.Count > 0u)
+    if (stream.TransformedClip.Count > 0u)
     {
-        ClipMeshLightEdge(inoutStream.TransformedClip.PreviousTangent, transformedTangent, inoutStream.Specular);
+        ClipMeshLightEdge(stream.TransformedClip.PreviousTangent, transformedTangent, stream.Specular);
     }
     else
     {
-        inoutStream.TransformedClip.FirstTangent = transformedTangent;
+        stream.TransformedClip.FirstTangent = transformedTangent;
     }
-    inoutStream.TransformedClip.PreviousTangent = transformedTangent;
-    inoutStream.TransformedClip.Count++;
+    stream.TransformedClip.PreviousTangent = transformedTangent;
+    stream.TransformedClip.Count++;
 }
 #line 184 "renderer_mesh_lights.lusl"
-void ClipMeshLightReceiverEdge(inout MeshLightStream inoutStream, float3 startTangent, float3 endTangent, LinearlyTransformedCosine distribution, bool hasSpecular)
+void ClipMeshLightReceiverEdge(inout MeshLightStream stream, float3 startTangent, float3 endTangent, LinearlyTransformedCosine distribution, bool hasSpecular)
 {
 #line 190 "renderer_mesh_lights.lusl"
     if (((startTangent.z > 0.0f) && (endTangent.z < 0.0f)) || ((startTangent.z < 0.0f) && (endTangent.z > 0.0f)))
     {
         float t = startTangent.z / (startTangent.z - endTangent.z);
-        AddMeshLightClippedCorner(inoutStream, float3(lerp(startTangent.xy, endTangent.xy, t), 0.0f), distribution, hasSpecular);
+        AddMeshLightClippedCorner(stream, float3(lerp(startTangent.xy, endTangent.xy, t), 0.0f), distribution, hasSpecular);
     }
 #line 198 "renderer_mesh_lights.lusl"
     if (endTangent.z >= 0.0f)
     {
-        AddMeshLightClippedCorner(inoutStream, endTangent, distribution, hasSpecular);
+        AddMeshLightClippedCorner(stream, endTangent, distribution, hasSpecular);
     }
 }
 #line 204 "renderer_mesh_lights.lusl"
@@ -323,9 +323,9 @@ bool CanMeshLightRecordReach(uint first, float3 positionWorld, float cullThresho
     return (max(emission.r, max(emission.g, emission.b)) * origin.w) >= (((cullThreshold * PI) * nearest) * nearest);
 }
 #line 255 "renderer_mesh_lights.lusl"
-bool TryEvaluateMeshLightFar(MeshLightReceiver receiver, uint first, out MeshLightLobes outLobes)
+bool TryEvaluateMeshLightFar(MeshLightReceiver receiver, uint first, out MeshLightLobes lobes)
 {
-    outLobes = LudusRendererMeshLightsZero0();
+    lobes = LudusRendererMeshLightsZero0();
     float4 bound = meshLightWords[first + MESH_LIGHT_POLYGON_BOUND_WORD];
     float3 toLightWorld = bound.xyz - receiver.PositionWorld;
     float distance = length(toLightWorld);
@@ -346,13 +346,13 @@ bool TryEvaluateMeshLightFar(MeshLightReceiver receiver, uint first, out MeshLig
     {
         return true;
     }
-    outLobes.Diffuse = receiver.DiffuseAlbedo * ((directionTangent.z * solidAngle) / PI);
+    lobes.Diffuse = receiver.DiffuseAlbedo * ((directionTangent.z * solidAngle) / PI);
     if (receiver.HasSpecular == true)
     {
-        outLobes.Specular = receiver.SpecularAlbedo * (EvaluateLinearlyTransformedCosine(receiver.Distribution, directionTangent) * solidAngle);
+        lobes.Specular = receiver.SpecularAlbedo * (EvaluateLinearlyTransformedCosine(receiver.Distribution, directionTangent) * solidAngle);
     }
 #line 286 "renderer_mesh_lights.lusl"
-    outLobes.Emission = emission.rgb;
+    lobes.Emission = emission.rgb;
     return true;
 }
 #line 290 "renderer_mesh_lights.lusl"
@@ -553,12 +553,12 @@ float2 ComputeMeshLightShadowNoise(float2 positionPixel)
     return frac(MESH_LIGHT_SHADOW_NOISE_SCALE * frac(float2(dot(pixel, MESH_LIGHT_SHADOW_NOISE_WEIGHTS), dot(pixel.yx, MESH_LIGHT_SHADOW_NOISE_WEIGHTS))));
 }
 #line 470 "renderer_mesh_lights.lusl"
-uint GetMeshLightShadowFace(float3 directionWorld, out float outForward)
+uint GetMeshLightShadowFace(float3 directionWorld, out float forward)
 {
     float3 magnitude = abs(directionWorld);
     uint axis = ((magnitude.x >= magnitude.y) && (magnitude.x >= magnitude.z)) ? 0u : ((magnitude.y >= magnitude.z) ? 1u : 2u);
     float component = (axis == 0u) ? directionWorld.x : ((axis == 1u) ? directionWorld.y : directionWorld.z);
-    outForward = abs(component);
+    forward = abs(component);
     return (2u * axis) + ((component < 0.0f) ? 1u : 0u);
 }
 #line 479 "renderer_mesh_lights.lusl"
@@ -573,9 +573,9 @@ float2 TurnMeshLightShadowTap(float2 direction, float2 turn)
     return float2((direction.x * turn.x) - (direction.y * turn.y), (direction.x * turn.y) + (direction.y * turn.x));
 }
 #line 495 "renderer_mesh_lights.lusl"
-bool ReadMeshLightShadowDirection(MeshLightShadowView view, float3 directionWorld, out float3 outOccluderWorld)
+bool ReadMeshLightShadowDirection(MeshLightShadowView view, float3 directionWorld, out float3 occluderWorld)
 {
-    outOccluderWorld = float3(0.0f);
+    occluderWorld = float3(0.0f);
     float forward;
     uint face = GetMeshLightShadowFace(directionWorld, forward);
     float2 origin = GetMeshLightShadowOrigin(view, face);
@@ -600,7 +600,7 @@ bool ReadMeshLightShadowDirection(MeshLightShadowView view, float3 directionWorl
     planeForward = clamp(planeForward, view.NearMeters, view.FarMeters);
     float plane = (((planeForward - view.NearMeters) * view.InverseRange) - (3.0f / SHADOW_DEPTH_CODE_MAXIMUM)) - ((view.RebuiltErrorScale * planeForward) * planeForward);
 #line 524 "renderer_mesh_lights.lusl"
-    outOccluderWorld = texelDirectionWorld * (view.NearMeters + (stored / view.InverseRange));
+    occluderWorld = texelDirectionWorld * (view.NearMeters + (stored / view.InverseRange));
     return stored < plane;
 }
 #line 528 "renderer_mesh_lights.lusl"
@@ -641,7 +641,7 @@ float ComparePunctualShadowTap(MeshLightShadowView view, float2 samplePixel, flo
     return (receiverDepth <= (projectedDepth + tolerance)) ? 1.0f : 0.0f;
 }
 #line 574 "renderer_mesh_lights.lusl"
-float ComputePunctualShadowVisibility(uint casterWord, float3 positionWorld, float3 positionUncertaintyWorld, out bool outHasCoverage)
+float ComputePunctualShadowVisibility(uint casterWord, float3 positionWorld, float3 positionUncertaintyWorld, out bool hasCoverage)
 {
 #line 579 "renderer_mesh_lights.lusl"
     float4 placement = meshLightWords[casterWord];
@@ -651,8 +651,8 @@ float ComputePunctualShadowVisibility(uint casterWord, float3 positionWorld, flo
     float forward;
     uint face = GetMeshLightShadowFace(offsetWorld, forward);
     float2 originPixel = GetMeshLightShadowOrigin(view, face);
-    outHasCoverage = ((forward > view.NearMeters) && (length(offsetWorld) < view.FarMeters)) && (originPixel.x >= 0.0f);
-    if (outHasCoverage == false)
+    hasCoverage = ((forward > view.NearMeters) && (length(offsetWorld) < view.FarMeters)) && (originPixel.x >= 0.0f);
+    if (hasCoverage == false)
     {
         return 1.0f;
     }
@@ -863,10 +863,10 @@ uint GetMeshLightGridEntry(uint entryWord, uint entry)
     return uint((lane == 0u) ? packed.x : ((lane == 1u) ? packed.y : ((lane == 2u) ? packed.z : packed.w)));
 }
 #line 834 "renderer_mesh_lights.lusl"
-float3 EvaluateRasterMeshLightLobes(SurfaceSample surface, float3 positionWorld, float3 positionUncertaintyWorld, float2 positionPixel, uint polygonCount, uint gridWord, bool shouldSeparateDiffuse, out float3 outDiffuse)
+float3 EvaluateRasterMeshLightLobes(SurfaceSample surface, float3 positionWorld, float3 positionUncertaintyWorld, float2 positionPixel, uint polygonCount, uint gridWord, bool shouldSeparateDiffuse, out float3 diffuse)
 {
 #line 843 "renderer_mesh_lights.lusl"
-    outDiffuse = float3(0.0f);
+    diffuse = float3(0.0f);
     float nv = max(dot(surface.NormalWorld, surface.ViewDirectionWorld), 0.0f);
     if ((nv <= 0.0f) || (polygonCount == 0u))
     {
@@ -903,7 +903,7 @@ float3 EvaluateRasterMeshLightLobes(SurfaceSample surface, float3 positionWorld,
     MeshLightReceiver receiver = LudusRendererMeshLightsZero6();
     bool hasReceiver = false;
     float3 result = float3(0.0f);
-    float3 diffuse = float3(0.0f);
+    float3 diffuseSum = float3(0.0f);
     uint first = 0u;
 #line 884 "renderer_mesh_lights.lusl"
     uint visibleCaster = 4294967295u;
@@ -951,14 +951,14 @@ float3 EvaluateRasterMeshLightLobes(SurfaceSample surface, float3 positionWorld,
         if (shouldSeparateDiffuse == true)
         {
             result += (lobes.Emission * lobes.Specular) * visibility;
-            diffuse += (lobes.Emission * lobes.Diffuse) * visibility;
+            diffuseSum += (lobes.Emission * lobes.Diffuse) * visibility;
         }
         else
         {
             result += contribution * visibility;
         }
     }
-    outDiffuse = max(diffuse, float3(0.0f));
+    diffuse = max(diffuseSum, float3(0.0f));
     return max(result, float3(0.0f));
 }
 float3 EvaluateRasterMeshLights(SurfaceSample surface, float3 positionWorld, float3 positionUncertaintyWorld, float2 positionPixel, uint polygonCount, uint gridWord)

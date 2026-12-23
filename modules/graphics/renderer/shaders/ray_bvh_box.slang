@@ -15,10 +15,10 @@ struct BvhRay
     float MinimumDistanceWorld;
     float MaximumDistanceWorld;
 };
-bool TryIntersectBvhBox(BvhRay ray, float3 minimumWorld, float3 maximumWorld, float maximumDistanceWorld, out float outEntryDistanceWorld)
+bool TryIntersectBvhBox(BvhRay ray, float3 minimumWorld, float3 maximumWorld, float maximumDistanceWorld, out float entryDistanceWorld)
 {
 #line 22 "ray_bvh_box.lusl"
-    outEntryDistanceWorld = 0.0f;
+    entryDistanceWorld = 0.0f;
     if (any(minimumWorld > maximumWorld) == true)
     {
 #line 24 "ray_bvh_box.lusl"
@@ -58,7 +58,7 @@ bool TryIntersectBvhBox(BvhRay ray, float3 minimumWorld, float3 maximumWorld, fl
         }
     }
 #line 50 "ray_bvh_box.lusl"
-    outEntryDistanceWorld = entry;
+    entryDistanceWorld = entry;
     return true;
 }
 #line 54 "ray_bvh_box.lusl"

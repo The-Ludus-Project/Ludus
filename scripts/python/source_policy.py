@@ -11,7 +11,7 @@ from pathlib import Path
 from authored_lines import authored_lines
 from formatting import TOKENS, format_source
 from lusl_layout_mirrors import check_layout_mirrors
-from lusl_migration import check_migration
+from lusl_migration import check_migration, published_modules
 from render_graph_duplicates import check_duplicates
 from naming_rules import (
     abbreviation_findings,
@@ -278,6 +278,9 @@ STANDARD_THREAD_CLOCK_OWNERS = (
 )
 
 
+OUT_PREFIX_FAILURE = "out parameters use outPascalCase"
+
+
 def violations(path: str, source: str, changed: set[int]) -> list[tuple[int, str]]:
     """Check lexical conventions, not semantic coordinate correctness or C++ types."""
     is_cmake = Path(path).suffix == ".cmake" or Path(path).name == "CMakeLists.txt"
@@ -500,7 +503,7 @@ def violations(path: str, source: str, changed: set[int]) -> list[tuple[int, str
             if not re.fullmatch(r"out[A-Z][A-Za-z0-9]*", parameter[1]):
                 report(
                     match.start(3) + parameter.start(1),
-                    "out parameters use outPascalCase",
+                    OUT_PREFIX_FAILURE,
                 )
     return found
 
@@ -611,6 +614,7 @@ def check(
 ) -> list[str]:
     """Inspect a PR head tree, or local edits; never attribute synthetic-merge main changes to a PR."""
     base, names = changed_sources(root, base, head)
+    published = published_modules(root, head)
     failures = []
     for name in names:
         source = read_source(root, name, head)
@@ -630,6 +634,10 @@ def check(
             # its origin, whatever the diff aligns (authored_lines.py). Blame runs only here,
             # so a clean change costs nothing extra.
             found = violations(name, source, changed & authored_lines(root, base, name, head))
+        # LUSL drops the direction prefix that authored Slang keeps, and a published module takes
+        # its parameter names from its LUSL owner.
+        if name in published:
+            found = [finding for finding in found if finding[1] != OUT_PREFIX_FAILURE]
         for line, message in found:
             failures.append(f"{name}:{line}: {message}")
     # Migrated shader directories admit no Slang outside the retained list (lusl_migration.py).

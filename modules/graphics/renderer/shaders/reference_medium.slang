@@ -96,10 +96,10 @@ bool IsZeroMediumEdgeAdmitted(float2 from, float2 to, bool isPositiveWinding)
     bool isAscending = (from.x < to.x) || ((from.x == to.x) && (from.y < to.y));
     return isAscending == isPositiveWinding;
 }
-bool IntersectMediumTriangle(float3 cornersWorld[3], float3 originWorld, float3 directionWorld, out float outDistanceWorld)
+bool IntersectMediumTriangle(float3 cornersWorld[3], float3 originWorld, float3 directionWorld, out float distanceWorld)
 {
 #line 73 "reference_medium.lusl"
-    outDistanceWorld = 0.0f;
+    distanceWorld = 0.0f;
     uint z = 0u;
     for (uint axis = 1u; axis < 3u; axis++)
     {
@@ -154,21 +154,21 @@ bool IntersectMediumTriangle(float3 cornersWorld[3], float3 originWorld, float3 
         }
     }
 #line 115 "reference_medium.lusl"
-    float distanceWorld = (((edge.x * depth.x) + (edge.y * depth.y)) + (edge.z * depth.z)) / determinant;
-    if ((IsFiniteBits(distanceWorld) == false) || (distanceWorld <= 0.0f))
+    float hitDistanceWorld = (((edge.x * depth.x) + (edge.y * depth.y)) + (edge.z * depth.z)) / determinant;
+    if ((IsFiniteBits(hitDistanceWorld) == false) || (hitDistanceWorld <= 0.0f))
     {
 #line 117 "reference_medium.lusl"
         return false;
     }
 #line 118 "reference_medium.lusl"
-    outDistanceWorld = distanceWorld;
+    distanceWorld = hitDistanceWorld;
     return true;
 }
 #line 124 "reference_medium.lusl"
-bool AttenuateMediumSegment(float3 originWorld, float3 directionWorld, float lengthWorld, bool shouldDeriveStart, inout uint inoutInside, out float3 outTransmittance)
+bool AttenuateMediumSegment(float3 originWorld, float3 directionWorld, float lengthWorld, bool shouldDeriveStart, inout uint inside, out float3 transmittance)
 {
 #line 131 "reference_medium.lusl"
-    outTransmittance = float3(1.0f);
+    transmittance = float3(1.0f);
     if (HasMedium() == false)
     {
 #line 133 "reference_medium.lusl"
@@ -207,7 +207,7 @@ bool AttenuateMediumSegment(float3 originWorld, float3 directionWorld, float len
             signedDistance += float(sign) * distanceWorld;
         }
     }
-    int start = (shouldDeriveStart == true) ? LudusReferenceMediumWrap1(totalSign) : int(inoutInside);
+    int start = (shouldDeriveStart == true) ? LudusReferenceMediumWrap1(totalSign) : int(inside);
     int end = LudusReferenceMediumWrap2(start, segmentSign);
     if ((((start < 0) || (start > 1)) || (end < 0)) || (end > 1))
     {
@@ -218,12 +218,12 @@ bool AttenuateMediumSegment(float3 originWorld, float3 directionWorld, float len
     float insideWorld = max(0.0f, (float(end) * lengthWorld) - signedDistance);
 #line 164 "reference_medium.lusl"
     float3 extinctionPerWorld = GetMediumAbsorptionPerWorld() + GetMediumScatteringPerWorld();
-    outTransmittance = exp(-(extinctionPerWorld * insideWorld));
-    inoutInside = uint(end);
+    transmittance = exp(-(extinctionPerWorld * insideWorld));
+    inside = uint(end);
     return true;
 }
 #line 173 "reference_medium.lusl"
-bool FindMediumSpan(float3 originWorld, float3 directionWorld, float lengthWorld, bool shouldDeriveStart, uint startInside, inout float inoutSpanStartWorld, inout float inoutSpanEndWorld, inout uint inoutSpanStartInside)
+bool FindMediumSpan(float3 originWorld, float3 directionWorld, float lengthWorld, bool shouldDeriveStart, uint startInside, inout float spanStartWorld, inout float spanEndWorld, inout uint spanStartInside)
 {
 #line 182 "reference_medium.lusl"
     int totalSign = 0;
@@ -270,13 +270,13 @@ bool FindMediumSpan(float3 originWorld, float3 directionWorld, float lengthWorld
         return false;
     }
 #line 210 "reference_medium.lusl"
-    inoutSpanStartInside = uint(start);
-    inoutSpanStartWorld = (start == 1) ? 0.0f : firstWorld;
-    inoutSpanEndWorld = (end == 1) ? lengthWorld : lastWorld;
-    if (inoutSpanEndWorld < inoutSpanStartWorld)
+    spanStartInside = uint(start);
+    spanStartWorld = (start == 1) ? 0.0f : firstWorld;
+    spanEndWorld = (end == 1) ? lengthWorld : lastWorld;
+    if (spanEndWorld < spanStartWorld)
     {
 #line 214 "reference_medium.lusl"
-        inoutSpanEndWorld = inoutSpanStartWorld;
+        spanEndWorld = spanStartWorld;
     }
 #line 215 "reference_medium.lusl"
     return true;

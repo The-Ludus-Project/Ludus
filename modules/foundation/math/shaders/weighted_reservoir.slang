@@ -83,10 +83,10 @@ bool IsReservoirBelowMinimumWeightBits(uint bits)
     return (bits & RESERVOIR_FLOAT_MAGNITUDE_BITS) < WEIGHTED_RESERVOIR_MINIMUM_WEIGHT_BITS;
 }
 #line 77 "weighted_reservoir.lusl"
-bool TryAddReservoirCandidate(inout WeightedReservoir inoutReservoir, float weight, float ticket, out bool outIsSelected)
+bool TryAddReservoirCandidate(inout WeightedReservoir reservoir, float weight, float ticket, out bool isSelected)
 {
 #line 82 "weighted_reservoir.lusl"
-    outIsSelected = false;
+    isSelected = false;
     uint weightBits = asuint(weight);
     uint ticketBits = asuint(ticket);
     if ((IsReservoirFiniteBits(weightBits) == false) || (IsReservoirFiniteBits(ticketBits) == false))
@@ -100,7 +100,7 @@ bool TryAddReservoirCandidate(inout WeightedReservoir inoutReservoir, float weig
         return false;
     }
 #line 90 "weighted_reservoir.lusl"
-    if (inoutReservoir.CandidateCount == RESERVOIR_MAX_CANDIDATE_COUNT)
+    if (reservoir.CandidateCount == RESERVOIR_MAX_CANDIDATE_COUNT)
     {
 #line 91 "weighted_reservoir.lusl"
         return false;
@@ -108,29 +108,29 @@ bool TryAddReservoirCandidate(inout WeightedReservoir inoutReservoir, float weig
 #line 92 "weighted_reservoir.lusl"
     float acceptedWeight = (IsReservoirBelowMinimumWeightBits(weightBits) == true) ? 0.0f : weight;
     float acceptedTicket = (IsReservoirZeroOrSubnormalBits(ticketBits) == true) ? 0.0f : ticket;
-    float weightSum = inoutReservoir.WeightSum + acceptedWeight;
+    float weightSum = reservoir.WeightSum + acceptedWeight;
     if (IsReservoirFiniteBits(asuint(weightSum)) == false)
     {
 #line 96 "weighted_reservoir.lusl"
         return false;
     }
 #line 97 "weighted_reservoir.lusl"
-    bool isSelected = (acceptedTicket * weightSum) < acceptedWeight;
-    if (isSelected == true)
+    bool isAccepted = (acceptedTicket * weightSum) < acceptedWeight;
+    if (isAccepted == true)
     {
 #line 99 "weighted_reservoir.lusl"
-        inoutReservoir.SelectedIndex = inoutReservoir.CandidateCount;
+        reservoir.SelectedIndex = reservoir.CandidateCount;
     }
 #line 100 "weighted_reservoir.lusl"
-    inoutReservoir.WeightSum = weightSum;
-    inoutReservoir.CandidateCount += 1u;
-    outIsSelected = isSelected;
+    reservoir.WeightSum = weightSum;
+    reservoir.CandidateCount += 1u;
+    isSelected = isAccepted;
     return true;
 }
 #line 111 "weighted_reservoir.lusl"
-bool TryComputeReservoirContributionWeight(WeightedReservoir reservoir, float selectedTarget, out float outWeight)
+bool TryComputeReservoirContributionWeight(WeightedReservoir reservoir, float selectedTarget, out float weight)
 {
-    outWeight = 0.0f;
+    weight = 0.0f;
     if (HasReservoirSelection(reservoir) == false)
     {
 #line 115 "weighted_reservoir.lusl"
@@ -150,15 +150,15 @@ bool TryComputeReservoirContributionWeight(WeightedReservoir reservoir, float se
         return false;
     }
 #line 123 "weighted_reservoir.lusl"
-    float weight = reservoir.WeightSum / denominator;
-    uint weightBits = asuint(weight);
+    float normalizedWeight = reservoir.WeightSum / denominator;
+    uint weightBits = asuint(normalizedWeight);
     if (IsReservoirFiniteBits(weightBits) == false)
     {
 #line 126 "weighted_reservoir.lusl"
         return false;
     }
 #line 127 "weighted_reservoir.lusl"
-    outWeight = (IsReservoirZeroOrSubnormalBits(weightBits) == true) ? 0.0f : weight;
+    weight = (IsReservoirZeroOrSubnormalBits(weightBits) == true) ? 0.0f : normalizedWeight;
     return true;
 }
 // clang-format on

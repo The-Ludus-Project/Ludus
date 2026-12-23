@@ -125,7 +125,7 @@ float2 ComputeWaveFieldSquareRoot(float2 value)
 {
     return PackWaveField(ComputeComplexSquareRoot32(ToWaveComplex(value)));
 }
-void TransformWaveLine(inout WaveConnectionGrid inoutGrid, uint offset, uint stride, bool isInverse)
+void TransformWaveLine(inout WaveConnectionGrid grid, uint offset, uint stride, bool isInverse)
 {
     uint reversed = 0u;
     for (uint index = 1u; index < 16u; index++)
@@ -139,9 +139,9 @@ void TransformWaveLine(inout WaveConnectionGrid inoutGrid, uint offset, uint str
         reversed ^= bit;
         if (index < reversed)
         {
-            float2 saved = inoutGrid.Values[offset + (index * stride)];
-            inoutGrid.Values[offset + (index * stride)] = inoutGrid.Values[offset + (reversed * stride)];
-            inoutGrid.Values[offset + (reversed * stride)] = saved;
+            float2 saved = grid.Values[offset + (index * stride)];
+            grid.Values[offset + (index * stride)] = grid.Values[offset + (reversed * stride)];
+            grid.Values[offset + (reversed * stride)] = saved;
         }
     }
     for (uint length = 2u; length <= 16u; length *= 2u)
@@ -154,10 +154,10 @@ void TransformWaveLine(inout WaveConnectionGrid inoutGrid, uint offset, uint str
             {
                 uint left = offset + ((first + index) * stride);
                 uint right = left + ((length / 2u) * stride);
-                float2 value = MultiplyWaveField(inoutGrid.Values[right], twiddle);
-                float2 original = inoutGrid.Values[left];
-                inoutGrid.Values[left] = original + value;
-                inoutGrid.Values[right] = original - value;
+                float2 value = MultiplyWaveField(grid.Values[right], twiddle);
+                float2 original = grid.Values[left];
+                grid.Values[left] = original + value;
+                grid.Values[right] = original - value;
                 twiddle = MultiplyWaveField(twiddle, step);
             }
         }
@@ -167,31 +167,31 @@ void TransformWaveLine(inout WaveConnectionGrid inoutGrid, uint offset, uint str
         for (uint index = 0u; index < 16u; index++)
         {
 #line 177 "wave_connection.lusl"
-            inoutGrid.Values[offset + (index * stride)] /= 16.0f;
+            grid.Values[offset + (index * stride)] /= 16.0f;
         }
     }
 }
 #line 180 "wave_connection.lusl"
-void TransformWaveGrid(inout WaveConnectionGrid inoutGrid, bool isInverse)
+void TransformWaveGrid(inout WaveConnectionGrid grid, bool isInverse)
 {
     for (uint row = 0u; row < 16u; row++)
     {
 #line 183 "wave_connection.lusl"
-        TransformWaveLine(inoutGrid, row * 16u, 1u, isInverse);
+        TransformWaveLine(grid, row * 16u, 1u, isInverse);
     }
 #line 184 "wave_connection.lusl"
     for (uint column = 0u; column < 16u; column++)
     {
 #line 185 "wave_connection.lusl"
-        TransformWaveLine(inoutGrid, column, 16u, isInverse);
+        TransformWaveLine(grid, column, 16u, isInverse);
     }
 }
 #line 189 "wave_connection.lusl"
 [noinline]
-void PropagateWaveGrid(inout WaveConnectionGrid inoutGrid, float distanceWorld, float wavelengthWorld, float2 halfWidthWorld, float3 distanceMatrixWorld, bool isAstigmatic)
+void PropagateWaveGrid(inout WaveConnectionGrid grid, float distanceWorld, float wavelengthWorld, float2 halfWidthWorld, float3 distanceMatrixWorld, bool isAstigmatic)
 {
 #line 196 "wave_connection.lusl"
-    TransformWaveGrid(inoutGrid, false);
+    TransformWaveGrid(grid, false);
     for (uint y = 0u; y < 16u; y++)
     {
         float frequencyY = float((y <= 8u) ? int(y) : LudusWaveConnectionWrap0(int(y), 16)) / (2.0f * halfWidthWorld.y);
@@ -203,10 +203,10 @@ void PropagateWaveGrid(inout WaveConnectionGrid inoutGrid, float distanceWorld, 
             float phase = (isAstigmatic == true) ? (((-PI) * wavelengthWorld) * ((((distanceMatrixWorld.x * frequencyX) * frequencyX) + (((2.0f * distanceMatrixWorld.y) * frequencyX) * frequencyY)) + ((distanceMatrixWorld.z * frequencyY) * frequencyY))) : ((((-PI) * wavelengthWorld) * distanceWorld) * ((frequencyX * frequencyX) + (frequencyY * frequencyY)));
 #line 213 "wave_connection.lusl"
             uint cell = (y * 16u) + x;
-            inoutGrid.Values[cell] = MultiplyWaveField(inoutGrid.Values[cell], MakeWavePhase(phase));
+            grid.Values[cell] = MultiplyWaveField(grid.Values[cell], MakeWavePhase(phase));
         }
     }
-    TransformWaveGrid(inoutGrid, true);
+    TransformWaveGrid(grid, true);
 }
 float2 EvaluateWaveGaussian(float radiusSquaredWorld, float distanceWorld, float sigmaWorldSquared, float wavenumber)
 {
@@ -256,9 +256,9 @@ bool IsWavePointBlocked(SceneContext scene, WaveInteractionRegion region, float2
 static const uint WAVE_CONNECTION_NO_EXCLUDED_TRIANGLE = 4294967295u;
 #line 259 "wave_connection.lusl"
 [noinline]
-WaveQuery TraceWaveBallistic(SceneContext scene, EllipticalCone rayCone, uint2 excluded, out bool outIsBlocked)
+WaveQuery TraceWaveBallistic(SceneContext scene, EllipticalCone rayCone, uint2 excluded, out bool isBlocked)
 {
-    outIsBlocked = false;
+    isBlocked = false;
     rayCone.RadiusWorld = 0.0f;
     rayCone.Slope = 0.0f;
 #line 266 "wave_connection.lusl"
@@ -335,7 +335,7 @@ WaveQuery TraceWaveBallistic(SceneContext scene, EllipticalCone rayCone, uint2 e
             if ((intersection.IsHit == true) && (IsWaveTriangleCovered(scene, triangleIndex, intersection.NearBarycentric.yz) == true))
             {
 #line 311 "wave_connection.lusl"
-                outIsBlocked = true;
+                isBlocked = true;
                 return WaveQuery::Ready;
             }
         }
@@ -344,34 +344,34 @@ WaveQuery TraceWaveBallistic(SceneContext scene, EllipticalCone rayCone, uint2 e
 }
 #line 319 "wave_connection.lusl"
 [noinline]
-WaveQuery EscapeWaveOrigin(SceneContext scene, EllipticalCone cone, float wavelengthWorld, bool shouldTraceBallistic, out float outDistanceWorld, out bool outIsBlocked, out bool outIsEntirelyBallistic)
+WaveQuery EscapeWaveOrigin(SceneContext scene, EllipticalCone cone, float wavelengthWorld, bool shouldTraceBallistic, out float distanceWorld, out bool isBlocked, out bool isEntirelyBallistic)
 {
 #line 327 "wave_connection.lusl"
-    float distanceWorld = cone.NearWorld;
-    float previousWorld = distanceWorld;
+    float segmentEndWorld = cone.NearWorld;
+    float previousWorld = segmentEndWorld;
     float maximumBallisticWorld = max(cone.NearWorld, min(cone.FarWorld, 65536.0f * wavelengthWorld));
 #line 331 "wave_connection.lusl"
-    outDistanceWorld = 0.0f;
-    outIsBlocked = false;
-    outIsEntirelyBallistic = false;
+    distanceWorld = 0.0f;
+    isBlocked = false;
+    isEntirelyBallistic = false;
     for (uint attempt = 0u; attempt < 16u; attempt++)
     {
         EllipticalCone segment = cone;
         segment.NearWorld = previousWorld;
-        segment.FarWorld = distanceWorld;
-        if ((shouldTraceBallistic == true) && (distanceWorld > previousWorld))
+        segment.FarWorld = segmentEndWorld;
+        if ((shouldTraceBallistic == true) && (segmentEndWorld > previousWorld))
         {
-            WaveQuery status = TraceWaveBallistic(scene, segment, uint2(WAVE_CONNECTION_NO_EXCLUDED_TRIANGLE), outIsBlocked);
+            WaveQuery status = TraceWaveBallistic(scene, segment, uint2(WAVE_CONNECTION_NO_EXCLUDED_TRIANGLE), isBlocked);
 #line 343 "wave_connection.lusl"
-            if ((status != WaveQuery::Ready) || (outIsBlocked == true))
+            if ((status != WaveQuery::Ready) || (isBlocked == true))
             {
 #line 344 "wave_connection.lusl"
                 return status;
             }
         }
 #line 346 "wave_connection.lusl"
-        segment.NearWorld = distanceWorld;
-        segment.FarWorld = min(cone.FarWorld, distanceWorld + cone.NearWorld);
+        segment.NearWorld = segmentEndWorld;
+        segment.FarWorld = min(cone.FarWorld, segmentEndWorld + cone.NearWorld);
         bool hasHit;
         WaveQuery status = TestWaveInteraction(scene, segment, hasHit);
         if (status != WaveQuery::Ready)
@@ -382,24 +382,24 @@ WaveQuery EscapeWaveOrigin(SceneContext scene, EllipticalCone cone, float wavele
 #line 352 "wave_connection.lusl"
         if (hasHit == false)
         {
-            outDistanceWorld = distanceWorld;
+            distanceWorld = segmentEndWorld;
             return WaveQuery::Ready;
         }
-        if (distanceWorld >= maximumBallisticWorld)
+        if (segmentEndWorld >= maximumBallisticWorld)
         {
-            segment.NearWorld = distanceWorld;
+            segment.NearWorld = segmentEndWorld;
             segment.FarWorld = cone.FarWorld;
-            outIsEntirelyBallistic = true;
+            isEntirelyBallistic = true;
             if (shouldTraceBallistic == false)
             {
 #line 363 "wave_connection.lusl"
                 return WaveQuery::Ready;
             }
 #line 364 "wave_connection.lusl"
-            return TraceWaveBallistic(scene, segment, uint2(WAVE_CONNECTION_NO_EXCLUDED_TRIANGLE), outIsBlocked);
+            return TraceWaveBallistic(scene, segment, uint2(WAVE_CONNECTION_NO_EXCLUDED_TRIANGLE), isBlocked);
         }
-        previousWorld = distanceWorld;
-        distanceWorld = min(maximumBallisticWorld, distanceWorld * 4.0f);
+        previousWorld = segmentEndWorld;
+        segmentEndWorld = min(maximumBallisticWorld, segmentEndWorld * 4.0f);
     }
     return WaveQuery::EscapeCapacity;
 }
@@ -433,38 +433,38 @@ WaveConnectionChain MakeStraightWaveConnection(float3 sourceWorld, float3 receiv
     return chain;
 }
 #line 405 "wave_connection.lusl"
-bool TryAppendWaveConnectionLeg(inout WaveConnectionChain inoutChain, float3 beginWorld, float3 endWorld, float refractiveIndex, bool isReflectedEntry)
+bool TryAppendWaveConnectionLeg(inout WaveConnectionChain chain, float3 beginWorld, float3 endWorld, float refractiveIndex, bool isReflectedEntry)
 {
 #line 411 "wave_connection.lusl"
     float3 deltaWorld = endWorld - beginWorld;
     float lengthWorld = length(deltaWorld);
-    if (((((((inoutChain.LegCount >= 9u) || (IsFiniteBits(beginWorld) == false)) || (IsFiniteBits(endWorld) == false)) || (IsFiniteBits(lengthWorld) == false)) || (lengthWorld <= 0.0f)) || (IsFiniteBits(refractiveIndex) == false)) || (refractiveIndex <= 0.0f))
+    if (((((((chain.LegCount >= 9u) || (IsFiniteBits(beginWorld) == false)) || (IsFiniteBits(endWorld) == false)) || (IsFiniteBits(lengthWorld) == false)) || (lengthWorld <= 0.0f)) || (IsFiniteBits(refractiveIndex) == false)) || (refractiveIndex <= 0.0f))
     {
 #line 416 "wave_connection.lusl"
         return false;
     }
 #line 417 "wave_connection.lusl"
-    uint leg = inoutChain.LegCount;
-    inoutChain.BeginWorld[leg] = beginWorld;
-    inoutChain.EndWorld[leg] = endWorld;
-    inoutChain.DirectionWorld[leg] = deltaWorld / lengthWorld;
-    inoutChain.LengthWorld[leg] = lengthWorld;
-    inoutChain.RefractiveIndex[leg] = refractiveIndex;
+    uint leg = chain.LegCount;
+    chain.BeginWorld[leg] = beginWorld;
+    chain.EndWorld[leg] = endWorld;
+    chain.DirectionWorld[leg] = deltaWorld / lengthWorld;
+    chain.LengthWorld[leg] = lengthWorld;
+    chain.RefractiveIndex[leg] = refractiveIndex;
     if (isReflectedEntry == true)
     {
 #line 424 "wave_connection.lusl"
-        inoutChain.ReflectedEntryMask |= 1u << (leg & 31u);
+        chain.ReflectedEntryMask |= 1u << (leg & 31u);
     }
 #line 425 "wave_connection.lusl"
-    inoutChain.LegCount = leg + 1u;
+    chain.LegCount = leg + 1u;
     return true;
 }
 #line 432 "wave_connection.lusl"
-bool TryMakeDistantWaveSourceDistance(SceneContext scene, float3 originWorld, float3 towardLightWorld, float wavelengthWorld, out float outDistanceWorld)
+bool TryMakeDistantWaveSourceDistance(SceneContext scene, float3 originWorld, float3 towardLightWorld, float wavelengthWorld, out float distanceWorld)
 {
 #line 438 "wave_connection.lusl"
     float minimumWorld = 64.0f * wavelengthWorld;
-    outDistanceWorld = minimumWorld;
+    distanceWorld = minimumWorld;
     if (GetGeometryHierarchyNodeCount(scene) == 0u)
     {
 #line 441 "wave_connection.lusl"
@@ -483,26 +483,26 @@ bool TryMakeDistantWaveSourceDistance(SceneContext scene, float3 originWorld, fl
     float largestWorld = max(abs(originWorld.x), max(abs(originWorld.y), abs(originWorld.z)));
     float escapeWorld = max(2.0f * wavelengthWorld, 9.5367431640625e-7f * (largestWorld + sphereDepthWorld));
 #line 452 "wave_connection.lusl"
-    float distanceWorld = max(minimumWorld, sphereDepthWorld + (4.0f * escapeWorld));
-    if (IsFiniteBits(distanceWorld) == false)
+    float sourceDistanceWorld = max(minimumWorld, sphereDepthWorld + (4.0f * escapeWorld));
+    if (IsFiniteBits(sourceDistanceWorld) == false)
     {
 #line 454 "wave_connection.lusl"
         return false;
     }
 #line 455 "wave_connection.lusl"
-    outDistanceWorld = distanceWorld;
+    distanceWorld = sourceDistanceWorld;
     return true;
 }
 #line 460 "wave_connection.lusl"
-bool TryMakeDistantWaveConnection(SceneContext scene, float3 receiverWorld, float3 towardLightWorld, float wavelengthWorld, out WaveConnectionChain outChain)
+bool TryMakeDistantWaveConnection(SceneContext scene, float3 receiverWorld, float3 towardLightWorld, float wavelengthWorld, out WaveConnectionChain chain)
 {
 #line 466 "wave_connection.lusl"
     float distanceWorld;
     bool isPlaced = TryMakeDistantWaveSourceDistance(scene, receiverWorld, towardLightWorld, wavelengthWorld, distanceWorld);
 #line 469 "wave_connection.lusl"
     float3 sourceWorld = receiverWorld + (towardLightWorld * distanceWorld);
-    outChain = MakeStraightWaveConnection(sourceWorld, receiverWorld, -towardLightWorld, distanceWorld);
-    outChain.IsDistantSource = true;
+    chain = MakeStraightWaveConnection(sourceWorld, receiverWorld, -towardLightWorld, distanceWorld);
+    chain.IsDistantSource = true;
     return ((isPlaced == true) && (IsFiniteBits(sourceWorld) == true)) && (IsFiniteBits(towardLightWorld) == true);
 }
 #line 475 "wave_connection.lusl"
@@ -533,10 +533,10 @@ float3 SampleDistantCoherenceDirection(float3 towardLightWorld, float deviationR
     return normalize((towardLightWorld + (axisXWorld * (radius * cos(angle)))) + (axisYWorld * (radius * sin(angle))));
 }
 #line 505 "wave_connection.lusl"
-bool TryCarryWaveConnectionFrame(float3 incidentWorld, float3 outgoingWorld, bool isReflected, inout float3 inoutAxisXWorld, inout float inoutHandedness)
+bool TryCarryWaveConnectionFrame(float3 incidentWorld, float3 outgoingWorld, bool isReflected, inout float3 axisXWorld, inout float handedness)
 {
 #line 511 "wave_connection.lusl"
-    float3 axisWorld = inoutAxisXWorld;
+    float3 axisWorld = axisXWorld;
     if (isReflected == true)
     {
         float3 normalWorld = incidentWorld - outgoingWorld;
@@ -549,7 +549,7 @@ bool TryCarryWaveConnectionFrame(float3 incidentWorld, float3 outgoingWorld, boo
 #line 518 "wave_connection.lusl"
         float3 unitNormalWorld = normalWorld / normalLength;
         axisWorld -= unitNormalWorld * (2.0f * dot(axisWorld, unitNormalWorld));
-        inoutHandedness = -inoutHandedness;
+        handedness = -handedness;
     }
     else
     {
@@ -577,22 +577,22 @@ bool TryCarryWaveConnectionFrame(float3 incidentWorld, float3 outgoingWorld, boo
         return false;
     }
 #line 540 "wave_connection.lusl"
-    inoutAxisXWorld = axisWorld / axisLength;
+    axisXWorld = axisWorld / axisLength;
     return true;
 }
 #line 545 "wave_connection.lusl"
-WaveQuery MeasureWaveConnectionChain(WaveConnectionChain chain, float wavelengthWorld, out float outDistanceWorld, out float outEndpointEscapeWorld, out float outRoundoffWorld)
+WaveQuery MeasureWaveConnectionChain(WaveConnectionChain chain, float wavelengthWorld, out float distanceWorld, out float endpointEscapeWorld, out float roundoffWorld)
 {
 #line 551 "wave_connection.lusl"
-    outDistanceWorld = 0.0f;
-    outEndpointEscapeWorld = 0.0f;
-    outRoundoffWorld = 0.0f;
+    distanceWorld = 0.0f;
+    endpointEscapeWorld = 0.0f;
+    roundoffWorld = 0.0f;
     if ((((chain.LegCount == 0u) || (chain.LegCount > 9u)) || (IsFiniteBits(wavelengthWorld) == false)) || (wavelengthWorld < 1e-9f))
     {
         return WaveQuery::Invalid;
     }
 #line 557 "wave_connection.lusl"
-    float distanceWorld = 0.0f;
+    float effectiveDistanceWorld = 0.0f;
     float geometricLengthWorld = 0.0f;
     float coordinateMagnitudeWorld = 0.0f;
     for (uint leg = 0u; leg < chain.LegCount; leg++)
@@ -606,28 +606,28 @@ WaveQuery MeasureWaveConnectionChain(WaveConnectionChain chain, float wavelength
             return WaveQuery::Invalid;
         }
 #line 571 "wave_connection.lusl"
-        distanceWorld += chain.LengthWorld[leg] / chain.RefractiveIndex[leg];
+        effectiveDistanceWorld += chain.LengthWorld[leg] / chain.RefractiveIndex[leg];
         geometricLengthWorld += chain.LengthWorld[leg];
         coordinateMagnitudeWorld = max(coordinateMagnitudeWorld, max(max(abs(beginWorld.x), max(abs(beginWorld.y), abs(beginWorld.z))), max(abs(endWorld.x), max(abs(endWorld.y), abs(endWorld.z)))));
     }
 #line 577 "wave_connection.lusl"
-    if ((IsFiniteBits(distanceWorld) == false) || ((wavelengthWorld / distanceWorld) > WAVE_CONNECTION_MAX_WAVELENGTH_TO_DISTANCE))
+    if ((IsFiniteBits(effectiveDistanceWorld) == false) || ((wavelengthWorld / effectiveDistanceWorld) > WAVE_CONNECTION_MAX_WAVELENGTH_TO_DISTANCE))
     {
         return WaveQuery::Invalid;
     }
 #line 580 "wave_connection.lusl"
     float coordinateScaleWorld = max(geometricLengthWorld, coordinateMagnitudeWorld);
-    float endpointEscapeWorld = max(2.0f * wavelengthWorld, 9.5367431640625e-7f * coordinateScaleWorld);
+    float requiredEscapeWorld = max(2.0f * wavelengthWorld, 9.5367431640625e-7f * coordinateScaleWorld);
 #line 583 "wave_connection.lusl"
-    if ((2.0f * endpointEscapeWorld) >= distanceWorld)
+    if ((2.0f * requiredEscapeWorld) >= effectiveDistanceWorld)
     {
 #line 584 "wave_connection.lusl"
         return WaveQuery::Invalid;
     }
 #line 585 "wave_connection.lusl"
-    outDistanceWorld = distanceWorld;
-    outEndpointEscapeWorld = endpointEscapeWorld;
-    outRoundoffWorld = 9.5367431640625e-7f * coordinateScaleWorld;
+    distanceWorld = effectiveDistanceWorld;
+    endpointEscapeWorld = requiredEscapeWorld;
+    roundoffWorld = 9.5367431640625e-7f * coordinateScaleWorld;
     return WaveQuery::Ready;
 }
 #line 593 "wave_connection.lusl"
@@ -717,7 +717,7 @@ WaveAstigmatism MakeStigmaticWaveAstigmatism()
     return astigmatism;
 }
 #line 691 "wave_connection.lusl"
-void EnterWaveAstigmaticLeg(WaveConnectionChain chain, uint leg, float3 axisXWorld, float handedness, inout WaveAstigmatism inoutAstigmatism)
+void EnterWaveAstigmaticLeg(WaveConnectionChain chain, uint leg, float3 axisXWorld, float handedness, inout WaveAstigmatism astigmatism)
 {
 #line 697 "wave_connection.lusl"
     float incidentIndex = chain.RefractiveIndex[leg - 1u];
@@ -761,18 +761,18 @@ void EnterWaveAstigmaticLeg(WaveConnectionChain chain, uint leg, float3 axisXWor
     float shear = (stretch * tangent.x) * tangent.y;
     float4 interfaceMap = float4(1.0f + ((stretch * tangent.x) * tangent.x), shear, shear, 1.0f + ((stretch * tangent.y) * tangent.y));
 #line 725 "wave_connection.lusl"
-    inoutAstigmatism.SourceToLeg = MultiplyWaveMaps(interfaceMap, inoutAstigmatism.SourceToLeg);
-    inoutAstigmatism.IsAstigmatic = true;
+    astigmatism.SourceToLeg = MultiplyWaveMaps(interfaceMap, astigmatism.SourceToLeg);
+    astigmatism.IsAstigmatic = true;
 }
 #line 729 "wave_connection.lusl"
-void AdvanceWaveAstigmatism(float reducedLengthWorld, inout WaveAstigmatism inoutAstigmatism)
+void AdvanceWaveAstigmatism(float reducedLengthWorld, inout WaveAstigmatism astigmatism)
 {
-    if (inoutAstigmatism.IsAstigmatic == false)
+    if (astigmatism.IsAstigmatic == false)
     {
-        inoutAstigmatism.DistanceWorld.xz += reducedLengthWorld;
+        astigmatism.DistanceWorld.xz += reducedLengthWorld;
         return;
     }
-    inoutAstigmatism.DistanceWorld += ComputeWaveInverseGram(inoutAstigmatism.SourceToLeg) * reducedLengthWorld;
+    astigmatism.DistanceWorld += ComputeWaveInverseGram(astigmatism.SourceToLeg) * reducedLengthWorld;
 }
 #line 739 "wave_connection.lusl"
 float3 ComputeWaveAstigmaticDistance(WaveAstigmatism legStart, float legStartReducedWorld, float reducedDepthWorld)
@@ -890,7 +890,7 @@ EllipticalCone MakeWaveAstigmaticLegEnvelopeCone(WaveConnectionChain chain, uint
 }
 #line 860 "wave_connection.lusl"
 [noinline]
-WaveQuery EvaluateWaveChainConnection(SceneContext scene, WaveConnectionChain chain, float wavelengthWorld, inout float2 inoutField)
+WaveQuery EvaluateWaveChainConnection(SceneContext scene, WaveConnectionChain chain, float wavelengthWorld, inout float2 field)
 {
 #line 865 "wave_connection.lusl"
     float distanceWorld;
@@ -975,7 +975,7 @@ WaveQuery EvaluateWaveChainConnection(SceneContext scene, WaveConnectionChain ch
 #line 935 "wave_connection.lusl"
         if (isBlocked == true)
         {
-            inoutField = float2(0.0f);
+            field = float2(0.0f);
             return WaveQuery::Ready;
         }
         if (isEntirelyBallistic == true)
@@ -999,7 +999,7 @@ WaveQuery EvaluateWaveChainConnection(SceneContext scene, WaveConnectionChain ch
 #line 958 "wave_connection.lusl"
         if (isBlocked == true)
         {
-            inoutField = float2(0.0f);
+            field = float2(0.0f);
             return WaveQuery::Ready;
         }
         if (isEntirelyBallistic == true)
@@ -1112,7 +1112,7 @@ WaveQuery EvaluateWaveChainConnection(SceneContext scene, WaveConnectionChain ch
 #line 1067 "wave_connection.lusl"
             if (blockedCount == 1024u)
             {
-                inoutField = float2(0.0f);
+                field = float2(0.0f);
                 return WaveQuery::Ready;
             }
             if (blockedCount > 0u)
@@ -1151,7 +1151,7 @@ WaveQuery EvaluateWaveChainConnection(SceneContext scene, WaveConnectionChain ch
 #line 1108 "wave_connection.lusl"
                 if (isBlocked == true)
                 {
-                    inoutField = float2(0.0f);
+                    field = float2(0.0f);
                     return WaveQuery::Ready;
                 }
                 cone.NearWorld = (isEntirelyBallistic == true) ? cone.FarWorld : min(cone.FarWorld, cone.NearWorld + escapedWorld);
@@ -1167,12 +1167,12 @@ WaveQuery EvaluateWaveChainConnection(SceneContext scene, WaveConnectionChain ch
     }
     if (hasField == false)
     {
-        inoutField = float2(1.0f, 0.0f);
+        field = float2(1.0f, 0.0f);
         return WaveQuery::Ready;
     }
     PropagateWaveGrid(grid, distanceWorld - fieldDistanceWorld, wavelengthWorld, halfWidthsWorld, total.DistanceWorld - fieldDistanceMatrixWorld, isAstigmatic);
 #line 1134 "wave_connection.lusl"
-    float2 field = grid.Values[136u];
+    float2 propagatedField = grid.Values[136u];
 #line 1136 "wave_connection.lusl"
     float2 normalization = EvaluateWaveGaussian(0.0f, distanceWorld - waistDepthWorld, sigmaWorldSquared, wavenumber);
     if (all(normalization == float2(0.0f)) == true)
@@ -1181,26 +1181,26 @@ WaveQuery EvaluateWaveChainConnection(SceneContext scene, WaveConnectionChain ch
         return WaveQuery::Invalid;
     }
 #line 1139 "wave_connection.lusl"
-    float2 result = DivideWaveField(field, normalization);
+    float2 result = DivideWaveField(propagatedField, normalization);
     if ((IsFiniteBits(result.x) == false) || (IsFiniteBits(result.y) == false))
     {
 #line 1141 "wave_connection.lusl"
         return WaveQuery::Invalid;
     }
 #line 1142 "wave_connection.lusl"
-    inoutField = result;
+    field = result;
     return WaveQuery::Ready;
 }
 #line 1146 "wave_connection.lusl"
-WaveQuery EvaluateWaveConnectionToReceiver(SceneContext scene, float3 sourceWorld, float3 receiverWorld, float3 directionWorld, float distanceWorld, float wavelengthWorld, inout float2 inoutField)
+WaveQuery EvaluateWaveConnectionToReceiver(SceneContext scene, float3 sourceWorld, float3 receiverWorld, float3 directionWorld, float distanceWorld, float wavelengthWorld, inout float2 field)
 {
 #line 1154 "wave_connection.lusl"
-    return EvaluateWaveChainConnection(scene, MakeStraightWaveConnection(sourceWorld, receiverWorld, directionWorld, distanceWorld), wavelengthWorld, inoutField);
+    return EvaluateWaveChainConnection(scene, MakeStraightWaveConnection(sourceWorld, receiverWorld, directionWorld, distanceWorld), wavelengthWorld, field);
 }
 #line 1161 "wave_connection.lusl"
-WaveQuery EvaluateWaveConnection(SceneContext scene, float3 sourceWorld, float3 directionWorld, float distanceWorld, float wavelengthWorld, inout float2 inoutField)
+WaveQuery EvaluateWaveConnection(SceneContext scene, float3 sourceWorld, float3 directionWorld, float distanceWorld, float wavelengthWorld, inout float2 field)
 {
 #line 1168 "wave_connection.lusl"
-    return EvaluateWaveConnectionToReceiver(scene, sourceWorld, sourceWorld + (directionWorld * distanceWorld), directionWorld, distanceWorld, wavelengthWorld, inoutField);
+    return EvaluateWaveConnectionToReceiver(scene, sourceWorld, sourceWorld + (directionWorld * distanceWorld), directionWorld, distanceWorld, wavelengthWorld, field);
 }
 // clang-format on

@@ -92,7 +92,7 @@ ReferenceStrandStep SampleReferenceStrandStep(in BvhRay ray, uint32 excludedPrim
     ReferenceStrandStep step = 0;
     ReferenceStrandRay strandRay = { .OriginWorld = ray.OriginWorld, .DirectionWorld = ray.DirectionWorld, .MinimumDistanceWorld = ray.MinimumDistanceWorld, .MaximumDistanceWorld = ray.MaximumDistanceWorld };
     ReferenceStrandHit hit;
-    ReferenceStrandIntersection result = TraceReferenceStrandScene(Tile.y, strandRay, out hit, excludedPrimitive);
+    ReferenceStrandIntersection result = TraceReferenceStrandScene(firstWord = Tile.y, ray = strandRay, outHit => hit, excludedPrimitive = excludedPrimitive);
     step.Status = uint32(result);
     if (result != ReferenceStrandIntersection::Hit || hit.IsCap == true)
         return step;
@@ -112,7 +112,7 @@ ReferenceStrandStep SampleReferenceStrandStep(in BvhRay ray, uint32 excludedPrim
     else
     {
         float32x3 unusedWorld;
-        MakeOrthonormalBasis(hit.TangentWorld, out facingWorld, out unusedWorld);
+        MakeOrthonormalBasis(normal = hit.TangentWorld, outTangent => facingWorld, outBitangent => unusedWorld);
     }
     float32x3 bitangentWorld = cross(hit.TangentWorld, facingWorld);
     float32x3 viewTangent = float32x3(dot(viewWorld, hit.TangentWorld), dot(viewWorld, facingWorld), 0);

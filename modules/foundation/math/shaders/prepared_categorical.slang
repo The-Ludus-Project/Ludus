@@ -62,7 +62,7 @@ enum class PreparedCategoricalStatus : uint
     Invalid = 2u,
 };
 #line 40 "prepared_categorical.lusl"
-PreparedCategoricalStatus TryPrepareCategorical(float weights[16], uint count, inout PreparedCategoricalTable inoutTable)
+PreparedCategoricalStatus TryPrepareCategorical(float weights[16], uint count, inout PreparedCategoricalTable table)
 {
 #line 44 "prepared_categorical.lusl"
     if (count > 16u)
@@ -91,7 +91,7 @@ PreparedCategoricalStatus TryPrepareCategorical(float weights[16], uint count, i
 #line 67 "prepared_categorical.lusl"
     int exponentOffset = ComputeWeightExponentOffset(largestWeightBits);
     float subnormalScale = ComputeSubnormalWeightScale(exponentOffset);
-    PreparedCategoricalTable table = LudusPreparedCategoricalZero1();
+    PreparedCategoricalTable preparedTable = LudusPreparedCategoricalZero1();
     float total = 0.0f;
     [loop]
     for (uint index = 0u; index < count; index++)
@@ -99,7 +99,7 @@ PreparedCategoricalStatus TryPrepareCategorical(float weights[16], uint count, i
 #line 73 "prepared_categorical.lusl"
         float weight = ScaleNonnegativeWeight(weights[index], exponentOffset, subnormalScale);
         total = AccumulateCategoricalWeight(total, weight);
-        table.Words[2u + index] = asuint(total);
+        preparedTable.Words[2u + index] = asuint(total);
     }
 #line 78 "prepared_categorical.lusl"
     uint proportionalTickets = 16777216u - positiveCount;
@@ -111,15 +111,15 @@ PreparedCategoricalStatus TryPrepareCategorical(float weights[16], uint count, i
         uint word = 2u + index;
         uint magnitudeBits = asuint(weights[index]) & FLOAT_MAGNITUDE_BITS;
         reserved += (magnitudeBits != 0u) ? 1u : 0u;
-        float cumulative = asfloat(table.Words[word]);
+        float cumulative = asfloat(preparedTable.Words[word]);
         float scaled = ScaleCategoricalTicketBound(cumulative, total, proportionalTickets);
 #line 88 "prepared_categorical.lusl"
         uint share = (cumulative == total) ? proportionalTickets : min(uint(scaled), proportionalTickets);
-        table.Words[word] = share + reserved;
+        preparedTable.Words[word] = share + reserved;
     }
-    table.Words[0u] = 1u;
-    table.Words[1u] = count;
-    inoutTable = table;
+    preparedTable.Words[0u] = 1u;
+    preparedTable.Words[1u] = count;
+    table = preparedTable;
     return PreparedCategoricalStatus::Ready;
 }
 #line 97 "prepared_categorical.lusl"
@@ -140,7 +140,7 @@ float EvaluatePreparedCategoricalPmf(PreparedCategoricalTable table, uint index)
     return float(table.Words[word] - lower) / 16777216.0f;
 }
 #line 119 "prepared_categorical.lusl"
-bool TrySelectPreparedCategorical(PreparedCategoricalTable table, uint ticket, inout uint inoutIndex)
+bool TrySelectPreparedCategorical(PreparedCategoricalTable table, uint ticket, inout uint index)
 {
     uint count = table.Words[1u];
     if ((IsPreparedCategorical(table, count) == false) || (ticket >= 16777216u))
@@ -163,7 +163,7 @@ bool TrySelectPreparedCategorical(PreparedCategoricalTable table, uint ticket, i
             first = middle + 1u;
         }
     }
-    inoutIndex = first;
+    index = first;
     return true;
 }
 // clang-format on

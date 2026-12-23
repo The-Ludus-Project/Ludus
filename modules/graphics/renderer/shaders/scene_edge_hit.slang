@@ -80,16 +80,16 @@ bool IsSceneEdgeHitFaceMasked(uint triangleIndex)
     return asuint(Surface(triangleIndex, 5u).z) != 0u;
 }
 #line 134 "scene_edge_hit.lusl"
-WaveQuery CheckEdgeHitPlacement(float3 beginWorld, float3 endWorld, float3 pointWorld, out float3 outErrorWorld)
+WaveQuery CheckEdgeHitPlacement(float3 beginWorld, float3 endWorld, float3 pointWorld, out float3 errorWorld)
 {
-    outErrorWorld = float3(0.0f);
+    errorWorld = float3(0.0f);
     float3 edgeWorld = endWorld - beginWorld;
     float3 offsetWorld = pointWorld - beginWorld;
     float lengthWorld = sqrt(dot(edgeWorld, edgeWorld));
     float alongWorld = dot(offsetWorld, edgeWorld) / lengthWorld;
     float3 residualWorld = offsetWorld - (edgeWorld * (alongWorld / lengthWorld));
-    float3 errorWorld = ((abs(beginWorld) + abs(endWorld)) + abs(pointWorld)) * SCENE_EDGE_HIT_ERROR_FACTOR;
-    float uncertaintyWorld = length(errorWorld);
+    float3 coordinateErrorWorld = ((abs(beginWorld) + abs(endWorld)) + abs(pointWorld)) * SCENE_EDGE_HIT_ERROR_FACTOR;
+    float uncertaintyWorld = length(coordinateErrorWorld);
     if ((((IsFiniteBits(lengthWorld) == false) || (IsFiniteBits(alongWorld) == false)) || (IsFiniteBits(residualWorld) == false)) || (IsFiniteBits(uncertaintyWorld) == false))
     {
         return WaveQuery::Invalid;
@@ -106,15 +106,15 @@ WaveQuery CheckEdgeHitPlacement(float3 beginWorld, float3 endWorld, float3 point
         return WaveQuery::Unsupported;
     }
 #line 152 "scene_edge_hit.lusl"
-    outErrorWorld = errorWorld;
+    errorWorld = coordinateErrorWorld;
     return WaveQuery::Ready;
 }
 #line 158 "scene_edge_hit.lusl"
-WaveQuery FindEdgeHitFaces(SceneContext scene, float3 beginWorld, float3 endWorld, uint instance, uint stackCapacity, inout EdgeHitSearchCost inoutCost, out uint2 outFaces, out uint outFaceCount)
+WaveQuery FindEdgeHitFaces(SceneContext scene, float3 beginWorld, float3 endWorld, uint instance, uint stackCapacity, inout EdgeHitSearchCost cost, out uint2 faces, out uint faceCount)
 {
 #line 167 "scene_edge_hit.lusl"
-    outFaces = uint2(SCENE_INVALID_INDEX);
-    outFaceCount = 0u;
+    faces = uint2(SCENE_INVALID_INDEX);
+    faceCount = 0u;
     uint nodeCount = GetGeometryHierarchyNodeCount(scene);
     if (nodeCount == 0u)
     {
@@ -125,19 +125,19 @@ WaveQuery FindEdgeHitFaces(SceneContext scene, float3 beginWorld, float3 endWorl
     uint stack[64];
     uint stackCount = 1u;
     stack[0u] = 0u;
-    inoutCost.StackPeak = 1u;
+    cost.StackPeak = 1u;
     while (stackCount > 0u)
     {
         stackCount--;
         uint nodeIndex = stack[stackCount];
 #line 181 "scene_edge_hit.lusl"
-        if (inoutCost.NodeVisits >= nodeCount)
+        if (cost.NodeVisits >= nodeCount)
         {
 #line 182 "scene_edge_hit.lusl"
             return WaveQuery::Invalid;
         }
 #line 183 "scene_edge_hit.lusl"
-        inoutCost.NodeVisits++;
+        cost.NodeVisits++;
         GeometryHierarchyNode node = GetGeometryHierarchyNode(scene, nodeIndex);
         if (node.IsValid == false)
         {
@@ -163,7 +163,7 @@ WaveQuery FindEdgeHitFaces(SceneContext scene, float3 beginWorld, float3 endWorl
             stackCount++;
             stack[stackCount] = node.Left;
             stackCount++;
-            inoutCost.StackPeak = max(inoutCost.StackPeak, stackCount);
+            cost.StackPeak = max(cost.StackPeak, stackCount);
             continue;
         }
         for (uint slot = 0u; slot < node.TriangleCount; slot++)
@@ -186,25 +186,25 @@ WaveQuery FindEdgeHitFaces(SceneContext scene, float3 beginWorld, float3 endWorl
                 continue;
             }
 #line 212 "scene_edge_hit.lusl"
-            if (outFaceCount == SCENE_EDGE_HIT_EDGE_FACES)
+            if (faceCount == SCENE_EDGE_HIT_EDGE_FACES)
             {
 #line 213 "scene_edge_hit.lusl"
                 return WaveQuery::Unsupported;
             }
 #line 214 "scene_edge_hit.lusl"
-            outFaces[outFaceCount] = triangleIndex;
-            outFaceCount++;
+            faces[faceCount] = triangleIndex;
+            faceCount++;
         }
     }
     return WaveQuery::Ready;
 }
 #line 222 "scene_edge_hit.lusl"
-WaveQuery MakeEdgeHitWithCost(SceneContext scene, uint triangleIndex, uint beginCorner, uint endCorner, float3 pointWorld, uint stackCapacity, out EdgeHit outEdgeHit, out EdgeHitSearchCost outCost)
+WaveQuery MakeEdgeHitWithCost(SceneContext scene, uint triangleIndex, uint beginCorner, uint endCorner, float3 pointWorld, uint stackCapacity, out EdgeHit edgeHit, out EdgeHitSearchCost cost)
 {
 #line 231 "scene_edge_hit.lusl"
-    outEdgeHit = LudusSceneEdgeHitZero0();
-    outEdgeHit.TriangleIndices = uint2(SCENE_INVALID_INDEX);
-    outCost = LudusSceneEdgeHitZero1();
+    edgeHit = LudusSceneEdgeHitZero0();
+    edgeHit.TriangleIndices = uint2(SCENE_INVALID_INDEX);
+    cost = LudusSceneEdgeHitZero1();
     if (((scene.Version != SCENE_INTERFACE_VERSION) || (stackCapacity == 0u)) || (stackCapacity > 64u))
     {
 #line 235 "scene_edge_hit.lusl"
@@ -250,7 +250,7 @@ WaveQuery MakeEdgeHitWithCost(SceneContext scene, uint triangleIndex, uint begin
     uint instance = GetSceneEdgeHitInstance(triangleIndex);
     uint2 faces;
     uint faceCount;
-    WaveQuery search = FindEdgeHitFaces(scene, beginWorld, endWorld, instance, stackCapacity, outCost, faces, faceCount);
+    WaveQuery search = FindEdgeHitFaces(scene, beginWorld, endWorld, instance, stackCapacity, cost, faces, faceCount);
 #line 261 "scene_edge_hit.lusl"
     if (search != WaveQuery::Ready)
     {
@@ -289,25 +289,25 @@ WaveQuery MakeEdgeHitWithCost(SceneContext scene, uint triangleIndex, uint begin
         }
     }
 #line 286 "scene_edge_hit.lusl"
-    outEdgeHit.PositionWorld = pointWorld;
-    outEdgeHit.PositionErrorWorld = errorWorld;
-    outEdgeHit.Generation = scene.Generation;
-    outEdgeHit.InstanceIndex = instance;
-    outEdgeHit.SeedTriangleIndex = triangleIndex;
-    outEdgeHit.BeginCorner = beginCorner;
-    outEdgeHit.EndCorner = endCorner;
-    outEdgeHit.TriangleIndices = (faceCount == 1u) ? uint2(faces.x, SCENE_INVALID_INDEX) : uint2(min(faces.x, faces.y), max(faces.x, faces.y));
+    edgeHit.PositionWorld = pointWorld;
+    edgeHit.PositionErrorWorld = errorWorld;
+    edgeHit.Generation = scene.Generation;
+    edgeHit.InstanceIndex = instance;
+    edgeHit.SeedTriangleIndex = triangleIndex;
+    edgeHit.BeginCorner = beginCorner;
+    edgeHit.EndCorner = endCorner;
+    edgeHit.TriangleIndices = (faceCount == 1u) ? uint2(faces.x, SCENE_INVALID_INDEX) : uint2(min(faces.x, faces.y), max(faces.x, faces.y));
 #line 295 "scene_edge_hit.lusl"
-    outEdgeHit.FaceCount = faceCount;
-    outEdgeHit.IsValid = true;
+    edgeHit.FaceCount = faceCount;
+    edgeHit.IsValid = true;
     return WaveQuery::Ready;
 }
 #line 310 "scene_edge_hit.lusl"
-WaveQuery MakeEdgeHit(SceneContext scene, uint triangleIndex, uint beginCorner, uint endCorner, float3 pointWorld, out EdgeHit outEdgeHit)
+WaveQuery MakeEdgeHit(SceneContext scene, uint triangleIndex, uint beginCorner, uint endCorner, float3 pointWorld, out EdgeHit edgeHit)
 {
 #line 317 "scene_edge_hit.lusl"
     EdgeHitSearchCost unusedCost;
-    return MakeEdgeHitWithCost(scene, triangleIndex, beginCorner, endCorner, pointWorld, 64u, outEdgeHit, unusedCost);
+    return MakeEdgeHitWithCost(scene, triangleIndex, beginCorner, endCorner, pointWorld, 64u, edgeHit, unusedCost);
 }
 #line 330 "scene_edge_hit.lusl"
 bool IsEdgeHitCurrent(SceneContext scene, EdgeHit edgeHit)

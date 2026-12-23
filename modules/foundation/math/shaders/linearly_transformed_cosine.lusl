@@ -68,9 +68,9 @@ LinearlyTransformedCosine MakeIdentityLinearlyTransformedCosine()
 // Make an LTC from the three columns of M^-1. Returns false, leaving the identity, for a nonfinite entry, a zero
 // matrix, a largest-magnitude entry of at least 2^127, a determinant that is not positive or a scaled determinant below
 // MIN_LINEARLY_TRANSFORMED_COSINE_DETERMINANT: the C++ NonFiniteInput, Degenerate and IllConditioned statuses.
-bool TryMakeLinearlyTransformedCosine(float32x3 inverseTransform[LTC_COLUMNS], out LinearlyTransformedCosine outDistribution)
+bool TryMakeLinearlyTransformedCosine(float32x3 inverseTransform[LTC_COLUMNS], out LinearlyTransformedCosine distribution)
 {
-    outDistribution = MakeIdentityLinearlyTransformedCosine();
+    distribution = MakeIdentityLinearlyTransformedCosine();
     if (IsFiniteBits(inverseTransform[0]) == false || IsFiniteBits(inverseTransform[1]) == false ||
         IsFiniteBits(inverseTransform[2]) == false)
     {
@@ -104,7 +104,7 @@ bool TryMakeLinearlyTransformedCosine(float32x3 inverseTransform[LTC_COLUMNS], o
     result.Transform[1] = float32x3(row0.y, row1.y, row2.y);
     result.Transform[2] = float32x3(row0.z, row1.z, row2.z);
     result.InverseDeterminant = determinant;
-    outDistribution = result;
+    distribution = result;
     return true;
 }
 // max(0, (M^-1 w).z) |M^-1| / |M^-1 w|^4, or zero.
@@ -135,11 +135,11 @@ float32 EvaluateLinearlyTransformedCosine(LinearlyTransformedCosine distribution
 // an empty clip succeeds with TransformedPolygon.ProjectedSolidAngle == 0.
 bool TryPrepareLinearlyTransformedCosinePolygon(ProjectedPolygonInput polygon,
                                                 LinearlyTransformedCosine distribution,
-                                                out LinearlyTransformedCosinePolygon outPolygon)
+                                                out LinearlyTransformedCosinePolygon preparedPolygon)
 {
-    outPolygon = 0;
-    outPolygon.TransformedPolygon = MakeEmptyProjectedSolidAnglePolygon(false);
-    outPolygon.Distribution = distribution;
+    preparedPolygon = 0;
+    preparedPolygon.TransformedPolygon = MakeEmptyProjectedSolidAnglePolygon(false);
+    preparedPolygon.Distribution = distribution;
     if (polygon.VertexCount < 3 || polygon.VertexCount > MAX_PROJECTED_POLYGON_INPUT_VERTICES)
     {
         return false;
@@ -154,7 +154,7 @@ bool TryPrepareLinearlyTransformedCosinePolygon(ProjectedPolygonInput polygon,
         }
         transformed.PositionsTangent[i] = MultiplyColumns(distribution.InverseTransform, polygon.PositionsTangent[i]);
     }
-    return TryPrepareProjectedSolidAnglePolygon(transformed, out outPolygon.TransformedPolygon);
+    return TryPrepareProjectedSolidAnglePolygon(polygon = transformed, outPolygon => preparedPolygon.TransformedPolygon);
 }
 // The LTC's integral over the polygon, in [0, 1]; zero when the clip is empty.
 float32 GetLinearlyTransformedCosinePolygonIntegral(LinearlyTransformedCosinePolygon polygon)
@@ -165,11 +165,11 @@ float32 GetLinearlyTransformedCosinePolygonIntegral(LinearlyTransformedCosinePol
 // false, leaving outDirectionTangent zero, for random numbers outside [0, 1], an empty clip or a nonfinite sample.
 bool TrySampleLinearlyTransformedCosinePolygon(LinearlyTransformedCosinePolygon polygon,
                                                float32x2 randomNumbers,
-                                               out float32x3 outDirectionTangent)
+                                               out float32x3 directionTangent)
 {
-    outDirectionTangent = float32x3(0.0);
+    directionTangent = float32x3(0.0);
     float32x3 cosineDirection;
-    if (TrySampleProjectedSolidAnglePolygon(polygon.TransformedPolygon, randomNumbers, out cosineDirection) == false)
+    if (TrySampleProjectedSolidAnglePolygon(polygon = polygon.TransformedPolygon, randomNumbers = randomNumbers, outDirectionTangent => cosineDirection) == false)
     {
         return false;
     }
@@ -184,7 +184,7 @@ bool TrySampleLinearlyTransformedCosinePolygon(LinearlyTransformedCosinePolygon 
     {
         return false;
     }
-    outDirectionTangent = result;
+    directionTangent = result;
     return true;
 }
 // p(w) divided by the polygon integral for a direction inside the polygon's solid angle; zero where (M^-1 w).z <= 0,
@@ -256,9 +256,9 @@ float32x3 IntegrateApproximateEdge(float32x3 direction0, float32x3 direction1)
 // Returns false, leaving outIntegral empty, for a vertex count outside [3, 7] or a nonfinite coordinate, the C++
 // InvalidArgument and NonFiniteInput statuses; a polygon whose plane contains the origin succeeds with zero outputs.
 bool TryApproximateClampedCosinePolygonIntegral(ProjectedPolygonInput polygon,
-                                                out ApproximatePolygonIntegral outIntegral)
+                                                out ApproximatePolygonIntegral integral)
 {
-    outIntegral = MakeEmptyApproximatePolygonIntegral();
+    integral = MakeEmptyApproximatePolygonIntegral();
     if (polygon.VertexCount < 3 || polygon.VertexCount > MAX_PROJECTED_POLYGON_INPUT_VERTICES)
     {
         return false;
@@ -318,16 +318,16 @@ bool TryApproximateClampedCosinePolygonIntegral(ProjectedPolygonInput polygon,
         float32 length = sqrt(dot(result.VectorFormFactor, result.VectorFormFactor));
         result.Integral = min(max((length * length + result.VectorFormFactor.z) / (length + 1.0), 0.0), 1.0);
     }
-    outIntegral = result;
+    integral = result;
     return true;
 }
 // Transform by M^-1 and approximate there; the same failures as TryApproximateClampedCosinePolygonIntegral, plus a
 // nonfinite transformed coordinate.
 bool TryApproximateLinearlyTransformedCosinePolygonIntegral(ProjectedPolygonInput polygon,
                                                             LinearlyTransformedCosine distribution,
-                                                            out ApproximatePolygonIntegral outIntegral)
+                                                            out ApproximatePolygonIntegral integral)
 {
-    outIntegral = MakeEmptyApproximatePolygonIntegral();
+    integral = MakeEmptyApproximatePolygonIntegral();
     if (polygon.VertexCount < 3 || polygon.VertexCount > MAX_PROJECTED_POLYGON_INPUT_VERTICES)
     {
         return false;
@@ -342,5 +342,5 @@ bool TryApproximateLinearlyTransformedCosinePolygonIntegral(ProjectedPolygonInpu
         }
         transformed.PositionsTangent[i] = MultiplyColumns(distribution.InverseTransform, polygon.PositionsTangent[i]);
     }
-    return TryApproximateClampedCosinePolygonIntegral(transformed, out outIntegral);
+    return TryApproximateClampedCosinePolygonIntegral(polygon = transformed, integral => integral);
 }

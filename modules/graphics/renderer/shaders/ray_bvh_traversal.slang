@@ -45,11 +45,11 @@ float ComputeBvhEdgeFunction(float2 first, float2 second)
     float value = (low.x * high.y) - (low.y * high.x);
     return (isSwapped == true) ? (-value) : value;
 }
-bool IntersectBvhTriangle(uint triangle, BvhRay ray, float limitWorld, out float outDistanceWorld, out float2 outBarycentric)
+bool IntersectBvhTriangle(uint triangle, BvhRay ray, float limitWorld, out float distanceWorld, out float2 barycentric)
 {
 #line 87 "ray_bvh_traversal.lusl"
-    outDistanceWorld = 0.0f;
-    outBarycentric = float2(0.0f);
+    distanceWorld = 0.0f;
+    barycentric = float2(0.0f);
     uint z = 0u;
     for (uint axis = 1u; axis < 3u; axis++)
     {
@@ -102,7 +102,7 @@ bool IntersectBvhTriangle(uint triangle, BvhRay ray, float limitWorld, out float
         return false;
     }
 #line 132 "ray_bvh_traversal.lusl"
-    float distanceWorld = dot(edge, pz) / determinant;
+    float hitDistanceWorld = dot(edge, pz) / determinant;
     if (any(isConstant) == true)
     {
         uint axis = (isConstant.x == true) ? 0u : ((isConstant.y == true) ? 1u : 2u);
@@ -112,19 +112,19 @@ bool IntersectBvhTriangle(uint triangle, BvhRay ray, float limitWorld, out float
             return false;
         }
 #line 138 "ray_bvh_traversal.lusl"
-        distanceWorld = (firstWorld[axis] - ray.OriginWorld[axis]) / ray.DirectionWorld[axis];
+        hitDistanceWorld = (firstWorld[axis] - ray.OriginWorld[axis]) / ray.DirectionWorld[axis];
     }
-    if ((distanceWorld < ray.MinimumDistanceWorld) || (distanceWorld > limitWorld))
+    if ((hitDistanceWorld < ray.MinimumDistanceWorld) || (hitDistanceWorld > limitWorld))
     {
 #line 141 "ray_bvh_traversal.lusl"
         return false;
     }
 #line 142 "ray_bvh_traversal.lusl"
-    outDistanceWorld = distanceWorld;
+    distanceWorld = hitDistanceWorld;
 #line 147 "ray_bvh_traversal.lusl"
     float second = saturate(edge.y / determinant);
     float third = min(saturate(edge.z / determinant), 1.0f - second);
-    outBarycentric = float2(second, third);
+    barycentric = float2(second, third);
     return true;
 }
 #line 153 "ray_bvh_traversal.lusl"

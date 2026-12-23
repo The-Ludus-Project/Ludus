@@ -982,9 +982,9 @@ uint SelectEmitter(uint value)
 #line 370 "renderer_gpu_preview.lusl"
     return low;
 }
-bool FindEmitter(uint t, out uint outEmitter)
+bool FindEmitter(uint t, out uint emitter)
 {
-    outEmitter = 0u;
+    emitter = 0u;
     uint low = 0u;
     uint high = Counts.z;
     while (low < high)
@@ -1008,7 +1008,7 @@ bool FindEmitter(uint t, out uint outEmitter)
         return false;
     }
 #line 387 "renderer_gpu_preview.lusl"
-    outEmitter = low;
+    emitter = low;
     return true;
 }
 #line 391 "renderer_gpu_preview.lusl"
@@ -1069,11 +1069,11 @@ GgxReflectionTerms EvaluateGgxReflectionTerms(float3 color, float metallic, Mate
 #line 445 "renderer_gpu_preview.lusl"
     return result;
 }
-void EvaluateScattering(float3 color, float metallic, float roughness, MaterialModel model, float3 eta, float3 extinction, float conductorAlpha, uint programOffset, float3 normalWorld, float3 v, float3 l, out float3 outValue, out float outPdf)
+void EvaluateScattering(float3 color, float metallic, float roughness, MaterialModel model, float3 eta, float3 extinction, float conductorAlpha, uint programOffset, float3 normalWorld, float3 v, float3 l, out float3 value, out float pdf)
 {
 #line 461 "renderer_gpu_preview.lusl"
-    outValue = float3(0.0f);
-    outPdf = 0.0f;
+    value = float3(0.0f);
+    pdf = 0.0f;
     float nv = dot(normalWorld, v);
     float nl = dot(normalWorld, l);
     if ((nv <= 0.0f) || (nl <= 0.0f))
@@ -1089,22 +1089,22 @@ void EvaluateScattering(float3 color, float metallic, float roughness, MaterialM
         inputs.Roughness = roughness;
         inputs.Metallic = metallic;
         float4 evaluated = EvaluateMaterialProgram(programOffset, inputs, normalWorld, v, l);
-        outValue = evaluated.xyz;
-        outPdf = evaluated.w;
+        value = evaluated.xyz;
+        pdf = evaluated.w;
         return;
     }
     if (model == MaterialModel::ProjectBrdf)
     {
         float4 evaluated = EvaluateProjectBrdf(color, roughness, eta, extinction, nv, nl);
-        outValue = evaluated.xyz;
-        outPdf = evaluated.w;
+        value = evaluated.xyz;
+        pdf = evaluated.w;
         return;
     }
     bool isMix = model == MaterialModel::DiffuseConductorMix;
     if ((model == MaterialModel::Diffuse) || ((isMix == true) && (metallic == 0.0f)))
     {
-        outValue = color / PI;
-        outPdf = nl / PI;
+        value = color / PI;
+        pdf = nl / PI;
         return;
     }
     GgxReflectionTerms specular = EvaluateGgxReflectionTerms(color, metallic, model, eta, extinction, ComputeMaterialAlpha(model, roughness, conductorAlpha), normalWorld, v, l, nv, nl);
@@ -1112,21 +1112,21 @@ void EvaluateScattering(float3 color, float metallic, float roughness, MaterialM
     float3 fresnel = specular.Fresnel;
     bool isConductor = model == MaterialModel::Conductor;
     float diffuseFraction = (isConductor == true) ? 0.0f : (1.0f - metallic);
-    outValue = (fresnel * (specular.Distribution * specular.Visibility)) + ((color * (1.0f - fresnel)) * (diffuseFraction / PI));
+    value = (fresnel * (specular.Distribution * specular.Visibility)) + ((color * (1.0f - fresnel)) * (diffuseFraction / PI));
     float probability = ComputeMaterialSpecularProbability(model, metallic);
     if (isMix == true)
     {
 #line 509 "renderer_gpu_preview.lusl"
-        outValue = (fresnel * ((specular.Distribution * specular.Visibility) * probability)) + (color * ((1.0f - probability) / PI));
+        value = (fresnel * ((specular.Distribution * specular.Visibility) * probability)) + (color * ((1.0f - probability) / PI));
     }
-    outPdf = ((probability * specular.Distribution) / (2.0f * (nv + specular.ViewLambda))) + (((1.0f - probability) * nl) / PI);
+    pdf = ((probability * specular.Distribution) / (2.0f * (nv + specular.ViewLambda))) + (((1.0f - probability) * nl) / PI);
 }
 #line 518 "renderer_gpu_preview.lusl"
-void EvaluateScatteringSpecularLobe(float3 color, float metallic, float roughness, MaterialModel model, float3 eta, float3 extinction, float conductorAlpha, float3 normalWorld, float3 v, float3 l, out float3 outValue, out float outPdf)
+void EvaluateScatteringSpecularLobe(float3 color, float metallic, float roughness, MaterialModel model, float3 eta, float3 extinction, float conductorAlpha, float3 normalWorld, float3 v, float3 l, out float3 value, out float pdf)
 {
 #line 531 "renderer_gpu_preview.lusl"
-    outValue = float3(0.0f);
-    outPdf = 0.0f;
+    value = float3(0.0f);
+    pdf = 0.0f;
     float nv = dot(normalWorld, v);
     float nl = dot(normalWorld, l);
     bool isMix = model == MaterialModel::DiffuseConductorMix;
@@ -1138,8 +1138,8 @@ void EvaluateScatteringSpecularLobe(float3 color, float metallic, float roughnes
     GgxReflectionTerms specular = EvaluateGgxReflectionTerms(color, metallic, model, eta, extinction, ComputeMaterialAlpha(model, roughness, conductorAlpha), normalWorld, v, l, nv, nl);
 #line 550 "renderer_gpu_preview.lusl"
     float weight = (isMix == true) ? ComputeMaterialSpecularProbability(model, metallic) : 1.0f;
-    outValue = specular.Fresnel * ((specular.Distribution * specular.Visibility) * weight);
-    outPdf = specular.Distribution / (2.0f * (nv + specular.ViewLambda));
+    value = specular.Fresnel * ((specular.Distribution * specular.Visibility) * weight);
+    pdf = specular.Distribution / (2.0f * (nv + specular.ViewLambda));
 }
 float3 SampleScatteringBsdf(float3 normalWorld, float3 viewDirectionWorld, float alpha, float probability, float3 u)
 {
@@ -1181,10 +1181,10 @@ float3 SampleScatteringBsdf(float3 normalWorld, float3 viewDirectionWorld, float
     return NormalizeOrZero(((x * local.x) + (y * local.y)) + (normalWorld * local.z));
 }
 #line 586 "renderer_gpu_preview.lusl"
-void Evaluate(float3 color, float metallic, float roughness, float3 normalWorld, float3 viewWorld, float3 lightWorld, out float3 outValue, out float outPdf)
+void Evaluate(float3 color, float metallic, float roughness, float3 normalWorld, float3 viewWorld, float3 lightWorld, out float3 value, out float pdf)
 {
 #line 595 "renderer_gpu_preview.lusl"
-    EvaluateScattering(color, metallic, roughness, MaterialModel::MetallicRoughness, float3(1.0f), float3(0.0f), 1.0f, 0u, normalWorld, viewWorld, lightWorld, outValue, outPdf);
+    EvaluateScattering(color, metallic, roughness, MaterialModel::MetallicRoughness, float3(1.0f), float3(0.0f), 1.0f, 0u, normalWorld, viewWorld, lightWorld, value, pdf);
 }
 #line 609 "renderer_gpu_preview.lusl"
 float3 SampleBsdf(float3 normalWorld, float3 viewWorld, float roughness, float probability, float3 samples)
@@ -1230,16 +1230,16 @@ float4 EvaluateEnvironmentWorld(float3 directionWorld)
     value.w = (value.w - previous) / ComputeEnvironmentSolidAngle(cell.y, width, height);
     return value;
 }
-void SampleEnvironmentWorld(float selector, float latitude, out float3 outDirectionWorld, out float3 outRadiance, out float outPdf)
+void SampleEnvironmentWorld(float selector, float latitude, out float3 directionWorld, out float3 radiance, out float pdf)
 {
 #line 657 "renderer_gpu_preview.lusl"
     if (SurfaceLayout.w == 0u)
     {
         float cosine = 1.0f - (2.0f * selector);
         float radius = sqrt(max(0.0f, 1.0f - (cosine * cosine)));
-        outDirectionWorld = float3(radius * cos((2.0f * PI) * latitude), radius * sin((2.0f * PI) * latitude), cosine);
-        outRadiance = Environment.xyz;
-        outPdf = 1.0f / (4.0f * PI);
+        directionWorld = float3(radius * cos((2.0f * PI) * latitude), radius * sin((2.0f * PI) * latitude), cosine);
+        radiance = Environment.xyz;
+        pdf = 1.0f / (4.0f * PI);
         return;
     }
     uint width = asuint(SceneValue(SurfaceLayout.w - 1u).x);
@@ -1268,9 +1268,9 @@ void SampleEnvironmentWorld(float selector, float latitude, out float3 outDirect
     float row = float(low / width);
     float cosine = lerp(cos((PI * row) / float(height)), cos((PI * (row + 1.0f)) / float(height)), latitude);
     float radius = sqrt(max(0.0f, 1.0f - (cosine * cosine)));
-    outDirectionWorld = float3(radius * cos(longitude), cosine, radius * sin(longitude));
-    outRadiance = value.xyz;
-    outPdf = probability / ComputeEnvironmentSolidAngle(low / width, width, height);
+    directionWorld = float3(radius * cos(longitude), cosine, radius * sin(longitude));
+    radiance = value.xyz;
+    pdf = probability / ComputeEnvironmentSolidAngle(low / width, width, height);
 }
 float3 Integrate(uint pixel, uint sample)
 {

@@ -8,11 +8,11 @@
 #include "complex.slang"
 #include "double_float.slang"
 #line 13 "ray_triangle.lusl"
-bool TryIntersectRayTriangle(float3 origin, float3 direction, float3 position0, float3 position1, float3 position2, out float outDistance, out float2 outBarycentric)
+bool TryIntersectRayTriangle(float3 origin, float3 direction, float3 position0, float3 position1, float3 position2, out float distance, out float2 barycentric)
 {
 #line 21 "ray_triangle.lusl"
-    outDistance = 0.0f;
-    outBarycentric = float2(0.0f);
+    distance = 0.0f;
+    barycentric = float2(0.0f);
     float3 edge1 = position1 - position0;
     float3 edge2 = position2 - position0;
     float3 normal = cross(edge1, edge2);
@@ -25,23 +25,23 @@ bool TryIntersectRayTriangle(float3 origin, float3 direction, float3 position0, 
         return false;
     }
 #line 31 "ray_triangle.lusl"
-    float distance = dot(normal, position0 - origin) / denominator;
-    if ((IsFiniteBits(distance) == false) || ((distance > 0.0f) == false))
+    float planeDistance = dot(normal, position0 - origin) / denominator;
+    if ((IsFiniteBits(planeDistance) == false) || ((planeDistance > 0.0f) == false))
     {
 #line 33 "ray_triangle.lusl"
         return false;
     }
 #line 34 "ray_triangle.lusl"
-    float3 offset = (origin + (direction * distance)) - position0;
-    float2 barycentric = float2(dot(normal, cross(offset, edge2)), dot(normal, cross(edge1, offset))) / normalLengthSquared;
+    float3 offset = (origin + (direction * planeDistance)) - position0;
+    float2 hitBarycentric = float2(dot(normal, cross(offset, edge2)), dot(normal, cross(edge1, offset))) / normalLengthSquared;
 #line 37 "ray_triangle.lusl"
-    if ((((IsFiniteBits(barycentric.x) == false) || (IsFiniteBits(barycentric.y) == false)) || (any(barycentric < float2(0.0f)) == true)) || ((barycentric.x + barycentric.y) > 1.0f))
+    if ((((IsFiniteBits(hitBarycentric.x) == false) || (IsFiniteBits(hitBarycentric.y) == false)) || (any(hitBarycentric < float2(0.0f)) == true)) || ((hitBarycentric.x + hitBarycentric.y) > 1.0f))
     {
         return false;
     }
 #line 40 "ray_triangle.lusl"
-    outDistance = distance;
-    outBarycentric = barycentric;
+    distance = planeDistance;
+    barycentric = hitBarycentric;
     return true;
 }
 // clang-format on

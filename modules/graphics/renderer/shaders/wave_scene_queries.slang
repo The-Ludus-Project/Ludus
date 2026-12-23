@@ -87,7 +87,7 @@ struct WaveRegionBounds
     float NearestFarWorld;
     bool HasHit;
 };
-WaveQuery WalkWaveRegion(SceneContext scene, EllipticalCone cone, WaveRegionWalk mode, inout WaveRegionBounds inoutBounds, inout WaveInteractionRegion inoutRegion)
+WaveQuery WalkWaveRegion(SceneContext scene, EllipticalCone cone, WaveRegionWalk mode, inout WaveRegionBounds bounds, inout WaveInteractionRegion region)
 {
 #line 120 "wave_scene_queries.lusl"
     uint nodeCount = GetGeometryHierarchyNodeCount(scene);
@@ -115,7 +115,7 @@ WaveQuery WalkWaveRegion(SceneContext scene, EllipticalCone cone, WaveRegionWalk
         if (mode == WaveRegionWalk::Locate)
         {
 #line 135 "wave_scene_queries.lusl"
-            clipped.FarWorld = inoutBounds.NearestWorld;
+            clipped.FarWorld = bounds.NearestWorld;
         }
 #line 136 "wave_scene_queries.lusl"
         bool canIntersect;
@@ -174,24 +174,24 @@ WaveQuery WalkWaveRegion(SceneContext scene, EllipticalCone cone, WaveRegionWalk
 #line 166 "wave_scene_queries.lusl"
             if (mode == WaveRegionWalk::Probe)
             {
-                inoutBounds.HasHit = true;
+                bounds.HasHit = true;
                 return WaveQuery::Ready;
             }
-            if (intersection.NearWorld < inoutBounds.NearestWorld)
+            if (intersection.NearWorld < bounds.NearestWorld)
             {
-                inoutBounds.NearestWorld = intersection.NearWorld;
-                inoutBounds.NearestFarWorld = intersection.FarWorld;
+                bounds.NearestWorld = intersection.NearWorld;
+                bounds.NearestFarWorld = intersection.FarWorld;
             }
             if (mode == WaveRegionWalk::Gather)
             {
-                if (inoutRegion.TriangleCount == 256u)
+                if (region.TriangleCount == 256u)
                 {
 #line 179 "wave_scene_queries.lusl"
                     return WaveQuery::Capacity;
                 }
 #line 180 "wave_scene_queries.lusl"
-                inoutRegion.Triangles[inoutRegion.TriangleCount] = triangleIndex;
-                inoutRegion.TriangleCount++;
+                region.Triangles[region.TriangleCount] = triangleIndex;
+                region.TriangleCount++;
             }
         }
     }
@@ -199,10 +199,10 @@ WaveQuery WalkWaveRegion(SceneContext scene, EllipticalCone cone, WaveRegionWalk
 }
 #line 188 "wave_scene_queries.lusl"
 [noinline]
-WaveQuery TestWaveInteraction(SceneContext scene, EllipticalCone cone, out bool outHasHit)
+WaveQuery TestWaveInteraction(SceneContext scene, EllipticalCone cone, out bool hasHit)
 {
 #line 190 "wave_scene_queries.lusl"
-    outHasHit = false;
+    hasHit = false;
     if (IsValidEllipticalCone(cone) == false)
     {
 #line 192 "wave_scene_queries.lusl"
@@ -212,12 +212,12 @@ WaveQuery TestWaveInteraction(SceneContext scene, EllipticalCone cone, out bool 
     WaveRegionBounds bounds = LudusWaveSceneQueriesInit1(cone.FarWorld, cone.FarWorld, false);
     WaveInteractionRegion unusedRegion = LudusWaveSceneQueriesZero4();
     WaveQuery status = WalkWaveRegion(scene, cone, WaveRegionWalk::Probe, bounds, unusedRegion);
-    outHasHit = bounds.HasHit;
+    hasHit = bounds.HasHit;
     return status;
 }
 #line 200 "wave_scene_queries.lusl"
 [noinline]
-WaveQuery FindWaveInteractionRegion(SceneContext scene, EllipticalCone cone, inout WaveInteractionRegion inoutRegion)
+WaveQuery FindWaveInteractionRegion(SceneContext scene, EllipticalCone cone, inout WaveInteractionRegion region)
 {
     if (IsValidEllipticalCone(cone) == false)
     {
@@ -261,7 +261,7 @@ WaveQuery FindWaveInteractionRegion(SceneContext scene, EllipticalCone cone, ino
         }
         candidate.Triangles[position] = triangleIndex;
     }
-    inoutRegion = candidate;
+    region = candidate;
     return WaveQuery::Ready;
 }
 // clang-format on
