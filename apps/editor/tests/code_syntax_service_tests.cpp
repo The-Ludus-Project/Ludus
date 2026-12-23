@@ -11,12 +11,15 @@
 #include <QCoreApplication>
 #include <QDialog>
 #include <QElapsedTimer>
+#include <QImage>
 #include <QLineEdit>
+#include <QPalette>
 #include <QRandomGenerator>
 #include <QScrollBar>
 #include <QTest>
 #include <QTextBlock>
 #include <QTextDocument>
+#include <QTextLayout>
 #include <QTimer>
 #include <QToolButton>
 
@@ -146,6 +149,178 @@ TEST_CASE("editor syntax publishes tokens and outline from every configured gram
             CHECK(token.GetEnd() > token.GetStart());
             CHECK(token.GetEnd() <= item.Source.size());
             end = token.GetEnd();
+        }
+    }
+}
+
+namespace
+{
+/// The position of `occurrence` (from 0) of the whole word `spelling`, so `hit` does not match inside
+/// `shadingHit` and `inout` does not match inside `inoutQueries`. Returns -1 when there is no such occurrence.
+int32 FindOccurrence(const QString& text, const QString& spelling, int32 occurrence)
+{
+    const auto isWordCharacter = [](QChar character) { // ludus-style: inferred-type: lambda closure
+        return character.isLetterOrNumber() == true || character == QLatin1Char('_');
+    };
+    int32 found = -1;
+    int32 position = -1;
+    while ((position = static_cast<int32>(text.indexOf(spelling, position + 1))) >= 0)
+    {
+        const int32 end = position + static_cast<int32>(spelling.size());
+        const bool isStartBoundary = position == 0 || isWordCharacter(text.at(position - 1)) == false;
+        const bool isEndBoundary = end >= text.size() || isWordCharacter(text.at(end)) == false;
+        if (isStartBoundary == true && isEndBoundary == true)
+        {
+            ++found;
+            if (found == occurrence)
+            {
+                return position;
+            }
+        }
+    }
+    return -1;
+}
+
+/// Passes of the event loop that let the highlighter apply a published syntax result.
+constexpr int32 HIGHLIGHT_EVENT_PASSES = 8;
+
+/// The role of the syntax token covering `occurrence` (from 0) of `spelling` in `source`, or Default when
+/// no token covers it.
+CodeSyntaxRole
+GetRoleAt(const CodeSyntaxResult& result, const QString& source, const QString& spelling, int32 occurrence)
+{
+    const int32 position = FindOccurrence(source, spelling, occurrence);
+    REQUIRE(position >= 0);
+    for (const CodeSyntaxToken& token : result.Tokens)
+    {
+        if (token.GetStart() <= position && position < token.GetEnd())
+        {
+            return token.GetRole();
+        }
+    }
+    return CodeSyntaxRole::Default;
+}
+
+/// The colour drawn at `occurrence` (from 0) of `word` in the editor's laid-out text. An unformatted word
+/// reports the palette's text colour.
+QColor GetDrawnColour(const CodeEditor& editor, const QString& word, int32 occurrence)
+{
+    const QString text = editor.toPlainText();
+    const int32 position = FindOccurrence(text, word, occurrence);
+    REQUIRE(position >= 0);
+    const QTextBlock block = editor.document()->findBlock(position);
+    const int32 column = position - block.position();
+    for (const QTextLayout::FormatRange& range : block.layout()->formats())
+    {
+        if (range.start <= column && column < range.start + range.length &&
+            range.format.foreground().style() != Qt::NoBrush)
+        {
+            return range.format.foreground().color();
+        }
+    }
+    return editor.palette().color(QPalette::Text);
+}
+
+/// Waits until the syntax result is published, then lets the highlighter apply it.
+void WaitForHighlighting(CodeEditor& editor)
+{
+    static_cast<void>(WaitForResult(editor));
+    for (int32 pass = 0; pass < HIGHLIGHT_EVENT_PASSES; ++pass)
+    {
+        QCoreApplication::processEvents();
+    }
+}
+} // namespace
+
+TEST_CASE("LUSL named-argument labels take the parameter colour, unlike assignments and comparisons",
+          "[editor][code-editor][syntax]")
+{
+    // The call from the reported LUSL source, with its named arguments spread over several lines.
+    const QString source =
+        QStringLiteral("void Generate(SceneContext scene, SurfaceHit hit, RayQueryContext inoutQueries) {\n"
+                       "    float32x3 value = float32x3(0.0);\n"
+                       "    value = value + float32x3(1.0);\n"
+                       "    if (scene.Count == 0 || scene.Count != 1 || scene.Count <= 2) {\n"
+                       "        value += float32x3(1.0);\n"
+                       "    }\n"
+                       "    SampleLight(scene=scene,\n"
+                       "                shadingHit=hit,\n"
+                       "                policy=LightSelectionPolicy::Uniform,\n"
+                       "                inoutQueries=inout inoutQueries);\n"
+                       "    SampleLight(scene = scene, shadingHit = hit);\n"
+                       "}\n");
+    CodeEditor editor;
+    editor.SetLanguage(CodeLanguage::Lusl);
+    editor.setPlainText(source);
+    const CodeSyntaxResult& result = WaitForResult(editor);
+
+    // Declaration parameters are already parameters.
+    CHECK(GetRoleAt(result, source, QStringLiteral("inoutQueries"), 0) == CodeSyntaxRole::Parameter);
+    // Named-argument labels, on continuation lines and on one line with spaces around `=`.
+    CHECK(GetRoleAt(result, source, QStringLiteral("scene"), 4) == CodeSyntaxRole::Parameter);
+    CHECK(GetRoleAt(result, source, QStringLiteral("shadingHit"), 0) == CodeSyntaxRole::Parameter);
+    CHECK(GetRoleAt(result, source, QStringLiteral("policy"), 0) == CodeSyntaxRole::Parameter);
+    CHECK(GetRoleAt(result, source, QStringLiteral("inoutQueries"), 1) == CodeSyntaxRole::Parameter);
+    CHECK(GetRoleAt(result, source, QStringLiteral("scene"), 6) == CodeSyntaxRole::Parameter);
+    CHECK(GetRoleAt(result, source, QStringLiteral("shadingHit"), 1) == CodeSyntaxRole::Parameter);
+    // The passing specifier between the label and its value stays a keyword.
+    CHECK(GetRoleAt(result, source, QStringLiteral("inout"), 0) == CodeSyntaxRole::Keyword);
+
+    // Argument values keep the variable colour.
+    CHECK(GetRoleAt(result, source, QStringLiteral("scene"), 5) == CodeSyntaxRole::Variable);
+    CHECK(GetRoleAt(result, source, QStringLiteral("inoutQueries"), 2) == CodeSyntaxRole::Variable);
+    CHECK(GetRoleAt(result, source, QStringLiteral("hit"), 1) == CodeSyntaxRole::Variable);
+    // Assignment targets and sources, comparisons and compound assignments are not labels.
+    CHECK(GetRoleAt(result, source, QStringLiteral("value"), 0) != CodeSyntaxRole::Parameter);
+    CHECK(GetRoleAt(result, source, QStringLiteral("value"), 1) != CodeSyntaxRole::Parameter);
+    CHECK(GetRoleAt(result, source, QStringLiteral("value"), 2) != CodeSyntaxRole::Parameter);
+    CHECK(GetRoleAt(result, source, QStringLiteral("value"), 3) != CodeSyntaxRole::Parameter);
+    CHECK(GetRoleAt(result, source, QStringLiteral("Count"), 0) != CodeSyntaxRole::Parameter);
+    CHECK(GetRoleAt(result, source, QStringLiteral("Count"), 1) != CodeSyntaxRole::Parameter);
+    CHECK(GetRoleAt(result, source, QStringLiteral("Count"), 2) != CodeSyntaxRole::Parameter);
+}
+
+TEST_CASE("LUSL named-argument labels draw in the parameter colour in the dark and light themes",
+          "[editor][code-editor][syntax]")
+{
+    const QString source = QStringLiteral("void Generate(SceneContext scene) {\n"
+                                          "    SampleLight(scene=scene,\n"
+                                          "                shadingHit=hit);\n"
+                                          "}\n");
+    for (const bool isDark : {true, false})
+    {
+        CAPTURE(isDark);
+        CodeEditor editor;
+        QPalette palette = editor.palette();
+        palette.setColor(QPalette::Base, isDark == true ? QColor(Qt::black) : QColor(Qt::white));
+        editor.setPalette(palette);
+        editor.SetLanguage(CodeLanguage::Lusl);
+        editor.setPlainText(source);
+        WaitForHighlighting(editor);
+
+        const QColor label = GetDrawnColour(editor, QStringLiteral("scene"), 1);
+        const QColor value = GetDrawnColour(editor, QStringLiteral("scene"), 2);
+        const QColor declaration = GetDrawnColour(editor, QStringLiteral("scene"), 0);
+        const QColor secondLabel = GetDrawnColour(editor, QStringLiteral("shadingHit"), 0);
+        const QColor secondValue = GetDrawnColour(editor, QStringLiteral("hit"), 0);
+        WARN((QStringLiteral("isDark=") + QString::number(isDark == true ? 1 : 0) + QStringLiteral(" label=") +
+              label.name() + QStringLiteral(" value=") + value.name() + QStringLiteral(" decl=") + declaration.name() +
+              QStringLiteral(" base=") + editor.palette().color(QPalette::Base).name() + QStringLiteral(" text=") +
+              editor.palette().color(QPalette::Text).name())
+                 .toStdString());
+        CHECK(label == declaration);
+        CHECK(secondLabel == label);
+        CHECK(label != value);
+        CHECK(secondLabel != secondValue);
+        // Legible against the code background: the label differs from it clearly.
+        CHECK(label != editor.palette().color(QPalette::Base));
+        if (qEnvironmentVariableIsSet("LUD41_SHOT") == true)
+        {
+            editor.resize(900, 200);
+            editor.show();
+            QCoreApplication::processEvents();
+            editor.grab().save(QStringLiteral("/workspace/lud41/shot-%1.png")
+                                   .arg(isDark == true ? QStringLiteral("dark") : QStringLiteral("light")));
         }
     }
 }
