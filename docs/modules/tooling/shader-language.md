@@ -329,8 +329,56 @@ Parsing enforces LUSL's syntactic rules:
 
 The parser currently accepts unbraced branch and loop bodies. Use
 [braced blocks](../../architecture/shading-language.md#control-flow-blocks)
-now to prepare for the planned grammar change. Formatting a file preserves
-its tokens, so it cannot add missing braces.
+now to prepare for the planned grammar change. The built-in templates and
+engine shaders already use them.
+
+### Brace copied shaders
+
+Render graph shaders created from a template belong to your project, so an SDK
+update does not change them. Copies made before the built-in templates gained
+braces still contain bodies such as this one:
+
+```c
+if (light.HasSample == false)
+    return float32x3(0);
+```
+
+They compile today and will stop compiling when the parser requires blocks.
+To update a project:
+
+1. Commit or back up the package, then save and close its graph in the Editor.
+2. For a copied ReSTIR DI graph, preview
+   [`render-graph update-template`](../../development/render-graph-authoring.md#use-the-built-in-restir-di-template).
+   It replaces the initial-sampling callback if you have not edited it, along
+   with the helpers that callback needs. It does not update other shaders.
+3. For any other shader you have not edited, create the same template in an empty
+   directory with the updated SDK's `ludus render-graph new` and compare the two
+   packages. Copy a file only if braces and indentation are its only differences.
+4. In shaders you have edited, wrap each body by hand. Keep an `else if` chain as
+   it is and give each arm its own block. Put a comment that belongs to the body
+   inside the block.
+5. Run `luslc format --write` on the edited files, then rebuild the graph.
+
+Check a body that crosses a preprocessor directive in every variant. Here the
+block starts after `#endif`, so it is balanced whether or not `HAS_TINT` is set:
+
+```c
+#if HAS_TINT != 0
+    if (useTint == true)
+    {
+        color = tint;
+    }
+    else
+#endif
+    {
+        color = float32x3(1);
+    }
+```
+
+The formatter changes whitespace only and cannot add missing braces. Indentation
+does not show what a body contains either: in an unbraced `if` followed by two
+indented statements, only the first is conditional. Wrap just that statement to
+keep the current behavior.
 
 `dynamic` dispatch and generic structs are reported as later-phase constructs.
 After an error the parser skips to the next statement or declaration and

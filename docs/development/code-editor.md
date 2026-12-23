@@ -951,23 +951,94 @@ script re-baselines its draft and keeps the undo history, so Undo after Save
 returns to the unsaved text; opening or reloading another script replaces the
 draft and clears history, so Undo never reaches a different script's text.
 
+## Change markers
+
+When a project lives in a Git repository and `git` is on `PATH`, a normal-size
+code tab compares its current draft with `HEAD` asynchronously and shows the
+difference in both the gutter and the overview ruler. When Git is unavailable,
+the file is outside a repository or untracked, or the file is in large-file
+mode, change markers stay absent with no error.
+
+Each change kind uses a distinct shape as well as a contrast-checked token so
+it never relies on color alone:
+
+- **Added** — solid bar (`diff.added`);
+- **Modified** — outlined bar (`diff.modified`);
+- **Deleted** — right-pointing triangle (`diff.deleted`) anchored on the
+  adjacent surviving line (or after the final line for an end-of-file removal).
+
+Markers reflect the live difference between the current buffer and `HEAD`.
+Editing a line and restoring it to its `HEAD` text removes its marker. Clicking
+a marker in the gutter opens a keyboard-accessible peek popup showing the
+original lines from `HEAD` and a **Revert Change** button. Reverting applies
+only that hunk as a single undoable edit without touching unrelated edits or
+saved bytes on disk. Press Escape or choose **Close** to dismiss the popup and
+return focus to the editor.
+
+## Overview ruler
+
+A slim vertical overview ruler sits along the right edge of every code editor,
+independent of overlay scrollbars. It shows five marker lanes at their true
+document line numbers, even when a line sits inside a collapsed fold:
+
+- **Change markers** (left lane): added solid bar, modified outlined bar,
+  deleted triangle;
+- **Find matches and breakpoints** (center lane): accent tick marks for active
+  in-document find matches and circular markers for breakpoints;
+- **Diagnostics** (right lane): filled bar for errors, upward triangle for
+  warnings (outlined when out of date or from live analysis);
+- **Caret line and viewport band**: a full-width hairline at the caret and a
+  subtle band showing the visible line span.
+
+Click anywhere on the ruler to jump straight to that line (expanding any fold
+containing it). Hovering displays a tooltip naming the markers at that band.
+The ruler's accessible description summarizes total error, warning, change,
+find-match and breakpoint counts.
+
+## Themes and accessibility
+
+All 20 syntax roles and the three change-marker tokens (`diff.added`,
+`diff.modified`, `diff.deleted`) live in `config/design-tokens.json` with dark,
+light and high-contrast palettes. Automated token tests enforce at least 4.5:1
+contrast in normal mode and 7:1 in high-contrast mode against the editor panel
+background.
+
+Every code-editor overlay (find/replace, completion, signature help, rename,
+code actions and the change-marker peek popup) works with the keyboard alone;
+Escape closes the active overlay and returns focus to the text. Diagnostic
+severity uses shape as well as color (circle for errors, upward triangle for
+warnings, hollow when stale). Diagnostic navigation (`F8` / `Shift+F8`),
+completion selection, fold changes, change-marker reverts and debugger stops
+emit accessible announcements where the platform supports them. The editor
+performs instant scrolling with no smooth-scroll animation, so reduced-motion
+preferences are respected automatically.
+
+## Browser limitations
+
+The Qt/Wasm browser build reuses the code-editor view, controller, hosts,
+language registry, tree-sitter syntax service, folding, overview ruler and
+design-token themes. Because static browser hosts cannot spawn native
+processes, `git` change markers, language servers, external formatters and
+debug adapters report themselves as unavailable without blocking editing or
+emitting errors.
+
 ## What arrives later
 
 The language services above cover shaders, Luau scripts and C/C++. Used By
 for shaders, the status bar's shader context picker, Live Preview of shader
 drafts, Target Code, color swatches and scrubbing, the preview's Shader sources,
 [references in graph and manifest JSON](#references-in-graph-and-manifest-json),
-[references in World JSON](#references-in-world-json) and
-[Used By for content assets](#worlds-that-use-an-asset) are available. These
-are not available yet:
+[references in World JSON](#references-in-world-json),
+[Used By for content assets](#worlds-that-use-an-asset), debugging (M8),
+[change markers](#change-markers) and the [overview ruler](#overview-ruler) are
+available. These are not available yet:
 
 - completion and live checks for asset and World entity names in Luau scripts,
   and Used By for scripts
   ([#3013](https://github.com/The-Ludus-Project/Ludus/issues/3013)).
   **Cook scripts** already checks
   [asset names](../architecture/behavior-s4.md#named-references);
-- Target Code for the DXIL and GLSL targets;
-- the debugger (M8).
+- Target Code for the DXIL and GLSL targets.
 
 The [architecture](../architecture/code-editor.md) and the
 [task ledger](../../.kiro/specs/code-editor/tasks.md) track the full plan.

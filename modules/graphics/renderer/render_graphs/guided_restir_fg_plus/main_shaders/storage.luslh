@@ -45,9 +45,13 @@ uint32x4 LoadFgWord(in RWStructuredBuffer<uint32x4> inputWords, in RWStructuredB
 void StoreFgWord(in RWStructuredBuffer<uint32x4> inputWords, in RWStructuredBuffer<uint32x4> outputWords, in bool isSecond, in uint32 address, in uint32x4 value)
 {
     if (isSecond == true)
+    {
         outputWords[address] = value;
+    }
     else
+    {
         inputWords[address] = value;
+    }
 }
 [noinline] FgPhoton LoadFgPhoton(in RWStructuredBuffer<uint32x4> inputWords, in RWStructuredBuffer<uint32x4> outputWords, in bool isSecond, in uint32 address)
 {
@@ -166,7 +170,9 @@ bool HasFgPoolCapacity(in RWStructuredBuffer<uint32x4> inputWords, in SceneConte
 bool HasCurrentFgPool(in RWStructuredBuffer<uint32x4> inputWords, in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
 {
     if (HasFgPoolCapacity(inputWords, scene, launch, inout inoutQueries) == false)
+    {
         return false;
+    }
     if (all(inputWords[0] == uint32x4(scene.Generation, launch.ExtentPixel)) == false ||
         all(inputWords[1] == uint32x4(launch.Seed, launch.SampleIndex + 1, FG_VERSION)) == false)
     {

@@ -4,6 +4,8 @@
 #include "ludus_editor_formatter_config.h"
 
 #include <ludus/foundation/base/parse_number.hpp>
+#include <ludus/foundation/containers/array.hpp>
+#include <ludus/foundation/containers/sequence_diff.hpp>
 
 #include <QDir>
 #include <QElapsedTimer>
@@ -445,66 +447,106 @@ void CodeFormatter::decodeWholeText()
     mResult.Text = mOutput;
     const QByteArrayView before(mCapture.Text);
     const QByteArrayView after(mOutput);
-    // Split a change at matching line positions where possible. Each changed
-    // span keeps its common prefix and suffix, including untouched indentation.
-    const auto appendDifference = [this](QByteArrayView original, QByteArrayView formatted, isize offset) {
-        if (original == formatted)
-        {
-            return;
-        }
-        isize start = 0;
-        isize end = original.size();
-        isize formattedEnd = formatted.size();
-        while (start < end && start < formattedEnd && original[start] == formatted[start])
-        {
-            ++start;
-        }
-        while (end > start && formattedEnd > start && original[end - 1] == formatted[formattedEnd - 1])
-        {
-            --end;
-            --formattedEnd;
-        }
-        const auto isBoundary = [](QByteArrayView text, isize index) {
-            constexpr uint8 UTF8_CONTINUATION_MASK = 0xc0;
-            constexpr uint8 UTF8_CONTINUATION_TAG = 0x80;
-            return index == 0 || index == text.size() ||
-                   ((static_cast<uint8>(text[index]) & UTF8_CONTINUATION_MASK) != UTF8_CONTINUATION_TAG &&
-                    (text[index - 1] != '\r' || text[index] != '\n'));
-        };
-        while (isBoundary(original, start) == false || isBoundary(formatted, start) == false)
-        {
-            --start;
-        }
-        while (isBoundary(original, end) == false || isBoundary(formatted, formattedEnd) == false)
-        {
-            ++end;
-            ++formattedEnd;
-        }
-        mResult.Replacements.append({static_cast<usize>(offset + start),
-                                     static_cast<usize>(end - start),
-                                     formatted.sliced(start, formattedEnd - start).toByteArray()});
-    };
-    constexpr isize MAX_FORMAT_LINE_EDITS = 256;
-    if (mCapture.Text.count('\n') == mOutput.count('\n') && mCapture.Text.count('\n') < MAX_FORMAT_LINE_EDITS)
+    struct FormatLine final
     {
-        isize startBefore = 0;
-        isize startAfter = 0;
-        while (startBefore < before.size() || startAfter < after.size())
+        isize Start = 0;
+        isize End = 0;
+    };
+    const auto splitFormatLines = [](QByteArrayView view, Array<FormatLine>& outLines) {
+        outLines.Clear();
+        isize start = 0;
+        while (start < view.size())
         {
-            const isize nextBefore = before.indexOf('\n', startBefore);
-            const isize nextAfter = after.indexOf('\n', startAfter);
-            const isize endBefore = nextBefore < 0 ? before.size() : nextBefore + 1;
-            const isize endAfter = nextAfter < 0 ? after.size() : nextAfter + 1;
-            appendDifference(before.sliced(startBefore, endBefore - startBefore),
-                             after.sliced(startAfter, endAfter - startAfter),
-                             startBefore);
-            startBefore = endBefore;
-            startAfter = endAfter;
+            const isize newline = view.indexOf('\n', start);
+            const isize end = newline < 0 ? view.size() : newline + 1;
+            outLines.Add(FormatLine{start, end});
+            start = end;
+        }
+    };
+    Array<FormatLine> beforeLines;
+    Array<FormatLine> afterLines;
+    splitFormatLines(before, beforeLines);
+    splitFormatLines(after, afterLines);
+    const auto formatLinesEqual = [before, after](const FormatLine& left, const FormatLine& right) noexcept -> bool {
+        return before.sliced(left.Start, left.End - left.Start) == after.sliced(right.Start, right.End - right.Start);
+    };
+    Array<SequenceDiffHunk> hunks;
+    const SequenceDiffStatus diffStatus =
+        ComputeSequenceDiff(BorrowedView<const FormatLine>(beforeLines.GetData(), beforeLines.GetSize()),
+                            BorrowedView<const FormatLine>(afterLines.GetData(), afterLines.GetSize()),
+                            hunks,
+                            formatLinesEqual);
+    if (diffStatus == SequenceDiffStatus::Ok)
+    {
+        for (usize index = 0; index < hunks.GetSize(); ++index)
+        {
+            const SequenceDiffHunk& hunk = hunks[index];
+            const isize startByte =
+                hunk.BeforeCount > 0
+                    ? beforeLines[hunk.BeforeStart].Start
+                    : (hunk.BeforeStart < beforeLines.GetSize() ? beforeLines[hunk.BeforeStart].Start : before.size());
+            const isize endByte =
+                hunk.BeforeCount > 0 ? beforeLines[hunk.BeforeStart + hunk.BeforeCount - 1].End : startByte;
+            const isize afterStartByte = hunk.AfterCount > 0 ? afterLines[hunk.AfterStart].Start : 0;
+            const isize afterEndByte = hunk.AfterCount > 0 ? afterLines[hunk.AfterStart + hunk.AfterCount - 1].End : 0;
+            const QByteArrayView originalSlice = before.sliced(startByte, endByte - startByte);
+            const QByteArrayView formattedSlice = after.sliced(afterStartByte, afterEndByte - afterStartByte);
+            // Trim matching prefix/suffix inside each hunk to preserve untouched bytes and carets.
+            isize trimStart = 0;
+            isize origEnd = originalSlice.size();
+            isize fmtEnd = formattedSlice.size();
+            while (trimStart < origEnd && trimStart < fmtEnd && originalSlice[trimStart] == formattedSlice[trimStart])
+            {
+                ++trimStart;
+            }
+            while (origEnd > trimStart && fmtEnd > trimStart &&
+                   originalSlice[origEnd - 1] == formattedSlice[fmtEnd - 1])
+            {
+                --origEnd;
+                --fmtEnd;
+            }
+            const auto isBoundary = [](QByteArrayView text, isize index) {
+                constexpr uint8 UTF8_CONTINUATION_MASK = 0xc0;
+                constexpr uint8 UTF8_CONTINUATION_TAG = 0x80;
+                return index == 0 || index == text.size() ||
+                       ((static_cast<uint8>(text[index]) & UTF8_CONTINUATION_MASK) != UTF8_CONTINUATION_TAG &&
+                        (text[index - 1] != '\r' || text[index] != '\n'));
+            };
+            while (isBoundary(originalSlice, trimStart) == false || isBoundary(formattedSlice, trimStart) == false)
+            {
+                --trimStart;
+            }
+            while (isBoundary(originalSlice, origEnd) == false || isBoundary(formattedSlice, fmtEnd) == false)
+            {
+                ++origEnd;
+                ++fmtEnd;
+            }
+            mResult.Replacements.append({static_cast<usize>(startByte + trimStart),
+                                         static_cast<usize>(origEnd - trimStart),
+                                         formattedSlice.sliced(trimStart, fmtEnd - trimStart).toByteArray()});
         }
     }
     else
     {
-        appendDifference(before, after, 0);
+        // Whole-slice fallback when the edit exceeds Myers' distance bound.
+        isize start = 0;
+        isize end = before.size();
+        isize formattedEnd = after.size();
+        while (start < end && start < formattedEnd && before[start] == after[start])
+        {
+            ++start;
+        }
+        while (end > start && formattedEnd > start && before[end - 1] == after[formattedEnd - 1])
+        {
+            --end;
+            --formattedEnd;
+        }
+        if (end > start || formattedEnd > start)
+        {
+            mResult.Replacements.append({static_cast<usize>(start),
+                                         static_cast<usize>(end - start),
+                                         after.sliced(start, formattedEnd - start).toByteArray()});
+        }
     }
     publish();
 }

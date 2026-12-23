@@ -58,7 +58,9 @@ Reservoir LoadProductionGiNeighbor(in RWStructuredBuffer<uint32x4> inputWords, i
 {
     Reservoir empty = MakeEmptyReservoir(scene, launch);
     if (IS_RESTIR_GI_SPATIAL_ENABLED == false)
+    {
         return empty;
+    }
     // Section 6.4's one spatiotemporal tap; retain GI's disk and geometric similarity test. Reading the previous
     // bank removes the dependency on the current frame's temporal pass, including at disocclusions.
     float32 radiusPixels =
@@ -70,7 +72,9 @@ Reservoir LoadProductionGiNeighbor(in RWStructuredBuffer<uint32x4> inputWords, i
     const int32x2 positionPixel = int32x2(launch.PositionPixel) + offsetPixel;
     if (all(offsetPixel == int32x2(0)) == true || any(positionPixel < int32x2(0)) == true ||
         any(positionPixel >= int32x2(launch.ExtentPixel)) == true)
+    {
         return empty;
+    }
     Reservoir source =
         LoadProductionGiHistory(inputWords, outputWords, scene, launch, uint32(positionPixel.y) * launch.ExtentPixel.x + uint32(positionPixel.x));
     Receiver sourceReceiver = LoadReceiver(scene, source.ReceiverTriangleIndex, source.ReceiverBarycentric);
@@ -113,9 +117,13 @@ float32x3 ShadeProductionGi(in SceneContext scene, in RayLaunch launch, inout Ra
             if (initial.Sample.TriangleIndex != SCENE_INVALID_INDEX)
             {
                 if (IsFiniteBits(initial.SourcePdf) == false || initial.SourcePdf <= 0)
+                {
                     FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+                }
                 else
+                {
                     candidates[PRODUCTION_INITIAL_CANDIDATE].Weight = 1 / initial.SourcePdf;
+                }
             }
             if (IS_RESTIR_GI_TEMPORAL_ENABLED == true)
             {
@@ -162,13 +170,17 @@ float32x3 ShadeProductionGi(in SceneContext scene, in RayLaunch launch, inout Ra
             for (uint32 i = 0; i < PRODUCTION_CANDIDATE_COUNT; ++i)
             {
                 if (weights[i] <= 0)
+                {
                     continue;
+                }
                 SurfaceHit samplePoint =
                     GetSurfaceHit(scene, candidates[i].Sample.TriangleIndex, candidates[i].Sample.Barycentric);
                 for (uint32 j = 0; j < PRODUCTION_CANDIDATE_COUNT; ++j)
                 {
                     if (candidates[j].CandidateCount == 0)
+                    {
                         continue;
+                    }
                     if (IS_RESTIR_GI_UNBIASED == false || j == i || AreSameReceiver(candidates[j], receiver) == true ||
                         CanGenerateSample(scene, receivers[j], samplePoint, true, inout inoutQueries) == true)
                     {
@@ -184,7 +196,9 @@ float32x3 ShadeProductionGi(in SceneContext scene, in RayLaunch launch, inout Ra
             }
             uint32 normalizationCount = 0;
             if (selected < PRODUCTION_CANDIDATE_COUNT)
+            {
                 normalizationCount = counts[selected];
+            }
             FinalizeReservoir(scene, target, weightSum, normalizationCount, RESTIR_GI_SPATIAL_MAX_M, inout result, inout inoutQueries);
             radiance = receiver.Radiance + receiver.Throughput * radiance;
         }
@@ -194,7 +208,9 @@ float32x3 ShadeProductionGi(in SceneContext scene, in RayLaunch launch, inout Ra
         radiance = receiver.Radiance;
     }
     if (IsFiniteBits(radiance) == false || any(radiance < float32x3(0.0)) == true)
+    {
         FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+    }
     StoreProductionGiHistory(resources.History.Words, resources.History.Words, launch, result, inoutQueries);
     return radiance;
 }

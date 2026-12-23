@@ -2864,7 +2864,7 @@ an older callback. It adds the default provider and, when the package has none,
 the proposal binding. An existing `initial_candidate_proposal.luslh` is never
 replaced, so a project keeps its bound provider. The JSON report lists customized callbacks for manual adaptation.
 A conflicting helper aborts the update. Backups preserve relative paths under
-`out/template-updates/restir-initial-sampling-v5/`. Earlier backups are retained.
+`out/template-updates/restir-initial-sampling-v6/`. Earlier backups are retained.
 Repeated application is harmless; a missing helper beside an already-current
 callback is repaired. Failed publication rolls back this operation's writes if
 those bytes have not changed externally. Keep the graph closed during the update,

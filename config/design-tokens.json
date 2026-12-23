@@ -342,6 +342,21 @@
       "dark": "#ff9ca9",
       "light": "#9f2945",
       "use": "Code editor invalid text"
+    },
+    "diff.added": {
+      "dark": "#65c98c",
+      "light": "#1a7535",
+      "use": "Code editor added change marker in the gutter and overview ruler (paired with a solid bar shape)"
+    },
+    "diff.modified": {
+      "dark": "#68a8f0",
+      "light": "#1d5fa7",
+      "use": "Code editor modified change marker in the gutter and overview ruler (paired with an outlined bar shape)"
+    },
+    "diff.deleted": {
+      "dark": "#e56b6f",
+      "light": "#b42318",
+      "use": "Code editor deleted change marker in the gutter and overview ruler (paired with a right-pointing triangle shape)"
     }
   },
   "highContrast": {
@@ -391,6 +406,9 @@
       "syntax.operator": "#c6dce4",
       "syntax.punctuation": "#b5c5c9",
       "syntax.invalid": "#ff9ca9",
+      "diff.added": "#8ef0a8",
+      "diff.modified": "#94c8ff",
+      "diff.deleted": "#ffb3aa",
       "graph.raster": "#145052",
       "graph.compute": "#702a50",
       "graph.sceneView": "#284d73",
@@ -451,6 +469,9 @@
       "syntax.operator": "#42575f",
       "syntax.punctuation": "#475b60",
       "syntax.invalid": "#9f2945",
+      "diff.added": "#0a5520",
+      "diff.modified": "#0d4482",
+      "diff.deleted": "#85170e",
       "graph.raster": "#145052",
       "graph.compute": "#702a50",
       "graph.sceneView": "#284d73",
@@ -828,6 +849,9 @@
     {"foreground": "syntax.operator", "background": "surface.panel", "minimum": 4.5, "highContrastMinimum": 7, "label": "Code editor operator"},
     {"foreground": "syntax.punctuation", "background": "surface.panel", "minimum": 4.5, "highContrastMinimum": 7, "label": "Code editor punctuation"},
     {"foreground": "syntax.invalid", "background": "surface.panel", "minimum": 4.5, "highContrastMinimum": 7, "label": "Code editor invalid"},
+    {"foreground": "diff.added", "background": "surface.panel", "minimum": 4.5, "highContrastMinimum": 7, "label": "Code editor added change marker"},
+    {"foreground": "diff.modified", "background": "surface.panel", "minimum": 4.5, "highContrastMinimum": 7, "label": "Code editor modified change marker"},
+    {"foreground": "diff.deleted", "background": "surface.panel", "minimum": 4.5, "highContrastMinimum": 7, "label": "Code editor deleted change marker"},
     {"foreground": "text.hud", "background": "graph.raster", "minimum": 4.5, "highContrastMinimum": 7, "label": "Card title on a raster pass header"},
     {"foreground": "text.hud", "background": "graph.compute", "minimum": 4.5, "highContrastMinimum": 7, "label": "Card title on a compute pass header"},
     {"foreground": "text.hud", "background": "graph.rayTracing", "minimum": 4.5, "highContrastMinimum": 7, "label": "Card title on a ray tracing pass header"},

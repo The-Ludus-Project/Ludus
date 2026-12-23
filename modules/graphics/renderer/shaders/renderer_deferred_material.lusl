@@ -41,7 +41,9 @@ float32x3 ComputeDeferredBakedDiffuseWeight(in SurfaceSample surface)
 {
     float32 nv = max(dot(surface.NormalWorld, surface.ViewDirectionWorld), 0.0);
     if (nv <= 0.0)
+    {
         return float32x3(0);
+    }
     float32x3 f0 = lerp(float32x3(DEFERRED_DIELECTRIC_F0), surface.BaseColor.rgb, surface.Metallic);
     float32x3 f = f0 + (1.0 - f0) * ComputeFifth(1.0 - nv);
     return surface.BaseColor.rgb * (1.0 - surface.Metallic) * (1.0 - f) / PI;

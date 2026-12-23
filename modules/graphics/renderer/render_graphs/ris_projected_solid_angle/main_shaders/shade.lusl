@@ -86,7 +86,9 @@ ResampledLightContext MakeResampledLightContext(in SceneContext scene)
     outRadiance = float32x3(0);
     SceneQuery recordStatus = LoadPrimaryHitSurface(inputWords, scene, launch, inout inoutQueries, out outPoint.Hit);
     if (recordStatus == SceneQuery::Failure)
+    {
         return false;
+    }
     // The primary pass traced this exact ray: same launch, camera and stored jitter.
     Ray cameraRay = outPoint.Hit.IncomingRay;
     if (recordStatus == SceneQuery::Miss)
@@ -100,7 +102,9 @@ ResampledLightContext MakeResampledLightContext(in SceneContext scene)
         FollowSpecularChain(scene, launch, inout inoutQueries, outPoint.Hit, SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST);
     outRadiance = chain.Radiance;
     if (chain.IsSurface == false)
+    {
         return false;
+    }
     outPoint.Hit = chain.Hit;
     outPoint.Throughput = chain.Throughput;
     outPoint.ViewDirectionWorld = chain.ViewDirectionWorld;
@@ -117,16 +121,20 @@ ResampledLightContext MakeResampledLightContext(in SceneContext scene)
     // a zero BSDF, as in the other templates, because a normal clipped towards the viewer would light it from the far
     // side of the surface.
     if (outPoint.Hit.IsFrontFace == true)
+    {
         outPoint.ShadingNormalWorld =
-        ClipShadingNormalToOutgoingHemisphere(outPoint.ShadingNormalWorld, outPoint.ViewDirectionWorld);
+            ClipShadingNormalToOutgoingHemisphere(outPoint.ShadingNormalWorld, outPoint.ViewDirectionWorld);
+    }
     outPoint.Material.ShadingNormalWorld = outPoint.ShadingNormalWorld;
     if (hasLightFrame == true)
+    {
         outPoint.Frame = MakeReceiverLightingFrame(outPoint.Hit.PositionWorld,
                                                    outPoint.ShadingNormalWorld,
                                                    outPoint.ViewDirectionWorld,
                                                    outPoint.Material.BaseColor,
                                                    outPoint.Material.Metallic,
                                                    outPoint.Material.Roughness);
+    }
     outRadiance += outPoint.Throughput * EvaluateEmission(scene, outPoint.Hit, outPoint.ViewDirectionWorld);
     return true;
 }
@@ -145,9 +153,13 @@ bool TryEvaluateSurrogateProbability(in SceneContext scene,
     float32 sourcePmf = EvaluateEmissiveTriangleSelectionPmf(scene, target.Triangle.TriangleIndex);
     if ((sourcePmf > 0) == false || (target.Target > 0) == false ||
         (inoutContext.EmissiveCategoryProbability > 0) == false)
+    {
         return true;
+    }
     if (TryEnsureTargetTotalEstimate(scene, launch, shadingPoint.Frame, inout inoutContext.TargetTotal) == false)
+    {
         return false;
+    }
     outProbability = EvaluateSurrogateTriangleProbability(inoutContext.EmissiveCategoryProbability,
                                                           target.Target,
                                                           sourcePmf,
@@ -174,17 +186,25 @@ bool TryEvaluateSurrogateProbability(in SceneContext scene,
     float32x3 directionTangent = float32x3(0);
     bool isSampled = false;
     if (technique == LightTechnique::Diffuse)
+    {
         isSampled = TrySampleProjectedSolidAnglePolygon(target.Polygons.Diffuse, randomSample, out directionTangent);
+    }
     else if (target.Polygons.SpecularIntegral > 0)
+    {
         isSampled = TrySampleLinearlyTransformedCosinePolygon(target.Polygons.Specular, randomSample, out directionTangent);
+    }
     if (isSampled == false)
+    {
         return float32x3(0);
+    }
     float32x3 directionWorld = NormalizeOrZero(TransformTangentToWorld(shadingPoint.Frame, directionTangent));
     float32x2 densities =
         EvaluateLightTechniqueDensities(target.Polygons, TransformWorldToTangent(shadingPoint.Frame, directionWorld));
     float32 techniqueDensity = technique == LightTechnique::Diffuse ? densities.x : densities.y;
     if ((techniqueDensity > 0) == false)
+    {
         return float32x3(0);
+    }
     float32 cosSurface = dot(shadingPoint.ShadingNormalWorld, directionWorld);
     float32x3 bsdfValue = float32x3(0.0);
     float32 bsdfDensity = 0.0;
@@ -194,7 +214,9 @@ bool TryEvaluateSurrogateProbability(in SceneContext scene,
                          out bsdfValue,
                          out bsdfDensity);
     if (cosSurface <= 0 || any(bsdfValue > float32x3(0.0)) == false)
+    {
         return float32x3(0);
+    }
     float32 distanceWorld = 0.0;
     float32x2 barycentric = float32x2(0.0);
     if (TryIntersectRayTriangle(shadingPoint.Frame.PositionWorld,
@@ -204,20 +226,30 @@ bool TryEvaluateSurrogateProbability(in SceneContext scene,
                                 target.Triangle.Position2World,
                                 out distanceWorld,
                                 out barycentric) == false)
+    {
         return float32x3(0);
+    }
     SurfaceHit emitterHit = GetSurfaceHit(scene, target.Triangle.TriangleIndex, barycentric);
     if (emitterHit.IsValid == false)
+    {
         return float32x3(0);
+    }
     float32x3 emission = EvaluateEmission(scene, emitterHit, -directionWorld);
     if (any(emission > float32x3(0.0)) == false)
+    {
         return float32x3(0);
+    }
     float32x2 techniqueWeights =
         ComputeClampedOptimalMisWeights(target.Coefficients, densities, PROJECTED_SOLID_ANGLE_MIS_VISIBILITY);
     float32 weight = technique == LightTechnique::Diffuse ? techniqueWeights.x : techniqueWeights.y;
     if (isMisWeighted == true)
+    {
         weight *= ComputeMultipleImportancePowerWeight(surrogateProbability * (densities.x + densities.y), bsdfDensity);
+    }
     if ((weight > 0) == false)
+    {
         return float32x3(0);
+    }
     IncidentLightSample light = 0;
     light.TriangleIndex = target.Triangle.TriangleIndex;
     light.Barycentric = barycentric;
@@ -228,7 +260,9 @@ bool TryEvaluateSurrogateProbability(in SceneContext scene,
     light.HasSample = true;
     // An occluded or failed query adds nothing; a failure has latched queries.HasFailed.
     if (TestVisibility(scene, inout inoutQueries, shadingPoint.Hit, light) != SceneQuery::Miss)
+    {
         return float32x3(0);
+    }
     return bsdfValue * emission * (cosSurface * weight / techniqueDensity);
 }
 
@@ -248,7 +282,9 @@ float32x3 SampleResampledEmissiveLight(in SceneContext scene,
         return float32x3(0);
     }
     if (selection.HasSelection == false || (selection.ContributionWeight > 0) == false)
+    {
         return float32x3(0);
+    }
     EmissiveTriangleTarget target = 0;
     float32 surrogateProbability = 0;
     if (TryEvaluateEmissiveTriangleTarget(scene, shadingPoint.Frame, selection.TriangleIndex, out target) == false ||
@@ -291,9 +327,13 @@ float32x3 SampleResampledEmissiveLight(in SceneContext scene,
 {
     SelectedLight selected = SelectLight(scene, launch, SHADE_LIGHT_SELECTION_DIMENSION);
     if (selected.HasSample == false)
+    {
         return float32x3(0);
+    }
     if (GetLightInfo(scene, selected.LightIndex).Kind == SceneLightKind::Mesh)
+    {
         return SampleResampledEmissiveLight(scene, launch, shadingPoint, isMisWeighted, inout inoutContext, inout inoutQueries);
+    }
     IncidentLightSample light = SampleIncidentLight(scene,
                                                     selected.LightIndex,
                                                     shadingPoint.Hit,
@@ -302,7 +342,9 @@ float32x3 SampleResampledEmissiveLight(in SceneContext scene,
                                                     inout inoutQueries);
     float32 lightDensity = selected.SelectionPmf * light.ConditionalProbability;
     if (light.HasSample == false || lightDensity <= 0 || any(light.IncidentCoefficient > float32x3(0.0)) == false)
+    {
         return float32x3(0);
+    }
     float32 cosSurface = dot(shadingPoint.ShadingNormalWorld, light.DirectionWorld);
     float32x3 bsdfValue = float32x3(0.0);
     float32 bsdfDensity = 0.0;
@@ -312,13 +354,19 @@ float32x3 SampleResampledEmissiveLight(in SceneContext scene,
                          out bsdfValue,
                          out bsdfDensity);
     if (cosSurface <= 0 || any(bsdfValue > float32x3(0.0)) == false)
+    {
         return float32x3(0);
+    }
     float32 weight = 1;
     if (isMisWeighted == true && light.Measure == IncidentLightMeasure::SolidAngle)
+    {
         weight = ComputeMultipleImportancePowerWeight(lightDensity, bsdfDensity);
+    }
     // Skip the shadow ray when the sample cannot contribute; an occluded or failed query adds nothing.
     if (weight <= 0 || TestVisibility(scene, inout inoutQueries, shadingPoint.Hit, light) != SceneQuery::Miss)
+    {
         return float32x3(0);
+    }
     return bsdfValue * light.IncidentCoefficient * (cosSurface * weight / lightDensity);
 }
 
@@ -334,13 +382,17 @@ bool TryEvaluateResampledLightDensity(in SceneContext scene,
 {
     outDensity = 0;
     if ((EvaluateEmissiveTriangleSelectionPmf(scene, triangleIndex) > 0) == false)
+    {
         return true;
+    }
     EmissiveTriangleTarget target = 0;
     float32 surrogateProbability = 0.0;
     if (TryEvaluateEmissiveTriangleTarget(scene, shadingPoint.Frame, triangleIndex, out target) == false ||
         TryEvaluateSurrogateProbability(scene, launch, shadingPoint, target, inout inoutContext, out surrogateProbability) ==
         false)
+    {
         return false;
+    }
     float32x2 densities =
         EvaluateLightTechniqueDensities(target.Polygons, TransformWorldToTangent(shadingPoint.Frame, directionWorld));
     outDensity = surrogateProbability * (densities.x + densities.y);
@@ -367,7 +419,9 @@ float32x3 SampleBsdfStrategy(in SceneContext scene,
     float32 sampledLengthSquared = dot(sampledDirectionWorld, sampledDirectionWorld);
     // A zero direction is the interface's ordinary rejection.
     if (IsFiniteBits(sampledDirectionWorld) == false || sampledLengthSquared <= 0)
+    {
         return float32x3(0);
+    }
     float32x3 directionWorld = sampledDirectionWorld * rsqrt(sampledLengthSquared);
     float32 cosSurface = dot(shadingPoint.ShadingNormalWorld, directionWorld);
     float32x3 bsdfValue = float32x3(0.0);
@@ -378,7 +432,9 @@ float32x3 SampleBsdfStrategy(in SceneContext scene,
                          out bsdfValue,
                          out bsdfDensity);
     if (cosSurface <= 0 || any(bsdfValue > float32x3(0.0)) == false || IsFiniteBits(bsdfDensity) == false || bsdfDensity <= 0)
+    {
         return float32x3(0);
+    }
     SurfaceHit endpoint = 0;
     SceneQuery status =
         TraceClosest(scene,
@@ -391,8 +447,10 @@ float32x3 SampleBsdfStrategy(in SceneContext scene,
     {
         incidentRadiance = EvaluateEnvironment(scene, directionWorld);
         if (isMisWeighted == true)
+        {
             lightDensity = EvaluateLightSelectionPmf(scene, GetEnvironmentLightIndex(scene)) *
-            EvaluateIncidentEnvironmentPdfSolidAngle(scene);
+                EvaluateIncidentEnvironmentPdfSolidAngle(scene);
+        }
     }
     else if (status == SceneQuery::Surface)
     {
@@ -412,7 +470,9 @@ float32x3 SampleBsdfStrategy(in SceneContext scene,
     }
     // A failed query has latched queries.HasFailed; zero radiance adds nothing.
     if (any(incidentRadiance > float32x3(0.0)) == false)
+    {
         return float32x3(0);
+    }
     float32 weight = isMisWeighted == true ? ComputeMultipleImportancePowerWeight(bsdfDensity, lightDensity) : 1;
     return bsdfValue * incidentRadiance * (cosSurface * weight / bsdfDensity);
 }

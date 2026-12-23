@@ -30,7 +30,9 @@ bool TryStreamConditionalMass(in float32 mass, in float32 coin, inout float32 in
     outShouldSelect = false;
     float32 sum = inoutMassSum + mass;
     if (IsFiniteBits(mass) == false || mass < 0 || IsFiniteBits(sum) == false)
+    {
         return false;
+    }
     inoutMassSum = sum;
     outShouldSelect = mass > 0 && coin < mass / sum;
     return true;

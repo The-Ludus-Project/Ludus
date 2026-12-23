@@ -36,15 +36,21 @@ bool TrySampleMeshEndpoint(in SceneContext scene,
     outInverseDensityArea = 0;
     uint32 emitterCount = GetEmitterCount(scene);
     if (emitterCount == 0)
+    {
         return false;
+    }
     uint32 emitter = SamplePassIndex(launch, dimension, emitterCount, inout inoutQueries);
     uint32 triangleCount = uint32(GetEmitter(scene, emitter).y);
     if (triangleCount == 0)
+    {
         return false;
+    }
     TriangleData triangle =
         GetEmitterTriangle(scene, emitter, SamplePassIndex(launch, dimension + 1, triangleCount, inout inoutQueries));
     if (triangle.IsValid == false || triangle.AreaWorld <= 0)
+    {
         return false;
+    }
     outEndpoint = GetSurfaceHit(scene, triangle.TriangleIndex, SampleAreaBarycentric(launch, dimension + 2));
     outInverseDensityArea = float32(emitterCount) * float32(triangleCount) * triangle.AreaWorld;
     return outEndpoint.IsValid;
@@ -63,11 +69,15 @@ float32x3 SampleTerminalCoefficient(in SceneContext scene,
     float32 inverseDensityArea = 0.0;
     if (TrySampleMeshEndpoint(scene, launch, TAIL_TERMINAL_DIMENSION_FIRST, inout inoutQueries, out endpoint, out inverseDensityArea) ==
         false)
+    {
         return float32x3(0);
+    }
     float32x3 offsetWorld = endpoint.PositionWorld - receiver.PositionWorld;
     float32 distanceSquaredWorld = dot(offsetWorld, offsetWorld);
     if (distanceSquaredWorld <= 0)
+    {
         return float32x3(0);
+    }
     outDirectionWorld = offsetWorld * rsqrt(distanceSquaredWorld);
     MaterialSample material = EvaluateMaterial(scene, receiver);
     if (material.IsValid == false)
@@ -80,7 +90,9 @@ float32x3 SampleTerminalCoefficient(in SceneContext scene,
     float32x3 coefficient = EvaluateEmission(scene, endpoint, -outDirectionWorld) *
         (cosineReceiver * cosineEmitter * inverseDensityArea / distanceSquaredWorld);
     if (any(coefficient > float32x3(0.0)) == false)
+    {
         return float32x3(0);
+    }
     IncidentLightSample light = 0;
     light.TriangleIndex = endpoint.TriangleIndex;
     light.Barycentric = endpoint.Barycentric;
@@ -106,10 +118,14 @@ Reservoir GenerateScatteringSuffix(in SceneContext scene,
     outInverseDensityArea = 0;
     uint32 triangleCount = GetSceneInfo(scene).TriangleCount;
     if (triangleCount == 0)
+    {
         return result;
+    }
     TriangleData triangle = GetTriangle(scene, SamplePassIndex(launch, TAIL_DIMENSION_FIRST, triangleCount, inout inoutQueries));
     if (triangle.IsValid == false || triangle.AreaWorld <= 0)
+    {
         return result;
+    }
     result.TriangleIndex = triangle.TriangleIndex;
     result.Barycentric = SampleAreaBarycentric(launch, TAIL_DIMENSION_FIRST + 1);
     outInverseDensityArea = float32(triangleCount) * triangle.AreaWorld;
@@ -140,10 +156,14 @@ Reservoir GenerateScatteringSuffix(in SceneContext scene,
     {
         // At most six continuation queries, plus the camera and supporting-prefix queries: eight.
         if (any(throughput > float32x3(0.0)) == false)
+        {
             return result;
+        }
         Ray ray = SpawnSurfaceRay(vertex, directionWorld, MAXIMUM_TRACE_DISTANCE_WORLD);
         if (TraceClosest(scene, inout inoutQueries, ray, out vertex) != SceneQuery::Surface)
+        {
             return result;
+        }
         MaterialSample material = EvaluateMaterial(scene, vertex);
         if (material.IsValid == false)
         {
@@ -156,7 +176,9 @@ Reservoir GenerateScatteringSuffix(in SceneContext scene,
             float32x3 terminalDirectionWorld = float32x3(0.0);
             float32x3 terminal = SampleTerminalCoefficient(scene, launch, vertex, inout inoutQueries, out terminalDirectionWorld);
             if (any(terminal > float32x3(0.0)) == false)
+            {
                 return result;
+            }
             float32x3 bsdf = EvaluateSuffixBsdf(material,
                                                 viewWorld,
                                                 terminalDirectionWorld,
@@ -182,7 +204,9 @@ Reservoir GenerateScatteringSuffix(in SceneContext scene,
             return result;
         }
         if (step.HasSample == false || any(step.Weight > float32x3(0.0)) == false)
+        {
             return result;
+        }
         throughput *= step.Weight;
         directionWorld = NormalizeOrZero(step.DirectionWorld);
         if (IsFiniteBits(throughput) == false || all(directionWorld == float32x3(0.0)) == true)

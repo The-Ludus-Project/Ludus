@@ -118,7 +118,9 @@ float32 ComputeSeedWeight(in Luminaire luminaire, in LuminaireReceiver receiver,
         float32x2 slopePanel = float32x2(0.0);
         if (tileIndex == knownRootTile ||
             TrySolveSeedEquation(tile, tileIndex, receiver, standardSeed, out slopePanel) == true)
+        {
             weight += ComputeBranchWeight(tile, receiver.HeightPanel);
+        }
     }
     return weight;
 }
@@ -138,7 +140,9 @@ float32x2 ComputeStandardSeed(in LuminaireTile tile, in float32x2 positionPanel,
 float32 EvaluateEmissionDensity(in LuminaireTile tile, in float32x2 standardSeed)
 {
     if (any(abs(standardSeed) > float32x2(LUMINAIRE_MAXIMUM_STANDARD_SCORE)) == true)
+    {
         return 0;
+    }
     float32 widthDeterminant = tile.WidthFactor[0][0] * tile.WidthFactor[1][1];
     return LUMINAIRE_STANDARD_NORMAL_2D_PEAK * exp(-0.5 * dot(standardSeed, standardSeed)) / widthDeterminant;
 }
@@ -203,7 +207,9 @@ LuminaireLightSample SampleLuminaireSlice(in Luminaire luminaire,
         LuminaireTile tile = GetLuminaireTile(luminaire, tileIndex);
         float32x2 slopePanel = float32x2(0.0);
         if (TrySolveSeedEquation(tile, tileIndex, receiver, standardSeed, out slopePanel) == false)
+        {
             continue;
+        }
         if (selectedTile == LUMINAIRE_INVALID_TILE || cumulative <= target)
         {
             selectedTile = tileIndex;
@@ -286,7 +292,9 @@ LuminaireLightSample SampleLuminaireDefensive(in Luminaire luminaire,
     {
         result = SampleLuminaireArea(luminaire, receiver, areaSample);
         if (result.HasSample == false)
+        {
             return result;
+        }
         LuminaireTile tile = GetLuminaireTile(luminaire, result.Tile);
         float32x2 standardSeed = ComputeStandardSeed(tile, result.PositionPanelTangent, result.SlopePanel);
         guideDensity = tile.Strength * EvaluateEmissionDensity(tile, standardSeed);
@@ -297,7 +305,9 @@ LuminaireLightSample SampleLuminaireDefensive(in Luminaire luminaire,
     {
         result = SampleLuminaireSlice(luminaire, receiver, seedSample, branchSample, out seedWeight, out guideDensity);
         if (result.HasSample == false)
+        {
             return result;
+        }
     }
     LuminaireTile tile = GetLuminaireTile(luminaire, result.Tile);
     float32 uniformAreaDensity = 0.25 * receiver.HeightPanel * receiver.HeightPanel;
