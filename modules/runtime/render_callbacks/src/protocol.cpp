@@ -9,6 +9,10 @@ namespace ludus::runtime::render_callbacks
 namespace
 {
 constexpr usize WORD_BYTES = sizeof(uint32);
+/// 64-bit fields of an encoded Event.
+constexpr usize EVENT_IDENTITIES = 3;
+/// 32-bit fields of a frame header.
+constexpr usize HEADER_WORDS = 5;
 /// Outcome, line, message size and path size.
 constexpr usize STATUS_PREFIX_BYTES = 4 * WORD_BYTES;
 /// Value bits, value flag, line, label size and path size.
@@ -17,8 +21,8 @@ static_assert(STATUS_PREFIX_BYTES + MAX_MESSAGE_BYTES + MAX_SOURCE_PATH_BYTES + 
               MAX_FRAME_PAYLOAD_BYTES);
 static_assert(TRACE_PREFIX_BYTES + MAX_MESSAGE_BYTES + MAX_SOURCE_PATH_BYTES <= MAX_FRAME_PAYLOAD_BYTES);
 static_assert(EVENT_BYTES + 2 * MAX_VALUE_BYTES <= MAX_FRAME_PAYLOAD_BYTES);
-static_assert(EVENT_BYTES == WORD_BYTES + 3 * sizeof(uint64));
-static_assert(FRAME_HEADER_BYTES == 5 * WORD_BYTES + sizeof(uint64));
+static_assert(EVENT_BYTES == WORD_BYTES + EVENT_IDENTITIES * sizeof(uint64));
+static_assert(FRAME_HEADER_BYTES == HEADER_WORDS * WORD_BYTES + sizeof(uint64));
 
 /// Appends little-endian fields until storage runs out.
 class FieldWriter final

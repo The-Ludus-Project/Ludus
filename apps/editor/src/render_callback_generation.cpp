@@ -1,6 +1,7 @@
 #include "internal/render_callback_generation.h"
 
 #include <ludus/foundation/base/byte_order.hpp>
+#include <ludus/foundation/base/checked_integer.hpp>
 
 #include <QDir>
 #include <QFile>
@@ -44,13 +45,8 @@ template <typename Element>
 /// Read a nonnegative integer the manifest writes. False for any other JSON value.
 [[nodiscard]] bool ReadNumber(const QJsonValue& value, uint32& outNumber)
 {
-    const qint64 number = value.toInteger(-1);
-    if (value.isDouble() == false || number < 0 || number > qint64{0xFFFFFFFF})
-    {
-        return false;
-    }
-    outNumber = static_cast<uint32>(number);
-    return true;
+    const foundation::int64 number = value.toInteger(-1);
+    return value.isDouble() == true && foundation::TryIntegerCast(number, outNumber) == true;
 }
 
 [[nodiscard]] bool AppendNumbers(const QJsonValue& value, QList<uint32>& inoutNumbers)
@@ -83,13 +79,14 @@ void AppendHex(const QJsonValue& value, QList<uint8>& inoutBytes)
 [[nodiscard]] bool ReadTrigger(const QString& name, variables::Trigger& outTrigger)
 {
     // In Trigger order.
+    constexpr usize TRIGGER_NAME_COUNT = 6;
     static const QStringList NAMES{QStringLiteral("Activated"),
                                    QStringLiteral("InputsChanged"),
                                    QStringLiteral("HostFrame"),
                                    QStringLiteral("BeforeRender"),
                                    QStringLiteral("Completion"),
                                    QStringLiteral("RunOnce")};
-    static_assert(variables::TRIGGER_COUNT == 6);
+    static_assert(variables::TRIGGER_COUNT == TRIGGER_NAME_COUNT);
     const qsizetype index = NAMES.indexOf(name);
     if (index < 0)
     {
