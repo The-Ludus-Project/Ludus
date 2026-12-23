@@ -203,10 +203,8 @@ struct RenderGraphProgramEntry final
 [[nodiscard]] QList<RenderGraphProgramEntry> ListRenderGraphPrograms(const RenderGraphDocument& document,
                                                                      QString& outMessage);
 
-/// The one-based line that declares entry function `function` in shader text `source`: the first
-/// line where the name follows a return type and opens a parameter list, preferring a definition
-/// to a prototype ending in `;`. Line comments are ignored; a return type on the previous line is
-/// not recognized.
+/// Prefer a unique top-level definition, including multiline declarations. Fall back to a
+/// single-line declaration for prototypes or incomplete drafts.
 /// @return 0 when no such line exists.
 [[nodiscard]] foundation::int32 FindRenderGraphEntryFunctionLine(const QByteArray& source, const QString& function);
 } // namespace ludus::editor

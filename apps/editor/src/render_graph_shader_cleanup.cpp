@@ -1,4 +1,5 @@
 #include "internal/render_graph_document.h"
+#include "internal/render_graph_shader_creation.h"
 #include "internal/render_graph_shader_includes.h"
 
 #include <ludus/foundation/base/core.h>
@@ -176,20 +177,17 @@ bool CanReach(const QString& survivor, const QByteArray& bytes, const QStringLis
            bytes.contains(information.completeBaseName().toUtf8()) == true;
 }
 
-/// Remove the program registrations of inoutSnapshot that no graph file (any configuration,
-/// disconnected nodes included) or manifest technique names, limited to candidatesOrNull when
-/// given, and the shader sources this frees. inoutSnapshot and the outputs are unchanged on failure.
-RenderGraphDocumentStatus PruneShaderPrograms(RenderGraphSnapshot& inoutSnapshot,
-                                              const QSet<QString>* candidatesOrNull,
-                                              // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): programs, sources
-                                              QStringList& outPrograms,
-                                              QStringList& outSources,
-                                              QString& outError)
+} // namespace
+
+RenderGraphDocumentStatus CollectShaderReferences(const RenderGraphSnapshot& snapshot,
+                                                  QStringList& outReferences,
+                                                  QMap<QString, QJsonObject>& outManifests,
+                                                  QString& outError)
 {
-    QStringList references;
-    QMap<QString, QJsonObject> manifests;
-    for (QMap<QString, QByteArray>::const_iterator file = inoutSnapshot.Files.constBegin();
-         file != inoutSnapshot.Files.constEnd();
+    outReferences.clear();
+    outManifests.clear();
+    for (QMap<QString, QByteArray>::const_iterator file = snapshot.Files.constBegin();
+         file != snapshot.Files.constEnd();
          ++file)
     {
         const bool isGraph = file.key().endsWith(QStringLiteral(".lurender.json"));
@@ -206,8 +204,8 @@ RenderGraphDocumentStatus PruneShaderPrograms(RenderGraphSnapshot& inoutSnapshot
         if (isGraph == true)
         {
             hasCompleteReferences = hasCompleteReferences == true &&
-                                    HasCompleteGraphReferences(file.key(), object, inoutSnapshot) == true &&
-                                    CollectProgramReferences(object, references, false) == true;
+                                    HasCompleteGraphReferences(file.key(), object, snapshot) == true &&
+                                    CollectProgramReferences(object, outReferences, false) == true;
         }
         else
         {
@@ -220,7 +218,7 @@ RenderGraphDocumentStatus PruneShaderPrograms(RenderGraphSnapshot& inoutSnapshot
             }
             hasCompleteReferences =
                 hasCompleteReferences == true &&
-                CollectProgramReferences(object.value(QStringLiteral("techniques")), references, true) == true;
+                CollectProgramReferences(object.value(QStringLiteral("techniques")), outReferences, true) == true;
             for (const QJsonValueConstRef value : object.value(QStringLiteral("programs")).toArray())
             {
                 const QJsonObject program = value.toObject();
@@ -228,7 +226,7 @@ RenderGraphDocumentStatus PruneShaderPrograms(RenderGraphSnapshot& inoutSnapshot
                                         program.value(QStringLiteral("id")).toString().isEmpty() == false &&
                                         program.value(QStringLiteral("source")).toString().isEmpty() == false;
             }
-            manifests.insert(file.key(), object);
+            outManifests.insert(file.key(), object);
         }
         if (hasCompleteReferences == false)
         {
@@ -237,6 +235,28 @@ RenderGraphDocumentStatus PruneShaderPrograms(RenderGraphSnapshot& inoutSnapshot
                            .arg(file.key());
             return RenderGraphDocumentStatus::Malformed;
         }
+    }
+    return RenderGraphDocumentStatus::Ok;
+}
+
+namespace
+{
+/// Remove the program registrations of inoutSnapshot that no graph file (any configuration,
+/// disconnected nodes included) or manifest technique names, limited to candidatesOrNull when
+/// given, and the shader sources this frees. inoutSnapshot and the outputs are unchanged on failure.
+RenderGraphDocumentStatus PruneShaderPrograms(RenderGraphSnapshot& inoutSnapshot,
+                                              const QSet<QString>* candidatesOrNull,
+                                              // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): programs, sources
+                                              QStringList& outPrograms,
+                                              QStringList& outSources,
+                                              QString& outError)
+{
+    QStringList references;
+    QMap<QString, QJsonObject> manifests;
+    const RenderGraphDocumentStatus status = CollectShaderReferences(inoutSnapshot, references, manifests, outError);
+    if (status != RenderGraphDocumentStatus::Ok)
+    {
+        return status;
     }
     RenderGraphSnapshot candidate = inoutSnapshot;
     QStringList programs;

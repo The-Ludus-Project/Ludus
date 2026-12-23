@@ -5,7 +5,7 @@
 // preview layout (renderer_gpu_preview_layout.h) followed by a uint4 Band with
 // first row, exclusive end row and two reserved components. Strides count 16-byte words.
 // Update the kernel version when changing anything below.
-#define LUDUS_REFERENCE_KERNEL_VERSION 23
+#define LUDUS_REFERENCE_KERNEL_VERSION 24
 
 #define LUDUS_REFERENCE_PARAMETERS_BINDING 0
 #define LUDUS_REFERENCE_SCENE_BINDING 1
@@ -176,25 +176,40 @@
 #define LUDUS_REFERENCE_SUBSURFACE_NEAR_WEIGHT 0.25
 // Finite-slab correction. Thickness is measured along the entry's inward geometric normal and normalized by the
 // largest RGB diffusion distance. Probe offsets ignore intersections below MIN_SCALE in these units. SOLID_SCALE
-// ends the smooth return to the original half-space profile, begun at THIN_SCALE. Orientation restricts the
-// thickness measurement to a back-facing boundary.
+// ends the thickness probe and the smooth return to the original half-space profile, begun at THIN_SCALE. Orientation
+// restricts the thickness measurement to a back-facing boundary.
 #define LUDUS_REFERENCE_SUBSURFACE_SLAB_MIN_SCALE 0.0001f
-#define LUDUS_REFERENCE_SUBSURFACE_SLAB_THIN_SCALE 1.25f
-#define LUDUS_REFERENCE_SUBSURFACE_SLAB_SOLID_SCALE 4.0f
+#define LUDUS_REFERENCE_SUBSURFACE_SLAB_THIN_SCALE 6.0f
+#define LUDUS_REFERENCE_SUBSURFACE_SLAB_SOLID_SCALE 8.0f
 #define LUDUS_REFERENCE_SUBSURFACE_SLAB_NORMAL_COSINE 0.5f
-// Effective optical depth per normalized thickness and bounded fits of the plane-parallel diffuse RGB response.
-// The fits use the plane-parallel calibration in renderer-systems.md, "Finite-slab correction".
+// Effective optical depth per normalized thickness.
 #define LUDUS_REFERENCE_SUBSURFACE_SLAB_OPTICAL_DEPTH_SCALE 8.0f
-#define LUDUS_REFERENCE_SUBSURFACE_SLAB_REFLECTANCE_BASE 0.42f
-#define LUDUS_REFERENCE_SUBSURFACE_SLAB_REFLECTANCE_SLOPE 0.35f
-#define LUDUS_REFERENCE_SUBSURFACE_SLAB_REFLECTION_RATE_BASE 2.3f
-#define LUDUS_REFERENCE_SUBSURFACE_SLAB_REFLECTION_RATE_SLOPE 1.57f
-#define LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSMITTANCE_BASE 0.24f
-#define LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSMITTANCE_SLOPE 0.15f
-#define LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSMISSION_RATE_BASE 0.64f
-#define LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSMISSION_RATE_SLOPE 0.60f
-#define LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSMISSION_POWER_BASE 0.99f
-#define LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSMISSION_POWER_SLOPE 0.64f
+// Base colour A is the half-space's diffuse albedo. The matching index-matched medium has the single-scattering albedo
+// alpha whose axial radiance factor alpha H(1)^2 / 8 is (1 - F0) A. ALBEDO_SCALE is 8 (1 - F0) with F0 = 0.04, and
+// CONSERVATIVE_H is Chandrasekhar's H(1) at alpha = 1. ABSORPTION_CORRECTION corrects sqrt(1 - alpha) after the closed
+// form inversion to within 0.6 % of the exact root.
+#define LUDUS_REFERENCE_SUBSURFACE_SLAB_ALBEDO_SCALE 7.68f
+#define LUDUS_REFERENCE_SUBSURFACE_SLAB_CONSERVATIVE_H 2.90781f
+#define LUDUS_REFERENCE_SUBSURFACE_SLAB_ABSORPTION_CORRECTION 0.1f
+// Fit of the plane-parallel reflected and transmitted fractions of A, renderer-systems.md, "Finite-slab correction".
+// scripts/python/skin_slab_fit.py holds the comparator, the calibration cells and the fit. The internal decay rate per
+// optical depth is k = min(1, s sqrt(3 - s^2 (DECAY_BASE + DECAY_SLOPE s^2))) for s = sqrt(1 - alpha), and
+// exp(-INTERNAL_REFLECTION_RATE s) is the fraction that both faces return. The other rates and amplitudes are
+// polynomials in k.
+#define LUDUS_REFERENCE_SUBSURFACE_SLAB_DECAY_BASE 4.1f
+#define LUDUS_REFERENCE_SUBSURFACE_SLAB_DECAY_SLOPE (-2.905f)
+#define LUDUS_REFERENCE_SUBSURFACE_SLAB_INTERNAL_REFLECTION_RATE 5.204f
+#define LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSIENT_MINIMUM 0.05f
+#define LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSIENT_BASE 0.808f
+#define LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSIENT_SLOPE (-0.309f)
+#define LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSMITTANCE_BASE 3.452f
+#define LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSMITTANCE_SLOPE (-1.984f)
+#define LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSMITTANCE_CURVE 1.131f
+#define LUDUS_REFERENCE_SUBSURFACE_SLAB_REFLECTANCE_BASE 4.016f
+#define LUDUS_REFERENCE_SUBSURFACE_SLAB_REFLECTANCE_SLOPE (-3.715f)
+#define LUDUS_REFERENCE_SUBSURFACE_SLAB_REFLECTANCE_CURVE 3.384f
+#define LUDUS_REFERENCE_SUBSURFACE_SLAB_REFLECTION_RATE_BASE 1.777f
+#define LUDUS_REFERENCE_SUBSURFACE_SLAB_REFLECTION_RATE_SLOPE 0.272f
 // The exit lobe's Fresnel factor reads the entry view rotated into the exit's frame by the smallest rotation between
 // the two oriented geometric normals. Below this value of 1 + cos(angle between them), the normals count as opposed and
 // the rotation is a half turn about the entry frame's first tangent.

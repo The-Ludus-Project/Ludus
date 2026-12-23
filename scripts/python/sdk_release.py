@@ -262,6 +262,9 @@ def build_flavor(engine: Path, commit: str, platform: str, flavor: str, toolchai
         runner([cmake, "--preset", preset, "-DCMAKE_POSITION_INDEPENDENT_CODE=ON"], cwd=engine, env=environment)
     else:
         runner(["./scripts/shader-probe", "bootstrap"], cwd=engine, env=environment)
+        # With Slang, the renderer also compiles recipes that Metal receives through SPIRV-Cross,
+        # which the macOS presets expect under out/shader-tools.
+        runner(["./scripts/bootstrap-spirv-cross"], cwd=engine, env=environment)
         runner([cmake, "--preset", preset, f"-DLUDUS_SLANG_COMPILER={engine}/out/shader-tools/slang/bin/slangc"],
                cwd=engine, env=environment)
     runner(["./scripts/install-sdk", preset], cwd=engine, env=environment)

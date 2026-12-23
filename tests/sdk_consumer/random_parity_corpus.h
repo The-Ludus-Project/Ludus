@@ -6,6 +6,7 @@
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/addressed_random.hpp>
 #include <ludus/foundation/math/complex.hpp>
+#include <ludus/foundation/math/double_float.hpp>
 #include <ludus/foundation/math/multiple_importance.hpp>
 #include <ludus/foundation/math/ray_triangle.hpp>
 #include <ludus/foundation/math/scalar.hpp>
@@ -670,6 +671,85 @@ inline void AddComplexCases(ParityCorpus& inoutCorpus, math::Complex32 first, ma
         math::Complex32(math::ComputeComplexSquaredMagnitude(first), math::ConjugateComplex(first).Imaginary));
 }
 
+inline void
+AddDoubleFloatPairCases(ParityCorpus& inoutCorpus, math::DoubleFloat first, math::DoubleFloat second) noexcept
+{
+    const math::RandomBlock operand{{GetPairwiseBits(first.High),
+                                     GetPairwiseBits(first.Low),
+                                     GetPairwiseBits(second.High),
+                                     GetPairwiseBits(second.Low)}};
+    const math::DoubleFloat sum = math::AddDoubleFloat(first, second);
+    const math::DoubleFloat difference = math::SubtractDoubleFloat(first, second);
+    inoutCorpus.Add(
+    {
+        .Kind = LUDUS_RANDOM_PARITY_CASE_DOUBLE_FLOAT_ADD_SUB,
+        .Key = {},
+        .Bound = 0,
+        .Operand = operand,
+        .Expected = {{GetPairwiseBits(sum.High),
+                      GetPairwiseBits(sum.Low),
+                      GetPairwiseBits(difference.High),
+                      GetPairwiseBits(difference.Low)}},
+    });
+    const math::DoubleFloat product = math::MultiplyDoubleFloat(first, second);
+    const math::DoubleFloat quotient = math::DivideDoubleFloat(first, second);
+    inoutCorpus.Add(
+    {
+        .Kind = LUDUS_RANDOM_PARITY_CASE_DOUBLE_FLOAT_MUL_DIV,
+        .Key = {},
+        .Bound = 0,
+        .Operand = operand,
+        .Expected = {{GetPairwiseBits(product.High),
+                      GetPairwiseBits(product.Low),
+                      GetPairwiseBits(quotient.High),
+                      GetPairwiseBits(quotient.Low)}},
+    });
+    const math::DoubleFloat root = math::ComputeDoubleFloatSquareRoot(math::ComputeDoubleFloatAbs(first));
+    const uint32 compared = static_cast<uint32>(math::CompareDoubleFloat(first, second));
+    const math::DoubleFloat magnitude = math::ComputeDoubleFloatAbs(second);
+    inoutCorpus.Add(
+    {
+        .Kind = LUDUS_RANDOM_PARITY_CASE_DOUBLE_FLOAT_SQRT_COMPARE,
+        .Key = {},
+        .Bound = 0,
+        .Operand = operand,
+        .Expected =
+            {{GetPairwiseBits(root.High), GetPairwiseBits(root.Low), compared, GetPairwiseBits(magnitude.High)}},
+    });
+}
+
+inline void AddDoubleFloatPhaseCase(ParityCorpus& inoutCorpus,
+                                    float32 sourceX,
+                                    float32 sourceY,
+                                    float32 sourceZ,
+                                    float32 receiverX,
+                                    float32 receiverY,
+                                    float32 receiverZ,
+                                    float32 wavelength) noexcept
+{
+    const math::DoubleFloat distance =
+        math::ComputeDoubleFloatDistance(sourceX, sourceY, sourceZ, receiverX, receiverY, receiverZ);
+    const math::DoubleFloat fractional =
+        math::ComputeDoubleFloatFractionalCycles(distance, math::MakeDoubleFloat(wavelength));
+    const math::Complex32 phase = math::EvaluateDoubleFloatPhase(math::NegateDoubleFloat(fractional));
+    const uint64 encodedKey =
+        static_cast<uint64>(GetPairwiseBits(receiverX)) | (static_cast<uint64>(GetPairwiseBits(receiverY)) << 32U);
+    inoutCorpus.Add(
+    {
+        .Kind = LUDUS_RANDOM_PARITY_CASE_DOUBLE_FLOAT_PHASE,
+        .Key = {encodedKey},
+        .Bound = GetPairwiseBits(receiverZ),
+        .Operand = {{GetPairwiseBits(sourceX),
+                     GetPairwiseBits(sourceY),
+                     GetPairwiseBits(sourceZ),
+                     GetPairwiseBits(wavelength)}},
+        .Expected = {{GetPairwiseBits(fractional.High),
+                      GetPairwiseBits(fractional.Low),
+                      GetPairwiseBits(phase.Real),
+                      GetPairwiseBits(phase.Imaginary)}},
+    });
+}
+
 /// Twins of the installed wave_polarization.slang functions the wave cases call, written from their documented
 /// formulas with FoundationMath's complex operations so the corpus evaluates them in float64. They are independent of
 /// the renderer's float32 CPU twin (src/internal/wave_polarization.h), which the SDK does not install.
@@ -1064,6 +1144,17 @@ inline void AddRayTriangleCases(ParityCorpus& inoutCorpus) noexcept
             AddWaveCases(outCorpus, cosine, eta);
         }
     }
+    AddDoubleFloatPairCases(outCorpus, math::DOUBLE_FLOAT_PI, math::MakeDoubleFloat(1.0F, 0x1.0p-30F));
+    AddDoubleFloatPairCases(outCorpus,
+                            math::MakeDoubleFloat(12345.6787F, 0x1.23456p-10F),
+                            math::MakeDoubleFloat(-0.375F, 0x1.0p-28F));
+    AddDoubleFloatPairCases(outCorpus,
+                            math::MakeDoubleFloat(1.0F, 0x1.0p-25F),
+                            math::MakeDoubleFloat(1.0F, -0x1.0p-26F));
+    // Long-distance phase cases (10k, 100k, and 1M wavelengths at 5 mm wavelength).
+    AddDoubleFloatPhaseCase(outCorpus, 1.25F, -2.5F, 0.75F, 51.25F, 0.625F, -0.625F, 0.005F);
+    AddDoubleFloatPhaseCase(outCorpus, 1.25F, -2.5F, 0.75F, 501.25F, 0.625F, -0.625F, 0.005F);
+    AddDoubleFloatPhaseCase(outCorpus, 1.25F, -2.5F, 0.75F, 5001.25F, 0.625F, -0.625F, 0.005F);
     outCorpus.PadToGroup();
     return outCorpus.HasFailedAllocation() == false;
 }
@@ -1185,6 +1276,37 @@ struct ParityComparison final
                 }
                 if (math::IsFinite(value) == true && math::Abs(value - reference) <= tolerance)
                     continue;
+            }
+            // DoubleFloat +, -, *, Abs, Compare and Phase compare bit for bit. Operations whose Low word
+            // depends on hardware float32 / or sqrt (allowed up to 2.5 binary32 ulps even in Metal safe math)
+            // compare the combined DoubleFloat value against the C++ mirror within a tight double-float bound.
+            const bool isDoubleFloatQuotientOrRoot =
+                (kind == LUDUS_RANDOM_PARITY_CASE_DOUBLE_FLOAT_MUL_DIV && (lane == 2 || lane == 3)) ||
+                (kind == LUDUS_RANDOM_PARITY_CASE_DOUBLE_FLOAT_SQRT_COMPARE && (lane == 0 || lane == 1)) ||
+                (kind == LUDUS_RANDOM_PARITY_CASE_DOUBLE_FLOAT_PHASE && (lane == 0 || lane == 1));
+            if (isDoubleFloatQuotientOrRoot == true)
+            {
+                const usize highLane = lane & ~usize{1};
+                float32 actualHigh = 0;
+                float32 actualLow = 0;
+                float32 expectedHigh = 0;
+                float32 expectedLow = 0;
+                std::memcpy(&actualHigh, &actual[index].Values[highLane], sizeof(actualHigh));
+                std::memcpy(&actualLow, &actual[index].Values[highLane + 1], sizeof(actualLow));
+                std::memcpy(&expectedHigh, &expected[index].Values[highLane], sizeof(expectedHigh));
+                std::memcpy(&expectedLow, &expected[index].Values[highLane + 1], sizeof(expectedLow));
+                const foundation::float64 actualValue =
+                    static_cast<foundation::float64>(actualHigh) + static_cast<foundation::float64>(actualLow);
+                const foundation::float64 expectedValue =
+                    static_cast<foundation::float64>(expectedHigh) + static_cast<foundation::float64>(expectedLow);
+                const foundation::float64 tolerance = kind == LUDUS_RANDOM_PARITY_CASE_DOUBLE_FLOAT_PHASE
+                                                          ? 1e-8
+                                                          : 1e-13 * math::Max(1.0, math::Abs(expectedValue));
+                if (actualHigh == expectedHigh && math::IsFinite(actualLow) == true &&
+                    math::Abs(actualValue - expectedValue) <= tolerance)
+                {
+                    continue;
+                }
             }
             if (actual[index].Values[lane] == expected[index].Values[lane])
             {

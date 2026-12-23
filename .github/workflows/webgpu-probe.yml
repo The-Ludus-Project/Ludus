@@ -76,6 +76,8 @@ on:
       - 'modules/content/voxel_format/**'
       - 'modules/content/voxel/**'
       - 'tools/web-voxel-probe/**'
+      - 'modules/runtime/render_variables/**'
+      - 'tools/web-render-variables-probe/**'
       - 'modules/foundation/identity/**'
       - 'modules/foundation/containers/**'
       - 'modules/foundation/time/**'
