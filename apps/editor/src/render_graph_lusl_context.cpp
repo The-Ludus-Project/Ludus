@@ -2,6 +2,7 @@
 
 #include <ludus/foundation/base/core.h>
 
+#include "internal/render_graph_lusl_headers.h"
 #include "internal/render_graph_shader_includes.h"
 #include "internal/render_graph_shader_language.h"
 
@@ -13,7 +14,8 @@
 
 // The browser counterpart of scripts/python/ludus_tools/render_graph_language.py: schema_header, settings_header and
 // stage_generated_headers there own the generated text, and
-// tests/render_graph_shader_assistance_tests.cpp compares the two over every shipped package.
+// tests/render_graph_lusl_context_tests.cpp compares the two over every shipped package. render_graph_lusl_headers.cpp
+// generates the resource and payload headers.
 namespace ludus::editor
 {
 namespace
@@ -22,6 +24,8 @@ const QString SDK_DIRECTORY = QStringLiteral("_ludus_ray");
 const QString GRAPH_DIRECTORY = QStringLiteral("_ludus_graph");
 const QString SCHEMA_HEADER = QStringLiteral("graph_schemas.luslh");
 const QString SETTINGS_HEADER = QStringLiteral("graph_settings.luslh");
+const QString RESOURCES_HEADER = QStringLiteral("graph_resources.luslh");
+const QString PAYLOAD_HEADER = QStringLiteral("graph_payload.luslh");
 /// Fields of the RendererStatic schema whose programs draw into a visibility buffer.
 constexpr qsizetype VISIBILITY_STATIC_FIELDS = 8;
 
@@ -302,37 +306,6 @@ MakeSchemaHeader(const QJsonObject& manifest, const QString& module, QByteArray&
     return text.toUtf8();
 }
 
-/// The package files LUSL reads for `module`, itself included, and the headers from outside the package it names.
-void FindClosure(const QMap<QString, QByteArray>& files,
-                 const QString& module,
-                 QSet<QString>& outFiles,
-                 QSet<QString>& outProvided)
-{
-    outFiles.clear();
-    outProvided.clear();
-    QStringList pending{module};
-    while (pending.isEmpty() == false)
-    {
-        const QString file = pending.takeLast();
-        if (outFiles.contains(file) == true || files.contains(file) == false)
-        {
-            continue;
-        }
-        outFiles.insert(file);
-        for (const RenderGraphShaderInclude& include : ListRenderGraphShaderIncludes(files, file))
-        {
-            if (include.Kind == RenderGraphShaderIncludeKind::Package)
-            {
-                pending.append(include.File);
-            }
-            else if (include.Kind == RenderGraphShaderIncludeKind::Provided)
-            {
-                outProvided.insert(include.Name);
-            }
-        }
-    }
-}
-
 /// The `--define` arguments of `program`'s configuration values, in name order.
 [[nodiscard]] QStringList MakeDefines(const QJsonObject& program)
 {
@@ -365,17 +338,60 @@ void AddSdkHeaders(QMap<QString, QByteArray>& inoutFiles)
     }
 }
 
-/// The first of `provided` that only the build can generate, or empty.
-[[nodiscard]] QString FindBuildHeader(const QSet<QString>& provided)
+/// Generate the headers below GRAPH_DIRECTORY that `program` can include, by context path. `files` holds the package
+/// and the SDK headers, and `provided` names the headers from outside the package that the program includes. False,
+/// naming the repair in outError, when one it includes cannot be generated.
+[[nodiscard]] bool MakeGeneratedHeaders(const QMap<QString, QByteArray>& files,
+                                        const QString& manifestFile,
+                                        const QJsonObject& manifest,
+                                        const QJsonObject& program,
+                                        const QSet<QString>& provided,
+                                        QMap<QString, QByteArray>& outHeaders,
+                                        QString& outError)
 {
-    for (const QString& name : {QStringLiteral("graph_resources.luslh"), QStringLiteral("graph_payload.luslh")})
-    {
-        if (provided.contains(name) == true)
+    outHeaders.clear();
+    const QString module = ReadText(program, QLatin1StringView("source"));
+    const auto insert = [&outHeaders](const QString& name, const QByteArray& header) {
+        if (header.isEmpty() == false)
         {
-            return name;
+            outHeaders.insert(GRAPH_DIRECTORY + QLatin1Char('/') + name, header);
         }
+    };
+    const auto explain = [&](const QString& name, const QString& reason) {
+        outError =
+            QStringLiteral("Program '%1' includes %2, but %3. Editing, syntax colors and formatting keep working "
+                           "here.")
+                .arg(GetId(program), name, reason);
+        outHeaders.clear();
+        return false;
+    };
+    QByteArray header;
+    if (MakeSchemaHeader(manifest, module, header, outError) == false)
+    {
+        return false;
     }
-    return {};
+    insert(SCHEMA_HEADER, header);
+    insert(SETTINGS_HEADER, MakeSettingsHeader(manifest));
+    // A program that includes neither of these is unaffected by a graph or payload that cannot supply them.
+    QString reason;
+    if (provided.contains(RESOURCES_HEADER) == true)
+    {
+        if (MakeRenderGraphResourcesHeader(files, SDK_DIRECTORY, manifestFile, manifest, module, header, reason) ==
+            false)
+        {
+            return explain(RESOURCES_HEADER, reason);
+        }
+        insert(RESOURCES_HEADER, header);
+    }
+    if (provided.contains(PAYLOAD_HEADER) == true)
+    {
+        if (MakeRenderGraphPayloadHeader(files, manifest, header, reason) == false)
+        {
+            return explain(PAYLOAD_HEADER, reason);
+        }
+        insert(PAYLOAD_HEADER, header);
+    }
+    return true;
 }
 } // namespace
 
@@ -396,17 +412,21 @@ bool MakeRenderGraphLuslContext(const QMap<QString, QByteArray>& files,
         return false;
     }
     const QJsonObject root = document.object();
+    QMap<QString, QByteArray> available = files;
+    AddSdkHeaders(available);
     const QMap<QString, QJsonObject> programs = IndexObjects(root, QLatin1StringView("programs"));
     RenderGraphLuslContext result;
     QSet<QString> closure;
-    QSet<QString> provided;
+    QMap<QString, QByteArray> headers;
+    QString reason;
     QJsonObject selected;
+    bool isDescribed = false;
     for (QMap<QString, QJsonObject>::const_iterator entry = programs.cbegin(); entry != programs.cend(); ++entry)
     {
         const QString module = ReadText(entry.value(), QLatin1StringView("source"));
         QSet<QString> candidate;
-        QSet<QString> candidateProvided;
-        FindClosure(files, module, candidate, candidateProvided);
+        QSet<QString> provided;
+        FindRenderGraphShaderClosure(files, module, candidate, provided);
         if (IsLuslShaderSource(module) == false || candidate.contains(source) == false)
         {
             continue;
@@ -416,16 +436,24 @@ bool MakeRenderGraphLuslContext(const QMap<QString, QByteArray>& files,
             {QStringLiteral("stage"), ReadText(entry.value(), QLatin1StringView("stage"))},
             {QStringLiteral("programs"), QJsonArray{entry.key()}},
         });
-        const bool isBetterDefault = context.isEmpty() == true && FindBuildHeader(provided).isEmpty() == false &&
-                                     FindBuildHeader(candidateProvided).isEmpty() == true;
-        if (selected.isEmpty() == true || entry.key() == context || isBetterDefault == true)
+        // Without a choice, take the first program whose headers can be generated.
+        if (context.isEmpty() == true ? isDescribed == true : entry.key() != context)
+        {
+            continue;
+        }
+        QMap<QString, QByteArray> candidateHeaders;
+        QString candidateReason;
+        isDescribed =
+            MakeGeneratedHeaders(available, manifest, root, entry.value(), provided, candidateHeaders, candidateReason);
+        if (isDescribed == true || selected.isEmpty() == true)
         {
             selected = entry.value();
             closure = candidate;
-            provided = candidateProvided;
+            headers = candidateHeaders;
+            reason = candidateReason;
         }
     }
-    if (selected.isEmpty() == true)
+    if (result.Contexts.isEmpty() == true)
     {
         outError = source.endsWith(GetShaderIncludeSuffix(RenderGraphShaderLanguage::Lusl)) == true
                        ? QStringLiteral("No shader program includes this header. Include it from a .lusl program "
@@ -436,25 +464,15 @@ bool MakeRenderGraphLuslContext(const QMap<QString, QByteArray>& files,
     }
     outContext.Contexts = result.Contexts;
     outContext.Selected = context.isEmpty() == true ? GetId(selected) : context;
-    if (context.isEmpty() == false && GetId(selected) != context)
+    if (selected.isEmpty() == true)
     {
         outError =
             QStringLiteral("Program '%1' no longer compiles this source. Choose another shader context.").arg(context);
         return false;
     }
-    const QString buildHeader = FindBuildHeader(provided);
-    if (buildHeader.isEmpty() == false)
+    if (isDescribed == false)
     {
-        outError = QStringLiteral("Program '%1' includes %2, which only the native Editor's build generates. Open "
-                                  "this project there for LUSL assistance; editing, syntax colors and formatting "
-                                  "keep working here.")
-                       .arg(GetId(selected), buildHeader);
-        return false;
-    }
-    const QString module = ReadText(selected, QLatin1StringView("source"));
-    QByteArray schemas;
-    if (MakeSchemaHeader(root, module, schemas, outError) == false)
-    {
+        outError = foundation::Move(reason);
         return false;
     }
     for (const QString& file : closure)
@@ -462,27 +480,34 @@ bool MakeRenderGraphLuslContext(const QMap<QString, QByteArray>& files,
         result.Files.insert(file, files.value(file));
     }
     AddSdkHeaders(result.Files);
+    result.Files.insert(headers);
     result.Selected = GetId(selected);
     result.Arguments = MakeDefines(selected);
+    const QString module = ReadText(selected, QLatin1StringView("source"));
     if (source != module)
     {
         result.Arguments += {QStringLiteral("--translation-unit"), module};
     }
     result.Arguments += {QStringLiteral("--include-directory"), SDK_DIRECTORY};
-    const QByteArray settings = MakeSettingsHeader(root);
-    if (schemas.isEmpty() == false)
-    {
-        result.Files.insert(GRAPH_DIRECTORY + QLatin1Char('/') + SCHEMA_HEADER, schemas);
-    }
-    if (settings.isEmpty() == false)
-    {
-        result.Files.insert(GRAPH_DIRECTORY + QLatin1Char('/') + SETTINGS_HEADER, settings);
-    }
-    if (schemas.isEmpty() == false || settings.isEmpty() == false)
+    if (headers.isEmpty() == false)
     {
         result.Arguments += {QStringLiteral("--include-directory"), GRAPH_DIRECTORY};
     }
     outContext = foundation::Move(result);
     return true;
+}
+
+QMap<QString, QByteArray> GetGeneratedHeaders(const RenderGraphLuslContext& context)
+{
+    QMap<QString, QByteArray> headers;
+    for (const QString& name : {SCHEMA_HEADER, SETTINGS_HEADER, RESOURCES_HEADER, PAYLOAD_HEADER})
+    {
+        const QString path = GRAPH_DIRECTORY + QLatin1Char('/') + name;
+        if (context.Files.contains(path) == true)
+        {
+            headers.insert(path, context.Files.value(path));
+        }
+    }
+    return headers;
 }
 } // namespace ludus::editor

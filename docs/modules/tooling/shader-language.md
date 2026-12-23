@@ -1688,14 +1688,27 @@ generated `.lusl.slang` module stays Slang):
   `luslc` comes from the project SDK's `bin` directory or
   `LUDUS_LUSLC`; a missing executable is reported with that repair.
 - **The browser Editor** builds the context itself (`MakeRenderGraphLuslContext`)
-  and calls the language service in process. The SDK headers are embedded, and
-  `graph_schemas.luslh` and `graph_settings.luslh` are generated from the manifest
-  as the build generates them; a test compares both generators over every shipped
-  package. `graph_resources.luslh` and `graph_payload.luslh` need the shader
-  compilers. A program that includes either gets syntax colors and formatting
-  only, and the status line names the header and the native Editor. For a header that
-  several programs include, the Editor starts with the first program it can
-  describe; the others stay in the **Shader context** list.
+  and calls the language service in process. The SDK headers are embedded. The
+  four `_ludus_graph` headers are generated from the draft with the text the build
+  gives them, and a test compares both generators over every shipped package:
+    - `graph_schemas.luslh` and `graph_settings.luslh` come from the manifest.
+    - `graph_payload.luslh` comes from the authored `ScenePayload` source.
+    - `graph_resources.luslh` comes from the Buffer and texture ports of the graph
+      and the graphs it imports. A Buffer record in a `.luslh` header is read with
+      the LUSL front end instead of shader reflection; the header declares names
+      and types only, never offsets.
+
+  Resource members are listed by name, whichever port comes first in the graph.
+  When an edit to the graph, the manifest or a record changes a generated header,
+  the Editor prepares the context again.
+- **Browser limits.** A program keeps syntax colors and formatting only when it
+  includes `graph_resources.luslh` and one of its Buffer records is declared in a
+  `.slang` source, or a Buffer enters from another graph of a package that uses
+  record types. The status line names the Buffer and the repair or the native
+  Editor. It also explains a missing `<Function>Resources` parameter, a record or
+  payload that does not check and nodes that give one function different ports.
+  For a header that several programs include, the Editor starts with the first
+  program it can describe; the others stay in the **Shader context** list.
 
 ### Signature help
 

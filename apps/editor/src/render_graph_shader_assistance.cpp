@@ -157,6 +157,9 @@ RenderGraphShaderAssistance::RenderGraphShaderAssistance(RenderGraphDocument& in
     mDependencyDelay.setSingleShot(true);
     mDependencyDelay.setInterval(DEPENDENCY_DELAY_MILLISECONDS);
     connect(&mDependencyDelay, &QTimer::timeout, this, &RenderGraphShaderAssistance::prepare);
+    mContextCheckDelay.setSingleShot(true);
+    mContextCheckDelay.setInterval(DEPENDENCY_DELAY_MILLISECONDS);
+    connect(&mContextCheckDelay, &QTimer::timeout, this, &RenderGraphShaderAssistance::refreshInProcess);
     connect(&mAssistance, &CodeAssistance::ContextCancelled, this, [this]() {
         // Dismissing completion must not discard a pending dependency refresh.
         if (mShouldStartAnalysis == false)
@@ -354,6 +357,11 @@ void RenderGraphShaderAssistance::Update(const QString& project,
         mManifest = manifest;
         mFile = file;
         mSettings = settings;
+        mContextCheckDelay.stop();
+        mGeneratedHeaders.clear();
+        mContextArguments.clear();
+        mContextSource.clear();
+        mHasInProcessRequest = false;
         mDependencies.clear();
         mSourceDraft.clear();
         mDirectIncludes.clear();
@@ -368,6 +376,11 @@ void RenderGraphShaderAssistance::Update(const QString& project,
     if (canAssist() == true)
     {
         updateDependencies();
+        if (mHasInProcessRequest == true && mContextRevision != mDocument.GetRevision())
+        {
+            mContextRevision = mDocument.GetRevision();
+            mContextCheckDelay.start();
+        }
     }
     setVisible(IsRenderGraphShaderSource(file));
     publishContexts();
@@ -511,24 +524,60 @@ bool RenderGraphShaderAssistance::stageInProcess(const RenderGraphLuslContext& c
     return true;
 }
 
-void RenderGraphShaderAssistance::prepareInProcess()
+bool RenderGraphShaderAssistance::makeInProcessContext(const QString& identity,
+                                                       RenderGraphLuslContext& outContext,
+                                                       QString& outError) const
 {
-    mResult = {};
     QMap<QString, QByteArray> files;
     for (const QString& file : mDocument.GetFiles())
     {
         files.insert(file, mDocument.GetDraft(file));
     }
+    return MakeRenderGraphLuslContext(files, mManifest, mFile, identity, outContext, outError);
+}
+
+void RenderGraphShaderAssistance::refreshInProcess()
+{
+    if (canAssist() == false || mIsInProcess == false)
+    {
+        return;
+    }
+    const QByteArray source = mDocument.GetDraft(mFile);
+    const bool isSourceEdit = source != mContextSource;
+    mContextSource = source;
     RenderGraphLuslContext context;
     QString error;
-    bool isPrepared = MakeRenderGraphLuslContext(files, mManifest, mFile, mSelectedContext, context, error);
+    const bool isDescribed = makeInProcessContext(mSelectedContext, context, error);
+    const bool isCurrent = isDescribed == true && GetGeneratedHeaders(context) == mGeneratedHeaders &&
+                           context.Arguments == mContextArguments;
+    // Half-typed source, such as an unfinished Resources parameter, keeps the context that still describes the rest.
+    if (isCurrent == true || (isDescribed == false && isSourceEdit == true))
+    {
+        return;
+    }
+    mShouldStartAnalysis = true;
+    mAssistance.ClearContext();
+    prepare();
+}
+
+void RenderGraphShaderAssistance::prepareInProcess()
+{
+    mResult = {};
+    mGeneratedHeaders.clear();
+    mContextArguments.clear();
+    mContextRevision = mDocument.GetRevision();
+    mContextSource = mDocument.GetDraft(mFile);
+    mHasInProcessRequest = true;
+    RenderGraphLuslContext context;
+    QString error;
+    bool isPrepared = makeInProcessContext(mSelectedContext, context, error);
     if (context.Contexts.isEmpty() == false && mPreferredContext.isEmpty() == false)
     {
         const QString preferred = findPreferredContext(QJsonObject{{QStringLiteral("contexts"), context.Contexts}});
         mPreferredContext.clear();
         if (preferred.isEmpty() == false && preferred != context.Selected)
         {
-            isPrepared = MakeRenderGraphLuslContext(files, mManifest, mFile, preferred, context, error);
+            isPrepared = makeInProcessContext(preferred, context, error);
         }
     }
     if (isPrepared == true && (mTemporary.isValid() == false || stageInProcess(context) == false))
@@ -552,6 +601,8 @@ void RenderGraphShaderAssistance::prepareInProcess()
         setStatus(error);
         return;
     }
+    mGeneratedHeaders = GetGeneratedHeaders(context);
+    mContextArguments = context.Arguments;
     setStatus({});
     setContexts(mResult);
     publish();
