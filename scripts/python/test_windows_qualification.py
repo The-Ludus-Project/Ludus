@@ -38,6 +38,18 @@ class WindowsQualificationTests(unittest.TestCase):
             with self.subTest(name), self.assertRaisesRegex(RuntimeError, "shard|inventory"):
                 qualification.find_shards("suite", broken)
 
+    def test_editor_shards_must_partition_the_same_ordered_cases(self):
+        target = "ludus_editor_tests"
+
+        def shard(index, order="rand", seed="3", selection="~[reference-compute]"):
+            return {"name": f"{target}_{index}",
+                    "command": [target, "--shard-count", "2", "--shard-index", str(index),
+                                "--order", order, "--rng-seed", seed, selection]}
+
+        for changed in (shard(1, order="decl"), shard(1, seed="4"), shard(1, selection="[other]")):
+            with self.subTest(changed=changed), self.assertRaisesRegex(RuntimeError, "same command"):
+                qualification.find_shards(target, [shard(0), changed])
+
     def test_editor_lane_runs_every_registered_shard(self):
         def shard(target, index, count):
             return {"name": f"{target}_{index}",

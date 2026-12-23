@@ -110,6 +110,7 @@ def find_shards(target, tests):
     """Return the CTest names of a target's Catch2 shards, which must cover --shard-index 0 to count - 1."""
     pattern = re.compile(rf"{re.escape(target)}_([0-9]+)")
     shards = {}
+    common_command = None
     count = None
     for test in tests:
         match = pattern.fullmatch(test["name"])
@@ -118,12 +119,19 @@ def find_shards(target, tests):
         command = test.get("command", [])
         try:
             shard_count = int(command[command.index("--shard-count") + 1])
-            shard_index = int(command[command.index("--shard-index") + 1])
+            index_position = command.index("--shard-index") + 1
+            shard_index = int(command[index_position])
         except (ValueError, IndexError):
             raise RuntimeError(f"{test['name']} does not name its Catch2 --shard-count and --shard-index") from None
         if shard_index != int(match.group(1)) or count not in (None, shard_count) or shard_index in shards:
             raise RuntimeError(f"{test['name']} runs shard {shard_index} of {shard_count}, "
                                f"inconsistent with the other {target} shards")
+        # Even a complete set of indices can repeat or omit cases if the order, seed or filter differs.
+        shared = command[:index_position] + command[index_position + 1:]
+        if common_command is not None and shared != common_command:
+            raise RuntimeError(f"{test['name']} must use the same command as the other {target} shards "
+                               f"except for --shard-index: {command}")
+        common_command = shared
         count = shard_count
         shards[shard_index] = test["name"]
     if count is None or sorted(shards) != list(range(count)):
