@@ -355,8 +355,26 @@ private:
         return fix.GetFix();
     }
 
+    /// True when the current token, or the one `distance` later, binds a named argument.
+    [[nodiscard]] bool isArgumentOperator(usize distance = 0) const noexcept
+    {
+        return isPunctuator(Punctuator::Equal, distance) == true ||
+               isPunctuator(Punctuator::EqualGreater, distance) == true ||
+               isPunctuator(Punctuator::LessEqualGreater, distance) == true;
+    }
+
     void reportExpected(std::string_view expected) noexcept
     {
+        if (isPunctuator(Punctuator::EqualGreater) == true || isPunctuator(Punctuator::LessEqualGreater) == true)
+        {
+            report(DiagnosticCode::UnexpectedToken,
+                   ComposeMessage("'",
+                                  spellCurrent(),
+                                  "' only follows the parameter name of a call argument, as in 'name ",
+                                  spellCurrent(),
+                                  " value'; compare with '>=' or '<=', or assign with '='"));
+            return;
+        }
         const bool isIncrement =
             isPunctuator(Punctuator::PlusPlus) == true || isPunctuator(Punctuator::MinusMinus) == true;
         if (isIncrement == true || (isAtEnd() == false && mInput.Tokens[mPosition].Kind == TokenKind::Punctuator &&
@@ -2279,6 +2297,57 @@ private:
         return result;
     }
 
+    /// @brief Parse `name =`, `name =>` or `name <=>` of `argument`, up to the caller's value.
+    /// @return False after reporting a missing value or a mark that repeats the operator's direction.
+    [[nodiscard]] bool parseArgumentName(uint32 argument) noexcept
+    {
+        setToken(argument, mPosition);
+        const std::string_view name = spellCurrent();
+        ++mPosition;
+        const std::string_view operation = spellCurrent();
+        if (isPunctuator(Punctuator::EqualGreater) == true)
+        {
+            mTree.Nodes[argument].Binding = ArgumentBinding::Output;
+            mTree.Nodes[argument].Direction = ParameterDirection::Out;
+        }
+        else if (isPunctuator(Punctuator::LessEqualGreater) == true)
+        {
+            mTree.Nodes[argument].Binding = ArgumentBinding::Update;
+            mTree.Nodes[argument].Direction = ParameterDirection::Inout;
+        }
+        else
+        {
+            mTree.Nodes[argument].Binding = ArgumentBinding::Equal;
+        }
+        ++mPosition;
+        if (isPunctuator(Punctuator::Comma) == true || isPunctuator(Punctuator::RightParenthesis) == true)
+        {
+            report(DiagnosticCode::IncompleteArgumentBinding,
+                   ComposeMessage("'",
+                                  name,
+                                  " ",
+                                  operation,
+                                  "' needs the caller's value on its right: write '",
+                                  name,
+                                  " ",
+                                  operation,
+                                  " value', also when both sides have the same name"));
+            return false;
+        }
+        const bool isMarked = isWord("out") == true || isWord("inout") == true;
+        if (isMarked == true && mTree.Nodes[argument].Binding != ArgumentBinding::Equal)
+        {
+            internal::FixBuilder fix(mRequest, mInput);
+            fix.Remove(static_cast<uint32>(mPosition));
+            reportWithFix(
+                DiagnosticCode::UnexpectedToken,
+                ComposeMessage("'", operation, "' already states the direction; remove '", spellCurrent(), "'"),
+                fix.GetFix());
+            return false;
+        }
+        return true;
+    }
+
     [[nodiscard]] uint32 parseCall(uint32 callee) noexcept
     {
         const uint32 node = createNode(SyntaxKind::CallExpression);
@@ -2293,20 +2362,37 @@ private:
         while (mIsFatal == false && mIsRecovering == false)
         {
             const uint32 argument = createNode(SyntaxKind::Argument);
-            const bool isNamed = isName() == true && isPunctuator(Punctuator::Equal, 1) == true;
+            if (argument == NO_NODE)
+            {
+                return node;
+            }
+            if (isArgumentOperator() == true)
+            {
+                report(DiagnosticCode::IncompleteArgumentBinding,
+                       ComposeMessage("'",
+                                      spellCurrent(),
+                                      "' needs the parameter name on its left: write 'name ",
+                                      spellCurrent(),
+                                      " value', also when both sides have the same name"));
+                return node;
+            }
+            const bool isNamed = isName() == true && isArgumentOperator(1) == true;
             if (isNamed == true)
             {
-                setToken(argument, mPosition);
-                mPosition += 2;
+                if (parseArgumentName(argument) == false)
+                {
+                    return node;
+                }
                 hasNamed = true;
             }
             else if (hasNamed == true)
             {
                 report(DiagnosticCode::PositionalAfterNamed,
-                       ComposeMessage("positional arguments must come before named arguments"));
+                       ComposeMessage("positional arguments must come before named arguments; name this one too, as in "
+                                      "'name = value'"));
                 return node;
             }
-            if (argument != NO_NODE && (isWord("out") == true || isWord("inout") == true))
+            if (isWord("out") == true || isWord("inout") == true)
             {
                 mTree.Nodes[argument].Direction =
                     isWord("out") == true ? ParameterDirection::Out : ParameterDirection::Inout;

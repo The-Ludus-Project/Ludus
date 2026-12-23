@@ -17,6 +17,8 @@ COMMAND_TIMEOUT_SECONDS = 45 * 60
 MSVC_ASAN_BUILD_TIMEOUT_SECONDS = 55 * 60
 # On a slow hosted runner the sanitized tests reached 45 minutes with 19 of 88 left (run 51152724642).
 MSVC_ASAN_TEST_TIMEOUT_SECONDS = 60 * 60
+# The sanitized Editor tests took 49-54 minutes in batches 51206300424 and 51280036333.
+EDITOR_TEST_TIMEOUT_SECONDS = 75 * 60
 TARGET_TESTS = (
     "ludus_foundation_strings_tests", "ludus_foundation_math_tests", "ludus_gaussian_tests",
     "ludus_foundation_geometry_tests", "ludus_foundation_parsing_tests",
@@ -64,6 +66,15 @@ SANITIZER_TARGET_TESTS = (
     "ludus_threading_profiling_tests", "ludus_foundation_logging_tests",
     "ludus_foundation_profiling_tests", "ludus_foundation_identity_tests",
     "ludus_filesystem_tests", "ludus_platform_entropy_tests", "ludus_input_tests",
+)
+# The Editor lanes' CTest inventory. Shard counts come from CTest, so they can change without a workflow edit.
+EDITOR_SHARDED_TARGET_TESTS = ("ludus_editor_tests", "ludus_render_graph_configuration_tests")
+EDITOR_TESTS = (
+    "ludus_editor_d3d12_viewport", "ludus_editor_d3d12_high_dpi", "ludus_editor_hosted_play",
+    "ludus_editor_startup_sound", "ludus_document_well_tests", "ludus_code_editor_tests",
+    "ludus_editor_browser_content_tests", "ludus_project_explorer_tests", "ludus_texture_display_conversion_tests",
+    "ludus_render_graph_pipeline_tests", "ludus_shader_interface_tests", "ludus_render_graph_live_build_tests",
+    "ludus_editor_geometry_tests",
 )
 HOST_IDENTITY = r"""
 $ErrorActionPreference = 'Stop'
@@ -146,6 +157,19 @@ def check_results(path, expected):
         ):
             raise RuntimeError(f"Required test did not pass: {case.attrib['name']}")
     return {case.attrib["name"]: case.findtext("system-out", "") for case in cases}
+
+
+def run_editor_tests(preset, report):
+    """Run the Editor lane's CTest tests, including every registered shard, and require each to pass."""
+    ctest = ("ctest", "--preset", preset, "--tests-regex",
+             test_inventory(EDITOR_TESTS, shard_inventory(EDITOR_SHARDED_TARGET_TESTS)))
+    tests = json.loads(run(*ctest, "--show-only=json-v1", capture=True))["tests"]
+    expected = EDITOR_TESTS + tuple(name for target in EDITOR_SHARDED_TARGET_TESTS
+                                    for name in find_shards(target, tests))
+    require_inventory(expected, [test["name"] for test in tests])
+    run(*ctest, "--output-on-failure", "--no-tests=error", "--output-junit", str(Path(report).resolve()),
+        timeout=EDITOR_TEST_TIMEOUT_SECONDS)
+    check_results(report, expected)
 
 
 def check_adapter(host, test_output, adapter, driver):

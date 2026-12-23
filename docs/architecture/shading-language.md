@@ -492,9 +492,9 @@ assigned) and `inout`. There are no references. An input parameter may also be
 `const`, which keeps the function's own copy read-only
 ([const parameters](#const-parameters)).
 
-The current compiler accepts writable arguments positionally or by name.
-The [proposed call syntax](#directional-argument-bindings) changes how callers
-spell these bindings.
+By default the compiler accepts writable arguments positionally or by name.
+[Directional argument bindings](#directional-argument-bindings) replace the
+`out` and `inout` marks at the call.
 
 ```c
 float32x3 radiance;  // no initializer: the out argument below is its first write
@@ -588,9 +588,11 @@ missing-destination diagnostic in [#4016](https://github.com/The-Ludus-Project/L
 
 #### Directional argument bindings
 
-**Proposed in [#3998](https://github.com/The-Ludus-Project/Ludus/issues/3998).**
-Use the [current call syntax](../modules/tooling/shader-language.md#calls)
-until compiler and migration support ship.
+**Designed in [#3998](https://github.com/The-Ludus-Project/Ludus/issues/3998);
+implemented in the compiler by [#3999](https://github.com/The-Ludus-Project/Ludus/issues/3999).**
+The compiler accepts the operators by default beside the marked calls. The rules
+below apply in full under the [directional argument rule](../modules/tooling/shader-language.md#argument-rules),
+which projects adopt when the [rollout](#directional-argument-bindings) reaches them.
 
 If the selected signature has any `out` or `inout` parameter, **name every
 supplied argument**, including inputs. Input-only calls keep their existing
@@ -600,7 +602,7 @@ a language rule at every style setting.
 The parameter name goes on the left and the caller's expression on the right.
 Every binding operator contains `=`. Only the two that write back end in `>`.
 
-| Declared direction | Proposed binding | What the caller supplies |
+| Declared direction | Binding | What the caller supplies |
 | --- | --- | --- |
 | `in` or omitted | `name = expression` | A value to read |
 | `out` | `name => destination` | An assignable destination whose old value is unused |
@@ -624,7 +626,7 @@ pixel corner `extent` represents. The failure path repeats `inout` next to
 the caller's variable name.
 
 ```c
-// Current LUSL
+// Marked arguments
 if (TryComputeSensorFootprint(launch, float32x2(0), extent,
                               out sensorMinWorld, out sensorMaxWorld, out sensorAreaWorld) == false)
 {
@@ -634,7 +636,7 @@ if (TryComputeSensorFootprint(launch, float32x2(0), extent,
 ```
 
 ```c
-// Proposed LUSL
+// Directional bindings
 if (TryComputeSensorFootprint(
         launch     = launch,
         lowerPixel = float32x2(0),
@@ -692,11 +694,23 @@ can hold a handle to writable storage. For example, a call to
 The operators describe parameter direction alone.
 
 Apply the rule to LUSL calls through `extern slang` as well. Slang source
-keeps its own syntax. Built-ins that take an `out` result need stable argument
-names before enforcement. For example, the form of `InterlockedAdd` that
-returns the original value needs names for all three arguments. The
-two-argument form can stay positional. The atomic destination retains its
-special storage rules.
+keeps its own syntax.
+
+**Built-in labels.** The `Interlocked` operations name their arguments
+`destination`, `compare` (compare operations only), `value` and `original`.
+The labels are part of the language. A form that returns the original value has
+an output, so it names every argument; the form without one can stay
+positional:
+
+```c
+InterlockedAdd(destination = counters[0], value = 1, original => ticket);
+InterlockedAdd(counters[0], 1);
+```
+
+The destination takes `=`. It names shared storage that the operation updates
+in place, so nothing is copied in or out and `<=>` would promise the wrong
+semantics. Its [storage rules](../modules/tooling/shader-language.md#resources-and-bindings)
+are unchanged.
 
 **Rollout.** Keep existing projects buildable while adding support. A parameter
 rename changes the interface. Preview the declaration, its bound uses and
@@ -708,7 +722,10 @@ conflict and leave the affected rename unapplied. Never strip text from
 unrelated identifiers such as `outgoingWorld`.
 
 1. [Compiler and built-in signatures (#3999)](https://github.com/The-Ludus-Project/Ludus/issues/3999)
-   implement and test both the migration path and the target rules.
+   implement and test both the migration path and the target rules. Done:
+   `CheckOptions::Arguments` selects between them, and
+   [`CollectParameterBindings`](../modules/tooling/shader-language.md#parameter-bindings)
+   gives tools the resolved parameters and spans.
 2. [Formatter, Editor and migration tools (#4000)](https://github.com/The-Ludus-Project/Ludus/issues/4000)
    provide parameter highlighting, same-name completion and a previewable,
    undoable migration.
@@ -1299,9 +1316,9 @@ The checker separates style rules from language errors. The
   - **Current naming**, from the engine's Slang naming rules:
     - PascalCase types, functions and struct members;
     - lowerCamelCase parameters and locals;
-    - `outName` and `inoutName` for writable parameters until the
-      [directional argument bindings proposal](#directional-argument-bindings)
-      removes those prefixes in LUSL;
+    - `outName` and `inoutName` for writable parameters, until a project
+      switches to [directional argument bindings](#directional-argument-bindings),
+      which drop those prefixes in LUSL;
     - UPPER_CASE constants;
     - boolean names that read as questions (`isVisible`, `hasHit`).
   - **[Bare `bool` operands](#conversions-and-literals).**

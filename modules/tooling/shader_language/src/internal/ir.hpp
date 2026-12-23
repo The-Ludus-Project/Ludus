@@ -82,6 +82,9 @@ enum class IrKind : foundation::uint8
     WrappedUpdate,
     /// A call evaluated for its effect. Children: the call.
     Evaluate,
+    /// A generated local that holds one argument of an atomic call evaluated ahead of the call. Type.
+    /// Children: the initializer.
+    DeclareTemporary,
     /// Flags: IR_BRANCH, IR_FLATTEN. Children: condition, then statement, else statement or absent.
     If,
     /// Flags: IR_UNROLL (Value: count, 0 for none), IR_LOOP. Children: initializer, condition,
@@ -188,6 +191,8 @@ enum class IrKind : foundation::uint8
     HiddenGroupIndex,
     /// Parameter Index of the generated helper whose body contains the node.
     HelperParameter,
+    /// A read of a generated local. Index: its DeclareTemporary node. Type.
+    TemporaryReference,
 };
 
 /// IrNode::Flags bits.

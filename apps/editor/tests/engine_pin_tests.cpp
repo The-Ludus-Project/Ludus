@@ -3,6 +3,7 @@
 // backend comparison; these cover the Editor's parsing, gating and dialog checks).
 
 #include "internal/controller.h"
+#include "internal/document_well.h"
 #include "internal/engine_pin.h"
 #include "internal/main_window.h"
 #include "internal/project_setup_dialog.h"
@@ -364,22 +365,31 @@ else:
         return texts.join(QLatin1Char('\n'));
     };
     window.show();
-    CHECK_FALSE(useEngine->isVisible());
-
     controller.OpenProject(descriptor);
-    QTRY_VERIFY_WITH_TIMEOUT(controller.State().EnginePin.State == EnginePinState::Stale &&
-                                 controller.Caps().CanCloseImmediately,
-                             10000);
+    // The button sits on the Project Settings page; the World document is in front when a project opens.
+    QWidget* settings = window.findChild<QWidget*>(QStringLiteral("projectSettingsScroll"));
+    REQUIRE(settings != nullptr);
+    REQUIRE(window.GetDocumentWell().OpenDocument(settings) == true);
+    CHECK(useEngine->isHidden() == true);
+    REQUIRE(QTest::qWaitFor(
+                [&controller]() {
+                    return controller.State().EnginePin.State == EnginePinState::Stale &&
+                           controller.Caps().CanCloseImmediately == true;
+                },
+                SETUP_CHECK_TIMEOUT_MILLISECONDS) == true);
     CHECK(controller.State().EnginePin.IsEditorOwned);
     CHECK(controller.State().EnginePin.PinnedRevision.startsWith(QStringLiteral("0361c59")));
     // The failed check still reports the drift and its fix.
     CHECK(controller.State().Result.Kind == Outcome::Failed);
-    QTRY_VERIFY_WITH_TIMEOUT(useEngine->isVisible() && useEngine->isEnabled(), 10000);
+    REQUIRE(QTest::qWaitFor([useEngine]() { return useEngine->isVisible() == true && useEngine->isEnabled() == true; },
+                            SETUP_CHECK_TIMEOUT_MILLISECONDS) == true);
     CHECK(details().contains(QStringLiteral("built from 0361c59")));
 
     useEngine->click();
     const QString requestPath = dir.filePath(QStringLiteral("setup_request.json"));
-    QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(requestPath) && controller.Caps().CanCloseImmediately, 10000);
+    REQUIRE(
+        QTest::qWaitFor([&]() { return QFile::exists(requestPath) && controller.Caps().CanCloseImmediately == true; },
+                        SETUP_CHECK_TIMEOUT_MILLISECONDS) == true);
     QFile requestFile(requestPath);
     REQUIRE(requestFile.open(QIODevice::ReadOnly));
     const QJsonObject request = QJsonDocument::fromJson(requestFile.readAll()).object();
@@ -390,7 +400,8 @@ else:
     CHECK_FALSE(request.value(QStringLiteral("disable_web")).toBool());
     // A repair replaces the selection, so the stale report and its button are retired.
     CHECK(controller.State().EnginePin.State == EnginePinState::None);
-    QTRY_VERIFY_WITH_TIMEOUT(useEngine->isVisible() == false, 10000);
+    CHECK(QTest::qWaitFor([useEngine]() { return useEngine->isHidden() == true; }, SETUP_CHECK_TIMEOUT_MILLISECONDS) ==
+          true);
 }
 
 TEST_CASE("Use this editor's engine offers to move the CI pin and asks first", "[editor][setup][engine]")
@@ -434,7 +445,8 @@ else:
     EditorController controller(tooling);
     MainWindow window(&controller);
     controller.OpenProject(descriptor);
-    QTRY_VERIFY_WITH_TIMEOUT(controller.Caps().CanProjectSetup, SETUP_CHECK_TIMEOUT_MILLISECONDS);
+    REQUIRE(QTest::qWaitFor([&controller]() { return controller.Caps().CanProjectSetup; },
+                            SETUP_CHECK_TIMEOUT_MILLISECONDS) == true);
 
     const auto offer = [&window, &controller]() {
         REQUIRE(QTest::qWaitFor([&]() { return controller.Caps().CanProjectSetup; }, SETUP_CHECK_TIMEOUT_MILLISECONDS));
@@ -539,7 +551,8 @@ else:
     EditorController controller(tooling);
     MainWindow window(&controller);
     controller.OpenProject(descriptor);
-    QTRY_VERIFY_WITH_TIMEOUT(controller.Caps().CanProjectSetup, SETUP_CHECK_TIMEOUT_MILLISECONDS);
+    REQUIRE(QTest::qWaitFor([&controller]() { return controller.Caps().CanProjectSetup; },
+                            SETUP_CHECK_TIMEOUT_MILLISECONDS) == true);
 
     controller.SetupProject(QString(), QString(), false, false);
     QMessageBox* dialogOrNull = nullptr;
@@ -562,16 +575,19 @@ else:
 
     // The confirmed move runs, then Automatic repair runs again and verifies the project.
     const QString repairsPath = dir.filePath(QStringLiteral("repairs.txt"));
-    QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(dir.filePath(QStringLiteral("pin_moved.txt"))),
-                             SETUP_CHECK_TIMEOUT_MILLISECONDS);
+    REQUIRE(QTest::qWaitFor([&dir]() { return QFile::exists(dir.filePath(QStringLiteral("pin_moved.txt"))); },
+                            SETUP_CHECK_TIMEOUT_MILLISECONDS) == true);
     const auto readRepairs = [&repairsPath]() {
         QFile file(repairsPath);
         return file.open(QIODevice::ReadOnly) == true ? file.readAll().trimmed() : QByteArray();
     };
-    QTRY_VERIFY_WITH_TIMEOUT(readRepairs() == QByteArrayLiteral("2") &&
-                                 controller.State().Result.Code == ResultCode::Ok &&
-                                 controller.Caps().CanProjectSetup == true,
-                             SETUP_CHECK_TIMEOUT_MILLISECONDS);
+    REQUIRE(QTest::qWaitFor(
+                [&]() {
+                    return readRepairs() == QByteArrayLiteral("2") &&
+                           controller.State().Result.Code == ResultCode::Ok &&
+                           controller.Caps().CanProjectSetup == true;
+                },
+                SETUP_CHECK_TIMEOUT_MILLISECONDS) == true);
     QMessageBox* resultOrNull = window.findChild<QMessageBox*>(QStringLiteral("ciPinResultDialog"));
     REQUIRE(resultOrNull != nullptr);
     CHECK(resultOrNull->text().contains(QStringLiteral("Repairing the project again")));

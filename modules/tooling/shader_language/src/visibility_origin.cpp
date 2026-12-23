@@ -17,6 +17,7 @@
 // body, plus one scan of each loop or switch for the hits it writes.
 
 #include "internal/analysis.hpp"
+#include "internal/token_text.hpp"
 #include "internal/visibility_receiver_fix.hpp"
 
 #include <ludus/foundation/base/core.h>
@@ -1061,25 +1062,6 @@ private:
 
     // ----- Diagnostics ---------------------------------------------------------------------------
 
-    /// Bytes from the first to the end of the last token of `node`, when both are spelled together in
-    /// one file; zero otherwise.
-    [[nodiscard]] uint32 getSpanBytes(uint32 node) const noexcept
-    {
-        const uint32 first = getNode(node).FirstToken;
-        const uint32 last = getNode(node).LastToken;
-        const Array<Token>& tokens = mInputs.Preprocessed.Tokens;
-        if (first >= tokens.GetSize() || last >= tokens.GetSize())
-        {
-            return 0;
-        }
-        const Token& start = tokens[first];
-        const Token& end = tokens[last];
-        const bool isContiguous =
-            start.IsSynthesized == false && end.IsSynthesized == false && start.ExpansionIndex == end.ExpansionIndex &&
-            start.Location.FileIndex == end.Location.FileIndex && end.Location.ByteOffset >= start.Location.ByteOffset;
-        return isContiguous == true ? end.Location.ByteOffset + end.SpellingSize - start.Location.ByteOffset : 0;
-    }
-
     /// The repair of a finding. A specialized template has one meaning per instance, and an edit that
     /// suits the reported one could break another, so its body gets none.
     [[nodiscard]] DiagnosticFix makeFix(const VisibilityReceiverSite& site) const noexcept
@@ -1119,16 +1101,17 @@ private:
         {
             expansion = mInputs.Preprocessed.Expansions[spelled.ExpansionIndex];
         }
-        mSink.Report(Severity::Warning,
-                     DiagnosticCode::SurfaceVisibilityOrigin,
-                     spelled.Location,
-                     expansion,
-                     ComposeMessage("starting visibility at the raw surface position can hit the same triangle; "
-                                    "pass the surface hit as 'receiver = ",
-                                    hitName,
-                                    "' to offset the ray, or keep an explicit origin if intended"),
-                     makeFix(site),
-                     getSpanBytes(site.Member));
+        mSink.Report(
+            Severity::Warning,
+            DiagnosticCode::SurfaceVisibilityOrigin,
+            spelled.Location,
+            expansion,
+            ComposeMessage("starting visibility at the raw surface position can hit the same triangle; "
+                           "pass the surface hit as 'receiver = ",
+                           hitName,
+                           "' to offset the ray, or keep an explicit origin if intended"),
+            makeFix(site),
+            GetTokenRangeBytes(mInputs.Preprocessed, getNode(site.Member).FirstToken, getNode(site.Member).LastToken));
     }
 
     const AnalysisInputs& mInputs;
