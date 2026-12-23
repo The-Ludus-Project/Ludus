@@ -473,11 +473,12 @@ float32 Pick(in Mode mode)
 TEST_CASE("LUSL lowering includes extern slang files relative to the generated module", "[shader-language][emitter]")
 {
     Snapshot snapshot;
-    snapshot.AddFile("shaders/main.lusl",
-                     "#include \"../include/math.luslh\"\n#include \"local.luslh\"\nfloat32 Use(in float32x3 c)\n{\n"
-                     "    return ComputeLuminance(c) + Twice(1.0);\n}\n");
     snapshot.AddFile(
-        "include/math.luslh",
+        "shaders/main.lusl",
+        "#include \"../include/foundation_math.luslh\"\n#include \"local.luslh\"\nfloat32 Use(in float32x3 c)\n{\n"
+        "    return ComputeLuminance(c) + Twice(1.0);\n}\n");
+    snapshot.AddFile(
+        "include/foundation_math.luslh",
         "#pragma once\nextern slang \"math.slang\"\n{\n    float32 ComputeLuminance(in float32x3 linearRgb);\n};\n"
         "extern slang \"math.slang\"\n{\n    float32 Twice(in float32 x);\n};\n");
     snapshot.AddFile("include/math.slang", "float ComputeLuminance(float3 c) { return c.x; }\n");

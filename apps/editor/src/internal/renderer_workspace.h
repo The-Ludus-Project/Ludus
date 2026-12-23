@@ -83,6 +83,7 @@ class CodeDocumentController;
 class GraphBindingsDocument;
 class CodeFormatter;
 class RenderGraphShaderAssistance;
+class RenderGraphPassBindings;
 struct ErrorListEntry;
 class RayPathInspection;
 class RenderGraphCaptureProfile;
@@ -964,6 +965,7 @@ private:
     [[nodiscard]] bool isGraphCodeVisible() const;
     void updateSourceInterfaceVisibility();
     void updateSourceInterfaceContents();
+    [[nodiscard]] RenderGraphShaderTarget getBindingTarget() const;
     void updateChromeVisibility();
     void openSubgraph(const QString& asset, const QString& configuration, const QString& instance);
 
@@ -1076,6 +1078,7 @@ private:
     CodeFormatter* mSourceFormatter;
     RenderGraphShaderAssistance* mSourceAssistance;
     QPlainTextEdit* mSourceInterface;
+    RenderGraphPassBindings* mPassBindings;
     QSplitter* mSourceSplit;
     QPushButton* mSourceInterfaceToggle;
     QPushButton* mAddShaderBufferAccess;

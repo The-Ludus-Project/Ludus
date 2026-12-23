@@ -1,5 +1,3 @@
-// Generated from renderer_reference_optical_bindings.luslh.in by cmake/shaders/generate_luslh.py from Slang reflection;
-// edit the template, not this file.
 // LUSL declarations of the optical connections of renderer_reference_optical.lusl (renderer_reference_optical_bindings
 // .slang), for renderer_reference_transport.luslh (LUSL L5d wave 2). The block names the optical bindings file, which
 // includes renderer_reference_bindings.slang and wave_reference_scene.slang.

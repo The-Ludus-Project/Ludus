@@ -157,7 +157,7 @@ TEST_CASE("color aliases and the LinearRgb space mark color literals whatever th
     REQUIRE(FindCodeColorLiterals(constructed).size() == 1);
     CHECK(FindCodeColorLiterals(constructed).at(0).Start == constructed.indexOf(QStringLiteral("ColorRgb(")));
     CHECK(FindCodeColorLiterals(QStringLiteral("value = ColorRgba(0.5, 0.5, 0.5, 1.0);")).at(0).ComponentCount == 4);
-    // LUSL: a vector tagged with the math.luslh color space.
+    // LUSL: a vector tagged with the foundation_math.luslh color space.
     CHECK(FindCodeColorLiterals(QStringLiteral("float32x3<LinearRgb> glow = float32x3(1.0, 0.5, 0.25);")).size() == 1);
     CHECK(FindCodeColorLiterals(QStringLiteral("    float32x4<LinearRgb> glow = float32x4(1.0, 0.5, 0.25, 1.0);"))
               .at(0)

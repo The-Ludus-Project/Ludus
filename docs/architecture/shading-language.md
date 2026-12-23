@@ -31,7 +31,7 @@ L3 is in progress:
   constants, `.lusl` sources in `ludus_compile_shader`, and a composite shader
   whose pixels match its Slang original on the GPU.
 
-- L3c: the SDK's `.luslh` headers generated from Slang reflection
+- L3c: the original SDK headers generated from Slang reflection (retired in wave 5)
   (`lusl-declarations`, `generate_luslh.py`, `ShaderCompiler::ReflectDeclarations`),
   and generated declarations of ray-callback storage bindings.
 
@@ -1027,7 +1027,7 @@ Slang text, so Slang declarations reach LUSL through `extern slang` blocks in
 `.luslh` files:
 
 ```c
-// math.luslh, installed beside math.slang
+// foundation_math.luslh, installed beside math.slang
 extern slang "math.slang"
 {
     static const float32 PI;
@@ -1212,7 +1212,7 @@ type, variable name or textual matching.
 #### How the checker applies it
 
 - **SDK identity.** The preprocessor records, per snapshot file, whether its
-  text is byte for byte the renderer's generated `scene_shader.luslh`
+  text is byte for byte the renderer's public `scene_shader.luslh`
   (`PreprocessResult::SdkHeaders`). It compares the SHA-256 of a file of the
   exact size with a digest CMake takes from the checked-in header when it
   configures `Ludus::ShaderLanguage`, so the front end links neither Renderer
@@ -1484,13 +1484,12 @@ atomics, barriers) and [1730](https://github.com/The-Ludus-Project/Ludus/issues/
   the source tree and installed SDK. See the
   [standalone shader workflow](../modules/tooling/shader-language.md#resources-and-bindings)
   for regeneration.
-- **Ownership of shared libraries.** L3c generates `.luslh` declarations from
-  Slang reflection. When a library such as `math.slang` becomes LUSL, its
-  `.lusl` source is the owner, its Slang consumers include the generated
-  module, and its reflection-generated declarations retire. The installed SDK
-  ships the generated Slang for Slang projects.
+- **Ownership of shared libraries.** Use LUSL for new shaders. A shared
+  library has one implementation in a `.lusl` translation unit. Existing Slang
+  callers and the Editor still need its generated module at the original
+  include path. See [Changing a shared helper](#changing-a-shared-helper).
 - **Editor authoring.** Shader creation writes `<name>.lusl` (or `.slang`) in a chosen package folder, and
-  render-graph templates instantiate Slang files. New programs default to
+  render-graph templates instantiate LUSL files. New programs default to
   `.lusl`, with Slang still selectable, so the Editor does not keep making
   Slang after its templates migrate.
 - **Configuration values for render-graph programs** are authored on LUSL
@@ -1498,8 +1497,44 @@ atomics, barriers) and [1730](https://github.com/The-Ludus-Project/Ludus/issues/
   describes the fields and stage cache behavior.
 
 Tracked in issues [1731](https://github.com/The-Ludus-Project/Ludus/issues/1731) (include roots and layout headers), [1732](https://github.com/The-Ludus-Project/Ludus/issues/1732)
-(Editor authoring) and [1733](https://github.com/The-Ludus-Project/Ludus/issues/1733) (configuration values). Library ownership
-moves in wave 5.
+(Editor authoring) and [1733](https://github.com/The-Ludus-Project/Ludus/issues/1733) (configuration values).
+
+#### Changing a shared helper
+
+To change the carry calculation in `MultiplyWide`, edit
+[FoundationMath's math.lusl](../../modules/foundation/math/shaders/math.lusl).
+Keep the public low-word and high-word order. Regenerate
+[math.slang](../../modules/foundation/math/shaders/math.slang) with
+`cmake --build out/build/<preset> --target ludus_generate_shared_shaders`.
+Commit the owner and output together. The
+[generator](../../cmake/shaders/generate_shared_shaders.py) compiles every
+configuration named for the module and gives compiler-private helpers distinct
+names. `ludus_shared_shader_modules` rebuilds the outputs in scratch and checks
+their bytes.
+
+L3c took declarations from the Slang implementation. That would make a build
+product responsible for defining the public LUSL API. Wave 5 retires the old
+`math.luslh` and its reflection template. LUSL authors now include the explicit
+[foundation_math.luslh imports](../../modules/foundation/math/shaders/foundation_math.luslh).
+[Import checks](../../tools/lusl-declarations/check_public_imports.py) still
+compare the selected signatures and layout values with compiler reflection.
+The [SDK install rule](../../modules/foundation/math/CMakeLists.txt) must keep
+shipping `math.slang`. A Slang game can compile without the Ludus checkout
+and without running the library generator.
+
+Run the [relocated SDK check](../../tests/sdk_consumer/composite_recipe/verify_shared_stages.py)
+with the arguments in [the macOS check plan](../../scripts/ci/macos_native.py)
+(`composite-recipe-sdk`). It inspects the install and both stage dependency
+files, compares the [Slang caller](../../tests/sdk_consumer/composite_recipe/shared_stages.slang)
+with the [LUSL caller](../../tests/sdk_consumer/composite_recipe/shared_stages.lusl)
+and the existing composite image. Both callers include the same
+[game helper](../../tests/sdk_consumer/composite_recipe/game_product.luslh).
+The fixture edits the helper and the owner in isolation. Red checks the vertex
+result and green the fragment result. If the carry expression changes, update
+the fixture's owner edit to keep the one-unit high-word change.
+The [random parity consumer](../../tests/sdk_consumer/random_parity.cpp)
+also compares both product words against host arithmetic with the operands
+reversed in Slang. Keep the full Slang corpus when changing the paired cases.
 
 ### L5c: qualification before bulk migration
 
@@ -1564,6 +1599,15 @@ changed-source gate, which then rejects new Slang sources there.
 | 3 | Render-graph templates, one template per change | Sample's instances of a template migrate in a Sample change built against that SDK | [1737](https://github.com/The-Ludus-Project/Ludus/issues/1737) |
 | 4 | Sample's project-only programs | After the templates they include | [1738](https://github.com/The-Ludus-Project/Ludus/issues/1738) |
 | 5 | Shared libraries: FoundationMath, FoundationGeometry, the scene shader API, reservoir and sampling helpers; the GPU preview kernel retained from wave 2 | Last: every remaining consumer is LUSL or reaches them through generated Slang | [1739](https://github.com/The-Ludus-Project/Ludus/issues/1739) |
+
+**Wave 5 ownership.** The migration gate covers the repository root. The
+[manifest](../../config/lusl_migration.json) distinguishes retained inputs
+from generated compatibility files. Shared owners include
+[point search](../../modules/foundation/geometry/shaders/point_search.lusl),
+[weighted reservoirs](../../modules/foundation/math/shaders/weighted_reservoir.lusl),
+[pairwise reuse](../../modules/graphics/renderer/shaders/stochastic_reuse.lusl)
+and the [scene API](../../modules/graphics/renderer/shaders/scene_shader.lusl).
+Follow [Changing a shared helper](#changing-a-shared-helper) for edits.
 
 **Wave 1 status.** The retained list, the gate, and the Editor's texture
 viewer depth pack (`apps/editor/shaders`) are migrated. The standalone shader
@@ -1681,8 +1725,7 @@ slot defined before their inclusion. LUSL bindings express neither, so `renderer
 original's layout and includes every library once. The kernel reaches it through `extern slang`, and the libraries
 call the kernel's `SceneValue` and `IsBvhCandidateAccepted`, which Slang resolves in any order. The generated
 `renderer_reference_bindings.luslh` declares the fields as `extern slang` variables and the libraries' declarations.
-`renderer_reference_optical_bindings.slang` adds `wave_reference_scene.slang` for the optical kernel. Their manual
-slots become generated ones when wave 5 ports these libraries. The port tests finiteness with `IsFiniteBits`, which
+`renderer_reference_optical_bindings.slang` adds `wave_reference_scene.slang` for the optical kernel. The binding adapters keep the native slots. The port tests finiteness with `IsFiniteBits`, which
 LUSL requires in place of `isfinite`, and passes `TraceBvh`'s default exclusion explicitly. Every GPU raw-AOV case
 of the CPU-oracle suite also draws its scene with the Slang original on the same device and requires identical
 bytes and path-event counts. The cases cover uniform and resampled light sampling, environment and atmosphere
@@ -1727,19 +1770,13 @@ tests finiteness with `IsFiniteBits`: the original's `isfinite` may fold away un
 draws the pass-through, Reinhard and PBR Neutral modes over a fixed colour buffer, including an invalid pixel, with
 both programs on one device. Every byte matches.
 
-The GPU preview kernel, `renderer_gpu_preview.slang`, and its seven variants are retained in wave 2 and move to
-[wave 5](https://github.com/The-Ludus-Project/Ludus/issues/1739), with the scene shader API they depend on. The variants
-(the workgroup-size, hit-cached, software traversal and full-hit visibility recipes) define macros and include the
-kernel. LUSL cannot express the kernel yet:
-- **Mutable top-level statics.** `scene_shader.slang`, `visibility_buffer.slang` and the generated ray wrappers write
-  10 of them, and LUSL accepts only `static const`, `groupshared` and resources (LUSL0524).
-- **Native ray traversal.** The kernel owns its `RayQuery` traversal, and LUSL has no ray query type.
-- **The ray-wrapper contract.** `render_graph_ray.py` includes the kernel in every generated ray wrapper after defining
-  the wrapper's macros, and the wrapper supplies its forward-declared `TraceCustomWorld`, `InterpolateTriangle` and
-  `EvaluateGraphRay`. `scene_shader.luslh.in` also includes it as the render-graph ray prelude.
-
-A port today would leave nearly all of the kernel in `extern slang` shims, so it waits for those libraries to become
-LUSL-owned.
+Wave 5 moves preview transport, shading, sampling and accumulation to
+[renderer_gpu_preview.lusl](../../modules/graphics/renderer/shaders/renderer_gpu_preview.lusl).
+The seven LUSL variants select the workgroup, cache or traversal configuration.
+The generated Slang keeps the ray wrapper's include name and dispatch signature.
+The [retained list](../../config/lusl_migration.json) identifies native ray queries,
+per-invocation capture and resolve state, callback dispatch and binding adapters.
+The graph wrapper still supplies its own entry and authored callbacks.
 
 The lit recipes share `renderer_lit.lusl`, which includes `renderer_lit.luslh`, the port of `renderer_lit.slang`. Its
 seven variant files (`renderer_clustered.slang`, `renderer_surface.slang`, `renderer_authored.slang` and so on)
@@ -1756,7 +1793,7 @@ realtime forward profile omits the bake texture at slot 3 while later slots keep
 defines each configuration value before its `extern slang` includes, so that file sees the same values. The
 constant buffer is LUSL's, at slot 0, so the reflected bindings list it last; the renderer and the forward profile
 check slots, not order. `generate_lusl_layouts.py` also writes `renderer_environment_layout.luslh` and
-`probe_volume_layout.luslh`, and `math.luslh` declares `GOLDEN_ANGLE_RADIANS`. The port evaluates the spherical
+`probe_volume_layout.luslh`, and `foundation_math.luslh` declares `GOLDEN_ANGLE_RADIANS`. The port evaluates the spherical
 harmonic basis through a switch, because LUSL has no array initializer. The original now declares the clustered
 `IsDirectReference` varying before the authored ones, matching its semantic index: SPIR-V numbers varyings in
 declaration order and Metal matches them by semantic, and LUSL numbers them in declaration order. Every configuration
@@ -1792,7 +1829,7 @@ the first wave-3 template slice ([issue 1737](https://github.com/The-Ludus-Proje
 (`geometry.lusl`, `color.lusl`, `depth.lusl`, `hit_record.luslh`, `primary.lusl` and `shade.lusl`) are LUSL, its Slang
 originals are deleted and the directory is in `config/lusl_migration.json`'s `migrated` list. A verbatim Slang copy
 stays only as a test-only differential oracle (`modules/graphics/renderer/tests/fixtures/compute_ray_tracing_slang_oracle`).
-`scene_shader.luslh.in` adds the failure-code macros, reflection-generated declarations for `CoatingRandomContext`,
+`scene_shader.luslh` adds the failure-code macros, checked imports for `CoatingRandomContext`,
 standard BSDF evaluation, specular-chain traversal and primary hit records, and hand-written `extern slang` declarations
 for the atomic and primary-hit-record helpers (because `lusl-declarations` does not yet reflect
 `RWStructuredBuffer<T>` parameters). Template closure scanning in both the build tool (`render_graph_language.py`,
@@ -1818,7 +1855,7 @@ fresh LUSL template import control. The `checked_cache` JSON round-trip bug foun
 second wave-3 template slice: its four shaders (`geometry.lusl`, `color.lusl`, `depth.lusl` and `trace.lusl`) are LUSL,
 its Slang originals move to a test-only differential oracle
 (`modules/graphics/renderer/tests/fixtures/simple_compute_ray_tracing_slang_oracle`), and the directory is in
-`config/lusl_migration.json`'s `migrated` list. `scene_shader.luslh.in` adds reflection-generated declarations for
+`config/lusl_migration.json`'s `migrated` list. `scene_shader.luslh` adds checked imports for
 `TriangleData` and `GetTriangle`, and `trace.lusl` uses `IsFiniteBits` in place of `isfinite`. In
 `ludus_render_graph_ray_tests "[simple-compute-template][lusl-parity]"`, LUSL and the Slang oracle produce identical
 bytes and FNV-1a 64-bit hashes on one device (`0xab91466ca49304a7` on Metal); 1080p in-process A/B GPU timing on Metal
@@ -1832,7 +1869,7 @@ and `opaque-material-resolve` starters) is migrated as the third wave-3 template
 differential oracle (`modules/graphics/renderer/tests/fixtures/visibility_buffer_slang_oracle`), and the directory is in
 `config/lusl_migration.json`'s `migrated` list. `render_graph_language.py` emits `GetRasterPrimitiveIndex` and
 `EncodeVisibility` in `graph_schemas.luslh` for raster programs using the 8-field visibility `RendererStatic` schema,
-`scene_shader.luslh.in` adds `LoadVisibilitySurface`, and the Editor's visibility template copier skips SDK-provided
+`scene_shader.luslh` adds `LoadVisibilitySurface`, and the Editor's visibility template copier skips SDK-provided
 `.luslh` headers while sharing `visibility_buffer`'s LUSL raster producer across still-Slang visibility ray templates.
 In `ludus_render_graph_ray_tests "[visibility-buffer][lusl-parity]"`, both starters match their Slang oracles byte for
 byte on one device (`visibility_buffer` `0x6601d8cfbfef2b7b`, `opaque_material_resolve` `0x3149c5bd0d36d6bd` on Metal);
@@ -1850,8 +1887,8 @@ The remaining 24 built-in render-graph templates (`forward_lit`, `default`, `lig
 `restir_di`) are now migrated to strict LUSL, completing all 27 templates in `modules/graphics/renderer/render_graphs/`
 and registering every template in `config/lusl_migration.json`'s `migrated` list with verbatim Slang differential
 oracles under `modules/graphics/renderer/tests/fixtures/<template>_slang_oracle`. Shared SDK/tooling additions cover
-`scene_shader.luslh.in` (including `EvaluateWaveConnectionToReceiver` and wave/line/polygon/metropolis/pairwise
-interfaces), `scene_payload.luslh.in`, non-generic `RWStructuredBuffer<uint4>` pairwise-reuse wrappers in
+`scene_shader.luslh` (including `EvaluateWaveConnectionToReceiver` and wave/line/polygon/metropolis/pairwise
+interfaces), `scene_payload.luslh`, non-generic `RWStructuredBuffer<uint4>` pairwise-reuse wrappers in
 `stochastic_reuse.slang` (`ComputeBufferReuseCellMass`, `SampleBufferReuseCellNeighbor`), and generated
 `graph_settings.luslh`, `graph_payload.luslh` and `SurfaceSample` fields in `render_graph_language.py`. On Metal, all
 26 sections of `ludus_render_graph_ray_tests "[lusl-parity]"` pass on one device (25 bit-exact FNV-1a 64-bit pixel

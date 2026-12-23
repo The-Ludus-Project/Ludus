@@ -6,7 +6,7 @@
 #pragma once
 
 #include "ggx_albedo_table_layout.luslh"
-#include "math.luslh"
+#include "foundation_math.luslh"
 #include "renderer_reference_bindings.luslh"
 #include "renderer_reference_layout.luslh"
 #include "renderer_reference_sky_layout.luslh"

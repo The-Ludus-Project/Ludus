@@ -1,0 +1,34 @@
+#define LUDUS_SCENE_RAY_INTERFACE 0
+// Callback data for the Ray/Color render-graph profile.
+
+#if LUDUS_SCENE_RAY_INTERFACE == 0
+struct Ray
+{
+    float32x3 OriginWorld;
+    float32 MinDistanceWorld;
+    float32x3 DirectionWorld;
+    float32 MaxDistanceWorld;
+};
+struct RayLaunch
+{
+    uint32x2 PositionPixel;
+    uint32x2 ExtentPixel;
+    Ray CameraRay;
+};
+
+#else
+extern slang
+{
+    struct Ray;
+};
+#endif
+struct RayHit
+{
+    Ray IncomingRay;
+    float32x3 PositionWorld;
+    float32 DistanceWorld;
+    float32x3 NormalWorld;
+    uint32 Primitive;
+    float32x2 Barycentric;
+    float32x4 Color;
+};

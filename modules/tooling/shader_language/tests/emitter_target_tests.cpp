@@ -115,9 +115,9 @@ Files MakeFeatureFiles()
         "shaders/math.slang",
         "float ComputeLuminance(float3 linearRgb) { return dot(linearRgb, float3(0.2126f, 0.7152f, 0.0722f)); }\n");
     files.Add(
-        "shaders/math.luslh",
+        "shaders/foundation_math.luslh",
         "#pragma once\nextern slang \"math.slang\"\n{\n    float32 ComputeLuminance(in float32x3 linearRgb);\n};\n");
-    files.Add(std::string(ROOT), R"(#include "math.luslh"
+    files.Add(std::string(ROOT), R"(#include "foundation_math.luslh"
 space Pixel;
 static const uint32 TAP_COUNT = 4;
 static const uint32 TILE = 8;
@@ -340,11 +340,11 @@ TEST_CASE("ShaderCompiler lowers a .lusl source before Slang", "[shader-language
     Files files;
     files.Add("shaders/unused.slang", "float Unused() { return 0.0f; }\n");
     files.Add("shaders/math.slang", "float Twice(float x) { return x * 2.0f; }\n");
-    files.Add("shaders/math.luslh",
+    files.Add("shaders/foundation_math.luslh",
               "#pragma once\nextern slang \"math.slang\"\n{\n    float32 Twice(in float32 x);\n};\n");
     // A stale generated module in the snapshot is replaced.
     files.Add(std::string(GENERATED), "this does not compile\n");
-    files.Add(std::string(ROOT), R"(#include "math.luslh"
+    files.Add(std::string(ROOT), R"(#include "foundation_math.luslh"
 groupshared float32 result = 0;
 [stage(compute), threads(1, 1, 1)]
 void Main(in uint32x3 dispatchThread : DispatchThreadId)
@@ -450,9 +450,9 @@ TEST_CASE("The SDK math declarations match math.slang on every target", "[shader
     files.Add("shaders/math.slang", ReadMathShader("math.slang"));
     files.Add("shaders/complex.slang", ReadMathShader("complex.slang"));
     files.Add("shaders/double_float.slang", ReadMathShader("double_float.slang"));
-    files.Add("shaders/math.luslh", ReadMathShader("math.luslh"));
+    files.Add("shaders/foundation_math.luslh", ReadMathShader("foundation_math.luslh"));
     // Use the portable declarations so Slang checks them against their definitions.
-    files.Add(std::string(ROOT), R"(#include "math.luslh"
+    files.Add(std::string(ROOT), R"(#include "foundation_math.luslh"
 groupshared float32 result = 0;
 [stage(compute), threads(1, 1, 1)]
 void Main(in uint32x3 dispatchThread : DispatchThreadId)
@@ -506,8 +506,8 @@ TEST_CASE("The SDK math declarations support half-precision shaders", "[shader-l
     files.Add("shaders/math.slang", ReadMathShader("math.slang"));
     files.Add("shaders/complex.slang", ReadMathShader("complex.slang"));
     files.Add("shaders/double_float.slang", ReadMathShader("double_float.slang"));
-    files.Add("shaders/math.luslh", ReadMathShader("math.luslh"));
-    files.Add(std::string(ROOT), R"(#include "math.luslh"
+    files.Add("shaders/foundation_math.luslh", ReadMathShader("foundation_math.luslh"));
+    files.Add(std::string(ROOT), R"(#include "foundation_math.luslh"
 groupshared float32 result = 0;
 [stage(compute), threads(1, 1, 1)]
 void Main(in uint32x3 dispatchThread : DispatchThreadId)
@@ -537,8 +537,8 @@ TEST_CASE("The SDK math declarations support native fixed-width shaders", "[shad
     files.Add("shaders/math.slang", ReadMathShader("math.slang"));
     files.Add("shaders/complex.slang", ReadMathShader("complex.slang"));
     files.Add("shaders/double_float.slang", ReadMathShader("double_float.slang"));
-    files.Add("shaders/math.luslh", ReadMathShader("math.luslh"));
-    files.Add(std::string(ROOT), R"(#include "math.luslh"
+    files.Add("shaders/foundation_math.luslh", ReadMathShader("foundation_math.luslh"));
+    files.Add(std::string(ROOT), R"(#include "foundation_math.luslh"
 groupshared float32 result = 0;
 [stage(compute), threads(1, 1, 1)]
 void Main(in uint32x3 dispatchThread : DispatchThreadId)
@@ -1523,7 +1523,7 @@ compiler::Status CompileVisibilityOrigin(compiler::Compiler& inoutSlang,
     files.Add("shaders/math.slang", ReadMathShader("math.slang"));
     files.Add("shaders/complex.slang", ReadMathShader("complex.slang"));
     files.Add("shaders/double_float.slang", ReadMathShader("double_float.slang"));
-    files.Add("shaders/math.luslh", ReadMathShader("math.luslh"));
+    files.Add("shaders/foundation_math.luslh", ReadMathShader("foundation_math.luslh"));
     files.Add("shaders/scene_shader.luslh", sceneHeader);
     files.Add("shaders/scene_stub.slang", R"(enum SceneQuery : uint { Miss = 0, Surface = 1, Failure = 2 };
 struct SceneContext { uint Version; };

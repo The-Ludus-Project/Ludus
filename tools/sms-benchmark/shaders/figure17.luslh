@@ -4,7 +4,7 @@
 #pragma once
 
 #include "layout.luslh"
-#include "math.luslh"
+#include "foundation_math.luslh"
 
 // Thanks to Tizian Zeltner, Iliyan Georgiev and Wenzel Jakob, "Specular Manifold Sampling for Rendering
 // High-Frequency Caustics and Glints", SIGGRAPH 2020, sections 4.5/5.5 and Figure 17,

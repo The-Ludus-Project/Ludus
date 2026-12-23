@@ -1,0 +1,6 @@
+// Generated from photon_layout.h by generate_lusl_layouts.py. Edit the owner.
+#pragma once
+
+#define LUDUS_SCENE_FAILURE_PHOTON_CAMERA 17
+#define LUDUS_SCENE_FAILURE_PHOTON_CAPACITY 18
+#define LUDUS_SCENE_FAILURE_PHOTON_DISPATCH 19

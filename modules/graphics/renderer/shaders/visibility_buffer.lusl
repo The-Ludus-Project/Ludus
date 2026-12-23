@@ -1,0 +1,364 @@
+#undef LUDUS_RENDER_GRAPH_VISIBILITY_INPUTS
+#include "renderer_gpu_preview_layout.luslh"
+extern slang
+{
+    void AppendRayPathEvent(uint32 kind, float32x3 originWorld, float32x3 directionWorld, float32 minimumDistanceWorld, float32 maximumDistanceWorld, uint32 outcome, float32 hitDistanceWorld, uint32 triangle);
+    uint32x4 Counts;
+    struct RayQueryContext
+    {
+        uint32 SurfaceQueries;
+        uint32 VisibilityQueries;
+        uint32 LineQueries;
+        uint32 MaximumSurfaceQueries;
+        uint32 MaximumVisibilityQueries;
+        uint32 MaximumLineQueries;
+        bool HasFailed;
+        uint32x2 RandomSeed;
+        uint32 RandomPixel;
+        uint32 RandomSampleIndex;
+        uint32 NextRandomDimension;
+        uint32 FailureReason;
+    };
+    void FailSceneQuery(inout RayQueryContext queries, uint32 reason);
+    struct SceneContext
+    {
+        uint32 Version;
+        uint32x2 Generation;
+        uint32 Representations;
+    };
+    float32x3 PositionWorld(uint32 t, float32x2 uv);
+    struct Ray
+    {
+        float32x3 OriginWorld;
+        float32 MinDistanceWorld;
+        float32x3 DirectionWorld;
+        float32 MaxDistanceWorld;
+    };
+    enum class SceneMaterialKind : uint32
+    {
+        Assigned = 0,
+        Default = 1,
+        Error = 2,
+    };
+    float32x3 ShadingNormalWorld(uint32 t, float32x2 uv);
+    float32x2 TexcoordUv(uint32 t, float32x2 uv);
+    struct SurfaceHit
+    {
+        Ray IncomingRay;
+        float32x3 PositionWorld;
+        float32 DistanceWorld;
+        float32x3 PositionErrorWorld;
+        float32x3 GeometricNormalWorld;
+        float32x3 ShadingNormalWorld;
+        float32x4 TangentWorld;
+        uint32 TriangleIndex;
+        uint32 Primitive;
+        uint32 InstanceIndex;
+        uint32 MaterialIndex;
+        uint32 SourceMaterialIndex;
+        uint32 MaterialSlot;
+        SceneMaterialKind MaterialKind;
+        uint32 EmitterIndex;
+        uint32x2 SourceId;
+        float32x2 Barycentric;
+        float32x2 TexcoordUv;
+        bool IsFrontFace;
+        bool IsValid;
+    };
+    SurfaceHit GetSurfaceHit(SceneContext scene, uint32 triangleIndex, float32x2 barycentric);
+    struct TriangleData
+    {
+        uint32 TriangleIndex;
+        float32x3 Position0World;
+        float32x3 Position1World;
+        float32x3 Position2World;
+        float32x3 GeometricNormalWorld;
+        float32 AreaWorld;
+        float32x2 Texcoord0Uv;
+        float32x2 Texcoord1Uv;
+        float32x2 Texcoord2Uv;
+        uint32 MaterialIndex;
+        uint32 Primitive;
+        bool IsValid;
+    };
+    TriangleData GetTriangle(SceneContext scene, uint32 triangleIndex);
+    float32x4 CameraPositionWorld;
+    struct RayLaunch
+    {
+        uint32x2 PositionPixel;
+        uint32x2 ExtentPixel;
+        Ray CameraRay;
+        float32x4x4 CameraClipToWorld;
+        float32x4x4 CameraClipToEye;
+        float32x3 CameraPositionWorld;
+        bool IsOrthographic;
+        bool IsFullImageDispatch;
+        uint32 SampleIndex;
+        uint32x2 Seed;
+        uint32 WorkItemIndex;
+        uint32 WorkItemCount;
+    };
+    Ray MakeCameraRay(RayLaunch launch, float32x2 samplePixel);
+    static const uint32 SCENE_INTERFACE_VERSION;
+    static const uint32 SCENE_INVALID_INDEX;
+    float32x4 Surface(uint32 t, uint32 field);
+    enum class SceneQuery : uint32
+    {
+        Miss = 0,
+        Surface = 1,
+        Failure = 2,
+    };
+    float32x4 SceneValue(uint32 index);
+};
+
+#pragma once
+#include "scene_shader_layout.luslh"
+extern slang "scene_shader_layout.h"
+{
+};
+
+// Thanks to Christopher A. Burns and Warren A. Hunt, "The Visibility Buffer: A Cache-Friendly
+// Approach to Deferred Shading", JCGT 2(2), 2013, https://jcgt.org/published/0002/02/04/ .
+// This variant stores a mesh-local triangle and extraction instance in normalized RGBA bytes.
+static const uint32 VISIBILITY_BYTE_MASK = 255;
+static const uint32 VISIBILITY_BYTE_BITS = 8;
+static const uint32 VISIBILITY_HALF_BITS = 16;
+static const uint32 VISIBILITY_MAX_PRIMITIVE = 0xffffff;
+static const uint32 VISIBILITY_MAX_INSTANCE_COUNT = LUDUS_VISIBILITY_MAX_INSTANCE_COUNT;
+static const float32 VISIBILITY_BYTE_SCALE = 255.0;
+
+/// Decode the exact low/high 16-bit primitive components supplied at raster vertex location 6.
+uint32 GetRasterPrimitiveIndex(float32x2 primitive)
+{
+    uint32x2 halves = uint32x2(round(primitive));
+    return halves.x | (halves.y << VISIBILITY_HALF_BITS);
+}
+/// Pack instance/primitive to RGB primitive bytes and A=instance+1. Clear RGBA=0 is background.
+/// Out-of-range IDs produce an invalid sentinel which reconstruction reports as failure.
+/// Use opaque writes, no sRGB conversion, filtering, blending, mipmaps or MSAA resolve.
+float32x4 EncodeVisibility(uint32 instanceIndex, uint32 primitiveIndex)
+{
+    if (instanceIndex >= VISIBILITY_MAX_INSTANCE_COUNT || primitiveIndex > VISIBILITY_MAX_PRIMITIVE)
+        return float32x4(1, 0, 1, 1);
+    uint32x4 bytes = uint32x4(primitiveIndex & VISIBILITY_BYTE_MASK,
+                              (primitiveIndex >> VISIBILITY_BYTE_BITS) & VISIBILITY_BYTE_MASK,
+                              (primitiveIndex >> VISIBILITY_HALF_BITS) & VISIBILITY_BYTE_MASK,
+                              instanceIndex + 1);
+    return float32x4(bytes) / VISIBILITY_BYTE_SCALE;
+}
+
+#ifdef LUDUS_RENDER_GRAPH_VISIBILITY_INPUTS
+// Raster-only snapshots stage just the encoder and its layout. Reconstruction
+// uses the ray wrapper's FoundationMath modules for finite checks.
+#    include "foundation_math.luslh"
+extern slang "visibility_bindings.slang"
+{
+    Texture2D<float32x4> GraphVisibility;
+    Texture2D<float32> GraphVisibilityDepth;
+};
+
+/// Resolve the stored instance/local primitive to packed ray-scene triangle without traversal.
+/// Identity table is immutable with the scene; material slots and overrides need no G-buffer field.
+uint32 FindVisibilityTriangle(SceneContext scene, uint32 instanceIndex, uint32 primitiveIndex)
+{
+    uint32 first = 0;
+    uint32 count = Counts.x;
+    uint32 table = Counts.x * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS;
+    while (count != 0)
+    {
+        uint32 step = count / 2;
+        uint32 middle = first + step;
+        uint32x2 key = asuint(SceneValue(table + middle).xy);
+        if (key.x < instanceIndex || (key.x == instanceIndex && key.y < primitiveIndex))
+        {
+            first = middle + 1;
+            count -= step + 1;
+        }
+        else
+            count = step;
+    }
+    if (scene.Version != SCENE_INTERFACE_VERSION || first >= Counts.x)
+        return SCENE_INVALID_INDEX;
+    uint32x3 record = asuint(SceneValue(table + first).xyz);
+    return record.x == instanceIndex && record.y == primitiveIndex ? record.z : SCENE_INVALID_INDEX;
+}
+
+/// Largest distance, in pixels at the closest approach, between the pixel-centre camera ray and the stored triangle.
+/// The raster covers a pixel centre with a triangle whose vertices it snapped to a sub-pixel grid (1/256 pixel on
+/// current hardware), so the ray passes within that distance of the triangle. A mismatched identity, camera or extent
+/// places the triangle pixels away.
+static const float32 VISIBILITY_COVERAGE_TOLERANCE_PIXELS = 1.0 / 16;
+
+/// Closest approach of the launch's pixel-centre camera ray to the segment from startWorld to endWorld. outSegment is
+/// the parameter in [0,1] of the segment's closest point, outMissSquared its squared distance from the ray, and
+/// outFootprintSquared the squared pixel footprint there: the separation of the neighbouring pixel-centre rays at that
+/// distance along the ray, the smaller of the two image axes, which holds for perspective and orthographic cameras.
+void MeasureVisibilityEdgeMiss(RayLaunch launch,
+                               float32x3 startWorld,
+                               float32x3 endWorld,
+                               out float32 outSegment,
+                               out float32 outMissSquared,
+                               out float32 outFootprintSquared)
+{
+    const Ray ray = launch.CameraRay;
+    const float32x3 edgeWorld = endWorld - startWorld;
+    const float32x3 startOffsetWorld = startWorld - ray.OriginWorld;
+    const float32 edgeAlongRay = dot(edgeWorld, ray.DirectionWorld);
+    // The squared distance from the ray's line is a convex quadratic in the segment parameter, minimised at the
+    // unconstrained solution and clamped to the segment; an edge parallel to the ray takes its start.
+    const float32 denominator = dot(edgeWorld, edgeWorld) - edgeAlongRay * edgeAlongRay;
+    outSegment = 0;
+    if (denominator > 0)
+        outSegment =
+        saturate((edgeAlongRay * dot(startOffsetWorld, ray.DirectionWorld) - dot(edgeWorld, startOffsetWorld)) /
+                 denominator);
+    const float32x3 pointWorld = startWorld + edgeWorld * outSegment;
+    const float32 distanceWorld = dot(pointWorld - ray.OriginWorld, ray.DirectionWorld);
+    const float32x3 rayPointWorld = ray.OriginWorld + ray.DirectionWorld * distanceWorld;
+    const float32x3 missWorld = pointWorld - rayPointWorld;
+    outMissSquared = dot(missWorld, missWorld);
+    const Ray right = MakeCameraRay(launch, float32x2(1.5, 0.5));
+    const Ray below = MakeCameraRay(launch, float32x2(0.5, 1.5));
+    const float32x3 rightOffsetWorld = right.OriginWorld + right.DirectionWorld * distanceWorld - rayPointWorld;
+    const float32x3 belowOffsetWorld = below.OriginWorld + below.DirectionWorld * distanceWorld - rayPointWorld;
+    outFootprintSquared = min(dot(rightOffsetWorld, rightOffsetWorld), dot(belowOffsetWorld, belowOffsetWorld));
+}
+/// True when an edge's miss is within VISIBILITY_COVERAGE_TOLERANCE_PIXELS and, relative to its footprint, smaller
+/// than the best accepted so far. Compares the ratios by cross-multiplication, so no footprint divides.
+bool IsCloserVisibilityEdge(float32 missSquared,
+                            float32 footprintSquared,
+                            bool hasBest,
+                            float32 bestMissSquared,
+                            float32 bestFootprintSquared)
+{
+    if (IsFiniteBits(missSquared) == false || IsFiniteBits(footprintSquared) == false || footprintSquared <= 0 ||
+        missSquared > VISIBILITY_COVERAGE_TOLERANCE_PIXELS * VISIBILITY_COVERAGE_TOLERANCE_PIXELS * footprintSquared)
+        return false;
+    return hasBest == false || missSquared * bestFootprintSquared < bestMissSquared * footprintSquared;
+}
+/// The boundary point of a triangle nearest the launch's pixel-centre camera ray, as barycentric weights of corners
+/// one and two, when the ray passes within VISIBILITY_COVERAGE_TOLERANCE_PIXELS of the boundary. Returns false, with
+/// zero weights, otherwise.
+/// Out of line: inlined and run for every pixel, an earlier version of this pure test changed the hybrid reflections
+/// kernel's radiance on Metal (Apple M5), although it accepted every pixel.
+[noinline]
+bool TryFindVisibilityEdgePoint(RayLaunch launch,
+                                float32x3 position0World,
+                                float32x3 position1World,
+                                float32x3 position2World,
+                                out float32x2 outBarycentric)
+{
+    outBarycentric = float32x2(0);
+    bool hasBest = false;
+    float32 bestMissSquared = 0;
+    float32 bestFootprintSquared = 0;
+    float32 segment;
+    float32 missSquared;
+    float32 footprintSquared;
+    // Corner 0 to corner 1.
+    MeasureVisibilityEdgeMiss(launch, position0World, position1World, out segment, out missSquared, out footprintSquared);
+    if (IsCloserVisibilityEdge(missSquared, footprintSquared, hasBest, bestMissSquared, bestFootprintSquared) == true)
+    {
+        outBarycentric = float32x2(segment, 0);
+        hasBest = true;
+        bestMissSquared = missSquared;
+        bestFootprintSquared = footprintSquared;
+    }
+    // Corner 1 to corner 2.
+    MeasureVisibilityEdgeMiss(launch, position1World, position2World, out segment, out missSquared, out footprintSquared);
+    if (IsCloserVisibilityEdge(missSquared, footprintSquared, hasBest, bestMissSquared, bestFootprintSquared) == true)
+    {
+        outBarycentric = float32x2(1 - segment, segment);
+        hasBest = true;
+        bestMissSquared = missSquared;
+        bestFootprintSquared = footprintSquared;
+    }
+    // Corner 2 to corner 0.
+    MeasureVisibilityEdgeMiss(launch, position2World, position0World, out segment, out missSquared, out footprintSquared);
+    if (IsCloserVisibilityEdge(missSquared, footprintSquared, hasBest, bestMissSquared, bestFootprintSquared) == true)
+    {
+        outBarycentric = float32x2(0, 1 - segment);
+        hasBest = true;
+    }
+    return hasBest;
+}
+
+/// Load a center-sampled raster first hit and reconstruct its complete surface without a ray query.
+/// Returns MISS for clear pixels, SURFACE for a valid hit, FAILURE for invalid identity/depth/geometry.
+/// Failure latches queries.HasFailed. The query budget is unchanged. Source textures, scene and
+/// launch must share generation, camera and extent; the graph runtime enforces the producer pairing.
+SceneQuery LoadVisibilitySurfaceWithoutCapture(SceneContext scene,
+                                               RayLaunch launch,
+                                               inout RayQueryContext inoutQueries,
+                                               out SurfaceHit outHit)
+{
+    outHit = 0;
+    if (inoutQueries.HasFailed == true || any(launch.ExtentPixel == uint32x2(0)) == true ||
+        any(launch.PositionPixel >= launch.ExtentPixel) == true)
+    {
+        FailSceneQuery(inout inoutQueries, LUDUS_SCENE_FAILURE_INVALID_ARGUMENT);
+        return SceneQuery::Failure;
+    }
+    uint32x4 bytes = uint32x4(round(saturate(GraphVisibility.Load(int32x3(int32x2(launch.PositionPixel), 0))) * VISIBILITY_BYTE_SCALE));
+    if (bytes.w == 0)
+        return SceneQuery::Miss;
+    uint32 primitiveIndex = bytes.x | (bytes.y << VISIBILITY_BYTE_BITS) | (bytes.z << VISIBILITY_HALF_BITS);
+    uint32 triangleIndex = FindVisibilityTriangle(scene, bytes.w - 1, primitiveIndex);
+    float32 depth = GraphVisibilityDepth.Load(int32x3(int32x2(launch.PositionPixel), 0));
+    if (triangleIndex == SCENE_INVALID_INDEX || IsFiniteBits(depth) == false || depth < 0 || depth > 1)
+    {
+        FailSceneQuery(inout inoutQueries, LUDUS_SCENE_FAILURE_STORED_RECORD);
+        return SceneQuery::Failure;
+    }
+    TriangleData triangle = GetTriangle(scene, triangleIndex);
+    float32x3 edge1World = triangle.Position1World - triangle.Position0World;
+    float32x3 edge2World = triangle.Position2World - triangle.Position0World;
+    float32x3 normalWorld = cross(edge1World, edge2World);
+    float32 denominator = dot(normalWorld, normalWorld);
+    if (denominator <= 0 || IsFiniteBits(denominator) == false)
+    {
+        FailSceneQuery(inout inoutQueries, LUDUS_SCENE_FAILURE_STORED_RECORD);
+        return SceneQuery::Failure;
+    }
+    // The stored identity and the pixel centre locate the first hit: where the pixel-centre camera ray meets the
+    // stored triangle. Depth does not: conventional float32 depth places the point centimetres along that ray at tens
+    // of metres, and at grazing incidence nearly all of that error lies in the triangle's plane, where it moves the
+    // point off the triangle at its edges.
+    const float32x3 directionWorld = launch.CameraRay.DirectionWorld;
+    const float32 cosine = dot(directionWorld, normalWorld);
+    float32x2 barycentric = float32x2(0);
+    bool isInside = false;
+    if (cosine != 0)
+    {
+        const float32 rayDistance = dot(triangle.Position0World - launch.CameraRay.OriginWorld, normalWorld) / cosine;
+        const float32x3 offsetWorld =
+            launch.CameraRay.OriginWorld + directionWorld * rayDistance - triangle.Position0World;
+        barycentric =
+            float32x2(dot(cross(offsetWorld, edge2World), normalWorld), dot(cross(edge1World, offsetWorld), normalWorld)) /
+            denominator;
+        isInside = IsFiniteBits(rayDistance) == true && rayDistance >= 0 && IsFiniteBits(barycentric) == true &&
+            all(barycentric >= float32x2(0)) == true && barycentric.x + barycentric.y <= 1;
+    }
+    // The raster covered the pixel centre with this triangle, so a ray that misses it, as rasterizer vertex snapping
+    // and rounding allow at edges, passes just outside its boundary; the hit is the boundary point nearest the ray.
+    if (isInside == false && TryFindVisibilityEdgePoint(launch,
+                                                        triangle.Position0World,
+                                                        triangle.Position1World,
+                                                        triangle.Position2World,
+                                                        out barycentric) == false)
+    {
+        FailSceneQuery(inout inoutQueries, LUDUS_SCENE_FAILURE_STORED_RECORD);
+        return SceneQuery::Failure;
+    }
+    outHit = GetSurfaceHit(scene, triangleIndex, barycentric);
+    outHit.IncomingRay = launch.CameraRay;
+    outHit.DistanceWorld = dot(outHit.PositionWorld - launch.CameraRay.OriginWorld, launch.CameraRay.DirectionWorld);
+    outHit.IsFrontFace = dot(outHit.GeometricNormalWorld, -launch.CameraRay.DirectionWorld) > 0;
+    if (outHit.IsValid == false || IsFiniteBits(outHit.DistanceWorld) == false || outHit.DistanceWorld < 0)
+    {
+        FailSceneQuery(inout inoutQueries, LUDUS_SCENE_FAILURE_STORED_RECORD);
+        return SceneQuery::Failure;
+    }
+    return SceneQuery::Surface;
+}
+#endif

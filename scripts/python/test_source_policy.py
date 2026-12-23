@@ -880,6 +880,26 @@ class LuslMigrationGateTests(unittest.TestCase):
             self.assertEqual(check(root, git("rev-parse", "HEAD")), [])
             self.assertEqual(check_migration(root, git("rev-parse", "HEAD")), [])
 
+    def test_shared_library_cannot_regain_a_hand_written_counterpart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, git = self.make_repository(directory, self.ORACLE)
+            base = git("rev-parse", "HEAD")
+            name = "modules/foundation/math/shaders/math.slang"
+            module = root / name
+            module.parent.mkdir(parents=True)
+            module.with_suffix(".lusl").write_text("uint32 Value() { return 1; }\n")
+            configuration = {"migrated": [{"path": "."}], "retained": self.ORACLE}
+            manifest = root / "config/lusl_migration.json"
+            manifest.write_text(json.dumps(configuration))
+            self.assertEqual(check(root, base), [])
+            module.write_text("uint Value() { return 1; }\n")
+            for generated in ([], [name]):
+                configuration["generated"] = generated
+                manifest.write_text(json.dumps(configuration))
+                failures = check(root, base)
+                self.assertEqual(len(failures), 1, failures)
+                self.assertIn(name, failures[0])
+
     def test_new_slang_files_in_migrated_directories_are_rejected(self):
         for name in ["apps/game/shaders/added.slang", "apps/game/shaders/nested/added.slangh"]:
             with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:

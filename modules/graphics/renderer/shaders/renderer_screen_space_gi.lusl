@@ -2,7 +2,7 @@
 // https://jcgt.org/published/0003/04/04/. This baseline uses bounded linear world steps from §1.1 and one visible
 // depth layer. It classifies exhausted traces separately and leaves offscreen rays unresolved.
 #include "deferred_layout.luslh"
-#include "math.luslh"
+#include "foundation_math.luslh"
 #include "renderer_deferred_fullscreen.luslh"
 
 extern slang "display_tone_mapping.slang"

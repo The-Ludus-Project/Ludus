@@ -1050,7 +1050,7 @@ float32x3 ShadeRecordedHit(in SceneContext scene, in RayLaunch launch,
             # A LUSL header supplies the storage layout to both shader languages.
             nodes['hits']['shader_struct']['source'] = 'main_shaders/edge.luslh'
             (shaders / 'edge.luslh').write_text(
-                '#pragma once\n#include "math.luslh"\n#include "endpoints.luslh"\n'
+                '#pragma once\n#include "foundation_math.luslh"\n#include "endpoints.luslh"\n'
                 'struct Edge { EDGE_VECTOR BeginWorld; EDGE_VECTOR EndWorld; };\n')
             endpoints = shaders / 'endpoints.luslh'
             endpoints.write_text('#pragma once\n#define EDGE_VECTOR float32x3\n')

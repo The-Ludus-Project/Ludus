@@ -6346,7 +6346,7 @@ private:
                callee,
                ComposeMessage("Metal fast math can fold '",
                               name,
-                              "'; include FoundationMath's math.luslh and use ",
+                              "'; include FoundationMath's foundation_math.luslh and use ",
                               repair,
                               " on each float32 component"),
                isScalarFloat == true ? fix.GetFix() : DiagnosticFix{});

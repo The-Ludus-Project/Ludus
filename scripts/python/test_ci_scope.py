@@ -894,6 +894,86 @@ class CancelledRunTests(unittest.TestCase):
                 self.assertNotIn("head.sha", workflow.split("\nconcurrency:\n", 1)[1].split("\n\n", 1)[0])
                 self.assertIn("\n  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n", workflow)
 
+
+class RepeatedNightlyTests(unittest.TestCase):
+    """A night skips native jobs only when the same main commit already passed a nightly run."""
+
+    ROOT = Path(__file__).resolve().parents[2]
+    SHA = "4baf83ad" + "0" * 32
+    CURRENT = {"id": 900, "workflow_id": 7, "event": "schedule", "head_sha": SHA, "conclusion": None}
+    PASSED = dict(CURRENT, id=800, conclusion="success")
+    ENVIRONMENT = {"GITHUB_EVENT_NAME": "schedule", "GITHUB_RUN_ID": "900",
+                   "GITHUB_REPOSITORY": "The-Ludus-Project/Ludus", "GITHUB_TOKEN": "token"}
+
+    def classify(self, runs, **overrides):
+        """Run the classify command and return its outputs, printed text and GitHub reads."""
+        def read(path):
+            if isinstance(runs, Exception):
+                raise runs
+            return dict(self.CURRENT) if path == "actions/runs/900" else {"workflow_runs": runs}
+
+        with tempfile.TemporaryDirectory() as directory:
+            event, output = Path(directory, "event.json"), Path(directory, "output")
+            event.write_text("{}", encoding="utf-8")
+            environment = {**self.ENVIRONMENT, "GITHUB_EVENT_PATH": str(event), "GITHUB_OUTPUT": str(output),
+                           **overrides}
+            with mock.patch.dict(os.environ, environment, clear=True), \
+                    mock.patch.object(sys, "argv", ["ci_scope.py", "classify"]), \
+                    mock.patch.object(ci_scope, "read_github", side_effect=read) as reader, \
+                    mock.patch("sys.stdout") as stdout:
+                self.assertEqual(ci_scope.main(), 0)
+            text = "".join(call.args[0] for call in stdout.write.call_args_list)
+            return dict(line.split("=", 1) for line in output.read_text().splitlines()), text, reader
+
+    def test_a_commit_that_passed_a_night_skips_native_jobs_and_names_that_run(self):
+        outputs, text, reader = self.classify([self.CURRENT, self.PASSED])
+        self.assertEqual(outputs["native_required"], "false")
+        self.assertEqual(outputs["validation_tier"], ci_scope.NIGHTLY_TIER)
+        self.assertIn("::notice title=Nightly validation skipped::Nightly run 800 already passed", text)
+        self.assertIn(f"head_sha={self.SHA}&event=schedule", reader.call_args_list[1].args[0])
+        # The final gate accepts the skipped jobs, and rejects one that ran anyway.
+        results = RequiredGateTests().results(False, ci_scope.NIGHTLY_TIER)
+        self.assertEqual(ci_scope.gate_failures(results), [])
+        results["editor"]["result"] = "success"
+        self.assertTrue(ci_scope.gate_failures(results))
+
+    def test_a_commit_without_an_earlier_passing_night_runs_everything(self):
+        for other in (dict(self.PASSED, conclusion="failure"), dict(self.PASSED, conclusion="cancelled"),
+                      dict(self.PASSED, conclusion=None), dict(self.PASSED, head_sha="1" * 40),
+                      dict(self.PASSED, workflow_id=8), dict(self.PASSED, event="workflow_dispatch"),
+                      # A re-run of the passing night itself must run, not find itself.
+                      dict(self.PASSED, id=900), dict(self.PASSED, id=901), dict(self.PASSED, id="800"), None):
+            with self.subTest(run=other):
+                outputs, text, _ = self.classify([other])
+                self.assertEqual(outputs["native_required"], "true")
+                self.assertNotIn("::notice", text)
+        self.assertEqual(self.classify([])[0]["native_required"], "true")
+
+    def test_unavailable_run_metadata_runs_everything(self):
+        for error in (urllib.error.URLError("offline"), ValueError("bounded"), KeyError("GITHUB_TOKEN")):
+            with self.subTest(error=error):
+                self.assertEqual(self.classify(error)[0]["native_required"], "true")
+
+    def test_batches_manual_and_pull_request_runs_never_look_for_an_earlier_night(self):
+        for overrides in ({"LUDUS_CI_BATCH_SHA": self.SHA}, {"GITHUB_EVENT_NAME": "workflow_dispatch"},
+                          {"GITHUB_EVENT_NAME": "pull_request"}):
+            with self.subTest(overrides=overrides):
+                outputs, _, reader = self.classify([self.PASSED], **overrides)
+                self.assertEqual(outputs["native_required"], "true")
+                reader.assert_not_called()
+
+    def test_the_classifier_can_read_runs_and_every_native_job_honors_the_skip(self):
+        workflow = self.ROOT.joinpath(".github/workflows/ci.yml").read_text()
+        changes = workflow.split("\n  changes:\n", 1)[1].split("\n\n  ", 1)[0]
+        self.assertIn("\n      actions: read", changes.split("\n    outputs:", 1)[0])
+        self.assertIn("      - uses: ./.github/actions/change-scope\n        id: scope\n"
+                      "        env:\n          GITHUB_TOKEN: ${{ github.token }}\n", changes)
+        for name in ci_scope.NATIVE_JOBS:
+            with self.subTest(job=name):
+                condition = re.search(r"(?m)^    if: (.*)$", workflow.split(f"\n  {name}:\n", 1)[1])
+                self.assertIn("needs.changes.outputs.native_required == 'true'", condition.group(1))
+
+
 class DevelopCompilerCacheTests(unittest.TestCase):
     """Develop's cache warmer must compile exactly like the pull-request Editor job."""
 

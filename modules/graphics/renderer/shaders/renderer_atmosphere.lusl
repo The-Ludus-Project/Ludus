@@ -4,7 +4,7 @@
 // The transport, celestial, cloud and aurora libraries stay Slang, because the deferred lighting
 // recipes and render-graph helpers include them, and are reached through `extern slang`.
 #include "lighting_layout.luslh"
-#include "math.luslh"
+#include "foundation_math.luslh"
 #include "renderer_atmosphere_layout.luslh"
 #include "renderer_deferred_fullscreen.luslh"
 
