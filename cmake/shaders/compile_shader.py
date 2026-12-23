@@ -254,6 +254,9 @@ def explain_unsupported_float64(output, target=None):
     return output[:note.start()] + f"{note['location']}: error: {message}" + output[note.end():]
 
 
+METAL_DOUBLE_FLOAT_TYPE = re.compile(r'\bDoubleFloat(?:_\d+)?\b')
+
+
 def reject_metal_float64(code):
     """Fail when translated Metal source declares a `double` type, naming its `#line` location if any."""
     location = None
@@ -265,6 +268,31 @@ def reject_metal_float64(code):
         if METAL_DOUBLE_TYPE.search(text.split('//', 1)[0]) is not None:
             prefix = f'{location[0]}({location[1]}): ' if location is not None else ''
             raise RuntimeError(f'{prefix}error: ' + float64_unavailable_message('metal'))
+        if location is not None:
+            location[1] += 1
+
+
+def reject_metal_raster_double_float(code, stage):
+    """Fail when a Metal vertex or fragment shader emits `DoubleFloat`.
+
+    Metal raster stages compile with fast math enabled (MTLCompileOptions default),
+    which can reassociate error-free transforms and break DoubleFloat's residual terms.
+    Compute and ray passes compile with MTLMathModeSafe and preserve them.
+    """
+    if stage not in ('vertex', 'fragment'):
+        return
+    location = None
+    for text in code.split('\n'):
+        marker = LINE_MARKER.match(text)
+        if marker is not None:
+            location = [marker[2], int(marker[1])]
+            continue
+        if METAL_DOUBLE_FLOAT_TYPE.search(text.split('//', 1)[0]) is not None:
+            prefix = f'{location[0]}({location[1]}): ' if location is not None else ''
+            raise RuntimeError(
+                f'{prefix}error: DoubleFloat is not allowed in Metal {stage} stages because raster libraries '
+                'compile with fast math, which can break error-free transformations. Evaluate DoubleFloat in a '
+                'compute or ray pass (compiled with safe math) instead.')
         if location is not None:
             location[1] += 1
 

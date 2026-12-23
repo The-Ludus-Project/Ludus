@@ -1374,18 +1374,24 @@ through each frame's cooked plan** from `ludus_editor_tests`, with
 graph's depth prepass into its own subgraph instance, so `Main/prepass/draw`
 and `Main/raster/draw` share the pass name `draw`. A third instance,
 `Main/unused/draw`, writes a target nothing reads and is culled. The case
-recooks the graph with another tone-map exposure during the recording. It saves
-the trace as `<prefix>-instances.json`, and each revision's cooked package and
-sidecar as `<prefix>-<runtime SHA-256>.lurgrt` and
+cooks two revisions with different tone-map exposures before recording, so
+shader compilation cannot consume the 30-second capture window. It presents
+the first package, starts recording, then switches the live viewport to the
+second package. It saves the trace as `<prefix>-instances.json` and each
+revision's cooked package and sidecar as
+`<prefix>-<runtime SHA-256>.lurgrt` and
 `<prefix>-<runtime SHA-256>.lurgrt.resources.json`. The case needs the pinned shader
 tools that `./init.sh --with-tests --with-editor` prepares:
 
 ```bash
-QT_QPA_PLATFORM=offscreen LUDUS_EDITOR_PROFILING_CAPTURE=out/instances out/build/macos-clang-development/apps/editor/ludus_editor_tests "World graph GPU scopes resolve same-named instances through each frame's cooked plan"
+build="$PWD/out/build/macos-clang-development"
+QT_QPA_PLATFORM=offscreen LUDUS_LUSLC="$build/tools/luslc/luslc" \
+    LUDUS_EDITOR_PROFILING_CAPTURE=out/instances \
+    "$build/apps/editor/ludus_editor_tests" "World graph GPU scopes resolve*"
 ```
 
-Pass both sidecars to the lookup: frames before the recook resolve through the
-first plan, later frames through the second. A reverse lookup of
+Pass both sidecars to the lookup. Frames submitted before the switch resolve
+through the first plan and later frames through the second. A reverse lookup of
 `Main/prepass/draw` and of `Main/raster/draw` returns separate samples, and the
 raster instance can report several `scope_pass_index` values in one frame
 because its scope encloses each physical pass it records. `Main/unused/draw`

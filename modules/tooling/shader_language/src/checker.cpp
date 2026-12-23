@@ -2386,12 +2386,12 @@ private:
         }
         if (firstChild(node) != NO_NODE && isError(type) == false && resolveSpaces(node, type) == false)
         {
-            report(DiagnosticCode::UnsupportedConstruct,
+            report(DiagnosticCode::InvalidSpace,
                    node,
-                   ComposeMessage("only resource types, and floating-point vectors and matrices with spaces, take "
-                                  "type arguments; '",
+                   ComposeMessage("'",
                                   name,
-                                  "' does not"));
+                                  "' cannot name a space. Use a numeric scalar or vector for one space, "
+                                  "or a floating-point matrix for a transform"));
             type = TypeTable::ERROR_TYPE;
         }
         mModel.NodeTypes[node] = type;
@@ -2408,17 +2408,14 @@ private:
         }
     }
 
-    /// @brief Resolve the spaces of `float32x3<World>` or `float32x4x4<World, Clip>` to the space
+    /// @brief Resolve coordinate and transform annotations to the space
     /// symbols, recorded as the NodeSymbols of the argument Type nodes.
     /// @return False when `type` takes no spaces; true otherwise, after reporting bad arguments.
     [[nodiscard]] bool resolveSpaces(uint32 node, uint32 type) noexcept
     {
         const SemanticType& shape = getType(type);
-        const bool isFloat = shape.Scalar == ScalarKind::Float16 || shape.Scalar == ScalarKind::Float32 ||
-                             shape.Scalar == ScalarKind::Float64;
-        const bool isVector = shape.Kind == TypeKind::Vector && isFloat == true;
-        const bool isMatrix = shape.Kind == TypeKind::Matrix && isFloat == true;
-        if (isVector == false && isMatrix == false)
+        const bool isMatrix = shape.Kind == TypeKind::Matrix && internal::IsFloatScalar(shape.Scalar) == true;
+        if (internal::IsCoordinateType(shape) == false && isMatrix == false)
         {
             return false;
         }
@@ -2444,14 +2441,15 @@ private:
             }
             mModel.NodeSymbols[argument] = symbol;
         }
-        const uint32 expected = isVector == true ? 1 : 2;
+        const uint32 expected = isMatrix == true ? 2 : 1;
         if (count != expected)
         {
             report(DiagnosticCode::InvalidSpace,
                    node,
-                   isVector == true ? ComposeMessage("a vector names one space, as in float32x3<World>")
-                                    : ComposeMessage("a matrix names its source and destination spaces, as in "
-                                                     "float32x4x4<World, Clip>"));
+                   isMatrix == true ? ComposeMessage("a matrix names its source and destination spaces, as in "
+                                                     "float32x4x4<World, Clip>")
+                                    : ComposeMessage("a numeric scalar or vector names one space, as in "
+                                                     "float32<World> or uint32x2<Pixel>"));
         }
         return true;
     }

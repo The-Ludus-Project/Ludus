@@ -1148,18 +1148,24 @@ suite, including renderer, content, text, worker, GameHost and Behavior. Its pos
 control requires both a clean startup and a specific fatal heap-buffer-overflow
 finding. The job archives the probe, control logs and exact CTest results.
 Sanitized WARP work is slow and varies with the hosted runner, so this job has
-a 90-minute limit instead of 60. The qualification script allows 55 minutes
+a 120-minute limit instead of 60. The qualification script allows 55 minutes
 for the ASan build after cold builds reached almost 44 minutes in batches
-47931290929 and 47969453767. CTest runs `ludus_render_graph_dxil_tests` as
+47931290929 and 47969453767, and 60 minutes for its tests, which need about 46
+on a slow runner. CTest runs `ludus_render_graph_dxil_tests` as
 eight Catch2 shards, `ludus_render_graph_dxil_tests_0` to `_7`, each with a
 600-second deadline, or 1200 seconds under ASan/UBSan. The suite draws on the
 [packaged WARP](../architecture/windows-direct3d12.md#packaged-warp-for-tests),
 except two depth-precision cases in `ludus_render_graph_dxil_system_warp_tests`,
 which use the system WARP. A failing shard prints
 the duration of each of its cases. The qualification inventory requires every
-shard index named by `--shard-count`. On a typical runner the job takes about
-41 minutes and the whole suite about 510 seconds; a slow runner needs about
-1.5 times as long. Unsanitized, the suite grew from about 270 seconds to over
+shard index named by `--shard-count`. With `ludus_foundation_math_tests` at
+18 seconds, the job took 85 minutes and the eight shards 764 seconds in
+[run 51174823477](https://github.com/The-Ludus-Project/Ludus/actions/runs/51174823477).
+On a slow runner, where that test took 29 seconds, they took 96 minutes and
+1107 seconds in
+[run 51224815794](https://github.com/The-Ludus-Project/Ludus/actions/runs/51224815794).
+If a slow runner leaves less than 15 minutes of the limit,
+split the job instead of raising the limit again. Unsanitized, the suite grew from about 270 seconds to over
 600 on 17 November 2026 as default-graph cases were added.
 Windows quality subprocesses share the editor's suspended-process admission and
 kill-on-close Job owner. Their tests verify descendant cleanup, output bounds

@@ -14,7 +14,7 @@ import struct
 from compile_raster import (DuplicateRasterBinding, glsl_interface, glsl_varyings, raster_interface,
                             share_glsl_fetch_samplers, uniform_shape, wgsl_contract)
 from compile_shader import (compact_metal_indentation, entry, explain_unsupported_float64, reject_metal_float64,
-                            relative_line_directives, restore_metal_noinline, run)
+                            reject_metal_raster_double_float, relative_line_directives, restore_metal_noinline, run)
 
 
 def varying_interface(point, stage):
@@ -462,6 +462,7 @@ def compile_graph_stage(args, lock):
             from compile_raster import normalize_metal_storage
             code = normalize_metal_storage(code, interface)
         if stage != 'compute':
+            reject_metal_raster_double_float(code, stage)
             metal_layouts(code, interface, document, getattr(args, 'graph_forward_material', False))
         code = relative_line_directives(code, [Path(args.source).parent])
         artifact.write_text(compact_metal_indentation(code))

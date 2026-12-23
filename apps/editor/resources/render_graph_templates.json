@@ -701,6 +701,13 @@
     },
     {
       "kind": "node",
+      "identity": "Switch",
+      "category": "structure",
+      "keywords": ["select", "branch", "compare", "toggle", "color"],
+      "description": "Chooses one of two to eight color inputs. Branches used only by other choices are skipped."
+    },
+    {
+      "kind": "node",
       "identity": "Subgraph",
       "category": "structure",
       "keywords": ["subgraph reference", "library", "reference", "nested"],

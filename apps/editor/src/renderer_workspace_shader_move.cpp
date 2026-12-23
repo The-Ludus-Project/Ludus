@@ -9,9 +9,6 @@
 #include <QDialogButtonBox>
 #include <QFileInfo>
 #include <QFormLayout>
-#include <QJsonArray>
-#include <QJsonDocument>
-#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -20,22 +17,6 @@
 
 namespace ludus::editor
 {
-QMap<QString, QString> RendererWorkspace::getProgramSources() const
-{
-    QMap<QString, QString> sources;
-    const QJsonArray programs = QJsonDocument::fromJson(mDocument.GetDraft(manifestFile()))
-                                    .object()
-                                    .value(QStringLiteral("programs"))
-                                    .toArray();
-    for (const QJsonValueConstRef value : programs)
-    {
-        const QJsonObject program = value.toObject();
-        sources.insert(program.value(QStringLiteral("id")).toString(),
-                       program.value(QStringLiteral("source")).toString());
-    }
-    return sources;
-}
-
 QStringList RendererWorkspace::getShaderFolders() const
 {
     QStringList folders;

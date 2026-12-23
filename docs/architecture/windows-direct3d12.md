@@ -1090,10 +1090,7 @@ cleanup through Windows Job objects. MSVC's UBSan and TSan requests produce a
 configuration error. The admitted ASan scope keeps the engine's exception policy
 and uses embedded debug information with incremental linking and `/RTC`
 disabled. Catch2's uninstrumented STL boundary shares disabled container
-annotations with its instrumented callers. The runtime ASan lane runs the
-qualification inventory except the DXIL render-graph frame suites: the
-`ludus_render_graph_dxil_tests` shards and its skin and deferred shadow parity
-tests. The MSVC Ninja lane runs those uninstrumented on the same WARP.
+annotations with its instrumented callers.
 
 #### Hosted evidence
 

@@ -115,6 +115,7 @@ Files MakeFeatureFiles()
         "shaders/math.luslh",
         "#pragma once\nextern slang \"math.slang\"\n{\n    float32 ComputeLuminance(in float32x3 linearRgb);\n};\n");
     files.Add(std::string(ROOT), R"(#include "math.luslh"
+space Pixel;
 static const uint32 TAP_COUNT = 4;
 static const uint32 TILE = 8;
 static const int32 LOWEST = -2147483647 - 1;
@@ -215,7 +216,10 @@ float32 Pick(in uint32 index, in uint32 count)
 [stage(compute), threads(TILE, 1, 1)]
 void Main(in uint32x3 dispatchThread : DispatchThreadId)
 {
-    tile[dispatchThread.x] = Pick(index = dispatchThread.x % TAP_COUNT, count = dispatchThread.y);
+    const uint32x2<Pixel> positionPixel = dispatchThread.xy;
+    const int32x2<Pixel> offsetPixel = int32x2(positionPixel);
+    const uint32<Pixel> columnPixel = uint32(offsetPixel.x);
+    tile[columnPixel] = Pick(index = columnPixel % TAP_COUNT, count = dispatchThread.y);
     shared.Weights[dispatchThread.x % TAP_COUNT] = tile[0];
 }
 )");
@@ -442,6 +446,7 @@ TEST_CASE("The SDK math declarations match math.slang on every target", "[shader
     Files files;
     files.Add("shaders/math.slang", ReadMathShader("math.slang"));
     files.Add("shaders/complex.slang", ReadMathShader("complex.slang"));
+    files.Add("shaders/double_float.slang", ReadMathShader("double_float.slang"));
     files.Add("shaders/math.luslh", ReadMathShader("math.luslh"));
     // Use the portable declarations so Slang checks them against their definitions.
     files.Add(std::string(ROOT), R"(#include "math.luslh"
@@ -496,6 +501,7 @@ TEST_CASE("The SDK math declarations support half-precision shaders", "[shader-l
     Files files;
     files.Add("shaders/math.slang", ReadMathShader("math.slang"));
     files.Add("shaders/complex.slang", ReadMathShader("complex.slang"));
+    files.Add("shaders/double_float.slang", ReadMathShader("double_float.slang"));
     files.Add("shaders/math.luslh", ReadMathShader("math.luslh"));
     files.Add(std::string(ROOT), R"(#include "math.luslh"
 groupshared float32 result = 0;
@@ -526,6 +532,7 @@ TEST_CASE("The SDK math declarations support native fixed-width shaders", "[shad
     Files files;
     files.Add("shaders/math.slang", ReadMathShader("math.slang"));
     files.Add("shaders/complex.slang", ReadMathShader("complex.slang"));
+    files.Add("shaders/double_float.slang", ReadMathShader("double_float.slang"));
     files.Add("shaders/math.luslh", ReadMathShader("math.luslh"));
     files.Add(std::string(ROOT), R"(#include "math.luslh"
 groupshared float32 result = 0;
@@ -1277,6 +1284,7 @@ compiler::Status CompileVisibilityOrigin(compiler::Compiler& inoutSlang,
     Files files;
     files.Add("shaders/math.slang", ReadMathShader("math.slang"));
     files.Add("shaders/complex.slang", ReadMathShader("complex.slang"));
+    files.Add("shaders/double_float.slang", ReadMathShader("double_float.slang"));
     files.Add("shaders/math.luslh", ReadMathShader("math.luslh"));
     files.Add("shaders/scene_shader.luslh", sceneHeader);
     files.Add("shaders/scene_stub.slang", R"(enum SceneQuery : uint { Miss = 0, Surface = 1, Failure = 2 };
