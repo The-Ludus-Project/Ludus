@@ -184,8 +184,9 @@ That job now has one command step:
 out/host-tools/venv/bin/python scripts/python/ci_checks.py scripts/ci/macos_native.py
 ```
 
-`scripts/ci/macos_native.py` (and `scripts/ci/macos_reference.py` for the macOS GPU
-reference oracle job) lists the job's checks in order, as `Check` records
+`scripts/ci/macos_native.py` (with `scripts/ci/macos_reference.py` for the macOS GPU
+reference oracle job and `scripts/ci/linux_vulkan.py` for the
+[Vulkan pixel job](#vulkan-pixel-job)) lists the job's checks in order, as `Check` records
 with an id, a title, the bash commands, the checks each one needs, environment
 and an optional timeout. `scripts/python/ci_checks.py` runs them from the
 candidate:
@@ -216,6 +217,25 @@ out/host-tools/venv/bin/python scripts/python/ci_checks.py scripts/ci/macos_nati
 steps in that job and checks that every check follows the build;
 `scripts/python/test_ci_checks.py` covers the runner. Changing the runner step
 itself still needs a promotion.
+
+##### Vulkan pixel job
+
+**Vulkan pixels with validation layers** runs the RHI, renderer and installed SDK
+consumer programs on Mesa's software Vulkan device with the Khronos validation
+layer. They were one step of **Development and SDK**, which took 138 of that job's
+170 minutes in batch 51098235001 and stopped at its first failing program. Each
+program is now a check in `scripts/ci/linux_vulkan.py`, so one run names every
+failing program, and **Development and SDK** reports without waiting for them.
+The complete renderer suite, about 105 minutes, runs last.
+
+The job installs its own SDK and restores the Development job's compiler and Conan
+caches without saving them. It fails on a validation message, on a missing success
+line, and, for the suites that must run completely, on a skipped case.
+
+Batches use this job only after the workflow change reaches `main`. Until then
+`main`'s **Development and SDK** job still runs these programs, so
+[develop health](#develop-health) accepts either job as evidence for it and prints
+both dispatches. Dispatch the one that runs the step that failed.
 
 Only one batch is active. New `develop` commits do not cancel it or change its input.
 Concurrent scheduler ticks coalesce into at most one pending run. A tick captured
@@ -282,6 +302,13 @@ next tick can validate a candidate containing the fix instead of waiting for the
 longest sanitizer and macOS jobs. In measured batches, deterministic failures
 appeared within 3-13 minutes and every job except the sanitizers and macOS native
 backends ended within about 45, so most failures still appear in one run.
+
+A batch whose first failure comes 75 minutes or more after its suites started
+(`LATE_FAILURE_SECONDS`) is not stopped. By then only the longest jobs are still
+running, and stopping would discard results that took hours to produce; a failure
+in one of them would then wait for another batch to appear. Of 55 batches that failed
+between 2026-12-09 and 2026-12-22, 16 had their first failure that late. The first
+failure decides: later failures do not extend a batch that failed early.
 
 A stopped run shows as cancelled. Its failed jobs, not the jobs cancelled to stop
 it, are the batch failures: [develop health](#develop-health) treats it as red and
@@ -517,7 +544,9 @@ To submit a fix while develop is red:
    another one that runs the same tests, a branch dispatch runs only the new
    job. The gate accepts that job as evidence until promotion: for example,
    **Packaged browser tests (software GPU)** proves the old **Renderer browser
-   tests** suites. `develop_health.py` lists each pair in
+   tests** suites. When only some steps moved, the old job still exists; the gate
+   prints both dispatches and accepts either, so dispatch the one that runs the
+   failed step. `develop_health.py` lists each pair in
    `PENDING_PROMOTION_SUCCESSORS`. Remove an entry once `main` defines the new job.
 4. When each declared job has succeeded on the PR's exact head commit, re-run
    the **Develop health** check. Editing the description re-runs only that check.
@@ -1176,7 +1205,9 @@ files change, so the key only selects a starting cache. Jobs that only restore
 fall back to the newest cache of their preset; writers save exact keys. Compiler
 cache keys add a commit suffix, which permits refreshed snapshots after restoring
 a compatible older cache. Compiler caches are separated by
-preset and configuration (ordinary, PCH, editor). CMake honors
+preset and configuration (ordinary, editor). The **PCH build** job compiles without a
+cache: uncached builds took 6-10 minutes, while its cache held 2.1 GB of the
+repository's 10 GB. CMake honors
 `LUDUS_ENABLE_CCACHE=1` from the environment for native builds; browser presets
 keep their separate cache policy. The native setup action installs ccache.
 
@@ -1508,7 +1539,7 @@ suites. A real-CMake contract regression checks optional suites enabled and
 disabled, and excludes helper objects, benchmarks and other directories. This
 keeps older trusted batch workflows complete when a new editor suite is added.
 
-The mandatory Vulkan pixel proof selects `[render-graph]` and rejects skipped
+The [Vulkan pixel job](#vulkan-pixel-job) selects `[render-graph]` and rejects skipped
 cases. Portable bilinear upscaling stays in that set; optional MetalFX variants
 use `[render-graph-metalfx]` and remain in the full GPU and macOS suites.
 The offscreen blocker test for raster shadows and RT1 also stays in that set.
