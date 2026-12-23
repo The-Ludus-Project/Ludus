@@ -150,7 +150,7 @@ bool BindArguments(foundation::BorrowedView<const ArgumentFacts> arguments,
 
 void EvaluateCandidateFailure(foundation::BorrowedView<const ArgumentFacts> arguments,
                               foundation::BorrowedView<const ParameterFacts> parameters,
-                              const TypeTable& types,
+                              foundation::BorrowedView<const SemanticType> types,
                               CandidateFailureSummary& outSummary) noexcept
 {
     outSummary = CandidateFailureSummary{};
@@ -219,7 +219,7 @@ void EvaluateCandidateFailure(foundation::BorrowedView<const ArgumentFacts> argu
         }
         else if (target.TypeParameter != NO_TYPE_PARAMETER && target.TypeParameter < MAX_TEMPLATE_PARAMETERS)
         {
-            const TypeKind kind = types.Get(argument.Type).Kind;
+            const TypeKind kind = types[argument.Type].Kind;
             uint32& deduced = deducedTypes[target.TypeParameter];
             if (kind == TypeKind::UntypedInteger || kind == TypeKind::UntypedFloat ||
                 (deduced != NO_TYPE && deduced != argument.Type))

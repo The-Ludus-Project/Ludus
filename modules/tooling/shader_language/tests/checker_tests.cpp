@@ -835,7 +835,7 @@ SceneLightSample SampleLight(in SceneContext scene,
 )";
         const std::string message = checkMessage(source);
         CHECK(message ==
-              "none of the 4 overloads of 'SampleLight' has a parameter 'queries'; did you mean 'inoutQueries'?");
+              "none of the 4 overloads of 'SampleLight' have a parameter 'queries'; did you mean 'inoutQueries'?");
     }
 
     SECTION("unknown named argument without a clear match still names the unknown parameter")
@@ -846,7 +846,7 @@ SceneLightSample SampleLight(in SceneContext scene,
 }
 )";
         const std::string message = checkMessage(source);
-        CHECK(message == "none of the 4 overloads of 'SampleLight' has a parameter 'zzzzz'");
+        CHECK(message == "none of the 4 overloads of 'SampleLight' have a parameter 'zzzzz'");
     }
 
     SECTION("single closest overload surfaces its type mismatch")

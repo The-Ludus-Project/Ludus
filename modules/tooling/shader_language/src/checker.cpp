@@ -7029,7 +7029,7 @@ private:
             const TypeKind kind = mTypes.Get(argument.Type).Kind;
             return kind != TypeKind::UntypedInteger && kind != TypeKind::UntypedFloat;
         }
-        return internal::IsImplicitlyConvertible(mTypes, argument.Type, parameter.Type) == true;
+        return internal::IsImplicitlyConvertible(mModel.Types.AsView(), argument.Type, parameter.Type) == true;
     }
 
     [[nodiscard]] std::string_view
@@ -7152,7 +7152,7 @@ private:
             internal::EvaluateCandidateFailure(
                 argumentView,
                 foundation::BorrowedView<const internal::ParameterFacts>(parameters.GetData(), parameterCount),
-                mTypes,
+                mModel.Types.AsView(),
                 summary);
             const uint32 penalty = ComputeCandidatePenalty(summary);
             if (closestCandidate == NO_SYMBOL || penalty < closestPenalty ||
@@ -7211,7 +7211,7 @@ private:
                                           uint64{candidateCount},
                                           " overloads of '",
                                           name,
-                                          "' has a parameter '",
+                                          "' have a parameter '",
                                           facts[i].Name,
                                           "'; did you mean '",
                                           suggestion,
@@ -7225,7 +7225,7 @@ private:
                                           uint64{candidateCount},
                                           " overloads of '",
                                           name,
-                                          "' has a parameter '",
+                                          "' have a parameter '",
                                           facts[i].Name,
                                           "'"));
                 }

@@ -104,6 +104,6 @@ struct CandidateFailureSummary final
 /// @pre At most MAX_FUNCTION_PARAMETERS arguments and parameters.
 void EvaluateCandidateFailure(foundation::BorrowedView<const ArgumentFacts> arguments,
                               foundation::BorrowedView<const ParameterFacts> parameters,
-                              const TypeTable& types,
+                              foundation::BorrowedView<const SemanticType> types,
                               CandidateFailureSummary& outSummary) noexcept;
 } // namespace ludus::tooling::shader_language::internal
