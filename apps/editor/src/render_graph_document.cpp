@@ -4,6 +4,7 @@
 #include "internal/render_graph_configuration_template.h"
 #include "internal/render_graph_options.h"
 #include "internal/render_graph_pipeline_node.h"
+#include "internal/render_graph_provider_binding.h"
 #include "internal/render_graph_scene_bundle.h"
 #include "internal/render_graph_script_storage.h"
 #include "internal/render_graph_scripts.h"
@@ -2332,6 +2333,79 @@ RenderGraphDocumentStatus RenderGraphDocument::CreateSharedShaderSource(const QS
                    ? DescribePackageCapacity()
                    : QStringLiteral("Could not add the file to the draft. Reopen the graph and try again.");
     return status;
+}
+
+RenderGraphDocumentStatus RenderGraphDocument::commitProviderEdit(const RenderGraphSnapshot& candidate,
+                                                                  const char* name,
+                                                                  const RenderGraphNodeSelection& caller,
+                                                                  QString& outError)
+{
+    if (candidate == mDraft)
+    {
+        return RenderGraphDocumentStatus::Ok;
+    }
+    mLastMove.clear();
+    const RenderGraphDocumentStatus status = commit(candidate, name, false, {}, {}, caller, caller);
+    if (status == RenderGraphDocumentStatus::Capacity)
+    {
+        outError = DescribePackageCapacity();
+    }
+    else if (status != RenderGraphDocumentStatus::Ok)
+    {
+        outError = QStringLiteral("Could not apply the provider to the draft. Reopen the graph and try again.");
+    }
+    return status;
+}
+
+RenderGraphDocumentStatus RenderGraphDocument::BindQueryProvider(const RenderGraphNodeSelection& caller,
+                                                                 const QueryProviderChoice& choice,
+                                                                 QString& outError)
+{
+    RenderGraphSnapshot candidate = mDraft;
+    const RenderGraphDocumentStatus status =
+        editor::BindQueryProvider(candidate, GetRenderGraphManifestFile(mRootGraph), caller, choice, outError);
+    return status == RenderGraphDocumentStatus::Ok
+               ? commitProviderEdit(candidate, "Bind Query Provider", caller, outError)
+               : status;
+}
+
+QStringList RenderGraphDocument::ListProviderBindingRemovals(const RenderGraphNodeSelection& caller,
+                                                             const QueryProviderChoice& choice) const
+{
+    return editor::ListProviderBindingRemovals(mDraft, caller, choice);
+}
+
+RenderGraphDocumentStatus RenderGraphDocument::CreateQueryProviderDraft(const QueryProviderDraft& draft,
+                                                                        const RenderGraphNodeSelection& caller,
+                                                                        QString& outError)
+{
+    const RenderGraphDocumentStatus pathStatus = CheckRenderGraphShaderPath(mDraft.Files,
+                                                                            GetFiles(RenderGraphSource::Saved),
+                                                                            mPackageRoot,
+                                                                            draft.Source,
+                                                                            {},
+                                                                            outError);
+    if (pathStatus != RenderGraphDocumentStatus::Ok)
+    {
+        return pathStatus;
+    }
+    RenderGraphSnapshot candidate = mDraft;
+    const RenderGraphDocumentStatus status =
+        editor::CreateQueryProviderDraft(candidate, GetRenderGraphManifestFile(mRootGraph), draft, caller, outError);
+    return status == RenderGraphDocumentStatus::Ok
+               ? commitProviderEdit(candidate, "Create Query Provider", caller, outError)
+               : status;
+}
+
+RenderGraphDocumentStatus
+RenderGraphDocument::SetQuerySlotDefault(const QString& slot, const QString& provider, QString& outError)
+{
+    RenderGraphSnapshot candidate = mDraft;
+    const RenderGraphDocumentStatus status =
+        editor::SetQuerySlotDefault(candidate, GetRenderGraphManifestFile(mRootGraph), slot, provider, outError);
+    return status == RenderGraphDocumentStatus::Ok
+               ? commitProviderEdit(candidate, "Set Query Slot Default", {}, outError)
+               : status;
 }
 
 RenderGraphDocumentStatus

@@ -12,6 +12,10 @@ conformance with static assertions and implements the pass's closest and opaque 
 the entry from the captured snapshot, and the pass then uses it as its Custom traversal source.
 Nothing is chosen or linked at draw time; the runtime package records an ordinary Custom traversal.
 
+A provider is either package-owned LUSL (`type`, `source`, `resources`) or a reference to an engine
+implementation (`implementation: "Ludus.ComputeBvh"`), which the build completes from the selected SDK's
+catalog (render_graph_query_catalog). render_graph_provider_library reports both to the CLI and Editor.
+
 docs/development/render-graph-authoring.md#bind-triangle-query-providers owns the authoring
 contract. docs/architecture/rendering-algorithms.md#bind-implementations-at-build-time owns the
 design: thanks to Simon Taylor, "Flexible and Extensible Shader Authoring in Frostbite with Serac",
@@ -23,6 +27,7 @@ import posixpath
 import re
 
 from . import render_graph_language as language
+from . import render_graph_query_catalog as catalog
 from . import render_graph_ray_invocation as invocation
 
 FIELD = 'query_slots'
@@ -30,6 +35,9 @@ SLOT_FIELDS = ('id', 'interface', 'role', 'stage', 'resources', 'providers')
 SLOT_OPTIONAL_FIELDS = ('interface_source', 'profiles', 'default')
 PROVIDER_FIELDS = ('id', 'type', 'source', 'resources')
 PROVIDER_OPTIONAL_FIELDS = ('requires', 'profiles')
+# A provider that binds an engine implementation by its full ID; the SDK catalog supplies the rest.
+REFERENCE_FIELDS = ('id', 'implementation')
+IMPLEMENTATION_ID = re.compile(r'[A-Za-z][A-Za-z0-9_]{0,62}\.[A-Za-z][A-Za-z0-9_]{0,62}\Z')
 # SceneTraversal slots implement a pass's closest and opaque triangle queries. Component slots are
 # bound only through another provider's `requires`.
 SCENE_TRAVERSAL = 'SceneTraversal'
@@ -76,8 +84,57 @@ def _require_profiles(profiles, admitted, where, build):
                   'Schema', where, f'profiles are a nonempty, unique subset of {", ".join(admitted)}')
 
 
-def validate(value, build):
-    """Check the closed slot declarations of a build manifest; returns them by ID."""
+def is_reference(provider):
+    """Whether a provider declaration names an engine implementation instead of package LUSL."""
+    return type(provider) is dict and 'implementation' in provider
+
+
+def references_engine(value):
+    """Whether any declared provider needs the SDK catalog."""
+    return any(is_reference(provider) for slot in value.get(FIELD, []) for provider in slot['providers'])
+
+
+def _validate_authored_provider(provider, slot, where, location, value, build):
+    build.keys(provider, PROVIDER_FIELDS, 'query provider', PROVIDER_OPTIONAL_FIELDS)
+    build.name(provider['type'], location + '.type')
+    _require_source(provider['source'], location + '.source', build)
+    _require_provider_contract(provider, slot, where, location, build)
+    _require_profiles(provider.get('profiles', slot.get('profiles', value['profiles'])),
+                      slot.get('profiles', value['profiles']), location + '.profiles', build)
+    build.bounded_list(provider.get('requires', []), MAX_REQUIRES, location + '.requires')
+    for required in provider.get('requires', []):
+        build.name(required, location + '.requires')
+
+
+def _require_provider_contract(provider, slot, where, location, build):
+    _require_resources(provider['resources'], location + '.resources', build)
+    excess = [item for item in provider['resources'] if item not in slot['resources']]
+    build.require(not excess, 'Schema', location + '.resources',
+                  f"the slot does not admit {', '.join(excess)}; add it to {where}.resources "
+                  + ('or bind another implementation' if is_reference(provider) else 'or remove it from the provider'))
+
+
+def _complete_reference(provider, slot, where, location, implementations, build):
+    """An engine provider's full declaration, checked against the slot that names it."""
+    implementation = implementations.get(provider['implementation'])
+    build.require(implementation is not None, 'Schema', location + '.implementation',
+                  f"the selected SDK has no implementation '{provider['implementation']}'. Choose one of "
+                  f"{', '.join(sorted(implementations)) or 'none installed'}, or select the SDK that installs it")
+    for field in ('interface', 'role', 'stage'):
+        build.require(implementation[field] == slot[field], 'Schema', location + '.implementation',
+                      f"{provider['implementation']} has {field} {implementation[field]}, but the slot needs "
+                      f'{slot[field]}. Bind an implementation with that {field}, or declare a matching slot')
+    completed = {**provider, **{field: implementation[field] for field in ('type', 'source', 'resources', 'package')}}
+    _require_provider_contract(completed, slot, where, location, build)
+    return completed
+
+
+def validate(value, build, implementations=None):
+    """Check the closed slot declarations of a build manifest; returns them by ID.
+
+    With the SDK catalog's `implementations`, the returned slots hold every engine provider's type, source
+    and resources. Without it, references are checked for form only and the slots are the authored objects.
+    """
     slots = {}
     declarations = value.get(FIELD, [])
     build.bounded_list(declarations, MAX_SLOTS, FIELD)
@@ -99,31 +156,31 @@ def validate(value, build):
         _require_profiles(slot.get('profiles', value['profiles']), value['profiles'], where + '.profiles', build)
         build.bounded_list(slot['providers'], MAX_PROVIDERS, where + '.providers')
         providers = set()
+        declared = []
         for provider in slot['providers']:
-            build.keys(provider, PROVIDER_FIELDS, 'query provider', PROVIDER_OPTIONAL_FIELDS)
+            build.require(type(provider) is dict and 'id' in provider, 'Schema', where + '.providers',
+                          'each query provider is an object with an id')
             build.name(provider['id'], where + ' provider id')
             location = f"{where}.providers.{provider['id']}"
             build.require(provider['id'] not in providers, 'Schema', location, 'duplicate query provider')
             providers.add(provider['id'])
-            build.name(provider['type'], location + '.type')
-            _require_source(provider['source'], location + '.source', build)
-            _require_resources(provider['resources'], location + '.resources', build)
-            excess = [item for item in provider['resources'] if item not in slot['resources']]
-            build.require(not excess, 'Schema', location + '.resources',
-                          f"the slot does not admit {', '.join(excess)}; add it to {where}.resources "
-                          'or remove it from the provider')
-            _require_profiles(provider.get('profiles', slot.get('profiles', value['profiles'])),
-                              slot.get('profiles', value['profiles']), location + '.profiles', build)
-            build.bounded_list(provider.get('requires', []), MAX_REQUIRES, location + '.requires')
-            for required in provider.get('requires', []):
-                build.name(required, location + '.requires')
-        types = [provider['type'] for provider in slot['providers']]
+            if is_reference(provider):
+                build.keys(provider, REFERENCE_FIELDS, 'engine query provider')
+                build.require(type(provider['implementation']) is str and
+                              IMPLEMENTATION_ID.fullmatch(provider['implementation']) is not None, 'Schema',
+                              location + '.implementation', 'name an SDK implementation as Package.Implementation')
+                if implementations is not None:
+                    provider = _complete_reference(provider, slot, where, location, implementations, build)
+            else:
+                _validate_authored_provider(provider, slot, where, location, value, build)
+            declared.append(provider)
+        types = [provider['type'] for provider in declared if 'type' in provider]
         build.require(len(set(types)) == len(types), 'Schema', where + '.providers',
                       'two providers name one type; a second provider must be another implementation')
         if 'default' in slot:
             build.require(slot['default'] in providers, 'Schema', where + '.default',
                           f"default names no provider; choose one of {', '.join(sorted(providers)) or 'none declared'}")
-        slots[slot['id']] = slot
+        slots[slot['id']] = slot if implementations is None else {**slot, 'providers': declared}
     for slot in slots.values():
         for provider in slot['providers']:
             for required in provider.get('requires', []):
@@ -138,9 +195,17 @@ def _location(operation, field):
             'node': operation['pipeline']['id'], 'instance': operation['id'], 'field': field}
 
 
-def _fail(build, code, operation, field, message):
-    raise build.ToolingError('RenderGraphBuild' + code, f"{operation['id']}: {message}"[:4096],
-                             location=_location(operation, field))
+def _fail(build, code, operation, field, message, *, path=None):
+    """Reject a pass's binding. `path` names the slot and dependency path for provider inspection."""
+    error = build.ToolingError('RenderGraphBuild' + code, f"{operation['id']}: {message}"[:4096],
+                               location=_location(operation, field))
+    error.binding_path = path
+    raise error
+
+
+def get_implementation_id(package, slot, provider):
+    """The full implementation ID: the engine's, or the owning package, slot and provider of project LUSL."""
+    return provider.get('implementation') or f"{package}.{slot['id']}.{provider['id']}"
 
 
 def _describe(chain, slot_id):
@@ -157,7 +222,7 @@ def _select(slot, chosen, chain, operation, build):
         if provider is None:
             _fail(build, 'QuerySlot', operation, field,
                   f"query slot path {path}: no provider '{chosen}'. Choose one of {names or 'no declared provider'}, "
-                  f"or declare '{chosen}' in {FIELD}.{slot['id']}.providers")
+                  f"or declare '{chosen}' in {FIELD}.{slot['id']}.providers", path=path)
         return provider
     if 'default' in slot:
         return next(item for item in slot['providers'] if item['id'] == slot['default'])
@@ -165,11 +230,11 @@ def _select(slot, chosen, chain, operation, build):
         return slot['providers'][0]
     if not slot['providers']:
         _fail(build, 'QuerySlot', operation, field,
-              f"query slot path {path}: the slot has no provider. Add one to {FIELD}.{slot['id']}.providers")
+              f"query slot path {path}: the slot has no provider. Add one to {FIELD}.{slot['id']}.providers", path=path)
     _fail(build, 'QuerySlot', operation, field,
           f"query slot path {path}: {len(slot['providers'])} providers ({names}) match and the slot has no default. "
           f"Set {FIELD}.{slot['id']}.default" +
-          (', or choose one with invocation.query_provider' if not chain else ''))
+          (', or choose one with invocation.query_provider' if not chain else ''), path=path)
 
 
 def _bind(slots, slot_id, chosen, operation, build, chain=(), binding=None):
@@ -180,9 +245,10 @@ def _bind(slots, slot_id, chosen, operation, build, chain=(), binding=None):
     binding = [] if binding is None else binding
     active = [slot for slot, _ in chain]
     if slot_id in active:
+        cycle = _describe(chain[active.index(slot_id):], slot_id)
         _fail(build, 'QuerySlot', operation, 'invocation.query_slot',
-              f'query slot dependency cycle {_describe(chain[active.index(slot_id):], slot_id)}. Remove one requires '
-              'entry on this path, or move the shared code into a provider that requires neither slot')
+              f'query slot dependency cycle {cycle}. Remove one requires '
+              'entry on this path, or move the shared code into a provider that requires neither slot', path=cycle)
     if any(slot['id'] == slot_id for slot, _ in binding):
         return binding
     slot = slots[slot_id]
@@ -193,15 +259,48 @@ def _bind(slots, slot_id, chosen, operation, build, chain=(), binding=None):
     return binding
 
 
-def _check_profiles(binding, profiles, operation, build):
+def bind_pass(slots, operation, build):
+    """Bind one Provider pass; returns [(slot, provider)] with the pass's own slot last."""
+    invocation_fields = operation['pipeline']['invocation']
+    slot_id = invocation_fields['query_slot']
+    if slot_id not in slots:
+        declared = ', '.join(sorted(slots)) or 'none'
+        _fail(build, 'QuerySlot', operation, 'invocation.query_slot',
+              f"the build manifest declares no query slot '{slot_id}' (declared: {declared}). Declare it in "
+              f"{FIELD}, or select another Ray traversal", path=slot_id)
+    if slots[slot_id]['role'] != SCENE_TRAVERSAL:
+        _fail(build, 'QuerySlot', operation, 'invocation.query_slot',
+              f"query slot {slot_id} has role {slots[slot_id]['role']}; a pass binds only a {SCENE_TRAVERSAL} slot. "
+              'Select a SceneTraversal slot, or require this slot from a provider', path=slot_id)
+    return _bind(slots, slot_id, invocation_fields.get('query_provider'), operation, build)
+
+
+def describe_profile_failure(slot, provider, profiles):
+    """Why a provider cannot serve every package profile, with the repair; None when it can."""
+    admitted = provider.get('profiles', slot.get('profiles', profiles))
+    missing = [profile for profile in profiles if profile not in admitted]
+    if not missing:
+        return None
+    return (f"query provider {slot['id']}.{provider['id']} admits {', '.join(admitted)}, but the package also "
+            f"builds {', '.join(missing)}. Bind a provider that admits every package profile, or remove "
+            f"{', '.join(missing)} from the manifest profiles")
+
+
+def describe_source_failure(slot, provider, snapshot):
+    """Why a project provider's header cannot be read, with the repair; None when it exists."""
+    if is_reference(provider) or snapshot.path(provider['source']).is_file():
+        return None
+    return (f"query provider {slot['id']}.{provider['id']} names {provider['source']}, which does not exist. "
+            f'Restore the header, or correct the provider source in {FIELD}.{slot["id"]}')
+
+
+def _check_binding(binding, profiles, snapshot, operation, build):
     for slot, provider in binding:
-        admitted = provider.get('profiles', slot.get('profiles', profiles))
-        missing = [profile for profile in profiles if profile not in admitted]
-        if missing:
-            _fail(build, 'QuerySlot', operation, 'invocation.query_provider',
-                  f"query provider {slot['id']}.{provider['id']} admits {', '.join(admitted)}, but the package also "
-                  f"builds {', '.join(missing)}. Bind a provider that admits every package profile, or remove "
-                  f"{', '.join(missing)} from the manifest profiles")
+        failure = describe_profile_failure(slot, provider, profiles) or \
+            describe_source_failure(slot, provider, snapshot)
+        if failure is not None:
+            _fail(build, 'QuerySlot', operation, 'invocation.query_provider', failure,
+                  path=f"{slot['id']}.{provider['id']}")
 
 
 def _type_conformance(name, interface, provider_type, message):
@@ -288,13 +387,45 @@ def _lower(snapshot, helper, build, tool, source, style, budget, binding, operat
                                  location=error.location or _location(operation, 'invocation.query_provider'))
 
 
-def resolve(plans, value, snapshot, helper, build, *, luslc=None, style='strict'):
+def lower_binding(snapshot, helper, build, tool, style, budget, binding, operation):
+    """Generate and lower one binding's entry, checking its interface and declared resources.
+
+    Returns the entry and module paths, the lowered module, its report, and the declared and reflected
+    resources. Only the entry and its sources join the snapshot.
+    """
+    slot, provider = binding[-1]
+    identity = f"{slot['id']}.{provider['id']}"
+    entry = f"{GENERATED_DIRECTORY}/{slot['id']}/{provider['id']}{language.LANGUAGE_SUFFIX}"
+    module = entry + language.GENERATED_SUFFIX
+    build.require(entry not in snapshot.files and module not in snapshot.files, 'Source', entry,
+                  'the generated query entry would replace an authored file; rename the _ludus_query directory')
+    for _, bound_provider in binding:
+        language._load(snapshot, helper, build, bound_provider['source'])
+    snapshot.capture(entry, entry_source(binding).encode('utf-8'), generated=True)
+    lowered, report = _lower(snapshot, helper, build, tool, entry, style, budget, binding, operation)
+    declared = {resource for _, bound_provider in binding for resource in bound_provider['resources']}
+    used = reflected_uses(lowered)
+    undeclared = sorted(used - declared)
+    if undeclared:
+        _fail(build, 'QuerySlot', operation, 'invocation.query_provider',
+              f"query provider {identity} calls engine queries that read {', '.join(undeclared)}, which its "
+              f"declaration omits. Add {', '.join(undeclared)} to the provider's resources (and its slot's), "
+              'or call another engine query', path=identity)
+    return entry, module, lowered, report, declared, used
+
+
+def _describe_implementation(slot, provider, package, revisions):
+    return {'implementation': get_implementation_id(package, slot, provider),
+            'package': provider.get('package', package), 'revision': revisions[provider['source']]}
+
+
+def resolve(plans, value, snapshot, helper, build, *, package, luslc=None, style='strict'):
     """Bind every Provider pass, generate and lower its entry, and select it as a Custom source.
 
-    Returns the binding records for the build report. Failures name the graph node, the slot path
-    and a repair; they occur before compilation, so the published generation is unchanged.
+    `package` is the root graph ID, which owns the package's own implementations. Returns the binding
+    records for the build report. Failures name the graph node, the slot path and a repair; they occur
+    before compilation, so the published generation is unchanged.
     """
-    slots = validate(value, build)
     operations = [operation for plan in plans for operation in plan['passes']
                   if operation['kind'] == 'RayTracing' and 'pipeline' in operation and
                   invocation.resolve_type(operation['pipeline']) == invocation.COMPUTE_PIPELINE and
@@ -303,28 +434,12 @@ def resolve(plans, value, snapshot, helper, build, *, luslc=None, style='strict'
     snapshot.query_reports = {}
     if not operations:
         return []
+    slots = validate(value, build, catalog.load(helper, build) if references_engine(value) else {})
     # Bind every pass first, so a binding, profile or source error is reported before luslc is needed.
     bound = []
     for operation in operations:
-        node = operation['pipeline']
-        slot_id = node['invocation']['query_slot']
-        if slot_id not in slots:
-            declared = ', '.join(sorted(slots)) or 'none'
-            _fail(build, 'QuerySlot', operation, 'invocation.query_slot',
-                  f"the build manifest declares no query slot '{slot_id}' (declared: {declared}). Declare it in "
-                  f"{FIELD}, or select another Ray traversal")
-        if slots[slot_id]['role'] != SCENE_TRAVERSAL:
-            _fail(build, 'QuerySlot', operation, 'invocation.query_slot',
-                  f"query slot {slot_id} has role {slots[slot_id]['role']}; a pass binds only a {SCENE_TRAVERSAL} slot. "
-                  'Select a SceneTraversal slot, or require this slot from a provider')
-        binding = _bind(slots, slot_id, node['invocation'].get('query_provider'), operation, build)
-        _check_profiles(binding, value['profiles'], operation, build)
-        for bound_slot, bound_provider in binding:
-            if not snapshot.path(bound_provider['source']).is_file():
-                _fail(build, 'QuerySlot', operation, 'invocation.query_provider',
-                      f"query provider {bound_slot['id']}.{bound_provider['id']} names {bound_provider['source']}, "
-                      'which does not exist. Restore the header, or correct the provider source in '
-                      f'{FIELD}.{bound_slot["id"]}')
+        binding = bind_pass(slots, operation, build)
+        _check_binding(binding, value['profiles'], snapshot, operation, build)
         bound.append((operation, binding))
     build.require(style in language.STYLES, 'Configuration', 'lusl_style',
                   f"LUSL style '{style}' is not one of {', '.join(language.STYLES)}")
@@ -339,31 +454,21 @@ def resolve(plans, value, snapshot, helper, build, *, luslc=None, style='strict'
             build.require(tool is not None and tool.is_file(), 'Tools', identity,
                           'query providers are LUSL sources and need luslc: build with an SDK that installs bin/luslc, '
                           'or set LUDUS_LUSLC to its path')
-            entry = f"{GENERATED_DIRECTORY}/{slot['id']}/{provider['id']}{language.LANGUAGE_SUFFIX}"
-            module = entry + language.GENERATED_SUFFIX
-            build.require(entry not in snapshot.files and module not in snapshot.files, 'Source', entry,
-                          'the generated query entry would replace an authored file; rename the _ludus_query directory')
-            for _, bound_provider in binding:
-                snapshot.load(bound_provider['source'])
-            snapshot.capture(entry, entry_source(binding).encode('utf-8'), generated=True)
-            lowered, report = _lower(snapshot, helper, build, tool, entry, style,
-                                     value['budgets'].get('specializations'), binding, operation)
-            declared = {resource for _, bound_provider in binding for resource in bound_provider['resources']}
-            used = reflected_uses(lowered)
-            undeclared = sorted(used - declared)
-            if undeclared:
-                _fail(build, 'QuerySlot', operation, 'invocation.query_provider',
-                      f"query provider {identity} calls engine queries that read {', '.join(undeclared)}, which its "
-                      f"declaration omits. Add {', '.join(undeclared)} to the provider's resources (and its slot's), "
-                      'or call another engine query')
+            entry, module, lowered, report, declared, used = lower_binding(
+                snapshot, helper, build, tool, style, value['budgets'].get('specializations'), binding, operation)
             snapshot.capture(module, lowered, generated=True)
             snapshot.query_resources[module] = tuple(sorted(declared))
             snapshot.query_reports[entry] = report
+            revisions = {bound_provider['source']: catalog.compute_revision(snapshot, helper, build,
+                                                                            bound_provider['source'])
+                         for _, bound_provider in binding}
             record = records[identity] = {
                 'id': identity, 'slot': slot['id'], 'provider': provider['id'], 'type': provider['type'],
                 'role': slot['role'], 'stage': slot['stage'], 'entry': entry, 'module': module,
+                **_describe_implementation(slot, provider, package, revisions), 'profiles': list(value['profiles']),
                 'bindings': [{'slot': bound_slot['id'], 'provider': bound_provider['id'],
-                              'type': bound_provider['type'], 'source': bound_provider['source']}
+                              'type': bound_provider['type'], 'source': bound_provider['source'],
+                              **_describe_implementation(bound_slot, bound_provider, package, revisions)}
                              for bound_slot, bound_provider in binding],
                 'resources': sorted(declared), 'uses': sorted(used),
                 'specializations': len(report['specializations']), 'passes': []}

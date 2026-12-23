@@ -1,9 +1,13 @@
-// A query provider over the engine triangle loop. Its control is the TriangleLoop traversal of the
-// same callbacks, so the two packages must report identical query outcomes.
+// Ludus.TriangleLoop, an engine query provider of the Algorithm Library (query_providers.json): the
+// closest and opaque triangle queries of scene_triangle_queries.luslh answered by a scan of every packed
+// World triangle. It reads the Triangles resource. Use it as the reference for another provider, or for
+// small scenes. A package binds it by implementation ID; copy it into a project to change it.
+// See docs/development/render-graph-authoring.md#use-the-algorithm-library.
 #pragma once
 #include "scene_triangle_queries.luslh"
 
-struct LoopTriangleQueries : TriangleQueries
+/// Closest and opaque queries by exhaustive scan; cost grows with the World triangle count.
+struct TriangleLoopQueries : TriangleQueries
 {
     Hit Closest(in float32x3 originWorld,
                 in float32x3 directionWorld,

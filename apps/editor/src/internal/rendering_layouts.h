@@ -60,6 +60,7 @@ inline constexpr QLatin1StringView PROJECT_EXPLORER_TOOL{"projectExplorerDock"};
 inline constexpr QLatin1StringView CONTENT_TOOL{"contentDock"};
 inline constexpr QLatin1StringView RENDER_PREVIEW_TOOL{"renderPreviewDock"};
 inline constexpr QLatin1StringView SHADER_EXPLORER_TOOL{"shaderExplorerDock"};
+inline constexpr QLatin1StringView ALGORITHM_LIBRARY_TOOL{"algorithmLibraryDock"};
 inline constexpr QLatin1StringView SHADER_USAGES_TOOL{"shaderUsagesDock"};
 inline constexpr QLatin1StringView TIMING_TOOL{"timingDock"};
 inline constexpr QLatin1StringView PROFILING_TOOL{"profilingDock"};

@@ -147,7 +147,7 @@ execute_process(COMMAND "${Python3_EXECUTABLE}" -c
 if(NOT shader_context_status EQUAL 0)
     message(FATAL_ERROR "Cannot read shader context wire limit: ${shader_context_error}")
 endif()
-set_source_files_properties(src/render_graph_shader_assistance.cpp PROPERTIES
+set_source_files_properties(src/render_graph_shader_assistance.cpp src/renderer_workspace_provider_library.cpp PROPERTIES
     COMPILE_DEFINITIONS "LUDUS_EDITOR_SHADER_CONTEXT_INPUT_BYTES=${shader_context_input_limit}")
 
 # Finite option admission has one owner shared with installed host tooling.
@@ -165,7 +165,8 @@ foreach(limit MAX_OPTIONS MAX_VALUES MAX_COMBINATIONS MAX_LABEL_LENGTH MAX_ENUM_
     string(JSON graph_options_limit GET "${graph_options_limits}" "${limit}")
     list(APPEND graph_options_definitions "LUDUS_EDITOR_OPTIONS_${limit}=${graph_options_limit}")
 endforeach()
-set_source_files_properties(src/render_graph_options.cpp PROPERTIES COMPILE_DEFINITIONS "${graph_options_definitions}")
+set_source_files_properties(src/render_graph_options.cpp src/render_graph_provider_binding.cpp PROPERTIES
+    COMPILE_DEFINITIONS "${graph_options_definitions}")
 
 # The offline layout schema owns admission limits used by the Qt editor as well.
 set(graph_layout_policy "${PROJECT_SOURCE_DIR}/scripts/python/ludus_tools/render_graph_layout.py")
@@ -416,6 +417,8 @@ function(ludus_editor_add_shader_api target)
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/wave_polarization.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_payload.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_triangle_queries.luslh"
+              "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/triangle_loop_queries.luslh"
+              "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/compute_bvh_queries.luslh"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/spatial_antialiasing.luslh"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/visibility_buffer.slang")
     qt_add_resources(${target} ludus_resampling_shader_api
@@ -763,6 +766,8 @@ ludus_editor_add_objects(ludus_editor_render_graph_model
     src/internal/render_graph_wire_routes.h src/render_graph_wire_routes.cpp
     src/internal/render_graph_live_build.h src/render_graph_live_build.cpp
     src/internal/render_graph_options.h src/render_graph_options.cpp
+    src/internal/render_graph_provider_binding.h src/render_graph_provider_binding.cpp
+    src/internal/render_graph_provider_inventory.h src/render_graph_provider_inventory.cpp
     src/internal/render_graph_shader_interface.h src/render_graph_shader_interface.cpp
     src/internal/render_graph_shader_edits.h src/render_graph_shader_edits.cpp)
 target_link_libraries(ludus_editor_render_graph_model PUBLIC Qt6::Core Qt6::Widgets
@@ -831,6 +836,7 @@ ludus_editor_add_objects(ludus_editor_render_graph_authoring
     src/renderer_workspace_buffer_sizing.cpp
     src/renderer_workspace_shader_tabs.cpp
     src/renderer_workspace_shader_move.cpp
+    src/renderer_workspace_provider_library.cpp
     src/renderer_workspace_shader_navigation.cpp
     src/internal/render_graph_json_references.h src/render_graph_json_references.cpp
     src/renderer_workspace_availability.cpp
@@ -856,6 +862,7 @@ ludus_editor_add_objects(ludus_editor_render_graph_authoring
     src/internal/render_graph_shader_assistance.h src/render_graph_shader_assistance.cpp
     src/internal/render_graph_shader_usages_window.h src/render_graph_shader_usages_window.cpp
     src/internal/render_graph_shader_explorer_window.h src/render_graph_shader_explorer_window.cpp
+    src/internal/render_graph_provider_library_window.h src/render_graph_provider_library_window.cpp
     src/internal/render_graph_preview_sources.h src/render_graph_preview_sources.cpp
     src/internal/render_graph_shader_target_window.h src/render_graph_shader_target_window.cpp
     src/internal/render_graph_target_code.h src/render_graph_target_code.cpp
@@ -2539,12 +2546,14 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/render_graph_shader_assistance_tests.cpp tests/render_graph_shader_target_tests.cpp
         tests/render_graph_source_view_tests.cpp tests/render_graph_preview_sources_tests.cpp
         tests/render_graph_json_references_tests.cpp
+        tests/render_graph_provider_library_tests.cpp
         tests/render_graph_shader_navigation_tests.cpp)
     set_target_properties(ludus_render_graph_configuration_tests PROPERTIES AUTOMOC ON)
     target_include_directories(ludus_render_graph_configuration_tests PRIVATE src)
     target_compile_definitions(ludus_render_graph_configuration_tests PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII
         LUDUS_EDITOR_PROJECT_ROOT="${PROJECT_SOURCE_DIR}"
-        "LUDUS_TEST_PYTHON=\"${Python3_EXECUTABLE}\"")
+        "LUDUS_TEST_PYTHON=\"${Python3_EXECUTABLE}\""
+        "LUDUS_EDITOR_TEST_RENDER_GRAPH_HELPER=\"${editor_test_render_graph_helper}\"")
     # The workspace borrows viewport types, but this test never creates a device or
     # calls their compiled implementations. Keep those dependencies at the header boundary.
     # Thanks to Kitware, "cmake-generator-expressions(7)", COMPILE_ONLY, for the

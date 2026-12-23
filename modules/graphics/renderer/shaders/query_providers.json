@@ -1,0 +1,33 @@
+{
+  "schema": "ludus.query_providers",
+  "version": 1,
+  "package": "Ludus",
+  "implementations": [
+    {
+      "id": "TriangleLoop",
+      "summary": "Tests every packed World triangle. Use it as a reference for another provider, or for small scenes.",
+      "interface": "TriangleQueries",
+      "role": "SceneTraversal",
+      "stage": "compute",
+      "type": "TriangleLoopQueries",
+      "source": "triangle_loop_queries.luslh",
+      "resources": ["Triangles"],
+      "result": "Hit: triangle index, world distance in meters and barycentrics. It carries no probability measure.",
+      "fixture": "tests/sdk_consumer/rg2/query_providers",
+      "evidence": []
+    },
+    {
+      "id": "ComputeBvh",
+      "summary": "Walks the renderer's packed BVH in ordinary compute. Use it for scenes too large to scan.",
+      "interface": "TriangleQueries",
+      "role": "SceneTraversal",
+      "stage": "compute",
+      "type": "ComputeBvhQueries",
+      "source": "compute_bvh_queries.luslh",
+      "resources": ["Triangles", "BvhNodes"],
+      "result": "Hit: triangle index, world distance in meters and barycentrics. It carries no probability measure.",
+      "fixture": "tests/sdk_consumer/rg2/query_providers",
+      "evidence": []
+    }
+  ]
+}

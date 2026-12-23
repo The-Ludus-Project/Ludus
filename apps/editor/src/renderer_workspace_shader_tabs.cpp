@@ -483,6 +483,21 @@ CodeDocumentTab* RendererWorkspace::openShaderCodeTab(const QString& file, bool 
         exploreButton->setToolTip(explore->toolTip());
         row->addWidget(exploreButton);
         connect(exploreButton, &QPushButton::clicked, explore, &QAction::trigger);
+        // Algorithm Library (#3695): the query providers this source declares and the passes that bind them.
+        QAction* library = new QAction(QStringLiteral("Show in Algorithm Library"), &editor);
+        library->setObjectName(QStringLiteral("codeEditor.showInAlgorithmLibrary"));
+        library->setToolTip(QStringLiteral("List the query providers this source declares and the passes that use "
+                                           "them."));
+        library->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+        editor.addAction(library);
+        connect(library, &QAction::triggered, &tab, [this, file, &tab]() {
+            if (ShowInProviderLibrary(file) == false)
+            {
+                tab.GetBanner().ShowExplanation(QStringLiteral(
+                    "Show in Algorithm Library needs the Algorithm Library tool window and a file of the open render "
+                    "graph."));
+            }
+        });
         // Target Code (code editor M7): the Metal this source's selected context compiles to.
         QAction* targetCode = new QAction(QStringLiteral("Target Code"), &editor);
         targetCode->setObjectName(QStringLiteral("codeEditor.shaderTargetCode"));

@@ -1295,7 +1295,7 @@ def capture_graph_shader_inputs(manifest, *, helper, root=None, compiler=None, c
              for c in library.assets[graph_path]['configurations']]
     # Provider passes become Custom traversals of generated, lowered entries before any variant is formed.
     snapshot.query_bindings = query_slots.resolve(plans, value, snapshot, Path(helper).resolve(), sys.modules[__name__],
-                                                  luslc=luslc, style=lusl_style)
+                                                  package=library.assets[graph_path]['id'], luslc=luslc, style=lusl_style)
     # Lowering checks every LUSL program, including one whose pass no selected route schedules.
     language_programs = {identity for identity, program in programs.items()
                          if language.is_language_source(program['source'])}

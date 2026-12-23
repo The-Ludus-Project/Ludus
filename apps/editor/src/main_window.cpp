@@ -428,6 +428,7 @@ MainWindow::~MainWindow()
     Renderer_->SetShaderUsagesWindow(nullptr);
     Renderer_->SetShaderTargetWindow(nullptr);
     Renderer_->SetShaderExplorerWindow(nullptr);
+    Renderer_->SetProviderLibraryWindow(nullptr);
     // The Search tool window borrows the scope provider by reference, so destroy
     // the dock (and with it the tool window) before the non-QObject scope it used.
     delete mSearchDockOrNull;
@@ -1003,6 +1004,13 @@ void MainWindow::BuildMenus()
         explorerAction->setObjectName(QStringLiteral("viewShaderExplorerToolWindow"));
         connect(explorerAction, &QAction::triggered, this, [this]() { showToolWindow(mShaderExplorerDockOrNull); });
         viewMenu->addAction(explorerAction);
+    }
+    if (mProviderLibraryDockOrNull != nullptr)
+    {
+        QAction* libraryAction = new QAction(QStringLiteral("Al&gorithm Library"), this);
+        libraryAction->setObjectName(QStringLiteral("viewAlgorithmLibraryToolWindow"));
+        connect(libraryAction, &QAction::triggered, this, [this]() { showToolWindow(mProviderLibraryDockOrNull); });
+        viewMenu->addAction(libraryAction);
     }
     if (mShaderTargetDockOrNull != nullptr)
     {

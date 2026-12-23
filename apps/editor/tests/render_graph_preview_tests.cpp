@@ -32,6 +32,8 @@
 #include "internal/render_graph_library_capture.h"
 #include "internal/render_graph_navigation.h"
 #include "internal/render_graph_preview.h"
+#include "internal/render_graph_provider_binding.h"
+#include "internal/render_graph_provider_library_window.h"
 #include "internal/render_graph_resource_inspection.h"
 #include "internal/render_graph_targets.h"
 #include "internal/render_preview.h"
@@ -3983,6 +3985,146 @@ TEST_CASE("ReSTIR DI reports a rejected provider at the project binding and keep
     CHECK(workspace.GetLastResult().Diagnostics.isEmpty() == true);
     CHECK(workspace.GetLastResult().GetDiagnostic(0).isEmpty() == true);
     CHECK(TickUntil(*previewOrNull, [&]() { return previewOrNull->GetPresentedGeneration() > generation; }) == true);
+}
+
+TEST_CASE("A provider that fails to build keeps the drawing generation and reports its candidate apart",
+          "[editor][render-graph][world-graph][provider-library-preview]")
+{
+    DeviceFixture device({}, true);
+    rhi::RayCapabilities capabilities;
+    if (device.IsAvailable == false ||
+        rhi::GetRayCapabilities(device.Device, capabilities) == rhi::RasterStatus::Unsupported)
+    {
+        SKIP("[capability-unavailable:compute-storage] Compute ray providers require compute storage");
+    }
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    RendererWorkspace workspace({QString::fromUtf8(LUDUS_TEST_PYTHON), {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)});
+    workspace.SetProject(project.path(), 1);
+    workspace.SetLivePreview(false);
+    QSignalSpy finished(&workspace, &RendererWorkspace::JobFinished);
+    constexpr int32 BUILD_TIMEOUT_MILLISECONDS = 120000;
+    REQUIRE(workspace.CreateGraph(QStringLiteral("Provider"), QStringLiteral("compute-ray-tracing")) == true);
+    REQUIRE((finished.isEmpty() == false || finished.wait(BUILD_TIMEOUT_MILLISECONDS) == true));
+    INFO(workspace.GetStatusText().toStdString());
+    RenderGraphBuildSettings settings = workspace.GetBuildSettings();
+    settings.ShouldOverrideTools = true;
+    settings.WorkerSocket.clear();
+    settings.Tools.Helper = CopyShaderHelperFixture(project);
+    settings.Tools.Compiler = QStringLiteral(LUDUS_EDITOR_TEST_SLANG);
+#    if defined(Q_OS_MACOS)
+    settings.Tools.SpirvCross = QStringLiteral(LUDUS_EDITOR_TEST_SPIRV_CROSS);
+#    else
+    settings.Tools.Validator = QStringLiteral(LUDUS_EDITOR_TEST_SPIRV_VALIDATOR);
+#    endif
+    workspace.SetBuildSettings(settings);
+    RenderGraphPreview* previewOrNull = workspace.GetPreviewOrNull();
+    REQUIRE(previewOrNull != nullptr);
+    REQUIRE(previewOrNull->Attach(device.Device, device.Surface) == true);
+    previewOrNull->SetReferenceSize({WIDTH, HEIGHT});
+    RenderGraphExtraction extraction = MakeExtraction({1, 1, 1, 1}, 1);
+    extraction.View.OrthographicCamera = true;
+    previewOrNull->SetExtraction(extraction);
+    const auto build = [&]() {
+        finished.clear();
+        REQUIRE(workspace.BuildAndPreview() == true);
+        REQUIRE((finished.count() != 0 || finished.wait(BUILD_TIMEOUT_MILLISECONDS) == true));
+    };
+
+    // Both passes use a project copy of the engine's triangle loop, so one broken file breaks the candidate.
+    RenderGraphDocument& document = workspace.GetDocument();
+    QFile example(
+        QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/modules/graphics/renderer/shaders/triangle_loop_queries.luslh"));
+    REQUIRE(example.open(QIODevice::ReadOnly) == true);
+    const QString resource = QStringLiteral("Triangles");
+    QueryProviderDraft draft;
+    draft.SlotId = QStringLiteral("SceneTriangles");
+    draft.Slot = QJsonObject{{QStringLiteral("id"), draft.SlotId},
+                             {QStringLiteral("interface"), QStringLiteral("TriangleQueries")},
+                             {QStringLiteral("role"), QStringLiteral("SceneTraversal")},
+                             {QStringLiteral("stage"), QStringLiteral("compute")},
+                             {QStringLiteral("resources"), QJsonArray{resource}},
+                             {QStringLiteral("providers"), QJsonArray{}}};
+    draft.Provider = QStringLiteral("Mine");
+    draft.Type = QStringLiteral("MineQueries");
+    draft.Source = QStringLiteral("main_shaders/mine_queries.luslh");
+    draft.ExampleText = example.readAll();
+    draft.ExampleType = QStringLiteral("TriangleLoopQueries");
+    draft.ExampleId = QStringLiteral("Ludus.TriangleLoop");
+    draft.ExampleDeclaration = QJsonObject{{QStringLiteral("resources"), QJsonArray{resource}}};
+    draft.ShouldRemoveOptions = true;
+    // The new project names the template's library file, so find its scene ray passes.
+    QList<RenderGraphNodeSelection> passes;
+    for (const QString& file : document.GetFiles())
+    {
+        if (file.endsWith(QStringLiteral(".lurender.json")) == false)
+        {
+            continue;
+        }
+        const QJsonObject graph = QJsonDocument::fromJson(document.GetDraft(file)).object();
+        for (const QJsonValueConstRef configuration : graph.value(QStringLiteral("configurations")).toArray())
+        {
+            for (const QJsonValueConstRef node : configuration.toObject().value(QStringLiteral("nodes")).toArray())
+            {
+                const QString identity = node.toObject().value(QStringLiteral("id")).toString();
+                if (node.toObject().contains(QStringLiteral("invocation")) == true &&
+                    (identity == QStringLiteral("primary") || identity == QStringLiteral("shade")))
+                {
+                    passes.append({file, configuration.toObject().value(QStringLiteral("id")).toString(), identity});
+                }
+            }
+        }
+    }
+    REQUIRE(passes.size() >= 2);
+    QString error;
+    const RenderGraphDocumentStatus created = document.CreateQueryProviderDraft(draft, passes.first(), error);
+    INFO(error.toStdString());
+    REQUIRE(created == RenderGraphDocumentStatus::Ok);
+    QueryProviderChoice shared;
+    shared.SlotId = draft.SlotId;
+    shared.Provider = draft.Provider;
+    shared.ShouldRemoveOptions = true;
+    for (const RenderGraphNodeSelection& pass : passes)
+    {
+        REQUIRE(document.BindQueryProvider(pass, shared, error) == RenderGraphDocumentStatus::Ok);
+    }
+    build();
+    INFO(workspace.GetLastResult().Message.toStdString());
+    REQUIRE(workspace.GetLastResult().IsSuccessful == true);
+    const bool hasPresented = TickUntil(*previewOrNull, [&]() { return previewOrNull->GetPresentedGeneration() != 0; });
+    INFO(previewOrNull->GetStatus().toStdString());
+    REQUIRE(hasPresented == true);
+    const uint64 generation = previewOrNull->GetPresentedGeneration();
+    const QImage image = previewOrNull->GetImage();
+    REQUIRE(image.isNull() == false);
+
+    RenderGraphProviderLibraryWindow window;
+    workspace.SetProviderLibraryWindow(&window);
+    const QLabel* previewLabelOrNull = window.findChild<QLabel*>(QStringLiteral("renderGraphProviderPreview"));
+    REQUIRE(previewLabelOrNull != nullptr);
+    const QByteArray accepted = document.GetDraft(draft.Source);
+    QByteArray broken = accepted;
+    broken.replace("TraceTriangleLoop(", "TraceMissingLoop(");
+    REQUIRE(broken != accepted);
+    REQUIRE(document.SetText(draft.Source, broken) == RenderGraphDocumentStatus::Ok);
+    build();
+    REQUIRE(workspace.GetLastResult().IsSuccessful == false);
+    CHECK(previewOrNull->GetPresentedGeneration() == generation);
+    CHECK(previewOrNull->GetImage() == image);
+    const QString described = previewLabelOrNull->text();
+    INFO(described.toStdString());
+    CHECK(described.startsWith(QStringLiteral("Drawing generation %1").arg(generation)) == true);
+    CHECK(described.contains(QStringLiteral("The latest candidate did not replace it:")) == true);
+
+    // Undo repairs the source, and the replacement then draws with no candidate problem left.
+    REQUIRE(document.Undo() == true);
+    REQUIRE(document.GetDraft(draft.Source) == accepted);
+    build();
+    REQUIRE(workspace.GetLastResult().IsSuccessful == true);
+    CHECK(TickUntil(*previewOrNull, [&]() { return previewOrNull->GetPresentedGeneration() > generation; }) == true);
+    window.RefreshPreviewState();
+    CHECK(previewLabelOrNull->text().contains(QStringLiteral("did not replace")) == false);
+    workspace.SetProviderLibraryWindow(nullptr);
 }
 #endif
 
