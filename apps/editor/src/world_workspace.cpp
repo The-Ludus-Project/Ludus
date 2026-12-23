@@ -1,7 +1,6 @@
 #include "internal/world_workspace.h"
 
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
-#    include "internal/renderer_workspace.h"
 #    include "internal/viewport_graph_binding.h"
 #endif
 
@@ -20,6 +19,7 @@
 #include "internal/item_selection.h"
 #include "internal/preview_viewport.h"
 #include "internal/render_scene.h"
+#include "internal/renderer_workspace.h"
 #include "internal/theme_fonts.h"
 #include "internal/viewport_debug_text.h"
 #include "internal/world_celestial_light.h"

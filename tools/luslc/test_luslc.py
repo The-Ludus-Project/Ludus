@@ -202,6 +202,35 @@ void ComputeMain()
         self.assertEqual(invalid.returncode, 2)
         self.assertIn("takes compatible or directional", invalid.stderr)
 
+    def test_output_initializers_lower_to_entry_assignments(self):
+        signature = "static const uint32 NO_TRIANGLE = 0xffffffff;\n" \
+                    "bool TryFind(in float32 value, out uint32 outTriangle%s, out float32 outDistance%s)\n{\n"
+        body = "    if (value < 0.0)\n    {\n        return false;\n    }\n" \
+               "    outDistance = value;\n    return true;\n}\n" \
+               "bool Caller()\n{\n    uint32 found;\n    float32 distance;\n    return %s;\n}\n"
+        marked = "TryFind(1.0, out found, out distance)"
+        self.write("find.lusl", signature % (" = NO_TRIANGLE", " = 0") + body % marked)
+        lowered = run("lower", "find.lusl", root=self.root)
+        self.assertEqual((lowered.returncode, lowered.stderr), (0, ""))
+        self.assertIn("outTriangle = NO_TRIANGLE;", lowered.stdout)
+        self.assertLess(lowered.stdout.index("outTriangle = NO_TRIANGLE;"), lowered.stdout.index("return false;"))
+        self.assertEqual(run("format", "find.lusl", "--check", root=self.root).returncode, 0)
+        # The same declaration works under the directional rule.
+        self.write("arrows.lusl", (signature % (" = NO_TRIANGLE", " = 0") + body % (
+            "TryFind(outDistance => distance, value = 1.0, outTriangle => found)")))
+        arrows = run("check", "arrows.lusl", "--argument-bindings", "directional", "--style", "off", root=self.root)
+        self.assertEqual((arrows.returncode, arrows.stderr), (0, ""))
+        # An initialized output is still required, and a run-time value names its repair.
+        self.write("missing.lusl", signature % (" = NO_TRIANGLE", " = 0") + body % "TryFind(1.0, out found)")
+        missing = run("check", "missing.lusl", root=self.root)
+        self.assertEqual(missing.returncode, 1)
+        self.assertNotIn("optional", missing.stderr)
+        self.write("runtime.lusl", signature % (" = NO_TRIANGLE", " = value") + body % marked)
+        runtime = run("check", "runtime.lusl", root=self.root)
+        self.assertEqual(runtime.returncode, 1)
+        self.assertIn("runtime.lusl:2:", runtime.stderr)
+        self.assertIn("assign a run-time value at the start of the body", runtime.stderr)
+
     def test_define_selects_configuration(self):
         self.write("mode.lusl", "#if MODE == 2\nstatic const uint32 SELECTED = 2;\n#endif\n")
         report = self.root / "report.txt"
@@ -1571,6 +1600,15 @@ class DirectionalServiceTests(unittest.TestCase):
         self.assertIn("macro", blocked["disabled"]["reason"])
         nested = self.actions("inout total)")[call]["edit"]["documentChanges"][0]["edits"]
         self.assertIn("Inner(value = 1.0, inoutTotal <=> total), TARGETS", self.apply(nested))
+
+    def test_an_output_initializer_leaves_its_binding_an_output(self):
+        self.start()
+        found = self.complete("void Find(in float32 value, out uint32 triangleIndex = 0)\n{\n}\n"
+                              "void Use()\n{\n    uint32 triangleIndex;\n    Find(value = 1.0, tri|);\n}\n")[1]
+        self.assertEqual([item["label"] for item in found], ["triangleIndex => triangleIndex"])
+        self.assertEqual(self.show(self.text.replace("tri);", "triangleIndex => triangleIndex);")), [])
+        self.assertEqual([names for _, name, names in self.tokens() if name == "triangleIndex"],
+                         [{"declaration", "out"}, {"out", "label"}])
 
     def test_completes_a_binding_when_forwarding_to_an_overload(self):
         self.start()

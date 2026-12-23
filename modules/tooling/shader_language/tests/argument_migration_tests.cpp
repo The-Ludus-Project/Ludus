@@ -500,6 +500,22 @@ TEST_CASE("LUSL migration keeps every configuration of a call split by directive
     CHECK(macro.GetText().find("out float32 outArea") != std::string::npos);
 }
 
+TEST_CASE("LUSL migration keeps output initializers", "[shader-language][migration]")
+{
+    RequireMigrated("static const float32 NONE = 1.0;\n"
+                    "void F(in float32 v, out float32 outArea = NONE, out float32 outWeight = 0)\n{\n"
+                    "    outArea = outArea + v;\n}\n"
+                    "void G()\n{\n    float32 s;\n    float32 w;\n    F(1.0, out s, out w);\n}\n",
+                    "static const float32 NONE = 1.0;\n"
+                    "void F(in float32 v, out float32 area = NONE, out float32 weight = 0)\n{\n"
+                    "    area = area + v;\n}\n"
+                    "void G()\n{\n    float32 s;\n    float32 w;\n    F(v = 1.0, area => s, weight => w);\n}\n");
+    // The shorter name would capture the constant the initializer reads.
+    RequireMigrated("static const float32 area = 1.0;\nvoid F(out float32 outArea = area)\n{\n}\n",
+                    "static const float32 area = 1.0;\nvoid F(out float32 outArea = area)\n{\n}\n",
+                    "name-capture 2");
+}
+
 TEST_CASE("LUSL migration drops a repeated prefix at once", "[shader-language][migration]")
 {
     RequireMigrated("void F(out float32 outOutArea)\n{\n    outOutArea = 1.0;\n}\n",
