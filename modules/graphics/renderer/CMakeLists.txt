@@ -62,7 +62,7 @@ target_compile_options(ludus_renderer_probe_volume PRIVATE $<$<CXX_COMPILER_ID:C
 ludus_apply_project_defaults(ludus_renderer_probe_volume)
 
 add_library(ludus_graphics_renderer STATIC src/light_transformer_graph.cpp src/light_transformer_encoded_queries.cpp src/light_transformer_encoder.cpp src/light_transformer_topology.cpp src/light_transformer.cpp src/point_neighbors.cpp src/render_script_work.cpp src/surface_points.cpp src/gpu_denoiser.cpp src/denoising.cpp src/render_graph.cpp src/render_graph_forward.cpp src/render_graph_deferred.cpp src/raster_mesh_lights.cpp src/raster_mesh_light_polygons.cpp src/raster_mesh_light_grid.cpp src/raster_mesh_light_shadows.cpp src/directional_near_cascade.cpp src/render_graph_scene_resources.cpp src/texture_mip_chain.cpp src/visibility_buffer.cpp src/render_graph_ray.cpp src/render_graph_ray_path.cpp src/render_graph_capture.cpp src/result_readback.cpp src/render_graph_failures.cpp src/render_graph_upscale.cpp src/render_graph_ordered.cpp src/render_graph_program_cache.cpp src/render_graph_metalfx.cpp src/render_graph_ray_scene.cpp src/gpu_preview_ray.cpp src/gpu_preview_camera.cpp src/gpu_preview_graph.cpp src/render_graph_storage.cpp src/scene_shader.cpp src/render_graph_activation.cpp src/render_graph_pool.cpp src/renderer.cpp src/world_grid.cpp src/uniform_set_table.cpp src/viewport.cpp src/views.cpp src/overlays.cpp src/selection_outline.cpp src/lighting.cpp src/hair_card.cpp src/skin_diffusion.cpp src/static_lighting.cpp src/static_lighting_corners.cpp "$<TARGET_OBJECTS:ludus_renderer_probe_grid>" "$<TARGET_OBJECTS:ludus_renderer_probe_volume>" src/environment.cpp src/atmosphere_environment.cpp src/sdr_compositor.cpp src/reference_bsdf.cpp src/reference_fiber.cpp src/reference_strand_intersection.cpp src/reference_strand_scene.cpp src/reference_strand_capture.cpp src/reference_coating.cpp src/reference_dielectric.cpp src/reference_medium.cpp src/reference_subsurface.cpp src/ltc_table.cpp "$<TARGET_OBJECTS:ludus_renderer_ltc_table_data>" src/ggx_albedo_table.cpp "${ludus_ggx_albedo_table_source}" src/reference_scene.cpp src/reference_path.cpp src/reference_path_trace.cpp src/reference_light_sampling.cpp src/reference_compute.cpp src/metropolis.cpp)
-target_sources(ludus_graphics_renderer PRIVATE src/render_graph_browser_selection.cpp src/dynamic_diffuse.cpp src/render_graph_screen_space_gi.cpp src/render_graph_atmosphere.cpp src/voxel_cloud.cpp src/render_graph_clear_glass.cpp src/render_graph_world_features.cpp src/world_feature.cpp)
+target_sources(ludus_graphics_renderer PRIVATE src/render_graph_browser_selection.cpp src/dynamic_diffuse.cpp src/render_graph_screen_space_gi.cpp src/render_graph_atmosphere.cpp src/voxel_cloud.cpp src/render_graph_clear_glass.cpp src/render_graph_antialiasing.cpp src/render_graph_world_features.cpp src/world_feature.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/terrain_normals.cpp src/terrain_levels.cpp)
 # The renderer binds the LUSL recipes its callers compile by the recipes' generated slot tables
 # (LUSL L5d wave 2). Lowering needs only luslc, so builds without offline shader tools keep them.
@@ -86,9 +86,11 @@ if(LUDUS_SLANG_COMPILER)
         renderer_atmosphere_display renderer_atmosphere_cloud_shadow renderer_atmosphere_voxel_cloud_copy
         renderer_atmosphere_deferred renderer_atmosphere_sky_directions renderer_atmosphere_sky_visibility
         renderer_atmosphere_environment renderer_atmosphere_environment_probe renderer_skin_deferred renderer_atmosphere_skin_deferred renderer_skin_blur
-        renderer_skin_composite renderer_sdr_composite renderer_clear_glass renderer_clear_glass_background)
+        renderer_skin_composite renderer_sdr_composite renderer_clear_glass renderer_clear_glass_background
+        renderer_antialiasing)
     target_compile_definitions(ludus_graphics_renderer PRIVATE LUDUS_RENDERER_ATMOSPHERE_SHADERS=1
-        LUDUS_RENDERER_SKIN_SHADERS=1 LUDUS_RENDERER_SDR_COMPOSITE=1 LUDUS_RENDERER_CLEAR_GLASS_SHADERS=1)
+        LUDUS_RENDERER_SKIN_SHADERS=1 LUDUS_RENDERER_SDR_COMPOSITE=1 LUDUS_RENDERER_CLEAR_GLASS_SHADERS=1
+        LUDUS_RENDERER_ANTIALIASING_SHADERS=1)
 else()
     # The skin and atmosphere bindings still use the slot tables; the passes report Unsupported without the shaders.
     ludus_generate_renderer_shader_slots(TARGET ludus_graphics_renderer SHADERS
@@ -187,6 +189,8 @@ install(FILES
     shaders/renderer_clear_glass_view.luslh
     shaders/renderer_clear_glass.lusl
     shaders/renderer_clear_glass_background.lusl
+    shaders/spatial_antialiasing.luslh
+    shaders/renderer_antialiasing.lusl
     shaders/renderer_skin_blur.lusl
     shaders/renderer_dynamic_diffuse.slang
     shaders/renderer_screen_space_gi.lusl
@@ -1076,7 +1080,7 @@ function(ludus_add_native_edge_table_fixture target)
     target_compile_definitions(${target} PRIVATE LUDUS_RG3_NATIVE_EDGE_TABLE_DIRECTORY="${directory}")
 endfunction()
 
-# Disable every ToneMap node of a staged root graph, so the graph exports clamped linear colour.
+# Disable every ToneMap and Antialias node of a staged root graph, so the graph exports clamped linear colour.
 include("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/renderer/linear_graph.cmake")
 
 # The default graph ends in a ToneMap that only a clustered deferred resolve can apply. The parity tests compare

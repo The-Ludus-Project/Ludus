@@ -21,7 +21,7 @@ CAPTURE_ROOT_NAME = 'capture'
 ROOT_ID = 'LibraryCapture'
 CAPTURE_OUTPUT = 'output'
 # Library outputs whose producer already accumulates go straight to the Export.
-ACCUMULATED_KINDS = ('Accumulate', 'ToneMap', 'Denoise')
+ACCUMULATED_KINDS = ('Accumulate', 'ToneMap', 'Denoise', 'Antialias')
 # The root nodes that supply each library input type, as in the built-in template roots.
 INPUT_SOURCES = {'Scene': 'scene.scene', 'View': 'camera.view', 'ColorTexture': 'color.texture'}
 REPAIR = ('Choose another output, or capture the viewport output after routing this one to an Export on the '

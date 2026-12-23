@@ -2243,9 +2243,10 @@ class RasterTemplateTests(unittest.TestCase):
                 build.validate_manifest(manifest)
                 plan = graph.compile_graph(root)
                 self.assertEqual(plan['techniques'], ['DefaultStaticOpaque.ColorAndDepth'])
-                # The ToneMap is fused into the raster pass's deferred lighting resolve.
-                self.assertEqual([operation['kind'] for operation in plan['passes']], ['Raster', 'ToneMap', 'Export'])
+                # The ToneMap and Antialias are fused into the raster pass's deferred lighting resolve.
+                self.assertEqual([operation['kind'] for operation in plan['passes']], ['Raster', 'ToneMap', 'Antialias', 'Export'])
                 self.assertEqual(plan['passes'][0]['tone_mapping']['curve'], 'PbrNeutral')
+                self.assertEqual(plan['passes'][0]['antialiasing']['mode'], 'Fast')
                 for identity in ('color', 'depth'):
                     self.assertEqual(plan['resources']['Main/' + identity]['view_scale'], [1, 1])
 

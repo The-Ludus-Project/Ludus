@@ -2334,6 +2334,16 @@ at that write. In-place version ownership rejects readers of an intermediate
 raw version alongside a transformed version. This bounded profile accepts ray
 color only; it does not promise a general HDR raster post-processing pipeline.
 
+An [Antialias node](../development/render-graph-authoring.md#antialias-raster-output)
+follows ToneMap for a clustered deferred pass and is fused into it: the plan keeps the
+node, its order and its resource version, and `Pass::Antialiasing` carries the mode. The
+renderer draws the pass into a private image and filters that into the output, so the
+graph allocates nothing for it and Off is byte-identical to a graph without the node.
+A ray or scene compute image passes through the node with no operation in the plan.
+Runtime package version 55 appends one `SpatialAntialiasing` word per pass and is written
+only when a pass filters. It implies every earlier capability, so repackaging a generation
+that predates version 54's per-face point shadows is rejected with a rebuild request.
+
 A [Switch](../development/render-graph-authoring.md#switch-between-color-inputs)
 selects a one-based color input during graph compilation. Structural validation
 covers all inputs before route selection. Only the selected input creates a

@@ -321,7 +321,7 @@ InspectRenderGraphActivity(const RenderGraphDocument& document, const QString& f
                 annotation.Label = QStringLiteral("Disabled · not exported");
             }
             else if (kind == QStringLiteral("Accumulate") || kind == QStringLiteral("Denoise") ||
-                     kind == QStringLiteral("ToneMap"))
+                     kind == QStringLiteral("ToneMap") || kind == QStringLiteral("Antialias"))
             {
                 annotation.Label = QStringLiteral("Disabled · bypassed");
             }

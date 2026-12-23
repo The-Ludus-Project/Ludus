@@ -8,6 +8,7 @@
 // Port of renderer_output.slang (LUSL L5d wave 2); the forward profile's output wrapper calls VertexMain and
 // FragmentMain with its Input and Varying.
 #include "math.luslh"
+#include "spatial_antialiasing.luslh"
 
 extern slang "display_tone_mapping.slang"
 {
@@ -57,48 +58,7 @@ struct Varying
     float32x2 TexcoordUv;
 };
 
-static const float32x3 LUMA_WEIGHTS = float32x3(0.299, 0.587, 0.114);
-static const int32 ANTIALIASING_FAST = 1;
-static const int32 ANTIALIASING_BALANCED = 2;
 static const float32 FLAG_ROUNDING = 0.5;
-// Edge search distances along the edge, in pixels, nearest first. Fast walks the first FAST_SEARCH_STEPS of them.
-static const int32 SEARCH_STEP_COUNT = 8;
-static const int32 FAST_SEARCH_STEPS = 4;
-
-// The search distance of step `index`: 1, 2, 3, 4, 6, 8, 12 and 16 pixels. LUSL has no constant array initializer,
-// so the table is a switch.
-int32 GetSearchOffset(in int32 index)
-{
-    switch (index)
-    {
-        case 0:
-            return 1;
-        case 1:
-            return 2;
-        case 2:
-            return 3;
-        case 3:
-            return 4;
-        case 4:
-            return 6;
-        case 5:
-            return 8;
-        case 6:
-            return 12;
-        default:
-            return 16;
-    }
-}
-// FXAA 3.11 tuning (Timothy Lottes, NVIDIA): a pixel is an edge when its local contrast exceeds
-// max(MINIMUM, THRESHOLD * brightest neighbour); SUBPIXEL scales how far isolated bright pixels blend away.
-static const float32 FAST_EDGE_THRESHOLD = 1.0 / 6.0;
-static const float32 FAST_EDGE_MINIMUM = 1.0 / 12.0;
-static const float32 FAST_SUBPIXEL = 0.5;
-static const float32 BALANCED_EDGE_THRESHOLD = 1.0 / 8.0;
-static const float32 BALANCED_EDGE_MINIMUM = 1.0 / 32.0;
-static const float32 BALANCED_SUBPIXEL = 0.75;
-static const float32 SUBPIXEL_AVERAGE_WEIGHT = 1.0 / 12.0;
-static const float32 GRADIENT_SCALE = 0.25;
 
 // Exposure and tone curve of a scene colour; saturated when the output encodes to sRGB.
 float32x3 ToneMapColor(in float32x3 sceneColor)
@@ -173,12 +133,7 @@ float32 ApproximateLuma(in float32x4 scene, in float32 uvY, in bool hasBackdrop)
     return luma;
 }
 
-int32x2 ClampPixel(in int32x2 pixel, in int32x2 size)
-{
-    return clamp(pixel, int32x2(0), size - 1);
-}
-
-DISPLAY_HELPER_NOINLINE float32 LoadLuma(in int32x2 pixel, in int32x2 size, in bool hasBackdrop)
+DISPLAY_HELPER_NOINLINE float32 LoadDisplayLuma(in int32x2 pixel, in int32x2 size, in bool hasBackdrop)
 {
     int32x2 clamped = ClampPixel(pixel, size);
     return ApproximateLuma(
@@ -191,107 +146,32 @@ float32x3 LoadColor(in int32x2 pixel, in int32x2 size, in bool hasBackdrop)
     return DisplayColor(image.Load(int32x3(clamped, 0)), (float32(clamped.y) + 0.5) / float32(size.y), hasBackdrop);
 }
 
-// FXAA 3.11 on the display colour: edge detection on the centre and its four neighbours, then the corners for the
-// edge's orientation, a walk along the edge to both ends, and a blend toward the neighbour across the edge. The
-// taps are exact texel loads, so the pair average that FXAA reads with a half-pixel bilinear tap is two loads.
+// The scene image the edge search reads, as display brightness under the output parameters.
+struct OutputPixels : AntialiasingSource
+{
+    int32x2 Size;
+    bool HasBackdrop;
+    float32 LoadLuma(in int32x2 pixel)
+    {
+        return LoadDisplayLuma(pixel, Size, HasBackdrop);
+    }
+};
+
+// spatial_antialiasing.luslh on the display colour: the scene texels are tone mapped as the search reads them, and the
+// blend mixes display colours.
 float32x3 AntialiasedColor(in int32x2 pixel, in int32x2 size, in bool hasBackdrop, in int32 mode)
 {
-    bool isBalanced = mode == ANTIALIASING_BALANCED;
-    float32 edgeThreshold = isBalanced == true ? BALANCED_EDGE_THRESHOLD : FAST_EDGE_THRESHOLD;
-    float32 edgeMinimum = isBalanced == true ? BALANCED_EDGE_MINIMUM : FAST_EDGE_MINIMUM;
-    float32 subpixel = isBalanced == true ? BALANCED_SUBPIXEL : FAST_SUBPIXEL;
-    int32 stepCount = isBalanced == true ? SEARCH_STEP_COUNT : FAST_SEARCH_STEPS;
     float32x4 sceneCentre = image.Load(int32x3(pixel, 0));
     float32 uvCentreY = (float32(pixel.y) + 0.5) / float32(size.y);
-    float32 lumaCentre = ApproximateLuma(sceneCentre, uvCentreY, hasBackdrop);
-    float32 lumaNorth = LoadLuma(pixel + int32x2(0, -1), size, hasBackdrop);
-    float32 lumaSouth = LoadLuma(pixel + int32x2(0, 1), size, hasBackdrop);
-    float32 lumaWest = LoadLuma(pixel + int32x2(-1, 0), size, hasBackdrop);
-    float32 lumaEast = LoadLuma(pixel + int32x2(1, 0), size, hasBackdrop);
-    float32 lumaMinimum = min(lumaCentre, min(min(lumaNorth, lumaSouth), min(lumaWest, lumaEast)));
-    float32 lumaMaximum = max(lumaCentre, max(max(lumaNorth, lumaSouth), max(lumaWest, lumaEast)));
-    float32 lumaRange = lumaMaximum - lumaMinimum;
-    if (lumaRange < max(edgeMinimum, lumaMaximum * edgeThreshold))
+    OutputPixels pixels = { .Size = size, .HasBackdrop = hasBackdrop };
+    AntialiasingBlend blend =
+        FindAntialiasingBlend(pixels, pixel, ApproximateLuma(sceneCentre, uvCentreY, hasBackdrop), mode);
+    float32x3 color = DisplayColor(sceneCentre, uvCentreY, hasBackdrop);
+    if (blend.Weight == 0.0)
     {
-        return DisplayColor(sceneCentre, uvCentreY, hasBackdrop);
+        return color;
     }
-    float32 lumaNorthWest = LoadLuma(pixel + int32x2(-1, -1), size, hasBackdrop);
-    float32 lumaNorthEast = LoadLuma(pixel + int32x2(1, -1), size, hasBackdrop);
-    float32 lumaSouthWest = LoadLuma(pixel + int32x2(-1, 1), size, hasBackdrop);
-    float32 lumaSouthEast = LoadLuma(pixel + int32x2(1, 1), size, hasBackdrop);
-    float32 lumaNorthSouth = lumaNorth + lumaSouth;
-    float32 lumaWestEast = lumaWest + lumaEast;
-    float32 lumaWestCorners = lumaNorthWest + lumaSouthWest;
-    float32 lumaEastCorners = lumaNorthEast + lumaSouthEast;
-    float32 lumaNorthCorners = lumaNorthWest + lumaNorthEast;
-    float32 lumaSouthCorners = lumaSouthWest + lumaSouthEast;
-    float32 edgeHorizontal = abs(lumaWestCorners - 2.0 * lumaWest) + abs(lumaNorthSouth - 2.0 * lumaCentre) * 2.0 +
-        abs(lumaEastCorners - 2.0 * lumaEast);
-    float32 edgeVertical = abs(lumaNorthCorners - 2.0 * lumaNorth) + abs(lumaWestEast - 2.0 * lumaCentre) * 2.0 +
-        abs(lumaSouthCorners - 2.0 * lumaSouth);
-    bool isHorizontal = edgeHorizontal >= edgeVertical;
-    // The two neighbours across the edge, and the direction that walks along it.
-    float32 lumaBefore = isHorizontal == true ? lumaNorth : lumaWest;
-    float32 lumaAfter = isHorizontal == true ? lumaSouth : lumaEast;
-    int32x2 alongEdge = isHorizontal == true ? int32x2(1, 0) : int32x2(0, 1);
-    float32 gradientBefore = lumaBefore - lumaCentre;
-    float32 gradientAfter = lumaAfter - lumaCentre;
-    bool isBeforeSteeper = abs(gradientBefore) >= abs(gradientAfter);
-    float32 gradientScaled = max(abs(gradientBefore), abs(gradientAfter)) * GRADIENT_SCALE;
-    float32 lumaAcross = isBeforeSteeper == true ? lumaBefore : lumaAfter;
-    int32 acrossSign = isBeforeSteeper == true ? -1 : 1;
-    int32x2 acrossEdge = isHorizontal == true ? int32x2(0, acrossSign) : int32x2(acrossSign, 0);
-    float32 lumaPairAverage = 0.5 * (lumaAcross + lumaCentre);
-    bool isCentreBelowAverage = lumaCentre - lumaPairAverage < 0.0;
-    // Walk both ways along the edge until the pair's average departs from the first pair's by a quarter gradient.
-    float32 distanceBefore = float32(GetSearchOffset(stepCount - 1));
-    float32 distanceAfter = distanceBefore;
-    float32 lumaEndBefore = 0.0;
-    float32 lumaEndAfter = 0.0;
-    bool isBeforeDone = false;
-    bool isAfterDone = false;
-    for (int32 searchIndex = 0; searchIndex < stepCount; ++searchIndex)
-    {
-        int32x2 offset = alongEdge * GetSearchOffset(searchIndex);
-        if (isBeforeDone == false)
-        {
-            int32x2 pixelBefore = pixel - offset;
-            lumaEndBefore = 0.5 * (LoadLuma(pixelBefore, size, hasBackdrop) +
-                                   LoadLuma(pixelBefore + acrossEdge, size, hasBackdrop)) -
-                lumaPairAverage;
-            isBeforeDone = abs(lumaEndBefore) >= gradientScaled;
-            distanceBefore = isBeforeDone == true ? float32(GetSearchOffset(searchIndex)) : distanceBefore;
-        }
-        if (isAfterDone == false)
-        {
-            int32x2 pixelAfter = pixel + offset;
-            lumaEndAfter = 0.5 * (LoadLuma(pixelAfter, size, hasBackdrop) +
-                                  LoadLuma(pixelAfter + acrossEdge, size, hasBackdrop)) -
-                lumaPairAverage;
-            isAfterDone = abs(lumaEndAfter) >= gradientScaled;
-            distanceAfter = isAfterDone == true ? float32(GetSearchOffset(searchIndex)) : distanceAfter;
-        }
-        if (isBeforeDone == true && isAfterDone == true)
-        {
-            break;
-        }
-    }
-    bool isBeforeNearer = distanceBefore < distanceAfter;
-    float32 lumaEnd = isBeforeNearer == true ? lumaEndBefore : lumaEndAfter;
-    float32 nearerDistance = isBeforeNearer == true ? distanceBefore : distanceAfter;
-    float32 spanLength = distanceBefore + distanceAfter;
-    // A span whose nearer end does not step to the other side of the pair average is not a real edge end.
-    bool isEndValid = (isCentreBelowAverage == (lumaEnd < 0.0)) == false;
-    float32 edgeBlend = isEndValid == true ? 0.5 - nearerDistance / spanLength : 0.0;
-    // Isolated bright or dark pixels have no edge to walk and blend by how far they depart from their ring.
-    float32 lumaRing = (lumaNorthSouth + lumaWestEast) * 2.0 + lumaWestCorners + lumaEastCorners;
-    float32 subpixelContrast = saturate(abs(lumaRing * SUBPIXEL_AVERAGE_WEIGHT - lumaCentre) / lumaRange);
-    float32 subpixelBlend = (3.0 - 2.0 * subpixelContrast) * subpixelContrast * subpixelContrast;
-    subpixelBlend = subpixelBlend * subpixelBlend * subpixel;
-    float32 blend = saturate(max(edgeBlend, subpixelBlend));
-    return lerp(DisplayColor(sceneCentre, uvCentreY, hasBackdrop),
-                LoadColor(pixel + acrossEdge, size, hasBackdrop),
-                blend);
+    return lerp(color, LoadColor(pixel + blend.OffsetPixel, size, hasBackdrop), blend.Weight);
 }
 
 [stage(vertex)]

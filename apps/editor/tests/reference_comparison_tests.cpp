@@ -608,7 +608,8 @@ void CaptureSavedWorldExports(const QString& worldName,
                               const QVector<SavedWorldExport>& exports,
                               QSize expected = {SAVED_WORLD_WIDTH, SAVED_WORLD_HEIGHT},
                               rhi::Backend backend = rhi::Backend::Vulkan,
-                              QSize requested = {})
+                              QSize requested = {},
+                              bool shouldKeepAntialiasing = false)
 {
     const QString root = QDir::currentPath();
     const QString package = QDir(root).filePath(packageName);
@@ -633,6 +634,7 @@ void CaptureSavedWorldExports(const QString& worldName,
         INFO(request.Export.toStdString());
         ViewportRasterSource source;
         source.PackagePath = package;
+        source.ShouldKeepAntialiasing = shouldKeepAntialiasing;
         REQUIRE(ViewportGraphCapture::FindExportResource(package,
                                                          request.Export,
                                                          source.OutputResource,
@@ -703,6 +705,20 @@ TEST_CASE("World preview captures the fixed pixel grid on Metal", "[.sdk-pixel-g
                              {320, 240},
                              rhi::Backend::Metal,
                              {854, 602});
+}
+
+TEST_CASE("Saved World antialiased default graph matches the installed SDK on Metal", "[.sdk-antialiasing-baseline]")
+{
+    // Run beside `raster_capture --keep-antialiasing` (tests/sdk_consumer/raster_baseline) with one cooked copy of the
+    // default graph.
+    CaptureSavedWorldExports(QStringLiteral("cube.world.json"),
+                             QStringLiteral("graph.lurgrt"),
+                             1,
+                             {{QStringLiteral("Main/output"), QStringLiteral("capture.png")}},
+                             {SAVED_WORLD_WIDTH, SAVED_WORLD_HEIGHT},
+                             rhi::Backend::Metal,
+                             {},
+                             true);
 }
 
 TEST_CASE("Saved World masked producer and resolve exports from the authored camera", "[.sdk-masked-baseline]")
