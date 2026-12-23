@@ -68,6 +68,115 @@ constexpr usize MAX_CONSTRAINT_ATOMS = 64;
 constexpr usize MAX_CONSTRAINT_CLAUSES = 64;
 /// Specialization index that names none.
 constexpr uint32 NO_INDEX = 0xffffffffU;
+/// Longest parameter name considered for spelling suggestions in overload diagnostics.
+constexpr usize MAX_PARAMETER_SUGGESTION_LENGTH = 64;
+/// Maximum edit distance accepted when suggesting a misspelled parameter name.
+constexpr uint32 MAX_PARAMETER_SPELLING_DISTANCE = 3;
+/// Minimum ratio divisor between parameter length and edit distance for spelling suggestions.
+constexpr usize PARAMETER_SPELLING_RATIO_DIVISOR = 3;
+
+[[nodiscard]] bool IsUpperAscii(char character) noexcept
+{
+    return character >= 'A' && character <= 'Z';
+}
+
+[[nodiscard]] char ToLowerAscii(char character) noexcept
+{
+    return IsUpperAscii(character) == true ? static_cast<char>(character - 'A' + 'a') : character;
+}
+
+/// Strip a leading LUSL parameter direction prefix (`inout`, `out`, `in`) followed by an uppercase letter.
+[[nodiscard]] std::string_view StripDirectionPrefix(std::string_view name) noexcept
+{
+    constexpr std::string_view INOUT_PREFIX = "inout";
+    constexpr std::string_view OUT_PREFIX = "out";
+    constexpr std::string_view IN_PREFIX = "in";
+    if (name.size() > INOUT_PREFIX.size() && name.starts_with(INOUT_PREFIX) == true &&
+        IsUpperAscii(name[INOUT_PREFIX.size()]) == true)
+    {
+        return name.substr(INOUT_PREFIX.size());
+    }
+    if (name.size() > OUT_PREFIX.size() && name.starts_with(OUT_PREFIX) == true &&
+        IsUpperAscii(name[OUT_PREFIX.size()]) == true)
+    {
+        return name.substr(OUT_PREFIX.size());
+    }
+    if (name.size() > IN_PREFIX.size() && name.starts_with(IN_PREFIX) == true &&
+        IsUpperAscii(name[IN_PREFIX.size()]) == true)
+    {
+        return name.substr(IN_PREFIX.size());
+    }
+    return name;
+}
+
+/// Case-insensitive Levenshtein distance between two bounded identifier spellings.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): edit distance is symmetric in its two strings.
+[[nodiscard]] uint32 EditDistanceIgnoreCase(std::string_view left, std::string_view right) noexcept
+{
+    if (left.size() > MAX_PARAMETER_SUGGESTION_LENGTH || right.size() > MAX_PARAMETER_SUGGESTION_LENGTH)
+    {
+        return static_cast<uint32>(MAX_PARAMETER_SUGGESTION_LENGTH + 1);
+    }
+    foundation::StaticArray<uint32, MAX_PARAMETER_SUGGESTION_LENGTH + 1> previous{};
+    foundation::StaticArray<uint32, MAX_PARAMETER_SUGGESTION_LENGTH + 1> current{};
+    for (usize j = 0; j <= right.size(); ++j)
+    {
+        previous[j] = static_cast<uint32>(j);
+    }
+    for (usize i = 1; i <= left.size(); ++i)
+    {
+        current[0] = static_cast<uint32>(i);
+        const char leftChar = ToLowerAscii(left[i - 1]);
+        for (usize j = 1; j <= right.size(); ++j)
+        {
+            const uint32 substitutionCost = leftChar == ToLowerAscii(right[j - 1]) ? 0U : 1U;
+            const uint32 deletion = previous[j] + 1U;
+            const uint32 insertion = current[j - 1] + 1U;
+            const uint32 substitution = previous[j - 1] + substitutionCost;
+            uint32 best = deletion < insertion ? deletion : insertion;
+            if (substitution < best)
+            {
+                best = substitution;
+            }
+            current[j] = best;
+        }
+        previous = current;
+    }
+    return previous[right.size()];
+}
+
+/// True when `argumentName` is a plausible misspelling (or direction-prefix omission) of `parameterName`.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): argument name and parameter name are both string views.
+[[nodiscard]] bool
+IsCloseParameterSpelling(std::string_view argumentName, std::string_view parameterName, uint32& outDistance) noexcept
+{
+    if (argumentName.empty() == true || parameterName.empty() == true)
+    {
+        return false;
+    }
+    const uint32 fullDistance = EditDistanceIgnoreCase(argumentName, parameterName);
+    const uint32 strippedDistance =
+        EditDistanceIgnoreCase(StripDirectionPrefix(argumentName), StripDirectionPrefix(parameterName));
+    const uint32 distance = fullDistance < strippedDistance ? fullDistance : strippedDistance;
+    const usize maxLength = argumentName.size() > parameterName.size() ? argumentName.size() : parameterName.size();
+    const usize scaledLimit = maxLength / PARAMETER_SPELLING_RATIO_DIVISOR;
+    const uint32 maxAllowed = maxLength <= 2
+                                  ? 0U
+                                  : (scaledLimit < MAX_PARAMETER_SPELLING_DISTANCE ? static_cast<uint32>(scaledLimit)
+                                                                                   : MAX_PARAMETER_SPELLING_DISTANCE);
+    if (distance > maxAllowed)
+    {
+        return false;
+    }
+    outDistance = distance;
+    return true;
+}
+
+[[nodiscard]] uint32 ComputeCandidatePenalty(const internal::CandidateFailureSummary& summary) noexcept
+{
+    return summary.UnknownNameCount + summary.DuplicateCount + summary.TooManyCount + summary.TypeMismatchCount +
+           summary.MissingRequiredCount;
+}
 
 /// Inclusive range of an integer scalar kind; false for kinds whose range exceeds int64.
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a minimum and maximum pair, in that order.
@@ -6823,17 +6932,7 @@ private:
         {
             ++candidateCount;
             const Symbol& function = mModel.Symbols[candidate];
-            for (uint32 p = 0; p < function.MemberCount && p < MAX_FUNCTION_PARAMETERS; ++p)
-            {
-                const uint32 parameter = mModel.Members[function.FirstMember + p];
-                const Symbol& declared = mModel.Symbols[parameter];
-                parameters[p].Name = getSymbolName(parameter);
-                parameters[p].Type = declared.Type;
-                parameters[p].HasDefault = declared.HasDefault;
-                parameters[p].CanTakeInitializer =
-                    getType(declared.Type).Kind == TypeKind::Struct && isOpaque(declared.Type) == false;
-                parameters[p].TypeParameter = findTypeParameterPosition(candidate, declared.Type);
-            }
+            fillParameterFacts(candidate, parameters);
             internal::BindingResult binding;
             const bool isViable = internal::BindArguments(
                 argumentView,
@@ -6892,13 +6991,7 @@ private:
             }
             else
             {
-                report(DiagnosticCode::NoMatchingOverload,
-                       node,
-                       ComposeMessage("none of the ",
-                                      uint64{candidateCount},
-                                      " overloads of '",
-                                      name,
-                                      "' accept these arguments"));
+                reportOverloadFailure(node, head, candidateCount, arguments, facts);
             }
             return TypeTable::ERROR_TYPE;
         }
@@ -7028,6 +7121,438 @@ private:
             }
         }
         return declared.TypeParameterCount == 0 || satisfiesConcepts(function, binding.TypeArguments) == true;
+    }
+
+    void fillParameterFacts(
+        uint32 candidate,
+        foundation::StaticArray<internal::ParameterFacts, MAX_FUNCTION_PARAMETERS>& outParameters) const noexcept
+    {
+        const Symbol& function = mModel.Symbols[candidate];
+        for (uint32 p = 0; p < function.MemberCount && p < MAX_FUNCTION_PARAMETERS; ++p)
+        {
+            const uint32 parameter = mModel.Members[function.FirstMember + p];
+            const Symbol& declared = mModel.Symbols[parameter];
+            outParameters[p].Name = getSymbolName(parameter);
+            outParameters[p].Type = declared.Type;
+            outParameters[p].HasDefault = declared.HasDefault;
+            outParameters[p].CanTakeInitializer =
+                getType(declared.Type).Kind == TypeKind::Struct && isOpaque(declared.Type) == false;
+            outParameters[p].TypeParameter = findTypeParameterPosition(candidate, declared.Type);
+        }
+    }
+
+    [[nodiscard]] bool isArgumentCompatibleWithParameter(const internal::ArgumentFacts& argument,
+                                                         const internal::ParameterFacts& parameter) const noexcept
+    {
+        if (argument.Type == NO_TYPE)
+        {
+            return parameter.CanTakeInitializer == true;
+        }
+        if (parameter.TypeParameter != internal::NO_TYPE_PARAMETER && parameter.TypeParameter < MAX_TEMPLATE_PARAMETERS)
+        {
+            const TypeKind kind = mTypes.Get(argument.Type).Kind;
+            return kind != TypeKind::UntypedInteger && kind != TypeKind::UntypedFloat;
+        }
+        return internal::IsImplicitlyConvertible(mModel.Types.AsView(), argument.Type, parameter.Type) == true;
+    }
+
+    [[nodiscard]] std::string_view
+    findClosestParameterSuggestion(std::string_view argumentName,
+                                   const internal::ArgumentFacts& argument,
+                                   uint32 head,
+                                   uint32 closestCandidate,
+                                   uint32 closestTieCount,
+                                   const internal::CandidateFailureSummary& closestSummary) const noexcept
+    {
+        foundation::StaticArray<internal::ParameterFacts, MAX_FUNCTION_PARAMETERS> parameters{};
+        if (closestTieCount == 1 && closestCandidate != NO_SYMBOL && closestSummary.UnknownNameCount == 1 &&
+            closestSummary.MissingRequiredCount == 1)
+        {
+            const Symbol& declared = mModel.Symbols[closestCandidate];
+            if (closestSummary.FirstMissingParameter < declared.MemberCount &&
+                closestSummary.FirstMissingParameter < MAX_FUNCTION_PARAMETERS)
+            {
+                fillParameterFacts(closestCandidate, parameters);
+                const internal::ParameterFacts& missingParameter = parameters[closestSummary.FirstMissingParameter];
+                uint32 spellingDistance = 0;
+                if (isArgumentCompatibleWithParameter(argument, missingParameter) == true ||
+                    IsCloseParameterSpelling(argumentName, missingParameter.Name, spellingDistance) == true)
+                {
+                    return missingParameter.Name;
+                }
+            }
+        }
+        std::string_view bestName;
+        uint32 bestDistance = static_cast<uint32>(MAX_PARAMETER_SUGGESTION_LENGTH + 1);
+        bool isBestTypeMatch = false;
+        bool isAmbiguous = false;
+        const auto considerParameter =
+            [&](const internal::ParameterFacts& parameter) noexcept { // ludus-style: inferred-type: lambda closure
+                uint32 distance = 0;
+                if (IsCloseParameterSpelling(argumentName, parameter.Name, distance) == false)
+                {
+                    return;
+                }
+                const bool isTypeMatch = isArgumentCompatibleWithParameter(argument, parameter);
+                if (bestName.empty() == true || distance < bestDistance ||
+                    (distance == bestDistance && isTypeMatch == true && isBestTypeMatch == false))
+                {
+                    bestName = parameter.Name;
+                    bestDistance = distance;
+                    isBestTypeMatch = isTypeMatch;
+                    isAmbiguous = false;
+                }
+                else if (distance == bestDistance && isTypeMatch == isBestTypeMatch && parameter.Name != bestName)
+                {
+                    isAmbiguous = true;
+                }
+            };
+        if (closestTieCount == 1 && closestCandidate != NO_SYMBOL)
+        {
+            const Symbol& declared = mModel.Symbols[closestCandidate];
+            fillParameterFacts(closestCandidate, parameters);
+            for (uint32 p = 0; p < declared.MemberCount && p < MAX_FUNCTION_PARAMETERS; ++p)
+            {
+                if (closestSummary.IsParameterBound[p] == false)
+                {
+                    considerParameter(parameters[p]);
+                }
+            }
+        }
+        else
+        {
+            for (uint32 candidate = head; candidate != NO_SYMBOL; candidate = mNextOverloads[candidate])
+            {
+                const Symbol& declared = mModel.Symbols[candidate];
+                fillParameterFacts(candidate, parameters);
+                for (uint32 p = 0; p < declared.MemberCount && p < MAX_FUNCTION_PARAMETERS; ++p)
+                {
+                    considerParameter(parameters[p]);
+                }
+            }
+        }
+        return isAmbiguous == false ? bestName : std::string_view{};
+    }
+
+    void reportOverloadFailure(uint32 node,
+                               uint32 head,
+                               uint32 candidateCount,
+                               const Array<uint32>& arguments,
+                               const Array<internal::ArgumentFacts>& facts) noexcept
+    {
+        const std::string_view name = getSymbolName(head);
+        const foundation::BorrowedView<const internal::ArgumentFacts> argumentView(facts.GetData(), facts.GetSize());
+        foundation::StaticArray<internal::ParameterFacts, MAX_FUNCTION_PARAMETERS> parameters{};
+        uint32 closestCandidate = NO_SYMBOL;
+        internal::CandidateFailureSummary closestSummary{};
+        uint32 closestPenalty = UINT32_MAXIMUM;
+        uint32 closestMatched = 0;
+        uint32 closestTieCount = 0;
+        uint32 maxParameterCount = 0;
+        uint32 minRequiredCount = UINT32_MAXIMUM;
+        for (uint32 candidate = head; candidate != NO_SYMBOL; candidate = mNextOverloads[candidate])
+        {
+            const Symbol& declared = mModel.Symbols[candidate];
+            const uint32 parameterCount =
+                declared.MemberCount < MAX_FUNCTION_PARAMETERS ? declared.MemberCount : MAX_FUNCTION_PARAMETERS;
+            fillParameterFacts(candidate, parameters);
+            if (parameterCount > maxParameterCount)
+            {
+                maxParameterCount = parameterCount;
+            }
+            uint32 requiredCount = 0;
+            for (uint32 p = 0; p < parameterCount; ++p)
+            {
+                if (parameters[p].HasDefault == false)
+                {
+                    ++requiredCount;
+                }
+            }
+            if (requiredCount < minRequiredCount)
+            {
+                minRequiredCount = requiredCount;
+            }
+            internal::CandidateFailureSummary summary{};
+            internal::EvaluateCandidateFailure(
+                argumentView,
+                foundation::BorrowedView<const internal::ParameterFacts>(parameters.GetData(), parameterCount),
+                mModel.Types.AsView(),
+                summary);
+            const uint32 penalty = ComputeCandidatePenalty(summary);
+            if (closestCandidate == NO_SYMBOL || penalty < closestPenalty ||
+                (penalty == closestPenalty && summary.MatchedArguments > closestMatched))
+            {
+                closestCandidate = candidate;
+                closestSummary = summary;
+                closestPenalty = penalty;
+                closestMatched = summary.MatchedArguments;
+                closestTieCount = 1;
+            }
+            else if (penalty == closestPenalty && summary.MatchedArguments == closestMatched)
+            {
+                ++closestTieCount;
+            }
+        }
+
+        // First check if any named argument does not exist on any overload at all.
+        for (usize i = 0; i < facts.GetSize(); ++i)
+        {
+            if (facts[i].Name.empty() == true)
+            {
+                continue;
+            }
+            bool isKnownInAnyOverload = false;
+            for (uint32 candidate = head; candidate != NO_SYMBOL; candidate = mNextOverloads[candidate])
+            {
+                const Symbol& declared = mModel.Symbols[candidate];
+                for (uint32 p = 0; p < declared.MemberCount && p < MAX_FUNCTION_PARAMETERS; ++p)
+                {
+                    if (getSymbolName(mModel.Members[declared.FirstMember + p]) == facts[i].Name)
+                    {
+                        isKnownInAnyOverload = true;
+                        break;
+                    }
+                }
+                if (isKnownInAnyOverload == true)
+                {
+                    break;
+                }
+            }
+            if (isKnownInAnyOverload == false)
+            {
+                const uint32 argumentNode = i < arguments.GetSize() ? arguments[i] : node;
+                const std::string_view suggestion = findClosestParameterSuggestion(facts[i].Name,
+                                                                                   facts[i],
+                                                                                   head,
+                                                                                   closestCandidate,
+                                                                                   closestTieCount,
+                                                                                   closestSummary);
+                if (suggestion.empty() == false)
+                {
+                    report(DiagnosticCode::NoMatchingOverload,
+                           argumentNode,
+                           ComposeMessage("none of the ",
+                                          uint64{candidateCount},
+                                          " overloads of '",
+                                          name,
+                                          "' have a parameter '",
+                                          facts[i].Name,
+                                          "'; did you mean '",
+                                          suggestion,
+                                          "'?"));
+                }
+                else
+                {
+                    report(DiagnosticCode::NoMatchingOverload,
+                           argumentNode,
+                           ComposeMessage("none of the ",
+                                          uint64{candidateCount},
+                                          " overloads of '",
+                                          name,
+                                          "' have a parameter '",
+                                          facts[i].Name,
+                                          "'"));
+                }
+                return;
+            }
+        }
+
+        // When one overload is uniquely closest, surface its specific binding failure.
+        if (closestTieCount == 1 && closestCandidate != NO_SYMBOL)
+        {
+            const Symbol& declared = mModel.Symbols[closestCandidate];
+            if (closestSummary.UnknownNameCount > 0 && closestSummary.DuplicateCount == 0 &&
+                closestSummary.TooManyCount == 0 && closestSummary.TypeMismatchCount == 0 &&
+                closestSummary.FirstUnknownArgument < facts.GetSize())
+            {
+                const uint32 argumentIndex = closestSummary.FirstUnknownArgument;
+                const uint32 argumentNode = argumentIndex < arguments.GetSize() ? arguments[argumentIndex] : node;
+                const std::string_view suggestion = findClosestParameterSuggestion(facts[argumentIndex].Name,
+                                                                                   facts[argumentIndex],
+                                                                                   head,
+                                                                                   closestCandidate,
+                                                                                   closestTieCount,
+                                                                                   closestSummary);
+                if (suggestion.empty() == false)
+                {
+                    report(DiagnosticCode::NoMatchingOverload,
+                           argumentNode,
+                           ComposeMessage("none of the ",
+                                          uint64{candidateCount},
+                                          " overloads of '",
+                                          name,
+                                          "' accept these arguments; closest overload has no parameter '",
+                                          facts[argumentIndex].Name,
+                                          "' (did you mean '",
+                                          suggestion,
+                                          "'?)"));
+                }
+                else
+                {
+                    report(DiagnosticCode::NoMatchingOverload,
+                           argumentNode,
+                           ComposeMessage("none of the ",
+                                          uint64{candidateCount},
+                                          " overloads of '",
+                                          name,
+                                          "' accept these arguments; closest overload has no parameter '",
+                                          facts[argumentIndex].Name,
+                                          "'"));
+                }
+                return;
+            }
+            if (closestSummary.DuplicateCount > 0 && closestSummary.UnknownNameCount == 0 &&
+                closestSummary.TooManyCount == 0 && closestSummary.FirstDuplicateParameter < declared.MemberCount)
+            {
+                const uint32 argumentIndex = closestSummary.FirstDuplicateArgument;
+                const uint32 argumentNode = argumentIndex < arguments.GetSize() ? arguments[argumentIndex] : node;
+                const std::string_view parameterName =
+                    getSymbolName(mModel.Members[declared.FirstMember + closestSummary.FirstDuplicateParameter]);
+                report(DiagnosticCode::NoMatchingOverload,
+                       argumentNode,
+                       ComposeMessage("none of the ",
+                                      uint64{candidateCount},
+                                      " overloads of '",
+                                      name,
+                                      "' accept these arguments; parameter '",
+                                      parameterName,
+                                      "' is bound more than once"));
+                return;
+            }
+            if (closestSummary.TypeMismatchCount > 0 && closestSummary.UnknownNameCount == 0 &&
+                closestSummary.DuplicateCount == 0 && closestSummary.TooManyCount == 0 &&
+                closestSummary.MissingRequiredCount == 0 &&
+                closestSummary.FirstTypeMismatchArgument < facts.GetSize() &&
+                closestSummary.FirstTypeMismatchParameter < declared.MemberCount)
+            {
+                const uint32 argumentIndex = closestSummary.FirstTypeMismatchArgument;
+                const uint32 argumentNode = argumentIndex < arguments.GetSize() ? arguments[argumentIndex] : node;
+                const uint32 parameterSymbol =
+                    mModel.Members[declared.FirstMember + closestSummary.FirstTypeMismatchParameter];
+                const std::string_view parameterName = getSymbolName(parameterSymbol);
+                const uint32 argumentType = facts[argumentIndex].Type;
+                if (argumentType == NO_TYPE)
+                {
+                    report(DiagnosticCode::NoMatchingOverload,
+                           argumentNode,
+                           ComposeMessage("none of the ",
+                                          uint64{candidateCount},
+                                          " overloads of '",
+                                          name,
+                                          "' accept these arguments; closest overload parameter '",
+                                          parameterName,
+                                          "' cannot take a designated initializer"));
+                }
+                else
+                {
+                    const TypeNameText expectedName = nameOf(mModel.Symbols[parameterSymbol].Type);
+                    const TypeNameText foundName = nameOf(argumentType);
+                    report(DiagnosticCode::NoMatchingOverload,
+                           argumentNode,
+                           ComposeMessage("none of the ",
+                                          uint64{candidateCount},
+                                          " overloads of '",
+                                          name,
+                                          "' accept these arguments; closest overload expects ",
+                                          expectedName.GetView(),
+                                          " for parameter '",
+                                          parameterName,
+                                          "', found ",
+                                          foundName.GetView()));
+                }
+                return;
+            }
+            if (closestSummary.MissingRequiredCount > 0 && closestSummary.UnknownNameCount == 0 &&
+                closestSummary.DuplicateCount == 0 && closestSummary.TooManyCount == 0 &&
+                closestSummary.TypeMismatchCount == 0 && closestSummary.FirstMissingParameter < declared.MemberCount)
+            {
+                const std::string_view parameterName =
+                    getSymbolName(mModel.Members[declared.FirstMember + closestSummary.FirstMissingParameter]);
+                if (closestSummary.MissingRequiredCount == 1)
+                {
+                    report(DiagnosticCode::NoMatchingOverload,
+                           node,
+                           ComposeMessage("none of the ",
+                                          uint64{candidateCount},
+                                          " overloads of '",
+                                          name,
+                                          "' accept these arguments; closest overload is missing required parameter '",
+                                          parameterName,
+                                          "'"));
+                }
+                else
+                {
+                    report(DiagnosticCode::NoMatchingOverload,
+                           node,
+                           ComposeMessage("none of the ",
+                                          uint64{candidateCount},
+                                          " overloads of '",
+                                          name,
+                                          "' accept these arguments; closest overload is missing ",
+                                          uint64{closestSummary.MissingRequiredCount},
+                                          " required parameters (including '",
+                                          parameterName,
+                                          "')"));
+                }
+                return;
+            }
+            if (closestSummary.TooManyCount > 0 && closestSummary.UnknownNameCount == 0 &&
+                closestSummary.DuplicateCount == 0 && closestSummary.TypeMismatchCount == 0 &&
+                closestSummary.MissingRequiredCount == 0)
+            {
+                const uint32 argumentIndex = closestSummary.FirstTooManyArgument;
+                const uint32 argumentNode = argumentIndex < arguments.GetSize() ? arguments[argumentIndex] : node;
+                report(DiagnosticCode::NoMatchingOverload,
+                       argumentNode,
+                       ComposeMessage("none of the ",
+                                      uint64{candidateCount},
+                                      " overloads of '",
+                                      name,
+                                      "' accept these arguments; closest overload takes ",
+                                      uint64{declared.MemberCount},
+                                      " arguments, got ",
+                                      uint64{arguments.GetSize()}));
+                return;
+            }
+        }
+
+        if (arguments.GetSize() > maxParameterCount)
+        {
+            report(DiagnosticCode::NoMatchingOverload,
+                   node,
+                   ComposeMessage("none of the ",
+                                  uint64{candidateCount},
+                                  " overloads of '",
+                                  name,
+                                  "' accept ",
+                                  uint64{arguments.GetSize()},
+                                  " arguments (at most ",
+                                  uint64{maxParameterCount},
+                                  " expected)"));
+            return;
+        }
+        if (arguments.GetSize() < minRequiredCount)
+        {
+            report(DiagnosticCode::NoMatchingOverload,
+                   node,
+                   ComposeMessage("none of the ",
+                                  uint64{candidateCount},
+                                  " overloads of '",
+                                  name,
+                                  "' accept ",
+                                  uint64{arguments.GetSize()},
+                                  " arguments (at least ",
+                                  uint64{minRequiredCount},
+                                  " required)"));
+            return;
+        }
+        report(DiagnosticCode::NoMatchingOverload,
+               node,
+               ComposeMessage("none of the ",
+                              uint64{candidateCount},
+                              " overloads of '",
+                              name,
+                              "' accept these arguments"));
     }
 
     void reportBindingFailure(uint32 node,
