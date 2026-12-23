@@ -1830,6 +1830,37 @@ no Windows job builds them. The [GPU coverage ledger](../development/gpu-coverag
 tracked by [#3292](https://github.com/The-Ludus-Project/Ludus/issues/3292) and
 [#3293](https://github.com/The-Ludus-Project/Ludus/issues/3293).
 
+**Wave 4 status.** Sample's own programs are LUSL: the ray callbacks, G-buffer and edge-construction programs of
+`graphs/Main`, its UTD tracer, its `slice_sampling`, `slice_sampling_coupled` and `slice_sampling_gi` techniques, the
+visibility-buffer ray generators, the `graphs/IdealUtd` sensor and the `tests/ideal_utd` field test. Sample has no
+Slang sources left. Two build limits appeared with this port and are fixed in `ludus_tools`:
+
+- A program whose pass the selected route skips had no Buffer record or named texture type, so one such LUSL program
+  failed the whole cook. The build now reads both from the graph document.
+- Each LUSL source and its lowered Slang module both counted against the 4 MiB snapshot limit. Lowered modules now have
+  [their own limit](../development/render-graph-authoring.md#source-ownership-and-finite-choices).
+
+`graphs/Main` cooks for Metal and WGSL and repeats with 19/19 warm cache hits and an identical runtime package. The
+Slang and LUSL packages of each route were rendered twice on one physical Metal device (Apple M5, 128 × 128):
+
+| Route | Worlds | Result |
+| --- | --- | --- |
+| Default ray pipeline (`raytracing`) | 15 | Bit-exact; five of the Worlds render black on this route |
+| `vbufferRt`, `defaultVbuffer` and `SliceSamplingCoupled` | 2 | Bit-exact |
+| `SliceSampling`, `sliceSampling`, `SliceSamplingGi` | 1 | Bit-exact |
+| `IdealUtd` sensor | 1 | Bit-exact |
+| `UTD` (the shipped configurations) | 15 | Bit-exact on six Worlds. On the rest 1–109 pixels differ, by at most 2.3 × 10⁻⁵ of their value; two runs of the Slang package differ on 1–125 pixels, by up to 2.3 × 10⁻³ |
+
+No route reported a failed pixel. Four Worlds were not compared: `skin` and `test` name assets that the Sample
+repository does not contain, `terrainworld.json` has no authored camera, and the comparison program could not submit
+`hair` to either package. Vulkan, D3D12 and WebGPU pixels were not compared.
+
+The dependency trace used `IdealUtd` with SDK revision `068116653`, copied to a new location, in a process that could
+not read the Ludus checkout. All 82 captured sources had an owner: 7 from Sample, 70 byte-identical to the SDK copy and
+5 lowered from those. The rendered World matched the Slang baseline bit for bit. Removing `scene_shader.luslh` from the
+SDK copy stopped a clean cook in Ninja (`missing and no known rule to make it`) and in the graph builder
+(`LUSL0203 include-not-found`), both naming the file. Restoring it reproduced the same runtime package and pixels.
+
 ### Acceptance
 
 For every migrated program:
