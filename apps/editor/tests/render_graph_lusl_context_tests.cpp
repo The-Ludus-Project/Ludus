@@ -28,6 +28,12 @@
 #include <QTextCursor>
 #include <QUrl>
 
+#include <csignal>
+
+#if defined(Q_OS_LINUX)
+#    include <sys/resource.h>
+#endif
+
 // LUSL assistance without project tooling, as the browser Editor runs it: contexts built from the draft by
 // MakeRenderGraphLuslContext and served in process.
 using namespace ludus::editor;
@@ -400,3 +406,68 @@ TEST_CASE("The browser's assistance completes, colors and follows program contex
     CHECK(graph.GetDraft(SOURCE) == original);
     CHECK(editor.GetShaderContextState().Contexts.size() == 2);
 }
+
+#if defined(Q_OS_LINUX)
+TEST_CASE("A shader context whose staging was cut short is staged whole on retry",
+          "[editor][render-graph][assistance][lusl-context]")
+{
+    QTemporaryDir temporary;
+    REQUIRE(temporary.isValid() == true);
+    const QString package = StagePackage(temporary);
+    RenderGraphDocument graph;
+    REQUIRE(graph.Load(package, QStringLiteral("main.lurender.json")) == RenderGraphDocumentStatus::Ok);
+    RenderGraphCodeDocument host(graph);
+    host.Bind(SOURCE, 1);
+    CodeEditor editor;
+    CodeDocumentController controller(editor);
+    controller.Bind(&host);
+    editor.SetLanguage(CodeLanguage::Lusl);
+    // The assistance stages below the temporary directory of the moment it is made.
+    const QString staging = temporary.filePath(QStringLiteral("staging"));
+    REQUIRE(QDir().mkpath(staging) == true);
+    const QByteArray previous = qgetenv("TMPDIR");
+    REQUIRE(qputenv("TMPDIR", staging.toLocal8Bit()) == true);
+    RenderGraphShaderAssistance assistance(graph, editor, controller, {});
+    static_cast<void>(previous.isNull() == true ? qunsetenv("TMPDIR") : qputenv("TMPDIR", previous));
+    const auto readStaged = [&staging]() {
+        QMap<QString, QByteArray> staged;
+        QDirIterator entries(staging, QDir::Files, QDirIterator::Subdirectories);
+        while (entries.hasNext() == true)
+        {
+            const QString path = entries.next();
+            staged.insert(QFileInfo(path).fileName(), ReadFile(path));
+        }
+        return staged;
+    };
+    assistance.SetInProcess(true);
+    assistance.Update(package, 1, MANIFEST, SOURCE, {});
+
+    // Writes past the limit fail as they do on a full disk, which cuts the larger SDK headers short.
+    constexpr rlim_t STAGED_BYTES = 4096;
+    rlimit original{};
+    REQUIRE(getrlimit(RLIMIT_FSIZE, &original) == 0);
+    rlimit limited = original;
+    limited.rlim_cur = STAGED_BYTES;
+    const sighandler_t handler = std::signal(SIGXFSZ, SIG_IGN);
+    const bool isLimited = setrlimit(RLIMIT_FSIZE, &limited) == 0;
+    assistance.SelectContext(QStringLiteral("Reads"));
+    const bool isRestored = setrlimit(RLIMIT_FSIZE, &original) == 0;
+    static_cast<void>(std::signal(SIGXFSZ, handler));
+    REQUIRE(isLimited == true);
+    REQUIRE(isRestored == true);
+    INFO(assistance.GetStatusLabel()->text().toStdString());
+    CHECK(assistance.GetStatusLabel()->text().contains(QStringLiteral("Free temporary storage")) == true);
+    CHECK(editor.GetShaderContextState().Contexts.size() == 2);
+    CHECK(readStaged().isEmpty() == true);
+
+    // The same inputs name the same directory, so a truncated header left there would be read.
+    assistance.SelectContext(QStringLiteral("Reads"));
+    CHECK(assistance.GetStatusLabel()->text().isEmpty() == true);
+    // The service answers again: the fixture's call still lacks its argument.
+    const auto isAnalyzed = [&editor]() { return editor.GetAnalysisDiagnosticCount() == 1; };
+    REQUIRE(QTest::qWaitFor(isAnalyzed, REPLY_WAIT_MILLISECONDS) == true);
+    const QByteArray header = ReadFile(QStringLiteral(":/lusl-sdk/scene_shader.luslh"));
+    CHECK(static_cast<rlim_t>(header.size()) > STAGED_BYTES);
+    CHECK(readStaged().value(QStringLiteral("scene_shader.luslh")) == header);
+}
+#endif
