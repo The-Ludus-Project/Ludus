@@ -6745,7 +6745,10 @@ void Renderer::discardGpuPreviewCamera(GpuPreview handle) noexcept
     }
     job.CameraUpdate.Reset();
 }
-Status Renderer::prepareGpuPreviewTiles(GpuPreview handle, uint32 count, uint32 tile) noexcept
+Status Renderer::prepareGpuPreviewTiles(GpuPreview handle,
+                                        uint32 count,
+                                        uint32 tile,
+                                        const VisibilityRasterPass* visibilityOrNull) noexcept
 {
     internal::GpuPreviewRecord* jobOrNull =
         Resolve(mState->GpuPreview->Jobs, internal::GPU_PREVIEW_JOB_COUNT, mState->Owner, handle);
@@ -6764,7 +6767,23 @@ Status Renderer::prepareGpuPreviewTiles(GpuPreview handle, uint32 count, uint32 
     {
         return Status::Ready;
     }
-    if (job.Setup != Status::Ready || job.HasPendingCamera == true || job.ComputeBindingsCreated == false)
+    if (state.HasVisibilityBuffer != (visibilityOrNull != nullptr))
+    {
+        return Status::InvalidDescription;
+    }
+    // A band copies the job's bindings. Those of a job that reads a visibility buffer exist only once the producer's
+    // views are attached, which the sequence does after every band is ready: attach them here for the first band.
+    // Polling advances pending bindings and reports a failed setup.
+    Status attached = PollGpuJob(mState->Device, state, job);
+    if (attached == Status::Ready && visibilityOrNull != nullptr)
+    {
+        attached = PrepareVisibilityInput(mState->Device, state, job, *visibilityOrNull);
+    }
+    if (attached != Status::Ready)
+    {
+        return attached;
+    }
+    if (job.HasPendingCamera == true || job.ComputeBindingsCreated == false)
     {
         return Status::NotReady;
     }

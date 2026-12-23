@@ -5286,8 +5286,9 @@ Status RenderGraph::PrepareEncoding() noexcept
             visibilityOrNull = &visibility;
         }
         // Every pass dispatches the same band in each frame, from a uniform copy prepared for that band.
-        const Status tiles =
-            state.Current->RayPasses[pass].PrepareTiles(state.RayTileCount, state.Current->NextRayTile);
+        const Status tiles = state.Current->RayPasses[pass].PrepareTiles(state.RayTileCount,
+                                                                         state.Current->NextRayTile,
+                                                                         visibilityOrNull);
         if (tiles != Status::Ready)
         {
             return tiles == Status::Pending ? Status::NotReady : tiles;
