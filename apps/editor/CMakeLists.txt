@@ -1564,7 +1564,9 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             "LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tests/lsan_suppressions.txt")
     endif()
     set(content_editor_timeout 60)
+    set(editor_shard_count 4)
     set(editor_shard_timeout 600)
+    set(graph_configuration_shard_count 2)
     set(graph_configuration_timeout 180)
     if(LUDUS_ENABLE_ASAN OR LUDUS_ENABLE_UBSAN)
         # Hosted macOS ASan/UBSan took 158.2 s for render graph configuration shard 0
@@ -1575,17 +1577,12 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         # The instrumented content scan took 57 seconds on the hosted runner;
         # keep the process deadlines distinct from the tests' own assertions.
         set(content_editor_timeout 120)
-        # Hosted Windows MSVC ASan ran render graph configuration shard 0 for 278.6 s
-        # (batch 45442382423), then exceeded 300 s (batch 45488434151); shard 1 took
-        # 198.6 s and 223.5 s. A third shard needs main's Windows workflow to stop
-        # listing shard names, so allow 600 s until then.
+        # With four name-ordered Editor shards and two configuration shards, the slowest took
+        # 601 s (run 51343761091) and 421 s (run 51368260109), respectively. Halve the cases per
+        # shard to leave headroom under 600 s. The Windows lanes discover all indices from CTest.
+        set(editor_shard_count 8)
+        set(graph_configuration_shard_count 4)
         set(graph_configuration_timeout 600)
-        # Hosted Windows MSVC ASan ran editor shard 2 for 511.9 s and 584.3 s (batches 47590499428 and 47478164690),
-        # then exceeded 600 s while its last cases passed (the #3000 evidence, run 47725952394). It grew to 844-882 s
-        # and exceeded 900 s in batch 51280036333, also while its cases passed. Batches run main's Windows workflow,
-        # which selects only four shard names, so more shards would go unrun until a promotion carries the workflow
-        # that reads them from CTest (windows_qualification.run_editor_tests). Until then allow 1200 s.
-        set(editor_shard_timeout 1200)
     endif()
     add_executable(ludus_editor_texture_benchmark EXCLUDE_FROM_ALL
         tests/texture_display_benchmark.cpp src/texture_inspection.cpp)
@@ -2377,12 +2374,11 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     set(editor_shard_order --order decl)
     if(WIN32 AND LUDUS_ENABLE_ASAN)
         # Declaration order put most cases that build several editor windows in shard 2, which exceeded 900 s while
-        # the others took 373 to 651 s (batch 51280036333). Catch2's name-hash order spreads them, and later cases,
-        # over the four shards. Seed 3 splits that batch's measured case times into 632, 626, 603 and 472 s.
-        # Reproduce a shard's order by passing the same options.
+        # the others took 373 to 651 s (batch 51280036333). Keep the same name-hash order in every shard
+        # so the slow cases stay distributed and the partitions cover the suite exactly once.
         set(editor_shard_order --order rand --rng-seed 3)
     endif()
-    ludus_add_editor_test_shards(ludus_editor_tests 4 "${editor_shard_timeout}" "unit;editor"
+    ludus_add_editor_test_shards(ludus_editor_tests "${editor_shard_count}" "${editor_shard_timeout}" "unit;editor"
         ${editor_shard_order} "${editor_shard_filter}")
     if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT WIN32)
         # Give each cold GPU capture its own deadline, independent of the editor shard's other tests.
@@ -2565,8 +2561,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     endif()
     # The combined canvas suite exceeds 180 s on macOS, including ASan; keep every case
     # under its existing hang deadline without accumulating all cases into that deadline.
-    ludus_add_editor_test_shards(ludus_render_graph_configuration_tests 2 "${graph_configuration_timeout}" "editor;render-graph"
-        --order decl)
+    ludus_add_editor_test_shards(ludus_render_graph_configuration_tests "${graph_configuration_shard_count}"
+        "${graph_configuration_timeout}" "editor;render-graph" --order decl)
     if(LUDUS_SLANG_COMPILER AND LUDUS_SPIRV_CROSS AND (APPLE OR LUDUS_SPIRV_VALIDATOR))
         set(opaque_resolve_validator_arguments)
         if(LUDUS_SPIRV_VALIDATOR)
