@@ -6683,8 +6683,7 @@ void RunGpuPreviewScenePreparation(internal::GpuPreviewScenePreparation& inoutPr
 Status Renderer::prepareGpuPreviewCamera(GpuPreview handle,
                                          const ViewDescription& camera,
                                          uint64 revision,
-                                         float32 toneMappingExposure,
-                                         uint32 accumulationSamples) noexcept
+                                         const GpuPreviewCameraInputs& inputs) noexcept
 {
     internal::GpuPreviewRecord* jobOrNull =
         Resolve(mState->GpuPreview->Jobs, internal::GPU_PREVIEW_JOB_COUNT, mState->Owner, handle);
@@ -6702,8 +6701,8 @@ Status Renderer::prepareGpuPreviewCamera(GpuPreview handle,
         return Status::CapacityExceeded;
     }
     internal::GpuPreviewUniform uniform = job.Uniform;
-    uniform.Options.Y = toneMappingExposure;
-    uniform.Sampling[internal::GPU_PREVIEW_SAMPLE_LIMIT_COMPONENT] = accumulationSamples;
+    uniform.Options.Y = inputs.ToneMappingExposure;
+    uniform.Sampling[internal::GPU_PREVIEW_SAMPLE_LIMIT_COMPONENT] = inputs.AccumulationSamples;
     const Status status = job.CameraUpdate.Prepare(mState->Device,
                                                    uniform,
                                                    camera,

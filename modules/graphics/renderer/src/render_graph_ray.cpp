@@ -227,7 +227,11 @@ rhi::RasterStatus RenderGraphRayPass::PrepareCamera(const ViewDescription& camer
                                                     foundation::float32 toneMappingExposure,
                                                     foundation::uint32 accumulationSamples) noexcept
 {
-    return mContextOrNull->prepareGpuPreviewCamera(mJob, camera, revision, toneMappingExposure, accumulationSamples);
+    return mContextOrNull->prepareGpuPreviewCamera(
+        mJob,
+        camera,
+        revision,
+        { .ToneMappingExposure = toneMappingExposure, .AccumulationSamples = accumulationSamples });
 }
 rhi::RasterStatus RenderGraphRayPass::PollCamera() noexcept
 {
