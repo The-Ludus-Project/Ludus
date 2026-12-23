@@ -13,11 +13,21 @@ from ludus_tools import render_graph_settings as settings
 from ludus_tools import render_graph_ray as ray
 from ludus_tools.errors import ToolingError
 
-# scene_shader.slang's SCENE_SPECULAR_CHAIN_EVENTS: templates that follow smooth glass budget one surface query each.
+# scene_shader.lusl's SCENE_SPECULAR_CHAIN_EVENTS: templates that follow smooth glass budget one surface query each.
 SPECULAR_CHAIN_EVENTS = 8
 # Engine-owned primary hit records that the compute ray-tracing templates share (scene interface).
 PRIMARY_HIT_RECORD = (Path(__file__).resolve().parents[2] /
-                      'modules/graphics/renderer/shaders/primary_hit_record.slang')
+                      'modules/graphics/renderer/shaders/primary_hit_record.lusl')
+
+
+def staged_helper_names(root):
+    """Collect shipped helper names, excluding generator-only implementation inputs."""
+    import re
+    cmake = (root / 'cmake/LudusRenderGraph.cmake').read_text(encoding='utf-8')
+    staged = set(re.search(r'set\(helper_files (.*?)\)', cmake, re.S).group(1).split())
+    recipes = json.loads((root / 'modules/graphics/renderer/shaders/recipes.json').read_text(encoding='utf-8'))
+    staged |= {recipe['source'] for recipe in recipes.values() if isinstance(recipe, dict) and 'source' in recipe}
+    return staged
 
 
 def read_dimension_definitions(header):
@@ -54,10 +64,11 @@ class RestirTemplateTests(unittest.TestCase):
         self.assertLessEqual(programs * len(build.TARGETS), build.LIMITS['artifacts'])
         # Capture every shipped helper too, rather than keeping a guessed helper allowance.
         from test_render_graph_ray import HELPER_ROOTS, ROOT
+        staged = staged_helper_names(ROOT)
         helpers = {}
         for owner in HELPER_ROOTS:
             for path in (ROOT / owner).iterdir():
-                if path.is_file() and path.suffix in ('.h', '.slang', '.json'):
+                if path.is_file() and path.name in staged:
                     helpers.setdefault(path.name, path.read_bytes())
         files.extend(helpers.values())
         self.assertLessEqual(len(files), build.MAX_FILES)
@@ -77,10 +88,7 @@ class RestirTemplateTests(unittest.TestCase):
                 with self.subTest(template=identity, file=name):
                     self.assertLessEqual(len(text.encode()), build.MAX_FILE,
                                          f'{identity}/{name} exceeds the authored source limit')
-        cmake = (ROOT / 'cmake/LudusRenderGraph.cmake').read_text(encoding='utf-8')
-        staged = set(re.search(r'set\(helper_files (.*?)\)', cmake, re.S).group(1).split())
-        recipes = json.loads((ROOT / 'modules/graphics/renderer/shaders/recipes.json').read_text(encoding='utf-8'))
-        staged |= {recipe['source'] for recipe in recipes.values() if isinstance(recipe, dict) and 'source' in recipe}
+        staged = staged_helper_names(ROOT)
         measured = set()
         for owner in HELPER_ROOTS:
             for path in sorted((ROOT / owner).iterdir()):
@@ -834,7 +842,7 @@ class ComputeRayTracingTemplateTests(unittest.TestCase):
         root = self.create()
         header = root.with_name('main_shaders').joinpath('hit_record.luslh').read_text()
         repository = Path(__file__).resolve().parents[2]
-        scene_shader = (repository / 'modules/graphics/renderer/shaders/scene_shader.slang').read_text()
+        scene_shader = (repository / 'modules/graphics/renderer/shaders/scene_shader.lusl').read_text()
 
         def constant(name, shader_source):
             match = re.search(rf'static const uint(?:32)? {name} = (\d+);', shader_source)

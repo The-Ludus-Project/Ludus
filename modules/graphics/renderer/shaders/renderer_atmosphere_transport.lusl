@@ -1,0 +1,334 @@
+#define LUDUS_ATMOSPHERE_SURFACE 0
+#include "foundation_math.luslh"
+
+#pragma once
+
+#include "renderer_atmosphere_layout.luslh"
+extern slang "renderer_atmosphere_layout.h"
+{
+};
+
+#if LUDUS_ATMOSPHERE_SURFACE != 0
+extern slang "atmosphere_sampler.slang"
+{
+    SamplerState colorSampler;
+};
+#endif
+
+// Thanks to Sébastien Hillaire, A Scalable and Production Ready Sky and
+// Atmosphere Rendering Technique, CGF 2020, §§4–5, doi:10.1111/cgf.14050.
+// The Earth inputs follow SetupEarthAtmosphere in the accompanying sample.
+// Rays terminating at the ground and top boundary use separate filter domains.
+static const float32 GROUND_RADIUS = LUDUS_ATMOSPHERE_GROUND_KILOMETRES;
+static const float32 SHELL_HEIGHT = LUDUS_ATMOSPHERE_HEIGHT_KILOMETRES;
+static const float32 TOP_RADIUS = GROUND_RADIUS + SHELL_HEIGHT;
+static const float32 RAYLEIGH_SCALE_HEIGHT = LUDUS_ATMOSPHERE_RAYLEIGH_SCALE_HEIGHT_KILOMETRES;
+static const float32 AEROSOL_SCALE_HEIGHT = LUDUS_ATMOSPHERE_AEROSOL_SCALE_HEIGHT_KILOMETRES;
+static const float32 OZONE_PEAK_HEIGHT = LUDUS_ATMOSPHERE_OZONE_PEAK_HEIGHT_KILOMETRES;
+static const float32 OZONE_HALF_WIDTH = LUDUS_ATMOSPHERE_OZONE_HALF_WIDTH_KILOMETRES;
+static const float32x3 RAYLEIGH_SCATTERING = float32x3(LUDUS_ATMOSPHERE_RAYLEIGH_SCATTERING_RED,
+                                                       LUDUS_ATMOSPHERE_RAYLEIGH_SCATTERING_GREEN,
+                                                       LUDUS_ATMOSPHERE_RAYLEIGH_SCATTERING_BLUE);
+static const float32 AEROSOL_SCATTERING = LUDUS_ATMOSPHERE_AEROSOL_SCATTERING;
+static const float32 AEROSOL_EXTINCTION = LUDUS_ATMOSPHERE_AEROSOL_EXTINCTION;
+static const float32x3 OZONE_ABSORPTION = float32x3(LUDUS_ATMOSPHERE_OZONE_ABSORPTION_RED,
+                                                    LUDUS_ATMOSPHERE_OZONE_ABSORPTION_GREEN,
+                                                    LUDUS_ATMOSPHERE_OZONE_ABSORPTION_BLUE);
+static const float32 AEROSOL_ASYMMETRY = LUDUS_ATMOSPHERE_AEROSOL_ASYMMETRY;
+static const uint32 TRANSMITTANCE_STEPS = LUDUS_ATMOSPHERE_TRANSMITTANCE_STEPS;
+static const uint32 SKY_STEPS = LUDUS_ATMOSPHERE_SKY_STEPS;
+static const uint32 SKY_HALF_HEIGHT = LUDUS_ATMOSPHERE_SKY_HALF_HEIGHT;
+static const float32 OPTICAL_DEPTH_LINEAR_THRESHOLD = LUDUS_ATMOSPHERE_OPTICAL_DEPTH_LINEAR_THRESHOLD;
+static const float32 DIRECTION_EPSILON = 0.000001;
+static const int32x2 TRANSMITTANCE_SIZE =
+    int32x2(LUDUS_ATMOSPHERE_TRANSMITTANCE_WIDTH, LUDUS_ATMOSPHERE_TRANSMITTANCE_HEIGHT);
+static const int32x2 SKY_REGION_SIZE = int32x2(LUDUS_ATMOSPHERE_SKY_WIDTH, int32(SKY_HALF_HEIGHT));
+
+static const float32 ATMOSPHERE_KILOMETRES_PER_METRE = 1.0 / LUDUS_ATMOSPHERE_METRES_PER_KILOMETRE;
+static const int32 ATMOSPHERE_MULTIPLE_SIZE = LUDUS_ATMOSPHERE_MULTIPLE_SIZE;
+
+float32 ComputeSquaredHeightDifference(float32 height, float32 radius)
+{
+    return height * (radius + GROUND_RADIUS);
+}
+
+float32 ComputeHorizonCosine(float32 height)
+{
+    float32 radius = GROUND_RADIUS + height;
+    return -sqrt(ComputeSquaredHeightDifference(height, radius)) / radius;
+}
+
+float32 GetDistanceToTop(float32 height, float32 zenithCosine)
+{
+    float32 radius = GROUND_RADIUS + height;
+    float32 projectedRadius = radius * zenithCosine;
+    float32 squaredDifference = (SHELL_HEIGHT - height) * (TOP_RADIUS + radius);
+    float32 root = sqrt(max(0, projectedRadius * projectedRadius + squaredDifference));
+    if (projectedRadius > 0)
+    {
+        return squaredDifference / (projectedRadius + root);
+    }
+    return root - projectedRadius;
+}
+
+float32 GetDistanceToGround(float32 height, float32 zenithCosine)
+{
+    float32 radius = GROUND_RADIUS + height;
+    float32 projectedRadius = -radius * zenithCosine;
+    float32 squaredDifference = ComputeSquaredHeightDifference(height, radius);
+    float32 root = sqrt(max(0, projectedRadius * projectedRadius - squaredDifference));
+    return squaredDifference > 0 ? squaredDifference / (projectedRadius + root) : 0;
+}
+
+float32 ComputeAltitude(float32 height, float32 zenithCosine, float32 distance)
+{
+    float32 radius = GROUND_RADIUS + height;
+    float32 squaredChange = distance * (2 * radius * zenithCosine + distance);
+    return clamp(height + squaredChange / (sqrt(radius * radius + squaredChange) + radius), 0, SHELL_HEIGHT);
+}
+
+float32x3 ComputeDensity(float32 height)
+{
+    return float32x3(exp(-height / RAYLEIGH_SCALE_HEIGHT),
+                     exp(-height / AEROSOL_SCALE_HEIGHT),
+                     saturate(1 - abs(height - OZONE_PEAK_HEIGHT) / OZONE_HALF_WIDTH));
+}
+
+float32x3 ComputeExtinction(in float32x3 density)
+{
+    return density.x * RAYLEIGH_SCATTERING + density.y * AEROSOL_EXTINCTION + density.z * OZONE_ABSORPTION;
+}
+
+float32 ComputeStepBoundary(float32 unitDistance)
+{
+    // Concentrate quadrature near both ends, including the ground on a downward ray.
+    const float32 smoothCubicCoefficient = 3;
+    return unitDistance * unitDistance * (smoothCubicCoefficient - 2 * unitDistance);
+}
+
+float32x3 IntegrateTransmittance(float32 height, float32 zenithCosine, float32 distance)
+{
+    float32x3 opticalDepth = 0;
+    float32 previous = 0;
+    for (uint32 step = 1; step <= TRANSMITTANCE_STEPS; ++step)
+    {
+        float32 next = distance * ComputeStepBoundary(float32(step) / float32(TRANSMITTANCE_STEPS));
+        float32 altitude = ComputeAltitude(height, zenithCosine, (previous + next) * 0.5);
+        opticalDepth += ComputeExtinction(ComputeDensity(altitude)) * (next - previous);
+        previous = next;
+    }
+    return exp(-opticalDepth);
+}
+
+float32x2 ComputeTransmittanceCoordinates(float32 height, float32 zenithCosine)
+{
+    float32 radius = GROUND_RADIUS + height;
+    float32 horizonDistance = sqrt(ComputeSquaredHeightDifference(height, radius));
+    float32 topHorizonDistance = sqrt(ComputeSquaredHeightDifference(SHELL_HEIGHT, TOP_RADIUS));
+    float32 minimumDistance = SHELL_HEIGHT - height;
+    float32 maximumDistance = horizonDistance + topHorizonDistance;
+    return saturate(
+        float32x2((GetDistanceToTop(height, zenithCosine) - minimumDistance) / (maximumDistance - minimumDistance),
+                  horizonDistance / topHorizonDistance));
+}
+
+float32x3 SampleAtmosphereRegion(Texture2D<float32x4> table, in float32x2 coordinates, in int32x2 sizePixel, int32 offsetPixel)
+{
+    float32x2 positionPixel = saturate(coordinates) * float32x2(sizePixel - 1);
+#if LUDUS_ATMOSPHERE_SURFACE != 0
+    // Map the closed region to texel centres before normalizing by the full allocation. This keeps the
+    // two sides of the horizon separate and excludes the cloud atlas below the transmittance table.
+    uint32x2 dimensions = table.GetDimensions();
+    float32x2 uv = (positionPixel + float32x2(0, float32(offsetPixel)) + 0.5) / float32x2(dimensions);
+    return table.SampleLevel(colorSampler, uv, 0).rgb;
+#else
+    int32x2 lowerPixel = int32x2(positionPixel);
+    int32x2 upperPixel = min(lowerPixel + 1, sizePixel - 1);
+    float32x2 fraction = frac(positionPixel);
+    lowerPixel.y += offsetPixel;
+    upperPixel.y += offsetPixel;
+    float32x3 top =
+        lerp(table.Load(int32x3(lowerPixel, 0)).rgb, table.Load(int32x3(upperPixel.x, lowerPixel.y, 0)).rgb, fraction.x);
+    float32x3 bottom =
+        lerp(table.Load(int32x3(lowerPixel.x, upperPixel.y, 0)).rgb, table.Load(int32x3(upperPixel, 0)).rgb, fraction.x);
+    return lerp(top, bottom, fraction.y);
+#endif
+}
+
+float32x3 SampleTransmittance(Texture2D<float32x4> table, float32 height, float32 zenithCosine)
+{
+    return SampleAtmosphereRegion(table, ComputeTransmittanceCoordinates(height, zenithCosine), TRANSMITTANCE_SIZE, 0);
+}
+
+struct AtmosphereSegment
+{
+    float32x3 Radiance;
+    float32x3 Transmittance;
+    float32x3 ScatteringFraction;
+};
+
+float32x3 SampleAtmosphereMultiple(Texture2D<float32x4> table, float32 altitude, float32 sunCosine)
+{
+    return SampleAtmosphereRegion(table,
+                                  float32x2(sunCosine * 0.5 + 0.5, altitude / SHELL_HEIGHT),
+                                  int32x2(ATMOSPHERE_MULTIPLE_SIZE),
+                                  0);
+}
+
+// The cloud layer's shade on the air (renderer_cloud_layer.slang, PrepareAtmosphereCloudShade), a horizontally
+// homogeneous deck at its mean cover: heights in kilometres above the ground, extinction per kilometre, and the
+// base's radiance per unit solar illuminance at the top of the atmosphere. Cover zero leaves the air clear.
+struct AtmosphereCloudShade
+{
+    float32 Cover;
+    float32 Extinction;
+    float32 BaseHeight;
+    float32 TopHeight;
+    float32x3 BaseRadiance;
+};
+
+AtmosphereCloudShade GetClearAtmosphereShade()
+{
+    AtmosphereCloudShade shade = void;
+    shade.Cover = 0;
+    shade.Extinction = 0;
+    shade.BaseHeight = 0;
+    shade.TopHeight = 0;
+    shade.BaseRadiance = 0;
+    return shade;
+}
+
+// A solar cosine below this takes the deck's path toward the Sun as horizontal.
+static const float32 ATMOSPHERE_SHADE_SMALLEST_COSINE = 0.0001;
+
+// IntegrateAtmosphere with the air in the cloud layer's shade: each step's single- and multiple-scattered sunlight is
+// scaled by the deck's mean transmittance toward the Sun, 1 - cover (1 - exp(-extinction * span / mu)) for the span of
+// deck above the step and the step's solar cosine mu, and below the base the air also scatters the base's radiance
+// from the upper hemisphere, cover * base / 2. A clear shade gives IntegrateAtmosphere's result exactly.
+AtmosphereSegment IntegrateShadedAtmosphere(Texture2D<float32x4> transmittanceTable,
+                                            Texture2D<float32x4> multipleTable,
+                                            float32 height,
+                                            float32 zenithCosine,
+                                            float32 solarZenithCosine,
+                                            float32 scatteringCosine,
+                                            float32 distance,
+                                            uint32 stepCount,
+                                            bool hasMultiple,
+                                            in AtmosphereCloudShade shade)
+{
+    const float32 phaseNumerator = 3;
+    const float32 rayleighDenominator = 16;
+    const float32 aerosolDenominator = 8;
+    float32 rayleighPhase = phaseNumerator * (1 + scatteringCosine * scatteringCosine) / (rayleighDenominator * PI);
+    float32 asymmetrySquared = AEROSOL_ASYMMETRY * AEROSOL_ASYMMETRY;
+    float32 aerosolBase = 1 + asymmetrySquared - 2 * AEROSOL_ASYMMETRY * scatteringCosine;
+    float32 aerosolPhase = phaseNumerator * (1 - asymmetrySquared) * (1 + scatteringCosine * scatteringCosine) /
+        (aerosolDenominator * PI * (2 + asymmetrySquared) * aerosolBase * sqrt(aerosolBase));
+    float32 radius = GROUND_RADIUS + height;
+    AtmosphereSegment segment = void;
+    segment.Transmittance = float32x3(1);
+    segment.Radiance = 0;
+    segment.ScatteringFraction = 0;
+    float32 previous = 0;
+    for (uint32 step = 1; step <= stepCount; ++step)
+    {
+        float32 next = distance * ComputeStepBoundary(float32(step) / float32(stepCount));
+        float32 midpoint = (previous + next) * 0.5;
+        float32 altitude = ComputeAltitude(height, zenithCosine, midpoint);
+        float32 sampleSolarCosine =
+            clamp((radius * solarZenithCosine + midpoint * scatteringCosine) / (GROUND_RADIUS + altitude), -1, 1);
+        float32x3 density = ComputeDensity(altitude);
+        float32 stepLength = next - previous;
+        float32x3 opticalDepth = ComputeExtinction(density) * stepLength;
+        float32x3 stepTransmittance = exp(-opticalDepth);
+        float32x3 integrated = select(opticalDepth < float32x3(OPTICAL_DEPTH_LINEAR_THRESHOLD),
+                                      1 - opticalDepth * 0.5,
+                                      (1 - stepTransmittance) / max(opticalDepth, OPTICAL_DEPTH_LINEAR_THRESHOLD));
+        float32x3 rayleigh = density.x * RAYLEIGH_SCATTERING;
+        float32x3 aerosol = float32x3(density.y * AEROSOL_SCATTERING);
+        float32x3 weightedStep = segment.Transmittance * integrated * stepLength;
+        float32 sunShade = 1;
+        if (shade.Cover > 0)
+        {
+            // The deck's mean transmittance toward the Sun from this altitude, and below its base the deck's light.
+            float32 thickness = shade.TopHeight - shade.BaseHeight;
+            float32 span = clamp(shade.TopHeight - max(altitude, shade.BaseHeight), 0, thickness);
+            float32 crossed = span / max(sampleSolarCosine, ATMOSPHERE_SHADE_SMALLEST_COSINE);
+            sunShade = 1 - shade.Cover * (1 - exp(-shade.Extinction * crossed));
+            if (altitude < shade.BaseHeight)
+            {
+                static const float32 UPPER_HEMISPHERE_SHARE = 0.5;
+                segment.Radiance +=
+                    weightedStep * (rayleigh + aerosol) * shade.BaseRadiance * (shade.Cover * UPPER_HEMISPHERE_SHARE);
+            }
+        }
+        if (sampleSolarCosine >= ComputeHorizonCosine(altitude))
+        {
+            segment.Radiance += weightedStep * SampleTransmittance(transmittanceTable, altitude, sampleSolarCosine) *
+                (rayleigh * rayleighPhase + aerosol * aerosolPhase) * sunShade;
+        }
+        if (hasMultiple == true)
+        {
+            segment.Radiance += weightedStep * SampleAtmosphereMultiple(multipleTable, altitude, sampleSolarCosine) *
+                (rayleigh + aerosol) * sunShade;
+        }
+        segment.ScatteringFraction += weightedStep * (rayleigh + aerosol);
+        segment.Transmittance *= stepTransmittance;
+        previous = next;
+    }
+    return segment;
+}
+
+// The clear air's segment: IntegrateShadedAtmosphere without a cloud shade.
+AtmosphereSegment IntegrateAtmosphere(Texture2D<float32x4> transmittanceTable,
+                                      Texture2D<float32x4> multipleTable,
+                                      float32 height,
+                                      float32 zenithCosine,
+                                      float32 solarZenithCosine,
+                                      float32 scatteringCosine,
+                                      float32 distance,
+                                      uint32 stepCount,
+                                      bool hasMultiple)
+{
+    return IntegrateShadedAtmosphere(transmittanceTable,
+                                     multipleTable,
+                                     height,
+                                     zenithCosine,
+                                     solarZenithCosine,
+                                     scatteringCosine,
+                                     distance,
+                                     stepCount,
+                                     hasMultiple,
+                                     GetClearAtmosphereShade());
+}
+
+// The sky table's azimuth coordinate of directionWorld: its angle from the Sun about upWorld over pi, zero when
+// either is vertical.
+float32 GetAtmosphereSkyAzimuth(in float32x3 directionWorld, in float32x3 upWorld, in float32x3 sunWorld)
+{
+    float32 zenithCosine = clamp(dot(directionWorld, upWorld), -1, 1);
+    float32 solarZenithCosine = clamp(dot(sunWorld, upWorld), -1, 1);
+    float32x3 horizontalWorld = directionWorld - zenithCosine * upWorld;
+    float32x3 sunHorizontalWorld = sunWorld - solarZenithCosine * upWorld;
+    float32 horizontalProduct = length(horizontalWorld) * length(sunHorizontalWorld);
+    return horizontalProduct > DIRECTION_EPSILON
+        ? acos(clamp(dot(horizontalWorld, sunHorizontalWorld) / horizontalProduct, -1, 1)) / PI
+        : 0;
+}
+
+float32x3 SampleAtmosphereSky(Texture2D<float32x4> skyTable,
+                              in float32x3 directionWorld,
+                              in float32x3 upWorld,
+                              in float32x3 sunWorld,
+                              float32 height)
+{
+    float32 zenithCosine = clamp(dot(directionWorld, upWorld), -1, 1);
+    float32 horizon = ComputeHorizonCosine(height);
+    bool isGroundHit = zenithCosine < horizon;
+    float32 range = isGroundHit == true ? horizon + 1 : 1 - horizon;
+    float32 ordinate = sqrt(saturate(abs(zenithCosine - horizon) / range));
+    return SampleAtmosphereRegion(skyTable,
+                                  float32x2(GetAtmosphereSkyAzimuth(directionWorld, upWorld, sunWorld), ordinate),
+                                  SKY_REGION_SIZE,
+                                  isGroundHit == true ? int32(SKY_HALF_HEIGHT) : 0);
+}

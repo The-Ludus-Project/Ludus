@@ -1,0 +1,45 @@
+#pragma once
+#include "foundation_math.luslh"
+
+// The implementation and its importers use the same two array extents. Importers
+// keep their compile-time constants private to avoid redefining the Slang exports.
+#if PROJECTED_POLYGON_IMPLEMENTATION == 0
+#    define MAX_PROJECTED_POLYGON_INPUT_VERTICES LTC_INPUT_CAPACITY
+#    define MAX_PROJECTED_POLYGON_VERTICES LTC_CLIPPED_CAPACITY
+#endif
+static const uint32 MAX_PROJECTED_POLYGON_INPUT_VERTICES = 7;
+static const uint32 MAX_PROJECTED_POLYGON_VERTICES = MAX_PROJECTED_POLYGON_INPUT_VERTICES + 1;
+
+#if PROJECTED_POLYGON_IMPLEMENTATION == 0
+extern slang "projected_solid_angle.slang"
+{
+#endif
+    // A convex planar polygon in the tangent space of a shading point (origin at the shading point, normal +z).
+    struct ProjectedPolygonInput
+    {
+        float32x3 PositionsTangent[MAX_PROJECTED_POLYGON_INPUT_VERTICES];
+        uint32 VertexCount;
+    };
+
+    // Per-polygon, per-shading-point state; the same fields as the C++ ProjectedSolidAnglePolygon.
+    struct ProjectedSolidAnglePolygon
+    {
+        float32x2 VerticesXy[MAX_PROJECTED_POLYGON_VERTICES];
+        float32x2 Ellipses[MAX_PROJECTED_POLYGON_VERTICES];
+        uint32 EllipseKinds[MAX_PROJECTED_POLYGON_VERTICES];
+        float32x2 InnerEllipse0;
+        bool IsCentralCase;
+        float32 SectorProjectedSolidAngles[MAX_PROJECTED_POLYGON_VERTICES];
+        float32 ProjectedSolidAngle;
+        uint32 VertexCount;
+        bool IsMirrored;
+    };
+
+#if PROJECTED_POLYGON_IMPLEMENTATION == 0
+    ProjectedSolidAnglePolygon MakeEmptyProjectedSolidAnglePolygon(bool isMirrored);
+    bool TryPrepareProjectedSolidAnglePolygon(ProjectedPolygonInput polygon, out ProjectedSolidAnglePolygon outPolygon);
+    bool TrySampleProjectedSolidAnglePolygon(ProjectedSolidAnglePolygon polygon,
+                                             float32x2 randomNumbers,
+                                             out float32x3 outDirectionTangent);
+};
+#endif

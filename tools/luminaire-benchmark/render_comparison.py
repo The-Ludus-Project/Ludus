@@ -49,7 +49,7 @@ class Renderer:
         self.extent = extent
         source_root = output / 'source'
         shutil.copytree(graph / 'main_shaders', source_root)
-        for path in (ROOT / 'modules/foundation/math/shaders/math.luslh', ROOT / 'modules/foundation/math/shaders/math.slang',
+        for path in (ROOT / 'modules/foundation/math/shaders/foundation_math.luslh', ROOT / 'modules/foundation/math/shaders/math.slang',
                      ROOT / 'modules/foundation/math/shaders/complex.slang',
                      ROOT / 'modules/foundation/math/shaders/double_float.slang',
                      SHADERS / 'luminaire_flow.luslh', SHADERS / 'render_room.lusl'):

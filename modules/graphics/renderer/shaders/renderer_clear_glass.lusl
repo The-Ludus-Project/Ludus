@@ -4,7 +4,7 @@
 // tracing visibility. Thanks to Douglas Scott Kay and Donald P. Greenberg, "Transparency for Computer Synthesized
 // Images", SIGGRAPH 1979, pp. 158–164, https://doi.org/10.1145/800249.807438, for background-image refraction.
 #include "renderer_clear_glass_view.luslh"
-#include "math.luslh"
+#include "foundation_math.luslh"
 
 extern slang "dielectric.slang"
 {

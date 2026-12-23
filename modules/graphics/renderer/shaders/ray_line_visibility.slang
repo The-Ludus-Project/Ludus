@@ -1,4 +1,6 @@
+// Generated from ray_line_visibility.lusl by the Ludus LUSL compiler; do not edit.
 #pragma once
+// clang-format off
 // Private line visibility traversal behind FindVisibleLineIntervals (scene_shader.slang), which owns
 // the public types, budgets, input validation and failure latching.
 //
@@ -11,7 +13,7 @@
 // Thanks to Katherine Salesin and Wojciech Jarosz, "Combining Point and Line Samples for Direct
 // Illumination", Computer Graphics Forum 38(4) (EGSR 2019), pp. 159-169,
 // https://doi.org/10.1111/cgf.13779 : their line strategies consume these visible intervals.
-// Departures (design section 2 and D2-D5): intervals are bounded by SCENE_LINE_INTERVAL_CAPACITY and
+// Departures (design section 2 and D2-D5): intervals are bounded by LINE_CLIP_CAPACITY and
 // overflow fails instead of approximating; occluded intervals closer than
 // SCENE_LINE_INTERVAL_MERGE_TOLERANCE merge; each occluder edge is intersected from its
 // lexicographically smaller endpoint, so triangles sharing an edge compute a bitwise-identical point
@@ -23,387 +25,443 @@
 // node test against the shadow triangle: the box axes, the triangle normal and the nine edge cross
 // products. Departure: the box grows by a rounding margin so that the test stays conservative for
 // the float clip below (D5).
+#include "math.slang"
+#include "complex.slang"
+#include "double_float.slang"
 #include "ray_bvh_nodes.slang"
 #include "ray_triangle_loop.slang"
-
-/// Rounding allowance of the BVH node test in units of 2^-24 of the coordinate scale, before the
-/// 1 / sine growth of the clip's shadow-plane coordinates (design D5).
-static const float LINE_BVH_MARGIN_ULPS = 64.0;
-static const float LINE_BVH_UNIT_ROUNDOFF = 5.96046448e-8; // 2^-24
-
-/// True when a precedes b in (x, y, z) lexicographic order.
+#line 3 "ray_line_visibility.lusl"
+static const uint RAY_LINE_VISIBILITY_REFERENCE_STACK_SIZE = 64u;
+static const uint LINE_CLIP_CAPACITY = 32u;
+#line 72 "ray_line_visibility.lusl"
+static const float LINE_BVH_MARGIN_ULPS = 64.0f;
+static const float LINE_BVH_UNIT_ROUNDOFF = 5.96046448e-8f;
+#line 76 "ray_line_visibility.lusl"
 bool IsLineVertexLess(float3 a, float3 b)
 {
     if (a.x != b.x)
+    {
+#line 79 "ray_line_visibility.lusl"
         return a.x < b.x;
+    }
+#line 80 "ray_line_visibility.lusl"
     if (a.y != b.y)
+    {
+#line 81 "ray_line_visibility.lusl"
         return a.y < b.y;
+    }
+#line 82 "ray_line_visibility.lusl"
     return a.z < b.z;
 }
-
-/// Point where the edge between two vertices on opposite sides of the shadow plane crosses it. The
-/// edge is always parameterized from its lexicographically smaller vertex (design D2 step 2).
+#line 87 "ray_line_visibility.lusl"
 float3 IntersectLineShadowEdge(float3 aWorld, float aDistance, float3 bWorld, float bDistance)
 {
     if (IsLineVertexLess(bWorld, aWorld) == true)
-        return bWorld + (aWorld - bWorld) * (bDistance / (bDistance - aDistance));
-    return aWorld + (bWorld - aWorld) * (aDistance / (aDistance - bDistance));
+    {
+#line 90 "ray_line_visibility.lusl"
+        return bWorld + ((aWorld - bWorld) * (bDistance / (bDistance - aDistance)));
+    }
+#line 91 "ray_line_visibility.lusl"
+    return aWorld + ((bWorld - aWorld) * (aDistance / (aDistance - bDistance)));
 }
-
-/// Shadow-triangle coordinates (alpha, beta) of a point in the shadow plane, relative to the apex.
+#line 95 "ray_line_visibility.lusl"
 float2 GetLineShadowCoordinates(float3 offsetWorld, float3 edgeAWorld, float3 edgeBWorld, float3 planeNormalWorld)
 {
     float normalLengthSquared = dot(planeNormalWorld, planeNormalWorld);
-    return float2(dot(cross(offsetWorld, edgeBWorld), planeNormalWorld),
-                  dot(cross(edgeAWorld, offsetWorld), planeNormalWorld)) /
-           normalLengthSquared;
+    return float2(dot(cross(offsetWorld, edgeBWorld), planeNormalWorld), dot(cross(edgeAWorld, offsetWorld), planeNormalWorld)) / normalLengthSquared;
 }
-
-/// Clip one occluder triangle against the shadow triangle (apex, apex + edgeA, apex + edgeB).
-/// Returns false when it does not occlude: it misses the shadow plane, is coplanar within the
-/// triangle loop's parallel tolerance, or lies behind the apex or beyond the segment. Otherwise
-/// outInterval is its occluded segment parameter range [start, end] in [0, 1].
-bool ClipLineOccluder(float3 apexWorld,
-                      float3 edgeAWorld,
-                      float3 edgeBWorld,
-                      float3 planeNormalWorld,
-                      float3 position0World,
-                      float3 position1World,
-                      float3 position2World,
-                      out float2 outInterval)
+#line 107 "ray_line_visibility.lusl"
+bool ClipLineOccluder(float3 apexWorld, float3 edgeAWorld, float3 edgeBWorld, float3 planeNormalWorld, float3 position0World, float3 position1World, float3 position2World, out float2 outInterval)
 {
-    outInterval = float2(0, 0);
+#line 116 "ray_line_visibility.lusl"
+    outInterval = float2(0.0f, 0.0f);
     float distance0 = dot(planeNormalWorld, position0World - apexWorld);
     float distance1 = dot(planeNormalWorld, position1World - apexWorld);
     float distance2 = dot(planeNormalWorld, position2World - apexWorld);
-    if ((distance0 > 0 && distance1 > 0 && distance2 > 0) || (distance0 < 0 && distance1 < 0 && distance2 < 0))
-        return false;
-    float edgeLengthWorld = max(length(position1World - position0World),
-                                max(length(position2World - position1World), length(position0World - position2World)));
-    float coplanarDistance = TRIANGLE_PARALLEL_COSINE_TOLERANCE * length(planeNormalWorld) * edgeLengthWorld;
-    if (abs(distance0) <= coplanarDistance && abs(distance1) <= coplanarDistance && abs(distance2) <= coplanarDistance)
-        return false;
-    // In exact arithmetic a crossing triangle meets the plane in at most two points.
-    float3 pointsWorld[2];
-    uint count = 0;
-    if (distance0 == 0)
-        pointsWorld[count++] = position0World;
-    if (distance1 == 0 && count < 2)
-        pointsWorld[count++] = position1World;
-    if (distance2 == 0 && count < 2)
-        pointsWorld[count++] = position2World;
-    if (distance0 * distance1 < 0 && count < 2)
-        pointsWorld[count++] = IntersectLineShadowEdge(position0World, distance0, position1World, distance1);
-    if (distance1 * distance2 < 0 && count < 2)
-        pointsWorld[count++] = IntersectLineShadowEdge(position1World, distance1, position2World, distance2);
-    if (distance2 * distance0 < 0 && count < 2)
-        pointsWorld[count++] = IntersectLineShadowEdge(position2World, distance2, position0World, distance0);
-    if (count < 2)
-        return false;
-    float2 coordinates0 =
-        GetLineShadowCoordinates(pointsWorld[0] - apexWorld, edgeAWorld, edgeBWorld, planeNormalWorld);
-    float2 coordinates1 =
-        GetLineShadowCoordinates(pointsWorld[1] - apexWorld, edgeAWorld, edgeBWorld, planeNormalWorld);
-    // Half-planes alpha >= 0, beta >= 0, s >= 0 and 1 - s >= 0, with s = alpha + beta. The PL03
-    // offsets already move the apex and the endpoints off the receiver and light planes, so the
-    // near and far clip distances are zero; the receiver and carrying triangles are excluded by index.
-    float4 bounds0 = float4(coordinates0, coordinates0.x + coordinates0.y, 1 - coordinates0.x - coordinates0.y);
-    float4 bounds1 = float4(coordinates1, coordinates1.x + coordinates1.y, 1 - coordinates1.x - coordinates1.y);
-    float minimumFraction = 0;
-    float maximumFraction = 1;
-    for (uint k = 0; k < 4; ++k)
+    if ((((distance0 > 0.0f) && (distance1 > 0.0f)) && (distance2 > 0.0f)) || (((distance0 < 0.0f) && (distance1 < 0.0f)) && (distance2 < 0.0f)))
     {
-        if (bounds0[k] < 0 && bounds1[k] < 0)
-            return false;
-        if (bounds0[k] < 0)
-            minimumFraction = max(minimumFraction, bounds0[k] / (bounds0[k] - bounds1[k]));
-        else if (bounds1[k] < 0)
-            maximumFraction = min(maximumFraction, bounds0[k] / (bounds0[k] - bounds1[k]));
-    }
-    if (minimumFraction >= maximumFraction)
+#line 121 "ray_line_visibility.lusl"
         return false;
+    }
+#line 122 "ray_line_visibility.lusl"
+    float edgeLengthWorld = max(length(position1World - position0World), max(length(position2World - position1World), length(position0World - position2World)));
+#line 124 "ray_line_visibility.lusl"
+    float coplanarDistance = (TRIANGLE_PARALLEL_COSINE_TOLERANCE * length(planeNormalWorld)) * edgeLengthWorld;
+    if (((abs(distance0) <= coplanarDistance) && (abs(distance1) <= coplanarDistance)) && (abs(distance2) <= coplanarDistance))
+    {
+#line 126 "ray_line_visibility.lusl"
+        return false;
+    }
+    uint CROSSING_POINTS = 2u;
+    float3 pointsWorld[2];
+    uint count = 0u;
+    if (distance0 == 0.0f)
+    {
+        pointsWorld[count] = position0World;
+        count++;
+    }
+    if ((distance1 == 0.0f) && (count < 2u))
+    {
+        pointsWorld[count] = position1World;
+        count++;
+    }
+    if ((distance2 == 0.0f) && (count < 2u))
+    {
+        pointsWorld[count] = position2World;
+        count++;
+    }
+    if (((distance0 * distance1) < 0.0f) && (count < 2u))
+    {
+        pointsWorld[count] = IntersectLineShadowEdge(position0World, distance0, position1World, distance1);
+        count++;
+    }
+    if (((distance1 * distance2) < 0.0f) && (count < 2u))
+    {
+        pointsWorld[count] = IntersectLineShadowEdge(position1World, distance1, position2World, distance2);
+        count++;
+    }
+    if (((distance2 * distance0) < 0.0f) && (count < 2u))
+    {
+        pointsWorld[count] = IntersectLineShadowEdge(position2World, distance2, position0World, distance0);
+        count++;
+    }
+    if (count < 2u)
+    {
+#line 162 "ray_line_visibility.lusl"
+        return false;
+    }
+#line 163 "ray_line_visibility.lusl"
+    float2 coordinates0 = GetLineShadowCoordinates(pointsWorld[0u] - apexWorld, edgeAWorld, edgeBWorld, planeNormalWorld);
+#line 165 "ray_line_visibility.lusl"
+    float2 coordinates1 = GetLineShadowCoordinates(pointsWorld[1u] - apexWorld, edgeAWorld, edgeBWorld, planeNormalWorld);
+#line 170 "ray_line_visibility.lusl"
+    float4 bounds0 = float4(coordinates0, coordinates0.x + coordinates0.y, (1.0f - coordinates0.x) - coordinates0.y);
+    float4 bounds1 = float4(coordinates1, coordinates1.x + coordinates1.y, (1.0f - coordinates1.x) - coordinates1.y);
+    float minimumFraction = 0.0f;
+    float maximumFraction = 1.0f;
+    for (uint k = 0u; k < 4u; k++)
+    {
+        if ((bounds0[k] < 0.0f) && (bounds1[k] < 0.0f))
+        {
+#line 177 "ray_line_visibility.lusl"
+            return false;
+        }
+#line 178 "ray_line_visibility.lusl"
+        if (bounds0[k] < 0.0f)
+        {
+#line 179 "ray_line_visibility.lusl"
+            minimumFraction = max(minimumFraction, bounds0[k] / (bounds0[k] - bounds1[k]));
+        }
+        else
+        {
+#line 180 "ray_line_visibility.lusl"
+            if (bounds1[k] < 0.0f)
+            {
+#line 181 "ray_line_visibility.lusl"
+                maximumFraction = min(maximumFraction, bounds0[k] / (bounds0[k] - bounds1[k]));
+            }
+        }
+    }
+#line 183 "ray_line_visibility.lusl"
+    if (minimumFraction >= maximumFraction)
+    {
+#line 184 "ray_line_visibility.lusl"
+        return false;
+    }
+#line 185 "ray_line_visibility.lusl"
     float2 nearCoordinates = lerp(coordinates0, coordinates1, minimumFraction);
     float2 farCoordinates = lerp(coordinates0, coordinates1, maximumFraction);
     float nearFraction = nearCoordinates.x + nearCoordinates.y;
     float farFraction = farCoordinates.x + farCoordinates.y;
-    // s = 0 only at the apex itself, where the ray to the segment is undefined.
-    if (nearFraction <= 0 || farFraction <= 0)
+#line 190 "ray_line_visibility.lusl"
+    if ((nearFraction <= 0.0f) || (farFraction <= 0.0f))
+    {
+#line 191 "ray_line_visibility.lusl"
         return false;
-    // t = beta / s is projective along the clipped segment, with s > 0, so it is monotonic.
+    }
     float nearParameter = saturate(nearCoordinates.y / nearFraction);
     float farParameter = saturate(farCoordinates.y / farFraction);
     outInterval = float2(min(nearParameter, farParameter), max(nearParameter, farParameter));
     return outInterval.y > outInterval.x;
 }
-
-/// Insert one occluded interval into the sorted, disjoint set, merging every interval within the
-/// tolerance of it. Returns false when the set would exceed SCENE_LINE_INTERVAL_CAPACITY - 1 entries,
-/// so that its visible complement always fits in SCENE_LINE_INTERVAL_CAPACITY (design D3).
-bool InsertLineOccludedInterval(inout float2 inoutOccluded[SCENE_LINE_INTERVAL_CAPACITY],
-                                inout uint inoutCount,
-                                float2 interval)
+#line 202 "ray_line_visibility.lusl"
+bool InsertLineOccludedInterval(inout float2 inoutOccluded[32], inout uint inoutCount, float2 interval)
 {
-    uint first = 0;
-    while (first < inoutCount && inoutOccluded[first].y + SCENE_LINE_INTERVAL_MERGE_TOLERANCE < interval.x)
-        ++first;
+#line 206 "ray_line_visibility.lusl"
+    uint first = 0u;
+    while ((first < inoutCount) && ((inoutOccluded[first].y + SCENE_LINE_INTERVAL_MERGE_TOLERANCE) < interval.x))
+    {
+#line 208 "ray_line_visibility.lusl"
+        first++;
+    }
+#line 209 "ray_line_visibility.lusl"
     uint last = first;
-    while (last < inoutCount && inoutOccluded[last].x - SCENE_LINE_INTERVAL_MERGE_TOLERANCE <= interval.y)
-        ++last;
+    while ((last < inoutCount) && ((inoutOccluded[last].x - SCENE_LINE_INTERVAL_MERGE_TOLERANCE) <= interval.y))
+    {
+#line 211 "ray_line_visibility.lusl"
+        last++;
+    }
+#line 212 "ray_line_visibility.lusl"
     if (last == first)
     {
-        if (inoutCount + 1 > SCENE_LINE_INTERVAL_CAPACITY - 1)
+        if ((inoutCount + 1u) > 31u)
+        {
+#line 215 "ray_line_visibility.lusl"
             return false;
-        for (uint i = inoutCount; i > first; --i)
-            inoutOccluded[i] = inoutOccluded[i - 1];
+        }
+#line 216 "ray_line_visibility.lusl"
+        for (uint i = inoutCount; i > first; i--)
+        {
+#line 217 "ray_line_visibility.lusl"
+            inoutOccluded[i] = inoutOccluded[i - 1u];
+        }
+#line 218 "ray_line_visibility.lusl"
         inoutOccluded[first] = interval;
-        inoutCount += 1;
+        inoutCount += 1u;
         return true;
     }
-    // Entries [first, last) overlap the new interval or lie within the tolerance of it.
-    inoutOccluded[first] = float2(min(interval.x, inoutOccluded[first].x), max(interval.y, inoutOccluded[last - 1].y));
-    uint removed = last - first - 1;
-    if (removed > 0)
+#line 223 "ray_line_visibility.lusl"
+    inoutOccluded[first] = float2(min(interval.x, inoutOccluded[first].x), max(interval.y, inoutOccluded[last - 1u].y));
+    uint removed = (last - first) - 1u;
+    if (removed > 0u)
     {
-        for (uint i = last; i < inoutCount; ++i)
+        for (uint i = last; i < inoutCount; i++)
+        {
+#line 228 "ray_line_visibility.lusl"
             inoutOccluded[i - removed] = inoutOccluded[i];
+        }
+#line 229 "ray_line_visibility.lusl"
         inoutCount -= removed;
     }
     return true;
 }
-
-/// True when the projections of the three vertices, relative to the box center, on axis lie wholly
-/// outside the box's projected radius.
+#line 236 "ray_line_visibility.lusl"
 bool IsLineShadowSeparated(float3 axis, float3 vertex0, float3 vertex1, float3 vertex2, float3 halfExtentWorld)
 {
     float projection0 = dot(axis, vertex0);
     float projection1 = dot(axis, vertex1);
     float projection2 = dot(axis, vertex2);
     float radius = dot(abs(axis), halfExtentWorld);
-    return min(projection0, min(projection1, projection2)) > radius ||
-           max(projection0, max(projection1, projection2)) < -radius;
+    return (min(projection0, min(projection1, projection2)) > radius) || (max(projection0, max(projection1, projection2)) < (-radius));
 }
-
-/// True when a cross product of a box axis with edgeWorld separates the triangle from the box.
-bool IsLineShadowSeparatedByEdge(float3 edgeWorld,
-                                 float3 vertex0,
-                                 float3 vertex1,
-                                 float3 vertex2,
-                                 float3 halfExtentWorld)
+#line 247 "ray_line_visibility.lusl"
+bool IsLineShadowSeparatedByEdge(float3 edgeWorld, float3 vertex0, float3 vertex1, float3 vertex2, float3 halfExtentWorld)
 {
-    for (uint axis = 0; axis < 3; ++axis)
+#line 253 "ray_line_visibility.lusl"
+    for (uint axis = 0u; axis < 3u; axis++)
     {
-        float3 unit = float3(0, 0, 0);
-        unit[axis] = 1;
+        float3 unit = float3(0.0f, 0.0f, 0.0f);
+        unit[axis] = 1.0f;
         if (IsLineShadowSeparated(cross(unit, edgeWorld), vertex0, vertex1, vertex2, halfExtentWorld) == true)
+        {
+#line 258 "ray_line_visibility.lusl"
             return true;
+        }
     }
+#line 260 "ray_line_visibility.lusl"
     return false;
 }
-
-/// Conservative overlap of the shadow triangle (apex, start, end) with a node box, by the
-/// Akenine-Moller separating-axis test. The half extents grow by marginScale times the largest
-/// coordinate magnitude of the query (queryScaleWorld) and the box, so float rounding in this test
-/// and in ClipLineOccluder never culls a box whose triangles the linear scan would clip.
-bool OverlapsLineShadowBox(float3 apexWorld,
-                           float3 startWorld,
-                           float3 endWorld,
-                           float3 planeNormalWorld,
-                           float queryScaleWorld,
-                           float marginScale,
-                           float3 minimumWorld,
-                           float3 maximumWorld)
+#line 267 "ray_line_visibility.lusl"
+bool OverlapsLineShadowBox(float3 apexWorld, float3 startWorld, float3 endWorld, float3 planeNormalWorld, float queryScaleWorld, float marginScale, float3 minimumWorld, float3 maximumWorld)
 {
-    if (any(minimumWorld > maximumWorld))
+#line 276 "ray_line_visibility.lusl"
+    if (any(minimumWorld > maximumWorld) == true)
+    {
+#line 277 "ray_line_visibility.lusl"
         return false;
-    float3 centerWorld = (minimumWorld + maximumWorld) * 0.5;
+    }
+#line 278 "ray_line_visibility.lusl"
+    float3 centerWorld = (minimumWorld + maximumWorld) * 0.5f;
     float3 boxScaleWorld = max(abs(minimumWorld), abs(maximumWorld));
     float scaleWorld = max(queryScaleWorld, max(boxScaleWorld.x, max(boxScaleWorld.y, boxScaleWorld.z)));
-    float3 halfExtentWorld = (maximumWorld - minimumWorld) * 0.5 + marginScale * scaleWorld;
+    float3 halfExtentWorld = ((maximumWorld - minimumWorld) * 0.5f) + (marginScale * scaleWorld);
     float3 vertex0 = apexWorld - centerWorld;
     float3 vertex1 = startWorld - centerWorld;
     float3 vertex2 = endWorld - centerWorld;
-    // The three box axes: the triangle's bounds against the box.
-    if (any(min(vertex0, min(vertex1, vertex2)) > halfExtentWorld) ||
-        any(max(vertex0, max(vertex1, vertex2)) < -halfExtentWorld))
+#line 286 "ray_line_visibility.lusl"
+    if ((any(min(vertex0, min(vertex1, vertex2)) > halfExtentWorld) == true) || (any(max(vertex0, max(vertex1, vertex2)) < (-halfExtentWorld)) == true))
+    {
         return false;
+    }
+#line 289 "ray_line_visibility.lusl"
     if (IsLineShadowSeparated(planeNormalWorld, vertex0, vertex1, vertex2, halfExtentWorld) == true)
+    {
+#line 290 "ray_line_visibility.lusl"
         return false;
-    return IsLineShadowSeparatedByEdge(vertex1 - vertex0, vertex0, vertex1, vertex2, halfExtentWorld) == false &&
-           IsLineShadowSeparatedByEdge(vertex2 - vertex1, vertex0, vertex1, vertex2, halfExtentWorld) == false &&
-           IsLineShadowSeparatedByEdge(vertex0 - vertex2, vertex0, vertex1, vertex2, halfExtentWorld) == false;
+    }
+#line 291 "ray_line_visibility.lusl"
+    return ((IsLineShadowSeparatedByEdge(vertex1 - vertex0, vertex0, vertex1, vertex2, halfExtentWorld) == false) && (IsLineShadowSeparatedByEdge(vertex2 - vertex1, vertex0, vertex1, vertex2, halfExtentWorld) == false)) && (IsLineShadowSeparatedByEdge(vertex0 - vertex2, vertex0, vertex1, vertex2, halfExtentWorld) == false);
 }
-
-/// Candidate outcomes of one occluder triangle.
-static const uint LINE_CANDIDATE_NONE = 0;
-static const uint LINE_CANDIDATE_OCCLUDER = 1;
-static const uint LINE_CANDIDATE_MASKED = 2;
-static const uint LINE_CANDIDATE_FAILED = 3;
-
-/// Clip packed triangle `triangle` against the shadow triangle. An occluder returns its interval; an
-/// alpha-tested triangle that would occlude is reported as masked instead (PL05); a nonfinite interval
-/// fails. Both traversals call this, so they compute bitwise-identical intervals per triangle.
-uint ClipLineCandidate(uint triangle,
-                       float3 apexWorld,
-                       float3 edgeAWorld,
-                       float3 edgeBWorld,
-                       float3 planeNormalWorld,
-                       bool isOpaqueScene,
-                       out float2 outInterval)
+#line 297 "ray_line_visibility.lusl"
+static const uint LINE_CANDIDATE_NONE = 0u;
+static const uint LINE_CANDIDATE_OCCLUDER = 1u;
+static const uint LINE_CANDIDATE_MASKED = 2u;
+static const uint LINE_CANDIDATE_FAILED = 3u;
+#line 305 "ray_line_visibility.lusl"
+uint ClipLineCandidate(uint triangle, float3 apexWorld, float3 edgeAWorld, float3 edgeBWorld, float3 planeNormalWorld, bool isOpaqueScene, out float2 outInterval)
 {
-    uint firstWord = triangle * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS;
-    if (ClipLineOccluder(apexWorld,
-                         edgeAWorld,
-                         edgeBWorld,
-                         planeNormalWorld,
-                         SceneValue(firstWord).xyz,
-                         SceneValue(firstWord + 1).xyz,
-                         SceneValue(firstWord + 2).xyz,
-                         outInterval) == false)
+#line 313 "ray_line_visibility.lusl"
+    uint firstWord = triangle * 16u;
+    if (ClipLineOccluder(apexWorld, edgeAWorld, edgeBWorld, planeNormalWorld, SceneValue(firstWord).xyz, SceneValue(firstWord + 1u).xyz, SceneValue(firstWord + 2u).xyz, outInterval) == false)
+    {
+#line 322 "ray_line_visibility.lusl"
         return LINE_CANDIDATE_NONE;
-    if (all(isfinite(outInterval)) == false)
+    }
+#line 323 "ray_line_visibility.lusl"
+    if (IsFiniteBits(outInterval) == false)
+    {
+#line 324 "ray_line_visibility.lusl"
         return LINE_CANDIDATE_FAILED;
-    // An opaque scene never reports masked occluders and never reads the alpha options (PL05).
-    if (isOpaqueScene == false && asuint(Surface(triangle, LUDUS_GPU_PREVIEW_TEXTURE_OPTIONS_WORD).z) != 0)
+    }
+    if ((isOpaqueScene == false) && (asuint(Surface(triangle, 5u).z) != 0u))
+    {
+#line 327 "ray_line_visibility.lusl"
         return LINE_CANDIDATE_MASKED;
+    }
+#line 328 "ray_line_visibility.lusl"
     return LINE_CANDIDATE_OCCLUDER;
 }
-
-/// True when the running occluded set leaves no visible interval longer than the merge tolerance.
-/// Later insertions only merge into it, so the traversal can stop (design D5).
+#line 333 "ray_line_visibility.lusl"
 bool IsLineFullyOccluded(float2 firstOccluded, uint occludedCount)
 {
-    return occludedCount == 1 && firstOccluded.x <= SCENE_LINE_INTERVAL_MERGE_TOLERANCE &&
-           1 - firstOccluded.y <= SCENE_LINE_INTERVAL_MERGE_TOLERANCE;
+    return ((occludedCount == 1u) && (firstOccluded.x <= SCENE_LINE_INTERVAL_MERGE_TOLERANCE)) && ((1.0f - firstOccluded.y) <= SCENE_LINE_INTERVAL_MERGE_TOLERANCE);
 }
-
-/// Find the visible complement of the opaque occluders (design D2-D5). By default the traversal walks
-/// the packed BVH, visiting nodes whose boxes overlap the shadow triangle; with
-/// LUDUS_SCENE_LINE_TRIANGLE_LOOP (scene_interface.line_traversal "TriangleLoop") it scans every packed
-/// triangle in index order. Both clip each candidate identically and stop once the segment is fully
-/// occluded. The caller has validated the inputs and offset the apex and endpoints (PL03). The
-/// receiver and carrying triangles may be SCENE_INVALID_INDEX. Returns false on capacity overflow, a
-/// nonfinite interval, an exhausted BVH stack or a pack with triangles but no nodes. Otherwise
-/// outVisibility holds the visible complement with VisibleLengthWorld zero (the caller scales it),
-/// HasMaskedOccluders only when some length is visible, and outIsOccluded says whether any opaque
-/// occluder removed length.
-/// The occluded set is kept in outVisibility.Intervals itself and complemented in place, so the
-/// query holds one interval array, not two: with two, Metal lost the interval stores of large
-/// merged kernels at capacity 32 (Apple M5, macOS 26.6, PL1).
-bool TraceLineVisibility(float3 apexWorld,
-                         float3 startWorld,
-                         float3 endWorld,
-                         uint receiverTriangle,
-                         uint segmentTriangle,
-                         out LineVisibility outVisibility,
-                         out bool outIsOccluded)
+#line 352 "ray_line_visibility.lusl"
+bool TraceLineVisibility(float3 apexWorld, float3 startWorld, float3 endWorld, uint receiverTriangle, uint segmentTriangle, out LineVisibility outVisibility, out bool outIsOccluded)
 {
+#line 360 "ray_line_visibility.lusl"
     ClearLineVisibility(outVisibility);
     outIsOccluded = false;
     float3 edgeAWorld = startWorld - apexWorld;
     float3 edgeBWorld = endWorld - apexWorld;
     float3 planeNormalWorld = cross(edgeAWorld, edgeBWorld);
-    uint occludedCount = 0;
+    uint occludedCount = 0u;
     bool hasMaskedOccluders = false;
     bool isFullyOccluded = false;
-    bool isOpaqueScene = (Sampling.z & LUDUS_GPU_PREVIEW_OPAQUE_FLAG) != 0;
-#ifndef LUDUS_SCENE_LINE_TRIANGLE_LOOP
-    if (Counts.y == 0 && Counts.x != 0)
+    bool isOpaqueScene = (Sampling.z & 8u) != 0u;
+#if defined(LUDUS_SCENE_LINE_TRIANGLE_LOOP)
+#line 383 "ray_line_visibility.lusl"
+    uint pending = 1u;
+#else
+#line 370 "ray_line_visibility.lusl"
+    if ((Counts.y == 0u) && (Counts.x != 0u))
+    {
+#line 371 "ray_line_visibility.lusl"
         return false;
-    // The clip's shadow-plane coordinates lose precision as 1 / sine of the apex angle, which the
-    // caller bounds below by TRIANGLE_PARALLEL_COSINE_TOLERANCE.
+    }
+#line 374 "ray_line_visibility.lusl"
     float sine = length(planeNormalWorld) / (length(edgeAWorld) * length(edgeBWorld));
-    float marginScale = LINE_BVH_MARGIN_ULPS * LINE_BVH_UNIT_ROUNDOFF / sine;
+    float marginScale = (LINE_BVH_MARGIN_ULPS * LINE_BVH_UNIT_ROUNDOFF) / sine;
     float3 queryScaleWorld = max(abs(apexWorld), max(abs(startWorld), abs(endWorld)));
     float queryScale = max(queryScaleWorld.x, max(queryScaleWorld.y, queryScaleWorld.z));
-    uint stack[LUDUS_REFERENCE_STACK_SIZE];
-    stack[0] = 0;
-    uint pending = Counts.y == 0 ? 0 : 1;
-#else
-    // One pass over a single range of every triangle in index order.
-    uint pending = 1;
+    uint stack[64];
+    stack[0u] = 0u;
+    uint pending = (Counts.y == 0u) ? 0u : 1u;
 #endif
-    while (pending != 0 && isFullyOccluded == false)
+#line 385 "ray_line_visibility.lusl"
+    while ((pending != 0u) && (isFullyOccluded == false))
     {
-        --pending;
-#ifndef LUDUS_SCENE_LINE_TRIANGLE_LOOP
+        pending--;
+#if defined(LUDUS_SCENE_LINE_TRIANGLE_LOOP)
+#line 411 "ray_line_visibility.lusl"
+        uint firstSlot = 0u;
+        uint endSlot = Counts.x;
+#else
+#line 389 "ray_line_visibility.lusl"
         BvhNode node = LoadBvhNode(stack[pending]);
-        if (OverlapsLineShadowBox(apexWorld,
-                                  startWorld,
-                                  endWorld,
-                                  planeNormalWorld,
-                                  queryScale,
-                                  marginScale,
-                                  node.MinimumWorld,
-                                  node.MaximumWorld) == false)
+        if (OverlapsLineShadowBox(apexWorld, startWorld, endWorld, planeNormalWorld, queryScale, marginScale, node.MinimumWorld, node.MaximumWorld) == false)
+        {
+#line 398 "ray_line_visibility.lusl"
             continue;
-        if (node.Count == 0)
+        }
+#line 399 "ray_line_visibility.lusl"
+        if (node.Count == 0u)
         {
             if (pending > BVH_MAXIMUM_PENDING)
+            {
+#line 402 "ray_line_visibility.lusl"
                 return false;
+            }
+#line 403 "ray_line_visibility.lusl"
             stack[pending] = node.Right;
-            stack[pending + 1] = node.Left;
-            pending += 2;
+            stack[pending + 1u] = node.Left;
+            pending += 2u;
             continue;
         }
         uint firstSlot = node.First;
         uint endSlot = node.First + node.Count;
-#else
-        uint firstSlot = 0;
-        uint endSlot = Counts.x;
 #endif
-        for (uint slot = firstSlot; slot < endSlot && isFullyOccluded == false; ++slot)
+#line 414 "ray_line_visibility.lusl"
+        for (uint slot = firstSlot; (slot < endSlot) && (isFullyOccluded == false); slot++)
         {
-#ifndef LUDUS_SCENE_LINE_TRIANGLE_LOOP
-            uint triangle = GetBvhLeafTriangle(slot);
-#else
+#if defined(LUDUS_SCENE_LINE_TRIANGLE_LOOP)
+#line 419 "ray_line_visibility.lusl"
             uint triangle = slot;
+#else
+#line 417 "ray_line_visibility.lusl"
+            uint triangle = GetBvhLeafTriangle(slot);
 #endif
-            if (triangle == receiverTriangle || triangle == segmentTriangle)
+#line 421 "ray_line_visibility.lusl"
+            if ((triangle == receiverTriangle) || (triangle == segmentTriangle))
+            {
+#line 422 "ray_line_visibility.lusl"
                 continue;
+            }
+#line 423 "ray_line_visibility.lusl"
             float2 interval;
-            uint candidate = ClipLineCandidate(triangle,
-                                               apexWorld,
-                                               edgeAWorld,
-                                               edgeBWorld,
-                                               planeNormalWorld,
-                                               isOpaqueScene,
-                                               interval);
+            uint candidate = ClipLineCandidate(triangle, apexWorld, edgeAWorld, edgeBWorld, planeNormalWorld, isOpaqueScene, interval);
+#line 431 "ray_line_visibility.lusl"
             if (candidate == LINE_CANDIDATE_FAILED)
+            {
+#line 432 "ray_line_visibility.lusl"
                 return false;
+            }
+#line 433 "ray_line_visibility.lusl"
             if (candidate == LINE_CANDIDATE_MASKED)
+            {
+#line 434 "ray_line_visibility.lusl"
                 hasMaskedOccluders = true;
+            }
+#line 435 "ray_line_visibility.lusl"
             if (candidate != LINE_CANDIDATE_OCCLUDER)
+            {
+#line 436 "ray_line_visibility.lusl"
                 continue;
+            }
+#line 437 "ray_line_visibility.lusl"
             if (InsertLineOccludedInterval(outVisibility.Intervals, occludedCount, interval) == false)
+            {
+#line 438 "ray_line_visibility.lusl"
                 return false;
-            isFullyOccluded = IsLineFullyOccluded(outVisibility.Intervals[0], occludedCount);
+            }
+#line 439 "ray_line_visibility.lusl"
+            isFullyOccluded = IsLineFullyOccluded(outVisibility.Intervals[0u], occludedCount);
         }
     }
-    // Gap k lies between occluded intervals k - 1 and k. Going down, each gap reads only entries that
-    // it has not yet overwritten; there are occludedCount + 1 <= SCENE_LINE_INTERVAL_CAPACITY gaps.
-    for (uint gap = occludedCount + 1; gap > 0; --gap)
+#line 444 "ray_line_visibility.lusl"
+    for (uint gap = occludedCount + 1u; gap > 0u; gap--)
     {
-        uint k = gap - 1;
-        float start = k == 0 ? 0 : outVisibility.Intervals[k - 1].y;
-        float end = k == occludedCount ? 1 : outVisibility.Intervals[k].x;
+        uint k = gap - 1u;
+        float start = (k == 0u) ? 0.0f : outVisibility.Intervals[k - 1u].y;
+        float end = (k == occludedCount) ? 1.0f : outVisibility.Intervals[k].x;
         outVisibility.Intervals[k] = float2(start, end);
     }
-    // Keep the gaps longer than the tolerance, in order; later entries are zero.
-    uint visibleCount = 0;
-    for (uint k = 0; k <= occludedCount; ++k)
+#line 452 "ray_line_visibility.lusl"
+    uint visibleCount = 0u;
+    for (uint k = 0u; k <= occludedCount; k++)
     {
         float2 gap = outVisibility.Intervals[k];
-        outVisibility.Intervals[k] = float2(0, 0);
-        if (gap.y - gap.x > SCENE_LINE_INTERVAL_MERGE_TOLERANCE)
+        outVisibility.Intervals[k] = float2(0.0f, 0.0f);
+        if ((gap.y - gap.x) > SCENE_LINE_INTERVAL_MERGE_TOLERANCE)
         {
             outVisibility.Intervals[visibleCount] = gap;
-            visibleCount += 1;
+            visibleCount += 1u;
         }
     }
     outVisibility.IntervalCount = visibleCount;
-    // With nothing visible no line point is drawn, so no masked confirmation is needed (PL05); this
-    // also keeps the flag independent of where the traversal stopped.
-    outVisibility.HasMaskedOccluders = hasMaskedOccluders == true && visibleCount > 0;
-    outIsOccluded = occludedCount > 0;
+#line 466 "ray_line_visibility.lusl"
+    outVisibility.HasMaskedOccluders = (hasMaskedOccluders == true) && (visibleCount > 0u);
+    outIsOccluded = occludedCount > 0u;
     return true;
 }
+// clang-format on
