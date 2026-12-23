@@ -140,6 +140,8 @@ private:
     QString mRepoRoot;
     QByteArray mGitOutput;
     QThread* mDiffThreadOrNull = nullptr;
+    bool mIsDiffRunning = false;
+    bool mHasQueuedDiff = false;
 #endif
     QByteArray mBaselineUtf8;
     QByteArray mPendingCurrentUtf8;
@@ -147,7 +149,5 @@ private:
     QTimer mDebounceTimer;
     foundation::uint64 mGeneration = 0;
     bool mHasBaseline = false;
-    bool mIsDiffRunning = false;
-    bool mHasQueuedDiff = false;
 };
 } // namespace ludus::editor

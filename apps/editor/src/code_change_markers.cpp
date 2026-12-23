@@ -317,8 +317,8 @@ void CodeChangeMarkerService::cancelWork()
 {
     ++mGeneration;
     mDebounceTimer.stop();
-    mHasQueuedDiff = false;
 #if !defined(Q_OS_WASM)
+    mHasQueuedDiff = false;
     mGitStep = GitStep::Idle;
     mGitOutput.clear();
     if (mGitProcess.state() != QProcess::NotRunning)
