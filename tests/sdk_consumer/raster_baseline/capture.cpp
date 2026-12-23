@@ -460,22 +460,27 @@ bool Capture(rhi::DeviceHandle device,
                      world.Indices.constData(),
                      static_cast<usize>(world.Indices.size())};
     mesh.Geometry.Normals = world.Normals.constData();
-    // The World has no lights. A lit graph shows its colours as the Editor does: emission over a black base.
+    // The World has no lights. With the filter, a lit graph shows its colours as the Editor does: emission over a black
+    // base. The exact-pixel runs supply no materials, so their items name none: a graph that reads the scene's
+    // materials rejects an override outside the supplied table.
     QVector<renderer::SceneShaderMaterial> materials;
     QVector<uint32> materialIndices;
-    for (renderer::RenderGraphItem& item : world.Items)
+    if (shouldKeepAntialiasing == true)
     {
-        renderer::SceneShaderMaterial material;
-        material.BaseColor = {0, 0, 0};
-        material.Emission = {item.Material.Color.X, item.Material.Color.Y, item.Material.Color.Z};
-        material.ShouldRegisterRasterMeshLight = false;
-        item.SurfaceTint = item.Material.Color;
-        materialIndices.append(static_cast<uint32>(materials.size()));
-        materials.append(material);
-    }
-    for (qsizetype i = 0; i < world.Items.size(); ++i)
-    {
-        world.Items[i].MaterialOverrides = {materialIndices.constData() + i, 1};
+        for (renderer::RenderGraphItem& item : world.Items)
+        {
+            renderer::SceneShaderMaterial material;
+            material.BaseColor = {0, 0, 0};
+            material.Emission = {item.Material.Color.X, item.Material.Color.Y, item.Material.Color.Z};
+            material.ShouldRegisterRasterMeshLight = false;
+            item.SurfaceTint = item.Material.Color;
+            materialIndices.append(static_cast<uint32>(materials.size()));
+            materials.append(material);
+        }
+        for (qsizetype i = 0; i < world.Items.size(); ++i)
+        {
+            world.Items[i].MaterialOverrides = {materialIndices.constData() + i, 1};
+        }
     }
     renderer::SceneShaderInputs lighting;
     lighting.Materials = {materials.constData(), static_cast<usize>(materials.size())};
