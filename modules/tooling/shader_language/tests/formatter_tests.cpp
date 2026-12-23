@@ -132,6 +132,16 @@ TEST_CASE("LUSL formatter keeps const parameter qualifiers", "[shader-language][
                      "float32 Mix(const in float32 a,\n            const float32 b);\n");
 }
 
+TEST_CASE("LUSL formatter keeps output initializers", "[shader-language][formatter]")
+{
+    RequireFormatted("bool TryAccept(in Ray candidate,in float32 scale=1.0, // input\n"
+                     "out Ray outRay=0, /* fallback */ out uint32 outTriangle=NO_TRIANGLE,\n"
+                     "out Ray outUnit={.Range=1.0})\n{\nreturn false;\n}\n",
+                     "bool TryAccept(in Ray candidate, in float32 scale = 1.0, // input\n"
+                     "               out Ray outRay = 0, /* fallback */ out uint32 outTriangle = NO_TRIANGLE,\n"
+                     "               out Ray outUnit = { .Range = 1.0 })\n{\n    return false;\n}\n");
+}
+
 TEST_CASE("LUSL formatter spaces operators by role", "[shader-language][formatter]")
 {
     RequireFormatted("x=-y*~z-(+w);", "x = -y * ~z - (+w);\n");

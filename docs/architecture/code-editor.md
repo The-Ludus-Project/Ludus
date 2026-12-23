@@ -331,8 +331,8 @@ the saved text.
 
 #### LUSL output initializers
 
-Under the [output parameter initializer proposal](shading-language.md#output-parameter-initializers),
-show the initializer in signature help and hover. For `out Ray outRay = 0`,
+LUSL functions can [initialize their outputs](shading-language.md#output-parameter-initializers).
+Show the initializer in signature help and hover. For `out Ray outRay = 0`,
 explain “Required destination. The function initializes the ray to zero on
 entry.” For `in float32 scale = 1`, explain “Optional input. Omit it to use 1.”
 Use the resolved parameter direction to decide which bindings completion
