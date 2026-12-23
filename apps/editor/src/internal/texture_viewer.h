@@ -1,7 +1,9 @@
 #pragma once
 
+#include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/base/types.h>
 
+#include "internal/texture_comparison.h"
 #include "internal/texture_inspection.h"
 
 #include <QImage>
@@ -15,6 +17,7 @@ class QHideEvent;
 class QLabel;
 class QListWidget;
 class QShowEvent;
+class QPushButton;
 
 namespace ludus::editor
 {
@@ -36,6 +39,8 @@ public:
 
     /// Follow a preview's generations and readbacks; null detaches.
     void SetPreview(RenderGraphPreview* previewOrNull);
+    /// Release project-local selection and both CPU images on owner replacement.
+    void Reset();
     /// Select a texture by expanded resource name; an unknown name is kept for later generations.
     void SelectTarget(const QString& name);
     /// Select the first texture a canvas node resolves to (see ResolveCanvasTargets).
@@ -52,9 +57,9 @@ public:
     }
     [[nodiscard]] TextureDisplaySettings GetDisplaySettings() const;
     /// Last composed display image; null while nothing was read.
-    [[nodiscard]] const QImage& GetDisplayImage() const noexcept
+    [[nodiscard]] LUDUS_INLINE const QImage& GetDisplayImage() const noexcept
     {
-        return mDisplay;
+        return mLive.Image;
     }
     [[nodiscard]] QString GetInfoText() const;
     [[nodiscard]] QString GetProbeText() const;
@@ -72,6 +77,10 @@ protected:
     void hideEvent(QHideEvent* event) override;
 
 private:
+    void freezeReference();
+    void clearReference();
+    void updateComparison();
+    [[nodiscard]] bool hasLinkedExtents() const noexcept;
     void refreshTargets();
     void refreshTexture();
     void refreshDisplay();
@@ -92,17 +101,19 @@ private:
     QLabel* mProbe;
     QLabel* mStatus;
     TextureCanvas* mCanvas;
+    TextureCanvas* mReferenceCanvas;
+    QLabel* mLiveInfo;
+    QLabel* mReferenceInfo;
+    QLabel* mDifference;
+    QPushButton* mFreeze;
+    QPushButton* mClear;
     QString mSelected;
     TextureDisplayConversion* mConversion;
     InspectedTexture mSourceTexture;
-    foundation::uint64 mSourceGeneration = 0;
-    foundation::uint64 mSourceRevision = 0;
-    foundation::uint64 mDisplayedGeneration = 0;
-    foundation::uint64 mDisplayedRevision = 0;
-    /// Bytes of the accepted image; probes never read a newer unconverted snapshot.
-    InspectedTexture mTexture;
-    QImage mDisplay;
-    TextureValueRange mAppliedRange;
+    TextureFrame mSourceFrame;
+    TextureSnapshot mLive;
+    TextureSnapshot mFrozen;
+    bool mIsCurrent = false;
     bool mIsUpdatingControls = false;
     bool mHasPinnedProbe = false;
     foundation::uint32 mPinnedX = 0;
@@ -126,6 +137,7 @@ public:
     }
 
 Q_SIGNALS:
+    void TransformChanged();
     void TexelHovered(foundation::uint32 x, foundation::uint32 y);
     void TexelClicked(foundation::uint32 x, foundation::uint32 y);
 

@@ -42,6 +42,11 @@ enum class CodeSyntaxRole : foundation::uint8
     Operator,
     Punctuation,
     Invalid,
+    /// Parameters whose declared direction a language server resolved, at the declaration and at every use. Grammars
+    /// only produce Parameter, which also names call argument labels.
+    InputParameter,
+    OutputParameter,
+    InOutParameter,
     Count,
 };
 

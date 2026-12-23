@@ -646,10 +646,6 @@ void CodeAssistance::Request(bool isSignature)
     {
         return;
     }
-#if defined(Q_OS_WASM)
-    static_cast<void>(isSignature);
-    Q_EMIT StatusChanged(QStringLiteral("Shader assistance needs native Slang; unavailable in the browser editor."));
-#else
     mIsNavigation = false;
     mIsRename = false;
     mIsCodeActions = false;
@@ -657,7 +653,6 @@ void CodeAssistance::Request(bool isSignature)
     mShouldTrackCompletion = isSignature == false;
     mIsSignature = isSignature;
     beginRequest();
-#endif
 }
 
 void CodeAssistance::RequestNavigation(CodeNavigationKind kind)
@@ -667,17 +662,11 @@ void CodeAssistance::RequestNavigation(CodeNavigationKind kind)
     {
         return;
     }
-#if defined(Q_OS_WASM)
-    static_cast<void>(kind);
-    Q_EMIT StatusChanged(QStringLiteral(
-        "Semantic navigation needs native Slang. Quick Open, line navigation and history remain available."));
-#else
     mIsNavigation = true;
     mIsRename = false;
     mIsCodeActions = false;
     mNavigationKind = kind;
     beginRequest();
-#endif
 }
 
 void CodeAssistance::beginRequest()
@@ -723,6 +712,11 @@ void CodeAssistance::requestCurrent()
     }
     if (mIsCodeActions == true)
     {
+        if (mClient.IsReady() == false)
+        {
+            // The server is starting: keep the intent, which Ready sends again.
+            return;
+        }
         mHasIntent = false;
         requestCodeActions(true);
         return;
@@ -976,6 +970,8 @@ void CodeAssistance::showCompletions(const QJsonValue& value)
         int32 Score = 0;
         CodeCompletionSource Source = CodeCompletionSource::Server;
         CodeOperandFit Fit = CodeOperandFit::Unknown;
+        /// The server proved this item right here, such as a whole argument binding.
+        bool IsPreselected = false;
     };
     QList<Completion> candidates;
     QList<Ranked> ranked;
@@ -1018,6 +1014,7 @@ void CodeAssistance::showCompletions(const QJsonValue& value)
             .Score = score,
             .Source = CodeCompletionSource::Server,
             .Fit = assessment.Fit,
+            .IsPreselected = item.value(QStringLiteral("preselect")).toBool(false),
         });
         candidates.append(
         {
@@ -1106,14 +1103,19 @@ void CodeAssistance::showCompletions(const QJsonValue& value)
             }
         }
     }
-    // Operands that fit the expected parameter first; then higher scores; equal scores keep
-    // server, then snippet, then word order. Other names keep their place, never hidden.
+    // Items the server preselects first, then operands that fit the expected parameter; then
+    // higher scores; equal scores keep server, then snippet, then word order. Other names keep
+    // their place, never hidden.
     QList<Ranked> scratch = ranked;
     [[maybe_unused]] const bool isSorted =
         StableSort(ranked.data(),
                    scratch.data(),
                    static_cast<usize>(ranked.size()),
                    [](const Ranked& left, const Ranked& right) noexcept {
+                       if (left.IsPreselected != right.IsPreselected)
+                       {
+                           return left.IsPreselected;
+                       }
                        const bool isLeftCompatible = left.Fit == CodeOperandFit::Compatible;
                        const bool isRightCompatible = right.Fit == CodeOperandFit::Compatible;
                        if (isLeftCompatible != isRightCompatible)
@@ -1201,16 +1203,11 @@ void CodeAssistance::RequestCodeActions()
     {
         return;
     }
-#if defined(Q_OS_WASM)
-    Q_EMIT StatusChanged(QStringLiteral("Code actions need native shader assistance; unavailable in the browser "
-                                        "editor."));
-#else
     mIsNavigation = false;
     mIsSignature = false;
     mIsRename = false;
     mIsCodeActions = true;
     beginRequest();
-#endif
 }
 
 void CodeAssistance::scheduleCodeActions()
@@ -1268,15 +1265,11 @@ void CodeAssistance::RequestRename()
     {
         return;
     }
-#if defined(Q_OS_WASM)
-    Q_EMIT StatusChanged(QStringLiteral("Rename needs native shader assistance; unavailable in the browser editor."));
-#else
     mIsNavigation = false;
     mIsSignature = false;
     mIsRename = true;
     mIsCodeActions = false;
     beginRequest();
-#endif
 }
 
 void CodeAssistance::receivePrepareRename(const QJsonValue& value)
@@ -1716,8 +1709,9 @@ void CodeAssistance::acceptCompletion(int32 row)
     }
     if (isValid == false)
     {
-        Q_EMIT StatusChanged(QStringLiteral("Slang returned overlapping edits or edits outside this authored file. "
-                                            "Choose another program context or symbol; no edit was applied."));
+        Q_EMIT StatusChanged(QStringLiteral("%1 returned overlapping edits or edits outside this authored file. "
+                                            "Choose another program context or symbol; no edit was applied.")
+                                 .arg(mProfile->ProductName));
         return;
     }
     const CodeEditStatus status = mDocument.ApplyServiceText(identity, result, {caret, caret});

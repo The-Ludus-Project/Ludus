@@ -493,7 +493,9 @@ A batch [stopped early](#stop-a-failed-batch-early) by **Cancel failed batch** i
 red. If GitHub marks a running job cancelled and annotates it with an execution
 timeout, Develop health counts that job as failed. A batch
 whose suites all passed is green even if its promotion then failed. If no
-validated batch appears within the scan bound, develop is treated as open.
+validated batch appears within the scan bound, develop is treated as open. If
+GitHub returns an empty or incomplete list of batch runs or jobs, the check fails
+instead; re-run it once GitHub answers normally.
 Because the gate reads run history rather than coordinator state, it applies as
 soon as it reaches `develop`.
 
@@ -746,7 +748,7 @@ change. PRs compare the merge base with their head; legacy queue runs compare th
 queue base and candidate. Integration PRs select the cheap `integration` tier;
 legacy main PRs keep their earlier fast tier, and legacy queue/batch runs select
 `full`. Standalone scheduled native runs select `nightly`, including advisory
-analysis. Manual native runs default to `nightly`; choose `validation_tier=full`
+analysis, and [skip a commit that already passed](#repeated-nightly-runs). Manual native runs default to `nightly`; choose `validation_tier=full`
 when dispatching `ci.yml` to reproduce the batch's required native qualification
 without the separate advisory nightly reports. This choice affects only
 standalone manual native runs; PR and batch routing ignore it. For qualification,
@@ -765,6 +767,27 @@ tier. It requires **macOS Objective-C++ analysis** to succeed exactly when an
 integration PR changes a present `.mm` source (`objcxx_changed`), and to be
 skipped otherwise. Missing outputs or failed/cancelled dependencies fail the gate; the only
 exception is a superseded pull-request run, described below.
+
+### Repeated nightly runs
+
+`main` keeps its commit until the next promotion, so consecutive nights can meet the
+same commit. A scheduled `ci.yml` run first looks for an earlier scheduled run of the
+same commit that passed. If there is one, **Classify changes** names it in a notice,
+the native jobs are skipped and **Ubuntu Clang** passes. A commit whose nights all
+failed or were cancelled runs again, and so does one whose run history cannot be read.
+Batches, pull requests and manual runs never skip this way.
+
+From 2026-12-10 to 2026-12-22, 14 nightly runs tested `4baf83ad6`: ten passed,
+including the first, and four failed. This rule would have skipped the other 13. Each
+takes about 15 runner hours from the
+[pool that pull requests and batches share](#pull-request-runner-budget).
+Repeating a passing commit can also expose an intermittent failure
+or a changed runner image; batches run the same jobs except the advisory analysis, so
+they remain that check. To repeat a night on purpose, dispatch it:
+
+```bash
+gh workflow run ci.yml --ref main
+```
 
 ### Generated sources
 
@@ -1217,9 +1240,12 @@ launch journey. See the [D7 record](../architecture/windows-direct3d12.md#d7-qua
 for physical and desktop acceptance. The required Editor and Editor ASan matrix
 entries each run the core and graph-authoring shards, the code, content, layout
 and geometry suites, and the native authoring, fractional-DPI and hosted Play tests.
-Editor ASan has a 90-minute job limit because slow hosted runners can take over
-an hour to build and run those suites. Individual test timeouts still apply. A manual
-`editor_only` dispatch targets both entries during editor-port iteration.
+Editor ASan has a 120-minute job limit. Its eight core shards use Catch2's
+name-hash order with seed 3 to spread the slow window layout cases across shards.
+Its four graph configuration shards keep declaration order. Both suites allow
+600 seconds per shard. The Windows qualification runner reads all shard indices
+from CTest and requires each suite's commands to match except for the index.
+A manual `editor_only` dispatch targets both entries during editor-port iteration.
 The `windows-msvc-Ninja` and `windows-msvc-MSBuild` artifacts record the build
 configuration and test logs. The historical Clang/WARP job still runs. The MSBuild job also installs all
 four SDKs from the solution, relocates their prefixes and configures a separate
@@ -1503,9 +1529,9 @@ ASan/UBSan. No sampling count, estimator, tolerance or unsupported-adapter rule
 changes with these scheduling allowances. Performance qualification remains in
 its own lane.
 
-The offscreen editor suite runs as four serial Catch2 shards and the canvas
-configuration suite as two. Declaration order gives each case exactly one shard;
-the existing 600- and 180-second deadlines apply per shard. CTest resource locking
+Outside Windows ASan, the offscreen editor suite runs as four serial Catch2
+shards and the canvas configuration suite as two. Both use declaration order.
+The ordinary deadlines are 600 and 180 seconds per shard, respectively. CTest resource locking
 keeps those GPU and shader-worker owners serial even under a parallel CTest run.
 
 The Linux ASan/UBSan job is a four-way matrix, **ASan and UBSan (1/4)** to

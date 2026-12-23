@@ -12513,6 +12513,105 @@ TEST_CASE("A render graph capture sizes its bands from measured band times witho
     }
 }
 
+TEST_CASE("A render graph capture bands a ray pass that starts from a visibility buffer",
+          "[render-graph][gpu][render-graph-capture][render-graph-tiles][visibility-buffer]")
+{
+    // The first band is prepared before any whole-image sequence has given the ray job its visibility views, so
+    // preparing the band must attach them itself. Otherwise every Render returns NotReady and the capture stays in
+    // Rendering. The bands' raster producer runs again for each band and must not change the means.
+    PackageLocation location{LUDUS_RG3_VISIBILITY_SECONDARY_RAYS_TEMPLATE_DIRECTORY,
+                             "rg2_visibility_secondary_rays_template.lurgrt"};
+    CornellBox room;
+    // The room does not fill the frame: a sky lights the pixels whose visibility ID is empty.
+    constexpr float32 SKY_RADIANCE = .5F;
+    room.Inputs.Environment = {SKY_RADIANCE, SKY_RADIANCE, SKY_RADIANCE};
+    SECTION("visibility_secondary_rays")
+    {
+        // This graph shows emission only: let every surface emit its colour, so each pixel depends on its own hit.
+        constexpr float32 EMITTED_FRACTION = .1F;
+        for (renderer::SceneShaderMaterial& material : room.Materials)
+        {
+            if (material.Emission == math::Vector3{})
+            {
+                material.Emission = material.BaseColor * EMITTED_FRACTION;
+                material.IsEmissionTwoSided = true;
+            }
+        }
+    }
+    SECTION("tiled_vbuffer_nee")
+    {
+        location = {LUDUS_RG3_TILED_VBUFFER_NEE_TEMPLATE_DIRECTORY, "rg2_tiled_vbuffer_nee_template.lurgrt"};
+    }
+    GraphGpuFixture fixture(false, false);
+    constexpr uint64 REVISION = 7;
+    const core::UniquePtr<renderer::RenderGraphPackage> package = LoadPackage(location);
+    const renderer::RenderGraphPlan plan = package->GetPlan();
+    const renderer::RenderGraphPrograms programs =
+        package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+    REQUIRE(programs.HasRayTiles == true);
+    // The template also exports its visibility IDs, so name the accumulated output.
+    uint32 output = format::ABSENT;
+    for (const format::Pass& pass : plan.Passes)
+    {
+        output = pass.Program == format::Technique::RayTracing ? pass.Color : output;
+    }
+    REQUIRE(output != format::ABSENT);
+    constexpr uint32 FEW_TILES = 2;
+    constexpr uint64 IMMEDIATE_TILE_NANOSECONDS = 1;
+    constexpr uint32 FINEST_TILES =
+        HEIGHT < renderer::MAX_RENDER_GRAPH_RAY_TILES ? HEIGHT : renderer::MAX_RENDER_GRAPH_RAY_TILES;
+    // Whole images, authored bands, and automatic bands that a one-nanosecond target keeps at one per row.
+    const StaticArray<uint32, 3> requestedTiles{{1, FEW_TILES, 0}};
+    const StaticArray<uint32, 3> finalTiles{{1, FEW_TILES, FINEST_TILES}};
+    StaticArray<Array<renderer::RenderGraphCapturePixel>, 3> captured;
+    for (usize run = 0; run < requestedTiles.GetSize(); ++run)
+    {
+        renderer::RenderGraphCaptureSettings settings;
+        settings.Output = output;
+        settings.TargetSamples = CAPTURE_TARGET_SAMPLES;
+        settings.TileCount = requestedTiles[run];
+        settings.TileNanoseconds = IMMEDIATE_TILE_NANOSECONDS;
+        renderer::RenderGraphCapture capture;
+        const rhi::RasterStatus started =
+            capture.Start(fixture.Device, fixture.Surface, plan, programs, WIDTH, HEIGHT, settings);
+        REQUIRE((started == rhi::RasterStatus::Ready || started == rhi::RasterStatus::Pending));
+        CAPTURE(requestedTiles[run]);
+        const renderer::RenderGraphCapturePhase phase = FinishCapture(capture, room, REVISION);
+        CAPTURE(capture.GetProblem(), capture.GetStatus());
+        REQUIRE(phase == renderer::RenderGraphCapturePhase::Complete);
+        const renderer::RenderGraphCaptureInfo info = capture.GetInfo();
+        CHECK(info.TileCount == finalTiles[run]);
+        CHECK(info.MinimumSamples == CAPTURE_TARGET_SAMPLES);
+        CHECK(info.FailedPixels == 0);
+        const BorrowedView<const renderer::RenderGraphCapturePixel> pixels = capture.GetPixels();
+        REQUIRE(pixels.GetSize() == usize{WIDTH} * HEIGHT);
+        REQUIRE(captured[run].TryResize(pixels.GetSize()) == true);
+        for (usize pixel = 0; pixel < pixels.GetSize(); ++pixel)
+        {
+            captured[run][pixel] = pixels[pixel];
+        }
+    }
+    usize lit = 0;
+    for (const renderer::RenderGraphCapturePixel& pixel : captured[0])
+    {
+        lit += pixel.Mean == math::Vector3{} ? 0 : 1;
+    }
+    CHECK(lit > captured[0].GetSize() / 2);
+    for (usize run = 1; run < captured.GetSize(); ++run)
+    {
+        CAPTURE(requestedTiles[run]);
+        usize differing = 0;
+        for (usize pixel = 0; pixel < captured[0].GetSize(); ++pixel)
+        {
+            differing += captured[run][pixel].Mean == captured[0][pixel].Mean &&
+                                 captured[run][pixel].Samples == captured[0][pixel].Samples
+                             ? 0
+                             : 1;
+        }
+        CHECK(differing == 0);
+    }
+}
+
 TEST_CASE("A render graph capture of a package without bands renders whole samples when they are cheap",
           "[render-graph][gpu][render-graph-capture][render-graph-tiles]")
 {

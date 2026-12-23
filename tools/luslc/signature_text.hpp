@@ -60,6 +60,8 @@ struct CallSite final
     std::string_view Callee;
     /// Byte offset of Callee.
     usize CalleeOffset = 0;
+    /// True for a method call `value.Callee(`, whose Callee is the method's name.
+    bool IsMethod = false;
     /// Byte offset of the call's `(`.
     usize OpenParenthesis = 0;
     /// Start of the caret's argument: after `(` or after the last top-level comma.
@@ -89,13 +91,30 @@ struct CallSite final
 ///
 /// Comments and preprocessor lines are skipped. A grouping parenthesis or an index bracket inside
 /// an argument belongs to the enclosing call; a statement block ends the search. Keywords such as
-/// `if` and method calls (`value.Name(`) are not calls of a function.
+/// `if` are not calls; CallSite::IsMethod marks method calls (`value.Name(`).
 /// @param text The document text.
 /// @param caret Byte offset of the caret; positions beyond the text mean its end.
 /// @param outCall Receives the call; unspecified when the result is false.
 /// @return False when no call's arguments hold the caret, the caret is in a comment, or more than
 /// MAX_OPEN_DELIMITERS delimiters are open.
 [[nodiscard]] bool FindCallSite(std::string_view text, usize caret, CallSite& outCall) noexcept;
+
+/// @brief Find the `)` that closes the `(` at `openParenthesis` of `text`, skipping comments.
+/// @param text The document text.
+/// @param openParenthesis Byte offset of the `(`.
+/// @param outEnd Receives the offset after the `)`; unchanged when the result is false.
+/// @return False when the text, or a `;`, `{` or `}` outside nested delimiters, comes first: the
+/// call is unfinished.
+[[nodiscard]] bool FindCallEnd(std::string_view text, usize openParenthesis, usize& outEnd) noexcept;
+
+/// The offset of the first byte of text[offset, end) that is not whitespace or inside a comment, or
+/// `end`.
+[[nodiscard]] usize SkipTrivia(std::string_view text, usize offset, usize end) noexcept;
+
+/// @brief Append the text that closes every delimiter around `call`, after a copy of the document
+/// that ends with the call's `)`.
+/// @return False when a delimiter has no simple closing text or memory runs out.
+[[nodiscard]] bool AppendCallClosers(const CallSite& call, Array<char>& inoutText) noexcept;
 
 /// @brief Write `text` up to the call's completed arguments, then text that closes the call and
 /// every delimiter around it, so an unfinished call parses as a complete document.

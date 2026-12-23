@@ -2,6 +2,8 @@
 
 #include <ludus/foundation/base/types.h>
 
+#include "internal/in_process_language_server.h"
+
 #include <QJsonValue>
 #include <QString>
 
@@ -51,6 +53,8 @@ struct LanguageServerProfile final
     foundation::int32 RequestTimeoutMilliseconds = LANGUAGE_SERVER_REQUEST_TIMEOUT_MILLISECONDS;
     /// Work-done token whose completion makes cross-file rename safe to request.
     QString WorkspaceIndexProgressToken{};
+    /// Creates the server inside the Editor process; null starts the program the context provider names.
+    InProcessLanguageServerFactory CreateInProcessOrNull = nullptr;
 };
 
 /// The `slangd` profile from the selected Slang SDK.
@@ -58,6 +62,8 @@ struct LanguageServerProfile final
 
 /// The `luslc lsp` profile from the project SDK (LUSL sources).
 [[nodiscard]] const LanguageServerProfile& GetLuslServerProfile();
+/// The same LUSL language service inside the Editor process, for the browser Editor, which cannot start luslc.
+[[nodiscard]] const LanguageServerProfile& GetInProcessLuslServerProfile();
 /// Luau analysis using the active behavior contract.
 [[nodiscard]] const LanguageServerProfile& GetLuauServerProfile();
 /// clangd's distinct C and C++ document identifiers.

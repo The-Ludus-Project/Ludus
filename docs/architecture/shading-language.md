@@ -657,7 +657,7 @@ if (TryComputeSensorFootprint(
 }
 ```
 
-The success flag is still the return value. The proposed formatter aligns the `=`
+The success flag is still the return value. The formatter aligns the `=`
 characters in multiline calls. A short call can stay on one line.
 
 **Same-name completion.** Keep both sides of every named binding explicit
@@ -733,7 +733,10 @@ unrelated identifiers such as `outgoingWorld`.
    gives tools the resolved parameters and spans.
 2. [Formatter, Editor and migration tools (#4000)](https://github.com/The-Ludus-Project/Ludus/issues/4000)
    provide parameter highlighting, same-name completion and a previewable,
-   undoable migration.
+   undoable migration. Done for the compatible and directional rules: see
+   [parameter tokens](../modules/tooling/shader-language.md#parameter-tokens),
+   [same-name bindings](../modules/tooling/shader-language.md#same-name-bindings) and the
+   [argument migration](../modules/tooling/shader-language.md#argument-migration).
 3. [Migration and enforcement (#4001)](https://github.com/The-Ludus-Project/Ludus/issues/4001)
    update generators, shipped shaders and author guidance together. Verify
    fresh and previously copied graphs with the installed SDK before switching.
