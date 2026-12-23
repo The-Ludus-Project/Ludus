@@ -6,6 +6,13 @@
 
 namespace ludus::editor
 {
+/// Produce offset-preserving views without comments and without comments or strings.
+/// False if a string or block comment is unfinished.
+[[nodiscard]] bool MaskShaderSource(const QString& source, QString& outDeclarations, QString& outCode);
+
+/// Replace comments and optionally strings with spaces, retaining offsets and line endings.
+[[nodiscard]] QString MaskShaderComments(const QString& source, bool shouldMaskStrings = false);
+
 /// Return a quoted-include path supported by the target language, or empty if the files cannot be linked.
 [[nodiscard]] QString GetSharedShaderIncludePath(const QString& target, const QString& header);
 

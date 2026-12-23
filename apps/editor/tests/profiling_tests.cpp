@@ -1270,6 +1270,7 @@ void SetToneMapExposure(RenderGraphDocument& inoutDocument, float64 exposure)
 struct SavedPlan final
 {
     QByteArray RuntimeIdentity;
+    QByteArray Generation;
     /// Copy of the cooked runtime package, so an installed-SDK app can run the same bytes.
     QString Package;
     QString Sidecar;
@@ -1300,6 +1301,8 @@ SavedPlan CookAndKeepPlan(RendererWorkspace& inoutWorkspace, const QTemporaryDir
     QFile sidecar(plan.Sidecar);
     REQUIRE(sidecar.open(QIODevice::ReadOnly) == true);
     const QJsonObject names = QJsonDocument::fromJson(sidecar.readAll()).object();
+    plan.Generation = names.value(QStringLiteral("generation")).toString().toLatin1();
+    REQUIRE(plan.Generation.isEmpty() == false);
     CHECK(names.value(QStringLiteral("runtime_sha256")).toString().toLatin1() == plan.RuntimeIdentity);
     for (const QJsonValue value : names.value(QStringLiteral("gpu_scopes")).toArray())
     {
@@ -1316,7 +1319,7 @@ SavedPlan CookAndKeepPlan(RendererWorkspace& inoutWorkspace, const QTemporaryDir
 } // namespace
 
 // Issue 1815: two subgraph instances author the same pass name, a third is culled, and the graph is
-// recooked during the recording. Each recorded GPU scope must resolve to exactly one qualified
+// switched to its recooked revision during recording. Each GPU scope must resolve to one qualified
 // operation through the cooked plan that submitted its frame.
 TEST_CASE("World graph GPU scopes resolve same-named instances through each frame's cooked plan", "[.profiling-gpu]")
 {
@@ -1356,6 +1359,14 @@ TEST_CASE("World graph GPU scopes resolve same-named instances through each fram
     }
     SplitDepthPrepassIntoInstances(workspace.GetDocument());
     REQUIRE(workspace.Save() == true);
+    // A cook can outlast the entire 30-second recording. Keep both real packages so that
+    // only the live switch between them, including GPU preparation, runs in the capture.
+    const SavedPlan first = CookAndKeepPlan(workspace, plans);
+    SetToneMapExposure(workspace.GetDocument(), RECOOKED_EXPOSURE);
+    REQUIRE(workspace.Save() == true);
+    const SavedPlan recooked = CookAndKeepPlan(workspace, plans);
+    REQUIRE(recooked.RuntimeIdentity != first.RuntimeIdentity);
+
     REQUIRE(preview.SetScene(MakeProfilingScene()) == true);
     REQUIRE(preview.Start() == true);
     REQUIRE(preview.AdmitOffscreenDevice() == true);
@@ -1365,18 +1376,28 @@ TEST_CASE("World graph GPU scopes resolve same-named instances through each fram
     view.show();
     RenderGraphPreview* graphOrNull = workspace.GetPreviewOrNull();
     REQUIRE(graphOrNull != nullptr);
-    const auto waitForGeneration = [&](uint64 previousGeneration) {
+    const auto presentPlan = [&](const SavedPlan& plan) {
+        const uint64 previousGeneration = graphOrNull->GetPresentedGeneration();
+        RenderGraphPreviewSource source;
+        source.Generation = plan.Generation;
+        source.RuntimeIdentity = plan.RuntimeIdentity;
+        const RenderGraphPreviewLoad loaded = graphOrNull->Load(plan.Package, {}, source);
+        INFO(plan.RuntimeIdentity.toStdString());
+        REQUIRE((loaded == RenderGraphPreviewLoad::Staged || loaded == RenderGraphPreviewLoad::Waiting));
+        const auto isPresented = [&]() {
+            return graphOrNull->HasPresentedCatalogue() == true &&
+                   graphOrNull->GetActiveSource().RuntimeIdentity == plan.RuntimeIdentity;
+        };
         QElapsedTimer timer;
         timer.start();
-        while (
-            (graphOrNull->GetImage().isNull() == true || graphOrNull->GetPresentedGeneration() == previousGeneration) &&
-            timer.elapsed() < FRAME_TIMEOUT_MILLISECONDS)
+        while (isPresented() == false && timer.elapsed() < FRAME_TIMEOUT_MILLISECONDS)
         {
             preview.Look(1, 0);
             workspace.ServicePreview();
             QTest::qWait(1);
         }
         INFO(graphOrNull->GetDisplayStatus().toStdString());
+        REQUIRE(isPresented() == true);
         REQUIRE(graphOrNull->GetImage().isNull() == false);
         REQUIRE(graphOrNull->GetPresentedGeneration() != previousGeneration);
     };
@@ -1390,18 +1411,14 @@ TEST_CASE("World graph GPU scopes resolve same-named instances through each fram
             QTest::qWait(1);
         }
     };
-    const SavedPlan first = CookAndKeepPlan(workspace, plans);
-    waitForGeneration(0);
-    const uint64 firstGeneration = graphOrNull->GetPresentedGeneration();
+    presentPlan(first);
     const QString path = directory.filePath(QStringLiteral("graph.json"));
     REQUIRE(controller.Start(ProfilingMode::Both, path) == true);
     renderFor(RECORD_MILLISECONDS);
-    SetToneMapExposure(workspace.GetDocument(), RECOOKED_EXPOSURE);
-    REQUIRE(workspace.Save() == true);
-    const SavedPlan recooked = CookAndKeepPlan(workspace, plans);
-    REQUIRE(recooked.RuntimeIdentity != first.RuntimeIdentity);
-    waitForGeneration(firstGeneration);
+    presentPlan(recooked);
     renderFor(RECORD_MILLISECONDS);
+    INFO(controller.GetStatus().toStdString());
+    REQUIRE(controller.GetState() == ProfilingState::Recording);
     controller.Stop();
     REQUIRE(FinishRecording(controller) == true);
     INFO(controller.GetStatus().toStdString());
@@ -1446,6 +1463,7 @@ TEST_CASE("World graph GPU scopes resolve same-named instances through each fram
 
     // Every scoped sample resolves through its own frame's plan to the operation it was named after.
     QHash<QByteArray, QSet<qint64>> resolved;
+    QHash<QString, qint64> lastScopeByFrame;
     for (const QJsonValue value : trace.value(QStringLiteral("traceEvents")).toArray())
     {
         const QJsonObject event = value.toObject();
@@ -1464,6 +1482,9 @@ TEST_CASE("World graph GPU scopes resolve same-named instances through each fram
                                 .arg(identity.value(QStringLiteral("frameId")).toInteger());
         INFO(key.toStdString());
         REQUIRE(revisions.contains(key) == true);
+        // The prepass precedes color. Several physical passes can share the color scope.
+        CHECK(scope >= lastScopeByFrame.value(key));
+        lastScopeByFrame.insert(key, scope);
         const SavedPlan& plan = revisions.value(key) == first.RuntimeIdentity ? first : recooked;
         CHECK(identity.value(QStringLiteral("logicalPassCount")).toInteger() == 1);
         CHECK(plan.Operations.value(scope) == QStringList{identity.value(QStringLiteral("passName")).toString()});

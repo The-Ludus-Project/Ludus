@@ -77,6 +77,25 @@
           "default": false
         }
       ]
+    },
+    {
+      "id": 202,
+      "name": "RequestDoorFinish",
+      "phase": 1,
+      "capability": 4,
+      "arguments": [
+        {
+          "id": 1,
+          "name": "Door",
+          "type": "WorldEntityRef"
+        },
+        {
+          "id": 2,
+          "name": "Finish",
+          "type": "AssetRef",
+          "kind": "material"
+        }
+      ]
     }
   ]
 }

@@ -40,11 +40,26 @@ def integer(value, low=1, high=(1 << 32) - 1):
     require(type(value) is int and low <= value <= high, "invalid integer")
 
 
+# Named references use the value rules of the installed cook (scripts/python/ludus_tools/behavior_cook.py).
+# S1 declares and binds them; only the installed cook checks assets against a content catalog.
+ASSET_KINDS = ("lighting", "license", "material", "mesh", "scene", "texture")
+REFERENCES = ("AssetRef", "WorldEntityRef")
+MAX_REFERENCE_BYTES = 128
+REFERENCE_ID = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._/-]*[A-Za-z0-9])?")
+
+
+def luau_type(data):
+    """Published Luau type; an asset kind restriction gets its own alias, such as MaterialAssetRef."""
+    if data["type"] == "AssetRef":
+        return data.get("kind", "").capitalize() + "AssetRef"
+    return {"uint32": "number", "bool": "boolean"}.get(data["type"], data["type"])
+
+
 def field(data, persisted=True):
     require(type(data) is dict, "field must be an object")
     name(data.get("name"))
     kind = data.get("type")
-    require(kind in ("uint32", "bool", "EntityRef"), "unsupported field type")
+    require(kind in ("uint32", "bool", "EntityRef", *REFERENCES), "unsupported field type")
     keys = ["name", "type"] + (["id"] if persisted else [])
     if kind == "uint32":
         keys += ["min", "max"] + (["default"] if persisted else [])
@@ -56,6 +71,14 @@ def field(data, persisted=True):
         require(persisted, "boolean command argument unsupported")
         keys += ["default"]
         require(type(data["default"]) is bool, "invalid boolean default")
+    elif kind in REFERENCES and persisted:
+        default = data.get("default")
+        require(type(default) is str and len(default) <= MAX_REFERENCE_BYTES and
+                REFERENCE_ID.fullmatch(default) is not None, "invalid reference default")
+        keys += ["default"]
+    if kind == "AssetRef" and "kind" in data:
+        require(data["kind"] in ASSET_KINDS, "invalid asset kind")
+        keys += ["kind"]
     closed(data, keys)
     if persisted:
         integer(data["id"])
@@ -84,6 +107,7 @@ def load(path):
             field(item)
             require(item["id"] not in fields and item["name"] not in names, "duplicate field ID/name")
             require(item["type"] != "EntityRef" or role == "Interact", "references only supported in events")
+            require(item["type"] not in REFERENCES or role == "Config", "named references only supported in Config")
             fields.add(item["id"])
             names.add(item["name"])
     op = data["operation"]
@@ -96,7 +120,8 @@ def load(path):
     require(type(op["arguments"]) is list and len(op["arguments"]) == 2, "expected entity and uint32 arguments")
     for item in op["arguments"]:
         field(item, False)
-    require([a["type"] for a in op["arguments"]] == ["EntityRef", "uint32"], "unsupported signature")
+    require(op["arguments"][0]["type"] in ("EntityRef", "WorldEntityRef") and
+            op["arguments"][1]["type"] == "uint32", "unsupported signature")
     require(op["arguments"][0]["name"] != op["arguments"][1]["name"], "duplicate argument name")
     return data
 
@@ -115,6 +140,9 @@ struct EntityRef {
 """.replace("NAMESPACE", ns)
     definitions = "--!strict\n-- Generated authoring types; runtime userdata tags enforce opacity.\n"
     definitions += 'type EntityRef = { __opaque: "EntityRef" }\n'
+    referenced = data["schemas"]["Config"]["fields"] + data["operation"]["arguments"]
+    for alias in sorted({luau_type(item) for item in referenced if item["type"] in REFERENCES}):
+        definitions += f"type {alias} = string\n"
     validators = ""
     for role, record in data["schemas"].items():
         h += f"inline constexpr uint32 {role.upper()}_SCHEMA_ID = {record['id']};\nstruct {role} {{\n"
@@ -123,8 +151,11 @@ struct EntityRef {
         for f in record["fields"]:
             kind, key = f["type"], f["name"]
             default = "{}" if kind == "EntityRef" else str(f["default"]).lower()
-            h += f"    {kind} {key} = {default};\n"
-            definitions += f"    {key}: " + {"uint32": "number", "bool": "boolean", "EntityRef": "EntityRef"}[kind] + ",\n"
+            if kind in REFERENCES:
+                h += f'    const char* {key} = "{f["default"]}";\n'
+            else:
+                h += f"    {kind} {key} = {default};\n"
+            definitions += f"    {key}: {luau_type(f)},\n"
             if kind == "uint32":
                 if f["min"] > 0:
                     conditions.append(f"value.{key} >= {f['min']}")
@@ -147,11 +178,16 @@ struct EntityRef {
 struct CommandResult;
 """
     h += f"[[nodiscard]] CommandResult {op['name']}(Transaction&, EntityRef, uint32) noexcept;\n"
+    is_named = op["arguments"][0]["type"] == "WorldEntityRef"
+    if is_named:
+        h += """/// Implemented by the host: finds an entity of the loaded World by its authored ID.
+[[nodiscard]] bool ResolveWorldEntity(const Transaction&, const char* id, usize idBytes, EntityRef& outEntity) noexcept;
+"""
     h += f"inline constexpr uint32 POWER_MIN = {op['arguments'][1]['min']};\n"
     h += f"inline constexpr uint32 POWER_MAX = {op['arguments'][1]['max']};\n"
     h += "}\n"
     definitions += "type CommandResult = { Status: string, Token: number }\n"
-    definitions += f"type Api = {{ {op['name']}: (EntityRef, number) -> CommandResult }}\n"
+    definitions += f"type Api = {{ {op['name']}: ({luau_type(op['arguments'][0])}, number) -> CommandResult }}\n"
 
     cpp = """// Generated POD-only Luau adapter. Native services finish before VM pushes.
 // Thanks to Celes, de Figueiredo and Ierusalimschy, "Binding C/C++ Objects to Lua",
@@ -231,11 +267,11 @@ WRITE_FIELDS
     Reject(state, 5, "unknown state field");
     return 0;
 }
-int32 InvokeCommand(lua_State* state) noexcept {
+NAMED_TARGETint32 InvokeCommand(lua_State* state) noexcept {
     GetCallContext(state).Operation = OPERATION_ID;
     Transaction& txn = Current(state);
     if (lua_gettop(state) != 2) { Reject(state, 6, "command expects entity and power"); }
-    const EntityRef target = Entity(state, 1);
+    const EntityRef target = READ_TARGET;
     const uint32 power = Number(state, 2, { .Min = POWER_MIN, .Max = POWER_MAX });
     const CommandResult result = COMMAND_NAME(txn, target, power);
     lua_createtable(state, 0, 2);
@@ -276,6 +312,17 @@ EVENT_FIELDS
 }
 }
 """.replace("NAMESPACE", ns).replace("COMMAND_NAME", op["name"])
+    cpp = cpp.replace("READ_TARGET", "NamedEntity(state, 1)" if is_named else "Entity(state, 1)")
+    cpp = cpp.replace("NAMED_TARGET", """EntityRef NamedEntity(lua_State* state, int32 index) noexcept {
+    // Check the type first: lua_tolstring would convert a number in place.
+    if (lua_type(state, index) != LUA_TSTRING) { Reject(state, 3, "World entity ID string required"); }
+    usize length = 0;
+    const char* id = lua_tolstring(state, index, &length);
+    EntityRef entity;
+    if (!ResolveWorldEntity(Current(state), id, length, entity)) { Reject(state, 3, "unknown World entity ID"); }
+    return entity;
+}
+""" if is_named else "")
     reads, writes = [], []
     for f in data["schemas"]["State"]["fields"]:
         key, kind = f["name"], f["type"]
@@ -294,7 +341,7 @@ EVENT_FIELDS
             if f["type"] == "EntityRef":
                 lines.append(f"    PushEntity(state, {expr});")
             else:
-                push = "lua_pushboolean" if f["type"] == "bool" else "lua_pushnumber"
+                push = {"bool": "lua_pushboolean", "uint32": "lua_pushnumber"}.get(f["type"], "lua_pushstring")
                 lines.append(f"    {push}(state, {expr});")
             lines.append(f'    lua_setfield(state, -2, "{f["name"]}");')
         cpp = cpp.replace(prefix + "_COUNT", str(len(data["schemas"][role]["fields"])))

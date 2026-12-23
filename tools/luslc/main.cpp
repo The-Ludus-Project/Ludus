@@ -48,7 +48,7 @@ const std::string_view USAGE =
     "                    [--byte-address-record STRUCT]... [--output FILE] [--report FILE] SOURCE\n"
     "       luslc format [--root DIR] [--check | --write] FILE...\n"
     "       luslc lsp    [--root DIR] [--include-directory DIR]... [--style strict|warn|off]\n"
-    "                    [--define NAME=VALUE]...\n"
+    "                    [--define NAME=VALUE]... [--translation-unit SOURCE]\n"
     "SOURCE, FILE and --include-directory are '/'-separated paths relative to --root (default: the\n"
     "current directory). --max-specializations is the specialization budget, 1 to 256 (default 256).\n"
     "--report writes specializations, groupshared clears, bindings, vertex inputs, configuration reads and\n"
@@ -61,6 +61,7 @@ struct Options final
 {
     std::string_view Command;
     std::string_view Root = ".";
+    std::string_view TranslationUnit;
     bool HasRoot = false;
     std::string_view Output;
     std::string_view Report;
@@ -155,6 +156,16 @@ struct Options final
             ++i;
             outOptions.Root = arguments[i];
             outOptions.HasRoot = true;
+        }
+        else if (argument == "--translation-unit" && outOptions.Command == "lsp" && hasValue == true)
+        {
+            ++i;
+            outOptions.TranslationUnit = arguments[i];
+            if (filesystem::ValidPath(outOptions.TranslationUnit) == false ||
+                outOptions.TranslationUnit.ends_with(".lusl") == false)
+            {
+                return false;
+            }
         }
         else if (argument == "--output" && hasValue == true)
         {
@@ -589,6 +600,7 @@ int main(int argc, char** argv)
 #endif
         LanguageServerOptions server;
         server.Root = options.HasRoot == true ? options.Root : std::string_view{};
+        server.TranslationUnit = options.TranslationUnit;
         server.IncludeDirectories = BorrowedView<const BorrowedView<const char>>(options.IncludeDirectories.GetData(),
                                                                                  options.IncludeDirectoryCount);
         server.Configuration =

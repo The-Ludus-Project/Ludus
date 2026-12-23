@@ -154,6 +154,67 @@ class IdentityTests(unittest.TestCase):
                                            platform="macos-arm64", flavor="Release", llvm="23.1.5")
 
 
+class BuildTests(unittest.TestCase):
+    def build(self, platform: str, flavor: str) -> list[list[str]]:
+        """Run the build recipe against a runner whose install step writes the SDK manifest."""
+        preset = published_sdk.preset_for(platform, flavor)
+        commands: list[list[str]] = []
+        with tempfile.TemporaryDirectory() as temporary:
+            engine = Path(temporary) / "engine"
+
+            def runner(command, **options):
+                self.assertEqual(options["cwd"], engine)
+                if str(command[0]) == "./scripts/install-sdk":
+                    manifest = engine / "out/install" / preset / "share/Ludus/LudusSdkManifest.json"
+                    manifest.parent.mkdir(parents=True)
+                    manifest.write_text(json.dumps({
+                        "source_revision": COMMIT, "target_triple": published_sdk.PLATFORMS[platform][1],
+                        "build_flavor": flavor, "compiler_id": "Clang", "compiler_version": "23.1.5",
+                        "sdk_variant": "variant"}))
+                commands.append([str(part) for part in command])
+                return Completed(returncode=0, stdout="", stderr="")
+
+            output = Path(temporary) / "output"
+            sdk_release.build_flavor(engine, COMMIT, platform, flavor, TOOLCHAINS[platform], output, runner)
+            self.assertTrue((output / published_sdk.archive_name(platform, flavor)).is_file())
+        return commands
+
+    def test_macos_installs_both_shader_tools_before_configuring(self):
+        # Publisher run 51235022067: Slang without SPIRV-Cross ended the macOS configure.
+        for flavor in published_sdk.FLAVORS:
+            with self.subTest(flavor=flavor):
+                commands = self.build("macos-arm64", flavor)
+                self.assertEqual([Path(command[0]).name for command in commands],
+                                 ["init.sh", "shader-probe", "bootstrap-spirv-cross", "cmake", "install-sdk"])
+                self.assertTrue(any(part.startswith("-DLUDUS_SLANG_COMPILER=") for part in commands[3]))
+
+    def test_linux_configures_without_shader_tools(self):
+        for flavor in published_sdk.FLAVORS:
+            with self.subTest(flavor=flavor):
+                commands = self.build("linux-x64", flavor)
+                self.assertEqual([Path(command[0]).name for command in commands], ["init.sh", "cmake", "install-sdk"])
+                self.assertFalse(any("LUDUS_SLANG_COMPILER" in part for part in commands[1]))
+
+    def test_macos_presets_use_the_translator_the_recipe_installs(self):
+        presets = {preset["name"]: preset for preset in
+                   json.loads((ROOT / "CMakePresets.json").read_text(encoding="utf-8"))["configurePresets"]}
+
+        def translator(name: str) -> str | None:
+            variables = presets[name].get("cacheVariables", {})
+            if "LUDUS_SPIRV_CROSS" in variables:
+                return variables["LUDUS_SPIRV_CROSS"]
+            parents = presets[name].get("inherits", [])
+            for parent in [parents] if isinstance(parents, str) else parents:
+                if (value := translator(parent)) is not None:
+                    return value
+            return None
+
+        for flavor in published_sdk.FLAVORS:
+            with self.subTest(flavor=flavor):
+                self.assertEqual(translator(published_sdk.preset_for("macos-arm64", flavor)),
+                                 "${sourceDir}/out/shader-tools/spirv-cross/bin/spirv-cross")
+
+
 class ManifestTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()

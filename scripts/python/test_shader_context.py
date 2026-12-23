@@ -231,6 +231,50 @@ class ShaderContextTests(unittest.TestCase):
         self.assertIn(source, files)
         self.assertEqual(payload['contexts'][0]['programs'], ['Color'])
 
+    def test_header_uses_executable_owners_and_stages_only_the_selected_draft(self):
+        package = self.manifest.parent
+        value = json.loads(self.manifest.read_text())
+        for program in value['programs']:
+            program['source'] = program['source'].replace('.slang', '.lusl')
+        self.manifest.write_text(json.dumps(value))
+        header = 'main_shaders/shared.luslh'
+        color = 'main_shaders/color.lusl'
+        depth = 'main_shaders/depth.lusl'
+        (package / color).write_text('#include "bridge.luslh"\n')
+        (package / 'main_shaders/bridge.luslh').write_text('#include "shared.luslh"\n')
+        (package / depth).write_text('#include "main_shaders/shared.luslh"\n')
+        (package / 'main_shaders/geometry.lusl').write_text('// #include "shared.luslh"\n')
+        (package / header).write_bytes(b'#pragma once\r\n// draft\r\n')
+        first = export_context(self.manifest, self.output, header, helper=self.helper)
+        self.assertEqual(first['context'], 'Color')
+        self.assertEqual([(item['id'], item['programs']) for item in first['contexts']],
+                         [('Color', ['Color']), ('Depth', ['Depth'])])
+        self.assertEqual(first['language'], 'lusl')
+        self.assertEqual((first['prefix'], first['suffix']), ('', ''))
+        directory = Path(first['server_arguments'][2])
+        self.assertEqual(first['uri'], (directory / header).as_uri())
+        self.assertEqual((directory / header).read_bytes(), (package / header).read_bytes())
+        self.assertIn(color, first['server_arguments'])
+        self.assertIn('struct RasterVarying', (directory / '_ludus_graph/graph_schemas.luslh').read_text())
+        self.assertEqual({entry['file'] for entry in first['navigation_sources']} - {''},
+                         {color, 'main_shaders/bridge.luslh', header})
+        second = export_context(self.manifest, self.output, header, helper=self.helper, context='Depth')
+        self.assertEqual(second['context'], 'Depth')
+        self.assertIn(depth, second['server_arguments'])
+        self.assertEqual({entry['file'] for entry in second['navigation_sources']} - {''}, {depth, header})
+        (package / depth).write_text('')
+        with self.assertRaisesRegex(ToolingError, 'context no longer includes'):
+            export_context(self.manifest, self.output, header, helper=self.helper, context='Depth')
+        (package / color).write_text('')
+        (package / 'shared.luslh').write_text('')
+        (package / depth).write_text('#include "shared.luslh"\n')
+        # The file beside depth.lusl shadows the same name at the package root.
+        with self.assertRaisesRegex(ToolingError, 'no executable program includes this header'):
+            export_context(self.manifest, self.output, 'shared.luslh', helper=self.helper)
+        (package / depth).write_text('')
+        with self.assertRaisesRegex(ToolingError, 'no executable program includes this header'):
+            export_context(self.manifest, self.output, header, helper=self.helper)
+
     @unittest.skipIf(os.name == 'nt', 'the stand-in luslc is a POSIX script')
     def test_linked_ray_callback_keeps_its_authored_context_and_typed_storage(self):
         from test_render_graph_ray import ROOT, stage_helper
@@ -260,6 +304,14 @@ class ShaderContextTests(unittest.TestCase):
             self.assertIn('StructuredBuffer<ProbeRecord> Reference;', header)
             self.assertIn('RWStructuredBuffer<ProbeRecord> Written;', header)
             self.assertIn('float32x2 First;\n        float32x2 Second;', header)
+            shared = shaders / 'shared.luslh'
+            shared.write_text('#pragma once\n')
+            module = shaders / 'storage.lusl'
+            module.write_text('#include "shared.luslh"\n' + module.read_text())
+            included = export_context(manifest, self.output, 'main_shaders/shared.luslh', helper=helper)
+            self.assertEqual(included['contexts'], payload['contexts'])
+            directory = Path(included['server_arguments'][2])
+            self.assertEqual((directory / '_ludus_graph/graph_schemas.luslh').read_text(), header)
             value = json.loads(manifest.read_text())
             bindings = next(p['bindings'] for p in value['programs'] if p['id'] == 'Generate')
             bindings[1]['slot'] = bindings[0]['slot']

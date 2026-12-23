@@ -116,6 +116,8 @@ raster shows screen-space diffusion. Ray previews show surface reflection only.
 The stone colours and distances are artistic presets for the skin diffusion
 model. These faceted polygon scenes are visual comparisons. For quantitative
 transmission tests use the [slab measurements](renderer-systems.md#metal-finite-slab-validation).
+The reference judges skin transmission up to
+[base colour 0.79](reference-renderer.md#material-support-decision).
 
 The [Stanford Computer Graphics Laboratory scans](https://graphics.stanford.edu/data/3Dscanrep/)
 allow research use and free redistribution with credit. Obtain Stanford’s
@@ -538,7 +540,9 @@ raster profiles show skin as its metallic-roughness surface. The CPU oracle and
 GPU-compute reference tracers carry light from each entry point to exit points
 of the same connected skin surface using the reference skin diffusion profile.
 The [finite-slab correction](renderer-systems.md#finite-slab-correction)
-allocates that diffuse light between the near and far faces of thin features.
+allocates that diffuse light between the near and far faces of thin features. The
+skin's base colour is the diffuse reflectance of a thick piece of it. A thin
+piece reflects less and transmits the rest that it does not absorb.
 GPU previews and render-graph ray passes shade its surface reflection only. See
 [hair and skin rendering](renderer-systems.md#hair-and-skin-rendering).
 

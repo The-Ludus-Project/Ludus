@@ -15,6 +15,7 @@
 
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/parsing/json.hpp>
+#include <ludus/foundation/strings/status.hpp>
 #include <ludus/tooling/shader_language/formatter.hpp>
 #include <ludus/tooling/shader_language/preprocessor.hpp>
 #include <ludus/tooling/shader_language/semantic.hpp>
@@ -838,14 +839,27 @@ private:
                 return false;
             }
         }
-        if (mHasRoot == true && document.IsInsideRoot == true &&
-            analysis.Files.AddDependencies(mRoot, mOptions.IncludeDirectories) == false)
+        // File zero always owns the editor's offsets, even when preprocessing starts in
+        // the including module. Load it after the overlays so unsaved bytes win.
+        std::string_view module = GetView(document.Path);
+        if (mHasRoot == true && document.IsInsideRoot == true)
         {
-            return false;
+            if (module.ends_with(".luslh") == true && mOptions.TranslationUnit.empty() == false)
+            {
+                module = mOptions.TranslationUnit;
+                if (analysis.Files.TryAdd(mRoot, module, true) == false)
+                {
+                    return false;
+                }
+            }
+            if (analysis.Files.AddDependencies(mRoot, mOptions.IncludeDirectories) == false)
+            {
+                return false;
+            }
         }
         analysis.Request = language::PreprocessRequest{};
         analysis.Request.Files = analysis.Files.GetFiles();
-        analysis.Request.Source = MakeView(GetView(document.Path));
+        analysis.Request.Source = MakeView(module);
         analysis.Request.IncludeDirectories = mOptions.IncludeDirectories;
         analysis.Request.Configuration = mOptions.Configuration;
         analysis.Document = index;
@@ -1103,19 +1117,67 @@ private:
         writeMessage(writer);
     }
 
+    /// Hover and signature help show the declared space, which is absent from the interned type.
+    [[nodiscard]] language::TypeNameText formatDeclaredType(const language::Symbol& declared) const noexcept
+    {
+        const language::SemanticModel& model = mAnalysis.Model;
+        const language::TypeNameText base =
+            language::FormatTypeName(model, declared.Type, mAnalysis.Request, mAnalysis.Preprocessed);
+        const Array<language::SyntaxNode>& nodes = mAnalysis.Tree.Nodes;
+        if (declared.Declaration >= nodes.GetSize())
+        {
+            return base;
+        }
+        uint32 type = nodes[declared.Declaration].FirstChild;
+        while (type != language::NO_NODE && nodes[type].Kind == language::SyntaxKind::Attribute)
+        {
+            type = nodes[type].NextSibling;
+        }
+        if (type == language::NO_NODE || nodes[type].Kind != language::SyntaxKind::Type ||
+            nodes[type].FirstChild == language::NO_NODE)
+        {
+            return base;
+        }
+
+        // Insert inside a resource's element type, or before any array dimensions.
+        const uint32 element = nodes[type].FirstChild;
+        const bool hasNestedType = nodes[element].FirstChild != language::NO_NODE;
+        if (hasNestedType == true)
+        {
+            type = element;
+        }
+        const std::string_view name = base.GetView();
+        const usize end = name.find(hasNestedType == true ? '>' : '[');
+        language::TypeNameText text;
+        (void)text.TryAssign(name.substr(0, end));
+        for (uint32 child = nodes[type].FirstChild; child != language::NO_NODE; child = nodes[child].NextSibling)
+        {
+            const uint32 symbol = model.NodeSymbols[child];
+            if (symbol >= model.Symbols.GetSize() || model.Symbols[symbol].Kind != language::SymbolKind::Space ||
+                text.TryAppend(child == nodes[type].FirstChild ? "<" : ", ") != StringStatus::Ok ||
+                text.TryAppend(spellToken(model.Symbols[symbol].NameToken)) != StringStatus::Ok)
+            {
+                return base;
+            }
+        }
+        if (text.TryAppend(">") != StringStatus::Ok ||
+            (end < name.size() && text.TryAppend(name.substr(end)) != StringStatus::Ok))
+        {
+            return base;
+        }
+        return text;
+    }
+
     /// A one-line description of `symbol`, as hover shows it.
     void describeSymbol(uint32 symbol, Line& inoutLine) const noexcept
     {
         const language::Symbol& declared = mAnalysis.Model.Symbols[symbol];
-        const auto typeName = [this](uint32 type) { // ludus-style: inferred-type: lambda closure
-            return language::FormatTypeName(mAnalysis.Model, type, mAnalysis.Request, mAnalysis.Preprocessed);
-        };
         const std::string_view name = spellToken(declared.NameToken);
         switch (declared.Kind)
         {
             case language::SymbolKind::Function:
             case language::SymbolKind::Intrinsic: {
-                const language::TypeNameText result = typeName(declared.Type);
+                const language::TypeNameText result = formatDeclaredType(declared);
                 inoutLine.Append(result.GetView());
                 inoutLine.Append(" ");
                 inoutLine.Append(name);
@@ -1124,7 +1186,7 @@ private:
                 {
                     const language::Symbol& parameter =
                         mAnalysis.Model.Symbols[mAnalysis.Model.Members[declared.FirstMember + i]];
-                    const language::TypeNameText type = typeName(parameter.Type);
+                    const language::TypeNameText type = formatDeclaredType(parameter);
                     inoutLine.Append(i == 0 ? "" : ", ");
                     inoutLine.Append(parameter.Direction == language::ParameterDirection::Out     ? "out "
                                      : parameter.Direction == language::ParameterDirection::Inout ? "inout "
@@ -1163,7 +1225,7 @@ private:
                 return;
             }
             default: {
-                const language::TypeNameText type = typeName(declared.Type);
+                const language::TypeNameText type = formatDeclaredType(declared);
                 inoutLine.Append(getConstantQualifier(declared));
                 inoutLine.Append(type.GetView());
                 inoutLine.Append(" ");
@@ -1781,9 +1843,6 @@ private:
     {
         const language::SemanticModel& model = mAnalysis.Model;
         const language::Symbol& function = model.Symbols[overload.Symbol];
-        const auto typeName = [this](uint32 type) { // ludus-style: inferred-type: lambda closure
-            return language::FormatTypeName(mAnalysis.Model, type, mAnalysis.Request, mAnalysis.Preprocessed);
-        };
         Array<char> label;
         StaticArray<uint64, language::MAX_FUNCTION_PARAMETERS> starts{};
         StaticArray<uint64, language::MAX_FUNCTION_PARAMETERS> ends{};
@@ -1792,13 +1851,13 @@ private:
         const uint32 count = function.MemberCount < language::MAX_FUNCTION_PARAMETERS
                                  ? function.MemberCount
                                  : language::MAX_FUNCTION_PARAMETERS;
-        const language::TypeNameText returnType = typeName(function.Type);
+        const language::TypeNameText returnType = formatDeclaredType(function);
         bool isOk = AppendText(returnType.GetView(), label) == true && AppendText(" ", label) == true &&
                     AppendText(spellToken(function.NameToken), label) == true && AppendText("(", label) == true;
         for (uint32 i = 0; i < count && isOk == true; ++i)
         {
             const language::Symbol& parameter = model.Symbols[model.Members[function.FirstMember + i]];
-            const language::TypeNameText parameterType = typeName(parameter.Type);
+            const language::TypeNameText parameterType = formatDeclaredType(parameter);
             isOk = (i == 0 || AppendText(", ", label) == true);
             byteStarts[i] = label.GetSize();
             starts[i] = GetUtf16Length(GetView(label));

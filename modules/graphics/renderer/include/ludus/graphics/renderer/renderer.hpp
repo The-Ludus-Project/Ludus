@@ -781,6 +781,19 @@ public:
     /// between periodic readbacks; a Ready capture's pixels are fully read back.
     [[nodiscard]] rhi::RasterStatus
     CopyReferencePixels(ReferenceCapture, ReferencePixel* output, ludus::foundation::usize count) const noexcept;
+    /// Copy part of the image CopyReferencePixels returns, so a caller can spread a large copy over several frames.
+    /// Copies between calls to AdvanceReferenceCapture come from one state of the capture; copies on either side of
+    /// one may hold different committed counts.
+    /// @param capture Capture owned by this renderer.
+    /// @param firstPixel First pixel to copy, in top-left row order.
+    /// @param outPixels Destination; its size is the number of consecutive pixels to copy.
+    /// @return Ready after the copy; InvalidHandle for a stale or foreign capture; InvalidDescription for an empty
+    ///         destination or a range outside the image. Failure preserves outPixels. No allocation or GPU wait.
+    /// @note Owner thread, between frames.
+    [[nodiscard]] rhi::RasterStatus
+    CopyReferencePixelRange(ReferenceCapture capture,
+                            ludus::foundation::usize firstPixel,
+                            ludus::foundation::BorrowedView<ReferencePixel> outPixels) const noexcept;
     /// Encode the versioned LUHDR01 little-endian FP32 RGB/count capture and frozen
     /// profile metadata into caller storage. Required bytes and PFM conversion are
     /// documented in the renderer guide. Capacity/other failure preserves output

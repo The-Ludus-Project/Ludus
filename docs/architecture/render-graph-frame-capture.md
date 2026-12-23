@@ -712,7 +712,8 @@ are left out.
 capture band holds up the Editor. The Editor's graph and RT1 captures submit on the
 World viewport's device. On Metal, Direct3D 12 and Vulkan that device submits to
 the same queue as Qt Quick (`QtViewportDevice`, `apps/editor/src/qt_viewport_device_*`),
-so Qt's next frame waits for the band in flight. Matt Pettineo found that a long
+so Qt's next frame waits for the band in flight. Direct3D 12 has the shared queue but
+[no such capture yet](#backend-coverage). Matt Pettineo found that a long
 dispatch was not preempted for a compositor on the Nvidia GPU he measured, even on a
 separate queue (*Breaking Down Barriers*, parts 4 and 6; see the
 [RHI reference review](rhi-gdi-gems-review.md#synchronization-attachments-and-schedules)).
@@ -779,8 +780,52 @@ LUDUS_CAPTURE_UI_SCENARIO=rt1-gpu-compute caffeinate -u -d out/build/macos-clang
 (`_GRAPH_WIDTH`, `_GRAPH_HEIGHT`), the RT1 long side and depth
 (`_REFERENCE_LONG_SIDE`, `_REFERENCE_DEPTH`), samples (`_SAMPLES`) and the window
 length (`_WINDOW_MILLISECONDS`), each prefixed `LUDUS_CAPTURE_UI`. Without a capture
-profile the graph uses the interactive package and eight lamps. On Windows and Linux
-omit `caffeinate` and use the corresponding build tree.
+profile the graph uses the interactive package and eight lamps.
+
+The record is written only after the capture completes, within 30 minutes by default.
+On a slower GPU raise `LUDUS_CAPTURE_UI_COMPLETION_MINUTES` (at most 1440), or the run
+fails and its measurements are lost. The graph record's `longestBandMilliseconds` is
+the longest band of every measured sample; compare it with the two-second TDR default.
+
+### Backend coverage
+
+| Scenario | Metal | Vulkan | Direct3D 12 |
+| --- | --- | --- | --- |
+| `graph` | [Measured](#measurements-metal) | Not measured | Not available: the `dxil` profile refuses the template |
+| `rt1-gpu-compute` | [Measured](#measurements-metal) | Not measured | Not available: the Windows Editor has no reference compute kernels |
+| `rt1-native-queries` | [Measured](#measurements-metal) | Needs an adapter with inline ray queries; otherwise the case skips | Not available: no ray query backend |
+
+**Vulkan.** Run the harness on a Linux machine with a physical adapter, in a Wayland or
+X11 session with the display on and the Editor window visible. The project's only such
+machine is the maintainer's Intel UHD Graphics 620 laptop, which has no inline ray
+queries. Its first two scenarios are
+[#3831](https://github.com/The-Ludus-Project/Ludus/issues/3831). Prepare the
+[Linux Editor build](../development/editor-workspace.md), then:
+
+```bash
+cmake --build out/build/linux-clang-development --target ludus_editor_tests ludus_render_graph_ray_tests
+export LUDUS_CAPTURE_UI_GRAPH_PROFILE="$(find out/build/linux-clang-development -name 'rg2_polygonal_light_sampling_capture*.lurgcp' | head -1)"
+export LUDUS_CAPTURE_UI_COMPLETION_MINUTES=480
+for scenario in graph rt1-gpu-compute; do
+  LUDUS_CAPTURE_UI_SCENARIO=$scenario LUDUS_CAPTURE_UI_RECORD="$PWD/out/capture-ui-$scenario.json" \
+    out/build/linux-clang-development/apps/editor/ludus_editor_tests '[.capture-ui-frame-interval]'
+done
+```
+
+Check that the record's `host` names the physical adapter and not `llvmpipe`. Save open
+work first: a long dispatch has already caused a
+[context reset on this GPU](https://github.com/The-Ludus-Project/Ludus/issues/3194#issuecomment-7790046250).
+
+**Direct3D 12.** No capture can share Qt Quick's queue on Windows yet, whatever the
+adapter, so there is nothing to measure and the harness is not built there. The
+template's `ComputeBvh` passes have no ordered native record, which the `dxil` profile
+requires. [#3242](https://github.com/The-Ludus-Project/Ludus/issues/3242) adds compute
+traversal and the GPU RT1 reference, and
+[#3243](https://github.com/The-Ludus-Project/Ludus/issues/3243) adds inline ray queries.
+Measuring the interval then also needs the harness in the Windows Editor tests and a
+physical adapter. Take the driver version from the
+[Windows inventory](windows-direct3d12.md#physical-runtime-evidence), because the
+harness's `driver` fields are empty on Direct3D 12.
 
 ### Measurements: Metal
 
@@ -821,7 +866,7 @@ refresh every 250 ms copies the 2.7-megapixel image from the capture and tone ma
 it on the GUI thread. That takes 43 to 86 ms, followed by about 10 ms of status and
 control updates. At the time of this measurement each GPU-compute sample took one
 dispatch of about 54 ms. RT1 now [splits large samples into row bands](renderer-systems.md#gpu-compute-reference).
-This change leaves the GUI refresh cost in place.
+The refresh itself is now [spread over service ticks](#rt1-display-refresh).
 
 ### Trial: bands sized from measured time
 
@@ -868,13 +913,81 @@ The misses that remain have their own causes:
   scene a row takes up to 57 ms. Splitting a costly row into column tiles, or keeping
   the next band queued so the GPU does not wait between bands, is
   [#3829](https://github.com/The-Ludus-Project/Ludus/issues/3829).
-- **RT1 display refresh.** RT1 copies and tone maps its whole image on the GUI
-  thread. That is [#3830](https://github.com/The-Ludus-Project/Ludus/issues/3830).
-- **Vulkan and Direct3D 12.** These were not measured: the project has no Windows
-  or Linux machine with a display for the Editor. The
+- **RT1 display refresh.** RT1 copied and tone mapped its whole image on the GUI
+  thread. The next section describes the fix.
+- **Vulkan and Direct3D 12.** Neither is measured. [Backend coverage](#backend-coverage)
+  states what each needs, the
   [GPU coverage ledger](../development/gpu-coverage-ledger.md) records the gaps, and
-  [#3831](https://github.com/The-Ludus-Project/Ludus/issues/3831) runs the harness
-  there.
+  [#3831](https://github.com/The-Ludus-Project/Ludus/issues/3831) owns the runs.
+
+### RT1 display refresh
+
+The Reference window shows an RT1 capture while it traces. Every 250 ms it copies the
+capture's means, tone maps them and scales the result to the preview. No step may hold
+the GUI thread for a whole image:
+
+- **Copy and tone map.** `ReferenceDisplayPass`
+  (`apps/editor/src/internal/reference_display_pass.h`) converts four rows at a time.
+  While the capture traces, conversion gets half of each 8 ms service tick and tracing
+  gets the rest. The previous image stays on screen until every row is converted.
+- **Scale to the preview.** `CapturedImageView` scales the finished image on a worker
+  thread. Qt's smooth scaling blocks its caller until pool threads finish, and on a busy
+  machine that wait reached 110 ms for 0.2 ms of GUI-thread work.
+- **Final image.** Once the last sample is in, the window converts the image again from
+  the first row, with the whole tick for conversion. It reports the capture as finished
+  only after that. The final image therefore equals `CopyDisplayImage` exactly, and
+  **Stop** can no longer discard a finished capture. A progressive image can mix sample
+  counts, because samples may arrive between two groups of rows.
+
+**Save…** still encodes the full-resolution HDR and PNG from the capture itself. The
+rows and the saved PNG share one conversion, `EncodeDisplayRows`, so the refresh does
+not change saved images.
+
+The first measurement's slow Stop with native queries probably had the same cause: the
+old refresh could run while the window handled the click. The comparison below did not
+reproduce it with either refresh. The window's own work on Stop takes about 5 ms, and
+native ray queries submit one small tile at a time, so they leave little GPU work to
+wait for.
+
+**Results.** Machine load changes these maxima, so one build held both refreshes and
+alternated them, five runs each, on the same Apple M5 (Metal, macOS 26.6). GPU compute
+captured 256 samples per pixel and native queries 6, at a 2048-pixel long side and depth 8.
+Each cell gives the lowest and highest of the five run maxima, in milliseconds.
+
+| Run | Typing: field | Stop: field | Stop: viewport | Drag: widget | Drag: viewport |
+| --- | --- | --- | --- | --- | --- |
+| GPU compute, whole image | **109–184** | 9–36 | 14–78 | **112–258** | **105–248** |
+| GPU compute, sliced | 26–37 | 12–25 | 12–42 | 62–**161** | 54–**221** |
+| Native ray queries, whole image | 91–**219** ¹ | 6–35 | 16–33 | **109–211** | 92–**220** |
+| Native ray queries, sliced | 29–47 | 8–35 | 22–67 | 55–**149** | 52–**159** |
+
+¹ Without one 2.4 s outlier. Some control windows, which have no capture, had gaps of
+0.5 to 37 s too, so something outside the capture interrupted the display.
+
+- **Typing and Stop** are within the 100 ms budget in all ten sliced runs, taken at a load
+  average of 9 to 24. A sliced native-query run at the original 256 samples took 56 ms for
+  typing, 30 ms for the field after Stop and 15 ms for the viewport after Stop. The first
+  measurement took 73, 110 and 168 ms.
+- **On an overloaded machine the budget does not hold.** Ten more sliced runs at a load
+  average of 30 to 80 took two to three times as long to capture. Typing stayed below
+  100 ms in eight of them, with maxima of 122 and 465 ms in the other two. The field
+  answered Stop within 100 ms in nine, and the viewport in six.
+- **Drag** improved but still exceeds 100 ms in four of the ten sliced runs: two of five
+  for each traversal. Its viewport p95 fell from 53–187 ms to 30–43 ms. For GPU
+  compute, RT1's row bands have a [250 ms target](renderer-systems.md#gpu-compute-reference)
+  per dispatch, and every drag maximum was below it.
+- **Capture time** did not change measurably. Five alternating pairs of five-sample
+  native captures averaged 29.4 s with the old refresh and 29.3 s with the sliced one.
+  One sliced run is missing: the harness had dragged the panel to zero width, so its field
+  could not repaint. Each drag now restores the splitter; the table predates that fix.
+- **The harness now uses the Editor's own style.** It had drawn the Reference window with
+  the platform style. On macOS 26 that style renders each control through SwiftUI, and
+  sampling the GUI thread showed those repaints taking most of the time after Stop. The
+  [first table](#measurements-metal) used the platform style, so compare the rows above
+  with each other rather than with it.
+
+The Render graph source and the comparison refresh still convert whole images on the GUI
+thread. They run in the same window but were not part of this measurement.
 
 ## Open questions
 

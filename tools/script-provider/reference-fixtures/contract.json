@@ -1,0 +1,91 @@
+{
+  "version": 1,
+  "namespace": "ludus_test::references",
+  "config": [
+    {
+      "id": 1,
+      "name": "Finish",
+      "type": "AssetRef",
+      "kind": "material",
+      "default": "material/brass"
+    },
+    {
+      "id": 2,
+      "name": "Home",
+      "type": "WorldEntityRef",
+      "default": "door/north"
+    }
+  ],
+  "state": [
+    {
+      "id": 1,
+      "name": "Accepted",
+      "type": "uint32",
+      "min": 0,
+      "max": 8,
+      "default": 0
+    }
+  ],
+  "event": [
+    {
+      "id": 1,
+      "name": "Mode",
+      "type": "uint32",
+      "min": 0,
+      "max": 8,
+      "default": 0
+    },
+    {
+      "id": 2,
+      "name": "Target",
+      "type": "EntityRef"
+    }
+  ],
+  "operations": [
+    {
+      "id": 300,
+      "name": "Paint",
+      "phase": 1,
+      "capability": 1,
+      "arguments": [
+        {
+          "id": 1,
+          "name": "Door",
+          "type": "WorldEntityRef"
+        },
+        {
+          "id": 2,
+          "name": "Finish",
+          "type": "AssetRef",
+          "kind": "material"
+        }
+      ]
+    },
+    {
+      "id": 301,
+      "name": "Attach",
+      "phase": 1,
+      "capability": 1,
+      "arguments": [
+        {
+          "id": 1,
+          "name": "Item",
+          "type": "AssetRef"
+        }
+      ]
+    },
+    {
+      "id": 302,
+      "name": "Open",
+      "phase": 1,
+      "capability": 1,
+      "arguments": [
+        {
+          "id": 1,
+          "name": "Target",
+          "type": "EntityRef"
+        }
+      ]
+    }
+  ]
+}

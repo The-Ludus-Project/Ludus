@@ -1687,7 +1687,8 @@ editor has no literal to complete, check or list in Used By.
 - **Contract types first.** [#3012](https://github.com/The-Ludus-Project/Ludus/issues/3012) adds asset
   and entity reference types to behavior contracts, resolved by the cook and at
   World load, and declared in `contract.d.luau`. That is runtime work owned by
-  the behavior subsystem, not the code editor.
+  the behavior subsystem, not the code editor. The
+  [behavior contract](behavior-s4.md#named-references) now has both types.
 - **Editor work split out.** [#3013](https://github.com/The-Ludus-Project/Ludus/issues/3013), blocked
   by #3012, completes and checks those literals in Luau with the World JSON
   reference machinery (batch 9) and adds scripts to the Used By window

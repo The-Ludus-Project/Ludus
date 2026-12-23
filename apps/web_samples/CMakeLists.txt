@@ -18,6 +18,7 @@ set(cooked "${CMAKE_CURRENT_BINARY_DIR}/encounter")
 add_custom_target(ludus_web_encounter_cook
     COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/python/ludus_tools/behavior_cook.py"
         --contract "${scripted}/contract.json" --package "${scripted}/package.json" --output "${cooked}"
+        --catalog "${scripted}/../assets/catalog.json"
         --profile "${PROJECT_BINARY_DIR}/modules/runtime/behavior/profile.json"
         --compiler "${PROJECT_SOURCE_DIR}/out/luau-probe/host-compiler/luau-compile"
         --analyzer "${PROJECT_SOURCE_DIR}/out/luau-probe/host-compiler/luau-analyze"

@@ -75,7 +75,7 @@ enum class SyntaxKind : foundation::uint8
     /// `static_assert(condition, "message");`. Token: `static_assert`. Children: the condition and the
     /// message StringLiteral.
     StaticAssert,
-    /// `space Name;`, a coordinate space that vector and matrix types name, as in
+    /// `space Name;`, a space named by numeric scalars, vectors or floating-point matrices, as in
     /// `float32x3<World>`. `space` is contextual: it begins a declaration only before a name and `;`.
     /// Token: the name.
     SpaceDeclaration,

@@ -357,7 +357,9 @@ each stage:
    `sdk-<commit>` release is already published.
 2. **build**: one job per platform. The job installs the official LLVM archive
    that `config/sdk_toolchain.json` pins. The packaged commit's copy of that file
-   wins; the trusted copy covers older commits that lack it. The job then builds,
+   wins; the trusted copy covers older commits that lack it. The macOS job also
+   installs the pinned Slang and SPIRV-Cross, because its SDKs include compiled
+   renderer shaders. The job then builds,
    installs and archives every published flavor from a second checkout of the
    commit. It rejects an installed SDK whose manifest names another commit,
    target, flavor or compiler.
@@ -981,16 +983,31 @@ When no hosted runner accepts a queued job, GitHub cancels it with the annotatio
 On 2026-11-02 this cancelled native, sanitizer, analyzer and macOS documentation
 jobs that were queued together. `.github/workflows/batch-runner-retry.yml` runs
 trusted `main` code after a batch run completes without success. It re-runs only
-a job that was cancelled without a runner and carries that annotation, with the
-jobs that depend on it; the others keep their results. GitHub re-runs jobs only in
-a completed run, so the retried job asks for one runner after everything else has
+jobs that were cancelled without a runner and carry that annotation, with the
+jobs that depend on them; the others keep their results. GitHub re-runs jobs only in
+a completed run, so the retried jobs ask for runners after everything else has
 finished. A re-run attempt copies each job it does not run under a new id without
 the original's annotations, so a later round still retries a copy whose name and
 completion time match a job already found without a runner.
 
-The retry waits five minutes, re-runs one job per round and stops after two
-rounds (`MAX_ACQUISITION_RETRIES` in `scripts/python/batch_ci.py`), so an outage
-cannot hold the promotion slot indefinitely. It does not retry when another job
+The retry waits five minutes, re-runs every such job in one round and stops after
+two rounds (`MAX_ACQUISITION_RETRIES` in `scripts/python/batch_ci.py`), so an outage
+cannot hold the promotion slot indefinitely. Batch 51246438429 lost two jobs when
+each round re-ran only one: a newer batch started before the second round, and a
+candidate with no failing test was not promoted. GitHub's only request for several
+jobs at once re-runs the run's failed jobs, and its documentation does not say
+whether that includes cancelled ones. If GitHub refuses the request or re-runs none
+of the lost jobs, the retry re-runs one job per round as before.
+
+A completed batch releases the promotion slot, so a waiting scheduled tick would
+start the next candidate before the delay ends. A scheduled tick therefore captures
+nothing when the previous batch lost jobs only for lack of a runner, completed
+within the last 30 minutes (`RETRY_DEFERRAL_SECONDS`) and has a retry left. Its
+notice names that batch, `develop` stays unattempted, and a later tick captures it.
+A manual dispatch never waits, and a tick that cannot read the previous batch
+captures as usual.
+
+The retry does not run when another job
 failed, when **Cancel failed batch** stopped the run, or when a newer batch is
 already validating a later `develop` commit. The native **Ubuntu Clang** gate
 fails whenever a job it reads did not succeed, so neither the retry nor the
@@ -1148,18 +1165,24 @@ suite, including renderer, content, text, worker, GameHost and Behavior. Its pos
 control requires both a clean startup and a specific fatal heap-buffer-overflow
 finding. The job archives the probe, control logs and exact CTest results.
 Sanitized WARP work is slow and varies with the hosted runner, so this job has
-a 90-minute limit instead of 60. The qualification script allows 55 minutes
+a 120-minute limit instead of 60. The qualification script allows 55 minutes
 for the ASan build after cold builds reached almost 44 minutes in batches
-47931290929 and 47969453767. CTest runs `ludus_render_graph_dxil_tests` as
+47931290929 and 47969453767, and 60 minutes for its tests, which need about 46
+on a slow runner. CTest runs `ludus_render_graph_dxil_tests` as
 eight Catch2 shards, `ludus_render_graph_dxil_tests_0` to `_7`, each with a
 600-second deadline, or 1200 seconds under ASan/UBSan. The suite draws on the
 [packaged WARP](../architecture/windows-direct3d12.md#packaged-warp-for-tests),
 except two depth-precision cases in `ludus_render_graph_dxil_system_warp_tests`,
 which use the system WARP. A failing shard prints
 the duration of each of its cases. The qualification inventory requires every
-shard index named by `--shard-count`. On a typical runner the job takes about
-41 minutes and the whole suite about 510 seconds; a slow runner needs about
-1.5 times as long. Unsanitized, the suite grew from about 270 seconds to over
+shard index named by `--shard-count`. With `ludus_foundation_math_tests` at
+18 seconds, the job took 85 minutes and the eight shards 764 seconds in
+[run 51174823477](https://github.com/The-Ludus-Project/Ludus/actions/runs/51174823477).
+On a slow runner, where that test took 29 seconds, they took 96 minutes and
+1107 seconds in
+[run 51224815794](https://github.com/The-Ludus-Project/Ludus/actions/runs/51224815794).
+If a slow runner leaves less than 15 minutes of the limit,
+split the job instead of raising the limit again. Unsanitized, the suite grew from about 270 seconds to over
 600 on 17 November 2026 as default-graph cases were added.
 Windows quality subprocesses share the editor's suspended-process admission and
 kill-on-close Job owner. Their tests verify descendant cleanup, output bounds

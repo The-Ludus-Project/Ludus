@@ -59,6 +59,9 @@ def arguments(project, build, sdk):
     cook.require((resource/'behavior_cook.py').is_file() and (resource/'behavior_graph.py').is_file(), 'Behavior SDK cook modules missing')
     for key in ('profile','compiler','analyzer'):
         cook.require(tools[key].is_file(), 'Behavior SDK host tools missing; explicitly install/prepare the optional component')
+    # Pass the catalog only to a contract that names assets: the cook of an earlier project SDK has no such option.
+    if b'"AssetRef"' in value['contract'].read_bytes():
+        tools['catalog'] = Path(project).resolve()/'assets/catalog.json'
     return [argument for key,value in tools.items() for argument in ('--'+key,str(value))]
 
 

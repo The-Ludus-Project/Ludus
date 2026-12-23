@@ -251,7 +251,7 @@ enum class DiagnosticCode : foundation::uint16
     /// applied to a value outside its source space.
     SpaceMismatch = 555,
     /// A space argument that names no `space`, a wrong number of them, or spaces on a type other
-    /// than a floating-point vector or matrix.
+    /// than a numeric scalar, numeric vector or floating-point matrix.
     InvalidSpace = 556,
     /// An `Interlocked` call whose destination is not an `int32` or `uint32` element of an
     /// `RWStructuredBuffer` or `groupshared` variable, or whose original value is not an `out`
