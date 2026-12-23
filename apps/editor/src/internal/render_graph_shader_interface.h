@@ -10,7 +10,7 @@ class QWidget;
 
 namespace ludus::editor
 {
-/// Describe every program using sourceFile in the draft build manifest, including
+/// Describe the selected program (all programs if empty) using sourceFile in the draft manifest, including
 /// graph resource ports supplied by the shader context.
 /// Ray declarations come from the compiler's bundled shader sources. sources supplies
 /// draft payload files by package-relative path; missing payloads are reported explicitly.
@@ -18,7 +18,8 @@ namespace ludus::editor
 [[nodiscard]] QString DescribeShaderInterface(const QByteArray& manifest,
                                               const QString& sourceFile,
                                               const QMap<QString, QByteArray>& sources = {},
-                                              const QJsonArray& resources = {});
+                                              const QJsonArray& resources = {},
+                                              const QString& selectedProgram = {});
 /// Create the searchable, read-only code reference around the caller's text view.
 /// Qt parents the view and returned widget to parent; GUI thread only.
 [[nodiscard]] QWidget* CreateShaderInterfaceView(QPlainTextEdit* textView, QWidget* parent);

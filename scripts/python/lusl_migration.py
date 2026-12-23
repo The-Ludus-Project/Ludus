@@ -2,7 +2,7 @@
 
 `config/lusl_migration.json` lists the directories whose shaders are LUSL and the Slang files the
 repository keeps, each with its reason (docs/architecture/shading-language.md#l5d-migration-waves).
-Every Slang source under a migrated directory must be retained; any other is a failure, so a new
+Slang inputs need a retained entry. Published modules need their registered LUSL owner. A new
 `.slang`/`.slangh` file there is rejected however it arrived (added, renamed or copied). The check
 reads the whole tree, not only the changed files, and also validates the list itself.
 """
@@ -104,11 +104,28 @@ def check_migration(root: Path, head: str | None = None) -> list[str]:
         return failures
     migrated = [entry["path"] for entry in configuration["migrated"]]
     retained = [entry["path"] for entry in configuration["retained"]]
+    generated = configuration.get("generated", [])
+    if not isinstance(generated, list) or not all(isinstance(path, str) for path in generated):
+        return [f"{CONFIGURATION}: 'generated' must list the published Slang modules"]
+    for name in generated:
+        owner = PurePosixPath(name).with_suffix(".lusl")
+        if name not in files or not name.endswith(".slang") or str(owner) not in files:
+            failures.append(f"{name}: expected a generated Slang module and its LUSL owner {owner}")
+            continue
+        if head:
+            text = subprocess.run(
+                ["git", "show", f"{head}:{name}"], cwd=root, text=True, capture_output=True, check=True
+            ).stdout
+        else:
+            text = (root / name).read_text(encoding="utf-8")
+        # The generated-source CTest also recompiles and compares the entire file.
+        if not text.startswith(f"// Generated from {owner.name} by the Ludus LUSL compiler; do not edit.\n"):
+            failures.append(f"{name}: hand-written counterpart of {owner}; build ludus_generate_shared_shaders")
     for name in sorted(files):
         if not is_slang(name):
             continue
         scope = next((directory for directory in migrated if is_under(name, directory)), None)
-        if scope is None or any(is_under(name, path) for path in retained):
+        if scope is None or name in generated or any(is_under(name, path) for path in retained):
             continue
         failures.append(f"{name}: Slang source in the LUSL-migrated directory {scope}; {GUIDANCE}")
     return failures

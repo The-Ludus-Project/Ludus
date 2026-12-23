@@ -56,7 +56,7 @@ enum class SdkHeader : foundation::uint8
 {
     /// Not a recognized header, or a file Preprocess did not read.
     None,
-    /// The renderer's generated `scene_shader.luslh`: the shared scene shader interface
+    /// The renderer's public `scene_shader.luslh`: the shared scene shader interface
     /// (docs/architecture/shared-scene-shader-contract.md).
     SceneShader,
 };

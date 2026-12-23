@@ -1,0 +1,10 @@
+#pragma once
+extern slang "wave_field.slang"
+{
+    Complex32 ToWaveComplex(float32x2 value);
+    float32x2 PackWaveField(Complex32 value);
+    float32x2 MultiplyWaveField(float32x2 first, float32x2 second);
+    float32x2 MakeWavePhase(float32 phase);
+    float32 ScaleWaveWavelengthWorld(float32 designWavelengthWorld, float32 wavelengthNanometers);
+    float32x2 DivideWaveField(float32x2 numerator, float32x2 denominator);
+};

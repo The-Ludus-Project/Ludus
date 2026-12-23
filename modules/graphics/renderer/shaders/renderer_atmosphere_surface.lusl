@@ -1,0 +1,777 @@
+#define LUDUS_DEFERRED_SKIN 0
+#define LUDUS_DEFERRED_SKY_VISIBILITY_INPUT 0
+#include "renderer_atmosphere_layout.luslh"
+#include "foundation_math.luslh"
+static const uint32 ATMOSPHERE_CLIP_ROWS = 4;
+static const uint32 SURFACE_CLOUD_LAYER_UNIFORM_ROWS = LUDUS_CLOUD_LAYER_UNIFORM_ROWS;
+static const uint32 SURFACE_AURORA_LAYER_UNIFORM_ROWS = LUDUS_AURORA_LAYER_UNIFORM_ROWS;
+static const uint32 SURFACE_VOXEL_CLOUD_UNIFORM_ROWS = LUDUS_VOXEL_CLOUD_UNIFORM_ROWS;
+extern slang
+{
+    float32x2 EvaluateEnvironmentDfg(float32 roughness, float32 cosineView);
+    Texture2D<float32x4> atmosphereTransmittanceTexture;
+    Texture2D<float32x4> atmosphereMultipleTexture;
+    Texture2D<float32x4> atmosphereSkyTexture;
+    struct DeferredViewParameters
+    {
+        float32x4 ClipToWorldRows[ATMOSPHERE_CLIP_ROWS];
+        float32x4 EyeWorld;
+        float32x4 TargetSizePixel;
+
+        float32x4 Options;
+
+        float32x4 LightingView;
+
+        float32x4 AtmosphereRadialUpWorld;
+        float32x4 AtmosphereSunWorld;
+        float32x4 AtmosphereIlluminance;
+        float32x4 AtmosphereCameraWorld;
+        float32x4 AtmosphereMoonWorld;
+        float32x4 AtmosphereLunarIlluminance;
+        float32x4 AtmosphereCloudLayer[SURFACE_CLOUD_LAYER_UNIFORM_ROWS];
+        float32x4 AtmosphereAuroraLayer[SURFACE_AURORA_LAYER_UNIFORM_ROWS];
+        float32x4 AtmosphereVoxelCloud[SURFACE_VOXEL_CLOUD_UNIFORM_ROWS];
+    };
+    DeferredViewParameters deferredView;
+    static const uint32 SKY_VISIBILITY_RESOLUTION_DIVISOR;
+    Texture2D<float32> geometryDepthTexture;
+    Texture2D<float32x4> normalRoughnessTexture;
+    Texture2D<float32x4> skyVisibilityTexture;
+    static const float32 AEROSOL_SCALE_HEIGHT;
+    static const float32 ATMOSPHERE_KILOMETRES_PER_METRE;
+    struct AtmosphereCloudShade
+    {
+        float32 Cover;
+        float32 Extinction;
+        float32 BaseHeight;
+        float32 TopHeight;
+        float32x3 BaseRadiance;
+    };
+    struct AtmosphereSegment
+    {
+        float32x3 Radiance;
+        float32x3 Transmittance;
+        float32x3 ScatteringFraction;
+    };
+    struct AuroraLayerParameters
+    {
+        float32x4 AxisXWorld;
+        float32x4 AxisZWorld;
+    };
+    static const uint32 CLOUD_LAYER_PIECES;
+    struct CloudLayerEnvironment
+    {
+        float32 Cover;
+        float32 Extinction;
+        float32 SpanAbove;
+        float32 SpanBelow;
+        float32 BaseRadiance;
+        float32 TopRadiance;
+    };
+    struct CloudLayerParameters
+    {
+        float32x4 AxisXWorld;
+        float32x4 UpWorld;
+        float32x4 AxisZWorld;
+        float32x4 CameraLocal;
+        float32x4 Medium;
+        float32x4 Phase;
+        float32x4 TestSplit;
+        float32x4 TestRegion0;
+        float32x4 TestRegion1;
+        float32x4 Weather;
+        float32x4 Validation;
+        float32x4 IncidentSky;
+        float32x4 ShadowWorld;
+        float32x4 MoonWorld;
+        float32x4 LunarIlluminance;
+    };
+    struct CloudLayerSegment
+    {
+        float32x3 Radiance;
+        float32 Transmittance;
+        float32 EntryMetres;
+        float32 ExitMetres;
+    };
+    float32 ComputeCloudLayerSunTransmittance(in CloudLayerParameters cloud, in float32x3 positionLocal, in float32x3 sunLocal);
+    float32 ComputeHorizonCosine(float32 height);
+    static const float32 DIRECTION_EPSILON;
+    float32 EvaluateCloudLayerEnvironment(in CloudLayerEnvironment environment, float32 upCosine, out float32 outRadiance);
+    static const float32 GROUND_RADIUS;
+    float32 GetAtmosphereSkyAzimuth(in float32x3 directionWorld, in float32x3 upWorld, in float32x3 sunWorld);
+    float32 GetDistanceToGround(float32 height, float32 zenithCosine);
+    float32 GetDistanceToTop(float32 height, float32 zenithCosine);
+    AtmosphereSegment IntegrateAtmosphere(Texture2D<float32x4> transmittanceTable, Texture2D<float32x4> multipleTable, float32 height, float32 zenithCosine, float32 solarZenithCosine, float32 scatteringCosine, float32 distance, uint32 stepCount, bool hasMultiple);
+    float32x3 IntegrateAuroraLayer(in AuroraLayerParameters aurora, in float32x3 upWorld, in float32x3 directionWorld, float32 height, float32 maximumKilometres);
+    CloudLayerSegment IntegrateCloudLayerPiece(Texture2D<float32x4> transmittanceTable, Texture2D<float32x4> skyTable, in CloudLayerParameters cloud, in float32x3 directionWorld, in float32x3 upWorld, in float32x3 sunWorld, in float32x3 solarIlluminance, float32 height, float32 zenithCosine, float32 solarZenithCosine, float32 maximumMetres, uint32 pieceIndex);
+    AtmosphereSegment IntegrateShadedAtmosphere(Texture2D<float32x4> transmittanceTable, Texture2D<float32x4> multipleTable, float32 height, float32 zenithCosine, float32 solarZenithCosine, float32 scatteringCosine, float32 distance, uint32 stepCount, bool hasMultiple, in AtmosphereCloudShade shade);
+    struct VoxelCloudParameters
+    {
+        float32x4 AxisXWorld;
+        float32x4 UpWorld;
+        float32x4 AxisZWorld;
+        float32x4 CameraLocal;
+        float32x4 Medium;
+    };
+    CloudLayerSegment IntegrateVoxelCloud(Texture2D<float32x4> table, Texture2D<float32x4> skyTable, in VoxelCloudParameters cloud, in float32x3 directionWorld, in float32x3 upWorld, in float32x3 sunWorld, in float32x3 solarIlluminance, float32 heightKilometres, float32 maximumMetres);
+    AtmosphereCloudShade PrepareAtmosphereCloudShade(in CloudLayerParameters cloud, Texture2D<float32x4> transmittanceTable, in float32x3 sunWorld);
+    CloudLayerEnvironment PrepareCloudLayerEnvironment(in CloudLayerParameters cloud, float32 sunCosine);
+    static const float32 SHELL_HEIGHT;
+    static const uint32 SKY_HALF_HEIGHT;
+    static const int32x2 SKY_REGION_SIZE;
+    float32x3 SampleAtmosphereRegion(Texture2D<float32x4> table, in float32x2 coordinates, in int32x2 sizePixel, int32 offsetPixel);
+    float32x3 SampleAtmosphereSky(Texture2D<float32x4> skyTable, in float32x3 directionWorld, in float32x3 upWorld, in float32x3 sunWorld, float32 height);
+    float32 SampleCloudShadowMap(Texture2D<float32x4> tableTexture, in CloudLayerParameters cloud, in float32x3 positionLocal, in float32x3 lightLocal, bool hasMap);
+    float32x3 SampleTransmittance(Texture2D<float32x4> table, float32 height, float32 zenithCosine);
+    static const float32 TOP_RADIUS;
+    float32x3 ToCloudLayerLocal(in CloudLayerParameters cloud, in float32x3 directionWorld);
+    AuroraLayerParameters UnpackAuroraLayer(in float32x4 rows[SURFACE_AURORA_LAYER_UNIFORM_ROWS]);
+    CloudLayerParameters UnpackCloudLayer(in float32x4 rows[SURFACE_CLOUD_LAYER_UNIFORM_ROWS]);
+    VoxelCloudParameters UnpackVoxelCloud(in float32x4 rows[SURFACE_VOXEL_CLOUD_UNIFORM_ROWS]);
+};
+
+// Included only by the renderer-owned atmospheric deferred resolve. The three
+// sampled slots hold the atmosphere tables after G-buffer material evaluation.
+
+struct AtmosphereLocalFrame
+{
+    float32x3 UpWorld;
+    float32 Height;
+};
+
+AtmosphereLocalFrame GetAtmosphereLocalFrame(in float32x3 positionWorld)
+{
+    float32x3 offsetWorld = (positionWorld - deferredView.AtmosphereCameraWorld.xyz) * ATMOSPHERE_KILOMETRES_PER_METRE;
+    float32 height = deferredView.AtmosphereRadialUpWorld.w;
+    float32 radius = GROUND_RADIUS + height;
+    float32x3 radiusWorld = deferredView.AtmosphereRadialUpWorld.xyz * radius + offsetWorld;
+    float32 localRadius = length(radiusWorld);
+    AtmosphereLocalFrame frame = void;
+    frame.UpWorld = radiusWorld / max(localRadius, DIRECTION_EPSILON);
+    frame.Height = height + dot(offsetWorld, 2 * radius * deferredView.AtmosphereRadialUpWorld.xyz + offsetWorld) /
+        (localRadius + radius);
+    return frame;
+}
+
+// The cloud layer's transmittance from positionWorld toward a distant body (unit lightWorld; the Moon when isMoon,
+// else the Sun). The body the view's cloud shadow map follows (CloudLayerParameters::ShadowWorld) reads the map
+// (SampleCloudShadowMap) in the transmittance table's texture, which the atmosphere's table passes draw from the same
+// layer before this resolve; the other takes the map's mean-cover estimate. The layer frame is anchored at the view's
+// camera.
+float32 EvaluateAtmosphereCloudTransmittance(in float32x3 positionWorld, in float32x3 lightWorld, bool isMoon)
+{
+    CloudLayerParameters cloud = UnpackCloudLayer(deferredView.AtmosphereCloudLayer);
+    if (cloud.AxisXWorld.w <= 0)
+    {
+        return 1;
+    }
+    float32x3 positionLocal =
+        cloud.CameraLocal.xyz + ToCloudLayerLocal(cloud, positionWorld - deferredView.AtmosphereCameraWorld.xyz);
+    float32x3 lightLocal = ToCloudLayerLocal(cloud, lightWorld);
+#if LUDUS_DEFERRED_SKIN != 0
+    // The skin resolve keeps the exact per-pixel light ray. Apple's GPU compiler service fails (its connection is
+    // interrupted on every retry) building this largest resolve with the map lookup, though it builds the exact march.
+    return ComputeCloudLayerSunTransmittance(cloud, positionLocal, lightLocal);
+#else
+    bool hasMap = (cloud.ShadowWorld.w > 0) == isMoon;
+    return SampleCloudShadowMap(atmosphereTransmittanceTexture, cloud, positionLocal, lightLocal, hasMap);
+#endif
+}
+
+// The matched direct light of the Atmosphere's Sun or Moon (isMoon) at positionWorld: its illuminance above the air
+// along unit lightWorld, through the air (transmittance table, zero below the horizon) and through the cloud layer.
+// Geometric shadowing stays with the light's shadow map, so each visibility term applies once to this one light.
+float32x3 EvaluateAtmosphereDirectLight(in float32x3 positionWorld, in float32x3 lightWorld, in float32x3 illuminance, bool isMoon)
+{
+    AtmosphereLocalFrame frame = GetAtmosphereLocalFrame(positionWorld);
+    float32 lightCosine = clamp(dot(frame.UpWorld, lightWorld), -1, 1);
+    if (frame.Height < 0 || lightCosine < ComputeHorizonCosine(frame.Height))
+    {
+        return float32x3(0);
+    }
+    if (frame.Height > SHELL_HEIGHT)
+    {
+        float32 radius = GROUND_RADIUS + frame.Height;
+        float32 impactSquared = radius * radius * saturate(1 - lightCosine * lightCosine);
+        if (lightCosine >= 0 || impactSquared >= TOP_RADIUS * TOP_RADIUS)
+        {
+            return illuminance * EvaluateAtmosphereCloudTransmittance(positionWorld, lightWorld, isMoon);
+        }
+        lightCosine = -sqrt(saturate(1 - impactSquared / (TOP_RADIUS * TOP_RADIUS)));
+        frame.Height = SHELL_HEIGHT;
+    }
+    return illuminance * SampleTransmittance(atmosphereTransmittanceTexture, frame.Height, lightCosine) *
+        EvaluateAtmosphereCloudTransmittance(positionWorld, lightWorld, isMoon);
+}
+
+// What every environment direction of a pixel shares: the cloud layer's environment terms and the solar
+// illuminance reaching it through the air down to its middle height. Prepare it once and sample many directions.
+struct AtmosphereEnvironment
+{
+    CloudLayerEnvironment Cloud;
+    float32x3 CloudUpWorld;
+    float32x3 SolarAtCloud;
+};
+
+AtmosphereEnvironment PrepareAtmosphereEnvironment()
+{
+    AtmosphereEnvironment environment = void;
+    CloudLayerParameters cloud = UnpackCloudLayer(deferredView.AtmosphereCloudLayer);
+    float32 sunCosine = clamp(dot(cloud.UpWorld.xyz, deferredView.AtmosphereSunWorld.xyz), -1, 1);
+    environment.Cloud = PrepareCloudLayerEnvironment(cloud, sunCosine);
+    environment.CloudUpWorld = cloud.UpWorld.xyz;
+    environment.SolarAtCloud = 0;
+    static const float32 HALF = 0.5;
+    float32 layerHeight = HALF * (cloud.UpWorld.w + cloud.AxisZWorld.w) * ATMOSPHERE_KILOMETRES_PER_METRE;
+    if (environment.Cloud.Cover > 0 && sunCosine >= ComputeHorizonCosine(layerHeight))
+    {
+        environment.SolarAtCloud = deferredView.AtmosphereIlluminance.rgb *
+            SampleTransmittance(atmosphereTransmittanceTexture, layerHeight, sunCosine);
+    }
+    return environment;
+}
+
+// The environment's radiance from directionWorld: the clear sky from the sky-view table, composed with the cloud
+// layer the direction crosses (EvaluateCloudLayerEnvironment). Diffuse sky light, the sky visibility pass and
+// specular reflections all read it, so an overcast lights surfaces with its grey base instead of the blue sky it
+// hides. Without a layer the sky is returned unchanged.
+// Compose the clear sky's radiance toward directionWorld with the cloud layer that direction crosses.
+float32x3 ComposeAtmosphereEnvironmentCloud(in float32x3 sky, in float32x3 directionWorld, in AtmosphereEnvironment environment)
+{
+    if (environment.Cloud.Cover <= 0)
+    {
+        return sky;
+    }
+    float32 radiance;
+    float32 transmittance =
+        EvaluateCloudLayerEnvironment(environment.Cloud, dot(directionWorld, environment.CloudUpWorld), out radiance);
+    return sky * transmittance + environment.SolarAtCloud * radiance;
+}
+
+float32x3 SamplePreparedAtmosphereEnvironment(in float32x3 directionWorld, in AtmosphereEnvironment environment)
+{
+    float32x3 sky = deferredView.AtmosphereIlluminance.rgb * SampleAtmosphereSky(atmosphereSkyTexture,
+                                                                                 directionWorld,
+                                                                                 deferredView.AtmosphereRadialUpWorld.xyz,
+                                                                                 deferredView.AtmosphereSunWorld.xyz,
+                                                                                 deferredView.AtmosphereRadialUpWorld.w);
+    return ComposeAtmosphereEnvironmentCloud(sky, directionWorld, environment);
+}
+
+float32x3 SampleAtmosphereEnvironment(in float32x3 directionWorld)
+{
+    return SamplePreparedAtmosphereEnvironment(directionWorld, PrepareAtmosphereEnvironment());
+}
+
+// Quadrature samples of the environment integrals, successive azimuths a golden angle apart.
+static const uint32 ATMOSPHERE_ENVIRONMENT_SAMPLES = 12;
+static const float32 ATMOSPHERE_ENVIRONMENT_GOLDEN_ANGLE = 2.39996323;
+struct AtmosphereSampleBasis
+{
+    float32x3 AxisWorld;
+    float32x3 TangentWorld;
+    float32x3 BitangentWorld;
+};
+
+AtmosphereSampleBasis MakeAtmosphereSampleBasis(in float32x3 axisWorld)
+{
+    static const float32 BASIS_THRESHOLD = 0.99;
+    float32x3 referenceWorld = abs(axisWorld.y) < BASIS_THRESHOLD ? float32x3(0, 1, 0) : float32x3(1, 0, 0);
+    AtmosphereSampleBasis basis = void;
+    basis.AxisWorld = axisWorld;
+    basis.TangentWorld = normalize(cross(referenceWorld, axisWorld));
+    basis.BitangentWorld = cross(axisWorld, basis.TangentWorld);
+    return basis;
+}
+
+float32x3 OrientAtmosphereSample(in AtmosphereSampleBasis basis, float32 cosine, float32 azimuth)
+{
+    float32 sine = sqrt(saturate(1 - cosine * cosine));
+    return cosine * basis.AxisWorld + sine * (cos(azimuth) * basis.TangentWorld + sin(azimuth) * basis.BitangentWorld);
+}
+
+// The shared atmospheric lighting environment (renderer_atmosphere_layout.h, LUDUS_ATMOSPHERE_ENVIRONMENT_WIDTH; ADR
+// 0030). Its columns measure azimuth in MakeAtmosphereSampleBasis(upWorld), a frame fixed by the observer's radial up
+// alone, so turning the camera keeps every texel; its rows repeat the sky table's elevations on each side of the
+// geometric horizon at the observer's height.
+static const int32x2 ATMOSPHERE_ENVIRONMENT_REGION_SIZE = int32x2(LUDUS_ATMOSPHERE_ENVIRONMENT_WIDTH, int32(SKY_HALF_HEIGHT));
+static const float32 ATMOSPHERE_ENVIRONMENT_TURN = 2 * PI;
+
+// One texel of the environment: SampleAtmosphereEnvironment's disk-free sky and cloud radiance toward the texel's
+// direction. The sky table is read at the texel's own row on its own side of the horizon, so the horizon rows keep
+// the table's ground and sky limits instead of whichever side the rounded direction falls on.
+float32x3 EvaluateAtmosphereEnvironmentTexel(in int32x2 texel)
+{
+    float32x3 upWorld = deferredView.AtmosphereRadialUpWorld.xyz;
+    float32 height = deferredView.AtmosphereRadialUpWorld.w;
+    bool isGround = texel.y >= int32(SKY_HALF_HEIGHT);
+    float32x2 coordinates = float32x2(int32x2(texel.x, texel.y - (isGround == true ? int32(SKY_HALF_HEIGHT) : 0))) /
+        float32x2(ATMOSPHERE_ENVIRONMENT_REGION_SIZE - 1);
+    float32 zenithCosine = lerp(ComputeHorizonCosine(height), isGround == true ? -1.0 : 1.0, coordinates.y * coordinates.y);
+    float32x3 directionWorld = OrientAtmosphereSample(MakeAtmosphereSampleBasis(upWorld),
+                                                      zenithCosine,
+                                                      ATMOSPHERE_ENVIRONMENT_TURN * coordinates.x);
+    float32 azimuth = GetAtmosphereSkyAzimuth(directionWorld, upWorld, deferredView.AtmosphereSunWorld.xyz);
+    float32x3 sky = deferredView.AtmosphereIlluminance.rgb * SampleAtmosphereRegion(atmosphereSkyTexture,
+                                                                                    float32x2(azimuth, coordinates.y),
+                                                                                    SKY_REGION_SIZE,
+                                                                                    isGround == true ? int32(SKY_HALF_HEIGHT) : 0);
+    return ComposeAtmosphereEnvironmentCloud(sky, directionWorld, PrepareAtmosphereEnvironment());
+}
+
+// The environment's radiance toward unit directionWorld: the inverse of the texel mapping above, filtered on the
+// direction's side of the horizon. upWorld and height are the generation's observer; scale is the irradiance scale
+// its texels were divided by (GetSkyVisibilityIrradianceScale of a view with its illuminance).
+float32x3 SampleAtmosphereLightingEnvironment(Texture2D<float32x4> environment,
+                                              in float32x3 directionWorld,
+                                              in float32x3 upWorld,
+                                              float32 height,
+                                              float32 scale)
+{
+    float32 zenithCosine = clamp(dot(directionWorld, upWorld), -1, 1);
+    float32 horizon = ComputeHorizonCosine(height);
+    bool isGround = zenithCosine < horizon;
+    float32 range = isGround == true ? horizon + 1 : 1 - horizon;
+    float32 ordinate = sqrt(saturate(abs(zenithCosine - horizon) / range));
+    // The angle from the frame's tangent, through acos like the sky table: atan2 is undefined at a vertical direction
+    // and Metal returns the wrong sign for a negative-zero abscissa.
+    AtmosphereSampleBasis basis = MakeAtmosphereSampleBasis(upWorld);
+    float32x3 horizontalWorld = directionWorld - zenithCosine * upWorld;
+    float32 horizontalLength = length(horizontalWorld);
+    float32 angle = horizontalLength > DIRECTION_EPSILON
+        ? acos(clamp(dot(horizontalWorld, basis.TangentWorld) / horizontalLength, -1, 1))
+        : 0;
+    float32 azimuth = dot(horizontalWorld, basis.BitangentWorld) < 0 ? ATMOSPHERE_ENVIRONMENT_TURN - angle : angle;
+    return scale * SampleAtmosphereRegion(environment,
+                                          float32x2(azimuth / ATMOSPHERE_ENVIRONMENT_TURN, ordinate),
+                                          ATMOSPHERE_ENVIRONMENT_REGION_SIZE,
+                                          isGround == true ? int32(SKY_HALF_HEIGHT) : 0);
+}
+
+// The validation probe's direction of index (renderer_atmosphere_layout.h, LUDUS_ATMOSPHERE_ENVIRONMENT_PROBE_ROWS):
+// rows of azimuths from the Sun's, by elevation from the geometric horizon, lowest first.
+float32x3 GetAtmosphereEnvironmentProbeDirection(int32 index)
+{
+    static const int32 ELEVATIONS_PER_SIDE = LUDUS_ATMOSPHERE_ENVIRONMENT_PROBE_ELEVATIONS / 2;
+    float32x3 upWorld = deferredView.AtmosphereRadialUpWorld.xyz;
+    int32 elevation = index / LUDUS_ATMOSPHERE_ENVIRONMENT_PROBE_AZIMUTHS;
+    int32 azimuth = index - elevation * LUDUS_ATMOSPHERE_ENVIRONMENT_PROBE_AZIMUTHS;
+    bool isBelow = elevation < ELEVATIONS_PER_SIDE;
+    int32 power = isBelow == true ? ELEVATIONS_PER_SIDE - 1 - elevation : elevation - ELEVATIONS_PER_SIDE;
+    float32 degrees =
+        LUDUS_ATMOSPHERE_ENVIRONMENT_PROBE_BASE_DEGREES * pow(LUDUS_ATMOSPHERE_ENVIRONMENT_PROBE_GROWTH, float32(power));
+    float32 horizonAngle = acos(ComputeHorizonCosine(deferredView.AtmosphereRadialUpWorld.w));
+    float32 zenithAngle = clamp(horizonAngle + DEGREES_TO_RADIANS * (isBelow == true ? degrees : -degrees), 0, PI);
+    AtmosphereSampleBasis basis = MakeAtmosphereSampleBasis(upWorld);
+    float32x3 sunWorld = deferredView.AtmosphereSunWorld.xyz;
+    float32 sunAzimuth =
+        atan2(dot(sunWorld, basis.BitangentWorld), dot(sunWorld, basis.TangentWorld) + DIRECTION_EPSILON);
+    float32 azimuthAngle = sunAzimuth + DEGREES_TO_RADIANS * (LUDUS_ATMOSPHERE_ENVIRONMENT_PROBE_AZIMUTH_OFFSET_DEGREES) +
+        float32(azimuth) * ATMOSPHERE_ENVIRONMENT_TURN / LUDUS_ATMOSPHERE_ENVIRONMENT_PROBE_AZIMUTHS;
+    return OrientAtmosphereSample(basis, cos(zenithAngle), azimuthAngle);
+}
+
+// Split-sum GGX environment specular: half vectors sampled about the reflection axis, normalized by projected weight.
+float32x3 EvaluateAtmosphereSpecular(in float32x3 normalWorld,
+                                     in float32x3 viewDirectionWorld,
+                                     float32 roughness,
+                                     in float32x3 f0,
+                                     float32 cosineView)
+{
+    float32x3 reflectionWorld = reflect(-viewDirectionWorld, normalWorld);
+    float32x3 radiance = 0;
+    float32 weightSum = 0;
+    float32 alpha = roughness * roughness;
+    AtmosphereEnvironment environment = PrepareAtmosphereEnvironment();
+    float32 alphaSquared = alpha * alpha;
+    AtmosphereSampleBasis basis = MakeAtmosphereSampleBasis(reflectionWorld);
+    for (uint32 sampleIndex = 0; sampleIndex < ATMOSPHERE_ENVIRONMENT_SAMPLES; ++sampleIndex)
+    {
+        float32 quantile = (float32(sampleIndex) + 0.5) / float32(ATMOSPHERE_ENVIRONMENT_SAMPLES);
+        // The reflected cosine is 2 * halfCosine squared minus one. Once nonpositive, this
+        // and every later quantile have zero projected weight regardless of azimuth.
+        if (quantile * (1 + alphaSquared) >= 1)
+        {
+            break;
+        }
+        float32 azimuth = float32(sampleIndex) * ATMOSPHERE_ENVIRONMENT_GOLDEN_ANGLE;
+        float32 halfCosine = sqrt((1 - quantile) / (1 + (alphaSquared - 1) * quantile));
+        float32x3 halfWorld = OrientAtmosphereSample(basis, halfCosine, azimuth);
+        float32x3 specularWorld = reflect(-reflectionWorld, halfWorld);
+        float32 weight = max(dot(reflectionWorld, specularWorld), 0);
+        radiance += weight * SamplePreparedAtmosphereEnvironment(specularWorld, environment);
+        weightSum += weight;
+    }
+    float32x2 dfg = EvaluateEnvironmentDfg(roughness, cosineView);
+    return radiance * (f0 * dfg.x + dfg.y) / max(weightSum, DIRECTION_EPSILON);
+}
+
+void EvaluateAtmosphereEnvironment(in float32x3 normalWorld,
+                                   in float32x3 viewDirectionWorld,
+                                   float32 roughness,
+                                   in float32x3 f0,
+                                   float32 cosineView,
+                                   out float32x3 outIrradiance,
+                                   out float32x3 outSpecular)
+{
+    // Cosine quadrature for diffuse, used when the scene has no sky visibility maps.
+    float32x3 irradiance = 0;
+    AtmosphereEnvironment environment = PrepareAtmosphereEnvironment();
+    AtmosphereSampleBasis basis = MakeAtmosphereSampleBasis(normalWorld);
+    for (uint32 sampleIndex = 0; sampleIndex < ATMOSPHERE_ENVIRONMENT_SAMPLES; ++sampleIndex)
+    {
+        float32 quantile = (float32(sampleIndex) + 0.5) / float32(ATMOSPHERE_ENVIRONMENT_SAMPLES);
+        float32 azimuth = float32(sampleIndex) * ATMOSPHERE_ENVIRONMENT_GOLDEN_ANGLE;
+        irradiance += SamplePreparedAtmosphereEnvironment(OrientAtmosphereSample(basis, sqrt(1 - quantile), azimuth),
+                                                          environment);
+    }
+    outIrradiance = irradiance * (PI / float32(ATMOSPHERE_ENVIRONMENT_SAMPLES));
+    outSpecular = EvaluateAtmosphereSpecular(normalWorld, viewDirectionWorld, roughness, f0, cosineView);
+}
+
+// Sky irradiance where the sky visibility maps say the receiver sees the sky. Each fixed direction carries an equal
+// solid angle, so the sum over them integrates the upper hemisphere with continuous cosine weights: unlike the
+// quadrature about the normal above, no sample jumps across the horizon as normals vary, which drew stepped bands
+// and lines on curved and normal-mapped surfaces. Below the horizon the sky table's ground half is integrated as one
+// radiance over the projected solid angle, scaled by how open the receiver is. visibleRadiance and ground come from
+// the sky visibility pass (renderer_lit.slang, EvaluateSkyVisibility).
+float32x3 ComposeVisibleAtmosphereIrradiance(in float32x3 normalWorld, in float32x3 visibleRadiance, float32 ground)
+{
+    float32x3 upWorld = deferredView.AtmosphereRadialUpWorld.xyz;
+    return visibleRadiance +
+        SampleAtmosphereEnvironment(-upWorld) * (ground * PI * saturate(0.5 - 0.5 * dot(normalWorld, upWorld)));
+}
+
+// At maximum roughness the GGX distribution is constant. Use the cosine-weighted mean of the visible
+// hemisphere for that broad lobe. Scaling a separate sky lookup by scalar visibility lets an open patch
+// overhead tint a rough wall with a blocked horizon. The irradiance already includes directional visibility
+// and ground, so only the narrower reflection needs the lobe visibility. Blend by squared GGX alpha to
+// retain the directional reflection for polished surfaces.
+float32x3 EvaluateVisibleAtmosphereSpecular(in float32x3 normalWorld,
+                                            in float32x3 viewDirectionWorld,
+                                            float32 roughness,
+                                            in float32x3 f0,
+                                            float32 cosineView,
+                                            in float32x3 visibleIrradiance,
+                                            float32 specularVisibility)
+{
+    float32x2 dfg = EvaluateEnvironmentDfg(roughness, cosineView);
+    float32x3 broad = (visibleIrradiance / PI) * (f0 * dfg.x + dfg.y);
+    if (roughness >= 1)
+    {
+        return broad;
+    }
+    float32x3 directional =
+        EvaluateAtmosphereSpecular(normalWorld, viewDirectionWorld, roughness, f0, cosineView) * specularVisibility;
+    float32 alpha = roughness * roughness;
+    return lerp(directional, broad, alpha * alpha);
+}
+
+// Reduced-resolution sky lighting (render-graph-authoring.md, "Sky visibility"). An Atmosphere-lit view evaluates its
+// sky visibility once per SKY_VISIBILITY_RESOLUTION_DIVISOR x SKY_VISIBILITY_RESOLUTION_DIVISOR block of pixels, at
+// the block's first pixel (renderer_deferred_lighting.lusl, DeferredSkyVisibilityMain), and stores the visible sky
+// irradiance in RGB and the reflection lobe's visibility in alpha. The irradiance is proportional to the illuminance
+// at the top of the atmosphere, which can exceed the half-float range, so the target holds it divided by this scale.
+// Alpha holds the lobe visibility plus SKY_VISIBILITY_COVERED_ALPHA: the pass clears the target to zero, so a texel
+// below half of it marks a pixel the G-buffer does not cover.
+static const float32 SKY_VISIBILITY_COVERED_ALPHA = 1;
+static const float32 SKY_VISIBILITY_MINIMUM_IRRADIANCE_SCALE = 1e-6;
+float32 GetSkyVisibilityIrradianceScale()
+{
+    float32x3 illuminance = deferredView.AtmosphereIlluminance.rgb;
+    return max(max(illuminance.r, illuminance.g), max(illuminance.b, SKY_VISIBILITY_MINIMUM_IRRADIANCE_SCALE));
+}
+
+#if LUDUS_DEFERRED_SKY_VISIBILITY_INPUT != 0
+// The four target texels around a pixel are weighted bilinearly, but never below this share, so a pixel whose nearest
+// texels lie on another surface can still use a farther one on its own.
+static const float32 SKY_VISIBILITY_MINIMUM_BILINEAR_WEIGHT = 1.0 / 64;
+// A texel counts as the same surface while its pixel's position stays this close to the pixel's tangent plane, as a
+// fraction of the distance between the two positions (the sine of the angle the offset makes with the plane, here 30
+// degrees). Interpolated shading normals tilt away from a coarse mesh's facets, so a tighter bound rejected the
+// neighbours of most terrain pixels; across a silhouette the offset runs nearly along the view ray and still fails.
+static const float32 SKY_VISIBILITY_PLANE_SINE_TOLERANCE = 0.5;
+// Cosine-power exponent of the normal similarity: about a 30 degree difference halves a texel's weight.
+static const float32 SKY_VISIBILITY_NORMAL_EXPONENT = 8;
+// Positions this close together, in metres, are the same point; a pixel always lies on its own surface.
+static const float32 SKY_VISIBILITY_SAME_POSITION_METRES = 1e-6;
+// Largest disagreement between the texels a pixel interpolates: the spread of their irradiance luminance relative to
+// the brightest, or of their lobe visibility. Beyond it the texels straddle an edge in the sky visibility itself, such
+// as the floor at a roof's edge, which the G-buffer guide cannot see, so the pixel evaluates its own.
+static const float32 SKY_VISIBILITY_MAXIMUM_CONTRAST = 0.1;
+// Rec. 709 luminance of linear RGB, which compares the texels' irradiance.
+// Largest finite value of the target's half-float channels, above every texel it stores.
+static const float32 SKY_VISIBILITY_HALF_FLOAT_MAXIMUM = 65504;
+static const float32x3 SKY_VISIBILITY_LUMINANCE_WEIGHTS = float32x3(0.2126, 0.7152, 0.0722);
+static const int32 SKY_VISIBILITY_UPSAMPLE_TAP_COUNT = 4;
+
+// Joint bilateral upsampling of the reduced-resolution sky lighting, after Johannes Kopf, Michael F. Cohen, Dani
+// Lischinski and Matt Uyttendaele, "Joint Bilateral Upsampling", ACM Transactions on Graphics 26(3), SIGGRAPH 2007,
+// https://doi.org/10.1145/1276377.1276497: the low-resolution solution is interpolated with bilinear weights times a
+// range term from the full-resolution guide, here the G-buffer's position and normal. Thanks to the authors. Returns
+// the weighted irradiance (RGB, scaled back to scene-linear units) and lobe visibility (A) of the full-resolution
+// pixel at positionPixel, and the total weight in outWeight: zero when no texel lies on the pixel's surface or the
+// texels straddle an edge in the sky visibility (SKY_VISIBILITY_MAXIMUM_CONTRAST), and the caller then evaluates the
+// pixel's sky visibility itself.
+float32x4 UpsampleSkyVisibility(int32x2 positionPixel, in float32x3 positionWorld, in float32x3 normalWorld, out float32 outWeight)
+{
+    int32 divisor = int32(SKY_VISIBILITY_RESOLUTION_DIVISOR);
+    int32x2 targetPixels = int32x2(deferredView.TargetSizePixel.xy);
+    int32x2 sampleTexels = (targetPixels + divisor - 1) / divisor;
+    // Texel t holds pixel t * divisor, so the pixel lies at positionPixel / divisor in texel units.
+    float32x2 texelPosition = float32x2(positionPixel) / float32(divisor);
+    int32x2 lowerTexel = int32x2(floor(texelPosition));
+    float32x2 fraction = texelPosition - float32x2(lowerTexel);
+    float32x4 sum = 0;
+    float32x2 lowest = float32x2(SKY_VISIBILITY_HALF_FLOAT_MAXIMUM, SKY_VISIBILITY_HALF_FLOAT_MAXIMUM);
+    float32x2 highest = float32x2(0, 0);
+    outWeight = 0;
+    for (int32 tap = 0; tap < SKY_VISIBILITY_UPSAMPLE_TAP_COUNT; ++tap)
+    {
+        int32x2 corner = int32x2(tap & 1, (tap >> 1) & 1);
+        int32x2 texel = lowerTexel + corner;
+        if (any(texel >= sampleTexels) == true)
+        {
+            continue;
+        }
+        float32x4 encoded = skyVisibilityTexture.Load(int32x3(texel, 0));
+        if (encoded.a < 0.5 * SKY_VISIBILITY_COVERED_ALPHA)
+        {
+            continue;
+        }
+        encoded.a -= SKY_VISIBILITY_COVERED_ALPHA;
+        int32x2 representativePixel = min(texel * divisor, targetPixels - 1);
+        float32 depth = geometryDepthTexture.Load(int32x3(representativePixel, 0));
+        float32x2 positionClip =
+            (float32x2(representativePixel) + 0.5) / deferredView.TargetSizePixel.xy * float32x2(2, -2) + float32x2(-1, 1);
+        float32x4 positionHomogeneousClip = float32x4(positionClip, depth, 1);
+        float32x4 positionHomogeneousWorld = float32x4(dot(deferredView.ClipToWorldRows[0], positionHomogeneousClip),
+                                                       dot(deferredView.ClipToWorldRows[1], positionHomogeneousClip),
+                                                       dot(deferredView.ClipToWorldRows[2], positionHomogeneousClip),
+                                                       dot(deferredView.ClipToWorldRows[3], positionHomogeneousClip));
+        float32x3 offsetWorld = positionHomogeneousWorld.xyz / positionHomogeneousWorld.w - positionWorld;
+        float32 offsetMetres = length(offsetWorld);
+        float32 plane = offsetMetres > SKY_VISIBILITY_SAME_POSITION_METRES
+            ? saturate(1 - abs(dot(normalWorld, offsetWorld)) /
+                       (offsetMetres * SKY_VISIBILITY_PLANE_SINE_TOLERANCE))
+            : 1;
+        float32x3 representativeNormal = normalRoughnessTexture.Load(int32x3(representativePixel, 0)).xyz;
+        float32 normalLengthSquared = dot(representativeNormal, representativeNormal);
+        float32 facing =
+            normalLengthSquared > 0 ? dot(normalWorld, representativeNormal) * rsqrt(normalLengthSquared) : 0;
+        // Metal compiles render stages with fast math, where pow(0, y) may read log2(0); never take it.
+        float32 similarity = facing > 0 ? plane * pow(facing, SKY_VISIBILITY_NORMAL_EXPONENT) : 0;
+        float32x2 axisWeight = lerp(1 - fraction, fraction, float32x2(corner));
+        float32 weight = max(axisWeight.x * axisWeight.y, SKY_VISIBILITY_MINIMUM_BILINEAR_WEIGHT) * similarity;
+        sum += weight * encoded;
+        if (weight > 0)
+        {
+            float32x2 measure = float32x2(dot(encoded.rgb, SKY_VISIBILITY_LUMINANCE_WEIGHTS), encoded.a);
+            lowest = min(lowest, measure);
+            highest = max(highest, measure);
+        }
+        outWeight += weight;
+    }
+    bool isEdge = highest.x - lowest.x > SKY_VISIBILITY_MAXIMUM_CONTRAST * highest.x ||
+        highest.y - lowest.y > SKY_VISIBILITY_MAXIMUM_CONTRAST;
+    if (outWeight <= 0 || isEdge == true)
+    {
+        outWeight = 0;
+        return float32x4(0);
+    }
+    float32x4 lighting = sum / outWeight;
+    lighting.rgb *= GetSkyVisibilityIrradianceScale();
+    return lighting;
+}
+#endif
+
+// In daylight a short ray through nearly level clear air sees slowly varying density and sunlight.
+// Bound the altitude excursion by the radial displacement plus the curvature of a grazing ray.
+// Retain the full quadrature near the solar terminator, across cloud shade and for long or steep rays.
+uint32 GetAerialStepCount(float32 distanceKilometres, float32 zenithCosine, float32 solarZenithCosine, float32 cloudCover)
+{
+    static const uint32 FULL_STEPS = 16;
+    static const uint32 LOCAL_STEPS = 4;
+    static const float32 MINIMUM_DAYLIGHT_COSINE = 0.1;
+    static const float32 LOCAL_RANGE_KILOMETRES = 4;
+    if (cloudCover > 0 || solarZenithCosine < MINIMUM_DAYLIGHT_COSINE || distanceKilometres > LOCAL_RANGE_KILOMETRES)
+    {
+        return FULL_STEPS;
+    }
+    float32 excursion = distanceKilometres * (abs(zenithCosine) + distanceKilometres / (2 * GROUND_RADIUS));
+    if (excursion > AEROSOL_SCALE_HEIGHT)
+    {
+        return FULL_STEPS;
+    }
+    return excursion <= AEROSOL_SCALE_HEIGHT / float32(LOCAL_STEPS) ? 2 : LOCAL_STEPS;
+}
+
+// The clear-air view segment from the camera to positionWorld: its transmittance and the radiance it scatters toward
+// the camera. Outside the shell the segment is empty (transmittance one, nothing scattered).
+void IntegrateClearAtmosphereViewSegment(in float32x3 positionWorld,
+                                         out float32x3 outTransmittance,
+                                         out float32x3 outInscattered)
+{
+    outTransmittance = float32x3(1);
+    outInscattered = float32x3(0);
+    float32x3 originWorld = deferredView.AtmosphereCameraWorld.xyz;
+    float32x3 offsetWorld = positionWorld - originWorld;
+    float32 distanceMetres = length(offsetWorld);
+    float32x3 rayWorld = offsetWorld / max(distanceMetres, DIRECTION_EPSILON);
+    if (deferredView.AtmosphereCameraWorld.w > 0)
+    {
+        rayWorld = -deferredView.EyeWorld.xyz;
+        distanceMetres = max(dot(offsetWorld, rayWorld), 0);
+        originWorld = positionWorld - distanceMetres * rayWorld;
+    }
+    AtmosphereLocalFrame frame = GetAtmosphereLocalFrame(originWorld);
+    if (distanceMetres <= 0 || frame.Height < 0 || frame.Height > SHELL_HEIGHT)
+    {
+        return;
+    }
+    float32 zenithCosine = clamp(dot(rayWorld, frame.UpWorld), -1, 1);
+    float32x3 sunWorld = deferredView.AtmosphereSunWorld.xyz;
+    float32 solarZenithCosine = clamp(dot(sunWorld, frame.UpWorld), -1, 1);
+    float32 scatteringCosine = clamp(dot(rayWorld, sunWorld), -1, 1);
+    bool isGroundHit = zenithCosine < ComputeHorizonCosine(frame.Height);
+    float32 exitDistance =
+        isGroundHit == true ? GetDistanceToGround(frame.Height, zenithCosine) : GetDistanceToTop(frame.Height, zenithCosine);
+    float32 distance = min(distanceMetres * ATMOSPHERE_KILOMETRES_PER_METRE, exitDistance);
+    // The air in the cloud layer's shade (IntegrateShadedAtmosphere), as in the sky-view table and the sky draw.
+    AtmosphereCloudShade shade = PrepareAtmosphereCloudShade(UnpackCloudLayer(deferredView.AtmosphereCloudLayer),
+                                                             atmosphereTransmittanceTexture,
+                                                             sunWorld);
+    uint32 stepCount = GetAerialStepCount(distance, zenithCosine, solarZenithCosine, shade.Cover);
+    // Only short daylight rays without cloud shade qualify for two steps. Give the compiler
+    // a fixed trip count and a clear medium while retaining the same quadrature and tables.
+    AtmosphereSegment segment;
+    if (stepCount == 2)
+    {
+        segment = IntegrateAtmosphere(atmosphereTransmittanceTexture,
+                                      atmosphereMultipleTexture,
+                                      frame.Height,
+                                      zenithCosine,
+                                      solarZenithCosine,
+                                      scatteringCosine,
+                                      distance,
+                                      2,
+                                      true);
+    }
+    else
+    {
+        segment = IntegrateShadedAtmosphere(atmosphereTransmittanceTexture,
+                                            atmosphereMultipleTexture,
+                                            frame.Height,
+                                            zenithCosine,
+                                            solarZenithCosine,
+                                            scatteringCosine,
+                                            distance,
+                                            stepCount,
+                                            true,
+                                            shade);
+    }
+    outTransmittance = segment.Transmittance;
+    outInscattered = deferredView.AtmosphereIlluminance.rgb * segment.Radiance;
+}
+// Composes one cloud segment along the view segment: the air in front of the cloud's entry, then the cloud, then the
+// rest of the segment composed so far, which keeps the composition affine in the surface radiance (ComposeCloudLayer).
+void ComposeAtmosphereCloudSegment(in CloudLayerSegment segment,
+                                   in float32x3 originWorld,
+                                   in float32x3 rayWorld,
+                                   inout float32x3 inoutTransmittance,
+                                   inout float32x3 inoutInscattered)
+{
+    if (segment.ExitMetres <= segment.EntryMetres)
+    {
+        return;
+    }
+    float32x3 airTransmittance;
+    float32x3 airInscattered;
+    IntegrateClearAtmosphereViewSegment(originWorld + rayWorld * segment.EntryMetres, out airTransmittance, out airInscattered);
+    inoutInscattered = airInscattered + airTransmittance * segment.Radiance +
+        segment.Transmittance * (inoutInscattered - airInscattered);
+    inoutTransmittance *= segment.Transmittance;
+}
+
+// The view segment from the camera to positionWorld, through the clear air, the optional cloud layer and the optional
+// voxel cloud. A surface's radiance L reaches the camera as L * outTransmittance + outInscattered. Each cloud sits
+// between the air in front of its entry and the rest of the segment (ComposeAtmosphereCloudSegment); the voxel cloud
+// is composed in front of the layer. The skin resolves omit the voxel cloud: its march is too large for the Metal
+// compiler service on that recipe, like the exact cloud shadow march.
+void IntegrateAtmosphereViewSegment(in float32x3 positionWorld, out float32x3 outTransmittance, out float32x3 outInscattered)
+{
+    IntegrateClearAtmosphereViewSegment(positionWorld, out outTransmittance, out outInscattered);
+    CloudLayerParameters cloud = UnpackCloudLayer(deferredView.AtmosphereCloudLayer);
+    AuroraLayerParameters aurora = UnpackAuroraLayer(deferredView.AtmosphereAuroraLayer);
+#if LUDUS_DEFERRED_SKIN != 0
+    bool hasVoxelCloud = false;
+#else
+    VoxelCloudParameters voxelCloud = UnpackVoxelCloud(deferredView.AtmosphereVoxelCloud);
+    bool hasVoxelCloud = voxelCloud.AxisXWorld.w > 0;
+#endif
+    if (cloud.AxisXWorld.w <= 0 && aurora.AxisXWorld.w <= 0 && hasVoxelCloud == false)
+    {
+        return;
+    }
+    float32x3 originWorld = deferredView.AtmosphereCameraWorld.xyz;
+    float32x3 offsetWorld = positionWorld - originWorld;
+    float32 distanceMetres = length(offsetWorld);
+    float32x3 rayWorld = offsetWorld / max(distanceMetres, DIRECTION_EPSILON);
+    float32x3 upWorld = deferredView.AtmosphereRadialUpWorld.xyz;
+    float32x3 sunWorld = deferredView.AtmosphereSunWorld.xyz;
+    if (aurora.AxisXWorld.w > 0 && distanceMetres > 0)
+    {
+        float32 height = deferredView.AtmosphereRadialUpWorld.w;
+        float32x3 emission =
+            IntegrateAuroraLayer(aurora, upWorld, rayWorld, height, distanceMetres * ATMOSPHERE_KILOMETRES_PER_METRE);
+        if (any(emission > float32x3(0)) == true)
+        {
+            outInscattered +=
+                emission * SampleTransmittance(atmosphereTransmittanceTexture, height, dot(upWorld, rayWorld));
+        }
+    }
+    if (cloud.AxisXWorld.w > 0)
+    {
+        // The pieces compose back to front, so a far deck beyond a dip below the base sits behind the piece the ray
+        // reaches first.
+        [loop] for (uint32 order = 0; order < CLOUD_LAYER_PIECES; ++order)
+        {
+            CloudLayerSegment segment = IntegrateCloudLayerPiece(atmosphereTransmittanceTexture,
+                                                                 atmosphereSkyTexture,
+                                                                 cloud,
+                                                                 rayWorld,
+                                                                 upWorld,
+                                                                 sunWorld,
+                                                                 deferredView.AtmosphereIlluminance.rgb,
+                                                                 deferredView.AtmosphereRadialUpWorld.w,
+                                                                 clamp(dot(rayWorld, upWorld), -1, 1),
+                                                                 clamp(dot(sunWorld, upWorld), -1, 1),
+                                                                 distanceMetres,
+                                                                 CLOUD_LAYER_PIECES - 1 - order);
+            ComposeAtmosphereCloudSegment(segment, originWorld, rayWorld, inout outTransmittance, inout outInscattered);
+        }
+    }
+#if LUDUS_DEFERRED_SKIN == 0
+    if (hasVoxelCloud == true)
+    {
+        CloudLayerSegment segment = IntegrateVoxelCloud(atmosphereTransmittanceTexture,
+                                                        atmosphereSkyTexture,
+                                                        voxelCloud,
+                                                        rayWorld,
+                                                        upWorld,
+                                                        sunWorld,
+                                                        deferredView.AtmosphereIlluminance.rgb,
+                                                        deferredView.AtmosphereRadialUpWorld.w,
+                                                        distanceMetres);
+        ComposeAtmosphereCloudSegment(segment, originWorld, rayWorld, inout outTransmittance, inout outInscattered);
+    }
+#endif
+}
+
+float32x3 ComposeAtmosphereSegment(in float32x3 surfaceRadiance, in float32x3 positionWorld)
+{
+    float32x3 transmittance;
+    float32x3 inscattered;
+    IntegrateAtmosphereViewSegment(positionWorld, out transmittance, out inscattered);
+    return surfaceRadiance * transmittance + inscattered;
+}
