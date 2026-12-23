@@ -661,31 +661,24 @@ TEST_CASE("the diagnostic callout reserves its full height below its line and le
         }
     }
     CHECK(hasCalloutAboveNextLine == true);
-    bool hasCalloutOnNextLines = false;
-    for (int32 y = reservedTop; y < reservedTop + 2 * height && y < editor.viewport()->height(); ++y)
-    {
-        for (int32 x = 0; x < editor.viewport()->width(); ++x)
-        {
-            hasCalloutOnNextLines = hasCalloutOnNextLines || isCalloutFill(x, y);
-        }
-    }
-    CHECK(hasCalloutOnNextLines == false);
-    // The next source line is drawn whole where it moved to.
-    const QRect nextLineArea(0, reservedTop, editor.viewport()->width(), height);
-    const QImage nextLineWithCallout = editor.viewport()->grab(nextLineArea).toImage();
+    // Compare the next two source lines with the same lines drawn without a callout. Their colors cannot tell the two
+    // apart: Windows' subpixel text smoothing gives glyph edges a red fringe too.
+    const int32 nextLinesHeight = 2 * height;
+    REQUIRE(reservedTop + nextLinesHeight <= editor.viewport()->height());
+    const QRect nextLinesArea(0, reservedTop, editor.viewport()->width(), nextLinesHeight);
+    const QImage nextLinesWithCallout = editor.viewport()->grab(nextLinesArea).toImage();
 
     // Moving the caret off the line gives the space back.
     editor.GoToLine(4, 1);
     FinishHighlighting();
     CHECK(nextLineTop() == plainTop);
 
+    // The caret waits above both lines, so neither has the caret line's highlight.
     editor.SetDiagnostics({}, true);
-    editor.GoToLine(4, 1);
+    editor.GoToLine(1, 1);
     FinishHighlighting();
-    const int32 plainNextTop = nextLineTop();
-    const QImage nextLinePlain =
-        editor.viewport()->grab(QRect(0, plainNextTop, editor.viewport()->width(), height)).toImage();
-    CHECK(nextLineWithCallout == nextLinePlain);
+    const QRect plainLinesArea(0, nextLineTop(), editor.viewport()->width(), nextLinesHeight);
+    CHECK(nextLinesWithCallout == editor.viewport()->grab(plainLinesArea).toImage());
 }
 
 TEST_CASE("diagnostic hover shows escaped messages over text and gutter", "[editor][text][diagnostics]")

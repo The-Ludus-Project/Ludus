@@ -3494,15 +3494,11 @@ private:
             return NO_SYMBOL;
         }
         getSymbol(symbol).FirstMember = static_cast<uint32>(mModel.Members.GetSize());
-        uint32 body = NO_NODE;
-        for (uint32 child = nextSibling(returnNode); child != NO_NODE && mIsFatal == false; child = nextSibling(child))
+        const uint32 body = findBody(node);
+        for (uint32 child = nextSibling(returnNode); child != body && child != NO_NODE && mIsFatal == false;
+             child = nextSibling(child))
         {
-            if (getKind(child) == SyntaxKind::Block)
-            {
-                body = child;
-                break;
-            }
-            checkParameter(symbol, child, signature.Stage);
+            checkParameter(symbol, child, signature.Stage, body != NO_NODE);
         }
         mScopes.Leave();
         if (signature.Stage == EntryStage::Compute && returnType != TypeTable::VOID_TYPE)
@@ -3544,6 +3540,17 @@ private:
         return registerFunction(symbol, structSymbol);
     }
 
+    /// The body Block of function declaration `node`, or NO_NODE.
+    [[nodiscard]] uint32 findBody(uint32 node) const noexcept
+    {
+        uint32 child = firstChild(node);
+        while (child != NO_NODE && getKind(child) != SyntaxKind::Block)
+        {
+            child = nextSibling(child);
+        }
+        return child;
+    }
+
     /// Check the body of a function whose signature registered as `symbol`.
     void checkFunctionBody(uint32 node, uint32 symbol) noexcept
     {
@@ -3551,14 +3558,7 @@ private:
         {
             return;
         }
-        uint32 body = NO_NODE;
-        for (uint32 child = firstChild(node); child != NO_NODE; child = nextSibling(child))
-        {
-            if (getKind(child) == SyntaxKind::Block)
-            {
-                body = child;
-            }
-        }
+        const uint32 body = findBody(node);
         if (body == NO_NODE)
         {
             return;
@@ -3734,7 +3734,8 @@ private:
         return symbol;
     }
 
-    void checkParameter(uint32 function, uint32 node, EntryStage stage) noexcept
+    /// Check parameter `node` of `function`; `hasBody` is true when the declaration has a LUSL body.
+    void checkParameter(uint32 function, uint32 node, EntryStage stage, bool hasBody) noexcept
     {
         const SyntaxNode& syntax = getNode(node);
         const uint32 typeNode = firstChild(node);
@@ -3769,29 +3770,14 @@ private:
             child = nextSibling(child);
         }
         const StageValue value = checkSemantic(node, semantic, type, stage);
-        const uint32 defaultValue = child;
-        if (defaultValue != NO_NODE)
+        const uint32 initializer = child;
+        const bool isWritten =
+            syntax.Direction == ParameterDirection::Out || syntax.Direction == ParameterDirection::Inout;
+        const bool hasEntryValue = isWritten == true && initializer != NO_NODE &&
+                                   checkOutputInitializer(function, node, initializer, type, hasBody) == true;
+        if (isWritten == false && initializer != NO_NODE)
         {
-            if (getType(type).Kind == TypeKind::Array && getType(type).Count == 0)
-            {
-                report(DiagnosticCode::InvalidInitializer,
-                       defaultValue,
-                       ComposeMessage("an array parameter with an inferred length cannot have a default"));
-            }
-            else if (syntax.Direction == ParameterDirection::Out || syntax.Direction == ParameterDirection::Inout)
-            {
-                report(DiagnosticCode::DirectionMismatch,
-                       defaultValue,
-                       ComposeMessage("out and inout parameters cannot have defaults"));
-            }
-            (void)checkExpression(defaultValue, type);
-            (void)coerce(defaultValue, type, false);
-            if (isConstantExpression(defaultValue) == false)
-            {
-                report(DiagnosticCode::NotConstant,
-                       defaultValue,
-                       ComposeMessage("a parameter default must be a constant expression"));
-            }
+            checkParameterDefault(initializer, type);
         }
         const uint32 symbol = createSymbol(SymbolKind::Parameter, syntax.Token, node);
         if (symbol == NO_SYMBOL || addMember(symbol) == false)
@@ -3802,13 +3788,160 @@ private:
         declared.Type = type;
         declared.Direction = syntax.Direction;
         declared.Parent = function;
-        declared.HasDefault = defaultValue != NO_NODE;
+        declared.HasDefault = isWritten == false && initializer != NO_NODE;
+        declared.HasEntryValue = hasEntryValue;
         declared.Value = value;
         declared.IsUniform = syntax.IsUniform == true && checkUniformParameter(node, stage) == true;
         declared.IsConstParameter = syntax.IsConst == true && checkConstParameter(node) == true;
         ++getSymbol(function).MemberCount;
         mModel.NodeTypes[node] = type;
         (void)bindSymbol(symbol);
+    }
+
+    /// Check the default `value` of an input parameter of `type`: the constant a call that leaves the
+    /// parameter out passes.
+    void checkParameterDefault(uint32 value, uint32 type) noexcept
+    {
+        if (getKind(value) == SyntaxKind::VoidInitializer)
+        {
+            report(DiagnosticCode::InvalidInitializer,
+                   value,
+                   ComposeMessage("a parameter default cannot be '= void'; write a constant, or remove it so every "
+                                  "call supplies the argument"),
+                   makeInitializerRemovalFix(value));
+            return;
+        }
+        if (getType(type).Kind == TypeKind::Array && getType(type).Count == 0)
+        {
+            report(DiagnosticCode::InvalidInitializer,
+                   value,
+                   ComposeMessage("an array parameter with an inferred length cannot have a default"));
+        }
+        (void)checkExpression(value, type);
+        (void)coerce(value, type, false);
+        if (isConstantExpression(value) == false)
+        {
+            report(DiagnosticCode::NotConstant,
+                   value,
+                   ComposeMessage("a parameter default must be a constant expression"));
+        }
+    }
+
+    /// @brief Check the initializer `value` of `out` or `inout` parameter `node` of `function`, and
+    /// return whether it is the parameter's entry value.
+    ///
+    /// Only an `out` parameter of a function with a LUSL body takes one: a constant expression, or the
+    /// literal 0 of any type with a zero, that the function assigns before its first statement
+    /// (docs/architecture/shading-language.md#output-parameter-initializers). The call supplies the
+    /// destination either way, so this never makes an argument optional.
+    [[nodiscard]] bool
+    checkOutputInitializer(uint32 function, uint32 node, uint32 value, uint32 type, bool hasBody) noexcept
+    {
+        const std::string_view name = spellNode(node);
+        if (getNode(node).Direction == ParameterDirection::Inout)
+        {
+            report(DiagnosticCode::DirectionMismatch,
+                   value,
+                   ComposeMessage("inout parameter '",
+                                  name,
+                                  "' starts with the caller's value; remove the initializer, or declare the parameter "
+                                  "'out' to start from a constant"),
+                   makeInitializerRemovalFix(value));
+            return false;
+        }
+        if (hasBody == false)
+        {
+            report(DiagnosticCode::InvalidInitializer,
+                   value,
+                   mIsInExtern == true
+                       ? ComposeMessage("'extern slang' declares no body that could initialize '",
+                                        name,
+                                        "'; remove the initializer and assign the output in the Slang file")
+                       : ComposeMessage("this declaration has no body that could initialize '",
+                                        name,
+                                        "'; remove the initializer and write it on the definition"),
+                   makeInitializerRemovalFix(value));
+            return false;
+        }
+        if (getKind(value) == SyntaxKind::VoidInitializer)
+        {
+            report(DiagnosticCode::InvalidInitializer,
+                   value,
+                   ComposeMessage("out parameter '",
+                                  name,
+                                  "' cannot be '= void'; write a constant, or remove it and assign '",
+                                  name,
+                                  "' in the body"),
+                   makeInitializerRemovalFix(value));
+            return false;
+        }
+        if (isError(checkExpression(value, type)) == true || isError(type) == true)
+        {
+            return false;
+        }
+        if (isConstantExpression(value) == false || readsInvocation(value) == true)
+        {
+            report(DiagnosticCode::NotConstant,
+                   value,
+                   ComposeMessage("the initializer of out parameter '",
+                                  name,
+                                  "' must be a constant expression; assign a run-time value at the start of the body"));
+            return false;
+        }
+        // Each instance of a specialized template checks the constant against its concrete type.
+        if (getType(type).Kind == TypeKind::TypeParameter && isSpecializedName(getSymbolName(function)) == true)
+        {
+            return true;
+        }
+        const TypeKind kind = getType(type).Kind;
+        if (mModel.NodeTypes[value] != type && isZeroLiteral(value) == false && isOpaque(type) == false &&
+            (kind == TypeKind::Struct || kind == TypeKind::Array))
+        {
+            // No conversion builds these, so the mismatch message's `Type(value)` would not compile.
+            const TypeNameText typeName = nameOf(type);
+            report(DiagnosticCode::TypeMismatch,
+                   value,
+                   ComposeMessage("out parameter '",
+                                  name,
+                                  "' is ",
+                                  typeName.GetView(),
+                                  kind == TypeKind::Struct ? "; write 0 or '{ .Field = value }'"
+                                                           : "; write 0 and assign elements in the body"));
+            return false;
+        }
+        return coerce(value, type, true);
+    }
+
+    /// The fix that removes ` = value` from a parameter.
+    [[nodiscard]] DiagnosticFix makeInitializerRemovalFix(uint32 value) const noexcept
+    {
+        internal::FixBuilder fix(mRequest, mInput);
+        fix.RemoveRangeAndLeadingSpace(getNode(value).FirstToken - 1, getNode(value).LastToken);
+        return fix.GetFix();
+    }
+
+    /// True when `node` has a value only while a shader runs although its arguments are constant: a
+    /// texture or buffer operation, or a derivative.
+    [[nodiscard]] bool readsInvocation(uint32 node) const noexcept
+    {
+        if (getKind(node) == SyntaxKind::CallExpression)
+        {
+            const std::string_view callee = spellNode(firstChild(node));
+            const bool isDerivative = mModel.NodeCallKinds[node] == CallKind::Intrinsic &&
+                                      (callee == "ddx" || callee == "ddy" || callee == "fwidth");
+            if (mModel.NodeCallKinds[node] == CallKind::ResourceMethod || isDerivative == true)
+            {
+                return true;
+            }
+        }
+        for (uint32 child = firstChild(node); child != NO_NODE; child = nextSibling(child))
+        {
+            if (readsInvocation(child) == true)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     /// @brief True when `const` may qualify parameter `node`: an `in` parameter.

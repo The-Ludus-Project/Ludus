@@ -91,6 +91,46 @@ struct ParameterBindings final
     foundation::Array<ResolvedArgument> Arguments;
 };
 
+/// @brief What the declaration of one parameter tells its callers.
+///
+/// An `=` in a declaration means one of two things: an input's default makes the argument optional,
+/// and an `out` parameter's initializer is the value it starts with while its destination stays
+/// required. IsRequired separates them.
+struct DeclaredParameter final
+{
+    /// The declared name. Borrows the request text or the preprocessing result.
+    std::string_view Name;
+    /// The written direction; Unmarked means `in`.
+    ParameterDirection Direction = ParameterDirection::Unmarked;
+    /// True when every call supplies the argument: an `out` or `inout` parameter, with or without an
+    /// initializer, and an input without a default.
+    bool IsRequired = true;
+    /// The constant after `=`: an input's default or an `out` parameter's entry value. No text when
+    /// there is none or Check rejected it on an `out` or `inout` parameter.
+    SourceSpan Initializer;
+    /// The syntax node of Initializer, or NO_NODE.
+    foundation::uint32 InitializerNode = NO_NODE;
+};
+
+/// @brief Describe parameter symbol `parameter`, whether its function is LUSL, an interface
+/// requirement or declared in an `extern slang` block.
+///
+/// Deterministic and reentrant.
+/// @param request The request given to Preprocess; its file texts must still be alive.
+/// @param preprocessed The result the tree was parsed from.
+/// @param tree The syntax tree `model` was checked from.
+/// @param model The result of Check for `tree`, which may hold errors.
+/// @param parameter A SemanticModel::Symbols index, such as ParameterOccurrence::Parameter or a
+/// member of a Function symbol.
+/// @param outParameter Receives the description; unchanged when the result is false.
+/// @return False when `parameter` is not a parameter declared in `tree`.
+[[nodiscard]] bool DescribeParameter(const PreprocessRequest& request,
+                                     const PreprocessResult& preprocessed,
+                                     const SyntaxTree& tree,
+                                     const SemanticModel& model,
+                                     foundation::uint32 parameter,
+                                     DeclaredParameter& outParameter) noexcept;
+
 /// @brief A parameter of a built-in function whose arguments may be named.
 struct BuiltInParameter final
 {

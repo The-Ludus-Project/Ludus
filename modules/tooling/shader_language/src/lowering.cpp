@@ -944,10 +944,37 @@ private:
                 total > MAX_THREAD_COUNT / group.Z ? MAX_THREAD_COUNT : total * group.Z;
             lowerGroupsharedClears(symbol, node, block, groupIndexParameter, static_cast<uint32>(threadCount));
         }
+        lowerEntryValues(declaration, block);
         for (uint32 statement = firstChild(body); statement != NO_NODE && mIsFatal == false;
              statement = nextSibling(statement))
         {
             lowerStatement(statement, block);
+        }
+    }
+
+    /// Assign each initialized `out` parameter of function `declaration` its constant, in declaration
+    /// order. Every assignment maps to the parameter that declares it.
+    void lowerEntryValues(uint32 declaration, uint32 block) noexcept
+    {
+        for (uint32 child = skipAttributes(firstChild(declaration)); child != NO_NODE && mIsFatal == false;
+             child = nextSibling(child))
+        {
+            if (getKind(child) != SyntaxKind::Parameter || getSymbol(symbolOf(child)).HasEntryValue == false)
+            {
+                continue;
+            }
+            const uint32 parameter = symbolOf(child);
+            const uint32 assign = addChild(block, IrKind::Assign, child);
+            const uint32 target = addNode(IrKind::Variable, child);
+            if (assign == NO_IR || target == NO_IR)
+            {
+                return;
+            }
+            at(assign).Operator = Punctuator::Equal;
+            at(target).Symbol = parameter;
+            at(target).Type = typeOf(child);
+            appendChild(assign, target);
+            appendChild(assign, lowerValue(findParameterInitializer(parameter), typeOf(child)));
         }
     }
 
@@ -1937,9 +1964,9 @@ private:
         return false;
     }
 
-    /// The default value of parameter symbol `parameter`: its declaration's child after the type,
-    /// array sizes and semantic.
-    [[nodiscard]] uint32 findDefault(uint32 parameter) const noexcept
+    /// The initializer of parameter symbol `parameter`, an input's default or an output's entry value:
+    /// its declaration's child after the type, array sizes and semantic.
+    [[nodiscard]] uint32 findParameterInitializer(uint32 parameter) const noexcept
     {
         uint32 child = nextSibling(firstChild(getSymbol(parameter).Declaration));
         while (child != NO_NODE && (getKind(child) == SyntaxKind::ArraySize || getKind(child) == SyntaxKind::Semantic))
@@ -2068,7 +2095,7 @@ private:
             }
             if (value == NO_NODE)
             {
-                value = findDefault(parameter);
+                value = findParameterInitializer(parameter);
             }
             appendChild(result, lowerArgument(value, parameter));
         }
@@ -2172,7 +2199,7 @@ private:
             }
             if (written == NO_INDEX)
             {
-                appendChild(body, lowerArgument(findDefault(parameter), parameter));
+                appendChild(body, lowerArgument(findParameterInitializer(parameter), parameter));
                 continue;
             }
             const uint32 argument = addChild(body, IrKind::Argument, NO_NODE);

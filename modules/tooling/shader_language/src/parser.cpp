@@ -1332,17 +1332,7 @@ private:
             finish(semantic);
             addChild(node, semantic);
         }
-        if (consumePunctuator(Punctuator::Equal) == true)
-        {
-            if (isWord("void") == true)
-            {
-                addChild(node, createTokenNode(SyntaxKind::VoidInitializer));
-            }
-            else
-            {
-                addChild(node, parseExpression());
-            }
-        }
+        parseOptionalInitializer(node);
         if (isPunctuator(Punctuator::Comma) == true)
         {
             report(DiagnosticCode::MultipleDeclarators, ComposeMessage("declare one variable per statement"));
@@ -1463,12 +1453,25 @@ private:
             finish(semantic);
             addChild(node, semantic);
         }
-        if (consumePunctuator(Punctuator::Equal) == true)
-        {
-            addChild(node, parseExpression());
-        }
+        // `= void` parses here too, so the checker can explain why a parameter does not take it.
+        parseOptionalInitializer(node);
         finish(node);
         return node;
+    }
+
+    /// Parse `= expression` or `= void`, when present, as the last child of declaration `node`.
+    void parseOptionalInitializer(uint32 node) noexcept
+    {
+        if (consumePunctuator(Punctuator::Equal) == false)
+        {
+            return;
+        }
+        if (isWord("void") == true)
+        {
+            addChild(node, createTokenNode(SyntaxKind::VoidInitializer));
+            return;
+        }
+        addChild(node, parseExpression());
     }
 
     /// @brief Report a `const` at the current token that follows the direction or `uniform` of

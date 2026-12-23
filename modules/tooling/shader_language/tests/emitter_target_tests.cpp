@@ -1099,6 +1099,80 @@ TEST_CASE("Directional arguments compile like the marked calls they replace", "[
           CompileModule(slang, ordered, compiler::Target::Metal).Artifact);
 }
 
+namespace
+{
+/// A compute module whose functions take `parameters` and start with `entry`. An output initializer
+/// is an assignment on its own line, so both spellings keep the assignments on the parameters' line.
+Files MakeOutputFiles(std::string_view parameters, std::string_view entry)
+{
+    Files files;
+    files.Add(std::string(ROOT),
+              std::string(R"(static const uint32 NO_TRIANGLE = 0xffffffff;
+static const uint32 VALUE_COUNT = 2;
+RWStructuredBuffer<float32> results;
+struct Ray
+{
+    float32x3 Origin;
+    float32 Range;
+};
+struct Sampler2
+{
+    float32 Weight;
+    bool TrySample(in float32 value, )") +
+                  std::string(parameters) + ") { " + std::string(entry) + R"(
+        if (value < Weight) { return false; }
+        outRay.Range = value;
+        outWeights[1] = outDensity;
+        if (value > 1.0) { return false; }
+        outTriangle = 3;
+        return true;
+    }
+};
+[stage(compute), threads(8, 1, 1)]
+void Main(in uint32x3 id : DispatchThreadId)
+{
+    Sampler2 sampler = { .Weight = 0.5 };
+    Ray ray;
+    float32 density;
+    uint32 triangles[VALUE_COUNT] = 0;
+    float32 weights[VALUE_COUNT];
+    bool isOk = sampler.TrySample(results[id.x], out ray, out density, out triangles[id.x & 1], out weights);
+    results[id.x] = (isOk == true ? 1.0 : 0.0) + ray.Origin.x + ray.Range + density + float32(triangles[0]) + weights[1];
+}
+)");
+    return files;
+}
+} // namespace
+
+TEST_CASE("Output initializers compile like assignments that start the body", "[shader-language][emitter-targets]")
+{
+    // docs/modules/tooling/shader-language.md#output-initializers
+    compiler::Compiler& slang = GetCompiler();
+    Files initialized = MakeOutputFiles("out Ray outRay = 0, out float32 outDensity = 0.25, "
+                                        "out uint32 outTriangle = NO_TRIANGLE, out float32 outWeights[VALUE_COUNT] = 0",
+                                        "");
+    Files assigned = MakeOutputFiles(
+        "out Ray outRay, out float32 outDensity, out uint32 outTriangle, out float32 outWeights[VALUE_COUNT]",
+        "outRay = 0; outDensity = 0.25; outTriangle = NO_TRIANGLE; outWeights = 0;");
+    (void)LowerInto(initialized, false);
+    (void)LowerInto(assigned, false);
+    for (const compiler::Target target :
+         {compiler::Target::Spirv, compiler::Target::SpirvRayQuery, compiler::Target::Wgsl, compiler::Target::Metal})
+    {
+        const CompiledModule before = CompileModule(slang, assigned, target);
+        const CompiledModule after = CompileModule(slang, initialized, target);
+        INFO("target " << static_cast<int>(target));
+        CHECK(before.Artifact.empty() == false);
+        CHECK((before.Artifact == after.Artifact) == true);
+        CHECK(before.Reflection == after.Reflection);
+    }
+#if LUDUS_TARGET_OS == LUDUS_OS_WINDOWS
+    // DXIL containers carry a compiler-dependent hash, so compare what Slang reflects.
+    CHECK(CompileModule(slang, assigned, compiler::Target::Dxil).Reflection ==
+          CompileModule(slang, initialized, compiler::Target::Dxil).Reflection);
+#endif
+}
+
 TEST_CASE("Sequenced atomic arguments compile for every portable target", "[shader-language][emitter-targets]")
 {
     // An argument that calls a function moves the others into temporaries, evaluated in written order;
