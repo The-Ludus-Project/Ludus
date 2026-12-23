@@ -102,6 +102,17 @@ class LogParsingTests(unittest.TestCase):
         "evidence": "https://example.invalid/run",
     }
 
+    def test_windows_lusl_dispatch_proves_compute_but_reflection_alone_does_not(self) -> None:
+        identity = dict(self.IDENTITY, backend="D3D12", adapter="software", device="WARP",
+                        driver="system", os="Windows", source="hosted-ci")
+        compiler = "1/2 Test #1: ludus_shader_language_target_tests ...   Passed    1.00 sec"
+        renderer = "2/2 Test #2: ludus_renderer_render_tests .........   Passed    1.00 sec"
+        rows, _ = rows_for(compiler, identity)
+        self.assertEqual(rows, [])
+        rows, _ = rows_for(compiler + "\n" + renderer, identity)
+        self.assertEqual([(row.backend, row.capability, row.status, row.adapter) for row in rows],
+                         [("D3D12", "compute-storage", gpu_coverage.PASSED, "software")])
+
     def test_catch2_skip_inside_a_passing_test_is_a_gap(self) -> None:
         log = "\n".join([
             "Test project /build",
