@@ -280,6 +280,7 @@ copied from `modules/content/scene_cook/.clang-tidy`) are checked in full.
 | Boolean names read as questions | N3 (declarations spelled `bool`): adopted scopes and changed lines |
 | `OrNull` on nullable pointer variables | N4 (explicit null initializers): adopted scopes and changed lines; inferred nullability is review-only |
 | Spelled-out names | N5 abbreviation list (`arg`, `param`, `ctx`, `src`, `dst`, `num`, ...) on changed declarations; waive external API mirrors with `// ludus-style: abbreviation <reason>` |
+| No Qt Test macros (`QTRY_*`, `QVERIFY`, `QCOMPARE`, ...) in Catch2 cases: a failed one only returns, so the case passes without its remaining checks. Use `REQUIRE(QTest::qWaitFor(...) == true)` | `source_policy.py` (lexical) on changed lines |
 | `*`/`&`/`&&` attached to the type (`const void* pointer`), not the name | clang-format `PointerAlignment: Left`/`ReferenceAlignment: Left`: `--format` for C/C++ under `modules/`, `apps/`, `tests/`; `--format-changed` for every changed C++ and Slang source |
 | `condition == true` instead of a bare boolean operand, verb-first functions, literal template sizes beyond the magic-number gate, engine type reuse | Review-only (needs type or intent information) |
 
