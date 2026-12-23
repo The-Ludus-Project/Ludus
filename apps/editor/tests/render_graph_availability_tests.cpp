@@ -106,7 +106,6 @@ void WriteFile(const QString& path, const QByteArray& bytes)
 QString MakeAvailabilityPackage(const QTemporaryDir& project)
 {
     const QString package = QDir(project.path()).filePath(QStringLiteral("graphs"));
-    // Only bypassable kinds can be disabled; the compiler ignores "enabled" on pipelines.
     const QJsonObject disabled{{QStringLiteral("id"), QStringLiteral("disabled")},
                                {QStringLiteral("kind"), QStringLiteral("Denoise")},
                                {QStringLiteral("quality"), QStringLiteral("Fast")},
@@ -275,6 +274,24 @@ TEST_CASE("availability compares enabled nodes and nested imports with the devic
     // Inspection is read-only.
     CHECK(document.GetDraft(ROOT_GRAPH) == draft);
     CHECK(document.GetRevision() == revision);
+}
+
+TEST_CASE("disabled pipelines and subgraphs need no device capabilities or shader edits",
+          "[editor][render-graph][availability][disable-node]")
+{
+    QTemporaryDir project;
+    RenderGraphDocument document;
+    REQUIRE(document.Load(MakeAvailabilityPackage(project), ROOT_GRAPH) == RenderGraphDocumentStatus::Ok);
+    const QByteArray original = document.GetDraft(ROOT_GRAPH);
+    for (const QString& node : {QStringLiteral("native"), QStringLiteral("nested")})
+    {
+        REQUIRE(document.ToggleNodeEnabled(ROOT_GRAPH, DEFAULT_CONFIGURATION, node) == RenderGraphDocumentStatus::Ok);
+    }
+    CHECK(InspectRenderGraphAvailability(document, ROOT_GRAPH, DEFAULT_CONFIGURATION, MakeNativeProfile(false, false))
+              .UnavailableCount == 0);
+    REQUIRE(document.Undo() == true);
+    REQUIRE(document.Undo() == true);
+    CHECK(document.GetDraft(ROOT_GRAPH) == original);
 }
 
 TEST_CASE("engine-profile limits are reported on every device with their repair",

@@ -146,3 +146,39 @@ extern slang "complex.slang"
     Complex64 ComputeComplexExponential64(in Complex64 value);
     Complex64 ComputeComplexSquareRoot64(in Complex64 value);
 };
+
+extern slang "double_float.slang"
+{
+    struct DoubleFloat
+    {
+        float32 High;
+        float32 Low;
+    };
+    static const DoubleFloat DOUBLE_FLOAT_PI;
+    static const DoubleFloat DOUBLE_FLOAT_TAU;
+    static const DoubleFloat DOUBLE_FLOAT_HALF_PI;
+    DoubleFloat MakeDoubleFloat(in float32 value);
+    DoubleFloat MakeDoubleFloat(in float32 high, in float32 low);
+    DoubleFloat SubtractFloat32Exact(in float32 first, in float32 second);
+    float32 RoundDoubleFloatToFloat32(in DoubleFloat value);
+    DoubleFloat NegateDoubleFloat(in DoubleFloat value);
+    DoubleFloat ComputeDoubleFloatAbs(in DoubleFloat value);
+    DoubleFloat AddDoubleFloat(in DoubleFloat first, in DoubleFloat second);
+    DoubleFloat AddDoubleFloat(in DoubleFloat first, in float32 second);
+    DoubleFloat SubtractDoubleFloat(in DoubleFloat first, in DoubleFloat second);
+    DoubleFloat SubtractDoubleFloat(in DoubleFloat first, in float32 second);
+    DoubleFloat MultiplyDoubleFloat(in DoubleFloat first, in DoubleFloat second);
+    DoubleFloat MultiplyDoubleFloat(in DoubleFloat first, in float32 second);
+    DoubleFloat DivideDoubleFloat(in DoubleFloat numerator, in DoubleFloat denominator);
+    DoubleFloat DivideDoubleFloat(in DoubleFloat numerator, in float32 denominator);
+    DoubleFloat ComputeDoubleFloatSquareRoot(in DoubleFloat value);
+    DoubleFloat ComputeDoubleFloatDistance(in float32x3 first, in float32x3 second);
+    DoubleFloat ComputeDoubleFloatFractionalCycles(in DoubleFloat distance, in DoubleFloat wavelength);
+    Complex32 EvaluateDoubleFloatPhase(in DoubleFloat cycles);
+    bool IsDoubleFloatEqual(in DoubleFloat first, in DoubleFloat second);
+    bool IsDoubleFloatLess(in DoubleFloat first, in DoubleFloat second);
+    bool IsDoubleFloatLessOrEqual(in DoubleFloat first, in DoubleFloat second);
+    bool IsDoubleFloatGreater(in DoubleFloat first, in DoubleFloat second);
+    bool IsDoubleFloatGreaterOrEqual(in DoubleFloat first, in DoubleFloat second);
+    int32 CompareDoubleFloat(in DoubleFloat first, in DoubleFloat second);
+};

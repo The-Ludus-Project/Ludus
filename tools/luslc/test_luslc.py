@@ -42,7 +42,7 @@ def stage_sdk_scene_headers(root):
     repository = pathlib.Path(REPOSITORY)
     math = repository / "modules/foundation/math/shaders"
     for source in (repository / "modules/graphics/renderer/shaders/scene_shader.luslh",
-                   math / "math.luslh", math / "math.slang", math / "complex.slang"):
+                   math / "math.luslh", math / "math.slang", math / "complex.slang", math / "double_float.slang"):
         (root / source.name).write_bytes(source.read_bytes())
 
 
@@ -76,7 +76,7 @@ class LuslcTests(unittest.TestCase):
         if not REPOSITORY:
             self.skipTest("requires the SDK math declarations")
         shaders = pathlib.Path(REPOSITORY) / "modules/foundation/math/shaders"
-        for name in ("math.luslh", "math.slang", "complex.slang"):
+        for name in ("math.luslh", "math.slang", "complex.slang", "double_float.slang"):
             self.write(name, (shaders / name).read_text(encoding="utf-8"))
         for width, scalar in ((32, "float"), (64, "double")):
             with self.subTest(width=width):
@@ -105,6 +105,29 @@ void ComputeMain()
                 self.assertIn('#include "complex.slang"', result.stdout)
                 self.assertIn(f"RWStructuredBuffer<{scalar}2>", result.stdout)
                 self.assertIn(f"ComputeComplexExponential{width}(value)", result.stdout)
+
+    def test_double_float_lowers_from_sdk_math_header(self):
+        if not REPOSITORY:
+            self.skipTest("requires the SDK math declarations")
+        shaders = pathlib.Path(REPOSITORY) / "modules/foundation/math/shaders"
+        for name in ("math.luslh", "math.slang", "complex.slang", "double_float.slang"):
+            self.write(name, (shaders / name).read_text(encoding="utf-8"))
+        self.write("probe.lusl", '''#include "math.luslh"
+RWStructuredBuffer<float32x4> values;
+[stage(compute), threads(1, 1, 1)]
+void ComputeMain()
+{
+    DoubleFloat distance = ComputeDoubleFloatDistance(values[0].xyz, values[1].xyz);
+    DoubleFloat cycles = ComputeDoubleFloatFractionalCycles(distance, MakeDoubleFloat(values[0].w));
+    Complex32 phase = EvaluateDoubleFloatPhase(NegateDoubleFloat(cycles));
+    values[2] = float32x4(RoundDoubleFloatToFloat32(distance), cycles.High, phase.Real, phase.Imaginary);
+}
+''')
+        result = run("lower", "probe.lusl", root=self.root)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('#include "double_float.slang"', result.stdout)
+        self.assertIn("ComputeDoubleFloatDistance(", result.stdout)
+        self.assertIn("EvaluateDoubleFloatPhase(", result.stdout)
 
     def test_raw_surface_origin_warns_without_changing_the_result(self):
         if not REPOSITORY:
@@ -402,6 +425,37 @@ class LanguageServerTests(unittest.TestCase):
                 server.notify("textDocument/didOpen", {"textDocument": {
                     "uri": uri, "languageId": "lusl", "version": 1, "text": text}})
                 self.assertEqual(server.diagnostics()["diagnostics"], [])
+                self.assertEqual(server.close(), 0)
+            finally:
+                if server.process.poll() is None:
+                    server.process.kill()
+
+    def test_header_navigation_uses_the_including_module_and_unsaved_header_offsets(self):
+        (self.root / "main.lusl").write_text('#include "common.luslh"\n#include "bridge.luslh"\n')
+        (self.root / "bridge.luslh").write_text('#include "draft.luslh"\n')
+        (self.root / "draft.luslh").write_text('#error The overlay must replace this file\n')
+        uri = (self.root / "draft.luslh").as_uri()
+        text = ("float32 Local(in float32 value) { return Scale(value); }\n"
+                "float32 Shade(in Light light) { return Local(light.Power); }\n")
+        server = LanguageServer(self.root, "--translation-unit", "main.lusl")
+        with server.process:
+            try:
+                server.request("initialize", {"processId": None, "rootUri": self.root.as_uri(), "capabilities": {}})
+                server.notify("initialized", {})
+                server.notify("textDocument/didOpen", {"textDocument": {
+                    "uri": uri, "languageId": "lusl", "version": 1, "text": text}})
+                self.assertEqual(server.diagnostics()["diagnostics"], [])
+                start = {"line": 0, "character": 0}
+                server.notify("textDocument/didChange", {
+                    "textDocument": {"uri": uri, "version": 2},
+                    "contentChanges": [{"range": {"start": start, "end": start}, "text": "// draft\n"}]})
+                self.assertEqual(server.diagnostics()["diagnostics"], [])
+                for line, name, target, target_line in ((1, "Scale", "common.luslh", 6), (2, "Local", "draft.luslh", 1)):
+                    definition = server.request("textDocument/definition", {
+                        "textDocument": {"uri": uri},
+                        "position": {"line": line, "character": text.splitlines()[line - 1].index(name)}})["result"]
+                    self.assertEqual(definition["uri"], (self.root / target).as_uri())
+                    self.assertEqual(definition["range"]["start"], {"line": target_line, "character": 8})
                 self.assertEqual(server.close(), 0)
             finally:
                 if server.process.poll() is None:
@@ -732,6 +786,19 @@ class SignatureHelpTests(unittest.TestCase):
         _, capabilities = self.start()
         self.assertEqual(capabilities["signatureHelpProvider"],
                          {"triggerCharacters": ["(", ","], "retriggerCharacters": [")", "="]})
+
+    def test_shows_declared_coordinate_spaces_in_hover_and_signatures(self):
+        server, _ = self.start()
+        source = ("space Pixel;\nuint32<Pixel> Column(in uint32x2<Pixel> positionPixel)\n"
+                  "{\n    return positionPixel.x;\n}\nuint32 Read(in uint32x2<Pixel> inputPixel)\n"
+                  "{\n    return Column(in" + CARET + "putPixel);\n}\n")
+        signature, parameter, _ = self.active(self.ask(server, source)["result"])
+        self.assertEqual(signature["label"], "uint32<Pixel> Column(in uint32x2<Pixel> positionPixel)")
+        self.assertEqual(parameter, "in uint32x2<Pixel> positionPixel")
+        _, position = split_caret(source)
+        hover = server.request("textDocument/hover", {"textDocument": {"uri": (self.root / "shade.lusl").as_uri()},
+                                                       "position": position})
+        self.assertIn("uint32x2<Pixel> inputPixel", hover["result"]["contents"]["value"])
 
     def test_explains_surface_and_point_origins_for_complete_calls(self):
         server, _ = self.start()

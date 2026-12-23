@@ -132,32 +132,69 @@ def _resource_api(snapshot, value, source):
     return result
 
 
+def _header_owners(snapshot, programs, source, helper):
+    """Walk authored includes once, backwards from the header to executable modules.
+
+    Lowering stages every possible search path, even for commented directives. For ownership
+    use the first package match (beside the including file, then the root). SDK and generated
+    headers cannot include project files. Leave conditional preprocessing to luslc.
+    """
+    parents = {}
+    pending = [program['source'] for program in programs.values()]
+    visited = set()
+    while pending:
+        path = pending.pop()
+        if path in visited:
+            continue
+        visited.add(path)
+        data = language._load(snapshot, helper, build, path)
+        if data is None or path in snapshot.external or path in snapshot.generated:
+            continue
+        for match in find_includes(data.decode('utf-8-sig', 'replace')):
+            name = match[1]
+            if not name.endswith(language.HEADER_SUFFIX):
+                continue
+            for child in ((Path(path).parent / name).as_posix(), name):
+                if language._load(snapshot, helper, build, child) is not None:
+                    if child not in snapshot.external and child not in snapshot.generated:
+                        parents.setdefault(child, set()).add(path)
+                        pending.append(child)
+                    break
+    owners = {source}
+    pending = [source]
+    while pending:
+        for parent in parents.get(pending.pop(), ()):
+            if parent not in owners:
+                owners.add(parent)
+                pending.append(parent)
+    return owners
+
+
 def export_language_context(manifest, output, source, *, helper, context=None, root=None, compiler=None):
     """Stage the files a LUSL program source reads, for `luslc lsp`.
 
     LUSL has no generated wrapper around the editable text: the language server checks the
-    source itself, with the files lowering reads beside it (its headers, the SDK headers below
-    `_ludus_ray` and generated graph headers). The context URI points to the staged source.
+    including module with its headers, SDK inputs and generated graph declarations. The URI
+    always points to the edited file, even when it is a header shared by several modules.
     """
     snapshot, value, schemas, programs, techniques, _, plans, *_ = build.capture_graph_shader_inputs(
         manifest, helper=helper, root=root, compiler=compiler, allow_resource_upgrades=True)
-    selected_programs = {technique[stage] for technique in techniques.values()
-                         for stage in (*language.RAY_STAGES, *language.RASTER_STAGES) if stage in technique}
-    selected_programs.update(shader['program'] for plan in plans for operation in plan['passes']
-                             for shader in operation.get('pipeline', {}).get('shaders', []))
+    _, selected_programs = build.select_graph_programs(plans, techniques)
+    executable = {identity: program for identity, program in programs.items()
+                  if identity in selected_programs and language.is_language_source(program['source'])}
+    helper = Path(helper).resolve()
     snapshot.path(source)
     output = Path(output).resolve()
     build.require(not snapshot.root.is_relative_to(output) and not output.is_relative_to(snapshot.root),
                   'Source', str(output), 'language output must be separate from source snapshot')
-    candidates = [{'id': identity, 'stage': program['stage'],
-                   'programs': [p['id'] for p in value['programs'] if p.get('language_source', p['source']) == source]}
-                  for identity, program in sorted(programs.items()) if identity in selected_programs and program['source'] == source]
-    build.require(candidates, 'Source', source, 'no executable program context includes this source; assign it to a graph pipeline')
-    selected = context or candidates[0]['id']
-    build.require(any(item['id'] == selected for item in candidates), 'Source', selected, 'context no longer includes this source')
-    files = language._collect(snapshot, Path(helper).resolve(), build, source)
+    owners = (_header_owners(snapshot, executable, source, helper)
+              if source.endswith(language.HEADER_SUFFIX) else {source})
+    matches = {identity: program for identity, program in executable.items() if program['source'] in owners}
+    candidates, selected = _select_owner(value, matches, source, context)
+    module = programs[selected]['source']
+    files = language._collect(snapshot, helper, build, module)
     include_directories = [language.SDK_DIRECTORY]
-    language.stage_generated_headers(snapshot, files, include_directories, source,
+    language.stage_generated_headers(snapshot, files, include_directories, module,
                                      {p['id']: p for p in value['programs']}, schemas, build,
                                      techniques=techniques, settings=value.get('settings', []))
     build.require(sum(len(data) for data in files.values()) <= MAX_CONTEXT_BYTES, 'Capacity', source,
@@ -175,11 +212,14 @@ def export_language_context(manifest, output, source, *, helper, context=None, r
         path.write_bytes(data)
     arguments = ['lsp', '--root', str(directory),
                  *language.configuration_arguments(configuration)]
+    if source != module:
+        arguments += ['--translation-unit', module]
     for include in include_directories:
         arguments += ['--include-directory', include]
     return {'version': 1, 'language': 'lusl', 'contexts': candidates, 'context': selected,
             'profiles': value['profiles'], 'manifest': Path(manifest).resolve().relative_to(snapshot.root).as_posix(),
-            'resources': _resource_api(snapshot, value, source), 'uri': destination.path(source).as_uri(), 'prefix': '', 'suffix': '', 'server_arguments': arguments,
+            'resources': _resource_api(snapshot, value, module), 'uri': destination.path(source).as_uri(),
+            'prefix': '', 'suffix': '', 'server_arguments': arguments,
             'navigation_sources': [{'uri': destination.path(relative).as_uri(),
                                     'file': relative if snapshot.files.get(relative) == data else '',
                                     'sha256': build.digest(data)}
@@ -194,15 +234,24 @@ def select_program_context(value, programs, closures, source, context=None):
     the first in identity order is selected. Shader assistance and the target code view share
     this selection, so both describe the same compiler unit.
     """
+    matches = {identity: program for identity, program in programs.items() if source in closures[identity]}
+    return _select_owner(value, matches, source, context)
+
+
+def _select_owner(value, matches, source, context):
+    is_header = source.endswith(language.HEADER_SUFFIX)
+    build.require(matches, 'Source', source,
+                  'no executable program includes this header. Include it from a .lusl graph program.'
+                  if is_header else 'no executable program context includes this source; assign it to a graph pipeline')
     candidates = []
-    for identity, program in sorted(programs.items()):
-        if source in closures[identity]:
-            candidates.append({'id': identity, 'stage': program['stage'],
-                               'programs': [p['id'] for p in value['programs']
-                                            if p.get('language_source', p['source']) == source]})
-    build.require(candidates, 'Source', source, 'no executable program context includes this source; assign it to a graph pipeline')
+    for identity, program in sorted(matches.items()):
+        authored = program.get('language_source', program['source']) if is_header else source
+        candidates.append({'id': identity, 'stage': program['stage'],
+                           'programs': [p['id'] for p in value['programs']
+                                        if p.get('language_source', p['source']) == authored]})
     selected = context or candidates[0]['id']
-    build.require(any(item['id'] == selected for item in candidates), 'Source', selected, 'context no longer includes this source')
+    build.require(selected in matches, 'Source', selected,
+                  'context no longer includes this source. Choose another program or retry assistance.')
     return candidates, selected
 
 
@@ -237,7 +286,7 @@ def export_context(manifest, output, source, *, helper, context=None, root=None,
     absolute paths inside this snapshot. Project files are only read.
     Unmappable compatibility rewrites/repeated source occurrences fail explicitly.
     """
-    if language.is_language_source(source):
+    if source.endswith(language.LANGUAGE_FILES):
         return export_language_context(manifest, output, source, helper=helper, context=context, root=root, compiler=compiler)
     snapshot, value, schemas, programs, _, _, closures, _, _, _, _ = build.prepare_sources(manifest, helper, root=root, compiler=compiler, allow_resource_upgrades=True)
     snapshot.path(source)

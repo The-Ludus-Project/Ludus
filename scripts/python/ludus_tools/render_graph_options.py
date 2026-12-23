@@ -85,7 +85,11 @@ def resolve_pipeline(node, where, graph):
         else:
             result[target[0]][target[1]] = value
     result.pop('overrides', None)
+    # Keep graph metadata out of the pipeline schema and lowered pass.
+    is_enabled = result.pop('enabled', True)
     graph.pipeline.validate(result, where, graph)
+    if not is_enabled:
+        result['enabled'] = False
     return result
 
 

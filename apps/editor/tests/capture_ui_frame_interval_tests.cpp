@@ -23,11 +23,13 @@
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
+#include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/graphics/renderer/reference.hpp>
 #include <ludus/graphics/renderer/render_graph_capture.hpp>
 #include <ludus/graphics/rhi/adapter.h>
 #include <ludus/graphics/rhi/device.h>
+#include <ludus/graphics/rhi/ray.h>
 
 #include <QApplication>
 #include <QComboBox>
@@ -88,7 +90,9 @@ constexpr int32 STOP_AFTER_MILLISECONDS = 2000;
 constexpr uint64 UI_BUDGET_MILLISECONDS = 100;
 /// Longest wait for a viewport's first frame, a capture's preparation or its completion.
 constexpr int32 PREPARATION_TIMEOUT_MILLISECONDS = 600000;
-constexpr int32 COMPLETION_TIMEOUT_MILLISECONDS = 1800000;
+constexpr int32 DEFAULT_COMPLETION_TIMEOUT_MINUTES = 30;
+constexpr int32 MILLISECONDS_PER_MINUTE = 60000;
+constexpr int32 MAXIMUM_COMPLETION_TIMEOUT_MINUTES = 24 * 60;
 /// Longest wait for the window to respond after Stop.
 constexpr int32 STOP_RESPONSE_TIMEOUT_MILLISECONDS = 30000;
 /// Initial host window and the splitter's initial split.
@@ -322,6 +326,7 @@ public:
         mRenderingTicks = 0;
         mFinishTicks = 0;
         mInfo = {};
+        mLongestBandNanoseconds = 0;
         mBandsBySample = {};
         mPreview.BeginGpuCapture();
         mService.start();
@@ -361,6 +366,7 @@ public:
             {QStringLiteral("submittedSamples"), static_cast<qint64>(mInfo.SubmittedSamples)},
             {QStringLiteral("bandsPerSample"), static_cast<qint64>(mInfo.TileCount)},
             {QStringLiteral("bandsBySample"), mBandsBySample},
+            {QStringLiteral("longestBandMilliseconds"), ToMilliseconds(mLongestBandNanoseconds)},
             {QStringLiteral("phase"), static_cast<int32>(mInfo.Phase)},
             {QStringLiteral("error"), mCapture.GetError()},
             {QStringLiteral("pixelDigest"), mPixelDigest},
@@ -387,6 +393,8 @@ private:
         const renderer::RenderGraphCapturePhase phase = mCapture.Service();
         const uint32 previousSamples = mInfo.SubmittedSamples;
         mInfo = mCapture.GetInfo();
+        // Every measured sample's longest band, including the last sample's, which no later sample reports.
+        mLongestBandNanoseconds = math::Max(mLongestBandNanoseconds, mInfo.LongestTileNanoseconds);
         // The layout of each sample, and the longest band of the sample before it, which sized it.
         if (mInfo.SubmittedSamples != previousSamples && mInfo.TileCount != 0)
         {
@@ -430,6 +438,7 @@ private:
     ViewportGraphCapture mCapture;
     renderer::RenderGraphCaptureInfo mInfo{};
     QString mPixelDigest;
+    uint64 mLongestBandNanoseconds = 0;
     QJsonArray mBandsBySample;
     QTimer mService;
     uint64 mStartTicks = 0;
@@ -616,6 +625,14 @@ private:
     };
 }
 
+/// Whether RT1 can trace with native ray queries on this device: the Editor needs room for one closest and one
+/// visibility query per tile pixel.
+[[nodiscard]] bool HasNativeQueries(rhi::DeviceHandle device)
+{
+    rhi::RayCapabilities capabilities;
+    return rhi::GetRayCapabilities(device, capabilities) == rhi::RasterStatus::Ready && capabilities.MaxRays >= 2;
+}
+
 [[nodiscard]] QQuickWindow* FindViewportQuickWindow()
 {
     for (QWindow* window : QGuiApplication::allWindows())
@@ -640,6 +657,10 @@ TEST_CASE("Measure the Editor's frame interval while a capture shares the viewpo
     const QString scenario = qEnvironmentVariable("LUDUS_CAPTURE_UI_SCENARIO", QStringLiteral("graph"));
     const int32 windowMilliseconds =
         ReadIntegerSetting("LUDUS_CAPTURE_UI_WINDOW_MILLISECONDS", DEFAULT_WINDOW_MILLISECONDS);
+    // The record is written after the capture completes, so a slow GPU needs a longer limit to keep its measurements.
+    const int32 completionMinutes =
+        ReadIntegerSetting("LUDUS_CAPTURE_UI_COMPLETION_MINUTES", DEFAULT_COMPLETION_TIMEOUT_MINUTES);
+    REQUIRE(completionMinutes <= MAXIMUM_COMPLETION_TIMEOUT_MINUTES);
 
     QTemporaryDir directory;
     RenderScene scene;
@@ -681,6 +702,11 @@ TEST_CASE("Measure the Editor's frame interval while a capture shares the viewpo
     REQUIRE(preview.Start() == true);
     REQUIRE(QTest::qWaitFor([viewport]() { return viewport->PresentedFrames() > 0; },
                             PREPARATION_TIMEOUT_MILLISECONDS) == true);
+    if (scenario == QStringLiteral("rt1-native-queries") && HasNativeQueries(preview.GetDevice()) == false)
+    {
+        preview.Stop();
+        SKIP("[capability-unavailable:inline-ray-queries] The World viewport's device has no native ray queries");
+    }
     QQuickWindow* quickWindowOrNull = FindViewportQuickWindow();
     REQUIRE(quickWindowOrNull != nullptr);
     // Read now: stopping the preview at the end destroys the viewport's Qt Quick window.
@@ -835,8 +861,8 @@ TEST_CASE("Measure the Editor's frame interval while a capture shares the viewpo
         {QStringLiteral("typing"), measureTyping()},
     };
     const bool hasOutlastedInteraction = driver->IsRunning() == true;
-    REQUIRE(QTest::qWaitFor([&driver]() { return driver->IsRunning() == false; }, COMPLETION_TIMEOUT_MILLISECONDS) ==
-            true);
+    REQUIRE(QTest::qWaitFor([&driver]() { return driver->IsRunning() == false; },
+                            completionMinutes * MILLISECONDS_PER_MINUTE) == true);
     const QJsonObject completed = driver->Describe();
 
     // Stop: press Stop mid-capture, then type a key and nudge the splitter, and time the next paint and frame.

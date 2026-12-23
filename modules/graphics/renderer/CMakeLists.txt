@@ -637,6 +637,7 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
         INCLUDES "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders" "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
         DEPENDS "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/multiple_importance.slang"
                 "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/complex.slang"
+                "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/double_float.slang"
                 "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/ray_triangle.slang"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/wave_polarization.slang"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/wave_field.slang")

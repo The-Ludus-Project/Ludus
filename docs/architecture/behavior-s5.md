@@ -6,6 +6,10 @@ with equivalent text and structured-sequence assets, an explicit contract, paire
 cooking, an editor module, and a statically linked shipping player. Press Space
 in its game window to invoke the sequence; the Editor's Interact button exercises
 the same provider transaction. An accepted door command changes the clear color.
+When the World loads, `behaviors/finish.luau` names a door and a material from
+`assets/catalog.json` as [named references](behavior-s4.md#named-references). The
+request adds blue to the clear color. The material is the light-court sample's
+Copper fixture trim, and the catalog includes its MIT license record.
 
 This milestone provides a bounded desktop workflow. Six-platform/device/browser
 qualification remains S6; representative designer, scale, performance and release

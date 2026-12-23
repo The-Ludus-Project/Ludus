@@ -4,6 +4,19 @@
 
 namespace ludus::editor
 {
+/// Generate a callback using the selected manifest interface, including depth and optional resources.
+[[nodiscard]] QByteArray MakeShaderEntryTemplate(QJsonObject program, bool hasResources);
+/// Check target capacity and raise the program budget of an unpublished manifest as needed.
+[[nodiscard]] RenderGraphDocumentStatus GrowShaderBudgets(QJsonObject& inoutManifest,
+                                                          qsizetype programCount,
+                                                          const QString& manifestFile,
+                                                          QString* outErrorOrNull);
+/// Validate every graph and manifest before removing a registration.
+[[nodiscard]] RenderGraphDocumentStatus CollectShaderReferences(const RenderGraphSnapshot& snapshot,
+                                                                QStringList& outReferences,
+                                                                QMap<QString, QJsonObject>& outManifests,
+                                                                QString& outError);
+
 /// Prepare new sources and manifest entries for a pipeline in caller-owned candidates.
 /// Reconcile previous assignments, preserving authored bytes on rename and stage edits.
 /// Program requests an independent generated name, including for an existing assignment.

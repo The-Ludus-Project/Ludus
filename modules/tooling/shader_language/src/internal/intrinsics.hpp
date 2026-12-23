@@ -48,11 +48,20 @@ enum class IntrinsicFamily : foundation::uint8
     AtomicCompareStore,
 };
 
+/// Intrinsics check their arguments for agreement even when the result has no space.
+enum class IntrinsicSpace : foundation::uint8
+{
+    Preserve,  ///< Keep the common space for a numeric result, including length and distance.
+    Untagged,  ///< Produce a weight, angle or other result independent of the input frame.
+    Transpose, ///< Swap the source and destination of a transform.
+};
+
 /// One built-in function; its Slang name is the same.
 struct IntrinsicSpelling final
 {
     std::string_view Name;
     IntrinsicFamily Family = IntrinsicFamily::FloatUnary;
+    IntrinsicSpace ResultSpace = IntrinsicSpace::Preserve;
 };
 
 /// Number of built-in functions.
@@ -86,13 +95,13 @@ inline constexpr foundation::StaticArray<IntrinsicSpelling, INTRINSIC_COUNT> INT
     {"min", IntrinsicFamily::NumericBinary},
     {"max", IntrinsicFamily::NumericBinary},
     {"pow", IntrinsicFamily::FloatBinary},
-    {"atan2", IntrinsicFamily::FloatBinary},
-    {"step", IntrinsicFamily::FloatBinary},
+    {"atan2", IntrinsicFamily::FloatBinary, IntrinsicSpace::Untagged},
+    {"step", IntrinsicFamily::FloatBinary, IntrinsicSpace::Untagged},
     {"fmod", IntrinsicFamily::FloatBinary},
     {"clamp", IntrinsicFamily::NumericTernary},
     {"lerp", IntrinsicFamily::FloatTernary},
-    {"smoothstep", IntrinsicFamily::FloatTernary},
-    {"dot", IntrinsicFamily::Dot},
+    {"smoothstep", IntrinsicFamily::FloatTernary, IntrinsicSpace::Untagged},
+    {"dot", IntrinsicFamily::Dot, IntrinsicSpace::Untagged},
     {"length", IntrinsicFamily::Length},
     {"distance", IntrinsicFamily::Distance},
     {"cross", IntrinsicFamily::Cross},
@@ -106,13 +115,13 @@ inline constexpr foundation::StaticArray<IntrinsicSpelling, INTRINSIC_COUNT> INT
     {"firstbithigh", IntrinsicFamily::BitCount},
     {"firstbitlow", IntrinsicFamily::BitCount},
     {"reversebits", IntrinsicFamily::BitCount},
-    {"transpose", IntrinsicFamily::Transpose},
+    {"transpose", IntrinsicFamily::Transpose, IntrinsicSpace::Transpose},
     {"select", IntrinsicFamily::Select},
-    {"sign", IntrinsicFamily::Sign},
+    {"sign", IntrinsicFamily::Sign, IntrinsicSpace::Untagged},
     {"fma", IntrinsicFamily::FloatTernary},
     {"tanh", IntrinsicFamily::FloatUnary},
     {"faceforward", IntrinsicFamily::FloatVectorTernary},
-    {"determinant", IntrinsicFamily::Determinant},
+    {"determinant", IntrinsicFamily::Determinant, IntrinsicSpace::Untagged},
     {"refract", IntrinsicFamily::Refract},
     {"clip", IntrinsicFamily::Clip},
     {"fwidth", IntrinsicFamily::FloatUnary},

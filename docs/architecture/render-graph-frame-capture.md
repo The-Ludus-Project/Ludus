@@ -712,7 +712,8 @@ are left out.
 capture band holds up the Editor. The Editor's graph and RT1 captures submit on the
 World viewport's device. On Metal, Direct3D 12 and Vulkan that device submits to
 the same queue as Qt Quick (`QtViewportDevice`, `apps/editor/src/qt_viewport_device_*`),
-so Qt's next frame waits for the band in flight. Matt Pettineo found that a long
+so Qt's next frame waits for the band in flight. Direct3D 12 has the shared queue but
+[no such capture yet](#backend-coverage). Matt Pettineo found that a long
 dispatch was not preempted for a compositor on the Nvidia GPU he measured, even on a
 separate queue (*Breaking Down Barriers*, parts 4 and 6; see the
 [RHI reference review](rhi-gdi-gems-review.md#synchronization-attachments-and-schedules)).
@@ -779,8 +780,52 @@ LUDUS_CAPTURE_UI_SCENARIO=rt1-gpu-compute caffeinate -u -d out/build/macos-clang
 (`_GRAPH_WIDTH`, `_GRAPH_HEIGHT`), the RT1 long side and depth
 (`_REFERENCE_LONG_SIDE`, `_REFERENCE_DEPTH`), samples (`_SAMPLES`) and the window
 length (`_WINDOW_MILLISECONDS`), each prefixed `LUDUS_CAPTURE_UI`. Without a capture
-profile the graph uses the interactive package and eight lamps. On Windows and Linux
-omit `caffeinate` and use the corresponding build tree.
+profile the graph uses the interactive package and eight lamps.
+
+The record is written only after the capture completes, within 30 minutes by default.
+On a slower GPU raise `LUDUS_CAPTURE_UI_COMPLETION_MINUTES` (at most 1440), or the run
+fails and its measurements are lost. The graph record's `longestBandMilliseconds` is
+the longest band of every measured sample; compare it with the two-second TDR default.
+
+### Backend coverage
+
+| Scenario | Metal | Vulkan | Direct3D 12 |
+| --- | --- | --- | --- |
+| `graph` | [Measured](#measurements-metal) | Not measured | Not available: the `dxil` profile refuses the template |
+| `rt1-gpu-compute` | [Measured](#measurements-metal) | Not measured | Not available: the Windows Editor has no reference compute kernels |
+| `rt1-native-queries` | [Measured](#measurements-metal) | Needs an adapter with inline ray queries; otherwise the case skips | Not available: no ray query backend |
+
+**Vulkan.** Run the harness on a Linux machine with a physical adapter, in a Wayland or
+X11 session with the display on and the Editor window visible. The project's only such
+machine is the maintainer's Intel UHD Graphics 620 laptop, which has no inline ray
+queries. Its first two scenarios are
+[#3831](https://github.com/The-Ludus-Project/Ludus/issues/3831). Prepare the
+[Linux Editor build](../development/editor-workspace.md), then:
+
+```bash
+cmake --build out/build/linux-clang-development --target ludus_editor_tests ludus_render_graph_ray_tests
+export LUDUS_CAPTURE_UI_GRAPH_PROFILE="$(find out/build/linux-clang-development -name 'rg2_polygonal_light_sampling_capture*.lurgcp' | head -1)"
+export LUDUS_CAPTURE_UI_COMPLETION_MINUTES=480
+for scenario in graph rt1-gpu-compute; do
+  LUDUS_CAPTURE_UI_SCENARIO=$scenario LUDUS_CAPTURE_UI_RECORD="$PWD/out/capture-ui-$scenario.json" \
+    out/build/linux-clang-development/apps/editor/ludus_editor_tests '[.capture-ui-frame-interval]'
+done
+```
+
+Check that the record's `host` names the physical adapter and not `llvmpipe`. Save open
+work first: a long dispatch has already caused a
+[context reset on this GPU](https://github.com/The-Ludus-Project/Ludus/issues/3194#issuecomment-7790046250).
+
+**Direct3D 12.** No capture can share Qt Quick's queue on Windows yet, whatever the
+adapter, so there is nothing to measure and the harness is not built there. The
+template's `ComputeBvh` passes have no ordered native record, which the `dxil` profile
+requires. [#3242](https://github.com/The-Ludus-Project/Ludus/issues/3242) adds compute
+traversal and the GPU RT1 reference, and
+[#3243](https://github.com/The-Ludus-Project/Ludus/issues/3243) adds inline ray queries.
+Measuring the interval then also needs the harness in the Windows Editor tests and a
+physical adapter. Take the driver version from the
+[Windows inventory](windows-direct3d12.md#physical-runtime-evidence), because the
+harness's `driver` fields are empty on Direct3D 12.
 
 ### Measurements: Metal
 
@@ -870,11 +915,10 @@ The misses that remain have their own causes:
   [#3829](https://github.com/The-Ludus-Project/Ludus/issues/3829).
 - **RT1 display refresh.** RT1 copied and tone mapped its whole image on the GUI
   thread. The next section describes the fix.
-- **Vulkan and Direct3D 12.** These were not measured: the project has no Windows
-  or Linux machine with a display for the Editor. The
+- **Vulkan and Direct3D 12.** Neither is measured. [Backend coverage](#backend-coverage)
+  states what each needs, the
   [GPU coverage ledger](../development/gpu-coverage-ledger.md) records the gaps, and
-  [#3831](https://github.com/The-Ludus-Project/Ludus/issues/3831) runs the harness
-  there.
+  [#3831](https://github.com/The-Ludus-Project/Ludus/issues/3831) owns the runs.
 
 ### RT1 display refresh
 
