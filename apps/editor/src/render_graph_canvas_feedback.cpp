@@ -152,6 +152,7 @@ InspectRenderGraphActivity(const RenderGraphDocument& document, const QString& f
     QHash<QString, QString> sources;
     QHash<QString, QString> destinations;
     QSet<QString> selected;
+    QHash<QString, QString> switchInputs;
     QHash<QString, QString> bypasses;
     QHash<QString, QString> bypassProblems;
     QSet<QString> emptyTargets;
@@ -173,6 +174,10 @@ InspectRenderGraphActivity(const RenderGraphDocument& document, const QString& f
         hasUnknown = hasUnknown == true || CanDisableRenderGraphNode(kind) == false;
         hasUnknown = hasUnknown == true || identity.isEmpty() == true || dependencies.contains(identity) == true;
         dependencies.insert(identity, {});
+        if (kind == QStringLiteral("Switch"))
+        {
+            switchInputs.insert(identity, identity + QLatin1Char('.') + GetSelectedSwitchInput(node));
+        }
         if (kind == QStringLiteral("Target") && node.value(QStringLiteral("initialized")) == QJsonValue(false))
         {
             emptyTargets.insert(identity + QStringLiteral(".texture"));
@@ -213,7 +218,11 @@ InspectRenderGraphActivity(const RenderGraphDocument& document, const QString& f
         hasUnknown = hasUnknown == true || writers.contains(to) == true ||
                      AreTypesCompatible(sources.value(from), destinations.value(to)) == false;
         writers.insert(to, from);
-        incoming[to.section(QLatin1Char('.'), 0, 0)].append(from);
+        const QString consumer = to.section(QLatin1Char('.'), 0, 0);
+        if (switchInputs.contains(consumer) == false || switchInputs.value(consumer) == to)
+        {
+            incoming[consumer].append(from);
+        }
         const QString producer = from.section(QLatin1Char('.'), 0, 0);
         if (producer != QStringLiteral("input"))
         {
@@ -330,6 +339,15 @@ InspectRenderGraphActivity(const RenderGraphDocument& document, const QString& f
             annotation.Label = QStringLiteral("Activity unknown");
             annotation.Explanation = QStringLiteral("Draft structure or imports are invalid, unresolved or exceed the "
                                                     "inspection bound. Validate the graph to locate the problem.");
+        }
+        else if (selected.contains(identity) == true && switchInputs.contains(identity) == true &&
+                 (writers.contains(switchInputs.value(identity)) == false ||
+                  emptyTargets.contains(writers.value(switchInputs.value(identity))) == true))
+        {
+            annotation.Label = QStringLiteral("Needs color source");
+            annotation.Explanation =
+                QStringLiteral("Connect a rendered color to %1 or choose another input with Select Input.")
+                    .arg(switchInputs.value(identity));
         }
         else if (selected.contains(identity) == true)
         {

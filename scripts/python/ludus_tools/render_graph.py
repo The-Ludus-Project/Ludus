@@ -50,6 +50,7 @@ MAX_EXPANDED_NODES = 1024
 MAX_PASSES = 256
 MAX_TARGET_EXTENT = 16384
 MAX_ACCUMULATION_SAMPLES = 4096
+MAX_SWITCH_INPUTS = 8
 MIN_TONE_MAPPING_EXPOSURE = 0.01
 MAX_TONE_MAPPING_EXPOSURE = 64
 # ToneMap display curves; mirrors render_graph_format::DisplayCurve. Absent selects Reinhard.
@@ -176,9 +177,11 @@ def _validate_node(node, where):
     if kind in pipeline.KINDS:
         pipeline.validate(node, where, sys.modules[__name__])
         return
-    _enum(kind, ("Scene", "Camera", "Target", "Buffer", "Raster", "Accumulate", "ToneMap", "Denoise", "Subgraph", "Export", "Present"), where)
+    _enum(kind, ("Scene", "Camera", "Target", "Buffer", "Raster", "Switch", "Accumulate", "ToneMap", "Denoise", "Subgraph", "Export", "Present"), where)
     fields = {"id", "kind"}
-    if kind == "Denoise":
+    if kind == "Switch":
+        fields |= {"input_count", "selected"}
+    elif kind == "Denoise":
         fields.add("quality")
     elif kind == "Accumulate":
         fields.add("samples")
@@ -206,7 +209,10 @@ def _validate_node(node, where):
     _keys(node, fields, where, ("overrides",) if kind == "Subgraph" else ())
     _identifier(node["id"], where)
     _require(node["id"] != "input", "Schema", where, "input is reserved for interface ports")
-    if kind == "Denoise":
+    if kind == "Switch":
+        _integer(node["input_count"], 2, MAX_SWITCH_INPUTS, where + "/input_count")
+        _integer(node["selected"], 1, node["input_count"], where + "/selected")
+    elif kind == "Denoise":
         _enum(node["quality"], tuple(quality.QUALITY_CODES), where + "/quality")
     elif kind == "Accumulate":
         _integer(node["samples"], 1, MAX_ACCUMULATION_SAMPLES, where)
@@ -390,6 +396,10 @@ def _configuration(asset, identity, where):
         if config["id"] == identity:
             return config
     _fail("Configuration", where, f"configuration {identity} is not declared by {asset['id']}")
+
+
+def _switch_input(node):
+    return f"input{node['selected']}"
 
 
 def _bypass_input(node, ports, output, consumer, where):
@@ -596,6 +606,9 @@ class _Library:
         if kind in pipeline.KINDS:
             return (scene_bundle.ports({p["id"]: p["type"] for p in node["inputs"]}),
                     {p["id"]: p["type"] for p in node["outputs"]})
+        if kind == "Switch":
+            return ({f"input{i}": "ColorTexture" for i in range(1, node["input_count"] + 1)},
+                    {"color": "ColorTexture"})
         if kind in ("Accumulate", "ToneMap", "Denoise"):
             return {"color": "ColorTexture"}, {"color": "ColorTexture"}
         if kind == "Scene":
@@ -785,7 +798,12 @@ class _Library:
         # Reverse topological order visits each newly selected producer later.
         for node in reversed(ordered):
             if node['id'] in selected:
-                for port, endpoint in incoming[node['id']].items():
+                key = node['id']
+                if node['kind'] == 'Switch':
+                    # order() checked every wire. Only the chosen branch supplies a value to expand().
+                    name = _switch_input(node)
+                    incoming[key] = {name: incoming[key][name]} if name in incoming[key] else {}
+                for port, endpoint in incoming[key].items():
                     with diagnostics.capture():
                         require_source(endpoint, node['id'] + '.' + port)
         ordered = [node for node in ordered if node['id'] in selected]
@@ -794,6 +812,8 @@ class _Library:
             ports = self.node_ports(node)
             required = ({p["id"] for p in node["inputs"] if p["required"]}
                         if node["kind"] in pipeline.KINDS else set(ports[0]))
+            if node['kind'] == 'Switch':
+                required = {_switch_input(node)}
             if node['kind'] == 'Subgraph':
                 required -= {identity for identity, kind in ports[0].items() if kind == scene_bundle.BAKED_LIGHTING}
             if node["kind"] == "Camera" and not node["active"]:
@@ -806,6 +826,11 @@ class _Library:
             missing = sorted(required - incoming[key].keys())
             for port in missing:
                 with diagnostics.capture():
+                    if node['kind'] == 'Switch':
+                        repair = f"Connect a rendered color to {key}.{port} or select another input on {key}."
+                        _fail("UnboundInput", where + "/" + key,
+                              f"Selected Switch input {key}.{port} is disconnected. {repair}",
+                              port=port, direction="input", expected="ColorTexture", actual="unconnected", repair=repair)
                     _fail("UnboundInput", where + "/" + key,
                           f"Unconnected inputs: '{key}.{port}' ({ports[0][port]}). Connect a matching output; "
                           'writable resource inputs must be connected even when Load is Clear or Discard.',
@@ -1253,6 +1278,16 @@ class _Compiler:
                     'attachments': {'color': {'resource': value.resource, 'input_version': destination.version,
                         'output_version': value.version, 'defined': value.defined, 'load': 'Clear', 'store': 'Store'}}})
                 outputs['color'] = value
+            elif kind == "Switch":
+                name = _switch_input(node)
+                source = inputs[name]
+                repair = f"Connect a rendered color to {node['id']}.{name} or select another input."
+                _require(source.defined, "Initialization", where,
+                         f"Selected Switch input {node['id']}.{name} is uninitialized. {repair}",
+                         port=name, direction="input", expected="initialized color", actual=incoming[node["id"]][name],
+                         repair=repair)
+                # Preserve the exact producer, version and camera lineage for downstream fusion.
+                outputs["color"] = source
             elif kind == "Accumulate":
                 source = inputs['color']
                 producer = next((operation for operation in self.passes if operation['id'] == source.producer), None)

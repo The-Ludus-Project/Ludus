@@ -228,7 +228,7 @@ class DisabledNodeTests(unittest.TestCase):
         del post['enabled']
         self.assertEqual(enabled, self.compile())
 
-    def test_parallel_transports_require_explicit_switch_from_uninitialized_target(self):
+    def add_parallel_transports(self):
         trace = next(node for node in self.configuration['nodes'] if node['id'] == 'trace')
         self.configuration['nodes'].remove(trace)
         library = self.path.parent / 'transport.lurender.json'
@@ -250,6 +250,10 @@ class DisabledNodeTests(unittest.TestCase):
             elif edge['to'] == 'output.texture':
                 edge['from'] = 'first.color'
         self.insert_before_output({'id': 'average', 'kind': 'Accumulate', 'samples': 8})
+        return edges
+
+    def test_parallel_transports_require_explicit_switch_from_uninitialized_target(self):
+        edges = self.add_parallel_transports()
         self.disable('first')
         with self.assertRaisesRegex(ToolingError, 'uninitialized') as raised:
             self.compile()
@@ -264,6 +268,66 @@ class DisabledNodeTests(unittest.TestCase):
         plan = self.compile()
         self.assertEqual(['Main/second/trace', 'Main/average', 'Main/output'], [p['id'] for p in plan['passes']])
         self.assertEqual((8, 0), self.lowered(plan))
+
+    def add_switch(self):
+        edges = self.add_parallel_transports()
+        switch = {'id': 'compare', 'kind': 'Switch', 'input_count': 3, 'selected': 1}
+        self.configuration['nodes'].append(switch)
+        next(edge for edge in edges if edge['to'] == 'average.color')['from'] = 'compare.color'
+        edges.extend([{'from': 'first.color', 'to': 'compare.input1'},
+                      {'from': 'second.color', 'to': 'compare.input2'}])
+        return switch
+
+    def test_switch_selects_only_one_nested_producer_without_changing_accumulation(self):
+        switch = self.add_switch()
+        edges = self.configuration['edges']
+        third = next(node for node in self.configuration['nodes'] if node['id'] == 'second')
+        self.configuration['nodes'].append({**third, 'id': 'third'})
+        edges.extend([{**edge, 'to': edge['to'].replace('second.', 'third.')} for edge in edges
+                      if edge['to'].startswith('second.')])
+        edges.append({'from': 'third.color', 'to': 'compare.input3'})
+        for number, name in [(1, 'first'), (2, 'second'), (3, 'third'), (1, 'first')]:
+            switch['selected'] = number
+            plan = self.compile()
+            producer = f'Main/{name}/trace'
+            self.assertEqual([producer, 'Main/average', 'Main/output'], [p['id'] for p in plan['passes']])
+            self.assertEqual([producer], plan['passes'][1]['dependencies'])
+            self.assertEqual(['Main', 'Main/' + name], [item['instance'] for item in plan['activity']])
+            self.assertEqual((8, 0), self.lowered(plan))
+            self.assertEqual(edges, json.loads(self.path.read_bytes())['configurations'][0]['edges'])
+
+    def test_switch_requires_only_the_chosen_color_and_never_guesses(self):
+        switch = self.add_switch()
+        self.compile()
+        switch['selected'] = 3
+        with self.assertRaisesRegex(ToolingError, 'compare.input3') as raised:
+            self.compile()
+        self.assertEqual('RenderGraphUnboundInput', raised.exception.code)
+        self.assertIn('select another input', raised.exception.diagnostics[0]['repair'])
+        self.configuration['edges'].append({'from': 'color.texture', 'to': 'compare.input3'})
+        with self.assertRaisesRegex(ToolingError, 'uninitialized'):
+            self.compile()
+        switch['selected'] = 1
+        self.compile()
+        switch['enabled'] = False
+        with self.assertRaisesRegex(ToolingError, 'ambiguous'):
+            self.compile()
+
+    def test_switch_checks_inactive_wires_and_bounds(self):
+        switch = self.add_switch()
+        for count, selection in [(1, 1), (graph.MAX_SWITCH_INPUTS + 1, 1), (2, True), (2, 0), (2, 3)]:
+            switch.update(input_count=count, selected=selection)
+            with self.assertRaisesRegex(ToolingError, 'integer must be'):
+                self.compile()
+        switch.update(input_count=graph.MAX_SWITCH_INPUTS, selected=1)
+        self.compile()
+        edge = {'from': 'scene.scene', 'to': 'compare.input3'}
+        self.configuration['edges'].append(edge)
+        for endpoint, code in [('scene.scene', 'TypeMismatch'), ('compare.color', 'Cycle')]:
+            edge['from'] = endpoint
+            with self.assertRaises(ToolingError) as raised:
+                self.compile()
+            self.assertEqual('RenderGraph' + code, raised.exception.code)
 
     def test_subgraph_interface_pairing_and_configuration_output(self):
         library = self.path.parent / 'pair.lurender.json'

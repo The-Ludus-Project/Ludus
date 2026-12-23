@@ -7398,6 +7398,35 @@ and its [raygen source](../../tests/sdk_consumer/rg2/scene_ray/main_shaders/gene
 That acceptance shader exercises scene data and queries without implementing NEE
 or bounce transport, so it is also a minimal place to start authoring.
 
+### Switch between color inputs
+
+Use **Switch** to compare two or more renderers with the same downstream
+processing. Wire the branches once, then change the selection on the canvas.
+
+1. Add **Switch** from Quick Add. Leave both transport Subgraphs enabled.
+2. Connect the first transport's `color` output to `switch.input1` and the
+   second to `switch.input2`. Connect `switch.color` to `accumulate.color`,
+   replacing the previous wire once.
+3. Right-click **Switch** and choose **Select Input**. The menu shows the
+   source of each input. **Selected input** in Properties and node Details
+   makes the same undoable edit. Save to keep the choice when reopening.
+4. For more branches, increase **Input count** in Properties or Details.
+   A Switch accepts two to eight inputs. To remove a trailing port, disconnect
+   it and select a different port first.
+
+```json
+{"id": "switch", "kind": "Switch", "input_count": 3, "selected": 2}
+```
+
+This selects `input2`. Each input and the `color` output carry a ColorTexture.
+The graph compiler follows the selection when it rebuilds the plan. It adds
+no shader pass or copy. A branch used only by another choice contributes no
+passes. Independent exports, presentation and active camera requirements
+still apply, so check for other consumers if both branches remain active.
+All wires must be well typed and acyclic. Unselected inputs may be empty.
+If the selected input is disconnected or uninitialized, choose another input
+or connect a rendered color. Switch never falls back to a different branch.
+
 ### Disable a node
 
 Right-click any node, including a **Subgraph**, and choose **Disable Node**.
@@ -7411,14 +7440,10 @@ The canvas dims disabled nodes. The optional Boolean `enabled` defaults to
 {"id": "tonemap", "kind": "ToneMap", "exposure": 1, "enabled": false}
 ```
 
-**Comparing two transport subgraphs.** Suppose both receive the same empty
-color target and the first feeds `accumulate.color`. Enable the second, then
-drag its `color` output onto `accumulate.color` to replace the incoming wire.
-Disable the first if you also want to suppress its nested effects. To switch
-back, re-enable the first and replace the wire again. Disabling alone keeps the
-original wire. The compiler never selects a sibling or treats empty storage as
-rendered color. To compare without replacing a wire each time, give each branch
-its own [Export route](#switch-between-exported-routes).
+To compare two transports sharing an empty color target, use a
+[Switch](#switch-between-color-inputs). Disabling one keeps its original
+wire and cannot turn empty storage into rendered color. For independent
+outputs, you can also [switch between exported routes](#switch-between-exported-routes).
 
 **What runs.** Disabled nodes contribute no passes. Disabling a Subgraph
 skips that instance's entire contents, including nested exports, presentation
@@ -7429,6 +7454,7 @@ compiler follows the connected input according to these rules.
 
 | Disabled node | Source used by its consumers |
 | --- | --- |
+| Switch | No automatic bypass. Keep Switch enabled and use **Select Input** to change branches. |
 | Subgraph | An input with the same ID and type as the output, otherwise the only declared input of that type. Multiple candidates without an exact match are ambiguous even if only one is connected. |
 | GraphicsPipeline, ComputePipeline, RayTracingPipeline | The input paired by the output's `target` field. |
 | Raster | The corresponding `color` or `depth` input. |

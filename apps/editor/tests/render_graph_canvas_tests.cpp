@@ -8,6 +8,7 @@
 #include "internal/code_references_window.h"
 #include "internal/error_list.h"
 #include "internal/render_graph_canvas.h"
+#include "internal/render_graph_canvas_feedback.h"
 #include "internal/render_graph_document.h"
 #include "internal/render_graph_pipeline.h"
 #include "internal/render_graph_preview_sources.h"
@@ -3329,6 +3330,117 @@ TEST_CASE("accumulation limits edit through canvas and Properties with undo and 
     RenderGraphDocument reopened;
     REQUIRE(reopened.Load(package, GetRootGraph()) == RenderGraphDocumentStatus::Ok);
     CHECK(reopened.GetDraft(GetRootGraph()) == workspace.GetDocument().GetDraft(GetRootGraph()));
+}
+
+TEST_CASE("Switch selects a wired color input from Properties and the canvas without rewiring",
+          "[editor][render-graph][switch-node]")
+{
+    QTemporaryDir project;
+    const QString package = MakePackage(project);
+    RendererWorkspace workspace({});
+    workspace.SetProject(project.path(), 1);
+    REQUIRE(workspace.OpenGraph(QDir(package).filePath(GetRootGraph())) == true);
+    workspace.SetLivePreview(false);
+    QComboBox* kindsOrNull = workspace.findChild<QComboBox*>(QStringLiteral("renderGraphNewKind"));
+    QPushButton* addOrNull = workspace.findChild<QPushButton*>(QStringLiteral("renderGraphAddNode"));
+    REQUIRE(kindsOrNull != nullptr);
+    REQUIRE(addOrNull != nullptr);
+    kindsOrNull->setCurrentText(QStringLiteral("Switch"));
+    addOrNull->click();
+    const QString identity = QStringLiteral("switch");
+    const QString file = GetRootGraph();
+    const QString configuration = GetDefaultConfiguration();
+    REQUIRE(workspace.SelectNode(file, configuration, identity) == true);
+    RenderGraphDocument& document = workspace.GetDocument();
+    QWidget* propertiesOrNull = workspace.findChild<QWidget*>(QStringLiteral("renderGraphProperties"));
+    REQUIRE(propertiesOrNull != nullptr);
+    QSpinBox* countOrNull = propertiesOrNull->findChild<QSpinBox*>(QStringLiteral("renderGraphField_input_count"));
+    REQUIRE(countOrNull != nullptr);
+    CHECK(countOrNull->value() == 2);
+    countOrNull->setValue(3);
+    Q_EMIT countOrNull->editingFinished();
+    REQUIRE(FindNode(document, identity).value(QStringLiteral("input_count")).toInt() == 3);
+    REQUIRE(document.Connect(file, configuration, QStringLiteral("raster.color"), QStringLiteral("switch.input1")) ==
+            RenderGraphDocumentStatus::Ok);
+    REQUIRE(document.Connect(file, configuration, QStringLiteral("color.texture"), QStringLiteral("switch.input3")) ==
+            RenderGraphDocumentStatus::Ok);
+    REQUIRE(document.ReplaceConnection(file,
+                                       configuration,
+                                       QStringLiteral("switch.color"),
+                                       QStringLiteral("output.texture")) == RenderGraphDocumentStatus::Ok);
+    REQUIRE(workspace.SelectNode(file, configuration, identity) == true);
+    countOrNull = propertiesOrNull->findChild<QSpinBox*>(QStringLiteral("renderGraphField_input_count"));
+    REQUIRE(countOrNull != nullptr);
+    CHECK(countOrNull->minimum() == 3);
+    QComboBox* selectionOrNull = propertiesOrNull->findChild<QComboBox*>(QStringLiteral("renderGraphField_selected"));
+    REQUIRE(selectionOrNull != nullptr);
+    CHECK(selectionOrNull->currentText().contains(QStringLiteral("raster.color")) == true);
+    const QJsonObject original = GetConfiguration(document, file, configuration);
+    selectionOrNull->setCurrentIndex(2);
+    Q_EMIT selectionOrNull->activated(2);
+    CHECK(FindNode(document, identity).value(QStringLiteral("selected")).toInt() == 3);
+    CHECK(InspectRenderGraphActivity(document, file, configuration).value(QStringLiteral("raster")).Activity ==
+          RenderGraphActivity::Inactive);
+    CHECK(InspectRenderGraphActivity(document, file, configuration).value(identity).Label ==
+          QStringLiteral("Needs color source"));
+    workspace.resize(1200, 800);
+    workspace.show();
+    propertiesOrNull->hide();
+    QCoreApplication::processEvents();
+    RenderGraphCanvas& canvas = workspace.GetCanvas();
+    canvas.Rebuild();
+    REQUIRE(canvas.GetPortPosition(QStringLiteral("switch.input3"), false).isNull() == false);
+    QTimer::singleShot(0, &canvas, []() {
+        QMenu* menuOrNull = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        REQUIRE(menuOrNull != nullptr);
+        QAction* firstOrNull = menuOrNull->findChild<QAction*>(QStringLiteral("renderGraphSwitchInput1"));
+        QAction* thirdOrNull = menuOrNull->findChild<QAction*>(QStringLiteral("renderGraphSwitchInput3"));
+        REQUIRE(firstOrNull != nullptr);
+        REQUIRE(thirdOrNull != nullptr);
+        CHECK(thirdOrNull->isChecked() == true);
+        CHECK(firstOrNull->text().contains(QStringLiteral("raster.color")) == true);
+        menuOrNull->close();
+        firstOrNull->trigger();
+    });
+    const QPoint point = canvas.mapFromScene(canvas.GetNodePosition(identity) + QPointF(20, 10));
+    QContextMenuEvent context(QContextMenuEvent::Mouse, point, canvas.viewport()->mapToGlobal(point));
+    QApplication::sendEvent(canvas.viewport(), &context);
+    CHECK(GetConfiguration(document, file, configuration) == original);
+    workspace.Undo();
+    CHECK(FindNode(document, identity).value(QStringLiteral("selected")).toInt() == 3);
+    workspace.Redo();
+    QTimer::singleShot(0, &canvas, [&canvas, propertiesOrNull]() {
+        QMenu* menuOrNull = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        REQUIRE(menuOrNull != nullptr);
+        QAction* editOrNull = menuOrNull->findChild<QAction*>(QStringLiteral("renderGraphEditNodeAction"));
+        REQUIRE(editOrNull != nullptr);
+        QTimer::singleShot(0, &canvas, [propertiesOrNull]() {
+            QDialog* dialogOrNull = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            REQUIRE(dialogOrNull != nullptr);
+            CHECK(propertiesOrNull->isVisible() == false);
+            const QString field = QStringLiteral("renderGraphField_selected");
+            QComboBox* selectOrNull = dialogOrNull->findChild<QComboBox*>(field);
+            REQUIRE(selectOrNull != nullptr);
+            Q_EMIT selectOrNull->activated(1);
+            const QString problem = QStringLiteral("renderGraphSwitchProblem");
+            QLabel* messageOrNull = dialogOrNull->findChild<QLabel*>(problem);
+            REQUIRE(messageOrNull != nullptr);
+            CHECK(messageOrNull->text().contains(QStringLiteral("switch.input2")) == true);
+            selectOrNull = dialogOrNull->findChild<QComboBox*>(field);
+            REQUIRE(selectOrNull != nullptr);
+            Q_EMIT selectOrNull->activated(0);
+            CHECK(dialogOrNull->findChild<QLabel*>(problem) == nullptr);
+            dialogOrNull->accept();
+        });
+        menuOrNull->close();
+        editOrNull->trigger();
+    });
+    QContextMenuEvent details(QContextMenuEvent::Mouse, point, canvas.viewport()->mapToGlobal(point));
+    QApplication::sendEvent(canvas.viewport(), &details);
+    REQUIRE(workspace.Save() == true);
+    RenderGraphDocument reopened;
+    REQUIRE(reopened.Load(package, file) == RenderGraphDocumentStatus::Ok);
+    CHECK(GetConfiguration(reopened, file, configuration) == original);
 }
 
 TEST_CASE("disabling a node keeps its settings and wires through canvas and Properties",

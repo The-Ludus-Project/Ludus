@@ -748,7 +748,7 @@ bool CanDisableRenderGraphNode(const QString& kind)
     return GetRenderGraphDomain(kind) != RenderGraphDomain::Execution || IsPipelineNode(kind) == true ||
            kind == QStringLiteral("Raster") || kind == QStringLiteral("Present") || kind == QStringLiteral("Upscale") ||
            kind == QStringLiteral("Accumulate") || kind == QStringLiteral("Denoise") ||
-           kind == QStringLiteral("ToneMap");
+           kind == QStringLiteral("ToneMap") || kind == QStringLiteral("Switch");
 }
 
 QString DescribeDisabledNode(const QString& kind)
@@ -766,7 +766,7 @@ QString DescribeDisabledNode(const QString& kind)
     if (kind == QStringLiteral("Subgraph"))
     {
         return QStringLiteral("Disabling skips all nested passes. A used output needs a matching input with "
-                              "initialized data. To switch branches, connect the other output to the consumer.");
+                              "initialized data. Use a Switch to compare color outputs without rewiring.");
     }
     if (IsPipelineNode(kind) == true || kind == QStringLiteral("Raster"))
     {
@@ -2550,6 +2550,12 @@ void RenderGraphCanvas::refreshFeedback()
         {
             // Short enough to fit beside the activity caption; the label's tooltip lists each port's size.
             sizeLabel = QStringLiteral("Mixed sizes");
+        }
+        if (view->Kind == QStringLiteral("Switch"))
+        {
+            const QJsonObject node = FindNode(configuration(), view->Id);
+            sizeLabel = QStringLiteral("Using %1").arg(GetSelectedSwitchInput(node));
+            resources.append(QStringLiteral("Right-click and choose Select Input to switch color sources."));
         }
         if (view->Kind == QStringLiteral("Accumulate"))
         {

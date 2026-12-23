@@ -2334,6 +2334,13 @@ at that write. In-place version ownership rejects readers of an intermediate
 raw version alongside a transformed version. This bounded profile accepts ray
 color only; it does not promise a general HDR raster post-processing pipeline.
 
+A [Switch](../development/render-graph-authoring.md#switch-between-color-inputs)
+selects a one-based color input during graph compilation. Structural validation
+covers all inputs before route selection. Only the selected input creates a
+dependency for this consumer. Its initialized value reaches downstream nodes
+with the original resource version, camera and producer, so Accumulate can
+still fuse into the selected transport. A Switch adds no runtime operation.
+
 Any node can be [disabled](../development/render-graph-authoring.md#disable-a-node).
 The compiler checks the authored graph before resolving requested outputs
 for each instance. It skips disabled effects and descends only into retained

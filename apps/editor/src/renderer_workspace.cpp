@@ -433,6 +433,39 @@ QStringList GetNodeFieldChoices(const RenderGraphDocument& document,
     return choices;
 }
 
+struct SwitchChoices final
+{
+    QStringList Labels;
+    int32 MinimumCount = MIN_SWITCH_INPUTS;
+};
+
+/// Both editing surfaces show the actual source and protect connected or selected ports from removal.
+SwitchChoices DescribeSwitchInputs(const QJsonObject& node, const QJsonObject& configuration)
+{
+    SwitchChoices choices;
+    const int32 count = GetSwitchInputCount(node);
+    const QString prefix = node.value(QStringLiteral("id")).toString() + QLatin1Char('.');
+    QHash<QString, QString> sources;
+    const QJsonArray edges = configuration.value(QStringLiteral("edges")).toArray();
+    for (const QJsonValueConstRef value : edges)
+    {
+        const QJsonObject edge = value.toObject();
+        sources.insert(edge.value(QStringLiteral("to")).toString(), edge.value(QStringLiteral("from")).toString());
+    }
+    for (int32 number = 1; number <= count; ++number)
+    {
+        const QString input = GetSwitchInputName(number);
+        const QString source = sources.value(prefix + input);
+        if (source.isEmpty() == false || number == node.value(QStringLiteral("selected")).toInt())
+        {
+            choices.MinimumCount = qMax(choices.MinimumCount, number);
+        }
+        choices.Labels.append(
+            QStringLiteral("%1 — %2").arg(input, source.isEmpty() == true ? QStringLiteral("unconnected") : source));
+    }
+    return choices;
+}
+
 /// Default authored record for a new node; the shared validator still owns legality.
 QJsonObject MakeNode(const QString& kind, const QString& identity)
 {
@@ -446,6 +479,11 @@ QJsonObject MakeNode(const QString& kind, const QString& identity)
         node.insert(QStringLiteral("active"), true);
         node.insert(QStringLiteral("role"), QStringLiteral("Offscreen"));
         node.insert(QStringLiteral("target_type"), QStringLiteral("ColorTexture"));
+    }
+    else if (kind == QStringLiteral("Switch"))
+    {
+        node.insert(QStringLiteral("input_count"), MIN_SWITCH_INPUTS);
+        node.insert(QStringLiteral("selected"), 1);
     }
     else if (kind == QStringLiteral("Denoise"))
     {
@@ -4234,6 +4272,39 @@ void RendererWorkspace::populateNodeFields(QFormLayout& outFields, QWidget& inou
             outFields.addRow(explanation);
         }
     }
+    if (node.value(QStringLiteral("kind")) == QStringLiteral("Switch"))
+    {
+        const SwitchChoices choices = DescribeSwitchInputs(node, selectedConfiguration());
+        QComboBox* selected = new QComboBox(&inoutParent);
+        selected->setObjectName(QStringLiteral("renderGraphField_selected"));
+        selected->addItems(choices.Labels);
+        const int32 number = node.value(QStringLiteral("selected")).toInt();
+        selected->setCurrentIndex(number >= 1 && number <= choices.Labels.size() ? number - 1 : -1);
+        connect(selected, &QComboBox::activated, this, [this](int32 index) {
+            replaceSelectedField(QStringLiteral("selected"), index + 1);
+        });
+        outFields.addRow(QStringLiteral("Selected input"), selected);
+        QSpinBox* count = new QSpinBox(&inoutParent);
+        count->setObjectName(QStringLiteral("renderGraphField_input_count"));
+        count->setRange(choices.MinimumCount, MAX_SWITCH_INPUTS);
+        count->setValue(GetSwitchInputCount(node));
+        count->setToolTip(
+            QStringLiteral("To remove the last input, disconnect it and select a different input first."));
+        connect(count, &QSpinBox::editingFinished, this, [this, count]() {
+            replaceSelectedField(QStringLiteral("input_count"), count->value());
+        });
+        outFields.addRow(QStringLiteral("Input count"), count);
+        const RenderGraphActivityFeedback feedback =
+            InspectRenderGraphActivity(mDocument, mSelectedFile, mSelectedConfiguration).value(mSelectedNode);
+        if (feedback.Activity == RenderGraphActivity::Unknown && feedback.Explanation.isEmpty() == false)
+        {
+            QLabel* problem = new QLabel(feedback.Explanation, &inoutParent);
+            problem->setObjectName(QStringLiteral("renderGraphSwitchProblem"));
+            problem->setWordWrap(true);
+            outFields.addRow(problem);
+        }
+        return;
+    }
     if (node.value(QStringLiteral("kind")).toString() == QStringLiteral("Buffer") &&
         node.contains(QStringLiteral("bytes_per_pixel")) == false)
     {
@@ -5942,6 +6013,22 @@ void RendererWorkspace::showNodeContextMenu(const QPoint& globalPosition,
         rename->setObjectName(QStringLiteral("renderGraphRenameNodeAction"));
         rename->setEnabled(CanCreateSubgraph());
         connect(rename, &QAction::triggered, this, &RendererWorkspace::promptRenameNode);
+    }
+    if (node.value(QStringLiteral("kind")) == QStringLiteral("Switch"))
+    {
+        QMenu* select = menu.addMenu(QStringLiteral("Select Input"));
+        select->setEnabled(CanCreateSubgraph());
+        const SwitchChoices choices = DescribeSwitchInputs(node, selectedConfiguration());
+        for (int32 number = 1; number <= choices.Labels.size(); ++number)
+        {
+            QAction* choice = select->addAction(choices.Labels.at(number - 1));
+            choice->setObjectName(QStringLiteral("renderGraphSwitchInput%1").arg(number));
+            choice->setCheckable(true);
+            choice->setChecked(number == node.value(QStringLiteral("selected")).toInt());
+            connect(choice, &QAction::triggered, this, [this, number]() {
+                replaceSelectedField(QStringLiteral("selected"), number);
+            });
+        }
     }
     if (CanDisableRenderGraphNode(node.value(QStringLiteral("kind")).toString()) == true)
     {
