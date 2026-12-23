@@ -33,9 +33,9 @@ static const float32 SQRT_2 = 1.41421356237309504880;
 static const float32 INV_SQRT_2 = 0.70710678118654752440;
 
 space LinearRgb;
-
+// Slang 2026.1.2 misrounds longer decimal literals for pi, its reciprocal and ln(2) in SPIR-V and DXIL.
 /// Ratio of a circle's circumference to its diameter in binary64.
-static const float64 PI_F64 = 3.141592653589793238462643383279502884;
+static const float64 PI_F64 = 3.141592653589793;
 /// Full turn in radians in binary64.
 static const float64 TAU_F64 = 2 * PI_F64;
 /// Quarter turn in radians in binary64.
@@ -43,7 +43,7 @@ static const float64 HALF_PI_F64 = 0.5 * PI_F64;
 /// Eighth turn in radians in binary64.
 static const float64 QUARTER_PI_F64 = 0.5 * HALF_PI_F64;
 /// Reciprocal of pi in binary64.
-static const float64 INV_PI_F64 = 0.318309886183790671537767526745028724;
+static const float64 INV_PI_F64 = 0.3183098861837907;
 /// Reciprocal of tau in binary64.
 static const float64 INV_TAU_F64 = 0.5 * INV_PI_F64;
 /// Multiply an angle in degrees by this binary64 factor to obtain radians.
@@ -53,7 +53,7 @@ static const float64 RADIANS_TO_DEGREES_F64 = 57.2957795130823208767981548141051
 /// Base of the natural logarithm in binary64.
 static const float64 E_F64 = 2.718281828459045235360287471352662498;
 /// Natural logarithm of two in binary64.
-static const float64 LN_2_F64 = 0.693147180559945309417232121458176568;
+static const float64 LN_2_F64 = 0.6931471805599453;
 /// Natural logarithm of ten in binary64.
 static const float64 LN_10_F64 = 2.302585092994045684017991454684364208;
 /// Base-two logarithm of e in binary64.

@@ -1409,9 +1409,24 @@ StartupError Start(const ApplicationInfo&, const WindowInfo& window, uint32 toke
         return StartupError::RenderingUnavailable;
     }
     RegisterRenderDocCaptureAdapter(Backend::Direct3D12, GetDirect3D12().Device.Get(), GetRenderDocFrameWindowOrNull);
+    // Thanks to Microsoft, "D3D12_FEATURE_DATA_D3D12_OPTIONS structure (d3d12.h)", DoublePrecisionFloatShaderOps
+    // https://learn.microsoft.com/windows/win32/api/d3d12/ns-d3d12-d3d12_feature_data_d3d12_options
+    // This single option covers both doubles and the extended instructions, independently of the DXIL profile.
+    D3D12_FEATURE_DATA_D3D12_OPTIONS options{};
+    D3D12_FEATURE_DATA_SHADER_MODEL model{D3D_SHADER_MODEL_6_0};
+    ID3D12Device& device = *GetDirect3D12().Device.Get();
+    const bool hasShaderFloat64 =
+        SUCCEEDED(device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options, sizeof(options))) == true &&
+        options.DoublePrecisionFloatShaderOps == TRUE &&
+        SUCCEEDED(device.CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &model, sizeof(model))) == true &&
+        model.HighestShaderModel >= D3D_SHADER_MODEL_6_0;
     internal::Complete(token,
                        StartupError::None,
-                       { .MaxFrameDimension2D = MAX_DIMENSION, .MaxUniformBufferSize = MAX_UNIFORM_BYTES });
+                       {
+                           .MaxFrameDimension2D = MAX_DIMENSION,
+                           .MaxUniformBufferSize = MAX_UNIFORM_BYTES,
+                           .HasShaderFloat64 = hasShaderFloat64,
+                       });
     return StartupError::None;
 }
 static bool ConnectPrimarySurface(const WindowInfo& window) noexcept

@@ -58,8 +58,10 @@ void WaitUntilReady(rhi::DeviceHandle device, Handle handle)
                 RasterStatus::Pending) == RasterStatus::Ready);
 }
 
-inline void
-RunComputeBufferProbe(const rhi::RasterShaderDescription& shader, uint32 groupCount, BorrowedView<uint8> inoutBytes)
+inline void RunComputeBufferProbe(const rhi::RasterShaderDescription& shader,
+                                  uint32 groupCount,
+                                  BorrowedView<uint8> inoutBytes,
+                                  bool isFloat64Required = false)
 {
     REQUIRE(inoutBytes.IsValid() == true);
     REQUIRE(inoutBytes.GetSize() > 0);
@@ -69,6 +71,7 @@ RunComputeBufferProbe(const rhi::RasterShaderDescription& shader, uint32 groupCo
     rhi::SurfaceHandle surface;
     rhi::DeviceDescription description;
     description.Required.Compute = true;
+    description.Preferred.HasShaderFloat64 = isFloat64Required;
     const rhi::DeviceStatus started =
         rhi::CreateDevice({},
                           { .Width = HEADLESS_EXTENT_PIXELS, .Height = HEADLESS_EXTENT_PIXELS },
@@ -82,6 +85,20 @@ RunComputeBufferProbe(const rhi::RasterShaderDescription& shader, uint32 groupCo
     }
 #endif
     REQUIRE(started == rhi::DeviceStatus::Ready);
+    if (isFloat64Required == true)
+    {
+        rhi::DeviceInfo info;
+        REQUIRE(rhi::GetDeviceInfo(device, info) == rhi::DeviceStatus::Ready);
+        REQUIRE(info.Supported.HasShaderFloat64 == info.Enabled.HasShaderFloat64);
+        REQUIRE(info.UnmetPreferences.HasShaderFloat64 != info.Enabled.HasShaderFloat64);
+        if (info.Enabled.HasShaderFloat64 == false)
+        {
+            rhi::RasterShaderHandle rejected;
+            REQUIRE(rhi::CreateRasterShader(device, shader, rejected) == RasterStatus::Unsupported);
+            REQUIRE(rhi::GetStatus(device, rejected) == RasterStatus::InvalidHandle);
+            SKIP("[capability-unavailable:shader-float64] Select a device with native float64 shader arithmetic");
+        }
+    }
 
     rhi::BufferHandle buffer;
     const BorrowedView<const uint8> contents = inoutBytes;

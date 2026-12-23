@@ -1044,6 +1044,7 @@ def compile_raster(args, lock):
     translated_compute = native_rays or software_rays
     if native_rays and not compute:
         raise RuntimeError('Native ray queries require compute stages')
+    native_float64 = getattr(args, "native_float64", False)
     native_arrays = getattr(args, 'native_binding_arrays', False)
     runtime_arrays = getattr(args, 'runtime_binding_arrays', False)
     raster_storage = getattr(args, 'raster_storage', False)
@@ -1156,7 +1157,7 @@ def compile_raster(args, lock):
                 interface['blocks'], interface['textures'] = names, textures
                 interfaces[('glsl', stage)] = interface
                 artifacts[('glsl', stage)] = (essl.read_text(), 'main')
-    if not args.metal and not native_arrays and not translated_compute:
+    if not args.metal and not native_arrays and not translated_compute and not native_float64:
         for stage, source_entry in stages:
             artifact = output / f'{args.name}.{stage}.wgsl'
             reflection, depfile = output / f'{stage}.wgsl.reflection.json', output / f'{stage}.wgsl.d'
@@ -1248,7 +1249,7 @@ def compile_raster(args, lock):
     for stage, _ in stages:
         if args.metal:
             header += f'inline auto {stage.title()}() noexcept {{ return Metal{stage.title()}(); }}\n'
-        elif native_arrays or native_rays:
+        elif native_arrays or native_rays or native_float64:
             header += f'inline graphics::rhi::RasterShaderDescription {stage.title()}() noexcept {{ return Spirv{stage.title()}(); }}\n'
         else:
             header += f'inline auto {stage.title()}() noexcept {{\n#if defined(LUDUS_PLATFORM_WEB)\n auto result = Wgsl{stage.title()}();\n'

@@ -175,6 +175,24 @@ bool IsDxilContainer(std::span<const uint8> bytes) noexcept
            recordedBytes == bytes.size();
 }
 
+bool ReadDxilFloat64Requirement(BorrowedView<const uint8> bytes, bool& outIsRequired) noexcept
+{
+    // Microsoft DirectX Shader Compiler, DxilConstants.h, DFCC_FeatureInfo flags
+    // https://github.com/microsoft/DirectXShaderCompiler/blob/main/include/dxc/DXIL/DxilConstants.h
+    constexpr uint64 DOUBLES = 0x0001;
+    constexpr uint64 DOUBLE_EXTENSIONS = 0x0020;
+    std::span<const uint8> part;
+    uint64 flags = 0;
+    if (bytes.IsValid() == false || IsDxilContainer(MakeSpan(bytes)) == false ||
+        FindPart(MakeSpan(bytes), MakeFourCharacterCode("SFI0"), part) == false || part.size() != sizeof(flags) ||
+        core::TryReadLittleEndian(MakeBorrowedView(part), flags) == false)
+    {
+        return false;
+    }
+    outIsRequired = (flags & (DOUBLES | DOUBLE_EXTENSIONS)) != 0;
+    return true;
+}
+
 bool HasDxilEntry(std::span<const uint8> bytes, ShaderStage stage, std::string_view entry) noexcept
 {
     std::span<const uint8> program;

@@ -70,7 +70,7 @@ CHECKS = [
           run=r"""out/host-tools/venv/bin/cmake --preset linux-clang-development \
   -DLUDUS_WARNINGS_AS_ERRORS=ON -DLUDUS_COMPILED_LOG_LEVEL=2 -DLUDUS_BUILD_SHADER_WORKER=ON \
   """ + SHADER_TOOLS + r"""out/host-tools/venv/bin/cmake --build out/build/linux-clang-development --target \
-  ludus_rhi_render_tests ludus_renderer_render_tests ludus_light_transformer_render_tests \
+  ludus_rhi_render_tests ludus_renderer_render_tests ludus_native_float64_tests ludus_light_transformer_render_tests \
   ludus_point_neighbors_render_tests ludus_render_graph_ray_tests ludus_rhi_ray_tests \
   ludus_rhi_native_interop_consumer ludus_rhi_r11_consumer ludus_rhi_r9_consumer ludus_rhi_r18c_consumer \
   ludus-shader-worker ludus_shader_compiler_tests --parallel "$CMAKE_BUILD_PARALLEL_LEVEL"
@@ -79,6 +79,8 @@ CHECKS = [
           env=dict(VALIDATION),
           run=rf"""{CTEST} --test-dir {BUILD} --tests-regex '^ludus_shader_(compiler_tests|worker_protocol|reload_gpu)$' --output-on-failure --no-tests=error
 """),
+    check_validated('native-float64', 'Compare native binary64 shader math with CPU vectors',
+                    f'{RENDERER}/ludus_native_float64_tests', 'out/native-float64-validation.log', 'build', **ALL_CASES),
     check_validated('rhi-raster', 'Validate portable RHI raster pixels',
                     f'{RHI}/ludus_rhi_render_tests', 'out/raster-vulkan-validation.log', 'build'),
     # R13a: whole-buffer control and buffer-range trial under synchronization validation.

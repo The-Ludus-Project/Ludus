@@ -5,6 +5,8 @@
 #include <ludus/graphics/rhi/graph.h>
 #include <ludus/graphics/rhi/measurement.h>
 
+#include <initializer_list>
+
 #include <catch2/catch_test_macros.hpp>
 
 namespace ludus::graphics::rhi::backend
@@ -828,4 +830,32 @@ TEST_CASE("R11c GDI owns runtime length reads without a consumer metadata import
     GraphReport report;
     REQUIRE(CompileOrderedGraph(session.Device, graph, report) == RasterStatus::Ready);
     REQUIRE(DiscardOrderedGraph(session.Device, graph) == RasterStatus::Ready);
+}
+
+TEST_CASE("SPIR-V Float64 capability is checked before shader publication", "[rhi][binding][shader-float64]")
+{
+    const BindingSession session(512, Backend::Vulkan);
+    // Shader followed by Float64. Both are two-word OpCapability instructions.
+    constexpr usize WORD_COUNT = SPIRV_HEADER_WORDS + 4;
+    constexpr StaticArray<uint32, WORD_COUNT> WORDS{0x07230203U, 0x00010300U, 0, 1, 0, 0x00020011U, 1, 0x00020011U, 10};
+    RasterShaderDescription description;
+    description.Artifact.Spirv = WORDS;
+    description.Artifact.SpirvEntry = "main";
+    ShaderHandle fullscreen;
+    CHECK(CreateShader(session.Device, description.Artifact, fullscreen) == ResourceStatus::Failed);
+    CHECK(GetStatus(session.Device, fullscreen) == ResourceStatus::InvalidHandle);
+    RasterShaderHandle shader;
+    description.ShouldPrepareAsynchronously = true;
+    for (ShaderStage stage : {ShaderStage::Compute, ShaderStage::Vertex, ShaderStage::Fragment})
+    {
+        description.Artifact.Stage = stage;
+        CHECK(CreateRasterShader(session.Device, description, shader) == RasterStatus::Unsupported);
+        CHECK(GetStatus(session.Device, shader) == RasterStatus::InvalidHandle);
+    }
+    description.Artifact.Spirv = {WORDS.GetData(), SPIRV_HEADER_WORDS + 3};
+    CHECK(CreateRasterShader(session.Device, description, shader) == RasterStatus::InvalidDescription);
+    description.Artifact.Spirv = {WORDS.GetData(), SPIRV_HEADER_WORDS + 2};
+    description.ShouldPrepareAsynchronously = false;
+    REQUIRE(CreateRasterShader(session.Device, description, shader) == RasterStatus::Ready);
+    REQUIRE(Destroy(session.Device, shader) == RasterStatus::Ready);
 }

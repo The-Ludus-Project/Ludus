@@ -1,4 +1,5 @@
 #pragma once
+#include <ludus/foundation/base/borrowed_view.hpp>
 #include <ludus/foundation/base/types.h>
 
 #include <ludus/graphics/rhi/render.h>
@@ -41,6 +42,10 @@ inline constexpr ludus::foundation::usize DXIL_CONTAINER_HEADER_BYTES = 32;
 /// True when bytes start with a DXBC container header whose recorded total size is
 /// exactly bytes.size(). Part contents are not inspected.
 [[nodiscard]] bool IsDxilContainer(std::span<const ludus::foundation::uint8> bytes) noexcept;
+
+/// Read the unique SFI0 feature mask. Missing or malformed data preserves the output.
+[[nodiscard]] bool ReadDxilFloat64Requirement(foundation::BorrowedView<const foundation::uint8> bytes,
+                                              bool& outIsRequired) noexcept;
 
 /// True when the container's parts lie within bytes, its DXIL program is of stage's
 /// kind, and its pipeline state validation part (PSV0, runtime info version 3 or

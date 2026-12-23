@@ -108,6 +108,8 @@ struct DeviceCapabilities final
     ludus::foundation::uint32 MaxUniformBuffers = 0;
     ludus::foundation::uint32 MaxPipelines = 0;
     ludus::foundation::uint32 MaxDrawsPerFrame = 0;
+    /// True when this session admits shaders requiring native binary64 arithmetic.
+    bool HasShaderFloat64 = false;
 };
 /// @brief Copied at Start; zero imposes no additional requirement.
 ///

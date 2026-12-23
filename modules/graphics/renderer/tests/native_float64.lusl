@@ -1,0 +1,45 @@
+#include "foundation_math.luslh"
+#include "native_float64_layout.luslh"
+
+extern slang "math.slang"
+{
+    void asuint(float64 value, out uint32 outLow, out uint32 outHigh);
+    float64 asdouble(uint32 low, uint32 high);
+};
+
+RWStructuredBuffer<uint32x4> probes;
+
+Complex64 ReadComplexProbe(uint32 index)
+{
+    uint32x4 words = probes[index];
+    return MakeComplex64(asdouble(words.x, words.y), asdouble(words.z, words.w));
+}
+
+void WriteComplexProbe(uint32 index, Complex64 value)
+{
+    uint32x4 words = 0;
+    asuint(value.Real, out words.x, out words.y);
+    asuint(value.Imaginary, out words.z, out words.w);
+    probes[index] = words;
+}
+
+[stage(compute), threads(1, 1, 1)]
+void ComputeMain(in uint32x3 threadId : DispatchThreadId)
+{
+    uint32 start = threadId.x * LUDUS_FP64_SLOT_COUNT;
+    Complex64 value = ReadComplexProbe(start + LUDUS_FP64_VALUE);
+    Complex64 other = ReadComplexProbe(start + LUDUS_FP64_OTHER);
+    WriteComplexProbe(start + LUDUS_FP64_SUM, AddComplex64(value, other));
+    WriteComplexProbe(start + LUDUS_FP64_DIFFERENCE, SubtractComplex64(value, other));
+    WriteComplexProbe(start + LUDUS_FP64_PRODUCT, MultiplyComplex64(value, other));
+    WriteComplexProbe(start + LUDUS_FP64_QUOTIENT, DivideComplex64(value, other));
+    WriteComplexProbe(start + LUDUS_FP64_CONJUGATE, ConjugateComplex64(value));
+    WriteComplexProbe(start + LUDUS_FP64_SCALED, ScaleComplex64(value, other.Real));
+    WriteComplexProbe(start + LUDUS_FP64_MODULI,
+                      MakeComplex64(ComputeComplexMagnitude64(value), ComputeComplexSquaredMagnitude64(value)));
+    WriteComplexProbe(start + LUDUS_FP64_ROOT, ComputeComplexSquareRoot64(value));
+    WriteComplexProbe(start + LUDUS_FP64_PHASE,
+                      MakeComplex64(ComputeComplexPhase64(value), ComputeComplexPhase64(other)));
+    WriteComplexProbe(start + LUDUS_FP64_EXPONENTIAL, ComputeComplexExponential64(value));
+    WriteComplexProbe(start + LUDUS_FP64_POLAR, MakeComplexPolar64(abs(other.Real), value.Imaginary));
+}
