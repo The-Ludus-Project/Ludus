@@ -821,7 +821,7 @@ refresh every 250 ms copies the 2.7-megapixel image from the capture and tone ma
 it on the GUI thread. That takes 43 to 86 ms, followed by about 10 ms of status and
 control updates. At the time of this measurement each GPU-compute sample took one
 dispatch of about 54 ms. RT1 now [splits large samples into row bands](renderer-systems.md#gpu-compute-reference).
-This change leaves the GUI refresh cost in place.
+The refresh itself is now [spread over service ticks](#rt1-display-refresh).
 
 ### Trial: bands sized from measured time
 
@@ -868,13 +868,75 @@ The misses that remain have their own causes:
   scene a row takes up to 57 ms. Splitting a costly row into column tiles, or keeping
   the next band queued so the GPU does not wait between bands, is
   [#3829](https://github.com/The-Ludus-Project/Ludus/issues/3829).
-- **RT1 display refresh.** RT1 copies and tone maps its whole image on the GUI
-  thread. That is [#3830](https://github.com/The-Ludus-Project/Ludus/issues/3830).
+- **RT1 display refresh.** RT1 copied and tone mapped its whole image on the GUI
+  thread. The next section describes the fix.
 - **Vulkan and Direct3D 12.** These were not measured: the project has no Windows
   or Linux machine with a display for the Editor. The
   [GPU coverage ledger](../development/gpu-coverage-ledger.md) records the gaps, and
   [#3831](https://github.com/The-Ludus-Project/Ludus/issues/3831) runs the harness
   there.
+
+### RT1 display refresh
+
+The Reference window shows an RT1 capture while it traces. Every 250 ms it copies the
+capture's means, tone maps them and scales the result to the preview. No step may hold
+the GUI thread for a whole image:
+
+- **Copy and tone map.** `ReferenceDisplayPass`
+  (`apps/editor/src/internal/reference_display_pass.h`) converts four rows at a time.
+  While the capture traces, conversion gets half of each 8 ms service tick and tracing
+  gets the rest. The previous image stays on screen until every row is converted.
+- **Scale to the preview.** `CapturedImageView` scales the finished image on a worker
+  thread. Qt's smooth scaling blocks its caller until pool threads finish, and on a busy
+  machine that wait reached 110 ms for 0.2 ms of GUI-thread work.
+- **Final image.** Once the last sample is in, the window converts the image again from
+  the first row, with the whole tick for conversion. It reports the capture as finished
+  only after that. The final image therefore equals `CopyDisplayImage` exactly, and
+  **Stop** can no longer discard a finished capture. A progressive image can mix sample
+  counts, because samples may arrive between two groups of rows.
+
+**Save…** still encodes the full-resolution HDR and PNG from the capture itself. The
+rows and the saved PNG share one conversion, `EncodeDisplayRows`, so the refresh does
+not change saved images.
+
+Stop shares the cause. The old refresh could run while the window handled the click, so
+the click waited for a whole conversion. The window's own work on Stop takes about 5 ms.
+Native ray queries submit one small tile at a time and leave little GPU work to wait for.
+
+**Results.** Machine load changes these maxima, so one build held both refreshes and
+alternated them, five runs each, on the same Apple M5 (Metal, macOS 26.6). GPU compute
+captured 256 samples per pixel and native queries 6, at a 2048-pixel long side and depth 8.
+Each cell gives the lowest and highest of the five run maxima, in milliseconds.
+
+| Run | Typing: field | Stop: field | Stop: viewport | Drag: widget | Drag: viewport |
+| --- | --- | --- | --- | --- | --- |
+| GPU compute, whole image | **109–184** | 9–36 | 14–78 | **112–258** | **105–248** |
+| GPU compute, sliced | 26–37 | 12–25 | 12–42 | 62–**161** | 54–**221** |
+| Native ray queries, whole image | 91–**219** ¹ | 6–35 | 16–33 | **109–211** | 92–**220** |
+| Native ray queries, sliced | 29–47 | 8–35 | 22–67 | 55–**149** | 52–**159** |
+
+¹ Without one 2.4 s outlier. Some control windows, which have no capture, had gaps of
+0.5 to 37 s too, so something outside the capture interrupted the display.
+
+- **Typing and Stop** are within the 100 ms budget in all ten sliced runs. A sliced
+  native-query run at the original 256 samples took 56 ms for typing and 30 ms for Stop,
+  against 73 and 110 ms before. Its longest viewport response to Stop was 15 ms, against
+  168 ms.
+- **Drag** improved but still exceeds 100 ms in four of the ten sliced runs: two of five
+  for each traversal. Its viewport p95 fell from 53–187 ms to 30–43 ms. For GPU
+  compute, RT1's row bands have a [250 ms target](renderer-systems.md#gpu-compute-reference)
+  per dispatch, and every drag maximum was below it.
+- **Capture time** did not change measurably. Five alternating pairs of five-sample
+  native captures averaged 29.4 s with the old refresh and 29.3 s with the sliced one,
+  leaving out one sliced run whose viewport was interrupted before the record was written.
+- **The harness now uses the Editor's own style.** It had drawn the Reference window with
+  the platform style. On macOS 26 that style renders each control through SwiftUI, and
+  sampling the GUI thread showed those repaints taking most of the time after Stop. The
+  [first table](#measurements-metal) used the platform style, so compare the rows above
+  with each other rather than with it.
+
+The Render graph source and the comparison refresh still convert whole images on the GUI
+thread. They run in the same window but were not part of this measurement.
 
 ## Open questions
 

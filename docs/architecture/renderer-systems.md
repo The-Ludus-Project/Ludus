@@ -4465,7 +4465,9 @@ ctest --preset macos-clang-development -R 'RT1 white furnace sphere' --verbose
 ### Raw capture and installed SDK
 
 `CopyReferencePixels` copies raw linear means and committed counts without
-exposure/tonemapping. `EncodeReferenceHdr` writes `256 + Width*Height*16` bytes:
+exposure/tonemapping. `CopyReferencePixelRange` copies a run of the same pixels, so an
+interactive caller can spread a large image over several frames, as the
+[Editor's Reference window](render-graph-frame-capture.md#rt1-display-refresh) does. `EncodeReferenceHdr` writes `256 + Width*Height*16` bytes:
 magic `LUHDR01\0`, little-endian version/profile/sampler/header sizes at bytes
 8/12/16/20, width/height/target/depth/roulette/flags at 24–44, seed/revision and two
 64-bit scene digest words at 48–72, secondary range/mip/light count at 80–88,
