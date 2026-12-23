@@ -20,7 +20,6 @@
 #include "internal/main_window.h"
 #include "internal/options_dialog.h"
 #include "internal/project_explorer.h"
-#include "internal/render_callback_panel.h"
 #include "internal/render_graph_canvas.h"
 #include "internal/render_graph_diagnostics.h"
 #include "internal/render_graph_job.h"
@@ -30,6 +29,10 @@
 #include "internal/state_view.h"
 #include "internal/world_coverage.h"
 #include "internal/world_workspace.h"
+
+#if !defined(Q_OS_WASM)
+#    include "internal/render_callback_panel.h"
+#endif
 
 #include <ludus/foundation/base/types.h>
 
