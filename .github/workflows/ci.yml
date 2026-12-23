@@ -54,6 +54,7 @@ on:
           - formatting
           - debug-runtime
           - development
+          - vulkan-pixels
           - sanitizers
           - filesystem-fuzz
           - threading-races
@@ -885,118 +886,6 @@ jobs:
           npx playwright install --with-deps chromium
           cd ../..
           node tests/sdk_consumer/render-graph-browser-test.mjs out/rg1-linux
-      - name: Validate portable Vulkan raster pixels with validation layers
-        run: |
-          out/host-tools/venv/bin/cmake --preset linux-clang-development \
-            -DLUDUS_BUILD_SHADER_WORKER=ON \
-            -DLUDUS_SLANG_COMPILER="$PWD/out/shader-tools/slang/bin/slangc" \
-            -DLUDUS_SPIRV_VALIDATOR="$PWD/out/shader-tools/spirv-tools/usr/bin/spirv-val" \
-            -DLUDUS_SPIRV_CROSS="$PWD/out/shader-tools/spirv-cross/bin/spirv-cross"
-          out/host-tools/venv/bin/cmake --build out/build/linux-clang-development --target ludus_rhi_render_tests ludus_renderer_render_tests ludus_light_transformer_render_tests ludus_point_neighbors_render_tests ludus_render_graph_ray_tests ludus_rhi_ray_tests ludus_rhi_native_interop_consumer ludus_rhi_r11_consumer ludus_rhi_r9_consumer ludus_rhi_r18c_consumer ludus-shader-worker ludus_shader_compiler_tests --parallel "$CMAKE_BUILD_PARALLEL_LEVEL"
-          VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation out/host-tools/venv/bin/ctest --test-dir out/build/linux-clang-development --tests-regex '^ludus_shader_(compiler_tests|worker_protocol|reload_gpu)$' --output-on-failure --no-tests=error
-          set -o pipefail
-          VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation out/build/linux-clang-development/modules/graphics/rhi/ludus_rhi_render_tests 2>&1 | tee out/raster-vulkan-validation.log
-          python3 -c 'from pathlib import Path; text=Path("out/raster-vulkan-validation.log").read_text(); assert "Validation Error" not in text and "VUID-" not in text, text'
-          # R13a: whole-buffer control and buffer-range trial under synchronization validation.
-          # The layer reads validate_sync from the settings file or, on newer layers, the variable.
-          printf 'khronos_validation.validate_sync = true\n' > out/r13a-vk_layer_settings.txt
-          VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation VK_LAYER_SETTINGS_PATH="$PWD/out/r13a-vk_layer_settings.txt" VK_KHRONOS_VALIDATION_VALIDATE_SYNC=true out/build/linux-clang-development/modules/graphics/rhi/ludus_rhi_render_tests '[synchronization-trial]' 2>&1 | tee out/r13a-vulkan-sync-validation.log
-          python3 -c 'from pathlib import Path; text=Path("out/r13a-vulkan-sync-validation.log").read_text(); assert "All tests passed" in text and "skipped" not in text and "R13A control" in text and "R13A trial" in text and "Validation Error" not in text and "VUID-" not in text and "SYNC-HAZARD" not in text, text'
-          VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation out/build/linux-clang-development/modules/graphics/rhi/ludus_rhi_native_interop_consumer 2>&1 | tee out/native-interop-vulkan-validation.log
-          python3 -c 'from pathlib import Path; text=Path("out/native-interop-vulkan-validation.log").read_text(); assert "Validation Error" not in text and "VUID-" not in text, text'
-          VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation out/build/linux-clang-development/modules/graphics/rhi/ludus_rhi_r11_consumer 2>&1 | tee out/r11-vulkan-validation.log
-          python3 -c 'from pathlib import Path; text=Path("out/r11-vulkan-validation.log").read_text(); assert "Validation Error" not in text and "VUID-" not in text, text'
-          VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation out/build/linux-clang-development/modules/graphics/rhi/ludus_rhi_r18c_consumer 2>&1 | tee out/r18c-vulkan-validation.log
-          python3 -c 'from pathlib import Path; text=Path("out/r18c-vulkan-validation.log").read_text(); assert "R18c passed true" in text and "GPU result 20" in text and "Validation Error" not in text and "VUID-" not in text, text'
-          VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation out/build/linux-clang-development/modules/graphics/rhi/ludus_rhi_r9_consumer 2>&1 | tee out/r18-vulkan-validation.log
-          python3 -c 'from pathlib import Path; text=Path("out/r18-vulkan-validation.log").read_text(); assert "Validation Error" not in text and "VUID-" not in text and "R18 BC5 enabled true; sampled width 8240" in text and "R18 BC5 unaligned edges enabled true" in text, text'
-          out/host-tools/venv/bin/cmake -S tests/sdk_consumer/raster -B out/r11-raster-sdk -G Ninja \
-            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-            -DCMAKE_CXX_COMPILER="$PWD/out/host-tools/bin/clang++" -DCMAKE_MAKE_PROGRAM="$PWD/out/host-tools/venv/bin/ninja" \
-            -DCMAKE_PREFIX_PATH="$PWD/out/install/linux-clang-development;$PWD/out/conan/linux-clang-development" \
-            -DLUDUS_SLANG_COMPILER="$PWD/out/shader-tools/slang/bin/slangc" \
-            -DLUDUS_SPIRV_VALIDATOR="$PWD/out/shader-tools/spirv-tools/usr/bin/spirv-val" \
-            -DLUDUS_SPIRV_CROSS="$PWD/out/shader-tools/spirv-cross/bin/spirv-cross"
-          out/host-tools/venv/bin/cmake --build out/r11-raster-sdk --target ludus_sdk_r11_consumer ludus_sdk_r9_consumer ludus_sdk_r18c_consumer --parallel "$CMAKE_BUILD_PARALLEL_LEVEL"
-          VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation out/r11-raster-sdk/ludus_sdk_r11_consumer 2>&1 | tee out/r11-sdk-vulkan-validation.log
-          python3 -c 'from pathlib import Path; text=Path("out/r11-sdk-vulkan-validation.log").read_text(); assert "Validation Error" not in text and "VUID-" not in text, text'
-          VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation out/r11-raster-sdk/ludus_sdk_r18c_consumer 2>&1 | tee out/r18c-sdk-vulkan-validation.log
-          python3 -c 'from pathlib import Path; text=Path("out/r18c-sdk-vulkan-validation.log").read_text(); assert "R18c passed true" in text and "GPU result 20" in text and "Validation Error" not in text and "VUID-" not in text, text'
-          VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation out/r11-raster-sdk/ludus_sdk_r9_consumer 2>&1 | tee out/r18-sdk-vulkan-validation.log
-          python3 -c 'from pathlib import Path; text=Path("out/r18-sdk-vulkan-validation.log").read_text(); assert "Validation Error" not in text and "VUID-" not in text and "R18 BC5 enabled true; sampled width 8240" in text and "R18 BC5 unaligned edges enabled true" in text, text'
-          VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation out/build/linux-clang-development/modules/graphics/rhi/ludus_rhi_ray_tests 2>&1 | tee out/ray-vulkan-validation.log
-          python3 -c 'from pathlib import Path; text=Path("out/ray-vulkan-validation.log").read_text(); assert "Validation Error" not in text and "VUID-" not in text, text'
-          VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation out/build/linux-clang-development/modules/graphics/renderer/ludus_renderer_render_tests 2>&1 | tee out/renderer-vulkan-validation.log
-          python3 -c 'from pathlib import Path; text=Path("out/renderer-vulkan-validation.log").read_text(); assert "Validation Error" not in text and "VUID-" not in text, text'
-          VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation out/build/linux-clang-development/modules/graphics/renderer/ludus_light_transformer_render_tests 2>&1 | tee out/light-transformer-vulkan-validation.log
-          python3 -c 'from pathlib import Path; text=Path("out/light-transformer-vulkan-validation.log").read_text(); assert "All tests passed" in text and "skipped" not in text and "Validation Error" not in text and "VUID-" not in text, text'
-          VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation out/build/linux-clang-development/modules/graphics/renderer/ludus_point_neighbors_render_tests 2>&1 | tee out/point-neighbors-vulkan-validation.log
-          python3 -c 'from pathlib import Path; text=Path("out/point-neighbors-vulkan-validation.log").read_text(); assert "All tests passed" in text and "skipped" not in text and "Validation Error" not in text and "VUID-" not in text, text'
-          # RG2/RG3 evidence: SPIR-V runtime generations decode and activate on Vulkan; a skipped GPU case fails here.
-          VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation out/build/linux-clang-development/modules/graphics/renderer/ludus_renderer_render_tests '[render-graph]' 2>&1 | tee out/render-graph-vulkan-validation.log
-          python3 -c 'from pathlib import Path; text=Path("out/render-graph-vulkan-validation.log").read_text(); assert "All tests passed" in text and "skipped" not in text and "Validation Error" not in text and "VUID-" not in text, text'
-          # Compute ray-tracing C2 evidence: Mesa llvmpipe is a CPU device, which the Vulkan ray profile rejects,
-          # so scene compute packages must select raster here, both with and without the ray preference.
-          # The hardware ray cases skip on this runner and need a Vulkan GPU; they are not run here.
-          VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation out/build/linux-clang-development/modules/graphics/renderer/ludus_render_graph_ray_tests '[compute-ray-tracing][selection]' --success 2>&1 | tee out/compute-ray-fallback-vulkan-validation.log
-          python3 -c 'from pathlib import Path; text=Path("out/compute-ray-fallback-vulkan-validation.log").read_text(); assert "All tests passed" in text and "skipped" not in text and "Validation Error" not in text and "VUID-" not in text, text; assert "hasNativeRays := false" in text and "hasNativeRays := true" not in text and "shouldRequestRay := true" in text, text'
-          out/host-tools/venv/bin/cmake -S tests/sdk_consumer/renderer -B out/renderer-sdk -G Ninja \
-            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-            -DCMAKE_CXX_COMPILER="$PWD/out/host-tools/bin/clang++" -DCMAKE_MAKE_PROGRAM="$PWD/out/host-tools/venv/bin/ninja" \
-            -DCMAKE_PREFIX_PATH="$PWD/out/install/linux-clang-development;$PWD/out/conan/linux-clang-development" \
-            -DLUDUS_SLANG_COMPILER="$PWD/out/shader-tools/slang/bin/slangc" \
-            -DLUDUS_SPIRV_VALIDATOR="$PWD/out/shader-tools/spirv-tools/usr/bin/spirv-val" \
-            -DLUDUS_SPIRV_CROSS="$PWD/out/shader-tools/spirv-cross/bin/spirv-cross"
-          out/host-tools/venv/bin/cmake --build out/renderer-sdk --parallel "$CMAKE_BUILD_PARALLEL_LEVEL"
-          out/renderer-sdk/ludus_sdk_renderer_consumer
-          out/host-tools/venv/bin/ctest --test-dir out/renderer-sdk -R "^installed_encoder$" --no-tests=error --output-on-failure
-          out/renderer-sdk/ludus_sdk_renderer_views_consumer
-          out/renderer-sdk/ludus_sdk_renderer_overlays_consumer
-          out/renderer-sdk/ludus_sdk_ui_render_consumer
-          out/renderer-sdk/ludus_sdk_ui_text_consumer
-          out/renderer-sdk/ludus_sdk_renderer_materials_consumer
-          out/renderer-sdk/ludus_sdk_renderer_lighting_consumer
-          out/renderer-sdk/ludus_sdk_renderer_scaling_consumer
-          out/host-tools/venv/bin/ctest --test-dir out/renderer-sdk/environment --output-on-failure --no-tests=error -R '^ludus_sdk_environment$'
-          out/host-tools/venv/bin/ctest --test-dir out/renderer-sdk --output-on-failure --no-tests=error -R "^ludus_sdk_hybrid_indirect_diffuse_consumer$"
-          VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation out/host-tools/venv/bin/ctest --test-dir out/renderer-sdk -V --no-tests=error -R "^ludus_sdk_ray_storage_"
-          out/host-tools/venv/bin/ctest --test-dir out/renderer-sdk --output-on-failure --no-tests=error -R "^ludus_sdk_patch_seam_(geometry|raster)$"
-          VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation out/renderer-sdk/ludus_sdk_render_graph_runtime_consumer 2>&1 | tee out/rg3-sdk-vulkan-validation.log
-          python3 -c 'from pathlib import Path; text=Path("out/rg3-sdk-vulkan-validation.log").read_text(); assert "Validation Error" not in text and "VUID-" not in text, text'
-          VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation out/renderer-sdk/ludus_sdk_render_graph_bilinear_consumer 2>&1 | tee out/bilinear-sdk-vulkan-validation.log
-          python3 -c 'from pathlib import Path; text=Path("out/bilinear-sdk-vulkan-validation.log").read_text(); assert "bilinear passed" in text and "Validation Error" not in text and "VUID-" not in text, text'
-          # RG4 evidence: pooled and serial-control exports, allocation counts, bytes and CPU p50/p95.
-          mkdir -p out/rg4-evidence
-          VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation out/renderer-sdk/ludus_sdk_render_graph_pooling_consumer 2>&1 | tee out/rg4-evidence/vulkan-validation.log
-          python3 -c 'from pathlib import Path; text=Path("out/rg4-evidence/vulkan-validation.log").read_text(); assert "pooling passed" in text and "Validation Error" not in text and "VUID-" not in text, text'
-          out/renderer-sdk/ludus_sdk_reference_capture out/reference.luhdr
-          python3 scripts/reference-hdr out/reference.luhdr --pfm out/reference.pfm --manifest out/reference.json
-          out/host-tools/venv/bin/ctest --test-dir out/renderer-sdk/reference-scene --output-on-failure
-          out/host-tools/bin/clang-tidy -p out/renderer-sdk --warnings-as-errors='*' examples/reference-scene/src/main.cpp
-          out/host-tools/venv/bin/python - <<'PYFORMAT'
-          import sys
-          from pathlib import Path
-          sys.path.insert(0, 'scripts/python')
-          from formatting import format_source
-          path = Path('examples/reference-scene/src/main.cpp')
-          assert format_source(path.read_text(), path, 'out/host-tools/bin/clang-format') == path.read_text()
-          PYFORMAT
-      - name: Upload cooked patch seam captures
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: patch-seam-vulkan
-          path: out/renderer-sdk/patch-seam/raster/
-          if-no-files-found: warn
-          retention-days: 14
-      - name: Upload RG4 pooling evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: rg4-pooling-vulkan
-          path: out/rg4-evidence/
-          if-no-files-found: warn
-          retention-days: 14
       - name: Check the reference scene consumer with ASan and UBSan
         env:
           # Thanks to Khronos, "Vulkan Loader Interface Architecture", loader
@@ -1052,6 +941,47 @@ jobs:
           cmake --preset linux-clang-development -B out/sanitized -DCORNELL_ENABLE_SANITIZERS=ON
           cmake --build out/sanitized
           ctest --test-dir out/sanitized --output-on-failure --no-tests=error
+      - name: Report compiler cache
+        if: always()
+        run: if command -v ccache >/dev/null; then ccache --show-stats >> "$GITHUB_STEP_SUMMARY"; fi
+
+  # The Vulkan pixel programs, 138 of the Development job's 170 minutes, run here beside it.
+  vulkan-pixels:
+    needs: changes
+    if: needs.changes.outputs.native_required == 'true' && needs.changes.outputs.validation_tier != 'integration' && ((inputs.evidence_job || 'all') == 'all' || inputs.evidence_job == 'vulkan-pixels')
+    name: Vulkan pixels with validation layers
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.batch_sha || github.sha }}
+          persist-credentials: false
+      # Restores the Development job's caches and never saves them.
+      - uses: ./.github/actions/native-setup
+        with:
+          preset: linux-clang-development
+          conan-cache-writer: 'false'
+          compiler-cache-writer: 'false'
+      # Commands live in scripts/ci/linux_vulkan.py (see the macos-compile job).
+      - name: Run Vulkan pixel checks
+        id: checks
+        run: out/host-tools/venv/bin/python scripts/python/ci_checks.py scripts/ci/linux_vulkan.py
+      - name: Upload cooked patch seam captures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: patch-seam-vulkan
+          path: out/renderer-sdk/patch-seam/raster/
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Upload RG4 pooling evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rg4-pooling-vulkan
+          path: out/rg4-evidence/
+          if-no-files-found: warn
+          retention-days: 14
       - name: Report compiler cache
         if: always()
         run: if command -v ccache >/dev/null; then ccache --show-stats >> "$GITHUB_STEP_SUMMARY"; fi
@@ -1670,7 +1600,9 @@ jobs:
       - uses: ./.github/actions/native-setup
         with:
           preset: linux-clang-development
-          cache-variant: pch
+          # Uncached builds took 6-10 minutes. Caching them held 2.1 GB of the repository's
+          # 10 GB, which evicted caches that save slower jobs more.
+          compiler-cache: 'false'
           conan-cache-writer: 'false'
       - name: Configure, build, and test with the foundational PCH enabled
         run: |
@@ -1680,9 +1612,6 @@ jobs:
           # Compile-policy/header contracts run in the non-PCH jobs; their
           # standalone reparsing does not support injected PCH flags.
           out/host-tools/venv/bin/ctest --test-dir out/build/pch --output-on-failure --label-exclude build-contract
-      - name: Report compiler cache
-        if: always()
-        run: if command -v ccache >/dev/null; then ccache --show-stats >> "$GITHUB_STEP_SUMMARY"; fi
 
   build-budget:
     needs: changes
@@ -1731,7 +1660,7 @@ jobs:
     # A cancelled pull-request run passes only when a newer, uncancelled run of
     # this workflow covers the same head commit; that run's gate owns the result.
     name: ${{ (inputs.sanitizer_experiment == 'rebuild' || inputs.sanitizer_experiment == 'shared') && 'Sanitizer experiment dispatch' || github.event_name == 'workflow_dispatch' && inputs.mcmc_vulkan_parity_only == true && 'Focused Vulkan dispatch (not integration)' || inputs.evidence_job && inputs.evidence_job != 'all' && format('Evidence gate ({0})', inputs.evidence_job) || 'Ubuntu Clang' }}
-    needs: [changes, macos-compile, macos-reference, macos-sanitizers, macos-analysis, macos-objcxx-analysis, formatting, debug-runtime, development, sanitizers, filesystem-fuzz, threading-races, analysis, editor, assertion-policy, pch, build-budget, scripting-qualification]
+    needs: [changes, macos-compile, macos-reference, macos-sanitizers, macos-analysis, macos-objcxx-analysis, formatting, debug-runtime, development, vulkan-pixels, sanitizers, filesystem-fuzz, threading-races, analysis, editor, assertion-policy, pch, build-budget, scripting-qualification]
     if: always() && (github.event_name != 'workflow_dispatch' || (inputs.mcmc_vulkan_parity_only != true && inputs.sanitizer_experiment != 'rebuild' && inputs.sanitizer_experiment != 'shared'))
     runs-on: ubuntu-24.04
     permissions:

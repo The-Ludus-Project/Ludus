@@ -26,6 +26,11 @@ def load_macos_native_plan() -> list:
     """The macOS native batch job's checks (scripts/ci/macos_native.py), in run order."""
     return ci_checks.load_plan(Path(__file__).resolve().parents[2] / "scripts/ci/macos_native.py")
 
+
+def load_linux_vulkan_plan() -> list:
+    """The Linux Vulkan pixel batch job's checks (scripts/ci/linux_vulkan.py), in run order."""
+    return ci_checks.load_plan(Path(__file__).resolve().parents[2] / "scripts/ci/linux_vulkan.py")
+
 LLVM_MAJOR = engine.pinned_llvm_major(engine.repo_root())
 CLANG_TIDY = engine.pinned_llvm_tool(engine.repo_root(), "clang-tidy")
 
@@ -66,9 +71,10 @@ class WindowsClosureTests(unittest.TestCase):
 
 
 class RenderGraphVulkanEvidenceTests(unittest.TestCase):
-    """Development and SDK runs ludus_renderer_render_tests '[render-graph]' on llvmpipe and rejects skips."""
+    """The Vulkan pixel job runs ludus_renderer_render_tests '[render-graph]' on llvmpipe and rejects skips."""
     ROOT = Path(__file__).resolve().parents[2]
     GATE = "ludus_renderer_render_tests '[render-graph]'"
+    REJECTS_SKIPS = "if grep -Fq 'skipped' "
 
     def render_test_sources(self) -> list[Path]:
         text = (self.ROOT / "modules/graphics/renderer/CMakeLists.txt").read_text(encoding="utf-8")
@@ -79,9 +85,9 @@ class RenderGraphVulkanEvidenceTests(unittest.TestCase):
 
     def test_render_graph_evidence_has_no_native_ray_query_cases(self):
         # llvmpipe has no ray queries, so such a case skips and fails the gate (batch 44231568980).
-        workflow = (self.ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-        self.assertIn(self.GATE, workflow)
-        self.assertIn('"skipped" not in text', workflow.split(self.GATE, 1)[1].split("\n", 3)[1])
+        gates = [check.run for check in load_linux_vulkan_plan() if self.GATE in check.run]
+        self.assertEqual(len(gates), 1)
+        self.assertIn(self.REJECTS_SKIPS, gates[0])
         case = re.compile(r'TEST_CASE\(((?:\s*"(?:[^"\\]|\\.)*")+)\s*,\s*"([^"]*)"', re.S)
         offending = []
         for path in self.render_test_sources():
@@ -93,10 +99,9 @@ class RenderGraphVulkanEvidenceTests(unittest.TestCase):
     def test_unfiltered_skip_gated_suites_have_no_environment_gated_cases(self):
         # The light-transformer recipe benchmark skipped without LUDUS_RENDERER_BENCHMARK, which the
         # skip-rejecting Vulkan validation of its whole suite failed (#2333's evidence run 45918880026).
-        workflow = (self.ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-        gated = re.findall(r"out/build/linux-clang-development/[\w/]+/(ludus_\w+) 2>&1 \| tee (out/[\w.-]+\.log)\n"
-                           r"[^\n]*Path\(\"\2\"\)[^\n]*\"skipped\" not in text", workflow)
-        executables = sorted({name for name, _ in gated})
+        executables = sorted({name for check in load_linux_vulkan_plan() if self.REJECTS_SKIPS in check.run
+                              for name in re.findall(r"out/build/linux-clang-development/[\w/]+/(ludus_\w+) 2>&1",
+                                                     check.run)})
         self.assertIn("ludus_light_transformer_render_tests", executables)
         listing = re.compile(r"(?:add_executable|target_sources)\((ludus_\w+)\b([^)]*)\)")
         sources = {}
@@ -446,6 +451,7 @@ class NativePrerequisiteTests(unittest.TestCase):
         command = step.split("      run: |\n", 1)[1].split("    - name:", 1)[0]
         cases = [
             ("Linux", "development", "linux-clang-development", True),
+            ("Linux", "vulkan-pixels", "linux-clang-development", True),
             ("Linux", "sanitizers", "linux-clang-asan-ubsan", True),
             ("Linux", "editor", "linux-clang-development", True),
             ("Linux", "build-budget", "linux-clang-development", False),
@@ -559,7 +565,8 @@ class NativePrerequisiteTests(unittest.TestCase):
                 tool = root / name
                 tool.write_text("#!/bin/sh\n" + body + "\n")
                 tool.chmod(0o755)
-            for editor, job in (("false", "other"), ("false", "development"), ("true", "editor")):
+            for editor, job in (("false", "other"), ("false", "development"), ("false", "vulkan-pixels"),
+                                ("true", "editor")):
                 environment = {**os.environ, "PATH": str(root), "WITH_EDITOR": editor, "GITHUB_JOB": job}
                 result = subprocess.run(["/bin/bash", "-e", "-c", command], env=environment,
                                         capture_output=True, text=True, check=True)
@@ -570,7 +577,7 @@ class NativePrerequisiteTests(unittest.TestCase):
                 for package in ("qt6-base-dev", "qt6-declarative-dev", "qt6-wayland"):
                     self.assertEqual(package in arguments, editor == "true", package)
                 for package in ("libvulkan1", "mesa-vulkan-drivers"):
-                    self.assertEqual(package in arguments, editor == "true" or job == "development", package)
+                    self.assertEqual(package in arguments, editor == "true" or job in ("development", "vulkan-pixels"), package)
 
     def write_apt_tools(self, root, apt_body, *, should_mock_timeout):
         tools = [("python3", "exit 0"), ("sudo", 'exec "$@"'), ("apt-get", apt_body),
@@ -1656,6 +1663,60 @@ class MacosReferencePlanTests(unittest.TestCase):
         needs = re.search(r"(?m)^    needs: \[(.*)\]$", gate)
         self.assertIsNotNone(needs)
         self.assertIn("macos-reference", [name.strip() for name in needs.group(1).split(",")])
+
+
+class LinuxVulkanPlanTests(unittest.TestCase):
+    """The Vulkan pixel programs run in their own Linux job, which reports each failing program."""
+
+    ROOT = Path(__file__).resolve().parents[2]
+
+    def read_job(self, name):
+        workflow = (self.ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        return re.split(r"\n  [A-Za-z0-9_-]+:\n", workflow.split(f"\n  {name}:\n", 1)[1], maxsplit=1)[0]
+
+    def test_job_runs_only_its_plan_and_never_saves_the_development_caches(self):
+        job = self.read_job("vulkan-pixels")
+        steps = re.split(r"\n      - ", job.split("\n    steps:\n", 1)[1])
+        commands = [step for step in steps if "\n        run:" in step and "if: always()" not in step]
+        self.assertEqual(len(commands), 1, "put Vulkan pixel commands in scripts/ci/linux_vulkan.py")
+        self.assertIn("scripts/python/ci_checks.py scripts/ci/linux_vulkan.py", commands[0])
+        self.assertIn("compiler-cache-writer: 'false'", job)
+        self.assertIn("conan-cache-writer: 'false'", job)
+        self.assertNotIn("VK_LAYER_KHRONOS_validation out/build", self.read_job("development"))
+        needs = re.search(r"(?m)^    needs: \[(.*)\]$", self.read_job("linux"))
+        self.assertIsNotNone(needs)
+        self.assertIn("vulkan-pixels", [name.strip() for name in needs.group(1).split(",")])
+
+    def test_a_program_failure_does_not_hide_the_others(self):
+        checks = {check.id: check for check in load_linux_vulkan_plan()}
+        setup = {"sdk-install", "shader-tools", "build", "raster-consumers", "renderer-consumers"}
+        for check in checks.values():
+            with self.subTest(check=check.id):
+                self.assertLessEqual(set(check.needs), setup, "a program must not depend on another program")
+        # The SDK installs before the tools exist: a tree that knows them builds every GPU test.
+        order = list(checks)
+        self.assertLess(order.index("sdk-install"), order.index("shader-tools"))
+        # The longest suite runs last, so a stopped batch has the other results.
+        self.assertEqual(order[-1], "renderer-pixels")
+
+    def test_validated_programs_reject_validation_messages_and_missing_text(self):
+        source = next(check for check in load_linux_vulkan_plan() if check.id == "render-graph").run
+        program, checks = source.split("\n", 1)
+        log = program.rsplit("tee ", 1)[1]
+        cases = (("All tests passed", 0), ("All tests passed\nVUID-example", 1), ("Validation Error: x", 1),
+                 ("All tests passed (1 skipped)", 1), ("test cases: 1", 1))
+        for text, status in cases:
+            with self.subTest(text=text), tempfile.TemporaryDirectory() as directory:
+                (Path(directory) / "out").mkdir()
+                (Path(directory) / log).write_text(text + "\n")
+                result = subprocess.run([*ci_checks.SHELL, checks], cwd=directory, capture_output=True, check=False)
+                self.assertEqual(result.returncode, status)
+
+    def test_the_precompiled_header_job_keeps_no_compiler_cache(self):
+        # Its cache was 2.1 of the repository's 10 GB and saved a few minutes of one short job.
+        job = self.read_job("pch")
+        self.assertIn("compiler-cache: 'false'", job)
+        self.assertNotIn("cache-variant:", job)
 
 
 class EditorReferenceComputeRegistrationTests(unittest.TestCase):
