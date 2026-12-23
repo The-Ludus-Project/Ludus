@@ -1265,6 +1265,15 @@ that reach Metal through SPIR-V and SPIRV-Cross report the same error. Use
 `float32` and the `float32` constants (`TAU`, not `TAU_F64`) in shaders that
 run on these devices. Converting `float32` inputs to `float64` adds no
 precision. Keep `float64` arithmetic in CPU oracles.
+When a compute or ray shader on Metal or WebGPU needs extended precision (for
+example propagation phase over thousands of wavelengths from `float32`
+positions), use FoundationMath's explicit
+[`DoubleFloat`](../foundation/math.md#double-float-binary32-pair) type
+(`double_float.slang` / `math.luslh`). It stores a canonical pair of `float32`
+values (~48 significant bits) and never substitutes implicitly for `float64`.
+Metal compute and ray passes run with `MTLMathModeSafe`, preserving its
+error-free transforms; Metal vertex and fragment stages compile with fast math
+and reject `DoubleFloat` at build time.
 [Metal Shading Language Specification, section 2.1 "Scalar Data Types"](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf) ·
 [WGSL plain types](https://www.w3.org/TR/WGSL/#plain-types-section)
 

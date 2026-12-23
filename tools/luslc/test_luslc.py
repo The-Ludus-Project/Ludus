@@ -42,7 +42,7 @@ def stage_sdk_scene_headers(root):
     repository = pathlib.Path(REPOSITORY)
     math = repository / "modules/foundation/math/shaders"
     for source in (repository / "modules/graphics/renderer/shaders/scene_shader.luslh",
-                   math / "math.luslh", math / "math.slang", math / "complex.slang"):
+                   math / "math.luslh", math / "math.slang", math / "complex.slang", math / "double_float.slang"):
         (root / source.name).write_bytes(source.read_bytes())
 
 
@@ -76,7 +76,7 @@ class LuslcTests(unittest.TestCase):
         if not REPOSITORY:
             self.skipTest("requires the SDK math declarations")
         shaders = pathlib.Path(REPOSITORY) / "modules/foundation/math/shaders"
-        for name in ("math.luslh", "math.slang", "complex.slang"):
+        for name in ("math.luslh", "math.slang", "complex.slang", "double_float.slang"):
             self.write(name, (shaders / name).read_text(encoding="utf-8"))
         for width, scalar in ((32, "float"), (64, "double")):
             with self.subTest(width=width):
@@ -105,6 +105,29 @@ void ComputeMain()
                 self.assertIn('#include "complex.slang"', result.stdout)
                 self.assertIn(f"RWStructuredBuffer<{scalar}2>", result.stdout)
                 self.assertIn(f"ComputeComplexExponential{width}(value)", result.stdout)
+
+    def test_double_float_lowers_from_sdk_math_header(self):
+        if not REPOSITORY:
+            self.skipTest("requires the SDK math declarations")
+        shaders = pathlib.Path(REPOSITORY) / "modules/foundation/math/shaders"
+        for name in ("math.luslh", "math.slang", "complex.slang", "double_float.slang"):
+            self.write(name, (shaders / name).read_text(encoding="utf-8"))
+        self.write("probe.lusl", '''#include "math.luslh"
+RWStructuredBuffer<float32x4> values;
+[stage(compute), threads(1, 1, 1)]
+void ComputeMain()
+{
+    DoubleFloat distance = ComputeDoubleFloatDistance(values[0].xyz, values[1].xyz);
+    DoubleFloat cycles = ComputeDoubleFloatFractionalCycles(distance, MakeDoubleFloat(values[0].w));
+    Complex32 phase = EvaluateDoubleFloatPhase(NegateDoubleFloat(cycles));
+    values[2] = float32x4(RoundDoubleFloatToFloat32(distance), cycles.High, phase.Real, phase.Imaginary);
+}
+''')
+        result = run("lower", "probe.lusl", root=self.root)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('#include "double_float.slang"', result.stdout)
+        self.assertIn("ComputeDoubleFloatDistance(", result.stdout)
+        self.assertIn("EvaluateDoubleFloatPhase(", result.stdout)
 
     def test_raw_surface_origin_warns_without_changing_the_result(self):
         if not REPOSITORY:

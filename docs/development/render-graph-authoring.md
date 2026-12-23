@@ -6205,6 +6205,7 @@ Templates are starting points that users copy and edit, so a function that more
 than one graph needs belongs to the engine, not to a template. The scene interface
 already includes `scene_shader.slang`, FoundationMath's
 [complex arithmetic](../modules/foundation/math.md#complex-numbers),
+[double-float extended precision](../modules/foundation/math.md#double-float-binary32-pair),
 [MIS weights](../modules/foundation/math.md#multiple-importance-sampling-weights),
 [prepared categorical sampling](../modules/foundation/math.md#prepared-categorical-choices),
 [stochastic pairwise MIS](../modules/foundation/math.md#stochastic-pairwise-mis),
@@ -15004,6 +15005,7 @@ helpers.
 | `MakeEdgeHit(scene, triangleIndex, beginCorner, endCorner, point, out edgeHit)`, `IsEdgeHitCurrent(scene, edgeHit)` | [Check a diffraction point](#check-a-diffraction-point-on-a-mesh-edge) against the mesh edge it lies on and name the triangles that meet there, without a ray query |
 | `GetWaveConnectionPower(connection)` | The squared magnitude of the field: the factor that multiplies the connection's unshadowed contribution |
 | `EvaluateWaveFreeSpaceField(source, receiver, wavelengthWorld)` | `exp(-i*k*r)/r`, the unobstructed field of a unit point source: the reference that every relative field above is divided by |
+| `EvaluateWaveFreeSpaceFieldDoubleFloat(source, receiver, wavelengthWorld)` | `DoubleFloat` counterpart of `EvaluateWaveFreeSpaceField` for compute and ray passes: computes distance and fractional cycles in ~48-bit precision from `float32` positions so propagation phase stays accurate over thousands of wavelengths on Metal and WebGPU |
 | `SampleWavelengthNanometers`, `EvaluateUpliftedSpectrum`, `ConvertSpectralRadiance`, `EvaluateSensorSensitivity` | The [spectral camera](#spectral-optical-connections): a uniform wavelength draw, the spectral value of an authored RGB colour and the RGB estimate of a spectral radiance |
 | `MakeWaveSensorPolarization(propagation, analyzerAxis, hasAnalyzer)` | A camera path's [polarization state](#polarimetric-wave-tracing): the measurement's Stokes covector for light travelling along `propagation`, through an ideal analyzer when `hasAnalyzer` |
 | `ScatterWavePolarization(inout state, incident, normal, mueller, polarizingWeight)` | Scatter the state back through an event: rotate into its s/p frame, apply the normalized Mueller matrix with weight `polarizingWeight` and depolarize the rest |
