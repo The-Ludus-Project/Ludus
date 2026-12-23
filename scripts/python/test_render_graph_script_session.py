@@ -87,6 +87,19 @@ class ScriptSessionTests(unittest.TestCase):
         self.assertEqual(problem["action"], "Rebind")
         self.assertIn("gain", problem["message"])
 
+    def test_disabled_producer_is_named_and_returns_when_enabled(self):
+        def disable(config):
+            next(node for node in config["nodes"] if node["id"] == "map")["enabled"] = False
+        self.edit_graph(disable)
+        result = self.describe()
+        self.assertEqual(result["attachments"][0]["problem"]["action"], "Rebind")
+        self.assertEqual({row["port"] for row in result["endpoint_problems"]}, {"gain", "image"})
+        for row in result["endpoint_problems"]:
+            self.assertIn("Main/map is disabled", row["message"])
+            self.assertIn("Enable the node", row["message"])
+        self.edit_graph(lambda config: None)
+        self.assertNotIn("problem", self.describe()["attachments"][0])
+
     def test_one_bad_attachment_does_not_hide_another(self):
         second = copy.deepcopy(self.sidecar["attachments"][0])
         second.update(id="missing", source="absent.luau")

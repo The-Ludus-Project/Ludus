@@ -8342,6 +8342,7 @@ viewport. Hiding overlays or the Scripts view does not stop a script.
 | --- | --- | --- |
 | Renamed node or configuration | Endpoints and attachments follow in the same edit | None needed |
 | Removed node, disconnected export, changed layout | The attachment stays and shows the failing endpoint | **Rebind…** lists endpoints of the same kind and layout |
+| Disabled node | The attachment stays and names the node | Enable the node, or **Rebind…** |
 | Missing source file | The attachment stays | **Choose Another Source…** |
 | Compile error | The line is marked and the accepted version keeps running | **Go to Problem** |
 | Callback edited elsewhere while you edit it | Save stops before it overwrites the file | **Keep My Version** or **Reload File** in Scripts |

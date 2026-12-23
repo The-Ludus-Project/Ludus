@@ -942,6 +942,7 @@ class _Compiler:
         self.activity = []
         self.script_outputs = {}
         self.captures_script_outputs = False
+        self.disabled_nodes = set()
 
     def add_pass(self, entry):
         _require(len(self.passes) < MAX_PASSES, "Capacity", entry["id"], "serial pass capacity exceeded")
@@ -968,6 +969,7 @@ class _Compiler:
         config = options.resolve_configuration(config, overrides or {}, prefix, sys.modules[__name__], self.library)
         _require(depth < MAX_DEPTH, "Capacity", prefix, "expanded subgraph depth exceeded")
         self.instances[prefix] = (self.library.label(path), config["id"], {n["id"] for n in config["nodes"]})
+        self.disabled_nodes.update(f"{prefix}/{node['id']}" for node in config["nodes"] if node.get("enabled") is False)
         if requested_outputs is None:
             requested_outputs = {port['id'] for port in config['outputs']}
         # Permissions belong to the selected root only. Imported libraries cannot grant access.

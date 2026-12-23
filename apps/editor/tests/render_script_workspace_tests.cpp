@@ -274,6 +274,61 @@ TEST_CASE("Removing a scripted node keeps the script and offers Rebind; a rename
     workspace.Undo();
     REQUIRE(WaitForState(scripts, DRIVER, RenderScriptState::Pending) == true);
     CHECK(Find<QLabel>(panel, "renderScriptProblem").isHidden() == true);
+
+    // Disabling the node says so instead of reporting a missing endpoint.
+    REQUIRE(workspace.GetDocument().ToggleNodeEnabled(ROOT_FILE, CONFIGURATION, MAP) == RenderGraphDocumentStatus::Ok);
+    scripts.Refresh();
+    REQUIRE(WaitForState(scripts, DRIVER, RenderScriptState::Problem) == true);
+    CHECK(FindRow(scripts, DRIVER).Report.Message.contains(QStringLiteral("is disabled")) == true);
+    workspace.Undo();
+    REQUIRE(WaitForState(scripts, DRIVER, RenderScriptState::Pending) == true);
+
+    // Renaming the producer on the canvas moves the endpoint and the attachment in the same undo step.
+    const QString renamed = QStringLiteral("display");
+    const uint64 revision = workspace.GetDocument().GetRevision();
+    QTimer::singleShot(0, &workspace, [&workspace, renamed]() {
+        QTimer::singleShot(0, &workspace, [&workspace, renamed]() {
+            OnNextModal<QDialog>(workspace, [renamed](QDialog& inoutDialog) {
+                Find<QLineEdit>(inoutDialog, "renderGraphNodeName").setText(renamed);
+                Find<QPushButton>(inoutDialog, "renderGraphRenameNode").click();
+                CHECK(inoutDialog.isVisible() == false);
+            });
+        });
+    });
+    fixture.Choose(QStringLiteral("renderGraphRenameNodeAction"));
+    CHECK(workspace.GetDocument().GetRevision() == revision + 1);
+    const auto getProducer = [&fixture]() {
+        return fixture.GetScripts().first().Ports.first().toObject().value(QStringLiteral("producer")).toString();
+    };
+    CHECK(getProducer() == QStringLiteral("Main/display"));
+    CHECK(GetRenderScriptIdentity(fixture.GetScripts().first()).Endpoints == identity.Endpoints);
+    REQUIRE(WaitForState(scripts, DRIVER, RenderScriptState::Pending) == true);
+    workspace.Undo();
+    CHECK(getProducer() == QStringLiteral("Main/map"));
+
+    // A rename made outside the canvas leaves the endpoint behind; Rebind repairs it and keeps every ID.
+    QByteArray text = workspace.GetDocument().GetDraft(ROOT_FILE);
+    text.replace("\"id\": \"map\"", "\"id\": \"display\"");
+    text.replace("\"map.color\"", "\"display.color\"");
+    REQUIRE(workspace.GetDocument().SetText(ROOT_FILE, text) == RenderGraphDocumentStatus::Ok);
+    scripts.Refresh();
+    REQUIRE(WaitForState(scripts, DRIVER, RenderScriptState::Problem) == true);
+    CHECK(FindRow(scripts, DRIVER).Action == QStringLiteral("Rebind"));
+    QPushButton& repair = Find<QPushButton>(panel, "renderScriptRepair");
+    REQUIRE(QTest::qWaitFor([&repair]() { return repair.isHidden() == false; }, CHECK_TIMEOUT_MILLISECONDS) == true);
+    OnNextModal<QDialog>(workspace, [](QDialog& inoutDialog) {
+        QPushButton& accept = Find<QPushButton>(inoutDialog, "renderScriptAccept");
+        REQUIRE(QTest::qWaitFor([&accept]() { return accept.isEnabled(); }, CHECK_TIMEOUT_MILLISECONDS) == true);
+        CHECK(Find<QComboBox>(inoutDialog, "renderScriptEndpoint").currentText().contains(QStringLiteral("display")) ==
+              true);
+        accept.click();
+        INFO(Find<QLabel>(inoutDialog, "renderScriptError").text().toStdString());
+        REQUIRE(inoutDialog.isVisible() == false);
+    });
+    repair.click();
+    CHECK(getProducer() == QStringLiteral("Main/display"));
+    CHECK(GetRenderScriptIdentity(fixture.GetScripts().first()).Endpoints == identity.Endpoints);
+    REQUIRE(WaitForState(scripts, DRIVER, RenderScriptState::Pending) == true);
 }
 
 TEST_CASE("The endpoint picker explains missing prerequisites where the author asked", "[editor][render-scripts]")
