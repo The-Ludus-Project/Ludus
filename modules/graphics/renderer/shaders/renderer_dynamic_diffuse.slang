@@ -83,17 +83,17 @@ float3 ComputeBinDirection(uint index)
 }
 #line 41 "renderer_dynamic_diffuse.lusl"
 [noinline]
-float3 TraceProbe(float3 originWorld, float3 directionWorld, float rangeWorld, uint lights, out float distanceWorld)
+float3 TraceProbe(float3 originWorld, float3 directionWorld, float rangeWorld, uint lights, out float outDistanceWorld)
 {
     uint primitive;
     float2 barycentric;
-    if (TraceProbeHit(originWorld, directionWorld, rangeWorld, distanceWorld, primitive, barycentric) == false)
+    if (TraceProbeHit(originWorld, directionWorld, rangeWorld, outDistanceWorld, primitive, barycentric) == false)
     {
 #line 47 "renderer_dynamic_diffuse.lusl"
         return float3(0.0f);
     }
 #line 48 "renderer_dynamic_diffuse.lusl"
-    float3 hitWorld = originWorld + (directionWorld * distanceWorld);
+    float3 hitWorld = originWorld + (directionWorld * outDistanceWorld);
     uint triangle = (3u + (lights * 3u)) + (primitive * 4u);
 #line 51 "renderer_dynamic_diffuse.lusl"
     float4 normalAndOffset = probeInputs[triangle];

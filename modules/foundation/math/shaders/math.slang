@@ -617,7 +617,7 @@ float DecodeSrgb(float value)
     return DecodeNormalizedSrgb(value);
 }
 #line 436 "math.lusl"
-void MultiplyWide(uint a, uint b, out uint low, out uint high)
+void MultiplyWide(uint a, uint b, out uint outLow, out uint outHigh)
 {
     uint aLow = a & 65535u;
     uint aHigh = a >> 16u;
@@ -628,10 +628,10 @@ void MultiplyWide(uint a, uint b, out uint low, out uint high)
     uint carry = partial >> 16u;
     partial = (aHigh * bLow) + carry;
     uint middle = partial & 65535u;
-    high = partial >> 16u;
+    outHigh = partial >> 16u;
     partial = (aLow * bHigh) + middle;
-    high += (aHigh * bHigh) + (partial >> 16u);
-    low = (partial << 16u) | lowest;
+    outHigh += (aHigh * bHigh) + (partial >> 16u);
+    outLow = (partial << 16u) | lowest;
 }
 #line 459 "math.lusl"
 static const uint RANDOM_ADDRESS_LAYOUT_VERSION = 1u;
@@ -698,9 +698,9 @@ float SampleRandomFloat01(uint2 key, RandomAddress address)
     return RandomFloat01(SampleRandomUInt32(key, address));
 }
 #line 554 "math.lusl"
-bool TrySampleRandomBounded(uint2 key, RandomAddress address, uint bound, out uint value)
+bool TrySampleRandomBounded(uint2 key, RandomAddress address, uint bound, out uint outValue)
 {
-    value = 0u;
+    outValue = 0u;
     if (IsRandomAddressInRange(address) == false)
     {
 #line 558 "math.lusl"
@@ -710,7 +710,7 @@ bool TrySampleRandomBounded(uint2 key, RandomAddress address, uint bound, out ui
     AddressedRandomAttemptSource source;
     source.Key = key;
     source.Address = address;
-    return TrySampleRandomBoundedFrom(source, bound, value);
+    return TrySampleRandomBoundedFrom(source, bound, outValue);
 }
 #line 565 "math.lusl"
 static const uint FLOAT_MINIMUM_NORMAL_BITS = 8388608u;

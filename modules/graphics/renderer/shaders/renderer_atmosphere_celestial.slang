@@ -143,11 +143,11 @@ float3 EvaluateSolarLimb(float chord, float chordRadius)
     return (1.0f + exponent) * pow(muSquared, exponent);
 }
 #line 137 "renderer_atmosphere_celestial.lusl"
-float3 EvaluateSolarDisk(float chord, float chordRadius, float chordWidth, float angularFootprint, out float coverage)
+float3 EvaluateSolarDisk(float chord, float chordRadius, float chordWidth, float angularFootprint, out float outCoverage)
 {
 #line 140 "renderer_atmosphere_celestial.lusl"
     float diskCoverage = ComputeCelestialDiskCoverage(chord, chordRadius, chordWidth);
-    coverage = diskCoverage;
+    outCoverage = diskCoverage;
 #line 143 "renderer_atmosphere_celestial.lusl"
     float profileWeight = saturate(2.0f - ((2.0f * angularFootprint) / chordRadius));
     if ((diskCoverage == 0.0f) || (profileWeight == 0.0f))

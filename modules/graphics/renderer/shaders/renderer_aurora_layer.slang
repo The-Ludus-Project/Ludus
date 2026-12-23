@@ -64,7 +64,7 @@ float GetAuroraShellExit(float height, float zenithCosine, float shellHeight)
     return (projection > 0.0f) ? (squaredDifference / (root + projection)) : (root - projection);
 }
 #line 70 "renderer_aurora_layer.lusl"
-bool ClipAuroraAxis(float eye, float direction, float minimum, float maximum, inout float2 range)
+bool ClipAuroraAxis(float eye, float direction, float minimum, float maximum, inout float2 inoutRange)
 {
     if (abs(direction) < DIRECTION_EPSILON)
     {
@@ -72,9 +72,9 @@ bool ClipAuroraAxis(float eye, float direction, float minimum, float maximum, in
     }
     float first = (minimum - eye) / direction;
     float second = (maximum - eye) / direction;
-    range.x = max(range.x, min(first, second));
-    range.y = min(range.y, max(first, second));
-    return range.x < range.y;
+    inoutRange.x = max(inoutRange.x, min(first, second));
+    inoutRange.y = min(inoutRange.y, max(first, second));
+    return inoutRange.x < inoutRange.y;
 }
 #line 83 "renderer_aurora_layer.lusl"
 float GetAuroraRibbonOffset(float alongRibbonKilometres, float phase)

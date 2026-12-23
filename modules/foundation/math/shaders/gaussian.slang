@@ -21,10 +21,10 @@ struct GaussianAxes
     float3 Axis2;
 };
 #line 12 "gaussian.lusl"
-bool TryComputeGaussianAxes(float3 diagonal, float3 cross, out GaussianAxes axes)
+bool TryComputeGaussianAxes(float3 diagonal, float3 cross, out GaussianAxes outAxes)
 {
     float COVARIANCE_RELATIVE_TOLERANCE = 0.00001f;
-    axes = LudusGaussianZero0();
+    outAxes = LudusGaussianZero0();
     if ((IsFiniteBits(diagonal) == false) || (IsFiniteBits(cross) == false))
     {
 #line 17 "gaussian.lusl"
@@ -38,11 +38,11 @@ bool TryComputeGaussianAxes(float3 diagonal, float3 cross, out GaussianAxes axes
         return false;
     }
 #line 21 "gaussian.lusl"
-    axes.Axis0.x = sqrt(max(diagonal.x, 0.0f));
-    if (axes.Axis0.x > 0.0f)
+    outAxes.Axis0.x = sqrt(max(diagonal.x, 0.0f));
+    if (outAxes.Axis0.x > 0.0f)
     {
 #line 23 "gaussian.lusl"
-        axes.Axis0.yz = cross.xy / axes.Axis0.x;
+        outAxes.Axis0.yz = cross.xy / outAxes.Axis0.x;
     }
     else
     {
@@ -54,19 +54,19 @@ bool TryComputeGaussianAxes(float3 diagonal, float3 cross, out GaussianAxes axes
         }
     }
 #line 26 "gaussian.lusl"
-    float varianceY = diagonal.y - (axes.Axis0.y * axes.Axis0.y);
+    float varianceY = diagonal.y - (outAxes.Axis0.y * outAxes.Axis0.y);
     if (varianceY < (-tolerance))
     {
 #line 28 "gaussian.lusl"
         return false;
     }
 #line 29 "gaussian.lusl"
-    axes.Axis1.y = sqrt(max(varianceY, 0.0f));
-    float covarianceYz = cross.z - (axes.Axis0.y * axes.Axis0.z);
-    if (axes.Axis1.y > 0.0f)
+    outAxes.Axis1.y = sqrt(max(varianceY, 0.0f));
+    float covarianceYz = cross.z - (outAxes.Axis0.y * outAxes.Axis0.z);
+    if (outAxes.Axis1.y > 0.0f)
     {
 #line 32 "gaussian.lusl"
-        axes.Axis1.z = covarianceYz / axes.Axis1.y;
+        outAxes.Axis1.z = covarianceYz / outAxes.Axis1.y;
     }
     else
     {
@@ -78,14 +78,14 @@ bool TryComputeGaussianAxes(float3 diagonal, float3 cross, out GaussianAxes axes
         }
     }
 #line 35 "gaussian.lusl"
-    float varianceZ = (diagonal.z - (axes.Axis0.z * axes.Axis0.z)) - (axes.Axis1.z * axes.Axis1.z);
+    float varianceZ = (diagonal.z - (outAxes.Axis0.z * outAxes.Axis0.z)) - (outAxes.Axis1.z * outAxes.Axis1.z);
     if (varianceZ < (-tolerance))
     {
 #line 37 "gaussian.lusl"
         return false;
     }
 #line 38 "gaussian.lusl"
-    axes.Axis2.z = sqrt(max(varianceZ, 0.0f));
-    return ((IsFiniteBits(axes.Axis0) == true) && (IsFiniteBits(axes.Axis1) == true)) && (IsFiniteBits(axes.Axis2) == true);
+    outAxes.Axis2.z = sqrt(max(varianceZ, 0.0f));
+    return ((IsFiniteBits(outAxes.Axis0) == true) && (IsFiniteBits(outAxes.Axis1) == true)) && (IsFiniteBits(outAxes.Axis2) == true);
 }
 // clang-format on

@@ -170,9 +170,9 @@ LinearlyTransformedCosine MakeIdentityLinearlyTransformedCosine()
     return result;
 }
 #line 71 "linearly_transformed_cosine.lusl"
-bool TryMakeLinearlyTransformedCosine(float3 inverseTransform[3], out LinearlyTransformedCosine distribution)
+bool TryMakeLinearlyTransformedCosine(float3 inverseTransform[3], out LinearlyTransformedCosine outDistribution)
 {
-    distribution = MakeIdentityLinearlyTransformedCosine();
+    outDistribution = MakeIdentityLinearlyTransformedCosine();
     if (((IsFiniteBits(inverseTransform[0u]) == false) || (IsFiniteBits(inverseTransform[1u]) == false)) || (IsFiniteBits(inverseTransform[2u]) == false))
     {
 #line 77 "linearly_transformed_cosine.lusl"
@@ -205,7 +205,7 @@ bool TryMakeLinearlyTransformedCosine(float3 inverseTransform[3], out LinearlyTr
     result.Transform[1u] = float3(row0.y, row1.y, row2.y);
     result.Transform[2u] = float3(row0.z, row1.z, row2.z);
     result.InverseDeterminant = determinant;
-    distribution = result;
+    outDistribution = result;
     return true;
 }
 #line 111 "linearly_transformed_cosine.lusl"
@@ -232,12 +232,12 @@ float EvaluateLinearlyTransformedCosine(LinearlyTransformedCosine distribution, 
     return EvaluateLinearlyTransformedCosineJacobian(distribution, directionTangent) / PI;
 }
 #line 136 "linearly_transformed_cosine.lusl"
-bool TryPrepareLinearlyTransformedCosinePolygon(ProjectedPolygonInput polygon, LinearlyTransformedCosine distribution, out LinearlyTransformedCosinePolygon preparedPolygon)
+bool TryPrepareLinearlyTransformedCosinePolygon(ProjectedPolygonInput polygon, LinearlyTransformedCosine distribution, out LinearlyTransformedCosinePolygon outPolygon)
 {
 #line 140 "linearly_transformed_cosine.lusl"
-    preparedPolygon = LudusLinearlyTransformedCosineZero6();
-    preparedPolygon.TransformedPolygon = MakeEmptyProjectedSolidAnglePolygon(false);
-    preparedPolygon.Distribution = distribution;
+    outPolygon = LudusLinearlyTransformedCosineZero6();
+    outPolygon.TransformedPolygon = MakeEmptyProjectedSolidAnglePolygon(false);
+    outPolygon.Distribution = distribution;
     if ((polygon.VertexCount < 3u) || (polygon.VertexCount > LudusLinearlyTransformedCosineINPUTCapacity))
     {
         return false;
@@ -254,7 +254,7 @@ bool TryPrepareLinearlyTransformedCosinePolygon(ProjectedPolygonInput polygon, L
         }
         transformed.PositionsTangent[i] = MultiplyColumns(distribution.InverseTransform, polygon.PositionsTangent[i]);
     }
-    return TryPrepareProjectedSolidAnglePolygon(transformed, preparedPolygon.TransformedPolygon);
+    return TryPrepareProjectedSolidAnglePolygon(transformed, outPolygon.TransformedPolygon);
 }
 #line 160 "linearly_transformed_cosine.lusl"
 float GetLinearlyTransformedCosinePolygonIntegral(LinearlyTransformedCosinePolygon polygon)
@@ -262,10 +262,10 @@ float GetLinearlyTransformedCosinePolygonIntegral(LinearlyTransformedCosinePolyg
     return polygon.TransformedPolygon.ProjectedSolidAngle / PI;
 }
 #line 166 "linearly_transformed_cosine.lusl"
-bool TrySampleLinearlyTransformedCosinePolygon(LinearlyTransformedCosinePolygon polygon, float2 randomNumbers, out float3 directionTangent)
+bool TrySampleLinearlyTransformedCosinePolygon(LinearlyTransformedCosinePolygon polygon, float2 randomNumbers, out float3 outDirectionTangent)
 {
 #line 170 "linearly_transformed_cosine.lusl"
-    directionTangent = float3(0.0f);
+    outDirectionTangent = float3(0.0f);
     float3 cosineDirection;
     if (TrySampleProjectedSolidAnglePolygon(polygon.TransformedPolygon, randomNumbers, cosineDirection) == false)
     {
@@ -282,7 +282,7 @@ bool TrySampleLinearlyTransformedCosinePolygon(LinearlyTransformedCosinePolygon 
     {
         return false;
     }
-    directionTangent = result;
+    outDirectionTangent = result;
     return true;
 }
 #line 192 "linearly_transformed_cosine.lusl"
@@ -344,10 +344,10 @@ float3 IntegrateApproximateEdge(float3 direction0, float3 direction1)
     return cross(direction0, direction1) * ratio;
 }
 #line 258 "linearly_transformed_cosine.lusl"
-bool TryApproximateClampedCosinePolygonIntegral(ProjectedPolygonInput polygon, out ApproximatePolygonIntegral integral)
+bool TryApproximateClampedCosinePolygonIntegral(ProjectedPolygonInput polygon, out ApproximatePolygonIntegral outIntegral)
 {
 #line 261 "linearly_transformed_cosine.lusl"
-    integral = MakeEmptyApproximatePolygonIntegral();
+    outIntegral = MakeEmptyApproximatePolygonIntegral();
     if ((polygon.VertexCount < 3u) || (polygon.VertexCount > LudusLinearlyTransformedCosineINPUTCapacity))
     {
         return false;
@@ -418,14 +418,14 @@ bool TryApproximateClampedCosinePolygonIntegral(ProjectedPolygonInput polygon, o
         }
     }
 #line 321 "linearly_transformed_cosine.lusl"
-    integral = result;
+    outIntegral = result;
     return true;
 }
 #line 326 "linearly_transformed_cosine.lusl"
-bool TryApproximateLinearlyTransformedCosinePolygonIntegral(ProjectedPolygonInput polygon, LinearlyTransformedCosine distribution, out ApproximatePolygonIntegral integral)
+bool TryApproximateLinearlyTransformedCosinePolygonIntegral(ProjectedPolygonInput polygon, LinearlyTransformedCosine distribution, out ApproximatePolygonIntegral outIntegral)
 {
 #line 330 "linearly_transformed_cosine.lusl"
-    integral = MakeEmptyApproximatePolygonIntegral();
+    outIntegral = MakeEmptyApproximatePolygonIntegral();
     if ((polygon.VertexCount < 3u) || (polygon.VertexCount > LudusLinearlyTransformedCosineINPUTCapacity))
     {
         return false;
@@ -442,6 +442,6 @@ bool TryApproximateLinearlyTransformedCosinePolygonIntegral(ProjectedPolygonInpu
         }
         transformed.PositionsTangent[i] = MultiplyColumns(distribution.InverseTransform, polygon.PositionsTangent[i]);
     }
-    return TryApproximateClampedCosinePolygonIntegral(transformed, integral);
+    return TryApproximateClampedCosinePolygonIntegral(transformed, outIntegral);
 }
 // clang-format on

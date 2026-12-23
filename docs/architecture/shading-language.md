@@ -618,11 +618,11 @@ Inside the function, the Editor uses
 to distinguish inputs, outputs and state updates.
 
 This change is specific to LUSL. Keep the existing `out` and `inout` prefix
-conventions in C, C++ and hand-written Slang. A Slang module published from a
-LUSL owner takes the owner's names; Slang calls are positional, so its callers
-do not change. Declarations in `extern slang` keep their published labels, so
-`MultiplyWide(a = left, b = right, outLow => low, outHigh => high)` still names
-`outLow` while its LUSL implementation declares `low`.
+conventions in C, C++ and Slang. When a LUSL library is published as a Slang
+module, the generator restores the prefix, so Slang callers, SDK imports and the
+Editor's Shader API show the same names. Declarations in `extern slang` mirror
+the published interface, so `MultiplyWide(a = left, b = right, outLow => low,
+outHigh => high)` names `outLow` while its LUSL implementation declares `low`.
 
 Consider a sensor footprint calculation. With marked arguments the reader had to
 look up which pixel corner `extent` represents, and the failure path repeated
@@ -1521,10 +1521,8 @@ product responsible for defining the public LUSL API. Wave 5 retires the old
 [foundation_math.luslh imports](../../modules/foundation/math/shaders/foundation_math.luslh).
 [Import checks](../../tools/lusl-declarations/check_public_imports.py) still
 compare the selected signatures and layout values with compiler reflection.
-They accept a label that differs from the implementation only by its `out` or
-`inout` prefix. When an input already takes the unprefixed name, record the
-published label under `labels` in
-[public_imports.json](../../tools/lusl-declarations/public_imports.json).
+When an input already takes an output's unprefixed name, record the published
+name in the generator's `PUBLISHED_PARAMETERS`.
 The [SDK install rule](../../modules/foundation/math/CMakeLists.txt) must keep
 shipping `math.slang`. A Slang game can compile without the Ludus checkout
 and without running the library generator.

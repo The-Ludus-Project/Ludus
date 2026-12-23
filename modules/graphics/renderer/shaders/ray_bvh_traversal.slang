@@ -45,11 +45,11 @@ float ComputeBvhEdgeFunction(float2 first, float2 second)
     float value = (low.x * high.y) - (low.y * high.x);
     return (isSwapped == true) ? (-value) : value;
 }
-bool IntersectBvhTriangle(uint triangle, BvhRay ray, float limitWorld, out float distanceWorld, out float2 barycentric)
+bool IntersectBvhTriangle(uint triangle, BvhRay ray, float limitWorld, out float outDistanceWorld, out float2 outBarycentric)
 {
 #line 87 "ray_bvh_traversal.lusl"
-    distanceWorld = 0.0f;
-    barycentric = float2(0.0f);
+    outDistanceWorld = 0.0f;
+    outBarycentric = float2(0.0f);
     uint z = 0u;
     for (uint axis = 1u; axis < 3u; axis++)
     {
@@ -120,11 +120,11 @@ bool IntersectBvhTriangle(uint triangle, BvhRay ray, float limitWorld, out float
         return false;
     }
 #line 142 "ray_bvh_traversal.lusl"
-    distanceWorld = hitDistanceWorld;
+    outDistanceWorld = hitDistanceWorld;
 #line 147 "ray_bvh_traversal.lusl"
     float second = saturate(edge.y / determinant);
     float third = min(saturate(edge.z / determinant), 1.0f - second);
-    barycentric = float2(second, third);
+    outBarycentric = float2(second, third);
     return true;
 }
 #line 153 "ray_bvh_traversal.lusl"

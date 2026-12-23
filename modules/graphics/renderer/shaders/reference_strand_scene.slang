@@ -51,7 +51,7 @@ ReferenceStrandSpan LoadReferenceStrand(uint word)
     return span;
 }
 #line 90 "reference_strand_scene.lusl"
-bool IntersectReferenceStrandBounds(ReferenceStrandSpan span, BvhRay ray, float closest, out float entryDistanceWorld)
+bool IntersectReferenceStrandBounds(ReferenceStrandSpan span, BvhRay ray, float closest, out float outEntryDistanceWorld)
 {
 #line 95 "reference_strand_scene.lusl"
     float3 lowerWorld = span.ControlWorld[0u];
@@ -69,14 +69,14 @@ bool IntersectReferenceStrandBounds(ReferenceStrandSpan span, BvhRay ray, float 
         lowerWorld[axis] = ComputeStrandFloatDown(lowerWorld[axis]);
         upperWorld[axis] = -ComputeStrandFloatDown(-upperWorld[axis]);
     }
-    return TryIntersectBvhBox(ray, lowerWorld, upperWorld, closest, entryDistanceWorld);
+    return TryIntersectBvhBox(ray, lowerWorld, upperWorld, closest, outEntryDistanceWorld);
 }
 #line 113 "reference_strand_scene.lusl"
-ReferenceStrandIntersection TraceReferenceStrandScene(uint firstWord, ReferenceStrandRay ray, out ReferenceStrandHit hit, uint excludedPrimitive)
+ReferenceStrandIntersection TraceReferenceStrandScene(uint firstWord, ReferenceStrandRay ray, out ReferenceStrandHit outHit, uint excludedPrimitive)
 {
 #line 118 "reference_strand_scene.lusl"
     uint4 header = ReadReferenceStrandWord(firstWord);
-    hit = LudusReferenceStrandSceneZero0();
+    outHit = LudusReferenceStrandSceneZero0();
     if (header.y == 0u)
     {
 #line 121 "reference_strand_scene.lusl"
@@ -185,13 +185,13 @@ ReferenceStrandIntersection TraceReferenceStrandScene(uint firstWord, ReferenceS
         return ReferenceStrandIntersection::Miss;
     }
 #line 187 "reference_strand_scene.lusl"
-    hit = accepted;
+    outHit = accepted;
     return ReferenceStrandIntersection::Hit;
 }
 #line 191 "reference_strand_scene.lusl"
-ReferenceStrandIntersection TraceReferenceStrandScene(uint firstWord, ReferenceStrandRay ray, out ReferenceStrandHit hit)
+ReferenceStrandIntersection TraceReferenceStrandScene(uint firstWord, ReferenceStrandRay ray, out ReferenceStrandHit outHit)
 {
 #line 195 "reference_strand_scene.lusl"
-    return TraceReferenceStrandScene(firstWord, ray, hit, 4294967295u);
+    return TraceReferenceStrandScene(firstWord, ray, outHit, 4294967295u);
 }
 // clang-format on

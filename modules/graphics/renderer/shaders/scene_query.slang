@@ -330,7 +330,7 @@ SceneTriangleHit TraceSceneTriangles(Ray ray, bool isVisibility, uint2 excludedT
     return hit;
 }
 #line 358 "scene_query.lusl"
-bool IsSceneQueryViewServed(SceneContext scene, inout RayQueryContext queries)
+bool IsSceneQueryViewServed(SceneContext scene, inout RayQueryContext inoutQueries)
 {
 #if defined(LUDUS_SCENE_QUERY_BVH_PROVIDER)
 #line 361 "scene_query.lusl"
@@ -342,12 +342,12 @@ bool IsSceneQueryViewServed(SceneContext scene, inout RayQueryContext queries)
 #line 365 "scene_query.lusl"
     if ((scene.Version != SCENE_INTERFACE_VERSION) || (hasProvider == false))
     {
-        FailSceneQuery(queries, 2u);
+        FailSceneQuery(inoutQueries, 2u);
         return false;
     }
     if ((scene.Representations & (~SCENE_QUERY_KNOWN_REPRESENTATIONS)) != 0u)
     {
-        FailSceneQuery(queries, 9u);
+        FailSceneQuery(inoutQueries, 9u);
         return false;
     }
     return true;
@@ -358,10 +358,10 @@ bool IsSceneTrianglePrimitiveCurrent(SceneContext scene, ScenePrimitive primitiv
     return (((primitive.Kind == ScenePrimitiveKind::Triangle) && (all(primitive.Generation == scene.Generation) == true)) && (primitive.PrimitiveIndex < Counts.x)) && (asuint(SceneValue((primitive.PrimitiveIndex * 16u) + 3u).w) == primitive.InstanceIndex);
 }
 #line 387 "scene_query.lusl"
-bool TryResolveSceneExclusion(SceneContext scene, inout RayQueryContext queries, ScenePrimitive primitive, out uint triangle)
+bool TryResolveSceneExclusion(SceneContext scene, inout RayQueryContext inoutQueries, ScenePrimitive primitive, out uint outTriangle)
 {
 #line 392 "scene_query.lusl"
-    triangle = SCENE_INVALID_INDEX;
+    outTriangle = SCENE_INVALID_INDEX;
     if (primitive.Kind == ScenePrimitiveKind::None)
     {
 #line 394 "scene_query.lusl"
@@ -370,24 +370,24 @@ bool TryResolveSceneExclusion(SceneContext scene, inout RayQueryContext queries,
 #line 395 "scene_query.lusl"
     if (IsSceneTrianglePrimitiveCurrent(scene, primitive) == false)
     {
-        FailSceneQuery(queries, 31u);
+        FailSceneQuery(inoutQueries, 31u);
         return false;
     }
-    triangle = primitive.PrimitiveIndex;
+    outTriangle = primitive.PrimitiveIndex;
     return true;
 }
-bool TryResolveSceneExclusions(SceneContext scene, inout RayQueryContext queries, ScenePrimitiveExclusions exclusions, out uint2 triangles)
+bool TryResolveSceneExclusions(SceneContext scene, inout RayQueryContext inoutQueries, ScenePrimitiveExclusions exclusions, out uint2 outTriangles)
 {
 #line 408 "scene_query.lusl"
-    triangles = uint2(SCENE_INVALID_INDEX);
+    outTriangles = uint2(SCENE_INVALID_INDEX);
     uint first;
     uint second;
-    if ((TryResolveSceneExclusion(scene, queries, exclusions.First, first) == false) || (TryResolveSceneExclusion(scene, queries, exclusions.Second, second) == false))
+    if ((TryResolveSceneExclusion(scene, inoutQueries, exclusions.First, first) == false) || (TryResolveSceneExclusion(scene, inoutQueries, exclusions.Second, second) == false))
     {
         return false;
     }
 #line 414 "scene_query.lusl"
-    triangles = uint2(first, second);
+    outTriangles = uint2(first, second);
     return true;
 }
 #line 418 "scene_query.lusl"
@@ -438,27 +438,27 @@ bool IsSceneTriangleHitValid(SceneContext scene, ScenePrimitive primitive, float
     return (((((((scene.Representations == SCENE_REPRESENTATION_TRIANGLES) && (IsFiniteBits(distanceWorld) == true)) && (distanceWorld >= 0.0f)) && (all(payload.zw == uint2(0u)) == true)) && (IsFiniteBits(barycentric) == true)) && (all(barycentric >= float2(0.0f)) == true)) && ((barycentric.x + barycentric.y) <= 1.0f)) && (IsSceneTrianglePrimitiveCurrent(scene, primitive) == true);
 }
 #line 464 "scene_query.lusl"
-bool IsSceneTriangleInteractionCurrent(SceneContext scene, SceneInteraction interaction, out uint triangle, out float2 barycentric)
+bool IsSceneTriangleInteractionCurrent(SceneContext scene, SceneInteraction interaction, out uint outTriangle, out float2 outBarycentric)
 {
 #line 469 "scene_query.lusl"
-    triangle = SCENE_INVALID_INDEX;
-    barycentric = float2(0.0f);
+    outTriangle = SCENE_INVALID_INDEX;
+    outBarycentric = float2(0.0f);
     if (((interaction.IsValid == false) || (interaction.Codec != SceneHitCodec::Triangle)) || (IsSceneTriangleHitValid(scene, interaction.Primitive, interaction.DistanceWorld, interaction.Payload) == false))
     {
         return false;
     }
 #line 474 "scene_query.lusl"
-    triangle = interaction.Primitive.PrimitiveIndex;
-    barycentric = asfloat(interaction.Payload.xy);
+    outTriangle = interaction.Primitive.PrimitiveIndex;
+    outBarycentric = asfloat(interaction.Payload.xy);
     return true;
 }
 #line 480 "scene_query.lusl"
-bool TryResolveSceneTriangleInteraction(SceneContext scene, inout RayQueryContext queries, SceneInteraction interaction, out uint triangle, out float2 barycentric)
+bool TryResolveSceneTriangleInteraction(SceneContext scene, inout RayQueryContext inoutQueries, SceneInteraction interaction, out uint outTriangle, out float2 outBarycentric)
 {
 #line 486 "scene_query.lusl"
-    triangle = SCENE_INVALID_INDEX;
-    barycentric = float2(0.0f);
-    if ((queries.HasFailed == true) || (IsSceneQueryViewServed(scene, queries) == false))
+    outTriangle = SCENE_INVALID_INDEX;
+    outBarycentric = float2(0.0f);
+    if ((inoutQueries.HasFailed == true) || (IsSceneQueryViewServed(scene, inoutQueries) == false))
     {
 #line 489 "scene_query.lusl"
         return false;
@@ -466,49 +466,49 @@ bool TryResolveSceneTriangleInteraction(SceneContext scene, inout RayQueryContex
 #line 490 "scene_query.lusl"
     if ((interaction.IsValid == false) || (interaction.Primitive.Kind == ScenePrimitiveKind::None))
     {
-        FailSceneQuery(queries, 9u);
+        FailSceneQuery(inoutQueries, 9u);
         return false;
     }
-    if (IsSceneTriangleInteractionCurrent(scene, interaction, triangle, barycentric) == false)
+    if (IsSceneTriangleInteractionCurrent(scene, interaction, outTriangle, outBarycentric) == false)
     {
-        FailSceneQuery(queries, 31u);
+        FailSceneQuery(inoutQueries, 31u);
         return false;
     }
     return true;
 }
 #line 509 "scene_query.lusl"
-SceneQuery TraceClosestInteraction(SceneContext scene, inout RayQueryContext queries, Ray ray, ScenePrimitiveExclusions exclusions, out SceneInteraction interaction)
+SceneQuery TraceClosestInteraction(SceneContext scene, inout RayQueryContext inoutQueries, Ray ray, ScenePrimitiveExclusions exclusions, out SceneInteraction outInteraction)
 {
 #line 515 "scene_query.lusl"
 #if defined(LUDUS_SCENE_QUERY_BVH_PROVIDER)
-    interaction = LudusSceneQueryZero2();
+    outInteraction = LudusSceneQueryZero2();
 #else
-    interaction = LudusSceneQueryZero3();
+    outInteraction = LudusSceneQueryZero3();
 #endif
-    if ((queries.HasFailed == true) || (IsSceneQueryViewServed(scene, queries) == false))
+    if ((inoutQueries.HasFailed == true) || (IsSceneQueryViewServed(scene, inoutQueries) == false))
     {
 #line 517 "scene_query.lusl"
         return SceneQuery::Failure;
     }
 #line 518 "scene_query.lusl"
-    if (queries.SurfaceQueries >= queries.MaximumSurfaceQueries)
+    if (inoutQueries.SurfaceQueries >= inoutQueries.MaximumSurfaceQueries)
     {
-        FailSceneQuery(queries, 3u);
+        FailSceneQuery(inoutQueries, 3u);
         return SceneQuery::Failure;
     }
     if (IsSceneRayValid(ray) == false)
     {
-        FailSceneQuery(queries, 6u);
+        FailSceneQuery(inoutQueries, 6u);
         return SceneQuery::Failure;
     }
     uint2 excludedTriangles;
-    if (TryResolveSceneExclusions(scene, queries, exclusions, excludedTriangles) == false)
+    if (TryResolveSceneExclusions(scene, inoutQueries, exclusions, excludedTriangles) == false)
     {
 #line 530 "scene_query.lusl"
         return SceneQuery::Failure;
     }
 #line 531 "scene_query.lusl"
-    queries.SurfaceQueries += 1u;
+    inoutQueries.SurfaceQueries += 1u;
     if ((scene.Representations & SCENE_REPRESENTATION_TRIANGLES) == 0u)
     {
 #line 533 "scene_query.lusl"
@@ -518,7 +518,7 @@ SceneQuery TraceClosestInteraction(SceneContext scene, inout RayQueryContext que
     SceneTriangleHit hit = TraceSceneTriangles(ray, false, excludedTriangles);
     if (hit.HasExceededStack == true)
     {
-        FailSceneQuery(queries, 7u);
+        FailSceneQuery(inoutQueries, 7u);
         return SceneQuery::Failure;
     }
     if (hit.Triangle == SCENE_INVALID_INDEX)
@@ -527,49 +527,49 @@ SceneQuery TraceClosestInteraction(SceneContext scene, inout RayQueryContext que
         return SceneQuery::Miss;
     }
 #line 542 "scene_query.lusl"
-    interaction = MakeSceneTriangleInteraction(scene, hit.Triangle, hit.Barycentric, ray, hit.DistanceWorld, false);
-    if (interaction.IsValid == false)
+    outInteraction = MakeSceneTriangleInteraction(scene, hit.Triangle, hit.Barycentric, ray, hit.DistanceWorld, false);
+    if (outInteraction.IsValid == false)
     {
-        FailSceneQuery(queries, 13u);
+        FailSceneQuery(inoutQueries, 13u);
         return SceneQuery::Failure;
     }
-    interaction.IsFrontFace = dot(interaction.GeometricNormalWorld, -ray.DirectionWorld) > 0.0f;
+    outInteraction.IsFrontFace = dot(outInteraction.GeometricNormalWorld, -ray.DirectionWorld) > 0.0f;
     return SceneQuery::Surface;
 }
 #line 552 "scene_query.lusl"
-SceneQuery TraceClosestInteraction(SceneContext scene, inout RayQueryContext queries, Ray ray, out SceneInteraction interaction)
+SceneQuery TraceClosestInteraction(SceneContext scene, inout RayQueryContext inoutQueries, Ray ray, out SceneInteraction outInteraction)
 {
 #line 555 "scene_query.lusl"
-    return TraceClosestInteraction(scene, queries, ray, MakeScenePrimitiveExclusions(), interaction);
+    return TraceClosestInteraction(scene, inoutQueries, ray, MakeScenePrimitiveExclusions(), outInteraction);
 }
 #line 560 "scene_query.lusl"
-SceneQuery TestRayVisibility(SceneContext scene, inout RayQueryContext queries, Ray segment, ScenePrimitiveExclusions exclusions)
+SceneQuery TestRayVisibility(SceneContext scene, inout RayQueryContext inoutQueries, Ray segment, ScenePrimitiveExclusions exclusions)
 {
 #line 563 "scene_query.lusl"
-    if ((queries.HasFailed == true) || (IsSceneQueryViewServed(scene, queries) == false))
+    if ((inoutQueries.HasFailed == true) || (IsSceneQueryViewServed(scene, inoutQueries) == false))
     {
 #line 564 "scene_query.lusl"
         return SceneQuery::Failure;
     }
 #line 565 "scene_query.lusl"
-    if (queries.VisibilityQueries >= queries.MaximumVisibilityQueries)
+    if (inoutQueries.VisibilityQueries >= inoutQueries.MaximumVisibilityQueries)
     {
-        FailSceneQuery(queries, 4u);
+        FailSceneQuery(inoutQueries, 4u);
         return SceneQuery::Failure;
     }
     if (IsSceneRayValid(segment) == false)
     {
-        FailSceneQuery(queries, 6u);
+        FailSceneQuery(inoutQueries, 6u);
         return SceneQuery::Failure;
     }
     uint2 excludedTriangles;
-    if (TryResolveSceneExclusions(scene, queries, exclusions, excludedTriangles) == false)
+    if (TryResolveSceneExclusions(scene, inoutQueries, exclusions, excludedTriangles) == false)
     {
 #line 577 "scene_query.lusl"
         return SceneQuery::Failure;
     }
 #line 578 "scene_query.lusl"
-    queries.VisibilityQueries += 1u;
+    inoutQueries.VisibilityQueries += 1u;
     if ((scene.Representations & SCENE_REPRESENTATION_TRIANGLES) == 0u)
     {
 #line 580 "scene_query.lusl"
@@ -579,13 +579,13 @@ SceneQuery TestRayVisibility(SceneContext scene, inout RayQueryContext queries, 
     SceneTriangleHit hit = TraceSceneTriangles(segment, true, excludedTriangles);
     if (hit.HasExceededStack == true)
     {
-        FailSceneQuery(queries, 7u);
+        FailSceneQuery(inoutQueries, 7u);
         return SceneQuery::Failure;
     }
     return (hit.Triangle == SCENE_INVALID_INDEX) ? SceneQuery::Miss : SceneQuery::Surface;
 }
 #line 592 "scene_query.lusl"
-Ray SpawnInteractionRay(SceneContext scene, inout RayQueryContext queries, SceneInteraction interaction, float3 directionWorld, float maximumDistanceWorld)
+Ray SpawnInteractionRay(SceneContext scene, inout RayQueryContext inoutQueries, SceneInteraction interaction, float3 directionWorld, float maximumDistanceWorld)
 {
 #line 598 "scene_query.lusl"
 #if defined(LUDUS_SCENE_QUERY_BVH_PROVIDER)
@@ -595,7 +595,7 @@ Ray SpawnInteractionRay(SceneContext scene, inout RayQueryContext queries, Scene
 #endif
     uint triangleIndex;
     float2 barycentric;
-    if (TryResolveSceneTriangleInteraction(scene, queries, interaction, triangleIndex, barycentric) == false)
+    if (TryResolveSceneTriangleInteraction(scene, inoutQueries, interaction, triangleIndex, barycentric) == false)
     {
 #line 602 "scene_query.lusl"
         return ray;
@@ -607,11 +607,11 @@ Ray SpawnInteractionRay(SceneContext scene, inout RayQueryContext queries, Scene
     return ray;
 }
 #line 611 "scene_query.lusl"
-SceneQuery TestInteractionVisibility(SceneContext scene, inout RayQueryContext queries, SceneInteraction receiver, IncidentLightSample light, ScenePrimitiveExclusions exclusions)
+SceneQuery TestInteractionVisibility(SceneContext scene, inout RayQueryContext inoutQueries, SceneInteraction receiver, IncidentLightSample light, ScenePrimitiveExclusions exclusions)
 {
 #line 617 "scene_query.lusl"
-    Ray leaving = SpawnInteractionRay(scene, queries, receiver, light.DirectionWorld, 0.0f);
-    if (queries.HasFailed == true)
+    Ray leaving = SpawnInteractionRay(scene, inoutQueries, receiver, light.DirectionWorld, 0.0f);
+    if (inoutQueries.HasFailed == true)
     {
 #line 619 "scene_query.lusl"
         return SceneQuery::Failure;
@@ -619,27 +619,27 @@ SceneQuery TestInteractionVisibility(SceneContext scene, inout RayQueryContext q
 #line 620 "scene_query.lusl"
     if (light.HasSample == false)
     {
-        FailSceneQuery(queries, 10u);
+        FailSceneQuery(inoutQueries, 10u);
         return SceneQuery::Failure;
     }
-    return TestRayVisibility(scene, queries, MakeSceneShadowRay(leaving.OriginWorld, light), exclusions);
+    return TestRayVisibility(scene, inoutQueries, MakeSceneShadowRay(leaving.OriginWorld, light), exclusions);
 }
 #line 629 "scene_query.lusl"
-bool TryGetInteractionTriangle(SceneContext scene, SceneInteraction interaction, out uint triangleIndex, out float2 barycentric)
+bool TryGetInteractionTriangle(SceneContext scene, SceneInteraction interaction, out uint outTriangleIndex, out float2 outBarycentric)
 {
 #line 634 "scene_query.lusl"
-    return IsSceneTriangleInteractionCurrent(scene, interaction, triangleIndex, barycentric);
+    return IsSceneTriangleInteractionCurrent(scene, interaction, outTriangleIndex, outBarycentric);
 }
 #line 639 "scene_query.lusl"
-bool TryGetSurfaceHit(SceneContext scene, inout RayQueryContext queries, SceneInteraction interaction, out SurfaceHit hit)
+bool TryGetSurfaceHit(SceneContext scene, inout RayQueryContext inoutQueries, SceneInteraction interaction, out SurfaceHit outHit)
 {
 #line 644 "scene_query.lusl"
 #if defined(LUDUS_SCENE_QUERY_BVH_PROVIDER)
-    hit = LudusSceneQueryZero3();
+    outHit = LudusSceneQueryZero3();
 #else
-    hit = LudusSceneQueryZero4();
+    outHit = LudusSceneQueryZero4();
 #endif
-    if (queries.HasFailed == true)
+    if (inoutQueries.HasFailed == true)
     {
 #line 646 "scene_query.lusl"
         return false;
@@ -648,29 +648,29 @@ bool TryGetSurfaceHit(SceneContext scene, inout RayQueryContext queries, SceneIn
     if (((interaction.IsValid == true) && (interaction.Primitive.Kind != ScenePrimitiveKind::None)) && (interaction.Primitive.Kind != ScenePrimitiveKind::Triangle))
     {
 #line 650 "scene_query.lusl"
-        FailSceneQuery(queries, 2u);
+        FailSceneQuery(inoutQueries, 2u);
         return false;
     }
     uint triangleIndex;
     float2 barycentric;
-    if (TryResolveSceneTriangleInteraction(scene, queries, interaction, triangleIndex, barycentric) == false)
+    if (TryResolveSceneTriangleInteraction(scene, inoutQueries, interaction, triangleIndex, barycentric) == false)
     {
 #line 656 "scene_query.lusl"
         return false;
     }
 #line 657 "scene_query.lusl"
-    hit = GetSurfaceHit(scene, triangleIndex, barycentric);
-    hit.IncomingRay = interaction.IncomingRay;
-    hit.DistanceWorld = interaction.DistanceWorld;
-    hit.IsFrontFace = interaction.IsFrontFace;
-    return hit.IsValid;
+    outHit = GetSurfaceHit(scene, triangleIndex, barycentric);
+    outHit.IncomingRay = interaction.IncomingRay;
+    outHit.DistanceWorld = interaction.DistanceWorld;
+    outHit.IsFrontFace = interaction.IsFrontFace;
+    return outHit.IsValid;
 }
 #line 665 "scene_query.lusl"
-MaterialSample EvaluateInteractionMaterial(SceneContext scene, inout RayQueryContext queries, SceneInteraction interaction)
+MaterialSample EvaluateInteractionMaterial(SceneContext scene, inout RayQueryContext inoutQueries, SceneInteraction interaction)
 {
 #line 668 "scene_query.lusl"
     SurfaceHit hit;
-    if (TryGetSurfaceHit(scene, queries, interaction, hit) == false)
+    if (TryGetSurfaceHit(scene, inoutQueries, interaction, hit) == false)
     {
 #if defined(LUDUS_SCENE_QUERY_BVH_PROVIDER)
         MaterialSample empty = LudusSceneQueryZero4();
@@ -682,11 +682,11 @@ MaterialSample EvaluateInteractionMaterial(SceneContext scene, inout RayQueryCon
     return EvaluateMaterial(scene, hit);
 }
 #line 678 "scene_query.lusl"
-float3 EvaluateInteractionEmission(SceneContext scene, inout RayQueryContext queries, SceneInteraction interaction, float3 directionAwayWorld)
+float3 EvaluateInteractionEmission(SceneContext scene, inout RayQueryContext inoutQueries, SceneInteraction interaction, float3 directionAwayWorld)
 {
 #line 683 "scene_query.lusl"
     SurfaceHit hit;
-    if (TryGetSurfaceHit(scene, queries, interaction, hit) == false)
+    if (TryGetSurfaceHit(scene, inoutQueries, interaction, hit) == false)
     {
 #line 685 "scene_query.lusl"
         return float3(0.0f);
@@ -738,15 +738,15 @@ SceneHitRecord EncodeSceneHitRecord(SceneContext scene, uint sampleIndex, uint s
     return record;
 }
 #line 744 "scene_query.lusl"
-SceneQuery DecodeSceneHitRecord(SceneContext scene, inout RayQueryContext queries, SceneHitRecord record, uint sampleIndex, uint slot, Ray incomingRay, out SceneInteraction interaction)
+SceneQuery DecodeSceneHitRecord(SceneContext scene, inout RayQueryContext inoutQueries, SceneHitRecord record, uint sampleIndex, uint slot, Ray incomingRay, out SceneInteraction outInteraction)
 {
 #line 752 "scene_query.lusl"
 #if defined(LUDUS_SCENE_QUERY_BVH_PROVIDER)
-    interaction = LudusSceneQueryZero2();
+    outInteraction = LudusSceneQueryZero2();
 #else
-    interaction = LudusSceneQueryZero3();
+    outInteraction = LudusSceneQueryZero3();
 #endif
-    if ((queries.HasFailed == true) || (IsSceneQueryViewServed(scene, queries) == false))
+    if ((inoutQueries.HasFailed == true) || (IsSceneQueryViewServed(scene, inoutQueries) == false))
     {
 #line 754 "scene_query.lusl"
         return SceneQuery::Failure;
@@ -756,14 +756,14 @@ SceneQuery DecodeSceneHitRecord(SceneContext scene, inout RayQueryContext querie
     uint revision = header & 255u;
     if (((revision == 0u) || (record.Header.w != sampleIndex)) || (record.Identity.x != slot))
     {
-        FailSceneQuery(queries, 12u);
+        FailSceneQuery(inoutQueries, 12u);
         return SceneQuery::Failure;
     }
     uint view = (header >> 28u) & 15u;
     if ((((revision != SCENE_HIT_RECORD_REVISION) || ((header & 64512u) != 0u)) || (any(record.Header.yz != scene.Generation) == true)) || (view != (scene.Representations & 15u)))
     {
 #line 767 "scene_query.lusl"
-        FailSceneQuery(queries, 31u);
+        FailSceneQuery(inoutQueries, 31u);
         return SceneQuery::Failure;
     }
     uint result = (header >> 8u) & 3u;
@@ -772,7 +772,7 @@ SceneQuery DecodeSceneHitRecord(SceneContext scene, inout RayQueryContext querie
     bool isFrontFace = (header & 134217728u) != 0u;
     if (result == 2u)
     {
-        FailSceneQuery(queries, 12u);
+        FailSceneQuery(inoutQueries, 12u);
         return SceneQuery::Failure;
     }
     if (result == 0u)
@@ -780,7 +780,7 @@ SceneQuery DecodeSceneHitRecord(SceneContext scene, inout RayQueryContext querie
         if (((((codec != 0u) || (payloadWords != 0u)) || (isFrontFace == true)) || (any(record.Identity.yzw != uint3(SCENE_INVALID_INDEX, SCENE_INVALID_INDEX, 0u)) == true)) || (any(record.Payload != uint4(0u)) == true))
         {
 #line 785 "scene_query.lusl"
-            FailSceneQuery(queries, 31u);
+            FailSceneQuery(inoutQueries, 31u);
             return SceneQuery::Failure;
         }
         return SceneQuery::Miss;
@@ -795,14 +795,14 @@ SceneQuery DecodeSceneHitRecord(SceneContext scene, inout RayQueryContext querie
     if ((((result != 1u) || (codec != 1u)) || (payloadWords != 2u)) || (IsSceneTriangleHitValid(scene, primitive, distanceWorld, record.Payload) == false))
     {
 #line 801 "scene_query.lusl"
-        FailSceneQuery(queries, 31u);
+        FailSceneQuery(inoutQueries, 31u);
         return SceneQuery::Failure;
     }
-    interaction = MakeSceneTriangleInteraction(scene, primitive.PrimitiveIndex, barycentric, incomingRay, distanceWorld, isFrontFace);
+    outInteraction = MakeSceneTriangleInteraction(scene, primitive.PrimitiveIndex, barycentric, incomingRay, distanceWorld, isFrontFace);
 #line 810 "scene_query.lusl"
-    if (interaction.IsValid == false)
+    if (outInteraction.IsValid == false)
     {
-        FailSceneQuery(queries, 31u);
+        FailSceneQuery(inoutQueries, 31u);
         return SceneQuery::Failure;
     }
     return SceneQuery::Surface;

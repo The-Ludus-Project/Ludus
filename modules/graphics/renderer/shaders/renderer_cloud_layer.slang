@@ -471,31 +471,31 @@ float3 ToCloudLayerLocal(CloudLayerParameters cloud, float3 directionWorld)
     return float3(dot(directionWorld, cloud.AxisXWorld.xyz), dot(directionWorld, cloud.UpWorld.xyz), dot(directionWorld, cloud.AxisZWorld.xyz));
 }
 #line 374 "renderer_cloud_layer.lusl"
-void ClipCloudLayerAxis(float origin, float direction, float minimum, float maximum, inout float near, inout float far)
+void ClipCloudLayerAxis(float origin, float direction, float minimum, float maximum, inout float inoutNear, inout float inoutFar)
 {
 #line 381 "renderer_cloud_layer.lusl"
     if (abs(direction) < CLOUD_LAYER_PARALLEL_EPSILON)
     {
         if ((origin < minimum) || (origin > maximum))
         {
-            near = 1.0f;
-            far = 0.0f;
+            inoutNear = 1.0f;
+            inoutFar = 0.0f;
         }
         return;
     }
     float first = (minimum - origin) / direction;
     float second = (maximum - origin) / direction;
-    near = max(near, min(first, second));
-    far = min(far, max(first, second));
+    inoutNear = max(inoutNear, min(first, second));
+    inoutFar = min(inoutFar, max(first, second));
 }
 #line 399 "renderer_cloud_layer.lusl"
-bool SolveCloudLayerBelow(float a, float b, float c, out float first, out float second)
+bool SolveCloudLayerBelow(float a, float b, float c, out float outFirst, out float outSecond)
 {
     float UNBOUNDED = CLOUD_LAYER_MAXIMUM_PATH_METRES;
 #line 403 "renderer_cloud_layer.lusl"
     float NEGLIGIBLE_QUADRATIC = 1e-15f;
-    first = -UNBOUNDED;
-    second = UNBOUNDED;
+    outFirst = -UNBOUNDED;
+    outSecond = UNBOUNDED;
     if (a < NEGLIGIBLE_QUADRATIC)
     {
         if (abs(b) < CLOUD_LAYER_PARALLEL_EPSILON)
@@ -503,8 +503,8 @@ bool SolveCloudLayerBelow(float a, float b, float c, out float first, out float 
             return c <= 0.0f;
         }
         float root = (-c) / b;
-        first = (b > 0.0f) ? (-UNBOUNDED) : root;
-        second = (b > 0.0f) ? root : UNBOUNDED;
+        outFirst = (b > 0.0f) ? (-UNBOUNDED) : root;
+        outSecond = (b > 0.0f) ? root : UNBOUNDED;
         return true;
     }
     float discriminant = (b * b) - ((4.0f * a) * c);
@@ -516,8 +516,8 @@ bool SolveCloudLayerBelow(float a, float b, float c, out float first, out float 
     float q = (-HALF) * (b + (((b < 0.0f) ? (-1.0f) : 1.0f) * sqrt(discriminant)));
     float firstRoot = q / a;
     float secondRoot = (q != 0.0f) ? (c / q) : firstRoot;
-    first = min(firstRoot, secondRoot);
-    second = max(firstRoot, secondRoot);
+    outFirst = min(firstRoot, secondRoot);
+    outSecond = max(firstRoot, secondRoot);
     return true;
 }
 #line 435 "renderer_cloud_layer.lusl"
@@ -529,7 +529,7 @@ enum class CloudLayerPiece : uint
 #line 442 "renderer_cloud_layer.lusl"
 static const uint CLOUD_LAYER_PIECES = 2u;
 #line 448 "renderer_cloud_layer.lusl"
-void ClipCloudLayerCurvedAltitude(CloudLayerParameters cloud, float3 originLocal, float3 directionLocal, CloudLayerPiece piece, inout float near, inout float far)
+void ClipCloudLayerCurvedAltitude(CloudLayerParameters cloud, float3 originLocal, float3 directionLocal, CloudLayerPiece piece, inout float inoutNear, inout float inoutFar)
 {
 #line 455 "renderer_cloud_layer.lusl"
     float TWICE = 2.0f;
@@ -541,42 +541,42 @@ void ClipCloudLayerCurvedAltitude(CloudLayerParameters cloud, float3 originLocal
     float second;
     if (SolveCloudLayerBelow(a, b, c - cloud.AxisZWorld.w, first, second) == false)
     {
-        near = 1.0f;
-        far = 0.0f;
+        inoutNear = 1.0f;
+        inoutFar = 0.0f;
         return;
     }
-    near = max(near, first);
-    far = min(far, second);
+    inoutNear = max(inoutNear, first);
+    inoutFar = min(inoutFar, second);
     bool isBelowBase = SolveCloudLayerBelow(a, b, c - cloud.UpWorld.w, first, second);
-    bool hasDip = (isBelowBase == true) && (near < first);
+    bool hasDip = (isBelowBase == true) && (inoutNear < first);
     if (piece == CloudLayerPiece::Far)
     {
         if (hasDip == true)
         {
-            near = max(near, second);
+            inoutNear = max(inoutNear, second);
         }
         else
         {
-            near = 1.0f;
-            far = 0.0f;
+            inoutNear = 1.0f;
+            inoutFar = 0.0f;
         }
         return;
     }
     if (hasDip == true)
     {
-        far = min(far, first);
+        inoutFar = min(inoutFar, first);
     }
     else
     {
 #line 489 "renderer_cloud_layer.lusl"
         if (isBelowBase == true)
         {
-            near = max(near, second);
+            inoutNear = max(inoutNear, second);
         }
     }
 }
 #line 497 "renderer_cloud_layer.lusl"
-bool IntersectCloudLayerPiece(CloudLayerParameters cloud, float3 originLocal, float3 directionLocal, float maximumMetres, CloudLayerPiece piece, out float near, out float far)
+bool IntersectCloudLayerPiece(CloudLayerParameters cloud, float3 originLocal, float3 directionLocal, float maximumMetres, CloudLayerPiece piece, out float outNear, out float outFar)
 {
 #line 505 "renderer_cloud_layer.lusl"
     float clippedNear = 0.0f;
@@ -601,15 +601,15 @@ bool IntersectCloudLayerPiece(CloudLayerParameters cloud, float3 originLocal, fl
     }
 #line 521 "renderer_cloud_layer.lusl"
     ClipCloudLayerAxis(originLocal.z, directionLocal.z, -cloud.Medium.y, cloud.Medium.y, clippedNear, clippedFar);
-    near = clippedNear;
-    far = clippedFar;
+    outNear = clippedNear;
+    outFar = clippedFar;
     return clippedNear < clippedFar;
 }
 #line 529 "renderer_cloud_layer.lusl"
-bool IntersectCloudLayer(CloudLayerParameters cloud, float3 originLocal, float3 directionLocal, float maximumMetres, out float near, out float far)
+bool IntersectCloudLayer(CloudLayerParameters cloud, float3 originLocal, float3 directionLocal, float maximumMetres, out float outNear, out float outFar)
 {
 #line 536 "renderer_cloud_layer.lusl"
-    return IntersectCloudLayerPiece(cloud, originLocal, directionLocal, maximumMetres, CloudLayerPiece::Near, near, far);
+    return IntersectCloudLayerPiece(cloud, originLocal, directionLocal, maximumMetres, CloudLayerPiece::Near, outNear, outFar);
 }
 #line 546 "renderer_cloud_layer.lusl"
 float ComputeCloudLayerFade(CloudLayerParameters cloud, float3 positionLocal)
@@ -654,7 +654,7 @@ float IntegrateCloudDensityPath(CloudLayerParameters cloud, float3 positionLocal
     return (sum * lengthMetres) / float(stepCount);
 }
 #line 599 "renderer_cloud_layer.lusl"
-void GetCloudDensityStepRange(CloudLayerParameters cloud, float3 directionLocal, float entryMetres, float exitMetres, float stepLength, uint stepCount, out uint begin, out uint end)
+void GetCloudDensityStepRange(CloudLayerParameters cloud, float3 directionLocal, float entryMetres, float exitMetres, float stepLength, uint stepCount, out uint outBegin, out uint outEnd)
 {
 #line 608 "renderer_cloud_layer.lusl"
     float near = 0.0f;
@@ -672,15 +672,15 @@ void GetCloudDensityStepRange(CloudLayerParameters cloud, float3 directionLocal,
     ClipCloudLayerAxis(atEntryLocal.z, directionLocal.z, -halfExtentLocal.z, halfExtentLocal.z, near, far);
     if (far < near)
     {
-        begin = 0u;
-        end = 0u;
+        outBegin = 0u;
+        outEnd = 0u;
         return;
     }
-    begin = uint(max(floor(near / stepLength) - 1.0f, 0.0f));
-    end = uint(min(ceil(far / stepLength) + 1.0f, float(stepCount)));
+    outBegin = uint(max(floor(near / stepLength) - 1.0f, 0.0f));
+    outEnd = uint(min(ceil(far / stepLength) + 1.0f, float(stepCount)));
 }
 #line 633 "renderer_cloud_layer.lusl"
-void GetCloudRegionStepRange(CloudLayerParameters cloud, float3 directionLocal, float entryMetres, float exitMetres, float splitMetres, float stepLength, uint stepCount, inout uint begin, inout uint end)
+void GetCloudRegionStepRange(CloudLayerParameters cloud, float3 directionLocal, float entryMetres, float exitMetres, float splitMetres, float stepLength, uint stepCount, inout uint inoutBegin, inout uint inoutEnd)
 {
 #line 643 "renderer_cloud_layer.lusl"
     if ((splitMetres <= entryMetres) || (splitMetres >= exitMetres))
@@ -706,11 +706,11 @@ void GetCloudRegionStepRange(CloudLayerParameters cloud, float3 directionLocal, 
     float splitStep = (splitMetres - entryMetres) / stepLength;
     if (firstExtinction == 0.0f)
     {
-        begin = uint(max(floor(splitStep) - marginSteps, 0.0f));
+        inoutBegin = uint(max(floor(splitStep) - marginSteps, 0.0f));
     }
     if (lastExtinction == 0.0f)
     {
-        end = uint(min(ceil(splitStep) + marginSteps, float(stepCount)));
+        inoutEnd = uint(min(ceil(splitStep) + marginSteps, float(stepCount)));
     }
 }
 #line 676 "renderer_cloud_layer.lusl"
@@ -846,13 +846,13 @@ CloudLayerEnvironment PrepareCloudLayerEnvironment(CloudLayerParameters cloud, f
     return environment;
 }
 #line 853 "renderer_cloud_layer.lusl"
-float EvaluateCloudLayerEnvironment(CloudLayerEnvironment environment, float upCosine, out float radiance)
+float EvaluateCloudLayerEnvironment(CloudLayerEnvironment environment, float upCosine, out float outRadiance)
 {
     float SMALLEST_COSINE = 0.0001f;
     float span = (upCosine >= 0.0f) ? environment.SpanAbove : environment.SpanBelow;
     float crossed = span / max(abs(upCosine), SMALLEST_COSINE);
     float opacity = (span > 0.0f) ? (environment.Cover * (1.0f - exp((-environment.Extinction) * crossed))) : 0.0f;
-    radiance = opacity * ((upCosine >= 0.0f) ? environment.BaseRadiance : environment.TopRadiance);
+    outRadiance = opacity * ((upCosine >= 0.0f) ? environment.BaseRadiance : environment.TopRadiance);
     return 1.0f - opacity;
 }
 #line 868 "renderer_cloud_layer.lusl"
@@ -970,7 +970,7 @@ float4 EvaluateCloudLayerLight(Texture2D<float4> transmittanceTable, CloudLayerP
     return float4(air, (phase * lightTransmittance) + diffuse);
 }
 #line 1029 "renderer_cloud_layer.lusl"
-void AccumulateCloudLayerPart(Texture2D<float4> transmittanceTable, CloudLayerParameters cloud, CloudLayerRay ray, float startMetres, float endMetres, inout CloudLayerSegment segment)
+void AccumulateCloudLayerPart(Texture2D<float4> transmittanceTable, CloudLayerParameters cloud, CloudLayerRay ray, float startMetres, float endMetres, inout CloudLayerSegment inoutSegment)
 {
 #line 1036 "renderer_cloud_layer.lusl"
     float partLength = endMetres - startMetres;
@@ -995,8 +995,8 @@ void AccumulateCloudLayerPart(Texture2D<float4> transmittanceTable, CloudLayerPa
     float partTransmittance = exp(-opticalDepth);
     float integrated = (opticalDepth < OPTICAL_DEPTH_LINEAR_THRESHOLD) ? (1.0f - (opticalDepth * 0.5f)) : ((1.0f - partTransmittance) / opticalDepth);
 #line 1059 "renderer_cloud_layer.lusl"
-    float viewWeight = (segment.Transmittance * integrated) * partLength;
-    segment.Radiance += (((segment.Transmittance * integrated) * opticalDepth) * medium.Source) + ((viewWeight * scattering) * ray.IncidentSkyRadiance);
+    float viewWeight = (inoutSegment.Transmittance * integrated) * partLength;
+    inoutSegment.Radiance += (((inoutSegment.Transmittance * integrated) * opticalDepth) * medium.Source) + ((viewWeight * scattering) * ray.IncidentSkyRadiance);
 #line 1062 "renderer_cloud_layer.lusl"
     float distance = distanceMetres / CLOUD_LAYER_METRES_PER_KILOMETRE;
     float altitude = ComputeAltitude(ray.Height, ray.ZenithCosine, distance);
@@ -1004,15 +1004,15 @@ void AccumulateCloudLayerPart(Texture2D<float4> transmittanceTable, CloudLayerPa
     {
         float4 sun = EvaluateCloudLayerLight(transmittanceTable, cloud, ray, positionLocal, extinction, fade, altitude, distance, ray.SunLocal, ray.SolarIlluminance, ray.Phase, ray.ScatteringCosine, ray.SolarZenithCosine);
 #line 1079 "renderer_cloud_layer.lusl"
-        segment.Radiance += ((viewWeight * scattering) * sun.w) * sun.xyz;
+        inoutSegment.Radiance += ((viewWeight * scattering) * sun.w) * sun.xyz;
         if (HasCloudLayerMoon(cloud) == true)
         {
             float4 moon = EvaluateCloudLayerLight(transmittanceTable, cloud, ray, positionLocal, extinction, fade, altitude, distance, ray.MoonLocal, ray.LunarIlluminance, ray.LunarPhase, ray.LunarScatteringCosine, ray.LunarZenithCosine);
 #line 1095 "renderer_cloud_layer.lusl"
-            segment.Radiance += ((viewWeight * scattering) * moon.w) * moon.xyz;
+            inoutSegment.Radiance += ((viewWeight * scattering) * moon.w) * moon.xyz;
         }
     }
-    segment.Transmittance *= partTransmittance;
+    inoutSegment.Transmittance *= partTransmittance;
 }
 #line 1105 "renderer_cloud_layer.lusl"
 uint GetCloudLayerViewStepCount(CloudLayerParameters cloud, float pathMetres)
@@ -1046,7 +1046,7 @@ float GetCloudWeatherStepLength(CloudLayerParameters cloud, float distanceMetres
     return (((isLast == true) || (IsFiniteBits(length) == false)) || (length <= 0.0f)) ? remainingMetres : min(length, remainingMetres);
 }
 #line 1160 "renderer_cloud_layer.lusl"
-void MarchCloudWeatherPiece(Texture2D<float4> transmittanceTable, CloudLayerParameters cloud, CloudLayerRay ray, float entryMetres, float exitMetres, inout CloudLayerSegment segment)
+void MarchCloudWeatherPiece(Texture2D<float4> transmittanceTable, CloudLayerParameters cloud, CloudLayerRay ray, float entryMetres, float exitMetres, inout CloudLayerSegment inoutSegment)
 {
 #line 1167 "renderer_cloud_layer.lusl"
     uint partBudget = CLOUD_WEATHER_PART_BUDGET;
@@ -1075,14 +1075,14 @@ void MarchCloudWeatherPiece(Texture2D<float4> transmittanceTable, CloudLayerPara
 #line 1194 "renderer_cloud_layer.lusl"
             float partEndMetres = ((partBudget <= 1u) || (IsFiniteBits(partLength) == false)) ? endMetres : min(partStartMetres + partLength, endMetres);
 #line 1197 "renderer_cloud_layer.lusl"
-            float transmittanceBefore = segment.Transmittance;
-            AccumulateCloudLayerPart(transmittanceTable, cloud, ray, partStartMetres, partEndMetres, segment);
-            if (segment.Transmittance < CLOUD_WEATHER_MINIMUM_TRANSMITTANCE)
+            float transmittanceBefore = inoutSegment.Transmittance;
+            AccumulateCloudLayerPart(transmittanceTable, cloud, ray, partStartMetres, partEndMetres, inoutSegment);
+            if (inoutSegment.Transmittance < CLOUD_WEATHER_MINIMUM_TRANSMITTANCE)
             {
-                segment.Transmittance = 0.0f;
+                inoutSegment.Transmittance = 0.0f;
                 return;
             }
-            float partDensity = (-log(segment.Transmittance / transmittanceBefore)) / (cloud.Medium.z * (partEndMetres - partStartMetres));
+            float partDensity = (-log(inoutSegment.Transmittance / transmittanceBefore)) / (cloud.Medium.z * (partEndMetres - partStartMetres));
 #line 1206 "renderer_cloud_layer.lusl"
             densityEstimate = (IsFiniteBits(partDensity) == true) ? max(densityBound, partDensity) : densityBound;
             partBudget -= (partBudget > 0u) ? 1u : 0u;

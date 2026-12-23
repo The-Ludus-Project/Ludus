@@ -83,7 +83,7 @@ WaveSamplingTerms BeginWaveSamplingTerms()
     return terms;
 }
 #line 36 "wave_sampling.lusl"
-void AddWaveSamplingTerm(inout WaveSamplingTerms terms, float2 field, float3 pointWorld)
+void AddWaveSamplingTerm(inout WaveSamplingTerms inoutTerms, float2 field, float3 pointWorld)
 {
     float power = dot(field, field);
     if ((((power > 0.0f) == false) || (IsFiniteBits(power) == false)) || (IsFiniteBits(pointWorld) == false))
@@ -92,26 +92,26 @@ void AddWaveSamplingTerm(inout WaveSamplingTerms terms, float2 field, float3 poi
         return;
     }
 #line 41 "wave_sampling.lusl"
-    if (terms.Count < WAVE_SAMPLING_TERMS)
+    if (inoutTerms.Count < WAVE_SAMPLING_TERMS)
     {
-        terms.Fields[terms.Count] = field;
-        terms.PointsWorld[terms.Count] = pointWorld;
-        terms.Count++;
+        inoutTerms.Fields[inoutTerms.Count] = field;
+        inoutTerms.PointsWorld[inoutTerms.Count] = pointWorld;
+        inoutTerms.Count++;
         return;
     }
     uint weakest = 0u;
     for (uint index = 1u; index < WAVE_SAMPLING_TERMS; index++)
     {
-        if (dot(terms.Fields[index], terms.Fields[index]) < dot(terms.Fields[weakest], terms.Fields[weakest]))
+        if (dot(inoutTerms.Fields[index], inoutTerms.Fields[index]) < dot(inoutTerms.Fields[weakest], inoutTerms.Fields[weakest]))
         {
             weakest = index;
         }
     }
 #line 55 "wave_sampling.lusl"
-    if (power > dot(terms.Fields[weakest], terms.Fields[weakest]))
+    if (power > dot(inoutTerms.Fields[weakest], inoutTerms.Fields[weakest]))
     {
-        terms.Fields[weakest] = field;
-        terms.PointsWorld[weakest] = pointWorld;
+        inoutTerms.Fields[weakest] = field;
+        inoutTerms.PointsWorld[weakest] = pointWorld;
     }
 }
 float2 MultiplyWaveSamplingFields(float2 first, float2 second)

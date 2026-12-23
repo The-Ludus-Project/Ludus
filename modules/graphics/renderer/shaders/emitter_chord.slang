@@ -56,10 +56,10 @@ struct EmitterLineProposal
     bool HasProposal;
 };
 #line 93 "emitter_chord.lusl"
-bool TryMakeSceneEmitterChord(TriangleData triangle, float2 barycentric, float3 alongWorld, out SceneEmitterChord chord)
+bool TryMakeSceneEmitterChord(TriangleData triangle, float2 barycentric, float3 alongWorld, out SceneEmitterChord outChord)
 {
 #line 98 "emitter_chord.lusl"
-    chord = LudusEmitterChordZero1();
+    outChord = LudusEmitterChordZero1();
     float3 edge1World = triangle.Position1World - triangle.Position0World;
     float3 edge2World = triangle.Position2World - triangle.Position0World;
     float3 normalWorld = cross(edge1World, edge2World);
@@ -99,13 +99,13 @@ bool TryMakeSceneEmitterChord(TriangleData triangle, float2 barycentric, float3 
         return false;
     }
     maximum = max(maximum, minimum);
-    chord.StartBarycentric = barycentric + (float2(deltaB1, deltaB2) * minimum);
-    chord.EndBarycentric = barycentric + (float2(deltaB1, deltaB2) * maximum);
+    outChord.StartBarycentric = barycentric + (float2(deltaB1, deltaB2) * minimum);
+    outChord.EndBarycentric = barycentric + (float2(deltaB1, deltaB2) * maximum);
     float3 pointWorld = (triangle.Position0World + (edge1World * barycentric.x)) + (edge2World * barycentric.y);
-    chord.Segment.StartWorld = pointWorld + (alongWorld * minimum);
-    chord.Segment.EndWorld = pointWorld + (alongWorld * maximum);
-    chord.Segment.TriangleIndex = triangle.TriangleIndex;
-    chord.LengthWorld = length(chord.Segment.EndWorld - chord.Segment.StartWorld);
+    outChord.Segment.StartWorld = pointWorld + (alongWorld * minimum);
+    outChord.Segment.EndWorld = pointWorld + (alongWorld * maximum);
+    outChord.Segment.TriangleIndex = triangle.TriangleIndex;
+    outChord.LengthWorld = length(outChord.Segment.EndWorld - outChord.Segment.StartWorld);
     return true;
 }
 #line 139 "emitter_chord.lusl"

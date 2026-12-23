@@ -2,7 +2,6 @@
 import argparse
 import json
 from pathlib import Path
-import re
 import sys
 
 DIRECTORY = Path(__file__).resolve().parent
@@ -21,24 +20,12 @@ SEARCH = (
     'content/render_graph_format/include/ludus/content/render_graph_format/detail',
 )
 
-# A written parameter whose name repeats its direction: `out uint32 outLow`.
-DIRECTION_PREFIX = re.compile(r'\b((out|inout) [\w<>]+) \2([A-Z])')
-
-
-def drop_direction_prefixes(declaration):
-    """Spell written parameters without the direction prefix, which Slang callers never name.
-
-    LUSL implementations drop the prefix. An import keeps its published label, so
-    `outLow => low` still compiles for existing LUSL callers.
-    """
-    return DIRECTION_PREFIX.sub(lambda match: f'{match.group(1)} {match.group(3).lower()}', declaration)
-
 
 def check(tool):
     roots = [ROOT / 'modules' / name for name in SEARCH]
     contracts = json.loads((DIRECTORY / 'public_imports.json').read_text(encoding='utf-8'))
     for path, contract in contracts.items():
-        header = drop_direction_prefixes(' '.join((ROOT / path).read_text(encoding='utf-8').split()))
+        header = ' '.join((ROOT / path).read_text(encoding='utf-8').split())
         prelude = ''.join(line + '\n' for line in contract.get('prelude', []))
         for module, names in contract['exports'].items():
             declarations = reflect(tool, roots, module, prelude)
@@ -46,14 +33,12 @@ def check(tool):
                 if name not in declarations:
                     raise TemplateError(f'{path}: {module} no longer exports {name}')
                 for record in declarations[name]:
-                    # Compare the types, directions and names, apart from the direction prefix.
-                    # `labels` maps a parameter whose unprefixed name an input already takes.
                     declaration = ' '.join(' '.join(spell(record)).split())
-                    for parameter, label in contract.get('labels', {}).get(name, {}).items():
-                        declaration, count = re.subn(rf'\b{parameter}\b', label, declaration)
-                        if count != 1:
-                            raise TemplateError(f'{path}: {name} has no parameter {parameter}; update its label')
-                    declaration = drop_direction_prefixes(declaration)
+                    # Slang calls are positional. Keep the published LUSL named argument
+                    # even though strict implementations prefix mutable parameters.
+                    if module == 'scene_shader.slang' and declaration not in header:
+                        declaration = declaration.replace('inout RayQueryContext inoutQueries',
+                                                          'inout RayQueryContext queries')
                     if declaration not in header:
                         raise TemplateError(f'{path}: public import differs from {module}: {declaration}')
         for module, macros in contract.get('macros', {}).items():

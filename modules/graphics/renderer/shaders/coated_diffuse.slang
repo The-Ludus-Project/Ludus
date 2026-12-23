@@ -151,17 +151,17 @@ CoatingRandomStream MakeCoatingRandomStream(CoatingRandomContext random, uint do
     result.Address.Dimension *= COATING_DIMENSIONS_PER_EVENT;
     return result;
 }
-float NextCoatingFloat(inout CoatingRandomStream stream)
+float NextCoatingFloat(inout CoatingRandomStream inoutStream)
 {
-    float result = SampleRandomFloat01(stream.Key, stream.Address);
-    stream.Address.Dimension++;
+    float result = SampleRandomFloat01(inoutStream.Key, inoutStream.Address);
+    inoutStream.Address.Dimension++;
     return result;
 }
-float3 NextCoatingThree(inout CoatingRandomStream stream)
+float3 NextCoatingThree(inout CoatingRandomStream inoutStream)
 {
-    float first = NextCoatingFloat(stream);
-    float second = NextCoatingFloat(stream);
-    float third = NextCoatingFloat(stream);
+    float first = NextCoatingFloat(inoutStream);
+    float second = NextCoatingFloat(inoutStream);
+    float third = NextCoatingFloat(inoutStream);
     return float3(first, second, third);
 }
 float ComputeCoatingFresnel(float cosine, float eta)
@@ -235,10 +235,10 @@ float3 SampleCoatingNormal(float alpha, float3 viewTangent, float2 samples)
     return NormalizeCoatingVector(float3(alpha * projectedTangent.x, alpha * projectedTangent.y, max(COATING_MIN_NORMAL_Z, projectedTangent.z)));
 }
 #line 199 "coated_diffuse.lusl"
-float ComputeCoatingInterfaceWithNormal(float alpha, float eta, float3 viewTangent, float3 lightTangent, float3 halfTangent, bool isRadiance, uint choices, out float pdf)
+float ComputeCoatingInterfaceWithNormal(float alpha, float eta, float3 viewTangent, float3 lightTangent, float3 halfTangent, bool isRadiance, uint choices, out float outPdf)
 {
 #line 208 "coated_diffuse.lusl"
-    pdf = 0.0f;
+    outPdf = 0.0f;
     if ((viewTangent.z == 0.0f) || (lightTangent.z == 0.0f))
     {
         return 0.0f;
@@ -268,7 +268,7 @@ float ComputeCoatingInterfaceWithNormal(float alpha, float eta, float3 viewTange
     float normalPdf = ComputeCoatingNormalPdf(alpha, viewTangent, halfTangent);
     if (isReflection == true)
     {
-        pdf = (normalPdf * reflectionProbability) / ((COATING_REFLECTION_JACOBIAN * abs(viewDotHalf)) * totalProbability);
+        outPdf = (normalPdf * reflectionProbability) / ((COATING_REFLECTION_JACOBIAN * abs(viewDotHalf)) * totalProbability);
 #line 240 "coated_diffuse.lusl"
         return ((distribution * geometry) * reflectance) / abs((COATING_REFLECTION_JACOBIAN * viewTangent.z) * lightTangent.z);
     }
@@ -279,18 +279,18 @@ float ComputeCoatingInterfaceWithNormal(float alpha, float eta, float3 viewTange
     {
         return 0.0f;
     }
-    pdf = (((normalPdf * abs(lightDotHalf)) / denominator) * transmissionProbability) / totalProbability;
+    outPdf = (((normalPdf * abs(lightDotHalf)) / denominator) * transmissionProbability) / totalProbability;
     float value = (((1.0f - reflectance) * distribution) * geometry) * abs((viewDotHalf * lightDotHalf) / ((viewTangent.z * lightTangent.z) * denominator));
 #line 252 "coated_diffuse.lusl"
     return (isRadiance == true) ? (value / (relativeEta * relativeEta)) : value;
 }
-float ComputeCoatingInterface(float alpha, float eta, float3 viewTangent, float3 lightTangent, bool isRadiance, uint choices, out float pdf)
+float ComputeCoatingInterface(float alpha, float eta, float3 viewTangent, float3 lightTangent, bool isRadiance, uint choices, out float outPdf)
 {
 #line 262 "coated_diffuse.lusl"
     bool isReflection = (viewTangent.z * lightTangent.z) > 0.0f;
     float relativeEta = (isReflection == true) ? 1.0f : ((viewTangent.z > 0.0f) ? eta : (1.0f / eta));
     float3 halfTangent = NormalizeCoatingVector(viewTangent + (lightTangent * relativeEta));
-    return ComputeCoatingInterfaceWithNormal(alpha, eta, viewTangent, lightTangent, halfTangent, isRadiance, choices, pdf);
+    return ComputeCoatingInterfaceWithNormal(alpha, eta, viewTangent, lightTangent, halfTangent, isRadiance, choices, outPdf);
 }
 #line 274 "coated_diffuse.lusl"
 struct CoatingInterfaceSample

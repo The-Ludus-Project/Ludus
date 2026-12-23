@@ -182,12 +182,12 @@ bool IsInsideWaveEdgeEnvelope(WaveEdgeConnection connection, float3 radialWorld,
     return (dot(whitenedWorld, whitenedWorld) > (radiusWorld * radiusWorld)) == false;
 }
 #line 230 "wave_edge_diffraction.lusl"
-bool TryMeasureAstigmaticEdgeFoot(WaveEdgeConnection connection, float3 beginWorld, float3 endWorld, out float2 foot, out float2 tangent, out float3 tangentWorld)
+bool TryMeasureAstigmaticEdgeFoot(WaveEdgeConnection connection, float3 beginWorld, float3 endWorld, out float2 outFoot, out float2 outTangent, out float3 outTangentWorld)
 {
 #line 237 "wave_edge_diffraction.lusl"
-    foot = float2(0.0f);
-    tangent = float2(0.0f);
-    tangentWorld = float3(0.0f);
+    outFoot = float2(0.0f);
+    outTangent = float2(0.0f);
+    outTangentWorld = float3(0.0f);
     float3 axisYWorld = cross(connection.DirectionWorld, connection.AxisXWorld);
     float3 edgeWorld = endWorld - beginWorld;
     float edgeDepthWorld = dot(edgeWorld, connection.DirectionWorld);
@@ -199,14 +199,14 @@ bool TryMeasureAstigmaticEdgeFoot(WaveEdgeConnection connection, float3 beginWor
         return false;
     }
 #line 247 "wave_edge_diffraction.lusl"
-    tangent = float2(dot(transverseWorld, connection.AxisXWorld), dot(transverseWorld, axisYWorld)) / transverseLength;
+    outTangent = float2(dot(transverseWorld, connection.AxisXWorld), dot(transverseWorld, axisYWorld)) / transverseLength;
 #line 249 "wave_edge_diffraction.lusl"
     float3 offsetWorld = beginWorld - connection.SourceWorld;
     float2 beginPlaneWorld = float2(dot(offsetWorld, connection.AxisXWorld), dot(offsetWorld, axisYWorld));
-    float alongWorld = -dot(beginPlaneWorld, tangent);
-    foot = float2(dot(offsetWorld, connection.DirectionWorld) + ((edgeDepthWorld * alongWorld) / transverseLength), (beginPlaneWorld.y * tangent.x) - (beginPlaneWorld.x * tangent.y));
+    float alongWorld = -dot(beginPlaneWorld, outTangent);
+    outFoot = float2(dot(offsetWorld, connection.DirectionWorld) + ((edgeDepthWorld * alongWorld) / transverseLength), (beginPlaneWorld.y * outTangent.x) - (beginPlaneWorld.x * outTangent.y));
 #line 254 "wave_edge_diffraction.lusl"
-    tangentWorld = transverseWorld / transverseLength;
+    outTangentWorld = transverseWorld / transverseLength;
     return true;
 }
 bool IsWaveSymmetricPositive(float3 value)
@@ -318,10 +318,10 @@ float3 GetWaveIncidentOriginWorld(WaveEdgeConnection connection, float3 pointWor
 }
 #line 356 "wave_edge_diffraction.lusl"
 [noinline]
-WaveQuery IsWaveSegmentClear(SceneContext scene, float3 beginWorld, float3 endWorld, float nearWorld, float farMarginWorld, uint2 excluded, out bool isClear)
+WaveQuery IsWaveSegmentClear(SceneContext scene, float3 beginWorld, float3 endWorld, float nearWorld, float farMarginWorld, uint2 excluded, out bool outIsClear)
 {
 #line 364 "wave_edge_diffraction.lusl"
-    isClear = true;
+    outIsClear = true;
     float3 deltaWorld = endWorld - beginWorld;
     float lengthWorld = length(deltaWorld);
     if ((lengthWorld - farMarginWorld) <= nearWorld)
@@ -341,7 +341,7 @@ WaveQuery IsWaveSegmentClear(SceneContext scene, float3 beginWorld, float3 endWo
     ray.FarWorld = lengthWorld - farMarginWorld;
     bool isBlocked;
     WaveQuery status = TraceWaveBallistic(scene, ray, excluded, isBlocked);
-    isClear = isBlocked == false;
+    outIsClear = isBlocked == false;
     return status;
 }
 #line 384 "wave_edge_diffraction.lusl"
@@ -378,18 +378,18 @@ bool IsUtdEdgeInsideBounds(float3 minimumWorld, float3 maximumWorld, float3 begi
 }
 #line 408 "wave_edge_diffraction.lusl"
 [noinline]
-WaveQuery FindWaveEdgeFacesOutsideRegion(SceneContext scene, WaveInteractionRegion region, float3 beginWorld, float3 endWorld, out uint triangle, out uint beginCorner, out uint endCorner, out uint count)
+WaveQuery FindWaveEdgeFacesOutsideRegion(SceneContext scene, WaveInteractionRegion region, float3 beginWorld, float3 endWorld, out uint outTriangle, out uint outBeginCorner, out uint outEndCorner, out uint outCount)
 {
 #line 417 "wave_edge_diffraction.lusl"
-    triangle = WAVE_UTD_NO_TRIANGLE;
-    beginCorner = 0u;
-    endCorner = 0u;
-    count = 0u;
+    outTriangle = WAVE_UTD_NO_TRIANGLE;
+    outBeginCorner = 0u;
+    outEndCorner = 0u;
+    outCount = 0u;
     uint nodeCount = GetGeometryHierarchyNodeCount(scene);
     uint stack[64];
     uint stackCount = (nodeCount == 0u) ? 0u : 1u;
     stack[0u] = 0u;
-    while ((stackCount > 0u) && (count < WAVE_EDGE_DIFFRACTION_EDGE_FACES))
+    while ((stackCount > 0u) && (outCount < WAVE_EDGE_DIFFRACTION_EDGE_FACES))
     {
         stackCount--;
         uint nodeIndex = stack[stackCount];
@@ -420,7 +420,7 @@ WaveQuery FindWaveEdgeFacesOutsideRegion(SceneContext scene, WaveInteractionRegi
             stackCount++;
             continue;
         }
-        for (uint slot = 0u; (slot < node.TriangleCount) && (count < WAVE_EDGE_DIFFRACTION_EDGE_FACES); slot++)
+        for (uint slot = 0u; (slot < node.TriangleCount) && (outCount < WAVE_EDGE_DIFFRACTION_EDGE_FACES); slot++)
         {
             uint triangleIndex = GetGeometryHierarchyTriangle(scene, node.FirstTriangle + slot);
             TriangleData candidate = GetTriangle(scene, triangleIndex);
@@ -453,13 +453,13 @@ WaveQuery FindWaveEdgeFacesOutsideRegion(SceneContext scene, WaveInteractionRegi
                 continue;
             }
 #line 465 "wave_edge_diffraction.lusl"
-            if (count == 0u)
+            if (outCount == 0u)
             {
-                triangle = triangleIndex;
-                beginCorner = candidateBegin;
-                endCorner = candidateEnd;
+                outTriangle = triangleIndex;
+                outBeginCorner = candidateBegin;
+                outEndCorner = candidateEnd;
             }
-            count++;
+            outCount++;
         }
     }
     return WaveQuery::Ready;
@@ -485,22 +485,22 @@ uint GetUtdChainCorner(uint corners, uint face, uint end)
     return (corners >> ((((2u * face) + end) * WAVE_UTD_CORNER_BITS) & 31u)) & WAVE_UTD_CORNER_MASK;
 }
 #line 500 "wave_edge_diffraction.lusl"
-bool TryMakeUtdChainEdge(SceneContext scene, UtdChainCandidates candidates, uint entry, out UtdEdge edge)
+bool TryMakeUtdChainEdge(SceneContext scene, UtdChainCandidates candidates, uint entry, out UtdEdge outEdge)
 {
-    edge = LudusWaveEdgeDiffractionZero2();
+    outEdge = LudusWaveEdgeDiffractionZero2();
     uint corners = candidates.Corners[entry];
     TriangleData first = GetTriangle(scene, candidates.Triangles[entry].x);
-    edge.BeginWorld = GetUtdCorner(first, GetUtdChainCorner(corners, 0u, 0u));
-    edge.EndWorld = GetUtdCorner(first, GetUtdChainCorner(corners, 0u, 1u));
-    edge.FaceCount = (corners >> WAVE_UTD_FACE_COUNT_SHIFT) & WAVE_UTD_CORNER_MASK;
-    float3 tangent = normalize(edge.EndWorld - edge.BeginWorld);
-    for (uint face = 0u; face < edge.FaceCount; face++)
+    outEdge.BeginWorld = GetUtdCorner(first, GetUtdChainCorner(corners, 0u, 0u));
+    outEdge.EndWorld = GetUtdCorner(first, GetUtdChainCorner(corners, 0u, 1u));
+    outEdge.FaceCount = (corners >> WAVE_UTD_FACE_COUNT_SHIFT) & WAVE_UTD_CORNER_MASK;
+    float3 tangent = normalize(outEdge.EndWorld - outEdge.BeginWorld);
+    for (uint face = 0u; face < outEdge.FaceCount; face++)
     {
         TriangleData owner = GetTriangle(scene, (face == 0u) ? candidates.Triangles[entry].x : candidates.Triangles[entry].y);
 #line 513 "wave_edge_diffraction.lusl"
         uint third = (WAVE_UTD_CORNER_INDEX_SUM - GetUtdChainCorner(corners, face, 0u)) - GetUtdChainCorner(corners, face, 1u);
 #line 515 "wave_edge_diffraction.lusl"
-        float3 offsetWorld = GetUtdCorner(owner, third) - edge.BeginWorld;
+        float3 offsetWorld = GetUtdCorner(owner, third) - outEdge.BeginWorld;
         float3 inFaceWorld = offsetWorld - (tangent * dot(offsetWorld, tangent));
         float inFaceLength = length(inFaceWorld);
         if ((inFaceLength <= 0.0f) || (IsFiniteBits(inFaceLength) == false))
@@ -509,12 +509,12 @@ bool TryMakeUtdChainEdge(SceneContext scene, UtdChainCandidates candidates, uint
             return false;
         }
 #line 520 "wave_edge_diffraction.lusl"
-        edge.FaceDirectionsWorld[face] = inFaceWorld / inFaceLength;
+        outEdge.FaceDirectionsWorld[face] = inFaceWorld / inFaceLength;
     }
     return true;
 }
 #line 527 "wave_edge_diffraction.lusl"
-WaveQuery AddUtdChainCandidate(SceneContext scene, WaveEdgeConnection connection, WaveInteractionRegion region, UtdEdge edge, uint2 faceTriangles, uint corners, inout UtdChainCandidates candidates)
+WaveQuery AddUtdChainCandidate(SceneContext scene, WaveEdgeConnection connection, WaveInteractionRegion region, UtdEdge edge, uint2 faceTriangles, uint corners, inout UtdChainCandidates inoutCandidates)
 {
 #line 535 "wave_edge_diffraction.lusl"
     if ((edge.FaceCount == WAVE_EDGE_DIFFRACTION_EDGE_FACES) && (dot(edge.FaceDirectionsWorld[0u], edge.FaceDirectionsWorld[1u]) < (0.000001f - 1.0f)))
@@ -566,10 +566,10 @@ WaveQuery AddUtdChainCandidate(SceneContext scene, WaveEdgeConnection connection
 #line 575 "wave_edge_diffraction.lusl"
         return WaveQuery::Ready;
     }
-    for (uint entry = 0u; entry < candidates.Count; entry++)
+    for (uint entry = 0u; entry < inoutCandidates.Count; entry++)
     {
-        uint entryCorners = candidates.Corners[entry];
-        TriangleData owner = GetTriangle(scene, candidates.Triangles[entry].x);
+        uint entryCorners = inoutCandidates.Corners[entry];
+        TriangleData owner = GetTriangle(scene, inoutCandidates.Triangles[entry].x);
         float3 entryBegin = GetUtdCorner(owner, GetUtdChainCorner(entryCorners, 0u, 0u));
         float3 entryEnd = GetUtdCorner(owner, GetUtdChainCorner(entryCorners, 0u, 1u));
         bool isSame = (all(asuint(entryBegin) == asuint(edge.BeginWorld)) == true) && (all(asuint(entryEnd) == asuint(edge.EndWorld)) == true);
@@ -583,24 +583,24 @@ WaveQuery AddUtdChainCandidate(SceneContext scene, WaveEdgeConnection connection
         }
     }
 #line 590 "wave_edge_diffraction.lusl"
-    if ((candidates.Count == 0u) || (candidates.LastRegion != candidates.CurrentRegion))
+    if ((inoutCandidates.Count == 0u) || (inoutCandidates.LastRegion != inoutCandidates.CurrentRegion))
     {
-        candidates.RegionCount++;
-        candidates.LastRegion = candidates.CurrentRegion;
+        inoutCandidates.RegionCount++;
+        inoutCandidates.LastRegion = inoutCandidates.CurrentRegion;
     }
-    if ((candidates.Count == 8u) || (candidates.RegionCount > 3u))
+    if ((inoutCandidates.Count == 8u) || (inoutCandidates.RegionCount > 3u))
     {
         return WaveQuery::Capacity;
     }
 #line 598 "wave_edge_diffraction.lusl"
-    candidates.Triangles[candidates.Count] = faceTriangles;
-    candidates.Corners[candidates.Count] = (corners | (edge.FaceCount << WAVE_UTD_FACE_COUNT_SHIFT)) | (candidates.CurrentRegion << WAVE_UTD_REGION_SHIFT);
+    inoutCandidates.Triangles[inoutCandidates.Count] = faceTriangles;
+    inoutCandidates.Corners[inoutCandidates.Count] = (corners | (edge.FaceCount << WAVE_UTD_FACE_COUNT_SHIFT)) | (inoutCandidates.CurrentRegion << WAVE_UTD_REGION_SHIFT);
 #line 601 "wave_edge_diffraction.lusl"
-    candidates.Count++;
+    inoutCandidates.Count++;
     return WaveQuery::Ready;
 }
 #line 607 "wave_edge_diffraction.lusl"
-WaveQuery AddUtdRegionEdgeFields(SceneContext scene, WaveEdgeConnection connection, WaveInteractionRegion region, bool isCollecting, inout UtdChainCandidates candidates, bool isRecordingTerms, inout WaveSamplingTerms terms, inout float2 field, bool isConducting, inout WaveJonesAnisotropy anisotropy)
+WaveQuery AddUtdRegionEdgeFields(SceneContext scene, WaveEdgeConnection connection, WaveInteractionRegion region, bool isCollecting, inout UtdChainCandidates inoutCandidates, bool isRecordingTerms, inout WaveSamplingTerms inoutTerms, inout float2 inoutField, bool isConducting, inout WaveJonesAnisotropy inoutAnisotropy)
 {
 #line 618 "wave_edge_diffraction.lusl"
     for (uint slot = 0u; slot < region.TriangleCount; slot++)
@@ -691,7 +691,7 @@ WaveQuery AddUtdRegionEdgeFields(SceneContext scene, WaveEdgeConnection connecti
             {
                 uint corners = ((faceBegins[0u] | (faceEnds[0u] << WAVE_UTD_CORNER_BITS)) | (faceBegins[1u] << 4u)) | (faceEnds[1u] << 6u);
 #line 687 "wave_edge_diffraction.lusl"
-                WaveQuery candidateStatus = AddUtdChainCandidate(scene, connection, region, edge, uint2(faceTriangles[0u], faceTriangles[1u]), corners, candidates);
+                WaveQuery candidateStatus = AddUtdChainCandidate(scene, connection, region, edge, uint2(faceTriangles[0u], faceTriangles[1u]), corners, inoutCandidates);
 #line 694 "wave_edge_diffraction.lusl"
                 if (candidateStatus != WaveQuery::Ready)
                 {
@@ -796,18 +796,18 @@ WaveQuery AddUtdRegionEdgeFields(SceneContext scene, WaveEdgeConnection connecti
 #line 789 "wave_edge_diffraction.lusl"
             if (isDiffractedClear == true)
             {
-                field += diffracted.Field;
+                inoutField += diffracted.Field;
                 if (isEdgeConducting == true)
                 {
 #line 795 "wave_edge_diffraction.lusl"
                     float2 orientation = MeasureWaveEdgeOrientation(connection, tangent);
-                    anisotropy.Linear -= diffracted.ReflectionField * orientation.x;
-                    anisotropy.Diagonal -= diffracted.ReflectionField * orientation.y;
+                    inoutAnisotropy.Linear -= diffracted.ReflectionField * orientation.x;
+                    inoutAnisotropy.Diagonal -= diffracted.ReflectionField * orientation.y;
                 }
                 if (isRecordingTerms == true)
                 {
 #line 800 "wave_edge_diffraction.lusl"
-                    AddWaveSamplingTerm(terms, diffracted.Field, diffracted.PointWorld);
+                    AddWaveSamplingTerm(inoutTerms, diffracted.Field, diffracted.PointWorld);
                 }
             }
         }
@@ -816,7 +816,7 @@ WaveQuery AddUtdRegionEdgeFields(SceneContext scene, WaveEdgeConnection connecti
     return WaveQuery::Ready;
 }
 #line 810 "wave_edge_diffraction.lusl"
-WaveQuery AddUtdChainSequenceField(SceneContext scene, WaveEdgeConnection connection, UtdChainCandidates candidates, uint3 chosen, uint count, inout float2 field, bool isConducting, inout WaveJonesAnisotropy anisotropy)
+WaveQuery AddUtdChainSequenceField(SceneContext scene, WaveEdgeConnection connection, UtdChainCandidates candidates, uint3 chosen, uint count, inout float2 inoutField, bool isConducting, inout WaveJonesAnisotropy inoutAnisotropy)
 {
 #line 819 "wave_edge_diffraction.lusl"
     UtdEdge edges[3];
@@ -1286,14 +1286,14 @@ WaveQuery AddUtdChainSequenceField(SceneContext scene, WaveEdgeConnection connec
         }
     }
 #line 1204 "wave_edge_diffraction.lusl"
-    field += chainField;
-    anisotropy.Linear += chainAnisotropy.Linear;
-    anisotropy.Diagonal += chainAnisotropy.Diagonal;
-    anisotropy.Rotation += chainAnisotropy.Rotation;
+    inoutField += chainField;
+    inoutAnisotropy.Linear += chainAnisotropy.Linear;
+    inoutAnisotropy.Diagonal += chainAnisotropy.Diagonal;
+    inoutAnisotropy.Rotation += chainAnisotropy.Rotation;
     return WaveQuery::Ready;
 }
 #line 1212 "wave_edge_diffraction.lusl"
-WaveQuery AddUtdChainFields(SceneContext scene, WaveEdgeConnection connection, UtdChainCandidates candidates, inout float2 field, bool isConducting, inout WaveJonesAnisotropy anisotropy)
+WaveQuery AddUtdChainFields(SceneContext scene, WaveEdgeConnection connection, UtdChainCandidates candidates, inout float2 inoutField, bool isConducting, inout WaveJonesAnisotropy inoutAnisotropy)
 {
 #line 1219 "wave_edge_diffraction.lusl"
     uint longest = min(WAVE_UTD_MAX_CHAIN_EDGES, candidates.Count);
@@ -1311,7 +1311,7 @@ WaveQuery AddUtdChainFields(SceneContext scene, WaveEdgeConnection connection, U
             }
             if (isOrdered == true)
             {
-                WaveQuery status = AddUtdChainSequenceField(scene, connection, candidates, chosen, count, field, isConducting, anisotropy);
+                WaveQuery status = AddUtdChainSequenceField(scene, connection, candidates, chosen, count, inoutField, isConducting, inoutAnisotropy);
 #line 1240 "wave_edge_diffraction.lusl"
                 if (status != WaveQuery::Ready)
                 {

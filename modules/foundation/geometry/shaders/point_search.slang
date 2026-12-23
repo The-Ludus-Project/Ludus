@@ -43,10 +43,10 @@ bool IsPointNearer(PointNeighbor left, PointNeighbor right)
     return (left.DistanceSquared < right.DistanceSquared) || ((left.DistanceSquared == right.DistanceSquared) && (left.PointIndex < right.PointIndex));
 }
 #line 26 "point_search.lusl"
-bool FindPointNeighbors(uint nodeCount, uint root, float3 positionWorld, uint neighborCount, out PointNeighbor neighbors[64])
+bool FindPointNeighbors(uint nodeCount, uint root, float3 positionWorld, uint neighborCount, out PointNeighbor outNeighbors[64])
 {
 #line 32 "point_search.lusl"
-    neighbors = LudusPointSearchZero1();
+    outNeighbors = LudusPointSearchZero1();
     uint nodeStack[32];
     float distanceStack[32];
     uint stackSize = 1u;
@@ -59,7 +59,7 @@ bool FindPointNeighbors(uint nodeCount, uint root, float3 positionWorld, uint ne
         stackSize--;
         uint index = nodeStack[stackSize];
         float minimumDistanceSquared = distanceStack[stackSize];
-        if ((found == neighborCount) && (minimumDistanceSquared > neighbors[found - 1u].DistanceSquared))
+        if ((found == neighborCount) && (minimumDistanceSquared > outNeighbors[found - 1u].DistanceSquared))
         {
 #line 46 "point_search.lusl"
             continue;
@@ -97,7 +97,7 @@ bool FindPointNeighbors(uint nodeCount, uint root, float3 positionWorld, uint ne
         else
         {
 #line 63 "point_search.lusl"
-            if (IsPointNearer(neighbor, neighbors[insertion - 1u]) == true)
+            if (IsPointNearer(neighbor, outNeighbors[insertion - 1u]) == true)
             {
 #line 64 "point_search.lusl"
                 insertion--;
@@ -111,12 +111,12 @@ bool FindPointNeighbors(uint nodeCount, uint root, float3 positionWorld, uint ne
 #line 67 "point_search.lusl"
         if (insertion < neighborCount)
         {
-            while ((insertion > 0u) && (IsPointNearer(neighbor, neighbors[insertion - 1u]) == true))
+            while ((insertion > 0u) && (IsPointNearer(neighbor, outNeighbors[insertion - 1u]) == true))
             {
-                neighbors[insertion] = neighbors[insertion - 1u];
+                outNeighbors[insertion] = outNeighbors[insertion - 1u];
                 insertion--;
             }
-            neighbors[insertion] = neighbor;
+            outNeighbors[insertion] = neighbor;
         }
         float delta = positionWorld[children.z] - nodePositionWorld[children.z];
         uint nearNode = (delta < 0.0f) ? children.x : children.y;

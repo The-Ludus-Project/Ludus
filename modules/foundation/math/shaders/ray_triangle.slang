@@ -8,11 +8,11 @@
 #include "complex.slang"
 #include "double_float.slang"
 #line 13 "ray_triangle.lusl"
-bool TryIntersectRayTriangle(float3 origin, float3 direction, float3 position0, float3 position1, float3 position2, out float distance, out float2 barycentric)
+bool TryIntersectRayTriangle(float3 origin, float3 direction, float3 position0, float3 position1, float3 position2, out float outDistance, out float2 outBarycentric)
 {
 #line 21 "ray_triangle.lusl"
-    distance = 0.0f;
-    barycentric = float2(0.0f);
+    outDistance = 0.0f;
+    outBarycentric = float2(0.0f);
     float3 edge1 = position1 - position0;
     float3 edge2 = position2 - position0;
     float3 normal = cross(edge1, edge2);
@@ -40,8 +40,8 @@ bool TryIntersectRayTriangle(float3 origin, float3 direction, float3 position0, 
         return false;
     }
 #line 40 "ray_triangle.lusl"
-    distance = planeDistance;
-    barycentric = hitBarycentric;
+    outDistance = planeDistance;
+    outBarycentric = hitBarycentric;
     return true;
 }
 // clang-format on

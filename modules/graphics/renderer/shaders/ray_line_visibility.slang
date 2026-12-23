@@ -71,10 +71,10 @@ float2 GetLineShadowCoordinates(float3 offsetWorld, float3 edgeAWorld, float3 ed
     return float2(dot(cross(offsetWorld, edgeBWorld), planeNormalWorld), dot(cross(edgeAWorld, offsetWorld), planeNormalWorld)) / normalLengthSquared;
 }
 #line 107 "ray_line_visibility.lusl"
-bool ClipLineOccluder(float3 apexWorld, float3 edgeAWorld, float3 edgeBWorld, float3 planeNormalWorld, float3 position0World, float3 position1World, float3 position2World, out float2 interval)
+bool ClipLineOccluder(float3 apexWorld, float3 edgeAWorld, float3 edgeBWorld, float3 planeNormalWorld, float3 position0World, float3 position1World, float3 position2World, out float2 outInterval)
 {
 #line 116 "ray_line_visibility.lusl"
-    interval = float2(0.0f, 0.0f);
+    outInterval = float2(0.0f, 0.0f);
     float distance0 = dot(planeNormalWorld, position0World - apexWorld);
     float distance1 = dot(planeNormalWorld, position1World - apexWorld);
     float distance2 = dot(planeNormalWorld, position2World - apexWorld);
@@ -181,22 +181,22 @@ bool ClipLineOccluder(float3 apexWorld, float3 edgeAWorld, float3 edgeBWorld, fl
     }
     float nearParameter = saturate(nearCoordinates.y / nearFraction);
     float farParameter = saturate(farCoordinates.y / farFraction);
-    interval = float2(min(nearParameter, farParameter), max(nearParameter, farParameter));
-    return interval.y > interval.x;
+    outInterval = float2(min(nearParameter, farParameter), max(nearParameter, farParameter));
+    return outInterval.y > outInterval.x;
 }
 #line 202 "ray_line_visibility.lusl"
-bool InsertLineOccludedInterval(inout float2 occluded[32], inout uint count, float2 interval)
+bool InsertLineOccludedInterval(inout float2 inoutOccluded[32], inout uint inoutCount, float2 interval)
 {
 #line 206 "ray_line_visibility.lusl"
     uint first = 0u;
-    while ((first < count) && ((occluded[first].y + SCENE_LINE_INTERVAL_MERGE_TOLERANCE) < interval.x))
+    while ((first < inoutCount) && ((inoutOccluded[first].y + SCENE_LINE_INTERVAL_MERGE_TOLERANCE) < interval.x))
     {
 #line 208 "ray_line_visibility.lusl"
         first++;
     }
 #line 209 "ray_line_visibility.lusl"
     uint last = first;
-    while ((last < count) && ((occluded[last].x - SCENE_LINE_INTERVAL_MERGE_TOLERANCE) <= interval.y))
+    while ((last < inoutCount) && ((inoutOccluded[last].x - SCENE_LINE_INTERVAL_MERGE_TOLERANCE) <= interval.y))
     {
 #line 211 "ray_line_visibility.lusl"
         last++;
@@ -204,34 +204,34 @@ bool InsertLineOccludedInterval(inout float2 occluded[32], inout uint count, flo
 #line 212 "ray_line_visibility.lusl"
     if (last == first)
     {
-        if ((count + 1u) > 31u)
+        if ((inoutCount + 1u) > 31u)
         {
 #line 215 "ray_line_visibility.lusl"
             return false;
         }
 #line 216 "ray_line_visibility.lusl"
-        for (uint i = count; i > first; i--)
+        for (uint i = inoutCount; i > first; i--)
         {
 #line 217 "ray_line_visibility.lusl"
-            occluded[i] = occluded[i - 1u];
+            inoutOccluded[i] = inoutOccluded[i - 1u];
         }
 #line 218 "ray_line_visibility.lusl"
-        occluded[first] = interval;
-        count += 1u;
+        inoutOccluded[first] = interval;
+        inoutCount += 1u;
         return true;
     }
 #line 223 "ray_line_visibility.lusl"
-    occluded[first] = float2(min(interval.x, occluded[first].x), max(interval.y, occluded[last - 1u].y));
+    inoutOccluded[first] = float2(min(interval.x, inoutOccluded[first].x), max(interval.y, inoutOccluded[last - 1u].y));
     uint removed = (last - first) - 1u;
     if (removed > 0u)
     {
-        for (uint i = last; i < count; i++)
+        for (uint i = last; i < inoutCount; i++)
         {
 #line 228 "ray_line_visibility.lusl"
-            occluded[i - removed] = occluded[i];
+            inoutOccluded[i - removed] = inoutOccluded[i];
         }
 #line 229 "ray_line_visibility.lusl"
-        count -= removed;
+        inoutCount -= removed;
     }
     return true;
 }
@@ -298,17 +298,17 @@ static const uint LINE_CANDIDATE_OCCLUDER = 1u;
 static const uint LINE_CANDIDATE_MASKED = 2u;
 static const uint LINE_CANDIDATE_FAILED = 3u;
 #line 305 "ray_line_visibility.lusl"
-uint ClipLineCandidate(uint triangle, float3 apexWorld, float3 edgeAWorld, float3 edgeBWorld, float3 planeNormalWorld, bool isOpaqueScene, out float2 interval)
+uint ClipLineCandidate(uint triangle, float3 apexWorld, float3 edgeAWorld, float3 edgeBWorld, float3 planeNormalWorld, bool isOpaqueScene, out float2 outInterval)
 {
 #line 313 "ray_line_visibility.lusl"
     uint firstWord = triangle * 16u;
-    if (ClipLineOccluder(apexWorld, edgeAWorld, edgeBWorld, planeNormalWorld, SceneValue(firstWord).xyz, SceneValue(firstWord + 1u).xyz, SceneValue(firstWord + 2u).xyz, interval) == false)
+    if (ClipLineOccluder(apexWorld, edgeAWorld, edgeBWorld, planeNormalWorld, SceneValue(firstWord).xyz, SceneValue(firstWord + 1u).xyz, SceneValue(firstWord + 2u).xyz, outInterval) == false)
     {
 #line 322 "ray_line_visibility.lusl"
         return LINE_CANDIDATE_NONE;
     }
 #line 323 "ray_line_visibility.lusl"
-    if (IsFiniteBits(interval) == false)
+    if (IsFiniteBits(outInterval) == false)
     {
 #line 324 "ray_line_visibility.lusl"
         return LINE_CANDIDATE_FAILED;
@@ -327,11 +327,11 @@ bool IsLineFullyOccluded(float2 firstOccluded, uint occludedCount)
     return ((occludedCount == 1u) && (firstOccluded.x <= SCENE_LINE_INTERVAL_MERGE_TOLERANCE)) && ((1.0f - firstOccluded.y) <= SCENE_LINE_INTERVAL_MERGE_TOLERANCE);
 }
 #line 352 "ray_line_visibility.lusl"
-bool TraceLineVisibility(float3 apexWorld, float3 startWorld, float3 endWorld, uint receiverTriangle, uint segmentTriangle, out LineVisibility visibility, out bool isOccluded)
+bool TraceLineVisibility(float3 apexWorld, float3 startWorld, float3 endWorld, uint receiverTriangle, uint segmentTriangle, out LineVisibility outVisibility, out bool outIsOccluded)
 {
 #line 360 "ray_line_visibility.lusl"
-    ClearLineVisibility(visibility);
-    isOccluded = false;
+    ClearLineVisibility(outVisibility);
+    outIsOccluded = false;
     float3 edgeAWorld = startWorld - apexWorld;
     float3 edgeBWorld = endWorld - apexWorld;
     float3 planeNormalWorld = cross(edgeAWorld, edgeBWorld);
@@ -429,39 +429,39 @@ bool TraceLineVisibility(float3 apexWorld, float3 startWorld, float3 endWorld, u
                 continue;
             }
 #line 437 "ray_line_visibility.lusl"
-            if (InsertLineOccludedInterval(visibility.Intervals, occludedCount, interval) == false)
+            if (InsertLineOccludedInterval(outVisibility.Intervals, occludedCount, interval) == false)
             {
 #line 438 "ray_line_visibility.lusl"
                 return false;
             }
 #line 439 "ray_line_visibility.lusl"
-            isFullyOccluded = IsLineFullyOccluded(visibility.Intervals[0u], occludedCount);
+            isFullyOccluded = IsLineFullyOccluded(outVisibility.Intervals[0u], occludedCount);
         }
     }
 #line 444 "ray_line_visibility.lusl"
     for (uint gap = occludedCount + 1u; gap > 0u; gap--)
     {
         uint k = gap - 1u;
-        float start = (k == 0u) ? 0.0f : visibility.Intervals[k - 1u].y;
-        float end = (k == occludedCount) ? 1.0f : visibility.Intervals[k].x;
-        visibility.Intervals[k] = float2(start, end);
+        float start = (k == 0u) ? 0.0f : outVisibility.Intervals[k - 1u].y;
+        float end = (k == occludedCount) ? 1.0f : outVisibility.Intervals[k].x;
+        outVisibility.Intervals[k] = float2(start, end);
     }
 #line 452 "ray_line_visibility.lusl"
     uint visibleCount = 0u;
     for (uint k = 0u; k <= occludedCount; k++)
     {
-        float2 gap = visibility.Intervals[k];
-        visibility.Intervals[k] = float2(0.0f, 0.0f);
+        float2 gap = outVisibility.Intervals[k];
+        outVisibility.Intervals[k] = float2(0.0f, 0.0f);
         if ((gap.y - gap.x) > SCENE_LINE_INTERVAL_MERGE_TOLERANCE)
         {
-            visibility.Intervals[visibleCount] = gap;
+            outVisibility.Intervals[visibleCount] = gap;
             visibleCount += 1u;
         }
     }
-    visibility.IntervalCount = visibleCount;
+    outVisibility.IntervalCount = visibleCount;
 #line 466 "ray_line_visibility.lusl"
-    visibility.HasMaskedOccluders = (hasMaskedOccluders == true) && (visibleCount > 0u);
-    isOccluded = occludedCount > 0u;
+    outVisibility.HasMaskedOccluders = (hasMaskedOccluders == true) && (visibleCount > 0u);
+    outIsOccluded = occludedCount > 0u;
     return true;
 }
 // clang-format on

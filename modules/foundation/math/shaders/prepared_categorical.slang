@@ -62,7 +62,7 @@ enum class PreparedCategoricalStatus : uint
     Invalid = 2u,
 };
 #line 40 "prepared_categorical.lusl"
-PreparedCategoricalStatus TryPrepareCategorical(float weights[16], uint count, inout PreparedCategoricalTable table)
+PreparedCategoricalStatus TryPrepareCategorical(float weights[16], uint count, inout PreparedCategoricalTable inoutTable)
 {
 #line 44 "prepared_categorical.lusl"
     if (count > 16u)
@@ -119,7 +119,7 @@ PreparedCategoricalStatus TryPrepareCategorical(float weights[16], uint count, i
     }
     preparedTable.Words[0u] = 1u;
     preparedTable.Words[1u] = count;
-    table = preparedTable;
+    inoutTable = preparedTable;
     return PreparedCategoricalStatus::Ready;
 }
 #line 97 "prepared_categorical.lusl"
@@ -140,7 +140,7 @@ float EvaluatePreparedCategoricalPmf(PreparedCategoricalTable table, uint index)
     return float(table.Words[word] - lower) / 16777216.0f;
 }
 #line 119 "prepared_categorical.lusl"
-bool TrySelectPreparedCategorical(PreparedCategoricalTable table, uint ticket, inout uint index)
+bool TrySelectPreparedCategorical(PreparedCategoricalTable table, uint ticket, inout uint inoutIndex)
 {
     uint count = table.Words[1u];
     if ((IsPreparedCategorical(table, count) == false) || (ticket >= 16777216u))
@@ -163,7 +163,7 @@ bool TrySelectPreparedCategorical(PreparedCategoricalTable table, uint ticket, i
             first = middle + 1u;
         }
     }
-    index = first;
+    inoutIndex = first;
     return true;
 }
 // clang-format on
