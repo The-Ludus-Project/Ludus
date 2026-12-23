@@ -6,6 +6,7 @@
 // This original generic adapter reuses S1's POD bridge and reviewed loader.
 // See docs/architecture/behavior-s4.md for the installed contract and limits.
 #include <ludus/runtime/behavior/behavior.h>
+#include <ludus/runtime/behavior/references.h>
 
 #include <ludus/foundation/base/byte_order.hpp>
 #include <ludus/foundation/base/core.h>
@@ -20,15 +21,15 @@
 #include <lualib.h>
 
 #include "internal/command_validation.h"
+#include "internal/package_layout.h"
 #include "internal/runtime.h"
 
 namespace ludus::runtime::behavior
 {
 namespace
 {
-/// SHA-256 contract digests: raw bytes and lowercase hexadecimal characters.
-constexpr usize DIGEST_BYTES = 32;
-constexpr usize DIGEST_HEX_CHARACTERS = 64;
+using detail::DIGEST_BYTES;
+using detail::DIGEST_HEX_CHARACTERS;
 /// Most operations one contract declares, and most arguments one operation takes.
 constexpr usize MAX_OPERATIONS = 16;
 constexpr usize MAX_OPERATION_ARGUMENTS = 4;
@@ -48,14 +49,6 @@ constexpr usize STATE_FIELD_VALUE_OFFSET = STATE_FIELD_KIND_OFFSET + sizeof(uint
 constexpr usize STATE_FIELD_BYTES = 12;
 /// Largest Luau number accepted for a uint32 field.
 constexpr float64 MAX_UINT32_NUMBER = 4294967295.0;
-/// LUDS4PK package header layout: magic, version, total size, Luau profile digest,
-/// contract digest, then the program count and a reserved word.
-constexpr usize PACKAGE_VERSION_OFFSET = 8;
-constexpr usize PACKAGE_TOTAL_OFFSET = 12;
-constexpr usize PACKAGE_PROFILE_OFFSET = 16;
-constexpr usize PACKAGE_CONTRACT_OFFSET = 48;
-constexpr usize PACKAGE_PROGRAM_COUNT_OFFSET = 112;
-constexpr usize PACKAGE_RESERVED_OFFSET = 116;
 /// Most programs one package carries.
 constexpr uint32 MAX_PACKAGE_PROGRAMS = 8;
 constexpr usize PROGRAM_REVISION_OFFSET = sizeof(uint64);
@@ -84,32 +77,29 @@ bool Name(const char* text) noexcept
     }
     return false;
 }
-bool Hex(std::string_view text, uint8* output) noexcept
+/// Contract record that declares a field; it decides which reference kinds the field may use.
+enum class FieldRole : uint8
 {
-    if (text.size() != 64)
-    {
-        return false;
-    }
-    for (usize i = 0; i < 64; ++i)
-    {
-        const char c = text[i];
-        if ((c < '0' || c > '9') && (c < 'a' || c > 'f'))
-        {
-            return false;
-        }
-        const auto digit = static_cast<uint8>(c <= '9' ? c - '0' : c - 'a' + 10);
-        if (i % 2 == 0)
-        {
-            output[i / 2] = static_cast<uint8>(digit << 4U);
-        }
-        else
-        {
-            output[i / 2] |= digit;
-        }
-    }
-    return true;
+    Config,
+    State,
+    Event,
+    Arguments,
+};
+bool IsReference(Kind kind) noexcept
+{
+    return kind == Kind::Asset || kind == Kind::WorldEntity;
 }
-bool Specs(std::span<const FieldSpec> specs, bool entity) noexcept
+/// Named references: a configuration default is a one-based package table index, and an argument has none.
+bool IsReferenceSpecValid(const FieldSpec& field, FieldRole role) noexcept
+{
+    const usize capacity = field.Type == Kind::Asset ? MAX_ASSET_REFERENCES : MAX_WORLD_ENTITY_REFERENCES;
+    const bool isDefaultValid =
+        role == FieldRole::Config ? field.Default != 0 && field.Default <= capacity : field.Default == 0;
+    return (role == FieldRole::Config || role == FieldRole::Arguments) && field.Min == 0 && field.Max == 0 &&
+           isDefaultValid == true &&
+           (field.ResourceKindOrNull == nullptr || (field.Type == Kind::Asset && field.ResourceKindOrNull[0] != '\0'));
+}
+bool Specs(std::span<const FieldSpec> specs, FieldRole role) noexcept
 {
     if (specs.size() > 16)
     {
@@ -118,20 +108,7 @@ bool Specs(std::span<const FieldSpec> specs, bool entity) noexcept
     for (usize i = 0; i < specs.size(); ++i)
     {
         const auto& field = specs[i];
-        if (field.Id == 0 || Name(field.Name) == false || field.Min > field.Max || field.Default < field.Min ||
-            field.Default > field.Max)
-        {
-            return false;
-        }
-        if (field.Type == Kind::Entity)
-        {
-            if (entity == false || field.Min != 0 || field.Max != 0)
-            {
-                return false;
-            }
-        }
-        else if ((field.Type != Kind::Uint32 && field.Type != Kind::Boolean) ||
-                 (field.Type == Kind::Boolean && field.Max > 1))
+        if (field.Id == 0 || Name(field.Name) == false)
         {
             return false;
         }
@@ -142,6 +119,32 @@ bool Specs(std::span<const FieldSpec> specs, bool entity) noexcept
                 return false;
             }
         }
+        if (IsReference(field.Type) == true)
+        {
+            if (IsReferenceSpecValid(field, role) == false)
+            {
+                return false;
+            }
+            continue;
+        }
+        if (field.Min > field.Max || field.Default < field.Min || field.Default > field.Max ||
+            field.ResourceKindOrNull != nullptr)
+        {
+            return false;
+        }
+        if (field.Type == Kind::Entity)
+        {
+            if ((role != FieldRole::Event && role != FieldRole::Arguments) || field.Min != 0 || field.Max != 0)
+            {
+                return false;
+            }
+            continue;
+        }
+        if ((field.Type != Kind::Uint32 && field.Type != Kind::Boolean) ||
+            (field.Type == Kind::Boolean && field.Max > 1))
+        {
+            return false;
+        }
     }
     return true;
 }
@@ -149,9 +152,9 @@ bool ValidContract(const Contract& contract) noexcept
 {
     uint8 hash[32]{};
     if (contract.Digest == nullptr || std::strlen(contract.Digest) != DIGEST_HEX_CHARACTERS ||
-        Hex(contract.Digest, hash) == false || contract.State.empty() || Specs(contract.Config, false) == false ||
-        Specs(contract.State, false) == false || Specs(contract.Event, true) == false ||
-        contract.Operations.size() > MAX_OPERATIONS)
+        detail::TryReadDigest(contract.Digest, hash) == false || contract.State.empty() ||
+        Specs(contract.Config, FieldRole::Config) == false || Specs(contract.State, FieldRole::State) == false ||
+        Specs(contract.Event, FieldRole::Event) == false || contract.Operations.size() > MAX_OPERATIONS)
     {
         return false;
     }
@@ -159,7 +162,8 @@ bool ValidContract(const Contract& contract) noexcept
     {
         const auto& op = contract.Operations[i];
         if (op.Id == 0 || Name(op.Name) == false || op.Phase == 0 || op.Phase > MAX_OPERATION_PHASE ||
-            op.Capability == 0 || op.Arguments.size() > MAX_OPERATION_ARGUMENTS || Specs(op.Arguments, true) == false)
+            op.Capability == 0 || op.Arguments.size() > MAX_OPERATION_ARGUMENTS ||
+            Specs(op.Arguments, FieldRole::Arguments) == false)
         {
             return false;
         }
@@ -183,9 +187,23 @@ bool ValidValue(Value value, const FieldSpec& spec, const Invocation& input, Ser
     {
         return false;
     }
-    if (spec.Type != Kind::Entity)
+    if (spec.Type == Kind::Asset)
+    {
+        const AssetReference* assetOrNull = services.ReferencesOrNull == nullptr
+                                                ? nullptr
+                                                : services.ReferencesOrNull->GetAssetOrNull({ .Index = value.Scalar });
+        return Empty(value.Entity) == true && assetOrNull != nullptr &&
+               (spec.ResourceKindOrNull == nullptr || assetOrNull->ResourceKind == spec.ResourceKindOrNull);
+    }
+    if (spec.Type != Kind::Entity && spec.Type != Kind::WorldEntity)
     {
         return Empty(value.Entity) && value.Scalar >= spec.Min && value.Scalar <= spec.Max;
+    }
+    if (spec.Type == Kind::WorldEntity &&
+        (services.ReferencesOrNull == nullptr ||
+         services.ReferencesOrNull->FindWorldEntityReferenceOrNull(value.Entity) == nullptr))
+    {
+        return false;
     }
     const auto ref = value.Entity;
     return value.Scalar == 0 && ref.World == input.World && ref.Session == input.Session &&
@@ -253,8 +271,9 @@ CommandStatus Admit(const Contract& contract,
     {
         if (ValidValue(arguments[i], operationOrNull->Arguments[i], input, services) == false)
         {
-            return operationOrNull->Arguments[i].Type == Kind::Entity ? CommandStatus::InvalidEntity
-                                                                      : CommandStatus::InvalidValue;
+            const Kind kind = operationOrNull->Arguments[i].Type;
+            return kind == Kind::Entity || kind == Kind::WorldEntity ? CommandStatus::InvalidEntity
+                                                                     : CommandStatus::InvalidValue;
         }
     }
     return CommandStatus::Accepted;
@@ -304,6 +323,40 @@ const Operation* detail::FindOperation(const Contract& contract, uint32 id) noex
         }
     }
     return nullptr;
+}
+
+bool detail::TryReadDigest(std::string_view text, uint8* output) noexcept
+{
+    constexpr int32 DECIMAL_DIGITS = 10;
+    constexpr uint32 NIBBLE_BITS = 4;
+    if (text.size() != DIGEST_HEX_CHARACTERS)
+    {
+        return false;
+    }
+    for (usize index = 0; index < DIGEST_HEX_CHARACTERS; ++index)
+    {
+        const char character = text[index];
+        if ((character < '0' || character > '9') && (character < 'a' || character > 'f'))
+        {
+            return false;
+        }
+        const uint8 digit = static_cast<uint8>(character <= '9' ? character - '0' : character - 'a' + DECIMAL_DIGITS);
+        if (index % 2 == 0)
+        {
+            output[index / 2] = static_cast<uint8>(digit << NIBBLE_BITS);
+        }
+        else
+        {
+            output[index / 2] |= digit;
+        }
+    }
+    return true;
+}
+
+bool detail::AreEntitiesEqual(EntityRef first, EntityRef second) noexcept
+{
+    return first.World == second.World && first.Session == second.Session && first.Execution == second.Execution &&
+           first.Slot == second.Slot && first.Generation == second.Generation;
 }
 
 bool detail::IsContractValid(const Contract& contract) noexcept
@@ -408,7 +461,7 @@ bool EncodeState(const Contract& contract, const Record& state, std::span<uint8>
     auto data = std::span<uint8>{bytes};
     (void)TryWriteLittleEndian(STATE_MAGIC, {data.data(), data.size()});
     (void)TryWriteLittleEndian(uint32{1}, {data.data() + STATE_VERSION_OFFSET, data.size() - STATE_VERSION_OFFSET});
-    (void)Hex(contract.Digest, bytes + STATE_DIGEST_OFFSET);
+    (void)detail::TryReadDigest(contract.Digest, bytes + STATE_DIGEST_OFFSET);
     (void)TryWriteLittleEndian(state.Count, {data.data() + STATE_COUNT_OFFSET, data.size() - STATE_COUNT_OFFSET});
     // Descriptor order makes equivalent record permutations serialize identically.
     for (usize i = 0; i < contract.State.size(); ++i)
@@ -440,7 +493,7 @@ bool DecodeState(const Contract& contract, std::span<const uint8> bytes, Record&
     (void)TryReadLittleEndian({bytes.data(), bytes.size()}, magic);
     (void)TryReadLittleEndian({bytes.data() + STATE_VERSION_OFFSET, bytes.size() - STATE_VERSION_OFFSET}, version);
     (void)TryReadLittleEndian({bytes.data() + STATE_COUNT_OFFSET, bytes.size() - STATE_COUNT_OFFSET}, candidate.Count);
-    (void)Hex(contract.Digest, digest);
+    (void)detail::TryReadDigest(contract.Digest, digest);
     if (magic != STATE_MAGIC || version != 1 ||
         std::memcmp(bytes.data() + STATE_DIGEST_OFFSET, digest, DIGEST_BYTES) != 0 ||
         candidate.Count > MAX_STATE_FIELDS ||
@@ -534,6 +587,7 @@ struct LuauProvider::Impl
     Contract Schema;
     scripting::Program Programs[8];
     char Names[8][32]{};
+    uint8 PackageKey[DIGEST_BYTES]{};
     bool Busy = false;
     Invocation DebugInput;
     Transaction* Pending = nullptr;
@@ -543,6 +597,11 @@ struct LuauProvider::Impl
     {
         Vm.Close(); // Retire all callbacks before releasing their candidate/input storage.
         delete Pending;
+    }
+    /// Bindings of another package could give the same name a different asset or entity.
+    [[nodiscard]] bool HasForeignReferences(Services services) const noexcept
+    {
+        return services.ReferencesOrNull != nullptr && services.ReferencesOrNull->isBoundTo(PackageKey) == false;
     }
     static constexpr int32 ENTITY_TAG = 1;
     static constexpr int32 STATE_TAG = 2;
@@ -556,9 +615,50 @@ struct LuauProvider::Impl
         }
         return *static_cast<Context*>(call.User);
     }
+    /// Bindings that the caller supplied for this invocation. A script cannot name anything without them.
+    static const ReferenceBindings& GetReferences(lua_State* state) noexcept
+    {
+        const ReferenceBindings* referencesOrNull = Current(state).Candidate->mServices.ReferencesOrNull;
+        if (referencesOrNull == nullptr)
+        {
+            scripting::Reject(state, 1, "reference bindings required");
+        }
+        return *referencesOrNull;
+    }
+    static std::string_view ReadReferenceId(lua_State* state, int32 index) noexcept
+    {
+        // Check the type first: lua_tolstring would convert a number in place.
+        if (lua_type(state, index) != LUA_TSTRING)
+        {
+            scripting::Reject(state, 1, "reference ID string required");
+        }
+        usize size = 0;
+        const char* text = lua_tolstring(state, index, &size);
+        return {text, size};
+    }
     static Value Read(lua_State* state, int32 index, Kind kind) noexcept
     {
         Value value{ .Type = kind };
+        if (kind == Kind::Asset)
+        {
+            value.Scalar = GetReferences(state).FindAsset(ReadReferenceId(state, index)).Index;
+            if (value.Scalar == 0)
+            {
+                scripting::Reject(state, 1, "asset is not named by this package; write its ID as a string literal");
+            }
+            return value;
+        }
+        if (kind == Kind::WorldEntity)
+        {
+            value.Entity = GetReferences(state).FindWorldEntity(ReadReferenceId(state, index));
+            if (value.Entity.Generation == 0)
+            {
+                scripting::Reject(state,
+                                  1,
+                                  "World entity is not named by this package; write its ID as a string literal");
+            }
+            return value;
+        }
         if (kind == Kind::Entity)
         {
             const auto* ref = static_cast<const EntityRef*>(lua_touserdatatagged(state, index, ENTITY_TAG));
@@ -604,6 +704,27 @@ struct LuauProvider::Impl
         else if (value.Type == Kind::Uint32)
         {
             lua_pushnumber(state, value.Scalar);
+        }
+        else if (IsReference(value.Type) == true)
+        {
+            // Admission already matched the value with the bindings.
+            const ReferenceBindings& references = GetReferences(state);
+            const AssetReference* assetOrNull = references.GetAssetOrNull({ .Index = value.Scalar });
+            const WorldEntityReference* entityOrNull = references.FindWorldEntityReferenceOrNull(value.Entity);
+            std::string_view id;
+            if (value.Type == Kind::Asset && assetOrNull != nullptr)
+            {
+                id = assetOrNull->Id;
+            }
+            else if (value.Type == Kind::WorldEntity && entityOrNull != nullptr)
+            {
+                id = entityOrNull->Id;
+            }
+            else
+            {
+                scripting::Reject(state, 1, "reference outside this package");
+            }
+            lua_pushlstring(state, id.data(), id.size());
         }
         else
         {
@@ -829,13 +950,17 @@ struct LuauProvider::Impl
     }
     bool Package(std::span<const uint8> bytes, usize& count) noexcept
     {
-        constexpr uint8 MAGIC[] = {'L', 'U', 'D', 'S', '4', 'P', 'K', 0};
-        uint32 version = 0, total = 0, programs = 0, reserved = 0;
+        using namespace detail;
+        uint32 version = 0;
+        uint32 total = 0;
+        uint32 programs = 0;
+        uint32 referenceBytes = 0;
         uint8 profile[32]{}, contract[32]{};
-        if (bytes.size() < 120 || bytes.size() > usize{2} * 1024 * 1024 || std::memcmp(bytes.data(), MAGIC, 8) != 0 ||
+        if (bytes.size() < PACKAGE_HEADER_BYTES || bytes.size() > MAX_PACKAGE_BYTES ||
+            std::memcmp(bytes.data(), PACKAGE_MAGIC, sizeof(PACKAGE_MAGIC)) != 0 ||
             TryReadLittleEndian({bytes.data() + PACKAGE_VERSION_OFFSET, bytes.size() - PACKAGE_VERSION_OFFSET},
                                 version) == false ||
-            version != 1 ||
+            version != PACKAGE_VERSION ||
             TryReadLittleEndian({bytes.data() + PACKAGE_TOTAL_OFFSET, bytes.size() - PACKAGE_TOTAL_OFFSET}, total) ==
                 false ||
             total != bytes.size() ||
@@ -843,15 +968,21 @@ struct LuauProvider::Impl
                 {bytes.data() + PACKAGE_PROGRAM_COUNT_OFFSET, bytes.size() - PACKAGE_PROGRAM_COUNT_OFFSET},
                 programs) == false ||
             programs == 0 || programs > MAX_PACKAGE_PROGRAMS ||
-            TryReadLittleEndian({bytes.data() + PACKAGE_RESERVED_OFFSET, bytes.size() - PACKAGE_RESERVED_OFFSET},
-                                reserved) == false ||
-            reserved != 0 || Hex(LuauProfile(), profile) == false || Hex(Schema.Digest, contract) == false ||
+            TryReadLittleEndian(
+                {bytes.data() + PACKAGE_REFERENCE_BYTES_OFFSET, bytes.size() - PACKAGE_REFERENCE_BYTES_OFFSET},
+                referenceBytes) == false ||
+            referenceBytes > bytes.size() - PACKAGE_HEADER_BYTES ||
+            detail::TryReadDigest(LuauProfile(), profile) == false ||
+            detail::TryReadDigest(Schema.Digest, contract) == false ||
             std::memcmp(bytes.data() + PACKAGE_PROFILE_OFFSET, profile, DIGEST_BYTES) != 0 ||
             std::memcmp(bytes.data() + PACKAGE_CONTRACT_OFFSET, contract, DIGEST_BYTES) != 0)
         {
             return false;
         }
-        usize cursor = 120;
+        std::memcpy(PackageKey, bytes.data() + PACKAGE_KEY_OFFSET, DIGEST_BYTES);
+        // ReferenceBindings reads the table after the programs.
+        bytes = bytes.first(bytes.size() - referenceBytes);
+        usize cursor = PACKAGE_HEADER_BYTES;
         bool entrypoint = false;
         for (uint32 i = 0; i < programs; ++i)
         {
@@ -1000,7 +1131,7 @@ LuauProvider::Invoke(const Invocation& input, Services services, Outcome& output
     }
     mImpl->Vm.EnableDebugger(false);
     mImpl->Busy = true;
-    if (ValidInput(mImpl->Schema, input, services) == false)
+    if (mImpl->HasForeignReferences(services) == true || ValidInput(mImpl->Schema, input, services) == false)
     {
         mImpl->Busy = false;
         diagnostic = { .Code = Status::InvalidInput };
@@ -1088,7 +1219,8 @@ LuauProvider::BeginDebug(const Invocation& input, Services services, Outcome& ou
     {
         found |= program.Entrypoint && program.Asset == input.Asset && program.Revision == input.Revision;
     }
-    if (found == false || ValidInput(mImpl->Schema, input, services) == false)
+    if (found == false || mImpl->HasForeignReferences(services) == true ||
+        ValidInput(mImpl->Schema, input, services) == false)
     {
         mImpl->Busy = false;
         diagnostic = { .Code = Status::InvalidInput };

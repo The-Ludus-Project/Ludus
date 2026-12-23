@@ -745,8 +745,35 @@ RenderGraphDomain GetRenderGraphDomain(const QString& kind)
 
 bool CanDisableRenderGraphNode(const QString& kind)
 {
-    return kind == QStringLiteral("Accumulate") || kind == QStringLiteral("Denoise") ||
-           kind == QStringLiteral("ToneMap") || kind == QStringLiteral("Antialias") || kind == QStringLiteral("Export");
+    return GetRenderGraphDomain(kind) != RenderGraphDomain::Execution || IsPipelineNode(kind) == true ||
+           kind == QStringLiteral("Raster") || kind == QStringLiteral("Present") || kind == QStringLiteral("Upscale") ||
+           kind == QStringLiteral("Accumulate") || kind == QStringLiteral("Denoise") ||
+           kind == QStringLiteral("ToneMap") || kind == QStringLiteral("Antialias") || kind == QStringLiteral("Switch");
+}
+
+QString DescribeDisabledNode(const QString& kind)
+{
+    if (kind == QStringLiteral("Export") || kind == QStringLiteral("Present"))
+    {
+        return QStringLiteral(
+            "When disabled, this node creates no root. Keep a rendered route for each active camera.");
+    }
+    if (kind == QStringLiteral("Accumulate") || kind == QStringLiteral("ToneMap") ||
+        kind == QStringLiteral("Antialias") || kind == QStringLiteral("Denoise") || kind == QStringLiteral("Upscale"))
+    {
+        return QStringLiteral("When disabled, this node forwards the original color input without processing it.");
+    }
+    if (kind == QStringLiteral("Subgraph"))
+    {
+        return QStringLiteral("Disabling skips all nested passes. A used output needs a matching input with "
+                              "initialized data. Use a Switch to compare color outputs without rewiring.");
+    }
+    if (IsPipelineNode(kind) == true || kind == QStringLiteral("Raster"))
+    {
+        return QStringLiteral("Disabling skips the pass. Each used output needs initialized data on its paired input. "
+                              "Otherwise reconnect its consumers to another producer.");
+    }
+    return QStringLiteral("Disabling skips this node. Reconnect consumers that need its output or enable it again.");
 }
 
 bool IsRenderGraphNodeEnabled(const QJsonObject& node)
@@ -2523,6 +2550,12 @@ void RenderGraphCanvas::refreshFeedback()
         {
             // Short enough to fit beside the activity caption; the label's tooltip lists each port's size.
             sizeLabel = QStringLiteral("Mixed sizes");
+        }
+        if (view->Kind == QStringLiteral("Switch"))
+        {
+            const QJsonObject node = FindNode(configuration(), view->Id);
+            sizeLabel = QStringLiteral("Using %1").arg(GetSelectedSwitchInput(node));
+            resources.append(QStringLiteral("Right-click and choose Select Input to switch color sources."));
         }
         if (view->Kind == QStringLiteral("Accumulate"))
         {

@@ -75,14 +75,13 @@ struct RenderGraphLinkCheck final
 /// Domain of a node kind; unknown kinds are Execution so they remain visible.
 [[nodiscard]] RenderGraphDomain GetRenderGraphDomain(const QString& kind);
 
-/// True for kinds whose authored record may set `"enabled": false` (Accumulate, Denoise, ToneMap, Antialias,
-/// Export).
-/// Mirrors ludus_tools.render_graph `DISABLE_KINDS`; the shared validator still owns legality.
+/// All supported authored node kinds can be disabled. Interface cards have no node kind.
 [[nodiscard]] bool CanDisableRenderGraphNode(const QString& kind);
 
-/// False only when a node that can be disabled is authored with `"enabled": false`. The compiler
-/// then forwards a pass-through node's color input to its consumers, and treats a disabled Export as
-/// no root, so its input needs no connection. The node, its wires and settings stay in the draft.
+/// Explain how to bypass this kind or restore a required producer.
+[[nodiscard]] QString DescribeDisabledNode(const QString& kind);
+
+/// False only for an explicit Boolean false on an authored node.
 [[nodiscard]] bool IsRenderGraphNodeEnabled(const QJsonObject& node);
 
 /// Pre-check a `node.port` -> `node.port` edge against the draft configuration before it is

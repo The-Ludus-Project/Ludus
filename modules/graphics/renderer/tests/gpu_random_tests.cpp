@@ -52,7 +52,7 @@ bool IsAccepted(S status) noexcept
 } // namespace
 
 TEST_CASE("GPU addressed random matches the CPU v1 reference and Random123 known answers",
-          "[renderer][gpu][reference-compute][random][complex]")
+          "[renderer][gpu][reference-compute][random][complex][double-float]")
 {
     rhi::Shutdown();
     struct Guard

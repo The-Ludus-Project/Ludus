@@ -255,6 +255,7 @@ TEST_CASE("the built-in template catalog keeps the editor's existing template li
                                QStringLiteral("ToneMap"),
                                QStringLiteral("Antialias"),
                                QStringLiteral("Denoise"),
+                               QStringLiteral("Switch"),
                                QStringLiteral("Subgraph"),
                                QStringLiteral("Export"),
                                QStringLiteral("Present")});

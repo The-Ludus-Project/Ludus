@@ -8,6 +8,7 @@
 #include "internal/code_references_window.h"
 #include "internal/error_list.h"
 #include "internal/render_graph_canvas.h"
+#include "internal/render_graph_canvas_feedback.h"
 #include "internal/render_graph_document.h"
 #include "internal/render_graph_pipeline.h"
 #include "internal/render_graph_preview_sources.h"
@@ -2976,6 +2977,55 @@ TEST_CASE("Shaders table creates sources in a folder and renames or moves them w
         REQUIRE(source != nullptr);
         REQUIRE(move != nullptr);
         CHECK(source->text() == created);
+        QLineEdit* entry = editor->findChild<QLineEdit*>(QStringLiteral("renderGraphEntryPoint"));
+        REQUIRE(entry != nullptr);
+        CHECK(entry->text() == QStringLiteral("ShaderMain"));
+        CHECK(entry->isReadOnly() == true);
+        QComboBox* choices = editor->findChild<QComboBox*>(QStringLiteral("renderGraphEntryChoices"));
+        QPushButton* addEntry = editor->findChild<QPushButton*>(QStringLiteral("renderGraphAddEntry"));
+        QPushButton* deleteEntry = editor->findChild<QPushButton*>(QStringLiteral("renderGraphDeleteEntry"));
+        QLabel* entryError = editor->findChild<QLabel*>(QStringLiteral("renderGraphEntryError"));
+        REQUIRE(choices != nullptr);
+        REQUIRE(addEntry != nullptr);
+        REQUIRE(deleteEntry != nullptr);
+        REQUIRE(entryError != nullptr);
+        REQUIRE(choices->count() == 1);
+        const auto enterName = [&workspace, addEntry](const QString& name) {
+            QTimer::singleShot(0, &workspace, [name]() {
+                QInputDialog* inputOrNull = qobject_cast<QInputDialog*>(QApplication::activeModalWidget());
+                REQUIRE(inputOrNull != nullptr);
+                inputOrNull->setTextValue(name);
+                inputOrNull->accept();
+            });
+            addEntry->click();
+        };
+        const uint64 beforeEntry = workspace.GetDocument().GetRevision();
+        enterName(QStringLiteral("ShaderMain"));
+        CHECK(workspace.GetDocument().GetRevision() == beforeEntry);
+        CHECK(entryError->text().contains(QStringLiteral("ShaderMain")) == true);
+        enterName(QStringLiteral("SecondKernel"));
+        REQUIRE(workspace.GetDocument().GetRevision() == beforeEntry + 1);
+        CHECK(entryError->text().isEmpty() == true);
+        CHECK(entry->text() == QStringLiteral("SecondKernel"));
+        CHECK(workspace.GetDocument().GetDraft(created).contains("void SecondKernel()") == true);
+        REQUIRE(choices->count() == 2);
+        choices->setCurrentIndex(0);
+        Q_EMIT choices->activated(0);
+        CHECK(entry->text() == QStringLiteral("ShaderMain"));
+        QTimer::singleShot(0, &workspace, []() {
+            QWidget* dialogOrNull = QApplication::activeModalWidget();
+            REQUIRE(dialogOrNull != nullptr);
+            QComboBox* functions = dialogOrNull->findChild<QComboBox*>(QStringLiteral("renderGraphDeleteFunction"));
+            QPushButton* confirm =
+                dialogOrNull->findChild<QPushButton*>(QStringLiteral("renderGraphConfirmDeleteEntry"));
+            REQUIRE(functions != nullptr);
+            REQUIRE(confirm != nullptr);
+            functions->setCurrentText(QStringLiteral("SecondKernel"));
+            confirm->click();
+        });
+        deleteEntry->click();
+        CHECK(choices->count() == 1);
+        CHECK(workspace.GetDocument().GetDraft(created).contains("SecondKernel") == false);
         REQUIRE(move->isEnabled() == true);
         const uint64 revision = workspace.GetDocument().GetRevision();
         QTimer::singleShot(0, &workspace, [&workspace, revision, moved]() {
@@ -3331,6 +3381,117 @@ TEST_CASE("accumulation limits edit through canvas and Properties with undo and 
     CHECK(reopened.GetDraft(GetRootGraph()) == workspace.GetDocument().GetDraft(GetRootGraph()));
 }
 
+TEST_CASE("Switch selects a wired color input from Properties and the canvas without rewiring",
+          "[editor][render-graph][switch-node]")
+{
+    QTemporaryDir project;
+    const QString package = MakePackage(project);
+    RendererWorkspace workspace({});
+    workspace.SetProject(project.path(), 1);
+    REQUIRE(workspace.OpenGraph(QDir(package).filePath(GetRootGraph())) == true);
+    workspace.SetLivePreview(false);
+    QComboBox* kindsOrNull = workspace.findChild<QComboBox*>(QStringLiteral("renderGraphNewKind"));
+    QPushButton* addOrNull = workspace.findChild<QPushButton*>(QStringLiteral("renderGraphAddNode"));
+    REQUIRE(kindsOrNull != nullptr);
+    REQUIRE(addOrNull != nullptr);
+    kindsOrNull->setCurrentText(QStringLiteral("Switch"));
+    addOrNull->click();
+    const QString identity = QStringLiteral("switch");
+    const QString file = GetRootGraph();
+    const QString configuration = GetDefaultConfiguration();
+    REQUIRE(workspace.SelectNode(file, configuration, identity) == true);
+    RenderGraphDocument& document = workspace.GetDocument();
+    QWidget* propertiesOrNull = workspace.findChild<QWidget*>(QStringLiteral("renderGraphProperties"));
+    REQUIRE(propertiesOrNull != nullptr);
+    QSpinBox* countOrNull = propertiesOrNull->findChild<QSpinBox*>(QStringLiteral("renderGraphField_input_count"));
+    REQUIRE(countOrNull != nullptr);
+    CHECK(countOrNull->value() == 2);
+    countOrNull->setValue(3);
+    Q_EMIT countOrNull->editingFinished();
+    REQUIRE(FindNode(document, identity).value(QStringLiteral("input_count")).toInt() == 3);
+    REQUIRE(document.Connect(file, configuration, QStringLiteral("raster.color"), QStringLiteral("switch.input1")) ==
+            RenderGraphDocumentStatus::Ok);
+    REQUIRE(document.Connect(file, configuration, QStringLiteral("color.texture"), QStringLiteral("switch.input3")) ==
+            RenderGraphDocumentStatus::Ok);
+    REQUIRE(document.ReplaceConnection(file,
+                                       configuration,
+                                       QStringLiteral("switch.color"),
+                                       QStringLiteral("output.texture")) == RenderGraphDocumentStatus::Ok);
+    REQUIRE(workspace.SelectNode(file, configuration, identity) == true);
+    countOrNull = propertiesOrNull->findChild<QSpinBox*>(QStringLiteral("renderGraphField_input_count"));
+    REQUIRE(countOrNull != nullptr);
+    CHECK(countOrNull->minimum() == 3);
+    QComboBox* selectionOrNull = propertiesOrNull->findChild<QComboBox*>(QStringLiteral("renderGraphField_selected"));
+    REQUIRE(selectionOrNull != nullptr);
+    CHECK(selectionOrNull->currentText().contains(QStringLiteral("raster.color")) == true);
+    const QJsonObject original = GetConfiguration(document, file, configuration);
+    selectionOrNull->setCurrentIndex(2);
+    Q_EMIT selectionOrNull->activated(2);
+    CHECK(FindNode(document, identity).value(QStringLiteral("selected")).toInt() == 3);
+    CHECK(InspectRenderGraphActivity(document, file, configuration).value(QStringLiteral("raster")).Activity ==
+          RenderGraphActivity::Inactive);
+    CHECK(InspectRenderGraphActivity(document, file, configuration).value(identity).Label ==
+          QStringLiteral("Needs color source"));
+    workspace.resize(1200, 800);
+    workspace.show();
+    propertiesOrNull->hide();
+    QCoreApplication::processEvents();
+    RenderGraphCanvas& canvas = workspace.GetCanvas();
+    canvas.Rebuild();
+    REQUIRE(canvas.GetPortPosition(QStringLiteral("switch.input3"), false).isNull() == false);
+    QTimer::singleShot(0, &canvas, []() {
+        QMenu* menuOrNull = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        REQUIRE(menuOrNull != nullptr);
+        QAction* firstOrNull = menuOrNull->findChild<QAction*>(QStringLiteral("renderGraphSwitchInput1"));
+        QAction* thirdOrNull = menuOrNull->findChild<QAction*>(QStringLiteral("renderGraphSwitchInput3"));
+        REQUIRE(firstOrNull != nullptr);
+        REQUIRE(thirdOrNull != nullptr);
+        CHECK(thirdOrNull->isChecked() == true);
+        CHECK(firstOrNull->text().contains(QStringLiteral("raster.color")) == true);
+        menuOrNull->close();
+        firstOrNull->trigger();
+    });
+    const QPoint point = canvas.mapFromScene(canvas.GetNodePosition(identity) + QPointF(20, 10));
+    QContextMenuEvent context(QContextMenuEvent::Mouse, point, canvas.viewport()->mapToGlobal(point));
+    QApplication::sendEvent(canvas.viewport(), &context);
+    CHECK(GetConfiguration(document, file, configuration) == original);
+    workspace.Undo();
+    CHECK(FindNode(document, identity).value(QStringLiteral("selected")).toInt() == 3);
+    workspace.Redo();
+    QTimer::singleShot(0, &canvas, [&canvas, propertiesOrNull]() {
+        QMenu* menuOrNull = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        REQUIRE(menuOrNull != nullptr);
+        QAction* editOrNull = menuOrNull->findChild<QAction*>(QStringLiteral("renderGraphEditNodeAction"));
+        REQUIRE(editOrNull != nullptr);
+        QTimer::singleShot(0, &canvas, [propertiesOrNull]() {
+            QDialog* dialogOrNull = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            REQUIRE(dialogOrNull != nullptr);
+            CHECK(propertiesOrNull->isVisible() == false);
+            const QString field = QStringLiteral("renderGraphField_selected");
+            QComboBox* selectOrNull = dialogOrNull->findChild<QComboBox*>(field);
+            REQUIRE(selectOrNull != nullptr);
+            Q_EMIT selectOrNull->activated(1);
+            const QString problem = QStringLiteral("renderGraphSwitchProblem");
+            QLabel* messageOrNull = dialogOrNull->findChild<QLabel*>(problem);
+            REQUIRE(messageOrNull != nullptr);
+            CHECK(messageOrNull->text().contains(QStringLiteral("switch.input2")) == true);
+            selectOrNull = dialogOrNull->findChild<QComboBox*>(field);
+            REQUIRE(selectOrNull != nullptr);
+            Q_EMIT selectOrNull->activated(0);
+            CHECK(dialogOrNull->findChild<QLabel*>(problem) == nullptr);
+            dialogOrNull->accept();
+        });
+        menuOrNull->close();
+        editOrNull->trigger();
+    });
+    QContextMenuEvent details(QContextMenuEvent::Mouse, point, canvas.viewport()->mapToGlobal(point));
+    QApplication::sendEvent(canvas.viewport(), &details);
+    REQUIRE(workspace.Save() == true);
+    RenderGraphDocument reopened;
+    REQUIRE(reopened.Load(package, file) == RenderGraphDocumentStatus::Ok);
+    CHECK(GetConfiguration(reopened, file, configuration) == original);
+}
+
 TEST_CASE("disabling a node keeps its settings and wires through canvas and Properties",
           "[editor][render-graph][disable-node]")
 {
@@ -3409,6 +3570,97 @@ TEST_CASE("disabling a node keeps its settings and wires through canvas and Prop
     RenderGraphDocument reopened;
     REQUIRE(reopened.Load(package, GetRootGraph()) == RenderGraphDocumentStatus::Ok);
     CHECK(reopened.GetDraft(GetRootGraph()) == workspace.GetDocument().GetDraft(GetRootGraph()));
+}
+
+TEST_CASE("Subgraph toggles preserve the whole instance and its wires on every editing surface",
+          "[editor][render-graph][disable-node]")
+{
+    QTemporaryDir project;
+    const QString package = MakePackage(project);
+    RendererWorkspace workspace({});
+    workspace.SetProject(project.path(), 1);
+    REQUIRE(workspace.OpenGraph(QDir(package).filePath(GetRootGraph())) == true);
+    workspace.SetLivePreview(false);
+    const QString identity = QStringLiteral("raster");
+    REQUIRE(workspace.SelectNode(GetRootGraph(), GetDefaultConfiguration(), identity) == true);
+    QWidget* propertiesOrNull = workspace.findChild<QWidget*>(QStringLiteral("renderGraphProperties"));
+    REQUIRE(propertiesOrNull != nullptr);
+    workspace.resize(1200, 800);
+    workspace.show();
+    propertiesOrNull->hide();
+    QCoreApplication::processEvents();
+    RenderGraphCanvas& canvas = workspace.GetCanvas();
+    canvas.Rebuild();
+    const RenderGraphDocument& document = workspace.GetDocument();
+    const QJsonObject original = FindNode(document, identity);
+    REQUIRE(original.value(QStringLiteral("kind")) == QStringLiteral("Subgraph"));
+    const QJsonObject configuration = GetConfiguration(document, GetRootGraph(), GetDefaultConfiguration());
+    const QByteArray library = document.GetDraft(GetLibrary());
+    const uint64 revision = document.GetRevision();
+    const auto openMenu = [&canvas, &identity]() {
+        const QPoint point = canvas.mapFromScene(canvas.GetNodePosition(identity) + QPointF(20, 10));
+        QContextMenuEvent context(QContextMenuEvent::Mouse, point, canvas.viewport()->mapToGlobal(point));
+        QApplication::sendEvent(canvas.viewport(), &context);
+    };
+    QTimer::singleShot(0, &canvas, []() {
+        QMenu* menuOrNull = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        REQUIRE(menuOrNull != nullptr);
+        QAction* actionOrNull = menuOrNull->findChild<QAction*>(QStringLiteral("renderGraphDisableNodeAction"));
+        REQUIRE(actionOrNull != nullptr);
+        CHECK(actionOrNull->isChecked() == false);
+        CHECK(actionOrNull->toolTip().contains(QStringLiteral("nested")) == true);
+        menuOrNull->close();
+        actionOrNull->trigger();
+    });
+    openMenu();
+    CHECK(document.GetRevision() == revision + 1);
+    QJsonObject disabled = original;
+    disabled.insert(QStringLiteral("enabled"), false);
+    CHECK(FindNode(document, identity) == disabled);
+    workspace.Undo();
+    CHECK(GetConfiguration(document, GetRootGraph(), GetDefaultConfiguration()) == configuration);
+    workspace.Redo();
+    REQUIRE(workspace.Save() == true);
+    RenderGraphDocument reopened;
+    REQUIRE(reopened.Load(package, GetRootGraph()) == RenderGraphDocumentStatus::Ok);
+    CHECK(FindNode(reopened, identity) == disabled);
+    CHECK(reopened.GetDraft(GetLibrary()) == library);
+    CHECK(GetConfiguration(reopened, GetRootGraph(), GetDefaultConfiguration()).value(QStringLiteral("edges")) ==
+          configuration.value(QStringLiteral("edges")));
+
+    QTimer::singleShot(0, &canvas, [&canvas, propertiesOrNull]() {
+        QMenu* menuOrNull = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        REQUIRE(menuOrNull != nullptr);
+        QAction* editOrNull = menuOrNull->findChild<QAction*>(QStringLiteral("renderGraphEditNodeAction"));
+        REQUIRE(editOrNull != nullptr);
+        QTimer::singleShot(0, &canvas, [propertiesOrNull]() {
+            QDialog* dialogOrNull = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            REQUIRE(dialogOrNull != nullptr);
+            CHECK(propertiesOrNull->isVisible() == false);
+            QCheckBox* enabledOrNull = dialogOrNull->findChild<QCheckBox*>(QStringLiteral("renderGraphField_enabled"));
+            REQUIRE(enabledOrNull != nullptr);
+            CHECK(enabledOrNull->isChecked() == false);
+            QLabel* explanationOrNull =
+                dialogOrNull->findChild<QLabel*>(QStringLiteral("renderGraphDisabledExplanation"));
+            REQUIRE(explanationOrNull != nullptr);
+            CHECK(explanationOrNull->text().contains(QStringLiteral("uninitialized target color.texture")) == true);
+            CHECK(explanationOrNull->text().contains(QStringLiteral("Re-enable raster")) == true);
+            enabledOrNull->click();
+            CHECK(dialogOrNull->findChild<QLabel*>(QStringLiteral("renderGraphDisabledExplanation")) == nullptr);
+            dialogOrNull->accept();
+        });
+        menuOrNull->close();
+        editOrNull->trigger();
+    });
+    openMenu();
+    CHECK(GetConfiguration(document, GetRootGraph(), GetDefaultConfiguration()) == configuration);
+    propertiesOrNull->show();
+    QCheckBox* enabledOrNull = propertiesOrNull->findChild<QCheckBox*>(QStringLiteral("renderGraphField_enabled"));
+    REQUIRE(enabledOrNull != nullptr);
+    CHECK(enabledOrNull->isChecked() == true);
+    enabledOrNull->click();
+    CHECK(FindNode(document, identity) == disabled);
+    CHECK(document.GetDraft(GetRootGraph()) == reopened.GetDraft(GetRootGraph()));
 }
 
 TEST_CASE("disabling an Export node keeps its type and wire", "[editor][render-graph][disable-node]")

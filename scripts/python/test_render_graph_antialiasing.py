@@ -88,6 +88,14 @@ class AntialiasingTests(unittest.TestCase):
         self.node('tonemap')['enabled'] = False
         self.assertEqual('Fast', self.lowered(self.compile())[0]['Antialiasing'])
 
+    def test_filter_follows_the_selected_switch_input(self):
+        expected = self.compile()['passes']
+        source = next(edge for edge in self.configuration['edges'] if edge['to'] == 'antialias.color')
+        self.configuration['nodes'].append({'id': 'choice', 'kind': 'Switch', 'input_count': 2, 'selected': 1})
+        self.configuration['edges'].append({'from': source['from'], 'to': 'choice.input1'})
+        source['from'] = 'choice.color'
+        self.assertEqual(expected, self.compile()['passes'])
+
     def test_only_the_clustered_deferred_profile_filters(self):
         self.node('tonemap')['enabled'] = False
         plan = self.compile()

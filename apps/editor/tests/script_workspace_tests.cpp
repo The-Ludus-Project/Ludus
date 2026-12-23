@@ -110,8 +110,10 @@ void CopyScriptedGame(const QString& root, const QTemporaryDir& project)
 {
     REQUIRE(QDir(project.path()).mkdir(QStringLiteral("src")));
     REQUIRE(QDir(project.path()).mkdir(QStringLiteral("behaviors")));
+    REQUIRE(QDir(project.path()).mkdir(QStringLiteral("assets")));
     const QDir sample(QDir(root).filePath(QStringLiteral("examples/scripted-game")));
     for (const auto& name : {QStringLiteral("CMakeLists.txt"),
+                             QStringLiteral("assets/catalog.json"),
                              QStringLiteral("CMakePresets.json"),
                              QStringLiteral("ludus.project.json"),
                              QStringLiteral("ludus.lock.json"),
@@ -124,7 +126,8 @@ void CopyScriptedGame(const QString& root, const QTemporaryDir& project)
                              QStringLiteral("behaviors/contract.json"),
                              QStringLiteral("behaviors/package.json"),
                              QStringLiteral("behaviors/encounter.json"),
-                             QStringLiteral("behaviors/encounter.luau")})
+                             QStringLiteral("behaviors/encounter.luau"),
+                             QStringLiteral("behaviors/finish.luau")})
     {
         REQUIRE(QFile::copy(sample.filePath(name), project.filePath(name)));
     }
@@ -149,7 +152,8 @@ TEST_CASE("script assets retain drafts and reject external overwrite", "[editor]
                              QStringLiteral("behaviors/package.json"),
                              QStringLiteral("behaviors/contract.json"),
                              QStringLiteral("behaviors/encounter.json"),
-                             QStringLiteral("behaviors/encounter.luau")})
+                             QStringLiteral("behaviors/encounter.luau"),
+                             QStringLiteral("behaviors/finish.luau")})
     {
         REQUIRE(QFile::copy(sample.filePath(name), project.filePath(name)));
     }
@@ -281,7 +285,8 @@ TEST_CASE("scripts tab hands the controls back once a script is chosen", "[edito
                              QStringLiteral("behaviors/package.json"),
                              QStringLiteral("behaviors/contract.json"),
                              QStringLiteral("behaviors/encounter.json"),
-                             QStringLiteral("behaviors/encounter.luau")})
+                             QStringLiteral("behaviors/encounter.luau"),
+                             QStringLiteral("behaviors/finish.luau")})
     {
         REQUIRE(QFile::copy(sample.filePath(name), project.filePath(name)));
     }
@@ -322,7 +327,8 @@ TEST_CASE("script document actions save pending graph cells and route history", 
                              QStringLiteral("behaviors/package.json"),
                              QStringLiteral("behaviors/contract.json"),
                              QStringLiteral("behaviors/encounter.json"),
-                             QStringLiteral("behaviors/encounter.luau")})
+                             QStringLiteral("behaviors/encounter.luau"),
+                             QStringLiteral("behaviors/finish.luau")})
     {
         REQUIRE(QFile::copy(sample.filePath(name), project.filePath(name)));
     }
@@ -1028,7 +1034,8 @@ TEST_CASE("Luau completes the hosted binding and formats the authored draft", "[
                                 QStringLiteral("behaviors/package.json"),
                                 QStringLiteral("behaviors/contract.json"),
                                 QStringLiteral("behaviors/encounter.json"),
-                                QStringLiteral("behaviors/encounter.luau")})
+                                QStringLiteral("behaviors/encounter.luau"),
+                                QStringLiteral("behaviors/finish.luau")})
     {
         REQUIRE(QFile::copy(sample.filePath(path), project.filePath(path)) == true);
     }

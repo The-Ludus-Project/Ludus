@@ -49,6 +49,7 @@ def compile_entry(output, compiler, luslc, source_name, entry, includes=()):
     for source in [ROOT / 'modules/foundation/math/shaders/math.luslh',
                    ROOT / 'modules/foundation/math/shaders/math.slang',
                    ROOT / 'modules/foundation/math/shaders/complex.slang',
+                   ROOT / 'modules/foundation/math/shaders/double_float.slang',
                    *sorted((OWNER / 'shaders').glob('*.lusl*')), *includes]:
         shutil.copyfile(source, source_directory / source.name)
     layout.write_shader_layout(source_directory)

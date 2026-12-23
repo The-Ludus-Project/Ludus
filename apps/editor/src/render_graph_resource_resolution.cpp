@@ -158,6 +158,10 @@ QString ResolveName(const RenderGraphDocument& document,
     {
         target = port;
     }
+    else if (kind == QStringLiteral("Switch"))
+    {
+        target = GetSelectedSwitchInput(node);
+    }
     else if (kind == QStringLiteral("Upscale"))
     {
         target = QStringLiteral("destination");

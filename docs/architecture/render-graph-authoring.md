@@ -2331,14 +2331,7 @@ The logical plan retains both operations and their color resource versions;
 execution fuses them into the ray producer in linear-mean, exposure, Reinhard,
 sRGB order before the RGBA8 write. Without ToneMap, the graph clamps linear RGB
 at that write. In-place version ownership rejects readers of an intermediate
-raw version alongside a transformed version. A node authored with `"enabled": false`
-is [disabled](../development/render-graph-authoring.md#disable-a-node): source
-loading forwards its input's source to its consumers before validation of routes
-and lowering, so the plan and runtime package contain no trace of it and need no
-version change. Of the pass-through kinds, only Accumulate, Denoise, ToneMap and Antialias admit the field,
-because each has one input and one output of the same type and extent. Export, a sink,
-also admits it: a disabled Export keeps its structurally checked wire but is not a root,
-so route selection never retains its producers. This bounded profile accepts ray
+raw version alongside a transformed version. This bounded profile accepts ray
 color only; it does not promise a general HDR raster post-processing pipeline.
 
 An [Antialias node](../development/render-graph-authoring.md#antialias-raster-output)
@@ -2350,6 +2343,21 @@ A ray or scene compute image passes through the node with no operation in the pl
 Runtime package version 55 appends one `SpatialAntialiasing` word per pass and is written
 only when a pass filters. It implies every earlier capability, so repackaging a generation
 that predates version 54's per-face point shadows is rejected with a rebuild request.
+
+A [Switch](../development/render-graph-authoring.md#switch-between-color-inputs)
+selects a one-based color input during graph compilation. Structural validation
+covers all inputs before route selection. Only the selected input creates a
+dependency for this consumer. Its initialized value reaches downstream nodes
+with the original resource version, camera and producer, so Accumulate can
+still fuse into the selected transport. A Switch adds no runtime operation.
+
+Any node can be [disabled](../development/render-graph-authoring.md#disable-a-node).
+The compiler checks the authored graph before resolving requested outputs
+for each instance. It skips disabled effects and descends only into retained
+Subgraphs. Consumers of a disabled output use the paired input's existing
+value, with its original producer, resource version and camera provenance.
+Ambiguous, missing and undefined sources fail validation. Disabled nodes need
+no runtime opcode or package version change.
 
 Numeric plan version 10 and runtime package version 14 append the float32
 ToneMappingExposure field after AccumulationSamples. Zero bypasses conversion;
