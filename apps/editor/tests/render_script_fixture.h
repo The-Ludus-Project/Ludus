@@ -19,7 +19,7 @@
 #include <QJsonObject>
 #include <QTemporaryDir>
 #include <QTest>
-#include <QtEnvironmentVariables>
+#include <QtGlobal>
 #include <catch2/catch_test_macros.hpp>
 
 namespace ludus::editor::render_script_tests
