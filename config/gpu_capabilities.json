@@ -73,6 +73,12 @@
       ]
     },
     {
+      "pattern": "^ludus_renderer_render_tests$",
+      "capabilities": [
+        "compute-storage"
+      ]
+    },
+    {
       "pattern": "^ludus_renderer_reference: (GPU directional GGX PDF|RT1 directional GGX|RT1 scalar glTF metal|RT1 scalar anisotropy) ",
       "capabilities": [
         "compute-storage"

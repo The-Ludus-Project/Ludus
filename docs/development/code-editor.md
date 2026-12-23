@@ -585,7 +585,7 @@ shaders; there the window says Target Code needs the native editor.
 In Slang and LUSL sources, a color constructor shows a small swatch before it.
 Mark a value as a color with its type: the Slang aliases `ColorRgb` and
 `ColorRgba` from `math.slang`, or the LUSL [`LinearRgb` space](../modules/tooling/shader-language.md#colors)
-from `math.luslh`:
+from `foundation_math.luslh`:
 
 ```slang
 ColorRgb tint = float3(0.8, 0.1, 0.1);

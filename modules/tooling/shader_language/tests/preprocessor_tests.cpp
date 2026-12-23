@@ -255,9 +255,11 @@ TEST_CASE("LUSL preprocessor exposes configuration values as read-only macros", 
 TEST_CASE("LUSL preprocessor resolves includes inside the snapshot", "[shader-language][preprocessor]")
 {
     Snapshot snapshot;
-    snapshot.AddFile("shaders/main.lusl", "#include \"common/math.luslh\"\n#include \"lights.luslh\"\nmain\n")
-        .AddFile("shaders/common/math.luslh", "#pragma once\nmath\n#include \"../common/math.luslh\"\n")
-        .AddFile("lights.luslh", "#include \"shaders/common/math.luslh\"\nlights\n")
+    snapshot
+        .AddFile("shaders/main.lusl", "#include \"common/foundation_math.luslh\"\n#include \"lights.luslh\"\nmain\n")
+        .AddFile("shaders/common/foundation_math.luslh",
+                 "#pragma once\nmath\n#include \"../common/foundation_math.luslh\"\n")
+        .AddFile("lights.luslh", "#include \"shaders/common/foundation_math.luslh\"\nlights\n")
         .AddFile("unused.luslh", "unused\n")
         .AddFile("shaders/slang.slang", "slang\n");
     REQUIRE(snapshot.Run("shaders/main.lusl") == Status::Ready);

@@ -1,0 +1,132 @@
+// Thanks to Majercik et al., Dynamic Diffuse Global Illumination with Ray-Traced
+// Irradiance Fields, JCGT 2019, sections 3-5, https://jcgt.org/published/0008/02/01/.
+// One workgroup per cell. Each accepted World revision replaces the entire field.
+#include "foundation_math.luslh"
+#include "probe_volume_layout.luslh"
+extern slang "probe_volume_layout.h"
+{
+};
+extern slang "raster_bindings.slang"
+{
+};
+
+extern slang "probe_ray_query.slang"
+{
+    StructuredBuffer<float32x4> probeInputs;
+    RWStructuredBuffer<float32x4> probeField;
+    bool TraceProbeHit(float32x3 originWorld, float32x3 directionWorld, float32 rangeWorld,
+                       out float32 outDistanceWorld, out uint32 outPrimitive, out float32x2 outBarycentric);
+    bool IsProbeLightVisible(float32x3 originWorld, float32x3 directionWorld, float32 rangeWorld);
+};
+static const uint32 PROBE_RAYS = LUDUS_DDGI_RAYS;
+groupshared float32x4 directionsAndDistances[PROBE_RAYS] = void;
+groupshared float32x3 incomingRadiance[PROBE_RAYS] = void;
+static const float32 RAY_BIAS_METRES = 0.0005;
+static const float32 MIN_DISTANCE_SQUARED = 0.0001;
+static const float32 DIFFUSE_FRACTION = 0.96;
+static const uint32 INSTANCE_MASK = 255;
+static const float32 GOLDEN_TURN = 0.61803398875;
+static const float32 MOMENT_EXPONENT = 32;
+static const float32 MIN_WEIGHT = 1e-10;
+
+float32x3 ComputeBinDirection(uint32 index)
+{
+    float32x2 xy = (float32x2(uint32x2(index % LUDUS_DDGI_EDGE, index / LUDUS_DDGI_EDGE)) + 0.5) * (2.0 / LUDUS_DDGI_EDGE) - 1;
+    float32x3 directionWorld = float32x3(xy, 1 - abs(xy.x) - abs(xy.y));
+    if (directionWorld.z < 0)
+        directionWorld.xy = (1 - abs(xy.yx)) * float32x2(sign(xy));
+    return normalize(directionWorld);
+}
+
+[noinline] float32x3
+    TraceProbe(float32x3 originWorld, float32x3 directionWorld, float32 rangeWorld, uint32 lights, out float32 outDistanceWorld)
+{
+    uint32 primitive;
+    float32x2 barycentric;
+    if (TraceProbeHit(originWorld, directionWorld, rangeWorld, out outDistanceWorld, out primitive, out barycentric) == false)
+        return float32x3(0);
+    float32x3 hitWorld = originWorld + directionWorld * outDistanceWorld;
+    uint32 triangle = LUDUS_DDGI_GRID_WORDS + lights * LUDUS_DDGI_LIGHT_WORDS +
+        primitive * LUDUS_DDGI_TRIANGLE_WORDS;
+    float32x4 normalAndOffset = probeInputs[triangle];
+    float32x3 normalWorld = normalAndOffset.xyz;
+    if (dot(normalWorld, directionWorld) > 0)
+        normalWorld = -normalWorld;
+    float32x4 colorAndWidth = probeInputs[triangle + 1];
+    float32x4 firstPair = probeInputs[triangle + 2];
+    float32x4 lastPair = probeInputs[triangle + LUDUS_DDGI_TRIANGLE_WORDS - 1];
+    float32x2 uv =
+        firstPair.xy + barycentric.x * (firstPair.zw - firstPair.xy) + barycentric.y * (lastPair.xy - firstPair.xy);
+    uint32 width = uint32(colorAndWidth.w);
+    uint32x2 texel = min(uint32x2(frac(uv) * float32(width)), uint32x2(width - 1));
+    float32x3 albedo = colorAndWidth.rgb * probeInputs[uint32(normalAndOffset.w) + texel.y * width + texel.x].rgb;
+    float32x3 sum = float32x3(0);
+    for (uint32 i = 0; i < lights; ++i)
+    {
+        uint32 base = LUDUS_DDGI_GRID_WORDS + i * LUDUS_DDGI_LIGHT_WORDS;
+        float32x4 positionRange = probeInputs[base];
+        float32x4 directionOuter = probeInputs[base + 1];
+        float32x4 intensityInner = probeInputs[base + 2];
+        bool isDistant = positionRange.w == 0;
+        float32x3 deltaWorld = positionRange.xyz - hitWorld;
+        float32 distanceWorld = isDistant == true ? rangeWorld : length(deltaWorld);
+        if (distanceWorld <= 2 * RAY_BIAS_METRES || (isDistant == false && distanceWorld >= positionRange.w))
+            continue;
+        float32x3 lightWorld = isDistant == true ? -directionOuter.xyz : deltaWorld / distanceWorld;
+        float32 cosine = dot(lightWorld, normalWorld);
+        if (cosine <= 0)
+            continue;
+        float32 ratio = isDistant == true ? 0 : distanceWorld / positionRange.w;
+        float32 window = saturate(1 - ratio * ratio * ratio * ratio);
+        if (directionOuter.w > -1)
+            window *= saturate((dot(-lightWorld, directionOuter.xyz) - directionOuter.w) /
+                               (intensityInner.w - directionOuter.w));
+        if (window <= 0)
+            continue;
+        if (IsProbeLightVisible(hitWorld + normalWorld * RAY_BIAS_METRES, lightWorld, distanceWorld - RAY_BIAS_METRES) == true)
+            sum += intensityInner.rgb * (cosine * window * window /
+                                         (isDistant == true ? 1 : max(distanceWorld * distanceWorld, MIN_DISTANCE_SQUARED)));
+    }
+    return sum * albedo * (DIFFUSE_FRACTION / PI);
+}
+
+[stage(compute), threads(LUDUS_DDGI_RAYS, 1, 1)]
+void ComputeMain(uint32x3 group : GroupId, uint32 lane : GroupIndex)
+{
+    uint32 probe = group.x;
+    float32x4 lower = probeInputs[0];
+    float32x4 spacing = probeInputs[1];
+    uint32x3 counts = uint32x3(probeInputs[2].xyz);
+    if (probe == 0 && lane < LUDUS_DDGI_GRID_WORDS)
+        probeField[lane] = probeInputs[lane];
+    uint32x3 cell = uint32x3(probe % counts.x, probe / counts.x % counts.y, probe / (counts.x * counts.y));
+    float32x3 originWorld = lower.xyz + (float32x3(cell) + 0.5) * spacing.xyz;
+    float32 z = 1 - 2 * (float32(lane) + 0.5) / LUDUS_DDGI_RAYS;
+    float32 azimuth = 2 * PI * frac((float32(lane) + float32(probe) * 0.5) * GOLDEN_TURN);
+    float32 radius = sqrt(max(1 - z * z, 0));
+    float32x3 directionWorld = float32x3(radius * cos(azimuth), z, radius * sin(azimuth));
+    float32 distanceWorld;
+    incomingRadiance[lane] = TraceProbe(originWorld, directionWorld, spacing.w, uint32(lower.w), out distanceWorld);
+    directionsAndDistances[lane] = float32x4(directionWorld, min(distanceWorld, 2 * length(spacing.xyz)));
+    barrier groupshared;
+    if (lane >= LUDUS_DDGI_BINS)
+        return;
+    float32x3 axisWorld = ComputeBinDirection(lane);
+    float32x3 sum = float32x3(0);
+    float32x2 moments = float32x2(0);
+    float32 weight = 0;
+    float32 depthWeight = 0;
+    for (uint32 i = 0; i < LUDUS_DDGI_RAYS; ++i)
+    {
+        float32x4 sampleValue = directionsAndDistances[i];
+        float32 cosine = saturate(dot(axisWorld, sampleValue.xyz));
+        sum += incomingRadiance[i] * cosine;
+        weight += cosine;
+        float32 visibility = pow(cosine, MOMENT_EXPONENT);
+        moments += visibility * float32x2(sampleValue.w, sampleValue.w * sampleValue.w);
+        depthWeight += visibility;
+    }
+    uint32 address = LUDUS_DDGI_GRID_WORDS + (probe * LUDUS_DDGI_BINS + lane) * LUDUS_DDGI_BIN_WORDS;
+    probeField[address] = float32x4(sum / max(weight, MIN_WEIGHT), 1);
+    probeField[address + 1] = float32x4(moments / max(depthWeight, MIN_WEIGHT), 0, 0);
+}

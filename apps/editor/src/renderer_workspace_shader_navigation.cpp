@@ -10,6 +10,7 @@
 #include "internal/code_document_tab.h"
 #include "internal/code_editor.h"
 #include "internal/code_editor_area.h"
+#include "internal/render_graph_pass_bindings.h"
 #include "internal/render_graph_shader_assistance.h"
 #include "internal/render_graph_shader_explorer.h"
 #include "internal/render_graph_shader_explorer_window.h"
@@ -21,6 +22,7 @@
 #include <QLabel>
 #include <QLayout>
 #include <QPointer>
+#include <QPushButton>
 #include <QScopedValueRollback>
 #include <QTabWidget>
 #include <QTextBlock>
@@ -57,8 +59,73 @@ const QString SHADER_SESSION_PREFIX = QStringLiteral("shader:");
 }
 } // namespace
 
+RenderGraphShaderTarget RendererWorkspace::getBindingTarget() const
+{
+    const RenderGraphShaderTarget& target =
+        IsShaderPinned() == true && activeGraphCodeTab() == mShaderPinTab.data() ? mShaderPin.Target : mShaderTarget;
+    const RenderGraphShaderAssistance* assistanceOrNull = activeShaderAssistance();
+    if (target.Source != shaderInterfaceFile() || assistanceOrNull == nullptr ||
+        assistanceOrNull->MatchesProgram(target.Program) == false)
+    {
+        return {};
+    }
+    return target;
+}
+
 void RendererWorkspace::setUpShaderNavigation()
 {
+    connect(mCanvas,
+            &RenderGraphCanvas::ShaderBindingRequested,
+            this,
+            [this](const QString& endpoint, bool isOutput, const QString& slot) {
+                const QString node = endpoint.section(QLatin1Char('.'), 0, 0);
+                QString reason;
+                if (IsShaderPinned() == true &&
+                    (mShaderPin.Target.Node != node || mShaderPin.Target.Slot != slot ||
+                     mShaderPin.Target.Graph != mCanvas->GetFile() ||
+                     mShaderPin.Target.Configuration != mCanvas->GetConfiguration() ||
+                     mShaderPin.Target.Callers != MakeRenderGraphShaderCallers(mCanvas->GetHistory().GetPath())))
+                {
+                    mCanvas->ShowNavigationProblem(
+                        QStringLiteral("Unpin the current shader before revealing another pass binding."));
+                    return;
+                }
+                if (OpenShaderStage(mCanvas->GetFile(), mCanvas->GetConfiguration(), node, slot, reason) == false)
+                {
+                    mCanvas->ShowNavigationProblem(reason);
+                    return;
+                }
+                mSourceInterfaceToggle->setChecked(true);
+                if (mPassBindings->Select(endpoint, isOutput) == false)
+                {
+                    mCanvas->ShowNavigationProblem(
+                        QStringLiteral("No matching draft binding. Check the stage and port in Details."));
+                }
+            });
+    connect(mPassBindings,
+            &RenderGraphPassBindings::PortRequested,
+            this,
+            [this](const RenderGraphShaderTarget& target,
+                   foundation::uint64 revision,
+                   const QString& endpoint,
+                   bool isOutput) {
+                QString reason;
+                if (mDocument.GetRevision() != revision || target != getBindingTarget() ||
+                    ResolveRenderGraphShaderTarget(mDocument, target, reason) != RenderGraphShaderTargetState::Current)
+                {
+                    mPassBindings->ShowProblem(QStringLiteral("The binding changed. Reveal it again from the pass."));
+                    return;
+                }
+                const QScopedValueRollback<bool> restoring(mIsRestoringShaderLocation, true);
+                if (ShowShaderExplorerNode(target, reason) == false ||
+                    mCanvas->GetPortType(endpoint, isOutput).isEmpty() == true)
+                {
+                    mPassBindings->ShowProblem(
+                        QStringLiteral("Cannot reveal %1. Reopen the pass. %2").arg(endpoint, reason));
+                    return;
+                }
+                mCanvas->RevealPort(endpoint, isOutput);
+            });
     connect(mCanvas, &RenderGraphCanvas::ShaderStageRequested, this, [this](const QString& node, const QString& slot) {
         QString reason;
         if (OpenShaderStage(mCanvas->GetFile(), mCanvas->GetConfiguration(), node, slot, reason) == false)
@@ -664,6 +731,11 @@ void RendererWorkspace::resetShaderNavigation()
 
 void RendererWorkspace::refreshShaderNavigation()
 {
+    // A same-file visit can change the caller or program without switching Code tabs.
+    if (mPassBindings->GetTarget() != getBindingTarget())
+    {
+        updateSourceInterfaceContents();
+    }
     if (mShaderNavigation.isNull() == true)
     {
         return;

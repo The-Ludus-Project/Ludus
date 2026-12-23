@@ -150,8 +150,10 @@ def list_jobs(client, run_id: int) -> list[dict]:
             raise HealthError(f"Run {run_id} returned no job listing.")
         jobs.extend(job for job in batch if isinstance(job, dict))
         total = listing.get("total_count")
-        if not batch or not isinstance(total, int) or len(jobs) >= total:
+        if not isinstance(total, int) or len(jobs) >= total:
             return jobs
+        if not batch:
+            raise HealthError(f"GitHub listed {len(jobs)} of {total} jobs of run {run_id}.")
     raise HealthError(f"Run {run_id} has more jobs than the bounded listing reads.")
 
 
@@ -212,8 +214,13 @@ def read_batch(client, run: dict) -> Health | None:
 
 
 def validated_batches(client):
-    """Yield validated main batch runs, newest first, within the scan bound."""
+    """Yield validated main batch runs, newest first, within the scan bound.
+
+    GitHub can answer a listing with success but no runs. main always has completed batch runs, so an empty
+    listing, or one that ends before its own total, is missing metadata rather than an open develop.
+    """
     scanned = 0
+    listed = 0
     page = 1
     while scanned < MAX_SCANNED_BATCH_RUNS:
         listing = client.get(f"actions/workflows/{BATCH_WORKFLOW}/runs?branch=main&status=completed"
@@ -221,8 +228,13 @@ def validated_batches(client):
         runs = listing.get("workflow_runs") if isinstance(listing, dict) else None
         if not isinstance(runs, list):
             raise HealthError("The batch run listing is unavailable.")
+        total = listing.get("total_count")
         if not runs:
+            if listed == 0 or (isinstance(total, int) and listed < total):
+                raise HealthError(f"GitHub listed {listed} of {total} completed batch runs, "
+                                  "so develop's health is unknown.")
             return
+        listed += len(runs)
         for run in sorted((run for run in runs if isinstance(run, dict) and isinstance(run.get("id"), int)),
                           key=lambda run: run["id"], reverse=True):
             scanned += 1

@@ -1,12 +1,10 @@
-// Generated from scene_shader.luslh.in by cmake/shaders/generate_luslh.py from Slang reflection;
-// edit the template, not this file.
 // LUSL declarations of the shared scene shader interface (scene_shader.slang), for render-graph
 // callbacks of scene-interface techniques. The scene ray wrapper includes scene_shader.slang before
 // any callback, so the block names no file. Programs include this header instead of
 // ray_shader.luslh: under the scene interface, RayLaunch carries the camera and sampling state.
 // docs/architecture/shared-scene-shader-contract.md owns the operations' contracts.
 #pragma once
-#include "math.luslh"
+#include "foundation_math.luslh"
 
 /// Failure reasons of FailSceneQuery (scene_shader_layout.h); authored reasons start at
 /// SCENE_FAILURE_AUTHORED_FIRST.

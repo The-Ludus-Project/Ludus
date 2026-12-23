@@ -17,5 +17,19 @@ target_link_libraries(ludus_sdk_composite_recipe PRIVATE Ludus::GraphicsRhi Ludu
 target_compile_options(ludus_sdk_composite_recipe PRIVATE -Wall -Wextra -Wpedantic -Werror -fno-exceptions)
 # The installed recipe and its generated renderer_composite_slots.h, which the fixture binds.
 ludus_compile_renderer_shaders(TARGET ludus_sdk_composite_recipe SHADERS renderer_composite)
+# The same game-owned extension is compiled independently at both rates in both languages.
+if(SHARED_SOURCE_ROOT)
+    # Use the source helper and its RHI-only include root. The SDK helper's
+    # flat include directory would shadow the edited module with its own copy.
+    include("${SHARED_SOURCE_ROOT}/cmake/LudusShaders.cmake")
+    set(shared_includes "${SHARED_MATH_DIRECTORY}")
+else()
+    set(shared_includes "${Ludus_DIR}/shaders")
+endif()
+foreach(language lusl slang)
+    ludus_compile_shader(TARGET ludus_sdk_composite_recipe NAME shared_${language} RASTER
+        SOURCE shared_stages.${language} VERTEX VertexMain FRAGMENT FragmentMain
+        INCLUDES "${shared_includes}")
+endforeach()
 add_test(NAME ludus_sdk_composite_recipe COMMAND ludus_sdk_composite_recipe)
 set_tests_properties(ludus_sdk_composite_recipe PROPERTIES PASS_REGULAR_EXPRESSION "composite recipe passed" TIMEOUT 120)

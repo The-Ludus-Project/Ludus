@@ -44,7 +44,7 @@ constexpr StaticArray<QStringView, COLOR_ALIAS_COUNT> COLOR_ALIASES = {
     QStringView(u"ColorRgba"),
 };
 constexpr StaticArray<int32, COLOR_ALIAS_COUNT> COLOR_ALIAS_COMPONENTS = {3, 4};
-/// The LUSL space that tags a color (`float32x3<LinearRgb>`), declared in math.luslh.
+/// The LUSL space that tags a color (`float32x3<LinearRgb>`), declared in foundation_math.luslh.
 constexpr QStringView COLOR_SPACE = u"LinearRgb";
 
 enum class TokenKind : uint8
