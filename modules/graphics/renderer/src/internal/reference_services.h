@@ -2229,7 +2229,7 @@ Status Renderer::CopyReferencePixels(ReferenceCapture handle, ReferencePixel* ou
     }
     return CopyReferencePixelRange(handle, 0, {output, count});
 }
-Status Renderer::CopyReferencePixelRange(ReferenceCapture handle,
+Status Renderer::CopyReferencePixelRange(ReferenceCapture capture,
                                          usize firstPixel,
                                          BorrowedView<ReferencePixel> outPixels) const noexcept
 {
@@ -2237,7 +2237,7 @@ Status Renderer::CopyReferencePixelRange(ReferenceCapture handle,
     {
         return Status::InvalidHandle;
     }
-    const internal::ReferenceCaptureRecord* recordOrNull = Resolve(mState->Reference->Captures, mState->Owner, handle);
+    const internal::ReferenceCaptureRecord* recordOrNull = Resolve(mState->Reference->Captures, mState->Owner, capture);
     if (recordOrNull == nullptr)
     {
         return Status::InvalidHandle;
