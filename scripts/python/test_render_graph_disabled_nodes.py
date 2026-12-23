@@ -100,7 +100,7 @@ class DisabledNodeTests(unittest.TestCase):
         for node, message in (({'id': 'average', 'kind': 'Accumulate', 'samples': 8, 'enabled': 0}, 'Boolean required'),
                               ({'id': 'raw', 'kind': 'Export', 'type': 'ColorTexture', 'enabled': 1}, 'Boolean required'),
                               ({'id': 'screen', 'kind': 'Present', 'enabled': False},
-                               'only Accumulate, Denoise, ToneMap, Export nodes can be disabled')):
+                               'only Accumulate, Denoise, ToneMap, Antialias, Export nodes can be disabled')):
             with self.subTest(kind=node['kind']):
                 self.configuration['nodes'] = [*baseline, node]
                 with self.assertRaisesRegex(ToolingError, message):

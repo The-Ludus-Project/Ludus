@@ -2417,8 +2417,10 @@ search, and **Balanced** searches farther along visible edges. The choice is
 saved with viewport navigation and defaults to **Fast**. To compare the modes
 on a native World, choose a [built-in debug view such as Debug:
 Albedo](render-graph-authoring.md#world-viewport-output-selector). **Final
-output** uses the active render graph's own passes. **Play This World** uses
-the player's renderer settings.
+output** and **Play This World** follow the active render graph's
+[Antialias node](render-graph-authoring.md#antialias-raster-output) instead,
+which the engine default sets to **Fast**. To change it, customize the default
+graph and edit the node's **Mode** on the graph canvas.
 
 The editor owns a separate camera controller and publishes a validated C0
 pose/lens sample to the renderer. Navigation never changes an authored camera,

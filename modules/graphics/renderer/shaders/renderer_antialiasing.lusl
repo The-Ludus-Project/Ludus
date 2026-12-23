@@ -1,0 +1,70 @@
+// The render graph's Antialias node, after the clustered deferred pass it is fused into: filter the pass's finished
+// colour and copy its depth to the graph output, so later passes and editor overlays keep testing against the scene.
+// The colour is what the pass would have stored in the RGBA8 output: sRGB codes after a ToneMap, else clamped linear
+// values. The blend mixes the stored values, as FXAA mixes display colours.
+#include "renderer_deferred_fullscreen.luslh"
+#include "spatial_antialiasing.luslh"
+
+struct AntialiasingSettings
+{
+    /// SpatialAntialiasing code, ANTIALIASING_FAST or ANTIALIASING_BALANCED.
+    int32 Mode;
+    /// Nonzero when the colour holds sRGB codes.
+    int32 IsDisplayEncoded;
+    int32 Reserved0;
+    int32 Reserved1;
+};
+
+ConstantBuffer<AntialiasingSettings> settings;
+Texture2D<float32x4> sceneColor;
+Texture2D<float32> sceneDepth;
+
+// Least-squares cubic through 0 and 1 of the sRGB decoding at the 256 codes: at most 0.0017 from the linear value.
+static const float32 SRGB_DECODE_CUBIC = 0.3053;
+static const float32 SRGB_DECODE_SQUARE = 0.6822;
+static const float32 SRGB_DECODE_LINEAR = 0.0125;
+
+float32x3 ApproximateSrgbDecoding(in float32x3 code)
+{
+    return code * (code * (code * SRGB_DECODE_CUBIC + SRGB_DECODE_SQUARE) + SRGB_DECODE_LINEAR);
+}
+
+// Brightness on the square-root curve of the viewport output pass (ApproximateLuma in renderer_output.lusl), so both
+// passes find the same edges and blend them by the same weights, without a power per load.
+float32 ComputeLuma(in float32x3 color)
+{
+    float32x3 linearColor = settings.IsDisplayEncoded != 0 ? ApproximateSrgbDecoding(color) : color;
+    return sqrt(max(dot(linearColor, LUMA_WEIGHTS), 0.0));
+}
+
+struct StoredPixels : AntialiasingSource
+{
+    int32x2 Size;
+    float32 LoadLuma(in int32x2 pixel)
+    {
+        return ComputeLuma(sceneColor.Load(int32x3(ClampPixel(pixel, Size), 0)).rgb);
+    }
+};
+
+struct AntialiasingOutput
+{
+    float32x4 Color;
+    float32 Depth : Depth;
+};
+
+[stage(fragment)]
+AntialiasingOutput AntialiasingMain(in DeferredVarying input)
+{
+    int32x2 pixel = int32x2(input.PositionClip.xy);
+    uint32x2 dimensions = sceneColor.GetDimensions();
+    StoredPixels pixels = { .Size = int32x2(int32(dimensions.x), int32(dimensions.y)) };
+    float32x4 centre = sceneColor.Load(int32x3(pixel, 0));
+    AntialiasingBlend blend = FindAntialiasingBlend(pixels, pixel, ComputeLuma(centre.rgb), settings.Mode);
+    float32x4 across = sceneColor.Load(int32x3(ClampPixel(pixel + blend.OffsetPixel, pixels.Size), 0));
+    AntialiasingOutput output =
+    {
+        .Color = lerp(centre, across, blend.Weight),
+        .Depth = sceneDepth.Load(int32x3(pixel, 0)),
+    };
+    return output;
+}

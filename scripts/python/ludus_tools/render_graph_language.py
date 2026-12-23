@@ -44,7 +44,7 @@ PAYLOAD_HEADER = 'graph_payload.luslh'
 # SDK and generated LUSL headers provided outside the package source tree during lowering.
 PROVIDED_HEADERS = frozenset((SCHEMA_HEADER, RESOURCES_HEADER, SETTINGS_HEADER, PAYLOAD_HEADER,
                               'ray_shader.luslh', 'scene_shader.luslh', 'scene_payload.luslh', 'math.luslh',
-                              'scene_triangle_queries.luslh'))
+                              'scene_triangle_queries.luslh', 'spatial_antialiasing.luslh'))
 RASTER_STAGES = ('vertex', 'fragment')
 # Ray callbacks read their manifest bindings as structured buffers (render_graph_buffers.declarations).
 RAY_STAGES = ('ray_generation', 'miss', 'closest_hit')

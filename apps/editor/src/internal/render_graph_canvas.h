@@ -75,7 +75,8 @@ struct RenderGraphLinkCheck final
 /// Domain of a node kind; unknown kinds are Execution so they remain visible.
 [[nodiscard]] RenderGraphDomain GetRenderGraphDomain(const QString& kind);
 
-/// True for kinds whose authored record may set `"enabled": false` (Accumulate, Denoise, ToneMap, Export).
+/// True for kinds whose authored record may set `"enabled": false` (Accumulate, Denoise, ToneMap, Antialias,
+/// Export).
 /// Mirrors ludus_tools.render_graph `DISABLE_KINDS`; the shared validator still owns legality.
 [[nodiscard]] bool CanDisableRenderGraphNode(const QString& kind);
 

@@ -2335,11 +2335,21 @@ raw version alongside a transformed version. A node authored with `"enabled": fa
 is [disabled](../development/render-graph-authoring.md#disable-a-node): source
 loading forwards its input's source to its consumers before validation of routes
 and lowering, so the plan and runtime package contain no trace of it and need no
-version change. Of the pass-through kinds, only Accumulate, Denoise and ToneMap admit the field,
+version change. Of the pass-through kinds, only Accumulate, Denoise, ToneMap and Antialias admit the field,
 because each has one input and one output of the same type and extent. Export, a sink,
 also admits it: a disabled Export keeps its structurally checked wire but is not a root,
 so route selection never retains its producers. This bounded profile accepts ray
 color only; it does not promise a general HDR raster post-processing pipeline.
+
+An [Antialias node](../development/render-graph-authoring.md#antialias-raster-output)
+follows ToneMap for a clustered deferred pass and is fused into it: the plan keeps the
+node, its order and its resource version, and `Pass::Antialiasing` carries the mode. The
+renderer draws the pass into a private image and filters that into the output, so the
+graph allocates nothing for it and Off is byte-identical to a graph without the node.
+A ray or scene compute image passes through the node with no operation in the plan.
+Runtime package version 55 appends one `SpatialAntialiasing` word per pass and is written
+only when a pass filters. It implies every earlier capability, so repackaging a generation
+that predates version 54's per-face point shadows is rejected with a rebuild request.
 
 Numeric plan version 10 and runtime package version 14 append the float32
 ToneMappingExposure field after AccumulationSamples. Zero bypasses conversion;

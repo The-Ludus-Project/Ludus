@@ -38,7 +38,7 @@ bool GetRenderGraphNodePorts(const RenderGraphDocument& document,
         ports.Outputs = ReadRenderGraphInterfacePorts(node.value(QStringLiteral("outputs")).toArray());
     }
     else if (kind == QStringLiteral("Accumulate") || kind == QStringLiteral("ToneMap") ||
-             kind == QStringLiteral("Denoise"))
+             kind == QStringLiteral("Denoise") || kind == QStringLiteral("Antialias"))
     {
         ports.Inputs = {{QStringLiteral("color"), QStringLiteral("ColorTexture")}};
         ports.Outputs = {{QStringLiteral("color"), QStringLiteral("ColorTexture")}};

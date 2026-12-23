@@ -755,7 +755,7 @@ Status ValidatePlan(const RenderGraphPlan& plan) noexcept
                 pass.Buffer0 != format::ABSENT || pass.Buffer1 != format::ABSENT || pass.Visibility != format::ABSENT ||
                 pass.VisibilityDepth != format::ABSENT || pass.AccumulationSamples != 0 ||
                 pass.ToneMappingExposure != 0 || pass.ToneMappingCurve != format::DisplayCurve::Reinhard ||
-                pass.DenoisingQuality != 0)
+                pass.DenoisingQuality != 0 || pass.Antialiasing != format::SpatialAntialiasing::Off)
             {
                 return Status::InvalidDescription;
             }
@@ -807,7 +807,7 @@ Status ValidatePlan(const RenderGraphPlan& plan) noexcept
             pass.AccumulationSamples > format::MAX_ACCUMULATION_SAMPLES ||
             (pass.Program != format::Technique::RayTracing &&
              (pass.AccumulationSamples != 0 || pass.DenoisingQuality != 0)) ||
-            format::IsToneMappingAdmitted(pass) == false)
+            format::IsToneMappingAdmitted(pass) == false || format::IsAntialiasingAdmitted(pass) == false)
         {
             return Status::InvalidDescription;
         }
@@ -2895,9 +2895,10 @@ Status RenderGraph::Initialize(rhi::DeviceHandle device,
         {
             return Status::Unsupported;
         }
-        // Raster display conversion is fused into the clustered deferred lighting resolve; no other raster
-        // profile has a stage that could apply it.
-        if (pass.Program != format::Technique::RayTracing && pass.ToneMappingExposure != 0 &&
+        // Raster display conversion and the filter after it are fused into the clustered deferred pass; no other
+        // raster profile has a stage that could apply them.
+        if (pass.Program != format::Technique::RayTracing &&
+            (pass.ToneMappingExposure != 0 || pass.Antialiasing != format::SpatialAntialiasing::Off) &&
             programs.HasClusteredDeferred == false)
         {
             return Status::Unsupported;
@@ -4933,6 +4934,12 @@ RenderGraphAllocationReport RenderGraph::GetAllocationReport() const noexcept
             {
                 ++report.ClearGlassAllocations;
                 report.ClearGlassAttachmentBytes += glassBytes;
+            }
+            const uint64 filterBytes = targets.Get() != nullptr ? targets->GetAntialiasingAttachmentBytes() : 0;
+            if (filterBytes != 0)
+            {
+                ++report.AntialiasingAllocations;
+                report.AntialiasingAttachmentBytes += filterBytes;
             }
             const uint64 skinBytes = targets.Get() != nullptr ? targets->GetSkinAttachmentBytes() : 0;
             if (skinBytes != 0)

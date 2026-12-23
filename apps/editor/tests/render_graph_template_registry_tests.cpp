@@ -253,6 +253,7 @@ TEST_CASE("the built-in template catalog keeps the editor's existing template li
                                QStringLiteral("RayTracingPipeline"),
                                QStringLiteral("Accumulate"),
                                QStringLiteral("ToneMap"),
+                               QStringLiteral("Antialias"),
                                QStringLiteral("Denoise"),
                                QStringLiteral("Subgraph"),
                                QStringLiteral("Export"),

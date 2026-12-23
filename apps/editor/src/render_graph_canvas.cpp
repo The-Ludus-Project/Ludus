@@ -746,7 +746,7 @@ RenderGraphDomain GetRenderGraphDomain(const QString& kind)
 bool CanDisableRenderGraphNode(const QString& kind)
 {
     return kind == QStringLiteral("Accumulate") || kind == QStringLiteral("Denoise") ||
-           kind == QStringLiteral("ToneMap") || kind == QStringLiteral("Export");
+           kind == QStringLiteral("ToneMap") || kind == QStringLiteral("Antialias") || kind == QStringLiteral("Export");
 }
 
 bool IsRenderGraphNodeEnabled(const QJsonObject& node)
@@ -2549,6 +2549,18 @@ void RenderGraphCanvas::refreshFeedback()
                                             "accumulation, or inside a clustered deferred lighting resolve. "
                                             "Disable for clamped linear RGB.")
                                  .arg(curve));
+        }
+        if (view->Kind == QStringLiteral("Antialias"))
+        {
+            const QJsonObject node = FindNode(configuration(), view->Id);
+            const QString mode = node.value(QStringLiteral("mode")).toString();
+            sizeLabel = QStringLiteral("FXAA · %1").arg(mode);
+            resources.append(
+                mode == QStringLiteral("Off")
+                    ? QStringLiteral("Unfiltered. Off adds no pass and no intermediate image.")
+                    : QStringLiteral("Smooths visible edges of the display image, after ToneMap and "
+                                     "overlays. Adds one fullscreen pass and one intermediate image. Ray and "
+                                     "compute images pass through unchanged."));
         }
         if (view->IsUnavailable == true)
         {

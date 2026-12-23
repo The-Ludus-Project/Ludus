@@ -430,6 +430,8 @@ def parse_runtime(data):
         result['color_encodings'] = take(resources)
     if version >= execution.DRAW_SELECTION_PACKAGE_VERSION:
         result['draw_selections'] = take(passes)
+    if version >= execution.SPATIAL_ANTIALIASING_PACKAGE_VERSION:
+        result['antialiasing'] = take(passes)
     assert offset == len(data)
     return result
 

@@ -982,6 +982,12 @@ struct RenderGraphAllocationReport final
     foundation::uint32 ClearGlassAllocations = 0;
     /// Logical bytes of the retained pre-glass color and its RHI-private Depth32Float per extent.
     foundation::uint64 ClearGlassAttachmentBytes = 0;
+    /// Live unfiltered RGBA8 images, one per deferred pass and scene whose Antialias node filters a view's final
+    /// colour, allocated on the first such view. Zero in SDK builds without the renderer's built-in shaders, which
+    /// show the unfiltered image.
+    foundation::uint32 AntialiasingAllocations = 0;
+    /// Logical color plus private depth bytes of those images, 8 per pixel of the view.
+    foundation::uint64 AntialiasingAttachmentBytes = 0;
 };
 /// The shared atmospheric lighting environment of a graph's Atmosphere-lit deferred views
 /// (docs/decisions/0030-atmospheric-lighting.md; "Shared atmospheric environment" in

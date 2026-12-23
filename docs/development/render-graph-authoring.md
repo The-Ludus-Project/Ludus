@@ -6226,6 +6226,20 @@ clamp or support floor in your estimator. For example, ReSTIR DI applies
 `max(ComputeSceneLinearLuminance(contribution), MINIMUM_TARGET_RADIANCE_PER_AREA)`
 so a sample can retain support at a different receiver.
 
+A LUSL shader can include `spatial_antialiasing.luslh` for the FXAA 3.11 edge
+search that the [Antialias node](#antialias-raster-output) and the viewport share.
+Implement `AntialiasingSource::LoadLuma` for your image, clamping the pixel with
+`ClampPixel`. `FindAntialiasingBlend` returns the neighbour across the edge and its
+weight, and your shader mixes its own colors:
+
+```lusl
+#include "spatial_antialiasing.luslh"
+
+AntialiasingBlend blend = FindAntialiasingBlend(pixels, pixel, pixels.LoadLuma(pixel), ANTIALIASING_BALANCED);
+float32x3 across = LoadDisplayColor(ClampPixel(pixel + blend.OffsetPixel, size));
+color = lerp(color, across, blend.Weight);
+```
+
 When you write a template or engine shader:
 
 - Keep only the technique in the package: its estimator, its Graph-setting bindings,
@@ -7348,6 +7362,70 @@ allocate another texture or GPU pass. Route other consumers through its output;
 simultaneous raw and mapped images require separate ray targets. Editing exposure
 recooks the graph and restarts its sample history through normal graph activation.
 
+### Antialias raster output
+
+Add **Antialias** from the canvas's **Add Node** menu or Properties, after the
+ToneMap of a clustered deferred raster pass. It smooths the visible edges of the
+finished display image with FXAA 3.11. The
+[engine default](#default-clustered-deferred-lighting) includes the node in
+**Fast**, so the Editor's **Final output**, **Play This World** and a packaged
+game that cooks the default graph show the same filtered image:
+
+```text
+RasterizeGraph (ClusteredDeferred) → ToneMap → Antialias → Export / Present
+```
+
+```json
+{"id": "antialias", "kind": "Antialias", "mode": "Fast"}
+```
+
+| Mode | Effect |
+| --- | --- |
+| `Off` | Shows the raster image unfiltered. Adds no pass and no image. |
+| `Fast` | Searches up to 4 pixels along each visible edge. The default. |
+| `Balanced` | Searches up to 16 pixels, accepts weaker edges and blends more. Nearly horizontal and vertical edges look smoother; fine detail and acute corners soften more. |
+
+Change **Mode** in Properties or through the canvas's **Edit Node** action. Both
+use the same validation, undo, redo and Save. The edit rebuilds the graph, and the
+viewport keeps its last image until the new one is ready. To compare modes, switch
+between them, or [disable the node](#disable-a-node), which has the same result as
+`Off`.
+
+The filter works on the display-encoded image, so connect it after ToneMap. With
+ToneMap disabled it filters the clamped linear image instead. It includes what the
+renderer draws after the lighting resolve: transparent and glass surfaces, the
+World grid and diagnostic markers. The Editor's selection outline is drawn later
+and stays sharp. A feature thinner than a pixel can still vanish between samples
+as the camera moves; the filter only sees edges that the raster image contains.
+See the [measured coverage](../architecture/renderer-systems.md#measured-coverage-of-spatial-antialiasing).
+
+The input must be the color output of a `ClusteredDeferred` ColorAndDepth raster
+pass, optionally through one ToneMap. Images from ray pipelines and scene compute
+passes go through unchanged, and the node adds no pass for them, so you can replace
+the raster node with a ray subgraph without editing Antialias. Accumulate jittered
+samples to antialias those images. Other raster profiles, a second Antialias and a
+ToneMap after Antialias are rejected. Like ToneMap, the node is fused into its producing raster pass: the
+pass draws into a private RGBA8 image with depth, then one fullscreen draw writes
+the graph's output and copies the depth. The private image costs 8 bytes per pixel,
+16.6 MB at 1920 × 1080, reported as
+`RenderGraphAllocationReport::AntialiasingAttachmentBytes`.
+
+These views stay unfiltered whatever the node selects:
+
+- the World viewport's lighting views and built-in debug views;
+- the raster image of a [reference comparison](editor-workspace.md#compare-several-render-graphs),
+  which measures shading against converged samples;
+- any view whose `ViewDescription::ShouldSkipAntialiasing` is set. SDK code that
+  exports or compares raw output uses this flag.
+
+A package whose graph filters its image uses runtime package version 55. Update
+the SDK and recook such a graph together.
+
+Thanks to Timothy Lottes, NVIDIA, for FXAA 3.11, and to Johan Andersson,
+[*DirectX 11 Rendering in Battlefield 3*](https://www.ea.com/frostbite/news/directx-11-rendering-in-battlefield-3),
+GDC 2011, slides 39–49, for presenting post-process antialiasing as a selectable
+stage of a deferred frame.
+
 ### Accumulate ray samples explicitly
 
 Add **Accumulate** from the canvas's Add Node menu or Properties. Connect the ray
@@ -7400,7 +7478,7 @@ or bounce transport, so it is also a minimal place to start authoring.
 
 ### Disable a node
 
-Accumulate, Denoise, ToneMap and Export can be disabled without deleting them or
+Accumulate, Denoise, ToneMap, Antialias and Export can be disabled without deleting them or
 their wires. Right-click the node and choose **Disable Node**, or clear **Enabled** in
 Properties or **Edit Node...**. Choose the same action again to re-enable it.
 Each toggle is one undoable edit, saved with the graph:
@@ -7409,7 +7487,7 @@ Each toggle is one undoable edit, saved with the graph:
 {"id": "tonemap", "kind": "ToneMap", "exposure": 1, "enabled": false}
 ```
 
-The compiler treats a disabled Accumulate, Denoise or ToneMap node as a wire: every consumer of its `color`
+The compiler treats a disabled Accumulate, Denoise, ToneMap or Antialias node as a wire: every consumer of its `color`
 output reads the source connected to its `color` input instead, and the plan
 contains no operation for it. Disabling both nodes in
 `RayTracingPipeline → Accumulate → ToneMap → Export` therefore cooks the same
