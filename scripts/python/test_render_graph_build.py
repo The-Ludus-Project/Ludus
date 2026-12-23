@@ -1271,6 +1271,26 @@ class BuildTests(unittest.TestCase):
         with self.assertRaisesRegex(ToolingError, 'helper file limit'):
             build.Snapshot(self.manifest.parent).capture('_ludus_ray/large.slang', oversized, external=helper)
 
+    def test_modules_lowered_from_lusl_have_their_own_byte_limit(self):
+        # A LUSL source and the Slang it lowers to are one authored source: a package that fits
+        # as Slang must still fit after its programs move to LUSL.
+        snapshot = build.Snapshot(self.manifest.parent)
+        chunk = b' ' * build.MAX_FILE
+        for index in range(build.MAX_BYTES // build.MAX_FILE):
+            snapshot.capture(f'authored{index}.lusl', chunk)
+        self.assertEqual(build.MAX_BYTES, snapshot.total)
+        for index in range(build.MAX_GENERATED_BYTES // build.MAX_FILE):
+            snapshot.capture(f'authored{index}.lusl.slang', chunk, generated=True)
+        self.assertEqual((build.MAX_BYTES, build.MAX_GENERATED_BYTES), (snapshot.total, snapshot.generated_total))
+        captured = set(snapshot.files)
+        with self.assertRaisesRegex(ToolingError, rf'extra.lusl.slang: generated source byte limit exceeded.*'
+                                                  rf'\({build.MAX_GENERATED_BYTES}\).*Remove Unused Shaders'):
+            snapshot.capture('extra.lusl.slang', b' ', generated=True)
+        with self.assertRaisesRegex(ToolingError, 'extra.lusl: source byte limit exceeded'):
+            snapshot.capture('extra.lusl', b' ')
+        self.assertEqual(captured, set(snapshot.files))
+        self.assertEqual((build.MAX_BYTES, build.MAX_GENERATED_BYTES), (snapshot.total, snapshot.generated_total))
+
     def add_shader_dependencies(self, program, count):
         source = self.manifest.parent / program['source']
         includes = []

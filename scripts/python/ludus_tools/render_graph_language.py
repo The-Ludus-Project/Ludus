@@ -512,10 +512,10 @@ def lower_engine_recipe(snapshot, helper, build, source, *, luslc=None, style='s
     return generated
 
 
-def collect_buffer_layout_headers(plans):
-    """Collect the authored LUSL headers that supply Buffer records to these plans."""
-    return {resource['shader_struct']['source'] for plan in plans for resource in plan['resources'].values()
-            if resource.get('shader_struct', {}).get('source', '').endswith(HEADER_SUFFIX)}
+def collect_buffer_layout_headers(sources):
+    """Collect the authored LUSL headers whose lowered Buffer records a verified generation stores in `sources`."""
+    return {path.relative_to(sources).as_posix() for path in sources.rglob('*' + HEADER_SUFFIX)
+            if path.with_name(path.name + GENERATED_SUFFIX).is_file()}
 
 
 def lower_buffer_headers(snapshot, sources, helper, build, *, luslc=None, style='strict', cancel=None,
@@ -589,7 +589,7 @@ def _record_array_declarations(shape, is_writable):
 def prepare_resource_headers(snapshot, programs, contracts, compiler, cancel, build):
     """Stage each LUSL module's generated interface before lowering or source assistance."""
     contexts = {}
-    declared = snapshot.declared_word_ports
+    declared = snapshot.declared_resource_ports
     for program in programs.values():
         source = program['source']
         if is_language_source(source) and buffers.requests_named_resources(program, snapshot):

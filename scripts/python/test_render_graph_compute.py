@@ -11,7 +11,8 @@ import tempfile
 import unittest
 
 from ludus_tools import render_graph as graph, render_graph_build as build, render_graph_ray as ray
-from ludus_tools import render_graph_compute as compute, render_graph_execution as execution, shader_context
+from ludus_tools import render_graph_compute as compute, render_graph_execution as execution
+from ludus_tools import render_graph_reload as reload, shader_context
 from ludus_tools.errors import ToolingError
 from test_render_graph_ray import find_ray_compute
 
@@ -642,6 +643,73 @@ class NativeSceneComputeTests(unittest.TestCase):
 
     def test_ordered_compute_shares_native_edge_table_with_a_named_texture(self):
         self.check_shared_native_edge_table('metal', has_named_texture=True)
+
+    def test_an_unscheduled_pass_keeps_its_record_and_texture_types(self):
+        for access in ('Structured', 'PackedWords'):
+            with self.subTest(access=access), tempfile.TemporaryDirectory() as temporary:
+                source = Path(temporary) / 'source'
+                shutil.copytree(COMPUTE_MIXED, source)
+                graph_path = source / 'main.lurender.json'
+                document = json.loads(graph_path.read_text())
+                configuration = document['configurations'][0]
+                nodes = {node['id']: node for node in configuration['nodes']}
+                # No route from the output reaches this pass, but lowering checks its program.
+                draft = json.loads(json.dumps(nodes['primary']))
+                draft['id'] = 'draft'
+                draft['shaders'][0]['program'] = 'Draft'
+                draft['inputs'].append({'id': 'extent', 'type': 'ColorTexture', 'required': True})
+                draft['outputs'].append({'id': 'extent', 'type': 'ColorTexture', 'target': 'extent', 'format': 'RGBA8Unorm',
+                                         'load': 'Load', 'store': 'Store', 'access': 'ShaderReadWrite'})
+                record = {'source': 'main_shaders/edges.luslh', 'type': 'EdgesData', 'count': 1, 'access': access}
+                configuration['nodes'] += [draft, {'id': 'edges', 'kind': 'Buffer', 'shader_struct': record},
+                                           {**nodes['color'], 'id': 'extent'}, {**nodes['color'], 'id': 'draftColor'}]
+                configuration['edges'] += [
+                    {'from': 'scene.scene', 'to': 'draft.scene'}, {'from': 'camera.view', 'to': 'draft.view'},
+                    {'from': 'draftColor.texture', 'to': 'draft.color'}, {'from': 'edges.buffer', 'to': 'draft.hits'},
+                    {'from': 'extent.texture', 'to': 'draft.extent'}]
+                graph_path.write_bytes(graph.canonical_asset(document))
+                manifest_path = source / 'main.lushader.json'
+                manifest = json.loads((source / 'main.lushader.json.in').read_text().replace(
+                    '@RG2_TEST_PROFILES@', json.dumps(['metal', 'wgsl'])))
+                programs = {program['id']: program for program in manifest['programs']}
+                programs['Primary']['source'] = programs['Primary']['source'].replace('.slang', '.lusl')
+                manifest['programs'].append({**programs['Primary'], 'id': 'Draft', 'function': 'WriteEdges'})
+                manifest_path.write_text(json.dumps(manifest))
+                shaders = source / 'main_shaders'
+                (shaders / 'edges.luslh').write_text(
+                    '#pragma once\n'
+                    'struct EdgesData { uint32 EdgesCount; float32 TotalWeight; uint32x2 Padding; };\n')
+                write = ('resources.Hits[0].EdgesCount = 1;' if access == 'Structured' else
+                         'EdgesData edges = resources.Hits.Load(0); edges.EdgesCount = 1; resources.Hits.Store(0, edges);')
+                (shaders / 'primary.lusl').write_text('''#include "scene_shader.luslh"
+#include "graph_resources.luslh"
+
+float32x3 TracePrimary(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries,
+                       in TracePrimaryResources resources)
+{
+    resources.Hits.Store(0, uint32x4(1));
+    return float32x3(0);
+}
+
+float32x3 WriteEdges(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries,
+                     in WriteEdgesResources resources)
+{
+    ''' + write + '''
+    resources.Extent.Store(uint32x2(0), float32x4(1.0));
+    return float32x3(0);
+}
+''')
+                options = dict(helper=os.environ['LUDUS_RG1_HELPER'], compiler=os.environ['LUDUS_RG1_SLANG'],
+                               spirv_cross=os.environ['LUDUS_RG1_CROSS'])
+                built = build.build_package(manifest_path, Path(temporary) / 'build', **options)
+                contents = execution._runtime_contents(str(Path(built['package'])), configuration['id'])
+                self.assertEqual(2, sum(entry.get('RayProgram') is not None for entry in contents['passes'][:2]))
+                self.assertEqual(0, contents['native_record_stride'])
+                # A diagnostic build links the saved generation again, including the unscheduled pass's lowered record.
+                _, sources, saved, layouts = reload.ray_path_capture_sources(Path(temporary) / 'build')
+                self.assertEqual({'main_shaders/edges.luslh'}, layouts)
+                build.build_package(saved, Path(temporary) / 'capture', root=sources, ray_path_capture=True,
+                                    saved_buffer_layouts=layouts, **options)
 
     def check_shared_native_edge_table(self, target, *, is_hardware_reader=False, has_named_texture=False):
         with tempfile.TemporaryDirectory() as temporary:

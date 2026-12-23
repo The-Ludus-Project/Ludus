@@ -68,6 +68,10 @@ MAX_FILE = 128 * 1024
 # package-wide MAX_BYTES still bounds them.
 MAX_HELPER_FILE = 256 * 1024
 MAX_BYTES = 4 * 1024 * 1024
+# Slang modules that this build lowers from LUSL. Each program's module repeats the headers it
+# includes, so the output grows with programs, not with authored text. It has its own bound:
+# charging it to MAX_BYTES would count every LUSL source twice.
+MAX_GENERATED_BYTES = 8 * 1024 * 1024
 # A package combines independent stage closures, graph metadata and SDK helpers.
 # Keep its aggregate bound separate from the native compiler's per-request bound.
 MAX_FILES = 512
@@ -177,7 +181,7 @@ class Snapshot:
     """Package-contained, bounded source closure captured once before compilation."""
     def __init__(self, root):
         self.buffer_ports = {}
-        self.declared_word_ports = {}
+        self.declared_resource_ports = {}
         self.word_callbacks = {}
         self.root = Path(root).resolve()
         self.files = {}
@@ -201,7 +205,9 @@ class Snapshot:
         self.query_bindings = []
         self.query_resources = {}
         self.query_reports = {}
+        # Authored sources and SDK helpers (MAX_BYTES), then lowered modules (MAX_GENERATED_BYTES).
         self.total = 0
+        self.generated_total = 0
 
     def path(self, relative):
         require(type(relative) is str and relative and '\\' not in relative and ':' not in relative,
@@ -232,18 +238,26 @@ class Snapshot:
         require(len(self.files) < MAX_FILES, 'Capacity', relative,
                 f'source file limit exceeded: the build already reads {len(self.files)} manifest and shader '
                 f'files, the most one build snapshot holds ({MAX_FILES}). {SOURCE_LIMIT_REPAIR}')
-        total = self.total + len(data)
-        require(total <= MAX_BYTES, 'Capacity', relative,
-                f'source byte limit exceeded: the build reads {total} bytes of manifest and shader sources, '
-                f'more than one build snapshot holds ({MAX_BYTES}). {SOURCE_LIMIT_REPAIR}')
+        if generated:
+            generated_total = self.generated_total + len(data)
+            require(generated_total <= MAX_GENERATED_BYTES, 'Capacity', relative,
+                    f'generated source byte limit exceeded: the LUSL programs lower to {generated_total} bytes of '
+                    f'Slang, more than one build snapshot holds ({MAX_GENERATED_BYTES}). {SOURCE_LIMIT_REPAIR}')
+        else:
+            total = self.total + len(data)
+            require(total <= MAX_BYTES, 'Capacity', relative,
+                    f'source byte limit exceeded: the build reads {total} bytes of manifest and shader sources, '
+                    f'more than one build snapshot holds ({MAX_BYTES}). {SOURCE_LIMIT_REPAIR}')
         if external is None and not generated and not relative.endswith('.json'):
             validate_buffer_access(relative, data, self.buffer_ports.get(relative, {}))
         self.files[relative] = data
-        self.total = total
         if external is not None:
             self.external[relative] = external
         if generated:
+            self.generated_total = generated_total
             self.generated.add(relative)
+        else:
+            self.total = total
 
     def shader_closure(self, relative, active=(), visited=None):
         if visited is None:
@@ -1282,8 +1296,12 @@ def capture_graph_shader_inputs(manifest, *, helper, root=None, compiler=None, c
     # Provider passes become Custom traversals of generated, lowered entries before any variant is formed.
     snapshot.query_bindings = query_slots.resolve(plans, value, snapshot, Path(helper).resolve(), sys.modules[__name__],
                                                   luslc=luslc, style=lusl_style)
-    declared = buffers.declared_word_ports(library.assets.values())
-    snapshot.declared_word_ports = declared
+    # Lowering checks every LUSL program, including one whose pass no selected route schedules.
+    language_programs = {identity for identity, program in programs.items()
+                         if language.is_language_source(program['source'])}
+    declared = buffers.declared_resource_ports(library.assets.values(), language_programs,
+                                             {program['source'] for program in programs.values()})
+    snapshot.declared_resource_ports = declared
     for identity, fields in declared.items():
         if identity in programs:
             ports = snapshot.buffer_ports.setdefault(programs[identity]['source'], {})
@@ -1292,6 +1310,8 @@ def capture_graph_shader_inputs(manifest, *, helper, root=None, compiler=None, c
                     ports[field['slot']] = None
     layout_sources = {resource['shader_struct']['source'] for plan in plans for resource in plan['resources'].values()
                       if 'shader_struct' in resource}
+    layout_sources |= {field['record']['source'] for fields in declared.values() for field in fields
+                       if field['record'] is not None}
     snapshot.inline_buffer_sources = layout_sources & {program['source'] for program in programs.values()}
     snapshot.language_tool = language.lower_buffer_headers(
         snapshot, layout_sources, Path(helper).resolve(), sys.modules[__name__],
@@ -1472,7 +1492,7 @@ def prepare_sources(manifest, helper, *, root=None, ray_path_capture=False, capt
                     'unknown or wrong node-owned ray stage program')
     # One module may also define callbacks selected only by other graph configurations.
     snapshot.word_callbacks = {identity: program for identity, program in programs.items()
-                               if identity in snapshot.declared_word_ports and
+                               if identity in snapshot.declared_resource_ports and
                                buffers.requests_named_resources(program, snapshot)}
     programs = {identity: program for identity, program in programs.items() if identity in selected_programs}
     # The Editor selects authored LUSL programs. Linking replaces ray callbacks with compute kernels.
