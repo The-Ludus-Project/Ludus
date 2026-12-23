@@ -13415,8 +13415,11 @@ binding cannot silently substitute another resource: the window reports
 Unavailable until you unpin or explicitly inspect again. An explicit **Inspect
 Resource** request deliberately replaces the current pin. Closing (including
 Escape), opening another package or changing projects releases it. This window
-works with Properties hidden and never changes selection, pan, zoom, dependency
-trace, navigation visits, document undo or saved layout.
+works with Properties hidden. Inspecting and pinning leave the canvas and undo
+history intact. **Go to producer** visits the qualified producer in its exact
+caller instance when the presented generation matches the draft. Use **Back**
+to return. **Pin resource** keeps following refreshed values. To hold the
+pixels of one frame, use **Freeze reference** in Textures.
 
 Draft details and generation metadata are separate. The latter reuses the existing
 texture viewer's verified resource-name catalogue, dimensions, formats and uses:
@@ -13441,7 +13444,9 @@ texture viewer's verified resource-name catalogue, dimensions, formats and uses:
 
 **Open in Textures** selects the exact expanded resource in the existing Textures
 page. It rechecks the attached and presented generation at activation time.
-An older named image can still be opened with the Stale/Unverified label visible.
+For a **Stale** draft, use **Build & Preview** first. An **Unverified** package
+with exact runtime names can still open its stored image. Producer navigation
+requires verified source provenance.
 Buffers and presentation surfaces have metadata but no viewer image. A library
 opened directly has no unique caller instance: enter it through the root graph's
 Subgraph breadcrumbs instead. Repeated instances are resolved by the full caller
@@ -14134,8 +14139,8 @@ the Preview page.
     attachments the pass writes. Clicking it again cycles from colour to depth.
   - An Export or Present node selects the texture it publishes.
   - A Camera node selects its destination target.
-  - A Raster node in a subgraph document opened on its own matches every
-    instance of that subgraph.
+  - Enter a subgraph from its caller to follow an exact instance. A library
+    opened on its own has no unique caller.
 - **Channel** offers RGBA, R, G, B, A, or Rec. 709 luminance. Single channels and
   luminance show as grey, and alpha is never composited. A depth texture has one
   channel.
@@ -14146,9 +14151,8 @@ the Preview page.
   - RGBA8 colour starts on Manual [0, 1]. Depth and float data start on Auto.
   - NaN and infinite values show in magenta.
 - **Exposure** (in stops) scales HDR formats before the range is applied, and is
-  hidden for other formats. The cooker currently admits only `RGBA8Unorm` and
-  `Depth32Float`, so it is hidden for every graph texture today. The viewer's
-  `RGBA16Float` decoding is unit tested for when HDR targets are admitted.
+  hidden for other formats. Native readback currently supports `RGBA8Unorm`
+  and `Depth32Float`. The CPU viewer also decodes `RGBA16Float`.
 - **Mip and layer:** graph attachments are single-mip, single-layer 2D textures
   (the cooker's admission rule), so there is nothing to pick. The info line says
   "1 mip, 1 layer".
@@ -14162,6 +14166,36 @@ the Preview page.
   with its load and store operations, for example
   `colour attachment of Main/raster/draw (Clear → Store)`. It also notes
   `exported by …`, the shared allocation for a depth texture, or `transient`.
+
+#### Compare a shader edit
+
+1. Open a project in **Graphics Debugging**, build and preview the graph, and
+   [pin the downstream shader](#follow-pin-and-return-to-a-shader-stage).
+   Inspect its output, choose **Open in Textures**, then **Freeze reference**.
+   The left pane keeps the accepted image, raw values, frame, World revision,
+   generation, channels, exposure and applied range. Rendering continues.
+2. Enter the upstream subgraph through its caller. Inspect a wire and check the
+   qualified producer and consumers. Choose **Open in Textures** to change the
+   live pane. Edit the pinned shader and preview the result. **Last image**
+   identifies retained pixels while a new selection waits or fails.
+3. For equal extents, zoom or pan either image and click to pin the same pixel
+   in both. Different sizes keep independent views. Adjusting the channel,
+   range or exposure affects only the live image. **Replace reference** accepts
+   another completed image. **Clear reference** releases the frozen copy.
+4. The probe subtracts frozen from live in raw linear RGBA before display
+   mapping. Non-finite differences are labelled. Depth, display-encoded or
+   unknown transfers, different formats or extents, unverified runtime names,
+   different preview sources, cameras or progressive histories disable the
+   difference. Rebuild and freeze a matching frame to compare again.
+
+The viewer reserves 512 MiB per preview for image payloads. Up to 80 MiB is
+available for the frozen raw and display pair. The rest covers the GPU copy,
+readback and packed bytes, active and queued conversion inputs, conversion
+output and the live pair, even during cancellation. Reduce the target size if
+a snapshot exceeds its allowance. Failure preserves both completed images.
+Opening another project or package clears the comparison.
+
+#### Readback and refresh
 
 Inspection is visibility-aware and uses independent snapshots:
 
@@ -14201,7 +14235,8 @@ What the viewer shows is the allocation's contents at the end of the frame:
 
 - A depth resource shares its colour resource's allocation (in the private
   depth aspect).
-- A pooled transient shows its last write in this graph.
+- A pooled transient shows its last write in this graph. If a later logical
+  resource overwrote the same allocation and aspect, select the final writer.
 - A subresource whose last pass discards it (`Store = Discard`) or that nothing
   writes has no stored contents. The viewer says so instead of showing stale
   data.

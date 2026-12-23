@@ -29,8 +29,9 @@ bool AreRequestsEqual(const RenderGraphResourceRequest& left, const RenderGraphR
 } // namespace
 RenderGraphResourceInspector::RenderGraphResourceInspector(const RenderGraphDocument& document, QWidget& inoutParent)
     : QDialog(&inoutParent, Qt::Tool), mDocument(document), mDetails(new QLabel(this)), mStatus(new QLabel(this)),
-      mPin(new QCheckBox(QStringLiteral("Pin resource"), this)),
-      mOpen(new QPushButton(QStringLiteral("Open in Textures"), this))
+      mPin(new QCheckBox(QStringLiteral("Pin resource (refresh live)"), this)),
+      mOpen(new QPushButton(QStringLiteral("Open in Textures"), this)),
+      mProducer(new QPushButton(QStringLiteral("Go to producer"), this))
 {
     setObjectName(QStringLiteral("renderGraphResourceInspector"));
     setWindowTitle(QStringLiteral("Inspect Resource"));
@@ -58,12 +59,30 @@ RenderGraphResourceInspector::RenderGraphResourceInspector(const RenderGraphDocu
     layout->addWidget(scroll, 1);
     layout->addWidget(mStatus);
     layout->addWidget(mOpen);
+    mProducer->setObjectName(QStringLiteral("renderGraphGoToProducer"));
+    layout->addWidget(mProducer);
+    connect(mProducer, &QPushButton::clicked, this, [this]() {
+        const QString producer = mResource.QualifiedProducer;
+        const QString node = mResource.ProducerNode;
+        const uint64 generation = mPreview.PresentedGeneration;
+        const QVector<RenderGraphHistoryLocation> path = mResource.ProducerPath;
+        Q_EMIT PreviewRequested();
+        Refresh();
+        if (mProducer->isEnabled() == true && generation == mPreview.PresentedGeneration &&
+            producer == mResource.QualifiedProducer &&
+            AreRenderGraphResourcePathsEqual(path, mResource.ProducerPath) == true)
+        {
+            Q_EMIT ProducerRequested(path, node);
+        }
+        else if (mProducer->isEnabled() == true)
+        {
+            ReportProducerFailure();
+        }
+    });
     layout->addLayout(actions);
     connect(close, &QPushButton::clicked, this, &QDialog::close);
-    connect(mPin, &QCheckBox::toggled, this, [this](bool isPinned) {
-        mPinnedResource = isPinned == true
-                              ? ResolveRenderGraphResourceInspection(mDocument, mRequest, mReferenceSize).ResourceName
-                              : QString();
+    connect(mPin, &QCheckBox::toggled, this, [this]() {
+        updatePin();
         Refresh();
     });
     connect(mOpen, &QPushButton::clicked, this, [this]() {
@@ -80,9 +99,7 @@ void RenderGraphResourceInspector::Inspect(const RenderGraphResourceRequest& req
 {
     mRequest = request;
     mShouldResolve = true;
-    mPinnedResource = IsPinned() == true
-                          ? ResolveRenderGraphResourceInspection(mDocument, request, mReferenceSize).ResourceName
-                          : QString();
+    updatePin();
     show();
     Q_EMIT PreviewRequested();
     Refresh();
@@ -122,6 +139,25 @@ void RenderGraphResourceInspector::Reset()
     SetPinned(false);
     Refresh();
 }
+void RenderGraphResourceInspector::ReportProducerFailure()
+{
+    mStatus->setText(QStringLiteral("The producer or generation changed. Inspect the current wire again."));
+}
+void RenderGraphResourceInspector::updatePin()
+{
+    if (IsPinned() == true)
+    {
+        const RenderGraphResourceDetails resource =
+            ResolveRenderGraphResourceInspection(mDocument, mRequest, mReferenceSize);
+        mPinnedResource = resource.ResourceName;
+        mPinnedProducer = resource.QualifiedProducer;
+    }
+    else
+    {
+        mPinnedResource.clear();
+        mPinnedProducer.clear();
+    }
+}
 void RenderGraphResourceInspector::SetPinned(bool isPinned)
 {
     mPin->setChecked(isPinned);
@@ -155,6 +191,7 @@ void RenderGraphResourceInspector::done(int32 result)
 void RenderGraphResourceInspector::Refresh()
 {
     mOpen->setEnabled(false);
+    mProducer->setEnabled(false);
     mOpenName.clear();
     if (mShouldResolve == true || mResourceRevision != mDocument.GetRevision())
     {
@@ -163,6 +200,10 @@ void RenderGraphResourceInspector::Refresh()
         mShouldResolve = false;
     }
     const RenderGraphResourceDetails& resource = mResource;
+    const QStringList& consumers =
+        resource.QualifiedConsumers.isEmpty() == true ? resource.Consumers : resource.QualifiedConsumers;
+    const QString& producer =
+        resource.QualifiedProducer.isEmpty() == true ? resource.Producer : resource.QualifiedProducer;
     QStringList text{
         QStringLiteral("Draft · %1#%2\n%3 (%4)")
             .arg(mRequest.File,
@@ -170,11 +211,9 @@ void RenderGraphResourceInspector::Refresh()
                  mRequest.Endpoint,
                  mRequest.IsOutput == true ? QStringLiteral("output") : QStringLiteral("input")),
         QStringLiteral("Type: %1").arg(resource.Type.isEmpty() == true ? QStringLiteral("unresolved") : resource.Type),
-        QStringLiteral("Producer: %1")
-            .arg(resource.Producer.isEmpty() == true ? QStringLiteral("unconnected") : resource.Producer),
+        QStringLiteral("Producer: %1").arg(producer.isEmpty() == true ? QStringLiteral("unconnected") : producer),
         QStringLiteral("Consumers (displayed configuration): %1")
-            .arg(resource.Consumers.isEmpty() == true ? QStringLiteral("none")
-                                                      : resource.Consumers.join(QStringLiteral(", "))),
+            .arg(consumers.isEmpty() == true ? QStringLiteral("none") : consumers.join(QStringLiteral(", "))),
         resource.Description,
         QStringLiteral("Expanded resource: %1")
             .arg(resource.ResourceName.isEmpty() == true ? QStringLiteral("unresolved") : resource.ResourceName)};
@@ -195,7 +234,8 @@ void RenderGraphResourceInspector::Refresh()
                         .arg(mPreview.ActiveGeneration)
                         .arg(targetOrNull->Name, targetOrNull->Description));
     }
-    if (IsPinned() == true && mPinnedResource.isEmpty() == false && mPinnedResource != resource.ResourceName)
+    if (IsPinned() == true && mPinnedResource.isEmpty() == false &&
+        (mPinnedResource != resource.ResourceName || mPinnedProducer != resource.QualifiedProducer))
     {
         status =
             QStringLiteral("Unavailable · pinned resource %1 no longer matches this endpoint. Unpin or Inspect again.")
@@ -250,18 +290,23 @@ void RenderGraphResourceInspector::Refresh()
         }
         else if (configuration != mPreview.Configuration || mPreview.InputIdentity != mDraftIdentity)
         {
-            status = QStringLiteral("Stale · presented generation differs from the current draft/configuration.");
+            status = QStringLiteral("Stale · presented generation differs from the current draft/configuration. Build "
+                                    "& Preview before navigating.");
         }
         else
         {
-            status = QStringLiteral("Current · presented generation matches the draft.");
+            status = QStringLiteral("Current · presented generation %1 matches the draft.")
+                         .arg(mPreview.PresentedGeneration);
+            mProducer->setEnabled(resource.ProducerPath.isEmpty() == false);
         }
-        if (targetOrNull->CanOpen == true)
+        if (targetOrNull->CanOpen == true &&
+            (mPreview.InputIdentity.isEmpty() == true ||
+             (configuration == mPreview.Configuration && mPreview.InputIdentity == mDraftIdentity)))
         {
             mOpenName = targetOrNull->Name;
             mOpen->setEnabled(true);
         }
-        else
+        else if (targetOrNull->CanOpen == false)
         {
             status += QStringLiteral("\nUnavailable in Textures · buffer, presentation surface or unsupported image.");
         }

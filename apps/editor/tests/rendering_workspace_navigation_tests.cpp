@@ -14,6 +14,7 @@
 #include "internal/material_inspection.h"
 #include "internal/render_graph_canvas.h"
 #include "internal/render_graph_document.h"
+#include "internal/render_graph_resource_inspection.h"
 #include "internal/render_graph_shader_explorer_window.h"
 #include "internal/render_graph_shader_navigation.h"
 #include "internal/render_graph_stage_bar.h"
@@ -213,6 +214,19 @@ TEST_CASE("Rendering Workspace opens, pins and returns to a nested shader stage 
     Settle();
     CHECK(code.GetActiveTabOrNull() == pinnedOrNull);
     Capture(window, QStringLiteral("rw2-pinned"));
+    Q_EMIT canvas.ResourceInspectionRequested(QStringLiteral("trace.visibility"), false);
+    RenderGraphResourceInspector& inspector = Find<RenderGraphResourceInspector>(renderer, QString());
+    REQUIRE(inspector.isVisible() == true);
+    CHECK(inspector.GetDetailsText().contains(QStringLiteral("Main/transport2/raster.color")) == true);
+    CHECK(inspector.GetDetailsText().contains(QStringLiteral("Main/transport2/trace.visibility")) == true);
+    CHECK(inspector.GetDetailsText().contains(QStringLiteral("Main/transport2/visibility")) == true);
+    inspector.SetPinned(true);
+    Q_EMIT canvas.ResourceHovered(QStringLiteral("raster.depth"), true);
+    CHECK(inspector.GetDetailsText().contains(QStringLiteral("Main/transport2/visibility")) == true);
+    CHECK(renderer.IsShaderPinned() == true);
+    CHECK(code.GetActiveTabOrNull() == pinnedOrNull);
+    Capture(window, QStringLiteral("rw6-upstream"));
+    inspector.close();
     Find<QToolButton>(*barOrNull, QStringLiteral("renderGraphShaderBack")).click();
     Settle();
     CHECK(canvas.GetHistory().GetPath().constLast().Instance == QStringLiteral("transport"));

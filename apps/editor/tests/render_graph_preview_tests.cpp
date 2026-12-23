@@ -30,6 +30,7 @@
 #include "internal/render_graph_defaults.h"
 #include "internal/render_graph_diagnostics.h"
 #include "internal/render_graph_library_capture.h"
+#include "internal/render_graph_live_build.h"
 #include "internal/render_graph_navigation.h"
 #include "internal/render_graph_preview.h"
 #include "internal/render_graph_resource_inspection.h"
@@ -39,6 +40,7 @@
 #include "internal/render_target_reader.h"
 #include "internal/renderer_workspace.h"
 #include "internal/saved_graph_comparison_view.h"
+#include "internal/texture_comparison.h"
 #include "internal/texture_inspection.h"
 #include "internal/texture_viewer.h"
 #include "internal/viewport_device_description.h"
@@ -2368,6 +2370,34 @@ TEST_CASE("RG3b masked World renderables extract as masked graph items", "[edito
     CHECK(extraction.Items[1].Uniforms.IsEmpty() == true);
 }
 
+TEST_CASE("Texture catalogue distinguishes discarded and overwritten contents from private depth",
+          "[editor][texture-viewer][comparison]")
+{
+    constexpr usize RESOURCE_COUNT = 3;
+    constexpr usize PASS_COUNT = 2;
+    constexpr uint32 DEPTH = 2;
+    StaticArray<format::Resource, RESOURCE_COUNT> resources{};
+    resources[DEPTH].Kind = format::Aspect::Depth;
+    StaticArray<format::Pass, PASS_COUNT> passes{};
+    passes[0].Color = 0;
+    passes[0].Depth = DEPTH;
+    passes[0].ColorStore = format::Store::Store;
+    passes[0].DepthStore = format::Store::Discard;
+    passes[1].Color = 1;
+    passes[1].Depth = format::ABSENT;
+    passes[1].ColorStore = format::Store::Store;
+    passes[1].ToneMappingExposure = 1;
+    renderer::RenderGraphPlan plan{};
+    plan.Resources = {resources.GetData(), RESOURCE_COUNT};
+    plan.Passes = {passes.GetData(), PASS_COUNT};
+    const RenderGraphTargetCatalogue catalogue = MakeTargetCatalogue(plan, {}, {});
+    CHECK(catalogue.Targets.at(0).UnavailableReason.contains(QStringLiteral("aliased")) == true);
+    CHECK(catalogue.Targets.at(1).UnavailableReason.isEmpty() == true);
+    CHECK(catalogue.Targets.at(1).Transfer == TextureTransfer::Display);
+    CHECK(catalogue.Targets.at(DEPTH).UnavailableReason.contains(QStringLiteral("Discarded")) == true);
+    CHECK(catalogue.Targets.at(DEPTH).Transfer == TextureTransfer::Depth);
+}
+
 TEST_CASE("Texture viewer names every generation texture and resolves canvas nodes", "[editor][texture-viewer]")
 {
     const QByteArray bytes = ReadFixture();
@@ -2428,6 +2458,8 @@ TEST_CASE("Texture viewer names every generation texture and resolves canvas nod
     CHECK(ResolveCanvasTargets(catalogue, QStringLiteral("Main"), QStringLiteral("scene")).isEmpty() == true);
     // The Raster node inside the subgraph document, opened on its own, matches every instance.
     CHECK(ResolveCanvasTargets(catalogue, QStringLiteral("RasterizeGraph"), QStringLiteral("draw")) == both);
+    CHECK(ResolveCanvasTargets(catalogue, QStringLiteral("Main/raster"), QStringLiteral("draw")) == both);
+    CHECK(ResolveCanvasTargets(catalogue, QStringLiteral("Main/other"), QStringLiteral("draw")).isEmpty() == true);
 
     // A sidecar from another generation is refused; textures keep numeric names and uses.
     QByteArray stale = names;
@@ -2762,11 +2794,30 @@ TEST_CASE("Texture viewer follows Live Preview frames and rebuilt generations by
     CHECK(viewer.GetProbeText() ==
           QStringLiteral("Pinned (48, 32)  R 0 (0.0000)  G 255 (1.0000)  B 0 (0.0000)  A 255 (1.0000)"));
 
+    QPushButton* freezeOrNull = viewer.findChild<QPushButton*>(QStringLiteral("textureViewerFreeze"));
+    QPushButton* clearOrNull = viewer.findChild<QPushButton*>(QStringLiteral("textureViewerClear"));
+    QLabel* differenceOrNull = viewer.findChild<QLabel*>(QStringLiteral("textureViewerDifference"));
+    TextureCanvas* liveOrNull = viewer.findChild<TextureCanvas*>(QStringLiteral("textureViewerCanvas"));
+    TextureCanvas* frozenOrNull = viewer.findChild<TextureCanvas*>(QStringLiteral("textureViewerReferenceCanvas"));
+    REQUIRE(freezeOrNull != nullptr);
+    REQUIRE(clearOrNull != nullptr);
+    REQUIRE(differenceOrNull != nullptr);
+    REQUIRE(liveOrNull != nullptr);
+    REQUIRE(frozenOrNull != nullptr);
+    freezeOrNull->click();
+    REQUIRE(frozenOrNull->isVisible() == true);
+    liveOrNull->SetTransform({2, 1, 0});
+    CHECK(frozenOrNull->GetTransform().Zoom == 2);
+    frozenOrNull->SetTransform({1, 0, 2});
+    CHECK(liveOrNull->GetTransform().OffsetY == 2);
+
     // A new World revision re-reads the selected target after its frame is presented.
     preview.SetExtraction(MakeExtraction({1, 0, 0, 1}, 2));
     REQUIRE(TickUntilDisplay(preview, [&]() { return viewer.GetDisplayedRevision() == 2; }) == true);
     CHECK(viewer.GetDisplayImage().pixelColor(WIDTH / 2, HEIGHT / 2) == QColor(255, 0, 0));
     CHECK(viewer.GetProbeText().contains(QStringLiteral("R 255")) == true);
+    CHECK(viewer.GetProbeText().contains(QStringLiteral("G 255")) == true);
+    CHECK(differenceOrNull->text().contains(QStringLiteral("1  -1  0  0")) == true);
 
     // A rebuilt generation (Live Preview republishes the runtime) keeps the selection by name.
     REQUIRE(preview.Load(QStringLiteral(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE)) == RenderGraphPreviewLoad::Staged);
@@ -2775,6 +2826,7 @@ TEST_CASE("Texture viewer follows Live Preview frames and rebuilt generations by
     CHECK(viewer.GetSelectedTarget() == QStringLiteral("Main/color"));
     CHECK(viewer.GetDisplayImage().pixelColor(WIDTH / 2, HEIGHT / 2) == QColor(255, 0, 0));
 
+    CHECK(viewer.GetProbeText().contains(QStringLiteral("G 255")) == true);
     // Depth remapped to its automatic range: the flat triangle is the range floor (black) and the
     // background, left out of the range, clamps to white.
     viewer.SelectTarget(QStringLiteral("Main/depth"));
@@ -2797,6 +2849,15 @@ TEST_CASE("Texture viewer follows Live Preview frames and rebuilt generations by
     CHECK(viewer.GetDisplaySettings().Minimum == 0.0F);
     CHECK(viewer.GetDisplaySettings().Maximum == 1.0F);
     CHECK(viewer.GetDisplayImage().pixelColor(WIDTH / 2, HEIGHT / 2) == QColor(255, 0, 0));
+    viewer.SelectTarget(QStringLiteral("Main/missing"));
+    REQUIRE(TickUntilDisplay(preview, [&]() {
+                return viewer.GetStatusText().contains(QStringLiteral("not a texture"));
+            }) == true);
+    CHECK(freezeOrNull->isEnabled() == false);
+    CHECK(frozenOrNull->isVisible() == true);
+    CHECK(viewer.GetDisplayImage().pixelColor(WIDTH / 2, HEIGHT / 2) == QColor(255, 0, 0));
+    viewer.SelectTarget(QStringLiteral("Main/color"));
+    REQUIRE(TickUntilDisplay(preview, [&]() { return freezeOrNull->isEnabled(); }) == true);
     // Queued control changes cannot publish after hiding or detaching the preview.
     const QImage retained = viewer.GetDisplayImage();
     QSignalSpy displayed(&viewer, &TextureViewer::DisplayUpdated);
@@ -2812,6 +2873,9 @@ TEST_CASE("Texture viewer follows Live Preview frames and rebuilt generations by
     viewer.show();
     REQUIRE(TickUntilDisplay(preview, [&]() { return displayed.count() == 1; }) == true);
     CHECK(viewer.GetDisplayImage().pixelColor(WIDTH / 2, HEIGHT / 2) == QColor(255, 255, 255));
+    CHECK(frozenOrNull->isVisible() == true);
+    clearOrNull->click();
+    CHECK(frozenOrNull->isVisible() == false);
     controls.Channel = TextureChannel::Green;
     viewer.SetDisplaySettings(controls);
     preview.Detach();
@@ -2884,6 +2948,38 @@ TEST_CASE("canvas resource inspection opens the existing viewer and shares its G
     inspectorOrNull->SetPinned(false);
     Q_EMIT canvas.NodeSelected(QStringLiteral("color"));
     CHECK(viewerOrNull->GetSelectedTarget() == QStringLiteral("Main/color"));
+
+    // The original package had runtime names only. Bind both digests for a verified producer visit.
+    QPushButton* producerOrNull = inspectorOrNull->findChild<QPushButton*>(QStringLiteral("renderGraphGoToProducer"));
+    REQUIRE(producerOrNull != nullptr);
+    CHECK(producerOrNull->isEnabled() == false);
+    const RenderGraphPreviewSource provenance =
+    {
+        .InputIdentity = ComputeRenderGraphBuildIdentity(workspace.GetDocument(), QStringLiteral("Default")),
+        .Configuration = QStringLiteral("Default"),
+        .Generation = QJsonDocument::fromJson(ReadFixtureNames())
+                          .object()
+                          .value(QStringLiteral("generation"))
+                          .toString()
+                          .toLatin1(),
+        .RuntimeIdentity = QCryptographicHash::hash(ReadFixture(), QCryptographicHash::Sha256).toHex(),
+        .RootFile = workspace.GetDocument().GetRootGraph(),
+    };
+    REQUIRE(provenance.InputIdentity.isEmpty() == false);
+    REQUIRE(preview.Load(QStringLiteral(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE), {}, provenance) ==
+            RenderGraphPreviewLoad::Staged);
+    const uint64 generation = preview.GetReport().CandidateGeneration;
+    REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedGeneration() == generation; }) == true);
+    Q_EMIT canvas.ResourceInspectionRequested(QStringLiteral("output.texture"), false);
+    REQUIRE(inspectorOrNull->GetStatusText().startsWith(QStringLiteral("Current")) == true);
+    CHECK(inspectorOrNull->GetDetailsText().contains(QStringLiteral("Main/raster/draw.color")) == true);
+    REQUIRE(producerOrNull->isEnabled() == true);
+    producerOrNull->click();
+    CHECK(canvas.GetFile() == QStringLiteral("rasterize.lurender.json"));
+    CHECK(canvas.GetSelectedNodes() == QStringList{QStringLiteral("draw")});
+    REQUIRE(canvas.GetHistory().Back() == true);
+    CHECK(canvas.GetFile() == QStringLiteral("main.lurender.json"));
+    CHECK(workspace.GetDocument().GetDraft(QStringLiteral("main.lurender.json")) == before);
     const QImage retained = preview.GetImage();
     preview.Detach();
     CHECK(inspectorOrNull->CanOpenInTextures() == false);

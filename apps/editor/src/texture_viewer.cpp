@@ -16,8 +16,9 @@
 #include <QListWidget>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPushButton>
 #include <QShowEvent>
-#include <QSplitter>
+#include <QSignalBlocker>
 #include <QVBoxLayout>
 #include <QWheelEvent>
 
@@ -46,19 +47,6 @@ constexpr QRgb BACKGROUND_COLOUR = design::GetThemeArgb(design::ThemeColour::Sur
 constexpr QRgb FRAME_COLOUR = qRgb(80, 88, 96);
 constexpr float64 NANOSECONDS_PER_MILLISECOND = 1'000'000.0;
 
-struct ChannelChoice final
-{
-    const char* Label;
-    TextureChannel Channel;
-};
-constexpr ChannelChoice CHANNELS[] = {
-    {"RGBA", TextureChannel::Rgba},
-    {"R", TextureChannel::Red},
-    {"G", TextureChannel::Green},
-    {"B", TextureChannel::Blue},
-    {"A", TextureChannel::Alpha},
-    {"Luminance", TextureChannel::Luminance},
-};
 } // namespace
 
 TextureViewer::TextureViewer(QWidget* parentOrNull)
@@ -66,7 +54,9 @@ TextureViewer::TextureViewer(QWidget* parentOrNull)
       mRange(new QComboBox(this)), mMinimum(new QDoubleSpinBox(this)), mMaximum(new QDoubleSpinBox(this)),
       mExposure(new QDoubleSpinBox(this)), mExposureLabel(new QLabel(QStringLiteral("Exposure (stops)"), this)),
       mInfo(new QLabel(this)), mProbe(new QLabel(this)), mStatus(new QLabel(this)), mCanvas(new TextureCanvas(this)),
-      mConversion(new TextureDisplayConversion(this))
+      mReferenceCanvas(new TextureCanvas(this)), mLiveInfo(new QLabel(this)), mReferenceInfo(new QLabel(this)),
+      mDifference(new QLabel(this)), mFreeze(new QPushButton(QStringLiteral("Freeze reference"), this)),
+      mClear(new QPushButton(QStringLiteral("Clear reference"), this)), mConversion(new TextureDisplayConversion(this))
 {
     setObjectName(QStringLiteral("renderGraphTextureViewer"));
     mTargets->setObjectName(QStringLiteral("textureViewerTargets"));
@@ -78,9 +68,19 @@ TextureViewer::TextureViewer(QWidget* parentOrNull)
     mInfo->setObjectName(QStringLiteral("textureViewerInfo"));
     mProbe->setObjectName(QStringLiteral("textureViewerProbe"));
     mStatus->setObjectName(QStringLiteral("textureViewerStatus"));
-    for (const ChannelChoice& choice : CHANNELS)
+    mFreeze->setObjectName(QStringLiteral("textureViewerFreeze"));
+    mClear->setObjectName(QStringLiteral("textureViewerClear"));
+    mReferenceCanvas->setObjectName(QStringLiteral("textureViewerReferenceCanvas"));
+    mReferenceInfo->setObjectName(QStringLiteral("textureViewerReferenceInfo"));
+    mDifference->setObjectName(QStringLiteral("textureViewerDifference"));
+    for (TextureChannel channel : {TextureChannel::Rgba,
+                                   TextureChannel::Red,
+                                   TextureChannel::Green,
+                                   TextureChannel::Blue,
+                                   TextureChannel::Alpha,
+                                   TextureChannel::Luminance})
     {
-        mChannel->addItem(QString::fromLatin1(choice.Label), static_cast<int32>(choice.Channel));
+        mChannel->addItem(GetTextureChannelName(channel), static_cast<int32>(channel));
     }
     mRange->addItem(QStringLiteral("Manual"), static_cast<int32>(TextureRangeMode::Manual));
     mRange->addItem(QStringLiteral("Auto min/max"), static_cast<int32>(TextureRangeMode::Automatic));
@@ -96,9 +96,12 @@ TextureViewer::TextureViewer(QWidget* parentOrNull)
     mExposure->setDecimals(EXPOSURE_DECIMALS);
     const QFont fixed = QFontDatabase::systemFont(QFontDatabase::FixedFont);
     mProbe->setFont(fixed);
-    mProbe->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    mInfo->setWordWrap(true);
-    mStatus->setWordWrap(true);
+    for (QLabel* label : {mInfo, mStatus, mLiveInfo, mReferenceInfo, mProbe, mDifference})
+    {
+        label->setWordWrap(true);
+        label->setTextFormat(Qt::PlainText);
+        label->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    }
     mTargets->setMinimumWidth(LIST_WIDTH);
     mTargets->setMaximumWidth(LIST_WIDTH * 2);
 
@@ -118,7 +121,17 @@ TextureViewer::TextureViewer(QWidget* parentOrNull)
     side->addWidget(controls);
     QVBoxLayout* view = new QVBoxLayout;
     view->addWidget(mInfo);
-    view->addWidget(mCanvas, 1);
+    side->addWidget(mFreeze);
+    side->addWidget(mClear);
+    QHBoxLayout* labels = new QHBoxLayout;
+    labels->addWidget(mReferenceInfo, 1);
+    labels->addWidget(mLiveInfo, 1);
+    view->addLayout(labels);
+    QHBoxLayout* images = new QHBoxLayout;
+    images->addWidget(mReferenceCanvas, 1);
+    images->addWidget(mCanvas, 1);
+    view->addLayout(images, 1);
+    view->addWidget(mDifference);
     view->addWidget(mProbe);
     view->addWidget(mStatus);
     QHBoxLayout* layout = new QHBoxLayout(this);
@@ -149,6 +162,36 @@ TextureViewer::TextureViewer(QWidget* parentOrNull)
         }
     });
     connect(mCanvas, &TextureCanvas::TexelClicked, this, &TextureViewer::ProbeTexel);
+    connect(mFreeze, &QPushButton::clicked, this, &TextureViewer::freezeReference);
+    connect(mClear, &QPushButton::clicked, this, &TextureViewer::clearReference);
+    connect(mReferenceCanvas, &TextureCanvas::TexelClicked, this, [this](uint32 x, uint32 y) {
+        if (hasLinkedExtents() == true)
+        {
+            ProbeTexel(x, y);
+        }
+        else
+        {
+            mProbe->setText(QStringLiteral("Frozen · ") + DescribeTexel(mFrozen.Texture, x, y));
+        }
+    });
+    connect(mReferenceCanvas, &TextureCanvas::TexelHovered, this, [this](uint32 x, uint32 y) {
+        if (mHasPinnedProbe == false && hasLinkedExtents() == true)
+        {
+            showProbe(x, y, false);
+        }
+    });
+    const auto linkViews = [this](TextureCanvas* source, TextureCanvas* destination) {
+        connect(source, &TextureCanvas::TransformChanged, this, [this, source, destination]() {
+            if (hasLinkedExtents() == true)
+            {
+                const QSignalBlocker blocker(destination);
+                destination->SetTransform(source->GetTransform());
+            }
+        });
+    };
+    linkViews(mCanvas, mReferenceCanvas);
+    linkViews(mReferenceCanvas, mCanvas);
+    clearReference();
     connect(mConversion, &TextureDisplayConversion::Completed, this, &TextureViewer::finishDisplay);
     refreshTargets();
 }
@@ -185,6 +228,10 @@ void TextureViewer::SetPreview(RenderGraphPreview* previewOrNull)
         mPreview->SetInspectionEnabled(false);
         disconnect(mPreview, nullptr, this, nullptr);
     }
+    if (mPreview != previewOrNull)
+    {
+        Reset();
+    }
     mPreview = previewOrNull;
     if (mPreview != nullptr)
     {
@@ -205,12 +252,85 @@ void TextureViewer::SetPreview(RenderGraphPreview* previewOrNull)
     refreshTargets();
 }
 
+void TextureViewer::Reset()
+{
+    SelectTarget({});
+    mLive = {};
+    mHasPinnedProbe = false;
+    mCanvas->SetImage({});
+    clearReference();
+}
+
+bool TextureViewer::hasLinkedExtents() const noexcept
+{
+    return mFrozen.Image.isNull() == false && mFrozen.Image.size() == mLive.Image.size();
+}
+
+void TextureViewer::freezeReference()
+{
+    if (mIsCurrent == false || mPreview == nullptr || mPreview->HasPresentedCatalogue() == false ||
+        mLive.Origin.Generation != mPreview->GetPresentedGeneration() || mLive.Origin.Name != mSelected)
+    {
+        mStatus->setText(QStringLiteral("Wait for the selected texture to refresh before freezing."));
+        return;
+    }
+    if (FreezeTexture(mLive, mFrozen) == false)
+    {
+        mStatus->setText(QStringLiteral("Reference exceeds the inspection budget. Choose a smaller texture."));
+        return;
+    }
+    const QSignalBlocker blocker(mReferenceCanvas);
+    mReferenceCanvas->SetImage(mFrozen.Image);
+    updateComparison();
+}
+
+void TextureViewer::clearReference()
+{
+    mFrozen = {};
+    mReferenceCanvas->SetImage({});
+    updateComparison();
+}
+
+void TextureViewer::updateComparison()
+{
+    const bool hasFrozen = mFrozen.Image.isNull() == false;
+    mFreeze->setEnabled(mIsCurrent);
+    mFreeze->setText(hasFrozen == true ? QStringLiteral("Replace reference") : QStringLiteral("Freeze reference"));
+    mClear->setVisible(hasFrozen);
+    mReferenceCanvas->setVisible(hasFrozen);
+    mReferenceInfo->setVisible(hasFrozen);
+    mDifference->setVisible(hasFrozen);
+    mLiveInfo->setText(mLive.Image.isNull() == true
+                           ? QString()
+                           : (mIsCurrent == true ? QStringLiteral("Live · ") : QStringLiteral("Last image · ")) +
+                                 DescribeTextureSnapshot(mLive));
+    mProbe->clear();
+    if (hasFrozen == true)
+    {
+        mReferenceInfo->setText(QStringLiteral("Frozen · ") + DescribeTextureSnapshot(mFrozen));
+        const QString mismatch = mIsCurrent == true ? DescribeTextureMismatch(mLive, mFrozen)
+                                                    : QStringLiteral("Waiting for a current image.");
+        mDifference->setText(
+            mismatch.isEmpty() == true ? QStringLiteral("Probe either image for the linear difference.") : mismatch);
+        if (hasLinkedExtents() == true)
+        {
+            const QSignalBlocker blocker(mReferenceCanvas);
+            mReferenceCanvas->SetTransform(mCanvas->GetTransform());
+        }
+    }
+    if (mHasPinnedProbe == true)
+    {
+        showProbe(mPinnedX, mPinnedY, true);
+    }
+}
+
 void TextureViewer::SelectTarget(const QString& name)
 {
     cancelDisplay();
-    if (name != mSelected)
+    if (name != mSelected && mFrozen.Image.isNull() == true)
     {
         mHasPinnedProbe = false;
+        mProbe->clear();
     }
     mSelected = name;
     mStatus->setText(name.isEmpty() == true ? QString() : QStringLiteral("Waiting for %1…").arg(name));
@@ -292,12 +412,12 @@ QString TextureViewer::GetStatusText() const
 
 uint64 TextureViewer::GetDisplayedGeneration() const noexcept
 {
-    return mDisplayedGeneration;
+    return mLive.Origin.Generation;
 }
 
 uint64 TextureViewer::GetDisplayedRevision() const noexcept
 {
-    return mDisplayedRevision;
+    return mLive.Origin.Revision;
 }
 
 void TextureViewer::refreshTargets()
@@ -362,14 +482,14 @@ void TextureViewer::refreshTexture()
         mStatus->setText(mPreview->GetInspectionStatus());
         return;
     }
-    const InspectedTexture& previous = mSourceTexture.IsValid() == true ? mSourceTexture : mTexture;
+    const InspectedTexture& previous = mSourceTexture.IsValid() == true ? mSourceTexture : mLive.Texture;
     const bool hasEncodingChanged =
         previous.IsValid() == false || mPreview->GetInspectedTexture().Encoding != previous.Encoding;
     mSourceTexture = mPreview->GetInspectedTexture();
-    mSourceGeneration = mPreview->GetInspectedGeneration();
-    mSourceRevision = mPreview->GetInspectedRevision();
-    mStatus->setText(
-        QStringLiteral("Converting generation %1, World revision %2…").arg(mSourceGeneration).arg(mSourceRevision));
+    mSourceFrame = mPreview->GetInspectedFrame();
+    mStatus->setText(QStringLiteral("Converting generation %1, World revision %2…")
+                         .arg(mSourceFrame.Generation)
+                         .arg(mSourceFrame.Revision));
     if (hasEncodingChanged == true)
     {
         // Depth and float data are rarely in [0, 1]; start them on the automatic range.
@@ -403,11 +523,14 @@ void TextureViewer::cancelDisplay() noexcept
 {
     mConversion->Cancel();
     mSourceTexture = {};
+    mIsCurrent = false;
+    updateComparison();
 }
 
 void TextureViewer::finishDisplay()
 {
-    if (isVisible() == false || mPreview == nullptr || mPreview->IsAttached() == false)
+    if (isVisible() == false || mPreview == nullptr || mPreview->HasPresentedCatalogue() == false ||
+        mSourceFrame.Name != mSelected || mSourceFrame.Generation != mPreview->GetPresentedGeneration())
     {
         return;
     }
@@ -420,25 +543,22 @@ void TextureViewer::finishDisplay()
         mPreview->RecordInspectionConversion(result.WorkMilliseconds, result.ElapsedMilliseconds, 0);
         return;
     }
-    mTexture = result.Texture;
-    mDisplay = result.Image;
-    mAppliedRange = result.Range;
-    mDisplayedGeneration = mSourceGeneration;
-    mDisplayedRevision = mSourceRevision;
-    mStatus->setText(
-        QStringLiteral("Generation %1, World revision %2.").arg(mDisplayedGeneration).arg(mDisplayedRevision));
-    mCanvas->SetImage(mDisplay);
-    if (result.Settings.Range == TextureRangeMode::Automatic && mAppliedRange.HasValues == true)
+    mLive = {mSourceFrame, result.Texture, result.Image, result.Settings, result.Range};
+    mIsCurrent = true;
+    mStatus->clear();
+    if (mPinnedX >= mLive.Texture.Width || mPinnedY >= mLive.Texture.Height)
+    {
+        mHasPinnedProbe = false;
+    }
+    mCanvas->SetImage(mLive.Image);
+    updateComparison();
+    if (result.Settings.Range == TextureRangeMode::Automatic && mLive.Range.HasValues == true)
     {
         // Show the measured range so switching to Manual starts from it.
         mIsUpdatingControls = true;
-        mMinimum->setValue(static_cast<float64>(mAppliedRange.Minimum));
-        mMaximum->setValue(static_cast<float64>(mAppliedRange.Maximum));
+        mMinimum->setValue(static_cast<float64>(mLive.Range.Minimum));
+        mMaximum->setValue(static_cast<float64>(mLive.Range.Maximum));
         mIsUpdatingControls = false;
-    }
-    if (mHasPinnedProbe == true)
-    {
-        showProbe(mPinnedX, mPinnedY, true);
     }
     mPreview->RecordInspectionConversion(result.WorkMilliseconds,
                                          result.ElapsedMilliseconds,
@@ -468,7 +588,17 @@ void TextureViewer::refreshControls()
 
 void TextureViewer::showProbe(uint32 x, uint32 y, bool isPinned)
 {
-    const QString text = DescribeTexel(mTexture, x, y);
+    const QString text = DescribeTexel(mLive.Texture, x, y);
+    if (hasLinkedExtents() == true && text.isEmpty() == false)
+    {
+        mProbe->setText((isPinned == true ? QStringLiteral("Pinned · ") : QString()) +
+                        QStringLiteral("Frozen · %1\nLive · %2").arg(DescribeTexel(mFrozen.Texture, x, y), text));
+        if (mIsCurrent == true)
+        {
+            mDifference->setText(DescribeTextureDifference(mLive, mFrozen, x, y));
+        }
+        return;
+    }
     mProbe->setText(text.isEmpty() == true ? QString()
                                            : (isPinned == true ? QStringLiteral("Pinned %1").arg(text) : text));
 }
@@ -502,6 +632,7 @@ void TextureCanvas::Fit()
                             static_cast<float32>(height()));
     mIsFitted = true;
     update();
+    Q_EMIT TransformChanged();
 }
 
 void TextureCanvas::SetTransform(const TextureViewTransform& transform)
@@ -509,6 +640,7 @@ void TextureCanvas::SetTransform(const TextureViewTransform& transform)
     mTransform = transform;
     mIsFitted = false;
     update();
+    Q_EMIT TransformChanged();
 }
 
 void TextureCanvas::paintEvent(QPaintEvent*)
