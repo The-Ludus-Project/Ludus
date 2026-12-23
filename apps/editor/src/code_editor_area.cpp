@@ -568,6 +568,16 @@ bool CodeEditorArea::OpenFileFromProjectExplorer(const QString& absolutePath)
     return openIn(activeGroupIndex(), absolutePath, true, true) != nullptr;
 }
 
+void CodeEditorArea::SetGeneratedSourceResolver(GeneratedSourceResolver* resolverOrNull) noexcept
+{
+    mGeneratedSourceResolverOrNull = resolverOrNull;
+}
+
+GeneratedSourceResolver* CodeEditorArea::GetGeneratedSourceResolverOrNull() const noexcept
+{
+    return mGeneratedSourceResolverOrNull;
+}
+
 bool CodeEditorArea::OpenFileAtLocation(const QString& absolutePath, int32 line, int32 column)
 {
     CodeDocumentTab* tabOrNull = openIn(activeGroupIndex(), absolutePath, false, true);

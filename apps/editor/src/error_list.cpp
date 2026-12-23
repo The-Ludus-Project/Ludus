@@ -2,6 +2,7 @@
 #include "design_tokens.h"
 #include "internal/editor_icons.h"
 #include "internal/item_selection.h"
+#include "internal/log_buffer.h"
 #include "internal/path_text.h"
 
 #include <ludus/foundation/base/core.h>
@@ -417,9 +418,22 @@ QList<ErrorListEntry> ParseBuildErrorEntries(const QString& output)
         QStringLiteral(R"(^CMake (?<severity>Error|Warning)(?: \(dev\))? at (?<file>.+?):(?<line>\d+))"));
     QList<ErrorListEntry> entries;
     const QStringList lines = output.split(QLatin1Char('\n'));
+    // A truncated log can keep only the end of a callback build.
+    const qsizetype firstEnd = lines.indexOf(QLatin1StringView(CALLBACK_BUILD_END));
+    const qsizetype firstBegin = lines.indexOf(QLatin1StringView(CALLBACK_BUILD_BEGIN));
+    bool isCallbackBuild = firstEnd >= 0 && (firstBegin < 0 || firstEnd < firstBegin);
     for (qsizetype index = 0; index < lines.size() && entries.size() < MAX_BUILD_DIAGNOSTICS; ++index)
     {
         const QString& line = lines.at(index);
+        if (line == QLatin1StringView(CALLBACK_BUILD_BEGIN) || line == QLatin1StringView(CALLBACK_BUILD_END))
+        {
+            isCallbackBuild = line == QLatin1StringView(CALLBACK_BUILD_BEGIN);
+            continue;
+        }
+        if (isCallbackBuild == true)
+        {
+            continue;
+        }
         if (line.size() > MAX_DIAGNOSTIC_LINE_CHARACTERS)
         {
             continue;

@@ -594,7 +594,6 @@ set(editor_profiling_sources
     src/internal/graphics_capture_panel.h src/graphics_capture_panel.cpp
     src/internal/hosted_capture_client.h src/hosted_capture_client.cpp
     src/internal/hosted_profiling_session.h src/hosted_profiling_session.cpp
-    src/internal/panel_layout.h src/panel_layout.cpp
     src/internal/profiling_controller.h src/profiling_controller.cpp
     src/internal/profiling_panel.h src/profiling_panel.cpp
     src/main_window_profiling.cpp)
@@ -797,15 +796,19 @@ ludus_editor_add_objects(ludus_editor_render_graph_canvas
     src/internal/render_graph_view_state.h src/internal/render_graph_history.h src/render_graph_history.cpp
     src/internal/render_graph_configuration_editor.h src/render_graph_configuration_editor.cpp
     src/internal/render_graph_pipeline.h src/render_graph_pipeline.cpp src/render_graph_entry_controls.cpp
-    src/internal/render_graph_job.h src/render_graph_job.cpp)
+    src/internal/render_graph_job.h src/render_graph_job.cpp
+    src/internal/error_list.h src/error_list.cpp)
 target_link_libraries(ludus_editor_render_graph_canvas
     PUBLIC ludus_editor_render_graph_model ludus_editor_presentation Ludus::RenderGraphFormat
-    PRIVATE Ludus::FoundationProfiling ludus_editor_viewport_trace)
+    PRIVATE Ludus::FoundationProfiling ludus_editor_viewport_trace
+        # The Error List reads the renderer's warning codes and calls nothing.
+        "$<COMPILE_ONLY:Ludus::GraphicsRenderer>")
 
 # File names and icons shared by the explorers, content browser and Renderer tab.
 ludus_editor_add_objects(ludus_editor_presentation
     src/internal/path_text.h src/path_text.cpp
     src/internal/flow_layout.h src/flow_layout.cpp
+    src/internal/panel_layout.h src/panel_layout.cpp
     src/internal/property_panel_fit.h src/property_panel_fit.cpp
     src/internal/chip_strip.h src/chip_strip.cpp
     src/internal/action_strip.h src/action_strip.cpp
@@ -851,7 +854,6 @@ ludus_editor_add_objects(ludus_editor_render_graph_authoring
     src/internal/render_graph_recovery_store.h src/render_graph_recovery_store.cpp
     src/internal/render_graph_recovery.h src/render_graph_recovery.cpp
     src/internal/external_code_editor.h src/external_code_editor.cpp
-    src/internal/error_list.h src/error_list.cpp
     src/internal/viewport_frame_pump.h src/viewport_frame_pump.cpp)
 # The workspace borrows viewport types, but these sources never call their compiled
 # implementations; the configuration tests link them without the renderer.
@@ -1357,6 +1359,18 @@ if(NOT EMSCRIPTEN)
     ludus_editor_add_objects(ludus_editor_biome src/internal/biome_workflow.h src/biome_workflow.cpp)
     target_link_libraries(ludus_editor_biome PUBLIC Qt6::Widgets Ludus::ProceduralBiome Ludus::FoundationContainers)
     list(APPEND editor_application_objects ludus_editor_biome)
+    # The Logic window (RV4): project C++ render callbacks, built by the tools and run in their own worker process.
+    ludus_editor_add_objects(ludus_editor_render_callbacks
+        src/internal/render_callback_generation.h src/render_callback_generation.cpp
+        src/internal/render_callback_worker.h src/render_callback_worker.cpp
+        src/internal/render_callback_preview.h src/render_callback_preview.cpp
+        src/internal/render_callback_dialogs.h src/render_callback_dialogs.cpp
+        src/internal/render_callback_panel.h src/render_callback_panel.cpp)
+    target_link_libraries(ludus_editor_render_callbacks PUBLIC Qt6::Widgets Ludus::RenderCallbacks
+        ludus_editor_render_graph_canvas ludus_editor_presentation ludus_editor_core ludus_editor_code)
+    list(APPEND editor_application_objects ludus_editor_render_callbacks)
+    target_sources(ludus_editor_application PRIVATE src/main_window_render_callbacks.cpp)
+    target_link_libraries(ludus_editor_application PUBLIC Ludus::RenderCallbacks)
 endif()
 
 qt_add_executable(ludus_editor main.cpp src/main_window.cpp)
@@ -1686,6 +1700,27 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         set_tests_properties(ludus_editor_biome_tests PROPERTIES LABELS "unit;editor" TIMEOUT 60
             ENVIRONMENT "${editor_test_environment}")
     endif()
+    if(TARGET ludus_editor_render_callbacks AND TARGET ludus_render_callbacks_fixture_worker)
+        add_executable(ludus_editor_render_callback_tests tests/render_callback_tests.cpp)
+        set_target_properties(ludus_editor_render_callback_tests PROPERTIES AUTOMOC ON)
+        target_include_directories(ludus_editor_render_callback_tests PRIVATE src)
+        get_target_property(callback_fixture ludus_render_callbacks BINARY_DIR)
+        target_compile_definitions(ludus_editor_render_callback_tests PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII
+            LUDUS_SOURCE_DIR="${PROJECT_SOURCE_DIR}" LUDUS_CALLBACK_FIXTURE_DIR="${callback_fixture}/fixture"
+            LUDUS_CALLBACK_FIXTURE_WORKER="$<TARGET_FILE:ludus_render_callbacks_fixture_worker>"
+            LUDUS_CALLBACK_FIXTURE_REPLAY="$<TARGET_FILE:ludus_render_callbacks_fixture_replay>")
+        # Objects do not propagate through an object library, so the executable names the ones the panel uses.
+        target_link_libraries(ludus_editor_render_callback_tests PRIVATE ludus_editor_render_callbacks
+            ludus_editor_render_graph_canvas ludus_editor_render_graph_model ludus_editor_presentation
+            ludus_editor_icon_resources ludus_editor_test_main Qt6::Test)
+        add_dependencies(ludus_editor_render_callback_tests ludus_render_callbacks_fixture_worker
+            ludus_render_callbacks_fixture_replay)
+        ludus_apply_project_defaults(ludus_editor_render_callback_tests)
+        ludus_enable_test_exceptions(ludus_editor_render_callback_tests)
+        add_test(NAME ludus_editor_render_callback_tests COMMAND ludus_editor_render_callback_tests)
+        set_tests_properties(ludus_editor_render_callback_tests PROPERTIES LABELS "unit;editor" TIMEOUT 120
+            ENVIRONMENT "${editor_test_environment}")
+    endif()
     add_executable(ludus_project_explorer_tests tests/project_explorer_tests.cpp)
     set_target_properties(ludus_project_explorer_tests PROPERTIES AUTOMOC ON)
     target_include_directories(ludus_project_explorer_tests PRIVATE src)
@@ -1823,6 +1858,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/external_code_editor_tests.cpp
         tests/live_journey_tests.cpp
         tests/macos_journey_tests.cpp
+        tests/render_callback_journey_tests.cpp
         tests/cooked_gltf_delivery_tests.cpp
         tests/world_release_journey_tests.cpp
         tests/native_session_listener.cpp

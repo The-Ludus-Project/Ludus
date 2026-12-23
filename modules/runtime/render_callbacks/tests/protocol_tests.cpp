@@ -18,14 +18,14 @@ constexpr usize CAPACITY = 3;
 /// Same shape as a generated record with a flag, a vector and a bounded array.
 struct Sample final
 {
-    bool Field0 = false;
+    bool IsEnabled = false;
     StaticArray<float32, 2> Field1{};
     Sequence<int16, CAPACITY> Field2;
 
     template <typename Self, typename Codec>
     [[nodiscard]] static bool Visit(Self& inoutSelf, Codec& inoutCodec) noexcept
     {
-        return inoutCodec.Transfer(inoutSelf.Field0) == true && inoutCodec.Transfer(inoutSelf.Field1) == true &&
+        return inoutCodec.Transfer(inoutSelf.IsEnabled) == true && inoutCodec.Transfer(inoutSelf.Field1) == true &&
                inoutCodec.Transfer(inoutSelf.Field2) == true;
     }
 };
@@ -46,7 +46,7 @@ constexpr LayoutNode LAYOUT[] = {
 Sample MakeSample()
 {
     Sample sample;
-    sample.Field0 = true;
+    sample.IsEnabled = true;
     sample.Field1[0] = 1.5F;
     sample.Field1[1] = -2.0F;
     sample.Field2.Count = 2;
@@ -76,7 +76,7 @@ TEST_CASE("Packed values round trip with canonical unused elements")
     ValueReader reader(View(bytes));
     REQUIRE(reader.Transfer(decoded) == true);
     REQUIRE(reader.IsComplete() == true);
-    REQUIRE(decoded.Field0 == true);
+    REQUIRE(decoded.IsEnabled == true);
     REQUIRE(decoded.Field1[1] == -2.0F);
     REQUIRE(decoded.Field2.Count == 2);
     REQUIRE(decoded.Field2.Elements[0] == -7);

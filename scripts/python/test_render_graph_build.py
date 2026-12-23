@@ -1675,8 +1675,8 @@ class InstalledToolsTests(unittest.TestCase):
             # build.py's own imports, resolved against only the installed copy (-E -s also drop
             # PYTHONPATH and user site-packages, which may hold the full ludus_tools).
             probe = ('import sys; sys.path.insert(0, sys.argv[1]); '
-                     'from ludus_tools import render_graph_build, render_graph_execution, render_graph_bindings, render_graph_scripts, render_variable_header; '
-                     'modules = (render_graph_bindings, render_graph_build, render_graph_scripts, render_variable_header); '
+                     'from ludus_tools import render_graph_build, render_graph_execution, render_graph_bindings, render_graph_scripts, render_variable_header, render_callbacks; '
+                     'modules = (render_graph_bindings, render_graph_build, render_graph_scripts, render_variable_header, render_callbacks); '
                      'sys.exit(0 if all(m.__file__.startswith(sys.argv[1]) for m in modules) else 1)')
             result = subprocess.run([sys.executable, '-O', '-E', '-s', '-c', probe, temporary],
                                     capture_output=True, text=True, check=False)

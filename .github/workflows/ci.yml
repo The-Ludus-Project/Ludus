@@ -862,6 +862,10 @@ jobs:
             echo '::error::Vulkan validation reported an error during Wayland surface retirement.'
             exit 1
           fi
+      - name: Qualify installed C++ render callbacks
+        run: |
+          out/host-tools/venv/bin/python tests/sdk_consumer/verify_render_callbacks.py \
+            --sdk "$PWD/out/install/linux-clang-development" --output out/render-callbacks-linux
       - name: Qualify installed RG1 SPIR-V, WGSL and GLSL packages
         run: |
           out/host-tools/venv/bin/python -m venv out/rg1-cli
