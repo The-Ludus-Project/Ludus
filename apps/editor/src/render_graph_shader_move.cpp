@@ -90,6 +90,7 @@ bool ReplaceSourceField(QJsonValue& inoutValue, const QString& key, const QStrin
 } // namespace
 
 RenderGraphDocumentStatus
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the package root, then a folder inside it
 CheckRenderGraphShaderFolder(const QString& packageRoot, const QString& folder, QString& outError)
 {
     outError.clear();
@@ -370,7 +371,7 @@ RenderGraphDocumentStatus MoveRenderGraphShaderSource(RenderGraphSnapshot& inout
             file.value() = EncodeCanonicalJson(value.toObject());
         }
     }
-    inoutSnapshot.Files = after;
+    inoutSnapshot.Files = foundation::Move(after);
     return RenderGraphDocumentStatus::Ok;
 }
 } // namespace ludus::editor

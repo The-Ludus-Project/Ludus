@@ -432,6 +432,7 @@ TEST_CASE("Hardware RT passes name the repair instead of binding a provider",
     CHECK(snapshot.Files == before);
 
     // A use that already selects Compute through a public option keeps it when the option goes.
+    snapshot.Files.remove(ROOT_GRAPH); // Its overrides name the options removed above.
     configuration.insert(
         QStringLiteral("nodes"),
         QJsonArray{QJsonObject{
@@ -441,6 +442,9 @@ TEST_CASE("Hardware RT passes name the repair instead of binding a provider",
             {QStringLiteral("options"),
              QJsonArray{QJsonObject{
                  {QStringLiteral("id"), QStringLiteral("Execution")},
+                 {QStringLiteral("label"), QStringLiteral("Execution")},
+                 {QStringLiteral("type"), QStringLiteral("Enum")},
+                 {QStringLiteral("default"), QStringLiteral("RayTracing")},
                  {QStringLiteral("target"), QStringLiteral("invocation.type")},
                  {QStringLiteral("values"), QJsonArray{QStringLiteral("RayTracing"), QStringLiteral("Compute")}}}}},
             {QStringLiteral("overrides"), QJsonObject{{QStringLiteral("Execution"), QStringLiteral("Compute")}}}}});

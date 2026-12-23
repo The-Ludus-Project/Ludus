@@ -14,6 +14,7 @@
 #include "internal/material_inspection.h"
 #include "internal/render_graph_canvas.h"
 #include "internal/render_graph_document.h"
+#include "internal/render_graph_provider_library_window.h"
 #include "internal/render_graph_shader_explorer_window.h"
 #include "internal/render_graph_shader_navigation.h"
 #include "internal/render_graph_stage_bar.h"
@@ -229,6 +230,17 @@ TEST_CASE("Rendering Workspace opens, pins and returns to a nested shader stage 
     REQUIRE(explorer.GetTree().currentItem() != nullptr);
     CHECK(explorer.GetTree().currentItem()->text(0) == GENERATE);
     Capture(window, QStringLiteral("rw2-explorer"));
+
+    // The Algorithm Library opens from the same menu and names the pass selected on the canvas.
+    Find<QAction>(window, QStringLiteral("viewAlgorithmLibraryToolWindow")).trigger();
+    Settle();
+    QDockWidget& libraryDock = Find<QDockWidget>(window, QStringLiteral("algorithmLibraryDock"));
+    CHECK(libraryDock.isVisible() == true);
+    RenderGraphProviderLibraryWindow& library = Find<RenderGraphProviderLibraryWindow>(libraryDock, QString());
+    // This window has no render-graph tool, so the library says so instead of listing nothing.
+    CHECK(library.GetStatus().contains(QStringLiteral("Repair project setup")) == true);
+    CHECK(library.BindCurrent() == false);
+    Capture(window, QStringLiteral("rw3-algorithm-library"));
 }
 
 namespace

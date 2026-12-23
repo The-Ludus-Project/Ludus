@@ -182,7 +182,7 @@ bool SetInvocationField(QJsonObject& inoutNode,
 }
 
 /// Whether binding slot and provider invalidates a public option of node.
-bool IsConflictingOption(const QJsonObject& node,
+bool IsConflictingOption(const QJsonObject& node, // NOLINT(bugprone-easily-swappable-parameters): node, then option
                          const QJsonObject& option,
                          const QString& slot,
                          const QString& provider)
@@ -499,7 +499,7 @@ RenderGraphDocumentStatus BindQueryProvider(RenderGraphSnapshot& inoutSnapshot,
     {
         return RenderGraphDocumentStatus::InvalidEdit;
     }
-    inoutSnapshot.Files = files;
+    inoutSnapshot.Files = foundation::Move(files);
     return RenderGraphDocumentStatus::Ok;
 }
 
@@ -584,11 +584,12 @@ RenderGraphDocumentStatus CreateQueryProviderDraft(RenderGraphSnapshot& inoutSna
         }
         candidate.Files.insert(manifest, EncodeCanonicalJson(build));
     }
-    inoutSnapshot = candidate;
+    inoutSnapshot = foundation::Move(candidate);
     return RenderGraphDocumentStatus::Ok;
 }
 
 RenderGraphDocumentStatus SetQuerySlotDefault(RenderGraphSnapshot& inoutSnapshot,
+                                              // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): documented IDs
                                               const QString& manifest,
                                               const QString& slot,
                                               const QString& provider,

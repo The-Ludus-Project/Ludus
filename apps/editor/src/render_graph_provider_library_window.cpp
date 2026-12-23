@@ -15,6 +15,7 @@
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
@@ -50,6 +51,7 @@ constexpr int32 SOURCE_VIEW_HEIGHT = 560;
 
 /// Ask before a change that other passes share. Cancel is the default, so Enter never applies it.
 bool ConfirmSharedChange(QWidget& inoutParent,
+                         // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): object name, then the question
                          const QString& name,
                          const QString& question,
                          const QStringList& uses,
@@ -186,7 +188,9 @@ RenderGraphProviderLibraryWindow::RenderGraphProviderLibraryWindow(QWidget* pare
         report({});
         updateCurrent();
     });
-    connect(mTree, &QTreeWidget::itemActivated, this, [this]() { static_cast<void>(BindCurrent()); });
+    connect(mTree, &QTreeWidget::itemDoubleClicked, this, [this]() { static_cast<void>(BindCurrent()); });
+    // Item views on macOS do not report Return as an activation, and some themes activate on a single click.
+    mTree->installEventFilter(this);
     connect(mBind, &QPushButton::clicked, this, [this]() { static_cast<void>(BindCurrent()); });
     connect(mCreateDraft, &QPushButton::clicked, this, [this]() { static_cast<void>(PromptProjectDraft()); });
     connect(mSetDefault, &QPushButton::clicked, this, [this]() { static_cast<void>(PromptSlotDefault()); });
@@ -631,6 +635,21 @@ bool RenderGraphProviderLibraryWindow::confirmBinding(QWidget& inoutParent,
                                details,
                                removals.isEmpty() == true ? QStringLiteral("Bind all")
                                                           : QStringLiteral("Remove and bind"));
+}
+
+bool RenderGraphProviderLibraryWindow::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == mTree && event->type() == QEvent::KeyPress)
+    {
+        const QKeyEvent* key = static_cast<QKeyEvent*>(event);
+        if ((key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter) &&
+            (key->modifiers() & ~Qt::KeypadModifier) == Qt::NoModifier)
+        {
+            static_cast<void>(BindCurrent());
+            return true;
+        }
+    }
+    return QWidget::eventFilter(watched, event);
 }
 
 bool RenderGraphProviderLibraryWindow::BindCurrent()
