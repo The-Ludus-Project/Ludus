@@ -159,6 +159,41 @@ QByteArray MakeSource(QJsonObject& inoutProgram, const QJsonArray& schemas)
     inoutProgram.insert(QStringLiteral("output"), output);
     return source.toUtf8();
 }
+} // namespace
+
+QByteArray MakeShaderEntryTemplate(QJsonObject program, bool hasResources)
+{
+    const QString stage = program.value(QStringLiteral("stage")).toString();
+    const QString input = program.value(QStringLiteral("input")).toString();
+    const QString output = program.value(QStringLiteral("output")).toString();
+    const bool isVertex = stage == QStringLiteral("vertex");
+    const bool isFragment = stage == QStringLiteral("fragment");
+    if ((isVertex == false && isFragment == false && stage != QStringLiteral("compute") &&
+         IsSceneRayStage(stage) == false) ||
+        ((isVertex == true || isFragment == true) && IsIdentifier(input) == false) ||
+        (isVertex == true && IsIdentifier(output) == false) ||
+        (isFragment == true && output != QStringLiteral("Color") && output != QStringLiteral("Depth")))
+    {
+        return {};
+    }
+    const QJsonArray schemas{
+        QJsonObject{{QStringLiteral("role"), QStringLiteral("Vertex")}, {QStringLiteral("id"), input}},
+        QJsonObject{{QStringLiteral("role"), QStringLiteral("Varying")},
+                    {QStringLiteral("id"), isVertex ? output : input}}};
+    program.insert(QStringLiteral("function"), QStringLiteral("ShaderMain"));
+    QByteArray bytes = MakeSource(program, schemas);
+    if (stage == QStringLiteral("fragment") && output == QStringLiteral("Depth"))
+    {
+        return "void ShaderMain(" + input.toUtf8() + " input)\n{\n}\n";
+    }
+    if (hasResources == false)
+    {
+        bytes.replace(", in ShaderMainResources resources", "");
+        bytes.replace(", ShaderMainResources resources", "");
+    }
+    return bytes;
+}
+
 RenderGraphDocumentStatus GrowShaderBudgets(QJsonObject& inoutManifest,
                                             qsizetype programCount,
                                             const QString& manifestFile,
@@ -200,6 +235,8 @@ RenderGraphDocumentStatus GrowShaderBudgets(QJsonObject& inoutManifest,
     return RenderGraphDocumentStatus::Ok;
 }
 
+namespace
+{
 QString GetGeneratedNamePrefix(const QJsonObject& node)
 {
     return QStringLiteral("Shader_%1")

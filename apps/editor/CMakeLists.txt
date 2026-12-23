@@ -118,7 +118,7 @@ set_source_files_properties(src/render_graph_settings_editor.cpp src/render_grap
 set(shader_build_policy "${PROJECT_SOURCE_DIR}/scripts/python/ludus_tools/render_graph_build.py")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${shader_build_policy}")
 execute_process(COMMAND "${Python3_EXECUTABLE}" -c
-    "import sys; sys.path.insert(0,sys.argv[1]); from ludus_tools.render_graph_build import LIMITS; print(LIMITS['artifacts'], LIMITS['pipelines'])"
+    "import sys; sys.path.insert(0,sys.argv[1]); from ludus_tools.render_graph_build import LIMITS, RESERVED; print(LIMITS['artifacts'], LIMITS['pipelines'], ','.join(sorted(RESERVED)))"
     "${PROJECT_SOURCE_DIR}/scripts/python"
     RESULT_VARIABLE shader_build_status OUTPUT_VARIABLE shader_build_limits ERROR_VARIABLE shader_build_error
     OUTPUT_STRIP_TRAILING_WHITESPACE)
@@ -128,6 +128,9 @@ endif()
 separate_arguments(shader_build_limits)
 list(GET shader_build_limits 0 shader_artifact_limit)
 list(GET shader_build_limits 1 shader_pipeline_limit)
+list(GET shader_build_limits 2 shader_reserved_words)
+set_source_files_properties(src/render_graph_shader_entries.cpp PROPERTIES
+    COMPILE_DEFINITIONS "LUDUS_EDITOR_SHADER_RESERVED=\"${shader_reserved_words}\"")
 set_property(SOURCE src/render_graph_shader_creation.cpp src/render_graph_configuration_template.cpp
     src/render_graph_techniques.cpp tests/render_graph_template_tests.cpp tests/render_graph_pipeline_tests.cpp
     APPEND PROPERTY COMPILE_DEFINITIONS
@@ -742,6 +745,8 @@ ludus_editor_add_objects(ludus_editor_render_graph_model
     src/render_graph_node_transfer.cpp src/render_graph_configuration_interface.cpp
     src/internal/render_graph_light_transport.h src/render_graph_light_transport.cpp
     src/internal/render_graph_shader_creation.h src/render_graph_shader_cleanup.cpp src/render_graph_shader_creation.cpp
+    src/internal/render_graph_shader_entries.h src/render_graph_shader_entries.cpp
+    src/render_graph_entry_assignment.cpp
     src/internal/render_graph_shader_includes.h src/render_graph_shader_includes.cpp
     src/internal/render_graph_shader_move.h src/render_graph_shader_move.cpp
     src/internal/render_graph_shader_transfer.h src/render_graph_shader_transfer.cpp
@@ -791,7 +796,7 @@ ludus_editor_add_objects(ludus_editor_render_graph_canvas
     src/render_graph_resource_resolution.cpp
     src/internal/render_graph_view_state.h src/internal/render_graph_history.h src/render_graph_history.cpp
     src/internal/render_graph_configuration_editor.h src/render_graph_configuration_editor.cpp
-    src/internal/render_graph_pipeline.h src/render_graph_pipeline.cpp
+    src/internal/render_graph_pipeline.h src/render_graph_pipeline.cpp src/render_graph_entry_controls.cpp
     src/internal/render_graph_job.h src/render_graph_job.cpp)
 target_link_libraries(ludus_editor_render_graph_canvas
     PUBLIC ludus_editor_render_graph_model ludus_editor_presentation Ludus::RenderGraphFormat
@@ -2412,6 +2417,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         ENVIRONMENT "${editor_test_environment}")
 
     add_executable(ludus_render_graph_pipeline_tests tests/render_graph_pipeline_tests.cpp
+        tests/render_graph_shader_entry_tests.cpp
         tests/render_graph_shader_cleanup_tests.cpp tests/render_graph_shader_usages_tests.cpp
         tests/render_graph_shader_explorer_tests.cpp)
     set_target_properties(ludus_render_graph_pipeline_tests PROPERTIES AUTOMOC ON)

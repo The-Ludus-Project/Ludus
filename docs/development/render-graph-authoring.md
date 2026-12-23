@@ -189,9 +189,38 @@ shader. **Save** creates a new folder. Program IDs belong to the root
 shader manifest and are shared across all imported graphs and configurations;
 graph-local node names do not create separate program namespaces. Generated names
 choose an available suffix on creation and shader-row rename, including when a
-source file already occupies the suggested name. Select a shader row to inspect
-and copy its full program ID above the table; shader cards also show it in their
-tooltip. Rejected edits show their cause and repair instruction above the fields
+source file already occupies the suggested name.
+
+In **Properties** or the node’s **Details** dialog, select a row in **Shaders**.
+The fields above the table show the **Program ID**, **Entry point** and **Source file**
+for that stage, including any active program override. You can copy each value.
+Choose **Open Entry Point** to jump to the function this pass uses, even when
+several programs share one file.
+
+- Choose **Entry point** to assign a compatible function from the current shader
+  draft. The list matches top-level definitions by return type, parameter types
+  and directions, and stage attributes. It skips prototypes and overloaded names.
+  The editor reuses a matching program or registers a new one for this row.
+  Other rows keep their assignments. If an option selects the program, change it
+  under **Options** first.
+- Choose **Add Entry Point…** to name a function. The editor appends a starter
+  implementation with this stage’s interface to the same file and assigns it.
+  Use **Open Entry Point** to edit its body. A normal build checks the result.
+  For macro-generated or conditional definitions, move the macros to an include
+  and keep the entry definition in the selected file.
+- **Unassign** removes the selected shader row and keeps its program and source.
+  **Remove + Clean Up** can also reclaim unused, untouched generated drafts.
+- **Delete Entry Point…** lets you pick a compatible function in this file.
+  Review the function, file and manifest before choosing **Delete Function**.
+  Deleting the current function also removes this row. If another pass, option,
+  technique or manifest still uses it, inspect **Used By** and reassign those
+  references first. Other possible calls or ambiguous definitions also block
+  deletion. The file and its other functions stay in place.
+
+Each accepted action is one **Undo** or **Redo** step. **Save** publishes the
+edited shader, manifest and graph together.
+
+Rejected edits show their cause and repair instruction above the fields
 in **Details**, preserving the accepted draft. To share a shader, enter an existing
 program name with a matching stage. New sources appear immediately in **Source**;
 **Save** writes them beside the manifest. Creation, manifest registration and node
@@ -201,10 +230,9 @@ in that same undo step, including pipelines in imported subgraphs. Recipe edits
 retain existing recipes. Graphics passes in the same package can select different
 vertex/fragment programs, including separate functions in one `.slang` source.
 The editor registers an independent technique within the material/mode family
-when a pair differs; legacy Raster assignments remain unchanged. In Shaders,
-select the desired program IDs. To share one source with different entry points,
-register separate programs in the manifest with the same `source` and different
-`function` values, then select those programs on the nodes. The compiler preserves
+when a pair differs. Legacy Raster assignments remain unchanged. To share a file,
+assign the same program ID on both rows, then pick a different **Entry point**
+on one row. The compiler preserves
 these choices in both compiled headers and runtime packages. Adding a new shader
 program automatically grows `budgets.programs` to the required count. You do not
 need to edit the manifest first. A larger authored budget is retained. Budget changes, source

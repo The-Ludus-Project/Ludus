@@ -27,6 +27,8 @@
 
 namespace ludus::editor
 {
+struct ShaderEntryEdit;
+
 /// Non-authoring cursor hint for the source transaction restored by Undo/Redo.
 struct RenderGraphTextState final
 {
@@ -216,6 +218,10 @@ public:
     {
         return mRootGraph;
     }
+    /// Change a single pipeline slot and its entry registration as one undoable draft edit.
+    /// Unassign keeps the source and program. Delete checks references before removing a definition.
+    [[nodiscard]] RenderGraphDocumentStatus
+    EditShaderEntry(const RenderGraphNodeSelection& selection, const ShaderEntryEdit& edit, QString& outError);
     /// Package-relative files in the requested source version.
     [[nodiscard]] QStringList GetFiles(RenderGraphSource source = RenderGraphSource::Draft) const;
     [[nodiscard]] QByteArray GetDraft(const QString& file) const;

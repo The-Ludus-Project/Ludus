@@ -38,6 +38,7 @@
 #include "internal/render_graph_shader_assistance.h"
 #include "internal/render_graph_shader_creation.h"
 #include "internal/render_graph_shader_edits.h"
+#include "internal/render_graph_shader_entries.h"
 #include "internal/render_graph_shader_interface.h"
 #include "internal/render_graph_shader_language.h"
 #include "internal/render_graph_shader_usages.h"
@@ -4285,12 +4286,17 @@ void RendererWorkspace::populateNodeFields(QFormLayout& outFields, QWidget& inou
                         });
             }
         }
+        const auto refreshShaders = [this, editor]() {
+            editor->SetShaderStages(
+                ListRenderGraphNodeStages(mDocument, mSelectedFile, mSelectedConfiguration, mSelectedNode),
+                getShaderFolders());
+        };
         connect(editor,
                 &RenderGraphPipelineEditor::Edited,
                 this,
-                [this, editor](const QJsonObject& candidate,
-                               RenderGraphShaderLanguage newShaderLanguage,
-                               const QString& newShaderFolder) {
+                [this, editor, refreshShaders](const QJsonObject& candidate,
+                                               RenderGraphShaderLanguage newShaderLanguage,
+                                               const QString& newShaderFolder) {
                     QString error;
                     const QJsonObject previous = selectedNode();
                     const QString invocation = QStringLiteral("invocation");
@@ -4322,14 +4328,45 @@ void RendererWorkspace::populateNodeFields(QFormLayout& outFields, QWidget& inou
                         return;
                     }
                     editor->SetShaderAssignments(selectedNode().value(QStringLiteral("shaders")).toArray());
-                    editor->SetShaderSources(getProgramSources(), getShaderFolders());
+                    refreshShaders();
                     // Refresh the other surface while retaining the controls that submitted this edit.
+                    documentEdited(status, mInspector->isAncestorOf(editor) == false, editor);
+                });
+        connect(editor,
+                &RenderGraphPipelineEditor::EntryChoicesRequested,
+                this,
+                [this, editor](const RenderGraphNodeStage& stage) {
+                    editor->SetEntryChoices(ListShaderEntries(mDocument, stage));
+                });
+        connect(editor,
+                &RenderGraphPipelineEditor::EntryEditRequested,
+                this,
+                [this, editor, refreshShaders](const ShaderEntryEdit& edit) {
+                    QString error;
+                    const RenderGraphDocumentStatus status =
+                        mDocument.EditShaderEntry({mSelectedFile, mSelectedConfiguration, mSelectedNode}, edit, error);
+                    if (status != RenderGraphDocumentStatus::Ok)
+                    {
+                        refreshShaders();
+                        editor->ShowEntryError(error);
+                        mStatus->setText(error);
+                        Q_EMIT NodeOperationFailed(error);
+                        return;
+                    }
+                    if (edit.Action == ShaderEntryAction::Unassign ||
+                        (edit.Action == ShaderEntryAction::Delete && edit.Function == edit.Stage.Function))
+                    {
+                        documentEdited(status);
+                        return;
+                    }
+                    editor->SetShaderAssignments(selectedNode().value(QStringLiteral("shaders")).toArray());
+                    refreshShaders();
                     documentEdited(status, mInspector->isAncestorOf(editor) == false, editor);
                 });
         connect(editor, &RenderGraphPipelineEditor::ShaderOpenRequested, this, [this, editor](const QString& shaderId) {
             openNodeShader(shaderId, editor);
         });
-        editor->SetShaderSources(getProgramSources(), getShaderFolders());
+        refreshShaders();
         connect(editor,
                 &RenderGraphPipelineEditor::ShaderSourceMoveRequested,
                 this,
