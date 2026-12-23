@@ -253,6 +253,8 @@ def migrate_raster(node, technique):
     attachment endpoints and legacy load/store operations are preserved.
     """
     result = new_node('GraphicsPipeline', node['id'])
+    if 'enabled' in node:
+        result['enabled'] = node['enabled']
     result['invocation'].update({key: node[key] for key in ('mode', 'vertex_layout', 'material')})
     result['inputs'] = [{'id': 'scene', 'type': 'Scene', 'required': True},
                         {'id': 'view', 'type': 'View', 'required': True}]

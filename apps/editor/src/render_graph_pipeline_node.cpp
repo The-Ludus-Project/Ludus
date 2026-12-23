@@ -272,6 +272,10 @@ bool MigrateRasterNode(const QJsonObject& node, const QJsonObject& manifest, QJs
     }
     QJsonObject candidate =
         MakePipelineNode(QStringLiteral("GraphicsPipeline"), node.value(QStringLiteral("id")).toString());
+    if (node.contains(QStringLiteral("enabled")) == true)
+    {
+        candidate.insert(QStringLiteral("enabled"), node.value(QStringLiteral("enabled")));
+    }
     QJsonObject invocation = candidate.value(QStringLiteral("invocation")).toObject();
     for (const QString& key : {QStringLiteral("mode"), QStringLiteral("vertex_layout"), QStringLiteral("material")})
     {

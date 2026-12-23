@@ -261,6 +261,11 @@ public:
     /// Parse a draft graph document; returns false for missing or non-object JSON.
     [[nodiscard]] bool GetGraph(const QString& file, QJsonObject& outGraph) const;
 
+    /// Toggle only the node's enabled flag in one undo step. Keep even incomplete wires,
+    /// shader records and subgraph overrides intact. A missing node leaves history unchanged.
+    [[nodiscard]] RenderGraphDocumentStatus
+    ToggleNodeEnabled(const QString& file, const QString& configuration, const QString& node);
+
     /// Replace a node atomically, preserving connected port identities and types.
     /// Subgraph replacements automatically disconnect missing/incompatible ports and clear
     /// affected configuration-output sources while retaining their declarations, in the same undo step.

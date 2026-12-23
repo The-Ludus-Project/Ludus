@@ -536,6 +536,11 @@ TEST_CASE("legacy raster conversion retains shader state and resource ports", "[
     REQUIRE(document.Undo() == true);
     CHECK(GetConfiguration(document, LIBRARY, QStringLiteral("ColorAndDepth")) == configuration);
 
+    QJsonObject disabled = original;
+    disabled.insert(QStringLiteral("enabled"), false);
+    REQUIRE(MigrateRasterNode(disabled, manifest, node) == true);
+    CHECK(node.value(QStringLiteral("enabled")) == QJsonValue(false));
+
     QJsonObject ambiguous = manifest;
     QJsonArray techniques = ambiguous.value(QStringLiteral("techniques")).toArray();
     QJsonObject technique = techniques.at(0).toObject();

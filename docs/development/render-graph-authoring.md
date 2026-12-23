@@ -7427,34 +7427,78 @@ and its [raygen source](../../tests/sdk_consumer/rg2/scene_ray/main_shaders/gene
 That acceptance shader exercises scene data and queries without implementing NEE
 or bounce transport, so it is also a minimal place to start authoring.
 
+### Switch between color inputs
+
+Use **Switch** to compare two or more renderers with the same downstream
+processing. Wire the branches once, then change the selection on the canvas.
+
+1. Add **Switch** from Quick Add. Leave both transport Subgraphs enabled.
+2. Connect the first transport's `color` output to `switch.input1` and the
+   second to `switch.input2`. Connect `switch.color` to `accumulate.color`,
+   replacing the previous wire once.
+3. Right-click **Switch** and choose **Select Input**. The menu shows the
+   source of each input. **Selected input** in Properties and node Details
+   makes the same undoable edit. Save to keep the choice when reopening.
+4. For more branches, increase **Input count** in Properties or Details.
+   A Switch accepts two to eight inputs. To remove a trailing port, disconnect
+   it and select a different port first.
+
+```json
+{"id": "switch", "kind": "Switch", "input_count": 3, "selected": 2}
+```
+
+This selects `input2`. Each input and the `color` output carry a ColorTexture.
+The graph compiler follows the selection when it rebuilds the plan. It adds
+no shader pass or copy. A branch used only by another choice contributes no
+passes. Independent exports, presentation and active camera requirements
+still apply, so check for other consumers if both branches remain active.
+All wires must be well typed and acyclic. Unselected inputs may be empty.
+If the selected input is disconnected or uninitialized, choose another input
+or connect a rendered color. Switch never falls back to a different branch.
+
 ### Disable a node
 
-Accumulate, Denoise, ToneMap and Export can be disabled without deleting them or
-their wires. Right-click the node and choose **Disable Node**, or clear **Enabled** in
-Properties or **Edit Node...**. Choose the same action again to re-enable it.
-Each toggle is one undoable edit, saved with the graph:
+Right-click any node, including a **Subgraph**, and choose **Disable Node**.
+Choose it again to re-enable the node. You can also change **Enabled** in
+Properties or **Show Details / Edit Node...**. Each toggle is one undoable edit.
+Save and reopen the graph to keep the choice, settings, overrides and wires.
+The canvas dims disabled nodes. The optional Boolean `enabled` defaults to
+`true` and the editor removes the field when you re-enable the node.
 
 ```json
 {"id": "tonemap", "kind": "ToneMap", "exposure": 1, "enabled": false}
 ```
 
-The compiler treats a disabled Accumulate, Denoise or ToneMap node as a wire: every consumer of its `color`
-output reads the source connected to its `color` input instead, and the plan
-contains no operation for it. Disabling both nodes in
-`RayTracingPipeline → Accumulate → ToneMap → Export` therefore cooks the same
-passes as connecting the ray output straight to Export: individual samples,
-clamped to RGBA8. Chains of disabled nodes collapse to the first enabled source.
-A disabled Denoise needs no OIDN support, so a graph that keeps one can still be
-built and previewed where OIDN is unavailable.
+To compare two transports sharing an empty color target, use a
+[Switch](#switch-between-color-inputs). Disabling one keeps its original
+wire and cannot turn empty storage into rendered color. For independent
+outputs, you can also [switch between exported routes](#switch-between-exported-routes).
 
-`enabled` is optional and defaults to `true`; the editor writes it only when the
-node is disabled. Settings such as the sample limit and exposure are kept and
-still validated, including Denoise quality. A disabled node whose output is used must have its input
-connected, otherwise validation reports `RenderGraphUnboundInput`. Export is
-the one sink that admits the field ([below](#switch-between-exported-routes)). Other node
-kinds reject the field: a pipeline, Upscale or Subgraph has no single input of
-the same type and size that it could pass through. The canvas dims disabled
-nodes and labels them **Disabled · bypassed**.
+**What runs.** Disabled nodes contribute no passes. Disabling a Subgraph
+skips that instance's entire contents, including nested exports, presentation
+and camera obligations. Other instances of the same library keep their own
+settings. Imports, declarations, settings and wire types still undergo validation.
+Unused outputs need no bypass. For each output the active route needs, the
+compiler follows the connected input according to these rules.
+
+| Disabled node | Source used by its consumers |
+| --- | --- |
+| Switch | No automatic bypass. Keep Switch enabled and use **Select Input** to change branches. |
+| Subgraph | An input with the same ID and type as the output, otherwise the only declared input of that type. Multiple candidates without an exact match are ambiguous even if only one is connected. |
+| GraphicsPipeline, ComputePipeline, RayTracingPipeline | The input paired by the output's `target` field. |
+| Raster | The corresponding `color` or `depth` input. |
+| Accumulate, Denoise, ToneMap, Upscale | The original `color` input. Upscale keeps the input size and ignores the destination. Disabled Denoise needs no OIDN support. |
+| RenderSize derived from OutputSize | The unscaled `output` input. |
+| Scene, Camera, Target, Buffer, StructuredBuffer, OutputSize, other RenderSize modes | No replacement value. Reconnect any active consumers or re-enable the node. |
+| Export, Present | No root. A disabled Camera also loses its active route requirement. |
+
+Chains follow the first enabled producer. For example, disabling both filters
+in `RayTracingPipeline → Accumulate → ToneMap → Export` exports individual
+samples clamped to RGBA8. The compiler checks the forwarded resource version.
+If validation reports `RenderGraphUnboundInput`, connect the paired input.
+For `RenderGraphUnboundOutput` or `RenderGraphInitialization`, re-enable the
+producer or connect the named consumer to a compatible output with initialized
+data. The original graph remains editable while you repair the route.
 
 #### Switch between exported routes
 
@@ -7477,9 +7521,9 @@ are enabled. Disable one of them to build the other route:
 Likewise, disable an unconnected depth Export instead of deleting it when the
 selected route produces no depth. The editor preview shows an exported color
 texture, so leaving one color Export enabled selects the route it displays.
-Two limits still apply: an active camera needs an enabled route
-to its target (`RenderGraphCameraRouteMissing`), and a graph whose Exports are
-all disabled and that has no Present fails with `RenderGraphUnboundOutput`.
+An enabled active camera needs a rendered route to its target
+(`RenderGraphCameraRouteMissing`). A graph without an enabled Export, Present
+or exported configuration output fails with `RenderGraphUnboundOutput`.
 
 ### Create structured reservoir buffers
 
@@ -10526,6 +10570,7 @@ respective configuration tables; configuration IDs are unique within an asset.
 Texture outputs of a root configuration are explicit Export roots. Other library
 outputs become roots only when a containing graph consumes or exports them.
 Root execution configurations cannot contain unbound interface inputs.
+Every node accepts the optional [`enabled` Boolean](#disable-a-node).
 
 | Node kind | Additional fields | Inputs / outputs |
 | --- | --- | --- |
@@ -10537,11 +10582,11 @@ Root execution configurations cannot contain unbound interface inputs.
 | OutputSize (version 2) | `extent: "Viewport"` or fixed `[width,height]` | Outputs graph-only `size: RenderSize`; the viewport mode uses physical drawable pixels |
 | RenderSize (version 2) | `extent: "OutputSize"` with `scale: [numerator,denominator]`, fixed `extent`, `"Texture"`, or `{"reference":"View","scale":[numerator,denominator]}` | `output: RenderSize` for output-derived scaling, or optional color/depth `texture` metadata input; outputs graph-only `size: RenderSize` |
 | Raster | `mode`, `vertex_layout: RendererStatic`, `material` (`DefaultOpaque` or `DefaultMasked`), `depth_load`, `depth_store`; also `color_load`, `color_store` for ColorAndDepth | Inputs Scene/View/DepthTexture, plus ColorTexture for ColorAndDepth; outputs written depth/color versions |
-| Accumulate | `samples` (1..4096); optional `enabled` ([disable a node](#disable-a-node)) | Required `color: ColorTexture` input and written `color: ColorTexture` output; [linear ray mean](#accumulate-ray-samples-explicitly) |
-| Denoise | `quality` (`Fast`, `Balanced` or `High`); optional `enabled` ([disable a node](#disable-a-node)) | Required `color: ColorTexture` input and written `color: ColorTexture` output; [OIDN filtering](#denoise-ray-output-with-oidn) |
-| ToneMap | `exposure` (0.01..64 linear multiplier); optional `curve` (`Reinhard` by default, or `PbrNeutral`) and `enabled` ([disable a node](#disable-a-node)) | Required `color: ColorTexture` input and written `color: ColorTexture` output; [exposure, display curve and sRGB encoding](#tone-map-ray-output-explicitly) |
+| Accumulate | `samples` (1..4096) | Required `color: ColorTexture` input and written `color: ColorTexture` output; [linear ray mean](#accumulate-ray-samples-explicitly) |
+| Denoise | `quality` (`Fast`, `Balanced` or `High`) | Required `color: ColorTexture` input and written `color: ColorTexture` output; [OIDN filtering](#denoise-ray-output-with-oidn) |
+| ToneMap | `exposure` (0.01..64 linear multiplier); optional `curve` (`Reinhard` by default, or `PbrNeutral`) | Required `color: ColorTexture` input and written `color: ColorTexture` output; [exposure, display curve and sRGB encoding](#tone-map-ray-output-explicitly) |
 | Subgraph | `asset`, `configuration` | Selected asset interface defines its input/output ports |
-| Export | `type`; optional `enabled` ([disable a node](#switch-between-exported-routes)) | Input `texture` matching ColorTexture or DepthTexture; external output root when enabled |
+| Export | `type` | Input `texture` matching ColorTexture or DepthTexture; external output root when enabled |
 | Present | None | Input `color: ColorTexture`; root for the written version of an imported presentation target |
 
 The Raster input names are `scene`, `view`, `depth`, and (when available) `color`.
@@ -12668,7 +12713,7 @@ usual. Releasing on a node body is described in
 | Right-click a port → Connect from / Connect to | Choose a compatible endpoint, replacing an occupied input in one undo step. |
 | Right-click an output → Connect to New Input | Add a matching input to a listed node, or a configuration output, and connect it in one undo step |
 | Right-click a node → Edit Node... | Edit the same authored fields, pipeline controls and layout coordinates as Properties, without opening that panel. |
-| Right-click Accumulate, Denoise or ToneMap → Disable Node | Toggle its `enabled` field as one undoable edit; the compiler [forwards its input](#disable-a-node) |
+| Right-click any node → Disable Node | [Disable or re-enable the node](#disable-a-node) in one undoable edit, keeping its settings and wires |
 | Select a node and press Delete | `RemoveNode` (also drops its links and layout position) |
 | Right-click a Subgraph node → Delete Subgraph and Library | `RemoveSubgraphLibrary`: also deletes its library graph and the shader files only that library uses ([details](#remove-a-template-or-library)) |
 | Double-click a Subgraph node | Opens its asset’s configuration on the canvas and in the tree |
@@ -13217,9 +13262,9 @@ notice.
 Each node has a draft-route label. **Inactive branch** nodes and their incoming
 wires are dimmed: they have no route to an exposed configuration output,
 Export/Present effect or active camera. Hover the node or label for the reason.
-These nodes remain selectable and editable. **Disabled · bypassed** nodes are
-dimmed the same way, but their upstream branch stays on the route because the
-compiler [forwards their input](#disable-a-node). **On draft route** means a dependency
+These nodes remain selectable and editable. **Disabled** nodes are
+dimmed too. Only inputs needed for a [bypass](#disable-a-node) remain on that
+route. **On draft route** means a dependency
 is retained, including the complete input contract of a retained Subgraph; it
 does not establish that its shaders, bindings or execution profile are valid.
 **Activity unknown** keeps normal visibility when broken wires, unresolved or
