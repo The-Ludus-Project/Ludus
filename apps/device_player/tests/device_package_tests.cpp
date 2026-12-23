@@ -67,6 +67,7 @@ public:
     Fixture(const Fixture&) = delete;
     Fixture& operator=(const Fixture&) = delete;
 
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a path then its contents, named at every call.
     void Write(std::string_view name, std::string_view text) const
     {
         const String path = getPath(name);

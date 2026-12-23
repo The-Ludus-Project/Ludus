@@ -43,7 +43,7 @@ constexpr uint64 EXERCISE_CONTACT = 1;
 /// The oldest iPadOS this target supports (device_package.py, TARGETS).
 constexpr uint32 CHECKED_OS_MAJOR = 17;
 
-enum Argument : int
+enum Argument : foundation::uint8
 {
     ARGUMENT_PACKAGE = 1,
     ARGUMENT_OUTPUT,
@@ -211,6 +211,7 @@ void DragFinger(DevicePlayer& inoutPlayer, uint64 generation) noexcept
     return true;
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the argument order of the command line.
 [[nodiscard]] bool Capture(std::string_view directory, std::string_view output, uint32 width, uint32 height) noexcept
 {
     DevicePlayer player;

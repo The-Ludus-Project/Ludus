@@ -125,9 +125,15 @@ private:
     [[nodiscard]] PackageStatus loadGraph(const PackageHost& host, PackageProblem& outProblem) noexcept;
     [[nodiscard]] PackageStatus loadLibraries(PackageProblem& outProblem) noexcept;
     [[nodiscard]] PackageStatus checkUnusedPayloads(PackageProblem& outProblem) noexcept;
-    /// Read one payload whole and compare its size and digest with the inventory, whose digest must equal `digest`.
-    [[nodiscard]] PackageStatus readPayload(std::string_view path,
-                                            std::string_view digest,
+    /// A payload as one manifest section names it.
+    struct PayloadReference final
+    {
+        std::string_view Path;
+        std::string_view Digest;
+    };
+    /// Read one payload whole and compare its size and digest with the inventory, whose digest must equal the
+    /// reference's.
+    [[nodiscard]] PackageStatus readPayload(const PayloadReference& reference,
                                             foundation::Array<foundation::uint8>& outBytes,
                                             PackageProblem& outProblem) noexcept;
     [[nodiscard]] Payload* findPayloadOrNull(std::string_view path) noexcept;

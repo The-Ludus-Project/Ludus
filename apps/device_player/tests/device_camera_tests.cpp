@@ -31,20 +31,21 @@ graphics::renderer::ViewDescription GetView(const DeviceCamera& camera)
     return view;
 }
 
-input::TouchState MakeContact(input::TouchId id, float32 x, float32 y, float32 startX, float32 startY)
+input::TouchState MakeContact(input::TouchId id, input::TouchPosition positionPixel)
 {
     input::TouchState contact{};
     contact.Id = id;
     contact.IsDown = true;
-    contact.StartPixel = {startX, startY};
-    contact.PositionPixel = {x, y};
+    contact.StartPixel = positionPixel;
+    contact.PositionPixel = positionPixel;
     return contact;
 }
 
 bool DragOne(DeviceCamera& inoutCamera, float32 deltaX, float32 deltaY)
 {
-    const input::TouchState begin = MakeContact(1, 500, 250, 500, 250);
-    const input::TouchState moved = MakeContact(1, 500 + deltaX, 250 + deltaY, 500, 250);
+    const input::TouchState begin = MakeContact(1, {500, 250});
+    input::TouchState moved = begin;
+    moved.PositionPixel = {500 + deltaX, 250 + deltaY};
     static_cast<void>(inoutCamera.Navigate({}, FULL));
     REQUIRE_FALSE(inoutCamera.Navigate({&begin, 1}, FULL));
     return inoutCamera.Navigate({&moved, 1}, FULL);
@@ -121,8 +122,7 @@ TEST_CASE("Two fingers move the view and pinch toward the target", "[device-play
 {
     DeviceCamera camera;
     camera.Start(MakeCaptured(), {});
-    StaticArray<input::TouchState, 2> contacts{
-        {MakeContact(1, 400, 250, 400, 250), MakeContact(2, 600, 250, 600, 250)}};
+    StaticArray<input::TouchState, 2> contacts{{MakeContact(1, {400, 250}), MakeContact(2, {600, 250})}};
     REQUIRE_FALSE(camera.Navigate({contacts.GetData(), 2}, FULL));
     contacts[0].PositionPixel.X = 425;
     contacts[1].PositionPixel.X = 625;
@@ -143,8 +143,7 @@ TEST_CASE("A changed contact set restarts the gesture and bars take no gestures"
 {
     DeviceCamera camera;
     camera.Start(MakeCaptured(), {});
-    StaticArray<input::TouchState, 2> contacts{
-        {MakeContact(1, 100, 100, 100, 100), MakeContact(2, 900, 400, 900, 400)}};
+    StaticArray<input::TouchState, 2> contacts{{MakeContact(1, {100, 100}), MakeContact(2, {900, 400})}};
     CHECK_FALSE(camera.Navigate({contacts.GetData(), 1}, FULL));
     CHECK_FALSE(camera.Navigate({contacts.GetData(), 2}, FULL));
     // The first finger lifts: the second one continues without a jump.

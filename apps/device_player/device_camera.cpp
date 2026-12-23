@@ -90,7 +90,7 @@ bool DeviceCamera::IsAtCapturedView() const noexcept
     return mHasMoved == false;
 }
 
-bool DeviceCamera::orbit(float32 horizontal, float32 vertical) noexcept
+bool DeviceCamera::orbit(math::Vector2 anglesRadians) noexcept
 {
     const math::Vector3 offset = mPose.EyeWorld - mPose.TargetWorld;
     math::Vector3 right;
@@ -103,10 +103,10 @@ bool DeviceCamera::orbit(float32 horizontal, float32 vertical) noexcept
     // Stop short of the poles. A view captured beyond a limit may only turn back toward it.
     const float32 angle = GetAxisAngle(offset);
     const float32 maximum = static_cast<float32>(math::kPi) - MIN_POLE_ANGLE_RADIANS;
-    float32 pitch = -vertical;
+    float32 pitch = -anglesRadians.Y;
     pitch = pitch < 0 ? math::Max(pitch, math::Min(MIN_POLE_ANGLE_RADIANS - angle, 0.0F))
                       : math::Min(pitch, math::Max(maximum - angle, 0.0F));
-    if (math::TryFromAxisAngle(TURNTABLE_AXIS_WORLD, -horizontal, turn) != math::MathStatus::Success ||
+    if (math::TryFromAxisAngle(TURNTABLE_AXIS_WORLD, -anglesRadians.X, turn) != math::MathStatus::Success ||
         math::TryFromAxisAngle(right, pitch, tilt) != math::MathStatus::Success)
     {
         return false;
@@ -176,8 +176,8 @@ bool DeviceCamera::Navigate(BorrowedView<const input::TouchState> contacts, cons
     {
         const float32 horizontal = (next[0].PositionPixel.X - previous[0].PositionPixel.X) / height;
         const float32 vertical = (next[0].PositionPixel.Y - previous[0].PositionPixel.Y) / height;
-        hasChanged = (horizontal != 0 || vertical != 0) &&
-                     orbit(horizontal * ORBIT_RADIANS_PER_HEIGHT, vertical * ORBIT_RADIANS_PER_HEIGHT) == true;
+        const math::Vector2 anglesRadians = math::Vector2{horizontal, vertical} * ORBIT_RADIANS_PER_HEIGHT;
+        hasChanged = (horizontal != 0 || vertical != 0) && orbit(anglesRadians) == true;
     }
     else
     {

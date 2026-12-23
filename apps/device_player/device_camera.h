@@ -57,7 +57,7 @@ private:
         input::TouchId Id = 0;
         input::TouchPosition PositionPixel{};
     };
-    [[nodiscard]] bool orbit(foundation::float32 horizontal, foundation::float32 vertical) noexcept;
+    [[nodiscard]] bool orbit(foundation::math::Vector2 anglesRadians) noexcept;
     [[nodiscard]] bool move(foundation::float32 right, foundation::float32 up) noexcept;
     [[nodiscard]] bool pinch(foundation::float32 ratio) noexcept;
 

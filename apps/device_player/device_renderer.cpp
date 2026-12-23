@@ -24,6 +24,7 @@ namespace
 LUDUS_DEFINE_LOG_CATEGORY(LOG_DEVICE_RENDERER, "DeviceRenderer");
 
 constexpr usize PIXEL_BYTES = 4;
+constexpr usize CLIP_DIMENSIONS = 4;
 constexpr uint64 DRAIN_TIMEOUT_NANOSECONDS = 2 * time::NANOSECONDS_PER_SECOND;
 constexpr time::Duration POLL_INTERVAL = time::Microseconds(250);
 
@@ -42,8 +43,17 @@ template <typename Poll>
 
 [[nodiscard]] bool IsSameView(const rr::ViewDescription& left, const rr::ViewDescription& right) noexcept
 {
-    return std::memcmp(&left.WorldToClip, &right.WorldToClip, sizeof(left.WorldToClip)) == 0 &&
-           left.LodWidth == right.LodWidth && left.LodHeight == right.LodHeight;
+    for (usize row = 0; row < CLIP_DIMENSIONS; ++row)
+    {
+        for (usize column = 0; column < CLIP_DIMENSIONS; ++column)
+        {
+            if (left.WorldToClip.At(row, column) != right.WorldToClip.At(row, column))
+            {
+                return false;
+            }
+        }
+    }
+    return left.LodWidth == right.LodWidth && left.LodHeight == right.LodHeight;
 }
 
 /// Name the repair for a World that the package's graph refuses.

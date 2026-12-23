@@ -37,6 +37,8 @@ constexpr uint8 FIRST_HEX_LETTER_VALUE = 10;
 constexpr uint32 DECIMAL_BASE = 10;
 constexpr uint32 MAX_VERSION_PART = 1000;
 constexpr float64 MIN_VIEW_LENGTH_SQUARED = 1.0e-12;
+constexpr std::string_view SELECT_RASTER =
+    "Select a raster configuration of the graph in the Editor, then prepare and deploy the demo again.";
 constexpr std::string_view PREPARE_AGAIN = " Prepare the demo again on the Mac and deploy it.";
 constexpr std::string_view RASTER_OPERATION = "Raster";
 
@@ -145,21 +147,25 @@ PackageStatus RejectMemory(PackageProblem& outProblem) noexcept
     return count != 0;
 }
 
-[[nodiscard]] bool TryReadVersion(std::string_view text, uint32& outMajor, uint32& outMinor) noexcept
+struct SystemVersion final
 {
-    uint32 major = 0;
-    uint32 minor = 0;
-    if (TryReadVersionPart(text, major) == false || text.starts_with('.') == false)
+    uint32 Major = 0;
+    uint32 Minor = 0;
+};
+
+[[nodiscard]] bool TryReadVersion(std::string_view text, SystemVersion& outVersion) noexcept
+{
+    SystemVersion version;
+    if (TryReadVersionPart(text, version.Major) == false || text.starts_with('.') == false)
     {
         return false;
     }
     text = text.substr(1);
-    if (TryReadVersionPart(text, minor) == false || text.empty() == false)
+    if (TryReadVersionPart(text, version.Minor) == false || text.empty() == false)
     {
         return false;
     }
-    outMajor = major;
-    outMinor = minor;
+    outVersion = version;
     return true;
 }
 
@@ -354,17 +360,16 @@ PackageStatus DevicePackage::checkTarget(const PackageHost& host, PackageProblem
                        name.empty() == true ? std::string_view{"an unknown target"} : name,
                        ", which this player cannot run. Prepare it for ipados-metal and deploy it."});
     }
-    uint32 major = 0;
-    uint32 minor = 0;
+    SystemVersion required;
     const std::string_view minimum = GetString(target.Get("minimum_os"));
-    if (TryReadVersion(minimum, major, minor) == false)
+    if (TryReadVersion(minimum, required) == false)
     {
         return Reject(outProblem,
                       PackageStatus::Malformed,
                       {"The demo names no minimum iPadOS version.", PREPARE_AGAIN});
     }
     if (host.Shaders == ShaderSource::DeviceLibraries &&
-        (host.OsMajor < major || (host.OsMajor == major && host.OsMinor < minor)))
+        (host.OsMajor < required.Major || (host.OsMajor == required.Major && host.OsMinor < required.Minor)))
     {
         return Reject(outProblem,
                       PackageStatus::UnsupportedTarget,
@@ -387,8 +392,8 @@ PackageStatus DevicePackage::checkTarget(const PackageHost& host, PackageProblem
                            GetString(pass.Get("node")),
                            " is a ",
                            kind,
-                           " pass, which this player cannot run yet. Select a raster configuration of the graph in the "
-                           "Editor, then prepare and deploy the demo again."});
+                           " pass, which this player cannot run yet. ",
+                           SELECT_RASTER});
         }
     }
     return PackageStatus::Ok;
@@ -526,35 +531,36 @@ DevicePackage::Payload* DevicePackage::findPayloadOrNull(std::string_view path) 
     return nullptr;
 }
 
-PackageStatus DevicePackage::readPayload(std::string_view path,
-                                         std::string_view digest,
+PackageStatus DevicePackage::readPayload(const PayloadReference& reference,
                                          Array<uint8>& outBytes,
                                          PackageProblem& outProblem) noexcept
 {
-    const Payload* payloadOrNull = findPayloadOrNull(path);
+    const Payload* payloadOrNull = findPayloadOrNull(reference.Path);
     if (payloadOrNull == nullptr)
     {
         return Reject(outProblem,
                       PackageStatus::Malformed,
                       {"The demo manifest refers to a file it does not list.", PREPARE_AGAIN});
     }
-    if (payloadOrNull->Digest != digest)
+    if (payloadOrNull->Digest != reference.Digest)
     {
         return Reject(outProblem,
                       PackageStatus::Mismatched,
-                      {"The demo file ", path, " belongs to another demo.", PREPARE_AGAIN});
+                      {"The demo file ", reference.Path, " belongs to another demo.", PREPARE_AGAIN});
     }
     Array<uint8> bytes;
-    const PackageStatus read = TryReadFile(mDirectory, path, payloadOrNull->Bytes, bytes);
+    const PackageStatus read = TryReadFile(mDirectory, reference.Path, payloadOrNull->Bytes, bytes);
     if (read == PackageStatus::OutOfMemory)
     {
         return RejectMemory(outProblem);
     }
     const Sha256Digest computed = ComputeSha256({bytes.GetData(), bytes.GetSize()});
     if (read != PackageStatus::Ok || bytes.GetSize() != payloadOrNull->Bytes ||
-        IsDigestOf(digest, {computed.Bytes, SHA256_DIGEST_BYTES}) == false)
+        IsDigestOf(reference.Digest, {computed.Bytes, SHA256_DIGEST_BYTES}) == false)
     {
-        return Reject(outProblem, PackageStatus::Damaged, {"The demo file ", path, " is damaged.", PREPARE_AGAIN});
+        return Reject(outProblem,
+                      PackageStatus::Damaged,
+                      {"The demo file ", reference.Path, " is damaged.", PREPARE_AGAIN});
     }
     outBytes = Move(bytes);
     return PackageStatus::Ok;
@@ -565,7 +571,7 @@ PackageStatus DevicePackage::loadGraph(const PackageHost& host, PackageProblem& 
     const JsonValue graph = mDocument.Root().Get("graph");
     Array<uint8> bytes;
     const PackageStatus read =
-        readPayload(GetString(graph.Get("runtime")), GetString(graph.Get("runtime_sha256")), bytes, outProblem);
+        readPayload({GetString(graph.Get("runtime")), GetString(graph.Get("runtime_sha256"))}, bytes, outProblem);
     if (read != PackageStatus::Ok)
     {
         return read;
@@ -671,7 +677,7 @@ PackageStatus DevicePackage::loadLibraries(PackageProblem& outProblem) noexcept
                            " is larger than this player reads. Shorten that shader and prepare the demo again."});
         }
         Library library{ .Path = path, .Bytes = {} };
-        const PackageStatus read = readPayload(path, digest, library.Bytes, outProblem);
+        const PackageStatus read = readPayload({path, digest}, library.Bytes, outProblem);
         if (read != PackageStatus::Ok)
         {
             return read;
@@ -699,7 +705,7 @@ PackageStatus DevicePackage::checkUnusedPayloads(PackageProblem& outProblem) noe
         }
         Array<uint8> bytes;
         const PackageStatus read =
-            isChecked == true ? PackageStatus::Ok : readPayload(payload.Path, payload.Digest, bytes, outProblem);
+            isChecked == true ? PackageStatus::Ok : readPayload({payload.Path, payload.Digest}, bytes, outProblem);
         if (read != PackageStatus::Ok)
         {
             return read;
@@ -713,7 +719,7 @@ PackageStatus DevicePackage::loadWorld(PackageProblem& outProblem) noexcept
     const JsonValue world = mDocument.Root().Get("world");
     Array<uint8> bytes;
     const PackageStatus read =
-        readPayload(GetString(world.Get("scene")), GetString(world.Get("scene_sha256")), bytes, outProblem);
+        readPayload({GetString(world.Get("scene")), GetString(world.Get("scene_sha256"))}, bytes, outProblem);
     if (read != PackageStatus::Ok)
     {
         return read;
