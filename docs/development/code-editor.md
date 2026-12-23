@@ -713,7 +713,9 @@ change, with Apply and Cancel.
 When fixes exist on the caret's line, a light bulb appears in the gutter. Click
 it, or press Ctrl+., to list them; preferred fixes are shown first, in bold.
 Actions that would need the server to run its own command are listed disabled,
-with the reason.
+with the reason. When the server marks an action's edits as needing confirmation,
+the same preview opens first with the server's reason, and Cancel is the default.
+If the source or its project files change while it is open, Apply changes nothing.
 
 A rename or a code action is checked as a whole before anything changes. It is
 refused, with nothing changed and its repair named, when it would:

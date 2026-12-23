@@ -406,12 +406,16 @@ class LanguageServerTests(unittest.TestCase):
         self.addCleanup(self.directory.cleanup)
 
     def tearDown(self):
-        if self.server.process.poll() is None:
-            self.server.process.kill()
-            self.server.process.wait()
-        self.server.process.stdin.close()
-        self.server.process.stdout.close()
-        self.server.process.stderr.close()
+        self.stop(self.server)
+
+    @staticmethod
+    def stop(server):
+        if server.process.poll() is None:
+            server.process.kill()
+            server.process.wait()
+        server.process.stdin.close()
+        server.process.stdout.close()
+        server.process.stderr.close()
 
     def test_preprocesses_documents_with_selected_configuration(self):
         server = LanguageServer(self.root, "--define", "MODE=2")
@@ -687,6 +691,124 @@ class LanguageServerTests(unittest.TestCase):
                                             "end": {"line": 9, "character": 70}})
         self.assertIn("'receiver = hit'", warning["message"])
         self.assertEqual(server.close(), 0)
+
+    def open_visibility_source(self, text, *, version=1, capabilities=None):
+        """Open `text` as shade.lusl beside the SDK headers; the client confirms versioned edits by default."""
+        if not REPOSITORY:
+            self.skipTest("requires the SDK scene declarations")
+        stage_sdk_scene_headers(self.root)
+        if capabilities is None:
+            capabilities = {"documentChanges": True, "changeAnnotationSupport": {}}
+        self.server.request("initialize", {"processId": None, "rootUri": self.root.as_uri(),
+                                           "capabilities": {"workspace": {"workspaceEdit": capabilities}}})
+        self.server.notify("initialized", {})
+        uri = (self.root / "shade.lusl").as_uri()
+        document = {"uri": uri, "languageId": "lusl", "text": text}
+        if version is not None:
+            document["version"] = version
+        self.server.notify("textDocument/didOpen", {"textDocument": document})
+        return uri
+
+    def request_actions(self, uri, span=None):
+        everything = {"start": {"line": 0, "character": 0}, "end": {"line": 1000, "character": 0}}
+        return self.server.request("textDocument/codeAction", {
+            "textDocument": {"uri": uri}, "range": span or everything, "context": {"diagnostics": []}})["result"]
+
+    def test_receiver_fix_matches_a_handwritten_surface_call(self):
+        """Both light types, positional and named over CRLF lines, after text whose UTF-16 and UTF-8 widths differ."""
+        call = "TestVisibility(scene, inout inoutQueries, hit.PositionWorld, light)"
+        named = ("TestVisibility(scene = scene, queries = inout inoutQueries,\n"
+                 "        /* \u00e9\U0001F600 */ originWorld = hit.PositionWorld, // keep\n        light = light)")
+        cases = [
+            (call, "TestVisibility(scene, inout inoutQueries, hit, light)", "Change `hit.PositionWorld` to `hit`. "),
+            (named, named.replace("originWorld = hit.PositionWorld", "receiver = hit"),
+             "Change `originWorld = hit.PositionWorld` to `receiver = hit`. "),
+        ]
+        uri = self.open_visibility_source("static const uint32 COUNT = 4;\n")
+        self.assertEqual(self.server.diagnostics()["diagnostics"], [])
+        version = 1
+        for light in ("IncidentLightSample", "LightSample"):
+            for written, handwritten, change_text in cases:
+                with self.subTest(light=light, call=written):
+                    template = VISIBILITY_ORIGIN_SOURCE.replace("in IncidentLightSample light", f"in {light} light")
+                    # The call follows the emoji on its own line too.
+                    template = template.replace("return TestVisibility", "/* \U0001F600 */ return TestVisibility")
+                    text = template.replace(call, written).replace("\n", "\r\n")
+                    expected = template.replace(call, handwritten).replace("\n", "\r\n")
+                    version += 1
+                    self.server.notify("textDocument/didChange", {"textDocument": {"uri": uri, "version": version},
+                                                                  "contentChanges": [{"text": text}]})
+                    [warning] = self.server.diagnostics()["diagnostics"]
+                    self.assertEqual(warning["code"], "LUSL0561")
+                    [action] = self.request_actions(uri, warning["range"])
+                    self.assertEqual(action["title"], "Use surface hit as visibility receiver")
+                    self.assertEqual((action["kind"], action["isPreferred"]), ("quickfix", True))
+                    self.assertEqual(action["diagnostics"], [warning])
+                    [change] = action["edit"]["documentChanges"]
+                    self.assertEqual(change["textDocument"], {"uri": uri, "version": version})
+                    [(identifier, annotation)] = action["edit"]["changeAnnotations"].items()
+                    self.assertEqual({edit["annotationId"] for edit in change["edits"]}, {identifier})
+                    self.assertTrue(annotation["needsConfirmation"])
+                    self.assertEqual(annotation["label"], action["title"])
+                    self.assertTrue(annotation["description"].startswith(change_text), annotation["description"])
+                    applied = apply_text_edits(text, change["edits"])
+                    self.assertEqual(applied, expected)
+                    version += 1
+                    self.server.notify("textDocument/didChange", {"textDocument": {"uri": uri, "version": version},
+                                                                  "contentChanges": [{"text": applied}]})
+                    self.assertEqual(self.server.diagnostics()["diagnostics"], [])
+                    self.assertEqual(self.request_actions(uri), [])
+                    # The command line agrees: the applied call lowers like the handwritten one, to the receiver.
+                    lowered = []
+                    for source in (applied, expected):
+                        (self.root / "shade.lusl").write_bytes(source.encode("utf-8"))
+                        result = run("lower", "shade.lusl", root=self.root)
+                        self.assertEqual((result.returncode, result.stderr), (0, ""))
+                        lowered.append(result.stdout)
+                    self.assertEqual(lowered[0], lowered[1])
+                    self.assertNotIn("hit.PositionWorld", lowered[0])
+        self.assertEqual(self.server.close(), 0)
+
+    def test_receiver_fix_needs_a_client_that_checks_versions(self):
+        for capabilities, version, count in (({}, 1, 0), ({"documentChanges": True}, None, 0),
+                                             ({"documentChanges": True}, 1, 1)):
+            with self.subTest(capabilities=capabilities, version=version):
+                self.stop(self.server)
+                self.server = LanguageServer(self.root)
+                uri = self.open_visibility_source(VISIBILITY_ORIGIN_SOURCE, version=version, capabilities=capabilities)
+                self.assertEqual([item["code"] for item in self.server.diagnostics()["diagnostics"]], ["LUSL0561"])
+                actions = self.request_actions(uri)
+                self.assertEqual(len(actions), count)
+                for action in actions:
+                    self.assertNotIn("changeAnnotations", action["edit"])
+                    self.assertNotIn("annotationId", action["edit"]["documentChanges"][0]["edits"][0])
+
+    def test_receiver_fix_rejects_changed_headers_and_unsafe_calls(self):
+        uri = self.open_visibility_source(VISIBILITY_ORIGIN_SOURCE)
+        self.assertEqual([item["code"] for item in self.server.diagnostics()["diagnostics"]], ["LUSL0561"])
+        self.assertEqual(len(self.request_actions(uri)), 1)
+        # The header the fix relies on changes on disk after the check, with no edit of the source.
+        header = self.root / "scene_shader.luslh"
+        original = header.read_bytes()
+        header.write_bytes(original + b"// Another SDK.\n")
+        self.assertEqual(self.request_actions(uri), [])
+        header.write_bytes(original)
+        # Each source keeps its warning and offers nothing.
+        shared = VISIBILITY_ORIGIN_SOURCE.replace("float32 Shade", "#pragma once\nfloat32 Shade")
+        (self.root / "shared.luslh").write_text(shared, encoding="utf-8")
+        sources = {
+            "macro": VISIBILITY_ORIGIN_SOURCE.replace("float32 Shade", "#define ORIGIN hit.PositionWorld\nfloat32 Shade")
+                                             .replace("inoutQueries, hit.PositionWorld", "inoutQueries, ORIGIN"),
+            "comment": VISIBILITY_ORIGIN_SOURCE.replace("hit.PositionWorld", "hit./* keep */PositionWorld"),
+            "included": '#include "shared.luslh"\n',
+        }
+        for version, (name, text) in enumerate(sources.items(), start=2):
+            with self.subTest(source=name):
+                self.server.notify("textDocument/didChange", {"textDocument": {"uri": uri, "version": version},
+                                                              "contentChanges": [{"text": text}]})
+                self.assertEqual([item["code"] for item in self.server.diagnostics()["diagnostics"]], ["LUSL0561"])
+                self.assertEqual(self.request_actions(uri), [])
+        self.assertEqual(self.server.close(), 0)
 
     def test_exit_without_shutdown_fails(self):
         self.server.notify("exit", None)

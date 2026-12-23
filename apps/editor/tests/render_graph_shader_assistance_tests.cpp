@@ -4,6 +4,7 @@
 #include "internal/code_editor.h"
 #include "internal/code_editor_area.h"
 #include "internal/code_navigation.h"
+#include "internal/code_workspace_edit_preview.h"
 #include "internal/error_list.h"
 #include "internal/render_graph_code_document.h"
 #include "internal/render_graph_document.h"
@@ -14,15 +15,19 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <QAction>
 #include <QByteArray>
 #include <QComboBox>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
 #include <QList>
+#include <QMenu>
 #include <QPair>
+#include <QPushButton>
 #include <QSignalSpy>
 #include <QStringList>
 #include <QTemporaryDir>
@@ -476,6 +481,146 @@ TEST_CASE("A Slang header edit refreshes an unchanged shader in its selected pro
     CHECK(assistance.GetSelectedContext() == QStringLiteral("Depth"));
 }
 
+namespace
+{
+/// The SDK's scene declarations staged as an installed helper holds them, one LUSL fragment source
+/// that calls TestVisibility, and the renderer workspace that edits it.
+class VisibilityWorkspace final
+{
+public:
+    explicit VisibilityWorkspace(const QByteArray& source)
+        : mPackage(MakeAssistancePackage(mTemporary, {{"color.slang", "color.lusl"}})),
+          mWorkspace({QString::fromUtf8(LUDUS_TEST_PYTHON), {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)})
+    {
+        // Byte for byte: the compiler recognizes only the SDK's own header.
+        const QDir helper(mTemporary.filePath(QStringLiteral("helper")));
+        for (const QString& header :
+             {QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/modules/graphics/renderer/shaders/scene_shader.luslh"),
+              QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/modules/foundation/math/shaders/math.luslh")})
+        {
+            REQUIRE(QFile::copy(header, helper.filePath(QFileInfo(header).fileName())) == true);
+        }
+        WriteSource(mPackage, SOURCE, source);
+        WriteSource(mPackage, HEADER, "#pragma once\n");
+        mWorkspace.SetCodeEditorArea(mArea);
+        mWorkspace.SetProject(mTemporary.path(), 1);
+        mWorkspace.SetBuildSettings(MakeSettings(mTemporary));
+        mWorkspace.SetLivePreview(false);
+        REQUIRE(mWorkspace.OpenGraph(mPackage.filePath(QStringLiteral("main.lurender.json"))) == true);
+        REQUIRE(mWorkspace.OpenGraphSource(SOURCE) == true);
+        REQUIRE(mArea.GetActiveTabOrNull() != nullptr);
+        mArea.resize(1000, 650);
+        mArea.show();
+        Q_EMIT GetEditor().AssistanceRequested(false);
+    }
+
+    [[nodiscard]] CodeEditor& GetEditor()
+    {
+        return mArea.GetActiveTabOrNull()->GetEditor();
+    }
+
+    [[nodiscard]] RendererWorkspace& GetWorkspace()
+    {
+        return mWorkspace;
+    }
+
+    [[nodiscard]] QByteArray GetDraft()
+    {
+        return mWorkspace.GetDocument().GetDraft(SOURCE);
+    }
+
+    [[nodiscard]] QByteArray ReadSaved() const
+    {
+        QFile disk(mPackage.filePath(SOURCE));
+        REQUIRE(disk.open(QIODevice::ReadOnly) == true);
+        return disk.readAll();
+    }
+
+    /// Wait until the draft's analysis and the Error List both hold the one warning, or neither does.
+    [[nodiscard]] bool WaitForWarning(bool isExpected)
+    {
+        return QTest::qWaitFor(
+            [this, isExpected]() {
+                const CodeEditor& editor = GetEditor();
+                const int count = isExpected == true ? 1 : 0;
+                return editor.GetAnalysisSource() == QStringLiteral("luslc") &&
+                       editor.GetAnalysisDiagnosticCount() == count &&
+                       mWorkspace.GetAnalysisEntries().size() == count &&
+                       (isExpected == false || editor.GetAnalysisDiagnostic(0).Message.contains(
+                                                   QStringLiteral("surface-visibility-origin")) == true);
+            },
+            PREPARATION_WAIT_MILLISECONDS);
+    }
+
+    /// Choose the receiver fix at `hit.PositionWorld` and return its preview.
+    [[nodiscard]] CodeWorkspaceEditPreview& OpenPreview()
+    {
+        CodeEditor& editor = GetEditor();
+        QTextCursor cursor(editor.document());
+        cursor.setPosition(static_cast<int>(editor.toPlainText().indexOf(QStringLiteral("hit.PositionWorld"))));
+        editor.setTextCursor(cursor);
+        QAction* actionsOrNull = editor.findChild<QAction*>(QStringLiteral("codeEditorCodeActions"));
+        REQUIRE(actionsOrNull != nullptr);
+        actionsOrNull->trigger();
+        QMenu* menuOrNull = nullptr;
+        REQUIRE(QTest::qWaitFor(
+            [&]() {
+                for (QMenu* menu : editor.findChildren<QMenu*>(QStringLiteral("codeEditorCodeActionMenu")))
+                {
+                    menuOrNull = menu->isVisible() == true ? menu : menuOrNull;
+                }
+                return menuOrNull != nullptr;
+            },
+            PREPARATION_WAIT_MILLISECONDS));
+        REQUIRE(menuOrNull->actions().size() == 1);
+        REQUIRE(menuOrNull->actions().at(0)->text() == QStringLiteral("Use surface hit as visibility receiver"));
+        menuOrNull->actions().at(0)->trigger();
+        menuOrNull->close();
+        CodeWorkspaceEditPreview* previewOrNull = nullptr;
+        for (CodeWorkspaceEditPreview* preview : editor.findChildren<CodeWorkspaceEditPreview*>())
+        {
+            previewOrNull = preview->isVisible() == true ? preview : previewOrNull;
+        }
+        REQUIRE(previewOrNull != nullptr);
+        return *previewOrNull;
+    }
+
+    static inline const QString SOURCE = QStringLiteral("main_shaders/color.lusl");
+    /// A project header a source may include.
+    static inline const QString HEADER = QStringLiteral("main_shaders/shared.luslh");
+
+private:
+    QTemporaryDir mTemporary;
+    QDir mPackage;
+    CodeEditorArea mArea;
+    RendererWorkspace mWorkspace;
+};
+
+/// A fragment source whose visibility call from a loaded hit is `call`.
+QByteArray MakeVisibilitySource(const QByteArray& lightType, const QByteArray& call)
+{
+    return "#include \"scene_shader.luslh\"\n"
+           "float32 Shade(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries,\n"
+           "              in " +
+           lightType +
+           " light)\n"
+           "{\n"
+           "    SurfaceHit hit = void;\n"
+           "    if (LoadVisibilitySurface(scene, launch, inout inoutQueries, out hit) != SceneQuery::Surface)\n"
+           "    {\n"
+           "        return 0.0;\n"
+           "    }\n"
+           "    return " +
+           call +
+           " == SceneQuery::Miss ? 1.0 : 0.0;\n"
+           "}\n"
+           "float32x4 PSMain()\n"
+           "{\n"
+           "    return float32x4(0.0);\n"
+           "}\n";
+}
+} // namespace
+
 TEST_CASE("A raw surface visibility origin shows one warning in the shader editor and Error List",
           "[editor][render-graph][assistance][visibility-origin]")
 {
@@ -483,55 +628,12 @@ TEST_CASE("A raw surface visibility origin shows one warning in the shader edito
     {
         SKIP("Set LUDUS_LUSLC to exercise the LUSL language server.");
     }
-    QTemporaryDir temporary;
-    REQUIRE(temporary.isValid() == true);
-    const QDir package(MakeAssistancePackage(temporary, {{"color.slang", "color.lusl"}}));
-    // The SDK's own scene declarations, byte for byte, as an installed helper directory holds them.
-    const QDir helper(temporary.filePath(QStringLiteral("helper")));
-    REQUIRE(
-        QFile::copy(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/modules/graphics/renderer/shaders/scene_shader.luslh"),
-                    helper.filePath(QStringLiteral("scene_shader.luslh"))) == true);
-    REQUIRE(QFile::copy(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/modules/foundation/math/shaders/math.luslh"),
-                        helper.filePath(QStringLiteral("math.luslh"))) == true);
-    const QString source = QStringLiteral("main_shaders/color.lusl");
     const QByteArray origin = "hit.PositionWorld";
-    const QByteArray warned = "#include \"scene_shader.luslh\"\n"
-                              "float32 Shade(in SceneContext scene, in RayLaunch launch, inout RayQueryContext "
-                              "inoutQueries,\n"
-                              "              in IncidentLightSample light)\n"
-                              "{\n"
-                              "    SurfaceHit hit = void;\n"
-                              "    if (LoadVisibilitySurface(scene, launch, inout inoutQueries, out hit) != "
-                              "SceneQuery::Surface)\n"
-                              "    {\n"
-                              "        return 0.0;\n"
-                              "    }\n"
-                              "    return TestVisibility(scene, inout inoutQueries, " +
-                              origin +
-                              ", light) == SceneQuery::Miss ? 1.0 : 0.0;\n"
-                              "}\n"
-                              "float32x4 PSMain()\n"
-                              "{\n"
-                              "    return float32x4(0.0);\n"
-                              "}\n";
-    WriteSource(package, source, warned);
-
-    CodeEditorArea area;
-    RendererWorkspace workspace({QString::fromUtf8(LUDUS_TEST_PYTHON), {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)});
-    workspace.SetCodeEditorArea(area);
-    workspace.SetProject(temporary.path(), 1);
-    workspace.SetBuildSettings(MakeSettings(temporary));
-    workspace.SetLivePreview(false);
-    REQUIRE(workspace.OpenGraph(package.filePath(QStringLiteral("main.lurender.json"))) == true);
-    REQUIRE(workspace.OpenGraphSource(source) == true);
-    REQUIRE(area.GetActiveTabOrNull() != nullptr);
-    CodeEditor& editor = area.GetActiveTabOrNull()->GetEditor();
-    Q_EMIT editor.AssistanceRequested(false);
-    const auto hasWarning = [&editor]() {
-        return editor.GetAnalysisSource() == QStringLiteral("luslc") && editor.GetAnalysisDiagnosticCount() == 1 &&
-               editor.GetAnalysisDiagnostic(0).Message.contains(QStringLiteral("surface-visibility-origin")) == true;
-    };
-    REQUIRE(QTest::qWaitFor(hasWarning, PREPARATION_WAIT_MILLISECONDS));
+    const QByteArray warned =
+        MakeVisibilitySource("IncidentLightSample", "TestVisibility(scene, inout inoutQueries, " + origin + ", light)");
+    VisibilityWorkspace session(warned);
+    REQUIRE(session.WaitForWarning(true) == true);
+    CodeEditor& editor = session.GetEditor();
     const CodeAnalysisDiagnostic warning = editor.GetAnalysisDiagnostic(0);
     CHECK(warning.Severity == CodeDiagnosticSeverity::Warning);
     CHECK(warning.Message.contains(QStringLiteral("'receiver = hit'")) == true);
@@ -539,10 +641,10 @@ TEST_CASE("A raw surface visibility origin shows one warning in the shader edito
     const ludus::foundation::int32 start = static_cast<ludus::foundation::int32>(warned.indexOf(origin));
     CHECK(warning.Start == start);
     CHECK(warning.End == start + static_cast<ludus::foundation::int32>(origin.size()));
-    const QList<ErrorListEntry> entries = workspace.GetAnalysisEntries();
+    const QList<ErrorListEntry> entries = session.GetWorkspace().GetAnalysisEntries();
     REQUIRE(entries.size() == 1);
     CHECK(entries[0].Severity == ErrorListSeverity::Warning);
-    CHECK(entries[0].File == source);
+    CHECK(entries[0].File == VisibilityWorkspace::SOURCE);
     CHECK(entries[0].Location == QStringLiteral("10:54"));
 
     // Passing the hit as the receiver clears the warning from the draft, without a save.
@@ -551,11 +653,73 @@ TEST_CASE("A raw surface visibility origin shows one warning in the shader edito
     QTextCursor cursor(editor.document());
     cursor.select(QTextCursor::Document);
     cursor.insertText(QString::fromUtf8(repaired));
-    REQUIRE(QTest::qWaitFor(
-        [&]() {
-            return editor.GetAnalysisSource() == QStringLiteral("luslc") && editor.GetAnalysisDiagnosticCount() == 0 &&
-                   workspace.GetAnalysisEntries().isEmpty() == true;
-        },
-        PREPARATION_WAIT_MILLISECONDS));
+    REQUIRE(session.WaitForWarning(false) == true);
+}
+
+TEST_CASE("The surface receiver fix confirms, applies as one edit and refreshes the Error List",
+          "[editor][render-graph][assistance][visibility-origin][visibility-fix]")
+{
+    if (qEnvironmentVariableIsEmpty("LUDUS_LUSLC") == true)
+    {
+        SKIP("Set LUDUS_LUSLC to exercise the LUSL language server.");
+    }
+    struct Call final
+    {
+        QByteArray LightType;
+        QByteArray Written;
+        QByteArray Handwritten;
+    };
+    const QList<Call> calls{
+        {"IncidentLightSample",
+         "TestVisibility(scene = scene, queries = inout inoutQueries,\n"
+         "                          originWorld = hit.PositionWorld, light = light)",
+         "TestVisibility(scene = scene, queries = inout inoutQueries,\n"
+         "                          receiver = hit, light = light)"},
+        {"LightSample",
+         "TestVisibility(scene, inout inoutQueries, hit.PositionWorld, light)",
+         "TestVisibility(scene, inout inoutQueries, hit, light)"},
+    };
+    for (const Call& call : calls)
+    {
+        INFO(call.Written.constData());
+        const QByteArray warned = MakeVisibilitySource(call.LightType, call.Written);
+        const QByteArray repaired = MakeVisibilitySource(call.LightType, call.Handwritten);
+        VisibilityWorkspace session(warned);
+        REQUIRE(session.WaitForWarning(true) == true);
+
+        // Cancel is the default button and keeps the draft, the history and the warning.
+        CodeWorkspaceEditPreview& cancelled = session.OpenPreview();
+        const QDialogButtonBox* buttonsOrNull = cancelled.findChild<QDialogButtonBox*>();
+        REQUIRE(buttonsOrNull != nullptr);
+        QPushButton* cancelOrNull = buttonsOrNull->button(QDialogButtonBox::Cancel);
+        REQUIRE(cancelOrNull != nullptr);
+        CHECK(cancelOrNull->isDefault() == true);
+        cancelOrNull->click();
+        CHECK(session.GetDraft() == warned);
+        CHECK(session.GetWorkspace().GetDocument().CanUndo() == false);
+        CHECK(session.WaitForWarning(true) == true);
+
+        // Another package file changes while the preview is open: the fix was proven against the old one.
+        CodeWorkspaceEditPreview& stale = session.OpenPreview();
+        REQUIRE(
+            session.GetWorkspace().GetDocument().SetText(VisibilityWorkspace::HEADER, "#pragma once\n// Changed.\n") ==
+            RenderGraphDocumentStatus::Ok);
+        stale.accept();
+        CHECK(session.GetDraft() == warned);
+        session.GetWorkspace().Undo();
+        REQUIRE(session.WaitForWarning(true) == true);
+
+        session.OpenPreview().accept();
+        CHECK(session.GetDraft() == repaired);
+        CHECK(session.WaitForWarning(false) == true);
+        session.GetWorkspace().Undo();
+        CHECK(session.GetDraft() == warned);
+        CHECK(session.WaitForWarning(true) == true);
+        session.GetWorkspace().Redo();
+        CHECK(session.GetDraft() == repaired);
+        CHECK(session.WaitForWarning(false) == true);
+        // Nothing was saved.
+        CHECK(session.ReadSaved() == warned);
+    }
 }
 #endif

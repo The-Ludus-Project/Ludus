@@ -4,7 +4,7 @@ add_library(ludus_shader_language STATIC
     src/access_path.cpp src/atomic_analysis.cpp src/call_binding.cpp src/checker.cpp src/condition.cpp src/diagnostic.cpp src/emitter.cpp src/fix_builder.cpp src/flow_analysis.cpp src/function_bodies.cpp src/formatter.cpp
     src/hide_set.cpp src/include_path.cpp src/intrinsics.cpp src/lexer.cpp
     src/lowering.cpp src/macro_expander.cpp src/macro_table.cpp src/parser.cpp src/pipeline.cpp src/preprocessor.cpp src/scope_table.cpp src/sdk_headers.cpp src/slang_emitter.cpp src/space_analysis.cpp src/specialization.cpp src/style_rules.cpp src/token_text.cpp src/uniformity_analysis.cpp
-    src/type_table.cpp src/visibility_origin.cpp)
+    src/type_table.cpp src/visibility_origin.cpp src/visibility_receiver_fix.cpp)
 add_library(Ludus::ShaderLanguage ALIAS ludus_shader_language)
 set_target_properties(ludus_shader_language PROPERTIES EXPORT_NAME ShaderLanguage)
 target_compile_features(ludus_shader_language PUBLIC cxx_std_23)

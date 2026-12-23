@@ -17,6 +17,7 @@
 // body, plus one scan of each loop or switch for the hits it writes.
 
 #include "internal/analysis.hpp"
+#include "internal/visibility_receiver_fix.hpp"
 
 #include <ludus/foundation/base/core.h>
 
@@ -87,6 +88,9 @@ struct SceneDeclarations final
     uint32 IncidentLightSampleType = NO_TYPE;
     foundation::StaticArray<EngineFunction, MAX_ENGINE_FUNCTIONS> OriginOverloads{};
     usize OriginOverloadCount = 0;
+    /// The TestVisibility overloads that take the hit itself, at the same position.
+    foundation::StaticArray<EngineFunction, MAX_ENGINE_FUNCTIONS> ReceiverOverloads{};
+    usize ReceiverOverloadCount = 0;
     foundation::StaticArray<EngineFunction, MAX_ENGINE_FUNCTIONS> Producers{};
     usize ProducerCount = 0;
 };
@@ -331,19 +335,29 @@ private:
             const uint32 queries = getParameter(function, 1);
             const uint32 origin = getParameter(function, 2);
             const uint32 light = getParameter(function, VISIBILITY_PARAMETER_COUNT - 1);
-            const bool isOriginOverload =
-                declared.MemberCount == VISIBILITY_PARAMETER_COUNT &&
-                model.Symbols[scene].Type == mScene.SceneContextType &&
-                model.Symbols[queries].Type == mScene.RayQueryContextType &&
-                model.Symbols[queries].Direction == ParameterDirection::Inout && isReadOnly(origin) == true &&
-                isPositionType(model.Symbols[origin].Type) == true &&
-                spell(model.Symbols[origin].NameToken) == "originWorld" && isReadOnly(light) == true &&
-                (model.Symbols[light].Type == mScene.IncidentLightSampleType ||
-                 model.Symbols[light].Type == mScene.LightSampleType);
-            if (isOriginOverload == true && mScene.OriginOverloadCount < MAX_ENGINE_FUNCTIONS)
+            const bool isVisibilityOverload = declared.MemberCount == VISIBILITY_PARAMETER_COUNT &&
+                                              model.Symbols[scene].Type == mScene.SceneContextType &&
+                                              model.Symbols[queries].Type == mScene.RayQueryContextType &&
+                                              model.Symbols[queries].Direction == ParameterDirection::Inout &&
+                                              isReadOnly(origin) == true && isReadOnly(light) == true &&
+                                              (model.Symbols[light].Type == mScene.IncidentLightSampleType ||
+                                               model.Symbols[light].Type == mScene.LightSampleType);
+            if (isVisibilityOverload == false)
+            {
+                return;
+            }
+            const std::string_view originName = spell(model.Symbols[origin].NameToken);
+            if (isPositionType(model.Symbols[origin].Type) == true && originName == "originWorld" &&
+                mScene.OriginOverloadCount < MAX_ENGINE_FUNCTIONS)
             {
                 mScene.OriginOverloads[mScene.OriginOverloadCount] = EngineFunction{function, 2};
                 ++mScene.OriginOverloadCount;
+            }
+            else if (isHitType(model.Symbols[origin].Type) == true && originName == RECEIVER_PARAMETER &&
+                     mScene.ReceiverOverloadCount < MAX_ENGINE_FUNCTIONS)
+            {
+                mScene.ReceiverOverloads[mScene.ReceiverOverloadCount] = EngineFunction{function, 2};
+                ++mScene.ReceiverOverloadCount;
             }
             return;
         }
@@ -392,6 +406,23 @@ private:
             if (mScene.OriginOverloads[i].Function == function)
             {
                 return mScene.OriginOverloads[i].Position;
+            }
+        }
+        return NO_SYMBOL;
+    }
+
+    /// The overload that takes a surface hit and the light type of the explicit-origin overload
+    /// `function`, or NO_SYMBOL.
+    [[nodiscard]] uint32 findReceiverOverload(uint32 function) const noexcept
+    {
+        const Array<Symbol>& symbols = mInputs.Model.Symbols;
+        const uint32 lightType = symbols[getParameter(function, VISIBILITY_PARAMETER_COUNT - 1)].Type;
+        for (usize i = 0; i < mScene.ReceiverOverloadCount; ++i)
+        {
+            const uint32 receiver = mScene.ReceiverOverloads[i].Function;
+            if (symbols[getParameter(receiver, VISIBILITY_PARAMETER_COUNT - 1)].Type == lightType)
+            {
+                return receiver;
             }
         }
         return NO_SYMBOL;
@@ -1014,7 +1045,15 @@ private:
             const uint32 tracked = getTracked(getSymbol(object));
             if (isIntact(before, tracked) == true && isIntact(after, tracked) == true)
             {
-                report(member, spell(getNode(object).Token));
+                report(
+                    {
+                        .Call = call,
+                        .Argument = argument,
+                        .Member = member,
+                        .SurfaceHitType = mScene.SurfaceHitType,
+                        .ReceiverOverload = findReceiverOverload(getSymbol(call)),
+                    },
+                    spell(getNode(object).Token));
             }
             return;
         }
@@ -1041,9 +1080,16 @@ private:
         return isContiguous == true ? end.Location.ByteOffset + end.SpellingSize - start.Location.ByteOffset : 0;
     }
 
-    void report(uint32 member, std::string_view hitName) noexcept
+    /// The repair of a finding. A specialized template has one meaning per instance, and an edit that
+    /// suits the reported one could break another, so its body gets none.
+    [[nodiscard]] DiagnosticFix makeFix(const VisibilityReceiverSite& site) const noexcept
     {
-        const uint32 token = getNode(member).FirstToken;
+        return mModelOrNull == &mInputs.Model ? MakeVisibilityReceiverFix(mInputs, site) : DiagnosticFix{};
+    }
+
+    void report(const VisibilityReceiverSite& site, std::string_view hitName) noexcept
+    {
+        const uint32 token = getNode(site.Member).FirstToken;
         if (token >= mInputs.Preprocessed.Tokens.GetSize())
         {
             return;
@@ -1081,8 +1127,8 @@ private:
                                     "pass the surface hit as 'receiver = ",
                                     hitName,
                                     "' to offset the ray, or keep an explicit origin if intended"),
-                     DiagnosticFix{},
-                     getSpanBytes(member));
+                     makeFix(site),
+                     getSpanBytes(site.Member));
     }
 
     const AnalysisInputs& mInputs;
