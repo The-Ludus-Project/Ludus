@@ -474,7 +474,13 @@ bool RenderGraphShaderAssistance::MatchesProgram(const QString& program) const
     {
         return mPreferredContext == program;
     }
-    return mSelectedContext.isEmpty() == true || mSelectedContext == program ||
+    if (mSelectedContext.isEmpty() == true || mSelectedContext == program)
+    {
+        return true;
+    }
+    // Like findPreferredContext, prefer an exact unit ID. The authored list
+    // names every program sharing the file, even those with their own unit.
+    return mContexts->findData(program) < 0 &&
            mContexts->itemData(mContexts->findData(mSelectedContext), PROGRAMS_ROLE).toStringList().contains(program) ==
                true;
 }

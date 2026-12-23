@@ -169,7 +169,7 @@ TEST_CASE("Shader context preparation sees the unsaved package and reports missi
     REQUIRE(disk.readAll() == saved);
 }
 TEST_CASE("Choosing a shader context from the status bar picker drops the previous context's preparation",
-          "[editor][render-graph][assistance]")
+          "[editor][render-graph][assistance][rw3]")
 {
     QTemporaryDir temporary;
     REQUIRE(temporary.isValid() == true);
