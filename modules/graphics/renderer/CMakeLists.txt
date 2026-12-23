@@ -403,6 +403,24 @@ if(LUDUS_BUILD_TESTS)
     ludus_apply_project_defaults(ludus_one_more_vertex_oracle_tests)
     ludus_enable_test_exceptions(ludus_one_more_vertex_oracle_tests)
     add_test(NAME ludus_one_more_vertex_oracle_tests COMMAND ludus_one_more_vertex_oracle_tests)
+    # Difficult-lighting target study (REF5): one device-free library shared by its control tests and the manual
+    # measurement tool. The tool is not a CTest case.
+    add_library(ludus_reference_target_study_support STATIC tests/reference_target_study.cpp)
+    target_link_libraries(ludus_reference_target_study_support PUBLIC Ludus::GraphicsRenderer Ludus::Resources
+        Ludus::FoundationContainers Ludus::FoundationMath PRIVATE Ludus::FoundationThreading)
+    target_compile_options(ludus_reference_target_study_support PRIVATE
+        $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-ffp-contract=off>)
+    ludus_apply_project_defaults(ludus_reference_target_study_support)
+    add_executable(ludus_reference_target_study tests/reference_target_study_main.cpp)
+    target_link_libraries(ludus_reference_target_study PRIVATE ludus_reference_target_study_support Ludus::Content
+        Ludus::FoundationFilesystem Ludus::FoundationParsingJson Ludus::FoundationTime)
+    ludus_apply_project_defaults(ludus_reference_target_study)
+    add_executable(ludus_reference_target_study_tests tests/reference_target_study_tests.cpp)
+    target_link_libraries(ludus_reference_target_study_tests PRIVATE ludus_reference_target_study_support
+        Catch2::Catch2WithMain)
+    ludus_apply_project_defaults(ludus_reference_target_study_tests)
+    ludus_enable_test_exceptions(ludus_reference_target_study_tests)
+    add_test(NAME ludus_reference_target_study_tests COMMAND ludus_reference_target_study_tests)
     # Direct reference backend objects satisfy the RHI archive's backend symbols before
     # its native device objects are considered. Production renderer/RHI sources compile once.
     add_executable(ludus_renderer_tests
