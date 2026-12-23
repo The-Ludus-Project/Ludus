@@ -1305,8 +1305,8 @@ struct RenderGraph::State final
         format::Pass operation = Passes[pass];
         if (operation.AccumulationSamples != 0)
         {
-            const uint32 requested = AccumulationLimitOverride != 0 ? AccumulationLimitOverride
-                                                                    : inputs[pass].AccumulationSamples;
+            const uint32 requested =
+                AccumulationLimitOverride != 0 ? AccumulationLimitOverride : inputs[pass].AccumulationSamples;
             operation.AccumulationSamples = requested != 0 ? requested : operation.AccumulationSamples;
         }
         if (operation.ToneMappingExposure != 0 && inputs[pass].ToneMappingExposure != 0)
@@ -1563,8 +1563,10 @@ struct RenderGraph::State final
             if (pass.Program == format::Technique::RayTracing)
             {
                 const format::Pass operation = ResolvePass(i, candidate->Inputs);
-                status = Current->RayPasses[i].PrepareCamera(
-                    cameras[pass.Camera], revision, operation.ToneMappingExposure, operation.AccumulationSamples);
+                status = Current->RayPasses[i].PrepareCamera(cameras[pass.Camera],
+                                                             revision,
+                                                             operation.ToneMappingExposure,
+                                                             operation.AccumulationSamples);
                 candidate->HasRayCamera[i] = IsAccepted(status);
             }
             else
@@ -2114,14 +2116,14 @@ struct RenderGraph::State final
                 {
                     return targets;
                 }
-                const Status deferred = PrepareDeferredView(inoutScene.DeferredPasses[i],
-                                                            *inoutScene.DeferredTargets[i],
-                                                            inoutScene.Views[i],
-                                                            MakeExposureView(inoutScene.Cameras[Passes[i].Camera],
-                                                                             inoutScene.Inputs[i]),
-                                                            *inoutScene.ForwardGeneration,
-                                                            inoutScene.Probes,
-                                                            ResolvePass(i, inoutScene.Inputs));
+                const Status deferred =
+                    PrepareDeferredView(inoutScene.DeferredPasses[i],
+                                        *inoutScene.DeferredTargets[i],
+                                        inoutScene.Views[i],
+                                        MakeExposureView(inoutScene.Cameras[Passes[i].Camera], inoutScene.Inputs[i]),
+                                        *inoutScene.ForwardGeneration,
+                                        inoutScene.Probes,
+                                        ResolvePass(i, inoutScene.Inputs));
                 if (deferred != Status::Ready)
                 {
                     return deferred;
@@ -2513,9 +2515,9 @@ Status RenderGraph::SetPassInputs(uint32 pass, const RenderGraphPassInputs& inpu
         return Status::InvalidState;
     }
     State& state = *mState;
-    const bool isExposureInRange = inputs.ToneMappingExposure == 0 ||
-                                   (inputs.ToneMappingExposure >= format::MIN_TONE_MAPPING_EXPOSURE &&
-                                    inputs.ToneMappingExposure <= format::MAX_TONE_MAPPING_EXPOSURE);
+    const bool isExposureInRange =
+        inputs.ToneMappingExposure == 0 || (inputs.ToneMappingExposure >= format::MIN_TONE_MAPPING_EXPOSURE &&
+                                            inputs.ToneMappingExposure <= format::MAX_TONE_MAPPING_EXPOSURE);
     if (pass >= state.Header.PassCount || isExposureInRange == false ||
         inputs.AccumulationSamples > format::MAX_ACCUMULATION_SAMPLES)
     {
@@ -2526,8 +2528,7 @@ Status RenderGraph::SetPassInputs(uint32 pass, const RenderGraphPassInputs& inpu
         return Status::InvalidState;
     }
     const format::Pass& operation = state.Passes[pass];
-    if ((inputs.ToneMappingExposure != 0 &&
-         (operation.ToneMappingExposure == 0 || operation.DenoisingQuality != 0)) ||
+    if ((inputs.ToneMappingExposure != 0 && (operation.ToneMappingExposure == 0 || operation.DenoisingQuality != 0)) ||
         (inputs.AccumulationSamples != 0 &&
          (operation.AccumulationSamples == 0 || state.AccumulationLimitOverride != 0)))
     {

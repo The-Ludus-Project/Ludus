@@ -12,6 +12,7 @@
 #include "internal/document_history.h"
 #include "internal/render_graph_light_transport.h"
 #include "internal/render_graph_scene_query_budgets.h"
+#include "internal/render_graph_script_files.h"
 #include "internal/render_graph_shader_language.h"
 #include "internal/render_graph_source.h"
 
@@ -21,6 +22,7 @@
 #include <QJsonValue>
 #include <QMap>
 #include <QPoint>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -46,12 +48,14 @@ struct RenderGraphNodeSelection final
 struct RenderGraphSnapshot final
 {
     QMap<QString, QByteArray> Files;
+    /// Project render scripts, published by the same undo step and Save as the endpoints they request.
+    RenderGraphScriptFiles Scripts;
     RenderGraphTextState TextState;
     RenderGraphNodeSelection NodeSelection;
     /// History cursor hints do not participate in authored equality or serialization.
     [[nodiscard]] LUDUS_INLINE bool operator==(const RenderGraphSnapshot& other) const
     {
-        return Files == other.Files;
+        return Files == other.Files && Scripts == other.Scripts;
     }
 };
 
@@ -204,6 +208,19 @@ public:
         return mIsBuiltIn;
     }
     void Reset();
+    /// Attach the project whose ludus.render-scripts.json this package's script edits belong to. Call once after a
+    /// Load, before the first edit; an absent sidecar is an empty one. Capacity (an oversized, linked or unreadable
+    /// sidecar) leaves the document without scripts.
+    [[nodiscard]] RenderGraphDocumentStatus SetScriptProject(const QString& projectRoot);
+    /// Draft render scripts of the project; empty before SetScriptProject.
+    [[nodiscard]] LUDUS_INLINE const RenderGraphScriptFiles& GetScripts() const noexcept
+    {
+        return mDraft.Scripts;
+    }
+    /// Project-relative root graph path, as attachments and bindings name it; empty before SetScriptProject.
+    [[nodiscard]] QString GetScriptRootPath() const;
+    /// Commit a snapshot edited with render_graph_scripts.h as one undoable step.
+    [[nodiscard]] RenderGraphDocumentStatus CommitScripts(const RenderGraphSnapshot& candidate, const char* name);
     [[nodiscard]] bool IsLoaded() const noexcept
     {
         return mPackageRoot.isEmpty() == false;
@@ -628,11 +645,13 @@ public:
     /// Copy the selected package snapshot for a bounded local recovery checkpoint. No disk writes.
     [[nodiscard]] RenderGraphSnapshot CaptureRecoverySnapshot(RenderGraphSource source) const;
     /// Restore a checkpoint against the exact saved baseline as one undoable source edit.
+    /// savedScriptsHash is the SHA-256 of the saved sidecar and is required when the checkpoint changes scripts.
     /// Invalid paths, capacity, changed disk/baseline or an already dirty draft preserve all
     /// document/history state. Incomplete JSON/shader text is retained verbatim. GUI thread only.
     [[nodiscard]] RenderGraphDocumentStatus RestoreRecoverySnapshot(const RenderGraphSnapshot& snapshot,
                                                                     const QMap<QString, QByteArray>& savedHashes,
-                                                                    bool isBuiltIn);
+                                                                    bool isBuiltIn,
+                                                                    const QByteArray& savedScriptsHash = {});
 
 private:
     /// Check that name can create a new package-root `<name>.lurender.json` graph whose id is
@@ -675,10 +694,15 @@ private:
                                                    const RenderGraphNodeSelection& afterSelection = {},
                                                    CommitKind kind = CommitKind::Authoring);
     [[nodiscard]] RenderGraphDocumentStatus createPackage(QStringList& outSavedFiles);
+    /// Publish changed render scripts after the package files.
+    [[nodiscard]] RenderGraphDocumentStatus saveScripts(QStringList& outSavedFiles, QString* outErrorOrNull);
     void
     adopt(const QString& packageRoot, const QString& rootGraph, const RenderGraphSnapshot& snapshot, bool isBuiltIn);
     QString mPackageRoot;
     QString mRootGraph;
+    QString mScriptProject;
+    /// Callbacks this document created, which a redo after Undo and Save may name again.
+    QSet<QString> mCreatedScripts;
     RenderGraphSnapshot mSaved;
     foundation::uint64 mSavedRevision = 0;
     RenderGraphSnapshot mDraft;

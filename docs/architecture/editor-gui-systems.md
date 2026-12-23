@@ -343,7 +343,8 @@ document. The Render Preview tool window hosts the render graph's preview panel
 (`RendererWorkspace::TakePreviewPanel`); the preview itself, its borrowed World
 viewport device and its activation stay with the document owner.
 
-The Render Graph document is the source tree beside Canvas, Source and Plan views.
+The Render Graph document is the source tree beside Canvas, Source, Plan and Scripts views.
+[How the Editor runs a script](render-graph-authoring.md#how-the-editor-runs-a-script) names the owners behind Scripts.
 The shell's `renderGraph.*` commands (File > New/Open Render Graph, the Build menu
 and the Render Graph toolbar) call its operations and read its gates (`CanBuild`,
 `CanCreateGraph`, `IsJobActive`, `CommandsChanged`). Live Preview is document state

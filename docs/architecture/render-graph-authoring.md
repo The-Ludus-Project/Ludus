@@ -354,7 +354,9 @@ runs scalar callbacks and exposes lifecycle events in source builds. RV1 adds
 RS3 adds [asynchronous reads of completed results](../development/render-graph-authoring.md#read-gpu-results-with-a-render-script)
 with bounded copies and CPU reductions.
 RS4 adds [staged writes, an optional GPU branch and later-render feedback](../development/render-graph-authoring.md#stage-script-writes-and-optional-gpu-work)
-as native building blocks. The editor and player do not yet schedule them.
+as native building blocks. RS5 adds
+[canvas authoring and live runs in the Rendering workspace](../development/render-graph-authoring.md#author-render-scripts-in-the-rendering-workspace)
+over a separate worker process. The player does not schedule scripts yet.
 Automatic scheduling and the remaining editor interactions below
 are proposals from [#3888](https://github.com/The-Ludus-Project/Ludus/issues/3888)
 and [#3916](https://github.com/The-Ludus-Project/Ludus/issues/3916).
@@ -363,6 +365,27 @@ results or supplies typed inputs to an eligible graph. **Debug text** lets
 any enabled development script post an event or replace a named value in
 one view. The viewport can show either without opening a second window.
 The remaining render controls and example render APIs below are proposed.
+
+### How the Editor runs a script
+
+The parts below are private to the Editor. Each owns one kind of state.
+
+| Part | Owns |
+| --- | --- |
+| `RenderGraphDocument` (`CommitScripts`) | The one undoable draft of graph, sidecar and new callbacks |
+| `RenderScriptActions` | Add, edit, rebind, remove and run, shared by the canvas, Details and Scripts |
+| `RenderScriptSources` | Text drafts of callbacks and their external conflicts |
+| `RenderScriptController` | Checks through `render-graph describe-scripts`, cadences and the shown problems |
+| `RenderScriptSession` | Activation, coalescing, staleness and faults, without a process or device |
+| `RenderScriptWorker` | The provider process and its JSON lines |
+| `RenderGraphPreview` | Live pass inputs and non-blocking result copies between frames |
+
+A render that the World, camera or graph causes asks each writer once. A changed
+answer replaces the pass inputs of the drawing generation and renders once more.
+That second render does not ask again. The generation, its pipelines and its
+shaders stay. A replacement generation draws first with the values it inherits.
+Every answer carries the serial, target and version it belongs to, so a late one
+is dropped instead of applied.
 
 ### Three author journeys
 

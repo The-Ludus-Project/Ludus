@@ -2181,11 +2181,16 @@ TEST_CASE("A scene compute pass traces the World and feeds Accumulate and ToneMa
     };
     if (exposure == 0)
     {
-        CHECK(fixture.Graph.SetPassInputs(0, { .ToneMappingExposure = LIVE_EXPOSURE }) ==
-              rhi::RasterStatus::Unsupported);
+        CHECK(fixture.Graph.SetPassInputs(0,
+                                          {
+                                              .ToneMappingExposure = LIVE_EXPOSURE,
+                                          }) == rhi::RasterStatus::Unsupported);
     }
-    const renderer::RenderGraphPassInputs live{ .ToneMappingExposure = exposure == 0 ? 0 : LIVE_EXPOSURE,
-                                                .AccumulationSamples = 1 };
+    const renderer::RenderGraphPassInputs live
+    {
+        .ToneMappingExposure = exposure == 0 ? 0 : LIVE_EXPOSURE,
+        .AccumulationSamples = 1,
+    };
     REQUIRE(fixture.Graph.SetPassInputs(0, live) == rhi::RasterStatus::Ready);
     CHECK(fixture.Graph.HasPendingSamples() == true); // The drawable scene keeps its limit until the next Update.
     uint64 revision = 2;

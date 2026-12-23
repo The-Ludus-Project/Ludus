@@ -10,6 +10,7 @@
 #include "internal/code_navigation.h"
 #include "internal/controller.h"
 #include "internal/external_code_editor.h"
+#include "internal/graph_bindings.h"
 #include "internal/render_graph_build_settings.h"
 #include "internal/render_graph_canvas.h"
 #include "internal/render_graph_code_document.h"
@@ -38,6 +39,7 @@
 #include <QMap>
 #include <QPointF>
 #include <QPointer>
+#include <QScopedPointer>
 #include <QSharedPointer>
 #include <QString>
 #include <QTimer>
@@ -93,6 +95,10 @@ class RenderGraphWorker;
 class RenderPreview;
 class TextureViewer;
 class RenderGraphResourceInspector;
+class RenderScriptActions;
+class RenderScriptController;
+class RenderScriptPanel;
+class RenderScriptPreview;
 // RG3 Renderer workspace: edits one render-graph package through the typed
 // RenderGraphDocument, and runs validation, builds and runtime cooking through
 // the shared `ludus render-graph` backend on explicit immutable draft snapshots.
@@ -601,6 +607,21 @@ public:
     {
         return *mCanvas;
     }
+    /// Render scripts of the shown graph: their live state, drafts and stable identities (RS5).
+    [[nodiscard]] RenderScriptController& GetRenderScripts() noexcept
+    {
+        return *mScriptsOrNull;
+    }
+    /// The one authoring transaction for scripts; the canvas, Details and the Scripts view share it.
+    [[nodiscard]] RenderScriptActions& GetRenderScriptActions() noexcept
+    {
+        return *mScriptActionsOrNull;
+    }
+    /// The viewport opened a World or scene, possibly the same one again. Scripts limited to other targets stop and the
+    /// rest start a new activation. An empty path means none is open.
+    void EnterScriptTarget(const GraphBindingScope& target);
+    /// Show the Scripts view, optionally at one script and a one-based line of its callback.
+    void ShowScriptsView(const QString& script = {}, foundation::int32 line = 0, foundation::int32 column = 0);
     /// Move the selected node's inspector (fields, layout position, node creation and
     /// connections) into a shell tool window. Call once; the panel then lives under
     /// newParent but stays driven by this document's selection and edits.
@@ -731,6 +752,22 @@ private:
     void useComputeBvhTraversal();
     /// Add the selected node's unavailability cause and repair to its context menu; none when it can run.
     void addAvailabilityActions(QMenu& inoutMenu, const QJsonObject& node);
+    /// Create the script controller, its actions and the Scripts view over the native preview when there is one.
+    void setupScripts();
+    class ScriptPreview;
+    void createScriptPreview();
+    /// Route renders and completed results between the native preview and the scripts.
+    void connectScriptPreview();
+    /// Follow the shown graph, configuration and binding; cheap when nothing changed.
+    void refreshScriptContext();
+    void refreshScriptNotes();
+    /// Expanded operation path of a node on the shown canvas, for example "Main/map".
+    [[nodiscard]] QString getScriptProducer(const QString& node) const;
+    void addScriptActions(QMenu& inoutMenu, const QString& node);
+    void populateScriptFields(const QString& node, QFormLayout& outFields, QWidget& inoutParent);
+    /// True while the World viewport draws the shown graph and active configuration.
+    [[nodiscard]] bool isDrawingShownGraph() const;
+    void openScriptCode(const QString& id, foundation::int32 line, foundation::int32 column);
     void expandSceneBundle(bool isExpanded);
     void applySourceEdit();
     void setProblem(QString& inoutProblem, const QString& text);
@@ -956,6 +993,19 @@ private:
     bool mIsLivePreviewEnabled = false;
     RenderGraphDocument mDocument;
     RenderGraphRecovery* mRecovery;
+    QScopedPointer<RenderScriptPreview> mScriptPreview;
+    /// Owned children, created after the preview and destroyed before it.
+    RenderScriptController* mScriptsOrNull = nullptr;
+    RenderScriptActions* mScriptActionsOrNull = nullptr;
+    RenderScriptPanel* mScriptPanelOrNull = nullptr;
+    GraphBindingScope mScriptTarget;
+    /// Document revision the scripts were last checked for.
+    foundation::uint64 mScriptRevision = 0;
+    bool mHasUncheckedScripts = true;
+    /// Drawing generation that new script values join.
+    foundation::uint64 mScriptGeneration = 0;
+    /// Last view handed to the preview, so a script value can redraw it.
+    graphics::renderer::ViewDescription mScriptView;
     RenderGraphCodeDocument mSourceDocument;
     QPointer<CodeEditorArea> mShaderCodeArea;
     QPointer<CodeReferencesWindow> mReferencesWindow;

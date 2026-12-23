@@ -282,8 +282,10 @@ bool RenderGraphRecovery::Restore(const QString& path, const QByteArray& expecte
         refreshStatus();
         return false;
     }
-    const RenderGraphDocumentStatus status =
-        mDocument.RestoreRecoverySnapshot(checkpoint.Draft, checkpoint.SavedHashes, checkpoint.IsBuiltIn);
+    const RenderGraphDocumentStatus status = mDocument.RestoreRecoverySnapshot(checkpoint.Draft,
+                                                                               checkpoint.SavedHashes,
+                                                                               checkpoint.IsBuiltIn,
+                                                                               checkpoint.SavedScriptsHash);
     if (status != RenderGraphDocumentStatus::Ok)
     {
         mError = QStringLiteral("The saved baseline or disk files changed, or recovery exceeds package limits. "

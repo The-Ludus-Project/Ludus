@@ -782,6 +782,17 @@ struct RenderGraphPreview::State final
     uint64 RefusingCandidateSerial = 0;
     uint64 MaterialStatusRevision = 0;
     QString MaterialStatus;
+    /// Live pass values of render scripts, and the passes that currently hold one.
+    QVector<RenderGraphPassValue> PassValues;
+    QVector<int32> ValuedPasses;
+    QStringList RefusedPassValues;
+    bool ArePassValuesDirty = false;
+    /// A new generation waits for this revision, so its first frame already uses the live pass values.
+    uint64 AwaitedValueRevision = 0;
+    RenderGraphResultReader Results;
+    RenderGraphCompletedRender Completed;
+    /// Completed submissions of every generation; never restarts.
+    uint64 CompletedSerial = 0;
     uint64 OpenSubmissionGeneration = 0;
     uint64 OpenSubmissionRevision = 0;
     bool HasOpenSubmission = false;
@@ -1000,6 +1011,9 @@ void RenderGraphPreview::BeginTargetSession(const QString& choice)
     ++state.Session;
     state.TargetChoice = choice;
     state.ShouldRetireTarget = state.IsAttached;
+    state.PassValues.clear();
+    state.ArePassValuesDirty = true;
+    dropResults();
     state.RequestedPath.clear();
     state.RasterFallbackPath.clear();
     state.RequestedSource = {};
@@ -1093,7 +1107,11 @@ void RenderGraphPreview::Detach() noexcept
         markRayPathStale(QStringLiteral("The viewport device stopped; capture again after it restarts."));
     }
     retainTargetImage();
-    // Drop the export and inspection consumers before the generations that own their textures.
+    // Drop the export, result and inspection consumers before the generations that own their storage.
+    dropResults();
+    state.ValuedPasses.clear();
+    state.ArePassValuesDirty = true;
+    state.AwaitedValueRevision = 0;
     state.Display.Reset();
     state.IsCopyingDisplay = false;
     state.HasPendingPreparation = false;
@@ -1766,6 +1784,79 @@ void RenderGraphPreview::SetCamera(const renderer::ViewDescription& view, uint64
     state.Extraction.View = view;
     state.Extraction.Revision = revision;
 }
+void RenderGraphPreview::SetPassValues(const QVector<RenderGraphPassValue>& values)
+{
+    mState->PassValues = values;
+    mState->ArePassValuesDirty = true;
+}
+
+const QStringList& RenderGraphPreview::GetRefusedPassValues() const noexcept
+{
+    return mState->RefusedPassValues;
+}
+
+void RenderGraphPreview::applyPassValues()
+{
+    State& state = *mState;
+    renderer::RenderGraph* activeOrNull = state.Activation.GetActiveOrNull();
+    if (state.ArePassValuesDirty == false || activeOrNull == nullptr)
+    {
+        return;
+    }
+    state.ArePassValuesDirty = false;
+    state.RefusedPassValues.clear();
+    for (const int32 pass : state.ValuedPasses)
+    {
+        static_cast<void>(activeOrNull->SetPassInputs(static_cast<uint32>(pass), {}));
+    }
+    state.ValuedPasses.clear();
+    for (const RenderGraphPassValue& value : state.PassValues)
+    {
+        const int32 pass = FindPlanPass(state.Active.Catalogue, value.Pass);
+        if (pass < 0 ||
+            activeOrNull->SetPassInputs(static_cast<uint32>(pass), value.Inputs) != rhi::RasterStatus::Ready)
+        {
+            state.RefusedPassValues.append(value.Pass);
+            continue;
+        }
+        state.ValuedPasses.append(pass);
+    }
+}
+
+bool RenderGraphPreview::RequestResults(uint64 request, const QJsonArray& ports, QString& outProblem)
+{
+    State& state = *mState;
+    const renderer::RenderGraph* activeOrNull = state.Activation.GetActiveOrNull();
+    if (state.IsAttached == false || activeOrNull == nullptr || state.Completed.Serial == 0)
+    {
+        outProblem = QStringLiteral("The preview has not completed a frame yet. Run again after it draws.");
+        return false;
+    }
+    return state.Results
+        .Request(state.Device, *activeOrNull, state.Active.Catalogue, state.Completed, request, ports, outProblem);
+}
+
+void RenderGraphPreview::CancelResults(uint64 request)
+{
+    mState->Results.Cancel(request);
+}
+
+void RenderGraphPreview::serviceResults()
+{
+    RenderGraphResultValues values;
+    while (mState->Results.Poll(values) == true)
+    {
+        Q_EMIT ResultsRead(values);
+    }
+}
+
+void RenderGraphPreview::dropResults()
+{
+    mState->Results.Reset();
+    mState->Completed = {};
+    Q_EMIT ResultsDropped();
+}
+
 void RenderGraphPreview::SetReferenceSize(const QSize& size)
 {
     State& state = *mState;
@@ -1865,7 +1956,8 @@ bool RenderGraphPreview::HasPendingWork() const noexcept
     return state.ShouldRetireTarget == true || state.HasOpenSubmission == true || state.IsAwaitingProducer == true ||
            state.Reader.IsBusy() == true || state.IsCopyingDisplay == true || state.Inspector.IsBusy() == true ||
            state.HasPendingPreparation == true || state.Display.HasPendingSelectionOutline() == true ||
-           state.Capture.HasPendingWork() == true || candidate == renderer::RenderGraphCandidateState::Preparing ||
+           state.Capture.HasPendingWork() == true || state.Results.IsBusy() == true ||
+           candidate == renderer::RenderGraphCandidateState::Preparing ||
            (candidate == renderer::RenderGraphCandidateState::NeedsUpdate && state.HasExtraction == true);
 }
 bool RenderGraphPreview::HasGpuFrame() const noexcept
@@ -1942,6 +2034,7 @@ void RenderGraphPreview::tick(RenderGraphPreviewWork work)
     {
         return;
     }
+    serviceResults();
     if (state.HasOpenSubmission == true)
     {
         renderer::RenderGraph* active = state.Activation.GetActiveOrNull();
@@ -2029,6 +2122,15 @@ void RenderGraphPreview::tick(RenderGraphPreviewWork work)
             state.Trace.Cancel("target changed");
             return;
         }
+        ++state.CompletedSerial;
+        state.Completed =
+        {
+            .Serial = state.CompletedSerial,
+            .Generation = state.RenderedGeneration,
+            .Revision = state.RenderedRevision,
+            .Samples = activeOrNull->GetSubmittedRaySamples(),
+            .IsAccumulationComplete = activeOrNull->HasPendingSamples() == false,
+        };
         format::Resource description;
         const bool canUseGpuDisplay = state.ShouldPresentDirectly == true && aspect == rhi::TextureAspect::Color &&
                                       activeOrNull->GetResourceDescription(resource, description) == true &&
@@ -2096,6 +2198,8 @@ void RenderGraphPreview::tick(RenderGraphPreviewWork work)
         // consumer leases and stay visible. A fresh activation cannot inherit temporal history or
         // send the incoming extraction to the outgoing graph, even for identical package bytes.
         state.Inspector.Release();
+        dropResults();
+        state.ValuedPasses.clear();
         state.Activation.Reset();
         state.Active = {};
         state.Candidate = {};
@@ -2113,7 +2217,11 @@ void RenderGraphPreview::tick(RenderGraphPreviewWork work)
         return;
     }
     // No frame is open and no export copy is in flight: the active graph's attachments hold
-    // the last completed frame until the next Render, so the viewer reads them now.
+    // the last completed frame until the next Render, so scripts and the viewer read them now.
+    if (state.Completed.Serial != 0)
+    {
+        Q_EMIT ResultsReadable(state.Completed);
+    }
     if (state.IsInspectionEnabled == true && state.IsInspectionRequested == true && state.Inspector.IsBusy() == false &&
         beginInspection() == true)
     {
@@ -2368,6 +2476,9 @@ void RenderGraphPreview::advance(bool shouldSubmitFrame)
         }
         state.Active = state.Candidate;
         state.Candidate = {};
+        state.Completed = {};
+        state.ValuedPasses.clear();
+        state.ArePassValuesDirty = true;
         EndViewportTrace(state.CandidateActivationTrace, "activated");
         // The activation records only revisions the drawing generation accepted, so a generation replacing one
         // that rejected the retained extraction (Force raster over a graph that rejects the World's alpha-masked
@@ -2383,6 +2494,10 @@ void RenderGraphPreview::advance(bool shouldSubmitFrame)
         }
         // A rebuilt generation renumbers textures; the selection follows its name.
         Q_EMIT TargetsChanged();
+        const uint64 offered = state.Extraction.Revision;
+        Q_EMIT GenerationActivated(report.ActiveGeneration);
+        state.AwaitedValueRevision =
+            state.PassValues.isEmpty() == false && state.Extraction.Revision != offered ? state.Extraction.Revision : 0;
     }
     if (report.Candidate != before.Candidate || report.ActiveGeneration != before.ActiveGeneration)
     {
@@ -2395,6 +2510,7 @@ void RenderGraphPreview::advance(bool shouldSubmitFrame)
         (state.Extraction.Revision != state.UpdatedRevision ||
          (report.Candidate == renderer::RenderGraphCandidateState::NeedsUpdate && hasCandidateRefused == false)))
     {
+        applyPassValues();
         // One editor view feeds every generation camera; the drawing generation sets the count.
         const uint32 cameraCount = report.ActiveGeneration != 0 ? state.Active.Cameras : state.Candidate.Cameras;
         renderer::ViewDescription view = state.Extraction.View;
@@ -2609,6 +2725,16 @@ void RenderGraphPreview::advance(bool shouldSubmitFrame)
     {
         state.Trace.Cancel("viewport output hidden");
         return;
+    }
+    if (state.AwaitedValueRevision != 0)
+    {
+        // The shown frame stays until the new generation draws with the live values. A failed update draws without.
+        const bool isPending = state.HasPendingPreparation == true && IsAccepted(state.ExtractionUpdateStatus) == true;
+        if (drawable < state.AwaitedValueRevision && isPending == true && state.IsFrozen == false)
+        {
+            return;
+        }
+        state.AwaitedValueRevision = 0;
     }
     if (state.IsFrozen == true ||
         (state.FailedOutputGeneration == report.ActiveGeneration && state.FailedOutputRevision == drawable) ||

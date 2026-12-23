@@ -1142,12 +1142,11 @@ private:
     /// Grants graph camera transactions access to staged GPU preview parameters.
     friend class internal::RenderGraphRayPass;
     // Stage a camera with the display exposure and sample limit its samples use.
-    [[nodiscard]] rhi::RasterStatus
-    prepareGpuPreviewCamera(GpuPreview handle,
-                            const ViewDescription& camera,
-                            foundation::uint64 revision,
-                            foundation::float32 toneMappingExposure,
-                            foundation::uint32 accumulationSamples) noexcept;
+    [[nodiscard]] rhi::RasterStatus prepareGpuPreviewCamera(GpuPreview handle,
+                                                            const ViewDescription& camera,
+                                                            foundation::uint64 revision,
+                                                            foundation::float32 toneMappingExposure,
+                                                            foundation::uint32 accumulationSamples) noexcept;
     [[nodiscard]] rhi::RasterStatus pollGpuPreviewCamera(GpuPreview handle) noexcept;
     void commitGpuPreviewCamera(GpuPreview handle) noexcept;
     void discardGpuPreviewCamera(GpuPreview handle) noexcept;

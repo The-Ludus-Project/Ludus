@@ -264,6 +264,7 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
     list(APPEND editor_viewport_sources src/internal/offscreen_frame_reader.h src/offscreen_frame_reader.cpp)
     # RG3b trusted render-graph preview reads exported color back through the same frame reader.
     list(APPEND editor_viewport_sources src/internal/render_graph_preview.h src/render_graph_preview.cpp
+         src/internal/render_graph_result_reader.h src/render_graph_result_reader.cpp
         src/internal/graph_preview_size.h src/graph_preview_size.cpp
         src/internal/render_graph_device_profile.h src/render_graph_device_profile.cpp
         src/internal/viewport_raster_capture.h src/viewport_raster_capture.cpp
@@ -739,6 +740,8 @@ ludus_editor_add_objects(ludus_editor_render_graph_model
     src/render_graph_visibility_template.cpp src/render_graph_compute_template.cpp
     src/render_graph_line_sampling_template.cpp src/render_graph_point_line_template.cpp
     src/render_graph_node_transfer.cpp src/render_graph_configuration_interface.cpp
+    src/internal/render_graph_script_files.h src/internal/render_graph_script_storage.h src/render_graph_script_storage.cpp
+    src/internal/render_graph_scripts.h src/render_graph_scripts.cpp
     src/internal/render_graph_light_transport.h src/render_graph_light_transport.cpp
     src/internal/render_graph_shader_creation.h src/render_graph_shader_cleanup.cpp src/render_graph_shader_creation.cpp
     src/internal/render_graph_shader_includes.h src/render_graph_shader_includes.cpp
@@ -820,11 +823,19 @@ ludus_editor_add_objects(ludus_editor_render_graph_authoring
     src/renderer_workspace_shader_navigation.cpp
     src/internal/render_graph_json_references.h src/render_graph_json_references.cpp
     src/renderer_workspace_availability.cpp
+    src/renderer_workspace_scripts.cpp
     src/internal/render_graph_luminaire_coverage.h src/render_graph_luminaire_coverage.cpp
     src/internal/world_lighting_coverage.h src/world_lighting_coverage.cpp
     src/renderer_workspace_resolution.cpp
     src/internal/graph_bindings.h src/graph_bindings.cpp
     src/internal/graph_bindings_document.h src/graph_bindings_document.cpp
+    src/internal/render_script_session.h src/render_script_session.cpp
+    src/internal/render_script_actions.h src/render_script_actions.cpp
+    src/internal/render_script_controller.h src/render_script_controller.cpp
+    src/internal/render_script_operations.h src/render_script_operations.cpp
+    src/internal/render_script_panel.h src/render_script_panel.cpp
+    src/internal/render_script_sources.h src/render_script_sources.cpp
+    src/internal/render_script_worker.h src/render_script_worker.cpp
     src/internal/render_graph_creation.h src/render_graph_creation.cpp
     src/internal/render_graph_template_registry.h src/render_graph_template_registry.cpp
     src/internal/render_graph_quick_add.h src/render_graph_quick_add.cpp
@@ -1354,6 +1365,18 @@ if(NOT EMSCRIPTEN)
 endif()
 
 qt_add_executable(ludus_editor main.cpp src/main_window.cpp)
+# Project Luau runs in this process, never in the Editor: a stuck or crashing callback ends only its own worker.
+if(LUDUS_BUILD_RENDER_SCRIPTS AND NOT EMSCRIPTEN)
+    qt_add_executable(ludus_render_script_worker src/render_script_worker_main.cpp)
+    target_compile_features(ludus_render_script_worker PRIVATE cxx_std_23)
+    target_link_libraries(ludus_render_script_worker PRIVATE Qt6::Core Ludus::RenderScripts)
+    set_target_properties(ludus_render_script_worker PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE OFF
+        RUNTIME_OUTPUT_DIRECTORY "$<TARGET_FILE_DIR:ludus_editor>")
+    ludus_apply_project_defaults(ludus_render_script_worker)
+    add_dependencies(ludus_editor ludus_render_script_worker)
+endif()
 # This opt-in reference viewer is private to native qualification builds.
 # Keep Metal compiler tools out of ordinary Editor builds and SDK exports.
 option(LUDUS_EDITOR_MOBILE_PREVIEW "Preview the M5 route pack in the native macOS Editor" OFF)
@@ -1501,6 +1524,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     # shader helpers without bin/luslc, so name this tree's luslc (render_graph_language.find_luslc).
     if(TARGET luslc)
         list(APPEND editor_test_environment "LUDUS_LUSLC=$<TARGET_FILE:luslc>")
+    endif()
+    if(LUDUS_BUILD_RENDER_SCRIPTS)
+        list(APPEND editor_test_environment
+            "LUDUS_RENDER_SCRIPT_WORKER=$<TARGET_FILE:ludus_render_script_worker>")
     endif()
     if(LUDUS_ENABLE_ASAN OR LUDUS_ENABLE_UBSAN)
         # Hosted Windows MSVC ASan took 67.7 s on 2026-11-24, 75% of the former
@@ -1947,7 +1974,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             tests/render_graph_preview_tests.cpp tests/restir_benchmark_tests.cpp
             tests/raster_mesh_light_benchmark_tests.cpp tests/render_graph_capture_profile_tests.cpp
             tests/large_world_sky_tests.cpp
-            tests/render_graph_library_capture_tests.cpp)
+            tests/render_graph_library_capture_tests.cpp tests/render_script_journey_tests.cpp)
         target_compile_definitions(ludus_editor_tests PRIVATE
             "LUDUS_EDITOR_RENDER_GRAPH_FIXTURE=\"${editor_renderer_static_RUNTIME_PACKAGE}\"")
         if(TARGET ludus_light_transformer_preview_fixture)
@@ -2554,7 +2581,13 @@ ludus_complete_editor_test_target(ludus_editor_tests)
 
 if(TARGET ludus_render_graph_configuration_tests)
     target_sources(ludus_render_graph_configuration_tests PRIVATE tests/render_graph_resolution_tests.cpp
-        tests/render_graph_options_tests.cpp tests/render_graph_recovery_tests.cpp)
+        tests/render_graph_options_tests.cpp tests/render_graph_recovery_tests.cpp
+        tests/render_graph_script_document_tests.cpp tests/render_script_session_tests.cpp
+        tests/render_script_worker_tests.cpp tests/render_script_controller_tests.cpp
+        tests/render_script_workspace_tests.cpp tests/render_script_fixture.h)
+    if(TARGET ludus_render_script_worker)
+        add_dependencies(ludus_render_graph_configuration_tests ludus_render_script_worker)
+    endif()
     # Resource inspection bridges metadata to the existing viewer; authoring tests need no device.
     target_sources(ludus_render_graph_configuration_tests PRIVATE src/renderer_workspace_resources.cpp)
 endif()

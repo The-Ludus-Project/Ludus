@@ -131,6 +131,11 @@ a floated one. Restore off-screen panes to the primary display on disconnect.
 
 ### Author render logic in the editor
 
+**Implemented first step.** The
+[Scripts view](../development/render-graph-authoring.md#author-render-scripts-in-the-rendering-workspace)
+adds, edits, runs and repairs render scripts from the canvas, node Details and
+its own list. Variables and Events remain proposed.
+
 **Proposed workflow.** Open **Rendering → Logic** beside Graph and Code.
 The live World stays in place. The Logic view shows the
 [project's variables and lifecycle](render-graph-authoring.md#user-defined-render-variables)
