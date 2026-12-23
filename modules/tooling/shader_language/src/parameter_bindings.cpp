@@ -56,7 +56,7 @@ private:
     }
 
     /// The per-node fact of `node`: the model's own, else that of the first specialization with one.
-    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the general facts, then the specialized ones.
+    // NOLINTBEGIN(bugprone-easily-swappable-parameters): the general facts, then the specialized ones.
     [[nodiscard]] uint32
     getFact(const Array<uint32>& facts, const Array<uint32>& specializedFacts, uint32 node) const noexcept
     {
@@ -75,6 +75,7 @@ private:
         }
         return NO_SYMBOL;
     }
+    // NOLINTEND(bugprone-easily-swappable-parameters)
 
     /// The symbol `node` declares or refers to. An instance of a specialized template declares its
     /// parameters again at the same syntax nodes; the template's own symbols stand for them.
