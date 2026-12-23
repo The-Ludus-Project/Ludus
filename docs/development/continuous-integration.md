@@ -103,7 +103,8 @@ Do not bypass full qualification to clear a backlog.
 
 `.github/workflows/batch-ci.yml` wakes at minutes 13 and 43 of each hour. Merging
 into `develop` does not start a batch; the next tick picks up every change merged
-since the last one. When `BATCH_CI_ENABLED` is `true`, it captures the current
+since the last one. A tick that held back for a [runner retry](#retry-jobs-that-found-no-runner)
+is replaced by one dispatched batch when the retry ends. When `BATCH_CI_ENABLED` is `true`, it captures the current
 `main` and `develop` commit SHAs.
 If they differ and `develop` descends from `main`, it records the candidate in
 `ci/last-batch-attempt` and invokes the existing validation workflows with that
@@ -1003,9 +1004,17 @@ A completed batch releases the promotion slot, so a waiting scheduled tick would
 start the next candidate before the delay ends. A scheduled tick therefore captures
 nothing when the previous batch lost jobs only for lack of a runner, completed
 within the last 30 minutes (`RETRY_DEFERRAL_SECONDS`) and has a retry left. Its
-notice names that batch, `develop` stays unattempted, and a later tick captures it.
-A manual dispatch never waits, and a tick that cannot read the previous batch
-captures as usual.
+notice names that batch and `develop` stays unattempted. A manual dispatch never
+waits, and a tick that cannot read the previous batch captures as usual.
+
+GitHub starts far fewer ticks than the schedule asks for: from 2026-12-20 to
+2026-12-23 they came 3 to 10 hours apart. The retry therefore starts the held batch
+itself when it ends, whether or not the retried jobs passed. It dispatches the
+coordinator once, only when a tick's notice names the batch it retried and no newer
+batch has started. The dispatched batch captures `develop` as a tick would and
+captures nothing if `develop` has not changed since the last attempt. If the retry
+cannot start it, **Retry jobs that found no runner** fails and says so; dispatch the
+coordinator by hand. No other workflow dispatches the coordinator.
 
 The retry does not run when another job
 failed, when **Cancel failed batch** stopped the run, or when a newer batch is
