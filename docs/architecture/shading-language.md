@@ -1845,15 +1845,20 @@ Slang and LUSL packages of each route were rendered twice on one physical Metal 
 
 | Route | Worlds | Result |
 | --- | --- | --- |
-| Default ray pipeline (`raytracing`) | 15 | Bit-exact; five of the Worlds render black on this route |
+| Default ray pipeline (`raytracing`) | 23 | Bit-exact; seven of the Worlds render black on this route |
 | `vbufferRt`, `defaultVbuffer` and `SliceSamplingCoupled` | 2 | Bit-exact |
 | `SliceSampling`, `sliceSampling`, `SliceSamplingGi` | 1 | Bit-exact |
 | `IdealUtd` sensor | 1 | Bit-exact |
-| `UTD` (the shipped configurations) | 15 | Bit-exact on six Worlds. On the rest 1–109 pixels differ, by at most 2.3 × 10⁻⁵ of their value; two runs of the Slang package differ on 1–125 pixels, by up to 2.3 × 10⁻³ |
+| `UTD` (the shipped configurations) | 23 | Bit-exact on 14 Worlds. On the rest 1–109 pixels differ, by at most 2.3 × 10⁻⁵ of their value; two runs of the Slang package differ on 1–125 pixels, by up to 2.3 × 10⁻³ |
 
-No route reported a failed pixel. Four Worlds were not compared: `skin` and `test` name assets that the Sample
-repository does not contain, `terrainworld.json` has no authored camera, and the comparison program could not submit
-`hair` to either package. Vulkan, D3D12 and WebGPU pixels were not compared.
+No route reported a failed pixel. The 23 Worlds are every World that Sample tracks. `test` renders black on both of
+the first and last routes and `sponza` nearly so, so those two say little. Four Worlds needed a disposable copy of the
+project: `skin`, `test` and `bathroom` have sources that changed or moved after their import, so the comparison used
+their cooked data, and `terrainworld.json` has no authored camera, so one was supplied. `hair` was submitted with its
+masked hair declared opaque for raster coverage, because these routes have no masked raster pass.
+
+Sample's graph manifests target `metal` and `wgsl`, and their ray programs compile only for Metal. Every shipped
+configuration of `Main` and `IdealUtd` has a ray pass, so neither has Vulkan, D3D12 or WebGPU pixels to compare.
 
 The dependency trace used `IdealUtd` with SDK revision `068116653`, copied to a new location, in a process that could
 not read the Ludus checkout. All 82 captured sources had an owner: 7 from Sample, 70 byte-identical to the SDK copy and
