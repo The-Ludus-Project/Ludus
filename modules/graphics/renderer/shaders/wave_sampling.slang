@@ -1,51 +1,113 @@
+// Generated from wave_sampling.lusl by the Ludus LUSL compiler; do not edit.
 #pragma once
-#include "wave_field.slang"
-#include "wave_sampling_layout.h"
+// clang-format off
 // GPU wave-aware light sampling: the binary32 twin of wave_sampling.cpp, which owns the attribution (Steinberg and
 // Pharr 2026, "Wave Tracing", Section 5.2.1), the declared proposal, acceptance rule and bound, and their limits
 // (render-graph-authoring.md, "Wave-aware light sampling"). Included by wave_edge_diffraction.slang, whose UTD walk
 // records the terms. The includer provides PI, as scene_shader.slang does.
-static const uint WAVE_SAMPLING_TERMS = LUDUS_WAVE_SAMPLING_TERMS;
-static const uint WAVE_SAMPLING_TRIALS = LUDUS_WAVE_SAMPLING_TRIALS;
-static const uint WAVE_SAMPLING_DIMENSIONS = LUDUS_WAVE_SAMPLING_DIMENSIONS;
-static const uint WAVE_SAMPLING_TRIAL_DIMENSIONS = LUDUS_WAVE_SAMPLING_TRIAL_DIMENSIONS;
-static const float WAVE_SAMPLING_CENTROID_WEIGHT = 1.0 / 3;
-/// The simplex's mean doubles its integral, whose area is one half.
-static const float WAVE_SAMPLING_SIMPLEX_MEAN_SCALE = 2;
-/// The single-edge UTD terms of one light segment (WaveSamplingTerms in wave_sampling.h): each term's field at the
-/// receiver and the first point its path visits after the source.
+#include "math.slang"
+#include "complex.slang"
+#include "double_float.slang"
+#include "wave_field.slang"
+#include "wave_sampling_layout.h"
+typealias LudusWaveSamplingArray139 = float2[8];
+typealias LudusWaveSamplingArray140 = float3[8];
+typealias LudusWaveSamplingArray142 = float[8];
+LudusWaveSamplingArray139 LudusWaveSamplingZero0()
+{
+    LudusWaveSamplingArray139 value;
+    for (uint i = 0u; i < 8u; ++i)
+    {
+        value[i] = float2(0.0f);
+    }
+    return value;
+}
+LudusWaveSamplingArray140 LudusWaveSamplingZero1()
+{
+    LudusWaveSamplingArray140 value;
+    for (uint i = 0u; i < 8u; ++i)
+    {
+        value[i] = float3(0.0f);
+    }
+    return value;
+}
+WaveSamplingTerms LudusWaveSamplingZero2()
+{
+    WaveSamplingTerms value;
+    value.Fields = LudusWaveSamplingZero0();
+    value.PointsWorld = LudusWaveSamplingZero1();
+    value.Count = 0u;
+    return value;
+}
+LudusWaveSamplingArray142 LudusWaveSamplingZero3()
+{
+    LudusWaveSamplingArray142 value;
+    for (uint i = 0u; i < 8u; ++i)
+    {
+        value[i] = 0.0f;
+    }
+    return value;
+}
+WaveSamplingModel LudusWaveSamplingZero4()
+{
+    WaveSamplingModel value;
+    value.Amplitudes = LudusWaveSamplingZero0();
+    value.Alpha = LudusWaveSamplingZero3();
+    value.Beta = LudusWaveSamplingZero3();
+    value.Count = 0u;
+    value.Bound = 0.0f;
+    value.Acceptance = 0.0f;
+    value.IsRejecting = false;
+    return value;
+}
+#line 12 "wave_sampling.lusl"
+static const uint WAVE_SAMPLING_TERMS = 8u;
+static const uint WAVE_SAMPLING_TRIALS = 8u;
+static const uint WAVE_SAMPLING_DIMENSIONS = 22u;
+static const uint WAVE_SAMPLING_TRIAL_DIMENSIONS = 3u;
+static const float WAVE_SAMPLING_CENTROID_WEIGHT = 1.0f / 3.0f;
+#line 18 "wave_sampling.lusl"
+static const float WAVE_SAMPLING_SIMPLEX_MEAN_SCALE = 2.0f;
+#line 21 "wave_sampling.lusl"
+static const uint WAVE_TERM_CAPACITY = 8u;
+#line 23 "wave_sampling.lusl"
 struct WaveSamplingTerms
 {
-    float2 Fields[LUDUS_WAVE_SAMPLING_TERMS];
-    float3 PointsWorld[LUDUS_WAVE_SAMPLING_TERMS];
+    float2 Fields[8];
+    float3 PointsWorld[8];
     uint Count;
 };
 WaveSamplingTerms BeginWaveSamplingTerms()
 {
-    WaveSamplingTerms terms = (WaveSamplingTerms)0;
+    WaveSamplingTerms terms = LudusWaveSamplingZero2();
     return terms;
 }
-/// AddWaveSamplingTerm in wave_sampling.cpp: a full list replaces its weakest term by a stronger one; ties keep the
-/// earlier term; a zero or nonfinite field adds nothing.
+#line 36 "wave_sampling.lusl"
 void AddWaveSamplingTerm(inout WaveSamplingTerms inoutTerms, float2 field, float3 pointWorld)
 {
     float power = dot(field, field);
-    if ((power > 0) == false || isfinite(power) == false || all(isfinite(pointWorld)) == false)
+    if ((((power > 0.0f) == false) || (IsFiniteBits(power) == false)) || (IsFiniteBits(pointWorld) == false))
+    {
+#line 40 "wave_sampling.lusl"
         return;
+    }
+#line 41 "wave_sampling.lusl"
     if (inoutTerms.Count < WAVE_SAMPLING_TERMS)
     {
         inoutTerms.Fields[inoutTerms.Count] = field;
         inoutTerms.PointsWorld[inoutTerms.Count] = pointWorld;
-        ++inoutTerms.Count;
+        inoutTerms.Count++;
         return;
     }
-    uint weakest = 0;
-    for (uint index = 1; index < WAVE_SAMPLING_TERMS; ++index)
+    uint weakest = 0u;
+    for (uint index = 1u; index < WAVE_SAMPLING_TERMS; index++)
     {
-        if (dot(inoutTerms.Fields[index], inoutTerms.Fields[index]) <
-            dot(inoutTerms.Fields[weakest], inoutTerms.Fields[weakest]))
+        if (dot(inoutTerms.Fields[index], inoutTerms.Fields[index]) < dot(inoutTerms.Fields[weakest], inoutTerms.Fields[weakest]))
+        {
             weakest = index;
+        }
     }
+#line 55 "wave_sampling.lusl"
     if (power > dot(inoutTerms.Fields[weakest], inoutTerms.Fields[weakest]))
     {
         inoutTerms.Fields[weakest] = field;
@@ -60,28 +122,27 @@ float2 MakeWaveSamplingPhase(float phase)
 {
     return MakeWavePhase(phase);
 }
-/// (exp(i x) - 1) / (i x).
+#line 70 "wave_sampling.lusl"
 float2 EvaluateWaveSamplingFirstDifference(float x)
 {
-    if (abs(x) < LUDUS_WAVE_SAMPLING_DIFFERENCE_SERIES_ARGUMENT)
+    if (abs(x) < 0.5f)
     {
-        // sum (i x)^n / (n + 1)!
-        float2 term = float2(1, 0);
+#line 75 "wave_sampling.lusl"
+        float2 term = float2(1.0f, 0.0f);
         float2 sum = term;
-        for (uint n = 1; n < LUDUS_WAVE_SAMPLING_DIFFERENCE_TERMS; ++n)
+        for (uint n = 1u; n < 12u; n++)
         {
-            term = MultiplyWaveSamplingFields(term, float2(0, x)) / float(n + 1);
+            term = MultiplyWaveSamplingFields(term, float2(0.0f, x)) / float(n + 1u);
             sum += term;
         }
         return sum;
     }
-    return float2(sin(x) / x, (1 - cos(x)) / x);
+    return float2(sin(x) / x, (1.0f - cos(x)) / x);
 }
-/// EvaluateWaveTriangleCharacteristic in wave_sampling.cpp: the mean over the unit simplex of
-/// exp(i (alpha u + beta v)), twice the second divided difference of exp at i {0, alpha, beta}.
+#line 88 "wave_sampling.lusl"
 float2 EvaluateWaveTriangleCharacteristic(float alpha, float beta)
 {
-    float t0 = 0;
+    float t0 = 0.0f;
     float t1 = alpha;
     float t2 = beta;
     if (t0 > t1)
@@ -102,38 +163,37 @@ float2 EvaluateWaveTriangleCharacteristic(float alpha, float beta)
         t0 = t1;
         t1 = saved;
     }
-    if (t2 - t0 < LUDUS_WAVE_SAMPLING_SERIES_SPREAD)
+    if ((t2 - t0) < 2.0f)
     {
-        // exp(i t1) sum h_n(x, y) / (n + 2)!, h_n = x^n + y h_(n-1), x = i (t0 - t1), y = i (t2 - t1).
-        float2 x = float2(0, t0 - t1);
-        float2 y = float2(0, t2 - t1);
-        float2 power = float2(1, 0);
-        float2 homogeneous = float2(1, 0);
-        float factorial = 2;
+#line 114 "wave_sampling.lusl"
+        float2 x = float2(0.0f, t0 - t1);
+        float2 y = float2(0.0f, t2 - t1);
+        float2 power = float2(1.0f, 0.0f);
+        float2 homogeneous = float2(1.0f, 0.0f);
+        float factorial = 2.0f;
         float2 sum = homogeneous / factorial;
-        for (uint n = 1; n < LUDUS_WAVE_SAMPLING_SERIES_TERMS; ++n)
+        for (uint n = 1u; n < 20u; n++)
         {
             power = MultiplyWaveSamplingFields(power, x);
             homogeneous = power + MultiplyWaveSamplingFields(y, homogeneous);
-            factorial *= float(n + 2);
+            factorial *= float(n + 2u);
             sum += homogeneous / factorial;
         }
         return MultiplyWaveSamplingFields(MakeWaveSamplingPhase(t1), sum) * WAVE_SAMPLING_SIMPLEX_MEAN_SCALE;
     }
     float2 upper = MultiplyWaveSamplingFields(MakeWaveSamplingPhase(t1), EvaluateWaveSamplingFirstDifference(t2 - t1));
     float2 lower = MultiplyWaveSamplingFields(MakeWaveSamplingPhase(t0), EvaluateWaveSamplingFirstDifference(t1 - t0));
-    // (upper - lower) / (i (t2 - t0)).
+#line 132 "wave_sampling.lusl"
     float2 difference = upper - lower;
     float scale = WAVE_SAMPLING_SIMPLEX_MEAN_SCALE / (t2 - t0);
-    return float2(difference.y * scale, -difference.x * scale);
+    return float2(difference.y * scale, (-difference.x) * scale);
 }
-/// MakeWaveSamplingModel in wave_sampling.cpp: a_l(b1, b2) = Amplitudes[l] exp(i (Alpha[l] b1 + Beta[l] b2)) over an
-/// emitter triangle, the acceptance bound (sum |A_l|)^2 and one trial's acceptance probability.
+#line 138 "wave_sampling.lusl"
 struct WaveSamplingModel
 {
-    float2 Amplitudes[LUDUS_WAVE_SAMPLING_TERMS];
-    float Alpha[LUDUS_WAVE_SAMPLING_TERMS];
-    float Beta[LUDUS_WAVE_SAMPLING_TERMS];
+    float2 Amplitudes[8];
+    float Alpha[8];
+    float Beta[8];
     uint Count;
     float Bound;
     float Acceptance;
@@ -141,117 +201,149 @@ struct WaveSamplingModel
 };
 WaveSamplingModel MakeClassicalWaveSamplingModel()
 {
-    WaveSamplingModel model = (WaveSamplingModel)0;
-    model.Acceptance = 1;
+    WaveSamplingModel model = LudusWaveSamplingZero4();
+    model.Acceptance = 1.0f;
     return model;
 }
-WaveSamplingModel MakeWaveSamplingModel(WaveSamplingTerms terms,
-                                        float3 corner0World,
-                                        float3 corner1World,
-                                        float3 corner2World,
-                                        float wavelengthWorld)
+WaveSamplingModel MakeWaveSamplingModel(WaveSamplingTerms terms, float3 corner0World, float3 corner1World, float3 corner2World, float wavelengthWorld)
 {
+#line 160 "wave_sampling.lusl"
     WaveSamplingModel model = MakeClassicalWaveSamplingModel();
-    if ((wavelengthWorld > 0) == false || isfinite(wavelengthWorld) == false)
+    if (((wavelengthWorld > 0.0f) == false) || (IsFiniteBits(wavelengthWorld) == false))
+    {
+#line 162 "wave_sampling.lusl"
         return model;
-    float wavenumber = 2 * PI / wavelengthWorld;
-    float3 centroidWorld = (corner0World + corner1World + corner2World) * WAVE_SAMPLING_CENTROID_WEIGHT;
+    }
+#line 163 "wave_sampling.lusl"
+    float wavenumber = (2.0f * PI) / wavelengthWorld;
+    float3 centroidWorld = ((corner0World + corner1World) + corner2World) * WAVE_SAMPLING_CENTROID_WEIGHT;
     float3 firstEdgeWorld = corner1World - corner0World;
     float3 secondEdgeWorld = corner2World - corner0World;
     float3 cornerOffsetWorld = corner0World - centroidWorld;
-    float magnitudeSum = 0;
-    for (uint index = 0; index < terms.Count && index < WAVE_SAMPLING_TERMS; ++index)
+    float magnitudeSum = 0.0f;
+    for (uint index = 0u; (index < terms.Count) && (index < WAVE_SAMPLING_TERMS); index++)
     {
         float3 offsetWorld = terms.PointsWorld[index] - centroidWorld;
         float distanceWorld = length(offsetWorld);
-        if ((distanceWorld > 0) == false || isfinite(distanceWorld) == false)
+        if (((distanceWorld > 0.0f) == false) || (IsFiniteBits(distanceWorld) == false))
+        {
+#line 174 "wave_sampling.lusl"
             continue;
+        }
+#line 175 "wave_sampling.lusl"
         float3 wavevector = offsetWorld * (wavenumber / distanceWorld);
         uint slot = model.Count;
-        ++model.Count;
-        model.Amplitudes[slot] =
-            MultiplyWaveSamplingFields(terms.Fields[index], MakeWaveSamplingPhase(dot(wavevector, cornerOffsetWorld)));
+        model.Count++;
+        model.Amplitudes[slot] = MultiplyWaveSamplingFields(terms.Fields[index], MakeWaveSamplingPhase(dot(wavevector, cornerOffsetWorld)));
+#line 180 "wave_sampling.lusl"
         model.Alpha[slot] = dot(wavevector, firstEdgeWorld);
         model.Beta[slot] = dot(wavevector, secondEdgeWorld);
         magnitudeSum += length(terms.Fields[index]);
     }
     model.Bound = magnitudeSum * magnitudeSum;
-    if (model.Count < 2 || (model.Bound > 0) == false || isfinite(model.Bound) == false)
+    if (((model.Count < 2u) || ((model.Bound > 0.0f) == false)) || (IsFiniteBits(model.Bound) == false))
+    {
+#line 186 "wave_sampling.lusl"
         return model;
-    float mean = 0;
-    for (uint first = 0; first < model.Count; ++first)
+    }
+#line 187 "wave_sampling.lusl"
+    float mean = 0.0f;
+    for (uint first = 0u; first < model.Count; first++)
     {
         mean += dot(model.Amplitudes[first], model.Amplitudes[first]);
-        for (uint second = first + 1; second < model.Count; ++second)
+        for (uint second = first + 1u; second < model.Count; second++)
         {
-            float2 pair = MultiplyWaveSamplingFields(model.Amplitudes[first],
-                                                     float2(model.Amplitudes[second].x, -model.Amplitudes[second].y));
-            float2 characteristic = EvaluateWaveTriangleCharacteristic(model.Alpha[first] - model.Alpha[second],
-                                                                       model.Beta[first] - model.Beta[second]);
-            mean += 2 * MultiplyWaveSamplingFields(pair, characteristic).x;
+            float2 pair = MultiplyWaveSamplingFields(model.Amplitudes[first], float2(model.Amplitudes[second].x, -model.Amplitudes[second].y));
+#line 195 "wave_sampling.lusl"
+            float2 characteristic = EvaluateWaveTriangleCharacteristic(model.Alpha[first] - model.Alpha[second], model.Beta[first] - model.Beta[second]);
+#line 197 "wave_sampling.lusl"
+            mean += 2.0f * MultiplyWaveSamplingFields(pair, characteristic).x;
         }
     }
     float acceptance = mean / model.Bound;
-    if ((acceptance > 0) == false || isfinite(acceptance) == false)
+    if (((acceptance > 0.0f) == false) || (IsFiniteBits(acceptance) == false))
+    {
+#line 202 "wave_sampling.lusl"
         return model;
-    model.Acceptance = min(acceptance, 1.0);
+    }
+#line 203 "wave_sampling.lusl"
+    model.Acceptance = min(acceptance, 1.0f);
     model.IsRejecting = true;
     return model;
 }
-/// |sum a_l(b)|^2 / B, at most one; one when the model is not rejecting.
+#line 208 "wave_sampling.lusl"
 float EvaluateWaveSamplingAcceptance(WaveSamplingModel model, float2 barycentric)
 {
     if (model.IsRejecting == false)
-        return 1;
-    float2 field = float2(0);
-    for (uint index = 0; index < model.Count; ++index)
-        field += MultiplyWaveSamplingFields(
-            model.Amplitudes[index],
-            MakeWaveSamplingPhase(model.Alpha[index] * barycentric.x + model.Beta[index] * barycentric.y));
-    return min(dot(field, field) / model.Bound, 1.0);
+    {
+#line 211 "wave_sampling.lusl"
+        return 1.0f;
+    }
+#line 212 "wave_sampling.lusl"
+    float2 field = float2(0.0f);
+    for (uint index = 0u; index < model.Count; index++)
+    {
+#line 214 "wave_sampling.lusl"
+        field += MultiplyWaveSamplingFields(model.Amplitudes[index], MakeWaveSamplingPhase((model.Alpha[index] * barycentric.x) + (model.Beta[index] * barycentric.y)));
+    }
+#line 217 "wave_sampling.lusl"
+    return min(dot(field, field) / model.Bound, 1.0f);
 }
-/// The sampled point's density relative to the area-uniform density: a (1 - (1 - P)^(K - 1)) / P + (1 - P)^(K - 1).
+#line 220 "wave_sampling.lusl"
 float EvaluateWaveSamplingDensityRatio(WaveSamplingModel model, float2 barycentric)
 {
     if (model.IsRejecting == false)
-        return 1;
-    float remaining = 1;
-    for (uint trial = 1; trial < WAVE_SAMPLING_TRIALS; ++trial)
-        remaining *= 1 - model.Acceptance;
-    return EvaluateWaveSamplingAcceptance(model, barycentric) * (1 - remaining) / model.Acceptance + remaining;
+    {
+#line 223 "wave_sampling.lusl"
+        return 1.0f;
+    }
+#line 224 "wave_sampling.lusl"
+    float remaining = 1.0f;
+    for (uint trial = 1u; trial < WAVE_SAMPLING_TRIALS; trial++)
+    {
+#line 226 "wave_sampling.lusl"
+        remaining *= 1.0f - model.Acceptance;
+    }
+#line 227 "wave_sampling.lusl"
+    return ((EvaluateWaveSamplingAcceptance(model, barycentric) * (1.0f - remaining)) / model.Acceptance) + remaining;
 }
 bool IsWaveSamplingRejecting(WaveSamplingModel model)
 {
     return model.IsRejecting;
 }
-/// The area-uniform barycentric point of two unit draws: (sqrt(first) (1 - second), sqrt(first) second).
+#line 234 "wave_sampling.lusl"
 float2 SampleWaveTriangleBarycentric(float first, float second)
 {
     float root = sqrt(first);
-    float b1 = root * (1 - second);
+    float b1 = root * (1.0f - second);
     return float2(b1, root - b1);
 }
-/// SampleWaveSamplingPoint in wave_sampling.cpp: Section 5.2.1's rejection procedure over the triangle. Trial 0 tests
-/// the classical point `classical` with draws[0]; trial k >= 1 places its area-uniform point with draws[3 k - 2] and
-/// draws[3 k - 1] and tests it with draws[3 k] against EvaluateWaveSamplingAcceptance. The last trial is taken without
-/// a test. Returns the accepted barycentric point, or `classical` when the model is not rejecting; its density relative
-/// to the classical proposal is EvaluateWaveSamplingDensityRatio.
-float2 SampleWaveSamplingBarycentric(WaveSamplingModel model, float2 classical, float draws[WAVE_SAMPLING_DIMENSIONS])
+#line 245 "wave_sampling.lusl"
+float2 SampleWaveSamplingBarycentric(WaveSamplingModel model, float2 classical, float draws[22])
 {
     if (model.IsRejecting == false)
+    {
+#line 248 "wave_sampling.lusl"
         return classical;
+    }
+#line 249 "wave_sampling.lusl"
     float2 barycentric = classical;
     bool isAccepted = false;
-    for (uint trial = 0; trial < WAVE_SAMPLING_TRIALS; ++trial)
+    for (uint trial = 0u; trial < WAVE_SAMPLING_TRIALS; trial++)
     {
         if (isAccepted == false)
         {
             uint test = WAVE_SAMPLING_TRIAL_DIMENSIONS * trial;
-            if (trial > 0)
-                barycentric = SampleWaveTriangleBarycentric(draws[test - 2], draws[test - 1]);
-            isAccepted =
-                trial + 1 == WAVE_SAMPLING_TRIALS || draws[test] < EvaluateWaveSamplingAcceptance(model, barycentric);
+            if (trial > 0u)
+            {
+#line 257 "wave_sampling.lusl"
+                barycentric = SampleWaveTriangleBarycentric(draws[test - 2u], draws[test - 1u]);
+            }
+#line 258 "wave_sampling.lusl"
+            isAccepted = ((trial + 1u) == WAVE_SAMPLING_TRIALS) || (draws[test] < EvaluateWaveSamplingAcceptance(model, barycentric));
         }
     }
+#line 262 "wave_sampling.lusl"
     return barycentric;
 }
+// clang-format on

@@ -658,6 +658,28 @@ def cmd_render_graph(args) -> int:
         if not args.json:
             print(_json.dumps(result, indent=2))
         return EXIT_OK
+    if args.graph_action == "migrate-arguments":
+        from .shader_migration import migrate_arguments
+        helper, compiler = args.helper, args.compiler
+        if args.project:
+            from .render_graph_project import resolve_build_tools
+            options, _ = resolve_build_tools(args.project, args.tooling_root, args.manifest, helper=helper,
+                                             compiler=compiler, assistance_only=True, store=_store(args))
+            helper, compiler = options['helper'], options['compiler']
+        if not helper or not compiler:
+            raise ToolingError("MissingTools", "Select project shader tools or supply --helper and --compiler.")
+        result = migrate_arguments(args.manifest, helper=helper, root=args.root, compiler=compiler,
+                                   should_rename=args.rename_parameters, should_write=args.write)
+        _emit(args, {"argument_migration": result})
+        if not args.json:
+            print(result['diff'], end="")
+            for note in result['notes']:
+                print(note, file=sys.stderr)
+            if result['unchecked'] and args.rename_parameters:
+                print("Parameters declared in headers keep their names, because this command does not check: " +
+                      ", ".join(result['unchecked']), file=sys.stderr)
+            print(f"{len(result['files'])} files {'changed' if result['written'] else 'would change'}", file=sys.stderr)
+        return EXIT_OK
     if args.graph_action == "migrate-pipelines":
         from . import render_graph_pipeline
         document = render_graph._parse(render_graph._read(Path(args.graph)), args.graph)
@@ -1234,6 +1256,20 @@ def build_parser() -> argparse.ArgumentParser:
     update_template.add_argument("manifest", help="existing .lushader.json; save and close its editor graph first")
     update_template.add_argument("--apply", action="store_true", help="back up unedited old sources and publish the upgrade")
     update_template.set_defaults(func=cmd_render_graph)
+    migrate_arguments = graphs.add_parser(
+        "migrate-arguments", help="preview directional call arguments in every LUSL program; --write publishes them")
+    migrate_arguments.add_argument("manifest", help="existing .lushader.json; save and close its editor sources first")
+    migrate_arguments.add_argument("--write", action="store_true", help="replace the previewed package sources")
+    migrate_arguments.add_argument("--rename-parameters", action="store_true",
+                                   help="also drop the out and inout prefixes of parameter names, for packages that "
+                                        "build with the directional argument rule")
+    migrate_arguments.add_argument("--root")
+    migrate_arguments.add_argument("--helper")
+    migrate_arguments.add_argument("--compiler")
+    migrate_arguments.add_argument("--project")
+    migrate_arguments.add_argument("--tooling-root")
+    migrate_arguments.add_argument("--store")
+    migrate_arguments.set_defaults(func=cmd_render_graph)
     migrate_pipelines = graphs.add_parser("migrate-pipelines", help="print a converted version-2 document; never rewrites sources or imports")
     migrate_pipelines.add_argument("graph")
     migrate_pipelines.add_argument("--manifest", required=True, help="explicit sibling build manifest")

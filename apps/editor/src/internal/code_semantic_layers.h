@@ -24,11 +24,25 @@ struct CodeSemanticSource final
     foundation::int32 FirstLine = 0;
 };
 
+/// The modifiers of one semantic token that change its role.
+struct CodeSemanticModifiers final
+{
+    /// `readonly`: turns a variable into a constant.
+    bool IsReadonly = false;
+    /// `in`, `out` or `inout` (the LUSL service): the declared direction of a parameter.
+    bool IsInput = false;
+    bool IsOutput = false;
+    bool IsInOut = false;
+    /// `label` (the LUSL service): the name of a callee's parameter in a call argument, not a variable of the caller.
+    bool IsLabel = false;
+};
+
 /// The syntax role for an LSP semantic token type (LSP 3.17 `SemanticTokenTypes`),
-/// such as "function" or "parameter". `isReadonly` comes from the `readonly`
-/// modifier and turns a variable into a constant. False, preserving `outRole`,
+/// such as "function" or "parameter", with `modifiers`. A parameter takes the role of
+/// its declared direction, except in an argument label. False, preserving `outRole`,
 /// for a type with no role, which keeps its syntax color.
-[[nodiscard]] bool ReadSemanticTokenRole(const QString& type, bool isReadonly, CodeSyntaxRole& outRole);
+[[nodiscard]] bool
+ReadSemanticTokenRole(const QString& type, const CodeSemanticModifiers& modifiers, CodeSyntaxRole& outRole);
 
 /// Decode `textDocument/semanticTokens/full` data (five integers per token,
 /// relative to the previous token) against the server's `legend` into ordered,

@@ -51,7 +51,7 @@ class RenderGraphLanguageTests(unittest.TestCase):
         self.luslc.write_text(FAKE_LUSLC.format(python=sys.executable))
         self.luslc.chmod(self.luslc.stat().st_mode | stat.S_IXUSR)
         (self.helper / 'ray_shader.luslh').write_text('#pragma once\nextern slang\n{\n};\n')
-        (self.helper / 'math.luslh').write_text('#pragma once\nextern slang "math.slang"\n{\n};\n')
+        (self.helper / 'foundation_math.luslh').write_text('#pragma once\nextern slang "math.slang"\n{\n};\n')
         (self.helper / 'math.slang').write_text('static const float PI = 3.14;\n')
 
     def tearDown(self):
@@ -69,7 +69,7 @@ class RenderGraphLanguageTests(unittest.TestCase):
         return snapshot, tool
 
     def test_lowers_each_source_once_and_points_programs_at_the_module(self):
-        self.write('main_shaders/common.luslh', '#include "ray_shader.luslh"\n#include "math.luslh"\n')
+        self.write('main_shaders/common.luslh', '#include "ray_shader.luslh"\n#include "foundation_math.luslh"\n')
         self.write('main_shaders/miss.lusl', '#include "common.luslh"\nfloat32x3 ShadeMiss(in Ray ray);\n')
         self.write('main_shaders/unused.luslh', '')
         programs = {'Miss': {'source': 'main_shaders/miss.lusl'}, 'Other': {'source': 'main_shaders/miss.lusl'},
@@ -85,7 +85,7 @@ class RenderGraphLanguageTests(unittest.TestCase):
         text = snapshot.files[generated].decode()
         # Headers resolve beside the file, from the root, then from the SDK directory.
         for path in ('main_shaders/miss.lusl', 'main_shaders/common.luslh', '_ludus_ray/ray_shader.luslh',
-                     '_ludus_ray/math.luslh', '_ludus_ray/math.slang'):
+                     '_ludus_ray/foundation_math.luslh', '_ludus_ray/math.slang'):
             self.assertIn('"' + path + '"', text)
         self.assertNotIn('unused.luslh', text)
         self.assertIn('"--include-directory", "_ludus_ray"', text)
@@ -294,8 +294,8 @@ class RenderGraphLanguageTests(unittest.TestCase):
 
     def test_payload_strips_only_captured_sdk_includes(self):
         source = 'main_shaders/payload.lusl'
-        self.write(source, '#include "math.luslh"\nstruct ScenePayload { float32x3 Radiance; };\n')
-        (self.helper / 'math.luslh').write_text('extern slang "math.slang" {}\nextern slang "complex.slang" {}\n')
+        self.write(source, '#include "foundation_math.luslh"\nstruct ScenePayload { float32x3 Radiance; };\n')
+        (self.helper / 'foundation_math.luslh').write_text('extern slang "math.slang" {}\nextern slang "complex.slang" {}\n')
         (self.helper / 'complex.slang').write_text('struct Complex32 { float Real; float Imaginary; };\n')
         fields = b'#line 2 "main_shaders/payload.lusl"\nstruct ScenePayload { float3 Radiance; };\n'
         includes = b'#include "../_ludus_ray/math.slang"\n#include "../_ludus_ray/complex.slang"\n'
@@ -331,6 +331,30 @@ class RenderGraphLanguageTests(unittest.TestCase):
         self.assertIn('        RayLaunch Launch;', payload)
         self.assertIn('SceneQuery TraceAndShade(', payload)
         self.assertIn('SceneQuery LoadVisibilityAndShade(', payload)
+
+    def test_resource_header_lists_members_by_name_whichever_source_supplied_them(self):
+        # The browser Editor writes the same header from the graph alone, without a plan's order.
+        source = 'main_shaders/trace.lusl'
+        self.write(source, 'uint32 Trace(in TraceResources resources) { return 0; }\n')
+
+        def field(name, writable):
+            return {'field': name, 'slot': 0, 'record': None, 'writable': writable, 'word_view': True}
+
+        def program(identity):
+            return {'id': identity, 'source': source, 'function': 'Trace', 'stage': 'compute', 'output': 'Radiance'}
+
+        fields = [field('Weights', True), field('Items', False)]
+        # `Unused` shares the function but no node runs it, so it declares no ports of its own.
+        programs = {identity: program(identity) for identity in ('Used', 'Unused')}
+        headers = []
+        for contracts in ({}, {('Used',): fields[::-1]}):
+            snapshot = build.Snapshot(self.root)
+            snapshot.declared_resource_ports = {'Used': fields}
+            language.prepare_resource_headers(snapshot, programs, contracts, None, None, build)
+            headers.append(snapshot.language_resource_headers[source].decode())
+        self.assertIn('struct TraceResources { GraphReadOnlyBufferWordsView Items; '
+                      'GraphWritableBufferWordsView Weights; };', headers[0])
+        self.assertEqual(headers[0], headers[1])
 
     def test_generated_module_cannot_replace_an_authored_file(self):
         self.write('main_shaders/miss.lusl', '')

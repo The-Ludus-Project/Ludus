@@ -9,6 +9,10 @@ See the specification in `.kiro/specs/math/` (requirements, design, tasks), the
 decision record `docs/decisions/0010-foundation-math-module.md`, and the
 accuracy/benchmark ledger in `docs/architecture/math-evidence/`.
 
+For shaders, use LUSL and include `foundation_math.luslh`. Slang projects keep using
+`math.slang`. The [shared helper workflow](../../architecture/shading-language.md#changing-a-shared-helper)
+explains where to edit the implementation and how to test both languages.
+
 ## Conventions (frozen)
 
 - Right-handed world/local; **+X right, +Y up, camera looks toward −Z**.
@@ -44,7 +48,7 @@ inputs leave the output unchanged.
 ## Complex numbers
 
 Use `<ludus/foundation/math/complex.hpp>` with `Ludus::FoundationMath`. Include
-`math.luslh` from LUSL or `complex.slang` from Slang. The scene interface already
+`foundation_math.luslh` from LUSL or `complex.slang` from Slang. The scene interface already
 imports these functions. Each value represents **Real + i Imaginary**. The
 suffix gives the precision of **each component**.
 
@@ -126,7 +130,7 @@ for the browser command. See the
 ## Double-float (binary32 pair)
 
 Use `<ludus/foundation/math/double_float.hpp>` with `Ludus::FoundationMath`.
-Include `math.luslh` from LUSL or `double_float.slang` from Slang. A
+Include `foundation_math.luslh` from LUSL or `double_float.slang` from Slang. A
 `DoubleFloat` stores an unevaluated sum `High + Low` of two IEEE binary32 values
 (8 bytes on CPU and GPU) in canonical non-overlapping form
 (`|Low| <= 0.5 ulp(High)`). It gives about 48 significant bits (relative unit
@@ -195,7 +199,13 @@ compared with a single `float32` operation:
 ### Fast math and compiler output
 
 The error-free transformations require IEEE round-to-nearest without
-reassociation and correctly rounded fused multiply-add (`fma`).
+reassociation. Only C++ and Metal, which guarantee a fused multiply-add
+(`fma`), take a product's rounding error from it. Vulkan's `Fma`, HLSL's `mad`
+and WGSL's `fma` may round the product first, which would make that error 0.
+Shaders for those targets split each factor into 12-bit halves and use Dekker's
+product instead. It returns the same error with either rounding, for 11 more
+instructions per product. The remaining `fma` calls only refine `Low`; an
+unfused one costs a few `u^2`.
 
 - **C++ (`double_float.cpp`):** compiled with `-ffp-contract=off` so only
   explicit `std::fma` calls fuse. `scalar.hpp` rejects `-ffast-math` and
@@ -214,11 +224,12 @@ reassociation and correctly rounded fused multiply-add (`fma`).
   probe cases mismatched on Apple M5; the 1,000,000-wavelength phase collapsed
   to `(1, 0)`). `compile_graph_stage.py` (`reject_metal_raster_double_float`)
   rejects any Metal vertex or fragment shader that emits `DoubleFloat`.
-- **SPIR-V and WGSL:** Slang 2026.1.2 emits explicit `GLSL.std.450 Fma` (33
-  instructions in the full probe) and un-reassociated `OpFAdd`/`OpFSub`/`OpFMul`
-  with no `NoContraction` or `RelaxedPrecision` decorations. WGSL preserves
-  `fma(...)`, parenthesized error terms, and exact `f32` literals for
-  `DOUBLE_FLOAT_TAU`.
+- **SPIR-V and WGSL:** Slang 2026.1.2 emits un-reassociated
+  `OpFAdd`/`OpFSub`/`OpFMul` with no `NoContraction` or `RelaxedPrecision`
+  decorations. WGSL preserves parenthesized error terms and exact `f32` literals
+  for `DOUBLE_FLOAT_TAU`. In Chromium's SwiftShader, the parity corpus has 0
+  mismatches both with fused `fma` (arm64 Mac) and with `fma` rewritten as a
+  rounded product and a sum.
 
 ### References
 
@@ -890,7 +901,7 @@ slice sampling with uniform area sampling.
 ## Shader color types
 
 `math.slang` declares `ColorRgb` and `ColorRgba`, aliases of `float3` and
-`float4` that name a linear RGB color. `math.luslh` declares the LUSL space
+`float4` that name a linear RGB color. `foundation_math.luslh` declares the LUSL space
 `LinearRgb`, which tags the same values (`float32x3<LinearRgb>`) and is
 checked by the compiler. They have no C++ counterpart: they describe shader
 values only. See [Colors](../tooling/shader-language.md#colors) for their use.

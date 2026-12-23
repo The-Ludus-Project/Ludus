@@ -94,9 +94,13 @@ float32x3 EvaluateWorkLight(in SurfaceSample surface, float32x3 positionWorld, b
     float32x3 lightPositionWorld = deferredView.EyeWorld.xyz;
     float32x3 lightForwardWorld = -deferredView.EyeWorld.xyz;
     if (isOrthographic == true)
+    {
         lightPositionWorld = centerHomogeneousWorld.xyz / centerHomogeneousWorld.w;
+    }
     else
+    {
         lightForwardWorld = NormalizeOrZero(centerHomogeneousWorld.xyz - lightPositionWorld * centerHomogeneousWorld.w);
+    }
     float32x3 toLightWorld = lightPositionWorld - positionWorld;
     float32x3 lightDirectionWorld = NormalizeOrZero(toLightWorld);
     float32 cone = ComputeSpotConeAttenuation(dot(-lightDirectionWorld, lightForwardWorld),
@@ -106,7 +110,9 @@ float32x3 EvaluateWorkLight(in SurfaceSample surface, float32x3 positionWorld, b
     float32 distanceSquaredMetres = dot(toLightWorld, toLightWorld);
     float32 attenuation = min(ComputePunctualAttenuation(distanceSquaredMetres, WORK_LIGHT_RANGE_METRES), 1);
     if (cone * attenuation == 0)
+    {
         return float32x3(0);
+    }
     return EvaluateBrdf(surface.BaseColor.rgb,
                         surface.NormalWorld,
                         surface.ViewDirectionWorld,
@@ -120,7 +126,9 @@ float32x3 MapLightingRadiance(in float32x3 radiance)
 {
     // An authored ToneMap after this pass is fused here, before the RGBA8 target quantizes the radiance.
     if (deferredView.Options.z > 0)
+    {
         return MapSceneToDisplay(radiance, deferredView.Options.z, uint32(deferredView.Options.w + 0.5));
+    }
     return radiance;
 }
 // The shader's copy of GetDeferredLightingViewHue: a fully saturated HSV hue per contributor category.
@@ -137,15 +145,25 @@ float32x3 SelectLightingView(int32 lightingView,
                              Varying input)
 {
     if (lightingView == int32(DEFERRED_LIGHTING_VIEW_DIRECT_LIGHTS))
+    {
         return MapLightingRadiance(terms.Direct);
+    }
     if (lightingView == int32(DEFERRED_LIGHTING_VIEW_LIGHT))
+    {
         return MapLightingRadiance(terms.Isolated);
+    }
     if (lightingView == int32(DEFERRED_LIGHTING_VIEW_SKY_DIFFUSE))
+    {
         return MapLightingRadiance(terms.SkyDiffuse);
+    }
     if (lightingView == int32(DEFERRED_LIGHTING_VIEW_SKY_SPECULAR))
+    {
         return MapLightingRadiance(terms.SkySpecular);
+    }
     if (lightingView == int32(DEFERRED_LIGHTING_VIEW_AREA_LIGHTS))
+    {
         return MapLightingRadiance(areaLights);
+    }
     if (lightingView == int32(DEFERRED_LIGHTING_VIEW_AERIAL_PERSPECTIVE))
     {
 #if LUDUS_ATMOSPHERE_SURFACE != 0
@@ -157,17 +175,25 @@ float32x3 SelectLightingView(int32 lightingView,
     if (lightingView == int32(DEFERRED_LIGHTING_VIEW_SHADOW_COVERAGE))
     {
         if (isolatedLight < 0)
+        {
             return LIGHTING_VIEW_UNMAPPED_COLOUR;
+        }
         int32 coverage;
         float32 visible = ComputeShadowCoverage(isolatedLight, input, out coverage);
         if (coverage == SHADOW_COVERAGE_NONE)
+        {
             return LIGHTING_VIEW_UNMAPPED_COLOUR;
+        }
         if (coverage == SHADOW_COVERAGE_OUTSIDE)
+        {
             return LIGHTING_VIEW_UNCOVERED_COLOUR;
+        }
         return float32x3(visible);
     }
     if (lightingView == int32(DEFERRED_LIGHTING_VIEW_SKY_VISIBILITY))
+    {
         return terms.SkyVisibility < 0 ? LIGHTING_VIEW_UNCOVERED_COLOUR : float32x3(terms.SkyVisibility);
+    }
     if (lightingView == int32(DEFERRED_LIGHTING_VIEW_DOMINANT_LIGHT))
     {
         int32 category = int32(DEFERRED_LIGHTING_VIEW_SKY_CATEGORY);
@@ -178,9 +204,13 @@ float32x3 SelectLightingView(int32 lightingView,
             largest = ComputeLightingLuminance(areaLights);
         }
         if (terms.DominantLight >= 0 && terms.DominantLuminance > largest)
+        {
             category = int32(DEFERRED_LIGHTING_VIEW_FIRST_LIGHT_CATEGORY) + terms.DominantLight;
+        }
         if (largest <= 0 && (terms.DominantLight < 0 || terms.DominantLuminance <= 0))
+        {
             return float32x3(0);
+        }
         // Dim pixels keep a readable hue: the brightness of the final colour spans the upper part of the range.
         float32 brightness = saturate(ComputeLightingLuminance(MapLightingRadiance(finalRadiance)));
         return GetLightingViewHue(category) * lerp(LIGHTING_VIEW_DOMINANT_MINIMUM_BRIGHTNESS, 1, brightness);
@@ -293,7 +323,9 @@ DeferredRadiance ResolveDeferredRadiance(in DeferredVarying value, bool shouldSe
                                                         out areaDiffuse);
     radiance += areaLights;
     if (deferredView.LightingView.z > 0)
+    {
         radiance += EvaluateWorkLight(surface, input.PositionWorld, isOrthographic);
+    }
     output.Diffuse = terms.Diffuse + areaDiffuse;
 #if LUDUS_ATMOSPHERE_SURFACE != 0
     if (shouldSeparate == true)
@@ -380,7 +412,9 @@ DeferredSkyVisibilityOutput DeferredSkyDirectionsMain(in DeferredVarying value)
     int32x2 texel = int32x2(value.PositionClip.xy);
     int32 first = GetSkyVisibilityFirstRegion();
     if (first < 0 || texel.x >= int32(SKY_VISIBILITY_DIRECTION_COUNT))
+    {
         discard;
+    }
     float32x3 skyWorld = GetSkyVisibilityDirection(first + texel.x);
     uint32x3 bits = asuint(SampleAtmosphereEnvironment(skyWorld));
     uint32 shift = uint32(texel.y) * SKY_RADIANCE_CHUNK_BITS;
@@ -434,12 +468,16 @@ DeferredSkyVisibilityOutput DeferredSkyVisibilityMain(in DeferredVarying value)
     if (texel.y >= grid.y)
     {
         if (texel.x >= int32(SKY_VISIBILITY_DIRECTION_COUNT))
+        {
             discard;
+        }
         DeferredSkyVisibilityOutput entry = { .Lighting = skyVisibilityTexture.Load(int32x3(texel.x, texel.y - grid.y, 0)) };
         return entry;
     }
     if (texel.x >= grid.x)
+    {
         discard;
+    }
     int32x2 positionPixel = texel * int32(SKY_VISIBILITY_RESOLUTION_DIVISOR);
     if (emissionCoverageTexture.Load(int32x3(positionPixel, 0)).w == 0)
     {

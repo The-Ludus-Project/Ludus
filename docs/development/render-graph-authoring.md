@@ -109,6 +109,37 @@ releases the pin.
 To browse every stage without the canvas, use
 [Shader Explorer](code-editor.md#shader-explorer).
 
+## Follow a pass binding
+
+1. With **Properties** hidden, add a **ComputePipeline** on the canvas. Double-click
+   it and add a **Read Input** and a **Writable Resource**. Connect the two inputs
+   from compatible producers. Use the writable output for the next pass. For an
+   executable [scene compute pass](#author-scene-compute-passes), add the Scene
+   and View inputs and use a package with a scene interface.
+2. In **Details → Shaders**, add a compute stage. Keep the generated program or
+   enter a compatible program ID from the package manifest. Open the stage at
+   its entry point.
+3. Right-click an input or output on a compute or ray-generation pass and choose
+   **Reveal Binding**. **Shader API** selects that direction of the pair. The
+   binding list shows the pass instance, program and draft revision. When shader
+   analysis resolves a named member, its row also shows `resources.Member`.
+   A returned color target can have a port without a named member.
+4. Pick a binding and choose **Show Port** to return to that caller and highlight
+   its connections. Unpin before revealing a different pass. If the assignment or
+   context changed, reopen the stage from its port. The list describes the draft.
+   Only reflection from a specific compiled artifact verifies its bindings.
+   After a graph or include edit, wait for analysis to refresh before using
+   completion. If preparation fails, fix the reported input and retry assistance.
+5. To change a returned texture to named access, choose **Shader read/write**
+   under **Writable Resources**. If a legacy scene callback needs a resource
+   parameter, expand **Details** in the confirmation to review the source diff,
+   users and links. **Cancel** keeps the accepted draft. **Repair and apply**
+   changes the port and callback together. One **Undo** restores both. An
+   ambiguous signature needs a manual edit at the named function.
+6. Choose **Build & Preview**. Check the presented generation below World.
+   After an error, correct the draft and rebuild. Save with Graph or Code active
+   and reopen the package to see the accepted files together.
+
 ## Author pipeline nodes
 
 The node type picker offers **GraphicsPipeline**, **ComputePipeline** and
@@ -116,7 +147,8 @@ The node type picker offers **GraphicsPipeline**, **ComputePipeline** and
 Present remain supporting nodes; OutputSize is the final-resolution provider. A new pipeline has no inputs, outputs or shader
 assignments. It is an editable draft, not a ready rendering pass.
 
-Select the node in Properties. **Read Inputs** declares resources and values the
+Double-click the pass to open **Details** or select it in Properties.
+**Read Inputs** declares resources and values the
 pass consumes. **Writable Resources** declares paired input/output ports: each
 row owns the input receiving the texture or buffer and the output exposing its
 updated contents. Add one row instead of declaring those ports separately. New
@@ -133,8 +165,8 @@ port types and selects its corresponding format.
 
 **Shaders**, **Pipeline State** and **Invocation** edit the rest of the node.
 Completed edits enter the undoable draft directly in Properties or the canvas node editor.
-There is no **Apply Pipeline** button. **Save** publishes the draft and updates Live Preview;
-unsaved edits do not build shaders. Removing a
+There is no **Apply Pipeline** button. **Build & Preview** builds the accepted
+graph and shader drafts together. **Save** publishes the package. Removing a
 writable row removes both ports. Disconnect affected links before removing,
 renaming or changing the type of a connected port. A rejected edit preserves
 the draft and identifies the affected endpoint and repair. Duplicate or invalid
@@ -1204,7 +1236,7 @@ struct LoopTriangleQueries : TriangleQueries
 
 The header declares `Hit`, `QUERY_MISS_TRIANGLE`, `QUERY_FAILED_TRIANGLE`,
 `TraceTriangleLoop` (reads `Triangles`) and `TraceComputeBvh` (reads `Triangles`
-and `BvhNodes`). It is generated from the renderer's Slang reflection like the
+and `BvhNodes`). Its signatures are checked against compiler reflection with the
 other [SDK declarations](../modules/tooling/shader-language.md#sdk-declarations).
 `Closest` returns the nearest accepted triangle in the interval; `Opaque` returns
 any accepted triangle, or a miss when the segment is unoccluded. A provider can
@@ -2864,7 +2896,7 @@ an older callback. It adds the default provider and, when the package has none,
 the proposal binding. An existing `initial_candidate_proposal.luslh` is never
 replaced, so a project keeps its bound provider. The JSON report lists customized callbacks for manual adaptation.
 A conflicting helper aborts the update. Backups preserve relative paths under
-`out/template-updates/restir-initial-sampling-v5/`. Earlier backups are retained.
+`out/template-updates/restir-initial-sampling-v6/`. Earlier backups are retained.
 Repeated application is harmless; a missing helper beside an already-current
 callback is repaired. Failed publication rolls back this operation's writes if
 those bytes have not changed externally. Keep the graph closed during the update,
@@ -6041,6 +6073,36 @@ call resolves to. The explanation is the scene header's own documentation; see
 the [scene shader contract](../architecture/shared-scene-shader-contract.md)
 for the full rules.
 
+#### Migrate calls to direction operators
+
+LUSL can state each argument's direction at the call: `name = input`,
+`name => output` and `name <=> state`
+([argument rules](../modules/tooling/shader-language.md#argument-rules)). Projects
+that copied a graph template can rewrite their own calls. Both spellings build
+today, so migrating is optional.
+
+1. Save and close the package's sources in the Editor.
+2. Preview the changes. Nothing is written:
+
+    ```bash
+    ludus render-graph migrate-arguments graphs/Main/main.lushader.json --project .
+    ```
+
+    The command prints a diff for every LUSL program of the manifest and the
+    headers they share. It then lists each place it left unchanged with the reason
+    and what to do, such as text a macro writes or a file a generator owns.
+
+3. Run it again with `--write` to replace the sources. If a file changed since it
+   was read, or `luslc` could not read the whole package, nothing is written and
+   the command says why.
+4. Align the new operators with **Format Document** or `luslc format --write`,
+   then build the graph.
+
+Running the migration again changes nothing. `--rename-parameters` also drops the
+`out` and `inout` prefixes of parameter names. Leave it out for now: the default
+build still requires the prefixes. For one call or one file, use
+[code actions in the editor](code-editor.md#lusl-parameters-and-arguments).
+
 #### Name results and kinds with the scene enumerations
 
 Closed sets of choices in the scene interface are scoped Slang enums, not
@@ -6240,6 +6302,11 @@ the v1 interface identity and compute shader with the generated header without
 requiring hardware ray queries.
 
 ### Reuse engine shader functions
+
+Use LUSL by default. For a new helper, find the
+[owner and SDK compatibility check](../architecture/shading-language.md#changing-a-shared-helper)
+before changing an implementation. LUSL projects include `foundation_math.luslh`.
+The generated `math.slang` remains available for Slang projects.
 
 Templates are starting points that users copy and edit, so a function that more
 than one graph needs belongs to the engine, not to a template. The scene interface
@@ -13591,8 +13658,11 @@ binding cannot silently substitute another resource: the window reports
 Unavailable until you unpin or explicitly inspect again. An explicit **Inspect
 Resource** request deliberately replaces the current pin. Closing (including
 Escape), opening another package or changing projects releases it. This window
-works with Properties hidden and never changes selection, pan, zoom, dependency
-trace, navigation visits, document undo or saved layout.
+works with Properties hidden. Inspecting and pinning leave the canvas and undo
+history intact. **Go to producer** visits the qualified producer in its exact
+caller instance when the presented generation matches the draft. Use **Back**
+to return. **Pin resource** keeps following refreshed values. To hold the
+pixels of one frame, use **Freeze reference** in Textures.
 
 Draft details and generation metadata are separate. The latter reuses the existing
 texture viewer's verified resource-name catalogue, dimensions, formats and uses:
@@ -13617,7 +13687,9 @@ texture viewer's verified resource-name catalogue, dimensions, formats and uses:
 
 **Open in Textures** selects the exact expanded resource in the existing Textures
 page. It rechecks the attached and presented generation at activation time.
-An older named image can still be opened with the Stale/Unverified label visible.
+For a **Stale** draft, use **Build & Preview** first. An **Unverified** package
+with exact runtime names can still open its stored image. Producer navigation
+requires verified source provenance.
 Buffers and presentation surfaces have metadata but no viewer image. A library
 opened directly has no unique caller instance: enter it through the root graph's
 Subgraph breadcrumbs instead. Repeated instances are resolved by the full caller
@@ -14310,8 +14382,8 @@ the Preview page.
     attachments the pass writes. Clicking it again cycles from colour to depth.
   - An Export or Present node selects the texture it publishes.
   - A Camera node selects its destination target.
-  - A Raster node in a subgraph document opened on its own matches every
-    instance of that subgraph.
+  - Enter a subgraph from its caller to follow an exact instance. A library
+    opened on its own has no unique caller.
 - **Channel** offers RGBA, R, G, B, A, or Rec. 709 luminance. Single channels and
   luminance show as grey, and alpha is never composited. A depth texture has one
   channel.
@@ -14322,9 +14394,8 @@ the Preview page.
   - RGBA8 colour starts on Manual [0, 1]. Depth and float data start on Auto.
   - NaN and infinite values show in magenta.
 - **Exposure** (in stops) scales HDR formats before the range is applied, and is
-  hidden for other formats. The cooker currently admits only `RGBA8Unorm` and
-  `Depth32Float`, so it is hidden for every graph texture today. The viewer's
-  `RGBA16Float` decoding is unit tested for when HDR targets are admitted.
+  hidden for other formats. Native readback currently supports `RGBA8Unorm`
+  and `Depth32Float`. The CPU viewer also decodes `RGBA16Float`.
 - **Mip and layer:** graph attachments are single-mip, single-layer 2D textures
   (the cooker's admission rule), so there is nothing to pick. The info line says
   "1 mip, 1 layer".
@@ -14338,6 +14409,36 @@ the Preview page.
   with its load and store operations, for example
   `colour attachment of Main/raster/draw (Clear → Store)`. It also notes
   `exported by …`, the shared allocation for a depth texture, or `transient`.
+
+#### Compare a shader edit
+
+1. Open a project in **Graphics Debugging**, build and preview the graph, and
+   [pin the downstream shader](#follow-pin-and-return-to-a-shader-stage).
+   Inspect its output, choose **Open in Textures**, then **Freeze reference**.
+   The left pane keeps the accepted image, raw values, frame, World revision,
+   generation, channels, exposure and applied range. Rendering continues.
+2. Enter the upstream subgraph through its caller. Inspect a wire and check the
+   qualified producer and consumers. Choose **Open in Textures** to change the
+   live pane. Edit the pinned shader and preview the result. **Last image**
+   identifies retained pixels while a new selection waits or fails.
+3. For equal extents, zoom or pan either image and click to pin the same pixel
+   in both. Different sizes keep independent views. Adjusting the channel,
+   range or exposure affects only the live image. **Replace reference** accepts
+   another completed image. **Clear reference** releases the frozen copy.
+4. The probe subtracts frozen from live in raw linear RGBA before display
+   mapping. Non-finite differences are labelled. Depth, display-encoded or
+   unknown transfers, different formats or extents, unverified runtime names,
+   different preview sources, cameras or progressive histories disable the
+   difference. Rebuild and freeze a matching frame to compare again.
+
+The viewer reserves 512 MiB per preview for image payloads. Up to 80 MiB is
+available for the frozen raw and display pair. The rest covers the GPU copy,
+readback and packed bytes, active and queued conversion inputs, conversion
+output and the live pair, even during cancellation. Reduce the target size if
+a snapshot exceeds its allowance. Failure preserves both completed images.
+Opening another project or package clears the comparison.
+
+#### Readback and refresh
 
 Inspection is visibility-aware and uses independent snapshots:
 
@@ -14377,7 +14478,8 @@ What the viewer shows is the allocation's contents at the end of the frame:
 
 - A depth resource shares its colour resource's allocation (in the private
   depth aspect).
-- A pooled transient shows its last write in this graph.
+- A pooled transient shows its last write in this graph. If a later logical
+  resource overwrote the same allocation and aspect, select the final writer.
 - A subresource whose last pass discards it (`Store = Discard`) or that nothing
   writes has no stored contents. The viewer says so instead of showing stale
   data.

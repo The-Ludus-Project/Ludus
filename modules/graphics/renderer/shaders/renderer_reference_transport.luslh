@@ -6,7 +6,7 @@
 #pragma once
 
 #include "ggx_albedo_table_layout.luslh"
-#include "math.luslh"
+#include "foundation_math.luslh"
 #include "renderer_reference_bindings.luslh"
 #include "renderer_reference_layout.luslh"
 #include "renderer_reference_sky_layout.luslh"
@@ -148,7 +148,9 @@ bool CanTriangleFace(uint32 triangle, float32x3 pointWorld)
     for (uint32 corner = 0; corner < 3; ++corner)
     {
         if ((dot(TriangleValue(triangle, 3 + corner).xyz, geometricNormalWorld) < 0 ? -side : side) > 0)
+        {
             return true;
+        }
     }
     return false;
 }
@@ -253,7 +255,9 @@ int32 AddressTexel(int32 coordinate, bool isRepeated, uint32 extent)
 {
     int32 size = int32(extent);
     if (isRepeated == false)
+    {
         return clamp(coordinate, 0, size - 1);
+    }
     int32 remainder = coordinate % size;
     return remainder < 0 ? remainder + size : remainder;
 }
@@ -283,17 +287,23 @@ float32x4 SampleImage(uint32 instance, uint32 image, float32x2 uv)
 {
     ImageLayout layout = GetImageLayout(instance, image);
     if (layout.IsPresent == false)
+    {
         return float32x4(1);
+    }
     float32x4 uvTransform = SurfaceValue(instance, 3);
     uv = float32x2(uv.x * uvTransform.x + uvTransform.z, uv.y * uvTransform.y + uvTransform.w);
     if (IsFiniteVector(uv) == false)
+    {
         return float32x4(MakeQuietNan(uv.x));
+    }
     uv.x = (layout.Flags & REPEAT_U_FLAG) != 0 ? uv.x - floor(uv.x) : clamp(uv.x, 0, 1);
     uv.y = (layout.Flags & REPEAT_V_FLAG) != 0 ? uv.y - floor(uv.y) : clamp(uv.y, 0, 1);
     float32 x = uv.x * float32(layout.Width);
     float32 y = uv.y * float32(layout.Height);
     if ((layout.Flags & LINEAR_FILTER_FLAG) == 0)
+    {
         return ReadTexel(layout, int32(floor(x)), int32(floor(y)));
+    }
     float32 px = x - .5;
     float32 py = y - .5;
     int32 ix = int32(floor(px));
@@ -384,7 +394,9 @@ BvhHit RepeatTraversals(BvhRay query, bool isVisibility, uint32x2 excludedTriang
         // A disagreement fails the capture as a traversal failure instead of passing unnoticed.
         if (again.Triangle != traced.Triangle || asuint(again.DistanceWorld) != asuint(traced.DistanceWorld) ||
             again.HasExceededStack != traced.HasExceededStack)
+        {
             traced.HasExceededStack = true;
+        }
     }
     return traced;
 }
@@ -446,7 +458,9 @@ bool GenerateCameraRay(uint32 pixel, uint32 sample, out Ray outRay)
     float32x4 farHomogeneousEye = ClipToEye * float32x4(clipX, clipY, 1 - nearClipZ, 1);
     if (IsFiniteVector(nearHomogeneousEye) == false || IsFiniteVector(farHomogeneousEye) == false ||
         nearHomogeneousEye.w == 0)
+    {
         return false;
+    }
     float32x3 nearPositionEye = nearHomogeneousEye.xyz / nearHomogeneousEye.w;
     bool isOrthographic = CameraPositionWorld.w != 0;
     float32x3 originEye = isOrthographic == true ? nearPositionEye : float32x3(0);
@@ -456,7 +470,9 @@ bool GenerateCameraRay(uint32 pixel, uint32 sample, out Ray outRay)
     if (farHomogeneousEye.w == 0)
     {
         if ((Sampling.z & INFINITE_FAR_FLAG) == 0 || isOrthographic == true)
+        {
             return false;
+        }
         directionWorld = NormalizeOrZero(farHomogeneousEye.xyz);
     }
     else
@@ -465,10 +481,14 @@ bool GenerateCameraRay(uint32 pixel, uint32 sample, out Ray outRay)
         directionWorld = NormalizeOrZero(farPositionEye - originEye);
     }
     if (IsWithinWorld(originWorld) == false || all(directionWorld == float32x3(0.0)) == true)
+    {
         return false;
+    }
     float32 distanceWorld = 1;
     if (farHomogeneousEye.w != 0)
+    {
         distanceWorld = dot(farPositionEye - originEye, directionWorld);
+    }
     else if (all(BoundsMinimumWorld.xyz <= BoundsMaximumWorld.xyz) == true)
     {
         float32 maximumWorld = 0;
@@ -483,7 +503,9 @@ bool GenerateCameraRay(uint32 pixel, uint32 sample, out Ray outRay)
     }
     float32 minimumWorld = isOrthographic == true ? 0 : dot(nearPositionEye, directionWorld);
     if (IsFiniteBits(distanceWorld) == false || distanceWorld < 0 || minimumWorld < 0 || minimumWorld > distanceWorld)
+    {
         return false;
+    }
     outRay.OriginWorld = originWorld;
     outRay.DirectionWorld = directionWorld;
     outRay.MinimumDistanceWorld = minimumWorld;
@@ -536,9 +558,13 @@ uint32 GetBounceDimension(uint32 depth, uint32 slot)
 float32 PowerWeight(float32 pdf, float32 other)
 {
     if (pdf <= 0)
+    {
         return 0;
+    }
     if (other <= 0)
+    {
         return 1;
+    }
     float32 maximum = max(pdf, other);
     float32 a = pdf / maximum;
     float32 b = other / maximum;
@@ -556,7 +582,9 @@ float32 EvaluateTriangleLightPdf(uint32 triangle, float32x3 fromPositionWorld, f
     float32 cosine = abs(dot(GetGeometricNormalWorld(triangle), -NormalizeOrZero(deltaWorld)));
     float32 area = GetArea(triangle);
     if (selectionPmf <= 0 || area <= 0 || cosine <= 0)
+    {
         return 0;
+    }
     return selectionPmf * distanceSquared / (area * cosine);
 }
 // Emitter words hold the ascending triangle index in X and the inclusive integer
@@ -578,9 +606,13 @@ uint32 SelectEmitter(uint32 value)
     {
         uint32 middle = low + (high - low) / 2;
         if (GetEmitterCumulative(middle) <= value)
+        {
             low = middle + 1;
+        }
         else
+        {
             high = middle;
+        }
     }
     return low;
 }
@@ -594,12 +626,18 @@ bool FindEmitter(uint32 triangle, out uint32 outEmitter)
     {
         uint32 middle = low + (high - low) / 2;
         if (GetEmitterTriangle(middle) < triangle)
+        {
             low = middle + 1;
+        }
         else
+        {
             high = middle;
+        }
     }
     if (low == Counts.z || GetEmitterTriangle(low) != triangle)
+    {
         return false;
+    }
     outEmitter = low;
     return true;
 }
@@ -613,7 +651,9 @@ float32 GetEmitterProbability(uint32 emitter)
 {
     uint32 total = Counts.z == 0 ? 0 : GetEmitterCumulative(Counts.z - 1);
     if (emitter >= Counts.z || total == 0)
+    {
         return 0;
+    }
     uint32 previous = emitter == 0 ? 0 : GetEmitterCumulative(emitter - 1);
     return float32(GetEmitterCumulative(emitter) - previous) / float32(total);
 }
@@ -633,7 +673,9 @@ bool TryOffsetOrigin(float32x3 positionWorld,
     outPositionWorld = positionWorld;
     if (IsFiniteVector(positionWorld) == false || IsFiniteVector(errorWorld) == false || any(errorWorld < float32x3(0.0)) == true ||
         IsUnit(geometricNormalWorld) == false || IsUnit(directionWorld) == false)
+    {
         return false;
+    }
     float32x3 normalWorld = dot(geometricNormalWorld, directionWorld) < 0 ? -geometricNormalWorld : geometricNormalWorld;
     float32 distanceWorld = dot(abs(normalWorld), errorWorld);
     for (uint32 axis = 0; axis < 3; ++axis)
@@ -642,14 +684,22 @@ bool TryOffsetOrigin(float32x3 positionWorld,
         if (normalWorld[axis] != 0)
         {
             if (value == 0)
+            {
                 value = asfloat(MINIMUM_NORMAL_FLOAT_BITS | (normalWorld[axis] < 0 ? SIGN_BIT : 0));
+            }
             else
+            {
                 value = asfloat(asuint(value) + ((value > 0) == (normalWorld[axis] > 0) ? 1 : 0xffffffff));
+            }
             if (abs(value) < MINIMUM_NORMAL_FLOAT)
+            {
                 value = normalWorld[axis] > 0 ? MINIMUM_NORMAL_FLOAT : -MINIMUM_NORMAL_FLOAT;
+            }
         }
         if (IsFiniteBits(value) == false)
+        {
             return false;
+        }
         outPositionWorld[axis] = value;
     }
     return true;
@@ -662,7 +712,9 @@ float32x3 OffsetOrigin(float32x3 positionWorld, uint32 triangle, float32x3 direc
                         GetGeometricNormalWorld(triangle),
                         directionWorld,
                         out resultWorld) == false)
+    {
         return float32x3(MakeQuietNan(positionWorld.x), 0, 0);
+    }
     return resultWorld;
 }
 
@@ -699,7 +751,9 @@ float32x3 EvaluateFilteredEnvironment(float32x2 coordinates, uint32 width, uint3
 float32x4 EvaluateEnvironmentWorld(float32x3 directionWorld, bool shouldFilterRadiance)
 {
     if (SurfaceLayout.w == 0)
+    {
         return float32x4(Environment.xyz, 1 / (4 * PI));
+    }
     uint32 width = asuint(SceneValue(SurfaceLayout.w - 1).x);
     uint32 height = asuint(SceneValue(SurfaceLayout.w - 1).y);
     float32x2 coordinates = ComputeEnvironmentCoordinates(directionWorld);
@@ -799,9 +853,13 @@ void SampleEnvironmentWorld(float32 selector,
     {
         uint32 middle = low + (high - low) / 2;
         if (SceneValue(SurfaceLayout.w + middle).w <= selector)
+        {
             low = middle + 1;
+        }
         else
+        {
             high = middle;
+        }
     }
     float32x4 value = SceneValue(SurfaceLayout.w + low);
     float32 previous = low == 0 ? 0 : SceneValue(SurfaceLayout.w + low - 1).w;
@@ -901,7 +959,9 @@ float32 GetSpecularProbability(Bsdf bsdf)
 float32x3 ComputeFresnelAverage(Bsdf bsdf, float32x3 reflectance)
 {
     if (HasRoughConductorLobe(bsdf.Model) == false)
+    {
         return reflectance + (float32x3(1) - reflectance) * (1 / SCHLICK_AVERAGE_DIVISOR);
+    }
     float32x3 sum = 0;
     float32 step = 1 / float32(LUDUS_GGX_FRESNEL_AVERAGE_INTERVALS);
     for (uint32 node = 1; node <= LUDUS_GGX_FRESNEL_AVERAGE_INTERVALS; ++node)
@@ -918,7 +978,9 @@ float32x3 EvaluateGgxCompensation(float32 alpha, float32 viewCosine, float32 lig
     float32 averageDeficit = LookupGgxAverageDeficit(alpha);
     float32 averageAlbedo = 1 - averageDeficit;
     if (averageDeficit <= LUDUS_GGX_MINIMUM_AVERAGE_DEFICIT)
+    {
         return float32x3(0);
+    }
     float32 lobe = (1 - LookupGgxDirectionalAlbedo(alpha, viewCosine)) *
         (1 - LookupGgxDirectionalAlbedo(alpha, lightCosine)) / (PI * averageDeficit);
     return fresnelAverage * fresnelAverage * averageAlbedo / (float32x3(1) - fresnelAverage * averageDeficit) * lobe;
@@ -928,7 +990,9 @@ float32 GetVisibleNormalProbability(Bsdf bsdf, float32 viewCosine)
 {
     float32 specular = GetSpecularProbability(bsdf);
     if (IsMultipleScatteringProfile() == false || HasDirectionalGgx(bsdf) == true)
+    {
         return specular;
+    }
     return specular *
         LookupGgxDirectionalAlbedo(GetReferenceGgxAlpha(bsdf), viewCosine);
 }
@@ -954,21 +1018,29 @@ float32 GetVisibleNormalProbability(Bsdf bsdf, float32 viewCosine)
     float32 nv = dot(normalWorld, viewWorld);
     float32 nl = dot(normalWorld, lightWorld);
     if (nv <= 0 || nl <= 0 || IsDielectricModel(bsdf.Model) == true)
+    {
         return float32x4(0);
+    }
     if (bsdf.Model == MaterialModel::ProjectBrdf)
+    {
         return EvaluateProjectBrdf(bsdf.BaseColor, bsdf.Roughness, bsdf.Eta, bsdf.K, nv, nl);
+    }
     if (bsdf.Model == MaterialModel::Program)
+    {
         return EvaluateMaterialProgram(bsdf.ProgramOffset,
                                        MakeMaterialProgramInputs(bsdf),
                                        normalWorld,
                                        viewWorld,
                                        lightWorld);
+    }
     bool isMix = bsdf.Model == MaterialModel::DiffuseConductorMix;
     if (bsdf.Model == MaterialModel::Diffuse || (isMix == true && bsdf.Metallic == 0))
     {
         float32x3 diffuse = bsdf.BaseColor / PI;
         if (any(bsdf.SubsurfaceViewWorld != float32x3(0.0)) == true)
+        {
             diffuse *= ComputeSubsurfaceTransmission(bsdf.SubsurfaceViewWorld, lightWorld);
+        }
         return float32x4(diffuse, nl / PI);
     }
     float32x3 halfWorld = NormalizeOrZero(viewWorld + lightWorld);
@@ -1000,12 +1072,16 @@ float32 GetVisibleNormalProbability(Bsdf bsdf, float32 viewCosine)
     float32x3 fresnel = reflectance + (float32x3(1) - reflectance) * (square * square * oneMinus);
     bool isConductor = bsdf.Model == MaterialModel::Conductor;
     if (HasRoughConductorLobe(bsdf.Model) == true)
+    {
         fresnel = ComputeConductorFresnelRgb(vh, bsdf.Eta, bsdf.K);
+    }
     float32 diffuseFraction = isConductor == true || bsdf.Model == MaterialModel::AnisotropicMetal ? 0 : 1 - bsdf.Metallic;
     // Adding the zero compensation of SingleScattering keeps that profile's values unchanged.
     float32x3 compensation = 0;
     if (IsMultipleScatteringProfile() == true && HasDirectionalGgx(bsdf) == false)
+    {
         compensation = EvaluateGgxCompensation(alpha, nv, nl, ComputeFresnelAverage(bsdf, reflectance));
+    }
     float32x3 value = fresnel * (distribution * visibility) + compensation +
         bsdf.BaseColor * (float32x3(1) - fresnel) * (diffuseFraction / PI);
     float32 probability = GetSpecularProbability(bsdf);
@@ -1028,15 +1104,21 @@ float32x4 EvaluateBsdf(Bsdf bsdf, float32x3 normalWorld, float32x3 viewWorld, fl
 float32x3 SampleBsdfDirection(Bsdf bsdf, float32x3 normalWorld, float32x3 viewWorld, float32x3 samples)
 {
     if (bsdf.Model == MaterialModel::Program)
+    {
         return SampleMaterialProgramDirection(bsdf.ProgramOffset,
                                               MakeMaterialProgramInputs(bsdf),
                                               normalWorld,
                                               viewWorld,
                                               samples);
+    }
     if (bsdf.Model == MaterialModel::ProjectBrdf)
+    {
         return SampleProjectBrdfDirection(bsdf.Roughness, bsdf.Eta, bsdf.K, normalWorld, viewWorld, samples);
+    }
     if (dot(normalWorld, viewWorld) <= 0)
+    {
         return float32x3(0);
+    }
     float32x3 axisXWorld =
         NormalizeOrZero(cross(abs(normalWorld.z) < BASIS_POLE_COSINE ? float32x3(0, 0, 1) : float32x3(0, 1, 0), normalWorld));
     float32x3 axisYWorld = cross(normalWorld, axisXWorld);
@@ -1045,15 +1127,19 @@ float32x3 SampleBsdfDirection(Bsdf bsdf, float32x3 normalWorld, float32x3 viewWo
     float32 diskX = disk.x;
     float32 diskY = disk.y;
     if (HasDirectionalGgx(bsdf) == true)
+    {
         return SampleDirectionalGgxReflection(float32x2(bsdf.Alpha, bsdf.AlphaV),
                                               normalWorld,
                                               bsdf.TangentWorld,
                                               GetReferenceGgxRotation(bsdf),
                                               viewWorld,
                                               float32x2(diskX, diskY));
+    }
     float32x3 directionWorld;
     if (samples.x >= GetVisibleNormalProbability(bsdf, dot(normalWorld, viewWorld)))
+    {
         directionWorld = axisXWorld * diskX + axisYWorld * diskY + normalWorld * sqrt(max(0, 1 - samples.y));
+    }
     else
     {
         float32x3 viewTangent =
@@ -1085,7 +1171,9 @@ float32x3 ApplySurfaceNormal(uint32 triangle, uint32 instance, float32x3 normalW
     {
         float32x3 tangentWorld = authoredWorld.xyz - normalWorld * dot(normalWorld, authoredWorld.xyz);
         if (dot(tangentWorld, tangentWorld) <= 0)
+        {
             return normalWorld;
+        }
         tangentWorld = NormalizeOrZero(tangentWorld);
         float32x3 bitangentWorld = cross(normalWorld, tangentWorld) * (authoredWorld.w < 0 ? -1 : 1);
         return NormalizeOrZero(tangentWorld * normalTangent.x + bitangentWorld * normalTangent.y +
@@ -1190,7 +1278,9 @@ struct LightProposal
 void MarkInvalid(inout PathSample inoutPath, uint32 depth, uint32 failure)
 {
     if (inoutPath.Failure == LUDUS_REFERENCE_FAILURE_NONE)
+    {
         inoutPath.Failure = failure;
+    }
     inoutPath.Status |= LUDUS_REFERENCE_INVALID_FLAG | (depth << LUDUS_REFERENCE_DEPTH_SHIFT);
 }
 void CountQuery(inout PathSample inoutPath, bool isVisibility)
@@ -1265,8 +1355,10 @@ float32 GetReferenceOpticalPower(ReferenceOpticalJones jones)
 {
     float32 power = dot(jones.Jones.Isotropic, jones.Jones.Isotropic);
     if (jones.IsPolarizing == true)
+    {
         power += dot(jones.Jones.Linear, jones.Jones.Linear) + dot(jones.Jones.Diagonal, jones.Jones.Diagonal) +
-        dot(jones.Jones.Rotation, jones.Jones.Rotation);
+            dot(jones.Jones.Rotation, jones.Jones.Rotation);
+    }
     return power;
 }
 bool TryResolveRelayTransmission(inout PathSample inoutPath,
@@ -1280,7 +1372,9 @@ bool TryResolveRelayTransmission(inout PathSample inoutPath,
     if (status != WaveQuery::Ready)
     {
         if (status != WaveQuery::Invalid)
+        {
             inoutPath.Status |= LUDUS_REFERENCE_CAPACITY_FLAG;
+        }
         MarkInvalid(inout inoutPath,
                     depth,
                     status == WaveQuery::Capacity
@@ -1317,7 +1411,9 @@ float32x4 GetPolarizerWord(uint32 word)
 float32 MeasureReferenceEmission(WavePolarization polarization)
 {
     if (IsPolarimetric() == false)
+    {
         return 1;
+    }
     float32x4 polarizer = GetPolarizerWord(LUDUS_REFERENCE_POLARIZATION_LIGHT_WORD);
     float32 ellipticity = GetPolarizerWord(LUDUS_REFERENCE_POLARIZATION_ELLIPTICITY_WORD).y;
     return polarizer.w > 0 ? MeasureWaveEllipticalPolarizer(polarization, polarizer.xyz, ellipticity)
@@ -1328,10 +1424,14 @@ float32 MeasureReferenceEmission(WavePolarization polarization)
 float32 MeasureReferenceConnectedEmission(WavePolarization polarization, ReferenceOpticalJones jones)
 {
     if (jones.IsPolarizing == false || IsPolarimetric() == false)
+    {
         return MeasureReferenceEmission(polarization);
+    }
     WavePolarization connected = polarization;
     if (ScatterWaveJonesPolarization(inout connected, jones.Jones, jones.AxisXWorld) <= 0)
+    {
         return 0;
+    }
     return MeasureReferenceEmission(connected);
 }
 // Wait with the measurement `lit` for the light connection when the conducting edge model may polarize it.
@@ -1350,10 +1450,14 @@ float32x2 GetReferenceWaveIndex(Bsdf bsdf, float32 wavelengthNanometers)
 {
     if (HasRoughConductorLobe(bsdf.Model) == true && bsdf.IndexSpectrum != ConductorSpectrum::None &&
         wavelengthNanometers > 0)
+    {
         return ComputeConductorSpectrumIndex(bsdf.IndexSpectrum, wavelengthNanometers);
+    }
     if (HasRoughConductorLobe(bsdf.Model) == true)
+    {
         return float32x2((bsdf.Eta.x + bsdf.Eta.y + bsdf.Eta.z) * CHANNEL_MEAN_WEIGHT,
                          (bsdf.K.x + bsdf.K.y + bsdf.K.z) * CHANNEL_MEAN_WEIGHT);
+    }
     float32x3 reflectance = bsdf.Model == MaterialModel::AnisotropicMetal
         ? bsdf.BaseColor
         : float32x3(DIELECTRIC_REFLECTANCE) * (1 - bsdf.Metallic) + bsdf.BaseColor * bsdf.Metallic;
@@ -1388,11 +1492,17 @@ void AddTransport(inout PathSample inoutPath, float32x3 spectralContribution, ui
         ? ConvertSpectralRadiance(spectralContribution.x, inoutPath.WavelengthNanometers)
         : spectralContribution;
     if (isEmission == true && depth == 0)
+    {
         inoutPath.Emission += contribution;
+    }
     else if ((isEmission == true && depth == 1) || (isEmission == false && depth == 0))
+    {
         inoutPath.Direct += contribution;
+    }
     else
+    {
         inoutPath.Indirect += contribution;
+    }
 }
 bool HasValidTransport(PathSample path)
 {
@@ -1418,17 +1528,25 @@ ReferenceLightChoice SelectReferenceLightAt(
     uint32 selected;
     if (TrySampleRandomBounded(
         Sampling.xy, PixelRandomAddress(pixel, sample, selectionDimension), lightCount, out selected) == false)
+    {
         return MakeReferenceLightChoice(ReferenceLightChoiceKind::Invalid, 0, 0);
+    }
     float32 uniformPmf = 1 / float32(lightCount);
     uint32 remainingAnalyticLights = Counts.w - Tile.x;
     if (selected < remainingAnalyticLights)
+    {
         return MakeReferenceLightChoice(ReferenceLightChoiceKind::Analytic, selected + Tile.x, uniformPmf);
+    }
     if (selected - remainingAnalyticLights >= Counts.z)
+    {
         return MakeReferenceLightChoice(ReferenceLightChoiceKind::Environment, 0, uniformPmf);
+    }
     if (IsResampled() == true && canResample == true)
+    {
         return MakeReferenceLightChoice(ReferenceLightChoiceKind::ResampledTriangles,
                                         0,
                                         GetEmissiveCategoryProbability(lightCount));
+    }
 
     uint32 total = GetEmitterCumulative(Counts.z - 1);
     if (total == 0)
@@ -1439,7 +1557,9 @@ ReferenceLightChoice SelectReferenceLightAt(
     uint32 value;
     if (TrySampleRandomBounded(Sampling.xy, PixelRandomAddress(pixel, sample, emitterDimension), total, out value) ==
         false)
+    {
         return MakeReferenceLightChoice(ReferenceLightChoiceKind::Invalid, 0, 0);
+    }
     uint32 emitter = SelectEmitter(value);
     return MakeReferenceLightChoice(ReferenceLightChoiceKind::Triangle,
                                     emitter,
@@ -1500,7 +1620,9 @@ ReferenceIncidentLight EvaluateAnalyticIncidentLightAt(
         result.CoherenceWidthWorld = SceneValue(light + LUDUS_GRAPH_LIGHT_SOURCE_WORD).x;
         float32 angularRadius = SceneValue(light + LUDUS_GRAPH_LIGHT_SOURCE_WORD).w;
         if (angularRadius > 0)
+        {
             SampleDirectionalDisk(pixel, sample, diskFirstDimension, angularRadius, inout result);
+        }
         return result;
     }
     float32x3 deltaWorld = positionAndRangeWorld.xyz - positionWorld;
@@ -1579,7 +1701,9 @@ ReferenceIncidentLight EvaluateTriangleIncidentLight(uint32 emitter, float32x2 b
     float32x2 uv = GetTexcoordUv(triangle, u, v);
     if ((IsEmissionTwoSided(instance) == true || dot(result.NormalWorld, -result.DirectionWorld) > 0) &&
         result.DistanceWorld <= Options.x && IsOpaque(instance, uv, GetVertexAlpha(triangle, u, v)) == true)
+    {
         result.Radiance = SampleEmission(instance, uv);
+    }
     return result;
 }
 ReferenceIncidentLight
@@ -1636,7 +1760,9 @@ float32 EvaluateSampledLightProbability(ReferenceLightChoice choice,
                                         uint32 lightCount)
 {
     if (choice.Kind == ReferenceLightChoiceKind::Invalid || incident.HasFailed == true)
+    {
         return -1;
+    }
     switch (choice.Kind)
     {
         case ReferenceLightChoiceKind::Analytic:
@@ -1703,7 +1829,9 @@ ReferenceIncidentLight SampleWaveLightPoint(uint32 pixel,
                                                          positionWorld,
                                                          wavelengthWorld);
     if (IsWaveSamplingRejecting(model) == false)
+    {
         return classical;
+    }
     uint32 first = LUDUS_REFERENCE_WAVE_SAMPLING_FIRST_DIMENSION + LUDUS_WAVE_SAMPLING_DIMENSIONS * depth;
     float32x2 barycentric = SampleTriangleBarycentric(
         RandomValue(pixel, sample, GetBounceDimension(depth, LUDUS_PATH_RANDOM_INCIDENT_FIRST_SLOT)),
@@ -1717,8 +1845,10 @@ ReferenceIncidentLight SampleWaveLightPoint(uint32 pixel,
         {
             uint32 test = first + LUDUS_WAVE_SAMPLING_TRIAL_DIMENSIONS * trial;
             if (trial > 0)
+            {
                 barycentric = SampleTriangleBarycentric(RandomValue(pixel, sample, test - 2),
                                                         RandomValue(pixel, sample, test - 1));
+            }
             isAccepted = trial + 1 == LUDUS_WAVE_SAMPLING_TRIALS ||
                 RandomValue(pixel, sample, test) < EvaluateWaveSamplingAcceptance(model, barycentric);
         }
@@ -1739,7 +1869,9 @@ float32 GetWaveLightSamplingWavelengthWorld(PathSample path,
     if (HasOpticalConnections() == true && (Sampling.z & WAVE_LIGHT_SAMPLING_FLAG) != 0 &&
         ((Sampling.z & BIDIRECTIONAL_FLAG) == 0 || depth == 0 || isPreviousSpecular == true) &&
         ((Sampling.z & LIGHT_SUBPATHS_FLAG) == 0 || hasCompetingLightSubpaths == false))
+    {
         return GetOpticalWavelengthWorld(path);
+    }
 #endif
     return 0;
 }
@@ -1756,8 +1888,10 @@ float32 GetWaveLightSamplingWavelengthWorld(PathSample path,
 #if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
     if (waveWavelengthWorld > 0 && choice.Kind == ReferenceLightChoiceKind::Triangle &&
         EvaluateSampledLightProbability(choice, incident, positionWorld, lightCount) > 0)
+    {
         incident = SampleWaveLightPoint(
             pixel, sample, depth, choice.Index, positionWorld, waveWavelengthWorld, incident, out densityRatio);
+    }
 #endif
     LightProposal proposal = MakeLightProposal(choice, incident, positionWorld, lightCount);
     proposal.Pdf *= densityRatio;
@@ -1778,7 +1912,9 @@ float32x3 SampleReferenceCoherenceDirection(uint32 pixel,
                                             uint32 first)
 {
     if (coherenceWidthWorld <= 0)
+    {
         return towardLightWorld;
+    }
     return SampleDistantCoherenceDirection(
         towardLightWorld,
         ComputeDistantCoherenceDeviation(coherenceWidthWorld, Options.y),
@@ -1813,17 +1949,23 @@ bool TraceProposal(inout PathSample inoutPath,
                                                          proposal.NormalWorld,
                                                          -shadow.DirectionWorld,
                                                          out endWorld) == false)
+        {
             return false;
+        }
         float32x3 deltaWorld = endWorld - shadow.OriginWorld;
         float32 distanceWorld = length(deltaWorld);
         if (distanceWorld <= 0 || IsFiniteBits(distanceWorld) == false)
+        {
             return false;
+        }
         shadow.DirectionWorld = deltaWorld / distanceWorld;
         // The target endpoint is excluded by one representable step.
         shadow.MaximumDistanceWorld = NextFloatDown(distanceWorld);
     }
     if (IsWithinWorld(shadow.OriginWorld) == false)
+    {
         return false;
+    }
     CountQuery(inout inoutPath, true);
     // The light endpoint's medium follows from the receiver's and the crossings between them.
     uint32 inside = inoutPath.MediumInside;
@@ -1843,8 +1985,10 @@ bool TraceProposal(inout PathSample inoutPath,
     {
         float32x3 towardLightWorld = shadow.DirectionWorld;
         if (proposal.HasFiniteEndpoint == false)
+        {
             towardLightWorld = SampleReferenceCoherenceDirection(
                 pixel, sample, towardLightWorld, proposal.CoherenceWidthWorld, coherenceDimension);
+        }
         float32x2 field = void;
         WaveJonesAnisotropy anisotropy = void;
         float32x3 axisXWorld = void;
@@ -1919,7 +2063,9 @@ bool EvaluateDirectProposal(inout PathSample inoutPath,
     float32 cosine = dot(normalWorld, proposal.DirectionWorld);
     if ((proposal.Pdf > 0 && HasPositiveComponent(proposal.Radiance) == true && cosine > 0 &&
          dot(scatteringNormalWorld, proposal.DirectionWorld) > 0) == false)
+    {
         return true;
+    }
     if (IsValidBsdf(bsdf) == false || IsUnit(normalWorld) == false || IsUnit(viewWorld) == false ||
         IsUnit(proposal.DirectionWorld) == false)
     {
@@ -1950,9 +2096,13 @@ bool EvaluateDirectProposal(inout PathSample inoutPath,
             inout lit, bsdf, viewWorld, proposal.DirectionWorld, evaluation.xyz, specularValue, inoutPath.WavelengthNanometers);
         // The conducting edge model's connection may polarize: its measurement waits for the connection.
         if (IsConductingEdge() == true)
+        {
             outPending = MakePendingMeasurement(lit);
+        }
         else
+        {
             outContribution *= MeasureReferenceEmission(lit);
+        }
     }
 #endif
     if (IsValidContribution(outContribution) == false)
@@ -2014,9 +2164,13 @@ bool EvaluateDirectProposal(inout PathSample inoutPath,
                                depth,
                                out pending,
                                out contribution) == false)
+    {
         return false;
+    }
     if (HasPositiveComponent(contribution) == false)
+    {
         return true;
+    }
     float32x3 transmission;
     if (TraceProposal(inout inoutPath,
                       proposal,
@@ -2037,7 +2191,9 @@ bool EvaluateDirectProposal(inout PathSample inoutPath,
         return false;
     }
     if (HasPositiveComponent(transmission) == true)
+    {
         AddTransport(inout inoutPath, contribution * transmission, depth, false);
+    }
     return true;
 }
 // The resampled ReferenceLightSampling modes replace the power-CDF emitter draw of the emissive category: RIS over the
@@ -2055,7 +2211,9 @@ bool TrySelectEmissiveTriangle(uint32 pixel, uint32 sample, uint32 dimension, ou
     uint32 value;
     if (total == 0 ||
         TrySampleRandomBounded(Sampling.xy, PixelRandomAddress(pixel, sample, dimension), total, out value) == false)
+    {
         return false;
+    }
     uint32 emitter = SelectEmitter(value);
     outTriangle = GetEmitterTriangle(emitter);
     outPmf = GetEmitterProbability(emitter);
@@ -2085,7 +2243,9 @@ float32 GetEmitterLuminanceTowards(ReferenceReceiverFrame frame, uint32 triangle
     uint32 instance = GetInstance(triangle);
     // Zero only when no point of the triangle emits towards the receiver; the emitter-hit test orients each point.
     if (IsEmissionTwoSided(instance) == false && CanTriangleFace(triangle, frame.PositionWorld) == false)
+    {
         return 0;
+    }
     return ComputeReferenceLuminance(max(SurfaceValue(instance, 4).xyz, float32x3(0)));
 }
 
@@ -2102,11 +2262,15 @@ bool TryApproximateEmitterTarget(ReferenceReceiverFrame frame,
                                                  TriangleValue(triangle, 1).xyz,
                                                  TriangleValue(triangle, 2).xyz,
                                                  out integrals) == false)
+    {
         return false;
+    }
     float32 target = emissionLuminance * frame.DiffuseAlbedoLuminance * integrals.x +
         emissionLuminance * frame.SpecularAlbedoLuminance * integrals.y;
     if (IsFiniteBits(target) == false)
+    {
         return false;
+    }
     outTarget = target;
     return true;
 }
@@ -2127,19 +2291,25 @@ bool TryApproximateEmitterTarget(ReferenceReceiverFrame frame,
     outTarget = empty;
     float32 emissionLuminance = GetEmitterLuminanceTowards(frame, triangle);
     if ((emissionLuminance > 0) == false)
+    {
         return true;
+    }
     if (TryPrepareReferenceTriangleLight(frame,
                                          TriangleValue(triangle, 0).xyz,
                                          TriangleValue(triangle, 1).xyz,
                                          TriangleValue(triangle, 2).xyz,
                                          out outTarget.Light) == false)
+    {
         return false;
+    }
     outTarget.Coefficients =
         float32x2(emissionLuminance * frame.DiffuseAlbedoLuminance * outTarget.Light.DiffuseIntegral,
                   emissionLuminance * frame.SpecularAlbedoLuminance * outTarget.Light.SpecularIntegral);
     outTarget.Target = outTarget.Coefficients.x + outTarget.Coefficients.y;
     if (IsFiniteBits(outTarget.Target) == false)
+    {
         return false;
+    }
     return HasFormFactorTarget() == false ||
         TryApproximateEmitterTarget(frame, triangle, emissionLuminance, out outTarget.Target) == true;
 }
@@ -2172,7 +2342,9 @@ TargetTotal MakeTargetTotal()
     }
     float32 emissionLuminance = GetEmitterLuminanceTowards(frame, triangle);
     if ((emissionLuminance > 0) == false)
+    {
         return true;
+    }
     return TryApproximateEmitterTarget(frame, triangle, emissionLuminance, out outTarget);
 }
 
@@ -2184,7 +2356,9 @@ bool TryEnsureTargetTotal(uint32 pixel,
                           inout TargetTotal inoutTotal)
 {
     if (inoutTotal.IsReady == true)
+    {
         return true;
+    }
     float32 sum = 0;
     uint32 normalizationCount = GetRisNormalizationCount();
     for (uint32 k = 0; k < normalizationCount; ++k)
@@ -2196,15 +2370,21 @@ bool TryEnsureTargetTotal(uint32 pixel,
                                       GetBounceDimension(depth, LUDUS_REFERENCE_RIS_NORMALIZATION_FIRST_SLOT + k),
                                       out candidate,
                                       out pmf) == false)
+        {
             continue;
+        }
         float32 target;
         if (TryEvaluateResamplingTarget(frame, candidate, out target) == false)
+        {
             return false;
+        }
         sum += target / pmf;
     }
     float32 estimate = sum / float32(normalizationCount);
     if (IsFiniteBits(estimate) == false)
+    {
         return false;
+    }
     inoutTotal.Value = estimate;
     inoutTotal.IsReady = true;
     return true;
@@ -2224,9 +2404,13 @@ bool TryEvaluateSurrogate(uint32 pixel,
     outProbability = 0;
     float32 sourcePmf = EvaluateEmissiveTriangleSelectionPmf(triangle);
     if ((sourcePmf > 0) == false || (target.Target > 0) == false || (emissiveCategoryProbability > 0) == false)
+    {
         return true;
+    }
     if (TryEnsureTargetTotal(pixel, sample, depth, frame, inout inoutTotal) == false)
+    {
         return false;
+    }
     outProbability = EvaluateReferenceSurrogateProbability(emissiveCategoryProbability,
                                                            target.Target,
                                                            sourcePmf,
@@ -2258,16 +2442,22 @@ bool TryResampleEmitter(uint32 pixel,
         uint32 candidate;
         float32 pmf;
         if (TrySelectEmissiveTriangle(pixel, sample, GetBounceDimension(depth, slot), out candidate, out pmf) == false)
+        {
             return true;
+        }
         float32 target;
         if (TryEvaluateResamplingTarget(frame, candidate, out target) == false)
+        {
             return false;
+        }
         bool isSelected;
         if (TryAddReservoirCandidate(inout reservoir,
                                      target / pmf,
                                      RandomValue(pixel, sample, GetBounceDimension(depth, slot + 1)),
                                      out isSelected) == false)
+        {
             return false;
+        }
         if (isSelected == true)
         {
             selectedTriangle = candidate;
@@ -2275,10 +2465,14 @@ bool TryResampleEmitter(uint32 pixel,
         }
     }
     if (HasReservoirSelection(reservoir) == false)
+    {
         return true;
+    }
     float32 contributionWeight;
     if (TryComputeReservoirContributionWeight(reservoir, selectedTarget, out contributionWeight) == false)
+    {
         return false;
+    }
     outTriangle = selectedTriangle;
     outContributionWeight = contributionWeight;
     outHasSelection = true;
@@ -2321,11 +2515,17 @@ struct ResampledLightSample
     float32x3 directionTangent = float32x3(0);
     bool isSampled = false;
     if (technique == REFERENCE_DIFFUSE_TECHNIQUE)
+    {
         isSampled = TrySampleProjectedSolidAnglePolygon(target.Light.Diffuse, randomNumbers, out directionTangent);
+    }
     else if (target.Light.SpecularIntegral > 0)
+    {
         isSampled = TrySampleLinearlyTransformedCosinePolygon(target.Light.Specular, randomNumbers, out directionTangent);
+    }
     if (isSampled == false)
+    {
         return result;
+    }
     float32x3 directionWorld = NormalizeOrZero(TransformReferenceTangentToWorld(frame, directionTangent));
     float32x2 densities = EvaluateReferenceLightTechniqueDensities(frame, target.Light, directionWorld);
     float32 techniqueDensity = technique == REFERENCE_DIFFUSE_TECHNIQUE ? densities.x : densities.y;
@@ -2338,7 +2538,9 @@ struct ResampledLightSample
                                                                               TriangleValue(triangle, 2).xyz,
                                                                               out distanceWorld,
                                                                               out barycentric) == false)
+    {
         return result;
+    }
     uint32 instance = GetInstance(triangle);
     float32 u = barycentric.x;
     float32 v = barycentric.y;
@@ -2350,7 +2552,9 @@ struct ResampledLightSample
     if ((IsEmissionTwoSided(instance) == true ||
          dot(GetOrientedGeometricNormalWorld(triangle, u, v), -directionWorld) > 0) &&
         distanceWorld <= Options.x && IsOpaque(instance, uv, GetVertexAlpha(triangle, u, v)) == true)
+    {
         result.Radiance = SampleEmission(instance, uv);
+    }
     float32x2 techniqueWeights =
         ComputeReferenceLightTechniqueWeights(target.Coefficients, densities, REFERENCE_LIGHT_TECHNIQUE_VISIBILITY);
     result.TechniqueDensity = techniqueDensity;
@@ -2388,7 +2592,9 @@ struct ResampledLightSample
         return false;
     }
     if (hasSelection == false || (contributionWeight > 0) == false || (emissiveCategoryProbability > 0) == false)
+    {
         return true;
+    }
     EmitterTarget target;
     float32 surrogateProbability = 0;
     if (TryEvaluateEmitterTarget(frame, emitter, out target) == false ||
@@ -2409,7 +2615,9 @@ struct ResampledLightSample
     // UniformArea's geometry term gives. Rounding can leave the hit point just in front of an emissive receiver, where
     // the triangle would fill the hemisphere; shadow rays skip their source triangle, so drop that selection here.
     if (emitter == triangle)
+    {
         return true;
+    }
     float32 contributionScale = contributionWeight / emissiveCategoryProbability;
     for (uint32 technique = REFERENCE_DIFFUSE_TECHNIQUE; technique <= REFERENCE_SPECULAR_TECHNIQUE; ++technique)
     {
@@ -2427,7 +2635,9 @@ struct ResampledLightSample
         float32 cosine = dot(normalWorld, light.DirectionWorld);
         if (light.HasSample == false || HasPositiveComponent(light.Radiance) == false || cosine <= 0 ||
             dot(geometricNormalWorld, light.DirectionWorld) <= 0)
+        {
             continue;
+        }
         if (IsValidBsdf(bsdf) == false || IsUnit(normalWorld) == false || IsUnit(viewWorld) == false ||
             IsUnit(light.DirectionWorld) == false)
         {
@@ -2453,7 +2663,9 @@ struct ResampledLightSample
             return false;
         }
         if (HasPositiveComponent(contribution) == false)
+        {
             continue;
+        }
         LightProposal proposal = void;
         proposal.DirectionWorld = light.DirectionWorld;
         proposal.Radiance = light.Radiance;
@@ -2486,7 +2698,9 @@ struct ResampledLightSample
             return false;
         }
         if (HasPositiveComponent(transmission) == true)
+        {
             AddTransport(inout inoutPath, contribution * transmission, depth, false);
+        }
     }
     return true;
 }
@@ -2505,7 +2719,9 @@ bool TryEvaluateResampledLightDensity(uint32 pixel,
 {
     outDensity = 0;
     if ((EvaluateEmissiveTriangleSelectionPmf(triangle) > 0) == false)
+    {
         return true;
+    }
     EmitterTarget target;
     float32 surrogateProbability;
     if (TryEvaluateEmitterTarget(frame, triangle, out target) == false ||
@@ -2518,11 +2734,15 @@ bool TryEvaluateResampledLightDensity(uint32 pixel,
                              target,
                              inout inoutTotal,
                              out surrogateProbability) == false)
+    {
         return false;
+    }
     float32x2 densities = EvaluateReferenceLightTechniqueDensities(frame, target.Light, directionWorld);
     float32 density = surrogateProbability * (densities.x + densities.y);
     if (IsFiniteBits(density) == false || density < 0)
+    {
         return false;
+    }
     outDensity = density;
     return true;
 }
@@ -2546,10 +2766,14 @@ bool TryPrepareSurface(inout PathSample inoutPath,
     // Corner normals on both sides of the face can cancel; pbrt-v4 then shades with the geometric normal.
     float32x3 normalWorld = NormalizeOrZero(InterpolateTriangle(triangle, 3, u, v).xyz);
     if (all(normalWorld == float32x3(0)) == true)
+    {
         normalWorld = geometricNormalWorld;
+    }
     float32x4 texel = SampleImage(instance, COLOR_IMAGE, uv);
     if (asuint(SurfaceValue(instance, 7).z) != 0)
+    {
         texel *= InterpolateTriangleColor(triangle, u, v);
+    }
     float32x4 baseAndMetallic = SurfaceValue(instance, 0);
     Bsdf bsdf = void;
     bsdf.BaseColor = texel.xyz * baseAndMetallic.xyz;
@@ -2583,7 +2807,9 @@ bool TryPrepareSurface(inout PathSample inoutPath,
         normalWorld = ApplySurfaceNormal(triangle, instance, normalWorld, parameters.NormalTangent, u, v);
     }
     if (isBackFace == true)
+    {
         normalWorld = -normalWorld;
+    }
     // A dielectric's medium lies behind its oriented front side; viewed from the back, the ray is inside.
     bsdf.IsViewerInside = isBackFace;
     bsdf.TangentWorld = HasDirectionalGgx(bsdf) == true ? InterpolateTriangle(triangle, 10, u, v) : float32x4(0);
@@ -2638,19 +2864,25 @@ bool TryPlaceDistantLightEndpoint(float32x3 towardLightWorld,
                                   inout LightEndpoint inoutEndpoint)
 {
     if (Counts.y == 0)
+    {
         return false;
+    }
     float32x3 lowerWorld = SceneValue(Offsets.x).xyz;
     float32x3 upperWorld = SceneValue(Offsets.x + 1).xyz;
     float32x3 centreWorld = (lowerWorld + upperWorld) * 0.5;
     float32 radius = length(upperWorld - centreWorld);
     if (IsFiniteVector(centreWorld) == false || IsFiniteBits(radius) == false || radius <= 0)
+    {
         return false;
+    }
     float32x3 diskCentreWorld = centreWorld + towardLightWorld * (LIGHT_DISK_DEPTH_RADII * radius);
     LightEndpoint endpoint = 0;
     endpoint.Triangle = NO_TRIANGLE;
     if (isProjected == true)
+    {
         endpoint.PositionWorld =
-        receiverWorld + towardLightWorld * dot(diskCentreWorld - receiverWorld, towardLightWorld);
+            receiverWorld + towardLightWorld * dot(diskCentreWorld - receiverWorld, towardLightWorld);
+    }
     else
     {
         float32x3 tangentWorld = NormalizeOrZero(cross(
@@ -2665,17 +2897,23 @@ bool TryPlaceDistantLightEndpoint(float32x3 towardLightWorld,
     endpoint.DiskArea = PI * radius * radius;
     endpoint.IsDistant = true;
     if (IsFiniteVector(endpoint.PositionWorld) == false)
+    {
         return false;
+    }
     inoutEndpoint = endpoint;
     return true;
 }
 float32 EvaluateLightDirectionPdf(LightEndpoint endpoint, float32x3 directionWorld)
 {
     if (endpoint.Triangle == NO_TRIANGLE)
+    {
         return 1 / (LIGHT_SPHERE_SOLID_ANGLE_FACTOR * PI);
+    }
     float32 cosine = dot(endpoint.NormalWorld, directionWorld);
     if (endpoint.IsTwoSided == true)
+    {
         return abs(cosine) / (2 * PI);
+    }
     return cosine > 0 ? cosine / PI : 0;
 }
 // ReferenceLightVertexDensities: the area densities of y1 under the camera's BSDF draw and the light ray.
@@ -2699,10 +2937,14 @@ LightVertexDensities EvaluateLightVertexDensities(LightEndpoint endpoint,
     float32 cameraDistanceSquared = dot(cameraDeltaWorld, cameraDeltaWorld);
     if ((endpoint.IsDistant == false && (lightDistanceSquared <= 0 || IsFiniteBits(lightDistanceSquared) == false)) ||
         cameraDistanceSquared <= 0 || IsFiniteBits(cameraDistanceSquared) == false)
+    {
         return result;
+    }
     float32x3 cameraDirectionWorld = cameraDeltaWorld / sqrt(cameraDistanceSquared);
     if (endpoint.IsDistant == true)
+    {
         result.Light = abs(dot(vertexNormalWorld, endpoint.DirectionWorld)) / endpoint.DiskArea;
+    }
     else
     {
         float32x3 lightDirectionWorld = lightDeltaWorld / sqrt(lightDistanceSquared);
@@ -2771,16 +3013,22 @@ bool ComputeNextEventWeight(inout PathSample inoutPath,
     outWeight = 1;
     if (depth == 0 || isPreviousSpecular == true ||
         (proposal.HasLightEndpoint == false && proposal.HasFiniteEndpoint == true))
+    {
         return true;
+    }
     LightEndpoint endpoint = MakeProposalEndpoint(proposal);
     if (proposal.HasFiniteEndpoint == false &&
         TryPlaceDistantLightEndpoint(proposal.DirectionWorld, float32x2(0, 0), true, positionWorld, inout endpoint) ==
         false)
+    {
         return true;
+    }
     LightVertexDensities densities =
         EvaluateLightVertexDensities(endpoint, positionWorld, scatteringNormalWorld, previousPositionWorld, previousPdf);
     if (densities.Light <= 0)
+    {
         return true;
+    }
     Hit hit;
     if (TraceLightRay(inout inoutPath,
                       depth,
@@ -2788,9 +3036,13 @@ bool ComputeNextEventWeight(inout PathSample inoutPath,
                       endpoint.IsDistant == true ? endpoint.DirectionWorld
                       : NormalizeOrZero(positionWorld - endpoint.PositionWorld),
                       out hit) == false)
+    {
         return false;
+    }
     if (hit.Triangle == triangle)
+    {
         outWeight = PowerWeight(densities.Camera, densities.Light);
+    }
     return true;
 }
 // ReferenceLightSubpathStart: the light that a light subpath leaves, its endpoint y0 and the light ray's direction.
@@ -2850,7 +3102,9 @@ struct LightSubpathStart
         endpoint.IsTwoSided = IsEmissionTwoSided(GetInstance(endpoint.Triangle));
     }
     else if (choice.Kind == ReferenceLightChoiceKind::Analytic && isDirectional == false)
+    {
         endpoint.PositionWorld = SceneValue(analyticLight + 1).xyz;
+    }
     else if (choice.Kind == ReferenceLightChoiceKind::Environment || isDirectional == true)
     {
         distant = isDirectional == true
@@ -2869,10 +3123,14 @@ struct LightSubpathStart
         if (HasPositiveComponent(distant.Radiance) == false ||
             TryPlaceDistantLightEndpoint(
                 distant.DirectionWorld, positionSample, false, float32x3(0, 0, 0), inout endpoint) == false)
+        {
             return true;
+        }
     }
     else
+    {
         return true;
+    }
     // Cosine-weighted about the emitting side of a triangle, uniform over the sphere for an analytic light.
     float32x3 axisWorld = float32x3(0, 0, 1);
     float32 axial = 1 - 2 * first;
@@ -2919,9 +3177,13 @@ bool ConnectLightVertex(inout PathSample inoutPath,
     uint32 lightCount = GetLightCount();
     LightSubpathStart start;
     if (SampleLightSubpathStart(inout inoutPath, pixel, sample, depth, lightCount, out start) == false)
+    {
         return false;
+    }
     if (start.HasStart == false)
+    {
         return true;
+    }
     ReferenceLightChoice choice = start.Choice;
     LightEndpoint endpoint = start.Endpoint;
     float32x2 barycentric = start.Barycentric;
@@ -2929,26 +3191,36 @@ bool ConnectLightVertex(inout PathSample inoutPath,
     float32x3 lightDirectionWorld = start.DirectionWorld;
     Hit hit;
     if (TraceLightRay(inout inoutPath, depth, endpoint, lightDirectionWorld, out hit) == false)
+    {
         return false;
+    }
     if (hit.Triangle == NO_TRIANGLE)
+    {
         return true;
+    }
     // The light vertex y1, viewed from the camera vertex that it connects to.
     uint32 vertexTriangle = hit.Triangle;
     float32x3 vertexWorld = GetPositionWorld(vertexTriangle, hit.U, hit.V);
     float32x3 connectionDeltaWorld = vertexWorld - positionWorld;
     float32 connectionDistance = length(connectionDeltaWorld);
     if (connectionDistance <= 0 || IsFiniteBits(connectionDistance) == false)
+    {
         return true;
+    }
     float32x3 connectionWorld = connectionDeltaWorld / connectionDistance;
     float32 receiverCosine = dot(normalWorld, connectionWorld);
     if (receiverCosine <= 0 || dot(scatteringNormalWorld, connectionWorld) <= 0)
+    {
         return true;
+    }
     float32x3 vertexViewWorld = -connectionWorld;
     float32x3 geometricNormalWorld = GetOrientedGeometricNormalWorld(vertexTriangle, hit.U, hit.V);
     bool isBackFace = dot(geometricNormalWorld, vertexViewWorld) < 0;
     float32x3 vertexScatteringNormalWorld = isBackFace == true ? -geometricNormalWorld : geometricNormalWorld;
     if (dot(vertexScatteringNormalWorld, vertexViewWorld) <= 0)
+    {
         return true;
+    }
     float32x3 vertexNormalWorld;
     Bsdf vertexBsdf;
     if (TryPrepareSurface(inout inoutPath,
@@ -2960,10 +3232,14 @@ bool ConnectLightVertex(inout PathSample inoutPath,
                           isBackFace,
                           out vertexNormalWorld,
                           out vertexBsdf) == false)
+    {
         return false;
+    }
     // Coherent relays through glass and smooth conductors stay with the camera strategies.
     if (IsDielectricModel(vertexBsdf.Model) == true || IsOpticalSmoothConductor(vertexBsdf) == true)
+    {
         return true;
+    }
     // Next-event estimation's proposal at y1 for the same endpoint or direction.
     ReferenceIncidentLight incident = endpoint.Triangle != NO_TRIANGLE
         ? EvaluateTriangleIncidentLight(choice.Index, barycentric, vertexWorld)
@@ -2978,7 +3254,9 @@ bool ConnectLightVertex(inout PathSample inoutPath,
     float32 vertexCosine = dot(vertexNormalWorld, proposal.DirectionWorld);
     if ((proposal.Pdf > 0 && HasPositiveComponent(proposal.Radiance) == true && vertexCosine > 0 &&
          dot(vertexScatteringNormalWorld, proposal.DirectionWorld) > 0) == false)
+    {
         return true;
+    }
     if (IsValidBsdf(bsdf) == false || IsValidBsdf(vertexBsdf) == false || IsUnit(normalWorld) == false ||
         IsUnit(viewWorld) == false || IsUnit(vertexNormalWorld) == false || IsUnit(proposal.DirectionWorld) == false)
     {
@@ -3009,7 +3287,9 @@ bool ConnectLightVertex(inout PathSample inoutPath,
     LightVertexDensities densities = EvaluateLightVertexDensities(
         endpoint, vertexWorld, vertexScatteringNormalWorld, positionWorld, receiverEvaluation.w);
     if (densities.Light <= 0)
+    {
         return true;
+    }
     // Next-event estimate at y1 times the camera's area-measure factor x -> y1, over the light ray's density at y1.
     float32 scale = receiverCosine * abs(dot(vertexScatteringNormalWorld, connectionWorld)) /
         (connectionDistance * connectionDistance) * vertexCosine / proposal.Pdf / densities.Light *
@@ -3029,9 +3309,13 @@ bool ConnectLightVertex(inout PathSample inoutPath,
                                          vertexSpecularValue, inoutPath.WavelengthNanometers);
         // The light segment's connection may polarize: measure after it (TraceProposal).
         if (IsConductingEdge() == true)
+        {
             lightVertexPending = MakePendingMeasurement(lit);
+        }
         else
+        {
             scale *= MeasureReferenceEmission(lit);
+        }
     }
     float32x3 contribution = throughput * ProjectSpectrum(inoutPath, receiverEvaluation.xyz) *
         (ProjectSpectrum(inoutPath, vertexEvaluation.xyz) *
@@ -3043,7 +3327,9 @@ bool ConnectLightVertex(inout PathSample inoutPath,
         return false;
     }
     if (HasPositiveComponent(contribution) == false)
+    {
         return true;
+    }
     // Binary visibility of the connection between the two rough vertices.
     float32x3 startWorld = OffsetOrigin(positionWorld, triangle, connectionWorld);
     float32x3 endWorld = OffsetOrigin(vertexWorld, vertexTriangle, vertexViewWorld);
@@ -3068,7 +3354,9 @@ bool ConnectLightVertex(inout PathSample inoutPath,
         return false;
     }
     if (blocker.Triangle != NO_TRIANGLE)
+    {
         return true;
+    }
     // The light segment's optical connection, evaluated as next-event estimation at y1 evaluates it.
     float32x3 transmission;
     if (TraceProposal(inout inoutPath,
@@ -3090,7 +3378,9 @@ bool ConnectLightVertex(inout PathSample inoutPath,
         return false;
     }
     if (HasPositiveComponent(transmission) == true)
+    {
         AddTransport(inout inoutPath, contribution * transmission, depth + 1, false);
+    }
     return true;
 }
 // --- Light subpaths (ReferenceOpticalPathSampling::BidirectionalLightSubpaths) -----------------------------------
@@ -3130,14 +3420,18 @@ bool HasCompetingLightSubpaths(SubpathWeights weights)
 float32 ComputeSquaredRatio(float32 numerator, float32 denominator)
 {
     if ((numerator > 0) == false || (denominator > 0) == false)
+    {
         return 0;
+    }
     float32 ratio = numerator / denominator;
     return ratio * ratio;
 }
 float32 ComputeCameraForwardDensity(SubpathWeights weights, float32x3 vertexWorld, float32 arrivalCosine)
 {
     if (weights.HasLastRough == false)
+    {
         return 0;
+    }
     float32 density = weights.LinkPdf * arrivalCosine;
     if (weights.IsLinkDirect == true)
     {
@@ -3223,7 +3517,9 @@ bool TrySampleScattering(inout PathSample inoutPath,
         outgoingWorld = coating.Accepted == true ? coating.DirectionWorld : float32x3(0);
     }
     else
+    {
         outgoingWorld = SampleBsdfDirection(bsdf, normalWorld, viewWorld, samples);
+    }
     result.IsAccepted = all(outgoingWorld == float32x3(0.0)) == false;
     if (result.IsAccepted == true && result.IsSpecular == true)
     {
@@ -3269,7 +3565,9 @@ bool ComputeCameraSubpathSum(inout PathSample inoutPath,
 {
     outSum = 0;
     if (weights.HasLastRough == false)
+    {
         return true;
+    }
     float32 sum = weights.IsLinkDirect == true ? 1 : 0;
     if (weights.Sum > 0)
     {
@@ -3282,7 +3580,9 @@ bool ComputeCameraSubpathSum(inout PathSample inoutPath,
                                   viewWorld,
                                   MakeMaterialRandomContext(pixel, sample, depth),
                                   out reverse) == false)
+        {
             return false;
+        }
         float32 reverseDensity = reverse.w * weights.LastLeaveCosine;
         if (weights.IsLinkDirect == true)
         {
@@ -3326,17 +3626,25 @@ bool ComputeCameraSubpathSum(inout PathSample inoutPath,
                                 viewWorld,
                                 proposal.DirectionWorld,
                                 out sum) == false)
+    {
         return false;
+    }
     if (sum <= 0 || (proposal.HasLightEndpoint == false && proposal.HasFiniteEndpoint == true))
+    {
         return true;
+    }
     LightEndpoint endpoint = MakeProposalEndpoint(proposal);
     if (proposal.HasFiniteEndpoint == false &&
         TryPlaceDistantLightEndpoint(proposal.DirectionWorld, float32x2(0), true, positionWorld, inout endpoint) == false)
+    {
         return true;
+    }
     LightVertexDensities densities =
         EvaluateLightVertexDensities(endpoint, positionWorld, scatteringNormalWorld, previousPositionWorld, 0);
     if (densities.Light <= 0)
+    {
         return true;
+    }
     if (cameraForwardDensity <= 0)
     {
         outWeight = 0;
@@ -3349,9 +3657,13 @@ bool ComputeCameraSubpathSum(inout PathSample inoutPath,
                       endpoint.IsDistant == true ? endpoint.DirectionWorld
                       : NormalizeOrZero(positionWorld - endpoint.PositionWorld),
                       out hit) == false)
+    {
         return false;
+    }
     if (hit.Triangle == triangle)
+    {
         outWeight = 1 / (1 + ComputeSquaredRatio(densities.Light, cameraForwardDensity) * sum);
+    }
     return true;
 }
 // ReferenceLightSubpathVertex: the rough light vertex that a light subpath connects to the camera vertex, with the
@@ -3378,9 +3690,11 @@ struct LightSubpathVertex
 float32 ComputeLightSubpathSum(LightSubpathVertex vertex, float32 cameraPdf)
 {
     if (vertex.IsFirst == true)
+    {
         return vertex.IsRelayed == true
-        ? ComputeSquaredRatio(cameraPdf * vertex.LastLeaveCosine, vertex.LastReverseDensity)
-        : 1;
+            ? ComputeSquaredRatio(cameraPdf * vertex.LastLeaveCosine, vertex.LastReverseDensity)
+            : 1;
+    }
     float32 forward = cameraPdf * vertex.LastLeaveCosine;
     if (vertex.IsLinkDirect == true)
     {
@@ -3415,7 +3729,9 @@ float32 ComputeLightSubpathSum(LightSubpathVertex vertex, float32 cameraPdf)
     float32 distanceSquared = dot(connectionDeltaWorld, connectionDeltaWorld);
     float32 connectionDistance = sqrt(distanceSquared);
     if (connectionDistance <= 0 || IsFiniteBits(connectionDistance) == false)
+    {
         return true;
+    }
     float32x3 connectionWorld = connectionDeltaWorld / connectionDistance;
     float32x3 vertexViewWorld = -connectionWorld;
     float32 receiverCosine = dot(normalWorld, connectionWorld);
@@ -3425,7 +3741,9 @@ float32 ComputeLightSubpathSum(LightSubpathVertex vertex, float32 cameraPdf)
     float32 arrivalGeometricCosine = dot(vertex.ScatteringNormalWorld, vertex.ArrivalWorld);
     if (receiverCosine <= 0 || receiverGeometricCosine <= 0 || vertexGeometricCosine <= 0 || vertexCosine <= 0 ||
         arrivalGeometricCosine <= 0)
+    {
         return true;
+    }
     float32x4 receiverEvaluation;
     float32x4 vertexEvaluation;
     float32x4 vertexReverse;
@@ -3453,7 +3771,9 @@ float32 ComputeLightSubpathSum(LightSubpathVertex vertex, float32 cameraPdf)
                               vertexViewWorld,
                               vertexRandom,
                               out vertexReverse) == false)
+    {
         return false;
+    }
     float32 cameraSum;
     if (ComputeCameraSubpathSum(inout inoutPath,
                                 pixel,
@@ -3466,10 +3786,14 @@ float32 ComputeLightSubpathSum(LightSubpathVertex vertex, float32 cameraPdf)
                                 viewWorld,
                                 connectionWorld,
                                 out cameraSum) == false)
+    {
         return false;
+    }
     // A strategy that the receiver's own density cannot sample takes no weight.
     if (vertex.ReverseDensity <= 0 || (cameraSum > 0 && cameraForwardDensity <= 0))
+    {
         return true;
+    }
     float32 vertexForward = receiverEvaluation.w * vertexGeometricCosine / distanceSquared;
     float32 receiverReverse = vertexReverse.w * receiverGeometricCosine / distanceSquared;
     float32 lightSum = ComputeSquaredRatio(vertexForward, vertex.ReverseDensity) *
@@ -3486,7 +3810,9 @@ float32 ComputeLightSubpathSum(LightSubpathVertex vertex, float32 cameraPdf)
         return false;
     }
     if (HasPositiveComponent(contribution) == false)
+    {
         return true;
+    }
     // Binary visibility of the connection between the two rough vertices.
     float32x3 startWorld = OffsetOrigin(positionWorld, triangle, connectionWorld);
     float32x3 endWorld = OffsetOrigin(vertex.PositionWorld, vertex.Triangle, vertexViewWorld);
@@ -3511,7 +3837,9 @@ float32 ComputeLightSubpathSum(LightSubpathVertex vertex, float32 cameraPdf)
         return false;
     }
     if (blocker.Triangle == NO_TRIANGLE)
+    {
         outContribution = contribution;
+    }
     return true;
 }
 // ConnectLightSubpath: ReferenceOpticalPathSampling::BidirectionalLightSubpaths at the rough camera vertex on
@@ -3539,9 +3867,13 @@ float32 ComputeLightSubpathSum(LightSubpathVertex vertex, float32 cameraPdf)
     uint32 lightCount = GetLightCount();
     LightSubpathStart start;
     if (SampleLightSubpathStart(inout inoutPath, pixel, sample, depth, lightCount, out start) == false)
+    {
         return false;
+    }
     if (start.HasStart == false)
+    {
         return true;
+    }
     LightEndpoint endpoint = start.Endpoint;
     bool isEmissiveTriangle = endpoint.Triangle != NO_TRIANGLE;
     uint32 vertexBudget = Dimensions.z - (depth + 1);
@@ -3572,9 +3904,13 @@ float32 ComputeLightSubpathSum(LightSubpathVertex vertex, float32 cameraPdf)
     {
         Hit hit;
         if (TraceSubpathRay(inout inoutPath, depth, originWorld, directionWorld, out hit) == false)
+        {
             return false;
+        }
         if (hit.Triangle == NO_TRIANGLE)
+        {
             break;
+        }
         uint32 hitTriangle = hit.Triangle;
         float32x3 pointWorld = GetPositionWorld(hitTriangle, hit.U, hit.V);
         float32x3 arrivalWorld = -directionWorld;
@@ -3583,7 +3919,9 @@ float32 ComputeLightSubpathSum(LightSubpathVertex vertex, float32 cameraPdf)
         float32x3 vertexScatteringNormalWorld = isBackFace == true ? -geometricNormalWorld : geometricNormalWorld;
         float32 arrivalCosine = dot(vertexScatteringNormalWorld, arrivalWorld);
         if (arrivalCosine <= 0)
+        {
             break;
+        }
         float32x3 vertexNormalWorld;
         Bsdf vertexBsdf;
         if (TryPrepareSurface(inout inoutPath,
@@ -3595,7 +3933,9 @@ float32 ComputeLightSubpathSum(LightSubpathVertex vertex, float32 cameraPdf)
                               isBackFace,
                               out vertexNormalWorld,
                               out vertexBsdf) == false)
+        {
             return false;
+        }
         CoatingRandomContext random = MakeMaterialRandomContext(pixel, sample, depth + 1 + index);
         // A smooth conductor is a mirror, as on the camera subpath: like glass, it relays and is never a rough vertex.
         bool isSmoothConductor = IsOpticalSmoothConductor(vertexBsdf);
@@ -3626,7 +3966,9 @@ float32 ComputeLightSubpathSum(LightSubpathVertex vertex, float32 cameraPdf)
                                   GetLightSubpathDimension(depth, index, LUDUS_REFERENCE_LIGHT_SUBPATH_SECOND_SLOT))),
             random,
             out scattering) == false)
+        {
             return false;
+        }
         bool isTransmitted = scattering.IsSpecular == true && dot(vertexNormalWorld, scattering.DirectionWorld) < 0;
         float32 side = dot(vertexScatteringNormalWorld, scattering.DirectionWorld);
         bool isSampleOnSide = scattering.IsAccepted == true &&
@@ -3635,7 +3977,9 @@ float32 ComputeLightSubpathSum(LightSubpathVertex vertex, float32 cameraPdf)
         {
             // Glass on the light segment relays only an emissive triangle's light; later glass joins rough vertices.
             if (isSampleOnSide == false || (roughCount == 0 && isEmissiveTriangle == false))
+            {
                 break;
+            }
             // The camera's weight of the event: a mirror's reflectance is reciprocal, and glass's light-side weight
             // inverts the camera's.
             float32x3 cameraWeight = isSmoothConductor == true ? scattering.Weight : 1 / scattering.Weight;
@@ -3656,7 +4000,9 @@ float32 ComputeLightSubpathSum(LightSubpathVertex vertex, float32 cameraPdf)
                     ++glassCount;
                 }
                 else
+                {
                     hasGlassOverflow = true;
+                }
             }
             else
             {
@@ -3708,7 +4054,9 @@ float32 ComputeLightSubpathSum(LightSubpathVertex vertex, float32 cameraPdf)
                 }
                 if (firstProposal.Pdf <= 0 || vertex.ReverseDensity <= 0 ||
                     HasPositiveComponent(firstProposal.Radiance) == false)
+                {
                     break;
+                }
                 vertex.Throughput = ProjectSpectrum(inoutPath, firstProposal.Radiance) *
                     (arrivalCosine / (firstProposal.Pdf * vertex.ReverseDensity));
             }
@@ -3726,7 +4074,9 @@ float32 ComputeLightSubpathSum(LightSubpathVertex vertex, float32 cameraPdf)
                     IsOpaque(emitterInstance,
                              emitterUv,
                              GetVertexAlpha(endpoint.Triangle, start.Barycentric.x, start.Barycentric.y)) == false)
+                {
                     break;
+                }
                 vertex.Throughput = ProjectSpectrum(inoutPath, SampleEmission(emitterInstance, emitterUv)) *
                     glassThroughput * (vertex.LastLeaveCosine / (emitterDensity * linkPdf));
             }
@@ -3749,7 +4099,9 @@ float32 ComputeLightSubpathSum(LightSubpathVertex vertex, float32 cameraPdf)
             return false;
         }
         if (HasPositiveComponent(vertex.Throughput) == false)
+        {
             break;
+        }
         float32x3 contribution;
         if (ConnectLightSubpathVertex(inout inoutPath,
                                       pixel,
@@ -3767,11 +4119,15 @@ float32 ComputeLightSubpathSum(LightSubpathVertex vertex, float32 cameraPdf)
                                       vertex,
                                       random,
                                       out contribution) == false)
+        {
             return false;
+        }
         sum += contribution;
         // Continue from u_m with the light's direction convention: the light arrived along arrivalWorld.
         if (index + 1 >= vertexBudget || isSampleOnSide == false || scattering.IsSpecular == true)
+        {
             break;
+        }
         float32x4 cameraEvaluation;
         if (TryEvaluateScattering(inout inoutPath,
                                   depth,
@@ -3781,7 +4137,9 @@ float32 ComputeLightSubpathSum(LightSubpathVertex vertex, float32 cameraPdf)
                                   arrivalWorld,
                                   random,
                                   out cameraEvaluation) == false)
+        {
             return false;
+        }
         float32 shadingArrival = dot(vertexNormalWorld, arrivalWorld);
         float32 leaveCosine = abs(dot(vertexScatteringNormalWorld, scattering.DirectionWorld));
         float32x3 factor = 0;
@@ -3794,8 +4152,10 @@ float32 ComputeLightSubpathSum(LightSubpathVertex vertex, float32 cameraPdf)
                 : float32x3(0);
         }
         else if (scattering.Pdf > 0)
+        {
             factor = ProjectSpectrum(inoutPath, cameraEvaluation.xyz) *
-            (shadingArrival * leaveCosine / (arrivalCosine * scattering.Pdf));
+                (shadingArrival * leaveCosine / (arrivalCosine * scattering.Pdf));
+        }
         float32x3 nextThroughput = vertex.Throughput * factor;
         if (IsValidContribution(nextThroughput) == false)
         {
@@ -3803,7 +4163,9 @@ float32 ComputeLightSubpathSum(LightSubpathVertex vertex, float32 cameraPdf)
             return false;
         }
         if (HasPositiveComponent(nextThroughput) == false || (scattering.MisPdf > 0) == false)
+        {
             break;
+        }
         vertex.LastSum = ComputeLightSubpathSum(vertex, cameraEvaluation.w);
         vertex.LastReverseDensity = vertex.ReverseDensity;
         vertex.LastWorld = pointWorld;
@@ -3815,7 +4177,9 @@ float32 ComputeLightSubpathSum(LightSubpathVertex vertex, float32 cameraPdf)
         originWorld = OffsetOrigin(pointWorld, hitTriangle, directionWorld);
     }
     if (HasPositiveComponent(sum) == false)
+    {
         return true;
+    }
     // The light segment's optical connection, shared by every vertex of the subpath.
     float32x3 transmission;
     if (glassCount == 0 && hasGlassOverflow == false)
@@ -3881,7 +4245,9 @@ float32 ComputeLightSubpathSum(LightSubpathVertex vertex, float32 cameraPdf)
                                         isAdmitted,
                                         MakeReferenceOpticalJones(field, noAnisotropy, float32x3(0)),
                                         out relayed) == false)
+        {
             return false;
+        }
         transmission = float32x3(relayed);
     }
     AddTransport(inout inoutPath, sum * transmission, depth + 1, false);
@@ -3898,7 +4264,9 @@ float32 ComputeRelayedEmissionWeight(SubpathWeights weights,
     uint32 emitter;
     float32 area = GetArea(triangle);
     if (weights.HasLastRough == false || weights.Sum <= 0 || FindEmitter(triangle, out emitter) == false || area <= 0)
+    {
         return 1;
+    }
     LightEndpoint endpoint = 0;
     endpoint.Triangle = triangle;
     endpoint.NormalWorld = geometricNormalWorld;
@@ -3907,7 +4275,9 @@ float32 ComputeRelayedEmissionWeight(SubpathWeights weights,
     float32 cameraEndpointDensity = weights.LinkPdf * abs(dot(geometricNormalWorld, viewWorld));
     float32 lightVertexDensity = EvaluateLightDirectionPdf(endpoint, viewWorld) * weights.LastLeaveCosine;
     if (weights.LastForwardDensity <= 0 || cameraEndpointDensity <= 0)
+    {
         return 0;
+    }
     return 1 / (1 + ComputeSquaredRatio(emitterDensity, cameraEndpointDensity) *
                 ComputeSquaredRatio(lightVertexDensity, weights.LastForwardDensity) * weights.Sum);
 }
@@ -3938,9 +4308,13 @@ PathSample TraceStrandPath(Ray ray, uint32 pixel, uint32 sample, PathSample path
         {
             float32x3 radiance = throughput * EvaluateEnvironmentWorld(ray.DirectionWorld, false).xyz;
             if (IsValidContribution(radiance) == false)
+            {
                 MarkInvalid(inout path, depth, LUDUS_REFERENCE_FAILURE_INVALID_RADIANCE);
+            }
             else
+            {
                 AddTransport(inout path, radiance, depth, true);
+            }
             return path;
         }
         if (step.Status == LUDUS_REFERENCE_STRAND_UNRESOLVED)
@@ -3949,7 +4323,9 @@ PathSample TraceStrandPath(Ray ray, uint32 pixel, uint32 sample, PathSample path
             return path;
         }
         if (step.HasSample == false || depth == Dimensions.z)
+        {
             return path;
+        }
         throughput *= step.Weight;
         if (IsValidContribution(throughput) == false)
         {
@@ -3996,7 +4372,9 @@ uint32 GetMediumDimension(uint32 depth, uint32 slot)
         return false;
     }
     if (lightProbability <= 0 || HasPositiveComponent(incident.Radiance) == false)
+    {
         return true;
+    }
     // The light propagates along -DirectionWorld and leaves toward the camera along -pathDirectionWorld.
     WavePhaseModel phaseModel = GetMediumPhaseModel();
     float32 phase = EvaluateWavePhase(phaseModel, clamp(dot(incident.DirectionWorld, pathDirectionWorld), -1.0, 1.0));
@@ -4062,12 +4440,14 @@ uint32 GetMediumDimension(uint32 depth, uint32 slot)
         // medium attenuates the connection along its straight segment (QueueMediumShadow).
         float32x3 towardLightWorld = shadow.DirectionWorld;
         if (incident.HasFiniteEndpoint == false)
+        {
             towardLightWorld = SampleReferenceCoherenceDirection(
                 pixel,
                 sample,
                 towardLightWorld,
                 incident.CoherenceWidthWorld,
                 GetCoherenceDimension(depth, LUDUS_REFERENCE_COHERENCE_NEXT_EVENT_SLOT));
+        }
         float32x2 field = void;
         WaveQuery status = EvaluateReferenceWaveConnection(incident.HasFiniteEndpoint,
                                                            shadow.OriginWorld +
@@ -4081,7 +4461,9 @@ uint32 GetMediumDimension(uint32 depth, uint32 slot)
         if (status != WaveQuery::Ready)
         {
             if (status == WaveQuery::Invalid)
+            {
                 MarkInvalid(inout inoutPath, depth, LUDUS_REFERENCE_FAILURE_INVALID_SHADOW_SEGMENT);
+            }
             else
             {
                 inoutPath.Status |= LUDUS_REFERENCE_CAPACITY_FLAG;
@@ -4110,7 +4492,9 @@ uint32 GetMediumDimension(uint32 depth, uint32 slot)
         return false;
     }
     if (blocker.Triangle == NO_TRIANGLE)
+    {
         AddTransport(inout inoutPath, contribution * mediumTransmittance, depth, false);
+    }
     return true;
 }
 // Draw the single-scattering event of the traced segment `ray` over [0, lengthWorld] and trace its light samples
@@ -4143,7 +4527,9 @@ uint32 GetMediumDimension(uint32 depth, uint32 slot)
     }
     float32 spanWorld = spanEndWorld - spanStartWorld;
     if (spanWorld <= 0)
+    {
         return true;
+    }
     float32 eventWorld =
         spanStartWorld +
         RandomValue(pixel, sample, GetMediumDimension(depth, LUDUS_REFERENCE_MEDIUM_DISTANCE_SLOT)) * spanWorld;
@@ -4156,7 +4542,9 @@ uint32 GetMediumDimension(uint32 depth, uint32 slot)
         return false;
     }
     if (inside == 0)
+    {
         return true; // The event fell between two pieces of the medium.
+    }
     float32x3 positionWorld = ray.OriginWorld + ray.DirectionWorld * eventWorld;
     // The uniform distance density is 1 / spanWorld.
     float32x3 weight = throughput * transmittance * GetMediumScatteringPerWorld() * spanWorld;
@@ -4185,7 +4573,9 @@ uint32 GetMediumDimension(uint32 depth, uint32 slot)
                              directional,
                              1 / float32(Tile.x),
                              depth) == false)
+        {
             return false;
+        }
     }
     uint32 lightCount = GetLightCount();
     ReferenceLightChoice choice =
@@ -4201,18 +4591,26 @@ uint32 GetMediumDimension(uint32 depth, uint32 slot)
         return false;
     }
     if (choice.Kind == ReferenceLightChoiceKind::None)
+    {
         return true;
+    }
     float32 first = RandomValue(pixel, sample, GetMediumDimension(depth, LUDUS_REFERENCE_MEDIUM_INCIDENT_FIRST_SLOT));
     float32 second = RandomValue(pixel, sample, GetMediumDimension(depth, LUDUS_REFERENCE_MEDIUM_INCIDENT_SECOND_SLOT));
     ReferenceIncidentLight incident = 0;
     if (choice.Kind == ReferenceLightChoiceKind::Analytic)
+    {
         incident = EvaluateAnalyticIncidentLightAt(
             pixel, sample, GetMediumDimension(depth, LUDUS_REFERENCE_MEDIUM_DISK_FIRST_SLOT), choice.Index, positionWorld);
+    }
     else if (choice.Kind == ReferenceLightChoiceKind::Triangle)
+    {
         incident =
-        EvaluateTriangleIncidentLight(choice.Index, SampleTriangleBarycentric(first, second), positionWorld);
+            EvaluateTriangleIncidentLight(choice.Index, SampleTriangleBarycentric(first, second), positionWorld);
+    }
     else
+    {
         incident = SampleEnvironmentIncidentLightAt(first, second);
+    }
     return TraceMediumLight(inout inoutPath,
                             positionWorld,
                             ray.DirectionWorld,
@@ -4279,16 +4677,22 @@ PathSample TracePath(uint32 pixel, uint32 sample)
     // ReferenceOpticalPathSampling::BidirectionalLightSubpaths: the camera subpath's multiple-importance state.
     SubpathWeights weights = 0;
     if (HasOpticalConnections() == true && (Sampling.z & VISIBLE_SPECTRUM_FLAG) != 0)
+    {
         path.WavelengthNanometers =
-        SampleWavelengthNanometers(RandomValue(pixel, sample, LUDUS_REFERENCE_WAVELENGTH_DIMENSION), 0);
+            SampleWavelengthNanometers(RandomValue(pixel, sample, LUDUS_REFERENCE_WAVELENGTH_DIMENSION), 0);
+    }
     if (IsPolarimetric() == true)
     {
         float32x4 analyzer = GetPolarizerWord(LUDUS_REFERENCE_POLARIZATION_ANALYZER_WORD);
         if (analyzer.w > 0)
+        {
             path.Polarization = MakeWaveEllipticalSensorPolarization(
                 -ray.DirectionWorld, analyzer.xyz, GetPolarizerWord(LUDUS_REFERENCE_POLARIZATION_ELLIPTICITY_WORD).x);
+        }
         else
+        {
             path.Polarization = MakeWaveSensorPolarization(-ray.DirectionWorld, analyzer.xyz, false);
+        }
         // The birefringent plate between the scene and the analyzer (reference_path.cpp).
         float32x4 plateNormal = GetPolarizerWord(LUDUS_REFERENCE_POLARIZATION_PLATE_NORMAL_WORD);
         if (plateNormal.w > 0)
@@ -4324,7 +4728,9 @@ PathSample TracePath(uint32 pixel, uint32 sample)
         float32 segmentLengthWorld = hit.Triangle == NO_TRIANGLE ? ray.MaximumDistanceWorld : hit.DistanceWorld;
         if (IsMediumScattering() == true &&
             TraceMediumScattering(inout path, ray, segmentLengthWorld, throughput, pixel, sample, depth) == false)
+        {
             return path;
+        }
         // Attenuate the traced segment to its hit or range end; the primary first derives the camera's medium.
         float32x3 segmentTransmittance;
         if (AttenuateMediumSegment(ray.OriginWorld,
@@ -4385,14 +4791,18 @@ PathSample TracePath(uint32 pixel, uint32 sample)
                 float32 transmission;
                 if (TryResolveRelayTransmission(inout path, depth, status, isAdmitted, relayJones, out transmission) ==
                     false)
+                {
                     return path;
+                }
                 weight *= transmission;
             }
             weight *= MeasureReferenceConnectedEmission(path.Polarization, relayJones);
 #    endif
             AddTransport(inout path, throughput * ProjectSpectrum(path, environment.xyz) * weight, depth, true);
             if (HasValidTransport(path) == false)
+            {
                 MarkInvalid(inout path, depth, LUDUS_REFERENCE_FAILURE_INVALID_RADIANCE);
+            }
             return path;
         }
         uint32 triangle = hit.Triangle;
@@ -4409,7 +4819,9 @@ PathSample TracePath(uint32 pixel, uint32 sample)
             float32 pdf = 0;
             // No light sample reaches a delta lobe's direction; the emission keeps full weight.
             if (isPreviousSpecular == true)
+            {
                 pdf = 0;
+            }
             else if (isResampled == false)
             {
                 uint32 emitter;
@@ -4462,10 +4874,14 @@ PathSample TracePath(uint32 pixel, uint32 sample)
                 float32 transmission;
                 if (TryResolveRelayTransmission(inout path, depth, status, isAdmitted, relayJones, out transmission) ==
                     false)
+                {
                     return path;
+                }
                 weight *= transmission;
                 if (HasLightSubpaths() == true)
+                {
                     weight *= ComputeRelayedEmissionWeight(weights, lights, triangle, geometricNormalWorld, viewWorld);
+                }
             }
             weight *= MeasureReferenceConnectedEmission(path.Polarization, relayJones);
 #    endif
@@ -4478,14 +4894,18 @@ PathSample TracePath(uint32 pixel, uint32 sample)
         if (depth >= Dimensions.z || dot(scatteringNormalWorld, viewWorld) <= 0)
         {
             if (HasValidTransport(path) == false)
+            {
                 MarkInvalid(inout path, depth, LUDUS_REFERENCE_FAILURE_INVALID_RADIANCE);
+            }
             return path;
         }
         float32x3 normalWorld;
         Bsdf bsdf;
         if (TryPrepareSurface(
             inout path, depth, triangle, u, v, geometricNormalWorld, isBackFace, out normalWorld, out bsdf) == false)
+        {
             return path;
+        }
         // ScatterReferenceSubsurface (reference_path.cpp): a front-facing positive-distance skin hit scatters below its
         // surface to an exit point of its region with probability SUBSURFACE_EVENT_PROBABILITY, which then lights and
         // continues the path at this depth; otherwise its surface lobes keep only the zero-distance channels' diffuse.
@@ -4535,7 +4955,9 @@ PathSample TracePath(uint32 pixel, uint32 sample)
                 {
                     path.Status |= LUDUS_REFERENCE_NULL_FLAG;
                     if (HasValidTransport(path) == false)
+                    {
                         MarkInvalid(inout path, depth, LUDUS_REFERENCE_FAILURE_INVALID_RADIANCE);
+                    }
                     return path;
                 }
                 throughput *= subsurfaceExit.Weight;
@@ -4559,7 +4981,9 @@ PathSample TracePath(uint32 pixel, uint32 sample)
                                       false,
                                       out normalWorld,
                                       out bsdf) == false)
+                {
                     return path;
+                }
                 // The white Lambertian lobe ignores the view; its own normal keeps the lobe's view test satisfied.
                 viewWorld = normalWorld;
                 bsdf.Model = MaterialModel::Diffuse;
@@ -4573,12 +4997,14 @@ PathSample TracePath(uint32 pixel, uint32 sample)
         ReferenceReceiverFrame frame = previousFrame;
         TargetTotal targetTotal = MakeTargetTotal();
         if (isResampled == true && isSpecular == false)
+        {
             frame = MakeReferenceReceiverFrame(positionWorld,
                                                normalWorld,
                                                viewWorld,
                                                bsdf.BaseColor,
                                                bsdf.Metallic,
                                                bsdf.Roughness);
+        }
         // A delta lobe is zero in every light proposal's direction, so specular vertices skip next-event estimation.
         LightProposal proposal = 0;
         bool hasCompetingLightSubpaths = false;
@@ -4586,12 +5012,14 @@ PathSample TracePath(uint32 pixel, uint32 sample)
         hasCompetingLightSubpaths = HasCompetingLightSubpaths(weights);
 #    endif
         if (isSpecular == false)
+        {
             proposal = SampleLight(
                 pixel,
                 sample,
                 depth,
                 positionWorld,
                 GetWaveLightSamplingWavelengthWorld(path, depth, isPreviousSpecular, hasCompetingLightSubpaths));
+        }
         // The shadow segment is traced after the continuation advances depth.
         uint32 proposalCoherenceDimension = GetCoherenceDimension(depth, LUDUS_REFERENCE_COHERENCE_NEXT_EVENT_SLOT);
         if (IsFiniteBits(proposal.Pdf) == false || proposal.Pdf < 0 || IsValidContribution(proposal.Radiance) == false)
@@ -4613,7 +5041,9 @@ PathSample TracePath(uint32 pixel, uint32 sample)
                                                                           frame,
                                                                           emissiveCategoryProbability,
                                                                           inout targetTotal) == false)
+        {
             return path;
+        }
         float32x3 pendingDirect;
         ReferencePendingMeasurement pendingMeasurement;
         uint32 directDepth = depth;
@@ -4629,7 +5059,9 @@ PathSample TracePath(uint32 pixel, uint32 sample)
                                    depth,
                                    out pendingMeasurement,
                                    out pendingDirect) == false)
+        {
             return path;
+        }
         bool hasShadow = HasPositiveComponent(pendingDirect);
 #    if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
         if (hasShadow == true && IsBidirectional() == true)
@@ -4645,7 +5077,9 @@ PathSample TracePath(uint32 pixel, uint32 sample)
                                        previousPdf,
                                        isPreviousSpecular,
                                        out nextEventWeight) == false)
+            {
                 return path;
+            }
             pendingDirect *= nextEventWeight;
             hasShadow = HasPositiveComponent(pendingDirect);
         }
@@ -4672,7 +5106,9 @@ PathSample TracePath(uint32 pixel, uint32 sample)
                                               previousPositionWorld,
                                               cameraForwardDensity,
                                               out nextEventWeight) == false)
+            {
                 return path;
+            }
             pendingDirect *= nextEventWeight;
             hasShadow = HasPositiveComponent(pendingDirect);
         }
@@ -4689,7 +5125,9 @@ PathSample TracePath(uint32 pixel, uint32 sample)
                                   scatteringNormalWorld,
                                   normalWorld,
                                   viewWorld) == false)
+        {
             return path;
+        }
 #    if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
         if (isSpecular == false && IsBidirectional() == true && depth + 1 < Dimensions.z &&
             ConnectLightVertex(inout path,
@@ -4703,7 +5141,9 @@ PathSample TracePath(uint32 pixel, uint32 sample)
                                viewWorld,
                                bsdf,
                                throughput) == false)
+        {
             return path;
+        }
         if (isSpecular == false && HasLightSubpaths() == true && depth + 1 < Dimensions.z &&
             ConnectLightSubpath(inout path,
                                 pixel,
@@ -4718,7 +5158,9 @@ PathSample TracePath(uint32 pixel, uint32 sample)
                                 bsdf,
                                 throughput,
                                 cameraForwardDensity) == false)
+        {
             return path;
+        }
 #    endif
         float32x3 samples = float32x3(RandomValue(pixel, sample, GetBounceDimension(depth, BSDF_LOBE_SLOT)),
                                       RandomValue(pixel, sample, GetBounceDimension(depth, BSDF_FIRST_SLOT)),
@@ -4762,7 +5204,9 @@ PathSample TracePath(uint32 pixel, uint32 sample)
             outgoingWorld = coating.Accepted == true ? coating.DirectionWorld : float32x3(0);
         }
         else
+        {
             outgoingWorld = SampleBsdfDirection(bsdf, normalWorld, viewWorld, samples);
+        }
         bool isAccepted = all(outgoingWorld == float32x3(0.0)) == false;
         float32x4 evaluation = 0;
         float32x3 specularValue = 0;
@@ -4794,15 +5238,21 @@ PathSample TracePath(uint32 pixel, uint32 sample)
         float32 side = dot(scatteringNormalWorld, outgoingWorld);
         bool isTransmitted = isSpecular == true && dot(normalWorld, outgoingWorld) < 0;
         if (isAccepted == false || (isTransmitted == true ? side >= 0 : side <= 0) == true)
+        {
             path.Status |= LUDUS_REFERENCE_NULL_FLAG;
+        }
         else
         {
             if (isSpecular == true)
+            {
                 throughput *= ProjectSpectrum(path, specular.Weight);
+            }
             else
+            {
                 throughput *= hasCoating == true ? ProjectSpectrum(path, coating.Weight)
-                : ProjectSpectrum(path, evaluation.xyz) *
-                (dot(normalWorld, outgoingWorld) / evaluation.w);
+                    : ProjectSpectrum(path, evaluation.xyz) *
+                    (dot(normalWorld, outgoingWorld) / evaluation.w);
+            }
             if (IsValidContribution(throughput) == false)
             {
                 MarkInvalid(inout path, depth, LUDUS_REFERENCE_FAILURE_INVALID_THROUGHPUT);
@@ -4834,13 +5284,17 @@ PathSample TracePath(uint32 pixel, uint32 sample)
                             1);
                     }
                     else
+                    {
                         ScatterReferenceBsdfPolarization(
                             inout path.Polarization, bsdf, viewWorld, outgoingWorld, evaluation.xyz, specularValue, path.WavelengthNanometers);
+                    }
                 }
                 if (HasLightSubpaths() == true)
                 {
                     if (isSpecular == true)
+                    {
                         weights.IsLinkDirect = false;
+                    }
                     else
                     {
                         float32 subpathSum;
@@ -4855,7 +5309,9 @@ PathSample TracePath(uint32 pixel, uint32 sample)
                                                     viewWorld,
                                                     outgoingWorld,
                                                     out subpathSum) == false)
+                        {
                             return path;
+                        }
                         weights.HasEarlierDirectLink = weights.HasEarlierDirectLink == true ||
                             (weights.HasLastRough == true && weights.IsLinkDirect == true);
                         weights.Sum = subpathSum;
@@ -4888,7 +5344,9 @@ PathSample TracePath(uint32 pixel, uint32 sample)
                         hasNext = false;
                     }
                     else
+                    {
                         throughput /= survival;
+                    }
                 }
             }
         }
@@ -4910,6 +5368,7 @@ PathSample TracePath(uint32 pixel, uint32 sample)
                 // A smooth conductor is a reflecting surface event, like a thin pane's reflection: both legs lie
                 // outside.
                 if (isSpecular == true)
+                {
                     AppendWaveRelayEvent(inout relay,
                                          bsdf.Model == MaterialModel::Dielectric,
                                          isSmoothConductor == true
@@ -4918,8 +5377,11 @@ PathSample TracePath(uint32 pixel, uint32 sample)
                                          bsdf.IsViewerInside,
                                          isTransmitted == false,
                                          positionWorld);
+                }
                 else
+                {
                     relay = BeginWaveRelay(next.OriginWorld);
+                }
             }
 #    endif
         }
@@ -4950,10 +5412,14 @@ PathSample TracePath(uint32 pixel, uint32 sample)
                 return path;
             }
             if (HasPositiveComponent(transmission) == true)
+            {
                 AddTransport(inout path, pendingDirect * transmission, directDepth, false);
+            }
         }
         if (hasNext == false)
+        {
             return path;
+        }
         if (IsWithinWorld(next.OriginWorld) == false)
         {
             MarkInvalid(inout path, depth, LUDUS_REFERENCE_FAILURE_INVALID_RAY_ORIGIN);
@@ -5010,7 +5476,9 @@ void TraceMain(in uint32x3 positionPixel : DispatchThreadId)
 {
     uint32 row = Band.x + positionPixel.y;
     if (positionPixel.x >= Dimensions.x || row >= Band.y)
+    {
         return;
+    }
     uint32 pixel = row * Dimensions.x + positionPixel.x;
     uint32 pixels = Dimensions.x * Dimensions.y;
 #if LUDUS_REFERENCE_PERMUTED_PIXELS != 0
@@ -5112,7 +5580,9 @@ void ReduceMain(in uint32x3 lane : GroupThreadId)
     sharedFailures[lane.x] = failures;
     barrier groupshared;
     if (lane.x != 0)
+    {
         return;
+    }
     for (uint32 other = 1; other < LUDUS_REFERENCE_GROUP_WIDTH; ++other)
     {
         uint32x4 otherSamples = sharedSamples[other];

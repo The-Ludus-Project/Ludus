@@ -1,0 +1,240 @@
+#include "shared_material.luslh"
+#pragma once
+#include "dielectric_api.luslh"
+#include "foundation_math.luslh"
+#include "reference_fiber_layout.luslh"
+extern slang "reference_fiber_layout.h"
+{
+};
+
+// GPU mirror of reference_fiber.cpp. Thanks to Chiang, Bitterli, Tappan and
+// Burley, "A Practical and Controllable Hair and Fur Model for Production Path
+// Tracing", CGF 35(2), 2016, §§3.1–3.4 and Appendix A. The integrand is with
+// respect to solid angle and already includes the fiber measure.
+static const uint32 FIBER_LOBE_COUNT = LUDUS_FIBER_LOBE_COUNT;
+
+struct ReferenceFiberParameters
+{
+    float32x3 Absorption;
+    float32 Index;
+    float32 Variance;
+    float32 AzimuthalScale;
+    float32 TiltRadians;
+};
+
+struct ReferenceFiberEvaluation
+{
+    float32x3 Lobes[FIBER_LOBE_COUNT];
+    float32x3 Value;
+    float32 Pdf;
+};
+
+struct ReferenceFiberSample
+{
+    float32x3 DirectionTangent;
+    float32x3 Weight;
+    float32 Pdf;
+};
+
+struct ReferenceFiberOrder
+{
+    float32x3 Attenuation;
+    float32 Sine;
+    float32 Cosine;
+    float32 Variance;
+    float32 AzimuthRadians;
+};
+
+struct ReferenceFiberDistribution
+{
+    ReferenceFiberOrder Orders[FIBER_LOBE_COUNT];
+    float32 Scale;
+    float32 AzimuthTail;
+    float32 AttenuationSum;
+};
+
+float32 ComputeFiberCosine(float32 sine)
+{
+    return sqrt(max(0, (1 - sine) * (1 + sine)));
+}
+
+float32 ComputeFiberElevation(float32 sine)
+{
+    return atan2(sine, ComputeFiberCosine(sine));
+}
+
+float32 ComputeFiberAzimuth(in float32x3 directionTangent)
+{
+    return directionTangent.y == 0 && directionTangent.z == 0 ? 0 : atan2(directionTangent.z, directionTangent.y);
+}
+
+float32 SumFiberChannels(float32x3 value)
+{
+    return value.x + value.y + value.z;
+}
+
+float32 EvaluateFiberScaledBessel(float32 value)
+{
+    float32 term = 1;
+    float32 sum = term;
+    if (value >= LUDUS_FIBER_BESSEL_ASYMPTOTIC_START)
+    {
+        for (uint32 i = 1; i <= LUDUS_FIBER_BESSEL_ASYMPTOTIC_TERMS; ++i)
+        {
+            float32 index = float32(i);
+            float32 odd = 2 * index - 1;
+            term *= odd * odd / (LUDUS_FIBER_BESSEL_ASYMPTOTIC_DIVISOR * index * value);
+            sum += term;
+        }
+        return sum / sqrt(2 * PI * value);
+    }
+    float32 halfValue = value * 0.5;
+    for (uint32 i = 1; i <= LUDUS_FIBER_BESSEL_SERIES_TERMS; ++i)
+    {
+        float32 ratio = halfValue / float32(i);
+        term *= ratio * ratio;
+        sum += term;
+    }
+    return sum * exp(-value);
+}
+
+float32 EvaluateFiberLongitudinal(in ReferenceFiberOrder order, float32 sine, float32 cosine)
+{
+    float32 sineSum = sine + order.Sine;
+    float32 cosineDifference = cosine - order.Cosine;
+    float32 exponent = -0.5 * (sineSum * sineSum + cosineDifference * cosineDifference) / order.Variance;
+    return exp(exponent) * EvaluateFiberScaledBessel(cosine * order.Cosine / order.Variance) /
+        (order.Variance * (1 - exp(-2 / order.Variance)));
+}
+
+float32 EvaluateFiberAzimuthal(float32 scale, float32 azimuthTail, float32 azimuthRadians, float32 centerRadians)
+{
+    float32 difference = azimuthRadians - centerRadians;
+    float32 turns = floor((difference + PI) / (2 * PI));
+    float32 exponential = exp(-abs(difference - turns * (2 * PI)) / scale);
+    float32 denominator = 1 + exponential;
+    return exponential / (scale * denominator * denominator * (1 - 2 * azimuthTail));
+}
+
+float32x3 ComputeFiberInternalTail(in float32x3 thirdOrder, float32 reflectance, in float32x3 transmission)
+{
+    float32x3 denominator = (1 - reflectance) + reflectance * (1 - transmission);
+    return float32x3(denominator.x > 0 ? thirdOrder.x / denominator.x : 0,
+                     denominator.y > 0 ? thirdOrder.y / denominator.y : 0,
+                     denominator.z > 0 ? thirdOrder.z / denominator.z : 0) *
+        reflectance * transmission;
+}
+
+ReferenceFiberDistribution
+    MakeFiberDistribution(in ReferenceFiberParameters parameters, float32 signedOffset, in float32x3 viewTangent)
+{
+    float32 sine = clamp(viewTangent.x, -1, 1);
+    float32 cosine = ComputeFiberCosine(sine);
+    float32 azimuth = ComputeFiberAzimuth(viewTangent);
+    float32 exitSine = sine / parameters.Index;
+    float32 refractedOffset = signedOffset * cosine / sqrt(parameters.Index * parameters.Index - sine * sine);
+    float32 distanceInRadii = 2 * ComputeFiberCosine(refractedOffset) / ComputeFiberCosine(exitSine);
+    float32 reflectance = ComputeDielectricFresnel(cosine * ComputeFiberCosine(signedOffset), parameters.Index);
+    float32x3 transmission = exp(-parameters.Absorption * distanceInRadii);
+    float32 transmittedInterface = 1 - reflectance;
+    float32x3 secondOrder = transmission * (transmittedInterface * transmittedInterface);
+    float32x3 thirdOrder = secondOrder * transmission * reflectance;
+    ReferenceFiberDistribution distribution = void;
+    distribution.Orders[LUDUS_FIBER_REFLECTION].Attenuation = float32x3(reflectance);
+    distribution.Orders[LUDUS_FIBER_TRANSMISSION].Attenuation = secondOrder;
+    distribution.Orders[LUDUS_FIBER_INTERNAL_REFLECTION].Attenuation = thirdOrder;
+    distribution.Orders[LUDUS_FIBER_INTERNAL_TAIL].Attenuation =
+        ComputeFiberInternalTail(thirdOrder, reflectance, transmission);
+    float32 firstAngle = azimuth - 2 * ComputeFiberElevation(signedOffset);
+    float32 nextAngle = PI + 2 * ComputeFiberElevation(refractedOffset);
+    float32 broadVariance = parameters.Variance * LUDUS_FIBER_INTERNAL_VARIANCE_SCALE;
+    float32x4 shifts = float32x4(-2 * parameters.TiltRadians,
+                                 parameters.TiltRadians,
+                                 LUDUS_FIBER_INTERNAL_TILT_SCALE * parameters.TiltRadians,
+                                 0);
+    float32x4 variances = float32x4(parameters.Variance,
+                                    parameters.Variance * LUDUS_FIBER_TRANSMISSION_VARIANCE_SCALE,
+                                    broadVariance,
+                                    broadVariance);
+    distribution.AttenuationSum = 0;
+    for (uint32 i = 0; i < LUDUS_FIBER_LOBE_COUNT; ++i)
+    {
+        // Rotate the known sine and cosine directly, preserving the near-pole
+        // width of narrow lobes.
+        float32 shiftSine = sin(shifts[i]);
+        float32 shiftCosine = cos(shifts[i]);
+        distribution.Orders[i].Sine = sine * shiftCosine + cosine * shiftSine;
+        distribution.Orders[i].Cosine = abs(cosine * shiftCosine - sine * shiftSine);
+        distribution.Orders[i].Variance = variances[i];
+        distribution.Orders[i].AzimuthRadians = firstAngle + float32(i) * nextAngle;
+        distribution.AttenuationSum += SumFiberChannels(distribution.Orders[i].Attenuation);
+    }
+    distribution.Scale = parameters.AzimuthalScale;
+    float32 tail = exp(-PI / distribution.Scale);
+    distribution.AzimuthTail = tail / (1 + tail);
+    return distribution;
+}
+
+ReferenceFiberEvaluation EvaluateFiberDistribution(in ReferenceFiberDistribution distribution, in float32x3 lightTangent)
+{
+    float32 sine = clamp(lightTangent.x, -1, 1);
+    float32 cosine = ComputeFiberCosine(sine);
+    float32 azimuth = ComputeFiberAzimuth(lightTangent);
+    ReferenceFiberEvaluation evaluation = void;
+    evaluation.Value = 0;
+    for (uint32 i = 0; i < LUDUS_FIBER_LOBE_COUNT; ++i)
+    {
+        ReferenceFiberOrder order = distribution.Orders[i];
+        float32 azimuthal =
+            i == LUDUS_FIBER_INTERNAL_TAIL
+            ? 1 / (2 * PI)
+            : EvaluateFiberAzimuthal(distribution.Scale, distribution.AzimuthTail, azimuth, order.AzimuthRadians);
+        evaluation.Lobes[i] = order.Attenuation * (EvaluateFiberLongitudinal(order, sine, cosine) * azimuthal);
+        evaluation.Value += evaluation.Lobes[i];
+    }
+    evaluation.Pdf = SumFiberChannels(evaluation.Value) / distribution.AttenuationSum;
+    return evaluation;
+}
+
+ReferenceFiberEvaluation EvaluateReferenceFiber(in ReferenceFiberParameters parameters,
+                                                float32 signedOffset,
+                                                in float32x3 viewTangent,
+                                                in float32x3 lightTangent)
+{
+    return EvaluateFiberDistribution(MakeFiberDistribution(parameters, signedOffset, viewTangent), lightTangent);
+}
+
+ReferenceFiberSample
+    SampleReferenceFiber(in ReferenceFiberParameters parameters, float32 signedOffset, in float32x3 viewTangent, in float32x4 draws)
+{
+    ReferenceFiberDistribution distribution = MakeFiberDistribution(parameters, signedOffset, viewTangent);
+    float32 remaining = draws.x * distribution.AttenuationSum;
+    uint32 selected = 0;
+    for (uint32 i = 0; i < LUDUS_FIBER_LOBE_COUNT; ++i)
+    {
+        float32 mass = SumFiberChannels(distribution.Orders[i].Attenuation);
+        if (mass > 0)
+        {
+            selected = i;
+            if (remaining < mass)
+                break;
+            remaining -= mass;
+        }
+    }
+    ReferenceFiberOrder order = distribution.Orders[selected];
+    float32 truncatedTail = exp(-2 / order.Variance);
+    float32 cosine = draws.y == 0 ? -1 : clamp(1 + order.Variance * log(draws.y + (1 - draws.y) * truncatedTail), -1, 1);
+    float32 sine = ComputeFiberCosine(cosine);
+    float32 elevationSine = clamp(-cosine * order.Sine + sine * cos(2 * PI * draws.z) * order.Cosine, -1, 1);
+    float32 elevationCosine = ComputeFiberCosine(elevationSine);
+    float32 quantile = distribution.AzimuthTail + draws.w * (1 - 2 * distribution.AzimuthTail);
+    float32 azimuth = selected == LUDUS_FIBER_INTERNAL_TAIL
+        ? 2 * PI * draws.w
+        : order.AzimuthRadians + distribution.Scale * (log(quantile) - log(1 - quantile));
+    ReferenceFiberSample result = void;
+    result.DirectionTangent = float32x3(elevationSine, elevationCosine * cos(azimuth), elevationCosine * sin(azimuth));
+    ReferenceFiberEvaluation evaluation = EvaluateFiberDistribution(distribution, result.DirectionTangent);
+    result.Pdf = evaluation.Pdf;
+    result.Weight = result.Pdf > 0 ? evaluation.Value / result.Pdf : float32x3(0);
+    return result;
+}

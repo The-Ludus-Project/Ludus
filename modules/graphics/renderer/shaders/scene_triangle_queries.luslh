@@ -1,5 +1,3 @@
-// Generated from scene_triangle_queries.luslh.in by cmake/shaders/generate_luslh.py from Slang reflection;
-// edit the template, not this file.
 // LUSL declarations of the triangle query slot that render-graph query providers implement
 // (docs/development/render-graph-authoring.md#bind-triangle-query-providers). The scene ray wrapper
 // defines Hit and the engine traversals before it includes a generated query entry, so the block
@@ -34,6 +32,11 @@ extern slang
                           in float32 farDistanceWorld,
                           in bool isVisibility,
                           in uint32x2 excludedTriangles);
+    Hit TraceTriangleLoop(in float32x3 originWorld,
+                          in float32x3 directionWorld,
+                          in float32 nearDistanceWorld,
+                          in float32 farDistanceWorld,
+                          in bool isVisibility);
     /// Walk the renderer's packed binned-SAH BVH with the watertight triangle test and the same alpha
     /// test, skipping excludedTriangles like TraceTriangleLoop. A stack overflow returns
     /// QUERY_FAILED_TRIANGLE. Reads the Triangles and BvhNodes resources.

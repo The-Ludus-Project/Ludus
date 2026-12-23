@@ -9,10 +9,16 @@ float32 GetFgFrozenTestProbability(in uint32 cell)
     float32 weightSum = 64;
     float32 weight = 2;
     if (cell == 0)
+    {
         weight = firstCellWeight;
+    }
     if (cell == 1)
+    {
         weight = secondCellWeight;
+    }
     if (cell == lowScoreCell)
+    {
         weight = 0;
+    }
     return weight / weightSum;
 }

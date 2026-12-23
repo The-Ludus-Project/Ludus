@@ -22,10 +22,14 @@ float32x3 InitializePairwiseGi(in SceneContext scene, in RayLaunch launch, inout
         result.CandidateCount = 1;
         result.Sample = initial.Sample;
         if (initial.HasFailed == true)
+        {
             FailSceneQuery(inout inoutQueries, initial.FailureReason);
+        }
         else if (initial.Sample.TriangleIndex != SCENE_INVALID_INDEX &&
                  TryComputePairwiseContributionWeight(1, initial.SourcePdf, inout result.Weight) == false)
+        {
             FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+        }
     }
     FinishReservoir(resources.InitialReservoirs.Words, resources.InitialReservoirs.Words, FIRST_BUFFER, launch, result, inoutQueries);
     return float32x3(0);

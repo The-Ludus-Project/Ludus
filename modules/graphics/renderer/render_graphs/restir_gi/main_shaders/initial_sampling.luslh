@@ -36,7 +36,9 @@ InitialGiSampleResult ComputeInitialGiSample(in SceneContext scene, in RayLaunch
             EstimateRadianceOut(scene, launch, samplePoint, INITIAL_PATH_DIMENSION_FIRST, inout queries);
         record.SourcePdf = sourcePdf;
         if (IsFiniteBits(record.Sample.RadianceOut) == false || any(record.Sample.RadianceOut < float32x3(0.0)) == true)
+        {
             FailSceneQuery(inout queries, SCENE_FAILURE_INVALID_RADIANCE);
+        }
     }
     record.HasFailed = queries.HasFailed;
     record.FailureReason = queries.FailureReason;

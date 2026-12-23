@@ -1,5 +1,3 @@
-// Generated from scene_payload.luslh.in by cmake/shaders/generate_luslh.py from Slang reflection;
-// edit the template, not this file.
 // LUSL declarations of the default scene payload (scene_payload.slang) and of TraceAndShade, which
 // the scene ray wrapper defines for the graph's payload type. A graph with an authored payload
 // source declares its own ScenePayload and TraceAndShade the same way, in a path-less block.

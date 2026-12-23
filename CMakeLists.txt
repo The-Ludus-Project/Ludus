@@ -501,9 +501,8 @@ add_subdirectory(third_party/yyjson)
 add_subdirectory(modules/foundation/parsing)
 add_subdirectory(modules/tooling/shader_compiler)
 add_subdirectory(modules/tooling/shader_language)
-if(NOT EMSCRIPTEN)
-    add_subdirectory(tools/luslc)
-endif()
+# Web builds get only its language service, for the browser Editor.
+add_subdirectory(tools/luslc)
 # The world demo compiles LUSL renderer recipes, which a native tree lowers with the luslc target
 # defined above (cmake/LudusShaders.cmake resolves it while configuring the demo).
 add_subdirectory(apps/world_demo)

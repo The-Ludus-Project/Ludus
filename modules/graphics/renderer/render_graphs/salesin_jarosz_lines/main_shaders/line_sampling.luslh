@@ -80,7 +80,9 @@ float32 ComputeLineDensitySolidAngle(in float32 selectionPmf,
                                      in float32 cosLight)
 {
     if (selectionPmf <= 0 || chordLengthWorld <= 0 || emitterAreaWorld <= 0 || visibleLengthWorld <= 0 || cosLight <= 0)
+    {
         return 0;
+    }
     float32 densitySolidAngle = selectionPmf * chordLengthWorld / (emitterAreaWorld * visibleLengthWorld) *
         distanceWorld * distanceWorld / cosLight;
     return IsFiniteBits(densitySolidAngle) == true && densitySolidAngle > 0 ? densitySolidAngle : 0;
@@ -115,11 +117,15 @@ bool FindLineProposal(in SceneContext scene,
     outProposal.PointSample = sample.Incident;
     outProposal.SelectionPmf = sample.Selection.SelectionPmf;
     if (outProposal.PointSample.HasSample == false)
+    {
         return false;
+    }
     outProposal.HasProposal = true;
     uint32 triangleIndex = outProposal.PointSample.TriangleIndex;
     if (triangleIndex == SCENE_INVALID_INDEX)
+    {
         return true;
+    }
     TriangleData triangle = GetTriangle(scene, triangleIndex);
     SurfaceHit emitter = GetSurfaceHit(scene, triangleIndex, outProposal.PointSample.Barycentric);
     float32x3 towardReceiverWorld = receiver.PositionWorld - outProposal.PointSample.PositionWorld;
@@ -164,7 +170,9 @@ bool FindLineProposal(in SceneContext scene,
     outProposal.VisibleLengthWorld = visibility.VisibleLengthWorld;
     outProposal.HasMaskedOccluders = visibility.HasMaskedOccluders;
     if (visibility.IntervalCount == 0)
+    {
         return true;
+    }
     // Map one uniform draw linearly across the concatenated visible intervals.
     float32 remaining =
         SampleUniformFloat01(launch, positionDimension) * visibility.VisibleLengthWorld / outProposal.Chord.LengthWorld;
@@ -255,7 +263,9 @@ bool EvaluateLineProposal(in SceneContext scene,
     outValue = 0;
     outValue.TriangleIndex = SCENE_INVALID_INDEX;
     if (proposal.HasProposal == false)
+    {
         return false;
+    }
     IncidentLightSample light = proposal.PointSample;
     float32x3 bsdfValue = float32x3(0.0);
     float32 bsdfDensity = 0.0;
@@ -264,10 +274,14 @@ bool EvaluateLineProposal(in SceneContext scene,
         float32 lightDensity = proposal.SelectionPmf * light.ConditionalProbability;
         float32 cosSurface = dot(shadingNormalWorld, light.DirectionWorld);
         if (lightDensity <= 0 || any(light.IncidentCoefficient > float32x3(0.0)) == false || cosSurface <= 0)
+        {
             return false;
+        }
         EvaluateStandardBsdf(material, viewDirectionWorld, light.DirectionWorld, out bsdfValue, out bsdfDensity);
         if (any(bsdfValue > float32x3(0.0)) == false || TestVisibility(scene, inout inoutQueries, receiver, light) != SceneQuery::Miss)
+        {
             return false;
+        }
         outValue.IntegrandValue = bsdfValue * light.IncidentCoefficient * cosSurface;
         outValue.DirectionWorld = light.DirectionWorld;
         outValue.Density = lightDensity;
@@ -275,7 +289,9 @@ bool EvaluateLineProposal(in SceneContext scene,
         return true;
     }
     if (proposal.VisibleLengthWorld <= 0)
+    {
         return false;
+    }
     float32x2 barycentric = GetSceneEmitterChordBarycentric(proposal.Chord, proposal.DrawnParameter);
     SurfaceHit endpoint = GetSurfaceHit(scene, proposal.Chord.Segment.TriangleIndex, barycentric);
     if (endpoint.IsValid == false)
@@ -286,16 +302,22 @@ bool EvaluateLineProposal(in SceneContext scene,
     float32x3 offsetWorld = endpoint.PositionWorld - receiver.PositionWorld;
     float32 distanceWorld = length(offsetWorld);
     if (distanceWorld <= 0)
+    {
         return false;
+    }
     float32x3 directionWorld = offsetWorld / distanceWorld;
     float32 cosSurface = dot(shadingNormalWorld, directionWorld);
     float32 cosLight = abs(dot(endpoint.GeometricNormalWorld, directionWorld));
     float32x3 emission = EvaluateEmission(scene, endpoint, -directionWorld);
     if (cosSurface <= 0 || cosLight <= 0 || any(emission > float32x3(0.0)) == false)
+    {
         return false;
+    }
     EvaluateStandardBsdf(material, viewDirectionWorld, directionWorld, out bsdfValue, out bsdfDensity);
     if (any(bsdfValue > float32x3(0.0)) == false)
+    {
         return false;
+    }
     if (proposal.HasMaskedOccluders == true)
     {
         IncidentLightSample confirmation = 0;
@@ -307,7 +329,9 @@ bool EvaluateLineProposal(in SceneContext scene,
         confirmation.HasFiniteEndpoint = true;
         confirmation.HasSample = true;
         if (TestVisibility(scene, inout inoutQueries, receiver, confirmation) != SceneQuery::Miss)
+        {
             return false;
+        }
     }
     outValue.Density = ComputeLineDensitySolidAngle(proposal.SelectionPmf,
                                                     proposal.Chord.LengthWorld,
@@ -316,7 +340,9 @@ bool EvaluateLineProposal(in SceneContext scene,
                                                     distanceWorld,
                                                     cosLight);
     if (outValue.Density <= 0)
+    {
         return false;
+    }
     outValue.IntegrandValue = bsdfValue * emission * cosSurface;
     outValue.DirectionWorld = directionWorld;
     outValue.Barycentric = barycentric;
@@ -343,12 +369,16 @@ float32 FindLineDensity(in SceneContext scene,
     TriangleData triangle = GetTriangle(scene, triangleIndex);
     SurfaceHit emitter = GetSurfaceHit(scene, triangleIndex, barycentric);
     if (triangle.IsValid == false || emitter.IsValid == false || emitter.EmitterIndex >= GetEmitterCount(scene))
+    {
         return 0;
+    }
     float32x3 towardReceiverWorld = receiver.PositionWorld - emitter.PositionWorld;
     float32 distanceWorld = length(towardReceiverWorld);
     float32 projectedDistanceWorld = abs(dot(triangle.GeometricNormalWorld, towardReceiverWorld));
     if (distanceWorld <= 0 || projectedDistanceWorld <= LINE_EMITTER_PLANE_COSINE_TOLERANCE * distanceWorld)
+    {
         return 0;
+    }
     SceneEmitterChord chord = 0;
     if (TryMakeSceneEmitterChord(triangle, barycentric, GetLineAlongWorld(triangle, direction), out chord) == false)
     {
@@ -356,20 +386,28 @@ float32 FindLineDensity(in SceneContext scene,
         return 0;
     }
     if (IsSceneEmitterChordQueryable(chord) == false)
+    {
         return 0;
+    }
     float32x3 chordWorld = chord.Segment.EndWorld - chord.Segment.StartWorld;
     float32 parameter = dot(emitter.PositionWorld - chord.Segment.StartWorld, chordWorld) / dot(chordWorld, chordWorld);
     LineVisibility visibility = 0;
     if (FindVisibleLineIntervals(scene, inout inoutQueries, receiver, chord.Segment, out visibility) == SceneQuery::Failure)
+    {
         return 0;
+    }
     bool isVisible = false;
     for (uint32 i = 0; i < visibility.IntervalCount; ++i)
     {
         if (parameter >= visibility.Intervals[i].x && parameter <= visibility.Intervals[i].y)
+        {
             isVisible = true;
+        }
     }
     if (isVisible == false)
+    {
         return 0;
+    }
     float32 selectionPmf = EvaluateLightSelectionPmf(scene, GetSurfaceLightIndex(scene, emitter));
     return ComputeLineDensitySolidAngle(selectionPmf,
                                         chord.LengthWorld,

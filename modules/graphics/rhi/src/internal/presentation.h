@@ -13,6 +13,13 @@ namespace ludus::graphics::rhi::internal
                                                      foundation::uint64 host,
                                                      foundation::uint64 after,
                                                      foundation::uint64 displayed) noexcept;
+/// Convert a display-clock time through one simultaneous reading of both clocks. The display time may
+/// lie on either side of the reading. Return zero when either reading or the display time is missing,
+/// the uncertainty exceeds MAX_CLOCK_UNCERTAINTY_NANOSECONDS or the result is not representable.
+[[nodiscard]] foundation::uint64 MapCalibratedTime(foundation::uint64 host,
+                                                   foundation::uint64 display,
+                                                   foundation::uint64 uncertainty,
+                                                   foundation::uint64 displayed) noexcept;
 /// Only the owner thread touches these records. Callbacks publish to independent storage.
 struct PresentationHistory final
 {

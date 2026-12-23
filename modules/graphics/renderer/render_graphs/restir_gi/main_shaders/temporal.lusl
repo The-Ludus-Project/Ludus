@@ -60,13 +60,17 @@ float32x3 ResampleTemporal(in SceneContext scene, in RayLaunch launch, inout Ray
         if (initial.Sample.TriangleIndex != SCENE_INVALID_INDEX)
         {
             if (IsFiniteBits(initial.SourcePdf) == false || initial.SourcePdf <= 0)
+            {
                 FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORED_RECORD);
+            }
             else
+            {
                 initialWeight =
-                EvaluateTarget(target,
-                               initial.Sample,
-                               GetSurfaceHit(scene, initial.Sample.TriangleIndex, initial.Sample.Barycentric)) /
-                initial.SourcePdf;
+                    EvaluateTarget(target,
+                                   initial.Sample,
+                                   GetSurfaceHit(scene, initial.Sample.TriangleIndex, initial.Sample.Barycentric)) /
+                    initial.SourcePdf;
+            }
         }
         StreamCandidate(initial.Sample,
                         initialWeight,

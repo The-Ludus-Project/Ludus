@@ -1,0 +1,1140 @@
+#undef LUDUS_GPU_PREVIEW_CACHE_HIT
+extern slang "display_tone_mapping.slang"
+{
+};
+extern slang "material_scattering.slang"
+{
+};
+#include "foundation_math.luslh"
+#include "shared_material.luslh"
+extern slang "raster_bindings.slang"
+{
+};
+#include "renderer_gpu_preview_layout.luslh"
+extern slang "renderer_gpu_preview_layout.h"
+{
+};
+extern slang "renderer_surface_functions.slang"
+{
+};
+
+// GPU preview ports Ludus's frozen RGB transport, not the CPU transport loop.
+// Thanks to Khronos Group, Vulkan Ray Traversal, Ray Query,
+// https://docs.vulkan.org/spec/latest/chapters/raytraversal.html: native traversal
+// produces candidates; the shared fixed-mip material alpha test accepts them.
+// Thanks to John K. Salmon et al., "Parallel Random Numbers: As Easy as 1, 2, 3",
+// SC11 (2011), section 4.3, for Philox4x32-10
+// (https://www.thesalmons.org/john/random123/papers/random123sc11.pdf).
+// Thanks to Eric Heitz, "Sampling the GGX Distribution of Visible Normals",
+// JCGT 7(4) (2018), sections 3-4/Appendix B, visible-GGX
+// (https://jcgt.org/published/0007/04/01/paper.pdf), Google, "Physically Based
+// Rendering in Filament", sections 4.4/5.2.2
+// (https://google.github.io/filament/main/filament.html), and Matt Pharr, Wenzel
+// Jakob and Greg Humphreys, "Physically Based Rendering", 4e, section 13.4
+// (https://pbr-book.org/4ed/Light_Transport_I_Surface_Reflection/A_Better_Path_Tracer)
+// for the shared reflection, MIS and roulette conventions. Original ports from
+// reference_bsdf.cpp/reference_path.cpp; renderer-systems.md owns quality limits.
+extern slang "preview_bindings.slang"
+{
+    float32x4 BoundsMaximumWorld;
+    float32x4 BoundsMinimumWorld;
+    float32x4 CameraPositionWorld;
+    float32x4x4 ClipToEye;
+    float32x3 ComputeConductorFresnelRgb(float32 cosine, float32x3 eta, float32x3 extinction);
+    float32 ComputeGgxNormalDistribution(float32x3 normalWorld, float32x3 halfWorld, float32 alphaSquared);
+    float32 ComputeMaterialAlpha(MaterialModel model, float32 roughness, float32 conductorAlpha);
+    float32 ComputeMaterialSpecularProbability(MaterialModel model, float32 metallic);
+    uint32x4 Counts;
+    static const uint32 DISPLAY_CURVE_PBR_NEUTRAL;
+    float32 DecodeNormalizedSrgb(float32 value);
+    struct SurfaceParameters
+    {
+        float32x3 NormalTangent;
+        float32 Metallic;
+        float32 Roughness;
+    };
+    SurfaceParameters DecodeSurfaceParameters(float32x4 texel, float32 metallic, float32 roughness, float32 normalScale);
+    uint32x4 Dimensions;
+    float32x4 Environment;
+    struct MaterialProgramInputs
+    {
+        float32x3 BaseColor;
+        float32 Roughness;
+        float32 Metallic;
+    };
+    float32x4 EvaluateMaterialProgram(uint32 offset, MaterialProgramInputs inputs, float32x3 normalWorld, float32x3 viewWorld, float32x3 lightWorld);
+    float32x4 EvaluateProjectBrdf(float32x3 color, float32 roughness, float32x3 weights, float32x3 powers, float32 viewCosine, float32 lightCosine);
+    bool HasRoughConductorLobe(MaterialModel model);
+    float32x3 MapSceneToDisplay(float32x3 sceneColor, float32 exposure, uint32 curve);
+    uint32x4 Offsets;
+    float32x4 Options;
+    float32x3 SampleMaterialProgramDirection(uint32 offset, MaterialProgramInputs inputs, float32x3 normalWorld, float32x3 viewWorld, float32x3 samples);
+    float32x3 SampleProjectBrdfDirection(float32 roughness, float32x3 weights, float32x3 powers, float32x3 normalWorld, float32x3 viewWorld, float32x3 samples);
+    uint32x4 Sampling;
+    uint32x4 SurfaceLayout;
+    uint32x4 Tile;
+    RWStructuredBuffer<float32x4> accumulation;
+    RWStructuredBuffer<float32x4> colors;
+    StructuredBuffer<uint32x4> sceneWords;
+    StructuredBuffer<uint32x4> textureWords;
+};
+extern slang "material_program.slang"
+{
+};
+float32x4 SceneValue(uint32 index)
+{
+    return asfloat(sceneWords[index]);
+}
+
+/// A camera ray built about the eye, its world origin added last.
+struct CameraRaySegment
+{
+    float32x3 OriginWorld;
+    float32x3 DirectionWorld;
+    float32 MinDistanceWorld;
+    /// Distance to the far plane; zero when HasFarPlane is false.
+    float32 MaxDistanceWorld;
+    /// False when the far point is at infinity: an infinite far plane.
+    bool HasFarPlane;
+};
+/// The camera ray through clip position positionClip. clipToEye maps clip to eye-relative world: world axes with
+/// the origin at eyeWorld. A world-space inverse of a camera far from the origin with a centimetre near plane carries
+/// eye * w terms that cost float32 directions a sizeable fraction of a pixel (issue #1761); the eye-relative points
+/// keep them. A pinhole ray starts at the eye and points at its far-plane point: the float32 projection's centre lies
+/// micrometres from the eye, which would turn the direction to a centimetre-near point by up to a pixel, while the far
+/// point's cancelling w only scales its offset; an infinite far plane gives the direction itself. An orthographic ray
+/// starts on the near plane. nearClipZ is the near plane's clip depth: 0, or 1 under reverse Z. The RT1 CPU oracle's
+/// CameraRay (reference_scene.cpp) builds the same ray.
+CameraRaySegment
+    MakeCameraRaySegment(float32x4x4 clipToEye, float32x3 eyeWorld, bool isOrthographic, float32x2 positionClip, float32 nearClipZ)
+{
+    float32x4 nearHomogeneousEye = clipToEye * float32x4(positionClip, nearClipZ, 1);
+    float32x4 farHomogeneousEye = clipToEye * float32x4(positionClip, 1 - nearClipZ, 1);
+    float32x3 nearPositionEye = nearHomogeneousEye.xyz / nearHomogeneousEye.w;
+    float32x3 originEye = isOrthographic == true ? nearPositionEye : float32x3(0);
+    CameraRaySegment ray = void;
+    ray.HasFarPlane = farHomogeneousEye.w != 0;
+    float32x3 farPositionEye = ray.HasFarPlane == true ? farHomogeneousEye.xyz / farHomogeneousEye.w : float32x3(0);
+    ray.OriginWorld = eyeWorld + originEye;
+    ray.DirectionWorld = NormalizeOrZero(ray.HasFarPlane == true ? farPositionEye - originEye : farHomogeneousEye.xyz);
+    ray.MinDistanceWorld = isOrthographic == true ? 0 : dot(nearPositionEye, ray.DirectionWorld);
+    ray.MaxDistanceWorld = ray.HasFarPlane == true ? dot(farPositionEye - originEye, ray.DirectionWorld) : 0;
+    return ray;
+}
+/// The world-space clip-to-world matrix of clipToEye and eyeWorld: the eye added to the position rows.
+float32x4x4 MakeCameraClipToWorld(float32x4x4 clipToEye, float32x3 eyeWorld)
+{
+    float32x4x4 clipToWorld = clipToEye;
+    clipToWorld[0] += eyeWorld.x * clipToEye[3];
+    clipToWorld[1] += eyeWorld.y * clipToEye[3];
+    clipToWorld[2] += eyeWorld.z * clipToEye[3];
+    return clipToWorld;
+}
+// Mirrors the CPU reference path's addresses: Scope is the 32-bit pixel index,
+// Event is the sample and dimensions follow LUDUS_PATH_RANDOM_* in
+// renderer_gpu_preview_layout.h. Host admission bounds depth, so every
+// dimension stays inside addressed-random layout v1.
+RandomAddress PixelRandomAddress(uint32 pixel, uint32 sample, uint32 dimension)
+{
+    return MakeRandomAddress(uint32x2(pixel, 0), sample, dimension);
+}
+float32 Random01(uint32 pixel, uint32 sample, uint32 dimension)
+{
+    return SampleRandomFloat01(Sampling.xy, PixelRandomAddress(pixel, sample, dimension));
+}
+float32x3 PositionWorld(uint32 t, float32x2 uv)
+{
+    uint32 b = t * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS;
+    return SceneValue(b).xyz * (1 - uv.x - uv.y) + SceneValue(b + 1).xyz * uv.x + SceneValue(b + 2).xyz * uv.y;
+}
+// Unnormalized shading normal at barycentric uv.
+float32x3 ShadingNormalWorld(uint32 t, float32x2 uv)
+{
+    uint32 b = t * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS;
+    return SceneValue(b + 3).xyz * (1 - uv.x - uv.y) + SceneValue(b + 4).xyz * uv.x + SceneValue(b + 5).xyz * uv.y;
+}
+// OrientReferenceGeometricNormal: pbrt-v4's FaceForward of the geometric normal into the hemisphere of the
+// interpolated shading normal (Pharr, Jakob and Humphreys, PBR 4th edition, section 6.5.3).
+float32x3 OrientedGeometricNormalWorld(uint32 t, float32x2 uv)
+{
+    float32x3 geometricNormalWorld =
+        SceneValue(t * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS + LUDUS_GPU_PREVIEW_GEOMETRIC_NORMAL_WORD).xyz;
+    return dot(ShadingNormalWorld(t, uv), geometricNormalWorld) < 0 ? -geometricNormalWorld : geometricNormalWorld;
+}
+float32x2 TexcoordUv(uint32 t, float32x2 uv)
+{
+    uint32 b = t * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS;
+    return SceneValue(b + 6).xy * (1 - uv.x - uv.y) + SceneValue(b + 6).zw * uv.x + SceneValue(b + 7).xy * uv.y;
+}
+float32x4 Surface(uint32 t, uint32 field)
+{
+    uint32 i = asuint(SceneValue(t * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS).w);
+    return SceneValue(Offsets.w + i * SurfaceLayout.x + field);
+}
+int32 Address(int32 i, int32 extent, bool isRepeat)
+{
+    if (isRepeat == false)
+        return clamp(i, 0, extent - 1);
+    int32 v = i % extent;
+    return v < 0 ? v + extent : v;
+}
+float32x4 Texel(uint32 t, int32 x, int32 y, uint32 map)
+{
+    uint32x4 layout = asuint(Surface(t, map == 2 ? 8 : map == 1 ? 7 : 5));
+    uint32x2 size = map == 2 ? asuint(Surface(t, 8).zw) : map == 1 ? asuint(Surface(t, 6).yz) : asuint(Surface(t, 1).zw);
+    uint32 flags = layout.y;
+    x = Address(x, int32(size.x), (flags & 2) != 0);
+    y = Address(y, int32(size.y), (flags & 4) != 0);
+    uint32 index = uint32(y) * size.x + uint32(x);
+    uint32 word = textureWords[layout.x + (index >> 2)][index & 3];
+    float32x4 c = float32x4(uint32x4(word & 255, (word >> 8) & 255, (word >> 16) & 255, word >> 24)) / 255.0;
+    if ((flags & 8) != 0)
+        c.xyz = float32x3(DecodeNormalizedSrgb(c.x), DecodeNormalizedSrgb(c.y), DecodeNormalizedSrgb(c.z));
+    return c;
+}
+// Thanks to the Slang authors, core module noinline attribute reference:
+// https://docs.shader-slang.org/en/latest/external/core-module-reference/attributes/noinline.html
+// Keep the four-texel bilinear filter out of line in SPIR-V. Slang's default
+// optimizer otherwise copies it into every material, emission and alpha-test
+// site, which made translated ray-graph Metal sources exceed the 2 MiB stage
+// artifact limit. SPIRV-Cross still marks the MSL function always_inline, and
+// Slang emits no inlining hint for Metal, WGSL or GLSL source; Vulkan drivers
+// make their own inlining decision when compiling the SPIR-V. DXIL keeps it inline:
+// DXC's SM 6.0 validator rejects the vector values left at an out-of-line call.
+[noinline]
+float32x4 Texture(uint32 t, float32x2 uv, uint32 map)
+{
+    if ((map == 2 ? asuint(Surface(t, 8).z) : asuint(Surface(t, map == 1 ? 6 : 4).w)) == 0)
+        return float32x4(1);
+    float32x4 transform = Surface(t, 3);
+    uv = uv * transform.xy + transform.zw;
+    uint32 flags = asuint(Surface(t, map == 2 ? 8 : map == 1 ? 7 : 5).y);
+    uint32x2 size = map == 2 ? asuint(Surface(t, 8).zw) : map == 1 ? asuint(Surface(t, 6).yz) : asuint(Surface(t, 1).zw);
+    uv.x = (flags & 2) != 0 ? frac(uv.x) : saturate(uv.x);
+    uv.y = (flags & 4) != 0 ? frac(uv.y) : saturate(uv.y);
+    float32x2 p = uv * float32x2(size);
+    if ((flags & 1) == 0)
+        return Texel(t, int32(floor(p.x)), int32(floor(p.y)), map);
+    p -= 0.5;
+    int32x2 cell = int32x2(floor(p));
+    float32x2 f = frac(p);
+    return lerp(lerp(Texel(t, cell.x, cell.y, map), Texel(t, cell.x + 1, cell.y, map), f.x),
+                lerp(Texel(t, cell.x, cell.y + 1, map), Texel(t, cell.x + 1, cell.y + 1, map), f.x),
+                f.y);
+}
+
+struct HitMaterial
+{
+    uint32 Triangle;
+#ifndef LUDUS_GPU_PREVIEW_CACHE_HIT
+    float32x2 Barycentric;
+#else
+    uint32 SurfaceAddress;
+    float32x2 TexcoordUv;
+#endif
+};
+HitMaterial LoadHitMaterial(uint32 triangle, float32x2 barycentric)
+{
+    HitMaterial material = void;
+    material.Triangle = triangle;
+#ifndef LUDUS_GPU_PREVIEW_CACHE_HIT
+    material.Barycentric = barycentric;
+#else
+    uint32 index = asuint(SceneValue(triangle * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS).w);
+    material.SurfaceAddress = Offsets.w + index * SurfaceLayout.x;
+    material.TexcoordUv = TexcoordUv(triangle, barycentric);
+#endif
+    return material;
+}
+float32x4 ReadHitSurface(in HitMaterial material, uint32 field)
+{
+#ifndef LUDUS_GPU_PREVIEW_CACHE_HIT
+    return Surface(material.Triangle, field);
+#else
+    return SceneValue(material.SurfaceAddress + field);
+#endif
+}
+float32x4 SampleHitTexture(in HitMaterial material, uint32 map)
+{
+#ifndef LUDUS_GPU_PREVIEW_CACHE_HIT
+    return Texture(material.Triangle, TexcoordUv(material.Triangle, material.Barycentric), map);
+#else
+    return Texture(material.Triangle, material.TexcoordUv, map);
+#endif
+}
+
+struct Hit
+{
+    uint32 Triangle;
+    float32 DistanceWorld;
+    float32x2 Barycentric;
+};
+/// Clamp a native intersector's barycentrics to the closed triangle, which GetSurfaceHit requires of a recorded hit.
+/// The hardware reports the two coordinates as separately rounded values, so a hit near the edge opposite corner 0 can
+/// sum just above one (Metal, on a wall's top edge in the Veach and Guibas template). As in IntersectBvhTriangle,
+/// 1 - second is exact or within half an ulp, so the float32 sum rounds to at most one; the change is within rounding.
+float32x2 ClampBarycentricToTriangle(float32x2 barycentric)
+{
+    float32 second = saturate(barycentric.x);
+    return float32x2(second, min(saturate(barycentric.y), 1 - second));
+}
+// Three outcomes preserve the existing software traversal failure contract.
+struct VisibilityResult
+{
+    bool HasFailed;
+    bool IsOccluded;
+};
+VisibilityResult ResolveVisibility(in Hit hit)
+{
+    VisibilityResult result = void;
+    result.HasFailed = hit.Triangle == LUDUS_GPU_PREVIEW_FAILED_TRIANGLE;
+    result.IsOccluded = result.HasFailed == false && hit.Triangle != LUDUS_GPU_PREVIEW_INVALID_TRIANGLE;
+    return result;
+}
+// Thanks to Dirk Gerrit van Antwerpen, "Solving Self-Intersection Artifacts in
+// DirectX Raytracing", NVIDIA Technical Blog (2023), "Error bounds":
+// https://developer.nvidia.com/blog/solving-self-intersection-artifacts-in-directx-raytracing/
+// Use the reference scene's conservative world-space error allowance, then the
+// representable-neighbor offset convention from FoundationMath, not RTX bounds.
+extern slang "preview_ray_query.slang"
+{
+    Hit Trace(float32x3 originWorld, float32x3 directionWorld, float32 minimum, float32 maximum,
+              bool isVisibility, uint32x2 excludedTriangles);
+    VisibilityResult TraceVisibility(float32x3 originWorld, float32x3 directionWorld, float32 minimum, float32 maximum);
+    bool TryDispatchGraphWork(uint32x3 dispatchPixel);
+    float32x3 EvaluatePreviewSample(uint32x2 positionPixel, uint32 pixel, uint32 sampleCount);
+    uint32 ReadPreviewCount(float32 value);
+    float32 WritePreviewCount(uint32 count);
+    bool HasResolvedGraphRadiance();
+    void CountPreviewFailure();
+    void CountInvalidPreviewRadiance();
+};
+float32x3 OffsetPositionWorld(float32x3 positionWorld, uint32 t, float32x3 directionWorld)
+{
+    float32x3 normalWorld = SceneValue(t * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS + 8).xyz;
+    float32x3 positionErrorWorld = SceneValue(t * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS + 9).xyz;
+    float32x3 offsetWorld =
+        normalWorld * dot(abs(normalWorld), positionErrorWorld) * (dot(normalWorld, directionWorld) < 0 ? -1 : 1);
+    float32x3 offsetPositionWorld = positionWorld + offsetWorld;
+    for (uint32 i = 0; i < 3; ++i)
+        if (offsetWorld[i] != 0)
+    {
+        uint32 b = asuint(offsetPositionWorld[i]);
+        if (offsetPositionWorld[i] == 0)
+            b = offsetWorld[i] > 0 ? 0x00800000 : 0x80800000;
+        else
+            b += (offsetPositionWorld[i] > 0) == (offsetWorld[i] > 0) ? 1 : 0xffffffff;
+        offsetPositionWorld[i] = asfloat(b);
+    }
+    return offsetPositionWorld;
+}
+float32 PowerWeight(float32 a, float32 b)
+{
+    if (a <= 0)
+        return 0;
+    if (b <= 0)
+        return 1;
+    float32 m = max(a, b);
+    a /= m;
+    b /= m;
+    return a * a / (a * a + b * b);
+}
+float32 AreaPdf(uint32 t, float32x3 fromPositionWorld, float32x3 toPositionWorld, float32 selection)
+{
+    if (selection <= 0)
+        return 0;
+    float32x3 offsetWorld = toPositionWorld - fromPositionWorld;
+    float32 cosine = abs(dot(SceneValue(t * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS + 8).xyz, -NormalizeOrZero(offsetWorld)));
+    return cosine > 0 ? selection * dot(offsetWorld, offsetWorld) /
+        (SceneValue(t * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS + 1).w * cosine)
+        : 0;
+}
+// Emitter words: ascending triangle index in X, inclusive integer power CDF in Y.
+// Matches the CPU reference's SelectReferenceEmitter/FindReferenceEmitter/ComputeEmitterSelection.
+uint32 EmitterCumulative(uint32 emitter)
+{
+    return sceneWords[Offsets.z + emitter].y;
+}
+uint32 SelectEmitter(uint32 value)
+{
+    uint32 low = 0;
+    uint32 high = Counts.z - 1;
+    while (low < high)
+    {
+        uint32 middle = low + (high - low) / 2;
+        if (EmitterCumulative(middle) <= value)
+            low = middle + 1;
+        else
+            high = middle;
+    }
+    return low;
+}
+bool FindEmitter(uint32 t, out uint32 outEmitter)
+{
+    outEmitter = 0;
+    uint32 low = 0;
+    uint32 high = Counts.z;
+    while (low < high)
+    {
+        uint32 middle = low + (high - low) / 2;
+        if (sceneWords[Offsets.z + middle].x < t)
+            low = middle + 1;
+        else
+            high = middle;
+    }
+    if (low == Counts.z || sceneWords[Offsets.z + low].x != t)
+        return false;
+    outEmitter = low;
+    return true;
+}
+// GetReferenceEmitterProbability: the power CDF's probability of emitter, zero for an empty total.
+float32 EmitterProbability(uint32 emitter)
+{
+    uint32 total = Counts.z == 0 ? 0 : EmitterCumulative(Counts.z - 1);
+    if (emitter >= Counts.z || total == 0)
+        return 0;
+    uint32 previous = emitter == 0 ? 0 : EmitterCumulative(emitter - 1);
+    return float32(EmitterCumulative(emitter) - previous) / float32(total);
+}
+float32 EmitterSelection(uint32 emitter, uint32 lightCount)
+{
+    if (lightCount == 0)
+        return 0;
+    return EmitterProbability(emitter) * (float32(Counts.z) / float32(lightCount));
+}
+float32 HitEmitterSelection(uint32 t, uint32 lightCount)
+{
+    uint32 emitter;
+    return FindEmitter(t, out emitter) == true ? EmitterSelection(emitter, lightCount) : 0;
+}
+/// GGX terms of the shared specular reflection lobe for unit view and light directions above the shading hemisphere,
+/// whose cosines are nv and nl: Fresnel (Schlick, or complex-IOR for the conductor lobes), Filament's distribution and
+/// the height-correlated Smith visibility, with ViewLambda the view term of the visible-normal density.
+struct GgxReflectionTerms
+{
+    float32x3 Fresnel;
+    float32 Distribution;
+    float32 Visibility;
+    float32 ViewLambda;
+};
+GgxReflectionTerms EvaluateGgxReflectionTerms(float32x3 color,
+                                              float32 metallic,
+                                              MaterialModel model,
+                                              float32x3 eta,
+                                              float32x3 extinction,
+                                              float32 alpha,
+                                              float32x3 normalWorld,
+                                              float32x3 v,
+                                              float32x3 l,
+                                              float32 nv,
+                                              float32 nl)
+{
+    GgxReflectionTerms result = void;
+    float32x3 halfWorld = NormalizeOrZero(v + l);
+    float32 vh = saturate(dot(v, halfWorld));
+    float32 a2 = alpha * alpha;
+    result.Distribution = ComputeGgxNormalDistribution(normalWorld, halfWorld, a2);
+    result.ViewLambda = sqrt(nv * nv * (1 - a2) + a2);
+    float32 gl = sqrt(nl * nl * (1 - a2) + a2);
+    result.Visibility = 0.5 / max(nl * result.ViewLambda + nv * gl, 1e-6);
+    float32x3 f0 = 0.04 * (1 - metallic) + color * metallic;
+    float32 term = 1 - vh;
+    result.Fresnel = f0 + (1 - f0) * term * term * term * term * term;
+    if (HasRoughConductorLobe(model) == true)
+        result.Fresnel = ComputeConductorFresnelRgb(vh, eta, extinction);
+    return result;
+}
+void EvaluateScattering(float32x3 color,
+                        float32 metallic,
+                        float32 roughness,
+                        MaterialModel model,
+                        float32x3 eta,
+                        float32x3 extinction,
+                        float32 conductorAlpha,
+                        uint32 programOffset,
+                        float32x3 normalWorld,
+                        float32x3 v,
+                        float32x3 l,
+                        out float32x3 outValue,
+                        out float32 outPdf)
+{
+    outValue = 0;
+    outPdf = 0;
+    float32 nv = dot(normalWorld, v);
+    float32 nl = dot(normalWorld, l);
+    if (nv <= 0 || nl <= 0)
+        return;
+    if (model == MaterialModel::Program)
+    {
+        MaterialProgramInputs inputs = void;
+        inputs.BaseColor = color;
+        inputs.Roughness = roughness;
+        inputs.Metallic = metallic;
+        float32x4 evaluated = EvaluateMaterialProgram(programOffset, inputs, normalWorld, v, l);
+        outValue = evaluated.xyz;
+        outPdf = evaluated.w;
+        return;
+    }
+    if (model == MaterialModel::ProjectBrdf)
+    {
+        float32x4 evaluated = EvaluateProjectBrdf(color, roughness, eta, extinction, nv, nl);
+        outValue = evaluated.xyz;
+        outPdf = evaluated.w;
+        return;
+    }
+    bool isMix = model == MaterialModel::DiffuseConductorMix;
+    if (model == MaterialModel::Diffuse || (isMix == true && metallic == 0))
+    {
+        outValue = color / PI;
+        outPdf = nl / PI;
+        return;
+    }
+    GgxReflectionTerms specular = EvaluateGgxReflectionTerms(color,
+                                                             metallic,
+                                                             model,
+                                                             eta,
+                                                             extinction,
+                                                             ComputeMaterialAlpha(model, roughness, conductorAlpha),
+                                                             normalWorld,
+                                                             v,
+                                                             l,
+                                                             nv,
+                                                             nl);
+    float32x3 fresnel = specular.Fresnel;
+    bool isConductor = model == MaterialModel::Conductor;
+    float32 diffuseFraction = isConductor == true ? 0 : 1 - metallic;
+    outValue = fresnel * (specular.Distribution * specular.Visibility) + color * (1 - fresnel) * (diffuseFraction / PI);
+    float32 probability = ComputeMaterialSpecularProbability(model, metallic);
+    if (isMix == true)
+        outValue =
+        fresnel * (specular.Distribution * specular.Visibility * probability) + color * ((1 - probability) / PI);
+    outPdf = probability * specular.Distribution / (2 * (nv + specular.ViewLambda)) + (1 - probability) * nl / PI;
+}
+/// The GGX specular lobe of EvaluateScattering alone: its value without the lobe's mixture weight, which is one
+/// except for DiffuseConductorMix, times that weight, and the visible-normal reflection density SampleScatteringBsdf
+/// proposes with probability one. Zero for directions outside the shading hemisphere and for models without the lobe
+/// (Diffuse, a DiffuseConductorMix of conductor weight zero, ProjectBrdf and Program). The remaining lobe of
+/// EvaluateScattering is diffuse. For MetallicRoughness that remainder still depends on the specular Fresnel term.
+void EvaluateScatteringSpecularLobe(float32x3 color,
+                                    float32 metallic,
+                                    float32 roughness,
+                                    MaterialModel model,
+                                    float32x3 eta,
+                                    float32x3 extinction,
+                                    float32 conductorAlpha,
+                                    float32x3 normalWorld,
+                                    float32x3 v,
+                                    float32x3 l,
+                                    out float32x3 outValue,
+                                    out float32 outPdf)
+{
+    outValue = 0;
+    outPdf = 0;
+    float32 nv = dot(normalWorld, v);
+    float32 nl = dot(normalWorld, l);
+    bool isMix = model == MaterialModel::DiffuseConductorMix;
+    if (nv <= 0 || nl <= 0 || model == MaterialModel::Diffuse || model == MaterialModel::ProjectBrdf ||
+        model == MaterialModel::Program || (isMix == true && metallic == 0))
+        return;
+    GgxReflectionTerms specular = EvaluateGgxReflectionTerms(color,
+                                                             metallic,
+                                                             model,
+                                                             eta,
+                                                             extinction,
+                                                             ComputeMaterialAlpha(model, roughness, conductorAlpha),
+                                                             normalWorld,
+                                                             v,
+                                                             l,
+                                                             nv,
+                                                             nl);
+    float32 weight = isMix == true ? ComputeMaterialSpecularProbability(model, metallic) : 1;
+    outValue = specular.Fresnel * (specular.Distribution * specular.Visibility * weight);
+    outPdf = specular.Distribution / (2 * (nv + specular.ViewLambda));
+}
+float32x3 SampleScatteringBsdf(float32x3 normalWorld, float32x3 viewDirectionWorld, float32 alpha, float32 probability, float32x3 u)
+{
+    if (dot(normalWorld, viewDirectionWorld) <= 0)
+        return float32x3(0);
+    float32x3 x = NormalizeOrZero(cross(abs(normalWorld.z) < 0.999 ? float32x3(0, 0, 1) : float32x3(0, 1, 0), normalWorld));
+    float32x3 y = cross(normalWorld, x);
+    float32 radius = sqrt(u.y);
+    float32 angle = 2 * PI * u.z;
+    float32 dx = radius * cos(angle);
+    float32 dy = radius * sin(angle);
+    float32x3 local;
+    if (u.x >= probability)
+        local = float32x3(dx, dy, sqrt(max(0, 1 - u.y)));
+    else
+    {
+        float32x3 lv =
+            float32x3(dot(viewDirectionWorld, x), dot(viewDirectionWorld, y), dot(viewDirectionWorld, normalWorld));
+        float32 a = alpha;
+        float32x3 stretch = NormalizeOrZero(float32x3(a * lv.xy, lv.z));
+        float32 len = dot(stretch.xy, stretch.xy);
+        float32x3 tangent = len > 0 ? float32x3(-stretch.y, stretch.x, 0) / sqrt(len) : float32x3(1, 0, 0);
+        float32x3 bitangent = cross(stretch, tangent);
+        float32 blend = 0.5 * (1 + stretch.z);
+        float32 wy = (1 - blend) * sqrt(max(0, 1 - dx * dx)) + blend * dy;
+        float32x3 hemisphere = tangent * dx + bitangent * wy + stretch * sqrt(max(0, 1 - dx * dx - wy * wy));
+        float32x3 hl = NormalizeOrZero(float32x3(a * hemisphere.xy, max(0, hemisphere.z)));
+        float32x3 h = x * hl.x + y * hl.y + normalWorld * hl.z;
+        return NormalizeOrZero(h * (2 * dot(viewDirectionWorld, h)) - viewDirectionWorld);
+    }
+    return NormalizeOrZero(x * local.x + y * local.y + normalWorld * local.z);
+}
+// Legacy authored shaders retain their existing metallic/roughness helper signatures.
+void Evaluate(float32x3 color,
+              float32 metallic,
+              float32 roughness,
+              float32x3 normalWorld,
+              float32x3 viewWorld,
+              float32x3 lightWorld,
+              out float32x3 outValue,
+              out float32 outPdf)
+{
+    EvaluateScattering(color,
+                       metallic,
+                       roughness,
+                       MaterialModel::MetallicRoughness,
+                       float32x3(1),
+                       float32x3(0),
+                       1,
+                       0,
+                       normalWorld,
+                       viewWorld,
+                       lightWorld,
+                       out outValue,
+                       out outPdf);
+}
+float32x3 SampleBsdf(float32x3 normalWorld, float32x3 viewWorld, float32 roughness, float32 probability, float32x3 samples)
+{
+    return SampleScatteringBsdf(normalWorld, viewWorld, roughness * roughness, probability, samples);
+}
+
+float32x4 InterpolateTriangle(uint32 triangle, uint32 first, in float32x2 barycentric)
+{
+    return SceneValue(triangle * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS + first) * (1 - barycentric.x - barycentric.y) +
+        SceneValue(triangle * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS + first + 1) * barycentric.x +
+        SceneValue(triangle * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS + first + 2) * barycentric.y;
+}
+// Match InterpolateReferenceColor: mesh vertex multipliers have an admitted [0,1]
+// domain. Preserve invalid arithmetic for the GPU reference's failure reporting.
+float32x4 InterpolateTriangleColor(uint32 triangle, in float32x2 barycentric)
+{
+    float32x4 color = InterpolateTriangle(triangle, LUDUS_GPU_PREVIEW_VERTEX_COLOR_WORD, barycentric);
+    return IsFiniteBits(color) == true ? saturate(color) : color;
+}
+float32x2 ComputeEnvironmentCoordinates(in float32x3 directionWorld)
+{
+    float32 longitude = atan2(directionWorld.z, directionWorld.x) / (2 * PI);
+    return float32x2(longitude - floor(longitude), atan2(length(directionWorld.xz), directionWorld.y) / PI);
+}
+float32 ComputeEnvironmentSolidAngle(uint32 row, uint32 width, uint32 height)
+{
+    // Subtractive cosine loses FP32 precision near poles; use the sine identity.
+    return (2 * PI / float32(width)) * 2 * sin(PI * (float32(row) + 0.5) / float32(height)) * sin(PI / (2 * float32(height)));
+}
+float32x4 EvaluateEnvironmentWorld(in float32x3 directionWorld)
+{
+    if (SurfaceLayout.w == 0)
+        return float32x4(Environment.xyz, 1 / (4 * PI));
+    uint32 width = asuint(SceneValue(SurfaceLayout.w - 1).x);
+    uint32 height = asuint(SceneValue(SurfaceLayout.w - 1).y);
+    uint32x2 cell =
+        min(uint32x2(ComputeEnvironmentCoordinates(directionWorld) * float32x2(uint32x2(width, height))), uint32x2(width - 1, height - 1));
+    uint32 pixel = cell.y * width + cell.x;
+    float32x4 value = SceneValue(SurfaceLayout.w + pixel);
+    float32 previous = pixel == 0 ? 0 : SceneValue(SurfaceLayout.w + pixel - 1).w;
+    value.w = (value.w - previous) / ComputeEnvironmentSolidAngle(cell.y, width, height);
+    return value;
+}
+void SampleEnvironmentWorld(float32 selector,
+                            float32 latitude,
+                            out float32x3 outDirectionWorld,
+                            out float32x3 outRadiance,
+                            out float32 outPdf)
+{
+    if (SurfaceLayout.w == 0)
+    {
+        float32 cosine = 1 - 2 * selector;
+        float32 radius = sqrt(max(0, 1 - cosine * cosine));
+        outDirectionWorld = float32x3(radius * cos(2 * PI * latitude), radius * sin(2 * PI * latitude), cosine);
+        outRadiance = Environment.xyz;
+        outPdf = 1 / (4 * PI);
+        return;
+    }
+    uint32 width = asuint(SceneValue(SurfaceLayout.w - 1).x);
+    uint32 height = asuint(SceneValue(SurfaceLayout.w - 1).y);
+    uint32 low = 0;
+    uint32 high = width * height - 1;
+    while (low < high)
+    {
+        uint32 middle = low + (high - low) / 2;
+        if (SceneValue(SurfaceLayout.w + middle).w <= selector)
+            low = middle + 1;
+        else
+            high = middle;
+    }
+    float32x4 value = SceneValue(SurfaceLayout.w + low);
+    float32 previous = low == 0 ? 0 : SceneValue(SurfaceLayout.w + low - 1).w;
+    float32 probability = value.w - previous;
+    float32 longitude = (float32(low % width) + (selector - previous) / probability) * (2 * PI / float32(width));
+    float32 row = float32(low / width);
+    float32 cosine = lerp(cos(PI * row / float32(height)), cos(PI * (row + 1) / float32(height)), latitude);
+    float32 radius = sqrt(max(0, 1 - cosine * cosine));
+    outDirectionWorld = float32x3(radius * cos(longitude), cosine, radius * sin(longitude));
+    outRadiance = value.xyz;
+    outPdf = probability / ComputeEnvironmentSolidAngle(low / width, width, height);
+}
+float32x3 Integrate(uint32 pixel, uint32 sample)
+{
+    if (SurfaceLayout.x != LUDUS_GPU_PREVIEW_SURFACE_WORDS || SurfaceLayout.z != LUDUS_GPU_PREVIEW_KERNEL_VERSION)
+        return float32x3(-1);
+    float32x2 jitter = (Sampling.z & 4) != 0 ? float32x2(0.5) : float32x2(Random01(pixel, sample, 0), Random01(pixel, sample, 1));
+    float32x2 positionUv = (float32x2(uint32x2(pixel % Dimensions.x, pixel / Dimensions.x)) + jitter) / float32x2(Dimensions.xy);
+    float32 nearClipZ = (Sampling.z & 1) != 0 ? 1 : 0;
+    // Match RT1's eye-relative camera ray (GenerateCameraRay), including its infinite far plane.
+    CameraRaySegment camera = MakeCameraRaySegment(ClipToEye,
+                                                   CameraPositionWorld.xyz,
+                                                   CameraPositionWorld.w != 0,
+                                                   float32x2(positionUv.x * 2 - 1, 1 - positionUv.y * 2),
+                                                   nearClipZ);
+    float32x3 originWorld = camera.OriginWorld;
+    float32x3 directionWorld = camera.DirectionWorld;
+    float32 minimum = camera.MinDistanceWorld;
+    float32 maximum = Options.x;
+    if (camera.HasFarPlane == true)
+        maximum = camera.MaxDistanceWorld;
+    else
+    {
+        maximum = 0;
+        for (uint32 corner = 0; corner < 8; ++corner)
+        {
+            float32x3 boundsCornerWorld = float32x3((corner & 1) != 0 ? BoundsMaximumWorld.x : BoundsMinimumWorld.x,
+                                                    (corner & 2) != 0 ? BoundsMaximumWorld.y : BoundsMinimumWorld.y,
+                                                    (corner & 4) != 0 ? BoundsMaximumWorld.z : BoundsMinimumWorld.z);
+            maximum = max(maximum, length(boundsCornerWorld - originWorld));
+        }
+        maximum = maximum * 1.000001 + 1;
+    }
+    float32x3 radiance = float32x3(0);
+    float32x3 throughput = float32x3(1);
+    float32x3 previousPositionWorld = float32x3(0);
+    float32 previousPdf = 0;
+    uint32 lights = Counts.w + Counts.z + ((SurfaceLayout.w != 0 || HasPositiveComponent(Environment.xyz) == true) ? 1 : 0);
+    for (uint32 depth = 0; depth <= Dimensions.z; ++depth)
+    {
+        Hit hit = Trace(originWorld, directionWorld, minimum, maximum, false, uint32x2(LUDUS_GPU_PREVIEW_INVALID_TRIANGLE));
+        if (hit.Triangle == LUDUS_GPU_PREVIEW_FAILED_TRIANGLE)
+            return float32x3(-1);
+        if (hit.Triangle == LUDUS_GPU_PREVIEW_INVALID_TRIANGLE)
+        {
+            float32x4 environment = EvaluateEnvironmentWorld(directionWorld);
+            float32 w = depth == 0 ? 1 : PowerWeight(previousPdf, lights > 0 ? environment.w / float32(lights) : 0);
+            radiance += throughput * environment.xyz * w;
+            break;
+        }
+        uint32 t = hit.Triangle;
+        HitMaterial material = LoadHitMaterial(t, hit.Barycentric);
+        float32x3 positionWorld = PositionWorld(t, hit.Barycentric);
+        float32x3 geometricNormalWorld = OrientedGeometricNormalWorld(t, hit.Barycentric);
+        float32x3 viewDirectionWorld = -directionWorld;
+        float32x3 emission =
+            ReadHitSurface(material, LUDUS_GPU_PREVIEW_EMISSION_WORD).xyz * SampleHitTexture(material, 2).xyz;
+        if (asuint(ReadHitSurface(material, LUDUS_GPU_PREVIEW_TEXTURE_OPTIONS_WORD).w) == 0 &&
+            dot(geometricNormalWorld, viewDirectionWorld) <= 0)
+            emission = float32x3(0);
+        radiance +=
+            throughput * emission *
+            (depth == 0
+             ? 1
+             : PowerWeight(previousPdf,
+                           AreaPdf(t, previousPositionWorld, positionWorld, HitEmitterSelection(t, lights))));
+        // pbrt-v4's reflection models scatter on the viewer's side of the surface (reference_path.cpp cites the
+        // source); emission above stays one-sided.
+        bool isBackFace = dot(geometricNormalWorld, viewDirectionWorld) < 0;
+        float32x3 scatteringNormalWorld = isBackFace == true ? -geometricNormalWorld : geometricNormalWorld;
+        if (depth >= Dimensions.z || dot(scatteringNormalWorld, viewDirectionWorld) <= 0)
+            break;
+        // Corner normals on both sides of the face can cancel; pbrt-v4 then shades with the geometric normal.
+        float32x3 normalWorld = NormalizeOrZero(ShadingNormalWorld(t, hit.Barycentric));
+        if (all(normalWorld == float32x3(0)) == true)
+            normalWorld = geometricNormalWorld;
+        float32x3 color =
+            saturate(ReadHitSurface(material, LUDUS_GPU_PREVIEW_BASE_COLOR_WORD).xyz * SampleHitTexture(material, 0).xyz);
+        if (asuint(ReadHitSurface(material, LUDUS_GPU_PREVIEW_SURFACE_OPTIONS_WORD).z) != 0)
+            color *= InterpolateTriangleColor(t, hit.Barycentric).xyz;
+        float32 metallic = ReadHitSurface(material, LUDUS_GPU_PREVIEW_BASE_COLOR_WORD).w;
+        float32 roughness = ReadHitSurface(material, LUDUS_GPU_PREVIEW_ROUGHNESS_WORD).x;
+        float32x4 etaAndModel = ReadHitSurface(material, LUDUS_GPU_PREVIEW_SCATTERING_ETA_WORD);
+        float32x4 extinctionAndAlpha = ReadHitSurface(material, LUDUS_GPU_PREVIEW_SCATTERING_K_WORD);
+        MaterialModel model = MaterialModel(asuint(etaAndModel.w));
+        uint32 programOffset = asuint(ReadHitSurface(material, LUDUS_GPU_PREVIEW_SCATTERING_ALPHA_WORD).w);
+        if (asuint(ReadHitSurface(material, LUDUS_GPU_PREVIEW_SURFACE_MAP_WORD).w) != 0)
+        {
+            SurfaceParameters parameters =
+                DecodeSurfaceParameters(SampleHitTexture(material, 1),
+                                        metallic,
+                                        roughness,
+                                        ReadHitSurface(material, LUDUS_GPU_PREVIEW_SURFACE_MAP_WORD).x);
+            metallic = parameters.Metallic;
+            roughness = parameters.Roughness;
+            float32x2 uvScale = ReadHitSurface(material, LUDUS_GPU_PREVIEW_UV_TRANSFORM_WORD).xy;
+            float32x4 authoredTangentWorld = InterpolateTriangle(t, 10, hit.Barycentric);
+            if (asuint(ReadHitSurface(material, LUDUS_GPU_PREVIEW_SURFACE_OPTIONS_WORD).z) != 0 &&
+                abs(authoredTangentWorld.w) > 0.5)
+            {
+                float32x3 tangentWorld = NormalizeOrZero(authoredTangentWorld.xyz -
+                                                         normalWorld * dot(normalWorld, authoredTangentWorld.xyz));
+                normalWorld = NormalizeOrZero(tangentWorld * parameters.NormalTangent.x +
+                                              cross(normalWorld, tangentWorld) * (authoredTangentWorld.w < 0 ? -1 : 1) *
+                                              parameters.NormalTangent.y +
+                                              normalWorld * parameters.NormalTangent.z);
+            }
+            else
+                normalWorld = ApplyNormalWorld(normalWorld,
+                                               parameters.NormalTangent,
+                                               SceneValue(t * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS + 1).xyz -
+                                               SceneValue(t * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS).xyz,
+                                               SceneValue(t * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS + 2).xyz -
+                                               SceneValue(t * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS).xyz,
+                                               (SceneValue(t * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS + 6).zw -
+                                                SceneValue(t * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS + 6).xy) *
+                                               uvScale,
+                                               (SceneValue(t * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS + 7).xy -
+                                                SceneValue(t * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS + 6).xy) *
+                                               uvScale);
+        }
+        if (isBackFace == true)
+            normalWorld = -normalWorld;
+        uint32 dimension = LUDUS_PATH_RANDOM_FIRST_BOUNCE_DIMENSION + depth * LUDUS_PATH_RANDOM_DIMENSIONS_PER_BOUNCE;
+        if (lights > 0)
+        {
+            uint32 selected;
+            if (TrySampleRandomBounded(Sampling.xy, PixelRandomAddress(pixel, sample, dimension), lights, out selected) ==
+                false)
+                return float32x3(-1);
+            float32x3 lightDirectionWorld;
+            float32x3 lightColor = float32x3(0);
+            float32x3 lightPositionWorld = float32x3(0);
+            float32 pdf = 0;
+            float32 range = Options.x;
+            uint32 emitter = LUDUS_GPU_PREVIEW_INVALID_TRIANGLE;
+            bool isDelta = false;
+            bool hasFiniteEndpoint = false;
+            if (selected < Counts.w)
+            {
+                uint32 light = SurfaceLayout.y + selected * LUDUS_GPU_PREVIEW_LIGHT_WORDS;
+                float32x4 colorAndKind = SceneValue(light);
+                float32x4 positionAndRangeWorld = SceneValue(light + 1);
+                float32x4 directionAndConeWorld = SceneValue(light + 2);
+                lightColor = colorAndKind.xyz;
+                lightDirectionWorld = -directionAndConeWorld.xyz;
+                pdf = 1 / float32(lights);
+                isDelta = true;
+                if (colorAndKind.w != 0)
+                {
+                    lightPositionWorld = positionAndRangeWorld.xyz;
+                    float32x3 offsetWorld = lightPositionWorld - positionWorld;
+                    float32 distanceSquared = dot(offsetWorld, offsetWorld);
+                    if (distanceSquared <= 0)
+                        return float32x3(-1);
+                    range = sqrt(distanceSquared);
+                    lightDirectionWorld = offsetWorld / range;
+                    hasFiniteEndpoint = true;
+                    float32 ratio = range / positionAndRangeWorld.w;
+                    float32 window = max(1 - ratio * ratio * ratio * ratio, 0);
+                    float32 angular = 1;
+                    if (colorAndKind.w == 2)
+                    {
+                        float32 cone =
+                            saturate((dot(-lightDirectionWorld, directionAndConeWorld.xyz) - directionAndConeWorld.w) /
+                                     (SceneValue(light + 3).x - directionAndConeWorld.w));
+                        angular = cone * cone;
+                    }
+                    if (colorAndKind.w == 3 || colorAndKind.w == 4)
+                    {
+                        float32 emitterCosine = dot(-lightDirectionWorld, directionAndConeWorld.xyz);
+                        angular = colorAndKind.w == 4 ? abs(emitterCosine) : max(emitterCosine, 0);
+                    }
+                    lightColor *= range <= Options.x ? window * window * angular / max(distanceSquared, 1e-4) : 0;
+                }
+            }
+            else if (selected - Counts.w < Counts.z)
+            {
+                uint32 total = EmitterCumulative(Counts.z - 1);
+                uint32 value = 0;
+                if (total != 0 && TrySampleRandomBounded(
+                    Sampling.xy,
+                    PixelRandomAddress(pixel, sample, dimension + LUDUS_PATH_RANDOM_EMITTER_SLOT),
+                    total,
+                    out value) == false)
+                    return float32x3(-1);
+                uint32 selectedEmitter = total == 0 ? 0 : SelectEmitter(value);
+                emitter = asuint(SceneValue(Offsets.z + selectedEmitter).x);
+                float32 root = sqrt(Random01(pixel, sample, dimension + 1));
+                float32x2 uv = float32x2(root * (1 - Random01(pixel, sample, dimension + 2)), 0);
+                uv.y = root - uv.x;
+                lightPositionWorld = PositionWorld(emitter, uv);
+                float32x3 offsetWorld = lightPositionWorld - positionWorld;
+                range = length(offsetWorld);
+                lightDirectionWorld = NormalizeOrZero(offsetWorld);
+                pdf = total == 0 ? 0
+                    : AreaPdf(emitter,
+                              positionWorld,
+                              lightPositionWorld,
+                              EmitterSelection(selectedEmitter, lights));
+                if ((asuint(Surface(emitter, 5).w) != 0 ||
+                     dot(OrientedGeometricNormalWorld(emitter, uv), -lightDirectionWorld) > 0) &&
+                    range <= Options.x &&
+                    (asuint(Surface(emitter, 5).z) == 0 || Texture(emitter, TexcoordUv(emitter, uv), 0).w *
+                     Surface(emitter, 2).w *
+                     InterpolateTriangleColor(emitter, uv).w >=
+                     Surface(emitter, 1).y))
+                    lightColor = Surface(emitter, 4).xyz * Texture(emitter, TexcoordUv(emitter, uv), 2).xyz;
+            }
+            else
+            {
+                SampleEnvironmentWorld(Random01(pixel, sample, dimension + 1),
+                                       Random01(pixel, sample, dimension + 2),
+                                       out lightDirectionWorld,
+                                       out lightColor,
+                                       out pdf);
+                pdf /= float32(lights);
+            }
+            float32x3 value;
+            float32 bsdfPdf;
+            EvaluateScattering(color,
+                               metallic,
+                               roughness,
+                               model,
+                               etaAndModel.xyz,
+                               extinctionAndAlpha.xyz,
+                               extinctionAndAlpha.w,
+                               programOffset,
+                               normalWorld,
+                               viewDirectionWorld,
+                               lightDirectionWorld,
+                               out value,
+                               out bsdfPdf);
+            if (pdf > 0 && HasPositiveComponent(lightColor) == true && dot(normalWorld, lightDirectionWorld) > 0 &&
+                dot(scatteringNormalWorld, lightDirectionWorld) > 0)
+            {
+                float32x3 shadowOriginWorld = OffsetPositionWorld(positionWorld, t, lightDirectionWorld);
+                float32x3 shadowDirectionWorld = lightDirectionWorld;
+                float32 distance = range;
+                if (emitter != LUDUS_GPU_PREVIEW_INVALID_TRIANGLE)
+                {
+                    float32x3 shadowEndWorld = OffsetPositionWorld(lightPositionWorld, emitter, -lightDirectionWorld);
+                    float32x3 offsetWorld = shadowEndWorld - shadowOriginWorld;
+                    distance = length(offsetWorld);
+                    shadowDirectionWorld = NormalizeOrZero(offsetWorld);
+                    distance = asfloat(asuint(distance) - 1);
+                }
+                else if (hasFiniteEndpoint == true)
+                {
+                    float32x3 offsetWorld = lightPositionWorld - shadowOriginWorld;
+                    distance = length(offsetWorld);
+                    shadowDirectionWorld = NormalizeOrZero(offsetWorld);
+                    distance = asfloat(asuint(distance) - 1);
+                }
+                VisibilityResult shadow = TraceVisibility(shadowOriginWorld, shadowDirectionWorld, 0, distance);
+                if (shadow.HasFailed == true)
+                    return float32x3(-1);
+                if (shadow.IsOccluded == false)
+                    radiance +=
+                    throughput * value * lightColor *
+                    (dot(normalWorld, lightDirectionWorld) * (isDelta == true ? 1 : PowerWeight(pdf, bsdfPdf)) / pdf);
+            }
+        }
+        float32x3 samples = float32x3(Random01(pixel, sample, dimension + 3),
+                                      Random01(pixel, sample, dimension + 4),
+                                      Random01(pixel, sample, dimension + 5));
+        MaterialProgramInputs programInputs = void;
+        programInputs.BaseColor = color;
+        programInputs.Roughness = roughness;
+        programInputs.Metallic = metallic;
+        float32x3 outgoingDirectionWorld =
+            model == MaterialModel::Program
+            ? SampleMaterialProgramDirection(programOffset, programInputs, normalWorld, viewDirectionWorld, samples)
+            : model == MaterialModel::ProjectBrdf
+            ? SampleProjectBrdfDirection(roughness,
+                                         etaAndModel.xyz,
+                                         extinctionAndAlpha.xyz,
+                                         normalWorld,
+                                         viewDirectionWorld,
+                                         samples)
+            : SampleScatteringBsdf(normalWorld,
+                                   viewDirectionWorld,
+                                   ComputeMaterialAlpha(model, roughness, extinctionAndAlpha.w),
+                                   ComputeMaterialSpecularProbability(model, metallic),
+                                   samples);
+        if (dot(normalWorld, outgoingDirectionWorld) <= 0 || dot(scatteringNormalWorld, outgoingDirectionWorld) <= 0)
+            break;
+        float32x3 value;
+        float32 pdf;
+        EvaluateScattering(color,
+                           metallic,
+                           roughness,
+                           model,
+                           etaAndModel.xyz,
+                           extinctionAndAlpha.xyz,
+                           extinctionAndAlpha.w,
+                           programOffset,
+                           normalWorld,
+                           viewDirectionWorld,
+                           outgoingDirectionWorld,
+                           out value,
+                           out pdf);
+        if (pdf <= 0)
+            break;
+        throughput *= value * (dot(normalWorld, outgoingDirectionWorld) / pdf);
+        if (HasPositiveComponent(throughput) == false)
+            break;
+        if (depth + 1 >= Dimensions.w)
+        {
+            float32 keep = clamp(max(throughput.x, max(throughput.y, throughput.z)), 0.05, 0.95);
+            if (Random01(pixel, sample, dimension + 6) >= keep)
+                break;
+            throughput /= keep;
+        }
+        previousPdf = pdf;
+        previousPositionWorld = positionWorld;
+        originWorld = OffsetPositionWorld(positionWorld, t, outgoingDirectionWorld);
+        directionWorld = outgoingDirectionWorld;
+        minimum = 0;
+        maximum = Options.x;
+    }
+    return radiance;
+}
+// The graph wrapper owns the entry point when this kernel is included as a helper.
+// Calling another annotated compute entry point hangs Slang 2026.1.2's parameter transform.
+// A tiled capture dispatches one row band per submission; Tile places the band in the full image, so pixel
+// indices, sample streams and accumulation are those of an untiled dispatch.
+[stage(compute), threads(LUDUS_GPU_PREVIEW_TRANSPORT_GROUP_WIDTH, LUDUS_GPU_PREVIEW_TRANSPORT_GROUP_HEIGHT, 1)]
+void ComputeMain(uint32x3 dispatchPixel : DispatchThreadId)
+{
+    if (TryDispatchGraphWork(dispatchPixel) == true)
+        return;
+    uint32x3 positionPixel = uint32x3(dispatchPixel.xy + Tile.xy, dispatchPixel.z);
+    if (positionPixel.x >= Tile.z || positionPixel.y >= Tile.w)
+        return;
+    uint32 pixel = positionPixel.y * Dimensions.x + positionPixel.x;
+    float32x4 sum = accumulation[pixel * 2];
+    float32x4 compensation = accumulation[pixel * 2 + 1];
+    float32 historyTag = float32((Sampling.z >> LUDUS_GPU_PREVIEW_HISTORY_SHIFT) * 2);
+    if (compensation.w != historyTag && compensation.w != historyTag + 1)
+    {
+        sum = float32x4(0);
+        accumulation[pixel * 2] = float32x4(0); // Scene callbacks read the sample index from this buffer.
+        compensation = float32x4(0, 0, 0, historyTag);
+    }
+    uint32 sampleCount = ReadPreviewCount(sum.w);
+    // Graphs average only when an authored Accumulate operation supplies a positive limit.
+    bool hasAccumulation = Sampling.w != 0;
+    bool shouldSample = hasAccumulation == false || (sampleCount < Sampling.w && compensation.w == historyTag);
+    if (shouldSample == true)
+    {
+        float32x3 sample = EvaluatePreviewSample(positionPixel.xy, pixel, sampleCount);
+        bool isInvalid = IsFiniteBits(sample) == false || any(sample < float32x3(0)) == true;
+        if (hasAccumulation == false)
+        {
+            sum.xyz = sample;
+            sampleCount += 1;
+            // A sample-only pass counts a pixel when it turns failed, not on every failing frame.
+            if (isInvalid == true && compensation.w == historyTag)
+                CountPreviewFailure();
+            compensation.w = isInvalid == true ? historyTag + 1 : historyTag;
+        }
+        else if (isInvalid == true)
+        {
+            // Sampling requires an unlatched history, so this is the pixel's only latch.
+            CountPreviewFailure();
+            compensation.w = historyTag + 1;
+        }
+        else
+        {
+            if (HasResolvedGraphRadiance() == true)
+            {
+                // Keep the existing raw-capture sum/count ABI. Count measures completed
+                // invocations, including burn-in and unfinished RB tours, not IID samples.
+                float32x3 next = sample * float32(sampleCount + 1);
+                if (IsFiniteBits(next) == false)
+                {
+                    CountInvalidPreviewRadiance();
+                    compensation.w = historyTag + 1;
+                }
+                else
+                {
+                    sum.xyz = next;
+                    compensation.xyz = float32x3(0);
+                    sampleCount += 1;
+                }
+            }
+            else
+            {
+                float32x3 adjusted = sample - compensation.xyz;
+                float32x3 next = sum.xyz + adjusted;
+                compensation.xyz = (next - sum.xyz) - adjusted;
+                if (IsFiniteBits(next) == false || IsFiniteBits(compensation.xyz) == false)
+                {
+                    CountInvalidPreviewRadiance();
+                    compensation.w = historyTag + 1;
+                }
+                else
+                {
+                    sum.xyz = next;
+                    sampleCount += 1;
+                }
+            }
+        }
+        sum.w = WritePreviewCount(sampleCount);
+        accumulation[pixel * 2] = sum;
+        accumulation[pixel * 2 + 1] = compensation;
+    }
+    float32x3 mean = hasAccumulation == true && sampleCount > 0 ? sum.xyz / float32(sampleCount) : sum.xyz;
+    // OIDN filters linear HDR in place, preserving accumulation and the error tag.
+    // Its consumer applies display conversion only after the native denoising pass.
+    if ((Sampling.z & LUDUS_GPU_PREVIEW_DENOISING_FLAG) != 0)
+    {
+        colors[pixel] = float32x4(compensation.w != historyTag ? float32x3(1, 0, 1) : mean,
+                                  compensation.w != historyTag ? -1 : float32(pixel));
+        return;
+    }
+    static const uint32 TONE_MAPPING_CHANNEL_COUNT = 3;
+    static const float32 SRGB_LINEAR_THRESHOLD = 0.0031308;
+    static const float32 SRGB_POWER_SCALE = 1.055;
+    static const float32 SRGB_GAMMA = 2.4;
+    static const float32 SRGB_POWER_OFFSET = 0.055;
+    static const float32 SRGB_LINEAR_SCALE = 12.92;
+    float32x3 displayColor = mean;
+    if (Options.y > 0 && (Sampling.z & LUDUS_GPU_PREVIEW_PBR_NEUTRAL_FLAG) != 0)
+    {
+        displayColor = MapSceneToDisplay(mean, Options.y, DISPLAY_CURVE_PBR_NEUTRAL);
+    }
+    else if (Options.y > 0)
+    {
+        float32x3 linear = mean * Options.y;
+        for (uint32 channel = 0; channel < TONE_MAPPING_CHANNEL_COUNT; ++channel)
+        {
+            // Finite nonnegative radiance can overflow when exposure is applied.
+            // Reinhard tends to one there; do not encode an infinity/infinity NaN.
+            linear[channel] = IsFiniteBits(linear[channel]) == true ? linear[channel] / (1 + linear[channel]) : 1;
+        }
+        float32x3 encoded = select(linear > float32x3(SRGB_LINEAR_THRESHOLD),
+                                   SRGB_POWER_SCALE * pow(linear, 1.0 / SRGB_GAMMA) - SRGB_POWER_OFFSET,
+                                   linear * SRGB_LINEAR_SCALE);
+        displayColor = encoded;
+    }
+    colors[pixel] = float32x4(compensation.w != historyTag ? float32x3(1, 0, 1) : saturate(displayColor), float32(pixel));
+}
+
+float32x4 Texture(uint32 t, float32x2 uv)
+{
+    return Texture(t, uv, 0);
+}
+
+float32x4 SampleHitTexture(in HitMaterial material)
+{
+    return SampleHitTexture(material, 0);
+}

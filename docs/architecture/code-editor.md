@@ -1,14 +1,18 @@
 # Code editor architecture: shaders, scripts and project text
 
-Status: proposed target design, 2026-11-03, against `develop` at `eebc2f20`.
-The foundation it extends is implemented and documented in
+Status: M0–M8 delivered; M9 implementation complete (change markers, overview
+ruler, design tokens, shape-independent severity and change indicators,
+accessible announcements, browser-unavailable reporting and docs). Target design
+originally drafted 2026-11-03 against `develop` at `eebc2f20`.
+The foundation it extends is documented in
 [Source editing direction](editor-gui-systems.md#source-editing-direction):
 the document seam, compiler diagnostics, the `slangd` adapter and the formatter
 bounds. That section remains the owner of those implemented contracts; this page
-owns the target product, the remaining architecture and the delivery order. The
-implementation specification and prompts are in the
-[Kiro handoff](code-editor-kiro-handoff.md). Nothing below is implemented unless
-the [baseline](#baseline) says so.
+owns the product design, budgets and delivery order. The implementation
+specification and prompts are in the
+[Kiro handoff](code-editor-kiro-handoff.md). See the
+[task ledger](../../.kiro/specs/code-editor/tasks.md) for milestone evidence
+and remaining cross-platform reference runs.
 
 ## Goal
 
@@ -61,18 +65,20 @@ add one.
 
 ## Baseline
 
-What `develop` at `eebc2f20` already has, so that no milestone rebuilds it:
+Current implementation status through M9 (originally baselined against `develop` at `eebc2f20`):
 
 | Area | Implemented | Missing |
 | --- | --- | --- |
-| Surface | `CodeEditor` over `QPlainTextEdit`: line gutter, current-line and bracket highlight, indent guides, word wrap, font zoom, bracket pairing, auto-indent | Multi-cursor, column selection, folding, sticky scroll, overview ruler, inlay text, minimap |
-| Commands | Indent/outdent, toggle comment, duplicate/move/delete lines, go to line, bottom find/replace bar (case only) | Regex/whole-word/in-selection find, find in files, snippets, surround, expand selection |
-| Documents | `CodeDocumentHost` seam with UTF-8 edits, revisions and one owner history; render-graph package host | A host for ordinary project files; a tab per file; the Scripts work area still uses a bare `QPlainTextEdit`; standalone shaders and scripts open in an external editor |
-| Syntax | Single-line Slang lexer with multi-line state in `CodeSyntaxHighlighter` | Luau, C/C++, JSON, CMake and Markdown; structure for folding, outline or breadcrumbs |
-| Semantics | Lazy `slangd`: completion, signature help, symbols, definition, references, a Back/Forward history, and Quick Open over package files | Hover, live diagnostics, semantic tokens, inlay hints, rename, code actions, completion resolve, snippets; any non-Slang server |
-| Formatting | Explicit Format Document with pinned clang-format for shaders | Format selection, format on save, Luau and C++ profiles |
-| Diagnostics | Compiler/build markers anchored through edits, out-of-date marking, Error List navigation | Live analysis kept apart from build results; quick fixes |
-| Debugging | Scripts work area for Luau, Native Debugger for supervised GameHost with `lldb-dap`; see [Debugging Live Play](../development/code-editor.md#debugging-live-play) | Target qualification and author workflows tracked in M8 |
+| Surface | `CodeEditor` over `QPlainTextEdit`: line gutter, change markers, diagnostic shapes, overview ruler, multi-cursor, column selection, folding, sticky scroll, inlay text, current-line and bracket highlight, indent guides, word wrap, font zoom, bracket pairing, auto-indent | Minimap (deferred Tier 3) |
+| Commands | Indent/outdent, toggle comment, duplicate/move/delete lines, go to line, find/replace overlay (regex, whole word, in selection, preserve case), Find/Replace in Files, snippets, surround, expand/shrink selection | — |
+| Documents | `CodeDocumentHost` seam with UTF-8 edits, `CodeEditSet`, revisions and one owner history; file, script and render-graph package hosts; preview tabs and split groups; recovery journal and EditorConfig | — |
+| Syntax | Tree-sitter syntax service (8 languages) with async packed UTF-16 tokens, lexical fallback, folding, outline, breadcrumbs and sticky scroll | — |
+| Semantics | Generic `LanguageClient` LSP 3.17 client with `slangd`, `luslc lsp`, `luau-lsp` and `clangd` profiles: completion, resolve, snippets, signature help, hover, live analysis diagnostics, semantic tokens, inlay hints, rename, code actions, references | Luau asset/entity references ([#3013](https://github.com/The-Ludus-Project/Ludus/issues/3013)) |
+| Formatting | Format Document with pinned `clang-format` (Slang/C++), StyLua (Luau, via Myers line diff) and in-process LUSL formatting | Format on save / format selection |
+| Diagnostics | Compiler/build markers anchored through edits, live analysis layer, distinct gutter/ruler shapes, accessible announcements, out-of-date marking, Error List navigation | — |
+| Debugging | Scripts work area for Luau over GameHost, Native Debugger for supervised GameHost with `lldb-dap`; see [Debugging Live Play](../development/code-editor.md#debugging-live-play) | — |
+| Change markers | Myers diff in `FoundationContainers` (`sequence_diff.hpp`), async `git show HEAD:<path>`, gutter/overview markers, keyboard-accessible peek and single-undo Revert Change | — |
+| Themes and accessibility | 20 `syntax.*` and 3 `diff.*` tokens in `config/design-tokens.json` (dark, light, high-contrast); shape-independent severity and change marks; accessible names, summaries and announcements; instant scroll (reduced-motion safe) | Cross-platform reference-machine qualification |
 
 The [developer tools](developer-tools.md) baseline from 2026-10-01 rejected an
 embedded code editor. The 2026-10-21 decision recorded in
@@ -244,7 +250,7 @@ First languages:
 | Language | Grammar | Language server | Formatter | Debugger |
 | --- | --- | --- | --- | --- |
 | Slang (`.slang`, `.slangh`) | `tree-sitter-slang` | `slangd` from the project's Slang SDK | clang-format (existing profile) | — (GPU debugging stays in [graphics debugging](graphics-debugging.md)) |
-| LUSL (`.lusl`, `.luslh`) | Ludus-owned `tree-sitter-lusl` with a lexical fallback from the compiler's keyword table ([ADR 0026 amendment](../decisions/0026-tree-sitter-syntax-dependency.md#amendment-the-lusl-grammar)) | `luslc lsp` from the project SDK | In-process `FormatSource` | — |
+| LUSL (`.lusl`, `.luslh`) | Ludus-owned `tree-sitter-lusl` with a lexical fallback from the compiler's keyword table ([ADR 0026 amendment](../decisions/0026-tree-sitter-syntax-dependency.md#amendment-the-lusl-grammar)) | `luslc lsp` from the project SDK; in process in the browser | In-process `FormatSource` | — |
 | Luau (`.luau`) | `tree-sitter-luau` | `luau-lsp` with `contract.d.luau` | StyLua | Luau adapter over GameHost |
 | C and C++ | `tree-sitter-c`, `tree-sitter-cpp` | clangd from the pinned LLVM | clang-format | `lldb-dap` from the pinned LLVM |
 | JSON (`.json`, `.luscene.json`, manifests) | `tree-sitter-json` | In-process checks against Ludus schemas | Built-in, stable key order preserved | — |
@@ -301,8 +307,9 @@ flicker while a server is starting or has stopped.
 
 #### LUSL parameter highlighting
 
-Proposed with [directional argument bindings](shading-language.md#directional-argument-bindings)
-in [#4000](https://github.com/The-Ludus-Project/Ludus/issues/4000).
+Implemented with [directional argument bindings](shading-language.md#directional-argument-bindings)
+in [#4000](https://github.com/The-Ludus-Project/Ludus/issues/4000), over the
+service's [parameter tokens](../modules/tooling/shader-language.md#parameter-tokens).
 Show the direction of a parameter at its declaration and throughout the
 function body, even when the signature has scrolled out of view.
 
@@ -379,7 +386,7 @@ generation). It adds:
   server, snippets, words in open buffers, and Ludus project symbols (see
   [engine context](#engine-context)). They are ranked with the command
   palette's fuzzy matcher, show resolved documentation lazily, and insert
-  snippets with tab stops. The proposed LUSL
+  snippets with tab stops. LUSL's
   [same-name completion](shading-language.md#directional-argument-bindings)
   inserts the full named argument, including its direction operator.
 - **Signature help**, kept as implemented, plus active-parameter highlighting.
@@ -785,7 +792,8 @@ Ctrl+Tab cycles through the most recently used documents.
 Add syntax roles to `config/design-tokens.json`: keyword, control keyword,
 type, function, method, variable, parameter, property, constant, number,
 string, escape, comment, documentation comment, preprocessor, macro, namespace,
-operator, punctuation, and invalid. Give each a dark, light and high-contrast
+operator, punctuation, and invalid. LUSL's resolved parameters have three more:
+input, output and inout. Give each a dark, light and high-contrast
 value, and add contrast pairs against the editor background so the existing
 token tests enforce 4.5:1. Tree-sitter captures and LSP semantic token types map
 onto these roles in one table in the language registry. The viewport-dark rule
@@ -901,8 +909,11 @@ The Qt/Wasm build reuses the views, controller, hosts, registry and tree-sitter
 (compiled to Wasm and run in a worker when threads are available, otherwise in
 slices on the main thread). Native processes are unavailable in the static
 browser host, so language servers, formatters, debug adapters and `git` report
-the capability as unavailable. A Wasm language server or an authorized host
-transport is qualified separately, under the same stale-result rules
+the capability as unavailable. LUSL is the exception: its language service is a
+Ludus library, so the Editor runs it in process behind the same `LanguageClient`.
+Messages are queued and answered one per event-loop turn on the main thread, and
+the stale-result rules are those of a server process. Other Wasm language servers
+or an authorized host transport are qualified separately, under the same rules
 ([responsiveness and host capabilities](editor-gui-systems.md#responsiveness-and-host-capabilities)).
 
 ## Trust and security

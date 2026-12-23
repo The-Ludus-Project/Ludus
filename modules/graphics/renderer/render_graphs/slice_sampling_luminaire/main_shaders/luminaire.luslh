@@ -191,7 +191,9 @@ uint32 FindLuminaireTile(in float32x2 positionPanel)
 {
     float32x2 cell = floor((positionPanel + float32x2(1.0)) * (float32(LUMINAIRE_TILES_PER_AXIS) / LUMINAIRE_PANEL_WIDTH));
     if (any(cell < float32x2(0.0)) == true || any(cell >= float32x2(float32(LUMINAIRE_TILES_PER_AXIS))) == true)
+    {
         return LUMINAIRE_INVALID_TILE;
+    }
     return uint32(cell.x) + uint32(cell.y) * LUMINAIRE_TILES_PER_AXIS;
 }
 

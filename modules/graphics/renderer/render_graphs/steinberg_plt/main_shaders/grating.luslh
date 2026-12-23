@@ -84,11 +84,17 @@ GratingFrame MakeGratingFrame(in float32x3 normalWorld, in float32x4 tangentWorl
     result.NormalWorld = normalWorld;
     float32x3 grooveWorld = float32x3(0);
     if (abs(tangentWorld.w) > 0.5)
+    {
         grooveWorld = ProjectOntoPlane(tangentWorld.xyz, normalWorld);
+    }
     if (dot(grooveWorld, grooveWorld) < GRATING_MINIMUM_GROOVE_LENGTH_SQUARED)
+    {
         grooveWorld = ProjectOntoPlane(float32x3(1, 0, 0), normalWorld);
+    }
     if (dot(grooveWorld, grooveWorld) < GRATING_MINIMUM_GROOVE_LENGTH_SQUARED)
+    {
         grooveWorld = ProjectOntoPlane(float32x3(0, 0, 1), normalWorld);
+    }
     result.GrooveWorld = normalize(grooveWorld);
     result.GratingVectorWorld = cross(normalWorld, result.GrooveWorld);
     return result;
@@ -109,7 +115,9 @@ float32x3 EvaluateGratingFresnel(in MaterialSample material, in float32 cosine)
 {
     float32 clampedCosine = saturate(cosine);
     if (material.Model == MaterialModel::Conductor)
+    {
         return ComputeConductorFresnelRgb(clampedCosine, material.Eta, material.K);
+    }
     float32x3 normalReflectance =
         lerp(float32x3(GRATING_DIELECTRIC_SPECULAR_REFLECTANCE), material.BaseColor, material.Metallic);
     float32 complement = 1 - clampedCosine;
@@ -126,7 +134,9 @@ float32x3 EvaluateGratingFresnel(in MaterialSample material, in float32 cosine)
 float32 EvaluateBesselJ(in uint32 order, in float32 x)
 {
     if (x < BESSEL_SMALL_ARGUMENT)
+    {
         return order == 0 ? 1 - 0.25 * x * x : (order == 1 ? 0.5 * x : 0);
+    }
     float32 largest = max(float32(order), x);
     uint32 start = 2 * ((uint32(largest + sqrt(BESSEL_MILLER_ACCURACY * largest)) + 2) / 2);
     start = min(start, BESSEL_MAXIMUM_START_ORDER);
@@ -149,9 +159,13 @@ float32 EvaluateBesselJ(in uint32 order, in float32 x)
         }
         uint32 lowerOrder = n - 1;
         if (lowerOrder == order)
+        {
             result = current;
+        }
         if (lowerOrder > 0 && (lowerOrder & 1) == 0)
+        {
             evenSum += current;
+        }
     }
     return result / (current + 2 * evenSum);
 }
@@ -191,16 +205,22 @@ bool TryGetPropagatingOrders(in GratingFrame frame,
     outFirstOrder = 0;
     outLastOrder = -1;
     if (halfWidthSquared <= 0)
+    {
         return false;
+    }
     float32 halfWidth = sqrt(halfWidthSquared);
     outFirstOrder = int32(ceil((-alongVector - halfWidth) / wavelengthOverPeriod));
     outLastOrder = int32(floor((-alongVector + halfWidth) / wavelengthOverPeriod));
     // The bounds are open; drop an endpoint that lies exactly on them.
     float32x3 incidentWorld = float32x3(0.0);
     if (TryGetOrderIncidentDirection(frame, outgoingWorld, outFirstOrder, wavelengthOverPeriod, out incidentWorld) == false)
+    {
         outFirstOrder += 1;
+    }
     if (TryGetOrderIncidentDirection(frame, outgoingWorld, outLastOrder, wavelengthOverPeriod, out incidentWorld) == false)
+    {
         outLastOrder -= 1;
+    }
     return outFirstOrder <= outLastOrder;
 }
 
@@ -229,7 +249,9 @@ float32 EvaluateOrderEfficiency(in GratingFrame frame,
 float32 EvaluateArcsineDistribution(in float32 t, in float32 argument)
 {
     if (argument <= 0)
+    {
         return t >= 0 ? 1 : 0;
+    }
     return 0.5 + asin(clamp(t / argument, -1.0, 1.0)) / PI;
 }
 
@@ -255,7 +277,9 @@ OrderProposal MakeOrderProposal(in int32 firstOrder, in int32 lastOrder, in floa
     result.UniformProbability = GRATING_ORDER_UNIFORM_PROBABILITY;
     // The mirror order always propagates and holds arcsine mass, so Mass is positive; guard it regardless.
     if (result.Mass <= 0)
+    {
         result.UniformProbability = 1;
+    }
     return result;
 }
 
@@ -263,7 +287,9 @@ OrderProposal MakeOrderProposal(in int32 firstOrder, in int32 lastOrder, in floa
 float32 EvaluateOrderProbability(in OrderProposal proposal, in int32 order)
 {
     if (order < proposal.FirstOrder || order > proposal.LastOrder)
+    {
         return 0;
+    }
     float32 count = float32(proposal.LastOrder - proposal.FirstOrder + 1);
     float32 arcsine = proposal.Mass > 0 ? (EvaluateArcsineDistribution(float32(order) + 0.5, proposal.Argument) -
                                            EvaluateArcsineDistribution(float32(order) - 0.5, proposal.Argument)) /
@@ -311,6 +337,8 @@ float32 ComputeFacetWeight(in GratingFrame frame, in float32x3 facetNormalWorld,
 {
     float32 facing = dot(outgoingWorld, facetNormalWorld);
     if (facing <= 0)
+    {
         return 0;
+    }
     return facing / (dot(outgoingWorld, frame.NormalWorld) * dot(facetNormalWorld, frame.NormalWorld));
 }

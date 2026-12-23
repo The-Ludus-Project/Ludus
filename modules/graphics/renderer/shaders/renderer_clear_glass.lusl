@@ -4,7 +4,7 @@
 // tracing visibility. Thanks to Douglas Scott Kay and Donald P. Greenberg, "Transparency for Computer Synthesized
 // Images", SIGGRAPH 1979, pp. 158–164, https://doi.org/10.1145/800249.807438, for background-image refraction.
 #include "renderer_clear_glass_view.luslh"
-#include "math.luslh"
+#include "foundation_math.luslh"
 
 extern slang "dielectric.slang"
 {
@@ -75,12 +75,16 @@ float32x3 SampleClearGlassTransmission(in ClearGlassVarying input, in float32x3 
     float32 opaqueDepth = sceneDepth.Load(originalPixel);
     // Thin dielectrics transmit straight through. Clear depth represents the configured background at infinity.
     if (input.Optics.y == 0 || opaqueDepth == glassView.TargetSizePixel.z || cosine < MINIMUM_EXIT_COSINE)
+    {
         return undistorted;
+    }
 
     float32 eta = input.Optics.x;
     float32 cosineInside = sqrt(max(0, 1 - (1 - cosine * cosine) / (eta * eta)));
     if (cosineInside < MINIMUM_EXIT_COSINE)
+    {
         return undistorted;
+    }
 
     float32x3 insideWorld = incidentWorld / eta + (cosine / eta - cosineInside) * normalWorld;
     float32x3 exitWorld = positionWorld + insideWorld * (input.Optics.y / cosineInside);
@@ -88,23 +92,31 @@ float32x3 SampleClearGlassTransmission(in ClearGlassVarying input, in float32x3 
     float32x3 backplateWorld = ReconstructClearGlassPositionWorld(input.PositionClip.xy, opaqueDepth);
     float32 exitDistanceWorld = dot(exitWorld - backplateWorld, normalWorld) / cosine;
     if (exitDistanceWorld < 0)
+    {
         return undistorted;
+    }
 
     float32x4 targetWorld = float32x4(exitWorld + incidentWorld * exitDistanceWorld, 1);
     float32x3 targetClip = float32x3(dot(glassView.WorldToClipRows[0], targetWorld),
                                      dot(glassView.WorldToClipRows[1], targetWorld),
                                      dot(glassView.WorldToClipRows[3], targetWorld));
     if (targetClip.z <= 0)
+    {
         return undistorted;
+    }
 
     float32x2 projectedUv = targetClip.xy / targetClip.z * float32x2(0.5, -0.5) + float32x2(0.5);
     if (projectedUv.x < 0 || projectedUv.y < 0 || projectedUv.x >= 1 || projectedUv.y >= 1)
+    {
         return undistorted;
+    }
 
     int32x3 targetPixel = int32x3(int32x2(projectedUv * glassView.TargetSizePixel.xy), 0);
     float32 targetDepth = sceneDepth.Load(targetPixel);
     if (targetDepth == glassView.TargetSizePixel.z || IsClearGlassBackgroundBehind(targetDepth, input.PositionClip.z) == false)
+    {
         return undistorted;
+    }
 
     return sceneColor.Load(targetPixel).rgb;
 }
@@ -150,7 +162,9 @@ float32x3 ReadWaterTransmissionTap(in int32x2 positionPixel, in float32x3 positi
     int32x3 samplePixel = int32x3(clamp(positionPixel, int32x2(0), lastPixel), 0);
     float32 depth = sceneDepth.Load(samplePixel);
     if (depth == glassView.TargetSizePixel.z || IsClearGlassBackgroundBehind(depth, surfaceDepth) == false)
+    {
         return undistorted;
+    }
 
     float32x3 sampleWorld = ReconstructClearGlassPositionWorld(float32x2(samplePixel.xy) + 0.5, depth);
     float32 normalDepthMetres = dot(positionWorld - sampleWorld, normalWorld);
@@ -172,7 +186,9 @@ float32x3 SampleWaterTransmission(in ClearGlassVarying input, in float32x3 posit
     float32 opaqueDepth = sceneDepth.Load(pixel);
     float32x3 opaqueRadiance = sceneColor.Load(pixel).rgb;
     if (opaqueDepth == glassView.TargetSizePixel.z)
+    {
         return ApplyWaterExtinction(opaqueRadiance, WATER_MAXIMUM_PATH_METRES);
+    }
 
     float32x3 backgroundWorld = ReconstructClearGlassPositionWorld(input.PositionClip.xy, opaqueDepth);
     float32 normalDepthMetres = max(0, dot(positionWorld - backgroundWorld, normalWorld));
@@ -181,7 +197,9 @@ float32x3 SampleWaterTransmission(in ClearGlassVarying input, in float32x3 posit
     float32x2 projectedPixel;
     float32 probeDepth;
     if (TryProjectWaterPixel(positionWorld + insideWorld * pathMetres, out projectedPixel, out probeDepth) == false)
+    {
         return undistorted;
+    }
 
     float32x2 offsetPixel = projectedPixel - input.PositionClip.xy;
     float32 maximumOffsetPixel = WATER_REFRACTION_MAXIMUM_SCREEN_FRACTION *
@@ -212,12 +230,16 @@ float32x3 SampleWaterReflection(in float32x3 positionWorld, in float32x3 directi
         float32x2 projectedPixel;
         float32 probeDepth;
         if (TryProjectWaterPixel(probeWorld, out projectedPixel, out probeDepth) == false)
+        {
             break;
+        }
 
         int32x3 pixel = int32x3(int32x2(projectedPixel), 0);
         float32 opaqueDepth = sceneDepth.Load(pixel);
         if (opaqueDepth == glassView.TargetSizePixel.z || IsClearGlassBackgroundBehind(probeDepth, opaqueDepth) == false)
+        {
             continue;
+        }
 
         float32x3 hitWorld = ReconstructClearGlassPositionWorld(float32x2(pixel.xy) + 0.5, opaqueDepth);
         float32 hitHeightMetres = dot(hitWorld - positionWorld, normalWorld);
@@ -261,7 +283,9 @@ float32x4 DrawClearGlass(in ClearGlassVarying input)
     float32x3 normalWorld = NormalizeOrZero(input.NormalWorld);
     normalWorld = dot(normalWorld, viewWorld) < 0 ? -normalWorld : normalWorld;
     if (input.Optics.z > 0)
+    {
         return float32x4(MapClearGlassOutput(ShadeProceduralWater(input, positionWorld, viewWorld, normalWorld)), 1);
+    }
 
     float32 cosine = saturate(dot(viewWorld, normalWorld));
     float32 eta = input.Optics.x;

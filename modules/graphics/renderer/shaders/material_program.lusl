@@ -1,0 +1,335 @@
+#include "material_program.luslh"
+static const uint32 PROGRAM_REGISTER_CAPACITY = LUDUS_MATERIAL_PROGRAM_MAX_REGISTERS;
+#include "renderer_gpu_preview_layout.luslh"
+#include "foundation_math.luslh"
+extern slang
+{
+    float32x3 ComputeConductorFresnelRgb(float32 cosine, float32x3 eta, float32x3 extinction);
+    float32 ComputeGgxNormalDistribution(float32x3 normalWorld, float32x3 halfWorld, float32 alphaSquared);
+    float32x4 SceneValue(uint32 index);
+};
+
+#pragma once
+extern slang "material_program.h"
+{
+    static const float32 LUDUS_MATERIAL_PROGRAM_MAX_CONSTANT;
+    static const float32 LUDUS_MATERIAL_PROGRAM_MAX_OREN_NAYAR_SIGMA;
+    static const float32 LUDUS_MATERIAL_PROGRAM_OREN_NAYAR_A_SCALE;
+    static const float32 LUDUS_MATERIAL_PROGRAM_OREN_NAYAR_A_OFFSET;
+    static const float32 LUDUS_MATERIAL_PROGRAM_OREN_NAYAR_B_SCALE;
+    static const float32 LUDUS_MATERIAL_PROGRAM_OREN_NAYAR_B_OFFSET;
+    enum class MaterialProgramOpcode : uint32
+    {
+        Constant = LUDUS_MATERIAL_PROGRAM_OPCODE_CONSTANT,
+        SurfaceInput = LUDUS_MATERIAL_PROGRAM_OPCODE_SURFACE_INPUT,
+        Add = LUDUS_MATERIAL_PROGRAM_OPCODE_ADD,
+        Multiply = LUDUS_MATERIAL_PROGRAM_OPCODE_MULTIPLY,
+        Lerp = LUDUS_MATERIAL_PROGRAM_OPCODE_LERP,
+        OneMinus = LUDUS_MATERIAL_PROGRAM_OPCODE_ONE_MINUS,
+        Clamp = LUDUS_MATERIAL_PROGRAM_OPCODE_CLAMP,
+    };
+
+    enum class MaterialProgramInput : uint32
+    {
+        BaseColor = LUDUS_MATERIAL_PROGRAM_INPUT_BASE_COLOR,
+        Roughness = LUDUS_MATERIAL_PROGRAM_INPUT_ROUGHNESS,
+        Metallic = LUDUS_MATERIAL_PROGRAM_INPUT_METALLIC,
+    };
+
+    enum class MaterialLobeOperation : uint32
+    {
+        Diffuse = LUDUS_MATERIAL_LOBE_DIFFUSE,
+        Conductor = LUDUS_MATERIAL_LOBE_CONDUCTOR,
+        CosinePower = LUDUS_MATERIAL_LOBE_COSINE_POWER,
+        OrenNayar = LUDUS_MATERIAL_LOBE_OREN_NAYAR,
+    };
+};
+extern slang "material_scattering.slang"
+{
+};
+extern slang "renderer_gpu_preview_layout.h"
+{
+};
+
+// Closure-program interpreter shared by the GPU preview, the GPU reference and the render-graph scene interface,
+// paired with the CPU oracle in reference_bsdf.cpp (EvaluateMaterialProgram/SampleMaterialProgram); keep the
+// arithmetic in the same order. The includer defines SceneValue(uint), which reads the packed scene words that
+// PackGpuScene writes (LUDUS_GPU_PREVIEW_PROGRAM_HEADER_WORDS). Thanks to Pharr, Jakob and Humphreys, Physically
+// Based Rendering, 4th ed., section 2.2.3, https://pbr-book.org/4ed/Monte_Carlo_Integration/Improving_Efficiency:
+// the weighted mixture f = sum(w_i f_i) samples one lobe in proportion to its selection weight and returns the full
+// mixture density sum(s_i p_i) / sum(s_i). See docs/architecture/renderer-systems.md#material-closure-programs.
+
+/// Smallest lobe roughness, scene_format::MIN_ROUGHNESS.
+static const float32 MATERIAL_PROGRAM_MIN_ROUGHNESS = 0.045;
+/// Lower bound of the height-correlated Smith visibility denominator, as reference_bsdf.cpp.
+static const float32 MATERIAL_PROGRAM_SMITH_FLOOR = 1e-6;
+/// Basis pole threshold of reference_bsdf.cpp's Basis.
+static const float32 MATERIAL_PROGRAM_BASIS_POLE_COSINE = 0.999;
+/// Channels averaged into a lobe's selection weight.
+static const float32 MATERIAL_PROGRAM_CHANNELS = 3;
+
+/// Shading-point inputs of a program: textured base colour, perceptual roughness and metallic fraction.
+struct MaterialProgramInputs
+{
+    float32x3 BaseColor;
+    float32 Roughness;
+    float32 Metallic;
+};
+
+/// One lobe after its weight and roughness registers were read.
+struct MaterialProgramLobe
+{
+    MaterialLobeOperation Operation;
+    float32x3 Weight;
+    float32 Selection;
+    float32 Roughness;
+    float32 Power;
+    float32x3 Eta;
+    float32x3 K;
+};
+
+uint32 GetMaterialProgramInstructionCount(uint32 offset)
+{
+    return asuint(SceneValue(offset).x);
+}
+uint32 GetMaterialProgramLobeCount(uint32 offset)
+{
+    return asuint(SceneValue(offset).y);
+}
+uint32 GetMaterialProgramLobeWord(uint32 offset, uint32 lobe)
+{
+    return offset + LUDUS_GPU_PREVIEW_PROGRAM_HEADER_WORDS + asuint(SceneValue(offset).z) +
+        GetMaterialProgramInstructionCount(offset) + lobe * LUDUS_GPU_PREVIEW_PROGRAM_LOBE_WORDS;
+}
+
+/// The parameter registers of one shading point. Metal has lost stores to large thread arrays in merged graph
+/// kernels, so the interpreter keeps this one small array, resets every field and streams the lobes from scene words
+/// instead of holding them in a second array.
+struct MaterialProgramRegisters
+{
+    float32x3 Values[PROGRAM_REGISTER_CAPACITY];
+};
+
+/// Run the parameter instructions; the validator guarantees each register is written before it is read.
+MaterialProgramRegisters RunMaterialProgram(uint32 offset, MaterialProgramInputs inputs)
+{
+    MaterialProgramRegisters registers = void;
+    [unroll] for (uint32 index = 0; index < LUDUS_MATERIAL_PROGRAM_MAX_REGISTERS; ++index) registers.Values[index] =
+        float32x3(0);
+    uint32 instructionCount = GetMaterialProgramInstructionCount(offset);
+    uint32 constants = offset + LUDUS_GPU_PREVIEW_PROGRAM_HEADER_WORDS;
+    uint32 instructions = constants + asuint(SceneValue(offset).z);
+    [loop] for (uint32 index = 0; index < instructionCount; ++index)
+    {
+        uint32x4 word = asuint(SceneValue(instructions + index));
+        MaterialProgramOpcode opcode = MaterialProgramOpcode(word.x);
+        uint32 operandB = word.w & ((1 << LUDUS_GPU_PREVIEW_PROGRAM_OPERAND_SHIFT) - 1);
+        uint32 operandC = word.w >> LUDUS_GPU_PREVIEW_PROGRAM_OPERAND_SHIFT;
+        float32x3 first = registers.Values[word.z % LUDUS_MATERIAL_PROGRAM_MAX_REGISTERS];
+        float32x3 second = registers.Values[operandB % LUDUS_MATERIAL_PROGRAM_MAX_REGISTERS];
+        float32x3 third = registers.Values[operandC % LUDUS_MATERIAL_PROGRAM_MAX_REGISTERS];
+        float32x3 result = float32x3(0);
+        if (opcode == MaterialProgramOpcode::Constant)
+            result = SceneValue(constants + word.z).xyz;
+        else if (opcode == MaterialProgramOpcode::SurfaceInput)
+            result = MaterialProgramInput(word.z) == MaterialProgramInput::BaseColor ? inputs.BaseColor
+            : MaterialProgramInput(word.z) == MaterialProgramInput::Roughness ? float32x3(inputs.Roughness)
+            : float32x3(inputs.Metallic);
+        else if (opcode == MaterialProgramOpcode::Add)
+            result = first + second;
+        else if (opcode == MaterialProgramOpcode::Multiply)
+            result = first * second;
+        else if (opcode == MaterialProgramOpcode::Lerp)
+            result = first + (second - first) * third;
+        else if (opcode == MaterialProgramOpcode::OneMinus)
+            result = float32x3(1) - first;
+        else if (opcode == MaterialProgramOpcode::Clamp)
+            result = clamp(first, float32x3(0), float32x3(1));
+        registers.Values[word.y % LUDUS_MATERIAL_PROGRAM_MAX_REGISTERS] =
+            clamp(result, float32x3(-LUDUS_MATERIAL_PROGRAM_MAX_CONSTANT), float32x3(LUDUS_MATERIAL_PROGRAM_MAX_CONSTANT));
+    }
+    return registers;
+}
+
+/// Read one lobe's parameters and its weight and roughness registers.
+MaterialProgramLobe ReadMaterialProgramLobe(uint32 offset, uint32 lobe, MaterialProgramRegisters registers)
+{
+    uint32 first = GetMaterialProgramLobeWord(offset, lobe);
+    float32x4 operation = SceneValue(first);
+    MaterialProgramLobe result = void;
+    result.Operation = MaterialLobeOperation(asuint(operation.x));
+    float32x3 weight = max(registers.Values[asuint(operation.y) % LUDUS_MATERIAL_PROGRAM_MAX_REGISTERS], float32x3(0));
+    result.Weight = weight;
+    result.Selection = (weight.x + weight.y + weight.z) / MATERIAL_PROGRAM_CHANNELS;
+    uint32 roughnessRegister = asuint(operation.z);
+    float32 roughness = registers.Values[roughnessRegister % LUDUS_MATERIAL_PROGRAM_MAX_REGISTERS].x;
+    // Oren-Nayar reads sigma in radians, which may be zero; the other lobes read perceptual roughness.
+    result.Roughness = roughnessRegister == LUDUS_MATERIAL_PROGRAM_NO_REGISTER ? 1
+        : result.Operation == MaterialLobeOperation::OrenNayar
+        ? clamp(roughness, 0, LUDUS_MATERIAL_PROGRAM_MAX_OREN_NAYAR_SIGMA)
+        : clamp(roughness, MATERIAL_PROGRAM_MIN_ROUGHNESS, 1);
+    result.Power = operation.w;
+    result.Eta = SceneValue(first + 1).xyz;
+    result.K = SceneValue(first + 2).xyz;
+    return result;
+}
+
+/// Sum of the lobes' selection weights.
+float32 GetMaterialProgramSelectionTotal(uint32 offset, MaterialProgramRegisters registers)
+{
+    float32 total = 0;
+    uint32 lobeCount = GetMaterialProgramLobeCount(offset);
+    [loop] for (uint32 lobe = 0; lobe < lobeCount; ++lobe) total +=
+        ReadMaterialProgramLobe(offset, lobe, registers).Selection;
+    return total;
+}
+
+/// Qualitative Oren-Nayar value without its weight, as EvaluateOrenNayar in reference_bsdf.cpp: Michael Oren and
+/// Shree K. Nayar, "Generalization of Lambert's Reflectance Model", SIGGRAPH '94, pp. 239-246, the qualitative model.
+/// The azimuthal term max(0, cos(phi_i - phi_o)) sin(alpha) tan(beta) is max(0, l.v - (n.l)(n.v)) / max(n.l, n.v).
+float32 EvaluateOrenNayar(float32 sigma, float32 viewLightCosine, float32 nv, float32 nl)
+{
+    float32 sigmaSquared = sigma * sigma;
+    float32 a = 1 - LUDUS_MATERIAL_PROGRAM_OREN_NAYAR_A_SCALE * sigmaSquared /
+        (sigmaSquared + LUDUS_MATERIAL_PROGRAM_OREN_NAYAR_A_OFFSET);
+    float32 b = LUDUS_MATERIAL_PROGRAM_OREN_NAYAR_B_SCALE * sigmaSquared /
+        (sigmaSquared + LUDUS_MATERIAL_PROGRAM_OREN_NAYAR_B_OFFSET);
+    float32 tangentCosine = max(0, viewLightCosine - nl * nv);
+    return (a + b * tangentCosine / max(nl, nv)) / PI;
+}
+
+/// One lobe's value without its weight, and its own solid-angle density.
+float32x4 EvaluateMaterialProgramLobe(MaterialProgramLobe lobe,
+                                      float32x3 normalWorld,
+                                      float32x3 viewWorld,
+                                      float32x3 lightWorld,
+                                      float32 nv,
+                                      float32 nl)
+{
+    if (lobe.Operation == MaterialLobeOperation::Diffuse)
+        return float32x4(float32x3(1 / PI), nl / PI);
+    if (lobe.Operation == MaterialLobeOperation::OrenNayar)
+        return float32x4(float32x3(EvaluateOrenNayar(lobe.Roughness, dot(viewWorld, lightWorld), nv, nl)), nl / PI);
+    if (lobe.Operation == MaterialLobeOperation::Conductor)
+    {
+        float32x3 halfWorld = NormalizeOrZero(viewWorld + lightWorld);
+        float32 vh = clamp(dot(viewWorld, halfWorld), 0, 1);
+        float32 alpha = lobe.Roughness * lobe.Roughness;
+        float32 alphaSquared = alpha * alpha;
+        float32 distribution = ComputeGgxNormalDistribution(normalWorld, halfWorld, alphaSquared);
+        float32 lambdaView = sqrt(nv * nv * (1 - alphaSquared) + alphaSquared);
+        float32 lambdaLight = sqrt(nl * nl * (1 - alphaSquared) + alphaSquared);
+        float32 visibility = 0.5 / max(nl * lambdaView + nv * lambdaLight, MATERIAL_PROGRAM_SMITH_FLOOR);
+        float32x3 fresnel = ComputeConductorFresnelRgb(vh, lobe.Eta, lobe.K);
+        return float32x4(fresnel * (distribution * visibility), distribution / (2 * (nv + lambdaView)));
+    }
+    float32 exponent = (1 - lobe.Roughness) * lobe.Power;
+    float32 viewLightCosine = min(1, nv * nl);
+    float32 lightCosine = min(1, nl);
+    float32 scale = (exponent + 2) / (2 * PI);
+    float32 value = exponent == 0 ? scale : scale * pow(viewLightCosine, exponent);
+    return float32x4(float32x3(value), scale * pow(lightCosine, exponent + 1));
+}
+
+/// Value and full mixture density of the program at offset, without the cosine; zero outside the upper hemisphere
+/// and for a program without positive lobe weight.
+float32x4 EvaluateMaterialProgram(uint32 offset,
+                                  MaterialProgramInputs inputs,
+                                  float32x3 normalWorld,
+                                  float32x3 viewWorld,
+                                  float32x3 lightWorld)
+{
+    float32 nv = dot(normalWorld, viewWorld);
+    float32 nl = dot(normalWorld, lightWorld);
+    if (nv <= 0 || nl <= 0)
+        return float32x4(0);
+    MaterialProgramRegisters registers = RunMaterialProgram(offset, inputs);
+    float32 total = GetMaterialProgramSelectionTotal(offset, registers);
+    if (total <= 0)
+        return float32x4(0);
+    uint32 lobeCount = GetMaterialProgramLobeCount(offset);
+    float32x3 value = float32x3(0);
+    float32 pdf = 0;
+    [loop] for (uint32 lobe = 0; lobe < lobeCount; ++lobe)
+    {
+        MaterialProgramLobe parameters = ReadMaterialProgramLobe(offset, lobe, registers);
+        float32x4 evaluated = EvaluateMaterialProgramLobe(parameters, normalWorld, viewWorld, lightWorld, nv, nl);
+        value = value + parameters.Weight * evaluated.xyz;
+        pdf += parameters.Selection * evaluated.w;
+    }
+    return float32x4(value, pdf / total);
+}
+
+/// Select one lobe with samples.x in proportion to its selection weight and sample its direction with samples.yz.
+/// Returns zero for a null proposal: below the surface, or a program without positive lobe weight.
+float32x3 SampleMaterialProgramDirection(uint32 offset,
+                                         MaterialProgramInputs inputs,
+                                         float32x3 normalWorld,
+                                         float32x3 viewWorld,
+                                         float32x3 samples)
+{
+    if (dot(normalWorld, viewWorld) <= 0)
+        return float32x3(0);
+    MaterialProgramRegisters registers = RunMaterialProgram(offset, inputs);
+    float32 total = GetMaterialProgramSelectionTotal(offset, registers);
+    if (total <= 0)
+        return float32x3(0);
+    uint32 lobeCount = GetMaterialProgramLobeCount(offset);
+    float32 selector = samples.x * total;
+    float32 cumulative = 0;
+    uint32 selected = 0;
+    // Rounding can leave the selector at the total; the last positive lobe then takes it.
+    [loop] for (uint32 lobe = 0; lobe < lobeCount; ++lobe)
+    {
+        float32 selection = ReadMaterialProgramLobe(offset, lobe, registers).Selection;
+        if (selection > 0)
+        {
+            selected = lobe;
+            cumulative += selection;
+            if (selector < cumulative)
+                break;
+        }
+    }
+    MaterialProgramLobe chosen = ReadMaterialProgramLobe(offset, selected, registers);
+    float32x3 axisXWorld = NormalizeOrZero(
+        cross(abs(normalWorld.z) < MATERIAL_PROGRAM_BASIS_POLE_COSINE ? float32x3(0, 0, 1) : float32x3(0, 1, 0),
+              normalWorld));
+    float32x3 axisYWorld = cross(normalWorld, axisXWorld);
+    float32 radius = sqrt(samples.y);
+    float32 angle = 2 * PI * samples.z;
+    float32 diskX = radius * cos(angle);
+    float32 diskY = radius * sin(angle);
+    float32x3 directionWorld;
+    // Oren-Nayar declares the cosine-weighted proposal of the Lambertian lobe.
+    if (chosen.Operation == MaterialLobeOperation::Diffuse || chosen.Operation == MaterialLobeOperation::OrenNayar)
+        directionWorld = axisXWorld * diskX + axisYWorld * diskY + normalWorld * sqrt(max(0, 1 - samples.y));
+    else if (chosen.Operation == MaterialLobeOperation::Conductor)
+    {
+        float32 alpha = chosen.Roughness * chosen.Roughness;
+        float32x3 viewTangent =
+            float32x3(dot(viewWorld, axisXWorld), dot(viewWorld, axisYWorld), dot(viewWorld, normalWorld));
+        float32x3 stretchedTangent = NormalizeOrZero(float32x3(alpha * viewTangent.x, alpha * viewTangent.y, viewTangent.z));
+        float32 tangentLength = stretchedTangent.x * stretchedTangent.x + stretchedTangent.y * stretchedTangent.y;
+        float32x3 firstTangent = tangentLength > 0
+            ? float32x3(-stretchedTangent.y, stretchedTangent.x, 0) / sqrt(tangentLength)
+            : float32x3(1, 0, 0);
+        float32x3 secondTangent = cross(stretchedTangent, firstTangent);
+        float32 blend = 0.5 * (1 + stretchedTangent.z);
+        float32 warpedY = (1 - blend) * sqrt(max(0, 1 - diskX * diskX)) + blend * diskY;
+        float32x3 hemisphereTangent = firstTangent * diskX + secondTangent * warpedY +
+            stretchedTangent * sqrt(max(0, 1 - diskX * diskX - warpedY * warpedY));
+        float32x3 halfTangent = NormalizeOrZero(
+            float32x3(alpha * hemisphereTangent.x, alpha * hemisphereTangent.y, max(0, hemisphereTangent.z)));
+        float32x3 halfWorld = axisXWorld * halfTangent.x + axisYWorld * halfTangent.y + normalWorld * halfTangent.z;
+        directionWorld = halfWorld * (2 * dot(viewWorld, halfWorld)) - viewWorld;
+    }
+    else
+    {
+        float32 exponent = (1 - chosen.Roughness) * chosen.Power;
+        float32 cosine = pow(1 - samples.y, 1 / (exponent + 2));
+        float32 ringRadius = sqrt(max(0, 1 - cosine * cosine));
+        directionWorld = ringRadius * (cos(angle) * axisXWorld + sin(angle) * axisYWorld) + cosine * normalWorld;
+    }
+    directionWorld = NormalizeOrZero(directionWorld);
+    return dot(normalWorld, directionWorld) > 0 ? directionWorld : float32x3(0);
+}

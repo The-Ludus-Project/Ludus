@@ -34,7 +34,9 @@ float32x2 ClampGiPairwiseBarycentric(in float32x2 barycentric)
     if (IsFiniteBits(barycentric.x) == false || IsFiniteBits(barycentric.y) == false ||
         any(barycentric < float32x2(-PAIRWISE_BARYCENTRIC_ROUNDING_TOLERANCE)) == true ||
         barycentric.x + barycentric.y > 1 + PAIRWISE_BARYCENTRIC_ROUNDING_TOLERANCE)
+    {
         return barycentric;
+    }
     float32x2 bounded = saturate(barycentric);
     bounded.y = min(bounded.y, 1 - bounded.x);
     return bounded;
@@ -44,9 +46,11 @@ Receiver LoadGiPairwiseReceiver(in SceneContext scene, in RayLaunch launch, in R
     Receiver receiver =
         LoadReceiver(scene, source.ReceiverTriangleIndex, ClampGiPairwiseBarycentric(source.ReceiverBarycentric));
     if (receiver.IsValid == true)
+    {
         receiver.Hit.IncomingRay.DirectionWorld =
-        launch.IsOrthographic == true ? launch.CameraRay.DirectionWorld
-        : NormalizeOrZero(receiver.Hit.PositionWorld - launch.CameraPositionWorld);
+            launch.IsOrthographic == true ? launch.CameraRay.DirectionWorld
+            : NormalizeOrZero(receiver.Hit.PositionWorld - launch.CameraPositionWorld);
+    }
     return receiver;
 }
 // At a canonical sample, a neighbor's proxy is zero when its original hemisphere
@@ -66,11 +70,15 @@ float32 ComputeGiPairwiseProxy(in SceneContext scene,
     float32 jacobian =
         ComputeReconnectionJacobian(source.Point.Hit.PositionWorld, destination.Hit.PositionWorld, samplePoint);
     if (jacobian <= 0 || CanGenerateSample(scene, source.Point, samplePoint, true, inout inoutQueries) == false)
+    {
         return 0;
+    }
     float32 proxy = 0;
     if (TryComputePairwiseShiftedTarget(EvaluateGiPairwiseTarget(source, sample, samplePoint), jacobian, inout proxy) ==
         false)
+    {
         FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+    }
     return proxy;
 }
 

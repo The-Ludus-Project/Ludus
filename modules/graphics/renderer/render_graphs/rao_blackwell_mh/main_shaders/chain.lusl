@@ -38,7 +38,9 @@ float32x3 AdvanceMetropolisChain(in RWStructuredBuffer<uint32x4> inputWords, in 
                                  in bool isJumpRestore)
 {
     if (RequireSceneBsdf(scene, SceneBsdfRequirement::FixedDimensionReflection, inout inoutQueries) == false)
+    {
         return float32x3(0);
+    }
     uint32 wordCount = inputWords.GetDimensions();
     uint32 pixel = launch.PositionPixel.y * launch.ExtentPixel.x + launch.PositionPixel.x;
     bool hasAnalyticLights = GetLightCount(scene) > 0 && IsSceneAnalyticLight(GetLightInfo(scene, 0)) == true;
@@ -78,7 +80,9 @@ float32x3 AdvanceMetropolisChain(in RWStructuredBuffer<uint32x4> inputWords, in 
         film.Compensation = asfloat(outputWords[filmBase + estimator * MH_ACCUMULATOR_WORDS + 1]);
         float32x3 resolved = float32x3(0.0);
         if (TryResolveWeightedRadiance(film, out resolved) == false)
+        {
             FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+        }
         return ResolveGraphRadiance(resolved);
     }
     PrimarySamples current = 0;
@@ -91,11 +95,17 @@ float32x3 AdvanceMetropolisChain(in RWStructuredBuffer<uint32x4> inputWords, in 
     WeightedRadiance films[MH_ESTIMATOR_COUNT] = void;
     uint32 initialScope = isJumpRestore == true ? JR_INITIAL_SCOPE : MH_INITIAL_SCOPE;
     uint32 proposalScope = isJumpRestore == true ? JR_PROPOSAL_SCOPE : MH_PROPOSAL_SCOPE;
-    for (uint32 index = 0; index < MH_ESTIMATOR_COUNT; ++index) films[index] = 0;
+    for (uint32 index = 0; index < MH_ESTIMATOR_COUNT; ++index)
+    {
+        films[index] = 0;
+    }
     if (hasHistory == true)
     {
-        for (uint32 dimension = 0; dimension < MH_PRIMARY_DIMENSIONS; ++dimension) current.Values[dimension] =
-            asfloat(inputWords[base + dimension / MH_COMPONENTS_PER_WORD][dimension % MH_COMPONENTS_PER_WORD]);
+        for (uint32 dimension = 0; dimension < MH_PRIMARY_DIMENSIONS; ++dimension)
+        {
+            current.Values[dimension] =
+                asfloat(inputWords[base + dimension / MH_COMPONENTS_PER_WORD][dimension % MH_COMPONENTS_PER_WORD]);
+        }
         float32x4 value = asfloat(inputWords[base + MH_CURRENT_WORD]);
         currentRadiance = value.xyz;
         currentTarget = value.w;
@@ -111,8 +121,11 @@ float32x3 AdvanceMetropolisChain(in RWStructuredBuffer<uint32x4> inputWords, in 
     }
     else
     {
-        for (uint32 dimension = 0; dimension < MH_PRIMARY_DIMENSIONS; ++dimension) current.Values[dimension] =
-            SampleMetropolisRandom(launch, initialScope, dimension);
+        for (uint32 dimension = 0; dimension < MH_PRIMARY_DIMENSIONS; ++dimension)
+        {
+            current.Values[dimension] =
+                SampleMetropolisRandom(launch, initialScope, dimension);
+        }
         currentRadiance = EvaluateMetropolisPath(scene, GenerateMetropolisCameraRay(launch, current), current, inout inoutQueries);
         currentTarget = ComputeMetropolisTarget(currentRadiance);
     }
@@ -127,7 +140,9 @@ float32x3 AdvanceMetropolisChain(in RWStructuredBuffer<uint32x4> inputWords, in 
             TrySampleJumpRestoreHoldingTime(SampleMetropolisRandom(launch, proposalScope, JR_HOLDING_TIME_DIMENSION),
                                             rates.MeanHoldingTime,
                                             out holdingTime) == false)
+        {
             FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+        }
         isRestoration =
             SampleMetropolisRandom(launch, proposalScope, MH_LARGE_STEP_DIMENSION) < rates.RestoreProbability;
     }
@@ -142,14 +157,18 @@ float32x3 AdvanceMetropolisChain(in RWStructuredBuffer<uint32x4> inputWords, in 
                                        MH_SMALL_STEP_RADIUS,
                                        isLargeStep,
                                        out proposal.Values[dimension]) == false)
+        {
             FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_ARGUMENT);
+        }
     }
     float32x3 proposedRadiance =
         EvaluateMetropolisPath(scene, GenerateMetropolisCameraRay(launch, proposal), proposal, inout inoutQueries);
     float32 proposedTarget = ComputeMetropolisTarget(proposedRadiance);
     float32 acceptance = 0.0;
     if (TryComputeSymmetricMetropolisAcceptance(currentTarget, proposedTarget, out acceptance) == false)
+    {
         FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+    }
     bool isAccepted =
         isRestoration == true || SampleMetropolisRandom(launch, proposalScope, MH_ACCEPTANCE_DIMENSION) < acceptance;
     bool canCollect = iteration >= MH_BURN_IN;
@@ -164,11 +183,15 @@ float32x3 AdvanceMetropolisChain(in RWStructuredBuffer<uint32x4> inputWords, in 
                                                               holdingTime * acceptance / proposedTarget,
                                                               inout films[MH_WASTE_RECYCLING]) == false) ||
             (isRestoration == false && TryAdvanceMetropolisTour(acceptance, inout tour) == false))
+        {
             FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+        }
         if (isAccepted == true && TryAddWeightedRadiance(currentRadiance,
                                                          tour.HoldingWeight * rates.MeanHoldingTime / currentTarget,
                                                          inout films[MH_RAO_BLACKWELL]) == false)
+        {
             FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+        }
     }
 
     if (isAccepted == true)
@@ -181,11 +204,15 @@ float32x3 AdvanceMetropolisChain(in RWStructuredBuffer<uint32x4> inputWords, in 
     }
     float32x3 result = float32x3(0.0);
     if (TryResolveWeightedRadiance(films[MH_RAO_BLACKWELL], out result) == false)
+    {
         FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+    }
     // No record is published on query/transport/numerical failure. The renderer
     // latches the error and preserves its last committed image and count.
     if (inoutQueries.HasFailed == true)
+    {
         return float32x3(0);
+    }
     for (uint32 word = 0; word < MH_PRIMARY_WORDS; ++word)
     {
         uint32x4 packed = uint32x4(0);
@@ -193,7 +220,9 @@ float32x3 AdvanceMetropolisChain(in RWStructuredBuffer<uint32x4> inputWords, in 
         {
             uint32 dimension = word * MH_COMPONENTS_PER_WORD + component;
             if (dimension < MH_PRIMARY_DIMENSIONS)
+            {
                 packed[component] = asuint(current.Values[dimension]);
+            }
         }
         inputWords[base + word] = packed;
     }

@@ -70,18 +70,24 @@ LuminaireLightSample SamplePortablePureLight(in Luminaire luminaire, in Luminair
     LuminaireLightSample result = 0;
     if (receiver.IsLit == false || distanceToCentreWorld <= PURELIGHT_RADIUS_WORLD ||
         distanceToCentreWorld > PURELIGHT_CAP_MAXIMUM_DISTANCE_MULTIPLIER * PURELIGHT_RADIUS_WORLD)
+    {
         return result;
+    }
     float32 densitySolidAngle = 0;
     float32x3 directionWorld = SamplePureLightCap(luminaire, receiver.PositionWorld, seed, out densitySolidAngle);
     float32 cosine = -dot(directionWorld, luminaire.NormalWorld);
     if (cosine <= 0)
+    {
         return result;
+    }
     float32x2 slopePanel =
         -float32x2(dot(directionWorld, luminaire.TangentWorld), dot(directionWorld, luminaire.BitangentWorld)) / cosine;
     float32x2 positionPanel = receiver.PositionPanelTangent - receiver.HeightPanel * slopePanel;
     uint32 tileIndex = FindLuminaireTile(positionPanel);
     if (tileIndex == LUMINAIRE_INVALID_TILE)
+    {
         return result;
+    }
     result = MakeLuminaireLightSample(luminaire, receiver, tileIndex, slopePanel);
     LuminaireTile tile = GetLuminaireTile(luminaire, tileIndex);
     float32 density = EvaluateEmissionDensity(tile, ComputeStandardSeed(tile, positionPanel, slopePanel));

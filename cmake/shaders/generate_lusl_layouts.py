@@ -10,6 +10,19 @@ RENDERER_HEADERS = Path('modules/graphics/renderer/include/ludus/graphics/render
 GEOMETRY_HEADERS = Path('modules/foundation/geometry/include/ludus/foundation/geometry/detail')
 RENDER_GRAPH_HEADERS = Path('modules/content/render_graph_format/include/ludus/content/render_graph_format/detail')
 OWNERS = (
+    (Path('modules/content/scene_format/include/ludus/content/scene_format/material_program.h'), ()),
+    (RENDERER_HEADERS / 'scene_query_layout.h', ()),
+    (RENDERER_SHADERS / 'ltc_table_layout.h', ()),
+    (RENDERER_SHADERS / 'geometry_sampling_layout.h', ()),
+    (RENDERER_SHADERS / 'metropolis_layout.h', ()),
+    (RENDERER_SHADERS / 'photon_layout.h', ()),
+    (RENDERER_SHADERS / 'spectral_sensor_layout.h', ()),
+    (RENDERER_SHADERS / 'renderer_celestial_constants.h', ()),
+    (RENDERER_SHADERS / 'reference_fiber_layout.h', ()),
+    (RENDERER_SHADERS / 'wave_scene_layout.h', ()),
+    (RENDERER_SHADERS / 'wave_polarization_layout.h', ()),
+    (Path("tests/sdk_consumer/random_parity_layout.h"), ()),
+    (Path('modules/foundation/math/include/ludus/foundation/math/detail/prepared_categorical_layout.h'), ()),
     (RENDERER_SHADERS / 'renderer_gpu_preview_layout.h', ('scene_shader_layout.luslh',)),
     (RENDERER_SHADERS / 'renderer_reference_layout.h', ('renderer_gpu_preview_layout.luslh',)),
     (RENDERER_SHADERS / 'reference_strand_layout.h', ()),
@@ -65,6 +78,13 @@ DEFINE = re.compile(r'#define (LUDUS_[A-Z_0-9]+(?:\([A-Za-z_][A-Za-z_0-9]*(?:, *
 
 def render(source, owner, includes):
     source = re.sub(r'\\\n[ \t]*', ' ', source)
+    if owner.name == 'material_program.h':
+        # This mixed header also implements the CPU interpreter. Only its shared
+        # tag constants participate in enum values and static array extents.
+        tags = re.findall(r'^static const MaterialProgramTag (LUDUS_\w+) = (\d+);', source, re.M)
+        if not tags:
+            raise ValueError(f'{owner}: missing material program tags')
+        source = '\n'.join(f'#define {name} {value}' for name, value in tags)
     if owner.name == 'renderer_gpu_preview_layout.h':
         source = PREVIEW_DECLARATIONS.sub('', source)
         source = PREVIEW_DEFAULT.sub(r'#define \1 \2\n', source)

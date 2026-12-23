@@ -15,6 +15,17 @@ uint64 MapPresentationTime(uint64 before, uint64 host, uint64 after, uint64 disp
     uint64 result = 0;
     return foundation::core::TryAdd(before + (after - before) / 2, displayed - host, result) == true ? result : 0;
 }
+uint64 MapCalibratedTime(uint64 host, uint64 display, uint64 uncertainty, uint64 displayed) noexcept
+{
+    if (host == 0 || display == 0 || displayed == 0 || uncertainty > MAX_CLOCK_UNCERTAINTY_NANOSECONDS)
+    {
+        return 0;
+    }
+    uint64 result = 0;
+    const bool isRepresentable = displayed < display ? foundation::core::TrySubtract(host, display - displayed, result)
+                                                     : foundation::core::TryAdd(host, displayed - display, result);
+    return isRepresentable == true ? result : 0;
+}
 void PresentationHistory::Reset() noexcept
 {
     static DeviceOwnerSequence sequences;

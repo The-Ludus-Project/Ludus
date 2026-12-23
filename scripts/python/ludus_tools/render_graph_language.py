@@ -43,7 +43,7 @@ SETTINGS_HEADER = 'graph_settings.luslh'
 PAYLOAD_HEADER = 'graph_payload.luslh'
 # SDK and generated LUSL headers provided outside the package source tree during lowering.
 PROVIDED_HEADERS = frozenset((SCHEMA_HEADER, RESOURCES_HEADER, SETTINGS_HEADER, PAYLOAD_HEADER,
-                              'ray_shader.luslh', 'scene_shader.luslh', 'scene_payload.luslh', 'math.luslh',
+                              'ray_shader.luslh', 'scene_shader.luslh', 'scene_payload.luslh', 'foundation_math.luslh',
                               'scene_triangle_queries.luslh', 'spatial_antialiasing.luslh'))
 RASTER_STAGES = ('vertex', 'fragment')
 # Ray callbacks read their manifest bindings as structured buffers (render_graph_buffers.declarations).
@@ -593,7 +593,9 @@ def prepare_resource_headers(snapshot, programs, contracts, compiler, cancel, bu
     for program in programs.values():
         source = program['source']
         if is_language_source(source) and buffers.requests_named_resources(program, snapshot):
-            contexts.setdefault(source, {})[program['function']] = declared.get(program['id'], [])
+            functions = contexts.setdefault(source, {})
+            # A program no node uses does not hide the ports of another program with the same function.
+            functions[program['function']] = declared.get(program['id'], functions.get(program['function'], []))
     for variant, fields in contracts.items():
         program = programs[variant[0]]
         if is_language_source(program['source']):
@@ -607,7 +609,9 @@ def prepare_resource_headers(snapshot, programs, contracts, compiler, cancel, bu
             array_lengths = {}
             for function, fields in functions.items():
                 members = []
-                for field in fields:
+                # Name order, whether a plan or only the graph supplied the fields. The browser Editor generates
+                # the same text without a plan (apps/editor/src/render_graph_lusl_headers.cpp).
+                for field in sorted(fields, key=lambda field: field['field']):
                     view = buffers.record_view_name(field)
                     if field.get('texture'):
                         store = ' void Store(in uint32x2 positionPixel, in float32x4 value);' if field['writable'] else ''
