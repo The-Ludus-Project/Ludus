@@ -927,7 +927,13 @@ zero count passed directly. A zeroed placeholder fills every buffer binding. Enc
 pipeline without a dispatch was not enough. Pipelines that also bind textures,
 samplers, threadgroup memory or acceleration structures skip this step.
 
-@FIRSTUSE@
+Each variant below ran twice, alternating, on the scene of the table below:
+
+| At pipeline creation | First band of the capture |
+| --- | --- |
+| Nothing | 378 and 189 ms |
+| Pipeline encoded, no dispatch | 185 and 109 ms |
+| Indirect dispatch of zero threadgroups (adopted) | 62 and 73 ms |
 
 #### A harness artifact
 
@@ -941,7 +947,37 @@ overstated the miss.
 
 #### Measurements
 
-@MEASURE@
+One build held the old and the new behaviour and alternated them on the scene of the
+#3214 trial: 1920 × 1080, 32 emissive triangles, Apple M5, Metal, macOS 26.6,
+2026-12-23. Each cell gives the lowest and highest run maximum of one-sample captures,
+in milliseconds. All runs used AC power. The load average was 9 to 19 when they
+started, from other work on the machine:
+
+| Bands | Pipeline used at creation | Runs | Drag: widget | Drag: viewport | Total |
+| --- | --- | --- | --- | --- | --- |
+| One per row (#3214) | No | 3 | 72–**164** | **119–236** | 29.7–30.4 s |
+| One per row | Yes | 2 | 55–64 | 69–88 | 29.5–30.3 s |
+| Column tiles | No | 2 | **203** | **238–250** | 31.5–39.0 s |
+| Column tiles (adopted) | Yes | 3 | 38–60 | 57–91 | 30.5–31.9 s |
+
+- **Drag.** The adopted build stayed under 100 ms in all three runs. Most of the gain
+  comes from using the pipeline at creation. At this load, column tiles alone did not
+  show a further reduction in the maximum over rows: the ranges overlap.
+- **Images.** Every one-sample run with 32 triangles gave the same digest of means and
+  counts (`618d7955…`), whatever the bands and the load.
+- **Screen lock.** The screen was locked during the first run of three variants, all but
+  column tiles without the first use. The old behaviour still missed the budget then
+  (125 and 123 ms), and the adopted build met it (55 and 91 ms).
+- **A loaded machine can still miss the budget.** Three more runs of the adopted build at
+  a load average of 18 to 60 reached 58 to 129 ms (widget) and 81 to 191 ms (viewport).
+  Two of them exceeded 100 ms. The control, which has no capture, reached 124 ms in one
+  loaded run. The last run of the second and third rows started at a load average of 24
+  and 42, so the table leaves both out; they reached 188 and 355 ms.
+- **128 triangles.** This scene was only measured at a load average of 26 to 140, where
+  both layouts exceeded 100 ms in both runs. One run with column tiles had frame gaps
+  and bands of 1.0 s, whose cause was not established. It has no usable comparison.
+- **TDR margin.** @TDR@
+- **Capture time.** @TOTAL@
 
 ## Open questions
 
