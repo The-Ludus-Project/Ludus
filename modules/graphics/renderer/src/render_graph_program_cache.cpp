@@ -28,8 +28,8 @@ constexpr usize INDEX_BYTES = QUAD_INDEX_COUNT * sizeof(uint32);
 constexpr usize WORKGROUP_DIMENSIONS = 3;
 // WriteShader and WriteStage name every field affecting sharing. DebugName and scheduling are excluded.
 // Pointer-sized members change the layout of 32-bit targets, where the check is vacuous.
-constexpr usize EXPECTED_SHADER_DESCRIPTION_BYTES = 200;
-constexpr usize EXPECTED_RASTER_SHADER_DESCRIPTION_BYTES = 848;
+constexpr usize EXPECTED_SHADER_DESCRIPTION_BYTES = 216;
+constexpr usize EXPECTED_RASTER_SHADER_DESCRIPTION_BYTES = 864;
 constexpr usize EXPECTED_RASTER_BINDING_BYTES = 32;
 constexpr usize EXPECTED_SHADER_INPUT_BYTES = 8;
 constexpr usize EXPECTED_UNIFORM_MEMBER_BYTES = 40;
@@ -107,6 +107,12 @@ void WriteShader(const rhi::ShaderDescription& shader, CanonicalWriter& inoutWri
     inoutWriter.WriteText(shader.GlslEsEntry);
     inoutWriter.WriteText(shader.Msl);
     inoutWriter.WriteText(shader.MslEntry);
+    const usize libraryBytes = shader.MetalLibrary.IsValid() == true ? shader.MetalLibrary.GetSize() : 0;
+    inoutWriter.WriteInteger(static_cast<uint64>(libraryBytes));
+    for (usize i = 0; i < libraryBytes; ++i)
+    {
+        inoutWriter.WriteInteger(shader.MetalLibrary[i]);
+    }
     const usize dxilBytes = shader.Dxil.IsValid() == true ? shader.Dxil.GetSize() : 0;
     inoutWriter.WriteInteger(static_cast<uint64>(dxilBytes));
     for (usize i = 0; i < dxilBytes; ++i)

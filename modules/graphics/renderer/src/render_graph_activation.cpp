@@ -149,6 +149,8 @@ struct RenderGraphPackage::State final
         Array<uint32> Words;
         /// DXIL container bytes, borrowed from the package like Text.
         std::span<const uint8> Binary;
+        /// Offline Metal library of Text, borrowed from the UseMetalLibraries caller.
+        BorrowedView<const uint8> MetalLibrary;
         /// GLSL ES uniform block names by binding number; empty for other targets.
         StaticArray<std::string_view, rhi::RASTER_BINDING_COUNT> Blocks{};
         StaticArray<std::string_view, rhi::RASTER_BINDING_COUNT> TextureNames{};
@@ -1749,6 +1751,48 @@ void RenderGraphPackage::BypassDenoising() noexcept
         mState->Passes[i].DenoisingQuality = 0;
     }
 }
+bool RenderGraphPackage::UseMetalLibraries(BorrowedView<const RenderGraphMetalLibrary> libraries) noexcept
+{
+    if (mState.Get() == nullptr || libraries.IsValid() == false)
+    {
+        return false;
+    }
+    constexpr usize METAL_TARGET = static_cast<usize>(format::ShaderTarget::Metal);
+    StaticArray<BorrowedView<const uint8>, format::STAGE_ROLE_COUNT> matches{};
+    bool hasMetalStage = false;
+    for (usize role = 0; role < format::STAGE_ROLE_COUNT; ++role)
+    {
+        const State::StageView& stage = mState->Stages[role][METAL_TARGET];
+        if (stage.IsPresent == false)
+        {
+            continue;
+        }
+        hasMetalStage = true;
+        const Sha256Digest source =
+            ComputeSha256({reinterpret_cast<const uint8*>(stage.Text.data()), stage.Text.size()});
+        for (const RenderGraphMetalLibrary& library : libraries)
+        {
+            if (library.SourceSha256 == source && library.EntryName == stage.Entry)
+            {
+                matches[role] = library.Bytes;
+                break;
+            }
+        }
+        if (matches[role].IsEmpty() == true)
+        {
+            return false;
+        }
+    }
+    if (hasMetalStage == false)
+    {
+        return false;
+    }
+    for (usize role = 0; role < format::STAGE_ROLE_COUNT; ++role)
+    {
+        mState->Stages[role][METAL_TARGET].MetalLibrary = matches[role];
+    }
+    return true;
+}
 RenderGraphPlan RenderGraphPackage::GetPlan() const noexcept
 {
     if (mState.Get() == nullptr)
@@ -1924,6 +1968,7 @@ RenderGraphPrograms RenderGraphPackage::GetPrograms(const rhi::RasterShaderDescr
             {
                 artifact.Msl = metal.Text;
                 artifact.MslEntry = metal.Entry;
+                artifact.MetalLibrary = metal.MetalLibrary;
             }
             if (spirv.IsPresent == true)
             {
@@ -2065,6 +2110,7 @@ RenderGraphPrograms RenderGraphPackage::GetPrograms(const rhi::RasterShaderDescr
         {
             description.Artifact.Msl = metal.Text;
             description.Artifact.MslEntry = metal.Entry;
+            description.Artifact.MetalLibrary = metal.MetalLibrary;
         }
         if (spirv.IsPresent == true)
         {

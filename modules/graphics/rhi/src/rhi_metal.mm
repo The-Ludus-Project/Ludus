@@ -48,7 +48,6 @@
 #    define LUDUS_METAL_LOCAL_INFINITY 1
 #endif
 
-#import <AppKit/AppKit.h>
 #import <Availability.h>
 #import <Metal/MTLAccelerationStructure.h>
 #import <Metal/MTLAccelerationStructureCommandEncoder.h>
@@ -73,8 +72,12 @@
 #    undef LUDUS_METAL_LOCAL_INFINITY
 #endif
 
-#if !defined(LUDUS_PLATFORM_MACOS)
-#    error "The Metal backend requires macOS"
+#if defined(LUDUS_PLATFORM_MACOS)
+#    include "internal/metal_view_cocoa.h"
+#elif defined(LUDUS_PLATFORM_IOS)
+#    include "internal/metal_view_uikit.h"
+#else
+#    error "The Metal backend requires macOS, iOS or iPadOS"
 #endif
 
 // One ARC lifetime per request. The handler can outlive the window, owner and history slot.
@@ -118,7 +121,7 @@ constexpr uint32 MAX_DIMENSION = 16384;
 // flags: https://developer.apple.com/documentation/metal/mtlpipelineoption
 // SDK 15+ provides BindingInfo; retain the legacy name for older SDKs.
 // Both names request the same reflection bit.
-#if defined(__MAC_15_0)
+#if defined(__MAC_15_0) || defined(__IPHONE_18_0)
 constexpr MTLPipelineOption BINDING_INFO = MTLPipelineOptionBindingInfo;
 #else
 constexpr MTLPipelineOption BINDING_INFO = MTLPipelineOptionArgumentInfo;
@@ -159,11 +162,8 @@ struct MetalCommandPrefixes final
 /// pipelines created for the primary surface draw to all of them.
 struct MetalSurface final
 {
-    CAMetalLayer* LayerOrNull = nil;
-    CALayer* PreviousLayerOrNull = nil;
-    NSView* __unsafe_unretained ViewOrNull = nil;
-    NSWindow* __unsafe_unretained WindowOrNull = nil;
-    BOOL PreviousWantsLayer = NO;
+    /// Borrowed native view; connected only for the platform's own window system.
+    MetalViewTarget View;
     /// Producer of a hosted window's surface; connected only for WindowSystem::Hosted.
     HostedProducerMetal Hosted;
     /// Color attachment of a headless surface, resized on presented frames.
@@ -427,9 +427,14 @@ bool CheckCommand(id<MTLCommandBuffer> command) noexcept
 #if defined(LUDUS_RHI_DEVICE_FAULT_DIAGNOSTICS) && (defined(LUDUS_BUILD_DEBUG) || defined(LUDUS_BUILD_DEVELOPMENT))
     internal::RecordGpuFaultPass(GetMetal().Token, ReportMetalEncoderFault(command.error));
 #endif
+#if defined(LUDUS_PLATFORM_MACOS)
     const StartupError error = command.error.code == MTLCommandBufferErrorDeviceRemoved
                                    ? StartupError::DeviceLost
                                    : StartupError::RenderingUnavailable;
+#else
+    // The GPU of an iPhone or iPad cannot be removed.
+    constexpr StartupError error = StartupError::RenderingUnavailable;
+#endif
     if (internal::Current(GetMetal().Token))
     {
         internal::Fail(GetMetal().Token, error);
@@ -455,13 +460,7 @@ bool ValidWindow(const WindowInfo& window) noexcept
     {
         return window.HostedSurfaceOrNull != nullptr;
     }
-    if (window.System != platform::WindowSystem::Cocoa || window.CocoaWindow == nullptr || window.CocoaView == nullptr)
-    {
-        return false;
-    }
-    NSWindow* nativeWindow = (__bridge NSWindow*)window.CocoaWindow;
-    NSView* view = (__bridge NSView*)window.CocoaView;
-    return view.window == nativeWindow && nativeWindow.contentView == view;
+    return MetalViewTarget::IsValid(window);
 }
 bool BindingsFit(NSArray<id<MTLBinding>>* bindings, usize declaredSize, usize bufferSize) noexcept
 {
@@ -590,25 +589,18 @@ void TrackSurfaceFrame(MetalSurface& inoutSurface, id<MTLCommandBuffer> command)
 /// Borrow a validated target into an empty record; the record keeps the window's extent as its target.
 bool ConnectSurface(MetalSurface& outSurface, const WindowInfo& window) noexcept
 {
-    if (window.System == platform::WindowSystem::Cocoa)
+    if (MetalViewTarget::IsValid(window) == true)
     {
-        CAMetalLayer* layerOrNull = [CAMetalLayer layer];
-        if (layerOrNull == nil)
+        if (outSurface.View.Connect(window) == false)
         {
             return false;
         }
-        outSurface.WindowOrNull = (__bridge NSWindow*)window.CocoaWindow;
-        outSurface.ViewOrNull = (__bridge NSView*)window.CocoaView;
-        outSurface.LayerOrNull = layerOrNull;
-        layerOrNull.device = GetMetal().Device;
-        layerOrNull.pixelFormat = MTLPixelFormatBGRA8Unorm;
-        layerOrNull.framebufferOnly = YES;
-        layerOrNull.maximumDrawableCount = FRAMES;
-        layerOrNull.allowsNextDrawableTimeout = YES;
-        outSurface.PreviousWantsLayer = outSurface.ViewOrNull.wantsLayer;
-        outSurface.PreviousLayerOrNull = outSurface.ViewOrNull.layer;
-        outSurface.ViewOrNull.wantsLayer = YES;
-        outSurface.ViewOrNull.layer = layerOrNull;
+        CAMetalLayer* layer = outSurface.View.LayerOrNull;
+        layer.device = GetMetal().Device;
+        layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
+        layer.framebufferOnly = YES;
+        layer.maximumDrawableCount = FRAMES;
+        layer.allowsNextDrawableTimeout = YES;
     }
     if (window.System == platform::WindowSystem::Hosted)
     {
@@ -633,16 +625,7 @@ void DisconnectSurface(MetalSurface& inoutSurface) noexcept
     RefreshSurface(inoutSurface);
     inoutSurface.ObservationsOrNull = {};
     inoutSurface.Hosted.Disconnect();
-    if (inoutSurface.ViewOrNull != nil && inoutSurface.ViewOrNull.layer == inoutSurface.LayerOrNull)
-    {
-        inoutSurface.ViewOrNull.layer = inoutSurface.PreviousLayerOrNull;
-        inoutSurface.ViewOrNull.wantsLayer = inoutSurface.PreviousWantsLayer;
-    }
-    inoutSurface.ViewOrNull = nil;
-    inoutSurface.WindowOrNull = nil;
-    inoutSurface.LayerOrNull = nil;
-    inoutSurface.PreviousLayerOrNull = nil;
-    inoutSurface.PreviousWantsLayer = NO;
+    inoutSurface.View.Disconnect();
     inoutSurface.HeadlessOrNull = nil;
     inoutSurface.PrivateDepthOrNull = nil;
     inoutSurface.MemorylessDepthOrNull = nil;
@@ -730,8 +713,14 @@ void DescribeMetalAdapter(id<MTLDevice> device, AdapterInfo& outAdapter) noexcep
     {
         internal::AssignAdapterName(nameOrNull, outAdapter.Name);
     }
+#if defined(LUDUS_PLATFORM_MACOS)
+    const bool isLowPower = device.isLowPower == YES;
+#else
+    // Every iOS and iPadOS GPU is integrated; only macOS declares lowPower.
+    constexpr bool isLowPower = true;
+#endif
     outAdapter.Kind =
-        device.hasUnifiedMemory == YES || device.isLowPower == YES ? AdapterKind::Integrated : AdapterKind::Discrete;
+        device.hasUnifiedMemory == YES || isLowPower == true ? AdapterKind::Integrated : AdapterKind::Discrete;
     outAdapter.LocalMemoryBytes = device.recommendedMaxWorkingSetSize;
     outAdapter.MaxTextureDimension2D =
         [device supportsFamily:MTLGPUFamilyMac2] == true || [device supportsFamily:MTLGPUFamilyApple3] == true
@@ -739,10 +728,20 @@ void DescribeMetalAdapter(id<MTLDevice> device, AdapterInfo& outAdapter) noexcep
             : EARLY_APPLE_TEXTURE_DIMENSION;
     outAdapter.HasBackendBaseline = MeetsMetalBaseline(device);
 }
+/// Every system device, or nil on failure. iOS and iPadOS have one, and MTLCopyAllDevices needs iOS 18 there.
+NSArray<id<MTLDevice>>* CopyMetalDevicesOrNil() noexcept
+{
+#if defined(LUDUS_PLATFORM_MACOS)
+    return MTLCopyAllDevices();
+#else
+    id<MTLDevice> deviceOrNull = MTLCreateSystemDefaultDevice();
+    return deviceOrNull != nil ? @[ deviceOrNull ] : nil;
+#endif
+}
 /// The requested catalog adapter, or nil when no system device has its identity.
 id<MTLDevice> FindMetalDeviceOrNil(const AdapterIdentity& adapter) noexcept
 {
-    NSArray<id<MTLDevice>>* devices = MTLCopyAllDevices();
+    NSArray<id<MTLDevice>>* devices = CopyMetalDevicesOrNil();
     for (id<MTLDevice> device in devices)
     {
         if (GetMetalIdentity(device) == adapter)
@@ -761,7 +760,7 @@ AdapterStatus EnumerateAdapters(AdapterCatalog& outCatalog) noexcept
 {
     @autoreleasepool
     {
-        NSArray<id<MTLDevice>>* devices = MTLCopyAllDevices();
+        NSArray<id<MTLDevice>>* devices = CopyMetalDevicesOrNil();
         if (devices == nil)
         {
             return AdapterStatus::Failed;
@@ -1052,16 +1051,13 @@ FrameStatus Begin() noexcept
             return FrameStatus::Skipped;
         }
         // A created Cocoa surface is lost once its view leaves the window it was borrowed from.
-        if (GetMetal().ActiveSurface != 0 && surface.ViewOrNull != nil &&
-            (surface.ViewOrNull.window != surface.WindowOrNull ||
-             surface.WindowOrNull.contentView != surface.ViewOrNull))
+        if (GetMetal().ActiveSurface != 0 && surface.View.HasLeftWindow() == true)
         {
             return LoseActiveSurface();
         }
         const FrameTarget& target = surface.Target;
         if (target.Width == 0 || target.Height == 0 ||
-            (target.ShouldPresentToSurface == true && surface.WindowOrNull != nil &&
-             (surface.WindowOrNull.miniaturized == YES || surface.WindowOrNull.visible == NO)))
+            (target.ShouldPresentToSurface == true && surface.View.IsHidden() == true))
         {
             return FrameStatus::Skipped;
         }
@@ -1103,12 +1099,11 @@ FrameStatus Begin() noexcept
                 return GetMetal().ActiveSurface != 0 ? LoseActiveSurface() : FrameFailure();
             }
         }
-        else if (surface.LayerOrNull != nil)
+        else if (surface.View.LayerOrNull != nil)
         {
-            surface.LayerOrNull.frame = surface.ViewOrNull.bounds;
-            surface.LayerOrNull.contentsScale = surface.WindowOrNull.backingScaleFactor;
-            surface.LayerOrNull.drawableSize = CGSizeMake(target.Width, target.Height);
-            GetMetal().Drawable = [surface.LayerOrNull nextDrawable];
+            surface.View.Layout();
+            surface.View.LayerOrNull.drawableSize = CGSizeMake(target.Width, target.Height);
+            GetMetal().Drawable = [surface.View.LayerOrNull nextDrawable];
 #if defined(LUDUS_RHI_TEST_READBACK)
             ObserveFrame(MetalFrameEvent::AcquireDrawable, GetMetal().Drawable);
 #endif
@@ -1192,9 +1187,14 @@ static void ObserveDrawable(MetalSurface& inoutSurface, usize slot) noexcept
 {
     const uint64 submission = internal::GetSurfaceSubmittedFrames(slot) + 1;
     PresentationFeedback& record = internal::GetPresentationHistory(slot).Begin(submission);
-    NSScreen* screenOrNull = inoutSurface.WindowOrNull.screen;
-    record.RefreshInterval.Nanoseconds = ConvertHostSeconds(screenOrNull.minimumRefreshInterval);
-    record.IsVariableRefresh = screenOrNull.maximumRefreshInterval > screenOrNull.minimumRefreshInterval;
+#if TARGET_OS_SIMULATOR
+    // The iOS Simulator's Metal has no presentation times.
+    record.State = PresentationState::Unavailable;
+    static_cast<void>(inoutSurface);
+#else
+    const MetalDisplayRefresh refresh = inoutSurface.View.GetRefresh();
+    record.RefreshInterval.Nanoseconds = ConvertHostSeconds(refresh.MinimumSeconds);
+    record.IsVariableRefresh = refresh.MaximumSeconds > refresh.MinimumSeconds;
     LudusPresentationObservation* observationOrNull = [LudusPresentationObservation new];
     inoutSurface.ObservationsOrNull[submission % PRESENTATION_HISTORY_SIZE] = observationOrNull;
     if (observationOrNull == nil)
@@ -1208,6 +1208,7 @@ static void ObserveDrawable(MetalSurface& inoutSurface, usize slot) noexcept
     observationOrNull->Seconds.store(-1);
     [GetMetal().Drawable
         addPresentedHandler:^(id<MTLDrawable> drawable) { observationOrNull->Seconds.store(drawable.presentedTime); }];
+#endif
 }
 void PollPresentation(usize slot) noexcept
 {
@@ -1455,8 +1456,8 @@ bool ReadHeadlessPixels(std::span<uint8> pixels) noexcept
     @autoreleasepool
     {
         id<MTLTexture> headlessOrNull = GetActiveSurface().HeadlessOrNull;
-        if (GetMetal().IsRendering == false || GetActiveSurface().LayerOrNull != nil || GetMetal().Command != nil ||
-            headlessOrNull == nil)
+        if (GetMetal().IsRendering == false || GetActiveSurface().View.LayerOrNull != nil ||
+            GetMetal().Command != nil || headlessOrNull == nil)
         {
             return false;
         }

@@ -8,13 +8,20 @@
 #include <span>
 #include <string_view>
 
-#if LUDUS_TARGET_OS == LUDUS_OS_LINUX || LUDUS_TARGET_OS == LUDUS_OS_MACOS || LUDUS_TARGET_OS == LUDUS_OS_WEB
+// macOS and iOS share the Darwin file calls below.
+#if LUDUS_TARGET_OS == LUDUS_OS_MACOS || LUDUS_TARGET_OS == LUDUS_OS_IOS
+#    define LUDUS_CONTENT_DARWIN 1
+#else
+#    define LUDUS_CONTENT_DARWIN 0
+#endif
+
+#if LUDUS_TARGET_OS == LUDUS_OS_LINUX || LUDUS_CONTENT_DARWIN || LUDUS_TARGET_OS == LUDUS_OS_WEB
 #    include <cerrno>
 #    include <fcntl.h>
 #    include <sys/file.h>
 #    include <sys/stat.h>
 #    include <unistd.h>
-#    if LUDUS_TARGET_OS == LUDUS_OS_MACOS
+#    if LUDUS_CONTENT_DARWIN
 // Darwin declares descriptor-relative rename in this native header, without
 // bringing in C stdio or diagnostic APIs.
 #        include <sys/stdio.h>
@@ -31,7 +38,7 @@
 
 namespace ludus::content
 {
-#if LUDUS_TARGET_OS == LUDUS_OS_LINUX || LUDUS_TARGET_OS == LUDUS_OS_MACOS || LUDUS_TARGET_OS == LUDUS_OS_WEB
+#if LUDUS_TARGET_OS == LUDUS_OS_LINUX || LUDUS_CONTENT_DARWIN || LUDUS_TARGET_OS == LUDUS_OS_WEB
 namespace
 {
 // Thanks to Apple, Mac OS X Manual Pages, flock(2), rename(2) and fsync(2):
@@ -56,7 +63,7 @@ int Sync(int descriptor) noexcept
 }
 int Replace(int directory, const char* source, const char* destination) noexcept
 {
-#        if LUDUS_TARGET_OS == LUDUS_OS_MACOS || LUDUS_TARGET_OS == LUDUS_OS_WEB
+#        if LUDUS_CONTENT_DARWIN || LUDUS_TARGET_OS == LUDUS_OS_WEB
     return ::renameat(directory, source, directory, destination);
 #        else
     return static_cast<int>(::syscall(SYS_renameat, directory, source, directory, destination));
@@ -339,7 +346,7 @@ SaveFile(std::string_view root, std::string_view path, std::span<const uint8> da
     }
 #if LUDUS_TARGET_OS == LUDUS_OS_WINDOWS
     return SaveWindowsFile(root, path, data, expected);
-#elif LUDUS_TARGET_OS == LUDUS_OS_LINUX || LUDUS_TARGET_OS == LUDUS_OS_MACOS || LUDUS_TARGET_OS == LUDUS_OS_WEB
+#elif LUDUS_TARGET_OS == LUDUS_OS_LINUX || LUDUS_CONTENT_DARWIN || LUDUS_TARGET_OS == LUDUS_OS_WEB
     Fd directory;
     Text<1024> leaf;
     auto status = Parent(root, path, directory, leaf);

@@ -170,6 +170,8 @@ const void* GetTargetIdentityOrNull(const WindowInfo& window) noexcept
             return window.HostedSurfaceOrNull;
         case platform::WindowSystem::Win32:
             return window.Win32WindowOrNull;
+        case platform::WindowSystem::UIKit:
+            return window.MetalLayerOrNull;
     }
     return nullptr;
 }

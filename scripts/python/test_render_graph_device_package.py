@@ -22,6 +22,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import device_frame_compare  # noqa: E402
 from ludus_tools import cli, device_package, render_graph, render_graph_build as build  # noqa: E402
 from ludus_tools import render_graph_bindings as bindings  # noqa: E402
 from ludus_tools.errors import ToolingError  # noqa: E402
@@ -51,8 +52,10 @@ def fake_world_capture(*, editor, root, world, camera_path, applied_world, desti
 class FakeGraphBuilder:
     """The RG1 build and RG3 cook: stages carry the shader sources and the settings they read."""
 
-    def __init__(self, operations=(('Rasterize', 'Raster'),), stages=('vertex', 'fragment'), on_build=None):
+    def __init__(self, operations=(('Rasterize', 'Raster'),), stages=('vertex', 'fragment'), on_build=None,
+                 exports_color=True):
         self.operations = operations
+        self.exports_color = exports_color
         self.stages = stages
         self.on_build = on_build
         self.calls = 0
@@ -76,7 +79,8 @@ class FakeGraphBuilder:
         Path(runtime).write_bytes(runtime_bytes)
         return {'generation': build.identity(provenance), 'provenance': provenance, 'tools': {'tool/slangc': 'b' * 64},
                 'root_graph': 'renderer/main.lurender.json',
-                'operations': [{'node': node, 'kind': kind} for node, kind in self.operations], 'stages': stages,
+                'operations': [{'node': node, 'kind': kind} for node, kind in self.operations],
+                'exports_color': self.exports_color, 'stages': stages,
                 'runtime_sha256': digest(runtime_bytes), 'interface_identity': 'c' * 64, 'uniform_values': 0,
                 'cache_hits': 0, 'cache_misses': len(stages)}
 
@@ -133,6 +137,18 @@ class DevicePackageTests(unittest.TestCase):
 
     def pointer(self):
         return json.loads((self.output / 'current.json').read_text())
+
+    def test_a_graph_without_a_color_export_is_rejected(self):
+        error = self.assert_error('Unsupported', lambda: self.prepare(
+            graph_builder=FakeGraphBuilder(exports_color=False)), contains='to an Export node')
+        self.assertEqual(error.location['configuration'], 'Default')
+        self.assertFalse((self.output / 'current.json').exists())
+
+    def test_more_sources_than_the_player_reads_are_rejected(self):
+        for index in range(device_package.MAX_GRAPH_SOURCES):
+            (self.root / f'renderer/extra-{index}.slangh').write_text('')
+        self.assert_error('Capacity', self.prepare, contains='Remove unused files')
+        self.assertFalse((self.output / 'current.json').exists())
 
     def assert_error(self, code, call, *, contains=None):
         with self.assertRaises(ToolingError) as raised:
@@ -436,29 +452,42 @@ class DevicePackageTests(unittest.TestCase):
 class DevicePackageToolTests(unittest.TestCase):
     """The real Editor capture, RG1 build, RG3 cook and iPadOS Metal compiler on the First-Play fixture World."""
 
+    def create_project(self, base):
+        """The First-Play World without its player, and a project graph whose shader paints an unmistakable color."""
+        root = base / 'project'
+        root.mkdir()
+        fixture = Path(__file__).resolve().parents[2] / 'tests/fixtures/first_play/first-play.world.json'
+        world = json.loads(fixture.read_text())
+        world['entities'] = [entity for entity in world['entities']
+                             if 'firstPersonPlayer' not in entity['components']]
+        (root / 'room.world.json').write_text(json.dumps(world, indent=2))
+        # The engine's default raster graph, as the Editor copies it for a project to edit.
+        render_graph.new_workspace(root / 'renderer', output='offscreen', renderer_static=True, profiles=['metal'])
+        manifest_path = root / 'renderer/main.lushader.json'
+        manifest = json.loads(manifest_path.read_text())
+        manifest['settings'] = [{'id': 'Tint', 'label': 'Tint', 'type': 'Float32', 'value': 1.0,
+                                 'minimum': 0, 'maximum': 1}]
+        manifest_path.write_text(json.dumps(manifest, indent=2))
+        color = root / 'renderer/main_shaders/color.lusl'
+        sampled = '    return SampleMaterial(value);\n'
+        self.assertEqual(color.read_text().count(sampled), 1)
+        color.write_text(color.read_text().replace('#include "graph_schemas.luslh"\n', '#include "graph_schemas.luslh"\n'
+                                                   '#include "graph_settings.luslh"\n').replace(sampled, """    SurfaceSample surface = SampleMaterial(value);
+    surface.Emission = float32x3(Tint, 0.0, 1.0);
+    return surface;
+"""))
+        camera = base / 'camera.json'
+        camera.write_text(json.dumps(CAMERA))
+        tools = {'helper': os.environ['LUDUS_RG1_HELPER'], 'compiler': os.environ['LUDUS_RG1_SLANG']}
+        options = dict(root=root, world='room.world.json', camera=camera, graph='renderer/main.lushader.json',
+                       output=base / 'demo', editor=Path(os.environ['LUDUS_DEVICE_EDITOR']), tools=tools)
+        return world, color, manifest, manifest_path, options
+
     def test_first_play_world_and_distinctive_shader_prepare_for_ipados(self):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
-            root = base / 'project'
-            root.mkdir()
-            fixture = Path(__file__).resolve().parents[2] / 'tests/fixtures/first_play/first-play.world.json'
-            world = json.loads(fixture.read_text())
-            world['entities'] = [entity for entity in world['entities']
-                                 if 'firstPersonPlayer' not in entity['components']]
-            (root / 'room.world.json').write_text(json.dumps(world, indent=2))
-            render_graph.new_workspace(root / 'renderer', renderer_static=True, profiles=['metal'])
-            manifest_path = root / 'renderer/main.lushader.json'
-            manifest = json.loads(manifest_path.read_text())
-            manifest['settings'] = [{'id': 'Tint', 'label': 'Tint', 'type': 'Float32', 'value': 1.0,
-                                     'minimum': 0, 'maximum': 1}]
-            manifest_path.write_text(json.dumps(manifest, indent=2))
-            color = root / 'renderer/main_shaders/color.slang'
-            color.write_text('float4 PSMain(RasterVarying value)\n{\n    return float4(Tint, 0, 1, 1) * value.Color;\n}\n')
-            camera = base / 'camera.json'
-            camera.write_text(json.dumps(CAMERA))
-            tools = {'helper': os.environ['LUDUS_RG1_HELPER'], 'compiler': os.environ['LUDUS_RG1_SLANG']}
-            options = dict(root=root, world='room.world.json', camera=camera, graph='renderer/main.lushader.json',
-                           output=base / 'demo', editor=Path(os.environ['LUDUS_DEVICE_EDITOR']), tools=tools)
+            world, color, manifest, manifest_path, options = self.create_project(base)
+            root = options['root']
 
             def prepare(**overrides):
                 return device_package.verify_package(Path(device_package.prepare(**{**options, **overrides})['package']))
@@ -484,11 +513,10 @@ class DevicePackageToolTests(unittest.TestCase):
             manifest_path.write_text(json.dumps(manifest, indent=2))
             setting = prepare()
             self.assertEqual(setting['world']['scene_sha256'], first['world']['scene_sha256'])
-            changed = {shader['stage'] for shader in setting['shaders']} - {
-                shader['stage'] for shader in setting['shaders'] if shader in first['shaders']}
+            changed = {shader['stage'] for shader in setting['shaders'] if shader not in first['shaders']}
             self.assertEqual(changed, {'fragment'})
             # Shader code reaches the fragment stage only.
-            color.write_text('float4 PSMain(RasterVarying value)\n{\n    return float4(0, Tint, 1, 1) * value.Color;\n}\n')
+            color.write_text(color.read_text().replace('(Tint, 0.0, 1.0)', '(0.0, Tint, 1.0)'))
             shader = prepare()
             self.assertEqual(shader['world']['scene_sha256'], first['world']['scene_sha256'])
             self.assertEqual(shader['graph']['settings'], setting['graph']['settings'])
@@ -505,6 +533,89 @@ class DevicePackageToolTests(unittest.TestCase):
             with redirect_stdout(output):
                 self.assertEqual(cli.main(['--json', 'device', 'verify', str(moved_package)]), 0)
             self.assertEqual(json.loads(output.getvalue())['device_package']['identity'], shader['identity'])
+
+    @unittest.skipUnless('LUDUS_DEVICE_FRAME_CAPTURE' in os.environ, 'needs the device player capture tool')
+    def test_device_player_draws_the_authored_shader_and_refuses_mixed_packages(self):
+        """The player's own reader and renderer (apps/device_player) on real packages."""
+        tool = os.environ['LUDUS_DEVICE_FRAME_CAPTURE']
+
+        def run(*arguments):
+            return subprocess.run([tool, *map(str, arguments)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                  text=True, timeout=300)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            _, color, _, _, options = self.create_project(base)
+            kept = {}
+            for name in ('first', 'second'):
+                if name == 'second':
+                    # Only the shader's code changes: World, camera and settings stay fixed.
+                    color.write_text(color.read_text().replace('(Tint, 0.0, 1.0)', '(0.0, Tint, 0.0)'))
+                result = device_package.prepare(**options)
+                kept[name] = (base / name, result['identity'])
+                shutil.copytree(result['package'], base / name)
+            manifests = {name: device_package.verify_package(path) for name, (path, _) in kept.items()}
+            self.assertEqual(*(manifest['camera'] for manifest in manifests.values()))
+            self.assertEqual(*(manifest['world']['scene_sha256'] for manifest in manifests.values()))
+            self.assertEqual(*(manifest['graph']['settings'] for manifest in manifests.values()))
+            for name, (package, identity) in kept.items():
+                checked = run('--check', package, identity)
+                self.assertEqual(checked.returncode, 0, checked.stdout)
+                # Touch, rotation, background, a new device and Reset View, ending at the captured image.
+                exercised = run('--exercise', package)
+                self.assertEqual(exercised.returncode, 0, exercised.stdout)
+                for frame in (base / (name + '-frame'), base / (name + '-again')):
+                    frame.mkdir()
+                    captured = run(package, frame, 820, 1180)
+                    self.assertEqual(captured.returncode, 0, captured.stdout)
+                same = device_frame_compare.compare('same', base / (name + '-frame'), base / (name + '-again'))
+                self.assertTrue(same['passed'], same)
+                self.assertEqual((same['width'], same['height']), (820, 590), 'the captured aspect must fit')
+                self.assertEqual(same['demos'][0], identity)
+                self.assertEqual(same['graphs'][0], manifests[name]['graph']['generation'])
+            different = device_frame_compare.compare('different', base / 'first-frame', base / 'second-frame')
+            self.assertTrue(different['passed'], different)
+
+            def assert_refused(status, package, identity):
+                refused = run('--check', package, identity)
+                self.assertEqual(refused.returncode, 1, refused.stdout)
+                self.assertIn(f'rejected ({status})', refused.stdout)
+
+            first, second = kept['first'][0], kept['second'][0]
+            assert_refused('mismatched', first, kept['second'][1])
+
+            def mix(name, change):
+                """Rewrite a copy of the first package so every file still matches its manifest."""
+                package = base / name
+                shutil.copytree(first, package)
+                manifest = json.loads((package / 'demo.json').read_bytes())
+                change(package, manifest)
+                for payload in manifest['payloads']:
+                    data = (package / payload['path']).read_bytes()
+                    payload.update(bytes=len(data), sha256=digest(data))
+                data = device_package.encode_manifest(manifest)
+                (package / 'demo.json').write_bytes(data)
+                device_package.verify_package(package, expected_identity=digest(data))
+                return package, digest(data)
+
+            def other_graph(package, manifest):
+                shutil.copyfile(second / manifest['graph']['runtime'], package / manifest['graph']['runtime'])
+                manifest['graph']['runtime_sha256'] = digest((package / manifest['graph']['runtime']).read_bytes())
+
+            def stale_shader(package, manifest):
+                # A changed stage that still names the other build's source: its library no longer belongs to the graph.
+                other = {(item['program'], item['stage']): item for item in manifests['second']['shaders']}
+                shader = next(item for item in manifest['shaders']
+                              if item['msl_sha256'] != other[item['program'], item['stage']]['msl_sha256'])
+                shader['msl_sha256'] = other[shader['program'], shader['stage']]['msl_sha256']
+
+            def text_world(package, manifest):
+                (package / manifest['world']['scene']).write_bytes(b'not a cooked World')
+                manifest['world']['scene_sha256'] = digest(b'not a cooked World')
+
+            assert_refused('mismatched', *mix('other-graph', other_graph))
+            assert_refused('mismatched', *mix('stale-shader', stale_shader))
+            assert_refused('malformed', *mix('text-world', text_world))
 
 
 if __name__ == '__main__':

@@ -232,7 +232,8 @@ bool HasShaderArtifact(const rhi::RasterShaderDescription& description) noexcept
 {
     const rhi::ShaderDescription& artifact = description.Artifact;
     return artifact.Wgsl.empty() == false || artifact.Msl.empty() == false || artifact.Spirv.IsEmpty() == false ||
-           artifact.GlslEs.empty() == false || artifact.Dxil.IsEmpty() == false;
+           artifact.GlslEs.empty() == false || artifact.Dxil.IsEmpty() == false ||
+           artifact.MetalLibrary.IsEmpty() == false;
 }
 bool IsReadByStage(format::Visibility stages, rhi::ShaderStage stage) noexcept
 {
@@ -304,7 +305,11 @@ bool AreArtifactsEqual(const rhi::ShaderDescription& left, const rhi::ShaderDesc
         left.SpirvEntry != right.SpirvEntry || left.Spirv.GetSize() != right.Spirv.GetSize() ||
         left.DxilEntry != right.DxilEntry || left.Dxil.GetSize() != right.Dxil.GetSize() ||
         (left.Dxil.IsEmpty() == false &&
-         std::memcmp(left.Dxil.GetDataOrNull(), right.Dxil.GetDataOrNull(), left.Dxil.GetSize()) != 0))
+         std::memcmp(left.Dxil.GetDataOrNull(), right.Dxil.GetDataOrNull(), left.Dxil.GetSize()) != 0) ||
+        left.MetalLibrary.GetSize() != right.MetalLibrary.GetSize() ||
+        (left.MetalLibrary.IsEmpty() == false && std::memcmp(left.MetalLibrary.GetDataOrNull(),
+                                                             right.MetalLibrary.GetDataOrNull(),
+                                                             left.MetalLibrary.GetSize()) != 0))
     {
         return false;
     }

@@ -718,6 +718,44 @@ TEST_CASE("RG3 runtime packages decode SPIR-V words little-endian beside every t
     CHECK(programs.DepthFragment.Artifact.Stage == rhi::ShaderStage::Vertex);
 }
 
+TEST_CASE("Offline Metal libraries replace every Metal stage or none", "[render-graph][activation]")
+{
+    const Array<uint8> spirv = MakeSpirvBytes();
+    const Array<uint8> bytes = MakeMultiTargetPackageBytes(AsText(spirv), true);
+    renderer::RenderGraphPackage package;
+    const Sha256Digest source = ComputeSha256({reinterpret_cast<const uint8*>(METAL_TEXT.data()), METAL_TEXT.size()});
+    constexpr StaticArray<uint8, 2> VERTEX_LIBRARY{{1, 2}};
+    constexpr StaticArray<uint8, 2> FRAGMENT_LIBRARY{{3, 4}};
+    StaticArray<renderer::RenderGraphMetalLibrary, 2> libraries{{
+        {source, "fragmentMain", {FRAGMENT_LIBRARY.GetData(), FRAGMENT_LIBRARY.GetSize()}},
+        {source, "vertexMain", {VERTEX_LIBRARY.GetData(), VERTEX_LIBRARY.GetSize()}},
+    }};
+    CHECK(package.UseMetalLibraries({libraries.GetData(), libraries.GetSize()}) == false);
+    REQUIRE(package.Decode({bytes.GetData(), bytes.GetSize()}) == renderer::RenderGraphPackageStatus::Ready);
+
+    // Each rejected table leaves every stage compiling its source.
+    CHECK(package.UseMetalLibraries({}) == false);
+    CHECK(package.UseMetalLibraries({libraries.GetData(), 1}) == false);
+    libraries[1].SourceSha256 = {};
+    CHECK(package.UseMetalLibraries({libraries.GetData(), libraries.GetSize()}) == false);
+    libraries[1].SourceSha256 = source;
+    libraries[1].EntryName = "otherMain";
+    CHECK(package.UseMetalLibraries({libraries.GetData(), libraries.GetSize()}) == false);
+    libraries[1].EntryName = "vertexMain";
+    libraries[1].Bytes = {};
+    CHECK(package.UseMetalLibraries({libraries.GetData(), libraries.GetSize()}) == false);
+    const renderer::RenderGraphPrograms compiled = package.GetPrograms({}, {});
+    CHECK(compiled.ColorVertex.Artifact.MetalLibrary.IsEmpty() == true);
+    CHECK(compiled.ColorFragment.Artifact.MetalLibrary.IsEmpty() == true);
+
+    libraries[1].Bytes = {VERTEX_LIBRARY.GetData(), VERTEX_LIBRARY.GetSize()};
+    REQUIRE(package.UseMetalLibraries({libraries.GetData(), libraries.GetSize()}) == true);
+    const renderer::RenderGraphPrograms loaded = package.GetPrograms({}, {});
+    CHECK(loaded.ColorVertex.Artifact.MetalLibrary.GetDataOrNull() == VERTEX_LIBRARY.GetData());
+    CHECK(loaded.ColorFragment.Artifact.MetalLibrary.GetDataOrNull() == FRAGMENT_LIBRARY.GetData());
+    CHECK(loaded.ColorVertex.Artifact.MslEntry == "vertexMain");
+}
+
 TEST_CASE("RG3 runtime packages carry DXIL containers as bytes for Direct3D 12", "[render-graph][activation]")
 {
     const Array<uint8> package = MakeDxilPackageBytes(static_cast<uint32>(format::ShaderTarget::Dxil));
