@@ -1429,8 +1429,7 @@ RenderGraphDocumentStatus RenderGraphDocument::EnableSceneMaterials(QString& out
     {
         return status;
     }
-    const QString manifest =
-        mRootGraph.chopped(QStringLiteral(".lurender.json").size()) + QStringLiteral(".lushader.json");
+    const QString manifest = GetRenderGraphManifestFile(mRootGraph);
     status = ConvertSceneRayInterface(candidate, manifest, mPackageRoot, outError);
     if (status != RenderGraphDocumentStatus::Ok || candidate == mDraft)
     {
@@ -2186,6 +2185,16 @@ RenderGraphDocumentStatus RenderGraphDocument::RefreshFromDisk(bool& outHasChang
         outHasChanged = true;
     }
     return committed;
+}
+
+QString GetRenderGraphManifestFile(const QString& rootGraph)
+{
+    const QString suffix = QStringLiteral(".lurender.json");
+    if (rootGraph.endsWith(suffix) == false)
+    {
+        return {};
+    }
+    return rootGraph.chopped(suffix.size()) + QStringLiteral(".lushader.json");
 }
 
 bool IsRecoverySourcePath(const QString& path)

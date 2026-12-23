@@ -2094,6 +2094,8 @@ void RendererWorkspace::SetProject(const QString& root, uint64 epoch)
     mResolvedSdk.clear();
     mSourceDocument.ResetBinding();
     mResourceInspectorOrNull->Reset();
+    // The canvas reads mDocument for its cards and selection, so empty it before the document it shows.
+    mCanvas->ShowConfiguration({}, {});
     mCanvas->GetHistory().Reset();
     mDocument.Reset();
     mBuildProblem.clear();
