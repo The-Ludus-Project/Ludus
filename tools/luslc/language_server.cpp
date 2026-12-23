@@ -838,14 +838,27 @@ private:
                 return false;
             }
         }
-        if (mHasRoot == true && document.IsInsideRoot == true &&
-            analysis.Files.AddDependencies(mRoot, mOptions.IncludeDirectories) == false)
+        // File zero always owns the editor's offsets, even when preprocessing starts in
+        // the including module. Load it after the overlays so unsaved bytes win.
+        std::string_view module = GetView(document.Path);
+        if (mHasRoot == true && document.IsInsideRoot == true)
         {
-            return false;
+            if (module.ends_with(".luslh") == true && mOptions.TranslationUnit.empty() == false)
+            {
+                module = mOptions.TranslationUnit;
+                if (analysis.Files.TryAdd(mRoot, module, true) == false)
+                {
+                    return false;
+                }
+            }
+            if (analysis.Files.AddDependencies(mRoot, mOptions.IncludeDirectories) == false)
+            {
+                return false;
+            }
         }
         analysis.Request = language::PreprocessRequest{};
         analysis.Request.Files = analysis.Files.GetFiles();
-        analysis.Request.Source = MakeView(GetView(document.Path));
+        analysis.Request.Source = MakeView(module);
         analysis.Request.IncludeDirectories = mOptions.IncludeDirectories;
         analysis.Request.Configuration = mOptions.Configuration;
         analysis.Document = index;
