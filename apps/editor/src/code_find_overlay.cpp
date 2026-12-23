@@ -43,6 +43,30 @@ using namespace foundation;
 
 constexpr int32 OVERLAY_MARGIN = design::SPACING_SMALL;
 
+[[nodiscard]] QList<int32> CollectMatchLines(const QString& text, const QList<int32>& matchStarts)
+{
+    QList<int32> matchLines;
+    matchLines.reserve(matchStarts.size());
+    int32 scanOffset = 0;
+    int32 scanLine = 0;
+    for (const int32 matchStart : matchStarts)
+    {
+        while (scanOffset < matchStart && scanOffset < text.size())
+        {
+            if (text.at(scanOffset) == QLatin1Char('\n'))
+            {
+                ++scanLine;
+            }
+            ++scanOffset;
+        }
+        if (matchLines.isEmpty() == true || matchLines.last() != scanLine)
+        {
+            matchLines.append(scanLine);
+        }
+    }
+    return matchLines;
+}
+
 // Apply the case pattern of `source` to `target` for preserve-case replace: an
 // all-upper source upper-cases the target, an all-lower source lower-cases it,
 // and a capitalized source capitalizes it. A mixed-case source is left as-is.
@@ -214,6 +238,7 @@ void CodeFindOverlay::Reveal(bool shouldReplace)
 void CodeFindOverlay::Dismiss()
 {
     hide();
+    mEditor->SetFindMatchLines({});
     mEditor->setFocus();
 }
 
@@ -323,6 +348,7 @@ void CodeFindOverlay::refreshMatchCount()
     if (buildPattern(pattern, error) == false)
     {
         mStatus->setText(error.isEmpty() == true ? QString{} : QStringLiteral("Invalid pattern: %1").arg(error));
+        mEditor->SetFindMatchLines({});
         return;
     }
     const QString text = decodedText();
@@ -337,8 +363,17 @@ void CodeFindOverlay::refreshMatchCount()
     if (matches.isEmpty() == true)
     {
         mStatus->setText(QStringLiteral("No matches"));
+        mEditor->SetFindMatchLines({});
         return;
     }
+    // Map match offsets to unique 0-based line numbers in one linear pass for the overview ruler (CE07).
+    QList<int32> matchStarts;
+    matchStarts.reserve(matches.size());
+    for (const Match& match : matches)
+    {
+        matchStarts.append(match.Start);
+    }
+    mEditor->SetFindMatchLines(CollectMatchLines(text, matchStarts));
     // "N of M" when the caret sits on a match, else just the total.
     const int32 caret = mEditor->textCursor().selectionStart();
     int32 currentIndex = -1;
@@ -368,6 +403,7 @@ void CodeFindOverlay::findNext(bool shouldSearchBackward)
     if (buildPattern(pattern, error) == false)
     {
         mStatus->setText(error.isEmpty() == true ? QString{} : QStringLiteral("Invalid pattern: %1").arg(error));
+        mEditor->SetFindMatchLines({});
         return;
     }
     const QString text = decodedText();
@@ -382,8 +418,17 @@ void CodeFindOverlay::findNext(bool shouldSearchBackward)
     if (matches.isEmpty() == true)
     {
         mStatus->setText(QStringLiteral("No matches"));
+        mEditor->SetFindMatchLines({});
         return;
     }
+    // Map match offsets to unique 0-based line numbers in one linear pass for the overview ruler (CE07).
+    QList<int32> matchStarts;
+    matchStarts.reserve(matches.size());
+    for (const Match& match : matches)
+    {
+        matchStarts.append(match.Start);
+    }
+    mEditor->SetFindMatchLines(CollectMatchLines(text, matchStarts));
     // Pick the next match after the caret (or before it, backward), wrapping once.
     const int32 caret =
         shouldSearchBackward == true ? mEditor->textCursor().selectionStart() : mEditor->textCursor().selectionEnd();
