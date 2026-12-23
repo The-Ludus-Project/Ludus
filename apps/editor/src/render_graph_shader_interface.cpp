@@ -320,7 +320,7 @@ QString DescribeRayInterface(const QJsonObject& program,
         return lines.join(QStringLiteral("\n\n"));
     }
     const QRegularExpression structures(
-        QStringLiteral("\\b(?:struct|interface|enum)\\s+(\\w+)(?:\\s*:\\s*\\w+)?\\s*\\{[^}]*\\};"));
+        QStringLiteral("\\b(?:struct|interface|enum(?:\\s+class)?)\\s+(\\w+)(?:\\s*:\\s*\\w+)?\\s*\\{[^}]*\\};"));
     QRegularExpressionMatchIterator structureMatches = structures.globalMatch(api);
     while (structureMatches.hasNext() == true)
     {
