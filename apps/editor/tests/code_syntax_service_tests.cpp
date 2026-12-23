@@ -11,7 +11,6 @@
 #include <QCoreApplication>
 #include <QDialog>
 #include <QElapsedTimer>
-#include <QImage>
 #include <QLineEdit>
 #include <QPalette>
 #include <QRandomGenerator>
@@ -222,9 +221,9 @@ QColor GetDrawnColour(const CodeEditor& editor, const QString& word, int32 occur
 }
 
 /// Waits until the syntax result is published, then lets the highlighter apply it.
-void WaitForHighlighting(CodeEditor& editor)
+void WaitForHighlighting(CodeEditor& inoutEditor)
 {
-    static_cast<void>(WaitForResult(editor));
+    static_cast<void>(WaitForResult(inoutEditor));
     for (int32 pass = 0; pass < HIGHLIGHT_EVENT_PASSES; ++pass)
     {
         QCoreApplication::processEvents();
@@ -303,25 +302,12 @@ TEST_CASE("LUSL named-argument labels draw in the parameter colour in the dark a
         const QColor declaration = GetDrawnColour(editor, QStringLiteral("scene"), 0);
         const QColor secondLabel = GetDrawnColour(editor, QStringLiteral("shadingHit"), 0);
         const QColor secondValue = GetDrawnColour(editor, QStringLiteral("hit"), 0);
-        WARN((QStringLiteral("isDark=") + QString::number(isDark == true ? 1 : 0) + QStringLiteral(" label=") +
-              label.name() + QStringLiteral(" value=") + value.name() + QStringLiteral(" decl=") + declaration.name() +
-              QStringLiteral(" base=") + editor.palette().color(QPalette::Base).name() + QStringLiteral(" text=") +
-              editor.palette().color(QPalette::Text).name())
-                 .toStdString());
         CHECK(label == declaration);
         CHECK(secondLabel == label);
         CHECK(label != value);
         CHECK(secondLabel != secondValue);
         // Legible against the code background: the label differs from it clearly.
         CHECK(label != editor.palette().color(QPalette::Base));
-        if (qEnvironmentVariableIsSet("LUD41_SHOT") == true)
-        {
-            editor.resize(900, 200);
-            editor.show();
-            QCoreApplication::processEvents();
-            editor.grab().save(QStringLiteral("/workspace/lud41/shot-%1.png")
-                                   .arg(isDark == true ? QStringLiteral("dark") : QStringLiteral("light")));
-        }
     }
 }
 
