@@ -8319,11 +8319,17 @@ checks the draft with the project tools and applies it to the live view after
 a short pause. The draft is not saved, the graph is not edited and no shader is
 built. **Save** writes the callback with the graph. The code has its own Undo.
 
+Adding, rebinding or removing a script edits the graph's endpoints, so the graph
+builds again. Editing a body does not. On an Apple M5, a debug Editor took 1.1 to
+1.8 seconds from the last keystroke to the live value while other builds loaded
+the host, including the typing pause, the strict check and the compile. The
+[GPU coverage ledger](gpu-coverage-ledger.md#ledger) records the run.
+
 | State | Meaning |
 | --- | --- |
 | Inactive | The open World or the active configuration does not select it |
 | Pending | Accepted, but no result from this version yet |
-| Live | The shown value or result belongs to the newest request |
+| Live | The value or result belongs to the newest request. The next frame draws a new value |
 | Previous | A newer request exists. The last accepted value stays in use |
 | Suspended | The callback failed while running. Edit it or choose **Run** |
 | Problem | The request or source needs a repair. The version before it keeps running |
