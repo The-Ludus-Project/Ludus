@@ -53,6 +53,9 @@
   --ludus-syntax-method: #e8d39b;
   --ludus-syntax-variable: #e9f2f1;
   --ludus-syntax-parameter: #b3cedf;
+  --ludus-syntax-parameter-input: #8ab4ff;
+  --ludus-syntax-parameter-output: #7fdca0;
+  --ludus-syntax-parameter-update: #ffa94d;
   --ludus-syntax-property: #99d3ea;
   --ludus-syntax-constant: #f29cb8;
   --ludus-syntax-number: #94bfef;
@@ -66,6 +69,9 @@
   --ludus-syntax-operator: #c6dce4;
   --ludus-syntax-punctuation: #b5c5c9;
   --ludus-syntax-invalid: #ff9ca9;
+  --ludus-diff-added: #65c98c;
+  --ludus-diff-modified: #68a8f0;
+  --ludus-diff-deleted: #e56b6f;
   --ludus-space-extra-small: 4px;
   --ludus-space-small: 8px;
   --ludus-space-medium: 12px;
@@ -139,6 +145,9 @@
     --ludus-syntax-method: #705516;
     --ludus-syntax-variable: #18232c;
     --ludus-syntax-parameter: #3b5f74;
+    --ludus-syntax-parameter-input: #1747b5;
+    --ludus-syntax-parameter-output: #1d6b35;
+    --ludus-syntax-parameter-update: #96400a;
     --ludus-syntax-property: #285c70;
     --ludus-syntax-constant: #a3195b;
     --ludus-syntax-number: #265c9b;
@@ -152,6 +161,9 @@
     --ludus-syntax-operator: #42575f;
     --ludus-syntax-punctuation: #4c6267;
     --ludus-syntax-invalid: #9f2945;
+    --ludus-diff-added: #1a7535;
+    --ludus-diff-modified: #1d5fa7;
+    --ludus-diff-deleted: #b42318;
   }
 }
 @media (prefers-contrast: more) {
@@ -198,6 +210,9 @@
     --ludus-syntax-method: #e8d39b;
     --ludus-syntax-variable: #e9f2f1;
     --ludus-syntax-parameter: #b3cedf;
+    --ludus-syntax-parameter-input: #8ab4ff;
+    --ludus-syntax-parameter-output: #7fdca0;
+    --ludus-syntax-parameter-update: #ffa94d;
     --ludus-syntax-property: #99d3ea;
     --ludus-syntax-constant: #f29cb8;
     --ludus-syntax-number: #94bfef;
@@ -211,6 +226,9 @@
     --ludus-syntax-operator: #c6dce4;
     --ludus-syntax-punctuation: #b5c5c9;
     --ludus-syntax-invalid: #ff9ca9;
+    --ludus-diff-added: #8ef0a8;
+    --ludus-diff-modified: #94c8ff;
+    --ludus-diff-deleted: #ffb3aa;
   }
 }
 @media (prefers-contrast: more) and (prefers-color-scheme: light) {
@@ -257,6 +275,9 @@
     --ludus-syntax-method: #6f5416;
     --ludus-syntax-variable: #18232c;
     --ludus-syntax-parameter: #395c71;
+    --ludus-syntax-parameter-input: #1747b5;
+    --ludus-syntax-parameter-output: #12522a;
+    --ludus-syntax-parameter-update: #7a3200;
     --ludus-syntax-property: #285c70;
     --ludus-syntax-constant: #a3195b;
     --ludus-syntax-number: #255996;
@@ -270,6 +291,9 @@
     --ludus-syntax-operator: #42575f;
     --ludus-syntax-punctuation: #475b60;
     --ludus-syntax-invalid: #9f2945;
+    --ludus-diff-added: #0a5520;
+    --ludus-diff-modified: #0d4482;
+    --ludus-diff-deleted: #85170e;
   }
 }
 /* END generated design tokens */

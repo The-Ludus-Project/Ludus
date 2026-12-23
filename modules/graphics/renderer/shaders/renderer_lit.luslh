@@ -375,7 +375,9 @@ extern slang "dielectric.slang"
 float32 ComputeClearCoatTransmission(float32 cosine, float32 eta, float32 thickness)
 {
     if (cosine <= 0)
+    {
         return 0;
+    }
     float32 cosineCoat = eta == 1 ? cosine : sqrt(max(0, 1 - (1 - cosine * cosine) / (eta * eta)));
     float32 reflectance = eta == 1 ? 0 : ComputeDielectricFresnel(cosine, eta);
     return (1 - reflectance) * (thickness > 0 ? exp(-thickness / cosineCoat) : 1);
@@ -392,7 +394,9 @@ float32x3 EvaluateClearCoat(in float32x3 substrate,
     float32 cosineView = dot(normalWorld, viewDirectionWorld);
     float32 cosineLight = dot(normalWorld, lightDirectionWorld);
     if (cosineView <= 0 || cosineLight <= 0)
+    {
         return float32x3(0);
+    }
     float32 eta = coat.y;
     float32 interfaceReflection = 0;
     if (eta != 1)
@@ -423,7 +427,9 @@ float32x3 EvaluateBrdf(float32x3 baseColor,
     float32 nl = max(dot(normalWorld, lightDirectionWorld), 0);
     float32x3 halfSumWorld = viewDirectionWorld + lightDirectionWorld;
     if (nv <= 0 || nl <= 0 || dot(halfSumWorld, halfSumWorld) < 1e-12)
+    {
         return float32x3(0);
+    }
     float32x3 halfDirectionWorld = NormalizeOrZero(halfSumWorld);
     float32 lh = saturate(dot(lightDirectionWorld, halfDirectionWorld));
     float32 a = roughness * roughness;
@@ -451,7 +457,9 @@ float32x3 EvaluateBrdfLobes(float32x3 baseColor,
     float32 nl = max(dot(normalWorld, lightDirectionWorld), 0);
     float32x3 halfSumWorld = viewDirectionWorld + lightDirectionWorld;
     if (nv <= 0 || nl <= 0 || dot(halfSumWorld, halfSumWorld) < 1e-12)
+    {
         return float32x3(0);
+    }
     float32x3 halfDirectionWorld = NormalizeOrZero(halfSumWorld);
     float32 lh = saturate(dot(lightDirectionWorld, halfDirectionWorld));
     float32 a = roughness * roughness;
@@ -495,7 +503,9 @@ float32x3 ComputeHairCardFallbackTangent(in float32x3 normalWorld)
 {
     float32x3 horizontal = cross(float32x3(0, 1, 0), normalWorld);
     if (dot(horizontal, horizontal) > HAIR_CARD_MIN_TANGENT_SINE * HAIR_CARD_MIN_TANGENT_SINE)
+    {
         return NormalizeHairCardDirection(horizontal);
+    }
     return NormalizeHairCardDirection(cross(normalWorld, float32x3(0, 0, 1)));
 }
 float32x3 ComputeHairCardStrand(in float32x3 normalWorld, in float32x3 tangentWorld, float32 handedness, float32 strandRadians)
@@ -534,7 +544,9 @@ float32x3 EvaluateHairCard(in float32x3 baseColor,
     float32 nl = dot(facingNormalWorld, lightDirectionWorld);
     float32 nv = dot(facingNormalWorld, viewDirectionWorld);
     if (nl <= 0 || nv <= 0)
+    {
         return float32x3(0);
+    }
     float32x3 result = isBakedDiffuse == true ? float32x3(0) : baseColor / PI;
     float32x3 halfDirectionWorld = NormalizeHairCardDirection(viewDirectionWorld + lightDirectionWorld);
     if (dot(halfDirectionWorld, halfDirectionWorld) > 0)
@@ -667,16 +679,22 @@ float32 FilterDirectionalPenumbra(in ShadowLookup lookup, float32 diskTangent, f
         }
     }
     if (blockerCount == 0)
+    {
         return CompareShadowTexels(lookup, lookup.ReceiverTexel);
+    }
     float32 blockerDepth = blockerSum / blockerCount;
     float32x2 radiusTexels = min(diskTangent * max(lookup.ReceiverDepth - blockerDepth, 0) * texelsPerDepth,
                                  float32x2(DIRECTIONAL_PENUMBRA_MAXIMUM_TEXELS));
     // A penumbra narrower than a texel is the bilinear comparison's own transition.
     if (max(radiusTexels.x, radiusTexels.y) < 1)
+    {
         return CompareShadowTexels(lookup, lookup.ReceiverTexel);
+    }
     float32 visible = 0;
     for (int32 tap = 0; tap < DIRECTIONAL_PENUMBRA_TAP_COUNT; ++tap)
+    {
         visible += CompareShadowTexels(lookup, lookup.ReceiverTexel + GetDirectionalPenumbraTap(tap) * radiusTexels);
+    }
     return visible / float32(DIRECTIONAL_PENUMBRA_TAP_COUNT);
 }
 // Nonnegative indices address material regions. A negative index encodes the near table word offset.
@@ -684,7 +702,9 @@ float32x4 ReadShadowWord(int32 region, int32 word)
 {
 #if LUDUS_DEFERRED_MESH_LIGHTS != 0
     if (region < 0)
+    {
         return meshLightWords[uint32(-region) + uint32(word)];
+    }
 #endif
     return material.ShadowData[region * int32(SHADOW_REGION_WORDS) + word];
 }
@@ -701,10 +721,14 @@ float32 SampleShadowRegion(int32 region, int32 light, float32x3 positionWorld, V
                                dot(ReadShadowWord(region, 2), p),
                                dot(ReadShadowWord(region, 3), p));
     if (clip.w <= 1e-6)
+    {
         return 1;
+    }
     float32x3 ndc = clip.xyz / clip.w;
     if (abs(ndc.x) > 1 || abs(ndc.y) > 1 || ndc.z < 0 || ndc.z > 1)
+    {
         return 1;
+    }
     outIsInside = true;
     ShadowLookup lookup = void;
     lookup.Rectangle = ReadShadowWord(region, 4);
@@ -764,7 +788,9 @@ float32 ComputeShadowCoverage(int32 light, Varying input, out int32 outCoverage)
 {
     outCoverage = SHADOW_COVERAGE_NONE;
     if ((GetEyeFlags(input) & 1) == 0)
+    {
         return 1;
+    }
 #if LUDUS_DEFERRED_MESH_LIGHTS != 0
     static const uint32 LIGHT_PARAMETER_WORD = FORWARD_LIGHT_WORDS - 1;
     uint32 casterWord = uint32(material.Lights[light * int32(FORWARD_LIGHT_WORDS) + int32(LIGHT_PARAMETER_WORD)].w);
@@ -783,15 +809,21 @@ float32 ComputeShadowCoverage(int32 light, Varying input, out int32 outCoverage)
     for (int32 region = 0; region < int32(SHADOW_REGION_CAPACITY); ++region)
     {
         if (region >= int32(material.Pbr.w))
+        {
             break;
+        }
         float32x4 settings = material.ShadowData[region * int32(SHADOW_REGION_WORDS) + 5];
 #if LUDUS_DEFERRED_MESH_LIGHTS != 0
         // Sky visibility regions trail every light's.
         if (int32(settings.y + 0.5) == int32(SKY_VISIBILITY_REGION_TAG))
+        {
             break;
+        }
 #endif
         if (int32(settings.y) != light)
+        {
             continue;
+        }
         hasLocalShadowCoverage = hasLocalShadowCoverage == true || material.Lights[light * 4].w >= 1;
         outCoverage = SHADOW_COVERAGE_OUTSIDE;
         bool isInside;
@@ -810,7 +842,9 @@ float32 ComputeShadowCoverage(int32 light, Varying input, out int32 outCoverage)
                                                float32(DIRECTIONAL_NEAR_END_METRES),
                                                input.ForwardDepthMetres);
                     if (blend <= 0)
+                    {
                         return nearVisibility;
+                    }
                     float32 farVisibility = SampleShadowRegion(region, light, input.PositionWorld, input, out isInside);
                     return isInside == true ? lerp(nearVisibility, farVisibility, blend) : nearVisibility;
                 }
@@ -853,7 +887,9 @@ int32 GetSkyVisibilityFirstRegion()
 {
     int32 first = int32(material.Pbr.w) - int32(SKY_VISIBILITY_DIRECTION_COUNT);
     if (first < 0)
+    {
         return -1;
+    }
     return int32(material.ShadowData[first * int32(SHADOW_REGION_WORDS) + 5].y + 0.5) == int32(SKY_VISIBILITY_REGION_TAG) ? first
         : -1;
 }
@@ -910,7 +946,9 @@ float32 SampleSkyVisibilityRegion(int32 region,
         settings.x = 0.5 / SHADOW_DEPTH_CODE_MAXIMUM;
     }
     if (abs(clip.x) > 1 || abs(clip.y) > 1 || clip.z < 0 || clip.z > 1)
+    {
         return 1;
+    }
     float32x2 projectedUv = float32x2(clip.x * 0.5 + 0.5, 0.5 - clip.y * 0.5);
     float32x2 receiverTexel = lerp(rect.xy - settings.zw * 0.5, rect.zw + settings.zw * 0.5, projectedUv) / settings.zw;
     float32x2 lowerTexel = floor(receiverTexel - 0.5) + 0.5;
@@ -935,7 +973,9 @@ float32x4 SampleBaseTexel(Varying input)
     float32x2 materialUv = input.TexcoordUv;
 #    if LUDUS_AUTHORED_INPUTS != 0
     if (material.Authored.y > .5)
+    {
         materialUv = input.MaterialUv1;
+    }
 #    endif
     float32x2 uv = materialUv * material.UvTransform.xy + material.UvTransform.zw;
     float32x4 texel = material.Options.y < 0 ? colorTexture.Sample(colorSampler, uv)
@@ -943,11 +983,15 @@ float32x4 SampleBaseTexel(Varying input)
     float32x4 baseColor = texel * material.Tint;
 #    if LUDUS_AUTHORED_INPUTS != 0
     if (material.Authored.x > .5)
+    {
         baseColor *= input.ColorVertex;
+    }
 #    endif
 #    if LUDUS_OPAQUE_COVERAGE == 0
     if (material.Options.z == 1 && baseColor.a < material.Options.x)
+    {
         discard;
+    }
 #    endif
     return baseColor;
 }
@@ -989,7 +1033,9 @@ float32x3 EvaluateEnvironmentIrradiance(in float32x3 normalWorld)
 {
     float32x3 irradiance = float32x3(0);
     for (int32 coefficient = 0; coefficient < LUDUS_ENVIRONMENT_SH_COEFFICIENTS; ++coefficient)
+    {
         irradiance += material.IrradianceSh[coefficient].rgb * EvaluateShBasis(coefficient, normalWorld);
+    }
     return max(irradiance, float32x3(0));
 }
 #    if LUDUS_DEFERRED_MESH_LIGHTS == 0 && LUDUS_GRAPH_REALTIME == 0 && LUDUS_GRAPH_SURFACE_CHART == 0
@@ -1009,7 +1055,9 @@ float32 ComputeGiProbeVisibility(int32 probe, in float32x3 offsetWorldInCells)
     int32 axis = magnitude.x >= magnitude.y && magnitude.x >= magnitude.z ? 0 : (magnitude.y >= magnitude.z ? 1 : 2);
     float32 distanceInCells = magnitude[axis];
     if (distanceInCells == 0)
+    {
         return 1;
+    }
     static const int32 AXIS_COUNT = 3;
     int32 face = 2 * axis + (offsetWorldInCells[axis] < 0 ? 1 : 0);
     float32x2 directionUv =
@@ -1032,7 +1080,9 @@ float32x3 EvaluateGiProbeIrradiance(in float32x3 positionWorld, in float32x3 nor
     int32x3 counts = int32x3(material.BakeUv.xyz);
     float32x3 positionInGrid = (positionWorld - material.BakeScale.xyz) * -material.BakeScale.w;
     if (any(positionInGrid < float32x3(0)) == true || any(positionInGrid > float32x3(counts - 1)) == true)
+    {
         return float32x3(0);
+    }
     int32x3 first = min(int32x3(positionInGrid), counts - 2);
     float32x3 fraction = positionInGrid - float32x3(first);
     float32x3 cosineSquared = normalWorld * normalWorld;
@@ -1040,26 +1090,34 @@ float32x3 EvaluateGiProbeIrradiance(in float32x3 positionWorld, in float32x3 nor
     float32x3 sum = float32x3(0);
     float32 totalWeight = 0;
     for (int32 z = 0; z < 2; ++z)
-        for (int32 y = 0; y < 2; ++y)
-        for (int32 x = 0; x < 2; ++x)
     {
-        int32x3 offset = int32x3(x, y, z);
-        int32x3 cell = first + offset;
-        int32 probe = cell.x + counts.x * (cell.y + counts.y * cell.z);
-        float32x3 weights = lerp(1 - fraction, fraction, float32x3(offset));
-        float32 weight = weights.x * weights.y * weights.z;
-        if (weight <= 0)
-            continue;
-        float32x4 irradianceX = ReadGiProbeTexel(probe, faces.x);
-        if (irradianceX.a == 0)
-            continue;
-        weight *= ComputeGiProbeVisibility(probe, positionInGrid - float32x3(cell));
-        if (weight > 0)
+        for (int32 y = 0; y < 2; ++y)
         {
-            sum += weight *
-                (irradianceX.rgb * cosineSquared.x + ReadGiProbeTexel(probe, faces.y).rgb * cosineSquared.y +
-                 ReadGiProbeTexel(probe, faces.z).rgb * cosineSquared.z);
-            totalWeight += weight;
+            for (int32 x = 0; x < 2; ++x)
+            {
+                int32x3 offset = int32x3(x, y, z);
+                int32x3 cell = first + offset;
+                int32 probe = cell.x + counts.x * (cell.y + counts.y * cell.z);
+                float32x3 weights = lerp(1 - fraction, fraction, float32x3(offset));
+                float32 weight = weights.x * weights.y * weights.z;
+                if (weight <= 0)
+                {
+                    continue;
+                }
+                float32x4 irradianceX = ReadGiProbeTexel(probe, faces.x);
+                if (irradianceX.a == 0)
+                {
+                    continue;
+                }
+                weight *= ComputeGiProbeVisibility(probe, positionInGrid - float32x3(cell));
+                if (weight > 0)
+                {
+                    sum += weight *
+                        (irradianceX.rgb * cosineSquared.x + ReadGiProbeTexel(probe, faces.y).rgb * cosineSquared.y +
+                         ReadGiProbeTexel(probe, faces.z).rgb * cosineSquared.z);
+                    totalWeight += weight;
+                }
+            }
         }
     }
     return totalWeight > 0 ? sum * (material.BakeUv.w / totalWeight) : float32x3(0);
@@ -1146,7 +1204,9 @@ float32x3 ComputeDebugColour(int32 mode,
     float32x3 gradientY = ddy(weights);
     float32x3 pixelWidth = sqrt(gradientX * gradientX + gradientY * gradientY);
     if (mode == int32(MATERIAL_DEBUG_VIEW_NORMAL_WORLD))
+    {
         return normalWorld * 0.5 + 0.5;
+    }
     if (mode == int32(MATERIAL_DEBUG_VIEW_LINEAR_DEPTH))
     {
         // Perspective: radial distance from the eye. Orthographic (eye flag bit 1): distance
@@ -1157,19 +1217,29 @@ float32x3 ComputeDebugColour(int32 mode,
         return ComputeRampColour(span > 0 ? (distance - input.DebugDepthRange.x) / span : 0);
     }
     if (mode == int32(MATERIAL_DEBUG_VIEW_ROUGHNESS))
+    {
         return float32x3(roughness);
+    }
     if (mode == int32(MATERIAL_DEBUG_VIEW_METALLIC))
+    {
         return float32x3(metallic);
+    }
     if (mode == int32(MATERIAL_DEBUG_VIEW_TEXCOORD_UV))
+    {
         return float32x3(frac(input.TexcoordUv), 0);
+    }
     if (mode == int32(MATERIAL_DEBUG_VIEW_LIGHT_COUNT))
+    {
         return ComputeRampColour(float32(lightCount) / float32(MATERIAL_DEBUG_LIGHT_COUNT_SATURATION));
+    }
     if (mode == int32(MATERIAL_DEBUG_VIEW_WIREFRAME) || mode == int32(MATERIAL_DEBUG_VIEW_OPAQUE_WIREFRAME))
     {
         if (mode == int32(MATERIAL_DEBUG_VIEW_OPAQUE_WIREFRAME))
         {
             if (all(weights > pixelWidth) == true)
+            {
                 return float32x3(0);
+            }
         }
         // Edges of surfaces seen edge-on dim, so overlapping wire layers keep a sense of shape.
         float32x3 viewDirectionWorld = (GetEyeFlags(input) & 2) != 0
@@ -1250,7 +1320,9 @@ void SampleCliff(in Varying input, inout float32x3 inoutNormalWorld, out float32
     inoutNormalWorld = dot(blendedWorld, blendedWorld) > 0 ? NormalizeOrZero(blendedWorld) : normalWorld;
     outColor = (x.Color * weights.x + y.Color * weights.y + z.Color * weights.z) * material.Tint;
     if (material.Authored.x > .5)
+    {
         outColor *= input.ColorVertex;
+    }
     outRoughness = dot(weights, float32x3(x.Roughness, y.Roughness, z.Roughness));
     outMetallic = dot(weights, float32x3(x.Metallic, y.Metallic, z.Metallic));
 }
@@ -1277,7 +1349,9 @@ SurfaceSample SampleMaterial(in Varying input)
     float32 roughness = material.Pbr.y;
 #    if LUDUS_AUTHORED_INPUTS != 0 && LUDUS_SURFACE_FIDELITY != 0
     if (material.HairHighlights.w > 0)
+    {
         SampleCliff(input, inout normalWorld, out baseColor, out roughness, out metallic);
+    }
     else
 #    endif
     {
@@ -1288,7 +1362,9 @@ SurfaceSample SampleMaterial(in Varying input)
             float32x2 materialUv = input.TexcoordUv;
 #        if LUDUS_AUTHORED_INPUTS != 0
             if (material.Authored.y > .5)
+            {
                 materialUv = input.MaterialUv1;
+            }
 #        endif
             float32x2 uv = materialUv * material.UvTransform.xy + material.UvTransform.zw;
             float32x4 texel = material.Options.y < 0 ? surfaceTexture.Sample(colorSampler, uv)
@@ -1310,12 +1386,14 @@ SurfaceSample SampleMaterial(in Varying input)
             }
             else
 #        endif
+            {
                 normalWorld = ApplyNormalWorld(normalWorld,
                                                parameters.NormalTangent,
                                                positionDerivativeXWorld,
                                                positionDerivativeYWorld,
                                                uvDerivativeXMaterial,
                                                uvDerivativeYMaterial);
+            }
         }
 #    endif
     }
@@ -1332,7 +1410,9 @@ SurfaceSample SampleMaterial(in Varying input)
             : colorTexture.SampleLevel(colorSampler, scleraUv, material.Options.y).rgb;
         baseColor.rgb = lerp(irisColor, scleraColor, eye.ScleraWeight) * material.Tint.rgb;
         if (material.Authored.x > .5)
+        {
             baseColor.rgb *= input.ColorVertex.rgb;
+        }
         // Opaque base-colour alpha is an optional clear tear-line mask; the cooker retains it.
         roughness = ComputeRasterEyeRoughness(roughness, eye.ScleraWeight, material.HairHighlights.x, 1 - baseColor.a);
         metallic = 0;
@@ -1340,7 +1420,9 @@ SurfaceSample SampleMaterial(in Varying input)
 #    endif
     float32x3 geometricNormalWorld = cross(positionDerivativeXWorld, positionDerivativeYWorld);
     if (dot(geometricNormalWorld, input.NormalWorld) < 0)
+    {
         geometricNormalWorld = -geometricNormalWorld;
+    }
     bool isGeometricFront = dot(geometricNormalWorld, viewDirectionWorld) > 0;
     if (isGeometricFront == true && dot(normalWorld, normalWorld) > 0)
     {
@@ -1377,7 +1459,9 @@ SurfaceSample SampleMaterial(in Varying input)
         strandWorld = ComputeHairCardStrand(normalWorld, tangentWorld, handedness, material.HairStrand.y);
         // Two-sided: the back of a card faces the viewer with the opposite normal.
         if (isGeometricFront == false)
+        {
             normalWorld = ClipShadingNormalToOutgoingHemisphere(-normalWorld, viewDirectionWorld);
+        }
     }
 #    endif
     float32x3 result = material.Emission.w > .5 || isGeometricFront == true ? material.Emission.rgb : float32x3(0);
@@ -1438,7 +1522,9 @@ SkyVisibility EvaluateSkyVisibility(in float32x3 normalWorld, in float32x3 refle
 #    endif
     int32 first = GetSkyVisibilityFirstRegion();
     if (first < 0 || (GetEyeFlags(input) & 1) == 0)
+    {
         return sky;
+    }
     sky.IsAvailable = true;
     // Every map spans the same padded scene bounds, so one texel size, from the first map's horizontal row (two
     // over its width in metres) and interior texels, moves the receiver for all of them.
@@ -1472,7 +1558,9 @@ SkyVisibility EvaluateSkyVisibility(in float32x3 normalWorld, in float32x3 refle
         float32 lobe = lobeCosine > 0 ? pow(lobeCosine, exponent) : 0;
         // Directions behind both the surface and its reflection lobe change neither integral.
         if (cosine <= 0 && lobe <= 0)
+        {
             continue;
+        }
         float32 localWeight = 0;
         float32x2 localClip = 0;
         if (localRangeWeight > 0)
@@ -1488,13 +1576,17 @@ SkyVisibility EvaluateSkyVisibility(in float32x3 normalWorld, in float32x3 refle
         }
         float32 visible = 0;
         if (localWeight < 1)
+        {
             visible += (1 - localWeight) * SampleSkyVisibilityRegion(region, positionWorld, float32x2(0), float32x2(0), false);
+        }
         if (localWeight > 0)
+        {
             visible += localWeight * SampleSkyVisibilityRegion(region,
                                                                input.PositionWorld + localOffsetWorld,
                                                                localClip,
                                                                localAtlasOffsetUv,
                                                                true);
+        }
         visibleCosine += visible * cosine;
         totalCosine += cosine;
 #    if LUDUS_ATMOSPHERE_SURFACE != 0
@@ -1543,7 +1635,9 @@ float32x4 LoadSkyVisibilityLighting(in float32x3 normalWorld, in float32x3 viewD
     float32 weight;
     float32x4 lighting = UpsampleSkyVisibility(int32x2(input.PositionClip.xy), input.PositionWorld, normalWorld, out weight);
     if (weight > 0)
+    {
         return lighting;
+    }
     SkyVisibility sky = EvaluateSkyVisibility(normalWorld, reflect(-viewDirectionWorld, normalWorld), roughness, input, GetSkyVisibilityGridSize().y);
     return float32x4(ComposeVisibleAtmosphereIrradiance(normalWorld, sky.Radiance, sky.Ground), sky.Specular);
 }
@@ -1625,7 +1719,9 @@ float32x4 ShadeMaterialTerms(in SurfaceSample surface,
         int32(deferredView.LightingView.x + 0.5) == int32(DEFERRED_LIGHTING_VIEW_SKY_VISIBILITY);
     SkyVisibility sky = GetSkyVisibilityAvailability(input);
     if (isSkyVisibilityView == true)
+    {
         sky = EvaluateSkyVisibility(normalWorld, reflect(-viewDirectionWorld, normalWorld), roughness, input, GetSkyVisibilityGridSize().y);
+    }
 #        else
     SkyVisibility sky = EvaluateSkyVisibility(normalWorld, reflect(-viewDirectionWorld, normalWorld), roughness, input, 0);
 #        endif
@@ -1697,7 +1793,9 @@ float32x4 ShadeMaterialTerms(in SurfaceSample surface,
         specularEnvironment = radiance * (f0 * dfg.x + dfg.y);
 #        if LUDUS_RASTER_CLEAR_COAT_TRIAL != 0
         if (isClearCoated == true && coat.y == 1)
+        {
             specularEnvironment = float32x3(0);
+        }
 #        endif
     }
 #    endif
@@ -1744,7 +1842,9 @@ float32x4 ShadeMaterialTerms(in SurfaceSample surface,
     }
 #if LUDUS_DEFERRED_MESH_LIGHTS != 0
     if (sky.IsAvailable == true)
+    {
         outTerms.SkyVisibility = sky.Irradiance;
+    }
 #endif
 #if LUDUS_DEBUG_VIEW != 0
     int32 lightCount = 0;
@@ -1773,12 +1873,16 @@ float32x4 ShadeMaterialTerms(in SurfaceSample surface,
         if (isDirect == true)
         {
             if (slot >= int32(material.Pbr.z))
+            {
                 break;
+            }
         }
         else
         {
             if (slot >= 32)
+            {
                 break;
+            }
             int32 at = start + slot;
             float32x4 packed = clusterTexture.SampleLevel(
 #    if LUDUS_SURFACE_FIDELITY != 0
@@ -1790,13 +1894,17 @@ float32x4 ShadeMaterialTerms(in SurfaceSample surface,
                 0);
             i = int32(packed[at % 4] * 255 + 0.5) - 1;
             if (i < 0)
+            {
                 break;
+            }
         }
 #else
         for (int32 i = 0; i < 8; ++i)
         {
             if (i >= int32(material.Pbr.z))
+            {
                 break;
+            }
 #endif
             float32x4 color = material.Lights[i * 4];
             float32x4 position = material.Lights[i * 4 + 1];
@@ -1904,7 +2012,9 @@ float32x4 ShadeMaterialTerms(in SurfaceSample surface,
             result += contribution;
             outTerms.Direct += contribution;
             if (i == isolatedLight)
+            {
                 outTerms.Isolated = contribution;
+            }
             float32 luminance = ComputeLightingLuminance(contribution);
             if (luminance > outTerms.DominantLuminance)
             {
@@ -1918,9 +2028,11 @@ float32x4 ShadeMaterialTerms(in SurfaceSample surface,
 #if LUDUS_DEBUG_VIEW != 0
         int32 debugView = int32(material.Options.w + 0.5);
         if (debugView != int32(MATERIAL_DEBUG_VIEW_NONE))
+        {
             return float32x4(EncodeDebugDisplay(
                 ComputeDebugColour(debugView, input, normalWorld, metallic, roughness, lightCount, result)),
                              1);
+        }
 #endif
         float32 alpha = surface.Alpha;
         outTerms.Diffuse = min(max(outTerms.Diffuse, float32x3(0)), float32x3(65504)) * alpha;

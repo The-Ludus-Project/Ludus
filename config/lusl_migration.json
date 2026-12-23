@@ -378,6 +378,10 @@
       "reason": "Slang target switch preserves precise ticket boundaries outside Metal, which uses safe math."
     },
     {
+      "path": "modules/foundation/math/shaders/double_float_target.slang",
+      "reason": "Slang target switch identifies native Metal for fused product errors. The arithmetic stays in double_float.lusl."
+    },
+    {
       "path": "modules/foundation/math/shaders/metropolis_precision.slang",
       "reason": "Slang precise intermediate rounding for compensated addition has no LUSL qualifier."
     },
@@ -387,7 +391,7 @@
     },
     {
       "path": "modules/graphics/renderer/tests/lusl_shared_memory",
-      "reason": "Slang resource, barrier and atomic oracles for LUSL differential tests."
+      "reason": "Slang resource, barrier, output parameter and atomic oracles for LUSL differential tests."
     },
     {
       "path": "modules/graphics/renderer/tests/lusl_textures",

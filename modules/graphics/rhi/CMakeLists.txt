@@ -157,6 +157,7 @@ if(LUDUS_BUILD_TESTS AND NOT APPLE AND NOT WIN32)
         tests/buffer_access_vulkan_tests.cpp
         tests/buffer_range_vulkan_tests.cpp
         tests/surface_formats_vulkan_tests.cpp
+        tests/presentation_vulkan_tests.cpp
         tests/depth_barrier_vulkan_tests.cpp)
     target_include_directories(ludus_graphics_rhi_tests PRIVATE src)
     if(LUDUS_RHI_DEVICE_FAULT_DIAGNOSTICS)

@@ -10,8 +10,10 @@
 #include <ludus/foundation/filesystem/filesystem.hpp>
 #include <ludus/foundation/strings/static_string.hpp>
 #include <ludus/tooling/shader_compiler/compiler.hpp>
+#include <ludus/tooling/shader_language/argument_migration.hpp>
 #include <ludus/tooling/shader_language/diagnostic.hpp>
 #include <ludus/tooling/shader_language/limits.hpp>
+#include <ludus/tooling/shader_language/semantic.hpp>
 
 #include <cerrno>
 #include <span>
@@ -41,6 +43,11 @@ inline constexpr usize DIAGNOSTIC_CODE_DIGITS = 4;
 /// Decimal digits of the largest uint64.
 inline constexpr usize MAX_DECIMAL_DIGITS = 20;
 inline constexpr uint64 DECIMAL_BASE = 10;
+
+/// Process exit codes.
+inline constexpr int EXIT_OK = 0;
+inline constexpr int EXIT_FAILED = 1;
+inline constexpr int EXIT_USAGE = 2;
 
 using PathText = StaticString<filesystem::MAX_PATH_BYTES>;
 
@@ -392,6 +399,52 @@ private:
     Array<PathText> mPaths;
     Array<compiler::SourceFile> mFiles;
 };
+
+[[nodiscard]] inline bool ParseArgumentRule(std::string_view text, language::ArgumentRule& outRule) noexcept
+{
+    if (text == "compatible")
+    {
+        outRule = language::ArgumentRule::Compatible;
+        return true;
+    }
+    if (text == "directional")
+    {
+        outRule = language::ArgumentRule::Directional;
+        return true;
+    }
+    return false;
+}
+
+/// The owner of each file of `snapshot`: files below an include directory belong to the package that
+/// staged them, and files that say so to their generator. Returns false when out of memory.
+[[nodiscard]] inline bool CollectOwners(const Snapshot& snapshot,
+                                        BorrowedView<const BorrowedView<const char>> includeDirectories,
+                                        Array<language::SourceOwner>& outOwners) noexcept
+{
+    outOwners.Clear();
+    for (usize file = 0; file < snapshot.GetFiles().GetSize(); ++file)
+    {
+        const std::string_view path = snapshot.GetPath(file);
+        language::SourceOwner owner = language::SourceOwner::Author;
+        for (usize i = 0; i < includeDirectories.GetSize(); ++i)
+        {
+            const std::string_view directory = ViewText(includeDirectories[i]);
+            if (path.size() > directory.size() && path.starts_with(directory) == true && path[directory.size()] == '/')
+            {
+                owner = language::SourceOwner::External;
+            }
+        }
+        if (language::IsGeneratedSource(snapshot.GetText(file)) == true)
+        {
+            owner = language::SourceOwner::Generator;
+        }
+        if (outOwners.TryAdd(owner) == false)
+        {
+            return false;
+        }
+    }
+    return true;
+}
 
 /// Print one diagnostic as `path:line:column: error LUSL0504 type-mismatch: message`.
 inline void PrintDiagnostic(const Snapshot& snapshot, const language::Diagnostic& diagnostic) noexcept

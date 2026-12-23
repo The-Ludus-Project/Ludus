@@ -21,6 +21,7 @@
 #include "internal/lusl_formatting.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <QAction>
 #include <QApplication>
@@ -2238,7 +2239,9 @@ TEST_CASE("A LUSL diagnostic fix from luslc applies as one undoable edit and cle
 TEST_CASE("The surface receiver fix previews with Cancel as default and never applies to a changed draft",
           "[editor][text][assistance][lusl][visibility-fix]")
 {
-    const QString server = qEnvironmentVariable("LUDUS_LUSLC");
+    // The browser Editor's in-process service, and the native Editor's `luslc lsp`.
+    const bool isInProcess = GENERATE(true, false);
+    const QString server = isInProcess == true ? QStringLiteral("luslc") : qEnvironmentVariable("LUDUS_LUSLC");
     if (server.isEmpty() == true)
     {
         SKIP("Set LUDUS_LUSLC to exercise the LUSL language server.");
@@ -2280,7 +2283,7 @@ TEST_CASE("The surface receiver fix previews with Cancel as default and never ap
                               {},
                               {QStringLiteral("lsp"), QStringLiteral("--root"), root},
                               {},
-                              GetLuslServerProfile());
+                              isInProcess == true ? GetInProcessLuslServerProfile() : GetLuslServerProfile());
     });
     editor.resize(900, 480);
     editor.show();
@@ -2301,7 +2304,9 @@ TEST_CASE("The surface receiver fix previews with Cancel as default and never ap
     const auto openPreview = [&]() -> CodeWorkspaceEditPreview& {
         placeCaret();
         QMenu& menu = OpenCodeActionMenu(editor);
-        REQUIRE(menu.actions().size() == 1);
+        // The repair leads; argument migrations follow it.
+        REQUIRE(menu.actions().isEmpty() == false);
+        CHECK(menu.actions().at(0)->text() == title);
         CHECK(menu.actions().at(0)->font().bold() == true);
         ChooseCodeAction(menu, title);
         CodeWorkspaceEditPreview* previewOrNull = nullptr;

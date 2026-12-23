@@ -14,7 +14,7 @@ extern slang "complex.slang"
 
 // Explicit extended-precision scalar: an unevaluated sum (High + Low) of two
 // IEEE binary32 values maintained in canonical non-overlapping form
-// (|Low| <= 0.5 ulp(High)) via error-free transformations built on fma.
+// (|Low| <= 0.5 ulp(High)) via error-free transformations.
 //
 // Gives ~48 significant bits (relative unit roundoff u^2 = 2^-48) within the
 // binary32 exponent range (full precision for normal operands and results with
@@ -22,9 +22,9 @@ extern slang "complex.slang"
 // an implicit stand-in.
 //
 // Fast-math requirement: error-free transforms require IEEE round-to-nearest
-// without reassociation and fused fma. Metal compute and ray passes run with
-// MTLMathModeSafe (safe math); Metal raster stages compile with fast math and
-// reject DoubleFloat emission.
+// without reassociation. Only native Metal relies on a fused fma. Metal compute
+// and ray passes use MTLMathModeSafe. Metal raster stages compile with fast math
+// and reject DoubleFloat emission.
 //
 // References:
 // - T. J. Dekker, "A floating-point technique for extending the available
@@ -91,11 +91,36 @@ DoubleFloat ComputeDoubleFloatTwoSum(float32 first, float32 second)
     return result;
 }
 
-// Hida-Li-Bailey (2001) TwoProduct using correctly rounded FMA.
+extern slang "double_float_target.slang"
+{
+    bool HasDoubleFloatFusedProduct();
+};
+
+// Keep the leading 12 significant bits. The remainder also has at most 12.
+static const uint32 DOUBLE_FLOAT_LEADING_HALF_MASK = 0xfffff000;
+
+// WGSL, HLSL mad and SPIR-V Fma may round the product before subtraction.
+// Dekker's split uses bits to avoid overflow and makes each partial product exact.
+float32 ComputeDoubleFloatProductError(float32 first, float32 second, float32 product)
+{
+    if (HasDoubleFloatFusedProduct() == true)
+        return fma(first, second, -product);
+    float32 firstHigh = asfloat(asuint(first) & DOUBLE_FLOAT_LEADING_HALF_MASK);
+    float32 firstLow = first - firstHigh;
+    float32 secondHigh = asfloat(asuint(second) & DOUBLE_FLOAT_LEADING_HALF_MASK);
+    float32 secondLow = second - secondHigh;
+    float32 error = firstHigh * secondHigh - product;
+    error += firstHigh * secondLow;
+    error += firstLow * secondHigh;
+    error += firstLow * secondLow;
+    return error;
+}
+
+// TwoProduct (Dekker 1971, Hida-Li-Bailey 2001 for the FMA form).
 DoubleFloat ComputeDoubleFloatTwoProduct(float32 first, float32 second)
 {
     float32 product = first * second;
-    float32 error = fma(first, second, -product);
+    float32 error = ComputeDoubleFloatProductError(first, second, product);
     DoubleFloat result = { .High = product, .Low = error };
     return result;
 }

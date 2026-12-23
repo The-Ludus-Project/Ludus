@@ -78,26 +78,38 @@ ScreenTraceResult TraceDiffuseRay(int32x2 originPixel, float32x3 originWorld, fl
         float32x3 positionWorld = originWorld + directionWorld * distanceMetres;
         float32x4 homogeneousClip = ProjectPositionClip(positionWorld);
         if (homogeneousClip.w <= 0)
+        {
             return ScreenTraceResult::Miss;
+        }
         float32x3 positionClip = homogeneousClip.xyz / homogeneousClip.w;
         float32x2 uv = positionClip.xy * float32x2(0.5, -0.5) + 0.5;
         if (any(uv < float32x2(0)) == true || any(uv >= float32x2(1)) == true || positionClip.z < 0 || positionClip.z > 1)
+        {
             return ScreenTraceResult::Miss;
+        }
         int32x2 positionPixel = int32x2(uv * giView.ExtentPixel.xy);
         if (all(positionPixel == originPixel) == true)
+        {
             continue;
+        }
         int32x3 addressPixel = int32x3(positionPixel, 0);
         float32 depth = giDepthTexture.Load(addressPixel);
         bool isInFront = isReverseDepth == true ? positionClip.z > depth : positionClip.z < depth;
         if (depth == giView.ExtentPixel.w || isInFront == true)
+        {
             continue;
+        }
         float32x3 surfaceWorld = ReconstructPositionWorld(positionPixel, depth);
         float32x3 separationWorld = positionWorld - surfaceWorld;
         if (dot(separationWorld, separationWorld) > GI_HIT_THICKNESS_METRES * GI_HIT_THICKNESS_METRES)
+        {
             return ScreenTraceResult::Miss;
+        }
         float32x3 normalWorld = giNormalTexture.Load(addressPixel).xyz;
         if (dot(normalWorld, directionWorld) >= 0)
+        {
             return ScreenTraceResult::Miss;
+        }
         outRadiance = giSenderTexture.Load(addressPixel).rgb;
         return ScreenTraceResult::Hit;
     }
@@ -111,7 +123,9 @@ float32x4 TraceScreenSpaceDiffuseMain(in DeferredVarying value)
     int32x3 addressPixel = int32x3(positionPixel, 0);
     float32 depth = giDepthTexture.Load(addressPixel);
     if (depth == giView.ExtentPixel.w)
+    {
         return float32x4(0);
+    }
     float32x3 normalWorld = normalize(giNormalTexture.Load(addressPixel).xyz);
     float32x3 originWorld = ReconstructPositionWorld(positionPixel, depth) + normalWorld * GI_ORIGIN_BIAS_METRES;
     float32x3 axisWorld = abs(normalWorld.y) < GI_BASIS_AXIS_COSINE ? float32x3(0, 1, 0) : float32x3(1, 0, 0);
@@ -146,7 +160,9 @@ float32x3 ReconstructDiffuseBounce(int32x2 positionPixel, float32 depth)
 {
     int32 divisor = int32(giView.ExtentPixel.z);
     if (divisor == 1)
+    {
         return giTraceTexture.Load(int32x3(positionPixel, 0)).rgb;
+    }
     int32x2 extentPixel = int32x2(giView.ExtentPixel.xy);
     int32x2 maximumTapPixel = (extentPixel - 1) / divisor;
     float32x2 positionTracePixel = float32x2(positionPixel) / float32(divisor);
@@ -166,13 +182,19 @@ float32x3 ReconstructDiffuseBounce(int32x2 positionPixel, float32 depth)
         {
             float32 weight = (x == 0 ? 1 - fraction.x : fraction.x) * (y == 0 ? 1 - fraction.y : fraction.y);
             if (isTraceCenter == true && abs(x) + abs(y) == 1)
+            {
                 weight = GI_RECONSTRUCTION_NEIGHBOR_WEIGHT;
+            }
             int32x2 tapPixel = centerTapPixel + int32x2(x, y);
             if (weight == 0 || any(tapPixel < int32x2(0)) == true || any(tapPixel > maximumTapPixel) == true)
+            {
                 continue;
+            }
             float32x4 tap = giTraceTexture.Load(int32x3(tapPixel, 0));
             if (tap.w == 0)
+            {
                 continue;
+            }
             int32x2 guidePixel = tapPixel * divisor;
             int32x3 guideAddressPixel = int32x3(guidePixel, 0);
             float32 guideDepth = giDepthTexture.Load(guideAddressPixel);
@@ -180,7 +202,9 @@ float32x3 ReconstructDiffuseBounce(int32x2 positionPixel, float32 depth)
             float32x3 guideNormalWorld = normalize(giNormalTexture.Load(guideAddressPixel).xyz);
             if (dot(centerNormalWorld, guideNormalWorld) < GI_GUIDE_NORMAL_COSINE ||
                 abs(dot(centerNormalWorld, guideWorld - centerWorld)) > GI_GUIDE_PLANE_DISTANCE_METRES)
+            {
                 continue;
+            }
             sum += weight * tap.rgb;
             totalWeight += weight;
         }
@@ -201,7 +225,9 @@ ScreenSpaceGiOutput CompositeScreenSpaceDiffuseMain(in DeferredVarying value)
     int32x3 addressPixel = int32x3(positionPixel, 0);
     float32x4 resolved = giRadianceTexture.Load(addressPixel);
     if (resolved.w == 0)
+    {
         discard;
+    }
     float32 depth = giDepthTexture.Load(addressPixel);
     float32x4 baseMetallic = giBaseTexture.Load(addressPixel);
     // The cosine-weighted estimator already cancels the Lambert cosine and reciprocal pi.
@@ -209,7 +235,9 @@ ScreenSpaceGiOutput CompositeScreenSpaceDiffuseMain(in DeferredVarying value)
         (1 - saturate(baseMetallic.w)) * GI_DIELECTRIC_DIFFUSE_WEIGHT;
     float32x3 radiance = giView.Display.z > 0 ? diffuse : resolved.rgb + diffuse;
     if (giView.Display.x > 0)
+    {
         radiance = MapSceneToDisplay(radiance, giView.Display.x, uint32(giView.Display.y));
+    }
     ScreenSpaceGiOutput output = { .Color = float32x4(radiance, 1), .Depth = depth };
     return output;
 }
@@ -229,9 +257,13 @@ int32 GetProbeBinOffset(int32x2 cell)
     static const int32 LAST_BIN = LUDUS_DDGI_EDGE - 1;
     // Across each outer octahedral edge, the same directions run in reverse order.
     if (cell.x < 0 || cell.x > LAST_BIN)
+    {
         cell = int32x2(clamp(cell.x, 0, LAST_BIN), LAST_BIN - cell.y);
+    }
     if (cell.y < 0 || cell.y > LAST_BIN)
+    {
         cell = int32x2(LAST_BIN - cell.x, clamp(cell.y, 0, LAST_BIN));
+    }
     return (cell.x + LUDUS_DDGI_EDGE * cell.y) * LUDUS_DDGI_BIN_WORDS;
 }
 
@@ -245,7 +277,9 @@ DynamicProbeFootprint ComputeDynamicProbeFootprint(float32x3 directionWorld)
 {
     float32x2 uv = directionWorld.xy / max(dot(abs(directionWorld), float32x3(1)), DDGI_MIN_WEIGHT);
     if (directionWorld.z < 0)
+    {
         uv = (1 - abs(uv.yx)) * (step(float32x2(0), uv) * 2 - 1);
+    }
     float32x2 footprint = (uv * 0.5 + 0.5) * LUDUS_DDGI_EDGE - 0.5;
     int32x2 first = int32x2(floor(footprint));
     float32x2 fraction = footprint - float32x2(first);
@@ -315,7 +349,9 @@ float32x3 ReadDynamicDiffuse(float32x3 positionWorld, float32x3 normalWorld)
                 float32x3 blend = lerp(1 - fraction, fraction, float32x3(corner));
                 float32 spatialWeight = blend.x * blend.y * blend.z;
                 if (spatialWeight <= 0)
+                {
                     continue;
+                }
                 int32x3 cell = first + corner;
                 int32 probe = cell.x + counts.x * (cell.y + counts.y * cell.z);
                 int32 address = LUDUS_DDGI_GRID_WORDS + probe * LUDUS_DDGI_BINS * LUDUS_DDGI_BIN_WORDS;
@@ -345,7 +381,9 @@ ScreenSpaceGiOutput CompositeDynamicDiffuseMain(in DeferredVarying value)
     int32x3 addressPixel = int32x3(positionPixel, 0);
     float32x4 resolved = giRadianceTexture.Load(addressPixel);
     if (resolved.w == 0)
+    {
         discard;
+    }
     float32 depth = giDepthTexture.Load(addressPixel);
     float32x4 baseMetallic = giBaseTexture.Load(addressPixel);
     // The cosine-weighted estimator already cancels the Lambert cosine and reciprocal pi.
@@ -353,7 +391,9 @@ ScreenSpaceGiOutput CompositeDynamicDiffuseMain(in DeferredVarying value)
         (1 - saturate(baseMetallic.w)) * GI_DIELECTRIC_DIFFUSE_WEIGHT;
     float32x3 radiance = giView.Display.z > 0 ? diffuse : resolved.rgb + diffuse;
     if (giView.Display.x > 0)
+    {
         radiance = MapSceneToDisplay(radiance, giView.Display.x, uint32(giView.Display.y));
+    }
     ScreenSpaceGiOutput output = { .Color = float32x4(radiance, 1), .Depth = depth };
     return output;
 }

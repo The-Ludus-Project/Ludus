@@ -23,11 +23,17 @@ struct MetropolisPathAovs
 void AddMetropolisPathAov(in float32x3 contribution, in uint32 depth, inout MetropolisPathAovs inoutAovs)
 {
     if (depth == 0)
+    {
         inoutAovs.Emission += contribution;
+    }
     else if (depth == 1)
+    {
         inoutAovs.Direct += contribution;
+    }
     else
+    {
         inoutAovs.Indirect += contribution;
+    }
 }
 
 Ray GenerateMetropolisCameraRay(in RayLaunch launch, in PrimarySamples primary)
@@ -81,13 +87,17 @@ float32x3 EvaluateMetropolisPath(in SceneContext scene,
             break;
         }
         if (status != SceneQuery::Surface)
+        {
             break;
+        }
         float32x3 viewDirectionWorld = -ray.DirectionWorld;
         float32x3 contribution = throughput * EvaluateEmission(scene, hit, viewDirectionWorld);
         radiance += contribution;
         AddMetropolisPathAov(contribution, depth, inout outAovs);
         if (depth == MH_SCATTERING_DEPTH || dot(hit.GeometricNormalWorld, viewDirectionWorld) <= 0)
+        {
             break;
+        }
         MaterialSample material = EvaluateMaterial(scene, hit);
         if (material.IsValid == false)
         {
@@ -103,17 +113,23 @@ float32x3 EvaluateMetropolisPath(in SceneContext scene,
             break;
         }
         if (dot(directionWorld, directionWorld) <= 0 || dot(hit.GeometricNormalWorld, directionWorld) <= 0)
+        {
             break;
+        }
         float32x3 value = float32x3(0.0);
         float32 density = 0.0;
         EvaluateStandardBsdf(material, viewDirectionWorld, directionWorld, out value, out density);
         if (density <= 0)
+        {
             break;
+        }
         throughput *= value * (max(0, dot(material.ShadingNormalWorld, directionWorld)) / density);
         ray = SpawnSurfaceRay(hit, directionWorld, MH_MAXIMUM_DISTANCE_WORLD);
     }
     if (IsFiniteBits(radiance) == false || any(radiance < float32x3(0.0)) == true)
+    {
         FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+    }
     return radiance;
 }
 

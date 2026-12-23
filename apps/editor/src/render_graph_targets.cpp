@@ -283,6 +283,55 @@ RenderGraphTargetCatalogue MakeTargetCatalogue(const renderer::RenderGraphPlan& 
         target.IsSurface = resource.IsSurface == 1;
         catalogue.Targets.append(target);
     }
+    // Resolve the final writer by allocation AND aspect. Private depth shares a colour
+    // backing without overwriting colour. A later write through another name does replace it.
+    for (usize index = 0; index < plan.Passes.GetSize(); ++index)
+    {
+        const format::Pass& pass = plan.Passes[index];
+        if (pass.Visibility < plan.Resources.GetSize())
+        {
+            // Packed visibility IDs are data even though the backing is RGBA8.
+            catalogue.Targets[pass.Visibility].Transfer = TextureTransfer::Unknown;
+        }
+        for (RenderGraphTarget& target : catalogue.Targets)
+        {
+            const uint32 writer = target.IsDepth == true ? pass.Depth : pass.Color;
+            if (target.IsBuffer == true || writer >= plan.Resources.GetSize() ||
+                plan.Resources[writer].Backing != target.Backing)
+            {
+                continue;
+            }
+            target.UnavailableReason.clear();
+            if (writer != target.Resource)
+            {
+                target.UnavailableReason =
+                    QStringLiteral("Overwritten by an aliased resource. Select the final writer.");
+            }
+            else if ((target.IsDepth == true ? pass.DepthStore : pass.ColorStore) == format::Store::Discard)
+            {
+                target.UnavailableReason =
+                    QStringLiteral("Discarded by the final pass. Set Store to Store and rebuild.");
+            }
+            if (target.IsDepth == true)
+            {
+                target.Transfer = TextureTransfer::Depth;
+            }
+            else if (pass.ToneMappingExposure > 0 || pass.Program == format::Technique::MetalFxSpatialPerceptualUpscale)
+            {
+                target.Transfer = TextureTransfer::Display;
+            }
+            else if (format::IsImageTechnique(pass.Program) == true)
+            {
+                target.Transfer = pass.SourceColor < plan.Resources.GetSize()
+                                      ? catalogue.Targets.at(pass.SourceColor).Transfer
+                                      : TextureTransfer::Unknown;
+            }
+            else
+            {
+                target.Transfer = TextureTransfer::Linear;
+            }
+        }
+    }
     if (namesDocument.isEmpty() == false)
     {
         RenderGraphTargetCatalogue named = catalogue;
@@ -307,6 +356,10 @@ RenderGraphTargetCatalogue MakeTargetCatalogue(const renderer::RenderGraphPlan& 
     }
     for (RenderGraphTarget& target : catalogue.Targets)
     {
+        if (target.UnavailableReason.isEmpty() == false)
+        {
+            target.Uses.append(target.UnavailableReason);
+        }
         if (target.Backing != target.Resource && target.Backing < static_cast<uint32>(catalogue.Targets.size()))
         {
             target.Uses.append(
@@ -329,7 +382,7 @@ ResolveCanvasTargets(const RenderGraphTargetCatalogue& catalogue, const QString&
         return names;
     }
     const QString prefix = graphId + QLatin1Char('/');
-    bool isRootDocument = false;
+    bool isRootDocument = graphId.contains(QLatin1Char('/')) == true;
     for (const RenderGraphTarget& target : catalogue.Targets)
     {
         isRootDocument = isRootDocument || target.Name.startsWith(prefix) == true;

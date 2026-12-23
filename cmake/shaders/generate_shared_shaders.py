@@ -22,6 +22,7 @@ INTEROP = {
     "renderer_dynamic_diffuse": ("probe_ray_query",),
     "renderer_gpu_preview": ("preview_bindings", "preview_ray_query"),
     "math": ("math_interop",),
+    "double_float": ("double_float_target",),
     "metropolis": ("metropolis_precision",),
     "prepared_categorical": ("categorical_precision",),
     "ggx_albedo_table": ("ggx_albedo_table_binding",),

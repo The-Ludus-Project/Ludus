@@ -52,7 +52,9 @@ float32x3 SampleLineStrategy(in SceneContext scene,
                     isDirectionU == true ? SHADE_LINE_U_POSITION_DIMENSION : SHADE_LINE_V_POSITION_DIMENSION,
                     inout inoutQueries,
                     out proposal) == false)
+    {
         return float32x3(0);
+    }
     LineSampleValue value = 0;
     if (EvaluateLineProposal(scene,
                              shadingPoint.Hit,
@@ -62,15 +64,19 @@ float32x3 SampleLineStrategy(in SceneContext scene,
                              proposal,
                              inout inoutQueries,
                              out value) == false)
+    {
         return float32x3(0);
+    }
     float32 otherLineDensity = value.Density;
     if (value.TriangleIndex != SCENE_INVALID_INDEX)
+    {
         otherLineDensity = EvaluateLineDensity(scene,
                                                shadingPoint.Hit,
                                                value.TriangleIndex,
                                                value.Barycentric,
                                                isDirectionU == true ? LineDirection::V : LineDirection::U,
                                                inout inoutQueries);
+    }
     float32 weight = ComputeMisWeight(value.Density, otherLineDensity, isBsdfWeighted == true ? value.BsdfDensity : 0);
     return value.IntegrandValue * (weight / value.Density);
 }
@@ -92,7 +98,9 @@ float32x3 SamplePointStrategy(in SceneContext scene,
     IncidentLightSample light = sample.Incident;
     float32 lightDensity = sample.Selection.SelectionPmf * light.ConditionalProbability;
     if (light.HasSample == false || lightDensity <= 0 || any(light.IncidentCoefficient > float32x3(0.0)) == false)
+    {
         return float32x3(0);
+    }
     float32 cosSurface = dot(shadingPoint.ShadingNormalWorld, light.DirectionWorld);
     float32x3 bsdfValue = float32x3(0.0);
     float32 bsdfDensity = 0.0;
@@ -102,11 +110,15 @@ float32x3 SamplePointStrategy(in SceneContext scene,
                          out bsdfValue,
                          out bsdfDensity);
     if (cosSurface <= 0 || any(bsdfValue > float32x3(0.0)) == false)
+    {
         return float32x3(0);
+    }
     float32 weight = ComputeMisWeight(lightDensity, light.Measure == IncidentLightMeasure::Discrete ? 0 : bsdfDensity, 0);
     // Skip the shadow ray when the sample cannot contribute; an occluded or failed query adds nothing.
     if (weight <= 0 || TestVisibility(scene, inout inoutQueries, shadingPoint.Hit, light) != SceneQuery::Miss)
+    {
         return float32x3(0);
+    }
     return bsdfValue * light.IncidentCoefficient * (cosSurface * weight / lightDensity);
 }
 
@@ -127,7 +139,9 @@ float32x3 SampleBsdfStrategy(in SceneContext scene,
     float32 sampledLengthSquared = dot(sampledDirectionWorld, sampledDirectionWorld);
     // A zero direction is the interface's ordinary rejection.
     if (IsFiniteBits(sampledDirectionWorld) == false || sampledLengthSquared <= 0)
+    {
         return float32x3(0);
+    }
     float32x3 directionWorld = sampledDirectionWorld * rsqrt(sampledLengthSquared);
     float32 cosSurface = dot(shadingPoint.ShadingNormalWorld, directionWorld);
     float32x3 bsdfValue = float32x3(0.0);
@@ -138,7 +152,9 @@ float32x3 SampleBsdfStrategy(in SceneContext scene,
                          out bsdfValue,
                          out bsdfDensity);
     if (cosSurface <= 0 || any(bsdfValue > float32x3(0.0)) == false || IsFiniteBits(bsdfDensity) == false || bsdfDensity <= 0)
+    {
         return float32x3(0);
+    }
     SurfaceHit endpoint = 0;
     SceneQuery status =
         TraceClosest(scene,
@@ -183,7 +199,9 @@ float32x3 SampleBsdfStrategy(in SceneContext scene,
     }
     // A failed query has latched queries.HasFailed; zero radiance adds nothing.
     if (any(incidentRadiance > float32x3(0.0)) == false)
+    {
         return float32x3(0);
+    }
     float32 weight = ComputeMisWeight(bsdfDensity, otherDensity0, otherDensity1);
     return bsdfValue * incidentRadiance * (cosSurface * weight / bsdfDensity);
 }
@@ -200,7 +218,9 @@ float32x3 ShadeMultipleImportance(in SceneContext scene, in RayLaunch launch, in
                                    inout inoutQueries,
                                    out shadingPoint,
                                    out radiance) == false)
+    {
         return radiance;
+    }
     radiance +=
         shadingPoint.Throughput * SampleLineStrategy(scene, launch, shadingPoint, LineDirection::U, true, inout inoutQueries);
     radiance +=
@@ -221,7 +241,9 @@ float32x3 ShadeLineSampling(in SceneContext scene, in RayLaunch launch, inout Ra
                                    inout inoutQueries,
                                    out shadingPoint,
                                    out radiance) == false)
+    {
         return radiance;
+    }
     radiance +=
         shadingPoint.Throughput * SampleLineStrategy(scene, launch, shadingPoint, LineDirection::U, false, inout inoutQueries);
     radiance +=
@@ -241,7 +263,9 @@ float32x3 ShadePointSampling(in SceneContext scene, in RayLaunch launch, inout R
                                    inout inoutQueries,
                                    out shadingPoint,
                                    out radiance) == false)
+    {
         return radiance;
+    }
     radiance += shadingPoint.Throughput * SamplePointStrategy(scene, launch, shadingPoint, inout inoutQueries);
     radiance += shadingPoint.Throughput * SampleBsdfStrategy(scene, launch, shadingPoint, false, inout inoutQueries);
     return ValidateSceneRadiance(radiance, inout inoutQueries);

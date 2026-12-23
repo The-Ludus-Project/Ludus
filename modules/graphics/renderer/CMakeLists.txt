@@ -651,12 +651,13 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
     if(APPLE AND LUDUS_SPIRV_CROSS)
         add_subdirectory(tests/lusl_textures)
     endif()
-    # LUSL L5a GPU evidence: resource queries, atomics and barriers, each beside its Slang
-    # equivalent (docs/modules/tooling/shader-language.md#resources-and-bindings). Slang's direct
+    # LUSL GPU evidence: L5a's resource queries, atomics and barriers, and output parameters
+    # initialized on entry, each beside its Slang equivalent
+    # (docs/modules/tooling/shader-language.md#resources-and-bindings, #output-initializers). Slang's direct
     # Metal backend has no buffer-length query, so Apple builds compile the buffer queries through
     # SPIR-V and SPIRV-Cross, whose buffer-size table the Metal RHI binds.
     target_sources(ludus_renderer_render_tests PRIVATE tests/lusl_shared_memory_tests.cpp)
-    foreach(kernel IN ITEMS queries buffer_queries atomics barriers)
+    foreach(kernel IN ITEMS queries buffer_queries atomics barriers outputs)
         set(kernel_profile)
         if(kernel STREQUAL "buffer_queries" AND APPLE)
             set(kernel_profile SOFTWARE_RAY_QUERIES)
@@ -1348,6 +1349,12 @@ if(LUDUS_BUILD_TESTS AND WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY AND 
         --durations yes)
     set_tests_properties(ludus_render_graph_dxil_system_warp_tests PROPERTIES
         LABELS "unit;render-graph;dxil;gpu" TIMEOUT ${render_graph_dxil_timeout_seconds})
+    # These sources also run on Linux and macOS, whose main threads get 8 MiB of stack; Windows reserves 1 MiB. One
+    # case's own frame takes 560 KB under AddressSanitizer (it holds RenderGraphPrograms and eighteen images), and the
+    # rest did not hold the renderer and WARP: the MSVC ASan job overflowed (run 51381589642).
+    foreach(dxil_suite IN ITEMS ludus_render_graph_dxil_tests ludus_render_graph_dxil_system_warp_tests)
+        target_link_options(${dxil_suite} PRIVATE "LINKER:/STACK:8388608")
+    endforeach()
     if(TARGET ludus-shader-worker)
         add_test(NAME ludus_shader_reload_gpu COMMAND "${Python3_EXECUTABLE}"
             "${PROJECT_SOURCE_DIR}/tools/shader-worker/test_worker.py"

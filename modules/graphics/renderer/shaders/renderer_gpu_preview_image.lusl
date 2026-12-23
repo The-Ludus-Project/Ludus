@@ -48,7 +48,9 @@ float32x4 FragmentMain(in VertexOutput input)
     uint32 pixel = uint32(input.PositionClip.y) * uint32(extentPixel.x) + uint32(input.PositionClip.x);
     float32x4 color = displayColors[pixel];
     if (color.w < 0.0)
+    {
         return float32x4(1, 0, 1, 1);
+    }
     float32x3 display = color.xyz;
     if (extentPixel.z > 0.0 && extentPixel.w > 0.5)
     {

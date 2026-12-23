@@ -90,11 +90,15 @@ FgPoint TraceFgCamera(in SceneContext scene,
             return result;
         }
         if (status != SceneQuery::Surface)
+        {
             return result;
+        }
         outEmission += throughput * EvaluateEmission(scene, hit, -ray.DirectionWorld);
         FgPoint point = 0;
         if (TryMakeFgPoint(scene, hit, -ray.DirectionWorld, inout inoutQueries, out point) == false)
+        {
             return result;
+        }
         if (IsFgDiffuse(point.Material) == true)
         {
             point.Depth = depth;
@@ -102,7 +106,9 @@ FgPoint TraceFgCamera(in SceneContext scene,
             return point;
         }
         if (depth == FG_CAMERA_BOUNCES)
+        {
             return result;
+        }
         float32x3 directionWorld = float32x3(0.0);
         float32x3 weight = float32x3(0.0);
         if (TrySampleFgBsdf(point,
@@ -112,7 +118,9 @@ FgPoint TraceFgCamera(in SceneContext scene,
                                                  FG_CAMERA_FIRST_DIMENSION + depth * FG_VERTEX_DIMENSIONS),
                             out directionWorld,
                             out weight) == false)
+        {
             return result;
+        }
         throughput *= weight;
         ray = SpawnSurfaceRay(hit, directionWorld, FG_MAXIMUM_DISTANCE_WORLD);
     }

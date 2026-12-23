@@ -1,7 +1,8 @@
-"""Download fallback contracts for the pinned tools that scripts/shader-probe and scripts/bootstrap-spirv-cross fetch."""
+"""Download fallback contracts for pinned shader tools and the browser build's font sources."""
 import hashlib
 import importlib.machinery
 import importlib.util
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -12,6 +13,7 @@ import urllib.error
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts/python"))
 import pinned_download as PROBE
+import web_build
 
 PAYLOAD = b"pinned package bytes"
 PACKAGE = "spirv-tools_2025.1~rc1-1~ubuntu0.24.04.2_amd64.deb"
@@ -141,6 +143,53 @@ class ShaderProbeFetchTests(unittest.TestCase):
         self.archive.write_bytes(PAYLOAD)
         self.fetch(lambda url: self.fail(f"unexpected download of {url}"))
         self.assertEqual(self.requested, [])
+
+
+class FontArchiveTests(unittest.TestCase):
+    """Batch 51360303392: a runner could not reach FreeType's only listed host, which was tried once."""
+    FIRST = "https://first.test/font-1.tar.xz"
+    SECOND = "https://second.test/font-1.tar.xz"
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.archive = self.root / "out/host-tools/web-text/font-1.tar.xz"
+        self.requested = []
+
+    def prepare(self, serve):
+        def urlopen(request, timeout):
+            self.requested.append(request.full_url)
+            return serve(request.full_url)
+        pin = {"version": "1", "urls": [self.FIRST, self.SECOND], "sha256": hashlib.sha256(PAYLOAD).hexdigest()}
+        with mock.patch.object(PROBE.urllib.request, "urlopen", urlopen):
+            web_build.prepare_font_archives(self.root, {"font": pin}, sleep=lambda seconds: None)
+
+    def test_unreachable_host_gives_way_to_the_next_source(self):
+        def serve(url):
+            if url == self.FIRST:
+                raise urllib.error.URLError("Network is unreachable")
+            return Response(PAYLOAD)
+        self.prepare(serve)
+        self.assertEqual(self.requested, [self.FIRST] * PROBE.DOWNLOAD_ATTEMPTS + [self.SECOND])
+        self.assertEqual(self.archive.read_bytes(), PAYLOAD)
+
+    def test_every_failed_source_is_named_and_altered_bytes_are_never_kept(self):
+        def serve(url):
+            if url == self.FIRST:
+                raise urllib.error.URLError("Network is unreachable")
+            return Response(b"tampered")
+        with self.assertRaises(RuntimeError) as failure:
+            self.prepare(serve)
+        self.assertIn(self.FIRST, str(failure.exception))
+        self.assertIn(self.SECOND, str(failure.exception))
+        self.assertFalse(self.archive.exists())
+
+    def test_every_pinned_font_has_a_second_source(self):
+        pins = json.loads((ROOT / "config/web_toolchain.json").read_text(encoding="utf-8"))["font_sources"]
+        for name, pin in pins.items():
+            with self.subTest(font=name):
+                self.assertGreater(len(set(pin["urls"])), 1)
 
 
 if __name__ == "__main__":

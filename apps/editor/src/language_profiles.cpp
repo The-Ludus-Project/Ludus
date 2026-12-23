@@ -1,5 +1,7 @@
 #include "internal/language_profiles.h"
 
+#include "internal/lusl_language_server.h"
+
 #include <QJsonArray>
 #include <QJsonObject>
 
@@ -79,6 +81,18 @@ const LanguageServerProfile& GetLuslServerProfile()
     };
     return PROFILE;
 }
+
+const LanguageServerProfile& GetInProcessLuslServerProfile()
+{
+    static const LanguageServerProfile PROFILE = []() {
+        LanguageServerProfile profile = GetLuslServerProfile();
+        profile.StartRepair = QStringLiteral("Choose Retry assistance to prepare the shader context again.");
+        profile.CreateInProcessOrNull = &CreateLuslLanguageServer;
+        return profile;
+    }();
+    return PROFILE;
+}
+
 const LanguageServerProfile& GetLuauServerProfile()
 {
     static const LanguageServerProfile PROFILE

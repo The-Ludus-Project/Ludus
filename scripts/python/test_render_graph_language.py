@@ -332,6 +332,30 @@ class RenderGraphLanguageTests(unittest.TestCase):
         self.assertIn('SceneQuery TraceAndShade(', payload)
         self.assertIn('SceneQuery LoadVisibilityAndShade(', payload)
 
+    def test_resource_header_lists_members_by_name_whichever_source_supplied_them(self):
+        # The browser Editor writes the same header from the graph alone, without a plan's order.
+        source = 'main_shaders/trace.lusl'
+        self.write(source, 'uint32 Trace(in TraceResources resources) { return 0; }\n')
+
+        def field(name, writable):
+            return {'field': name, 'slot': 0, 'record': None, 'writable': writable, 'word_view': True}
+
+        def program(identity):
+            return {'id': identity, 'source': source, 'function': 'Trace', 'stage': 'compute', 'output': 'Radiance'}
+
+        fields = [field('Weights', True), field('Items', False)]
+        # `Unused` shares the function but no node runs it, so it declares no ports of its own.
+        programs = {identity: program(identity) for identity in ('Used', 'Unused')}
+        headers = []
+        for contracts in ({}, {('Used',): fields[::-1]}):
+            snapshot = build.Snapshot(self.root)
+            snapshot.declared_resource_ports = {'Used': fields}
+            language.prepare_resource_headers(snapshot, programs, contracts, None, None, build)
+            headers.append(snapshot.language_resource_headers[source].decode())
+        self.assertIn('struct TraceResources { GraphReadOnlyBufferWordsView Items; '
+                      'GraphWritableBufferWordsView Weights; };', headers[0])
+        self.assertEqual(headers[0], headers[1])
+
     def test_generated_module_cannot_replace_an_authored_file(self):
         self.write('main_shaders/miss.lusl', '')
         self.write('main_shaders/miss.lusl.slang', '// authored\n')

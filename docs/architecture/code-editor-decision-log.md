@@ -1966,3 +1966,102 @@ or calls.
 
 Not in this change: types for locals and functions, ray, forward and LUSL
 contexts, and ranking by member or call chains.
+
+## M9 - Change markers, overview ruler, themes, accessibility and docs
+
+### M9 delivery (CE18, CE19, CE21, CE24, CE25, 2026-12-23)
+
+All code-editor M9 engineering deliverables are implemented in
+`apps/editor` and `modules/foundation/containers`:
+
+- **Shared Myers sequence diff (`FoundationContainers`).** Added
+  `ludus/foundation/containers/sequence_diff.hpp` (registered in
+  `modules/foundation/containers/CMakeLists.txt` with
+  `tests/sequence_diff_tests.cpp`). It implements Eugene W. Myers' forward
+  O(ND) shortest-edit-script algorithm over `BorrowedView<const T>` after
+  prefix/suffix stripping, storing only active parity diagonals in fallible
+  `foundation::Array` buffers with zero STL runtime containers and zero
+  exceptions. Bounded by `DEFAULT_MAX_SEQUENCE_DIFF_EDITS = 1024`.
+- **Whole-text formatting uses the shared diff.** `CodeFormatter::decodeWholeText`
+  now diffs line slices with `ComputeSequenceDiff` instead of falling back to
+  a whole-file replacement whenever line counts differ, preserving untouched
+  bytes, carets and markers on StyLua whole-text formats.
+- **Git change markers and Revert Change (CE18).** Added
+  `internal/code_change_markers.h/.cpp`. `ComputeCodeChangeHunks` diffs a
+  `HEAD` baseline against the live buffer byte-for-byte (including CRLF, EOF
+  deletion anchors and files without trailing newlines; restoring a line to
+  `HEAD` leaves zero markers). `CodeChangeMarkerService` runs
+  `git --no-optional-locks rev-parse --show-toplevel` and `show HEAD:<path>`
+  asynchronously through `QProcess` argument lists (no shell) and executes
+  Myers diff on a worker `QThread` with generation checks so stale results are
+  dropped. There is zero idle polling. Outside a Git repository, when `git` is
+  missing, in large-file mode, or in the Qt/Wasm browser build (CE24), change
+  markers remain silently absent with no error. Clicking the gutter lane (or
+  calling `PeekChangeAtLine`) opens a keyboard-accessible peek popup showing
+  original `HEAD` lines and a **Revert Change** button that applies a single
+  undoable `CodeEditSet` without touching unrelated edits or saved bytes.
+- **Overview ruler (CE07, CE18, CE19, CE26).** Added
+  `internal/code_overview_ruler.h/.cpp`, mounted on the right edge of
+  `CodeEditor` beside overlay scrollbars. It shows change markers, active find
+  matches (synced from `CodeFindOverlay`), breakpoints, build/analysis
+  diagnostics, the caret hairline and the visible viewport band at each
+  marker's true 0-based line number (even inside collapsed folds). Clicking
+  jumps to the target line and reveals hidden folds. Its accessible description
+  summarizes active marker counts.
+- **Design tokens and shape independence (CE19).** Added `diff.added`,
+  `diff.modified` and `diff.deleted` to `config/design-tokens.json` with dark,
+  light and high-contrast values passing 4.5:1 normal and 7:1 high-contrast
+  checks against `surface.panel`, and refreshed `apps/editor/browser/editor.css`
+  via `scripts/python/design_tokens.py --write`. `ResolveCodeThemeColour`
+  resolves tokens from the editor palette without adding a preference-storage
+  dependency to `ludus_editor_code`. Gutter and overview ruler use distinct
+  shapes as well as colors: Error (circle / filled bar) vs Warning (upward
+  triangle), hollow when stale; Added (solid bar) vs Modified (outlined bar) vs
+  Deleted (right-pointing triangle). Offscreen silhouette tests verify the
+  shapes differ independently of color.
+- **Accessibility (CE19).** Added `CodeEditor::AnnounceAccessible` (using
+  `QAccessibleAnnouncementEvent` on Qt 6.8+, `setAccessibleDescription`
+  fallback earlier) for diagnostic navigation (`F8` / `Shift+F8`), completion
+  highlight changes and change-marker reverts. The change-marker peek popup is
+  keyboard-operable (focus moves to Revert Change / Close; Escape dismisses and
+  restores focus). `CodeEditor` performs instant scrolling with no smooth-scroll
+  animation, respecting reduced-motion preferences. Per repository policy, live
+  screen-reader runs are not required as acceptance evidence.
+- **Browser parity (CE24).** `CodeChangeMarkerService` guards process creation
+  behind `#if !defined(Q_OS_WASM)` and reports unavailability via
+  `GetUnavailableReason()`. The overview ruler, Myers diff, change-marker model
+  and design-token stylesheet stay portable.
+- **Docs (CE25).** Updated `docs/development/code-editor.md` (Change markers,
+  Overview ruler, Themes and accessibility, Browser limitations) and
+  `docs/architecture/code-editor.md` (status and baseline table).
+
+**Verification (macOS `macos-clang-development`, `LUDUS_WARNINGS_AS_ERRORS=ON`,
+offscreen, Apple silicon, Clang 23.1.3, Qt 6.12.0):**
+
+- `ludus_foundation_containers_tests`: 114 test cases passed (2,748,894
+  assertions), including 3 `[diff]` cases (2,292 assertions).
+- `ludus_code_editor_tests` with pinned `slangd`: 281 passed, 4 skipped
+  (`LUDUS_LUSLC` × 3, `LUDUS_CLANGD_TEST_SDK` × 1), 140,810 assertions passed,
+  including 7 `[m9]` cases (93 assertions).
+- `scripts/python/test_design_tokens.py`: 18/18 passed.
+- `scripts/check-docs`, `test_docs.py` (10/10), `test_wiki.py` (13/13) passed.
+- `source_policy.py --base origin/develop` and `--format-changed` passed.
+
+**Benchmarks (contended host — load average 96–107 from external work):**
+Three consecutive runs of `ludus_code_editor_tests "[.benchmark][syntax]"`
+measured 1 MiB C++ first paint at **450 ms, 853 ms and 1,157 ms** versus plain
+`QPlainTextEdit` at **975 ms, 937 ms and 1,467 ms** under the same contention.
+`CodeEditor` matched or beat plain `QPlainTextEdit`, confirming M9 added no
+first-paint overhead over Qt itself. Edit-set typing on the same contended host
+measured:
+
+- 1-cursor typing: handling p50 **0.29 ms**, p95 **0.85 ms**, key-to-paint p95
+  **0.76 ms** (budget ≤ 4 ms p95);
+- 100-cursor typing: handling p50 **4.87 ms**, p95 **8.43 ms**, key-to-paint
+  p50 **4.12 ms**, p95 **7.70 ms** (budget ≤ 8 ms key-to-paint p95).
+
+Because the host was heavily contended, these numbers do **not** establish
+quiet-machine qualification against the proposed 100 ms first-paint target;
+quiet-machine reruns on Apple silicon, Linux x64 and Windows x64 remain open in
+#1268.
+

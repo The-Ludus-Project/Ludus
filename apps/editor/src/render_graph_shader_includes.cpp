@@ -160,4 +160,34 @@ bool GetRenderGraphShaderIncludes(const QMap<QString, QByteArray>& files, const 
     }
     return isTracked;
 }
+
+void FindRenderGraphShaderClosure(const QMap<QString, QByteArray>& files,
+                                  const QString& file,
+                                  QSet<QString>& outFiles,
+                                  QSet<QString>& outProvided)
+{
+    outFiles.clear();
+    outProvided.clear();
+    QStringList pending{file};
+    while (pending.isEmpty() == false)
+    {
+        const QString path = pending.takeLast();
+        if (outFiles.contains(path) == true || files.contains(path) == false)
+        {
+            continue;
+        }
+        outFiles.insert(path);
+        for (const RenderGraphShaderInclude& include : ListRenderGraphShaderIncludes(files, path))
+        {
+            if (include.Kind == RenderGraphShaderIncludeKind::Package)
+            {
+                pending.append(include.File);
+            }
+            else if (include.Kind == RenderGraphShaderIncludeKind::Provided)
+            {
+                outProvided.insert(include.Name);
+            }
+        }
+    }
+}
 } // namespace ludus::editor

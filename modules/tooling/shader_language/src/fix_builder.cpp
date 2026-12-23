@@ -117,4 +117,21 @@ void FixBuilder::RemoveRange(uint32 first, uint32 last) noexcept
     }
     addEdit(first, start.SpellingOffset, end - start.SpellingOffset, {});
 }
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the ends of a token range, in order.
+void FixBuilder::RemoveRangeAndLeadingSpace(uint32 first, uint32 last) noexcept
+{
+    RemoveRange(first, last);
+    if (mIsValid == false)
+    {
+        return;
+    }
+    TextEdit& edit = mFix.Edits[mFix.EditCount - 1];
+    const foundation::BorrowedView<const char> text = mRequest.Files[edit.FileIndex].Text;
+    while (edit.ByteOffset > 0 && (text[edit.ByteOffset - 1] == ' ' || text[edit.ByteOffset - 1] == '\t'))
+    {
+        --edit.ByteOffset;
+        ++edit.RemovedBytes;
+    }
+}
 } // namespace ludus::tooling::shader_language::internal
