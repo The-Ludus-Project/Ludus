@@ -2296,13 +2296,14 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     # Thanks to Catch2's authors, "Command line", test sharding:
     # https://github.com/catchorg/Catch2/blob/v3.4.0/docs/command-line.md#test-sharding
     # The 699-case suite takes 434 s locally and exhausts 600 s on macOS ASan.
-    # Keep each case exactly once in declaration order, with separate hang deadlines.
+    # Keep each case exactly once, with separate hang deadlines. Every shard of a target needs the same order,
+    # since Catch2 splits the ordered list; callers pass that order with the filter.
     # A resource lock retains serial GPU/worker ownership even when CTest runs in parallel.
     function(ludus_add_editor_test_shards target_name shard_count timeout labels)
         math(EXPR last_shard "${shard_count} - 1")
         foreach(shard_index RANGE 0 ${last_shard})
             set(test_name "${target_name}_${shard_index}")
-            add_test(NAME "${test_name}" COMMAND "${target_name}" --order decl
+            add_test(NAME "${test_name}" COMMAND "${target_name}"
                 --shard-count "${shard_count}" --shard-index "${shard_index}" --durations yes ${ARGN})
             set_tests_properties("${test_name}" PROPERTIES LABELS "${labels}" TIMEOUT "${timeout}"
                 ENVIRONMENT "${editor_test_environment}" RESOURCE_LOCK ludus_editor)
@@ -2346,7 +2347,16 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             ENVIRONMENT "${editor_test_environment}" TIMEOUT 300 SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
     endif()
     ludus_add_software_vulkan_thread_stack(ludus_editor_tests)
-    ludus_add_editor_test_shards(ludus_editor_tests 4 "${editor_shard_timeout}" "unit;editor" "${editor_shard_filter}")
+    set(editor_shard_order --order decl)
+    if(WIN32 AND LUDUS_ENABLE_ASAN)
+        # Declaration order put most cases that build several editor windows in shard 2, which exceeded 900 s while
+        # the others took 373 to 651 s (batch 51280036333). Catch2's name-hash order spreads them, and later cases,
+        # over the four shards. Seed 3 splits that batch's measured case times into 632, 626, 603 and 472 s.
+        # Reproduce a shard's order by passing the same options.
+        set(editor_shard_order --order rand --rng-seed 3)
+    endif()
+    ludus_add_editor_test_shards(ludus_editor_tests 4 "${editor_shard_timeout}" "unit;editor"
+        ${editor_shard_order} "${editor_shard_filter}")
     if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT WIN32)
         # Give each cold GPU capture its own deadline, independent of the editor shard's other tests.
         get_target_property(editor_reference_case_timeout Ludus::GraphicsRenderer LUDUS_REFERENCE_TEST_CASE_TIMEOUT_SECONDS)
@@ -2528,7 +2538,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     endif()
     # The combined canvas suite exceeds 180 s on macOS, including ASan; keep every case
     # under its existing hang deadline without accumulating all cases into that deadline.
-    ludus_add_editor_test_shards(ludus_render_graph_configuration_tests 2 "${graph_configuration_timeout}" "editor;render-graph")
+    ludus_add_editor_test_shards(ludus_render_graph_configuration_tests 2 "${graph_configuration_timeout}" "editor;render-graph"
+        --order decl)
     if(LUDUS_SLANG_COMPILER AND LUDUS_SPIRV_CROSS AND (APPLE OR LUDUS_SPIRV_VALIDATOR))
         set(opaque_resolve_validator_arguments)
         if(LUDUS_SPIRV_VALIDATOR)

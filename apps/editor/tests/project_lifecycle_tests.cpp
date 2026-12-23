@@ -39,6 +39,8 @@ using namespace ludus::editor;
 
 namespace
 {
+constexpr ludus::foundation::int32 SETUP_CHECK_TIMEOUT_MILLISECONDS = 10000;
+
 QString Project(QTemporaryDir& directory)
 {
     QFile file(directory.filePath(QStringLiteral("ludus.project.json")));
@@ -466,7 +468,8 @@ TEST_CASE("Project Settings is one readable column of aligned sections at MacBoo
     REQUIRE(window.GetDocumentWell().OpenDocument(settings) == true);
     StatusChip* chip = window.findChild<StatusChip*>(QStringLiteral("projectSetupChip"));
     REQUIRE(chip != nullptr);
-    QTRY_VERIFY_WITH_TIMEOUT(chip->GetTone() == StatusTone::Success, 10000);
+    REQUIRE(QTest::qWaitFor([chip]() { return chip->GetTone() == StatusTone::Success; },
+                            SETUP_CHECK_TIMEOUT_MILLISECONDS) == true);
     QScrollArea* scroll = qobject_cast<QScrollArea*>(settings);
     SettingsColumn* column = window.findChild<SettingsColumn*>(QStringLiteral("projectSettingsColumn"));
     QLineEdit* name = window.findChild<QLineEdit*>(QStringLiteral("projectName"));

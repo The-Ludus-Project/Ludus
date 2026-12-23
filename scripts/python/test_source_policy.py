@@ -328,6 +328,17 @@ target_sources(example PRIVATE extra.cpp)
         failures = violations("modules/a.cpp", after, added_lines(before, after))
         self.assertEqual([line for line, _ in failures], [2])
 
+    def test_qt_test_macros_are_rejected(self):
+        for text in (
+            "QTRY_VERIFY_WITH_TIMEOUT(button->isVisible(), TIMEOUT);",
+            "QTRY_COMPARE(count, 2);",
+            "QVERIFY(isReady);",
+            "QCOMPARE(count, 2);",
+        ):
+            with self.subTest(text=text):
+                self.assertTrue(self.diagnose(text))
+        self.assertFalse(self.diagnose("REQUIRE(QTest::qWaitFor([&]() { return IsReady(); }, TIMEOUT) == true);"))
+
     def test_shader_members_functions_and_spaces(self):
         good = "struct Hit { float3 PositionWorld; float DistanceWorld; };\nfloat3 NormalizeOrZero(float3 value) { return value; }\n"
         self.assertFalse(self.diagnose(good, ".slang"))
