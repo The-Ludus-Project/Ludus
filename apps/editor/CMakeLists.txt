@@ -1540,9 +1540,11 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         # listing shard names, so allow 600 s until then.
         set(graph_configuration_timeout 600)
         # Hosted Windows MSVC ASan ran editor shard 2 for 511.9 s and 584.3 s (batches 47590499428 and 47478164690),
-        # then exceeded 600 s while its last cases passed (the #3000 evidence, run 47725952394). Main's Windows
-        # workflow lists the four shard names, so a fifth shard waits for its promotion; give the shards 900 s here.
-        set(editor_shard_timeout 900)
+        # then exceeded 600 s while its last cases passed (the #3000 evidence, run 47725952394). It grew to 844-882 s
+        # and exceeded 900 s in batch 51280036333, also while its cases passed. Batches run main's Windows workflow,
+        # which selects only four shard names, so more shards would go unrun until a promotion carries the workflow
+        # that reads them from CTest (windows_qualification.run_editor_tests). Until then allow 1200 s.
+        set(editor_shard_timeout 1200)
     endif()
     add_executable(ludus_editor_texture_benchmark EXCLUDE_FROM_ALL
         tests/texture_display_benchmark.cpp src/texture_inspection.cpp)
