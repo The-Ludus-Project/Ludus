@@ -18,7 +18,7 @@ struct ResourceInstanceContext final
 {
     QJsonObject Record;
     QString Prefix;
-    QString Instance;
+    RenderGraphHistoryLocation Location;
 };
 QJsonObject FindRecord(const QJsonArray& records, const QString& identity)
 {
@@ -104,7 +104,8 @@ bool AreTypesCompatible(const QString& source, const QString& destination)
 QString ResolveName(const RenderGraphDocument& document,
                     const QVector<ResourceInstanceContext>& contexts,
                     const QString& endpoint,
-                    int32 depth)
+                    int32 depth,
+                    RenderGraphResourceDetails& inoutDetails)
 {
     if (depth >= MAX_RESOLUTION_DEPTH || contexts.isEmpty() == true || endpoint.count(QLatin1Char('.')) != 1)
     {
@@ -125,16 +126,26 @@ QString ResolveName(const RenderGraphDocument& document,
         }
         QVector<ResourceInstanceContext> parent = contexts;
         parent.removeLast();
-        const QString binding = FindSource(parent.last().Record, context.Instance + QLatin1Char('.') + port);
+        const QString binding = FindSource(parent.last().Record, context.Location.Instance + QLatin1Char('.') + port);
         if (AreTypesCompatible(GetPortType(document, parent.last().Record, binding, true),
                                GetPortType(document, context.Record, endpoint, true)) == false)
         {
             return {};
         }
-        return ResolveName(document, parent, binding, depth + 1);
+        return ResolveName(document, parent, binding, depth + 1, inoutDetails);
     }
     const QJsonObject node = FindRecord(context.Record.value(QStringLiteral("nodes")).toArray(), identity);
     const QString kind = node.value(QStringLiteral("kind")).toString();
+    if (kind != QStringLiteral("Subgraph") && kind != QStringLiteral("Switch") &&
+        inoutDetails.QualifiedProducer.isEmpty() == true)
+    {
+        inoutDetails.ProducerNode = identity;
+        inoutDetails.QualifiedProducer = context.Prefix + QLatin1Char('/') + endpoint;
+        for (const ResourceInstanceContext& caller : contexts)
+        {
+            inoutDetails.ProducerPath.append(caller.Location);
+        }
+    }
     if (kind == QStringLiteral("Target") || kind == QStringLiteral("Buffer") ||
         kind == QStringLiteral("StructuredBuffer"))
     {
@@ -146,11 +157,21 @@ QString ResolveName(const RenderGraphDocument& document,
         const QJsonObject record = GetConfiguration(document,
                                                     node.value(QStringLiteral("asset")).toString(),
                                                     node.value(QStringLiteral("configuration")).toString());
-        child.append({record, context.Prefix + QLatin1Char('/') + identity, identity});
+        if (child.size() >= RenderGraphHistory::MAX_PATH_DEPTH)
+        {
+            return {};
+        }
+        child.append({record,
+                      context.Prefix + QLatin1Char('/') + identity,
+                      {node.value(QStringLiteral("asset")).toString(),
+                       node.value(QStringLiteral("configuration")).toString(),
+                       identity,
+                       {},
+                       false}});
         const QString source = FindRecord(record.value(QStringLiteral("outputs")).toArray(), port)
                                    .value(QStringLiteral("source"))
                                    .toString();
-        return ResolveName(document, child, source, depth + 1);
+        return ResolveName(document, child, source, depth + 1, inoutDetails);
     }
     QString target;
     if (kind == QStringLiteral("Raster") || kind == QStringLiteral("ToneMap") || kind == QStringLiteral("Accumulate") ||
@@ -176,7 +197,11 @@ QString ResolveName(const RenderGraphDocument& document,
     {
         return {};
     }
-    return ResolveName(document, contexts, FindSource(context.Record, identity + QLatin1Char('.') + target), depth + 1);
+    return ResolveName(document,
+                       contexts,
+                       FindSource(context.Record, identity + QLatin1Char('.') + target),
+                       depth + 1,
+                       inoutDetails);
 }
 } // namespace
 
@@ -297,9 +322,13 @@ RenderGraphResourceDetails ResolveRenderGraphResourceInspection(const RenderGrap
             result.Problem = QStringLiteral("The caller configuration is unavailable.");
             return result;
         }
-        contexts.append({configuration, prefix, location.Instance});
+        contexts.append({configuration, prefix, location});
     }
-    result.ResourceName = ResolveName(document, contexts, result.Producer, 0);
+    for (const QString& consumer : result.Consumers)
+    {
+        result.QualifiedConsumers.append(contexts.last().Prefix + QLatin1Char('/') + consumer);
+    }
+    result.ResourceName = ResolveName(document, contexts, result.Producer, 0, result);
     if (result.ResourceName.isEmpty() == true)
     {
         result.Problem = QStringLiteral(

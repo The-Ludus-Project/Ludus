@@ -1431,11 +1431,20 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
         // A node that writes or publishes textures shows them in the texture viewer.
         QJsonObject graph;
+        const QVector<RenderGraphHistoryLocation> path = mCanvas->GetHistory().GetPath();
         if (mTextureViewerOrNull != nullptr && mResourceInspectorOrNull->IsPinned() == false &&
-            mDocument.GetGraph(mSelectedFile, graph) == true)
+            path.isEmpty() == false && path.first().File == mDocument.GetRootGraph() &&
+            mDocument.GetGraph(path.first().File, graph) == true)
         {
-            static_cast<void>(
-                mTextureViewerOrNull->SelectCanvasNode(graph.value(QStringLiteral("id")).toString(), node));
+            QString prefix = graph.value(QStringLiteral("id")).toString();
+            for (const RenderGraphHistoryLocation& location : path)
+            {
+                if (location.Instance.isEmpty() == false)
+                {
+                    prefix += QLatin1Char('/') + location.Instance;
+                }
+            }
+            static_cast<void>(mTextureViewerOrNull->SelectCanvasNode(prefix, node));
         }
 #endif
     });
@@ -2116,6 +2125,12 @@ void RendererWorkspace::SetProject(const QString& root, uint64 epoch)
     mResolvedSdk.clear();
     mSourceDocument.ResetBinding();
     mResourceInspectorOrNull->Reset();
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    if (mTextureViewerOrNull != nullptr)
+    {
+        mTextureViewerOrNull->Reset();
+    }
+#endif
     // The canvas reads mDocument for its cards and selection, so empty it before the document it shows.
     mCanvas->ShowConfiguration({}, {});
     mCanvas->GetHistory().Reset();
@@ -2314,6 +2329,12 @@ void RendererWorkspace::showDocument(const RenderGraphDocument& document)
     mSourceDocument.ResetBinding();
     mCanvas->ShowConfiguration({}, {});
     mResourceInspectorOrNull->Reset();
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    if (mTextureViewerOrNull != nullptr)
+    {
+        mTextureViewerOrNull->Reset();
+    }
+#endif
     mDocument = document;
     const bool hasReadScripts = mDocument.SetScriptProject(mProjectRoot) == RenderGraphDocumentStatus::Ok;
     // Another document may repeat the previous one's revision.

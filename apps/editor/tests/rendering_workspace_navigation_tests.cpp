@@ -14,6 +14,7 @@
 #include "internal/material_inspection.h"
 #include "internal/render_graph_canvas.h"
 #include "internal/render_graph_document.h"
+#include "internal/render_graph_resource_inspection.h"
 #include "internal/render_graph_shader_explorer_window.h"
 #include "internal/render_graph_shader_navigation.h"
 #include "internal/render_graph_stage_bar.h"
@@ -144,13 +145,12 @@ T& Find(const QObject& parent, const QString& name)
     return *childOrNull;
 }
 
-void Capture(const MainWindow& window, const QString& name)
+void Capture(QWidget& inoutWidget, const QString& name)
 {
     const QString capture = qEnvironmentVariable("LUDUS_EDITOR_LAYOUT_CAPTURE");
     if (capture.isEmpty() == false)
     {
-        REQUIRE(const_cast<MainWindow&>(window).grab().save(capture + QStringLiteral("-") + name +
-                                                            QStringLiteral(".png")) == true);
+        REQUIRE(inoutWidget.grab().save(capture + QStringLiteral("-") + name + QStringLiteral(".png")) == true);
     }
 }
 } // namespace
@@ -213,6 +213,20 @@ TEST_CASE("Rendering Workspace opens, pins and returns to a nested shader stage 
     Settle();
     CHECK(code.GetActiveTabOrNull() == pinnedOrNull);
     Capture(window, QStringLiteral("rw2-pinned"));
+    Q_EMIT canvas.ResourceInspectionRequested(QStringLiteral("trace.visibility"), false);
+    RenderGraphResourceInspector& inspector = Find<RenderGraphResourceInspector>(renderer, QString());
+    REQUIRE(inspector.isVisible() == true);
+    CHECK(inspector.GetDetailsText().contains(QStringLiteral("Main/transport2/raster.color")) == true);
+    CHECK(inspector.GetDetailsText().contains(QStringLiteral("Main/transport2/trace.visibility")) == true);
+    CHECK(inspector.GetDetailsText().contains(QStringLiteral("Main/transport2/visibility")) == true);
+    inspector.SetPinned(true);
+    Q_EMIT canvas.ResourceHovered(QStringLiteral("raster.depth"), true);
+    CHECK(inspector.GetDetailsText().contains(QStringLiteral("Main/transport2/visibility")) == true);
+    CHECK(renderer.IsShaderPinned() == true);
+    CHECK(code.GetActiveTabOrNull() == pinnedOrNull);
+    Capture(window, QStringLiteral("rw6-upstream"));
+    Capture(inspector, QStringLiteral("rw6-inspector"));
+    inspector.close();
     Find<QToolButton>(*barOrNull, QStringLiteral("renderGraphShaderBack")).click();
     Settle();
     CHECK(canvas.GetHistory().GetPath().constLast().Instance == QStringLiteral("transport"));

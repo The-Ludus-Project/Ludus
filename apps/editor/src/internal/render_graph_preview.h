@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/base/types.h>
 
 #include <ludus/foundation/base/pointer.hpp>
@@ -19,6 +20,7 @@
 #include "internal/render_graph_result_reader.h"
 #include "internal/render_graph_targets.h"
 #include "internal/render_scene.h"
+#include "internal/texture_comparison.h"
 #include "internal/texture_inspection.h"
 #include "internal/viewport_statistics.h"
 #include "internal/viewport_trace.h"
@@ -399,14 +401,19 @@ public:
     {
         return mInspectionStatus;
     }
+    /// Metadata of the captured frame, independent of later presentations.
+    [[nodiscard]] LUDUS_INLINE const TextureFrame& GetInspectedFrame() const noexcept
+    {
+        return mInspectedFrame;
+    }
     /// Activation serial and World revision of the frame GetInspectedTexture came from.
     [[nodiscard]] foundation::uint64 GetInspectedGeneration() const noexcept
     {
-        return mInspectedGeneration;
+        return mInspectedFrame.Generation;
     }
     [[nodiscard]] foundation::uint64 GetInspectedRevision() const noexcept
     {
-        return mInspectedRevision;
+        return mInspectedFrame.Revision;
     }
     /// Why the drawing generation's ray paths cannot be captured here; empty when they can.
     /// Capture needs an attached device, a drawn generation and a ray renderer, with native ray
@@ -543,7 +550,6 @@ private:
     QString mFailureText;
     InspectedTexture mInspected;
     QString mInspectionStatus;
-    foundation::uint64 mInspectedGeneration = 0;
-    foundation::uint64 mInspectedRevision = 0;
+    TextureFrame mInspectedFrame;
 };
 } // namespace ludus::editor

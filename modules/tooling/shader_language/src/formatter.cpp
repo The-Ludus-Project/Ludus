@@ -52,12 +52,74 @@ struct OpenBracket final
     bool HasContentAfter = false;
 };
 
+/// The layout facts one formatting pass gives the next: the first pass finds which tokens start a
+/// line, and the second one uses the paddings computed from them.
+struct BindingLayout final
+{
+    /// Per token: whether it starts an output line.
+    Array<foundation::uint8> StartsLine;
+    /// Per token: extra spaces before a binding operator, or empty when nothing is aligned.
+    Array<usize> Paddings;
+};
+
+/// A bracket pair while looking for the argument lists to align.
+struct BindingGroup final
+{
+    /// Column of the aligned `=`, counted from the start of a label.
+    usize EqualsColumn = 0;
+    /// Bindings found that start a line or directly follow the bracket.
+    uint32 BindingCount = 0;
+    /// The pair is an argument list. A `;` inside, as in a `for` header, rules it out.
+    bool IsArgumentList = false;
+    /// The next code token starts an argument.
+    bool IsArgumentStart = false;
+};
+
+/// A binding whose operator may be padded.
+struct AlignedBinding final
+{
+    /// Token index of the operator.
+    usize Operator = 0;
+    /// Index of its BindingGroup.
+    usize Group = 0;
+    /// Column of the operator's `=` without padding, counted from the start of the label.
+    usize EqualsColumn = 0;
+};
+
 class Formatter final
 {
 public:
-    Formatter(std::string_view text, FormatResult& outResult) noexcept
-        : mText(text), mResult(outResult), mSink(outResult.Diagnostics, outResult.DroppedDiagnosticCount)
+    Formatter(std::string_view text, BindingLayout& inoutLayout, FormatResult& outResult) noexcept
+        : mText(text), mLayout(inoutLayout), mResult(outResult),
+          mSink(outResult.Diagnostics, outResult.DroppedDiagnosticCount)
     {
+    }
+
+    /// @brief Compute the paddings that align the bindings of multiline calls, after Run.
+    ///
+    /// Which tokens start a line does not depend on the paddings, so formatting the aligned text
+    /// again finds the same argument lists and paddings.
+    /// @param outIsAligned Receives whether another pass has paddings to apply.
+    /// @return False when out of memory.
+    [[nodiscard]] bool ComputePaddings(bool& outIsAligned) noexcept
+    {
+        outIsAligned = false;
+        mLayout.Paddings.Clear();
+        if (collectBindings() == false || mLayout.Paddings.TryResize(mTokens.GetSize(), 0) == false)
+        {
+            return false;
+        }
+        for (const AlignedBinding& binding : mAlignedBindings)
+        {
+            const BindingGroup& group = mBindingGroups[binding.Group];
+            if (group.IsArgumentList == true && group.BindingCount > 1)
+            {
+                const usize padding = group.EqualsColumn - binding.EqualsColumn;
+                mLayout.Paddings[binding.Operator] = padding;
+                outIsAligned = outIsAligned == true || padding != 0;
+            }
+        }
+        return true;
     }
 
     [[nodiscard]] Status Run() noexcept
@@ -79,7 +141,8 @@ public:
         {
             return finish(Status::Failed);
         }
-        if (markGenericBrackets() == false || computeEndLines() == false)
+        if (markGenericBrackets() == false || computeEndLines() == false ||
+            mLayout.StartsLine.TryResize(mTokens.GetSize(), 0) == false)
         {
             return finish(Status::OutOfMemory);
         }
@@ -265,6 +328,113 @@ private:
     [[nodiscard]] bool isGeneric(usize index) const noexcept
     {
         return mIsGeneric[index] != 0;
+    }
+
+    // ----- Binding alignment ---------------------------------------------------------------------
+
+    /// Columns before the `=` of a binding operator, or false when `index` is no such operator.
+    [[nodiscard]] bool isBindingOperator(usize index, usize& outLeadingBytes) const noexcept
+    {
+        if (isPunctuator(index, Punctuator::Equal) == true || isPunctuator(index, Punctuator::EqualGreater) == true)
+        {
+            outLeadingBytes = 0;
+            return true;
+        }
+        outLeadingBytes = 1;
+        return isPunctuator(index, Punctuator::LessEqualGreater);
+    }
+
+    /// True when the `(` at `index` can open the arguments of a call.
+    [[nodiscard]] bool isArgumentListStart(usize index) const noexcept
+    {
+        if (isPunctuator(index, Punctuator::LeftParenthesis) == false || index == 0)
+        {
+            return false;
+        }
+        const Token& previous = mTokens[index - 1];
+        return previous.Kind == TokenKind::Identifier ? internal::IsKeyword(spell(index - 1)) == false
+                                                      : isGeneric(index - 1);
+    }
+
+    /// Find each `label operator` that starts a line, or follows the `(` of its call on one line.
+    [[nodiscard]] bool collectBindings() noexcept
+    {
+        mBindingGroups.Clear();
+        mAlignedBindings.Clear();
+        Array<usize> open;
+        usize index = 0;
+        while (index < mTokens.GetSize())
+        {
+            if (isDirectiveStart(index) == true)
+            {
+                ++index;
+                while (index < mTokens.GetSize() && mTokens[index].IsAtLineStart == false)
+                {
+                    ++index;
+                }
+                continue;
+            }
+            if (isComment(index) == false && collectBinding(index, open) == false)
+            {
+                return false;
+            }
+            ++index;
+        }
+        return true;
+    }
+
+    [[nodiscard]] bool collectBinding(usize index, Array<usize>& inoutOpen) noexcept
+    {
+        const Token& token = mTokens[index];
+        const Punctuator symbol = token.Kind == TokenKind::Punctuator ? token.Symbol : Punctuator::None;
+        if (symbol == Punctuator::LeftParenthesis || symbol == Punctuator::LeftBracket ||
+            symbol == Punctuator::LeftBrace)
+        {
+            if (inoutOpen.IsEmpty() == false)
+            {
+                mBindingGroups[inoutOpen.GetLast()].IsArgumentStart = false;
+            }
+            BindingGroup group;
+            group.IsArgumentList = isArgumentListStart(index);
+            group.IsArgumentStart = group.IsArgumentList;
+            return inoutOpen.TryAdd(mBindingGroups.GetSize()) == true && mBindingGroups.TryAdd(group) == true;
+        }
+        if (inoutOpen.IsEmpty() == true)
+        {
+            return true;
+        }
+        BindingGroup& group = mBindingGroups[inoutOpen.GetLast()];
+        if (symbol == Punctuator::RightParenthesis || symbol == Punctuator::RightBracket ||
+            symbol == Punctuator::RightBrace)
+        {
+            inoutOpen.RemoveLast();
+            return true;
+        }
+        if (symbol == Punctuator::Semicolon)
+        {
+            group.IsArgumentList = false;
+        }
+        const bool isArgumentStart = group.IsArgumentStart;
+        group.IsArgumentStart = symbol == Punctuator::Comma && isGeneric(index) == false;
+        const bool isPlaced =
+            mLayout.StartsLine[index] != 0 || isPunctuator(index - 1, Punctuator::LeftParenthesis) == true;
+        usize leadingBytes = 0;
+        if (group.IsArgumentList == false || isArgumentStart == false || isPlaced == false ||
+            token.Kind != TokenKind::Identifier || isBindingOperator(index + 1, leadingBytes) == false ||
+            mLayout.StartsLine[index + 1] != 0)
+        {
+            return true;
+        }
+        AlignedBinding binding;
+        binding.Operator = index + 1;
+        binding.Group = inoutOpen.GetLast();
+        binding.EqualsColumn = token.SpellingSize + 1 + leadingBytes;
+        if (binding.EqualsColumn > group.EqualsColumn)
+        {
+            group.EqualsColumn = binding.EqualsColumn;
+        }
+        ++group.BindingCount;
+        return mAlignedBindings.TryAdd(binding);
     }
 
     // ----- Output --------------------------------------------------------------------------------
@@ -741,10 +911,12 @@ private:
                                      ? getCurrentLineIndent()
                                      : getLineIndent(index, isBlockOpen, isBlockClose, isCaseLabelStart);
             startLine(token, indent);
+            mLayout.StartsLine[index] = 1;
         }
         else if (needsSpace(index) == true || isJoinSafe(index) == false)
         {
             (void)append(" ");
+            appendSpaces(mLayout.Paddings.IsEmpty() == true ? 0 : mLayout.Paddings[index]);
         }
         if (isNewLine == false && mBrackets.IsEmpty() == false && mBrackets.GetLast().IsBlock == false &&
             mLastOpenBracket != NO_TOKEN_INDEX && mPreviousToken == mLastOpenBracket)
@@ -910,12 +1082,15 @@ private:
     static constexpr foundation::uint8 TEMPLATE_HEADER_CLOSE = 2;
 
     std::string_view mText;
+    BindingLayout& mLayout;
     FormatResult& mResult;
     internal::DiagnosticSink mSink;
     Array<Token> mTokens;
     Array<uint32> mEndLines;
     Array<foundation::uint8> mIsGeneric;
     Array<OpenBracket> mBrackets;
+    Array<BindingGroup> mBindingGroups;
+    Array<AlignedBinding> mAlignedBindings;
     Array<char> mOutput;
     Array<char> mJoinScratch;
     Array<Token> mJoinTokens;
@@ -947,7 +1122,24 @@ private:
 Status FormatSource(std::string_view text, FormatResult& outResult) noexcept
 {
     outResult = FormatResult{};
-    Formatter formatter(text, outResult);
-    return formatter.Run();
+    BindingLayout layout;
+    {
+        Formatter formatter(text, layout, outResult);
+        const Status status = formatter.Run();
+        bool isAligned = false;
+        if (status == Status::Ready && formatter.ComputePaddings(isAligned) == false)
+        {
+            outResult = FormatResult{};
+            outResult.Outcome = Status::OutOfMemory;
+            return Status::OutOfMemory;
+        }
+        if (isAligned == false)
+        {
+            return status;
+        }
+    }
+    outResult = FormatResult{};
+    Formatter aligned(text, layout, outResult);
+    return aligned.Run();
 }
 } // namespace ludus::tooling::shader_language

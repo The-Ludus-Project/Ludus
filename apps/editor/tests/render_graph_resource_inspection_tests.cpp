@@ -187,8 +187,13 @@ TEST_CASE("resource identity uses caller breadcrumbs and never guesses among rep
         request.Endpoint = QStringLiteral("input.color");
         CHECK(ResolveRenderGraphResourceInspection(document, request, {}).ResourceName ==
               (instance == QStringLiteral("left") ? QStringLiteral("Main/color") : QStringLiteral("Main/other")));
-        CHECK(ResolveRenderGraphResourceInspection(document, MakeRequest(instance + QStringLiteral(".local")), {})
-                  .ResourceName == QStringLiteral("Main/") + instance + QStringLiteral("/local"));
+        const RenderGraphResourceDetails details =
+            ResolveRenderGraphResourceInspection(document, MakeRequest(instance + QStringLiteral(".local")), {});
+        CHECK(details.ResourceName == QStringLiteral("Main/") + instance + QStringLiteral("/local"));
+        CHECK(details.QualifiedProducer == details.ResourceName + QStringLiteral(".texture"));
+        REQUIRE(details.ProducerPath.size() == 2);
+        CHECK(details.ProducerPath.last().Instance == instance);
+        CHECK(AreRenderGraphResourcePathsEqual(request.Path, details.ProducerPath) == true);
         request.Path.clear();
         CHECK(ResolveRenderGraphResourceInspection(document, request, {}).ResourceName.isEmpty() == true);
         CHECK(ResolveRenderGraphResourceInspection(document, request, {}).Problem.contains(QStringLiteral("caller")) ==
@@ -252,6 +257,10 @@ TEST_CASE("resource inspector separates current stale unverified pending and una
     REQUIRE(document.SetText(GetRoot(), EncodeCanonicalJson(graph)) == RenderGraphDocumentStatus::Ok);
     inspector.Refresh();
     CHECK(inspector.GetStatusText().startsWith(QStringLiteral("Stale")) == true);
+    CHECK(inspector.CanOpenInTextures() == false);
+    QPushButton* producerOrNull = inspector.findChild<QPushButton*>(QStringLiteral("renderGraphGoToProducer"));
+    REQUIRE(producerOrNull != nullptr);
+    CHECK(producerOrNull->isEnabled() == false);
     CHECK(inspector.GetDetailsText().contains(QStringLiteral("640 × 480")) == true);
     CHECK(inspector.GetDetailsText().contains(QStringLiteral("320 × 200 · RGBA8Unorm")) == true);
     const QString capture = qEnvironmentVariable("LUDUS_EDITOR_RESOURCE_INSPECTION_CAPTURE");
@@ -352,6 +361,14 @@ TEST_CASE("Open in Textures requests an exact resource and presented generation 
     RenderGraphResourceInspector inspector(document, parent);
     inspector.Inspect(MakeRequest());
     inspector.SetPreviewSnapshot(MakeSnapshot(document));
+    CHECK(inspector.GetDetailsText().contains(QStringLiteral("Main/draw.color")) == true);
+    CHECK(inspector.GetDetailsText().contains(QStringLiteral("Main/tone.color")) == true);
+    QPushButton* producerOrNull = inspector.findChild<QPushButton*>(QStringLiteral("renderGraphGoToProducer"));
+    REQUIRE(producerOrNull != nullptr);
+    QSignalSpy visit(&inspector, &RenderGraphResourceInspector::ProducerRequested);
+    producerOrNull->click();
+    REQUIRE(visit.count() == 1);
+    CHECK(visit.first().at(1).toString() == QStringLiteral("draw"));
     QSignalSpy open(&inspector, &RenderGraphResourceInspector::OpenInTexturesRequested);
     QPushButton* buttonOrNull = inspector.findChild<QPushButton*>(QStringLiteral("renderGraphOpenInTextures"));
     REQUIRE(buttonOrNull != nullptr);

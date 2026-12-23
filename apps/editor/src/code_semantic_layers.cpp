@@ -42,7 +42,7 @@ constexpr char16_t ELLIPSIS = u'\u2026';
 constexpr qsizetype MAX_COLLAPSED_TEXT_UNITS = 100;
 } // namespace
 
-bool ReadSemanticTokenRole(const QString& type, bool isReadonly, CodeSyntaxRole& outRole)
+bool ReadSemanticTokenRole(const QString& type, const CodeSemanticModifiers& modifiers, CodeSyntaxRole& outRole)
 {
     // One table maps the standard LSP 3.17 token types onto the design-token syntax
     // roles that tree-sitter captures use. Types without a role keep syntax colors.
@@ -76,8 +76,18 @@ bool ReadSemanticTokenRole(const QString& type, bool isReadonly, CodeSyntaxRole&
     {
         return false;
     }
-    outRole =
-        isReadonly == true && found.value() == CodeSyntaxRole::Variable ? CodeSyntaxRole::Constant : found.value();
+    outRole = found.value();
+    if (outRole == CodeSyntaxRole::Variable && modifiers.IsReadonly == true)
+    {
+        outRole = CodeSyntaxRole::Constant;
+    }
+    else if (outRole == CodeSyntaxRole::Parameter && modifiers.IsLabel == false)
+    {
+        outRole = modifiers.IsInOut == true    ? CodeSyntaxRole::InOutParameter
+                  : modifiers.IsOutput == true ? CodeSyntaxRole::OutputParameter
+                  : modifiers.IsInput == true  ? CodeSyntaxRole::InputParameter
+                                               : outRole;
+    }
     return true;
 }
 
@@ -89,14 +99,22 @@ QList<CodeSyntaxToken> DecodeSemanticTokens(const QJsonArray& data,
 {
     const QJsonArray types = legend.value(QStringLiteral("tokenTypes")).toArray();
     const QJsonArray modifiers = legend.value(QStringLiteral("tokenModifiers")).toArray();
-    qint64 readonlyMask = 0;
-    for (qsizetype index = 0; index < modifiers.size() && index < MODIFIER_BITS; ++index)
-    {
-        if (modifiers.at(index).toString() == QStringLiteral("readonly"))
+    // The bit of `name` in the legend, or none.
+    const auto findMask = [&modifiers](const QString& name) {
+        for (qsizetype index = 0; index < modifiers.size() && index < MODIFIER_BITS; ++index)
         {
-            readonlyMask = qint64{1} << index;
+            if (modifiers.at(index).toString() == name)
+            {
+                return qint64{1} << index;
+            }
         }
-    }
+        return qint64{0};
+    };
+    const qint64 readonlyMask = findMask(QStringLiteral("readonly"));
+    const qint64 inputMask = findMask(QStringLiteral("in"));
+    const qint64 outputMask = findMask(QStringLiteral("out"));
+    const qint64 inOutMask = findMask(QStringLiteral("inout"));
+    const qint64 labelMask = findMask(QStringLiteral("label"));
     const QList<int32> lines = IndexLanguageLines(unit);
     QList<CodeSyntaxToken> tokens;
     int32 line = 0;
@@ -126,13 +144,20 @@ QList<CodeSyntaxToken> DecodeSemanticTokens(const QJsonArray& data,
         int32 start = 0;
         int32 end = 0;
         CodeSyntaxRole role = CodeSyntaxRole::Default;
+        const qint64 bits = data.at(index + MODIFIERS_FIELD).toInteger(0);
+        const CodeSemanticModifiers tokenModifiers
+        {
+            .IsReadonly = (bits & readonlyMask) != 0,
+            .IsInput = (bits & inputMask) != 0,
+            .IsOutput = (bits & outputMask) != 0,
+            .IsInOut = (bits & inOutMask) != 0,
+            .IsLabel = (bits & labelMask) != 0,
+        };
         if (length == 0 || type < 0 || type >= types.size() ||
             GetLanguageOffset(unit, lines, line, character, encoding, start) == false ||
             GetLanguageOffset(unit, lines, line, character + length, encoding, end) == false ||
-            ReadSemanticTokenRole(types.at(type).toString(),
-                                  (data.at(index + MODIFIERS_FIELD).toInteger(0) & readonlyMask) != 0,
-                                  role) == false ||
-            start < source.Start || end > source.End || start < previousEnd)
+            ReadSemanticTokenRole(types.at(type).toString(), tokenModifiers, role) == false || start < source.Start ||
+            end > source.End || start < previousEnd)
         {
             continue;
         }

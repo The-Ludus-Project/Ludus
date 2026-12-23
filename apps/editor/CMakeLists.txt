@@ -430,6 +430,17 @@ function(ludus_editor_add_shader_api target)
               "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/double_float.slang"
               "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/orthonormal_basis.slang"
               "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/ray_triangle.slang")
+    # The headers LUSL programs include from the SDK (PROVIDED_HEADERS in render_graph_language.py), for
+    # language assistance where no SDK is installed: the browser Editor.
+    set(shader_directory "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders")
+    qt_add_resources(${target} ludus_lusl_sdk
+        PREFIX "/lusl-sdk" BASE "${shader_directory}"
+        FILES "${shader_directory}/ray_shader.luslh" "${shader_directory}/scene_shader.luslh"
+              "${shader_directory}/scene_payload.luslh" "${shader_directory}/scene_triangle_queries.luslh"
+              "${shader_directory}/spatial_antialiasing.luslh")
+    qt_add_resources(${target} ludus_lusl_sdk_math
+        PREFIX "/lusl-sdk" BASE "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
+        FILES "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/math.luslh")
 endfunction()
 
 # Lucide icon files (ISC, see icons/LICENSE) parsed by src/editor_icons.cpp.
@@ -621,6 +632,8 @@ add_library(ludus_editor_code STATIC
     src/internal/code_literal_adjustment.h src/code_literal_adjustment.cpp
     src/internal/code_editor_panel.h src/code_editor_panel.cpp
     src/internal/code_find_overlay.h src/code_find_overlay.cpp
+    src/internal/code_change_markers.h src/code_change_markers.cpp
+    src/internal/code_overview_ruler.h src/code_overview_ruler.cpp
     src/internal/code_language_registry.h src/code_language_registry.cpp
     src/internal/code_latency_probe.h src/code_latency_probe.cpp
     src/internal/code_file_limits.h
@@ -654,6 +667,8 @@ add_library(ludus_editor_code STATIC
     src/internal/code_formatter.h src/code_formatter.cpp
     src/internal/lusl_formatting.h src/lusl_formatting.cpp
     src/internal/language_profiles.h src/language_profiles.cpp
+    src/internal/in_process_language_server.h
+    src/internal/lusl_language_server.h src/lusl_language_server.cpp
     src/internal/language_positions.h src/language_positions.cpp
     src/internal/language_requests.h src/language_requests.cpp
     src/internal/language_client.h src/language_client.cpp
@@ -701,6 +716,8 @@ target_link_libraries(ludus_editor_code PUBLIC Qt6::Widgets Ludus::FoundationCon
     ludus_editor_file_write)
 # LUSL coloring and formatting use the LUSL compiler library in process, natively and in the browser.
 target_link_libraries(ludus_editor_code PRIVATE Ludus::ShaderLanguage)
+# `luslc lsp`'s language service, which the browser Editor runs in process.
+target_link_libraries(ludus_editor_code PRIVATE ludus_lusl_language_service)
 # The syntax service's parsers; tree-sitter types stay inside the editor's syntax worker.
 target_link_libraries(ludus_editor_code PRIVATE ludus_editor_tree_sitter)
 if(NOT EMSCRIPTEN)
@@ -756,6 +773,9 @@ ludus_editor_add_objects(ludus_editor_render_graph_model
     src/internal/render_graph_shader_entries.h src/render_graph_shader_entries.cpp
     src/render_graph_entry_assignment.cpp
     src/internal/render_graph_shader_includes.h src/render_graph_shader_includes.cpp
+    src/internal/render_graph_lusl_context.h src/render_graph_lusl_context.cpp
+    src/internal/render_graph_lusl_headers.h src/render_graph_lusl_headers.cpp
+    src/internal/render_graph_lusl_record.h src/render_graph_lusl_record.cpp
     src/internal/render_graph_shader_move.h src/render_graph_shader_move.cpp
     src/internal/render_graph_shader_transfer.h src/render_graph_shader_transfer.cpp
     src/internal/render_graph_shader_usages.h src/render_graph_shader_usages.cpp
@@ -771,7 +791,8 @@ ludus_editor_add_objects(ludus_editor_render_graph_model
     src/internal/render_graph_shader_edits.h src/render_graph_shader_edits.cpp)
 target_link_libraries(ludus_editor_render_graph_model PUBLIC Qt6::Core Qt6::Widgets
     Ludus::FoundationContainers Ludus::FoundationMath Ludus::FoundationStrings
-    PRIVATE ludus_editor_file_write)
+    # LUSL shader contexts read Buffer records with the LUSL front end.
+    PRIVATE ludus_editor_file_write Ludus::ShaderLanguage)
 
 # Editor-private curve/surface authoring adapters (curves and surfaces G5):
 # a Qt-free document/undo, async prepare job, transactional preview and cursor
@@ -913,6 +934,7 @@ target_link_libraries(ludus_editor_document_well PUBLIC Qt6::Widgets Ludus::Foun
 
 if(NOT EMSCRIPTEN AND (LUDUS_EDITOR_RENDER_PREVIEW OR LUDUS_BUILD_TESTS))
     ludus_editor_add_objects(ludus_editor_texture_display
+        src/internal/texture_comparison.h src/texture_comparison.cpp
         src/internal/texture_display_conversion.h src/texture_display_conversion.cpp)
     target_link_libraries(ludus_editor_texture_display PUBLIC Qt6::Widgets
         Ludus::FoundationContainers Ludus::FoundationMath Ludus::FoundationProfiling)
@@ -1553,6 +1575,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     if(TARGET luslc)
         list(APPEND editor_test_environment "LUDUS_LUSLC=$<TARGET_FILE:luslc>")
     endif()
+    # The in-process LUSL contexts are compared with the Buffer records this compiler reflects.
+    if(LUDUS_SLANG_COMPILER)
+        list(APPEND editor_test_environment "LUDUS_TEST_SLANG=${LUDUS_SLANG_COMPILER}")
+    endif()
     if(LUDUS_BUILD_RENDER_SCRIPTS)
         list(APPEND editor_test_environment
             "LUDUS_RENDER_SCRIPT_WORKER=$<TARGET_FILE:ludus_render_script_worker>")
@@ -1568,7 +1594,9 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             "LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tests/lsan_suppressions.txt")
     endif()
     set(content_editor_timeout 60)
+    set(editor_shard_count 4)
     set(editor_shard_timeout 600)
+    set(graph_configuration_shard_count 2)
     set(graph_configuration_timeout 180)
     if(LUDUS_ENABLE_ASAN OR LUDUS_ENABLE_UBSAN)
         # Hosted macOS ASan/UBSan took 158.2 s for render graph configuration shard 0
@@ -1579,17 +1607,12 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         # The instrumented content scan took 57 seconds on the hosted runner;
         # keep the process deadlines distinct from the tests' own assertions.
         set(content_editor_timeout 120)
-        # Hosted Windows MSVC ASan ran render graph configuration shard 0 for 278.6 s
-        # (batch 45442382423), then exceeded 300 s (batch 45488434151); shard 1 took
-        # 198.6 s and 223.5 s. A third shard needs main's Windows workflow to stop
-        # listing shard names, so allow 600 s until then.
+        # With four name-ordered Editor shards and two configuration shards, the slowest took
+        # 601 s (run 51343761091) and 421 s (run 51368260109), respectively. Halve the cases per
+        # shard to leave headroom under 600 s. The Windows lanes discover all indices from CTest.
+        set(editor_shard_count 8)
+        set(graph_configuration_shard_count 4)
         set(graph_configuration_timeout 600)
-        # Hosted Windows MSVC ASan ran editor shard 2 for 511.9 s and 584.3 s (batches 47590499428 and 47478164690),
-        # then exceeded 600 s while its last cases passed (the #3000 evidence, run 47725952394). It grew to 844-882 s
-        # and exceeded 900 s in batch 51280036333, also while its cases passed. Batches run main's Windows workflow,
-        # which selects only four shard names, so more shards would go unrun until a promotion carries the workflow
-        # that reads them from CTest (windows_qualification.run_editor_tests). Until then allow 1200 s.
-        set(editor_shard_timeout 1200)
     endif()
     add_executable(ludus_editor_texture_benchmark EXCLUDE_FROM_ALL
         tests/texture_display_benchmark.cpp src/texture_inspection.cpp)
@@ -1645,7 +1668,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         set_tests_properties(ludus_editor_accessibility_tests PROPERTIES LABELS "unit;editor;native;accessibility"
             TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=cocoa")
     endif()
-    add_executable(ludus_code_editor_tests tests/code_editor_tests.cpp tests/code_document_tests.cpp tests/code_navigation_tests.cpp tests/code_language_registry_tests.cpp tests/code_latency_probe_tests.cpp tests/code_file_document_tests.cpp tests/code_edit_set_tests.cpp tests/code_document_registry_tests.cpp tests/code_recovery_journal_tests.cpp tests/code_editor_area_tests.cpp tests/code_status_bar_tests.cpp tests/script_code_document_tests.cpp tests/code_multi_cursor_tests.cpp tests/code_find_overlay_tests.cpp tests/code_search_tests.cpp tests/code_pairs_tests.cpp tests/code_keymap_tests.cpp tests/code_syntax_runtime_tests.cpp tests/code_syntax_grammar_tests.cpp tests/code_syntax_service_tests.cpp tests/language_client_tests.cpp tests/native_code_workspace_tests.cpp tests/code_semantic_layers_tests.cpp tests/code_references_window_tests.cpp tests/code_snippet_tests.cpp tests/code_workspace_edit_tests.cpp tests/code_completion_sources_tests.cpp tests/code_completion_ranking_tests.cpp tests/code_literal_tests.cpp tests/code_reference_tests.cpp tests/debug_inspection_tests.cpp tests/code_editor_benchmark.cpp)
+    add_executable(ludus_code_editor_tests tests/code_editor_tests.cpp tests/code_document_tests.cpp tests/code_navigation_tests.cpp tests/code_language_registry_tests.cpp tests/code_latency_probe_tests.cpp tests/code_file_document_tests.cpp tests/code_edit_set_tests.cpp tests/code_document_registry_tests.cpp tests/code_recovery_journal_tests.cpp tests/code_editor_area_tests.cpp tests/code_status_bar_tests.cpp tests/script_code_document_tests.cpp tests/code_multi_cursor_tests.cpp tests/code_find_overlay_tests.cpp tests/code_search_tests.cpp tests/code_pairs_tests.cpp tests/code_keymap_tests.cpp tests/code_syntax_runtime_tests.cpp tests/code_syntax_grammar_tests.cpp tests/code_syntax_service_tests.cpp tests/language_client_tests.cpp tests/native_code_workspace_tests.cpp tests/code_semantic_layers_tests.cpp tests/code_references_window_tests.cpp tests/code_snippet_tests.cpp tests/code_workspace_edit_tests.cpp tests/code_completion_sources_tests.cpp tests/code_completion_ranking_tests.cpp tests/code_literal_tests.cpp tests/lusl_argument_binding_tests.cpp tests/code_reference_tests.cpp tests/debug_inspection_tests.cpp tests/code_m9_tests.cpp tests/code_editor_benchmark.cpp)
     target_include_directories(ludus_code_editor_tests PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/generated")
     target_compile_definitions(ludus_code_editor_tests PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII)
     configure_file(tests/formatter_fixture.py generated/formatter_fixture.py COPYONLY)
@@ -2382,12 +2405,11 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     set(editor_shard_order --order decl)
     if(WIN32 AND LUDUS_ENABLE_ASAN)
         # Declaration order put most cases that build several editor windows in shard 2, which exceeded 900 s while
-        # the others took 373 to 651 s (batch 51280036333). Catch2's name-hash order spreads them, and later cases,
-        # over the four shards. Seed 3 splits that batch's measured case times into 632, 626, 603 and 472 s.
-        # Reproduce a shard's order by passing the same options.
+        # the others took 373 to 651 s (batch 51280036333). Keep the same name-hash order in every shard
+        # so the slow cases stay distributed and the partitions cover the suite exactly once.
         set(editor_shard_order --order rand --rng-seed 3)
     endif()
-    ludus_add_editor_test_shards(ludus_editor_tests 4 "${editor_shard_timeout}" "unit;editor"
+    ludus_add_editor_test_shards(ludus_editor_tests "${editor_shard_count}" "${editor_shard_timeout}" "unit;editor"
         ${editor_shard_order} "${editor_shard_filter}")
     if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT WIN32)
         # Give each cold GPU capture its own deadline, independent of the editor shard's other tests.
@@ -2541,7 +2563,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         # shared render-graph objects below are the same objects the editor links.
         src/internal/renderer_workspace.h src/renderer_workspace.cpp
         src/internal/render_graph_defaults.h src/render_graph_defaults.cpp
-        tests/render_graph_shader_assistance_tests.cpp tests/render_graph_shader_target_tests.cpp
+        tests/render_graph_shader_assistance_tests.cpp tests/render_graph_lusl_context_tests.cpp
+        tests/render_graph_shader_target_tests.cpp
         tests/render_graph_source_view_tests.cpp tests/render_graph_preview_sources_tests.cpp
         tests/render_graph_json_references_tests.cpp
         tests/render_graph_shader_navigation_tests.cpp)
@@ -2570,8 +2593,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     endif()
     # The combined canvas suite exceeds 180 s on macOS, including ASan; keep every case
     # under its existing hang deadline without accumulating all cases into that deadline.
-    ludus_add_editor_test_shards(ludus_render_graph_configuration_tests 2 "${graph_configuration_timeout}" "editor;render-graph"
-        --order decl)
+    ludus_add_editor_test_shards(ludus_render_graph_configuration_tests "${graph_configuration_shard_count}"
+        "${graph_configuration_timeout}" "editor;render-graph" --order decl)
     if(LUDUS_SLANG_COMPILER AND LUDUS_SPIRV_CROSS AND (APPLE OR LUDUS_SPIRV_VALIDATOR))
         set(opaque_resolve_validator_arguments)
         if(LUDUS_SPIRV_VALIDATOR)
