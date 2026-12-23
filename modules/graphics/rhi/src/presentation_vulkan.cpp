@@ -1,10 +1,16 @@
 #include "internal/presentation_vulkan.h"
+#include "internal/measurement.h"
 #include "internal/surface.h"
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/time/time.hpp>
 
 // Thanks to the Khronos Vulkan Working Group, Vulkan Specification, WSI,
 // VK_EXT_present_timing and VK_GOOGLE_display_timing. Query only display stages
-// and accept only CLOCK_MONOTONIC nanoseconds, the Linux/Android NowTicks domain.
+// and publish only CLOCK_MONOTONIC nanoseconds, the Linux/Android NowTicks domain.
+// The stage-local clock is the only domain the extension requires. Sample it with the
+// monotonic clock through VkSwapchainCalibratedTimestampInfoEXT and convert each report.
+// https://github.com/KhronosGroup/Vulkan-Docs/blob/main/proposals/VK_EXT_present_timing.adoc
+// https://docs.vulkan.org/refpages/latest/refpages/source/VkSwapchainCalibratedTimestampInfoEXT.html
 // https://docs.vulkan.org/refpages/latest/refpages/source/VK_EXT_present_timing.html
 // https://docs.vulkan.org/refpages/latest/refpages/source/VK_GOOGLE_display_timing.html
 namespace ludus::graphics::rhi::backend
@@ -15,6 +21,57 @@ namespace
 constexpr uint32 QUEUE_SIZE = PRESENTATION_HISTORY_SIZE;
 constexpr uint32 DOMAIN_CAPACITY = 16;
 constexpr VkTimeDomainKHR MONOTONIC = VK_TIME_DOMAIN_CLOCK_MONOTONIC_KHR;
+constexpr VkTimeDomainKHR STAGE_LOCAL = VK_TIME_DOMAIN_PRESENT_STAGE_LOCAL_EXT;
+constexpr uint32 CALIBRATED_CLOCK_COUNT = 2;
+constexpr usize MONOTONIC_CLOCK_INDEX = 0;
+constexpr usize STAGE_CLOCK_INDEX = 1;
+/// Preemption between the two clock reads can exceed the uncertainty limit. Retry without waiting.
+constexpr uint32 MAX_CALIBRATION_ATTEMPTS = 3;
+/// One simultaneous reading of a stage-local display clock and NowTicks. Zero clocks mean no usable reading.
+struct StageClock final
+{
+    uint64 DomainId = 0;
+    uint64 Monotonic = 0;
+    uint64 Stage = 0;
+    uint64 Uncertainty = 0;
+    bool IsSampled = false;
+};
+StageClock SampleStageClock(VkDevice device, const VkSwapchainCalibratedTimestampInfoEXT& source) noexcept
+{
+    StageClock clock{ .DomainId = source.timeDomainId, .IsSampled = true };
+    StaticArray<VkCalibratedTimestampInfoKHR, CALIBRATED_CLOCK_COUNT> domains{};
+    domains[MONOTONIC_CLOCK_INDEX].sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_KHR;
+    domains[MONOTONIC_CLOCK_INDEX].timeDomain = MONOTONIC;
+    domains[STAGE_CLOCK_INDEX].sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_KHR;
+    domains[STAGE_CLOCK_INDEX].pNext = &source;
+    domains[STAGE_CLOCK_INDEX].timeDomain = STAGE_LOCAL;
+    for (uint32 attempt = 0; attempt < MAX_CALIBRATION_ATTEMPTS; ++attempt)
+    {
+        StaticArray<uint64, CALIBRATED_CLOCK_COUNT> timestamps{};
+        uint64 deviation = 0;
+        const uint64 before = time::NowTicks();
+        const VkResult status = vkGetCalibratedTimestampsKHR(device,
+                                                             CALIBRATED_CLOCK_COUNT,
+                                                             domains.GetData(),
+                                                             timestamps.GetData(),
+                                                             &deviation);
+        const uint64 after = time::NowTicks();
+        const uint64 monotonic = timestamps[MONOTONIC_CLOCK_INDEX];
+        // Bracketing proves that the monotonic domain is the NowTicks clock.
+        if (status != VK_SUCCESS || monotonic < before || monotonic > after)
+        {
+            return clock;
+        }
+        if (deviation <= internal::MAX_CLOCK_UNCERTAINTY_NANOSECONDS)
+        {
+            clock.Monotonic = monotonic;
+            clock.Stage = timestamps[STAGE_CLOCK_INDEX];
+            clock.Uncertainty = deviation;
+            return clock;
+        }
+    }
+    return clock;
+}
 } // namespace
 void VulkanPresentation::Configure(VkPhysicalDevice physical,
                                    PresentationExtensions extensions,
@@ -76,15 +133,24 @@ void VulkanPresentation::Connect(VkDevice device, VkSwapchainKHR swapchain) noex
     {
         return;
     }
+    // A monotonic domain needs no conversion. Otherwise calibrate the stage-local one.
+    bool hasDomain = false;
     for (uint32 index = 0; index < properties.timeDomainCount; ++index)
     {
-        if (domains[index] == MONOTONIC)
+        const bool isMonotonic = domains[index] == MONOTONIC;
+        if (isMonotonic == true ||
+            (hasDomain == false && domains[index] == STAGE_LOCAL && vkGetCalibratedTimestampsKHR != nullptr))
         {
             mDomain = identities[index];
-            mHasTiming = vkSetSwapchainPresentTimingQueueSizeEXT(device, swapchain, QUEUE_SIZE) == VK_SUCCESS;
-            return;
+            hasDomain = true;
+        }
+        if (isMonotonic == true)
+        {
+            break;
         }
     }
+    mHasTiming =
+        hasDomain == true && vkSetSwapchainPresentTimingQueueSizeEXT(device, swapchain, QUEUE_SIZE) == VK_SUCCESS;
 }
 void VulkanPresentation::Poll(VkDevice device,
                               VkSwapchainKHR swapchain,
@@ -122,6 +188,8 @@ void VulkanPresentation::Poll(VkDevice device,
             mHasTiming = false;
             return;
         }
+        // Calibrate after the driver returns results, so the reading is close to the converted times.
+        StageClock clock;
         for (uint32 index = 0; index < results.presentationTimingCount; ++index)
         {
             const VkPastPresentationTimingEXT& report = reports[index];
@@ -131,11 +199,29 @@ void VulkanPresentation::Poll(VkDevice device,
                 {
                     --mOutstanding;
                 }
-                const bool hasTime =
-                    report.timeDomain == MONOTONIC && report.presentStageCount == 1 && stages[index].stage == mStage;
-                inoutHistory.Resolve(report.presentId,
-                                     {hasTime == true ? stages[index].time : 0},
-                                     PresentationState::Unavailable);
+                uint64 displayed =
+                    report.presentStageCount == 1 && stages[index].stage == mStage ? stages[index].time : 0;
+                // The driver may report in another domain than the one requested.
+                if (displayed != 0 && report.timeDomain == STAGE_LOCAL && vkGetCalibratedTimestampsKHR != nullptr)
+                {
+                    if (clock.IsSampled == false || clock.DomainId != report.timeDomainId)
+                    {
+                        const VkSwapchainCalibratedTimestampInfoEXT source
+                        {
+                            .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CALIBRATED_TIMESTAMP_INFO_EXT,
+                            .swapchain = swapchain,
+                            .presentStage = mStage,
+                            .timeDomainId = report.timeDomainId,
+                        };
+                        clock = SampleStageClock(device, source);
+                    }
+                    displayed = internal::MapCalibratedTime(clock.Monotonic, clock.Stage, clock.Uncertainty, displayed);
+                }
+                else if (report.timeDomain != MONOTONIC)
+                {
+                    displayed = 0;
+                }
+                inoutHistory.Resolve(report.presentId, {displayed}, PresentationState::Unavailable);
             }
         }
     }

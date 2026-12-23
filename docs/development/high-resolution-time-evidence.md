@@ -276,6 +276,99 @@ Occluded trials with no available observations contribute no intervals.
 These runs show why the measured display distribution and the reported
 refresh period need separate columns. See the [measurement procedure](../architecture/high-resolution-time.md#native-frame-pacing).
 
+### Vulkan display observations
+
+On December 23, 2026, World Demo built from `627157dd0` (Development) ran in a
+visible 960 × 640 window for [#3196](https://github.com/The-Ludus-Project/Ludus/issues/3196).
+The host used an Intel UHD Graphics 620 (8086:3ea0), Mesa 26.2.4-1ubuntu1~26.04.1
+and Ubuntu 26.04.1 with Linux 7.0.0-48. GNOME Shell 50.1 composited the Wayland
+session on the built-in 1920 × 1080 panel at scale 1. The panel's EDID timing gives
+60.008 Hz, a 16,664,486 ns period. The driver reported the same value as a fixed
+refresh. Another process kept about one of eight CPU threads busy.
+
+**Time domain.** The driver offers `VK_EXT_present_timing` with present ID 2 and
+the first-pixel-out stage. Its only time domain on this surface is
+`VK_TIME_DOMAIN_PRESENT_STAGE_LOCAL_EXT`. Before `627157dd0` the RHI required a
+literal monotonic domain, so all 300 submissions of a trace reported
+`unavailable`. The RHI now pairs the stage clock with the monotonic clock and
+converts each result. An instrumented build logged 706 reports over six runs. Of
+those, 705 converted, with at most 18.1 µs of pairing uncertainty against the
+50 µs limit. The driver returned a zero time for the other, a first submission.
+
+The [ordered trace](evidence/vulkan-presentation-3196.csv) keeps one row per
+submission, with times in nanoseconds. Zero display time or refresh means no
+observation. The table gives nearest-rank p50 / p90 / p99 in milliseconds. A
+display interval needs two consecutive submissions in one sequence with
+available, increasing times.
+
+| Run | Submissions | Available | Display intervals | Display p50 / p90 / p99 | CPU return p50 / p90 / p99 |
+| --- | ---: | ---: | ---: | --- | --- |
+| Baseline | 300 | 298 | 297 | 16.666 / 33.326 / 33.337 | 19.011 / 19.539 / 20.359 |
+| Steady | 90 | 88 | 87 | 16.665 / 16.673 / 33.332 | 19.187 / 20.560 / 21.350 |
+| Slowdown | 90 | 88 | 87 | 16.667 / 149.979 / 166.647 | 19.069 / 153.454 / 154.398 |
+
+The last two submissions of each run were still pending when the loop stopped. The
+refresh period was unknown for the first two or three submissions and 16.664 ms
+afterwards. No iteration was omitted.
+
+**Refresh.** Every display interval lies within 0.016 ms of a whole number of
+refresh periods. In the baseline, 255 intervals lasted one period and 42 lasted
+two. CPU return intervals never fall on that grid: their median was 19.011 ms,
+close to the 19.021 ms mean display interval. A CPU series alone would hide which
+frames stayed on screen for two periods.
+
+**Slowdown and recovery.** The table compares the paired 90-frame runs, in
+milliseconds. `--pacing-slowdown` delays the CPU after submission 20 and after
+40–49, so the affected intervals end at 21 and 41–50.
+
+| Submission | Slowdown display | Slowdown CPU return | Steady display | Steady CPU return |
+| ---: | ---: | ---: | ---: | ---: |
+| 20 | 16.664 | 18.891 | 33.329 | 20.560 |
+| 21 | 149.985 | 154.298 | 16.666 | 19.740 |
+| 22 | 16.670 | 18.967 | 16.667 | 20.267 |
+| 40 | 16.664 | 19.054 | 16.673 | 20.280 |
+| 41 | 149.977 | 153.584 | 16.656 | 21.126 |
+| 42 | 149.985 | 153.730 | 16.670 | 9.819 |
+| 43 | 149.986 | 153.420 | 16.657 | 15.826 |
+| 44 | 166.635 | 154.398 | 16.676 | 16.185 |
+| 45 | 149.979 | 153.565 | 16.656 | 20.709 |
+| 46 | 149.992 | 153.454 | 16.668 | 19.658 |
+| 47 | 166.642 | 153.889 | 16.670 | 19.016 |
+| 48 | 133.311 | 153.254 | 16.661 | 19.069 |
+| 49 | 166.647 | 153.812 | 16.658 | 20.036 |
+| 50 | 149.987 | 153.865 | 16.662 | 20.203 |
+| 51 | 16.659 | 19.187 | 16.667 | 19.187 |
+
+The isolated delay is one interval of nine periods, followed at 22 by a single
+period. The repeated delays are ten consecutive intervals of eight to ten periods
+and end at 51. The three cases are distinct in the ordered rows. Each run was
+repeated twice more. The delayed intervals stayed between 133 and 184 ms and
+recovery took one or two periods in every repeat.
+
+**Surface lifetimes.** A local RHI consumer linked against the same sources
+presented 24 frames per step in small windows. Three runs met every expectation.
+
+| Action | Observation |
+| --- | --- |
+| Open a surface | Submissions 1–24 share one sequence. The driver returned zero time for the first few, before the window was visible. |
+| Set a zero extent | `BeginFrame` returns `Skipped`. The submission stays at 24, the sequence changes and the old observation is unavailable. |
+| Resize to 480 × 270, then 256 × 256 | Each starts a new sequence. All 24 submissions are available and earlier ones are unavailable. |
+| Resize with an observation pending | The old submission becomes unavailable. No time crosses into the new sequence. |
+| Create, destroy and recreate a second surface | Each lifetime has its own sequence. The stale handle returns `InvalidHandle` and leaves the output unchanged. The primary surface keeps its sequence. |
+| Replace the device and window | Submissions restart at 1 with a new sequence. |
+
+**Unavailable.** The same consumer on llvmpipe, which lacks the extension, and on
+the Intel adapter with feedback disabled reported every submission `unavailable`
+with zero times. Unit tests with a substitute driver
+(`modules/graphics/rhi/tests/presentation_vulkan_tests.cpp`) cover a surface
+without a usable time domain, a rejected or imprecise clock pairing and a report
+in an unconvertible domain.
+
+**Limits.** Neither driver exposes `VK_GOOGLE_display_timing`, so that fallback
+has not run on a device. First pixel out is the start of scanout as the compositor
+reports it, not light leaving the panel. The timings describe this composited
+session and shared host. The Khronos validation layer was not installed.
+
 ### WebGL 2 presentation feedback
 
 On December 13, 2026, three fresh browser runs of a local RHI consumer at
