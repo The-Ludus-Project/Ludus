@@ -393,8 +393,8 @@ enum class StyleSetting : foundation::uint8
     Off,
 };
 
-/// @brief How calls with `out` or `inout` parameters bind their arguments
-/// (docs/architecture/shading-language.md#directional-argument-bindings).
+/// @brief How calls with `out` or `inout` parameters bind their arguments; see "Directional argument
+/// bindings" in docs/architecture/shading-language.md.
 ///
 /// `name = input`, `name => output` and `name <=> state` are accepted under both rules.
 enum class ArgumentRule : foundation::uint8

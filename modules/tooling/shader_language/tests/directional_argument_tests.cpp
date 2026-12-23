@@ -29,7 +29,9 @@ using ludus::foundation::usize;
 /// Most repairs a call of this file needs, one per argument and pass.
 constexpr usize MAX_REPAIRS = 16;
 
-constexpr std::string_view PRELUDE = R"(struct Ray
+constexpr std::string_view PRELUDE = R"(static const uint32 ID_COUNT = 4;
+static const uint32 PART_COUNT = 2;
+struct Ray
 {
     float32x3 Origin;
     float32 Range;
@@ -37,7 +39,7 @@ constexpr std::string_view PRELUDE = R"(struct Ray
 struct Queries
 {
     uint32 Count;
-    uint32 Ids[4];
+    uint32 Ids[ID_COUNT];
     [mutating]
     void Push(in uint32 id, out bool isStored)
     {
@@ -76,7 +78,7 @@ std::string MakeCaller(std::string_view body)
 {
     std::string text(PRELUDE);
     text += "void Caller(in Ray ray, inout Queries queries)\n{\n    float32x3 radiance = 0;\n    float32 low = 0;\n"
-            "    float32 high = 0;\n    float32 parts[2] = {};\n    uint32 original = 0;\n    ";
+            "    float32 high = 0;\n    float32 parts[PART_COUNT] = 0;\n    uint32 original = 0;\n    ";
     text += body;
     text += "\n}\n";
     return text;
@@ -100,6 +102,7 @@ void RequireError(std::string_view body,
 }
 
 /// Apply the first offered fix until the source checks, and require `expected` in the result.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): input then expected, as in CHECK.
 void RequireRepairs(std::string_view body,
                     std::string_view expected,
                     const CheckOptions& options = MakeDirectional(StyleSetting::Off))
@@ -337,10 +340,9 @@ TEST_CASE("LUSL directional rule keeps alias and definite-assignment checks", "[
 {
     RequireError("Split(value = low, low => high, high => high);", DiagnosticCode::AliasedArguments);
     RequireError("Split(value = low, low => parts[0], high => parts[0]);", DiagnosticCode::AliasedArguments);
-    RequireError("float32 unset = void; Split(value = unset, low => low, high => high);",
-                 DiagnosticCode::UseBeforeAssignment);
-    RequireValid("float32 unset = void; Split(value = low, low => unset, high => high); low = unset;");
-    RequireError("Queries fresh = void; Trace(ray = ray, radiance => radiance, queries <=> fresh);",
+    RequireError("float32 unset; Split(value = unset, low => low, high => high);", DiagnosticCode::UseBeforeAssignment);
+    RequireValid("float32 unset; Split(value = low, low => unset, high => high); low = unset;");
+    RequireError("Queries fresh; Trace(ray = ray, radiance => radiance, queries <=> fresh);",
                  DiagnosticCode::UseBeforeAssignment);
 }
 

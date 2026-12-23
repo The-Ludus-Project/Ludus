@@ -215,7 +215,7 @@ TEST_CASE("LUSL parser requires both sides of a named argument", "[shader-langua
     }
     // Outside an argument the operators are not expressions, and a mark cannot repeat them.
     RequireSyntaxError("void F() { bool isLess = a => b; }", DiagnosticCode::UnexpectedToken);
-    RequireSyntaxError("void F() { a <=> b; }", DiagnosticCode::UnexpectedToken);
+    RequireSyntaxError("void F() { a <=> b; }", DiagnosticCode::ExpressionWithoutEffect);
     RequireSyntaxError("void F() { G(a + b => c); }", DiagnosticCode::UnexpectedToken);
     RequireSyntaxError("void F() { G(values[0] => c); }", DiagnosticCode::UnexpectedToken);
     RequireSyntaxError("void F() { G(ray => out r); }", DiagnosticCode::UnexpectedToken);

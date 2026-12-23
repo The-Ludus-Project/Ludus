@@ -56,6 +56,7 @@ private:
     }
 
     /// The per-node fact of `node`: the model's own, else that of the first specialization with one.
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the general facts, then the specialized ones.
     [[nodiscard]] uint32
     getFact(const Array<uint32>& facts, const Array<uint32>& specializedFacts, uint32 node) const noexcept
     {
@@ -138,6 +139,7 @@ private:
         return span;
     }
 
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the use site, then what it names.
     void addOccurrence(ParameterUse use, uint32 node, uint32 symbol) noexcept
     {
         const uint32 token = mTree.Nodes[node].Token;

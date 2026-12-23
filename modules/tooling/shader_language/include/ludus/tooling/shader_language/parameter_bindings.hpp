@@ -13,7 +13,7 @@
 
 /// @file
 /// Resolved parameters and call arguments of a checked LUSL translation unit, for editors and
-/// migration tools (docs/modules/tooling/shader-language.md#parameter-bindings).
+/// migration tools; see "Parameter bindings" in docs/modules/tooling/shader-language.md.
 namespace ludus::tooling::shader_language
 {
 /// @brief Contiguous text an author wrote.

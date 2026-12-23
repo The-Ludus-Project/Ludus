@@ -1079,9 +1079,11 @@ private:
         }
         language::ParameterBindings bindings;
         if (node == language::NO_NODE || mAnalysis.HasModel == false ||
-            language::CollectParameterBindings(
-                mAnalysis.Request, mAnalysis.Preprocessed, mAnalysis.Tree, mAnalysis.Model, bindings) !=
-                language::Status::Ready)
+            language::CollectParameterBindings(mAnalysis.Request,
+                                               mAnalysis.Preprocessed,
+                                               mAnalysis.Tree,
+                                               mAnalysis.Model,
+                                               bindings) != language::Status::Ready)
         {
             return language::NO_SYMBOL;
         }

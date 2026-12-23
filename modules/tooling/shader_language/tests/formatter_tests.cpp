@@ -146,6 +146,12 @@ TEST_CASE("LUSL formatter spaces operators by role", "[shader-language][formatte
     RequireFormatted("i ++;-- j;", "i++;\n--j;\n");
 }
 
+TEST_CASE("LUSL formatter spaces argument bindings", "[shader-language][formatter]")
+{
+    RequireFormatted("void F()\n{\nLoad(key=id,value=>values[i-1],state<=>state,range=-1);\n}\n",
+                     "void F()\n{\n    Load(key = id, value => values[i - 1], state <=> state, range = -1);\n}\n");
+}
+
 TEST_CASE("LUSL formatter puts a multiline initializer's brace on its own line", "[shader-language][formatter]")
 {
     // The repository's initializer rule: `=` ends the line, `{` and `};` align with the statement,
