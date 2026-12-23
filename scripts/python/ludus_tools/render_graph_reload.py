@@ -68,7 +68,7 @@ def ray_path_capture_sources(generation):
     manifest = sources / package['source_map']['build_manifest']
     build.require(manifest.resolve().is_relative_to(sources.resolve()) and manifest.is_file(), 'Package',
                   str(generation), 'the generation carries no saved build manifest')
-    return generation, sources, manifest, collect_buffer_layout_headers(package['plans'])
+    return generation, sources, manifest, collect_buffer_layout_headers(sources)
 
 
 def declares_capture_budget(manifest, sources):

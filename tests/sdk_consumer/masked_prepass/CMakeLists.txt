@@ -56,6 +56,9 @@ if(LUDUS_BUILD_SDK_EXPOSURE_CAPTURE AND (APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Li
                         string(JSON graph SET "${graph}" configurations ${configuration} nodes ${node} curve "\"Reinhard\"")
                         string(JSON graph SET "${graph}" configurations ${configuration} nodes ${node} exposure "${exposure}")
                         math(EXPR tone_maps "${tone_maps} + 1")
+                    elseif(kind STREQUAL "Antialias")
+                        # The exposure checks predict each pixel from its shading.
+                        string(JSON graph SET "${graph}" configurations ${configuration} nodes ${node} enabled false)
                     endif()
                 endforeach()
             endif()

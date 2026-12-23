@@ -55,6 +55,8 @@ MIN_TONE_MAPPING_EXPOSURE = 0.01
 MAX_TONE_MAPPING_EXPOSURE = 64
 # ToneMap display curves; mirrors render_graph_format::DisplayCurve. Absent selects Reinhard.
 TONE_MAPPING_CURVES = ("Reinhard", "PbrNeutral")
+# Antialias modes in code order; mirrors render_graph_format::SpatialAntialiasing and the viewport's SpatialAntialiasing.
+ANTIALIASING_MODES = ("Off", "Fast", "Balanced")
 TYPES = ("Scene", "View", "ColorTexture", "DepthTexture")
 TEXTURES = TYPES[2:]
 MODES = ("ColorAndDepth", "DepthOnly")
@@ -177,7 +179,7 @@ def _validate_node(node, where):
     if kind in pipeline.KINDS:
         pipeline.validate(node, where, sys.modules[__name__])
         return
-    _enum(kind, ("Scene", "Camera", "Target", "Buffer", "Raster", "Switch", "Accumulate", "ToneMap", "Denoise", "Subgraph", "Export", "Present"), where)
+    _enum(kind, ("Scene", "Camera", "Target", "Buffer", "Raster", "Switch", "Accumulate", "ToneMap", "Denoise", "Antialias", "Subgraph", "Export", "Present"), where)
     fields = {"id", "kind"}
     if kind == "Switch":
         fields |= {"input_count", "selected"}
@@ -189,6 +191,8 @@ def _validate_node(node, where):
         fields.add("exposure")
         if "curve" in node:
             fields.add("curve")
+    elif kind == "Antialias":
+        fields.add("mode")
     elif kind == "Camera":
         fields |= {"active", "role", "target_type"}
     elif kind == "Buffer":
@@ -222,6 +226,8 @@ def _validate_node(node, where):
                  "Capacity", where, f"exposure must be a finite multiplier in [{MIN_TONE_MAPPING_EXPOSURE}, {MAX_TONE_MAPPING_EXPOSURE}]")
         if "curve" in node:
             _enum(node["curve"], TONE_MAPPING_CURVES, where + "/curve")
+    elif kind == "Antialias":
+        _enum(node["mode"], ANTIALIASING_MODES, where + "/mode")
     elif kind == "Camera":
         _boolean(node["active"], where)
         _enum(node["role"], ("Presentation", "Offscreen"), where)
@@ -609,7 +615,7 @@ class _Library:
         if kind == "Switch":
             return ({f"input{i}": "ColorTexture" for i in range(1, node["input_count"] + 1)},
                     {"color": "ColorTexture"})
-        if kind in ("Accumulate", "ToneMap", "Denoise"):
+        if kind in ("Accumulate", "ToneMap", "Denoise", "Antialias"):
             return {"color": "ColorTexture"}, {"color": "ColorTexture"}
         if kind == "Scene":
             return {}, {"scene": "Scene", **scene_bundle.TYPES, "bakedLighting": scene_bundle.BAKED_LIGHTING}
@@ -1334,6 +1340,11 @@ class _Compiler:
                 producer = next((operation for operation in self.passes if operation['id'] == source.producer), None)
                 while producer is not None and producer['kind'] in ('Accumulate', 'Denoise'):
                     producer = next(operation for operation in self.passes if operation['id'] == producer['dependencies'][0])
+                _require(producer is None or producer['kind'] != 'Antialias', 'Capability', where,
+                         f"ToneMap input is already antialiased by {producer and producer['id']}, whose edge test needs "
+                         'the display image.',
+                         port='color', direction='input', actual=producer and producer['id'],
+                         repair=f"Connect this ToneMap before {producer and producer['id']}.")
                 curve = node.get('curve', 'Reinhard')
                 # A raster producer is admitted when its color attachment is this exact version; the package build
                 # then requires the clustered deferred profile, whose lighting resolve applies the conversion.
@@ -1353,6 +1364,38 @@ class _Compiler:
                     'attachments': {'color': {'resource': value.resource, 'input_version': source.version,
                         'output_version': value.version, 'defined': value.defined, 'load': 'Load', 'store': 'Store'}}})
                 outputs['color'] = value
+            elif kind == "Antialias":
+                source = inputs['color']
+                producer = next((operation for operation in self.passes if operation['id'] == source.producer), None)
+                _require(producer is None or producer['kind'] != 'Antialias', 'MultipleWriters', where,
+                         f"Antialias input is already filtered by {producer and producer['id']}; a second filter only "
+                         'blurs the image.',
+                         port='color', direction='input', actual=producer and producer['id'],
+                         repair=f"Clear Enabled on this Antialias, or remove {producer and producer['id']}.")
+                while producer is not None and producer['kind'] in ('Accumulate', 'Denoise', 'ToneMap'):
+                    producer = next(operation for operation in self.passes if operation['id'] == producer['dependencies'][0])
+                # Ray and scene compute images average jittered samples instead. Passing them through keeps a graph
+                # that replaces its raster pass with a ray subgraph valid without editing this node.
+                if producer is not None and producer['kind'] == 'RayTracing':
+                    outputs['color'] = source
+                else:
+                    # Like ToneMap, the filter is fused into the raster pass that drew the image; the package build then
+                    # requires the clustered deferred profile.
+                    _require(producer is not None and producer['kind'] == 'Raster' and
+                             producer['configuration'] == 'ColorAndDepth' and
+                             producer['attachments'].get('color', {}).get('resource') == source.resource,
+                             'Capability', where,
+                             'Antialias requires the color output of a ColorAndDepth raster pass, optionally through ToneMap.',
+                             port='color', direction='input', actual=producer and producer['kind'],
+                             repair='Connect the ToneMap that follows a clustered deferred raster pass, or remove Antialias.')
+                    value = self.write(source, {'color_load': 'Load', 'color_store': 'Store'}, 'color', where, source.cameras)
+                    producer['antialiasing'] = {'id': where, 'mode': node['mode']}
+                    self.add_pass({'id': where, 'kind': 'Antialias', 'mode': node['mode'],
+                        'source': self.library.label(path), 'asset': self.library.assets[path]['id'],
+                        'asset_configuration': config['id'], 'dependencies': [source.producer],
+                        'attachments': {'color': {'resource': value.resource, 'input_version': source.version,
+                            'output_version': value.version, 'defined': value.defined, 'load': 'Load', 'store': 'Store'}}})
+                    outputs['color'] = value
             elif kind == "Raster":
                 _require(inputs["view"].cameras, "CameraTarget", where, "raster requires an active camera",
                          port=input_mapping['view'] if authored_pipeline is not None else 'view', direction='input',
@@ -1437,7 +1480,7 @@ class _Compiler:
                            "version": value.version, "cameras": list(value.cameras)})
 
     def finish(self):
-        for average in (operation for operation in self.passes if operation['kind'] in ('Accumulate', 'ToneMap', 'Denoise')):
+        for average in (operation for operation in self.passes if operation['kind'] in ('Accumulate', 'ToneMap', 'Denoise', 'Antialias')):
             source = average['attachments']['color']
             for operation in self.passes:
                 if operation['id'] == average['id']:
@@ -1629,6 +1672,8 @@ def dump_plan(plan):
             lines.append(f"    OIDN RT HDR; quality: {entry['quality']}; before display conversion")
         if entry['kind'] == 'ToneMap':
             lines.append(f"    {entry.get('curve', 'Reinhard')} + sRGB; exposure multiplier: {entry['exposure']}")
+        if entry['kind'] == 'Antialias':
+            lines.append(f"    FXAA; mode: {entry['mode']}")
         if entry['kind'] == 'RayTracing':
             if 'work_items' in entry:
                 lines.append(f"    launch: {entry['work_items']} scene work items")

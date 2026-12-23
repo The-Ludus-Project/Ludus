@@ -6838,7 +6838,7 @@ private:
             const bool isViable = internal::BindArguments(
                 argumentView,
                 foundation::BorrowedView<const internal::ParameterFacts>(parameters.GetData(), function.MemberCount),
-                mTypes,
+                mModel.Types.AsView(),
                 binding);
             if (isViable == false)
             {
@@ -6968,7 +6968,8 @@ private:
             mModel.NodeParameters[argument] = position;
             uint32 parameterType = substitute(parameter.Type, best, bestBinding.TypeArguments);
             if (getKind(value) != SyntaxKind::InitializerList &&
-                internal::MatchesInferredArrayLength(mTypes, mModel.NodeTypes[value], parameterType) == true)
+                internal::MatchesInferredArrayLength(mModel.Types.AsView(), mModel.NodeTypes[value], parameterType) ==
+                    true)
             {
                 parameterType = mModel.NodeTypes[value];
             }

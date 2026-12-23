@@ -5,8 +5,9 @@
 // codeAction), https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/,
 // whose message shapes this follows. Positions are UTF-16, the protocol's default encoding. Code
 // actions follow its "Code Action Request" and "TextDocumentEdit": a quick fix carries the
-// diagnostic it repairs and a WorkspaceEdit versioned for the checked text. Signature help follows
-// its "Signature Help Request": parameter labels are UTF-16 offsets into the signature label when
+// diagnostic it repairs and a WorkspaceEdit versioned for the checked text; a repair that needs the
+// user's judgment sets `needsConfirmation` through its "ChangeAnnotation". Signature help follows its
+// "Signature Help Request": parameter labels are UTF-16 offsets into the signature label when
 // the client accepts them, and each signature names its own active parameter.
 
 #include "language_server.hpp"
@@ -93,6 +94,9 @@ constexpr uint32 MIN_COMPONENTS = 2;
 constexpr uint32 MAX_COMPONENTS = 4;
 /// The LSP CodeActionKind of every action the server offers.
 constexpr std::string_view QUICK_FIX_KIND = "quickfix";
+/// Title of the `surface-visibility-origin` repair, and the identifier of its change annotation.
+constexpr std::string_view RECEIVER_FIX_TITLE = "Use surface hit as visibility receiver";
+constexpr std::string_view RECEIVER_FIX_ANNOTATION = "surface-visibility-origin";
 /// Longest before or after spelling a code action title quotes; longer repairs name the diagnostic.
 constexpr usize MAX_TITLE_SPAN_BYTES = 64;
 /// Overloads one signature help answer lists.
@@ -656,6 +660,12 @@ private:
                                    .Get("documentChanges")
                                    .Boolean(canVersionEdits) == true &&
                            canVersionEdits == true;
+        // An annotated edit asks the client to confirm it with the user first.
+        mCanAnnotateEdits = mCanVersionEdits == true && parameters.Get("capabilities")
+                                                                .Get("workspace")
+                                                                .Get("workspaceEdit")
+                                                                .Get("changeAnnotationSupport")
+                                                                .Object() == true;
         // Offsets name a parameter's place in the label even when its spelling repeats there.
         bool canUseLabelOffsets = false;
         mCanUseLabelOffsets = parameters.Get("capabilities")
@@ -2234,11 +2244,84 @@ private:
         return true;
     }
 
+    /// True for the repair of `surface-visibility-origin`. It moves the ray's start, so unlike a
+    /// spelling repair it is offered only as a versioned edit and asks for confirmation.
+    [[nodiscard]] static bool isReceiverFix(const language::Diagnostic& diagnostic) noexcept
+    {
+        return diagnostic.Code == language::DiagnosticCode::SurfaceVisibilityOrigin && diagnostic.Fix.EditCount != 0;
+    }
+
+    /// The bytes a request must touch to be offered the fix of `diagnostic`: its place and repair.
+    [[nodiscard]] static ByteSpan
+    getActionSpan(const language::Diagnostic& diagnostic, std::string_view text, const ByteSpan& fixSpan) noexcept
+    {
+        const usize start = getDiagnosticStart(diagnostic);
+        const usize end = getWordEnd(text, start);
+        return ByteSpan
+        {
+            .First = start < fixSpan.First ? start : fixSpan.First,
+            .Last = end > fixSpan.Last ? end : fixSpan.Last,
+        };
+    }
+
+    /// True when the last analysis offers a receiver fix that touches `range` of `text`.
+    [[nodiscard]] bool hasReceiverFix(std::string_view text, const ByteSpan& range) const noexcept
+    {
+        if (mAnalysis.HasTree == false)
+        {
+            return false;
+        }
+        for (const language::Diagnostic& diagnostic : mAnalysis.Model.Diagnostics)
+        {
+            ByteSpan fixSpan;
+            if (isReceiverFix(diagnostic) == false || getFixSpan(diagnostic, text, fixSpan) == false)
+            {
+                continue;
+            }
+            const ByteSpan span = getActionSpan(diagnostic, text, fixSpan);
+            if (range.Last >= span.First && span.Last >= range.First)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// Write the annotation of a receiver fix: what it changes, and that the user must confirm it.
+    static void writeReceiverAnnotation(parsing::JsonWriter& inoutWriter,
+                                        const language::Diagnostic& diagnostic,
+                                        std::string_view text,
+                                        const ByteSpan& fixSpan) noexcept
+    {
+        Line change;
+        Line description;
+        if (describeChange(diagnostic.Fix, text, getActionSpan(diagnostic, text, fixSpan), change) == true)
+        {
+            description.Append(change.GetView());
+            description.Append(". ");
+        }
+        description.Append("The visibility ray then starts at the surface hit's offset point instead of the exact "
+                           "position. Cancel to keep an explicit origin.");
+        inoutWriter.Raw(",\"changeAnnotations\":{");
+        inoutWriter.String(RECEIVER_FIX_ANNOTATION);
+        inoutWriter.Raw(":{\"label\":");
+        inoutWriter.String(RECEIVER_FIX_TITLE);
+        inoutWriter.Raw(",\"needsConfirmation\":true,\"description\":");
+        inoutWriter.String(description.GetView());
+        inoutWriter.Raw("}}");
+    }
+
     /// The title of the fix of `diagnostic`: the spelling it changes and what it becomes, quoted
     /// with the diagnostic's own token where they share a line.
     [[nodiscard]] static Line
     makeFixTitle(const language::Diagnostic& diagnostic, std::string_view text, const ByteSpan& fixSpan) noexcept
     {
+        if (isReceiverFix(diagnostic) == true)
+        {
+            Line title;
+            title.Append(RECEIVER_FIX_TITLE);
+            return title;
+        }
         const usize start = getDiagnosticStart(diagnostic);
         ByteSpan span
         {
@@ -2280,14 +2363,19 @@ private:
             {
                 continue;
             }
-            const usize start = getDiagnosticStart(diagnostic);
-            const usize first = start < fixSpan.First ? start : fixSpan.First;
-            const usize last = getWordEnd(text, start) > fixSpan.Last ? getWordEnd(text, start) : fixSpan.Last;
             // Both ends are inclusive, so a caret just after the diagnostic's token still finds it.
-            if (range.Last < first || last < range.First)
+            const ByteSpan span = getActionSpan(diagnostic, text, fixSpan);
+            if (range.Last < span.First || span.Last < range.First)
             {
                 continue;
             }
+            // Without a version to compare, a client could apply this to text it has since changed.
+            const bool isReceiver = isReceiverFix(diagnostic);
+            if (isReceiver == true && (mCanVersionEdits == false || document.HasVersion == false))
+            {
+                continue;
+            }
+            const bool isAnnotated = isReceiver == true && mCanAnnotateEdits == true;
             const Line title = makeFixTitle(diagnostic, text, fixSpan);
             inoutWriter.Raw(inoutIsFirst == true ? "{\"title\":" : ",{\"title\":");
             inoutIsFirst = false;
@@ -2325,9 +2413,20 @@ private:
                 writeRange(inoutWriter, text, edit.ByteOffset, usize{edit.ByteOffset} + edit.RemovedBytes);
                 inoutWriter.Raw(",\"newText\":");
                 inoutWriter.String(edit.Inserted.GetView());
+                if (isAnnotated == true)
+                {
+                    inoutWriter.Raw(",\"annotationId\":");
+                    inoutWriter.String(RECEIVER_FIX_ANNOTATION);
+                }
                 inoutWriter.Raw("}");
             }
-            inoutWriter.Raw(mCanVersionEdits == true ? "]}]}}" : "]}}}");
+            // Close the edits, then the edit object and the action.
+            inoutWriter.Raw(mCanVersionEdits == true ? "]}]" : "]}");
+            if (isAnnotated == true)
+            {
+                writeReceiverAnnotation(inoutWriter, diagnostic, text, fixSpan);
+            }
+            inoutWriter.Raw("}}");
         }
     }
 
@@ -2344,6 +2443,7 @@ private:
         parsing::JsonWriter writer = makeWriter();
         beginResponse(writer, message.Id);
         writer.Raw("[");
+        const bool isCached = document != MAX_DOCUMENTS && mAnalysis.Document == document;
         if (document != MAX_DOCUMENTS && mDocuments[document].IsTextCurrent == true &&
             isQuickFixRequested(parameters.Get("context")) == true && readPosition(range.Get("start"), start) == true &&
             readPosition(range.Get("end"), end) == true && ensureAnalysis(document) == true)
@@ -2352,10 +2452,17 @@ private:
             const usize first = GetOffset(text, start);
             const usize last = GetOffset(text, end);
             const ByteSpan requested{ .First = first, .Last = last < first ? first : last };
+            // The receiver fix depends on declarations in headers, which can change on disk after the
+            // last check: prove it against the files as they are now.
+            const bool isFresh =
+                isCached == false || hasReceiverFix(text, requested) == false || analyze(document) == true;
             bool isFirst = true;
-            writeCodeActions(writer, mAnalysis.Preprocessed.Diagnostics, requested, isFirst);
-            writeCodeActions(writer, mAnalysis.Tree.Diagnostics, requested, isFirst);
-            if (mAnalysis.HasTree == true)
+            if (isFresh == true)
+            {
+                writeCodeActions(writer, mAnalysis.Preprocessed.Diagnostics, requested, isFirst);
+                writeCodeActions(writer, mAnalysis.Tree.Diagnostics, requested, isFirst);
+            }
+            if (isFresh == true && mAnalysis.HasTree == true)
             {
                 writeCodeActions(writer, mAnalysis.Model.Diagnostics, requested, isFirst);
             }
@@ -2372,6 +2479,8 @@ private:
     bool mHasExited = false;
     /// The client applies `documentChanges`, whose versions guard against stale edits.
     bool mCanVersionEdits = false;
+    /// The client asks the user to confirm edits whose annotation needs it.
+    bool mCanAnnotateEdits = false;
     /// The client reads parameter labels as offsets into the signature label.
     bool mCanUseLabelOffsets = false;
     Array<char> mInput;

@@ -3784,6 +3784,88 @@ TEST_CASE("tone mapping exposure and implicit curve edit through canvas and Prop
     CHECK(reopened.GetDraft(GetRootGraph()) == workspace.GetDocument().GetDraft(GetRootGraph()));
 }
 
+TEST_CASE("antialiasing mode edits through canvas and Properties with undo and save",
+          "[editor][render-graph][antialiasing]")
+{
+    QTemporaryDir project;
+    const QString package = MakePackage(project);
+    RendererWorkspace workspace({});
+    workspace.SetProject(project.path(), 1);
+    REQUIRE(workspace.OpenGraph(QDir(package).filePath(GetRootGraph())) == true);
+    workspace.SetLivePreview(false);
+    QComboBox* kinds = workspace.findChild<QComboBox*>(QStringLiteral("renderGraphNewKind"));
+    QPushButton* add = workspace.findChild<QPushButton*>(QStringLiteral("renderGraphAddNode"));
+    REQUIRE(kinds != nullptr);
+    REQUIRE(add != nullptr);
+    kinds->setCurrentText(QStringLiteral("Antialias"));
+    add->click();
+    const auto getMode = [&workspace]() {
+        return FindNode(workspace.GetDocument(), QStringLiteral("antialias")).value(QStringLiteral("mode")).toString();
+    };
+    CHECK(getMode() == QStringLiteral("Fast"));
+    REQUIRE(workspace.SelectNode(GetRootGraph(), GetDefaultConfiguration(), QStringLiteral("antialias")) == true);
+    CHECK(workspace.GetCanvas().GetPortPosition(QStringLiteral("antialias.color"), true).isNull() == false);
+    CHECK(workspace.GetCanvas().GetPortPosition(QStringLiteral("antialias.color"), false).isNull() == false);
+    const auto exercise = [&workspace, &getMode](QWidget& inoutFields) {
+        QComboBox* modesOrNull = inoutFields.findChild<QComboBox*>(QStringLiteral("renderGraphField_mode"));
+        REQUIRE(modesOrNull != nullptr);
+        REQUIRE(modesOrNull->count() == 3);
+        CHECK(modesOrNull->itemText(0) == QStringLiteral("Off"));
+        CHECK(modesOrNull->itemText(1) == QStringLiteral("Fast"));
+        CHECK(modesOrNull->itemText(2) == QStringLiteral("Balanced"));
+        CHECK(modesOrNull->currentText() == QStringLiteral("Fast"));
+        const uint64 revision = workspace.GetDocument().GetRevision();
+        modesOrNull->setCurrentText(QStringLiteral("Balanced"));
+        Q_EMIT modesOrNull->activated(modesOrNull->currentIndex());
+        CHECK(workspace.GetDocument().GetRevision() == revision + 1);
+        CHECK(getMode() == QStringLiteral("Balanced"));
+        // A raster mode edit also writes attachment operations, which the compiler rejects on this node.
+        CHECK(FindNode(workspace.GetDocument(), QStringLiteral("antialias")).keys() ==
+              QStringList{QStringLiteral("id"), QStringLiteral("kind"), QStringLiteral("mode")});
+        workspace.Undo();
+        CHECK(getMode() == QStringLiteral("Fast"));
+        workspace.Redo();
+        CHECK(getMode() == QStringLiteral("Balanced"));
+        REQUIRE(workspace.Save() == true);
+    };
+    QWidget* properties = workspace.findChild<QWidget*>(QStringLiteral("renderGraphProperties"));
+    REQUIRE(properties != nullptr);
+    SECTION("Properties")
+    {
+        exercise(*properties);
+    }
+    SECTION("canvas with Properties hidden")
+    {
+        workspace.resize(1200, 800);
+        workspace.show();
+        properties->hide();
+        QCoreApplication::processEvents();
+        RenderGraphCanvas& canvas = workspace.GetCanvas();
+        canvas.Rebuild();
+        QTimer::singleShot(0, &canvas, [&canvas, &exercise, properties]() {
+            QMenu* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+            REQUIRE(menu != nullptr);
+            QAction* edit = menu->findChild<QAction*>(QStringLiteral("renderGraphEditNodeAction"));
+            REQUIRE(edit != nullptr);
+            QTimer::singleShot(0, &canvas, [&exercise, properties]() {
+                QDialog* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                REQUIRE(dialog != nullptr);
+                CHECK(properties->isVisible() == false);
+                exercise(*dialog);
+                dialog->reject();
+            });
+            menu->close();
+            edit->trigger();
+        });
+        const QPoint point = canvas.mapFromScene(canvas.GetNodePosition(QStringLiteral("antialias")) + QPointF(20, 10));
+        QContextMenuEvent context(QContextMenuEvent::Mouse, point, canvas.viewport()->mapToGlobal(point));
+        QApplication::sendEvent(canvas.viewport(), &context);
+    }
+    RenderGraphDocument reopened;
+    REQUIRE(reopened.Load(package, GetRootGraph()) == RenderGraphDocumentStatus::Ok);
+    CHECK(reopened.GetDraft(GetRootGraph()) == workspace.GetDocument().GetDraft(GetRootGraph()));
+}
+
 TEST_CASE("OIDN processing quality edits through canvas and Properties with undo and save",
           "[editor][render-graph][denoising]")
 {

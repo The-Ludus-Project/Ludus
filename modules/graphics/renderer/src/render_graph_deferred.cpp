@@ -816,6 +816,11 @@ uint64 RenderGraphDeferredTargets::GetClearGlassAttachmentBytes() const noexcept
     return mClearGlass.GetAttachmentBytes();
 }
 
+uint64 RenderGraphDeferredTargets::GetAntialiasingAttachmentBytes() const noexcept
+{
+    return mAntialiasing.GetAttachmentBytes();
+}
+
 uint64 RenderGraphDeferredTargets::GetScreenSpaceGiAttachmentBytes() const noexcept
 {
     return mScreenSpaceGi.GetAttachmentBytes() + mDynamicGi.GetAttachmentBytes();
@@ -929,6 +934,9 @@ Status RenderGraphDeferredPass::Initialize(RenderGraphDeferredTargets& inoutTarg
         mHasClearGlass == true ? 0 : mExposure,
         static_cast<float32>(mToneCurve),
     };
+    mShouldFilter = operation.Antialiasing != content::render_graph_format::SpatialAntialiasing::Off &&
+                    camera.LightingView == DeferredLightingView::Final && camera.ShouldSkipAntialiasing == false;
+    mIsFilterBalanced = operation.Antialiasing == content::render_graph_format::SpatialAntialiasing::Balanced;
     const bool shouldShowWorkLight = camera.ShouldShowWorkLight == true && camera.Reference == false &&
                                      camera.LightingView == DeferredLightingView::Final;
     // Resolve the same lit sender input for the trial and its diagnostic. The composite isolates the bounce.
@@ -1038,6 +1046,25 @@ Status RenderGraphDeferredPass::Poll() noexcept
     if (ready != Status::Ready)
     {
         return mStatus = ready;
+    }
+    if (mShouldFilter == true)
+    {
+        const Status filter = mTargetsOrNull->mAntialiasing.Prepare(program.mDevice,
+                                                                    {
+                                                                        .Width = mTargetsOrNull->mWidth,
+                                                                        .Height = mTargetsOrNull->mHeight,
+                                                                        .IsBalanced = mIsFilterBalanced,
+                                                                        .IsDisplayEncoded = mExposure > 0,
+                                                                    });
+        if (filter == Status::Unsupported)
+        {
+            // Builds without the built-in shaders show the unfiltered image.
+            mShouldFilter = false;
+        }
+        else if (filter != Status::Ready)
+        {
+            return mStatus = filter;
+        }
     }
     const Status atmosphere = mAtmosphere.Prepare(program.mAtmosphere,
                                                   program.mDevice,
@@ -1660,11 +1687,34 @@ Status RenderGraphDeferredPass::Draw(Renderer& inoutRenderer,
     {
         return Status::NotReady;
     }
+    if (mShouldFilter == false)
+    {
+        return drawImage(inoutRenderer, view, description, description.DepthLoad);
+    }
+    RenderGraphAntialiasing& antialiasing = mTargetsOrNull->mAntialiasing;
+    rhi::RasterPassDescription image = description;
+    image.Color = antialiasing.GetImage();
+    image.ColorLoad = rhi::RasterLoad::Clear;
+    image.DepthLoad = rhi::RasterLoad::Clear;
+    const Status status = drawImage(inoutRenderer, view, image, description.DepthLoad);
+    if (status != Status::Ready)
+    {
+        return status;
+    }
+    const RenderGraphDeferredProgram& program = *mTargetsOrNull->mProgramOrNull;
+    const rhi::RasterVertexSlice fullscreenVertices{program.mVertices, 0, QUAD_VERTEX_BYTES};
+    return antialiasing.Draw(fullscreenVertices, program.mIndices, description);
+}
+Status RenderGraphDeferredPass::drawImage(Renderer& inoutRenderer,
+                                          PreparedView view,
+                                          const rhi::RasterPassDescription& image,
+                                          rhi::RasterLoad depthLoad) noexcept
+{
     RenderGraphDeferredTargets& targets = *mTargetsOrNull;
     RenderGraphDeferredProgram& program = *targets.mProgramOrNull;
     const rhi::RasterVertexSlice fullscreenVertices{program.mVertices, 0, QUAD_VERTEX_BYTES};
     const bool shouldIsolateBounce = mCamera.LightingView == DeferredLightingView::IndirectDiffuse;
-    rhi::RasterPassDescription lighting = description;
+    rhi::RasterPassDescription lighting = image;
     lighting.ClearDepth = mClearDepth;
     if (shouldIsolateBounce == true)
     {
@@ -1710,7 +1760,7 @@ Status RenderGraphDeferredPass::Draw(Renderer& inoutRenderer,
             return status;
         }
     }
-    if (description.DepthLoad == rhi::RasterLoad::Load)
+    if (depthLoad == rhi::RasterLoad::Load)
     {
         const rhi::GpuScope scope(program.mDevice, program.mDepthScope);
         rhi::RasterPassDescription copy;
@@ -1737,7 +1787,7 @@ Status RenderGraphDeferredPass::Draw(Renderer& inoutRenderer,
     rhi::RasterPassDescription geometry;
     geometry.Colors = colors.GetData();
     geometry.ColorCount = colors.GetSize();
-    geometry.DepthLoad = description.DepthLoad;
+    geometry.DepthLoad = depthLoad;
     geometry.DepthStore = rhi::RasterStore::Store;
     Status status = Status::NotReady;
     {
@@ -1792,7 +1842,7 @@ Status RenderGraphDeferredPass::Draw(Renderer& inoutRenderer,
     if (mHasClearGlass == true)
     {
         const rhi::GpuScope scope(program.mDevice, program.mClearGlassScope);
-        lighting = description;
+        lighting = image;
         lighting.ClearDepth = mClearDepth;
         status = rhi::BeginRasterPass(program.mDevice, lighting);
         if (status == Status::Ready)

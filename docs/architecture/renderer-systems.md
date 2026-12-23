@@ -774,7 +774,10 @@ edge. The taps are exact texel loads, not the half-pixel bilinear taps of the re
 nearest sampler is unchanged and the pair average costs two loads. The editor's
 [built-in raster preview](../development/editor-workspace.md#earlier-built-in-viewport-profile)
 starts with Fast and saves the View menu choice with navigation. A native World
-render graph owns its Final output and any filtering it applies. SDK callers
+render graph filters its Final output with the same edge search through its
+[Antialias node](../development/render-graph-authoring.md#antialias-raster-output),
+which the default graph sets to Fast
+([below](#antialiasing-in-the-default-world-graph)). SDK callers
 select the mode through `LightingOutput` or `RasterViewport::Initialize`, which
 default to Off. The filter assumes the image maps one to one onto the target, as
 `RasterViewport`'s does. Off uses a single source sample per pixel. Measured on
@@ -850,6 +853,59 @@ and limits above, and bounds with about a quarter of headroom over these
 measurements. Set `LUDUS_RENDERER_COVERAGE_REPORT=1` to print the backend,
 viewport size and every value per mode. Linux CI runs the same assertions on
 Vulkan. Its values are not recorded here.
+
+#### Antialiasing in the default World graph
+
+The default graph applies the same edge search
+([spatial_antialiasing.luslh](../../modules/graphics/renderer/shaders/spatial_antialiasing.luslh))
+through its [Antialias node](../development/render-graph-authoring.md#antialias-raster-output).
+The clustered deferred pass draws its finished image, overlays included, into a
+private RGBA8 image with depth. A fullscreen draw then filters the colour into the
+graph output and copies the depth, so later passes and editor overlays still test
+against the scene.
+
+The coverage benchmark above also renders its polygons through the default graph,
+as emissive surfaces under the same Reinhard curve. Measured on Metal (Apple M5)
+at 128 × 64, as mean / maximum error in display steps:
+
+| Measurement | Viewport Off | Graph Off | Viewport Fast | Graph Fast | Viewport Balanced | Graph Balanced |
+| --- | --- | --- | --- | --- | --- | --- |
+| Oblique edge | 17.85 / 156.1 | 17.85 / 156.1 | 14.60 / 109.1 | 14.43 / 109.1 | 14.76 / 109.1 | 14.58 / 109.1 |
+| Staircase | 19.72 / 155.8 | 19.72 / 155.8 | 16.93 / 111.0 | 16.64 / 111.0 | 17.54 / 91.8 | 17.32 / 91.8 |
+| Acute corner | 23.75 / 155.8 | 23.75 / 155.8 | 22.89 / 151.4 | 22.72 / 151.4 | 25.15 / 151.4 | 25.00 / 151.4 |
+| Overlapping strips | 56.71 / 153.1 | 56.71 / 153.1 | 55.14 / 149.9 | 54.98 / 149.9 | 55.62 / 149.9 | 55.48 / 149.9 |
+
+Off is identical in both paths, and every filtered pixel of the graph is within one
+8-bit code of the viewport's. `RasterViewport` blends unrounded display values and the
+graph blends the stored codes, which moves a mean error by up to 0.29 display steps
+and a strip's recovered weight by up to 0.008. The test asserts the one-code bound
+and accepts 0.5 display steps and 0.01 of a weight.
+
+A saved World looks the same in the Editor and in an installed SDK application. With
+the cube of `tests/sdk_consumer/raster_baseline` turned to give oblique edges, the
+Editor's viewport capture and that fixture's `raster_capture --keep-antialiasing` wrote
+identical 96 × 64 pixels in each mode on the same adapter. Fast and Balanced each
+changed 240 of them from Off.
+
+GPU time and memory at 1920 × 1080 on a physical Apple M5 (Metal, macOS 26.6). Each
+of six runs interleaves five rounds of 59 warm frames per mode, and the ranges are
+the runs' medians. The machine was compiling other work, so clocks and absolute times
+vary. A lattice of triangles bounds the cost: 240-pixel cells leave almost every pixel
+at the five-load rejection test, and 12-pixel cells put an edge near every pixel.
+
+| Mode | Whole GPU frame, few edges | Added by the filter | Whole GPU frame, dense edges | Added by the filter | Added image memory |
+| --- | --- | --- | --- | --- | --- |
+| Off | 1.65–2.35 ms | — | 3.01–3.53 ms | — | 0 |
+| Fast | 2.71–3.49 ms | 0.52–1.15 ms | 4.49–5.35 ms | 1.19–1.83 ms | 16.6 MB |
+| Balanced | 2.76–3.54 ms | 0.97–1.58 ms | 4.66–5.35 ms | 1.20–1.84 ms | 16.6 MB |
+
+The added time is the difference between a run's medians. The filter pass's own GPU
+interval is not used: on a tile-based GPU it overlaps the passes before it.
+
+Repeat the measurement with
+`LUDUS_ANTIALIASING_BENCHMARK=1 ludus_renderer_render_tests "[.antialiasing-benchmark]"`.
+Physical Vulkan, Direct3D 12 and WebGPU adapters are
+[not measured](../development/gpu-coverage-ledger.md#ledger).
 
 Default renderer budgets are eight prepared views (four shadow views plus scene/UI
 and overlap), two atlases, two programs, eight materials, four snapshots and four
@@ -4465,7 +4521,9 @@ ctest --preset macos-clang-development -R 'RT1 white furnace sphere' --verbose
 ### Raw capture and installed SDK
 
 `CopyReferencePixels` copies raw linear means and committed counts without
-exposure/tonemapping. `EncodeReferenceHdr` writes `256 + Width*Height*16` bytes:
+exposure/tonemapping. `CopyReferencePixelRange` copies a run of the same pixels, so an
+interactive caller can spread a large image over several frames, as the
+[Editor's Reference window](render-graph-frame-capture.md#rt1-display-refresh) does. `EncodeReferenceHdr` writes `256 + Width*Height*16` bytes:
 magic `LUHDR01\0`, little-endian version/profile/sampler/header sizes at bytes
 8/12/16/20, width/height/target/depth/roulette/flags at 24–44, seed/revision and two
 64-bit scene digest words at 48–72, secondary range/mip/light count at 80–88,

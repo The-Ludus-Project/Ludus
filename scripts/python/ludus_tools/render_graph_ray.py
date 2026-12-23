@@ -729,9 +729,12 @@ static const float RAY_DIRECTION_SQUARED_TOLERANCE = 0.00001;
                                 compatibility)
     named_resources = {variant: named_resources[variant] for variant in (variants or [])
                        if named_resources and variant in named_resources}
-    named_record_views = buffers.collect_record_views(named_resources.values(), build)
     native_records = buffers.collect_native_records(named_resources.values(), build)
     needs_dispatch = persistent or native_ray_pipeline or bool(named_resources)
+    linked_sources = {programs[identity]['source'] for variant in variants
+                      for identity in callback_programs(variant)} if needs_dispatch else set()
+    named_record_views = buffers.collect_record_views(
+        kernel_resource_contexts(named_resources, linked_sources, snapshot).values(), build)
     if needs_dispatch:
         build.require(technique.get('scene_interface') is not None, 'Capability', TECHNIQUE,
                       'native ray stages, ordered ray passes and persistent buffers require the scene callback interface')
@@ -1160,6 +1163,19 @@ def validate_payload(data, budget, build, *, is_generated=False):
     build.require(fields, 'ShaderInterface', 'ScenePayload', 'empty payload is not supported')
 
 
+def kernel_resource_contexts(named_resources, sources, snapshot):
+    """Resource fields of every callback that the linked `sources` define.
+
+    A source can define other entry points selected by a different configuration. Their signatures must type-check
+    even when this kernel never dispatches them.
+    """
+    contexts = dict(named_resources or {})
+    for identity, program in snapshot.word_callbacks.items():
+        if program['source'] in sources and not any(key[0] == identity for key in contexts):
+            contexts[(identity,)] = snapshot.named_resource_programs.get(identity, snapshot.declared_resource_ports[identity])
+    return contexts
+
+
 def persistent_wrapper(programs, technique, variants, snapshot, build, recipe, compatibility=None,
                        native_ray_queries=True, native_slots=None, has_persistent_buffers=True, storage_source="",
                        named_resources=None, named_record_views=None, native_records=None, dispatch_slots=None):
@@ -1244,6 +1260,11 @@ def persistent_wrapper(programs, technique, variants, snapshot, build, recipe, c
     # Shared type/helper includes are global and captured before entry-source namespaces.
     # Includes are compiler-resolved from the same immutable source snapshot.
     dependencies = {path for source in sources for path in snapshot.shader_closure(source)} - set(sources)
+    contexts = kernel_resource_contexts(named_resources, sources, snapshot)
+    dependencies.update(snapshot.buffer_layout_sources.get(field['record']['source'], field['record']['source'])
+                        for fields in contexts.values() for field in fields
+                        if buffers.is_native_record(field['record']) and
+                        field['record']['source'] not in snapshot.inline_buffer_sources)
     layout_namespaces = {source: f'GraphSource{index}' for index, source in enumerate(sources)
                          if source in snapshot.inline_buffer_sources}
     for record_source, _, _ in (named_record_views or {}).values():
@@ -1269,14 +1290,8 @@ def persistent_wrapper(programs, technique, variants, snapshot, build, recipe, c
     for view, (source, type_name, is_writable) in (named_record_views or {}).items():
         qualified_type = buffers.qualify_record_type(source, type_name, layout_namespaces)
         prefix += buffers.record_view_definition(view, qualified_type, is_writable)
-    # A source can define other entry points selected by a different configuration.
-    # Their signatures must type-check even when this kernel never dispatches them.
-    contexts = dict(named_resources or {})
-    for identity, program in snapshot.word_callbacks.items():
-        if program['source'] in sources and not any(key[0] == identity for key in contexts):
-            contexts[(identity,)] = snapshot.named_resource_programs.get(identity, snapshot.declared_word_ports[identity])
     prefix += buffers.word_view_definitions(contexts.values())
-    texture_views = {field['writable'] for fields in (named_resources or {}).values() for field in fields
+    texture_views = {field['writable'] for fields in contexts.values() for field in fields
                      if field.get('texture_view')}
     for is_writable in sorted(texture_views):
         prefix += buffers.texture_view_definition(is_writable)

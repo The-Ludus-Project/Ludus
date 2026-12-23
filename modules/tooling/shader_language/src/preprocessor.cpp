@@ -1198,6 +1198,14 @@ private:
 
     [[nodiscard]] Status finish() noexcept
     {
+        for (uint32 i = 0; i < mMacros.GetCount(); ++i)
+        {
+            if (mResult.MacroNames.TryAdd(mMacros.Get(i).Name) == false)
+            {
+                mSink.ReportOutOfMemory();
+                break;
+            }
+        }
         Status outcome = Status::Ready;
         if (mSink.HasOutOfMemory() == true)
         {
@@ -1216,6 +1224,7 @@ private:
             mResult.Tokens.Clear();
             mResult.SynthesizedText.Clear();
             mResult.Expansions.Clear();
+            mResult.MacroNames.Clear();
         }
         mResult.Outcome = outcome;
         return outcome;

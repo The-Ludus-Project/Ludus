@@ -11,6 +11,28 @@
 
 namespace ludus::tooling::shader_language::test
 {
+/// `text` with `fix` applied, highest offset first.
+[[nodiscard]] inline std::string ApplyFixEdits(std::string text, const DiagnosticFix& fix)
+{
+    foundation::StaticArray<bool, MAX_FIX_EDITS> isApplied{};
+    for (foundation::usize round = 0; round < fix.EditCount; ++round)
+    {
+        foundation::usize best = fix.EditCount;
+        for (foundation::usize i = 0; i < fix.EditCount; ++i)
+        {
+            if (isApplied[i] == false &&
+                (best == fix.EditCount || fix.Edits[i].ByteOffset > fix.Edits[best].ByteOffset))
+            {
+                best = i;
+            }
+        }
+        const TextEdit& edit = fix.Edits[best];
+        text.replace(edit.ByteOffset, edit.RemovedBytes, std::string(edit.Inserted.GetView()));
+        isApplied[best] = true;
+    }
+    return text;
+}
+
 /// Preprocess, parse and check one root file, keeping every stage alive for inspection.
 class CheckedSource final
 {
@@ -54,27 +76,10 @@ public:
         return count;
     }
 
-    /// The source with `fix` applied, highest offset first.
+    /// The source with `fix` applied.
     [[nodiscard]] std::string ApplyFix(const DiagnosticFix& fix) const
     {
-        std::string text = mText;
-        foundation::StaticArray<bool, MAX_FIX_EDITS> isApplied{};
-        for (foundation::usize round = 0; round < fix.EditCount; ++round)
-        {
-            foundation::usize best = fix.EditCount;
-            for (foundation::usize i = 0; i < fix.EditCount; ++i)
-            {
-                if (isApplied[i] == false &&
-                    (best == fix.EditCount || fix.Edits[i].ByteOffset > fix.Edits[best].ByteOffset))
-                {
-                    best = i;
-                }
-            }
-            const TextEdit& edit = fix.Edits[best];
-            text.replace(edit.ByteOffset, edit.RemovedBytes, std::string(edit.Inserted.GetView()));
-            isApplied[best] = true;
-        }
-        return text;
+        return ApplyFixEdits(mText, fix);
     }
 
     [[nodiscard]] Status GetStatus() const

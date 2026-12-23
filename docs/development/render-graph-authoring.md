@@ -1644,6 +1644,12 @@ Pass a writable raw port's `.Words` to helpers taking an
 Hit and miss callbacks can declare their own final Resources parameter to
 access the same named ports as their ray generator.
 
+A build compiles every program in the manifest, including programs whose passes the
+selected route skips. For a pass outside every selected plan, the build takes the
+record of a structured Buffer port and the type of a named texture port from the
+graph document. The callback therefore compiles against the same Resources fields
+whichever route is selected.
+
 For spatial reuse, read neighbours from one allocation and write the other, then
 swap their input order in the next pass. Separate passes establish GPU visibility;
 there is no cross-thread synchronization between arbitrary pixels inside a dispatch.
@@ -6020,7 +6026,13 @@ wrappers include it automatically. Authors do not read private packed buffers.
 | A free point, a volume sample or a point you offset yourself | `originWorld = pointWorld` | Exactly that world-space point in metres |
 
 Passing `hit.PositionWorld` as `originWorld` starts the ray on the hit's own
-triangle, which can then occlude it. Both forms take an `IncidentLightSample`
+triangle, which can then occlude it. LUSL warns about this
+([`surface-visibility-origin`](../modules/tooling/shader-language.md#diagnostic-codes)).
+Put the caret on the warning, press Ctrl+. and choose **Use surface hit as
+visibility receiver** to pass the hit instead. The Editor shows the change first;
+**Cancel** keeps the explicit origin, and one undo restores the original call.
+When the menu offers no fix, for example in a header or a macro, change the
+argument to `receiver = hit` yourself. Both forms take an `IncidentLightSample`
 (`SampleLight(...).Incident`) or a legacy `LightSample`. In the Editor's code
 editor, signature help for a LUSL program shows these choices while you type the
 call (Ctrl+Shift+Space, or after `(` and `,`): every overload that still fits the
@@ -6254,6 +6266,20 @@ RGB contribution to a scalar sampling target. It returns the dot product with
 clamp or support floor in your estimator. For example, ReSTIR DI applies
 `max(ComputeSceneLinearLuminance(contribution), MINIMUM_TARGET_RADIANCE_PER_AREA)`
 so a sample can retain support at a different receiver.
+
+A LUSL shader can include `spatial_antialiasing.luslh` for the FXAA 3.11 edge
+search that the [Antialias node](#antialias-raster-output) and the viewport share.
+Implement `AntialiasingSource::LoadLuma` for your image, clamping the pixel with
+`ClampPixel`. `FindAntialiasingBlend` returns the neighbour across the edge and its
+weight, and your shader mixes its own colors:
+
+```lusl
+#include "spatial_antialiasing.luslh"
+
+AntialiasingBlend blend = FindAntialiasingBlend(pixels, pixel, pixels.LoadLuma(pixel), ANTIALIASING_BALANCED);
+float32x3 across = LoadDisplayColor(ClampPixel(pixel + blend.OffsetPixel, size));
+color = lerp(color, across, blend.Weight);
+```
 
 When you write a template or engine shader:
 
@@ -7377,6 +7403,70 @@ allocate another texture or GPU pass. Route other consumers through its output;
 simultaneous raw and mapped images require separate ray targets. Editing exposure
 recooks the graph and restarts its sample history through normal graph activation.
 
+### Antialias raster output
+
+Add **Antialias** from the canvas's **Add Node** menu or Properties, after the
+ToneMap of a clustered deferred raster pass. It smooths the visible edges of the
+finished display image with FXAA 3.11. The
+[engine default](#default-clustered-deferred-lighting) includes the node in
+**Fast**, so the Editor's **Final output**, **Play This World** and a packaged
+game that cooks the default graph show the same filtered image:
+
+```text
+RasterizeGraph (ClusteredDeferred) → ToneMap → Antialias → Export / Present
+```
+
+```json
+{"id": "antialias", "kind": "Antialias", "mode": "Fast"}
+```
+
+| Mode | Effect |
+| --- | --- |
+| `Off` | Shows the raster image unfiltered. Adds no pass and no image. |
+| `Fast` | Searches up to 4 pixels along each visible edge. The default. |
+| `Balanced` | Searches up to 16 pixels, accepts weaker edges and blends more. Nearly horizontal and vertical edges look smoother; fine detail and acute corners soften more. |
+
+Change **Mode** in Properties or through the canvas's **Edit Node** action. Both
+use the same validation, undo, redo and Save. The edit rebuilds the graph, and the
+viewport keeps its last image until the new one is ready. To compare modes, switch
+between them, or [disable the node](#disable-a-node), which has the same result as
+`Off`.
+
+The filter works on the display-encoded image, so connect it after ToneMap. With
+ToneMap disabled it filters the clamped linear image instead. It includes what the
+renderer draws after the lighting resolve: transparent and glass surfaces, the
+World grid and diagnostic markers. The Editor's selection outline is drawn later
+and stays sharp. A feature thinner than a pixel can still vanish between samples
+as the camera moves; the filter only sees edges that the raster image contains.
+See the [measured coverage](../architecture/renderer-systems.md#measured-coverage-of-spatial-antialiasing).
+
+The input must be the color output of a `ClusteredDeferred` ColorAndDepth raster
+pass, optionally through one ToneMap. Images from ray pipelines and scene compute
+passes go through unchanged, and the node adds no pass for them, so you can replace
+the raster node with a ray subgraph without editing Antialias. Accumulate jittered
+samples to antialias those images. Other raster profiles, a second Antialias and a
+ToneMap after Antialias are rejected. Like ToneMap, the node is fused into its producing raster pass: the
+pass draws into a private RGBA8 image with depth, then one fullscreen draw writes
+the graph's output and copies the depth. The private image costs 8 bytes per pixel,
+16.6 MB at 1920 × 1080, reported as
+`RenderGraphAllocationReport::AntialiasingAttachmentBytes`.
+
+These views stay unfiltered whatever the node selects:
+
+- the World viewport's lighting views and built-in debug views;
+- the raster image of a [reference comparison](editor-workspace.md#compare-several-render-graphs),
+  which measures shading against converged samples;
+- any view whose `ViewDescription::ShouldSkipAntialiasing` is set. SDK code that
+  exports or compares raw output uses this flag.
+
+A package whose graph filters its image uses runtime package version 55. Update
+the SDK and recook such a graph together.
+
+Thanks to Timothy Lottes, NVIDIA, for FXAA 3.11, and to Johan Andersson,
+[*DirectX 11 Rendering in Battlefield 3*](https://www.ea.com/frostbite/news/directx-11-rendering-in-battlefield-3),
+GDC 2011, slides 39–49, for presenting post-process antialiasing as a selectable
+stage of a deferred frame.
+
 ### Accumulate ray samples explicitly
 
 Add **Accumulate** from the canvas's Add Node menu or Properties. Connect the ray
@@ -7487,7 +7577,7 @@ compiler follows the connected input according to these rules.
 | Subgraph | An input with the same ID and type as the output, otherwise the only declared input of that type. Multiple candidates without an exact match are ambiguous even if only one is connected. |
 | GraphicsPipeline, ComputePipeline, RayTracingPipeline | The input paired by the output's `target` field. |
 | Raster | The corresponding `color` or `depth` input. |
-| Accumulate, Denoise, ToneMap, Upscale | The original `color` input. Upscale keeps the input size and ignores the destination. Disabled Denoise needs no OIDN support. |
+| Accumulate, Denoise, ToneMap, Antialias, Upscale | The original `color` input. Upscale keeps the input size and ignores the destination. Disabled Denoise needs no OIDN support. |
 | RenderSize derived from OutputSize | The unscaled `output` input. |
 | Scene, Camera, Target, Buffer, StructuredBuffer, OutputSize, other RenderSize modes | No replacement value. Reconnect any active consumers or re-enable the node. |
 | Export, Present | No root. A disabled Camera also loses its active route requirement. |
@@ -10855,7 +10945,8 @@ The compiler reads staged captured sources only, and its dependency file is
 checked against that closure. The combined build snapshot is bounded to 512
 files/4 MiB, including graph metadata, authored shaders and SDK helpers; each
 authored file is at most 128 KiB and each SDK helper at most 256 KiB, with include
-depth 16. The native shader worker retains
+depth 16. Slang modules lowered from LUSL sources are derived data and do not count
+toward the 4 MiB; their total is bounded to 8 MiB. The native shader worker retains
 its separate 64-file request limit, including the generated wrapper. Each stage
 receives only its captured closure from the larger package snapshot. Source or
 compiler limit failures preserve the prior package. Generated artifacts are at most 2 MiB each
@@ -12268,7 +12359,9 @@ change as one edit that a single **Undo** reverts, in every file it touched.
 Entries the server marks as unavailable, and actions that would run a server
 command, are listed but disabled, with the reason in their tooltip. An action
 that would change generated or read-only code is refused, and nothing changes.
-The pinned servers offer no code actions yet. **Go to Declaration**, **Go to Type Definition** and
+`luslc` offers the [LUSL fixes](../modules/tooling/shader-language.md#fixes); one that changes what the
+shader computes shows its change first, with **Cancel** as the default. The
+pinned `slangd` offers no code actions yet. **Go to Declaration**, **Go to Type Definition** and
 **Go to Implementation** (in the editor's context menu) behave the same way. **Go
 to Symbol in Workspace** asks the server for symbols named like the word at the
 caret across the captured context and lists those in authored sources. References cover the selected captured compiler context,

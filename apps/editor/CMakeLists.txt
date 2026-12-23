@@ -414,6 +414,7 @@ function(ludus_editor_add_shader_api target)
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/wave_polarization.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_payload.slang"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/scene_triangle_queries.luslh"
+              "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/spatial_antialiasing.luslh"
               "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders/visibility_buffer.slang")
     qt_add_resources(${target} ludus_resampling_shader_api
         PREFIX "/shader-api" BASE "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
@@ -930,6 +931,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/preview_gpu_generation.h
     src/viewport_reference_capture.cpp
     src/internal/viewport_reference_capture.h
+    src/reference_display_pass.cpp
+    src/internal/reference_display_pass.h
     src/reference_comparison.cpp
     src/internal/reference_comparison.h
     src/reference_capture_window.cpp

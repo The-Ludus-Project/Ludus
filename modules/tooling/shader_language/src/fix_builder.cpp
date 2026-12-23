@@ -85,4 +85,36 @@ void FixBuilder::Remove(uint32 token) noexcept
     }
     addEdit(token, spelled.SpellingOffset, removed, {});
 }
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the ends of a token range, in order.
+void FixBuilder::RemoveRange(uint32 first, uint32 last) noexcept
+{
+    if (first > last || isEditable(first) == false)
+    {
+        mIsValid = false;
+        return;
+    }
+    const Token& start = mInput.Tokens[first];
+    const foundation::BorrowedView<const char> text = mRequest.Files[start.Location.FileIndex].Text;
+    uint32 end = start.SpellingOffset + start.SpellingSize;
+    for (uint32 token = first + 1; token <= last; ++token)
+    {
+        if (isEditable(token) == false || mInput.Tokens[token].Location.FileIndex != start.Location.FileIndex ||
+            mInput.Tokens[token].SpellingOffset < end)
+        {
+            mIsValid = false;
+            return;
+        }
+        for (uint32 i = end; i < mInput.Tokens[token].SpellingOffset; ++i)
+        {
+            if (text[i] != ' ' && text[i] != '\t' && text[i] != '\r' && text[i] != '\n')
+            {
+                mIsValid = false;
+                return;
+            }
+        }
+        end = mInput.Tokens[token].SpellingOffset + mInput.Tokens[token].SpellingSize;
+    }
+    addEdit(first, start.SpellingOffset, end - start.SpellingOffset, {});
+}
 } // namespace ludus::tooling::shader_language::internal

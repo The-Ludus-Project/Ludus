@@ -77,6 +77,10 @@ bytes. The root must be a `.lusl` module.
   [visibility-origin warning](../../architecture/shading-language.md#visibility-origin-warning)
   only from such a file. The match is a SHA-256 of files of the header's exact
   size, so recognition reads no extra files and links no renderer code.
+- **Macro names**: `MacroNames` lists every macro name the source met: the
+  configuration values, then the names of `#define` and `#undef`, including names
+  later undefined. A repair uses it to avoid inserting a name that a macro may
+  expand. It is empty unless the result is Ready.
 - **Diagnostics** carry a stable code, a location and a message. For a token
   produced by macro expansion, `Location` is where it is spelled (inside the
   definition) and `ExpansionLocation` is the outermost macro use. `SpanBytes`,
@@ -277,7 +281,7 @@ the name.
 | LUSL0558 | `atomic-storage-access` | Atomic storage used by a compound assignment, `++`/`--`, an `out`/`inout` argument, or as a whole array or buffer |
 | LUSL0559 | `non-uniform-barrier` | A `barrier` statement, or a call of a function that reaches one, in non-uniform control flow; the message names the deciding line and the varying value |
 | LUSL0560 | `invalid-barrier` | A vertex or fragment entry point that reaches a `barrier` statement |
-| LUSL0561 | `surface-visibility-origin` | **Warning** in every style setting: `TestVisibility` starts at the raw `PositionWorld` of an intact engine surface hit, which can hit the same triangle; pass `receiver = hit` instead, or keep an explicit origin if intended. Only the SDK's own scene header is recognized; see [the warning's rules](../../architecture/shading-language.md#visibility-origin-warning) |
+| LUSL0561 | `surface-visibility-origin` | **Warning** in every style setting: `TestVisibility` starts at the raw `PositionWorld` of an intact engine surface hit, which can hit the same triangle; pass `receiver = hit` instead, or keep an explicit origin if intended. A [fix](#fixes) makes that change where it is proven safe. Only the SDK's own scene header is recognized; see [the warning's rules](../../architecture/shading-language.md#visibility-origin-warning) |
 | LUSL0562 | `unnamed-argument` | A positional argument of a call with an `out` or `inout` parameter, under the [directional rule](#argument-rules) |
 | LUSL0563 | `legacy-argument-mark` | `name = out value` or `name = inout value` under the [directional rule](#argument-rules) |
 | LUSL0601 | `naming-style` | A name that breaks the naming rules (style) |
@@ -832,6 +836,7 @@ A `Diagnostic` may carry a `DiagnosticFix`:
 | `bare-bool-operand` | Append ` == true` |
 | `unknown-name` for `mul(a, b)` | `(a * b)` when both operands bind tighter than `*`; `dot(a, b)` for two vectors |
 | `unknown-type` for `fixed`, `fixedN`, `fixedNxM` | The `float` spelling of the same shape |
+| `surface-visibility-origin` | Pass the hit: remove `.PositionWorld`, and rename a written `originWorld` label to `receiver`. Offered only when the changed call binds the SDK's surface overload and nothing else; see [when it is withheld](../../architecture/shading-language.md#edits-and-feedback) |
 
 Capability-gated types (`float16`, `int16`, 64-bit types) are accepted here;
 target profiles gate them when LUSL lowers to Slang.
@@ -1474,16 +1479,11 @@ luslc lsp --root shaders --include-directory _ludus_ray
 ```
 
 - **Workspace.** `--root` names the workspace; without it the server takes the
-<<<<<<< HEAD
   client's `rootUri` from `initialize`. `--include-directory`, `--style` and
-  `--argument-bindings` work as for `luslc check`.
-=======
-  client's `rootUri` from `initialize`. `--include-directory` and `--style`
-  work as for `luslc check`. For an open `.luslh` header, use
+  `--argument-bindings` work as for `luslc check`. For an open `.luslh` header, use
   `--translation-unit main/shade.lusl` to preprocess the including module
   relative to the workspace root. The header keeps its own URI and edit
   positions. Open `.lusl` documents still use their own module.
->>>>>>> origin/develop
 - **Synchronization.** Documents open and change incrementally (UTF-16
   positions). Every change checks the document again, with the other open
   documents in place of their files on disk, and publishes its diagnostics:
@@ -1514,6 +1514,12 @@ luslc lsp --root shaders --include-directory _ludus_ray
   the client sends its full text. A diagnostic without a fix, a fix that a
   macro or configuration value withdrew, a fix in an included file and a
   request whose `context.only` excludes `quickfix` get no action.
+- **Edits that need confirmation.** The `surface-visibility-origin` fix, **Use
+  surface hit as visibility receiver**, moves the start of a ray. Its edits name
+  a `ChangeAnnotation` with `needsConfirmation` and a description of the change.
+  A client that does not declare `workspaceEdit.documentChanges`, or that sent no
+  document version, does not receive this fix; one without
+  `workspaceEdit.changeAnnotationSupport` receives it with no annotation. The server reads the headers again before it offers this fix.
 - **Signature help.** `initialize` advertises `signatureHelpProvider`,
   triggered by `(` and `,` and retriggered by `)` and `=`; see
   [Signature help](#signature-help).
@@ -1526,6 +1532,8 @@ luslc lsp --root shaders --include-directory _ludus_ray
   exit status. It applies the `logical-not`, `mul(matrix, vector)` and `fixed4`
   code actions, one after non-ASCII text on its line, until the document checks
   clean, and checks versioned answers after a change and the cases with no action.
+  For both light types it applies the surface receiver fix to positional and named
+  calls and compares the lowered module with a handwritten surface call.
   Its signature help cases use the SDK scene header (below).
 
 **In the editor.** The code editor registers LUSL (`.lusl`, `.luslh`; a
@@ -1539,7 +1547,9 @@ generated `.lusl.slang` module stays Slang):
 - **Completion, [signature help](#signature-help), Go to Definition and quick
   fixes** in a render-graph program's LUSL source use `luslc lsp`. A quick fix applies as one
   undoable edit, and the next check clears its diagnostic
-  (`ludus_code_editor_tests`). `ludus render-graph shader-context`
+  (`ludus_code_editor_tests`). When the server asks for confirmation, the editor
+  first lists each change with its reason; **Cancel** is the default, and
+  **Apply** changes nothing if the source or its package changed meanwhile. `ludus render-graph shader-context`
   stages what the program's lowering reads (the source, its headers, the SDK
   headers below `_ludus_ray` and the generated `_ludus_graph/graph_schemas.luslh`)
   and returns `luslc lsp --root <context> --include-directory ...` as the server

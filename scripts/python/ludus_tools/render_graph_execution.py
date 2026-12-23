@@ -138,7 +138,7 @@ def lower_plan(package, configuration):
     cameras = sorted({p['view'] for p in rasters if 'view' in p})
     build.require(sum(p['kind'] == 'RayTracing' for p in rasters) <= MAX_RAY_PASSES, 'Capacity', configuration,
                   f'at most {MAX_RAY_PASSES} triangle ray passes are admitted per configuration')
-    build.require(all(p['kind'] in ('Raster', 'RayTracing', 'Upscale', 'Accumulate', 'ToneMap', 'Denoise', 'Export', 'Present') for p in plan['passes']) and
+    build.require(all(p['kind'] in ('Raster', 'RayTracing', 'Upscale', 'Accumulate', 'ToneMap', 'Denoise', 'Antialias', 'Export', 'Present') for p in plan['passes']) and
                   all((p['kind'] == 'RayTracing' and p['technique'] == ray.TECHNIQUE) or (p['configuration'] in graph.MODES and p['material'] in graph.MATERIALS and
                       (p['technique'] == graph.MATERIALS[p['material']] + '.' + p['configuration'] or
                        p['technique'].startswith(graph.MATERIALS[p['material']] + '.' + p['configuration'] + '.')) and
@@ -313,6 +313,9 @@ def lower_plan(package, configuration):
         if 'tone_mapping' in operation:
             build.require(is_deferred, 'Capability', operation['id'],
                           'ToneMap after raster output requires the ClusteredDeferred scene profile; its lighting resolve applies the conversion')
+        if 'antialiasing' in operation:
+            build.require(is_deferred, 'Capability', operation['id'],
+                          'Antialias requires the ClusteredDeferred scene profile; its pass filters the finished image')
     # Distinct explicitly authored shader pairs represent deliberate passes (for
     # example GBuffer and beauty), rather than an accidental duplicate scene route.
     for operation, record in zip(operations, pass_records):
@@ -370,6 +373,9 @@ def lower_plan(package, configuration):
             coverage = operation.get('pipeline', {}).get('invocation', {}).get('coverage', graph.pipeline.DEFAULT_COVERAGE)
             if len(coverage) == 1:
                 record['Selection'] = coverage[0]
+        mode = operation.get('antialiasing', {}).get('mode', 'Off')
+        if mode != 'Off':
+            record['Antialiasing'] = mode
         for attachment in operation.get('attachments', {}).values():
             build.require(not plan['resources'][attachment['resource']].get('storage_texture') or
                           operation.get('storage_texture', False), 'Capability', operation['id'],
@@ -506,6 +512,8 @@ PROGRAM_NAME_PACKAGE_VERSION = 51
 COLOR_ENCODING_PACKAGE_VERSION = 52
 DRAW_SELECTION_PACKAGE_VERSION = 53
 POINT_SHADOW_FACE_PACKAGE_VERSION = 54
+# Version 55 appends each pass's spatial antialiasing mode, written only when a pass filters its image.
+SPATIAL_ANTIALIASING_PACKAGE_VERSION = 55
 DRAW_SELECTIONS = ('OpaqueAndMasked', 'Opaque', 'Masked', 'Transparent')
 # Runtime program names of the per-program kernels, indexed by Pass::RayProgram.
 RAY_PROGRAM_COMPUTES = tuple(f'RayProgram{index}' for index in range(ray.MAX_RAY_PROGRAMS))
@@ -1015,7 +1023,8 @@ def _emit_runtime(path, destination, *, configuration='Default', name='DefaultGr
     lines += _uniform_constants(contents)
     kinds = {'Kind': 'Aspect', 'Program': 'Technique', 'ColorLoad': 'Load', 'DepthLoad': 'Load', 'ColorStore': 'Store',
              'DepthStore': 'Store', 'Stages': 'Visibility', 'Target': 'ShaderTarget', 'Traversal': 'RayTraversal',
-             'ToneMappingCurve': 'DisplayCurve', 'Encoding': 'ColorEncoding', 'Selection': 'DrawSelection'}
+             'ToneMappingCurve': 'DisplayCurve', 'Encoding': 'ColorEncoding', 'Selection': 'DrawSelection',
+             'Antialiasing': 'SpatialAntialiasing'}
     tables = [('STORAGE_BUFFERS', contents['storage_buffers'], 'StorageBuffer', 'STORAGE_BUFFER_COUNT'), ('RESOURCES', resources, 'Resource', 'RESOURCE_COUNT'), ('PASSES', passes, 'Pass', 'PASS_COUNT'),
               ('UNIFORM_BINDINGS', contents['bindings'], 'UniformBinding', 'UNIFORM_BINDING_COUNT'),
               ('UNIFORM_BLOCKS', contents['blocks'], 'UniformBlock', 'UNIFORM_BLOCK_COUNT'),
@@ -1251,7 +1260,12 @@ def encode_runtime_package(contents, *, magic=PACKAGE_MAGIC):
     has_color_encodings = any('Encoding' in resource for resource in contents['resources'])
     has_program_names = any('program_id' in item for _, item in stages)
     has_selection = any('Selection' in record for record in contents['passes'])
-    version = (POINT_SHADOW_FACE_PACKAGE_VERSION if contents.get('point_shadow_face_refinement', False) else
+    has_antialiasing = any('Antialiasing' in record for record in contents['passes'])
+    # Later versions imply every earlier capability, so a generation cooked before per-face shadow sizes cannot gain one.
+    build.require(not has_antialiasing or contents.get('point_shadow_face_refinement', False), 'Package', 'Antialiasing',
+                  'the generation predates per-face point shadows; build the graph again')
+    version = (SPATIAL_ANTIALIASING_PACKAGE_VERSION if has_antialiasing else
+               POINT_SHADOW_FACE_PACKAGE_VERSION if contents.get('point_shadow_face_refinement', False) else
                DRAW_SELECTION_PACKAGE_VERSION if has_selection else
                COLOR_ENCODING_PACKAGE_VERSION if has_color_encodings else
                PROGRAM_NAME_PACKAGE_VERSION if has_program_names else
@@ -1365,6 +1379,8 @@ def encode_runtime_package(contents, *, magic=PACKAGE_MAGIC):
         data += u32(*(int(resource.get('Encoding') == 'Rgba16Float') for resource in contents['resources']))
     if version >= DRAW_SELECTION_PACKAGE_VERSION:
         data += u32(*(DRAW_SELECTIONS.index(record.get('Selection', 'OpaqueAndMasked')) for record in contents['passes']))
+    if version >= SPATIAL_ANTIALIASING_PACKAGE_VERSION:
+        data += u32(*(graph.ANTIALIASING_MODES.index(record.get('Antialiasing', 'Off')) for record in contents['passes']))
     build.require(len(data) <= MAX_RUNTIME_BYTES, 'Capacity', 'runtime package', 'runtime generation exceeds 16 MiB')
     return bytes(data)
 
@@ -1394,7 +1410,7 @@ def encode_resource_names(contents, *, runtime_identity=""):
     # Expanded operation IDs let a canvas node (Raster, Subgraph, Export, Present) find what it wrote or read.
     operations = []
     for operation in plan['passes']:
-        if operation['kind'] in ('Raster', 'RayTracing', 'Upscale', 'Accumulate', 'ToneMap', 'Denoise'):
+        if operation['kind'] in ('Raster', 'RayTracing', 'Upscale', 'Accumulate', 'ToneMap', 'Denoise', 'Antialias'):
             attachments = {aspect: {'resource': value['resource'], 'load': value['load'], 'store': value['store']}
                            for aspect, value in sorted(operation['attachments'].items())}
         else:
