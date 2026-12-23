@@ -204,7 +204,8 @@ jobs:
     # A red batch used to run its 2-hour sanitizer and macOS jobs to the end after
     # a 5-minute build failure had already rejected the candidate, holding the
     # queue for the fix. Watch the suites from trusted main code; once one fails,
-    # give the rest STOP_GRACE_SECONDS to report, then let the stop job cancel.
+    # give the rest STOP_GRACE_SECONDS to report, then let the stop job cancel. A
+    # first failure after LATE_FAILURE_SECONDS lets the batch finish instead.
     needs: snapshot
     if: needs.snapshot.outputs.should_run == 'true'
     runs-on: ubuntu-24.04
