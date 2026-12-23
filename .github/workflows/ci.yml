@@ -4,6 +4,7 @@ run-name: ${{ (inputs.sanitizer_experiment == 'rebuild' || inputs.sanitizer_expe
 on:
   # The batch coordinator owns periodic full validation. Promotion does not
   # trigger another full build; batch runs on main also warm its shared caches.
+  # A night whose main commit already has a passing nightly run skips the native jobs.
   schedule:
     - cron: '17 9 * * *'
   pull_request:
@@ -96,6 +97,7 @@ jobs:
     permissions:
       contents: read
       packages: read
+      actions: read
     outputs:
       native_image: ${{ steps.image.outputs.image }}
       image_recipe_changed: ${{ steps.image.outputs.recipe_changed }}
@@ -110,8 +112,11 @@ jobs:
           ref: ${{ inputs.batch_sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      # A scheduled run looks up an earlier passing nightly run of the same commit.
       - uses: ./.github/actions/change-scope
         id: scope
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
       - name: Find the native PR image for this revision
         id: image
         if: steps.scope.outputs.validation_tier == 'integration' && steps.scope.outputs.native_required == 'true'
