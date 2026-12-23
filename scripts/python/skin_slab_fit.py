@@ -184,7 +184,7 @@ def compute_albedo(base_colour):
 
 
 def read_constants(path=LAYOUT):
-    pattern = re.compile(rf"^#define {CONSTANT_PREFIX}(\w+) (-?[\d.]+)f$", re.MULTILINE)
+    pattern = re.compile(rf"^#define {CONSTANT_PREFIX}(\w+) \(?(-?[\d.]+)f\)?$", re.MULTILINE)
     return {name: float(value) for name, value in pattern.findall(path.read_text(encoding="utf-8"))}
 
 
