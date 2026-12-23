@@ -10,12 +10,14 @@
 #include <QJsonObject>
 #include <QList>
 #include <QObject>
+#include <QPointer>
 #include <QString>
 
 namespace ludus::editor
 {
 class CodeDocumentController;
 class CodeEditor;
+class CodeWorkspaceEditPreview;
 
 /// What a code actions request is asked against: the draft identity, the
 /// server's virtual unit and the authored source span within it.
@@ -34,7 +36,9 @@ struct CodeActionScope final
 /// at the caret or selection, the light bulb when any exist, and applying the
 /// chosen action's edit through the same validated workspace edits as rename,
 /// as one undo step. An action without an edit is resolved first when the server
-/// supports `codeAction/resolve`. Actions that only run a server command are
+/// supports `codeAction/resolve`. An edit whose change annotation needs confirmation
+/// is previewed first, with Cancel as the default, and applies only if the draft is
+/// still the one the action was found in. Actions that only run a server command are
 /// listed disabled with the reason: the client does not run commands. GUI thread
 /// only; the editor, document and client outlive this object.
 class CodeActions final : public QObject
@@ -52,7 +56,7 @@ public:
     void Request(const CodeActionScope& scope, bool isExplicit);
     /// Apply a reply. False when `kind` is not a code action kind.
     bool Receive(foundation::int32 request, LanguageRequestKind kind, const QJsonValue& value);
-    /// Cancel pending requests and remove the light bulb.
+    /// Cancel pending requests, close an unanswered preview and remove the light bulb.
     void Clear();
 
 Q_SIGNALS:
@@ -61,6 +65,12 @@ Q_SIGNALS:
 private:
     void choose(foundation::int32 index);
     void apply(const QJsonObject& action);
+    void confirm(const QString& title, const QString& reason, const QList<CodeWorkspaceFileChange>& changes);
+    void applyChanges(const QString& title,
+                      const CodeDocumentIdentity& identity,
+                      const QList<CodeWorkspaceFileChange>& changes);
+    /// Close an unanswered preview without applying it; true when there was one.
+    bool closePreview();
     [[nodiscard]] bool isCurrent() const;
     CodeEditor& mEditor;
     CodeDocumentController& mDocument;
@@ -69,6 +79,8 @@ private:
     CodeActionScope mScope;
     /// The actions shown, in list order, as the server sent them.
     QList<QJsonObject> mActions;
+    /// The preview awaiting an answer, if any.
+    QPointer<CodeWorkspaceEditPreview> mPreviewOrNull;
     foundation::int32 mRequest = 0;
     foundation::int32 mResolveRequest = 0;
     bool mIsExplicit = false;

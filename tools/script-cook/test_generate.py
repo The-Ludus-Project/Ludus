@@ -63,6 +63,46 @@ class ManifestTests(unittest.TestCase):
         self.assertIn("OPERATION_ID", after["bindings.cpp"])
         self.assertNotIn("RequestDoorOpen_ID", after["bindings.cpp"])
 
+    def named_references(self):
+        data = copy.deepcopy(DATA)
+        data["schemas"]["Config"]["fields"] += [
+            {"id": 2, "name": "Finish", "type": "AssetRef", "kind": "material", "default": "material/brass"},
+            {"id": 3, "name": "Prop", "type": "AssetRef", "default": "mesh/handle"},
+            {"id": 4, "name": "Home", "type": "WorldEntityRef", "default": "door/north"}]
+        data["operation"]["arguments"][0]["type"] = "WorldEntityRef"
+        return data
+
+    def test_named_references_declare_types_and_bindings(self):
+        output = GEN["generate"](self.load(json.dumps(self.named_references())), "a" * 64)
+        for declaration in ("type AssetRef = string\n", "type MaterialAssetRef = string\n", "type WorldEntityRef = string\n",
+                            "Finish: MaterialAssetRef,", "Prop: AssetRef,", "Home: WorldEntityRef,",
+                            "RequestDoorOpen: (WorldEntityRef, number) -> CommandResult"):
+            self.assertIn(declaration, output["contract.d.luau"])
+        self.assertIn('const char* Finish = "material/brass";', output["contract.h"])
+        self.assertIn("ResolveWorldEntity(const Transaction&", output["contract.h"])
+        self.assertIn("lua_pushstring(state, txn.Configuration.Home);", output["bindings.cpp"])
+        self.assertIn("const EntityRef target = NamedEntity(state, 1);", output["bindings.cpp"])
+        plain = GEN["generate"](self.load(json.dumps(DATA)), "a" * 64)
+        self.assertNotIn("AssetRef", "".join(plain.values()))
+        self.assertNotIn("WorldEntity", "".join(plain.values()))
+        self.assertNotIn("NAMED_TARGET", "".join(plain.values()))
+
+    def test_named_references_are_closed_and_config_bound(self):
+        reference = {"id": 9, "name": "Extra", "type": "WorldEntityRef", "default": "door/north"}
+        for mutate, message in (
+            (lambda d: d["schemas"]["State"]["fields"].append(reference), "only supported in Config"),
+            (lambda d: d["schemas"]["Interact"]["fields"].append(reference), "only supported in Config"),
+            (lambda d: d["schemas"]["Config"]["fields"][1].update(kind="sound"), "invalid asset kind"),
+            (lambda d: d["schemas"]["Config"]["fields"][1].update(default='a"; system("bad'), "invalid reference default"),
+            (lambda d: d["schemas"]["Config"]["fields"][3].pop("default"), "invalid reference default"),
+            (lambda d: d["schemas"]["Config"]["fields"][3].update(kind="mesh"), "unknown or missing keys"),
+            (lambda d: d["operation"]["arguments"][0].update(type="AssetRef"), "unsupported signature"),
+        ):
+            data = self.named_references()
+            mutate(data)
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                self.load(json.dumps(data))
+
     def test_stale_and_modified_generated_inputs_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)

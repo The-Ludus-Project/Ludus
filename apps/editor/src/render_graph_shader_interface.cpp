@@ -40,6 +40,7 @@ QString ReadShaderApi(bool isScene)
     {
         const QStringList samplingResources{QStringLiteral(":/shader-api/multiple_importance.slang"),
                                             QStringLiteral(":/shader-api/complex.slang"),
+                                            QStringLiteral(":/shader-api/double_float.slang"),
                                             QStringLiteral(":/shader-api/orthonormal_basis.slang"),
                                             QStringLiteral(":/shader-api/prepared_categorical.slang"),
                                             QStringLiteral(":/shader-api/stochastic_pairwise_mis.slang"),
@@ -54,7 +55,8 @@ QString ReadShaderApi(bool isScene)
                                             QStringLiteral(":/shader-api/wave_sampling.slang"),
                                             QStringLiteral(":/shader-api/wave_polarization.slang"),
                                             QStringLiteral(":/shader-api/ray_triangle.slang"),
-                                            QStringLiteral(":/shader-api/scene_triangle_queries.luslh")};
+                                            QStringLiteral(":/shader-api/scene_triangle_queries.luslh"),
+                                            QStringLiteral(":/shader-api/spatial_antialiasing.luslh")};
         for (const QString& resource : samplingResources)
         {
             QFile sampling(resource);

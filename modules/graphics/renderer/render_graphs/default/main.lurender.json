@@ -32,6 +32,10 @@
         },
         {
           "from": "tonemap.color",
+          "to": "antialias.color"
+        },
+        {
+          "from": "antialias.color",
           "to": "output.texture"
         },
         {
@@ -96,6 +100,11 @@
           "kind": "ToneMap"
         },
         {
+          "id": "antialias",
+          "kind": "Antialias",
+          "mode": "Fast"
+        },
+        {
           "id": "output",
           "kind": "Export",
           "type": "ColorTexture"
@@ -149,6 +158,10 @@
         },
         {
           "from": "tonemap.color",
+          "to": "antialias.color"
+        },
+        {
+          "from": "antialias.color",
           "to": "output.texture"
         },
         {
@@ -211,6 +224,11 @@
           "exposure": 1,
           "id": "tonemap",
           "kind": "ToneMap"
+        },
+        {
+          "id": "antialias",
+          "kind": "Antialias",
+          "mode": "Fast"
         },
         {
           "id": "output",

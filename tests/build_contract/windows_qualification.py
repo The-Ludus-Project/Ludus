@@ -15,6 +15,10 @@ PRESET = "windows-msvc-runtime"
 COMMAND_TIMEOUT_SECONDS = 45 * 60
 # Passing MSVC ASan builds took almost 44 minutes in batches 47931290929 and 47969453767.
 MSVC_ASAN_BUILD_TIMEOUT_SECONDS = 55 * 60
+# On a slow hosted runner the sanitized tests reached 45 minutes with 19 of 88 left (run 51152724642).
+MSVC_ASAN_TEST_TIMEOUT_SECONDS = 60 * 60
+# The sanitized Editor tests took 49-54 minutes in batches 51206300424 and 51280036333.
+EDITOR_TEST_TIMEOUT_SECONDS = 75 * 60
 TARGET_TESTS = (
     "ludus_foundation_strings_tests", "ludus_foundation_math_tests", "ludus_gaussian_tests",
     "ludus_foundation_geometry_tests", "ludus_foundation_parsing_tests",
@@ -37,6 +41,7 @@ TARGET_TESTS = (
     "ludus_game_host_protocol_tests", "ludus_game_host_timing_tests", "ludus_game_host_session_tests",
     "ludus_scene_cook_tests", "ludus_scene_assets_tests", "ludus_best_effort_import_tests",
     "ludus_scene_import_tests",
+    "ludus_render_variables_tests", "ludus_render_callbacks_tests", "ludus_render_script_tests",
 )
 # Targets whose CTest tests are Catch2 shards named <target>_<index>; each shard's command names
 # --shard-count and --shard-index, and the inventory must cover every index (find_shards).
@@ -53,12 +58,6 @@ OTHER_TESTS = (
     "ludus_behavior_profiles", "ludus_behavior_evidence", "ludus_localization_cooker",
     "ludus_localization_release", "ludus_rhi_windows_profile_smoke",
 )
-# The sanitized lane leaves the DXIL render-graph frame suites to the uninstrumented Ninja lane, which runs them on the
-# same WARP. Under ASan the eight shards took 19 min of the 90 min job, which timed out before the two parity tests
-# (3.5 min on a faster runner) in batch 50939666369. With them the job needed 79-86 min on faster hosted runners
-# (batches 50548908514, 50577815083, 50599847595). Their executable still builds for the system-WARP and reload tests.
-ASAN_SKIPPED_SHARDED_TARGET_TESTS = ("ludus_render_graph_dxil_tests",)
-ASAN_SKIPPED_TESTS = ("ludus_render_graph_dxil_skin_parity", "ludus_render_graph_dxil_deferred_shadow_parity")
 ALLOCATION_TARGET_TESTS = ("ludus_text_alloc_tests", "ludus_audio_alloc_tests")
 SANITIZER_TARGET_TESTS = (
     "ludus_foundation_base_tests", "ludus_foundation_memory_tests",
@@ -67,6 +66,15 @@ SANITIZER_TARGET_TESTS = (
     "ludus_threading_profiling_tests", "ludus_foundation_logging_tests",
     "ludus_foundation_profiling_tests", "ludus_foundation_identity_tests",
     "ludus_filesystem_tests", "ludus_platform_entropy_tests", "ludus_input_tests",
+)
+# The Editor lanes' CTest inventory. Shard counts come from CTest, so they can change without a workflow edit.
+EDITOR_SHARDED_TARGET_TESTS = ("ludus_editor_tests", "ludus_render_graph_configuration_tests")
+EDITOR_TESTS = (
+    "ludus_editor_d3d12_viewport", "ludus_editor_d3d12_high_dpi", "ludus_editor_hosted_play",
+    "ludus_editor_startup_sound", "ludus_document_well_tests", "ludus_code_editor_tests",
+    "ludus_editor_browser_content_tests", "ludus_project_explorer_tests", "ludus_texture_display_conversion_tests",
+    "ludus_render_graph_pipeline_tests", "ludus_shader_interface_tests", "ludus_render_graph_live_build_tests",
+    "ludus_editor_geometry_tests",
 )
 HOST_IDENTITY = r"""
 $ErrorActionPreference = 'Stop'
@@ -125,16 +133,13 @@ def find_shards(target, tests):
 
 
 def select_tests(is_sanitized):
-    """Return the required CTest names and the sharded targets whose shards are also required."""
+    """Return the CTest names the lane requires besides the SHARDED_TARGET_TESTS shards."""
     sanitizer_tests = SANITIZER_TARGET_TESTS if is_sanitized else ()
     allocation_tests = () if is_sanitized else ALLOCATION_TARGET_TESTS
-    other_tests = tuple(test for test in OTHER_TESTS if is_sanitized is False or test not in ASAN_SKIPPED_TESTS)
-    expected = tuple(dict.fromkeys(TARGET_TESTS + other_tests + sanitizer_tests + allocation_tests))
+    expected = tuple(dict.fromkeys(TARGET_TESTS + OTHER_TESTS + sanitizer_tests + allocation_tests))
     if is_sanitized:
         expected += ("ludus_asan_control",)
-    sharded = tuple(target for target in SHARDED_TARGET_TESTS
-                    if is_sanitized is False or target not in ASAN_SKIPPED_SHARDED_TARGET_TESTS)
-    return expected, sharded
+    return expected
 
 
 def require_inventory(expected, actual):
@@ -152,6 +157,19 @@ def check_results(path, expected):
         ):
             raise RuntimeError(f"Required test did not pass: {case.attrib['name']}")
     return {case.attrib["name"]: case.findtext("system-out", "") for case in cases}
+
+
+def run_editor_tests(preset, report):
+    """Run the Editor lane's CTest tests, including every registered shard, and require each to pass."""
+    ctest = ("ctest", "--preset", preset, "--tests-regex",
+             test_inventory(EDITOR_TESTS, shard_inventory(EDITOR_SHARDED_TARGET_TESTS)))
+    tests = json.loads(run(*ctest, "--show-only=json-v1", capture=True))["tests"]
+    expected = EDITOR_TESTS + tuple(name for target in EDITOR_SHARDED_TARGET_TESTS
+                                    for name in find_shards(target, tests))
+    require_inventory(expected, [test["name"] for test in tests])
+    run(*ctest, "--output-on-failure", "--no-tests=error", "--output-junit", str(Path(report).resolve()),
+        timeout=EDITOR_TEST_TIMEOUT_SECONDS)
+    check_results(report, expected)
 
 
 def check_adapter(host, test_output, adapter, driver):
@@ -270,16 +288,18 @@ def qualify(args):
     build_timeout = MSVC_ASAN_BUILD_TIMEOUT_SECONDS if sanitizer_tests else COMMAND_TIMEOUT_SECONDS
     run("cmake", "--build", "--preset", args.preset, "--target", *targets,
         "--", "-k", "0", environment=environment, timeout=build_timeout)
-    expected, sharded_tests = select_tests(len(sanitizer_tests) != 0)
+    expected = select_tests(len(sanitizer_tests) != 0)
     ctest = ("ctest", "--preset", args.preset, "--tests-regex",
-             test_inventory(expected, shard_inventory(sharded_tests)))
+             test_inventory(expected, shard_inventory(SHARDED_TARGET_TESTS)))
     inventory = json.loads(run(*ctest, "--show-only=json-v1", capture=True, environment=environment))
     (args.output / "inventory.json").write_text(json.dumps(inventory, indent=2) + "\n", encoding="utf-8")
-    for target in sharded_tests:
+    for target in SHARDED_TARGET_TESTS:
         expected += tuple(find_shards(target, inventory["tests"]))
     require_inventory(expected, [test["name"] for test in inventory["tests"]])
     report = args.output / "ctest.xml"
-    run(*ctest, "--output-on-failure", "--no-tests=error", "--output-junit", str(report), environment=environment)
+    test_timeout = MSVC_ASAN_TEST_TIMEOUT_SECONDS if sanitizer_tests else COMMAND_TIMEOUT_SECONDS
+    run(*ctest, "--output-on-failure", "--no-tests=error", "--output-junit", str(report), environment=environment,
+        timeout=test_timeout)
     results = check_results(report, expected)
     packed_world = results["ludus_world_packed_room_d3d12"]
     if args.adapter == "warp" and "Direct3D 12 software adapter" not in packed_world:

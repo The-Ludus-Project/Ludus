@@ -14,7 +14,10 @@
 #include <QDir>
 #include <QFile>
 #include <QImage>
+#include <QPixmap>
+#include <QSize>
 #include <QTemporaryDir>
+#include <QTest>
 
 using namespace ludus::editor;
 using ludus::foundation::int32;
@@ -25,6 +28,8 @@ namespace
 constexpr int32 IMAGE_WIDTH = 640;
 constexpr int32 IMAGE_HEIGHT = 424;
 constexpr int32 VIEW_EXTENT = 200;
+/// Long enough for a scaling that was running when the view was cleared to finish.
+constexpr int32 CLEARED_WAIT_MILLISECONDS = 200;
 
 QImage MakeGradientImage()
 {
@@ -88,6 +93,33 @@ TEST_CASE("Captured image view copies and saves the full-resolution image", "[ed
     CHECK(view.SaveImage(missing, error) == false);
     CHECK(error.contains(missing) == true);
     CHECK(QFile::exists(missing) == false);
+}
+
+TEST_CASE("Captured image view shows the newest image scaled to the view", "[editor][reference-capture]")
+{
+    CapturedImageView view(QStringLiteral("reference"));
+    view.resize(VIEW_EXTENT, VIEW_EXTENT);
+    // The view replaces both the image and the size while the first image is still being scaled.
+    view.SetImage(MakeGradientImage());
+    QImage newest(IMAGE_WIDTH, IMAGE_HEIGHT, QImage::Format_RGB32);
+    newest.fill(Qt::red);
+    view.SetImage(newest);
+    view.show();
+    view.resize(2 * VIEW_EXTENT, 2 * VIEW_EXTENT);
+    const QSize expected = newest.size().scaled(view.size(), Qt::KeepAspectRatio);
+    REQUIRE(QTest::qWaitFor([&]() {
+                const QImage shown = view.pixmap().toImage();
+                return shown.size() == expected && shown.pixelColor(0, 0) == QColor(Qt::red);
+            }) == true);
+    // The full-resolution image is unaffected by scaling.
+    CHECK(view.GetImage() == newest);
+
+    // Clearing the view while a scaling runs must not bring the old picture back.
+    view.SetImage(MakeGradientImage());
+    view.SetImage({});
+    CHECK(view.pixmap().isNull() == true);
+    QTest::qWait(CLEARED_WAIT_MILLISECONDS);
+    CHECK(view.pixmap().isNull() == true);
 }
 
 TEST_CASE("Reference capture window shows each image in a captured image view", "[editor][reference-capture]")

@@ -165,6 +165,10 @@ TEST_CASE("The nested trace pass offers Generate, Miss and Closest at their entr
 {
     QTemporaryDir directory;
     MakePackage(directory);
+    // An unrelated root sorts first and reuses the same IDs. It must not hijack the selected pass.
+    QByteArray sibling = ReadFile(QDir(directory.path()).filePath(QStringLiteral("main.lushader.json")));
+    sibling.replace("GenerateRay", "OtherEntry");
+    WriteFile(QDir(directory.path()).filePath(QStringLiteral("alternate.lushader.json")), sibling);
     RenderGraphDocument document;
     REQUIRE(document.Load(directory.path(), GetRootGraph()) == RenderGraphDocumentStatus::Ok);
 

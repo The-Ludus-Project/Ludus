@@ -256,7 +256,7 @@ TEST_CASE("LUSL rejects invalid atomic calls with a repair", "[shader-language][
                 DiagnosticCode::InvalidAtomic);
     RequireCode(CheckCompute("    int32 original = 0;\n    InterlockedAdd(counters[0], 1, out original);\n"),
                 DiagnosticCode::InvalidAtomic);
-    RequireCode(CheckCompute("    InterlockedAdd(counters[0], value = 1);\n"), DiagnosticCode::InvalidAtomic);
+    RequireCode(CheckCompute("    InterlockedAdd(counters[0], amount = 1);\n"), DiagnosticCode::UnknownNamedArgument);
     RequireCode(CheckCompute("    InterlockedAdd(counters[0], 1.5);\n"), DiagnosticCode::TypeMismatch);
     RequireCode(CheckCompute("    InterlockedExchange(counters[0], 1);\n"), DiagnosticCode::NoMatchingOverload);
     RequireCode(CheckCompute("    uint32 original = 0;\n    InterlockedCompareStore(counters[0], 0, 1, out "

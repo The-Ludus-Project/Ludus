@@ -115,6 +115,15 @@ enum class DisplayCurve : foundation::uint32
     Reinhard = 0,   ///< Per-channel x / (1 + x); admitted for ray and clustered deferred raster output.
     PbrNeutral = 1, ///< Khronos PBR Neutral; admitted for ray and clustered deferred raster output.
 };
+/// Spatial antialiasing (FXAA 3.11) an authored Antialias applies to a pass's finished image. Serialized values are
+/// stable. Zero, the value of every earlier generation, leaves the image unfiltered.
+// NOLINTNEXTLINE(performance-enum-size): serialized fields use explicit 32-bit widths.
+enum class SpatialAntialiasing : foundation::uint32
+{
+    Off = 0,      ///< No filter pass and no intermediate image.
+    Fast = 1,     ///< Short edge search with a wider contrast threshold.
+    Balanced = 2, ///< Longer edge search, tighter threshold and a stronger sub-pixel blend.
+};
 /// Quality/cost preference for image processing. Serialized values are stable; zero is reserved.
 // NOLINTNEXTLINE(performance-enum-size): serialized fields use explicit 32-bit widths.
 enum class ProcessingQuality : foundation::uint32
@@ -336,7 +345,22 @@ struct Pass final
     foundation::uint32 ShaderTextureClearMask = 0;
     /// Raster selection and associated ordering policy. Other operations retain the default.
     DrawSelection Selection = DrawSelection::OpaqueAndMasked;
+    /// Filter of the pass's finished color, after its display conversion and overlays. Off except for a clustered
+    /// deferred ColorAndDepth pass; see IsAntialiasingAdmitted.
+    SpatialAntialiasing Antialiasing = SpatialAntialiasing::Off;
 };
+/// Whether a pass may filter its finished image: Off anywhere, or a known mode on a ColorAndDepth pass that clears its
+/// color. Any other mode also needs the clustered deferred profile, which owns the filter; that program check belongs
+/// to its consumer.
+[[nodiscard]] LUDUS_INLINE constexpr bool IsAntialiasingAdmitted(const Pass& pass) noexcept
+{
+    if (pass.Antialiasing == SpatialAntialiasing::Off)
+    {
+        return true;
+    }
+    return (pass.Antialiasing == SpatialAntialiasing::Fast || pass.Antialiasing == SpatialAntialiasing::Balanced) &&
+           pass.Program == Technique::ColorAndDepth && pass.ColorLoad == Load::Clear;
+}
 /// Check the selection against the shader family and attachment loads before creating device resources.
 [[nodiscard]] LUDUS_INLINE constexpr bool IsDrawSelectionValid(const Pass& pass) noexcept
 {

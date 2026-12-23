@@ -411,6 +411,9 @@ struct ViewDescription final
     /// orthographic views. Off by default. Reference views, lighting diagnostics and other entry points
     /// ignore this display aid. It does not change scene lights or baked data.
     bool ShouldShowWorkLight = false;
+    /// Leave the final colour of clustered deferred passes unfiltered, whatever their Antialias nodes select. For
+    /// captures and comparisons that measure shading, where a display filter would add its own differences.
+    bool ShouldSkipAntialiasing = false;
     /// Trial thickness for a solid smooth dielectric, in world metres. Zero selects the ordinary raster profile.
     /// A finite positive value up to one metre enables clear glass for opaque-coverage typed dielectrics in a
     /// single clear-and-store clustered deferred pass on Metal or Vulkan. Thin dielectrics use zero displacement.
@@ -782,6 +785,19 @@ public:
     /// between periodic readbacks; a Ready capture's pixels are fully read back.
     [[nodiscard]] rhi::RasterStatus
     CopyReferencePixels(ReferenceCapture, ReferencePixel* output, ludus::foundation::usize count) const noexcept;
+    /// Copy part of the image CopyReferencePixels returns, so a caller can spread a large copy over several frames.
+    /// Copies between calls to AdvanceReferenceCapture come from one state of the capture; copies on either side of
+    /// one may hold different committed counts.
+    /// @param capture Capture owned by this renderer.
+    /// @param firstPixel First pixel to copy, in top-left row order.
+    /// @param outPixels Destination; its size is the number of consecutive pixels to copy.
+    /// @return Ready after the copy; InvalidHandle for a stale or foreign capture; InvalidDescription for an empty
+    ///         destination or a range outside the image. Failure preserves outPixels. No allocation or GPU wait.
+    /// @note Owner thread, between frames.
+    [[nodiscard]] rhi::RasterStatus
+    CopyReferencePixelRange(ReferenceCapture capture,
+                            ludus::foundation::usize firstPixel,
+                            ludus::foundation::BorrowedView<ReferencePixel> outPixels) const noexcept;
     /// Encode the versioned LUHDR01 little-endian FP32 RGB/count capture and frozen
     /// profile metadata into caller storage. Required bytes and PFM conversion are
     /// documented in the renderer guide. Capacity/other failure preserves output

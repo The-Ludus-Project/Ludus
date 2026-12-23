@@ -78,8 +78,7 @@ RenderGraphDocumentStatus PrepareConnectedSceneShaders(RenderGraphSnapshot& inou
                                                        const QString& packageRoot,
                                                        QString* outErrorOrNull)
 {
-    const QString manifest =
-        rootGraph.chopped(QStringLiteral(".lurender.json").size()) + QStringLiteral(".lushader.json");
+    const QString manifest = GetRenderGraphManifestFile(rootGraph);
     const QJsonObject build = QJsonDocument::fromJson(inoutSnapshot.Files.value(manifest)).object();
     if (build.isEmpty() == true || HasSceneRayInterface(build) == true)
     {

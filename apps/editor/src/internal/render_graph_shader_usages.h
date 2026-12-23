@@ -180,8 +180,8 @@ struct RenderGraphNodeStage final
 };
 
 /// The stages of node `node` in configuration `configuration` of graph `file`, in authored slot
-/// order (vertex before fragment for Raster). Empty for nodes without shaders, an unknown node or
-/// an unreadable graph. Reads only the draft; GUI thread, like the document.
+/// order (vertex before fragment for Raster). Empty for nodes without shaders, an unknown node,
+/// an unreadable graph or a document without a loaded package. Reads only the draft; GUI thread, like the document.
 [[nodiscard]] QList<RenderGraphNodeStage> ListRenderGraphNodeStages(const RenderGraphDocument& document,
                                                                     const QString& file,
                                                                     const QString& configuration,
@@ -203,10 +203,8 @@ struct RenderGraphProgramEntry final
 [[nodiscard]] QList<RenderGraphProgramEntry> ListRenderGraphPrograms(const RenderGraphDocument& document,
                                                                      QString& outMessage);
 
-/// The one-based line that declares entry function `function` in shader text `source`: the first
-/// line where the name follows a return type and opens a parameter list, preferring a definition
-/// to a prototype ending in `;`. Line comments are ignored; a return type on the previous line is
-/// not recognized.
+/// Prefer a unique top-level definition, including multiline declarations. Fall back to a
+/// single-line declaration for prototypes or incomplete drafts.
 /// @return 0 when no such line exists.
 [[nodiscard]] foundation::int32 FindRenderGraphEntryFunctionLine(const QByteArray& source, const QString& function);
 } // namespace ludus::editor

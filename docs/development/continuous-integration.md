@@ -103,7 +103,9 @@ Do not bypass full qualification to clear a backlog.
 
 `.github/workflows/batch-ci.yml` wakes at minutes 13 and 43 of each hour. Merging
 into `develop` does not start a batch; the next tick picks up every change merged
-since the last one. When `BATCH_CI_ENABLED` is `true`, it captures the current
+since the last one. A tick that held back for a [runner retry](#retry-jobs-that-found-no-runner)
+is replaced by one dispatched batch when the retry ends, and so is one that waited while
+`main` advanced. When `BATCH_CI_ENABLED` is `true`, it captures the current
 `main` and `develop` commit SHAs.
 If they differ and `develop` descends from `main`, it records the candidate in
 `ci/last-batch-attempt` and invokes the existing validation workflows with that
@@ -238,9 +240,14 @@ Batches use this job only after the workflow change reaches `main`. Until then
 both dispatches. Dispatch the one that runs the step that failed.
 
 Only one batch is active. New `develop` commits do not cancel it or change its input.
-Concurrent scheduler ticks coalesce into at most one pending run. A tick captured
-before `main` advanced records no attempt and skips, letting the next tick use the
-new stable revision.
+Concurrent scheduler ticks coalesce into at most one pending run. A tick that waited
+while `main` advanced still has the earlier workflow definitions, so it records no
+attempt and skips. If `develop` has changes that no batch attempted, its **Mark run as
+not validated** job dispatches one replacement, which uses the new stable revision.
+Scheduled run 51217724962 waited almost two hours for a promotion and captured nothing,
+and GitHub started the next tick more than six hours after it. Only a scheduled run is
+replaced, so a replacement never starts another; a manual dispatch that waited out a
+promotion says to dispatch again. If the replacement cannot be requested, the run fails.
 Native, SDK, Linux wiki, both macOS documentation checks, browser, both
 threading checks and Windows workflows must all succeed. Filesystem block-prefix
 recovery additionally runs when its workflow, persistence implementation, recovery
@@ -278,9 +285,9 @@ that job's failure. The stop log records when GitHub CLI confirmed that it
 submitted the cancellation request. The report reconstructs results and running
 jobs at that point from job timestamps, and labels queue state from the last
 watcher poll. Artifacts are linked at run scope. Missing timestamps and expired
-logs can leave individual fields unknown. Historical bot dispatches used the
-same actor for the protected-develop wake and stale-request handoff, so the
-actor alone cannot distinguish those triggers.
+logs can leave individual fields unknown. The [runner retry](#retry-jobs-that-found-no-runner)
+and the replacement of a stale tick dispatch as the same bot actor, as did the
+develop wake retired on 2026-11-13, so the actor alone cannot distinguish them.
 
 Replay the three historical runs and the rerun fixtures with
 `PYTHONPATH=scripts/python python3 -m unittest test_batch_outcome`. After the
@@ -357,7 +364,9 @@ each stage:
    `sdk-<commit>` release is already published.
 2. **build**: one job per platform. The job installs the official LLVM archive
    that `config/sdk_toolchain.json` pins. The packaged commit's copy of that file
-   wins; the trusted copy covers older commits that lack it. The job then builds,
+   wins; the trusted copy covers older commits that lack it. The macOS job also
+   installs the pinned Slang and SPIRV-Cross, because its SDKs include compiled
+   renderer shaders. The job then builds,
    installs and archives every published flavor from a second checkout of the
    commit. It rejects an installed SDK whose manifest names another commit,
    target, flavor or compiler.
@@ -981,16 +990,41 @@ When no hosted runner accepts a queued job, GitHub cancels it with the annotatio
 On 2026-11-02 this cancelled native, sanitizer, analyzer and macOS documentation
 jobs that were queued together. `.github/workflows/batch-runner-retry.yml` runs
 trusted `main` code after a batch run completes without success. It re-runs only
-a job that was cancelled without a runner and carries that annotation, with the
-jobs that depend on it; the others keep their results. GitHub re-runs jobs only in
-a completed run, so the retried job asks for one runner after everything else has
+jobs that were cancelled without a runner and carry that annotation, with the
+jobs that depend on them; the others keep their results. GitHub re-runs jobs only in
+a completed run, so the retried jobs ask for runners after everything else has
 finished. A re-run attempt copies each job it does not run under a new id without
 the original's annotations, so a later round still retries a copy whose name and
 completion time match a job already found without a runner.
 
-The retry waits five minutes, re-runs one job per round and stops after two
-rounds (`MAX_ACQUISITION_RETRIES` in `scripts/python/batch_ci.py`), so an outage
-cannot hold the promotion slot indefinitely. It does not retry when another job
+The retry waits five minutes, re-runs every such job in one round and stops after
+two rounds (`MAX_ACQUISITION_RETRIES` in `scripts/python/batch_ci.py`), so an outage
+cannot hold the promotion slot indefinitely. Batch 51246438429 lost two jobs when
+each round re-ran only one: a newer batch started before the second round, and a
+candidate with no failing test was not promoted. GitHub's only request for several
+jobs at once re-runs the run's failed jobs, and its documentation does not say
+whether that includes cancelled ones. If GitHub refuses the request or re-runs none
+of the lost jobs, the retry re-runs one job per round as before.
+
+A completed batch releases the promotion slot, so a waiting scheduled tick would
+start the next candidate before the delay ends. A scheduled tick therefore captures
+nothing when the previous batch lost jobs only for lack of a runner, completed
+within the last 30 minutes (`RETRY_DEFERRAL_SECONDS`) and has a retry left. Its
+notice names that batch and `develop` stays unattempted. A manual dispatch never
+waits, and a tick that cannot read the previous batch captures as usual.
+
+GitHub starts far fewer ticks than the schedule asks for: from 2026-12-20 to
+2026-12-23 they came 3 to 10 hours apart. The retry therefore starts the held batch
+itself when it ends, whether or not the retried jobs passed. It dispatches the
+coordinator once, only when a tick's notice names the batch it retried and no newer
+batch has started. The dispatched batch captures `develop` as a tick would and
+captures nothing if `develop` has not changed since the last attempt. If the retry
+cannot start it, **Retry jobs that found no runner** fails and says so; dispatch the
+coordinator by hand. The only other automatic dispatch replaces a tick that waited
+while `main` advanced, described under
+[Integrate changes and promote a validated batch](#integrate-changes-and-promote-a-validated-batch).
+
+The retry does not run when another job
 failed, when **Cancel failed batch** stopped the run, or when a newer batch is
 already validating a later `develop` commit. The native **Ubuntu Clang** gate
 fails whenever a job it reads did not succeed, so neither the retry nor the
@@ -1148,18 +1182,24 @@ suite, including renderer, content, text, worker, GameHost and Behavior. Its pos
 control requires both a clean startup and a specific fatal heap-buffer-overflow
 finding. The job archives the probe, control logs and exact CTest results.
 Sanitized WARP work is slow and varies with the hosted runner, so this job has
-a 90-minute limit instead of 60. The qualification script allows 55 minutes
+a 120-minute limit instead of 60. The qualification script allows 55 minutes
 for the ASan build after cold builds reached almost 44 minutes in batches
-47931290929 and 47969453767. CTest runs `ludus_render_graph_dxil_tests` as
+47931290929 and 47969453767, and 60 minutes for its tests, which need about 46
+on a slow runner. CTest runs `ludus_render_graph_dxil_tests` as
 eight Catch2 shards, `ludus_render_graph_dxil_tests_0` to `_7`, each with a
 600-second deadline, or 1200 seconds under ASan/UBSan. The suite draws on the
 [packaged WARP](../architecture/windows-direct3d12.md#packaged-warp-for-tests),
 except two depth-precision cases in `ludus_render_graph_dxil_system_warp_tests`,
 which use the system WARP. A failing shard prints
 the duration of each of its cases. The qualification inventory requires every
-shard index named by `--shard-count`. On a typical runner the job takes about
-41 minutes and the whole suite about 510 seconds; a slow runner needs about
-1.5 times as long. Unsanitized, the suite grew from about 270 seconds to over
+shard index named by `--shard-count`. With `ludus_foundation_math_tests` at
+18 seconds, the job took 85 minutes and the eight shards 764 seconds in
+[run 51174823477](https://github.com/The-Ludus-Project/Ludus/actions/runs/51174823477).
+On a slow runner, where that test took 29 seconds, they took 96 minutes and
+1107 seconds in
+[run 51224815794](https://github.com/The-Ludus-Project/Ludus/actions/runs/51224815794).
+If a slow runner leaves less than 15 minutes of the limit,
+split the job instead of raising the limit again. Unsanitized, the suite grew from about 270 seconds to over
 600 on 17 November 2026 as default-graph cases were added.
 Windows quality subprocesses share the editor's suspended-process admission and
 kill-on-close Job owner. Their tests verify descendant cleanup, output bounds

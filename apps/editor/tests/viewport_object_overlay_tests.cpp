@@ -364,7 +364,7 @@ TEST_CASE("Native selection highlighting renders without a full-viewport painted
     QSignalSpy frames(&window, &QQuickWindow::frameSwapped);
     window.show();
     REQUIRE(QTest::qWaitForWindowExposed(&window) == true);
-    QTRY_VERIFY(frames.count() > 0);
+    REQUIRE(QTest::qWaitFor([&frames]() { return frames.count() > 0; }) == true);
     const QImage image = window.grabWindow();
     REQUIRE(image.isNull() == false);
     bool hasHighlight = false;
@@ -382,7 +382,7 @@ TEST_CASE("Native selection highlighting renders without a full-viewport painted
     CHECK(hasHighlight == true);
     interaction.SetActive(false);
     const int32 before = static_cast<int32>(frames.count());
-    QTRY_VERIFY(frames.count() > before);
+    REQUIRE(QTest::qWaitFor([&frames, before]() { return frames.count() > before; }) == true);
     const QImage cleared = window.grabWindow();
     REQUIRE(cleared.isNull() == false);
     bool hasRemainingHighlight = false;

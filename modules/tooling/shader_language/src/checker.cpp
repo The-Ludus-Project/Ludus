@@ -19,6 +19,7 @@
 #include "internal/intrinsics.hpp"
 #include "internal/scope_table.hpp"
 #include "internal/slang_names.hpp"
+#include "internal/token_text.hpp"
 #include "internal/type_table.hpp"
 
 namespace ludus::tooling::shader_language
@@ -213,7 +214,7 @@ public:
             }
             // Style findings do not stop the uniformity rules; flow errors do.
             const bool isFlowClean = mSink.HasErrors() == false;
-            if (internal::CheckStyle(inputs, mOptions.Style, mSink) == false)
+            if (internal::CheckStyle(inputs, mOptions.Style, mOptions.Arguments, mSink) == false)
             {
                 mSink.ReportOutOfMemory();
             }
@@ -298,7 +299,8 @@ private:
     void reportAtToken(DiagnosticCode code,
                        uint32 token,
                        const DiagnosticMessage& message,
-                       const DiagnosticFix& fix = DiagnosticFix{}) noexcept
+                       const DiagnosticFix& fix = DiagnosticFix{},
+                       uint32 spanBytes = 0) noexcept
     {
         if (token == NO_TOKEN || token >= mInput.Tokens.GetSize())
         {
@@ -311,7 +313,7 @@ private:
         {
             expansion = mInput.Expansions[spelled.ExpansionIndex];
         }
-        mSink.Report(Severity::Error, code, spelled.Location, expansion, message, fix);
+        mSink.Report(Severity::Error, code, spelled.Location, expansion, message, fix, spanBytes);
     }
 
     void report(DiagnosticCode code,
@@ -321,6 +323,21 @@ private:
     {
         const SyntaxNode& syntax = getNode(node);
         reportAtToken(code, syntax.Token != NO_TOKEN ? syntax.Token : syntax.FirstToken, message, fix);
+    }
+
+    /// Report about call argument `argument`, spanning its label, operator and value when they are
+    /// spelled together in one file.
+    void reportArgument(DiagnosticCode code,
+                        uint32 argument,
+                        const DiagnosticMessage& message,
+                        const DiagnosticFix& fix = DiagnosticFix{}) noexcept
+    {
+        const SyntaxNode& syntax = getNode(argument);
+        reportAtToken(code,
+                      syntax.FirstToken,
+                      message,
+                      fix,
+                      internal::GetTokenRangeBytes(mInput, syntax.FirstToken, syntax.LastToken));
     }
 
     /// The fix that wraps expression `node` as `typeName(...)`.
@@ -2369,12 +2386,12 @@ private:
         }
         if (firstChild(node) != NO_NODE && isError(type) == false && resolveSpaces(node, type) == false)
         {
-            report(DiagnosticCode::UnsupportedConstruct,
+            report(DiagnosticCode::InvalidSpace,
                    node,
-                   ComposeMessage("only resource types, and floating-point vectors and matrices with spaces, take "
-                                  "type arguments; '",
+                   ComposeMessage("'",
                                   name,
-                                  "' does not"));
+                                  "' cannot name a space. Use a numeric scalar or vector for one space, "
+                                  "or a floating-point matrix for a transform"));
             type = TypeTable::ERROR_TYPE;
         }
         mModel.NodeTypes[node] = type;
@@ -2391,17 +2408,14 @@ private:
         }
     }
 
-    /// @brief Resolve the spaces of `float32x3<World>` or `float32x4x4<World, Clip>` to the space
+    /// @brief Resolve coordinate and transform annotations to the space
     /// symbols, recorded as the NodeSymbols of the argument Type nodes.
     /// @return False when `type` takes no spaces; true otherwise, after reporting bad arguments.
     [[nodiscard]] bool resolveSpaces(uint32 node, uint32 type) noexcept
     {
         const SemanticType& shape = getType(type);
-        const bool isFloat = shape.Scalar == ScalarKind::Float16 || shape.Scalar == ScalarKind::Float32 ||
-                             shape.Scalar == ScalarKind::Float64;
-        const bool isVector = shape.Kind == TypeKind::Vector && isFloat == true;
-        const bool isMatrix = shape.Kind == TypeKind::Matrix && isFloat == true;
-        if (isVector == false && isMatrix == false)
+        const bool isMatrix = shape.Kind == TypeKind::Matrix && internal::IsFloatScalar(shape.Scalar) == true;
+        if (internal::IsCoordinateType(shape) == false && isMatrix == false)
         {
             return false;
         }
@@ -2427,14 +2441,15 @@ private:
             }
             mModel.NodeSymbols[argument] = symbol;
         }
-        const uint32 expected = isVector == true ? 1 : 2;
+        const uint32 expected = isMatrix == true ? 2 : 1;
         if (count != expected)
         {
             report(DiagnosticCode::InvalidSpace,
                    node,
-                   isVector == true ? ComposeMessage("a vector names one space, as in float32x3<World>")
-                                    : ComposeMessage("a matrix names its source and destination spaces, as in "
-                                                     "float32x4x4<World, Clip>"));
+                   isMatrix == true ? ComposeMessage("a matrix names its source and destination spaces, as in "
+                                                     "float32x4x4<World, Clip>")
+                                    : ComposeMessage("a numeric scalar or vector names one space, as in "
+                                                     "float32<World> or uint32x2<Pixel>"));
         }
         return true;
     }
@@ -6247,35 +6262,18 @@ private:
                                      const Array<internal::ArgumentFacts>& facts) noexcept
     {
         const internal::IntrinsicSpelling& intrinsic = internal::INTRINSICS[symbol];
-        const uint32 operandCount = internal::GetAtomicOperandCount(intrinsic.Family);
-        const internal::AtomicOriginal original = internal::GetAtomicOriginal(intrinsic.Family);
-        const usize leading = usize{1} + operandCount;
-        const bool hasOriginal = arguments.GetSize() == leading + 1 && original != internal::AtomicOriginal::None;
-        const bool isCountValid =
-            hasOriginal == true || (arguments.GetSize() == leading && original != internal::AtomicOriginal::Required);
-        if (isCountValid == false)
+        AtomicArguments slots{};
+        if (bindAtomicArguments(node, intrinsic, arguments, slots) == false)
         {
-            const std::string_view values =
-                operandCount == 1 ? "a destination and a value" : "a destination, a compare value and a value";
-            const std::string_view last = original == internal::AtomicOriginal::Required ? ", then 'out original'"
-                                          : original == internal::AtomicOriginal::Optional
-                                              ? ", then an optional 'out original'"
-                                              : "";
-            report(DiagnosticCode::NoMatchingOverload,
-                   node,
-                   ComposeMessage("'", intrinsic.Name, "' takes ", values, last));
             return TypeTable::ERROR_TYPE;
         }
         for (usize i = 0; i < arguments.GetSize(); ++i)
         {
-            const SyntaxNode& argument = getNode(arguments[i]);
-            if (argument.Token != NO_TOKEN || getKind(firstChild(arguments[i])) == SyntaxKind::InitializerList)
+            if (getKind(firstChild(arguments[i])) == SyntaxKind::InitializerList)
             {
                 report(DiagnosticCode::InvalidAtomic,
                        arguments[i],
-                       ComposeMessage("'",
-                                      intrinsic.Name,
-                                      "' takes positional values without names or initializer lists"));
+                       ComposeMessage("'", intrinsic.Name, "' takes values, not initializer lists"));
                 return TypeTable::ERROR_TYPE;
             }
             if (isError(facts[i].Type) == true)
@@ -6283,18 +6281,12 @@ private:
                 return TypeTable::ERROR_TYPE;
             }
         }
-        const uint32 destination = firstChild(arguments[0]);
-        const uint32 type = facts[0].Type;
-        if (getNode(arguments[0]).Direction != ParameterDirection::Unmarked)
+        const uint32 leading = internal::GetAtomicArgumentCount(intrinsic.Family, false);
+        const bool hasOriginal = leading < slots.GetSize() && slots[leading] != NO_NODE;
+        const uint32 destination = firstChild(slots[0]);
+        const uint32 type = mModel.NodeTypes[destination];
+        if (checkAtomicForms(intrinsic, arguments, hasOriginal) == false)
         {
-            internal::FixBuilder fix(mRequest, mInput);
-            fix.Remove(getNode(destination).FirstToken - 1);
-            report(DiagnosticCode::InvalidAtomic,
-                   arguments[0],
-                   ComposeMessage("the destination of '",
-                                  intrinsic.Name,
-                                  "' is updated in place, not copied; remove the mark"),
-                   fix.GetFix());
             return TypeTable::ERROR_TYPE;
         }
         const SemanticType& shape = getType(type);
@@ -6317,21 +6309,13 @@ private:
             return TypeTable::ERROR_TYPE;
         }
         bool isValid = true;
-        for (usize i = 1; i < leading; ++i)
+        for (uint32 i = 1; i < leading; ++i)
         {
-            const uint32 value = firstChild(arguments[i]);
-            if (getNode(arguments[i]).Direction != ParameterDirection::Unmarked)
-            {
-                report(DiagnosticCode::DirectionMismatch,
-                       arguments[i],
-                       ComposeMessage("the values of '", intrinsic.Name, "' are inputs; remove the mark"));
-                isValid = false;
-                continue;
-            }
+            const uint32 value = firstChild(slots[i]);
             isValid = coerce(value, type, false) == true && isValid == true;
-            (void)setType(arguments[i], mModel.NodeTypes[value]);
+            (void)setType(slots[i], mModel.NodeTypes[value]);
         }
-        if (hasOriginal == true && checkAtomicOriginal(arguments[leading], type, intrinsic.Name) == false)
+        if (hasOriginal == true && checkAtomicOriginal(slots[leading], type, intrinsic.Name) == false)
         {
             isValid = false;
         }
@@ -6339,7 +6323,7 @@ private:
         {
             return TypeTable::ERROR_TYPE;
         }
-        (void)setType(arguments[0], type);
+        (void)setType(slots[0], type);
         if (storage == AtomicStorage::Lusl)
         {
             mModel.Symbols[root].IsAtomic = true;
@@ -6349,29 +6333,164 @@ private:
         return TypeTable::VOID_TYPE;
     }
 
-    /// The `out original` argument of an atomic call: marked `out`, assignable, of the destination's type.
+    /// The argument that binds each position of an atomic call, NO_NODE where none does.
+    using AtomicArguments = foundation::StaticArray<uint32, internal::MAX_ATOMIC_ARGUMENTS>;
+
+    /// Bind the arguments of an atomic call by position, then by label (GetAtomicArgumentName).
+    [[nodiscard]] bool bindAtomicArguments(uint32 node,
+                                           const internal::IntrinsicSpelling& intrinsic,
+                                           const Array<uint32>& arguments,
+                                           AtomicArguments& outSlots) noexcept
+    {
+        const internal::AtomicOriginal original = internal::GetAtomicOriginal(intrinsic.Family);
+        const uint32 required =
+            internal::GetAtomicArgumentCount(intrinsic.Family, original == internal::AtomicOriginal::Required);
+        const uint32 most =
+            internal::GetAtomicArgumentCount(intrinsic.Family, original != internal::AtomicOriginal::None);
+        for (uint32& slot : outSlots)
+        {
+            slot = NO_NODE;
+        }
+        bool hasNamed = false;
+        for (usize i = 0; i < arguments.GetSize(); ++i)
+        {
+            const uint32 argument = arguments[i];
+            const bool isNamed = getNode(argument).Binding != ArgumentBinding::Positional;
+            hasNamed = hasNamed == true || isNamed == true;
+            uint32 position = isNamed == true ? 0 : static_cast<uint32>(i);
+            while (isNamed == true && position < most &&
+                   internal::GetAtomicArgumentName(intrinsic.Family, position) != spell(getNode(argument).Token))
+            {
+                ++position;
+            }
+            if (position >= most && isNamed == true)
+            {
+                reportArgument(DiagnosticCode::UnknownNamedArgument,
+                               argument,
+                               ComposeMessage("'",
+                                              intrinsic.Name,
+                                              "' has no argument '",
+                                              spell(getNode(argument).Token),
+                                              "'; it takes ",
+                                              describeAtomicArguments(intrinsic.Family)));
+                return false;
+            }
+            if (position >= most)
+            {
+                break;
+            }
+            if (outSlots[position] != NO_NODE)
+            {
+                reportArgument(DiagnosticCode::DuplicateArgument,
+                               argument,
+                               ComposeMessage("this argument binds '",
+                                              spell(getNode(argument).Token),
+                                              "' of '",
+                                              intrinsic.Name,
+                                              "', which is already bound; remove one of them"));
+                return false;
+            }
+            outSlots[position] = argument;
+            mModel.NodeParameters[argument] = position;
+        }
+        uint32 missing = 0;
+        while (missing < required && outSlots[missing] != NO_NODE)
+        {
+            ++missing;
+        }
+        if (missing == required && arguments.GetSize() <= most)
+        {
+            return true;
+        }
+        if (hasNamed == true && missing < required)
+        {
+            const std::string_view name = internal::GetAtomicArgumentName(intrinsic.Family, missing);
+            const bool isOriginal = missing == internal::GetAtomicArgumentCount(intrinsic.Family, false);
+            report(DiagnosticCode::MissingArgument,
+                   node,
+                   ComposeMessage("'",
+                                  intrinsic.Name,
+                                  "' needs a value for '",
+                                  name,
+                                  "'; add '",
+                                  name,
+                                  isOriginal == true ? " => value'" : " = value'"));
+            return false;
+        }
+        const std::string_view values = internal::GetAtomicOperandCount(intrinsic.Family) == 1
+                                            ? "a destination and a value"
+                                            : "a destination, a compare value and a value";
+        const std::string_view last = original == internal::AtomicOriginal::Required   ? ", then "
+                                      : original == internal::AtomicOriginal::Optional ? ", then an optional "
+                                                                                       : "";
+        const std::string_view form = original == internal::AtomicOriginal::None        ? ""
+                                      : mOptions.Arguments == ArgumentRule::Directional ? "'original => value'"
+                                                                                        : "'out original'";
+        report(DiagnosticCode::NoMatchingOverload,
+               node,
+               ComposeMessage("'", intrinsic.Name, "' takes ", values, last, form));
+        return false;
+    }
+
+    /// The labels of an atomic family, as a message lists them.
+    [[nodiscard]] static std::string_view describeAtomicArguments(internal::IntrinsicFamily family) noexcept
+    {
+        switch (family)
+        {
+            case internal::IntrinsicFamily::AtomicUpdate:
+            case internal::IntrinsicFamily::AtomicExchange:
+                return "destination, value and original";
+            case internal::IntrinsicFamily::AtomicCompareExchange:
+                return "destination, compare, value and original";
+            default:
+                return "destination, compare and value";
+        }
+    }
+
+    /// @brief Check how the bound arguments of an atomic call are written.
+    ///
+    /// The destination and the values are inputs: the destination names shared storage that is updated
+    /// in place, never copied in or out, so it takes `=` and no mark. Only a form with an original
+    /// value has a writable parameter.
+    [[nodiscard]] bool checkAtomicForms(const internal::IntrinsicSpelling& intrinsic,
+                                        const Array<uint32>& arguments,
+                                        bool hasOriginal) noexcept
+    {
+        bool isValid = true;
+        const uint32 original = internal::GetAtomicArgumentCount(intrinsic.Family, false);
+        for (usize i = 0; i < arguments.GetSize(); ++i)
+        {
+            const uint32 argument = arguments[i];
+            const uint32 position = mModel.NodeParameters[argument];
+            const ParameterContract contract{internal::GetAtomicArgumentName(intrinsic.Family, position),
+                                             position == original ? ParameterDirection::Out : ParameterDirection::In};
+            const SyntaxNode& syntax = getNode(argument);
+            if (position == 0 && syntax.Direction != ParameterDirection::Unmarked)
+            {
+                const bool isOperator =
+                    syntax.Binding == ArgumentBinding::Output || syntax.Binding == ArgumentBinding::Update;
+                reportArgument(DiagnosticCode::InvalidAtomic,
+                               argument,
+                               ComposeMessage("the destination of '",
+                                              intrinsic.Name,
+                                              "' is updated in place, not copied; ",
+                                              isOperator == true ? "write 'destination = value'" : "remove the mark"),
+                               isOperator == true ? makeBindingFix(argument, contract)
+                                                  : makeMarkFix(argument, contract));
+                isValid = false;
+                continue;
+            }
+            const bool isLastPositional =
+                i + 1 == arguments.GetSize() || getNode(arguments[i + 1]).Binding != ArgumentBinding::Positional;
+            isValid = checkArgumentForm(argument, contract, hasOriginal, isLastPositional) == true && isValid == true;
+        }
+        return isValid;
+    }
+
+    /// The `original` argument of an atomic call: assignable, of the destination's type.
     [[nodiscard]] bool checkAtomicOriginal(uint32 argument, uint32 type, std::string_view intrinsic) noexcept
     {
         const uint32 value = firstChild(argument);
-        const ParameterDirection mark = getNode(argument).Direction;
-        if (mark != ParameterDirection::Out)
-        {
-            const uint32 valueToken = getNode(value).FirstToken;
-            internal::FixBuilder fix(mRequest, mInput);
-            if (mark == ParameterDirection::Unmarked)
-            {
-                fix.InsertBefore(valueToken, "out ");
-            }
-            else
-            {
-                fix.Replace(valueToken - 1, "out");
-            }
-            report(DiagnosticCode::DirectionMismatch,
-                   argument,
-                   ComposeMessage("'", intrinsic, "' writes the original value; mark the argument 'out value'"),
-                   fix.GetFix());
-            return false;
-        }
         if (requireAssignable(value) == false)
         {
             return false;
@@ -6719,7 +6838,7 @@ private:
             const bool isViable = internal::BindArguments(
                 argumentView,
                 foundation::BorrowedView<const internal::ParameterFacts>(parameters.GetData(), function.MemberCount),
-                mTypes,
+                mModel.Types.AsView(),
                 binding);
             if (isViable == false)
             {
@@ -6849,7 +6968,8 @@ private:
             mModel.NodeParameters[argument] = position;
             uint32 parameterType = substitute(parameter.Type, best, bestBinding.TypeArguments);
             if (getKind(value) != SyntaxKind::InitializerList &&
-                internal::MatchesInferredArrayLength(mTypes, mModel.NodeTypes[value], parameterType) == true)
+                internal::MatchesInferredArrayLength(mModel.Types.AsView(), mModel.NodeTypes[value], parameterType) ==
+                    true)
             {
                 parameterType = mModel.NodeTypes[value];
             }
@@ -6862,7 +6982,10 @@ private:
                 (void)coerce(value, parameterType, false);
             }
             (void)setType(argument, parameterType);
-            checkArgumentDirection(argument, parameter, writable);
+            const ParameterContract contract{spell(parameter.NameToken), parameter.Direction};
+            const bool isLastPositional =
+                i + 1 == arguments.GetSize() || getNode(arguments[i + 1]).Binding != ArgumentBinding::Positional;
+            checkArgumentDirection(argument, contract, hasWritableParameter(function), isLastPositional, writable);
         }
         checkAliasing(writable);
         return substitute(function.Type, best, bestBinding.TypeArguments);
@@ -6924,20 +7047,33 @@ private:
                        ComposeMessage("'", name, "' takes ", uint64{declared.MemberCount}, " arguments"));
                 return;
             case internal::BindingFailure::UnknownName:
-                report(DiagnosticCode::UnknownNamedArgument,
-                       argument,
-                       ComposeMessage("'", name, "' has no parameter '", spell(getNode(argument).Token), "'"));
+                reportArgument(DiagnosticCode::UnknownNamedArgument,
+                               argument,
+                               ComposeMessage("'", name, "' has no parameter '", spell(getNode(argument).Token), "'"));
                 return;
             case internal::BindingFailure::Duplicate:
-                report(DiagnosticCode::DuplicateArgument,
-                       argument,
-                       ComposeMessage("this argument binds a parameter of '", name, "' that is already bound"));
+                reportArgument(DiagnosticCode::DuplicateArgument,
+                               argument,
+                               ComposeMessage("this argument binds parameter '",
+                                              spell(getNode(argument).Token),
+                                              "' of '",
+                                              name,
+                                              "', which is already bound; remove one of them"));
                 return;
             case internal::BindingFailure::Missing: {
                 const uint32 parameter = mModel.Members[declared.FirstMember + failure.FailingParameter];
+                const std::string_view parameterName = getSymbolName(parameter);
                 report(DiagnosticCode::MissingArgument,
                        node,
-                       ComposeMessage("'", name, "' needs a value for parameter '", getSymbolName(parameter), "'"));
+                       ComposeMessage("'",
+                                      name,
+                                      "' needs a value for parameter '",
+                                      parameterName,
+                                      "'; add '",
+                                      parameterName,
+                                      " ",
+                                      spellBinding(mModel.Symbols[parameter].Direction),
+                                      " value'"));
                 return;
             }
             case internal::BindingFailure::TypeMismatch: {
@@ -6998,53 +7134,217 @@ private:
         }
     }
 
-    void
-    checkArgumentDirection(uint32 argument, const Symbol& parameter, Array<WritableArgument>& inoutWritable) noexcept
+    /// What a call argument must state: the parameter's name and direction. Built-in functions have no
+    /// parameter symbols.
+    struct ParameterContract final
     {
-        const ParameterDirection mark = getNode(argument).Direction;
-        const bool isWritableParameter =
-            parameter.Direction == ParameterDirection::Out || parameter.Direction == ParameterDirection::Inout;
-        const std::string_view parameterName = spell(parameter.NameToken);
-        const uint32 valueToken = getNode(firstChild(argument)).FirstToken;
-        const uint32 markToken = mark == ParameterDirection::Unmarked || valueToken == 0 ? NO_TOKEN : valueToken - 1;
-        if (isWritableParameter == true && mark != parameter.Direction)
+        std::string_view Name;
+        ParameterDirection Direction = ParameterDirection::Unmarked;
+
+        [[nodiscard]] LUDUS_INLINE bool IsWritable() const noexcept
         {
-            const std::string_view keyword = parameter.Direction == ParameterDirection::Out ? "out" : "inout";
-            internal::FixBuilder fix(mRequest, mInput);
-            if (markToken == NO_TOKEN)
+            return Direction == ParameterDirection::Out || Direction == ParameterDirection::Inout;
+        }
+    };
+
+    /// The operator that binds a named argument to a parameter of `direction`.
+    [[nodiscard]] static std::string_view spellBinding(ParameterDirection direction) noexcept
+    {
+        return direction == ParameterDirection::Out ? "=>" : direction == ParameterDirection::Inout ? "<=>" : "=";
+    }
+
+    [[nodiscard]] static std::string_view spellDirection(ParameterDirection direction) noexcept
+    {
+        return direction == ParameterDirection::Out ? "out" : direction == ParameterDirection::Inout ? "inout" : "in";
+    }
+
+    /// True when `function` has an `out` or `inout` parameter, whether or not a call supplies it.
+    [[nodiscard]] bool hasWritableParameter(const Symbol& function) const noexcept
+    {
+        for (uint32 i = 0; i < function.MemberCount; ++i)
+        {
+            const ParameterDirection direction = mModel.Symbols[mModel.Members[function.FirstMember + i]].Direction;
+            if (direction == ParameterDirection::Out || direction == ParameterDirection::Inout)
             {
-                FixText inserted;
-                (void)inserted.TryAssign(keyword);
-                (void)inserted.TryAppend(" ");
-                fix.InsertBefore(valueToken, inserted.GetView());
+                return true;
             }
-            else
+        }
+        return false;
+    }
+
+    /// The token of the `out` or `inout` mark of `argument`, or NO_TOKEN. `=>` and `<=>` are not marks.
+    [[nodiscard]] uint32 findMark(uint32 argument) const noexcept
+    {
+        const SyntaxNode& syntax = getNode(argument);
+        const bool isMarkable =
+            syntax.Binding == ArgumentBinding::Positional || syntax.Binding == ArgumentBinding::Equal;
+        const uint32 valueToken = getNode(syntax.FirstChild).FirstToken;
+        return isMarkable == true && syntax.Direction != ParameterDirection::Unmarked && valueToken != 0
+                   ? valueToken - 1
+                   : NO_TOKEN;
+    }
+
+    /// The fix that writes `argument` as `name = value`, `name => value` or `name <=> value`.
+    [[nodiscard]] DiagnosticFix makeBindingFix(uint32 argument, const ParameterContract& contract) const noexcept
+    {
+        const SyntaxNode& syntax = getNode(argument);
+        const uint32 mark = findMark(argument);
+        internal::FixBuilder fix(mRequest, mInput);
+        if (syntax.Binding != ArgumentBinding::Positional)
+        {
+            // The operator follows the label.
+            fix.Replace(syntax.Token + 1, spellBinding(contract.Direction));
+            if (mark != NO_TOKEN)
             {
-                fix.Replace(markToken, keyword);
+                fix.Remove(mark);
             }
-            report(DiagnosticCode::DirectionMismatch,
-                   argument,
-                   ComposeMessage("parameter '",
-                                  parameterName,
-                                  "' is ",
-                                  keyword,
-                                  "; mark the argument '",
-                                  keyword,
-                                  " value'"),
-                   fix.GetFix());
+            return fix.GetFix();
+        }
+        FixText label;
+        if (label.TryAssign(contract.Name) != foundation::StringStatus::Ok ||
+            label.TryAppend(" ") != foundation::StringStatus::Ok ||
+            label.TryAppend(spellBinding(contract.Direction)) != foundation::StringStatus::Ok)
+        {
+            return DiagnosticFix{};
+        }
+        if (mark != NO_TOKEN)
+        {
+            fix.Replace(mark, label.GetView());
+            return fix.GetFix();
+        }
+        if (label.TryAppend(" ") != foundation::StringStatus::Ok)
+        {
+            return DiagnosticFix{};
+        }
+        fix.InsertBefore(getNode(syntax.FirstChild).FirstToken, label.GetView());
+        return fix.GetFix();
+    }
+
+    /// The fix that marks a compatible argument `out` or `inout`, or removes its mark.
+    [[nodiscard]] DiagnosticFix makeMarkFix(uint32 argument, const ParameterContract& contract) const noexcept
+    {
+        const uint32 mark = findMark(argument);
+        internal::FixBuilder fix(mRequest, mInput);
+        if (contract.IsWritable() == false)
+        {
+            fix.Remove(mark);
+        }
+        else if (mark != NO_TOKEN)
+        {
+            fix.Replace(mark, spellDirection(contract.Direction));
+        }
+        else
+        {
+            fix.InsertBefore(getNode(getNode(argument).FirstChild).FirstToken,
+                             contract.Direction == ParameterDirection::Out ? "out " : "inout ");
+        }
+        return fix.GetFix();
+    }
+
+    /// Report that `argument` states another direction than its parameter.
+    void reportDirection(uint32 argument, const ParameterContract& contract) noexcept
+    {
+        const SyntaxNode& syntax = getNode(argument);
+        const bool isOperator = syntax.Binding == ArgumentBinding::Output || syntax.Binding == ArgumentBinding::Update;
+        const bool isNamed = syntax.Binding != ArgumentBinding::Positional;
+        const std::string_view direction = spellDirection(contract.Direction);
+        if (isOperator == true || (isNamed == true && mOptions.Arguments == ArgumentRule::Directional))
+        {
+            const std::string_view operation = spellBinding(contract.Direction);
+            reportArgument(DiagnosticCode::DirectionMismatch,
+                           argument,
+                           ComposeMessage("parameter '",
+                                          contract.Name,
+                                          "' is ",
+                                          contract.IsWritable() == true ? direction : std::string_view("an input"),
+                                          "; write '",
+                                          contract.Name,
+                                          " ",
+                                          operation,
+                                          " value'"),
+                           makeBindingFix(argument, contract));
             return;
         }
-        if (isWritableParameter == false && mark != ParameterDirection::Unmarked)
+        if (contract.IsWritable() == false)
         {
-            internal::FixBuilder fix(mRequest, mInput);
-            fix.Remove(markToken);
-            report(DiagnosticCode::DirectionMismatch,
-                   argument,
-                   ComposeMessage("parameter '", parameterName, "' is an input; remove the mark"),
-                   fix.GetFix());
+            reportArgument(DiagnosticCode::DirectionMismatch,
+                           argument,
+                           ComposeMessage("parameter '", contract.Name, "' is an input; remove the mark"),
+                           makeMarkFix(argument, contract));
             return;
         }
-        if (isWritableParameter == false)
+        reportArgument(DiagnosticCode::DirectionMismatch,
+                       argument,
+                       ComposeMessage("parameter '",
+                                      contract.Name,
+                                      "' is ",
+                                      direction,
+                                      "; mark the argument '",
+                                      direction,
+                                      " value'"),
+                       makeMarkFix(argument, contract));
+    }
+
+    /// @brief Check how `argument` is written against its parameter, after the signature is selected.
+    ///
+    /// ArgumentRule::Directional adds that a call with a writable parameter names every argument and
+    /// states the direction with the operator alone.
+    /// @param isEveryArgumentNamed True when the selected signature has a writable parameter.
+    /// @param isLastPositional True when naming this argument leaves no positional one after it, so
+    /// its fix is offered: applied from the last argument to the first, each step still parses.
+    /// @return False after a diagnostic that leaves the argument's direction wrong.
+    [[nodiscard]] bool checkArgumentForm(uint32 argument,
+                                         const ParameterContract& contract,
+                                         bool isEveryArgumentNamed,
+                                         bool isLastPositional) noexcept
+    {
+        const SyntaxNode& syntax = getNode(argument);
+        const bool isDirectional = mOptions.Arguments == ArgumentRule::Directional && isEveryArgumentNamed == true;
+        const ParameterDirection expected =
+            contract.IsWritable() == true ? contract.Direction : ParameterDirection::Unmarked;
+        const bool isMatching = syntax.Direction == expected;
+        if (isDirectional == true && syntax.Binding == ArgumentBinding::Positional)
+        {
+            reportArgument(DiagnosticCode::UnnamedArgument,
+                           argument,
+                           ComposeMessage("a call with an out or inout parameter names every argument; write '",
+                                          contract.Name,
+                                          " ",
+                                          spellBinding(contract.Direction),
+                                          " value'"),
+                           isLastPositional == true ? makeBindingFix(argument, contract) : DiagnosticFix{});
+            return isMatching;
+        }
+        if (isMatching == false)
+        {
+            reportDirection(argument, contract);
+            return false;
+        }
+        if (isDirectional == true && findMark(argument) != NO_TOKEN)
+        {
+            reportArgument(DiagnosticCode::LegacyArgumentMark,
+                           argument,
+                           ComposeMessage("the operator states the direction; write '",
+                                          contract.Name,
+                                          " ",
+                                          spellBinding(contract.Direction),
+                                          " value' without '",
+                                          spellDirection(contract.Direction),
+                                          "'"),
+                           makeBindingFix(argument, contract));
+        }
+        return true;
+    }
+
+    /// Check the form of `argument` and, for a writable parameter, that it names assignable storage.
+    void checkArgumentDirection(uint32 argument,
+                                const ParameterContract& contract,
+                                bool isEveryArgumentNamed,
+                                bool isLastPositional,
+                                Array<WritableArgument>& inoutWritable) noexcept
+    {
+        if (checkArgumentForm(argument, contract, isEveryArgumentNamed, isLastPositional) == false ||
+            contract.IsWritable() == false)
         {
             return;
         }

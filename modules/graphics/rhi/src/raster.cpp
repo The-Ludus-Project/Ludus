@@ -1685,8 +1685,8 @@ CreateRasterShader(DeviceHandle device, const RasterShaderDescription& descripti
         return admission;
     }
     if (description.Artifact.Spirv.IsValid() == false || description.Artifact.Dxil.IsValid() == false ||
-        description.Inputs.IsValid() == false || description.Bindings.IsValid() == false ||
-        description.UniformMembers.IsValid() == false)
+        description.Artifact.MetalLibrary.IsValid() == false || description.Inputs.IsValid() == false ||
+        description.Bindings.IsValid() == false || description.UniformMembers.IsValid() == false)
     {
         return RasterStatus::InvalidDescription;
     }
@@ -1858,7 +1858,7 @@ CreateRasterShader(DeviceHandle device, const RasterShaderDescription& descripti
                                                                         : artifact.SpirvEntry;
     char name[64]{};
     if (entry.empty() || CopyName(entry, name) == false ||
-        (backendKind == Backend::Metal    ? artifact.Msl.empty()
+        (backendKind == Backend::Metal    ? artifact.Msl.empty() == true && artifact.MetalLibrary.IsEmpty() == true
          : backendKind == Backend::WebGPU ? artifact.Wgsl.empty()
          : backendKind == Backend::WebGL2 ? artifact.GlslEs.empty()
          : backendKind == Backend::Direct3D12

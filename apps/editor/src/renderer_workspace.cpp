@@ -21,6 +21,8 @@
 #include "internal/lusl_formatting.h"
 #include "internal/path_text.h"
 #include "internal/property_panel_fit.h"
+#include "internal/render_graph_canvas.h"
+#include "internal/render_graph_canvas_feedback.h"
 #include "internal/render_graph_comments.h"
 #include "internal/render_graph_diagnostics.h"
 #include "internal/render_graph_execution_plan.h"
@@ -38,6 +40,7 @@
 #include "internal/render_graph_shader_assistance.h"
 #include "internal/render_graph_shader_creation.h"
 #include "internal/render_graph_shader_edits.h"
+#include "internal/render_graph_shader_entries.h"
 #include "internal/render_graph_shader_interface.h"
 #include "internal/render_graph_shader_language.h"
 #include "internal/render_graph_shader_usages.h"
@@ -431,6 +434,39 @@ QStringList GetNodeFieldChoices(const RenderGraphDocument& document,
     return choices;
 }
 
+struct SwitchChoices final
+{
+    QStringList Labels;
+    int32 MinimumCount = MIN_SWITCH_INPUTS;
+};
+
+/// Both editing surfaces show the actual source and protect connected or selected ports from removal.
+SwitchChoices DescribeSwitchInputs(const QJsonObject& node, const QJsonObject& configuration)
+{
+    SwitchChoices choices;
+    const int32 count = GetSwitchInputCount(node);
+    const QString prefix = node.value(QStringLiteral("id")).toString() + QLatin1Char('.');
+    QHash<QString, QString> sources;
+    const QJsonArray edges = configuration.value(QStringLiteral("edges")).toArray();
+    for (const QJsonValueConstRef value : edges)
+    {
+        const QJsonObject edge = value.toObject();
+        sources.insert(edge.value(QStringLiteral("to")).toString(), edge.value(QStringLiteral("from")).toString());
+    }
+    for (int32 number = 1; number <= count; ++number)
+    {
+        const QString input = GetSwitchInputName(number);
+        const QString source = sources.value(prefix + input);
+        if (source.isEmpty() == false || number == node.value(QStringLiteral("selected")).toInt())
+        {
+            choices.MinimumCount = qMax(choices.MinimumCount, number);
+        }
+        choices.Labels.append(
+            QStringLiteral("%1 — %2").arg(input, source.isEmpty() == true ? QStringLiteral("unconnected") : source));
+    }
+    return choices;
+}
+
 /// Default authored record for a new node; the shared validator still owns legality.
 QJsonObject MakeNode(const QString& kind, const QString& identity)
 {
@@ -445,6 +481,11 @@ QJsonObject MakeNode(const QString& kind, const QString& identity)
         node.insert(QStringLiteral("role"), QStringLiteral("Offscreen"));
         node.insert(QStringLiteral("target_type"), QStringLiteral("ColorTexture"));
     }
+    else if (kind == QStringLiteral("Switch"))
+    {
+        node.insert(QStringLiteral("input_count"), MIN_SWITCH_INPUTS);
+        node.insert(QStringLiteral("selected"), 1);
+    }
     else if (kind == QStringLiteral("Denoise"))
     {
         node.insert(QStringLiteral("quality"), QStringLiteral("Balanced"));
@@ -453,6 +494,10 @@ QJsonObject MakeNode(const QString& kind, const QString& identity)
     {
         node.insert(QStringLiteral("exposure"), 1);
         node.insert(QStringLiteral("curve"), QStringLiteral("Reinhard"));
+    }
+    else if (kind == QStringLiteral("Antialias"))
+    {
+        node.insert(QStringLiteral("mode"), QStringLiteral("Fast"));
     }
     else if (kind == QStringLiteral("Accumulate"))
     {
@@ -645,18 +690,6 @@ QString DescribeProblemCount(const RenderGraphJobResult& result)
 QString DescribePackageOutsideProject()
 {
     return QStringLiteral("The render graph's package lies outside the project folder, so it has no build tree there.");
-}
-
-/// What disabling a node of this kind does in the compiled graph; Export is a sink, the others pass through.
-QString DescribeDisabledNode(const QString& kind)
-{
-    if (kind == QStringLiteral("Export"))
-    {
-        return QStringLiteral("When disabled, the compiler builds no root for this Export: its input may stay "
-                              "unconnected and nodes used only by it are skipped. Its wire is kept for re-enabling.");
-    }
-    return QStringLiteral("When disabled, the compiler connects this node's color input directly to its consumers. "
-                          "Settings and wires are kept for re-enabling.");
 }
 
 QString DescribeSceneComputeConversion()
@@ -2065,6 +2098,8 @@ void RendererWorkspace::SetProject(const QString& root, uint64 epoch)
     mResolvedSdk.clear();
     mSourceDocument.ResetBinding();
     mResourceInspectorOrNull->Reset();
+    // The canvas reads mDocument for its cards and selection, so empty it before the document it shows.
+    mCanvas->ShowConfiguration({}, {});
     mCanvas->GetHistory().Reset();
     mDocument.Reset();
     mBuildProblem.clear();
@@ -4226,6 +4261,57 @@ void RendererWorkspace::populateNodeFields(QFormLayout& outFields, QWidget& inou
     }
     populateNodeNameFields(outFields, inoutParent);
     outFields.addRow(QStringLiteral("Kind"), new QLabel(node.value(QStringLiteral("kind")).toString(), &inoutParent));
+    if (CanDisableRenderGraphNode(node.value(QStringLiteral("kind")).toString()) == true)
+    {
+        QCheckBox* enabled = new QCheckBox(&inoutParent);
+        enabled->setObjectName(QStringLiteral("renderGraphField_enabled"));
+        enabled->setChecked(IsRenderGraphNodeEnabled(node));
+        enabled->setToolTip(DescribeDisabledNode(node.value(QStringLiteral("kind")).toString()));
+        connect(enabled, &QCheckBox::toggled, this, &RendererWorkspace::setSelectedNodeEnabled);
+        outFields.addRow(QStringLiteral("Enabled"), enabled);
+        if (enabled->isChecked() == false)
+        {
+            const RenderGraphActivityFeedback feedback =
+                InspectRenderGraphActivity(mDocument, mSelectedFile, mSelectedConfiguration).value(mSelectedNode);
+            QLabel* explanation = new QLabel(feedback.Explanation, &inoutParent);
+            explanation->setObjectName(QStringLiteral("renderGraphDisabledExplanation"));
+            explanation->setWordWrap(true);
+            outFields.addRow(explanation);
+        }
+    }
+    if (node.value(QStringLiteral("kind")) == QStringLiteral("Switch"))
+    {
+        const SwitchChoices choices = DescribeSwitchInputs(node, selectedConfiguration());
+        QComboBox* selected = new QComboBox(&inoutParent);
+        selected->setObjectName(QStringLiteral("renderGraphField_selected"));
+        selected->addItems(choices.Labels);
+        const int32 number = node.value(QStringLiteral("selected")).toInt();
+        selected->setCurrentIndex(number >= 1 && number <= choices.Labels.size() ? number - 1 : -1);
+        connect(selected, &QComboBox::activated, this, [this](int32 index) {
+            replaceSelectedField(QStringLiteral("selected"), index + 1);
+        });
+        outFields.addRow(QStringLiteral("Selected input"), selected);
+        QSpinBox* count = new QSpinBox(&inoutParent);
+        count->setObjectName(QStringLiteral("renderGraphField_input_count"));
+        count->setRange(choices.MinimumCount, MAX_SWITCH_INPUTS);
+        count->setValue(GetSwitchInputCount(node));
+        count->setToolTip(
+            QStringLiteral("To remove the last input, disconnect it and select a different input first."));
+        connect(count, &QSpinBox::editingFinished, this, [this, count]() {
+            replaceSelectedField(QStringLiteral("input_count"), count->value());
+        });
+        outFields.addRow(QStringLiteral("Input count"), count);
+        const RenderGraphActivityFeedback feedback =
+            InspectRenderGraphActivity(mDocument, mSelectedFile, mSelectedConfiguration).value(mSelectedNode);
+        if (feedback.Activity == RenderGraphActivity::Unknown && feedback.Explanation.isEmpty() == false)
+        {
+            QLabel* problem = new QLabel(feedback.Explanation, &inoutParent);
+            problem->setObjectName(QStringLiteral("renderGraphSwitchProblem"));
+            problem->setWordWrap(true);
+            outFields.addRow(problem);
+        }
+        return;
+    }
     if (node.value(QStringLiteral("kind")).toString() == QStringLiteral("Buffer") &&
         node.contains(QStringLiteral("bytes_per_pixel")) == false)
     {
@@ -4285,12 +4371,17 @@ void RendererWorkspace::populateNodeFields(QFormLayout& outFields, QWidget& inou
                         });
             }
         }
+        const auto refreshShaders = [this, editor]() {
+            editor->SetShaderStages(
+                ListRenderGraphNodeStages(mDocument, mSelectedFile, mSelectedConfiguration, mSelectedNode),
+                getShaderFolders());
+        };
         connect(editor,
                 &RenderGraphPipelineEditor::Edited,
                 this,
-                [this, editor](const QJsonObject& candidate,
-                               RenderGraphShaderLanguage newShaderLanguage,
-                               const QString& newShaderFolder) {
+                [this, editor, refreshShaders](const QJsonObject& candidate,
+                                               RenderGraphShaderLanguage newShaderLanguage,
+                                               const QString& newShaderFolder) {
                     QString error;
                     const QJsonObject previous = selectedNode();
                     const QString invocation = QStringLiteral("invocation");
@@ -4322,14 +4413,45 @@ void RendererWorkspace::populateNodeFields(QFormLayout& outFields, QWidget& inou
                         return;
                     }
                     editor->SetShaderAssignments(selectedNode().value(QStringLiteral("shaders")).toArray());
-                    editor->SetShaderSources(getProgramSources(), getShaderFolders());
+                    refreshShaders();
                     // Refresh the other surface while retaining the controls that submitted this edit.
+                    documentEdited(status, mInspector->isAncestorOf(editor) == false, editor);
+                });
+        connect(editor,
+                &RenderGraphPipelineEditor::EntryChoicesRequested,
+                this,
+                [this, editor](const RenderGraphNodeStage& stage) {
+                    editor->SetEntryChoices(ListShaderEntries(mDocument, stage));
+                });
+        connect(editor,
+                &RenderGraphPipelineEditor::EntryEditRequested,
+                this,
+                [this, editor, refreshShaders](const ShaderEntryEdit& edit) {
+                    QString error;
+                    const RenderGraphDocumentStatus status =
+                        mDocument.EditShaderEntry({mSelectedFile, mSelectedConfiguration, mSelectedNode}, edit, error);
+                    if (status != RenderGraphDocumentStatus::Ok)
+                    {
+                        refreshShaders();
+                        editor->ShowEntryError(error);
+                        mStatus->setText(error);
+                        Q_EMIT NodeOperationFailed(error);
+                        return;
+                    }
+                    if (edit.Action == ShaderEntryAction::Unassign ||
+                        (edit.Action == ShaderEntryAction::Delete && edit.Function == edit.Stage.Function))
+                    {
+                        documentEdited(status);
+                        return;
+                    }
+                    editor->SetShaderAssignments(selectedNode().value(QStringLiteral("shaders")).toArray());
+                    refreshShaders();
                     documentEdited(status, mInspector->isAncestorOf(editor) == false, editor);
                 });
         connect(editor, &RenderGraphPipelineEditor::ShaderOpenRequested, this, [this, editor](const QString& shaderId) {
             openNodeShader(shaderId, editor);
         });
-        editor->SetShaderSources(getProgramSources(), getShaderFolders());
+        refreshShaders();
         connect(editor,
                 &RenderGraphPipelineEditor::ShaderSourceMoveRequested,
                 this,
@@ -4368,15 +4490,6 @@ void RendererWorkspace::populateNodeFields(QFormLayout& outFields, QWidget& inou
         connect(enable, &QPushButton::clicked, this, &RendererWorkspace::enableSceneMaterials);
         outFields.addRow(enable);
     }
-    if (CanDisableRenderGraphNode(node.value(QStringLiteral("kind")).toString()) == true)
-    {
-        QCheckBox* enabled = new QCheckBox(&inoutParent);
-        enabled->setObjectName(QStringLiteral("renderGraphField_enabled"));
-        enabled->setChecked(IsRenderGraphNodeEnabled(node));
-        enabled->setToolTip(DescribeDisabledNode(node.value(QStringLiteral("kind")).toString()));
-        connect(enabled, &QCheckBox::toggled, this, &RendererWorkspace::setSelectedNodeEnabled);
-        outFields.addRow(QStringLiteral("Enabled"), enabled);
-    }
     if (node.value(QStringLiteral("kind")).toString() == QStringLiteral("Raster"))
     {
         QPushButton* migrate = new QPushButton(QStringLiteral("Convert to Graphics Pipeline"), &inoutParent);
@@ -4406,7 +4519,12 @@ void RendererWorkspace::populateNodeFields(QFormLayout& outFields, QWidget& inou
         {
             continue;
         }
-        QStringList choices = GetChoices(name);
+        const bool isAntialiasingMode =
+            node.value(QStringLiteral("kind")) == QStringLiteral("Antialias") && name == QStringLiteral("mode");
+        QStringList choices =
+            isAntialiasingMode == true
+                ? QStringList{QStringLiteral("Off"), QStringLiteral("Fast"), QStringLiteral("Balanced")}
+                : GetChoices(name);
         if (choices.isEmpty() == true)
         {
             choices = GetNodeFieldChoices(mDocument, mSelectedFile, node, name);
@@ -4420,7 +4538,16 @@ void RendererWorkspace::populateNodeFields(QFormLayout& outFields, QWidget& inou
             connect(combo, &QComboBox::activated, this, [this, name, combo]() {
                 replaceSelectedField(name, combo->currentText());
             });
-            outFields.addRow(name == QStringLiteral("curve") ? QStringLiteral("Curve") : name, combo);
+            if (isAntialiasingMode == true)
+            {
+                combo->setToolTip(QStringLiteral("FXAA of the finished display image. Fast uses a short edge search; "
+                                                 "Balanced searches farther and blends more. Off shows the raster "
+                                                 "image unfiltered and adds no pass."));
+            }
+            outFields.addRow(name == QStringLiteral("curve") ? QStringLiteral("Curve")
+                             : isAntialiasingMode == true    ? QStringLiteral("Mode")
+                                                             : name,
+                             combo);
         }
         else if (node.value(QStringLiteral("kind")).toString() == QStringLiteral("Accumulate") &&
                  name == QStringLiteral("samples"))
@@ -5320,8 +5447,8 @@ void RendererWorkspace::replaceSelectedField(const QString& field, const QJsonVa
             node.remove(QStringLiteral("scale"));
         }
     }
-    // Authored mode and texture-type choices carry their dependent fields explicitly.
-    if (field == QStringLiteral("mode"))
+    // Authored raster modes and texture-type choices carry their dependent fields explicitly.
+    if (field == QStringLiteral("mode") && node.value(QStringLiteral("kind")) != QStringLiteral("Antialias"))
     {
         if (value.toString() == QStringLiteral("DepthOnly"))
         {
@@ -5366,22 +5493,21 @@ void RendererWorkspace::replaceSelectedField(const QString& field, const QJsonVa
 
 void RendererWorkspace::setSelectedNodeEnabled(bool isEnabled)
 {
-    QJsonObject node = selectedNode();
-    if (node.isEmpty() == true || CanDisableRenderGraphNode(node.value(QStringLiteral("kind")).toString()) == false ||
+    const QJsonObject node = selectedNode();
+    if (CanDisableRenderGraphNode(node.value(QStringLiteral("kind")).toString()) == false ||
         IsRenderGraphNodeEnabled(node) == isEnabled)
     {
         return;
     }
-    // Enabled is the default, so the saved source records only a disabled node.
-    if (isEnabled == true)
+    const RenderGraphDocumentStatus status =
+        mDocument.ToggleNodeEnabled(mSelectedFile, mSelectedConfiguration, mSelectedNode);
+    documentEdited(status);
+    if (status != RenderGraphDocumentStatus::Ok)
     {
-        node.remove(QStringLiteral("enabled"));
+        renderInspector();
+        Q_EMIT NodeFieldsChanged(nullptr);
+        Q_EMIT NodeOperationFailed(mStatus->text());
     }
-    else
-    {
-        node.insert(QStringLiteral("enabled"), false);
-    }
-    replaceSelectedNode(node);
 }
 
 void RendererWorkspace::replaceSelectedNode(const QJsonObject& node)
@@ -5944,6 +6070,22 @@ void RendererWorkspace::showNodeContextMenu(const QPoint& globalPosition,
         rename->setObjectName(QStringLiteral("renderGraphRenameNodeAction"));
         rename->setEnabled(CanCreateSubgraph());
         connect(rename, &QAction::triggered, this, &RendererWorkspace::promptRenameNode);
+    }
+    if (node.value(QStringLiteral("kind")) == QStringLiteral("Switch"))
+    {
+        QMenu* select = menu.addMenu(QStringLiteral("Select Input"));
+        select->setEnabled(CanCreateSubgraph());
+        const SwitchChoices choices = DescribeSwitchInputs(node, selectedConfiguration());
+        for (int32 number = 1; number <= choices.Labels.size(); ++number)
+        {
+            QAction* choice = select->addAction(choices.Labels.at(number - 1));
+            choice->setObjectName(QStringLiteral("renderGraphSwitchInput%1").arg(number));
+            choice->setCheckable(true);
+            choice->setChecked(number == node.value(QStringLiteral("selected")).toInt());
+            connect(choice, &QAction::triggered, this, [this, number]() {
+                replaceSelectedField(QStringLiteral("selected"), number);
+            });
+        }
     }
     if (CanDisableRenderGraphNode(node.value(QStringLiteral("kind")).toString()) == true)
     {

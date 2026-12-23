@@ -121,7 +121,8 @@ constexpr std::string_view PARAMETER_TAG = "@param";
     return previous == '=' || previous == '(' || previous == ',' ? DelimiterRole::Unclosable : DelimiterRole::Block;
 }
 
-/// The parameter name of an argument written `name = value` in text[start, end), or empty.
+/// The parameter name of an argument written `name = value`, `name => value` or `name <=> value` in
+/// text[start, end), or empty. `name <=` and `name ==` are comparisons.
 [[nodiscard]] std::string_view GetArgumentLabel(std::string_view text, usize start, usize end) noexcept
 {
     usize offset = SkipTrivia(text, start, end);
@@ -137,7 +138,8 @@ constexpr std::string_view PARAMETER_TAG = "@param";
     const std::string_view name = text.substr(nameStart, offset - nameStart);
     offset = SkipTrivia(text, offset, end);
     const bool isAssignment = offset < end && text[offset] == '=' && (offset + 1 >= end || text[offset + 1] != '=');
-    return isAssignment == true && IsKeyword(name) == false ? name : std::string_view{};
+    const bool isBinding = isAssignment == true || text.substr(offset, end - offset).starts_with("<=>") == true;
+    return isBinding == true && IsKeyword(name) == false ? name : std::string_view{};
 }
 
 /// The scanner's record of one open delimiter.

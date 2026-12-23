@@ -114,6 +114,7 @@
 #include <QColor>
 #include <QColorDialog>
 #include <QComboBox>
+#include <QContextMenuEvent>
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -135,6 +136,7 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QObject>
@@ -2208,6 +2210,21 @@ TEST_CASE("The editor's prebuilt engine default previews with no project files",
     CHECK(preview.GetPresentedGeneration() == 1);
     CHECK(preview.GetImage() == image);
 
+    // The default's Antialias smooths the triangle's edges only. A raw capture skips it on the same generation.
+    view.ShouldSkipAntialiasing = true;
+    preview.SetCamera(view, revision + 5);
+    CHECK(preview.GetImage() == image);
+    REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedRevision() == revision + 5; }) == true);
+    const QImage unfiltered = preview.GetImage();
+    CHECK(unfiltered != image);
+    CHECK(unfiltered.pixelColor(extent.width() / 2, extent.height() / 2) == center);
+    CHECK(unfiltered.pixelColor(0, 0) == image.pixelColor(0, 0));
+    view.ShouldSkipAntialiasing = false;
+    preview.SetCamera(view, revision + 6);
+    REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedRevision() == revision + 6; }) == true);
+    CHECK(preview.GetImage() == image);
+    CHECK(preview.GetPresentedGeneration() == 1);
+
     // The fixture shares the host interface and has no ToneMap on its final output.
     REQUIRE(preview.Load(QStringLiteral(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE)) == RenderGraphPreviewLoad::Staged);
     REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedGeneration() > 1; }) == true);
@@ -3969,6 +3986,55 @@ TEST_CASE("ReSTIR DI reports a rejected provider at the project binding and keep
 }
 #endif
 
+namespace
+{
+/// Set the default graph's Antialias mode through the node's canvas context menu, with Properties hidden.
+void ChangeAntialiasingOnCanvas(RendererWorkspace& inoutWorkspace, const QString& mode)
+{
+    constexpr int32 WORKSPACE_WIDTH = 1200;
+    constexpr int32 WORKSPACE_HEIGHT = 800;
+    constexpr QPointF NODE_INSET(20, 10);
+    const QString node = QStringLiteral("antialias");
+    inoutWorkspace.resize(WORKSPACE_WIDTH, WORKSPACE_HEIGHT);
+    inoutWorkspace.show();
+    QWidget* properties = inoutWorkspace.findChild<QWidget*>(QStringLiteral("renderGraphProperties"));
+    REQUIRE(properties != nullptr);
+    properties->hide();
+    REQUIRE(inoutWorkspace.SelectNode(inoutWorkspace.GetDocument().GetRootGraph(), QStringLiteral("Default"), node) ==
+            true);
+    QCoreApplication::processEvents();
+    RenderGraphCanvas& canvas = inoutWorkspace.GetCanvas();
+    canvas.Rebuild();
+    bool hasEdited = false;
+    QTimer::singleShot(0, &canvas, [&canvas, &hasEdited, &mode, properties]() {
+        QMenu* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        REQUIRE(menu != nullptr);
+        QAction* edit = menu->findChild<QAction*>(QStringLiteral("renderGraphEditNodeAction"));
+        REQUIRE(edit != nullptr);
+        QTimer::singleShot(0, &canvas, [&hasEdited, &mode, properties]() {
+            QDialog* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            REQUIRE(dialog != nullptr);
+            CHECK(properties->isVisible() == false);
+            QComboBox* modes = dialog->findChild<QComboBox*>(QStringLiteral("renderGraphField_mode"));
+            REQUIRE(modes != nullptr);
+            modes->setCurrentText(mode);
+            Q_EMIT modes->activated(modes->currentIndex());
+            hasEdited = true;
+            dialog->reject();
+        });
+        menu->close();
+        edit->trigger();
+    });
+    const QPoint point = canvas.mapFromScene(canvas.GetNodePosition(node) + NODE_INSET);
+    QContextMenuEvent context(QContextMenuEvent::Mouse, point, canvas.viewport()->mapToGlobal(point));
+    QApplication::sendEvent(canvas.viewport(), &context);
+    REQUIRE(hasEdited == true);
+    CHECK(inoutWorkspace.GetDocument()
+              .GetDraft(inoutWorkspace.GetDocument().GetRootGraph())
+              .contains("\"mode\": \"" + mode.toUtf8() + "\"") == true);
+}
+} // namespace
+
 TEST_CASE("World viewport follows project shaders and keeps drawable output after a failed edit",
           "[editor][render-graph][world-graph]")
 {
@@ -4100,6 +4166,19 @@ TEST_CASE("World viewport follows project shaders and keeps drawable output afte
     {
         REQUIRE(viewport.grab().save(capture) == true);
     }
+    // Antialias mode edits on the canvas, with Properties hidden, rebuild the graph behind the drawable view.
+    const QImage filtered = graphView->GetImage();
+    const uint64 filteredGeneration = workspace.GetPreviewOrNull()->GetPresentedGeneration();
+    ChangeAntialiasingOnCanvas(workspace, QStringLiteral("Off"));
+    REQUIRE(workspace.Save() == true);
+    bool hasLostView = false;
+    REQUIRE(waitFor([&]() {
+                hasLostView = hasLostView == true || graphView->GetImage().isNull() == true;
+                return workspace.GetPreviewOrNull()->GetPresentedGeneration() > filteredGeneration &&
+                       graphView->GetImage() != filtered;
+            }) == true);
+    CHECK(hasLostView == false);
+    CHECK(countPrimarySamples(graphView->GetImage(), false) >= COLORED_SAMPLE_MINIMUM);
     const QImage lastGood = graphView->GetImage();
     const uint64 generation = workspace.GetPreviewOrNull()->GetPresentedGeneration();
     const QWidget* noticeOrNull = viewport.findChild<QWidget*>(QStringLiteral("viewportRenderRecovery"));

@@ -27,6 +27,8 @@
 
 namespace ludus::editor
 {
+struct ShaderEntryEdit;
+
 /// Non-authoring cursor hint for the source transaction restored by Undo/Redo.
 struct RenderGraphTextState final
 {
@@ -135,6 +137,10 @@ enum class RenderGraphDocumentStatus : foundation::uint8
 /// no hidden/output directories, traversal or drive prefixes. Does not access disk.
 [[nodiscard]] bool IsRecoverySourcePath(const QString& path);
 
+/// The build manifest beside a root graph: `main.lushader.json` for `main.lurender.json`. Empty when
+/// rootGraph does not name a graph file, as for a document without a loaded package. Does not access disk.
+[[nodiscard]] QString GetRenderGraphManifestFile(const QString& rootGraph);
+
 /// Serialize a JSON object exactly like ludus_tools.render_graph.canonical_asset:
 /// sorted keys, two-space indentation, ASCII escapes and a trailing newline. Saving
 /// an editor draft therefore produces the same bytes as the shared CLI backend.
@@ -216,6 +222,10 @@ public:
     {
         return mRootGraph;
     }
+    /// Change a single pipeline slot and its entry registration as one undoable draft edit.
+    /// Unassign keeps the source and program. Delete checks references before removing a definition.
+    [[nodiscard]] RenderGraphDocumentStatus
+    EditShaderEntry(const RenderGraphNodeSelection& selection, const ShaderEntryEdit& edit, QString& outError);
     /// Package-relative files in the requested source version.
     [[nodiscard]] QStringList GetFiles(RenderGraphSource source = RenderGraphSource::Draft) const;
     [[nodiscard]] QByteArray GetDraft(const QString& file) const;
@@ -254,6 +264,11 @@ public:
     AddShaderBufferAccess(const QString& manifest, const QString& file, const QString& function, QString& outError);
     /// Parse a draft graph document; returns false for missing or non-object JSON.
     [[nodiscard]] bool GetGraph(const QString& file, QJsonObject& outGraph) const;
+
+    /// Toggle only the node's enabled flag in one undo step. Keep even incomplete wires,
+    /// shader records and subgraph overrides intact. A missing node leaves history unchanged.
+    [[nodiscard]] RenderGraphDocumentStatus
+    ToggleNodeEnabled(const QString& file, const QString& configuration, const QString& node);
 
     /// Replace a node atomically, preserving connected port identities and types.
     /// Subgraph replacements automatically disconnect missing/incompatible ports and clear

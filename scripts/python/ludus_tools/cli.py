@@ -566,7 +566,8 @@ def cmd_scripts_cook(args) -> int:
     import subprocess
     try:
         result = behavior_cook.cook(*(Path(getattr(args, name)) for name in
-            ("contract", "package", "output", "profile", "compiler", "analyzer")))
+            ("contract", "package", "output", "profile", "compiler", "analyzer")),
+            catalog_path=None if args.catalog is None else Path(args.catalog))
     except (KeyError, TypeError, RecursionError, subprocess.SubprocessError) as error:
         detail = getattr(error, "stderr", b"") or b""
         raise ToolingError("BehaviorCookFailed", str(error) + "\n" + detail[-8192:].decode(errors="replace")) from error
@@ -586,6 +587,23 @@ def cmd_install_butler(args) -> int:
     return EXIT_OK
 
 
+def _render_callbacks(args) -> int:
+    if args.graph_action == "compile-callbacks":
+        from .render_callbacks import write
+        kind = "world" if args.world is not None else "scene"
+        plan = write(args.project, args.output, kind, getattr(args, kind), graph=args.graph,
+                     configuration=args.configuration)
+        result = {"digest": plan["digest"], "operations": [row["id"] for row in plan["operations"]]}
+    else:
+        from . import render_callback_edit as editing
+        if args.graph_action == "describe-callbacks":
+            result = editing.describe(args.project)
+        else:
+            result = editing.edit(args.project, sys.stdin.buffer.read(editing.MAX_REQUEST_BYTES + 1), apply=args.apply)
+    print(_json.dumps({"schema": 1, "callbacks": result} if args.json else result, indent=None if args.json else 2))
+    return EXIT_OK
+
+
 def cmd_render_graph(args) -> int:
     from . import render_graph
 
@@ -594,6 +612,8 @@ def cmd_render_graph(args) -> int:
         document = scripts.save(args.project, sys.stdin.buffer.read(scripts.MAX_BYTES + 1), apply=args.apply)
         print(_json.dumps({"schema": 1, "document": document} if args.json else document, indent=2))
         return EXIT_OK
+    if args.graph_action in ("describe-callbacks", "edit-callbacks", "compile-callbacks"):
+        return _render_callbacks(args)
     if args.graph_action in ("cook-bindings", "verify-bindings"):
         return _bound_graphs(args)
     if args.graph_action in ("resolve", "resolve-scripts", "compile-variables", "save-bindings", "describe-bindings"):
@@ -1113,6 +1133,16 @@ def build_parser() -> argparse.ArgumentParser:
     scripts.add_argument("--project", required=True)
     scripts.add_argument("--apply", action="store_true", help="atomically replace ludus.render-scripts.json")
     scripts.set_defaults(func=cmd_render_graph)
+    callbacks = graphs.add_parser("compile-callbacks", parents=[resolve],
+                                  help="write typed C++ views and the static registry of the selected render callbacks")
+    callbacks.add_argument("--output", required=True, help="directory that receives only generated files")
+    callbacks = graphs.add_parser("describe-callbacks", help="list render callbacks, variables and their owners")
+    callbacks.add_argument("--project", required=True, help="project root directory")
+    callbacks.set_defaults(func=cmd_render_graph)
+    callbacks = graphs.add_parser("edit-callbacks", help="preview one render callback edit from JSON on stdin")
+    callbacks.add_argument("--project", required=True, help="project root directory")
+    callbacks.add_argument("--apply", action="store_true", help="save the edit and create its new source files")
+    callbacks.set_defaults(func=cmd_render_graph)
     save = graphs.add_parser("save-bindings", help="validate and save ludus.rendering.json from UTF-8 stdin")
     save.add_argument("--project", required=True, help="project root directory")
     save.set_defaults(func=cmd_render_graph)
@@ -1373,6 +1403,7 @@ def build_parser() -> argparse.ArgumentParser:
     cook = scripts.add_parser("cook", help="explicit paired-tool cook; never downloads tools")
     for flag in ("contract", "package", "output", "profile", "compiler", "analyzer"):
         cook.add_argument("--" + flag, required=True)
+    cook.add_argument("--catalog", help="content catalog that asset references are checked against")
     cook.set_defaults(func=cmd_scripts_cook)
 
     sdk = sub.add_parser("sdk", help="manage installed SDKs").add_subparsers(dest="cmd", required=True)

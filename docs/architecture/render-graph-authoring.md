@@ -355,6 +355,7 @@ RS3 adds [asynchronous reads of completed results](../development/render-graph-a
 with bounded copies and CPU reductions.
 RS4 adds [staged writes, an optional GPU branch and later-render feedback](../development/render-graph-authoring.md#stage-script-writes-and-optional-gpu-work)
 as native building blocks. The editor and player do not yet schedule them.
+RV4 adds [C++ callbacks built, run and repaired in the Editor](../development/render-graph-authoring.md#write-a-render-callback-in-c).
 Automatic scheduling and the remaining editor interactions below
 are proposals from [#3888](https://github.com/The-Ludus-Project/Ludus/issues/3888)
 and [#3916](https://github.com/The-Ludus-Project/Ludus/issues/3916).
@@ -456,8 +457,13 @@ cover explicit build and host admission. The
 [dependency schedule](../development/render-graph-authoring.md#schedule-operations-from-changes-and-render-events)
 compiles watched sources and reverse edges and runs operations from changes and
 render events. Scalar inputs reach Luau and native callbacks through the RS2 host.
-The editor viewport and player do not run the schedule yet. Live inspection and
-the editor journeys below remain planned.
+RV4 implements the C++ iteration part in the Editor's
+[Logic window](../development/render-graph-authoring.md#write-a-render-callback-in-c).
+Its worker process announces the digest of the generated plan before it receives
+data, exchanges bounded little-endian frames over pipes and is replaced after a
+crash, a timeout or a stop. A player links the same registry statically. The
+editor viewport and player do not run the schedule yet. Live inspection and the
+remaining editor journeys below are planned.
 A project declares a value once and binds it wherever it is needed. The engine
 knows the type, lifetime and allowed operations. Names such as `AperturePower`
 and `ExposureGain` belong to the project. No field is added to World, a
@@ -853,7 +859,7 @@ a blocking wait in a percentile. Use the
 | [RV1 · Variable declarations](https://github.com/The-Ludus-Project/Ludus/issues/3917) | Stable IDs, scoped storage, generated bindings and installed-tool round trips |
 | [RV2 · Dependency scheduling](https://github.com/The-Ludus-Project/Ludus/issues/3918) | First use, coalesced changes, phase ordering, publication and stale work |
 | [RV3 · Editor authoring](https://github.com/The-Ludus-Project/Ludus/issues/3919) | Variables and Events, field picking, reusable operations and inspection |
-| [RV4 · Native iteration](https://github.com/The-Ludus-Project/Ludus/issues/3920) | Author, build, run and repair C++ entirely in the desktop editor |
+| [RV4 · Native iteration](https://github.com/The-Ludus-Project/Ludus/issues/3920) | Author, build, run and repair C++ entirely in the desktop editor. [Delivered](../development/render-graph-authoring.md#write-a-render-callback-in-c) for variable callbacks |
 | [RV5 · Baselines](https://github.com/The-Ludus-Project/Ludus/issues/3921) | Save, relocate, reopen, verify provenance and compare scalar results |
 | [RS1 · Resource contracts](https://github.com/The-Ludus-Project/Ludus/issues/3889) | Resolver matrix, typed permissions, invalid ranges and deterministic installed tooling |
 | [RS2 · Callback host](https://github.com/The-Ludus-Project/Ludus/issues/3890) | Native and Luau traces agree through two views, pause, rejection and reload |
@@ -2331,15 +2337,33 @@ The logical plan retains both operations and their color resource versions;
 execution fuses them into the ray producer in linear-mean, exposure, Reinhard,
 sRGB order before the RGBA8 write. Without ToneMap, the graph clamps linear RGB
 at that write. In-place version ownership rejects readers of an intermediate
-raw version alongside a transformed version. A node authored with `"enabled": false`
-is [disabled](../development/render-graph-authoring.md#disable-a-node): source
-loading forwards its input's source to its consumers before validation of routes
-and lowering, so the plan and runtime package contain no trace of it and need no
-version change. Of the pass-through kinds, only Accumulate, Denoise and ToneMap admit the field,
-because each has one input and one output of the same type and extent. Export, a sink,
-also admits it: a disabled Export keeps its structurally checked wire but is not a root,
-so route selection never retains its producers. This bounded profile accepts ray
+raw version alongside a transformed version. This bounded profile accepts ray
 color only; it does not promise a general HDR raster post-processing pipeline.
+
+An [Antialias node](../development/render-graph-authoring.md#antialias-raster-output)
+follows ToneMap for a clustered deferred pass and is fused into it: the plan keeps the
+node, its order and its resource version, and `Pass::Antialiasing` carries the mode. The
+renderer draws the pass into a private image and filters that into the output, so the
+graph allocates nothing for it and Off is byte-identical to a graph without the node.
+A ray or scene compute image passes through the node with no operation in the plan.
+Runtime package version 55 appends one `SpatialAntialiasing` word per pass and is written
+only when a pass filters. It implies every earlier capability, so repackaging a generation
+that predates version 54's per-face point shadows is rejected with a rebuild request.
+
+A [Switch](../development/render-graph-authoring.md#switch-between-color-inputs)
+selects a one-based color input during graph compilation. Structural validation
+covers all inputs before route selection. Only the selected input creates a
+dependency for this consumer. Its initialized value reaches downstream nodes
+with the original resource version, camera and producer, so Accumulate can
+still fuse into the selected transport. A Switch adds no runtime operation.
+
+Any node can be [disabled](../development/render-graph-authoring.md#disable-a-node).
+The compiler checks the authored graph before resolving requested outputs
+for each instance. It skips disabled effects and descends only into retained
+Subgraphs. Consumers of a disabled output use the paired input's existing
+value, with its original producer, resource version and camera provenance.
+Ambiguous, missing and undefined sources fail validation. Disabled nodes need
+no runtime opcode or package version change.
 
 Numeric plan version 10 and runtime package version 14 append the float32
 ToneMappingExposure field after AccumulationSamples. Zero bypasses conversion;

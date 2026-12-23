@@ -45,10 +45,12 @@ jobs:
     name: MSVC host and D3D12 / ${{ matrix.generator }}${{ matrix.flavor && format(' ({0})', matrix.flavor) || '' }}
     runs-on: windows-2022
     # Sanitized WARP and Editor runs can take more than an hour on hosted runners. The runtime ASan lane needed 79-86 min
-    # of 90 and then timed out at 90 on slower runners (batch 50939666369), so it has 120 min. The Ninja lane passed in
-    # 38-57 min depending on the runner (57 min in batch 50382224933, 53 min in batch 50995707165), so it has 75 min.
+    # of 90 and then timed out at 90 on slower runners (batch 50939666369), so it has 120 min. The Editor
+    # ASan lane reached 76-81 min of 90 in batches 51206300424, 51246438429 and 51280036333, so it has 120 min too.
+    # The Ninja lane passed in 38-57 min depending on the runner (57 min in batch 50382224933, 53 min in batch
+    # 50995707165), so it has 75 min.
     timeout-minutes: >-
-      ${{ matrix.generator == 'MSVC ASan' && 120 || matrix.generator == 'Editor ASan' && 90 ||
+      ${{ (matrix.generator == 'MSVC ASan' || matrix.generator == 'Editor ASan') && 120 ||
       matrix.generator == 'Ninja' && 75 || 60 }}
     strategy:
       fail-fast: false
@@ -189,25 +191,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Windows editor configure failed' }
           cmake --build --preset $env:LUDUS_WINDOWS_EDITOR_PRESET --target ludus_editor ludus_editor_tests -- -k 0
           if ($LASTEXITCODE -ne 0) { throw 'Windows editor build failed' }
-          $testNames = @(
-            'ludus_editor_d3d12_viewport', 'ludus_editor_d3d12_high_dpi', 'ludus_editor_hosted_play',
-            'ludus_editor_startup_sound',
-            'ludus_editor_tests_0', 'ludus_editor_tests_1', 'ludus_editor_tests_2', 'ludus_editor_tests_3',
-            'ludus_render_graph_configuration_tests_0', 'ludus_render_graph_configuration_tests_1',
-            'ludus_document_well_tests', 'ludus_code_editor_tests', 'ludus_editor_browser_content_tests',
-            'ludus_project_explorer_tests', 'ludus_texture_display_conversion_tests',
-            'ludus_render_graph_pipeline_tests', 'ludus_shader_interface_tests',
-            'ludus_render_graph_live_build_tests', 'ludus_editor_geometry_tests'
-          )
-          $suite = '^(' + ($testNames -join '|') + ')$'
-          $tests = ctest --preset $env:LUDUS_WINDOWS_EDITOR_PRESET --show-only=json-v1 --tests-regex $suite | ConvertFrom-Json
-          foreach ($name in $testNames) {
-            if ($name -notin $tests.tests.name) { throw "Missing Windows editor acceptance test $name" }
-          }
-          ctest --preset $env:LUDUS_WINDOWS_EDITOR_PRESET --tests-regex $suite --output-on-failure --output-junit "$PWD/out/windows-msvc-probe/editor.xml"
+          # The test and shard list belongs to the candidate, so it can change without a promoted workflow.
+          python -c "import sys; sys.path.insert(0, 'tests/build_contract'); from windows_qualification import run_editor_tests; run_editor_tests(sys.argv[1], 'out/windows-msvc-probe/editor.xml')" $env:LUDUS_WINDOWS_EDITOR_PRESET
           if ($LASTEXITCODE -ne 0) { throw 'Windows editor or Direct3D 12 acceptance failed' }
-          python -c "import sys; sys.path.insert(0, 'tests/build_contract'); from windows_qualification import check_results; check_results('out/windows-msvc-probe/editor.xml', sys.argv[1:])" @testNames
-          if ($LASTEXITCODE -ne 0) { throw 'Windows editor test inventory failed' }
       - name: Install and verify the tools-only Windows shader worker
         if: matrix.generator == 'Ninja'
         run: |

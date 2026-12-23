@@ -56,46 +56,50 @@ QString GetSpaceName(ReferenceComparisonSpace space)
 
 namespace
 {
-/// Compare reference means with another image of the same extent. readColor(x, y, outColor) supplies the other
-/// image's stored colour: display values in [0, 1] for ReferenceComparisonSpace::Display, linear radiance for
-/// Linear. It returns false for a pixel that has no value to compare. Linear values are display-encoded with
-/// display, as the viewport output they stand for is.
-template <typename ReadReference, typename ReadColor>
-bool CompareWithReference(const ReadReference& readReference,
-                          const renderer::ReferenceCaptureInfo& information,
-                          bool hasReferenceFailed,
-                          ReferenceComparisonSpace space,
-                          bool isReferenceDisplayEncoded,
-                          const ViewportDisplayTransform& display,
-                          const ReadColor& readColor,
-                          ReferenceComparison& outComparison,
-                          QImage& outDifference,
-                          QString& outError)
+/// Start comparing images of information's extent at the first row.
+bool BeginComparison(const renderer::ReferenceCaptureInfo& information,
+                     bool hasReferenceFailed,
+                     ReferenceComparisonSpace space,
+                     const ViewportDisplayTransform& display,
+                     ReferenceComparisonRows& outRows,
+                     QString& outError)
 {
-    const uint32 width = information.Width;
-    const uint32 height = information.Height;
-    const usize count = static_cast<usize>(width) * height;
-    ReferenceComparison comparison;
-    comparison.Space = space;
-    comparison.Width = width;
-    comparison.Height = height;
-    comparison.TargetReferenceSamples = information.TargetSamples;
-    comparison.HasReferenceFailed = hasReferenceFailed == true || information.InvalidContributions != 0;
-    QImage difference(static_cast<int32>(width), static_cast<int32>(height), QImage::Format_RGB32);
-    if (difference.isNull() == true)
+    ReferenceComparisonRows rows;
+    rows.Comparison.Space = space;
+    rows.Comparison.Width = information.Width;
+    rows.Comparison.Height = information.Height;
+    rows.Comparison.TargetReferenceSamples = information.TargetSamples;
+    rows.Comparison.HasReferenceFailed = hasReferenceFailed == true || information.InvalidContributions != 0;
+    rows.Display = display;
+    rows.Difference =
+        QImage(static_cast<int32>(information.Width), static_cast<int32>(information.Height), QImage::Format_RGB32);
+    if (rows.Difference.isNull() == true)
     {
         outError = QStringLiteral("Could not allocate the difference image.");
         return false;
     }
-    float64 absoluteSum = 0;
-    float64 squaredSum = 0;
-    float64 relativeSum = 0;
-    float64 signedLuminanceSum = 0;
-    uint64 visiblyDifferent = 0;
-    uint32 minimumSamples = ~uint32{0};
-    for (uint32 y = 0; y < height; ++y)
+    outRows = Move(rows);
+    return true;
+}
+
+/// Compare the next rowCount rows of reference means with another image of the same extent. readColor(x, y, outColor)
+/// supplies the other image's stored colour: display values in [0, 1] for ReferenceComparisonSpace::Display, linear
+/// radiance for Linear. It returns false for a pixel that has no value to compare. Linear values are display-encoded
+/// with the comparison's display transform, as the viewport output they stand for is.
+template <typename ReadReference, typename ReadColor>
+void CompareRows(uint32 rowCount,
+                 bool isReferenceDisplayEncoded,
+                 const ReadReference& readReference,
+                 const ReadColor& readColor,
+                 ReferenceComparisonRows& inoutRows)
+{
+    ReferenceComparison& comparison = inoutRows.Comparison;
+    const ViewportDisplayTransform& display = inoutRows.Display;
+    const uint32 width = comparison.Width;
+    const uint32 end = inoutRows.NextRow + rowCount;
+    for (uint32 y = inoutRows.NextRow; y < end; ++y)
     {
-        QRgb* row = reinterpret_cast<QRgb*>(difference.scanLine(static_cast<int32>(y)));
+        QRgb* row = reinterpret_cast<QRgb*>(inoutRows.Difference.scanLine(static_cast<int32>(y)));
         for (uint32 x = 0; x < width; ++x)
         {
             const renderer::ReferencePixel& pixel = readReference(x, y);
@@ -136,74 +140,85 @@ bool CompareWithReference(const ReadReference& readReference,
             {
                 const float64 error =
                     static_cast<float64>(rasterValue[channel]) - static_cast<float64>(referenceValue[channel]);
-                absoluteSum += math::Abs(error);
-                squaredSum += error * error;
+                inoutRows.AbsoluteSum += math::Abs(error);
+                inoutRows.SquaredSum += error * error;
                 comparison.MaximumAbsoluteError = math::Max(comparison.MaximumAbsoluteError, math::Abs(error));
                 const float64 referenceChannel = static_cast<float64>(referenceValue[channel]);
-                relativeSum += error * error / (referenceChannel * referenceChannel + REFERENCE_RELATIVE_ERROR_EPSILON);
+                inoutRows.RelativeSum +=
+                    error * error / (referenceChannel * referenceChannel + REFERENCE_RELATIVE_ERROR_EPSILON);
                 largestDisplayError =
                     math::Max(largestDisplayError,
                               math::Abs(static_cast<float64>(rasterDisplay[channel] - referenceDisplay[channel])));
             }
-            signedLuminanceSum += static_cast<float64>(ComputeLuminance(rasterValue)) -
-                                  static_cast<float64>(ComputeLuminance(referenceValue));
+            inoutRows.SignedLuminanceSum += static_cast<float64>(ComputeLuminance(rasterValue)) -
+                                            static_cast<float64>(ComputeLuminance(referenceValue));
             if (largestDisplayError > REFERENCE_VISIBLE_DISPLAY_ERROR)
             {
-                ++visiblyDifferent;
+                ++inoutRows.VisiblyDifferent;
             }
             const float32 displayDifference = ComputeLuminance(rasterDisplay) - ComputeLuminance(referenceDisplay);
             row[x] = qRgb(ScaleDifference(displayDifference), 0, ScaleDifference(-displayDifference));
-            minimumSamples = math::Min(minimumSamples, pixel.Samples);
+            inoutRows.MinimumSamples = math::Min(inoutRows.MinimumSamples, pixel.Samples);
             ++comparison.ComparedPixels;
         }
     }
-    if (comparison.ComparedPixels == 0)
+    inoutRows.NextRow = end;
+}
+
+/// CompareRows over a whole image.
+template <typename ReadReference, typename ReadColor>
+bool CompareWithReference(const ReadReference& readReference,
+                          const renderer::ReferenceCaptureInfo& information,
+                          bool hasReferenceFailed,
+                          ReferenceComparisonSpace space,
+                          bool isReferenceDisplayEncoded,
+                          const ViewportDisplayTransform& display,
+                          const ReadColor& readColor,
+                          ReferenceComparison& outComparison,
+                          QImage& outDifference,
+                          QString& outError)
+{
+    ReferenceComparisonRows rows;
+    if (BeginComparison(information, hasReferenceFailed, space, display, rows, outError) == false)
     {
-        outError = QStringLiteral("No reference pixel has a committed sample on both sides yet.");
         return false;
     }
-    const float64 pixels = static_cast<float64>(comparison.ComparedPixels);
-    const float64 channels = pixels * static_cast<float64>(RGB_CHANNELS);
-    comparison.MinimumReferenceSamples = minimumSamples;
-    comparison.MinimumImageSamples = comparison.ComparedPixels == count ? minimumSamples : 0;
-    comparison.IsReferenceComplete = comparison.HasReferenceFailed == false && information.TargetSamples != 0 &&
-                                     comparison.MinimumImageSamples >= information.TargetSamples;
-    comparison.MeanAbsoluteError = absoluteSum / channels;
-    const float64 meanSquare = squaredSum / channels;
-    comparison.RootMeanSquareError = math::Sqrt(meanSquare);
-    comparison.MeanSignedLuminanceError = signedLuminanceSum / pixels;
-    comparison.VisiblyDifferentFraction = static_cast<float64>(visiblyDifferent) / pixels;
-    if (comparison.Space == ReferenceComparisonSpace::Display)
+    CompareRows(information.Height, isReferenceDisplayEncoded, readReference, readColor, rows);
+    return FinishComparison(rows, outComparison, outDifference, outError);
+}
+
+/// Rows that referenceRows holds for the next group; zero when they are no whole rows or exceed the image.
+uint32 CountNextRows(BorrowedView<const renderer::ReferencePixel> referenceRows,
+                     const ReferenceComparisonRows& rows) noexcept
+{
+    const usize width = rows.Comparison.Width;
+    const usize remaining = usize{rows.Comparison.Height} - rows.NextRow;
+    if (width == 0 || referenceRows.GetSize() % width != 0 || referenceRows.GetSize() / width > remaining)
     {
-        comparison.PeakSignalToNoiseRatio =
-            meanSquare > 0 ? math::Min(REFERENCE_MAXIMUM_PSNR,
-                                       -DECIBELS_PER_DECADE * math::Log(meanSquare) / math::Log(DECADE_BASE))
-                           : REFERENCE_MAXIMUM_PSNR;
+        return 0;
     }
-    else
-    {
-        comparison.RelativeMeanSquareError = relativeSum / channels;
-    }
-    outComparison = comparison;
-    outDifference = Move(difference);
-    return true;
+    return static_cast<uint32>(referenceRows.GetSize() / width);
+}
+
+QString DescribeReferenceSizeMismatch(usize pixels, const renderer::ReferenceCaptureInfo& information)
+{
+    return QStringLiteral("The reference (%1 pixels) does not match its extent (%2 × %3).")
+        .arg(pixels)
+        .arg(information.Width)
+        .arg(information.Height);
 }
 } // namespace
 
-bool CompareRasterWithReference(BorrowedView<const renderer::ReferencePixel> reference,
-                                const renderer::ReferenceCaptureInfo& information,
-                                bool hasReferenceFailed,
-                                const InspectedTexture& raster,
-                                const ViewportDisplayTransform& display,
-                                ReferenceComparison& outComparison,
-                                QImage& outDifference,
-                                QString& outError)
+bool BeginRasterComparison(const renderer::ReferenceCaptureInfo& information,
+                           bool hasReferenceFailed,
+                           const InspectedTexture& raster,
+                           const ViewportDisplayTransform& display,
+                           ReferenceComparisonRows& outRows,
+                           QString& outError)
 {
     const uint32 width = information.Width;
     const uint32 height = information.Height;
-    const usize count = static_cast<usize>(width) * height;
-    if (width == 0 || height == 0 || reference.GetSize() != count || raster.IsValid() == false ||
-        raster.Width != width || raster.Height != height)
+    if (width == 0 || height == 0 || raster.IsValid() == false || raster.Width != width || raster.Height != height)
     {
         outError = QStringLiteral("The raster image (%1 × %2) does not match the reference extent (%3 × %4).")
                        .arg(raster.Width)
@@ -217,6 +232,58 @@ bool CompareRasterWithReference(BorrowedView<const renderer::ReferencePixel> ref
         outError = QStringLiteral("The viewport output is a depth texture; choose a colour output to compare.");
         return false;
     }
+    return BeginComparison(information,
+                           hasReferenceFailed,
+                           raster.Encoding == TexelEncoding::Rgba16Float ? ReferenceComparisonSpace::Linear
+                                                                         : ReferenceComparisonSpace::Display,
+                           display,
+                           outRows,
+                           outError);
+}
+
+bool BeginGraphComparison(const renderer::ReferenceCaptureInfo& information,
+                          bool hasReferenceFailed,
+                          BorrowedView<const renderer::RenderGraphCapturePixel> capture,
+                          uint32 captureWidth,
+                          uint32 captureHeight,
+                          const ViewportDisplayTransform& display,
+                          ReferenceComparisonRows& outRows,
+                          QString& outError)
+{
+    const uint32 width = information.Width;
+    const uint32 height = information.Height;
+    if (width == 0 || height == 0 || capture.GetSize() != usize{width} * height || captureWidth != width ||
+        captureHeight != height)
+    {
+        outError = QStringLiteral("The graph capture (%1 × %2) does not match the reference extent (%3 × %4).")
+                       .arg(captureWidth)
+                       .arg(captureHeight)
+                       .arg(width)
+                       .arg(height);
+        return false;
+    }
+    return BeginComparison(information,
+                           hasReferenceFailed,
+                           ReferenceComparisonSpace::Linear,
+                           display,
+                           outRows,
+                           outError);
+}
+
+bool CompareRasterRows(BorrowedView<const renderer::ReferencePixel> referenceRows,
+                       const InspectedTexture& raster,
+                       ReferenceComparisonRows& inoutRows)
+{
+    const uint32 rowCount = CountNextRows(referenceRows, inoutRows);
+    if (rowCount == 0 || raster.Width != inoutRows.Comparison.Width || raster.Height != inoutRows.Comparison.Height)
+    {
+        return false;
+    }
+    const auto readReference = [&referenceRows, first = inoutRows.NextRow, width = inoutRows.Comparison.Width](
+                                   uint32 x,
+                                   uint32 y) -> const renderer::ReferencePixel& {
+        return referenceRows[usize{y - first} * width + x];
+    };
     const auto readTexel = [&raster](uint32 x, uint32 y, math::Vector3& outColor) {
         TexelValue texel;
         if (ReadTexel(raster, x, y, texel) == false)
@@ -226,20 +293,100 @@ bool CompareRasterWithReference(BorrowedView<const renderer::ReferencePixel> ref
         outColor = {texel.Channels[0], texel.Channels[1], texel.Channels[2]};
         return true;
     };
-    const auto readReference = [&reference, width](uint32 x, uint32 y) -> const renderer::ReferencePixel& {
-        return reference[static_cast<usize>(y) * width + x];
+    CompareRows(rowCount, false, readReference, readTexel, inoutRows);
+    return true;
+}
+
+bool CompareGraphRows(BorrowedView<const renderer::ReferencePixel> referenceRows,
+                      BorrowedView<const renderer::RenderGraphCapturePixel> capture,
+                      ReferenceComparisonRows& inoutRows)
+{
+    const uint32 width = inoutRows.Comparison.Width;
+    const uint32 rowCount = CountNextRows(referenceRows, inoutRows);
+    if (rowCount == 0 || capture.GetSize() != usize{width} * inoutRows.Comparison.Height)
+    {
+        return false;
+    }
+    const auto readReference =
+        [&referenceRows, first = inoutRows.NextRow, width](uint32 x, uint32 y) -> const renderer::ReferencePixel& {
+        return referenceRows[usize{y - first} * width + x];
     };
-    return CompareWithReference(readReference,
-                                information,
-                                hasReferenceFailed,
-                                raster.Encoding == TexelEncoding::Rgba16Float ? ReferenceComparisonSpace::Linear
-                                                                              : ReferenceComparisonSpace::Display,
-                                false,
-                                display,
-                                readTexel,
-                                outComparison,
-                                outDifference,
-                                outError);
+    // Linear means compare with the reference's means directly; a pixel without graph samples is uncompared.
+    const auto readMean = [&capture, width](uint32 x, uint32 y, math::Vector3& outColor) {
+        const renderer::RenderGraphCapturePixel& pixel = capture[usize{y} * width + x];
+        outColor = pixel.Mean;
+        return pixel.Samples != 0;
+    };
+    CompareRows(rowCount, false, readReference, readMean, inoutRows);
+    return true;
+}
+
+bool FinishComparison(ReferenceComparisonRows& inoutRows,
+                      ReferenceComparison& outComparison,
+                      QImage& outDifference,
+                      QString& outError)
+{
+    ReferenceComparison comparison = inoutRows.Comparison;
+    if (inoutRows.NextRow != comparison.Height)
+    {
+        outError = QStringLiteral("The comparison has rows left to compare.");
+        return false;
+    }
+    if (comparison.ComparedPixels == 0)
+    {
+        outError = QStringLiteral("No reference pixel has a committed sample on both sides yet.");
+        return false;
+    }
+    const float64 pixels = static_cast<float64>(comparison.ComparedPixels);
+    const float64 channels = pixels * static_cast<float64>(RGB_CHANNELS);
+    comparison.MinimumReferenceSamples = inoutRows.MinimumSamples;
+    comparison.MinimumImageSamples =
+        comparison.ComparedPixels == uint64{comparison.Width} * comparison.Height ? inoutRows.MinimumSamples : 0;
+    comparison.IsReferenceComplete = comparison.HasReferenceFailed == false && comparison.TargetReferenceSamples != 0 &&
+                                     comparison.MinimumImageSamples >= comparison.TargetReferenceSamples;
+    comparison.MeanAbsoluteError = inoutRows.AbsoluteSum / channels;
+    const float64 meanSquare = inoutRows.SquaredSum / channels;
+    comparison.RootMeanSquareError = math::Sqrt(meanSquare);
+    comparison.MeanSignedLuminanceError = inoutRows.SignedLuminanceSum / pixels;
+    comparison.VisiblyDifferentFraction = static_cast<float64>(inoutRows.VisiblyDifferent) / pixels;
+    if (comparison.Space == ReferenceComparisonSpace::Display)
+    {
+        comparison.PeakSignalToNoiseRatio =
+            meanSquare > 0 ? math::Min(REFERENCE_MAXIMUM_PSNR,
+                                       -DECIBELS_PER_DECADE * math::Log(meanSquare) / math::Log(DECADE_BASE))
+                           : REFERENCE_MAXIMUM_PSNR;
+    }
+    else
+    {
+        comparison.RelativeMeanSquareError = inoutRows.RelativeSum / channels;
+    }
+    outComparison = comparison;
+    outDifference = Move(inoutRows.Difference);
+    inoutRows = {};
+    return true;
+}
+
+bool CompareRasterWithReference(BorrowedView<const renderer::ReferencePixel> reference,
+                                const renderer::ReferenceCaptureInfo& information,
+                                bool hasReferenceFailed,
+                                const InspectedTexture& raster,
+                                const ViewportDisplayTransform& display,
+                                ReferenceComparison& outComparison,
+                                QImage& outDifference,
+                                QString& outError)
+{
+    ReferenceComparisonRows rows;
+    if (BeginRasterComparison(information, hasReferenceFailed, raster, display, rows, outError) == false)
+    {
+        return false;
+    }
+    if (reference.GetSize() != usize{information.Width} * information.Height ||
+        CompareRasterRows(reference, raster, rows) == false)
+    {
+        outError = DescribeReferenceSizeMismatch(reference.GetSize(), information);
+        return false;
+    }
+    return FinishComparison(rows, outComparison, outDifference, outError);
 }
 
 bool CompareGraphCaptureWithReference(BorrowedView<const renderer::ReferencePixel> reference,
@@ -253,38 +400,25 @@ bool CompareGraphCaptureWithReference(BorrowedView<const renderer::ReferencePixe
                                       QImage& outDifference,
                                       QString& outError)
 {
-    const uint32 width = information.Width;
-    const uint32 height = information.Height;
-    const usize count = static_cast<usize>(width) * height;
-    if (width == 0 || height == 0 || reference.GetSize() != count || capture.GetSize() != count ||
-        captureWidth != width || captureHeight != height)
+    ReferenceComparisonRows rows;
+    if (BeginGraphComparison(information,
+                             hasReferenceFailed,
+                             capture,
+                             captureWidth,
+                             captureHeight,
+                             display,
+                             rows,
+                             outError) == false)
     {
-        outError = QStringLiteral("The graph capture (%1 × %2) does not match the reference extent (%3 × %4).")
-                       .arg(captureWidth)
-                       .arg(captureHeight)
-                       .arg(width)
-                       .arg(height);
         return false;
     }
-    // Linear means compare with the reference's means directly; a pixel without graph samples is uncompared.
-    const auto readMean = [&capture, width](uint32 x, uint32 y, math::Vector3& outColor) {
-        const renderer::RenderGraphCapturePixel& pixel = capture[static_cast<usize>(y) * width + x];
-        outColor = pixel.Mean;
-        return pixel.Samples != 0;
-    };
-    const auto readReference = [&reference, width](uint32 x, uint32 y) -> const renderer::ReferencePixel& {
-        return reference[static_cast<usize>(y) * width + x];
-    };
-    return CompareWithReference(readReference,
-                                information,
-                                hasReferenceFailed,
-                                ReferenceComparisonSpace::Linear,
-                                false,
-                                display,
-                                readMean,
-                                outComparison,
-                                outDifference,
-                                outError);
+    if (reference.GetSize() != usize{information.Width} * information.Height ||
+        CompareGraphRows(reference, capture, rows) == false)
+    {
+        outError = DescribeReferenceSizeMismatch(reference.GetSize(), information);
+        return false;
+    }
+    return FinishComparison(rows, outComparison, outDifference, outError);
 }
 
 bool CompareGraphCaptures(BorrowedView<const renderer::RenderGraphCapturePixel> baseline,

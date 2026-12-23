@@ -147,8 +147,11 @@ using SuggestionText = foundation::StaticString<MAX_SUGGESTION_BYTES>;
 class StyleChecker final
 {
 public:
-    StyleChecker(const AnalysisInputs& inputs, Severity level, DiagnosticSink& inoutSink) noexcept
-        : mInputs(inputs), mLevel(level), mSink(inoutSink)
+    StyleChecker(const AnalysisInputs& inputs,
+                 Severity level,
+                 ArgumentRule arguments,
+                 DiagnosticSink& inoutSink) noexcept
+        : mInputs(inputs), mLevel(level), mArguments(arguments), mSink(inoutSink)
     {
     }
 
@@ -282,7 +285,9 @@ private:
 
     void checkParameter(const Symbol& symbol, std::string_view name, bool isBool) noexcept
     {
-        if (symbol.Direction == ParameterDirection::Out || symbol.Direction == ParameterDirection::Inout)
+        const bool isWritable =
+            symbol.Direction == ParameterDirection::Out || symbol.Direction == ParameterDirection::Inout;
+        if (isWritable == true && mArguments == ArgumentRule::Compatible)
         {
             const std::string_view prefix = symbol.Direction == ParameterDirection::Out ? "out" : "inout";
             if (HasWordPrefix(name, prefix) == false || name.find('_') != std::string_view::npos)
@@ -399,17 +404,22 @@ private:
 
     const AnalysisInputs& mInputs;
     Severity mLevel = Severity::Error;
+    ArgumentRule mArguments = ArgumentRule::Compatible;
     DiagnosticSink& mSink;
 };
 } // namespace
 
-bool CheckStyle(const AnalysisInputs& inputs, StyleSetting setting, DiagnosticSink& inoutSink) noexcept
+bool CheckStyle(const AnalysisInputs& inputs,
+                StyleSetting setting,
+                ArgumentRule arguments,
+                DiagnosticSink& inoutSink) noexcept
 {
     if (setting == StyleSetting::Off)
     {
         return true;
     }
-    StyleChecker checker(inputs, setting == StyleSetting::Strict ? Severity::Error : Severity::Warning, inoutSink);
+    const Severity level = setting == StyleSetting::Strict ? Severity::Error : Severity::Warning;
+    StyleChecker checker(inputs, level, arguments, inoutSink);
     checker.Run();
     return inoutSink.HasOutOfMemory() == false;
 }

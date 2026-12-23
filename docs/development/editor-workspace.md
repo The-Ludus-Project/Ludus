@@ -47,10 +47,11 @@ central document well, and **tool windows** dock around it (see
 | --- | --- |
 | Project Explorer | The project's worlds, render graphs, shaders, scripts, audio and content; opening an item opens its document |
 | Properties | Fields of the active document's selection (the selected World entity or render-graph node) |
-| Error List | Render-graph, shader and build diagnostics; double-click navigates to the source |
+| Error List | Render-graph, shader, render callback and build diagnostics; double-click navigates to the source |
 | Output | Selectable build/tool/runtime diagnostics |
 | Content | Content catalog, search and imports |
 | Render Preview | The World viewport rendered through the selected render graph (Preview Runtime, status, image, World features and Shader sources) |
+| Logic (desktop) | Declare, build, run and debug [C++ render callbacks](render-graph-authoring.md#write-a-render-callback-in-c) and the variables they share |
 | Live Inspector | Copied runtime state and supported live property operations |
 | Timing | Runtime-reported frame pacing and interval statistics for the running session |
 | Profiling | Record editor CPU scopes, viewport GPU durations, or both into a Perfetto JSON trace |
@@ -1374,18 +1375,24 @@ through each frame's cooked plan** from `ludus_editor_tests`, with
 graph's depth prepass into its own subgraph instance, so `Main/prepass/draw`
 and `Main/raster/draw` share the pass name `draw`. A third instance,
 `Main/unused/draw`, writes a target nothing reads and is culled. The case
-recooks the graph with another tone-map exposure during the recording. It saves
-the trace as `<prefix>-instances.json`, and each revision's cooked package and
-sidecar as `<prefix>-<runtime SHA-256>.lurgrt` and
+cooks two revisions with different tone-map exposures before recording, so
+shader compilation cannot consume the 30-second capture window. It presents
+the first package, starts recording, then switches the live viewport to the
+second package. It saves the trace as `<prefix>-instances.json` and each
+revision's cooked package and sidecar as
+`<prefix>-<runtime SHA-256>.lurgrt` and
 `<prefix>-<runtime SHA-256>.lurgrt.resources.json`. The case needs the pinned shader
 tools that `./init.sh --with-tests --with-editor` prepares:
 
 ```bash
-QT_QPA_PLATFORM=offscreen LUDUS_EDITOR_PROFILING_CAPTURE=out/instances out/build/macos-clang-development/apps/editor/ludus_editor_tests "World graph GPU scopes resolve same-named instances through each frame's cooked plan"
+build="$PWD/out/build/macos-clang-development"
+QT_QPA_PLATFORM=offscreen LUDUS_LUSLC="$build/tools/luslc/luslc" \
+    LUDUS_EDITOR_PROFILING_CAPTURE=out/instances \
+    "$build/apps/editor/ludus_editor_tests" "World graph GPU scopes resolve*"
 ```
 
-Pass both sidecars to the lookup: frames before the recook resolve through the
-first plan, later frames through the second. A reverse lookup of
+Pass both sidecars to the lookup. Frames submitted before the switch resolve
+through the first plan and later frames through the second. A reverse lookup of
 `Main/prepass/draw` and of `Main/raster/draw` returns separate samples, and the
 raster instance can report several `scope_pass_index` values in one frame
 because its scope encloses each physical pass it records. `Main/unused/draw`
@@ -2417,8 +2424,10 @@ search, and **Balanced** searches farther along visible edges. The choice is
 saved with viewport navigation and defaults to **Fast**. To compare the modes
 on a native World, choose a [built-in debug view such as Debug:
 Albedo](render-graph-authoring.md#world-viewport-output-selector). **Final
-output** uses the active render graph's own passes. **Play This World** uses
-the player's renderer settings.
+output** and **Play This World** follow the active render graph's
+[Antialias node](render-graph-authoring.md#antialias-raster-output) instead,
+which the engine default sets to **Fast**. To change it, customize the default
+graph and edit the node's **Mode** on the graph canvas.
 
 The editor owns a separate camera controller and publishes a validated C0
 pose/lens sample to the renderer. Navigation never changes an authored camera,

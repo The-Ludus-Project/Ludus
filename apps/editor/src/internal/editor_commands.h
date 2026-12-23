@@ -166,6 +166,16 @@ inline constexpr EditorCommand VIEW_NATIVE_DEBUGGER_COMMAND
     .IsCheckable = false,
 };
 
+inline constexpr EditorCommand VIEW_LOGIC_COMMAND
+{
+    .Id = "view.logic",
+    .Text = "&Logic",
+    .ToolbarText = "",
+    .Shortcut = "",
+    .Help = "Write, build and debug C++ render callbacks and the variables they share.",
+    .IsCheckable = false,
+};
+
 // Code-editor commands whose bindings the keymap profiles own (CE16/CE26). Each
 // is bound with a WidgetWithChildren shortcut context on the code editor so F9
 // and the fold chords only fire while a code view has focus. The breakpoint

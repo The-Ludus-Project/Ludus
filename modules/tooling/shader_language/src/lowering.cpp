@@ -5,6 +5,7 @@
 
 #include "internal/array_growth.hpp"
 #include "internal/include_path.hpp"
+#include "internal/intrinsics.hpp"
 #include "internal/ir.hpp"
 #include "internal/slang_names.hpp"
 #include "internal/type_table.hpp"
@@ -1118,7 +1119,9 @@ private:
         }
         if (isStatement == true)
         {
+            mIsForHeader = true;
             lowerStatement(part, parent);
+            mIsForHeader = false;
             return;
         }
         appendChild(parent, lowerValue(part, getScalarType(ScalarKind::Bool)));
@@ -1141,6 +1144,12 @@ private:
                 lowerLocal(statement, parent);
                 return;
             case SyntaxKind::ExpressionStatement: {
+                const AtomicOrder order = getAtomicOrder(firstChild(statement));
+                if (order != AtomicOrder::AsWritten)
+                {
+                    lowerSequencedAtomic(statement, parent, order);
+                    return;
+                }
                 const uint32 evaluate = addChild(parent, IrKind::Evaluate, statement);
                 appendChild(evaluate, lowerValue(firstChild(statement), NO_TYPE));
                 return;
@@ -2199,8 +2208,186 @@ private:
         return findOrAddHelper(helper, origin);
     }
 
-    /// `InterlockedOp(destination, values..., out original)`. The destination and the original are
-    /// targets; the values take the destination's type.
+    /// The argument of the atomic call `node` that binds position `position`, or NO_NODE.
+    [[nodiscard]] uint32 findAtomicArgument(uint32 node, uint32 position) const noexcept
+    {
+        uint32 argument = nextSibling(firstChild(node));
+        while (argument != NO_NODE && getModel().NodeParameters[argument] != position)
+        {
+            argument = nextSibling(argument);
+        }
+        return argument;
+    }
+
+    /// Whether the spelling of an atomic call evaluates its arguments as LUSL orders them.
+    enum class AtomicOrder : foundation::uint8
+    {
+        /// The call can be spelled directly.
+        AsWritten,
+        /// The arguments are in declared order, but the target language's spelling of this call would
+        /// evaluate a call inside one out of order or more than once.
+        Unordered,
+        /// Named arguments are written in another order than declared, and one contains a call.
+        Reordered,
+    };
+
+    [[nodiscard]] AtomicOrder getAtomicOrder(uint32 node) noexcept
+    {
+        if (getKind(node) != SyntaxKind::CallExpression || getModel().NodeCallKinds[node] != CallKind::Atomic)
+        {
+            return AtomicOrder::AsWritten;
+        }
+        bool isReordered = false;
+        bool hasCall = false;
+        uint32 previous = 0;
+        for (uint32 argument = nextSibling(firstChild(node)); argument != NO_NODE; argument = nextSibling(argument))
+        {
+            const uint32 position = getModel().NodeParameters[argument];
+            isReordered = isReordered == true || position < previous;
+            previous = position;
+            hasCall = hasCall == true || containsCall(firstChild(argument)) == true;
+        }
+        if (hasCall == false)
+        {
+            return AtomicOrder::AsWritten;
+        }
+        if (isReordered == true)
+        {
+            return AtomicOrder::Reordered;
+        }
+        // An exchange is spelled as a loop that names its destination again, and an `Atomic<T>` method
+        // assigns the original value, whose target is then evaluated first.
+        const IntrinsicFamily family = INTRINSICS[symbolOf(node)].Family;
+        const uint32 original = findAtomicArgument(node, GetAtomicArgumentCount(family, false));
+        const bool isUnordered = family == IntrinsicFamily::AtomicExchange ||
+                                 (original != NO_NODE && containsCall(firstChild(original)) == true);
+        return isUnordered == true ? AtomicOrder::Unordered : AtomicOrder::AsWritten;
+    }
+
+    /// Move `value`, the child of `parent` after `previous` (NO_IR for the first), into a generated
+    /// local declared at the end of `block`.
+    void moveToTemporary(uint32 block, uint32 parent, uint32 previous, uint32 value) noexcept
+    {
+        if (value == NO_IR || at(value).Kind == IrKind::Literal || at(value).Kind == IrKind::FloatLiteral)
+        {
+            return;
+        }
+        const uint32 declaration = addNode(IrKind::DeclareTemporary, NO_NODE);
+        const uint32 reference = addNode(IrKind::TemporaryReference, NO_NODE);
+        if (declaration == NO_IR || reference == NO_IR)
+        {
+            return;
+        }
+        at(declaration).Type = at(value).Type;
+        at(declaration).Location = at(block).Location;
+        at(reference).Type = at(value).Type;
+        at(reference).Index = declaration;
+        at(reference).NextSibling = at(value).NextSibling;
+        at(value).NextSibling = NO_IR;
+        if (previous == NO_IR)
+        {
+            at(parent).FirstChild = reference;
+        }
+        else
+        {
+            at(previous).NextSibling = reference;
+        }
+        if (at(parent).LastChild == value)
+        {
+            at(parent).LastChild = reference;
+        }
+        appendChild(declaration, value);
+        appendChild(block, declaration);
+    }
+
+    /// Evaluate every index along the storage path `target` ahead of the call, from its root outwards.
+    void moveTargetIndices(uint32 block, uint32 target) noexcept
+    {
+        Array<uint32> accesses;
+        for (uint32 step = target; step != NO_IR; step = at(step).FirstChild)
+        {
+            const IrKind kind = at(step).Kind;
+            if (kind != IrKind::IndexAccess && kind != IrKind::Member && kind != IrKind::Swizzle)
+            {
+                break;
+            }
+            if (kind == IrKind::IndexAccess && accesses.TryAdd(step) == false)
+            {
+                failOutOfMemory();
+                return;
+            }
+        }
+        for (usize i = accesses.GetSize(); i > 0 && mIsFatal == false; --i)
+        {
+            const uint32 access = accesses[i - 1];
+            const uint32 object = at(access).FirstChild;
+            moveToTemporary(block, access, object, at(object).NextSibling);
+        }
+    }
+
+    /// @brief Lower an atomic call statement whose spelling would not evaluate its arguments as
+    /// written: a block that first evaluates the values and the indices of both targets, left to
+    /// right, then the call over them.
+    ///
+    /// The destination is storage updated in place, so its indices are evaluated ahead and the element
+    /// itself is not read.
+    void lowerSequencedAtomic(uint32 statement, uint32 parent, AtomicOrder order) noexcept
+    {
+        const uint32 node = firstChild(statement);
+        const uint32 call = lowerAtomic(node);
+        if (call == NO_IR)
+        {
+            return;
+        }
+        if (parent != NO_IR && at(parent).Kind == IrKind::For && mIsForHeader == true)
+        {
+            // A `for` header has no room for the block. Declared order is spelled as written.
+            if (order == AtomicOrder::Reordered)
+            {
+                fail(DiagnosticCode::InvalidAtomic,
+                     node,
+                     ComposeMessage("the arguments of '",
+                                    spellNode(firstChild(node)),
+                                    "' in a 'for' header are named out of order and one calls a function; name "
+                                    "them in declared order, or move the call into the loop body"));
+                return;
+            }
+            appendChild(addChild(parent, IrKind::Evaluate, statement), call);
+            return;
+        }
+        const uint32 block = addChild(parent, IrKind::Block, statement);
+        if (block == NO_IR)
+        {
+            return;
+        }
+        const uint32 original = GetAtomicArgumentCount(INTRINSICS[symbolOf(node)].Family, false);
+        for (uint32 argument = nextSibling(firstChild(node)); argument != NO_NODE && mIsFatal == false;
+             argument = nextSibling(argument))
+        {
+            const uint32 position = getModel().NodeParameters[argument];
+            uint32 previous = NO_IR;
+            uint32 value = at(call).FirstChild;
+            for (uint32 i = 0; i < position && value != NO_IR; ++i)
+            {
+                previous = value;
+                value = at(value).NextSibling;
+            }
+            if (position == 0 || position == original)
+            {
+                moveTargetIndices(block, value);
+            }
+            else
+            {
+                moveToTemporary(block, call, previous, value);
+            }
+        }
+        const uint32 evaluate = addChild(block, IrKind::Evaluate, statement);
+        appendChild(evaluate, call);
+    }
+
+    /// `InterlockedOp(destination, values..., original)`, its arguments in declared order however they
+    /// are written. The destination and the original are targets; the values take the destination's
+    /// type.
     [[nodiscard]] uint32 lowerAtomic(uint32 node) noexcept
     {
         const uint32 result = addNode(IrKind::AtomicCall, node);
@@ -2208,7 +2395,7 @@ private:
         {
             return NO_IR;
         }
-        const uint32 destination = firstChild(nextSibling(firstChild(node)));
+        const uint32 destination = firstChild(findAtomicArgument(node, 0));
         const uint32 type = typeOf(destination);
         if (isRecordAccess(destination) == true)
         {
@@ -2232,11 +2419,16 @@ private:
         {
             at(result).Flags |= IR_BUFFER_DESTINATION;
         }
-        for (uint32 argument = nextSibling(firstChild(node)); argument != NO_NODE && mIsFatal == false;
-             argument = nextSibling(argument))
+        const uint32 original = GetAtomicArgumentCount(INTRINSICS[symbolOf(node)].Family, false);
+        for (uint32 position = 0; position <= original && mIsFatal == false; ++position)
         {
+            const uint32 argument = findAtomicArgument(node, position);
+            if (argument == NO_NODE)
+            {
+                break;
+            }
             const uint32 value = firstChild(argument);
-            const bool isTarget = value == destination || getSyntax(argument).Direction == ParameterDirection::Out;
+            const bool isTarget = position == 0 || position == original;
             appendChild(result, isTarget == true ? lowerTarget(value) : lowerValue(value, type));
         }
         return result;
@@ -2282,6 +2474,8 @@ private:
     Array<char> mPathScratch;
     const SemanticModel* mModel;
     uint32 mReturnType = NO_TYPE;
+    /// True while lowering the initializer or increment of a `for`, which holds one simple statement.
+    bool mIsForHeader = false;
     bool mIsFatal = false;
 };
 

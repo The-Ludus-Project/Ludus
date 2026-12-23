@@ -99,7 +99,13 @@ MakeSpecializedModel(const SemanticModel& model, foundation::uint32 index, Seman
                                          foundation::Array<SemanticModel>& outModels) noexcept;
 
 /// @brief Report style findings (naming, bare `bool` operands) as `setting` says.
+///
+/// ArgumentRule::Compatible requires the `out` or `inout` prefix on a writable parameter's name;
+/// ArgumentRule::Directional names every parameter alike, since each call states the direction.
 /// @pre The model checked without errors.
 /// @return False when allocation failed.
-[[nodiscard]] bool CheckStyle(const AnalysisInputs& inputs, StyleSetting setting, DiagnosticSink& inoutSink) noexcept;
+[[nodiscard]] bool CheckStyle(const AnalysisInputs& inputs,
+                              StyleSetting setting,
+                              ArgumentRule arguments,
+                              DiagnosticSink& inoutSink) noexcept;
 } // namespace ludus::tooling::shader_language::internal

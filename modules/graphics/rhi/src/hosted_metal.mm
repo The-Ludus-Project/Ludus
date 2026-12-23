@@ -95,7 +95,11 @@ bool HostedProducerMetal::createGeneration(usize slot) noexcept
                                                        mipmapped:NO];
     description.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
     // IOSurface-backed textures cannot be private; unified memory shares them directly.
+#if defined(LUDUS_PLATFORM_MACOS)
     description.storageMode = mDevice.hasUnifiedMemory == YES ? MTLStorageModeShared : MTLStorageModeManaged;
+#else
+    description.storageMode = MTLStorageModeShared;
+#endif
     for (usize image = 0; image < internal::HOSTED_IMAGE_COUNT; ++image)
     {
         IOSurfaceRef surface = CreateSurface(width, height);

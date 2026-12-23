@@ -70,15 +70,19 @@ class VisibilityCheck final
 public:
     explicit VisibilityCheck(const std::string& main,
                              const std::string& sceneHeader = GetSceneHeader(),
-                             StyleSetting style = StyleSetting::Strict)
+                             StyleSetting style = StyleSetting::Strict,
+                             const std::string& sharedHeader = {},
+                             ArgumentRule arguments = ArgumentRule::Compatible)
     {
         mSnapshot.AddFile("main.lusl", main);
+        mSnapshot.AddFile("shared.luslh", sharedHeader);
         mSnapshot.AddFile("scene_shader.luslh", sceneHeader);
         mSnapshot.AddFile("math.luslh", GetMathHeader());
         REQUIRE(mSnapshot.Run() == Status::Ready);
         REQUIRE(Parse(mSnapshot.GetRequest(), mSnapshot.GetResult(), mTree) == Status::Ready);
         CheckOptions options;
         options.Style = style;
+        options.Arguments = arguments;
         mStatus = Check(mSnapshot.GetRequest(), mSnapshot.GetResult(), mTree, options, mModel);
     }
 
@@ -121,6 +125,26 @@ public:
         return mModel.Diagnostics[0];
     }
 
+    /// Calls bound to the TestVisibility overload that takes a hit and a light of `lightType`.
+    [[nodiscard]] usize CountReceiverCalls(std::string_view lightType) const
+    {
+        usize count = 0;
+        for (usize node = 0; node < mModel.NodeCallKinds.GetSize(); ++node)
+        {
+            if (mModel.NodeCallKinds[node] != CallKind::Function)
+            {
+                continue;
+            }
+            const Symbol& function = mModel.Symbols[mModel.NodeSymbols[node]];
+            count += function.IsExtern == true && function.MemberCount == 4 &&
+                             spellParameter(function, 2, false) == "receiver" &&
+                             spellParameter(function, 3, true) == lightType
+                         ? 1
+                         : 0;
+        }
+        return count;
+    }
+
     /// The `main.lusl` text a warning's span covers.
     [[nodiscard]] std::string_view GetSpanText(const Diagnostic& diagnostic, const std::string& main) const
     {
@@ -143,6 +167,22 @@ public:
     }
 
 private:
+    /// The name, or the type, of parameter `position` of `function`.
+    [[nodiscard]] std::string
+    spellParameter(const Symbol& function, ludus::foundation::uint32 position, bool shouldSpellType) const
+    {
+        const Symbol& parameter = mModel.Symbols[mModel.Members[function.FirstMember + position]];
+        if (shouldSpellType == true)
+        {
+            const TypeNameText name =
+                FormatTypeName(mModel, parameter.Type, mSnapshot.GetRequest(), mSnapshot.GetResult());
+            return std::string(name.GetView());
+        }
+        return std::string(GetTokenSpelling(mSnapshot.GetRequest(),
+                                            mSnapshot.GetResult(),
+                                            mSnapshot.GetResult().Tokens[parameter.NameToken]));
+    }
+
     Snapshot mSnapshot;
     SyntaxTree mTree;
     SemanticModel mModel;
@@ -547,6 +587,7 @@ TEST_CASE("The warning keeps every style setting's outcome, through macros and l
         // Lowering resolves the files the math declarations name.
         snapshot.AddFile("math.slang", ReadFile(LUDUS_MATH_SHADER_DIRECTORY, "math.slang"));
         snapshot.AddFile("complex.slang", ReadFile(LUDUS_MATH_SHADER_DIRECTORY, "complex.slang"));
+        snapshot.AddFile("double_float.slang", ReadFile(LUDUS_MATH_SHADER_DIRECTORY, "double_float.slang"));
         REQUIRE(snapshot.Run() == Status::Ready);
         const Status outcome = LowerToSlang(snapshot.GetRequest(), LoweringOptions{}, outResult);
         std::string diagnostics;
@@ -611,4 +652,280 @@ TEST_CASE("Many findings stay bounded and never displace errors", "[shader-langu
         CHECK(hasError == true);
         CHECK(check.CountWarnings() > 0);
     }
+}
+
+// The quick fix (docs/architecture/shading-language.md#edits-and-feedback). Each helper takes the call
+// as a user would write it.
+// NOLINTBEGIN(bugprone-easily-swappable-parameters)
+namespace
+{
+/// Require that the fix of the one warning in `source` gives exactly `expected`, whose call binds the
+/// engine's receiver overload and warns no more.
+void RequireFixed(const std::string& source, const std::string& expected, std::string_view lightType)
+{
+    const VisibilityCheck check(source);
+    INFO(source);
+    INFO(check.Describe());
+    REQUIRE(check.GetStatus() == Status::Ready);
+    REQUIRE(check.CountWarnings() == 1);
+    const DiagnosticFix& fix = check.GetWarning(0).Fix;
+    REQUIRE(fix.EditCount > 0);
+    CHECK(ApplyFixEdits(source, fix) == expected);
+    const VisibilityCheck repaired(expected);
+    INFO(repaired.Describe());
+    REQUIRE(repaired.GetStatus() == Status::Ready);
+    CHECK(repaired.CountWarnings() == 0);
+    CHECK(repaired.CountReceiverCalls(lightType) == 1);
+}
+
+void RequireCallFixed(std::string_view call, std::string_view expected, std::string_view lightType)
+{
+    RequireFixed(WithLoadedHit(call), WithLoadedHit(expected), lightType);
+}
+
+/// Require one warning in `source` without a fix.
+void RequireWithheld(const std::string& source, const std::string& sharedHeader = {})
+{
+    const VisibilityCheck check(source, GetSceneHeader(), StyleSetting::Strict, sharedHeader);
+    INFO(source);
+    INFO(check.Describe());
+    REQUIRE(check.GetStatus() == Status::Ready);
+    REQUIRE(check.CountWarnings() == 1);
+    CHECK(check.GetWarning(0).Fix.EditCount == 0);
+}
+
+constexpr std::string_view INCIDENT = "IncidentLightSample";
+constexpr std::string_view LEGACY = "LightSample";
+constexpr std::string_view POSITIONAL_CALL =
+    "    TestVisibility(scene, inout inoutQueries, hit.PositionWorld, light);\n";
+} // namespace
+// NOLINTEND(bugprone-easily-swappable-parameters)
+
+TEST_CASE("The visibility origin fix passes the hit as the receiver and keeps the rest of the call",
+          "[shader-language][visibility-origin][visibility-fix]")
+{
+    SECTION("positional arguments, both light types")
+    {
+        RequireCallFixed(POSITIONAL_CALL, "    TestVisibility(scene, inout inoutQueries, hit, light);\n", INCIDENT);
+        RequireCallFixed("    TestVisibility(scene, inout inoutQueries, hit.PositionWorld, legacyLight);\n",
+                         "    TestVisibility(scene, inout inoutQueries, hit, legacyLight);\n",
+                         LEGACY);
+    }
+    SECTION("named arguments over several lines, both light types")
+    {
+        RequireCallFixed("    TestVisibility(scene = scene,\n"
+                         "                   queries = inout inoutQueries,\n"
+                         "                   originWorld = hit.PositionWorld,\n"
+                         "                   light = light);\n",
+                         "    TestVisibility(scene = scene,\n"
+                         "                   queries = inout inoutQueries,\n"
+                         "                   receiver = hit,\n"
+                         "                   light = light);\n",
+                         INCIDENT);
+        RequireCallFixed("    TestVisibility(light = legacyLight, originWorld = hit.PositionWorld,\n"
+                         "                   queries = inout inoutQueries, scene = scene);\n",
+                         "    TestVisibility(light = legacyLight, receiver = hit,\n"
+                         "                   queries = inout inoutQueries, scene = scene);\n",
+                         LEGACY);
+    }
+    SECTION("mixed arguments keep their order")
+    {
+        RequireCallFixed(
+            "    TestVisibility(scene, inout inoutQueries, light = light, originWorld = hit.PositionWorld);\n",
+            "    TestVisibility(scene, inout inoutQueries, light = light, receiver = hit);\n",
+            INCIDENT);
+    }
+    SECTION("parentheses")
+    {
+        RequireCallFixed("    TestVisibility(scene, inout inoutQueries, ((hit).PositionWorld), light);\n",
+                         "    TestVisibility(scene, inout inoutQueries, ((hit)), light);\n",
+                         INCIDENT);
+        RequireCallFixed(
+            "    TestVisibility(scene, inout inoutQueries, originWorld = (hit.PositionWorld), light = light);\n",
+            "    TestVisibility(scene, inout inoutQueries, receiver = (hit), light = light);\n",
+            INCIDENT);
+    }
+    SECTION("comments beside the edits, with non-ASCII text")
+    {
+        RequireCallFixed("    TestVisibility(scene, inout inoutQueries, // \u00e9 # not a directive\n"
+                         "        originWorld /* a */ = /* \U0001F600 */ hit /* b */\n"
+                         "            .PositionWorld /* c */, light = light);\n",
+                         "    TestVisibility(scene, inout inoutQueries, // \u00e9 # not a directive\n"
+                         "        receiver /* a */ = /* \U0001F600 */ hit /* b */\n"
+                         "             /* c */, light = light);\n",
+                         INCIDENT);
+    }
+    SECTION("a suffix split over lines")
+    {
+        RequireCallFixed("    TestVisibility(scene, inout inoutQueries, hit.\n        PositionWorld, light);\n",
+                         "    TestVisibility(scene, inout inoutQueries, hit, light);\n",
+                         INCIDENT);
+    }
+    SECTION("a side effect in another argument that leaves the hit alone stays where it is")
+    {
+        const std::string_view declaration = "IncidentLightSample NextLight(inout uint32 inoutIndex)\n{\n"
+                                             "    inoutIndex = inoutIndex + 1;\n"
+                                             "    IncidentLightSample next = 0;\n    return next;\n}\n";
+        RequireFixed(WithLoadedHit("    uint32 index = 0;\n    TestVisibility(scene, inout inoutQueries, "
+                                   "hit.PositionWorld, NextLight(inout index));\n",
+                                   declaration),
+                     WithLoadedHit("    uint32 index = 0;\n    TestVisibility(scene, inout inoutQueries, "
+                                   "hit, NextLight(inout index));\n",
+                                   declaration),
+                     INCIDENT);
+    }
+}
+
+TEST_CASE("The visibility origin fix keeps a directional call valid",
+          "[shader-language][visibility-origin][visibility-fix]")
+{
+    // Every call with a writable parameter is named under this rule, so the hit comes from a loader without one.
+    const std::string load = "    SurfaceHit hit = GetSurfaceHit(scene, 0, float32x2(0.0));\n";
+    const std::string source = MakeSource(load + "    TestVisibility(scene = scene, queries <=> inoutQueries, "
+                                                 "originWorld = hit.PositionWorld, light = light);\n");
+    const std::string expected = MakeSource(load + "    TestVisibility(scene = scene, queries <=> inoutQueries, "
+                                                   "receiver = hit, light = light);\n");
+    const VisibilityCheck check(source, GetSceneHeader(), StyleSetting::Off, {}, ArgumentRule::Directional);
+    INFO(check.Describe());
+    REQUIRE(check.GetStatus() == Status::Ready);
+    REQUIRE(check.CountWarnings() == 1);
+    CHECK(ApplyFixEdits(source, check.GetWarning(0).Fix) == expected);
+    const VisibilityCheck repaired(expected, GetSceneHeader(), StyleSetting::Off, {}, ArgumentRule::Directional);
+    INFO(repaired.Describe());
+    REQUIRE(repaired.GetStatus() == Status::Ready);
+    CHECK(repaired.CountWarnings() == 0);
+    CHECK(repaired.CountReceiverCalls(INCIDENT) == 1);
+}
+
+TEST_CASE("The visibility origin fix keeps CRLF line endings", "[shader-language][visibility-origin][visibility-fix]")
+{
+    const auto toCrlf = [](const std::string& text) {
+        std::string converted;
+        for (const char character : text)
+        {
+            converted += character == '\n' ? "\r\n" : std::string(1, character);
+        }
+        return converted;
+    };
+    RequireFixed(toCrlf(WithLoadedHit("    TestVisibility(scene = scene, queries = inout inoutQueries,\n"
+                                      "                   originWorld = hit\n"
+                                      "                       .PositionWorld,\n"
+                                      "                   light = light);\n")),
+                 toCrlf(WithLoadedHit("    TestVisibility(scene = scene, queries = inout inoutQueries,\n"
+                                      "                   receiver = hit\n"
+                                      "                       ,\n"
+                                      "                   light = light);\n")),
+                 INCIDENT);
+    RequireFixed(
+        toCrlf(WithLoadedHit("    TestVisibility(scene, inout inoutQueries, hit.\n        PositionWorld, light);\n")),
+        toCrlf(WithLoadedHit("    TestVisibility(scene, inout inoutQueries, hit, light);\n")),
+        INCIDENT);
+}
+
+TEST_CASE("An unsafe visibility origin repair is withheld and the warning stays",
+          "[shader-language][visibility-origin][visibility-fix]")
+{
+    SECTION("a comment inside the deleted suffix")
+    {
+        RequireWithheld(
+            WithLoadedHit("    TestVisibility(scene, inout inoutQueries, hit. /* keep */ PositionWorld, light);\n"));
+    }
+    SECTION("a project overload that accepts the edited arguments too")
+    {
+        const std::string_view overload =
+            "SceneQuery TestVisibility(in SceneContext scene, inout RayQueryContext inoutQueries,\n"
+            "                          in SurfaceHit receiver, in IncidentLightSample light, in uint32 mode = 0)\n"
+            "{\n    return SceneQuery::Miss;\n}\n";
+        RequireWithheld(WithLoadedHit(POSITIONAL_CALL, overload));
+        // The overload names its queries otherwise, so the named call stays unique.
+        RequireFixed(WithLoadedHit("    TestVisibility(scene = scene, queries = inout inoutQueries, "
+                                   "originWorld = hit.PositionWorld, light = light);\n",
+                                   overload),
+                     WithLoadedHit("    TestVisibility(scene = scene, queries = inout inoutQueries, "
+                                   "receiver = hit, light = light);\n",
+                                   overload),
+                     INCIDENT);
+        // The legacy light selects no project overload.
+        RequireFixed(
+            WithLoadedHit("    TestVisibility(scene, inout inoutQueries, hit.PositionWorld, legacyLight);\n", overload),
+            WithLoadedHit("    TestVisibility(scene, inout inoutQueries, hit, legacyLight);\n", overload),
+            LEGACY);
+    }
+    SECTION("macros and configuration values")
+    {
+        RequireWithheld(WithLoadedHit("    TestVisibility(scene, inout inoutQueries, ORIGIN, light);\n",
+                                      "#define ORIGIN hit.PositionWorld\n"));
+        RequireWithheld(WithLoadedHit("    TestVisibility(scene, inout inoutQueries, HIT.PositionWorld, light);\n",
+                                      "#define HIT hit\n"));
+        RequireWithheld(WithLoadedHit("    TEST(hit.PositionWorld);\n",
+                                      "#define TEST(value) TestVisibility(scene, inout inoutQueries, value, light)\n"));
+        RequireWithheld(WithLoadedHit("    VISIBLE(scene, inout inoutQueries, hit.PositionWorld, light);\n",
+                                      "#define VISIBLE TestVisibility\n"));
+        // The new label would expand; a positional call inserts no label.
+        RequireWithheld(WithLoadedHit("    TestVisibility(scene, inout inoutQueries, originWorld = hit.PositionWorld, "
+                                      "light = light);\n",
+                                      "#define receiver other\n"));
+        RequireFixed(
+            WithLoadedHit(POSITIONAL_CALL, "#define receiver other\n"),
+            WithLoadedHit("    TestVisibility(scene, inout inoutQueries, hit, light);\n", "#define receiver other\n"),
+            INCIDENT);
+    }
+    SECTION("a call divided by a preprocessor line")
+    {
+        RequireWithheld(WithLoadedHit("    TestVisibility(scene, inout inoutQueries,\n"
+                                      "#if MODE == 1\n"
+                                      "        hit.PositionWorld,\n"
+                                      "#else\n"
+                                      "        ray.OriginWorld,\n"
+                                      "#endif\n"
+                                      "        light);\n",
+                                      "#define MODE 1\n"));
+    }
+    SECTION("an included source")
+    {
+        std::string shared = "#pragma once\n";
+        shared += WithLoadedHit(POSITIONAL_CALL);
+        RequireWithheld("#include \"shared.luslh\"\n", shared);
+    }
+    SECTION("a specialized template, whose instances may bind different overloads")
+    {
+        std::string source(INCLUDE);
+        source += "interface Marker\n{\n    static const uint32 VALUE;\n};\n"
+                  "struct First : Marker\n{\n    static const uint32 VALUE = 1;\n};\n"
+                  "template <Marker M>\n"
+                  "float32 ShadeMarked(in SceneContext scene, inout RayQueryContext inoutQueries,\n"
+                  "                    in IncidentLightSample light, in M marker)\n"
+                  "{\n"
+                  "    SurfaceHit hit = GetSurfaceHit(scene, 0, float32x2(0.0));\n"
+                  "    if constexpr (M::VALUE == 1)\n"
+                  "    {\n"
+                  "        TestVisibility(scene, inout inoutQueries, hit.PositionWorld, light);\n"
+                  "    }\n"
+                  "    return 0.0;\n"
+                  "}\n"
+                  "float32 Use(in SceneContext scene, inout RayQueryContext inoutQueries,\n"
+                  "            in IncidentLightSample light, in First first)\n"
+                  "{\n    return ShadeMarked(scene, inout inoutQueries, light, first);\n}\n";
+        RequireWithheld(source);
+    }
+    SECTION("an argument that writes the hit silences the warning altogether")
+    {
+        RequireSilent(WithLoadedHit("    TestVisibility(scene, inout inoutQueries, hit.PositionWorld, "
+                                    "MoveHit(inout hit));\n",
+                                    "IncidentLightSample MoveHit(inout SurfaceHit inoutHit)\n{\n"
+                                    "    inoutHit.PositionWorld = float32x3(0.0);\n"
+                                    "    IncidentLightSample next = 0;\n    return next;\n}\n"));
+    }
+}
+
+TEST_CASE("Preprocess lists the macro names an inserted word could expand", "[shader-language][preprocessor]")
+{
+    Snapshot snapshot;
+    snapshot.AddFile("main.lusl", "#include \"shared.luslh\"\n#define SECOND 2\n#undef FIRST\n");
+    snapshot.AddFile("shared.luslh", "#pragma once\n#define FIRST(value) value\n");
+    REQUIRE(snapshot.Run() == Status::Ready);
+    const PreprocessResult& result = snapshot.GetResult();
+    REQUIRE(result.MacroNames.GetSize() == 2);
+    CHECK(GetTokenSpelling(snapshot.GetRequest(), result, result.MacroNames[0]) == "FIRST");
+    CHECK(GetTokenSpelling(snapshot.GetRequest(), result, result.MacroNames[1]) == "SECOND");
 }

@@ -62,8 +62,7 @@ QJsonObject FindConfiguration(const RenderGraphDocument& document, const QString
 QHash<QString, QString> FindShadePrograms(const RenderGraphDocument& document)
 {
     const QString& root = document.GetRootGraph();
-    const QString manifestFile =
-        root.chopped(QStringLiteral(".lurender.json").size()) + QStringLiteral(".lushader.json");
+    const QString manifestFile = GetRenderGraphManifestFile(root);
     const QJsonObject manifest = QJsonDocument::fromJson(document.GetDraft(manifestFile)).object();
     QHash<QString, QString> programs;
     for (const QJsonValueConstRef value : manifest.value(QStringLiteral("programs")).toArray())

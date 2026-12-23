@@ -23,6 +23,7 @@ tools/web-weather-probe
 modules/content/voxel_format
 modules/content/voxel
 tools/web-voxel-probe
+tools/web-render-variables-probe
 modules/content/string_dictionary
 modules/content/string_dictionary_format
 modules/content/sequence_format
@@ -140,3 +141,17 @@ apps/editor/tests/geometry_document_tests.cpp
 apps/editor/tests/geometry_preview_tests.cpp
 modules/graphics/ui_render
 modules/graphics/ui_text
+modules/runtime/render_callbacks
+apps/editor/src/internal/render_callback_dialogs.h
+apps/editor/src/internal/render_callback_generation.h
+apps/editor/src/internal/render_callback_panel.h
+apps/editor/src/internal/render_callback_preview.h
+apps/editor/src/internal/render_callback_worker.h
+apps/editor/src/main_window_render_callbacks.cpp
+apps/editor/src/render_callback_dialogs.cpp
+apps/editor/src/render_callback_generation.cpp
+apps/editor/src/render_callback_panel.cpp
+apps/editor/src/render_callback_preview.cpp
+apps/editor/src/render_callback_worker.cpp
+apps/editor/tests/render_callback_journey_tests.cpp
+apps/editor/tests/render_callback_tests.cpp

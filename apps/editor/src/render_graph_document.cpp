@@ -7,6 +7,7 @@
 #include "internal/render_graph_scene_bundle.h"
 #include "internal/render_graph_shader_creation.h"
 #include "internal/render_graph_shader_edits.h"
+#include "internal/render_graph_shader_entries.h"
 #include "internal/render_graph_shader_move.h"
 #include "internal/render_graph_upscale_node.h"
 #include "internal/render_graph_wire_routes.h"
@@ -1129,6 +1130,34 @@ RenderGraphDocumentStatus RenderGraphDocument::editConfiguration(const QString& 
     return commit(candidate, name, shouldMerge);
 }
 
+RenderGraphDocumentStatus
+RenderGraphDocument::ToggleNodeEnabled(const QString& file, const QString& configuration, const QString& node)
+{
+    // A flag edit must never prepare pipeline shaders or reconcile a changed Subgraph interface.
+    const auto toggle = [](QJsonObject& inoutConfiguration, const QStringList& arguments) {
+        QJsonArray nodes = inoutConfiguration.value(QStringLiteral("nodes")).toArray();
+        const qsizetype index = FindNode(nodes, arguments.at(0));
+        if (index < 0)
+        {
+            return false;
+        }
+        QJsonObject record = nodes.at(index).toObject();
+        if (record.value(QStringLiteral("enabled")) == QJsonValue(false))
+        {
+            record.remove(QStringLiteral("enabled"));
+        }
+        else
+        {
+            record.insert(QStringLiteral("enabled"), false);
+        }
+        nodes.replace(index, record);
+        inoutConfiguration.insert(QStringLiteral("nodes"), nodes);
+        return true;
+    };
+    mLastMove.clear();
+    return editConfiguration(file, configuration, {node}, toggle, false, "Toggle Node Enabled");
+}
+
 RenderGraphDocumentStatus RenderGraphDocument::ReplaceNode(const QString& file,
                                                            const QString& configuration,
                                                            const QJsonObject& node,
@@ -1201,6 +1230,83 @@ RenderGraphDocumentStatus RenderGraphDocument::ReplaceNode(const QString& file,
         outErrorOrNull->clear();
     }
     return status;
+}
+
+RenderGraphDocumentStatus RenderGraphDocument::EditShaderEntry(const RenderGraphNodeSelection& selection,
+                                                               const ShaderEntryEdit& edit,
+                                                               QString& outError)
+{
+    outError = QStringLiteral("The shader assignment changed. Reselect the pipeline and try again.");
+    if (ListRenderGraphNodeStages(*this, selection.File, selection.Configuration, selection.Node)
+            .contains(edit.Stage) == false)
+    {
+        return RenderGraphDocumentStatus::Conflict;
+    }
+    QJsonObject graph;
+    if (GetGraph(selection.File, graph) == false)
+    {
+        return RenderGraphDocumentStatus::Malformed;
+    }
+    QJsonArray configurations = graph.value(QStringLiteral("configurations")).toArray();
+    const qsizetype index = FindConfiguration(configurations, selection.Configuration);
+    if (index < 0)
+    {
+        return RenderGraphDocumentStatus::InvalidEdit;
+    }
+    QJsonObject configuration = configurations.at(index).toObject();
+    const QJsonArray nodes = configuration.value(QStringLiteral("nodes")).toArray();
+    const qsizetype nodeIndex = FindNode(nodes, selection.Node);
+    if (nodeIndex < 0)
+    {
+        return RenderGraphDocumentStatus::InvalidEdit;
+    }
+    QJsonObject node = nodes.at(nodeIndex).toObject();
+    RenderGraphSnapshot candidate = mDraft;
+    const RenderGraphDocumentStatus status = PrepareEntryAssignment(candidate, node, edit, outError);
+    if (status != RenderGraphDocumentStatus::Ok)
+    {
+        return status;
+    }
+    if (node != nodes.at(nodeIndex).toObject())
+    {
+        if (ReplaceNodeChecked(configuration, {QString::fromUtf8(EncodeCanonicalJson(node))}, &outError) == false)
+        {
+            return RenderGraphDocumentStatus::InvalidEdit;
+        }
+        configurations.replace(index, configuration);
+        graph.insert(QStringLiteral("configurations"), configurations);
+        candidate.Files.insert(selection.File, EncodeCanonicalJson(graph));
+        const RenderGraphDocumentStatus prepared = PrepareRenderGraphTechniques(candidate, mRootGraph, outError);
+        if (prepared != RenderGraphDocumentStatus::Ok)
+        {
+            return prepared;
+        }
+        if (ValidateRenderGraphOptionInterfaces(candidate.Files, outError) == false)
+        {
+            return RenderGraphDocumentStatus::InvalidEdit;
+        }
+    }
+    if (edit.Action == ShaderEntryAction::Delete)
+    {
+        const RenderGraphDocumentStatus checked = RemoveEntryRegistration(candidate, edit, outError);
+        if (checked != RenderGraphDocumentStatus::Ok)
+        {
+            return checked;
+        }
+    }
+    outError.clear();
+    if (candidate == mDraft)
+    {
+        return RenderGraphDocumentStatus::Ok;
+    }
+    mLastMove.clear();
+    const RenderGraphDocumentStatus committed =
+        commit(candidate, "Edit Shader Entry Point", false, {}, {}, selection, selection);
+    if (committed != RenderGraphDocumentStatus::Ok)
+    {
+        outError = DescribePackageCapacity();
+    }
+    return committed;
 }
 
 RenderGraphDocumentStatus RenderGraphDocument::ApplyPipeline(const QString& file,
@@ -1323,8 +1429,7 @@ RenderGraphDocumentStatus RenderGraphDocument::EnableSceneMaterials(QString& out
     {
         return status;
     }
-    const QString manifest =
-        mRootGraph.chopped(QStringLiteral(".lurender.json").size()) + QStringLiteral(".lushader.json");
+    const QString manifest = GetRenderGraphManifestFile(mRootGraph);
     status = ConvertSceneRayInterface(candidate, manifest, mPackageRoot, outError);
     if (status != RenderGraphDocumentStatus::Ok || candidate == mDraft)
     {
@@ -2080,6 +2185,16 @@ RenderGraphDocumentStatus RenderGraphDocument::RefreshFromDisk(bool& outHasChang
         outHasChanged = true;
     }
     return committed;
+}
+
+QString GetRenderGraphManifestFile(const QString& rootGraph)
+{
+    const QString suffix = QStringLiteral(".lurender.json");
+    if (rootGraph.endsWith(suffix) == false)
+    {
+        return {};
+    }
+    return rootGraph.chopped(suffix.size()) + QStringLiteral(".lushader.json");
 }
 
 bool IsRecoverySourcePath(const QString& path)

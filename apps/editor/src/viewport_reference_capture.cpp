@@ -764,40 +764,98 @@ bool ViewportReferenceCapture::CopyPixels(Array<renderer::ReferencePixel>& outPi
         outError = QStringLiteral("Could not allocate the reference image copy.");
         return false;
     }
-    const rhi::RasterStatus status = mGeneration->Renderer.CopyReferencePixels(mCapture, pixels.GetData(), count);
-    if (status != rhi::RasterStatus::Ready)
+    if (CopyPixelRows(0, mExtent.height(), {pixels.GetData(), pixels.GetSize()}, outError) == false)
     {
-        outError = QStringLiteral("Could not copy reference pixels: %1.").arg(DescribeStatus(status));
         return false;
     }
     outPixels = Move(pixels);
     return true;
 }
 
-bool ViewportReferenceCapture::CopyDisplayImage(QImage& outImage, QString& outError) const
+bool ViewportReferenceCapture::CopyPixelRows(int32 firstRow,
+                                             int32 rowCount,
+                                             BorrowedView<renderer::ReferencePixel> outPixels,
+                                             QString& outError) const
 {
-    Array<renderer::ReferencePixel> pixels;
-    if (CopyPixels(pixels, outError) == false)
+    if (mHasCapture == false)
     {
+        outError = QStringLiteral("No reference samples exist yet.");
         return false;
     }
-    QImage image(static_cast<int32>(mDescription.Width), static_cast<int32>(mDescription.Height), QImage::Format_RGB32);
+    const usize width = mDescription.Width;
+    if (firstRow < 0 || rowCount <= 0 || rowCount > mExtent.height() - firstRow ||
+        outPixels.GetSize() != static_cast<usize>(rowCount) * width)
+    {
+        outError = QStringLiteral("The requested rows do not match the reference capture.");
+        return false;
+    }
+    const rhi::RasterStatus status =
+        mGeneration->Renderer.CopyReferencePixelRange(mCapture, static_cast<usize>(firstRow) * width, outPixels);
+    if (status != rhi::RasterStatus::Ready)
+    {
+        outError = QStringLiteral("Could not copy reference pixels: %1.").arg(DescribeStatus(status));
+        return false;
+    }
+    return true;
+}
+
+bool ViewportReferenceCapture::EncodeDisplayRows(int32 firstRow,
+                                                 int32 rowCount,
+                                                 QImage& inoutImage,
+                                                 QString& outError) const
+{
+    if (mHasCapture == false)
+    {
+        outError = QStringLiteral("No reference samples exist yet.");
+        return false;
+    }
+    if (inoutImage.size() != mExtent || inoutImage.format() != QImage::Format_RGB32 || firstRow < 0 || rowCount <= 0 ||
+        rowCount > mExtent.height() - firstRow)
+    {
+        outError = QStringLiteral("The display image does not match the reference capture.");
+        return false;
+    }
+    const usize width = mDescription.Width;
+    Array<renderer::ReferencePixel> pixels;
+    if (pixels.TryResize(width) == false)
+    {
+        outError = QStringLiteral("Could not allocate a row of the reference image.");
+        return false;
+    }
+    for (int32 y = firstRow; y < firstRow + rowCount; ++y)
+    {
+        if (CopyPixelRows(y, 1, {pixels.GetData(), pixels.GetSize()}, outError) == false)
+        {
+            return false;
+        }
+        QRgb* row = reinterpret_cast<QRgb*>(inoutImage.scanLine(y));
+        for (usize x = 0; x < width; ++x)
+        {
+            const math::Vector3 display = EncodeReferenceDisplayColor(pixels[x].Radiance, mDisplay);
+            row[x] = qRgb(static_cast<uint8>(display.X * DISPLAY_CHANNEL_MAXIMUM + .5F),
+                          static_cast<uint8>(display.Y * DISPLAY_CHANNEL_MAXIMUM + .5F),
+                          static_cast<uint8>(display.Z * DISPLAY_CHANNEL_MAXIMUM + .5F));
+        }
+    }
+    return true;
+}
+
+bool ViewportReferenceCapture::CopyDisplayImage(QImage& outImage, QString& outError) const
+{
+    if (mHasCapture == false)
+    {
+        outError = QStringLiteral("No reference samples exist yet.");
+        return false;
+    }
+    QImage image(mExtent, QImage::Format_RGB32);
     if (image.isNull() == true)
     {
         outError = QStringLiteral("Could not allocate the reference display image.");
         return false;
     }
-    for (uint32 y = 0; y < mDescription.Height; ++y)
+    if (EncodeDisplayRows(0, mExtent.height(), image, outError) == false)
     {
-        QRgb* row = reinterpret_cast<QRgb*>(image.scanLine(static_cast<int32>(y)));
-        for (uint32 x = 0; x < mDescription.Width; ++x)
-        {
-            const renderer::ReferencePixel& pixel = pixels[static_cast<usize>(y) * mDescription.Width + x];
-            const math::Vector3 display = EncodeReferenceDisplayColor(pixel.Radiance, mDisplay);
-            row[x] = qRgb(static_cast<uint8>(display.X * DISPLAY_CHANNEL_MAXIMUM + .5F),
-                          static_cast<uint8>(display.Y * DISPLAY_CHANNEL_MAXIMUM + .5F),
-                          static_cast<uint8>(display.Z * DISPLAY_CHANNEL_MAXIMUM + .5F));
-        }
+        return false;
     }
     outImage = image;
     return true;

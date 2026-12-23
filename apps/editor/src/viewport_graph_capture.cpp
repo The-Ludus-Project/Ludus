@@ -528,29 +528,50 @@ ViewportDisplayTransform ViewportGraphCapture::GetDisplayTransform() const noexc
 QImage ViewportGraphCapture::MakeDisplayImage(const ViewportDisplayTransform& display) const
 {
     const renderer::RenderGraphCaptureInfo info = mCapture.GetInfo();
-    const BorrowedView<const renderer::RenderGraphCapturePixel> pixels = mCapture.GetPixels();
-    if (pixels.GetSize() != usize{info.Width} * info.Height || pixels.IsEmpty() == true)
+    const int32 height = static_cast<int32>(info.Height);
+    QImage image(static_cast<int32>(info.Width), height, QImage::Format_RGB32);
+    QString error;
+    if (image.isNull() == true || EncodeDisplayRows(display, 0, height, image, error) == false)
     {
         return {};
     }
-    QImage image(static_cast<int32>(info.Width), static_cast<int32>(info.Height), QImage::Format_RGB32);
-    if (image.isNull() == true)
+    return image;
+}
+
+bool ViewportGraphCapture::EncodeDisplayRows(const ViewportDisplayTransform& display,
+                                             int32 firstRow,
+                                             int32 rowCount,
+                                             QImage& inoutImage,
+                                             QString& outError) const
+{
+    const renderer::RenderGraphCaptureInfo info = mCapture.GetInfo();
+    const BorrowedView<const renderer::RenderGraphCapturePixel> pixels = mCapture.GetPixels();
+    if (pixels.IsEmpty() == true || pixels.GetSize() != usize{info.Width} * info.Height)
     {
-        return {};
+        outError = QStringLiteral("The render graph capture has no read-back pixels yet.");
+        return false;
+    }
+    if (inoutImage.size() != QSize(static_cast<int32>(info.Width), static_cast<int32>(info.Height)) ||
+        inoutImage.format() != QImage::Format_RGB32 || firstRow < 0 || rowCount <= 0 ||
+        rowCount > inoutImage.height() - firstRow)
+    {
+        outError = QStringLiteral("The display image does not match the render graph capture.");
+        return false;
     }
     constexpr float32 CHANNEL_MAXIMUM = 255;
-    for (uint32 y = 0; y < info.Height; ++y)
+    for (int32 y = firstRow; y < firstRow + rowCount; ++y)
     {
-        QRgb* row = reinterpret_cast<QRgb*>(image.scanLine(static_cast<int32>(y)));
+        QRgb* row = reinterpret_cast<QRgb*>(inoutImage.scanLine(y));
         for (uint32 x = 0; x < info.Width; ++x)
         {
-            const math::Vector3 encoded = EncodeReferenceDisplayColor(pixels[usize{y} * info.Width + x].Mean, display);
+            const math::Vector3 encoded =
+                EncodeReferenceDisplayColor(pixels[static_cast<usize>(y) * info.Width + x].Mean, display);
             row[x] = qRgb(qRound(encoded.X * CHANNEL_MAXIMUM),
                           qRound(encoded.Y * CHANNEL_MAXIMUM),
                           qRound(encoded.Z * CHANNEL_MAXIMUM));
         }
     }
-    return image;
+    return true;
 }
 
 QString ViewportGraphCapture::GetDisplayImagePath(const QString& capturePath)

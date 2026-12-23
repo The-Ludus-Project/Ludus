@@ -383,6 +383,11 @@ def violations(path: str, source: str, changed: set[int]) -> list[tuple[int, str
             report(offset, message)
         for offset, _, message in reference_and_boolean_findings(code):
             report(offset, message)
+        # Qt Test's macros report to a QTest run. Inside a Catch2 case a failed one only returns, so the case
+        # passes without its remaining checks, and QTRY_* first waits three times its timeout.
+        for match in re.finditer(r"\b(?:QTRY_\w+|QVERIFY2?|QVERIFY_\w+|QCOMPARE\w*|QFAIL|QSKIP)\s*\(", code):
+            report(match.start(), "Qt Test macros cannot fail a Catch2 case; use REQUIRE(QTest::qWaitFor(...) == true) "
+                                  "or another Catch2 assertion")
         source_lines = source.splitlines()
         for offset, _, message in abbreviation_findings(code):
             line = code.count("\n", 0, offset)

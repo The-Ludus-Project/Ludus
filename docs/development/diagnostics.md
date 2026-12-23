@@ -454,12 +454,13 @@ upload authorization.
 
 This adapter covers native macOS editor crashes. It does not qualify standalone
 games, browser failures, hangs, GPU device loss, faults before registration,
-forced kills or whole-machine failures. Debuggers can intercept native faults;
+forced kills or whole-machine failures. The
+[coverage decision](../architecture/engineering-quality.md#coverage-decision)
+records the next target and when to take up the others. Debuggers can intercept native faults;
 macOS can also inherit the handler into launched child processes. Such reports
 may be captured under this editor session, but child-process coverage is not
 qualified by the editor tests. The consent dialog discloses this inheritance.
-immediate-exit assertion recursion can bypass capture. Assertion packets and the
-logging breadcrumb ring are not yet dedicated Sentry attachments.
+Immediate-exit assertion recursion can bypass capture.
 
 Thanks to the Chromium authors, **Crashpad Overview Design**, Overview,
 Registration/macOS and Privacy Considerations

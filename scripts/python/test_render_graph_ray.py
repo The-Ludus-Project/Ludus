@@ -192,7 +192,10 @@ class RayHelperStagingTests(unittest.TestCase):
                 snapshot, *_ = build.prepare_sources(source.with_suffix('').with_suffix('.lushader.json'), helper)
             self.assertIn('_ludus_forward/recipes.json', snapshot.files)
             self.assertIn('_ludus_forward/renderer_output.lusl.slang', snapshot.files)
-            self.assertEqual(sum(map(len, snapshot.files.values())), snapshot.total)
+            # Modules lowered from LUSL have their own byte total.
+            self.assertIn('_ludus_forward/renderer_output.lusl.slang', snapshot.generated)
+            self.assertEqual(sum(len(snapshot.files[name]) for name in snapshot.generated), snapshot.generated_total)
+            self.assertEqual(sum(map(len, snapshot.files.values())), snapshot.total + snapshot.generated_total)
 
     def test_staged_helpers_carry_every_helper_file_they_include(self):
         with tempfile.TemporaryDirectory() as temporary:

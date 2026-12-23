@@ -5,7 +5,7 @@
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/platform/frame_pacing.h>
 
-#if LUDUS_TARGET_OS == LUDUS_OS_MACOS || LUDUS_TARGET_OS == LUDUS_OS_LINUX
+#if LUDUS_TARGET_OS == LUDUS_OS_MACOS || LUDUS_TARGET_OS == LUDUS_OS_IOS || LUDUS_TARGET_OS == LUDUS_OS_LINUX
 #    define LUDUS_PLATFORM_HAS_PACING_WAIT 1
 // POSIX nanosleep(2) and errno only; clock reads stay in FoundationTime (ADR 0003).
 #    include <errno.h>

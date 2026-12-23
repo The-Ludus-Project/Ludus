@@ -54,6 +54,9 @@ try {
     // completed frames before inspecting the canvas region.
     await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
     const first = await shot(page, name + '-playing');
+    if (sample === 'scripted-game') {
+      assert.ok(first.pixel[2] > first.pixel[0], 'World load must resolve the named door and material and add the finish blue');
+    }
     if (sample === 'cornell-box') {
       const colors = new Set();
       for (let index = 0; index < first.png.data.length; index += 256) colors.add(first.png.data.subarray(index, index + 3).toString('hex'));

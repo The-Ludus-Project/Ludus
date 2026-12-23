@@ -244,6 +244,45 @@ void EditorController::ActivateGeneration(const QString& path)
     }
 }
 
+bool EditorController::CanBuildRenderCallbacks() const
+{
+    return Caps().CanBuild == true && Tool_.Active() == false && GenerationJob_ == false;
+}
+
+void EditorController::BuildRenderCallbacks(const RenderCallbackTarget& target)
+{
+    if (CanBuildRenderCallbacks() == true)
+    {
+        ToolLaunch options;
+        options.Callbacks = target;
+        StartJob(ActionKind::Build, ToolOperation::BuildRenderCallbacks, options);
+        if (Tool_.Active() == true)
+        {
+            return;
+        }
+    }
+    mRenderCallbackJob = 0;
+    RenderCallbackBuildResult result;
+    result.Code = ResultCode::Busy;
+    result.Message = QStringLiteral("Another build or play session is using the project. Stop it or wait for it, then "
+                                    "choose Build & Apply again.");
+    Q_EMIT RenderCallbackBuildFinished(result);
+}
+
+void EditorController::finishRenderCallbackBuild(const LastResult& result)
+{
+    RenderCallbackBuildResult build = foundation::Move(mRenderCallbackBuild);
+    mRenderCallbackBuild = {};
+    mRenderCallbackJob = 0;
+    appendLogLine(CALLBACK_BUILD_END);
+    build.IsCancelled = result.Kind == Outcome::Cancelled || State_.StopLatched == true;
+    build.IsSuccessful =
+        build.IsCancelled == false && result.Kind == Outcome::Success && build.Build.Directory.isEmpty() == false;
+    build.Code = result.Code;
+    build.Message = result.Message;
+    Q_EMIT RenderCallbackBuildFinished(build);
+}
+
 void EditorController::CookScripts()
 {
     if (State_.HasSaved && State_.Dirty() == false && State_.Busy() == false && Tool_.Active() == false &&

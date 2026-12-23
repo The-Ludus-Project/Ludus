@@ -19,6 +19,7 @@
 // Subpixel Morphological Antialiasing", Computer Graphics Forum 31(2), 2012, sections 4.1-4.3 and Fig. 10
 // (https://doi.org/10.1111/j.1467-8659.2012.03014.x): shape-aware blending improves edges present in the input, such
 // as corners and long diagonal runs, but cannot recover coverage the sample lattice missed.
+#include "render_graph_gpu_fixture.h"
 #include "renderer_composite.h"
 #include "renderer_flat.h"
 #include "renderer_output.h"
@@ -28,10 +29,12 @@
 
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
+#include <ludus/foundation/threading/thread.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/graphics/renderer/renderer.hpp>
 #include <ludus/graphics/renderer/viewport.hpp>
 #include <ludus/graphics/rhi/device.h>
+#include <ludus/graphics/rhi/gpu_scope.h>
 #include <ludus/graphics/rhi/lifetime.h>
 
 #include <catch2/catch_test_macros.hpp>
@@ -39,6 +42,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <initializer_list>
+#include <string_view>
 
 namespace
 {
@@ -46,6 +50,7 @@ using namespace ludus::foundation;
 namespace rr = ludus::graphics::renderer;
 namespace rhi = ludus::graphics::rhi;
 namespace shaders = ludus::shaders;
+namespace format = ludus::content::render_graph_format;
 using S = rhi::RasterStatus;
 
 constexpr uint32 VIEWPORT_WIDTH = 128;
@@ -81,6 +86,8 @@ constexpr float64 DISPLAY_ROUNDING_STEPS = 1;
 // A subject quadrilateral clipped by a square, then by a rectangle, gains at most one vertex per clipping edge.
 constexpr usize MAX_POLYGON_VERTICES = 16;
 constexpr uint64 TIMEOUT_TICKS = 10 * time::NANOSECONDS_PER_SECOND;
+// Cold clustered deferred pipelines compile during the first preparation.
+constexpr uint64 GRAPH_TIMEOUT_TICKS = 60 * time::NANOSECONDS_PER_SECOND;
 
 /// A point in viewport pixel space: x right, y down; pixel (i, j) covers [i, i + 1] x [j, j + 1].
 struct PointPixel final
@@ -651,14 +658,14 @@ PhaseExpectation CheckPhase(const Features& projected)
     return expectation;
 }
 
-void ReadViewportImage(rhi::DeviceHandle device, const rr::ViewportImage& image, uint8* output)
+void ReadImage(rhi::DeviceHandle device, rhi::TextureHandle texture, uint8* output)
 {
-    // Acceptance only: the production viewport never reads its output back.
+    // Acceptance only: neither production path reads its output back.
     rhi::ReadbackTicket ticket;
     S status = rhi::RequestTextureReadback(device,
-                                           image.Texture,
-                                           {0, 0, 0, image.Width, image.Height},
-                                           usize(image.Width) * CHANNELS,
+                                           texture,
+                                           {0, 0, 0, VIEWPORT_WIDTH, VIEWPORT_HEIGHT},
+                                           usize(VIEWPORT_WIDTH) * CHANNELS,
                                            ticket);
     const uint64 start = time::NowTicks();
     while (status == S::Pending && time::NowTicks() - start < TIMEOUT_TICKS)
@@ -669,13 +676,14 @@ void ReadViewportImage(rhi::DeviceHandle device, const rr::ViewportImage& image,
     REQUIRE(rhi::CopyReadback(device, ticket, output, IMAGE_BYTES) == S::Ready);
     REQUIRE(rhi::Release(device, ticket) == S::Ready);
 }
-void PrintReport(const char* backend, usize mode, const ModeReport& report)
+void PrintReport(const char* path, const char* backend, usize mode, const ModeReport& report)
 {
-    std::printf("AACOVERAGE,%s,%ux%u,%s,oblique=%.2f/%.2f,staircase=%.2f/%.2f,corner=%.2f/%.2f,"
+    std::printf("AACOVERAGE,%s,%s,%ux%u,%s,oblique=%.2f/%.2f,staircase=%.2f/%.2f,corner=%.2f/%.2f,"
                 "corner_inside_loss=%.3f,thin_vanished=%zu/%u,thin_contrast=%.3f..%.3f,"
                 "strips_color=%.2f/%.2f,strips_far=%.3f/%.3f,strips_near=%.3f/%.3f,"
                 "strips_background=%.3f/%.3f,strips_sum=%.3f/%.3f,far_missing=%zu,near_missing=%zu,"
                 "flat=%.2f,point_mismatches=%zu/%zu\n",
+                path,
                 backend,
                 VIEWPORT_WIDTH,
                 VIEWPORT_HEIGHT,
@@ -707,6 +715,226 @@ void PrintReport(const char* backend, usize mode, const ModeReport& report)
                 report.PointMismatches,
                 report.PointChecked);
 }
+// One mesh per feature and one for the background.
+constexpr usize ITEM_COUNT = FEATURE_COUNT + 1;
+constexpr usize MAX_FAN_INDICES = 3 * MAX_POLYGON_VERTICES;
+/// One flat convex polygon in clip space (the camera is identity at phase zero), wound counterclockwise there.
+struct FeatureMesh final
+{
+    StaticArray<math::Vector3, MAX_POLYGON_VERTICES> PositionsClip{};
+    StaticArray<uint32, MAX_FAN_INDICES> Indices{};
+    usize VertexCount = 0;
+    usize IndexCount = 0;
+    Color Linear;
+};
+using FeatureMeshes = StaticArray<FeatureMesh, ITEM_COUNT>;
+// One fan per feature, and last a background quad that covers the viewport at every phase.
+FeatureMeshes MakeFeatureMeshes(const Features& features)
+{
+    constexpr float64 BACKGROUND_MARGIN_PIXELS = 2;
+    FeatureMeshes meshes{};
+    for (usize item = 0; item < ITEM_COUNT; ++item)
+    {
+        FeatureMesh& mesh = meshes[item];
+        const bool isBackground = item == FEATURE_COUNT;
+        const Polygon shape = isBackground == true ? MakeRectangle(-BACKGROUND_MARGIN_PIXELS,
+                                                                   -BACKGROUND_MARGIN_PIXELS,
+                                                                   VIEWPORT_WIDTH + BACKGROUND_MARGIN_PIXELS,
+                                                                   VIEWPORT_HEIGHT + BACKGROUND_MARGIN_PIXELS)
+                                                   : features[item].ShapePixel;
+        const float32 depth = isBackground == true ? BACKGROUND_DEPTH : features[item].Depth;
+        mesh.Linear = isBackground == true ? BACKGROUND : features[item].Linear;
+        mesh.VertexCount = shape.Count;
+        for (usize i = 0; i < shape.Count; ++i)
+        {
+            mesh.PositionsClip[i] = {float32(2 * shape.Vertices[i].X / VIEWPORT_WIDTH - 1),
+                                     float32(1 - 2 * shape.Vertices[i].Y / VIEWPORT_HEIGHT),
+                                     depth};
+        }
+        // Pixel space has y down, so a polygon counterclockwise in clip space has negative pixel-space area.
+        const bool isReversed = ComputeSignedArea(shape) > 0;
+        for (usize i = 1; i + 1 < shape.Count; ++i)
+        {
+            mesh.Indices[mesh.IndexCount++] = 0;
+            mesh.Indices[mesh.IndexCount++] = uint32(isReversed == true ? i + 1 : i);
+            mesh.Indices[mesh.IndexCount++] = uint32(isReversed == true ? i : i + 1);
+        }
+    }
+    return meshes;
+}
+rr::ViewDescription MakePhaseCamera(float64 phase)
+{
+    rr::ViewDescription camera;
+    camera.WorldToClip.Columns[3].X = float32(2 * phase / VIEWPORT_WIDTH);
+    camera.WorldToClip.Columns[3].Y = float32(-2 * phase / VIEWPORT_HEIGHT);
+    return camera;
+}
+
+/// The staged default graph exports linear colour, so restore the ToneMap and Antialias that the shipped graph authors.
+/// The caller keeps the returned passes alive while the plan uses them.
+Array<format::Pass> MakeDisplayPasses(const rr::RenderGraphPlan& plan, usize mode)
+{
+    Array<format::Pass> passes;
+    REQUIRE(passes.TryResize(plan.Passes.GetSize()) == true);
+    for (usize i = 0; i < passes.GetSize(); ++i)
+    {
+        passes[i] = plan.Passes[i];
+        if (passes[i].Program == format::Technique::ColorAndDepth)
+        {
+            passes[i].ToneMappingExposure = 1;
+            passes[i].ToneMappingCurve = format::DisplayCurve::Reinhard;
+            passes[i].Antialiasing = static_cast<format::SpatialAntialiasing>(mode);
+        }
+    }
+    return passes;
+}
+/// One captured image per phase.
+using PhaseImages = StaticArray<StaticArray<uint8, IMAGE_BYTES>, PHASE_COUNT>;
+/// Largest difference of any channel between two sequences, in display codes.
+uint32 GetMaximumDifference(const PhaseImages& left, const PhaseImages& right)
+{
+    uint32 maximum = 0;
+    for (usize phase = 0; phase < PHASE_COUNT; ++phase)
+    {
+        for (usize i = 0; i < IMAGE_BYTES; ++i)
+        {
+            maximum = math::Max(
+                maximum,
+                uint32(math::Max(left[phase][i], right[phase][i]) - math::Min(left[phase][i], right[phase][i])));
+        }
+    }
+    return maximum;
+}
+/// The same scene through the engine's default clustered deferred graph.
+void MeasureDefaultGraph(rhi::DeviceHandle device,
+                         rhi::SurfaceHandle surface,
+                         usize mode,
+                         bool shouldSkipAntialiasing,
+                         ModeReport& inoutReport,
+                         PhaseImages& outImages,
+                         rr::RenderGraphAllocationReport& outAllocations)
+{
+    const core::UniquePtr<rr::RenderGraphPackage> package =
+        rr::testing::LoadPackage({LUDUS_RG3_CLUSTERED_DEFAULT_DIRECTORY, "rg2_clustered_Default.lurgrt"});
+    rr::RenderGraphPlan plan = package->GetPlan();
+    const Array<format::Pass> passes = MakeDisplayPasses(plan, mode);
+    plan.Passes = {passes.GetData(), passes.GetSize()};
+    rr::RenderGraph graph;
+    const auto poll = [&](S status) {
+        const uint64 start = time::NowTicks();
+        while (status == S::Pending && time::NowTicks() - start < GRAPH_TIMEOUT_TICKS)
+        {
+            threading::SleepFor(time::Milliseconds(1));
+            status = graph.Poll();
+        }
+        return status;
+    };
+    REQUIRE(poll(graph.Initialize(
+                device,
+                plan,
+                package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment()),
+                nullptr,
+                VIEWPORT_WIDTH,
+                VIEWPORT_HEIGHT)) == S::Ready);
+    const Features features = MakeFeatures();
+    const FeatureMeshes geometry = MakeFeatureMeshes(features);
+    StaticArray<math::Vector3, MAX_POLYGON_VERTICES> normals{};
+    for (math::Vector3& normal : normals)
+    {
+        normal = {0, 0, 1};
+    }
+    StaticArray<rr::RenderGraphMesh, ITEM_COUNT> meshes{};
+    StaticArray<rr::RenderGraphItem, ITEM_COUNT> items{};
+    StaticArray<rr::SceneShaderMaterial, ITEM_COUNT> materials{};
+    StaticArray<uint32, ITEM_COUNT> materialIndices{};
+    for (usize item = 0; item < ITEM_COUNT; ++item)
+    {
+        const FeatureMesh& mesh = geometry[item];
+        meshes[item].Geometry = {mesh.PositionsClip.GetData(),
+                                 mesh.VertexCount,
+                                 mesh.Indices.GetData(),
+                                 mesh.IndexCount};
+        meshes[item].Geometry.Normals = normals.GetData();
+        materialIndices[item] = uint32(item);
+        meshes[item].MaterialBindings = {&materialIndices[item], 1};
+        items[item].MeshIndex = uint32(item);
+        items[item].SourceId = item + 1;
+        materials[item].BaseColor = {};
+        materials[item].Emission = {float32(mesh.Linear.Red), float32(mesh.Linear.Green), float32(mesh.Linear.Blue)};
+        materials[item].IsEmissionTwoSided = true;
+        materials[item].IsEmissionDisplayOnly = true;
+    }
+    rr::SceneShaderInputs inputs;
+    inputs.Materials = {materials.GetData(), materials.GetSize()};
+    for (uint32 phaseIndex = 0; phaseIndex < PHASE_COUNT; ++phaseIndex)
+    {
+        const float64 phase = float64(phaseIndex) / PHASE_COUNT;
+        StaticArray<uint8, IMAGE_BYTES>& pixels = outImages[phaseIndex];
+        rr::ViewDescription camera = MakePhaseCamera(phase);
+        camera.CameraPosition = {0, 0, -1};
+        camera.ShouldSkipAntialiasing = shouldSkipAntialiasing;
+        rr::RenderGraphReport report;
+        REQUIRE(poll(graph.Update({meshes.GetData(), meshes.GetSize()},
+                                  {items.GetData(), items.GetSize()},
+                                  {&camera, 1},
+                                  phaseIndex + 1,
+                                  rr::RenderGraphCoveragePolicy::RejectIncomplete,
+                                  report,
+                                  &inputs,
+                                  1)) == S::Ready);
+        rhi::SubmissionToken completion;
+        REQUIRE(graph.Render(surface, VIEWPORT_WIDTH, VIEWPORT_HEIGHT, completion) == S::Ready);
+        rhi::TextureHandle texture;
+        rhi::TextureAspect aspect = rhi::TextureAspect::Color;
+        REQUIRE(graph.GetExportAllocation(0, texture, aspect) == S::Ready);
+        ReadImage(device, texture, pixels.GetData());
+        MeasureFrame(TranslateFeatures(features, phase), mode == OFF, pixels.GetData(), inoutReport);
+    }
+    outAllocations = graph.GetAllocationReport();
+}
+/// The sample at a fraction of the sorted order, by the nearest rank below.
+float64 ComputeQuantile(Array<float64>& inoutSamples, float64 fraction)
+{
+    REQUIRE(inoutSamples.IsEmpty() == false);
+    const usize rank = usize(float64(inoutSamples.GetSize() - 1) * fraction);
+    for (usize i = 1; i < inoutSamples.GetSize(); ++i)
+    {
+        const float64 sample = inoutSamples[i];
+        usize slot = i;
+        for (; slot > 0 && inoutSamples[slot - 1] > sample; --slot)
+        {
+            inoutSamples[slot] = inoutSamples[slot - 1];
+        }
+        inoutSamples[slot] = sample;
+    }
+    return inoutSamples[rank];
+}
+void CheckErrorsAgree(const ErrorSummary& graph, const ErrorSummary& viewport, float64 tolerance)
+{
+    CHECK(math::Abs(graph.GetMean() - viewport.GetMean()) <= tolerance);
+}
+/// The regional errors of both paths agree: they share the filter, the sample positions and the display encoding.
+/// The graph blends stored 8-bit codes and the viewport unrounded display values, which moves a mean by up to one code.
+void CheckReportsAgree(const ModeReport& graph, const ModeReport& viewport)
+{
+    // Display steps, and a fraction of a linear weight. The largest measured differences are .3 and .008.
+    constexpr float64 DISPLAY_TOLERANCE = .5;
+    constexpr float64 WEIGHT_TOLERANCE = .01;
+    CheckErrorsAgree(graph.Oblique, viewport.Oblique, DISPLAY_TOLERANCE);
+    CheckErrorsAgree(graph.Staircase, viewport.Staircase, DISPLAY_TOLERANCE);
+    CheckErrorsAgree(graph.Corner, viewport.Corner, DISPLAY_TOLERANCE);
+    CheckErrorsAgree(graph.StripsColor, viewport.StripsColor, DISPLAY_TOLERANCE);
+    for (usize component = 0; component < graph.StripsComponent.GetSize(); ++component)
+    {
+        CheckErrorsAgree(graph.StripsComponent[component], viewport.StripsComponent[component], WEIGHT_TOLERANCE);
+    }
+    CheckErrorsAgree(graph.StripsWeightSum, viewport.StripsWeightSum, WEIGHT_TOLERANCE);
+    CHECK(math::Abs(graph.GetCornerInsideLoss() - viewport.GetCornerInsideLoss()) <= WEIGHT_TOLERANCE);
+    CHECK(graph.ThinVanishedFrames == viewport.ThinVanishedFrames);
+    CHECK(graph.FarMissingFrames == viewport.FarMissingFrames);
+    CHECK(graph.NearMissingFrames == viewport.NearMissingFrames);
+    CHECK(graph.FlatMaximum <= DISPLAY_ROUNDING_STEPS);
+}
 } // namespace
 
 TEST_CASE("Interactive raster viewport antialiasing is measured against analytic subpixel coverage",
@@ -733,8 +961,6 @@ TEST_CASE("Interactive raster viewport antialiasing is measured against analytic
     }
 #endif
     REQUIRE(started == rhi::DeviceStatus::Ready);
-    // One mesh per feature and one for the background.
-    constexpr usize ITEM_COUNT = FEATURE_COUNT + 1;
     rr::Limits limits;
     limits.Meshes = uint32(ITEM_COUNT);
     rr::Renderer renderer;
@@ -746,45 +972,22 @@ TEST_CASE("Interactive raster viewport antialiasing is measured against analytic
                                         shaders::renderer_output::Fragment(),
                                         shaders::renderer_shadow::Fragment()) == S::Ready);
 
-    // Clip-space meshes (the camera is identity at phase zero): one fan per convex feature, wound counterclockwise
-    // in clip space, and a background quad that covers the viewport at every phase.
     const Features features = MakeFeatures();
-    constexpr float64 BACKGROUND_MARGIN_PIXELS = 2;
-    constexpr usize MAX_FAN_INDICES = 3 * MAX_POLYGON_VERTICES;
+    const FeatureMeshes geometry = MakeFeatureMeshes(features);
     StaticArray<rr::Mesh, ITEM_COUNT> meshes{};
     StaticArray<rr::SceneItem, ITEM_COUNT> items{};
     for (usize item = 0; item < ITEM_COUNT; ++item)
     {
-        const bool isBackground = item == FEATURE_COUNT;
-        const Polygon shape = isBackground == true ? MakeRectangle(-BACKGROUND_MARGIN_PIXELS,
-                                                                   -BACKGROUND_MARGIN_PIXELS,
-                                                                   VIEWPORT_WIDTH + BACKGROUND_MARGIN_PIXELS,
-                                                                   VIEWPORT_HEIGHT + BACKGROUND_MARGIN_PIXELS)
-                                                   : features[item].ShapePixel;
-        const float32 depth = isBackground == true ? BACKGROUND_DEPTH : features[item].Depth;
-        const Color color = isBackground == true ? BACKGROUND : features[item].Linear;
-        StaticArray<math::Vector3, MAX_POLYGON_VERTICES> positionsClip{};
-        for (usize i = 0; i < shape.Count; ++i)
-        {
-            positionsClip[i] = {float32(2 * shape.Vertices[i].X / VIEWPORT_WIDTH - 1),
-                                float32(1 - 2 * shape.Vertices[i].Y / VIEWPORT_HEIGHT),
-                                depth};
-        }
-        // Pixel space has y down, so a polygon counterclockwise in clip space has negative pixel-space area.
-        const bool isReversed = ComputeSignedArea(shape) > 0;
-        StaticArray<uint32, MAX_FAN_INDICES> indices{};
-        usize indexCount = 0;
-        for (usize i = 1; i + 1 < shape.Count; ++i)
-        {
-            indices[indexCount++] = 0;
-            indices[indexCount++] = uint32(isReversed == true ? i + 1 : i);
-            indices[indexCount++] = uint32(isReversed == true ? i : i + 1);
-        }
-        REQUIRE(renderer.CreateMesh({positionsClip.GetData(), shape.Count, indices.GetData(), indexCount},
-                                    meshes[item]) == S::Ready);
+        const FeatureMesh& mesh = geometry[item];
+        REQUIRE(renderer.CreateMesh(
+                    {mesh.PositionsClip.GetData(), mesh.VertexCount, mesh.Indices.GetData(), mesh.IndexCount},
+                    meshes[item]) == S::Ready);
         items[item].Geometry = meshes[item];
         items[item].SourceId = item + 1;
-        items[item].Material.Color = {float32(color.Red), float32(color.Green), float32(color.Blue), 1};
+        items[item].Material.Color = {float32(mesh.Linear.Red),
+                                      float32(mesh.Linear.Green),
+                                      float32(mesh.Linear.Blue),
+                                      1};
     }
     rr::Snapshot world;
     REQUIRE(renderer.CreateSnapshot(items.GetData(), ITEM_COUNT, world) == S::Ready);
@@ -811,7 +1014,7 @@ TEST_CASE("Interactive raster viewport antialiasing is measured against analytic
     CHECK(farSampledPhases < PHASE_COUNT);
 
     StaticArray<ModeReport, MODE_COUNT> reports{};
-    static StaticArray<uint8, IMAGE_BYTES> pixels{};
+    static StaticArray<PhaseImages, MODE_COUNT> viewportImages{};
     for (usize mode = 0; mode < MODE_COUNT; ++mode)
     {
         rr::RasterViewport viewport;
@@ -828,9 +1031,7 @@ TEST_CASE("Interactive raster viewport antialiasing is measured against analytic
         for (uint32 phaseIndex = 0; phaseIndex < PHASE_COUNT; ++phaseIndex)
         {
             const float64 phase = float64(phaseIndex) / PHASE_COUNT;
-            rr::ViewDescription camera;
-            camera.WorldToClip.Columns[3].X = float32(2 * phase / VIEWPORT_WIDTH);
-            camera.WorldToClip.Columns[3].Y = float32(-2 * phase / VIEWPORT_HEIGHT);
+            const rr::ViewDescription camera = MakePhaseCamera(phase);
             rr::ViewReport viewReport;
             S status = viewport.Update(world, camera, viewReport);
             const uint64 start = time::NowTicks();
@@ -851,7 +1052,8 @@ TEST_CASE("Interactive raster viewport antialiasing is measured against analytic
             REQUIRE(status == S::Ready);
             REQUIRE(image.Width == VIEWPORT_WIDTH);
             REQUIRE(image.Height == VIEWPORT_HEIGHT);
-            ReadViewportImage(device, image, pixels.GetData());
+            StaticArray<uint8, IMAGE_BYTES>& pixels = viewportImages[mode][phaseIndex];
+            ReadImage(device, image.Texture, pixels.GetData());
             REQUIRE(viewport.Release(frame) == S::Ready);
             MeasureFrame(TranslateFeatures(features, phase), mode == OFF, pixels.GetData(), reports[mode]);
         }
@@ -864,7 +1066,7 @@ TEST_CASE("Interactive raster viewport antialiasing is measured against analytic
     {
         if (shouldPrint == true)
         {
-            PrintReport(backend, mode, reports[mode]);
+            PrintReport("viewport", backend, mode, reports[mode]);
         }
         const ModeReport& report = reports[mode];
         CAPTURE(backend, MODE_NAMES[mode]);
@@ -920,9 +1122,185 @@ TEST_CASE("Interactive raster viewport antialiasing is measured against analytic
     // Balanced walks up to sixteen pixels along an edge and Fast four, so only Balanced reaches both ends of the
     // staircase's eight-pixel runs from every pixel of a run.
     CHECK(reports[BALANCED].Staircase.Maximum < reports[FAST].Staircase.Maximum);
+    // The default World graph fuses the same filter into its clustered deferred pass (issue 3716), so each of its
+    // pixels is within one code of the viewport's.
+    static PhaseImages graphImages{};
+    constexpr uint64 IMAGE_BYTES_PER_PIXEL = CHANNELS + sizeof(float32);
+    for (usize mode = 0; mode < MODE_COUNT; ++mode)
+    {
+        ModeReport graph;
+        rr::RenderGraphAllocationReport allocations;
+        MeasureDefaultGraph(device, surface, mode, false, graph, graphImages, allocations);
+        if (shouldPrint == true)
+        {
+            PrintReport("graph", backend, mode, graph);
+        }
+        CAPTURE(backend, MODE_NAMES[mode]);
+        CheckReportsAgree(graph, reports[mode]);
+        CHECK(GetMaximumDifference(graphImages, viewportImages[mode]) <= (mode == OFF ? 0 : 1));
+        // Off adds no image.
+        CHECK(allocations.AntialiasingAllocations == (mode == OFF ? 0 : 1));
+        CHECK(allocations.AntialiasingAttachmentBytes == (mode == OFF ? 0 : PIXEL_COUNT * IMAGE_BYTES_PER_PIXEL));
+    }
+    // A capture of raw shading asks for the unfiltered image whatever the graph authors.
+    ModeReport unfiltered;
+    rr::RenderGraphAllocationReport allocations;
+    MeasureDefaultGraph(device, surface, BALANCED, true, unfiltered, graphImages, allocations);
+    CHECK(GetMaximumDifference(graphImages, viewportImages[OFF]) == 0);
+    CheckReportsAgree(unfiltered, reports[OFF]);
+    CHECK(allocations.AntialiasingAllocations == 0);
     for (usize item = 0; item < ITEM_COUNT; ++item)
     {
         REQUIRE(renderer.Release(meshes[item]) == S::Ready);
     }
     REQUIRE(renderer.Release(world) == S::Ready);
+}
+
+// The filter's cost is the whole frame's difference from Off: a tile-based GPU overlaps the filter pass's interval with
+// the passes before it.
+// Opt-in measurement behind "Antialiasing in the default World graph" in renderer-systems.md. Set
+// LUDUS_ANTIALIASING_BENCHMARK=1. Triangle lattices bound the filter's cost: the sparse one leaves almost every
+// pixel at the five-load rejection test, and the dense one puts an edge within a few pixels of every pixel.
+TEST_CASE("Default graph antialiasing GPU time at 1080p", "[.antialiasing-benchmark]")
+{
+    if (std::getenv("LUDUS_ANTIALIASING_BENCHMARK") == nullptr)
+    {
+        SKIP("Set LUDUS_ANTIALIASING_BENCHMARK=1 to measure the filter");
+    }
+    constexpr uint32 WIDTH = 1920;
+    constexpr uint32 HEIGHT = 1080;
+    constexpr usize FRAME_COUNT = 60;
+    constexpr usize ROUND_COUNT = 5;
+    constexpr usize LATTICE_COUNT = 2;
+    constexpr StaticArray<uint32, LATTICE_COUNT> CELL_PIXELS{{240, 12}};
+    constexpr StaticArray<const char*, LATTICE_COUNT> LATTICE_NAMES{{"sparse", "dense"}};
+    constexpr float64 NANOSECONDS_PER_MILLISECOND = 1e6;
+    // Other GPU work and lower clocks only add time, so the tenth percentile is nearest to the frame's own cost.
+    constexpr float64 LOW_QUANTILE = .1;
+    rr::testing::GraphGpuFixture fixture({}, { .Width = WIDTH, .Height = HEIGHT }, /*shouldEnableGpuTiming=*/true);
+    rhi::DeviceInfo information;
+    REQUIRE(rhi::GetDeviceInfo(fixture.Device, information) == rhi::DeviceStatus::Ready);
+    const core::UniquePtr<rr::RenderGraphPackage> package =
+        rr::testing::LoadPackage({LUDUS_RG3_CLUSTERED_DEFAULT_DIRECTORY, "rg2_clustered_Default.lurgrt"});
+    for (usize lattice = 0; lattice < LATTICE_COUNT; ++lattice)
+    {
+        // One upright triangle per cell over the black background, facing the camera.
+        const uint32 columns = WIDTH / CELL_PIXELS[lattice];
+        const uint32 rows = HEIGHT / CELL_PIXELS[lattice];
+        Array<math::Vector3> positions;
+        Array<math::Vector3> normals;
+        Array<uint32> indices;
+        for (uint32 cell = 0; cell < columns * rows; ++cell)
+        {
+            const float32 left = float32(cell % columns) * 2 / float32(columns) - 1;
+            const float32 bottom = float32(cell / columns) * 2 / float32(rows) - 1;
+            const float32 cellWidth = 2.0F / float32(columns);
+            const float32 cellHeight = 2.0F / float32(rows);
+            for (const math::Vector3 position : {math::Vector3{left, bottom, .5F},
+                                                 math::Vector3{left + cellWidth * .8F, bottom + cellHeight * .1F, .5F},
+                                                 math::Vector3{left + cellWidth * .3F, bottom + cellHeight * .9F, .5F}})
+            {
+                indices.Add(uint32(indices.GetSize()));
+                positions.Add(position);
+                normals.Add({0, 0, 1});
+            }
+        }
+        const uint32 materialIndex = 0;
+        rr::SceneShaderMaterial material;
+        material.BaseColor = {};
+        material.Emission = {1, .5F, .25F};
+        material.IsEmissionTwoSided = true;
+        material.IsEmissionDisplayOnly = true;
+        rr::SceneShaderInputs inputs;
+        inputs.Materials = {&material, 1};
+        fixture.Meshes[0].Geometry = {positions.GetData(), positions.GetSize(), indices.GetData(), indices.GetSize()};
+        fixture.Meshes[0].Geometry.Normals = normals.GetData();
+        fixture.Meshes[0].MaterialBindings = {&materialIndex, 1};
+        fixture.Cameras[0].CameraPosition = {0, 0, -1};
+        // Rounds interleave the modes, so a clock change affects all of them.
+        StaticArray<Array<float64>, MODE_COUNT> frames{};
+        StaticArray<uint64, MODE_COUNT> imageBytes{};
+        for (usize step = 0; step < ROUND_COUNT * MODE_COUNT; ++step)
+        {
+            const usize mode = step % MODE_COUNT;
+            rr::RenderGraphPlan plan = package->GetPlan();
+            const Array<format::Pass> passes = MakeDisplayPasses(plan, mode);
+            plan.Passes = {passes.GetData(), passes.GetSize()};
+            rr::RenderGraph graph;
+            const auto poll = [&](S status) {
+                const uint64 start = time::NowTicks();
+                while (status == S::Pending && time::NowTicks() - start < GRAPH_TIMEOUT_TICKS)
+                {
+                    threading::SleepFor(time::Milliseconds(1));
+                    status = graph.Poll();
+                }
+                return status;
+            };
+            REQUIRE(poll(graph.Initialize(fixture.Device,
+                                          plan,
+                                          package->GetPrograms(shaders::renderer_composite::Vertex(),
+                                                               shaders::renderer_composite::Fragment()),
+                                          nullptr,
+                                          WIDTH,
+                                          HEIGHT)) == S::Ready);
+            rr::RenderGraphReport report;
+            REQUIRE(poll(graph.Update({fixture.Meshes.GetData(), fixture.Meshes.GetSize()},
+                                      {fixture.Items.GetData(), fixture.Items.GetSize()},
+                                      {fixture.Cameras.GetData(), fixture.Cameras.GetSize()},
+                                      1,
+                                      rr::RenderGraphCoveragePolicy::RejectIncomplete,
+                                      report,
+                                      &inputs,
+                                      1)) == S::Ready);
+            for (usize frame = 0; frame < FRAME_COUNT; ++frame)
+            {
+                REQUIRE(rhi::ArmGpuTiming(fixture.Device) == S::Ready);
+                REQUIRE(rhi::ArmGpuPassTimings(fixture.Device) == S::Ready);
+                rhi::SubmissionToken completion;
+                REQUIRE(graph.Render(fixture.Surface, WIDTH, HEIGHT, completion) == S::Ready);
+                while (rhi::GetStatus(fixture.Device, completion) == S::Pending)
+                {
+                    threading::YieldThread();
+                }
+                rhi::GpuTiming whole;
+                REQUIRE(rhi::GetGpuTiming(fixture.Device, whole) == S::Ready);
+                REQUIRE(whole.State == rhi::GpuTimingState::Available);
+                rhi::GpuPassTimings timings;
+                REQUIRE(rhi::GetGpuPassTimings(fixture.Device, timings) == S::Ready);
+                float64 filter = 0;
+                for (usize i = 0; i < timings.Count; ++i)
+                {
+                    const rhi::GpuPassTiming& pass = timings.Passes[i];
+                    if (std::string_view(pass.InnerScope.Name.GetData()) == "Deferred/Antialiasing")
+                    {
+                        REQUIRE(pass.Timing.State == rhi::GpuTimingState::Available);
+                        filter += pass.Timing.DurationNanoseconds;
+                    }
+                }
+                // The first frame of a graph also draws its one-time shadow and environment passes, which fill the
+                // batch.
+                if (frame > 0)
+                {
+                    CHECK((filter > 0) == (mode != OFF));
+                    frames[mode].Add(whole.DurationNanoseconds);
+                }
+            }
+            imageBytes[mode] = graph.GetAllocationReport().AntialiasingAttachmentBytes;
+        }
+        for (usize mode = 0; mode < MODE_COUNT; ++mode)
+        {
+            std::printf(
+                "AATIME,%s,%s,%ux%u,%s,%s,samples=%zu,frame_p10_ms=%.3f,frame_median_ms=%.3f,image_bytes=%llu\n",
+                GetBackendName(rhi::GetStartup().SelectedBackend),
+                information.Adapter.Name.GetData(),
+                WIDTH,
+                HEIGHT,
+                LATTICE_NAMES[lattice],
+                MODE_NAMES[mode],
+                frames[mode].GetSize(),
+                ComputeQuantile(frames[mode], LOW_QUANTILE) / NANOSECONDS_PER_MILLISECOND,
+                ComputeQuantile(frames[mode], .5) / NANOSECONDS_PER_MILLISECOND,
+                static_cast<unsigned long long>(imageBytes[mode]));
+        }
+    }
 }

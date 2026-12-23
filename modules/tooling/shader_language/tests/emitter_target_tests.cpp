@@ -57,7 +57,9 @@ private:
 };
 
 /// Lower `files` from ROOT, add the generated module to them and return its text.
-std::string LowerInto(Files& inoutFiles, bool shouldCheckBounds)
+std::string LowerInto(Files& inoutFiles,
+                      bool shouldCheckBounds,
+                      language::ArgumentRule arguments = language::ArgumentRule::Compatible)
 {
     const foundation::Array<compiler::SourceFile> views = inoutFiles.GetViews();
     language::PreprocessRequest request;
@@ -65,6 +67,7 @@ std::string LowerInto(Files& inoutFiles, bool shouldCheckBounds)
     request.Source = foundation::BorrowedView<const char>(ROOT.data(), ROOT.size());
     language::LoweringOptions options;
     options.Emit.ShouldCheckBounds = shouldCheckBounds;
+    options.Check.Arguments = arguments;
     language::LoweringResult result;
     const language::Status outcome = language::LowerToSlang(request, options, result);
     std::string diagnostics;
@@ -115,6 +118,7 @@ Files MakeFeatureFiles()
         "shaders/math.luslh",
         "#pragma once\nextern slang \"math.slang\"\n{\n    float32 ComputeLuminance(in float32x3 linearRgb);\n};\n");
     files.Add(std::string(ROOT), R"(#include "math.luslh"
+space Pixel;
 static const uint32 TAP_COUNT = 4;
 static const uint32 TILE = 8;
 static const int32 LOWEST = -2147483647 - 1;
@@ -215,7 +219,10 @@ float32 Pick(in uint32 index, in uint32 count)
 [stage(compute), threads(TILE, 1, 1)]
 void Main(in uint32x3 dispatchThread : DispatchThreadId)
 {
-    tile[dispatchThread.x] = Pick(index = dispatchThread.x % TAP_COUNT, count = dispatchThread.y);
+    const uint32x2<Pixel> positionPixel = dispatchThread.xy;
+    const int32x2<Pixel> offsetPixel = int32x2(positionPixel);
+    const uint32<Pixel> columnPixel = uint32(offsetPixel.x);
+    tile[columnPixel] = Pick(index = columnPixel % TAP_COUNT, count = dispatchThread.y);
     shared.Weights[dispatchThread.x % TAP_COUNT] = tile[0];
 }
 )");
@@ -442,6 +449,7 @@ TEST_CASE("The SDK math declarations match math.slang on every target", "[shader
     Files files;
     files.Add("shaders/math.slang", ReadMathShader("math.slang"));
     files.Add("shaders/complex.slang", ReadMathShader("complex.slang"));
+    files.Add("shaders/double_float.slang", ReadMathShader("double_float.slang"));
     files.Add("shaders/math.luslh", ReadMathShader("math.luslh"));
     // Use the portable declarations so Slang checks them against their definitions.
     files.Add(std::string(ROOT), R"(#include "math.luslh"
@@ -496,6 +504,7 @@ TEST_CASE("The SDK math declarations support half-precision shaders", "[shader-l
     Files files;
     files.Add("shaders/math.slang", ReadMathShader("math.slang"));
     files.Add("shaders/complex.slang", ReadMathShader("complex.slang"));
+    files.Add("shaders/double_float.slang", ReadMathShader("double_float.slang"));
     files.Add("shaders/math.luslh", ReadMathShader("math.luslh"));
     files.Add(std::string(ROOT), R"(#include "math.luslh"
 groupshared float32 result = 0;
@@ -526,6 +535,7 @@ TEST_CASE("The SDK math declarations support native fixed-width shaders", "[shad
     Files files;
     files.Add("shaders/math.slang", ReadMathShader("math.slang"));
     files.Add("shaders/complex.slang", ReadMathShader("complex.slang"));
+    files.Add("shaders/double_float.slang", ReadMathShader("double_float.slang"));
     files.Add("shaders/math.luslh", ReadMathShader("math.luslh"));
     files.Add(std::string(ROOT), R"(#include "math.luslh"
 groupshared float32 result = 0;
@@ -980,6 +990,165 @@ void Main(in uint32x3 id : DispatchThreadId)
 
 namespace
 {
+/// A compute module whose Main calls `calls`. The parameter names suit both argument rules, so a
+/// marked and a directional spelling of the same calls differ in nothing else.
+Files MakeArgumentFiles(std::string_view calls)
+{
+    Files files;
+    files.Add(std::string(ROOT),
+              std::string(R"(static const uint32 RESULT_COUNT = 4;
+RWStructuredBuffer<uint32> counters;
+RWStructuredBuffer<float32> results;
+struct Path
+{
+    float32 Throughput;
+    uint32 Depth;
+};
+uint32 Next(inout uint32 inoutState)
+{
+    inoutState = inoutState * 3 + 1;
+    return inoutState;
+}
+void Split(in float32 value, out float32 outLow, out float32 outHigh, inout Path inoutPath)
+{
+    outLow = value * inoutPath.Throughput;
+    outHigh = value - outLow;
+    inoutPath.Throughput = outHigh;
+    inoutPath.Depth++;
+}
+[stage(compute), threads(8, 1, 1)]
+void Main(in uint32x3 id : DispatchThreadId)
+{
+    float32 values[RESULT_COUNT] = 0;
+    uint32 state = id.x;
+    uint32 original = 0;
+    float32 low = 0;
+    Path path = {.Throughput = 0.5, .Depth = 0};
+)") + std::string(calls) +
+                  R"(
+    results[id.x % RESULT_COUNT] = low + values[0] + values[1] + path.Throughput + float32(original + state + path.Depth);
+}
+)");
+    return files;
+}
+
+/// Artifact and reflection bytes of `files` for `target`.
+struct CompiledModule final
+{
+    std::string Artifact;
+    std::string Reflection;
+};
+
+CompiledModule CompileModule(compiler::Compiler& inoutSlang, const Files& files, compiler::Target target)
+{
+    const foundation::Array<compiler::SourceFile> views = files.GetViews();
+    compiler::Request request;
+    request.Files = foundation::BorrowedView<const compiler::SourceFile>(views.GetData(), views.GetSize());
+    request.Source = foundation::BorrowedView<const char>(GENERATED.data(), GENERATED.size());
+    request.Entry = foundation::BorrowedView<const char>(ENTRY.data(), ENTRY.size());
+    request.OutputTarget = target;
+    request.EntryStage = compiler::Stage::Compute;
+    compiler::Result result;
+    const compiler::Status status = inoutSlang.Compile(request, result);
+    INFO("target " << static_cast<int>(target) << "\n"
+                   << std::string_view(reinterpret_cast<const char*>(result.Diagnostics.GetData()),
+                                       result.Diagnostics.GetSize()));
+    REQUIRE(status == compiler::Status::Ready);
+    return
+    {
+        .Artifact = std::string(reinterpret_cast<const char*>(result.Artifact.GetData()), result.Artifact.GetSize()),
+        .Reflection =
+            std::string(reinterpret_cast<const char*>(result.Reflection.GetData()), result.Reflection.GetSize()),
+    };
+}
+} // namespace
+
+TEST_CASE("Directional arguments compile like the marked calls they replace", "[shader-language][emitter-targets]")
+{
+    // docs/modules/tooling/shader-language.md#argument-rules. The directional calls write their
+    // arguments in another order, into indexed places.
+    compiler::Compiler& slang = GetCompiler();
+    Files marked =
+        MakeArgumentFiles(R"(    Split(results[id.x % RESULT_COUNT], out low, out values[id.x & 1], inout path);
+    InterlockedAdd(counters[path.Depth & 1], 2, out original);
+    InterlockedCompareExchange(counters[1], 0, original, out original);)");
+    Files directional = MakeArgumentFiles(
+        R"(    Split(inoutPath <=> path, outHigh => values[id.x & 1], value = results[id.x % RESULT_COUNT], outLow => low);
+    InterlockedAdd(original => original, value = 2, destination = counters[path.Depth & 1]);
+    InterlockedCompareExchange(compare = 0, original => original, destination = counters[1], value = original);)");
+    (void)LowerInto(marked, false);
+    (void)LowerInto(directional, false);
+    for (const compiler::Target target :
+         {compiler::Target::Spirv, compiler::Target::SpirvRayQuery, compiler::Target::Wgsl, compiler::Target::Metal})
+    {
+        const CompiledModule before = CompileModule(slang, marked, target);
+        const CompiledModule after = CompileModule(slang, directional, target);
+        INFO("target " << static_cast<int>(target));
+        CHECK(before.Reflection == after.Reflection);
+        CHECK(before.Artifact.empty() == false);
+        CHECK(after.Artifact.empty() == false);
+    }
+
+    // The same arguments in declaration order lower to the same module, byte for byte.
+    Files ordered = MakeArgumentFiles(
+        R"(    Split(value = results[id.x % RESULT_COUNT], outLow => low, outHigh => values[id.x & 1], inoutPath <=> path);
+    InterlockedAdd(destination = counters[path.Depth & 1], value = 2, original => original);
+    InterlockedCompareExchange(destination = counters[1], compare = 0, value = original, original => original);)");
+    (void)LowerInto(ordered, false);
+    CHECK(CompileModule(slang, marked, compiler::Target::Metal).Artifact ==
+          CompileModule(slang, ordered, compiler::Target::Metal).Artifact);
+}
+
+TEST_CASE("Sequenced atomic arguments compile for every portable target", "[shader-language][emitter-targets]")
+{
+    // An argument that calls a function moves the others into temporaries, evaluated in written order;
+    // an exchange names its destination in each target's branch.
+    compiler::Compiler& slang = GetCompiler();
+    Files files = MakeArgumentFiles(
+        R"(    InterlockedAdd(value = Next(inoutState <=> state), destination = counters[Next(inoutState <=> state) & 3]);
+    InterlockedMax(original => original, value = Next(inoutState <=> state), destination = counters[state & 3]);
+    InterlockedExchange(destination = counters[Next(inoutState <=> state) & 3],
+                        value = Next(inoutState <=> state),
+                        original => original);
+    InterlockedCompareStore(value = 7, compare = Next(inoutState <=> state), destination = counters[2]);)");
+    (void)LowerInto(files, false);
+    for (const compiler::Target target :
+         {compiler::Target::Spirv, compiler::Target::SpirvRayQuery, compiler::Target::Wgsl, compiler::Target::Metal})
+    {
+        CHECK(CompileModule(slang, files, target).Artifact.empty() == false);
+    }
+#if LUDUS_TARGET_OS == LUDUS_OS_WINDOWS
+    CHECK(CompileModule(slang, files, compiler::Target::Dxil).Artifact.empty() == false);
+#endif
+}
+
+TEST_CASE("Slang diagnostics on directional calls name the call's LUSL line", "[shader-language][emitter-targets]")
+{
+    // The declared Slang function does not exist, so Slang rejects each call it is lowered to.
+    compiler::Compiler& slang = GetCompiler();
+    std::string reports[2];
+    foundation::usize index = 0;
+    for (const std::string_view call : {"Load(id.x, out value);", "Load(value => value, key = id.x);"})
+    {
+        Files files;
+        files.Add("shaders/load.slang", "void LoadOther(uint key, out float value) { value = key; }\n");
+        files.Add(std::string(ROOT),
+                  std::string("RWStructuredBuffer<float32> results;\n"
+                              "extern slang \"load.slang\"\n{\n"
+                              "    void Load(in uint32 key, out float32 value);\n};\n"
+                              "[stage(compute), threads(1, 1, 1)]\n"
+                              "void Main(in uint32x3 id : DispatchThreadId)\n{\n    float32 value = 0;\n    ") +
+                      std::string(call) + "\n    results[0] = value;\n}\n");
+        (void)LowerInto(files, false);
+        CHECK(CompileFor(slang, files, compiler::Target::Spirv, reports[index]) == compiler::Status::CompileFailed);
+        INFO(reports[index]);
+        CHECK(reports[index].find("shaders/main.lusl(10)") != std::string::npos);
+        ++index;
+    }
+}
+
+namespace
+{
 /// Opcodes and NonSemantic.Shader.DebugInfo.100 instructions the debug-view test reads.
 constexpr foundation::uint32 SPIRV_HEADER_WORDS = 5;
 constexpr foundation::uint32 SPIRV_OPCODE_MASK = 0xffffU;
@@ -1277,6 +1446,7 @@ compiler::Status CompileVisibilityOrigin(compiler::Compiler& inoutSlang,
     Files files;
     files.Add("shaders/math.slang", ReadMathShader("math.slang"));
     files.Add("shaders/complex.slang", ReadMathShader("complex.slang"));
+    files.Add("shaders/double_float.slang", ReadMathShader("double_float.slang"));
     files.Add("shaders/math.luslh", ReadMathShader("math.luslh"));
     files.Add("shaders/scene_shader.luslh", sceneHeader);
     files.Add("shaders/scene_stub.slang", R"(enum SceneQuery : uint { Miss = 0, Surface = 1, Failure = 2 };

@@ -329,6 +329,22 @@ shader context. Fall back to syntax highlighting when semantic information
 is stale or unavailable. Neither the theme nor the language service changes
 the saved text.
 
+#### LUSL output initializers
+
+Under the [output parameter initializer proposal](shading-language.md#output-parameter-initializers),
+show the initializer in signature help and hover. For `out Ray outRay = 0`,
+explain “Required destination. The function initializes the ray to zero on
+entry.” For `in float32 scale = 1`, explain “Optional input. Omit it to use 1.”
+Use the resolved parameter direction to decide which bindings completion
+must include. An initialized output still needs a binding, even when both
+parameters show `=`.
+
+In [#4016](https://github.com/The-Ludus-Project/Ludus/issues/4016), check
+both native and web Editors. Remove the destination, show which argument
+to supply, then restore it and verify the diagnostic clears. Edit the
+initializer in an included header and verify that signature help refreshes
+without changing the call.
+
 ### Language services
 
 **Generic client.** Turn `SlangLanguageService` into a `LanguageClient` that
@@ -376,7 +392,8 @@ generation). It adds:
 - **Rename**: inline rename box, preview of every affected file, then one
   workspace edit.
 - **Code actions**: a light bulb in the gutter on the caret line when actions
-  exist; Ctrl+. opens them.
+  exist; Ctrl+. opens them. Edits whose LSP `ChangeAnnotation` sets
+  `needsConfirmation` open the change preview first, with Cancel as the default.
 - **Workspace symbols**, references with a results tool window, Go to
   Definition / Declaration / Type Definition / Implementation.
 
@@ -845,10 +862,11 @@ These features are what VS Code cannot offer:
   [M7 batch 8](code-editor-decision-log.md#m7-batch-8-references-in-render-graph-package-json-ce14-2026-12-06)
   and
   [M7 batch 9](code-editor-decision-log.md#m7-batch-9-references-in-world-json-ce14-2026-12-06)
-  decision-log entries. Luau has none yet: behavior contracts type only
-  `uint32`, `bool` and the opaque `EntityRef` handle, so the contract types
-  come first ([#3012](https://github.com/The-Ludus-Project/Ludus/issues/3012), then
-  [#3013](https://github.com/The-Ludus-Project/Ludus/issues/3013)); see the
+  decision-log entries. Luau has none yet. Behavior contracts declare
+  [asset and World entity references](behavior-s4.md#named-references)
+  ([#3012](https://github.com/The-Ludus-Project/Ludus/issues/3012)), which the
+  cook and World load check. Completion and live checks in the editor follow in
+  [#3013](https://github.com/The-Ludus-Project/Ludus/issues/3013); see the
   [Luau references decision-log entry](code-editor-decision-log.md#m7-luau-references-wait-for-contract-types-ce12-2026-12-07).
 - **Usages across editors.** "Used by" on a shader or script lists the render
   graphs, worlds and behaviors that reference it, and opens them. Package

@@ -4,8 +4,9 @@ name: Batch runner retry
 # "The job was not acquired by Runner of type hosted even after multiple attempts".
 # Such a cancellation says nothing about the code, so this workflow re-runs those
 # jobs after the batch completes, a bounded number of times, and reports a
-# capacity failure when they still find no runner. A retried job starts only
-# after every other job in the run has finished, so it asks for one runner alone.
+# capacity failure when they still find no runner. Retried jobs start together,
+# only after every other job in the run has finished. A scheduled batch that held
+# back for the retry is started when the retry ends.
 # Thanks to GitHub, "Events that trigger workflows", workflow_run: it runs the
 # default branch's definition after the batch run completes.
 # https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run
