@@ -164,8 +164,8 @@ public:
     {
         return mSetupCommands;
     }
-    /// The script that supplies a pass input now, or null.
-    [[nodiscard]] const RenderScriptValue* FindValueOrNull(const QString& pass, const QString& port) const;
+    /// The value a script supplies to a node's input now, or null when the authored one draws.
+    [[nodiscard]] const RenderScriptValue* FindValueOrNull(const QString& producer, const QString& port) const;
     /// Checks that finished since construction, for tests of coalescing.
     [[nodiscard]] foundation::uint32 GetCheckCount() const noexcept
     {

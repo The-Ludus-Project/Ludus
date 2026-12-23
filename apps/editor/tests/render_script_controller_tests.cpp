@@ -60,8 +60,10 @@ struct LiveProject final
              const QByteArray& body)
     {
         inoutController.RequestCandidates();
-        REQUIRE(QTest::qWaitFor([&inoutController]() { return inoutController.HasCandidates(); },
-                                CHECK_TIMEOUT_MILLISECONDS) == true);
+        const bool hasCandidates =
+            QTest::qWaitFor([&inoutController]() { return inoutController.HasCandidates(); }, CHECK_TIMEOUT_MILLISECONDS);
+        INFO(inoutController.GetProblem().toStdString());
+        REQUIRE(hasCandidates == true);
         const RenderScriptCandidate candidate = FindCandidate(inoutController, port, isWrite);
         RenderScriptAttachment attachment;
         attachment.Id = id;

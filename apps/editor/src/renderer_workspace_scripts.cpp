@@ -50,7 +50,7 @@ void RendererWorkspace::setupScripts()
             this,
             [this](const QString& id, const QString&, int32 line, int32 column) { openScriptCode(id, line, column); });
     connect(mScriptActionsOrNull, &RenderScriptActions::BindingRequested, this, [this]() {
-        Q_EMIT BindToTargetsRequested(GetProjectRootGraphPath(), mConfiguration->currentText());
+        Q_EMIT BindToTargetsRequested(GetProjectRootGraphPath(), GetConfiguration());
     });
     connect(mConfiguration, &QComboBox::currentTextChanged, this, &RendererWorkspace::refreshScriptContext);
     connect(this, &RendererWorkspace::DocumentChanged, this, &RendererWorkspace::refreshScriptContext);
@@ -74,7 +74,7 @@ void RendererWorkspace::refreshScriptContext()
     RenderScriptContext context;
     context.ProjectRoot = mProjectRoot;
     context.Root = GetProjectRootGraphPath();
-    context.Configuration = mConfiguration->currentText();
+    context.Configuration = GetConfiguration();
     context.Target = mScriptTarget;
     if (context.Root.isEmpty() == false)
     {
@@ -97,7 +97,7 @@ QString RendererWorkspace::getScriptProducer(const QString& node) const
     const QVector<RenderGraphHistoryLocation> path = mCanvas->GetHistory().GetPath();
     QJsonObject root;
     if (node.isEmpty() == true || path.isEmpty() == true || path.first().File != mDocument.GetRootGraph() ||
-        path.first().Configuration != mConfiguration->currentText() ||
+        path.first().Configuration != GetConfiguration() ||
         mDocument.GetGraph(mDocument.GetRootGraph(), root) == false)
     {
         return {};
@@ -114,7 +114,9 @@ QString RendererWorkspace::getScriptProducer(const QString& node) const
 void RendererWorkspace::refreshScriptNotes()
 {
     QMap<QString, RenderGraphScriptNote> notes;
-    const QString prefix = getScriptProducer(QStringLiteral(".")).chopped(1);
+    // Empty while no graph is open or this canvas is not reached from the root's active configuration.
+    const QString marker = getScriptProducer(QStringLiteral("."));
+    const QString prefix = marker.isEmpty() == true ? QString() : marker.chopped(1);
     for (const RenderScriptRow& row : mScriptsOrNull->GetRows())
     {
         if (row.IsInConfiguration == false || prefix.isEmpty() == true)
@@ -130,7 +132,8 @@ void RendererWorkspace::refreshScriptNotes()
             }
             // A script inside a Subgraph marks its caller on this canvas.
             const QString node = producer.mid(prefix.size()).section(QLatin1Char('/'), 0, 0);
-            const bool isProblem = row.Report.State == RenderScriptState::Problem;
+            const bool isProblem = row.Report.State == RenderScriptState::Problem ||
+                                   row.Report.State == RenderScriptState::Suspended;
             const QString explanation =
                 QStringLiteral("%1: %2").arg(row.Attachment.Id, DescribeRenderScriptState(row.Report.State)) +
                 (row.Report.Message.isEmpty() == true ? QString() : QStringLiteral(". ") + row.Report.Message);
@@ -155,7 +158,7 @@ void RendererWorkspace::addScriptActions(QMenu& inoutMenu, const QString& node)
         add->setEnabled(false);
         add->setToolTip(QStringLiteral("Scripts name a node by its path from the root graph. Open this node from the "
                                        "root's active configuration %1.")
-                            .arg(mConfiguration->currentText()));
+                            .arg(GetConfiguration()));
         return;
     }
     mScriptActionsOrNull->AddMenu(inoutMenu, *this, producer);

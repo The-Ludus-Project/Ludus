@@ -7160,7 +7160,7 @@ bool RendererWorkspace::isDrawingShownGraph() const
 {
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     return mPreviewOrNull != nullptr && mIsWorldRenderingEnabled == true && mDocument.IsBuiltIn() == false &&
-           mBindingOrNull->Matches(mDocument, mConfiguration->currentText()) == true;
+           mBindingOrNull->Matches(mDocument, GetConfiguration()) == true;
 #else
     return false;
 #endif

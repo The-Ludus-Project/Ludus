@@ -87,6 +87,8 @@ public:
                                 : QByteArrayLiteral("(None, {'available': False, 'setup': session.SETUP, "
                                                     "'message': 'Render scripts need the paired Luau tools.'})");
         WriteFixture(mFolder.filePath(QStringLiteral("scripts/python/ludus_tools/__init__.py")), {});
+        // RenderGraphJob recognizes the tools by this file; the shim below runs the real one.
+        WriteFixture(mFolder.filePath(QStringLiteral("scripts/python/ludus_tools/render_graph.py")), {});
         WriteFixture(mFolder.filePath(QStringLiteral("scripts/python/ludus_tools/__main__.py")),
                      QByteArrayLiteral("import runpy, sys\n"
                                        "del sys.modules['ludus_tools']\n"

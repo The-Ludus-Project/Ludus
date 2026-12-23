@@ -767,11 +767,11 @@ bool RenderScriptController::IsBypassed(const QString& id) const
     return mSession.IsBypassed(id);
 }
 
-const RenderScriptValue* RenderScriptController::FindValueOrNull(const QString& pass, const QString& port) const
+const RenderScriptValue* RenderScriptController::FindValueOrNull(const QString& producer, const QString& port) const
 {
     for (const RenderScriptValue& value : mValues)
     {
-        if (value.Pass == pass && value.Port == port)
+        if (value.Producer == producer && value.Port == port)
         {
             return &value;
         }
@@ -810,7 +810,8 @@ QVector<RenderScriptRow> RenderScriptController::GetRows() const
             row.Report.Message =
                 row.IsInConfiguration == false
                     ? QStringLiteral("Runs in configuration %1.").arg(attachment.Configuration)
-                : mContext.IsDrawing == false ? QStringLiteral("The viewport draws another graph or configuration.")
+                : mContext.IsDrawing == false ? QStringLiteral("The viewport does not draw this graph and configuration. Open a World "
+                                                             "or scene that uses them, with Live Preview on.")
                 : row.IsEligible == false     ? QStringLiteral("The open World or scene is not one of its targets.")
                                               : QString();
         }

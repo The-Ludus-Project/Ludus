@@ -69,6 +69,7 @@ struct ScriptWorkspaceFixture final
         REQUIRE(Workspace.OpenGraph(Project.filePath(ROOT_PATH)) == true);
         Workspace.resize(1200, 800);
         Workspace.show();
+        // No device draws here, so an accepted script is Inactive and a rejected one is a Problem.
         // Every step below works without the Properties panel.
         Find<QWidget>(Workspace, "renderGraphProperties").hide();
         REQUIRE(Workspace.SelectNode(ROOT_FILE, CONFIGURATION, MAP) == true);
@@ -85,6 +86,7 @@ struct ScriptWorkspaceFixture final
             QAction* actionOrNull = menuOrNull->findChild<QAction*>(action);
             INFO(action.toStdString());
             REQUIRE(actionOrNull != nullptr);
+            INFO(actionOrNull->toolTip().toStdString());
             REQUIRE(actionOrNull->isEnabled() == true);
             menuOrNull->close();
             actionOrNull->trigger();
@@ -146,7 +148,7 @@ TEST_CASE("The canvas adds, runs, edits, saves and undoes a render script with P
     // The node shows its script, and nothing reached the project folder yet.
     CHECK(workspace.GetCanvas().GetScriptNotes().value(MAP).Label.contains(DRIVER) == true);
     CHECK(QFileInfo::exists(fixture.Project.filePath(GetRenderScriptsFileName())) == false);
-    REQUIRE(WaitForState(scripts, DRIVER, RenderScriptState::Pending) == true);
+    REQUIRE(WaitForState(scripts, DRIVER, RenderScriptState::Inactive) == true);
 
     // One undo removes the endpoint, the attachment and the callback; redo restores all three.
     workspace.Undo();
@@ -174,7 +176,7 @@ TEST_CASE("The canvas adds, runs, edits, saves and undoes a render script with P
     // The code editor's own undo repairs the body, and leaves the attachment alone.
     Q_EMIT panel.GetEditor().UndoRequested();
     CHECK(fixture.GetScripts().size() == 1);
-    REQUIRE(WaitForState(scripts, DRIVER, RenderScriptState::Pending) == true);
+    REQUIRE(WaitForState(scripts, DRIVER, RenderScriptState::Inactive) == true);
     panel.GetEditor().moveCursor(QTextCursor::End);
     panel.GetEditor().insertPlainText(QStringLiteral("-- tuned\n"));
     REQUIRE(workspace.Save() == true);
@@ -185,7 +187,7 @@ TEST_CASE("The canvas adds, runs, edits, saves and undoes a render script with P
     // Reopening shows the saved script.
     REQUIRE(workspace.OpenGraph(fixture.Project.filePath(ROOT_PATH)) == true);
     REQUIRE(fixture.GetScripts().size() == 1);
-    REQUIRE(WaitForState(scripts, DRIVER, RenderScriptState::Pending) == true);
+    REQUIRE(WaitForState(scripts, DRIVER, RenderScriptState::Inactive) == true);
     CHECK(panel.GetEditor().toPlainText().endsWith(QStringLiteral("-- tuned\n")) == true);
 }
 
@@ -257,13 +259,23 @@ TEST_CASE("Removing a scripted node keeps the script and offers Rebind; a rename
         });
     });
     fixture.AddFromCanvas();
-    REQUIRE(WaitForState(scripts, DRIVER, RenderScriptState::Pending) == true);
+    REQUIRE(WaitForState(scripts, DRIVER, RenderScriptState::Inactive) == true);
     const RenderScriptIdentity identity = GetRenderScriptIdentity(fixture.GetScripts().first());
 
     // Removing the producer keeps the accepted attachment, names the problem and points to its repair.
     REQUIRE(workspace.SelectNode(ROOT_FILE, CONFIGURATION, MAP) == true);
     workspace.RemoveSelectedNodes();
+    // First the graph itself needs a repair: its Export lost the only wire.
+    REQUIRE(QTest::qWaitFor([&scripts]() { return scripts.GetProblem().isEmpty() == false; },
+                            CHECK_TIMEOUT_MILLISECONDS) == true);
+    REQUIRE(fixture.GetScripts().size() == 1);
+    REQUIRE(workspace.GetDocument().Connect(ROOT_FILE,
+                                            CONFIGURATION,
+                                            QStringLiteral("draw.color"),
+                                            QStringLiteral("result.texture")) == RenderGraphDocumentStatus::Ok);
+    scripts.Refresh();
     REQUIRE(WaitForState(scripts, DRIVER, RenderScriptState::Problem) == true);
+    CHECK(scripts.GetProblem().isEmpty() == true);
     const RenderScriptRow row = FindRow(scripts, DRIVER);
     CHECK(row.Report.Message.isEmpty() == false);
     REQUIRE(fixture.GetScripts().size() == 1);
@@ -272,8 +284,10 @@ TEST_CASE("Removing a scripted node keeps the script and offers Rebind; a rename
     RenderScriptPanel& panel = Find<RenderScriptPanel>(workspace, "renderScriptsPanel");
     CHECK(Find<QLabel>(panel, "renderScriptProblem").isHidden() == false);
     workspace.Undo();
-    REQUIRE(WaitForState(scripts, DRIVER, RenderScriptState::Pending) == true);
-    CHECK(Find<QLabel>(panel, "renderScriptProblem").isHidden() == true);
+    workspace.Undo();
+    REQUIRE(WaitForState(scripts, DRIVER, RenderScriptState::Inactive) == true);
+    // The same line now only says why the accepted script is not running.
+    CHECK(Find<QLabel>(panel, "renderScriptProblem").text().contains(QStringLiteral("Live Preview")) == true);
 
     // Disabling the node says so instead of reporting a missing endpoint.
     REQUIRE(workspace.GetDocument().ToggleNodeEnabled(ROOT_FILE, CONFIGURATION, MAP) == RenderGraphDocumentStatus::Ok);
@@ -281,7 +295,7 @@ TEST_CASE("Removing a scripted node keeps the script and offers Rebind; a rename
     REQUIRE(WaitForState(scripts, DRIVER, RenderScriptState::Problem) == true);
     CHECK(FindRow(scripts, DRIVER).Report.Message.contains(QStringLiteral("is disabled")) == true);
     workspace.Undo();
-    REQUIRE(WaitForState(scripts, DRIVER, RenderScriptState::Pending) == true);
+    REQUIRE(WaitForState(scripts, DRIVER, RenderScriptState::Inactive) == true);
 
     // Renaming the producer on the canvas moves the endpoint and the attachment in the same undo step.
     const QString renamed = QStringLiteral("display");
@@ -302,7 +316,7 @@ TEST_CASE("Removing a scripted node keeps the script and offers Rebind; a rename
     };
     CHECK(getProducer() == QStringLiteral("Main/display"));
     CHECK(GetRenderScriptIdentity(fixture.GetScripts().first()).Endpoints == identity.Endpoints);
-    REQUIRE(WaitForState(scripts, DRIVER, RenderScriptState::Pending) == true);
+    REQUIRE(WaitForState(scripts, DRIVER, RenderScriptState::Inactive) == true);
     workspace.Undo();
     CHECK(getProducer() == QStringLiteral("Main/map"));
 
@@ -328,7 +342,7 @@ TEST_CASE("Removing a scripted node keeps the script and offers Rebind; a rename
     repair.click();
     CHECK(getProducer() == QStringLiteral("Main/display"));
     CHECK(GetRenderScriptIdentity(fixture.GetScripts().first()).Endpoints == identity.Endpoints);
-    REQUIRE(WaitForState(scripts, DRIVER, RenderScriptState::Pending) == true);
+    REQUIRE(WaitForState(scripts, DRIVER, RenderScriptState::Inactive) == true);
 }
 
 TEST_CASE("The endpoint picker explains missing prerequisites where the author asked", "[editor][render-scripts]")
