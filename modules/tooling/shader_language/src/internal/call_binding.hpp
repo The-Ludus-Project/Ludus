@@ -36,6 +36,14 @@ struct ParameterFacts final
     /// Position of the candidate's template parameter that is this parameter's type, or
     /// NO_TYPE_PARAMETER; such a parameter deduces that template argument.
     foundation::uint32 TypeParameter = NO_TYPE_PARAMETER;
+    /// Out or Inout when a label may still carry that direction as a prefix, `outRadiance` for
+    /// `radiance`. The checker reports such a label or leaves it to the migration.
+    ParameterDirection PrefixDirection = ParameterDirection::Unmarked;
+    /// True when a label may also omit the prefix that the parameter still has, `radiance` for
+    /// `outRadiance`: a migration reads new helpers beside older ones that it has yet to rename.
+    bool CanOmitPrefix = false;
+    /// True for a `bool`, whose name reads as a question without the prefix.
+    bool IsBoolean = false;
 };
 
 /// Why a candidate does not accept the arguments.
@@ -46,7 +54,7 @@ enum class BindingFailure : foundation::uint8
     UnknownName,      ///< A named argument matches no parameter; FailingArgument says which.
     Duplicate,        ///< Two arguments bind one parameter; FailingArgument is the second.
     Missing,          ///< FailingParameter has no argument and no default.
-    TypeMismatch,     ///< FailingArgument does not convert to its parameter.
+    TypeMismatch,     ///< FailingArgument does not convert to FailingParameter.
 };
 
 /// Outcome of binding one call to one candidate.
@@ -57,6 +65,8 @@ struct BindingResult final
     foundation::uint32 FailingParameter = 0;
     /// Untyped constants that had to adapt; fewer is a better match.
     foundation::uint32 ConversionCount = 0;
+    /// A label and its parameter differ by a direction prefix; an overload whose own names match wins.
+    bool HasPrefixedLabel = false;
     /// Parameter index each argument binds to.
     foundation::StaticArray<foundation::uint32, MAX_FUNCTION_PARAMETERS> ParameterOfArgument{};
     /// Deduced template arguments, NO_TYPE where no argument deduced one.
@@ -93,6 +103,9 @@ struct CandidateFailureSummary final
 };
 
 /// @brief Bind arguments to a candidate's parameters: positional first, then by name.
+///
+/// A label binds the parameter of exactly that name, else the one whose name it was before the
+/// direction prefix was dropped; see ParameterFacts::PrefixDirection and CanOmitPrefix.
 /// @pre At most MAX_FUNCTION_PARAMETERS arguments and parameters.
 [[nodiscard]] bool BindArguments(foundation::BorrowedView<const ArgumentFacts> arguments,
                                  foundation::BorrowedView<const ParameterFacts> parameters,

@@ -3,19 +3,29 @@
 #include "graph_settings.luslh"
 #include "path_evaluation.luslh"
 
-float32x3 RecordPathGuiding(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in RecordPathGuidingResources resources)
+float32x3 RecordPathGuiding(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in RecordPathGuidingResources resources)
 {
-    if (HasCurrentFgPool(resources.Pool.Words, scene, launch, inout inoutQueries) == false)
+    if (HasCurrentFgPool(inputWords = resources.Pool.Words,
+                         scene      = scene,
+                         launch     = launch,
+                         queries   <=> queries) == false)
     {
         return float32x3(0);
     }
     FgPathReservoir reservoir = LoadFgPath(resources.Pool.Words, resources.SpatialPaths.Words, true, GetFgPixel(launch));
-    if (IsCurrentFgPath(reservoir, scene, launch, inout inoutQueries) == true && reservoir.Weight > 0)
+    if (IsCurrentFgPath(reservoir = reservoir,
+                        scene     = scene,
+                        launch    = launch,
+                        queries  <=> queries) == true && reservoir.Weight > 0)
     {
-        FgPoint receiver = LoadFgReceiver(scene, reservoir, inout inoutQueries);
+        FgPoint receiver = LoadFgReceiver(scene = scene, reservoir = reservoir, queries <=> queries);
         RecordFgGuiding(resources.Pool.Words, reservoir.Photon,
-                        EvaluateFgPath(scene, reservoir, receiver, false, inout inoutQueries) * reservoir.Weight);
+                        EvaluateFgPath(scene                = scene,
+                                       reservoir            = reservoir,
+                                       receiver             = receiver,
+                                       shouldTestVisibility = false,
+                                       queries             <=> queries) * reservoir.Weight);
     }
-    RecordFgPoolFailure(resources.Pool.Words, inoutQueries);
+    RecordFgPoolFailure(resources.Pool.Words, queries);
     return float32x3(0);
 }

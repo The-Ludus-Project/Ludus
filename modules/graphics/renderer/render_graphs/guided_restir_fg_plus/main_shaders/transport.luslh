@@ -20,38 +20,46 @@ bool IsFgDiffuse(in MaterialSample material)
 [noinline] bool TryMakeFgPoint(in SceneContext scene,
                                in SurfaceHit hit,
                                in float32x3 viewDirectionWorld,
-                               inout RayQueryContext inoutQueries,
-                               out FgPoint outPoint)
+                               inout RayQueryContext queries,
+                               out FgPoint point)
 {
-    outPoint = 0;
-    outPoint.Hit = hit;
-    outPoint.Material = EvaluateMaterial(scene, hit);
-    outPoint.ViewDirectionWorld = viewDirectionWorld;
-    outPoint.Throughput = float32x3(1);
-    if (outPoint.Material.IsValid == false || IsCoatedModel(outPoint.Material.Model) == true)
+    point = 0;
+    point.Hit = hit;
+    point.Material = EvaluateMaterial(scene, hit);
+    point.ViewDirectionWorld = viewDirectionWorld;
+    point.Throughput = float32x3(1);
+    if (point.Material.IsValid == false || IsCoatedModel(point.Material.Model) == true)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_PRIMARY_MATERIAL);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_PRIMARY_MATERIAL);
         return false;
     }
-    outPoint.IsValid = true;
+    point.IsValid = true;
     return true;
 }
 [noinline] float32x3 EvaluateFgBsdf(in FgPoint point, in float32x3 incomingWorld)
 {
     float32x3 value = float32x3(0.0);
     float32 density = 0.0;
-    EvaluateStandardBsdf(point.Material, point.ViewDirectionWorld, incomingWorld, out value, out density);
+    EvaluateStandardBsdf(material            = point.Material,
+                         viewDirectionWorld  = point.ViewDirectionWorld,
+                         lightDirectionWorld = incomingWorld,
+                         outValue            => value,
+                         outPdf              => density);
     return value;
 }
-[noinline] bool TrySampleFgBsdf(in FgPoint point, in float32x3 samples, out float32x3 outDirectionWorld, out float32x3 outWeight)
+[noinline] bool TrySampleFgBsdf(in FgPoint point, in float32x3 samples, out float32x3 directionWorld, out float32x3 weight)
 {
-    outDirectionWorld = SampleStandardBsdf(point.Material, point.ViewDirectionWorld, samples);
+    directionWorld = SampleStandardBsdf(point.Material, point.ViewDirectionWorld, samples);
     float32x3 value = float32x3(0.0);
     float32 density = 0.0;
-    EvaluateStandardBsdf(point.Material, point.ViewDirectionWorld, outDirectionWorld, out value, out density);
-    float32 cosine = dot(point.Material.ShadingNormalWorld, outDirectionWorld);
-    outWeight = density > 0 && cosine > 0 ? value * (cosine / density) : float32x3(0);
-    return any(outWeight > float32x3(0.0)) == true && IsFiniteBits(outWeight) == true;
+    EvaluateStandardBsdf(material            = point.Material,
+                         viewDirectionWorld  = point.ViewDirectionWorld,
+                         lightDirectionWorld = directionWorld,
+                         outValue            => value,
+                         outPdf              => density);
+    float32 cosine = dot(point.Material.ShadingNormalWorld, directionWorld);
+    weight = density > 0 && cosine > 0 ? value * (cosine / density) : float32x3(0);
+    return any(weight > float32x3(0.0)) == true && IsFiniteBits(weight) == true;
 }
 Ray MakeFgCameraRay(in RayLaunch launch)
 {
@@ -73,29 +81,33 @@ Ray MakeFgCameraRay(in RayLaunch launch)
 FgPoint TraceFgCamera(in SceneContext scene,
                       in RayLaunch launch,
                       in uint32x4 randomKey,
-                      inout RayQueryContext inoutQueries,
-                      out float32x3 outEmission)
+                      inout RayQueryContext queries,
+                      out float32x3 emission)
 {
-    outEmission = float32x3(0);
+    emission = float32x3(0);
     float32x3 throughput = float32x3(1);
     Ray ray = MakeFgCameraRay(launch);
     FgPoint result = 0;
     for (uint32 depth = 0; depth <= FG_CAMERA_BOUNCES; ++depth)
     {
         SurfaceHit hit = 0;
-        SceneQuery status = TraceClosest(scene, inout inoutQueries, ray, out hit);
+        SceneQuery status = TraceClosest(scene = scene, queries <=> queries, ray = ray, outHit => hit);
         if (status == SceneQuery::Miss)
         {
-            outEmission += throughput * EvaluateEnvironment(scene, ray.DirectionWorld);
+            emission += throughput * EvaluateEnvironment(scene, ray.DirectionWorld);
             return result;
         }
         if (status != SceneQuery::Surface)
         {
             return result;
         }
-        outEmission += throughput * EvaluateEmission(scene, hit, -ray.DirectionWorld);
+        emission += throughput * EvaluateEmission(scene, hit, -ray.DirectionWorld);
         FgPoint point = 0;
-        if (TryMakeFgPoint(scene, hit, -ray.DirectionWorld, inout inoutQueries, out point) == false)
+        if (TryMakeFgPoint(scene              = scene,
+                           hit                = hit,
+                           viewDirectionWorld = -ray.DirectionWorld,
+                           queries           <=> queries,
+                           point              => point) == false)
         {
             return result;
         }
@@ -111,13 +123,13 @@ FgPoint TraceFgCamera(in SceneContext scene,
         }
         float32x3 directionWorld = float32x3(0.0);
         float32x3 weight = float32x3(0.0);
-        if (TrySampleFgBsdf(point,
-                            SampleFgRandomTriple(randomKey.xy,
-                                                 randomKey.w,
-                                                 randomKey.z,
-                                                 FG_CAMERA_FIRST_DIMENSION + depth * FG_VERTEX_DIMENSIONS),
-                            out directionWorld,
-                            out weight) == false)
+        if (TrySampleFgBsdf(point          = point,
+                            samples        = SampleFgRandomTriple(randomKey.xy,
+                                                                  randomKey.w,
+                                                                  randomKey.z,
+                                                                  FG_CAMERA_FIRST_DIMENSION + depth * FG_VERTEX_DIMENSIONS),
+                            directionWorld => directionWorld,
+                            weight         => weight) == false)
         {
             return result;
         }
@@ -127,7 +139,7 @@ FgPoint TraceFgCamera(in SceneContext scene,
     return result;
 }
 
-[noinline] float32x3 EstimateFgDirect(in SceneContext scene, in RayLaunch launch, in FgPoint point, inout RayQueryContext inoutQueries)
+[noinline] float32x3 EstimateFgDirect(in SceneContext scene, in RayLaunch launch, in FgPoint point, inout RayQueryContext queries)
 {
     float32x3 radiance = float32x3(0);
     uint32 count = GetLightCount(scene);
@@ -140,14 +152,23 @@ FgPoint TraceFgCamera(in SceneContext scene,
         RandomAddress address =
             MakeFgRandomAddress(GetFgPixel(launch), launch.SampleIndex, FG_DIRECT_FIRST_DIMENSION + 1);
         IncidentLightSample light =
-            SampleIncidentLight(scene, selected.LightIndex, point.Hit, launch.Seed, address, inout inoutQueries);
+            SampleIncidentLight(scene         = scene,
+                                lightIndex    = selected.LightIndex,
+                                receiver      = point.Hit,
+                                seed          = launch.Seed,
+                                firstAddress  = address,
+                                inoutQueries <=> queries);
         float32x3 value = float32x3(0.0);
         float32 density = 0.0;
-        EvaluateStandardBsdf(point.Material, point.ViewDirectionWorld, light.DirectionWorld, out value, out density);
+        EvaluateStandardBsdf(material            = point.Material,
+                             viewDirectionWorld  = point.ViewDirectionWorld,
+                             lightDirectionWorld = light.DirectionWorld,
+                             outValue            => value,
+                             outPdf              => density);
         float32 lightDensity = selected.SelectionPmf * light.ConditionalProbability;
         float32 cosine = dot(point.Material.ShadingNormalWorld, light.DirectionWorld);
         if (light.HasSample == true && lightDensity > 0 && cosine > 0 && any(value > float32x3(0.0)) == true &&
-            TestVisibility(scene, inout inoutQueries, point.Hit, light) == SceneQuery::Miss)
+            TestVisibility(scene = scene, queries <=> queries, receiver = point.Hit, light = light) == SceneQuery::Miss)
         {
             float32 weight =
                 light.Measure == IncidentLightMeasure::Discrete ? 1 : ComputeFgPowerWeight(lightDensity, density);
@@ -156,17 +177,20 @@ FgPoint TraceFgCamera(in SceneContext scene,
     }
     float32x3 directionWorld = float32x3(0.0);
     float32x3 bsdfWeight = float32x3(0.0);
-    if (TrySampleFgBsdf(point,
-                        SampleFgRandomTriple(launch.Seed,
-                                             GetFgPixel(launch),
-                                             launch.SampleIndex,
-                                             FG_DIRECT_FIRST_DIMENSION + FG_VERTEX_DIMENSIONS + 1),
-                        out directionWorld,
-                        out bsdfWeight) == true)
+    if (TrySampleFgBsdf(point          = point,
+                        samples        = SampleFgRandomTriple(launch.Seed,
+                                                              GetFgPixel(launch),
+                                                              launch.SampleIndex,
+                                                              FG_DIRECT_FIRST_DIMENSION + FG_VERTEX_DIMENSIONS + 1),
+                        directionWorld => directionWorld,
+                        weight         => bsdfWeight) == true)
     {
         SurfaceHit hit = 0;
         SceneQuery status =
-            TraceClosest(scene, inout inoutQueries, SpawnSurfaceRay(point.Hit, directionWorld, FG_MAXIMUM_DISTANCE_WORLD), out hit);
+            TraceClosest(scene    = scene,
+                         queries <=> queries,
+                         ray      = SpawnSurfaceRay(point.Hit, directionWorld, FG_MAXIMUM_DISTANCE_WORLD),
+                         outHit   => hit);
         RayLightEvaluation light = EvaluateLightAlongRay(scene,
                                                          point.Hit.PositionWorld,
                                                          directionWorld,
@@ -177,7 +201,11 @@ FgPoint TraceFgCamera(in SceneContext scene,
         float32 lightDensity = light.SelectionPmf * light.ConditionalPdfSolidAngle;
         float32x3 value = float32x3(0.0);
         float32 density = 0.0;
-        EvaluateStandardBsdf(point.Material, point.ViewDirectionWorld, directionWorld, out value, out density);
+        EvaluateStandardBsdf(material            = point.Material,
+                             viewDirectionWorld  = point.ViewDirectionWorld,
+                             lightDirectionWorld = directionWorld,
+                             outValue            => value,
+                             outPdf              => density);
         radiance += bsdfWeight * emission * ComputeFgPowerWeight(density, lightDensity);
     }
     return point.Throughput * radiance;

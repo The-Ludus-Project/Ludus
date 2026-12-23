@@ -62,8 +62,13 @@ def _publish(snapshot, changes):
         build.fail('Source', str(error.filename or ''), f'{error}; the package keeps its previous sources')
 
 
-def migrate_arguments(manifest, *, helper, root=None, compiler=None, luslc=None, should_rename=False, should_write=False):
+def migrate_arguments(manifest, *, helper, root=None, compiler=None, luslc=None, should_rename=True,
+                      should_write=False):
     """Preview, or with `should_write` publish, the directional arguments of a package's LUSL programs.
+
+    Reads calls in any older form, including labels whose SDK parameters lost their `out` or `inout`
+    prefix since the package was copied. `should_rename` also drops the prefixes of the package's own
+    parameters, which the strict style reports.
 
     Returns {'files', 'diff', 'notes', 'unchecked', 'written'}: the edited package paths, their unified
     diff, luslc's explanations of what stays unchanged, the files whose calls it did not check, and
@@ -75,7 +80,8 @@ def migrate_arguments(manifest, *, helper, root=None, compiler=None, luslc=None,
     build.require(tool is not None, 'Tools', str(manifest),
                   'the argument migration needs luslc: use an SDK that installs bin/luslc, or set LUDUS_LUSLC to its path')
     snapshot, value, schemas, programs, techniques, *_ = build.capture_graph_shader_inputs(
-        manifest, helper=helper, root=root, compiler=compiler, luslc=luslc, allow_resource_upgrades=True)
+        manifest, helper=helper, root=root, compiler=compiler, luslc=luslc, lusl_style='off',
+        allow_resource_upgrades=True, argument_rule='compatible')
     authored = {program['id']: program for program in value['programs']}
     units = {}
     for program in programs.values():
@@ -87,26 +93,38 @@ def migrate_arguments(manifest, *, helper, root=None, compiler=None, luslc=None,
     payloads = {interface['payload'] for interface in (technique.get('scene_interface') for technique in techniques.values())
                 if isinstance(interface, dict) and language.is_language_source(interface.get('payload') or '')}
     units.update({(source, ()): {} for source in payloads})
+    # Query providers and record headers reach the build through modules that it generates.
+    layouts = {header + language.LANGUAGE_SUFFIX: header for header in snapshot.buffer_layout_sources}
+    without_graph_headers = payloads | {record['entry'] for record in snapshot.query_bindings} | set(layouts)
+    units.update({(source, ()): {} for source in without_graph_headers})
     build.require(units, 'Source', str(manifest), 'the package has no LUSL program to migrate')
     unchecked = _unchecked_users(snapshot, manifest, {source for source, _ in units})
     staged = {}
+    directories = {}
     arguments = []
-    for index, ((source, _), configuration) in enumerate(sorted(units.items())):
-        staged.update(language._collect(snapshot, helper, build, source))
+    for (source, _), configuration in sorted(units.items()):
+        staged.update(language._collect(snapshot, helper, build, layouts.get(source, source)))
+        if source in layouts:
+            staged[source] = f'// Generated to migrate the record header below.\n#include "{layouts[source]}"\n'.encode()
         generated, include_directories = {}, [language.SDK_DIRECTORY]
-        if source not in payloads:
+        if source not in without_graph_headers:
             language.stage_generated_headers(snapshot, generated, include_directories, source, authored, schemas, build,
                                              techniques=techniques, settings=value.get('settings', []))
-        # Modules read different generated headers by the same name, so each group has its own directory.
-        directory = f'{language.GRAPH_DIRECTORY}/{index}'
-        staged.update({f'{directory}/{posixpath.basename(path)}': data for path, data in generated.items()})
+        # Modules read different generated headers by the same name, so each distinct header has its own
+        # directory. Equal headers share one, which keeps a large package within luslc's snapshot limits.
+        graph_directories = []
+        for path, data in sorted(generated.items()):
+            directory = directories.setdefault((path, data), f'{language.GRAPH_DIRECTORY}/{len(directories)}')
+            staged[f'{directory}/{posixpath.basename(path)}'] = data
+            graph_directories.append(directory)
         arguments += (['--group'] if arguments else []) + language.configuration_arguments(configuration)
         for include in include_directories:
-            arguments += ['--include-directory', directory if include == language.GRAPH_DIRECTORY else include]
+            for directory in graph_directories if include == language.GRAPH_DIRECTORY else [include]:
+                arguments += ['--include-directory', directory]
         arguments.append(source)
     command = [str(tool), 'migrate', '--write']
-    if should_rename:
-        command += ['--argument-bindings', 'directional']
+    if not should_rename:
+        command += ['--argument-bindings', 'compatible']
     if not unchecked:
         command.append('--all-callers')
     with tempfile.TemporaryDirectory(prefix='ludus-argument-migration-') as temporary:

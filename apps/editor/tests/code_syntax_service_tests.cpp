@@ -235,39 +235,43 @@ TEST_CASE("LUSL named-argument labels take the parameter colour, unlike assignme
           "[editor][code-editor][syntax]")
 {
     // The call from the reported LUSL source, with its named arguments spread over several lines.
-    const QString source =
-        QStringLiteral("void Generate(SceneContext scene, SurfaceHit hit, RayQueryContext inoutQueries) {\n"
-                       "    float32x3 value = float32x3(0.0);\n"
-                       "    value = value + float32x3(1.0);\n"
-                       "    if (scene.Count == 0 || scene.Count != 1 || scene.Count <= 2) {\n"
-                       "        value += float32x3(1.0);\n"
-                       "    }\n"
-                       "    SampleLight(scene=scene,\n"
-                       "                shadingHit=hit,\n"
-                       "                policy=LightSelectionPolicy::Uniform,\n"
-                       "                inoutQueries=inout inoutQueries);\n"
-                       "    SampleLight(scene = scene, shadingHit = hit);\n"
-                       "}\n");
+    const QString source = QStringLiteral(
+        "void Generate(SceneContext scene, SurfaceHit hit, inout RayQueryContext queries, out Ray ray) {\n"
+        "    float32x3 value = float32x3(0.0);\n"
+        "    value = value + float32x3(1.0);\n"
+        "    if (scene.Count == 0 || scene.Count != 1 || scene.Count <= 2) {\n"
+        "        value += float32x3(1.0);\n"
+        "    }\n"
+        "    SampleLight(scene=scene,\n"
+        "                shadingHit=hit,\n"
+        "                policy=LightSelectionPolicy::Uniform,\n"
+        "                outRay => ray,\n"
+        "                queries <=> queries);\n"
+        "    SampleLight(scene = scene, shadingHit = hit);\n"
+        "}\n");
     CodeEditor editor;
     editor.SetLanguage(CodeLanguage::Lusl);
     editor.setPlainText(source);
     const CodeSyntaxResult& result = WaitForResult(editor);
 
     // Declaration parameters are already parameters.
-    CHECK(GetRoleAt(result, source, QStringLiteral("inoutQueries"), 0) == CodeSyntaxRole::Parameter);
+    CHECK(GetRoleAt(result, source, QStringLiteral("queries"), 0) == CodeSyntaxRole::Parameter);
     // Named-argument labels, on continuation lines and on one line with spaces around `=`.
     CHECK(GetRoleAt(result, source, QStringLiteral("scene"), 4) == CodeSyntaxRole::Parameter);
     CHECK(GetRoleAt(result, source, QStringLiteral("shadingHit"), 0) == CodeSyntaxRole::Parameter);
     CHECK(GetRoleAt(result, source, QStringLiteral("policy"), 0) == CodeSyntaxRole::Parameter);
-    CHECK(GetRoleAt(result, source, QStringLiteral("inoutQueries"), 1) == CodeSyntaxRole::Parameter);
+    CHECK(GetRoleAt(result, source, QStringLiteral("queries"), 1) == CodeSyntaxRole::Parameter);
+    CHECK(GetRoleAt(result, source, QStringLiteral("outRay"), 0) == CodeSyntaxRole::Parameter);
     CHECK(GetRoleAt(result, source, QStringLiteral("scene"), 6) == CodeSyntaxRole::Parameter);
     CHECK(GetRoleAt(result, source, QStringLiteral("shadingHit"), 1) == CodeSyntaxRole::Parameter);
-    // The passing specifier between the label and its value stays a keyword.
+    // The direction in the declaration stays a keyword.
     CHECK(GetRoleAt(result, source, QStringLiteral("inout"), 0) == CodeSyntaxRole::Keyword);
+    CHECK(GetRoleAt(result, source, QStringLiteral("out"), 0) == CodeSyntaxRole::Keyword);
 
     // Argument values keep the variable colour.
     CHECK(GetRoleAt(result, source, QStringLiteral("scene"), 5) == CodeSyntaxRole::Variable);
-    CHECK(GetRoleAt(result, source, QStringLiteral("inoutQueries"), 2) == CodeSyntaxRole::Variable);
+    CHECK(GetRoleAt(result, source, QStringLiteral("queries"), 2) == CodeSyntaxRole::Variable);
+    CHECK(GetRoleAt(result, source, QStringLiteral("ray"), 1) == CodeSyntaxRole::Variable);
     CHECK(GetRoleAt(result, source, QStringLiteral("hit"), 1) == CodeSyntaxRole::Variable);
     // Assignment targets and sources, comparisons and compound assignments are not labels.
     CHECK(GetRoleAt(result, source, QStringLiteral("value"), 0) != CodeSyntaxRole::Parameter);

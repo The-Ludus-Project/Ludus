@@ -20,19 +20,19 @@ struct MetropolisPathAovs
     float32x3 Direct;
     float32x3 Indirect;
 };
-void AddMetropolisPathAov(in float32x3 contribution, in uint32 depth, inout MetropolisPathAovs inoutAovs)
+void AddMetropolisPathAov(in float32x3 contribution, in uint32 depth, inout MetropolisPathAovs aovs)
 {
     if (depth == 0)
     {
-        inoutAovs.Emission += contribution;
+        aovs.Emission += contribution;
     }
     else if (depth == 1)
     {
-        inoutAovs.Direct += contribution;
+        aovs.Direct += contribution;
     }
     else
     {
-        inoutAovs.Indirect += contribution;
+        aovs.Indirect += contribution;
     }
 }
 
@@ -64,13 +64,13 @@ Ray GenerateMetropolisCameraRay(in RayLaunch launch, in PrimarySamples primary)
 float32x3 EvaluateMetropolisPath(in SceneContext scene,
                                  in Ray ray,
                                  in PrimarySamples primary,
-                                 inout RayQueryContext inoutQueries,
-                                 out MetropolisPathAovs outAovs)
+                                 inout RayQueryContext queries,
+                                 out MetropolisPathAovs aovs)
 {
-    outAovs = 0;
+    aovs = 0;
     if (MH_SCATTERING_DEPTH == 0 || MH_SCATTERING_DEPTH > MH_MAXIMUM_SCATTERING_DEPTH)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_ARGUMENT);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_ARGUMENT);
         return float32x3(0);
     }
     float32x3 radiance = float32x3(0);
@@ -78,12 +78,12 @@ float32x3 EvaluateMetropolisPath(in SceneContext scene,
     for (uint32 depth = 0; depth <= MH_SCATTERING_DEPTH; ++depth)
     {
         SurfaceHit hit = 0;
-        SceneQuery status = TraceClosest(scene, inout inoutQueries, ray, out hit);
+        SceneQuery status = TraceClosest(scene = scene, queries <=> queries, ray = ray, outHit => hit);
         if (status == SceneQuery::Miss)
         {
             float32x3 contribution = throughput * EvaluateEnvironment(scene, ray.DirectionWorld);
             radiance += contribution;
-            AddMetropolisPathAov(contribution, depth, inout outAovs);
+            AddMetropolisPathAov(contribution = contribution, depth = depth, aovs <=> aovs);
             break;
         }
         if (status != SceneQuery::Surface)
@@ -93,7 +93,7 @@ float32x3 EvaluateMetropolisPath(in SceneContext scene,
         float32x3 viewDirectionWorld = -ray.DirectionWorld;
         float32x3 contribution = throughput * EvaluateEmission(scene, hit, viewDirectionWorld);
         radiance += contribution;
-        AddMetropolisPathAov(contribution, depth, inout outAovs);
+        AddMetropolisPathAov(contribution = contribution, depth = depth, aovs <=> aovs);
         if (depth == MH_SCATTERING_DEPTH || dot(hit.GeometricNormalWorld, viewDirectionWorld) <= 0)
         {
             break;
@@ -101,7 +101,7 @@ float32x3 EvaluateMetropolisPath(in SceneContext scene,
         MaterialSample material = EvaluateMaterial(scene, hit);
         if (material.IsValid == false)
         {
-            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_SCENE_DATA);
+            FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_SCENE_DATA);
             break;
         }
         uint32 dimension = MH_CAMERA_DIMENSIONS + depth * MH_BSDF_DIMENSIONS;
@@ -109,7 +109,7 @@ float32x3 EvaluateMetropolisPath(in SceneContext scene,
         float32x3 directionWorld = SampleStandardBsdf(material, viewDirectionWorld, sample);
         if (IsFiniteBits(directionWorld) == false)
         {
-            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+            FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_RADIANCE);
             break;
         }
         if (dot(directionWorld, directionWorld) <= 0 || dot(hit.GeometricNormalWorld, directionWorld) <= 0)
@@ -118,7 +118,11 @@ float32x3 EvaluateMetropolisPath(in SceneContext scene,
         }
         float32x3 value = float32x3(0.0);
         float32 density = 0.0;
-        EvaluateStandardBsdf(material, viewDirectionWorld, directionWorld, out value, out density);
+        EvaluateStandardBsdf(material            = material,
+                             viewDirectionWorld  = viewDirectionWorld,
+                             lightDirectionWorld = directionWorld,
+                             outValue            => value,
+                             outPdf              => density);
         if (density <= 0)
         {
             break;
@@ -128,15 +132,15 @@ float32x3 EvaluateMetropolisPath(in SceneContext scene,
     }
     if (IsFiniteBits(radiance) == false || any(radiance < float32x3(0.0)) == true)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_RADIANCE);
     }
     return radiance;
 }
 
-float32x3 EvaluateMetropolisPath(in SceneContext scene, in Ray ray, in PrimarySamples primary, inout RayQueryContext inoutQueries)
+float32x3 EvaluateMetropolisPath(in SceneContext scene, in Ray ray, in PrimarySamples primary, inout RayQueryContext queries)
 {
     MetropolisPathAovs aovs = 0;
-    return EvaluateMetropolisPath(scene, ray, primary, inout inoutQueries, out aovs);
+    return EvaluateMetropolisPath(scene = scene, ray = ray, primary = primary, queries <=> queries, aovs => aovs);
 }
 
 float32 ComputeMetropolisTarget(in float32x3 radiance)

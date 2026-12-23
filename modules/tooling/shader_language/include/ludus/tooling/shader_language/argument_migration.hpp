@@ -87,8 +87,8 @@ struct MigrationOptions final
 {
     /// @brief Drop the `out` and `inout` prefixes of parameter names, with their uses and labels.
     ///
-    /// ArgumentRule::Compatible with strict style still requires the prefixes, so projects set this
-    /// when they adopt ArgumentRule::Directional.
+    /// ArgumentRule::Directional reports a prefix as a style finding. Leave this unset to rewrite
+    /// calls alone.
     bool ShouldRenameParameters = false;
     /// @brief The programs include every caller of the functions declared in `.luslh` headers.
     ///
@@ -118,8 +118,10 @@ struct MigrationPlan final
 /// @brief Plan the rewrite of every call with an `out` or `inout` parameter as directional bindings.
 ///
 /// Each argument the call supplies becomes `name = input`, `name => output` or `name <=> state`, with
-/// the name and direction of the parameter the checker resolved. Expressions, their order, comments
-/// and omitted defaults stay as written, and calls with inputs only are not changed. The plan is
+/// the name and direction of the parameter the checker resolved. A label with the prefix that its
+/// parameter's name lost, as in a project copied before the SDK renamed it, gets the current name.
+/// Expressions, their order, comments and omitted defaults stay as written, and calls with inputs
+/// only are not changed. The plan is
 /// checked before it is returned: the edited programs must resolve every argument to the same
 /// parameter. Planning again after applying the edits gives none.
 ///

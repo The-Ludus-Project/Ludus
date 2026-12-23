@@ -1,9 +1,9 @@
 #include "scene_payload.luslh"
 
-float32x3 GenerateRay(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+float32x3 GenerateRay(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries)
 {
     SurfaceHit hit = 0;
-    SceneQuery status = LoadVisibilitySurface(scene, launch, inout inoutQueries, out hit);
+    SceneQuery status = LoadVisibilitySurface(scene = scene, launch = launch, inoutQueries <=> queries, outHit => hit);
     if (status == SceneQuery::Miss)
     {
         return EvaluateEnvironment(scene, launch.CameraRay.DirectionWorld);
@@ -16,16 +16,16 @@ float32x3 GenerateRay(in SceneContext scene, in RayLaunch launch, inout RayQuery
     MaterialSample material = EvaluateMaterial(scene, hit);
     if (material.IsValid == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_SCENE_DATA);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_SCENE_DATA);
         return float32x3(0.0);
     }
     float32x3 emission = EvaluateEmission(scene, hit, -launch.CameraRay.DirectionWorld);
     if (IsDielectricMaterial(material) == true)
     {
         // Glass reflects or refracts by its Fresnel probability; the weight carries 1/eta^2 across refraction.
-        float32 sampleLobe = SampleUniformFloat01(inout inoutQueries);
-        float32 sampleRadius = SampleUniformFloat01(inout inoutQueries);
-        float32 sampleAngle = SampleUniformFloat01(inout inoutQueries);
+        float32 sampleLobe = SampleUniformFloat01(queries <=> queries);
+        float32 sampleRadius = SampleUniformFloat01(queries <=> queries);
+        float32 sampleAngle = SampleUniformFloat01(queries <=> queries);
         float32x3 samples = float32x3(sampleLobe, sampleRadius, sampleAngle);
         StandardBsdfTransportSample sampled =
             SampleDielectricTransport(material, -launch.CameraRay.DirectionWorld, samples);
@@ -34,10 +34,10 @@ float32x3 GenerateRay(in SceneContext scene, in RayLaunch launch, inout RayQuery
             return emission;
         }
         ScenePayload transmitted = 0;
-        TraceAndShade(scene,
-                      inout inoutQueries,
-                      SpawnSurfaceRay(hit, sampled.DirectionWorld, launch.CameraRay.MaxDistanceWorld),
-                      inout transmitted);
+        TraceAndShade(scene    = scene,
+                      queries <=> queries,
+                      ray      = SpawnSurfaceRay(hit, sampled.DirectionWorld, launch.CameraRay.MaxDistanceWorld),
+                      payload <=> transmitted);
         return emission + sampled.Weight * transmitted.Radiance;
     }
     // An editable, base-color-tinted ideal reflection; no roughness/metallic BRDF is evaluated.
@@ -57,6 +57,6 @@ float32x3 GenerateRay(in SceneContext scene, in RayLaunch launch, inout RayQuery
 
     Ray secondary = SpawnSurfaceRay(hit, directionWorld, launch.CameraRay.MaxDistanceWorld);
     ScenePayload payload = 0;
-    TraceAndShade(scene, inout inoutQueries, secondary, inout payload);
+    TraceAndShade(scene = scene, queries <=> queries, ray = secondary, payload <=> payload);
     return emission + material.BaseColor * payload.Radiance;
 }

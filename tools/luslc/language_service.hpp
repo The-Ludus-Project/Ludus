@@ -34,7 +34,7 @@ struct LanguageServiceOptions final
     /// Style setting of the diagnostics.
     tooling::shader_language::StyleSetting Style = tooling::shader_language::StyleSetting::Strict;
     /// How calls with writable parameters bind their arguments.
-    tooling::shader_language::ArgumentRule Arguments = tooling::shader_language::ArgumentRule::Compatible;
+    tooling::shader_language::ArgumentRule Arguments = tooling::shader_language::ArgumentRule::Directional;
 };
 
 /// Receives the messages the service writes.

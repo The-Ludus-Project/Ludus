@@ -97,15 +97,15 @@ uint32 AssignFgDirectionQuota(in float32 probability,
                               in uint32 lightPaths,
                               in uint32 localPath,
                               in uint32 cell,
-                              inout uint32 inoutAssigned,
-                              inout uint32 inoutChosenCell)
+                              inout uint32 assigned,
+                              inout uint32 chosenCell)
 {
-    uint32 count = min(ComputeFgDirectionCount(probability, lightPaths), lightPaths - inoutAssigned);
-    if (inoutChosenCell == FG_INVALID && localPath < inoutAssigned + count)
+    uint32 count = min(ComputeFgDirectionCount(probability, lightPaths), lightPaths - assigned);
+    if (chosenCell == FG_INVALID && localPath < assigned + count)
     {
-        inoutChosenCell = cell;
+        chosenCell = cell;
     }
-    inoutAssigned += count;
+    assigned += count;
     return count;
 }
 float32x2 SampleFgDirectionUv(in uint32 chosenCell, in float32x2 directionUv)

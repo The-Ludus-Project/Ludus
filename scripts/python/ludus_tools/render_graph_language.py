@@ -420,7 +420,7 @@ def _parse_report(text, build, source, configuration=None):
 
 
 def _lower(files, build, tool, source, style, specialization_budget, include_directories, configuration, bounds_checks,
-           byte_address_records=()):
+           byte_address_records=(), *, argument_rule=None):
     with tempfile.TemporaryDirectory(prefix='ludus-lusl-') as directory:
         root = Path(directory) / 'source'
         for relative, data in files.items():
@@ -433,6 +433,8 @@ def _lower(files, build, tool, source, style, specialization_budget, include_dir
         for include_directory in include_directories:
             command += ['--include-directory', include_directory]
         command += ['--style', style, '--output', str(output), '--report', str(report)]
+        if argument_rule is not None:
+            command += ['--argument-bindings', argument_rule]
         if specialization_budget is not None:
             command += ['--max-specializations', str(specialization_budget)]
         if bounds_checks:
@@ -540,7 +542,8 @@ def lower_buffer_headers(snapshot, sources, helper, build, *, luslc=None, style=
                           'Source', path, 'this name is reserved by the LUSL Buffer layout; rename the authored file')
         files = _collect(snapshot, helper, build, header)
         files[source] = f'#include "{posixpath.basename(header)}"\n'.encode()
-        data, _ = _lower(files, build, tool, source, style, None, [SDK_DIRECTORY], {}, False)
+        data, _ = _lower(files, build, tool, source, style, None, [SDK_DIRECTORY], {}, False,
+                         argument_rule=snapshot.argument_rule)
         snapshot.capture(generated, b'#pragma once\n' + data, generated=True)
         snapshot.buffer_layout_sources[header] = generated
         closure = snapshot.shader_closure(generated)

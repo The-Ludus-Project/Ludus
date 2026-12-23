@@ -278,10 +278,13 @@ enum class DiagnosticCode : foundation::uint16
     /// A named argument that repeats its direction as an `out` or `inout` mark, `name = out value`
     /// instead of `name => value`, under ArgumentRule::Directional.
     LegacyArgumentMark = 563,
+    /// A named argument with the `out` or `inout` prefix its parameter's name no longer has,
+    /// `outRadiance => value` instead of `radiance => value`, under ArgumentRule::Directional.
+    LegacyArgumentName = 564,
 
     /// A name breaks the naming rules: PascalCase types, functions and fields, lowerCamelCase
-    /// parameters and locals, `out`/`inout` prefixes (not under ArgumentRule::Directional),
-    /// UPPER_CASE constants, question-like booleans.
+    /// parameters and locals, writable parameters without an `out`/`inout` prefix (with one
+    /// under ArgumentRule::Compatible), UPPER_CASE constants, question-like booleans.
     NamingStyle = 601,
     /// A `bool` value used directly as a condition or `&&`/`||` operand; compare with `== true`.
     BareBoolOperand = 602,
@@ -342,7 +345,7 @@ struct SourceLocation final
 using DiagnosticMessage = foundation::StaticString<MAX_DIAGNOSTIC_MESSAGE_BYTES>;
 
 /// Most text edits in one DiagnosticFix.
-inline constexpr foundation::usize MAX_FIX_EDITS = 2;
+inline constexpr foundation::usize MAX_FIX_EDITS = 3;
 /// Longest text one TextEdit inserts, in bytes.
 inline constexpr foundation::usize MAX_FIX_TEXT_BYTES = 160;
 /// Text inserted by a TextEdit.

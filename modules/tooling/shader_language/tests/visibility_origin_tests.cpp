@@ -589,7 +589,9 @@ TEST_CASE("The warning keeps every style setting's outcome, through macros and l
         snapshot.AddFile("complex.slang", ReadFile(LUDUS_MATH_SHADER_DIRECTORY, "complex.slang"));
         snapshot.AddFile("double_float.slang", ReadFile(LUDUS_MATH_SHADER_DIRECTORY, "double_float.slang"));
         REQUIRE(snapshot.Run() == Status::Ready);
-        const Status outcome = LowerToSlang(snapshot.GetRequest(), LoweringOptions{}, outResult);
+        LoweringOptions options;
+        options.Check.Arguments = ArgumentRule::Compatible;
+        const Status outcome = LowerToSlang(snapshot.GetRequest(), options, outResult);
         std::string diagnostics;
         for (const Diagnostic& diagnostic : outResult.Diagnostics)
         {

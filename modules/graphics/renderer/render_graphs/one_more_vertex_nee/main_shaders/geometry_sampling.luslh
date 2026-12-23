@@ -115,7 +115,11 @@ float32x3 EvaluateSpatialProxy(in GeometryStatistics statistics, in float32x3 po
     float32x3 directionEmitterWorld = offsetEmitterWorld * rsqrt(emitterDistanceSquaredWorld);
     float32x3 sensorValue = float32x3(0.0);
     float32 sensorPdf = 0.0;
-    EvaluateStandardBsdf(context.Material, context.ViewDirectionWorld, -directionSensorWorld, out sensorValue, out sensorPdf);
+    EvaluateStandardBsdf(material            = context.Material,
+                         viewDirectionWorld  = context.ViewDirectionWorld,
+                         lightDirectionWorld = -directionSensorWorld,
+                         outValue            => sensorValue,
+                         outPdf              => sensorPdf);
     float32 sensorCosine = max(0, dot(context.Material.ShadingNormalWorld, -directionSensorWorld));
     float32 emitterCosine = abs(dot(context.Emitter.GeometricNormalWorld, -directionEmitterWorld));
     return sensorValue * sensorCosine * emitterCosine *

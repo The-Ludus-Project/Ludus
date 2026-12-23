@@ -494,22 +494,20 @@ assigned) and `inout`. There are no references. An input parameter may also be
 `const`, which keeps the function's own copy read-only
 ([const parameters](#const-parameters)).
 
-By default the compiler accepts writable arguments positionally or by name.
-[Directional argument bindings](#directional-argument-bindings) replace the
-`out` and `inout` marks at the call.
+A call with a writable parameter names every argument, and the operator states its
+direction ([Directional argument bindings](#directional-argument-bindings)).
 
 ```c
-float32x3 radiance;  // no initializer: the out argument below is its first write
-bool hasHit = TraceRadiance(scene, ray, out radiance);
-// Equivalent call with named arguments:
-// bool hasHit = TraceRadiance(scene = scene, ray = ray, outRadiance = out radiance);
+float32x3 radiance;  // no initializer: the output below is its first write
+bool hasHit = TraceRadiance(scene = scene, ray = ray, radiance => radiance);
 ```
 
 - **Aliasing:** one variable may not reach two writable parameters of a call.
   Overlapping parts count, such as `hit` and `hit.NormalWorld`. Copy-in/copy-out
   therefore always matches what a reference would have done.
 - **Named arguments** follow Python's call rules:
-  - positional arguments come first, then named ones;
+  - positional arguments come first, then named ones; a call with a writable
+    parameter has named arguments only;
   - bind each supplied argument once and supply every writable destination;
   - only an input with a constant default can be omitted.
 - **Evaluation order** is the order written, left to right. When that differs
@@ -530,19 +528,18 @@ A LUSL function or method with a body can declare a constant entry value for an
 lists the rules and diagnostics.
 
 For example, given a finite density, a diffraction sampler can reject a
-candidate before publishing either result. This example keeps today's
-parameter naming convention.
+candidate before publishing either result.
 
 ```c
 bool TryAcceptSample(in Ray candidate, in float32 density,
-                     out Ray outRay = 0, out float32 outAzimuthDensity = 0)
+                     out Ray ray = 0, out float32 azimuthDensity = 0)
 {
     if (density <= 0)
     {
         return false;
     }
-    outRay = candidate;
-    outAzimuthDensity = density;
+    ray = candidate;
+    azimuthDensity = density;
     return true;
 }
 ```
@@ -550,12 +547,12 @@ bool TryAcceptSample(in Ray candidate, in float32 density,
 | Declaration | At the call | On entry to the body |
 | --- | --- | --- |
 | `in float32 scale = 1` | May omit the input | Use the supplied value or the default |
-| `out Ray outRay = 0` | Supply a writable destination | Zero every field before the first statement |
-| `out Ray outRay` | Supply a writable destination | Require a write before any read and on every normal exit |
-| `inout RayQueryContext inoutQueries` | Supply initialized writable state | Read the caller's value and reject a declaration initializer |
+| `out Ray ray = 0` | Supply a writable destination | Zero every field before the first statement |
+| `out Ray ray` | Supply a writable destination | Require a write before any read and on every normal exit |
+| `inout RayQueryContext queries` | Supply initialized writable state | Read the caller's value and reject a declaration initializer |
 
 **Failure behavior.** The early return above copies out two zero values.
-If the function instead writes `outAzimuthDensity` and then returns `false`,
+If the function instead writes `azimuthDensity` and then returns `false`,
 the caller receives that write. The Boolean result never rolls back a write
 or resets `inout` state. When failure must preserve the declared values,
 validate local candidates first and assign the outputs together after the
@@ -580,9 +577,8 @@ such as the original position in `TryOffsetOrigin` in the body.
   the existing checks for every other output.
 - Keep entry values separate from optional arguments in overload resolution
   and binding. Preserve evaluation order, writable destination and overlap
-  checks, copy-out and reflection. For the example, pass `out ray` or bind
-  `outRay => ray`. Both [forms](#directional-argument-bindings) require the
-  destination.
+  checks, copy-out and reflection. For the example, bind `ray => cameraRay`; the
+  [operator](#directional-argument-bindings) requires the destination.
 
 Target tests compare the artifacts and reflection of initialized outputs with
 those of equivalent body assignments. A GPU test compares early failure, success
@@ -593,11 +589,10 @@ diagnostic there and an installed SDK shader.
 
 #### Directional argument bindings
 
-**Designed in [#3998](https://github.com/The-Ludus-Project/Ludus/issues/3998);
-implemented in the compiler by [#3999](https://github.com/The-Ludus-Project/Ludus/issues/3999).**
-The compiler accepts the operators by default beside the marked calls. The rules
-below apply in full under the [directional argument rule](../modules/tooling/shader-language.md#argument-rules),
-which projects adopt when the [rollout](#directional-argument-bindings) reaches them.
+**Designed in [#3998](https://github.com/The-Ludus-Project/Ludus/issues/3998) and
+enforced by default since [#4001](https://github.com/The-Ludus-Project/Ludus/issues/4001).**
+The [argument rules](../modules/tooling/shader-language.md#argument-rules) document
+the diagnostics and the option that reads older sources.
 
 If the selected signature has any `out` or `inout` parameter, **name every
 supplied argument**, including inputs. Input-only calls keep their existing
@@ -626,12 +621,12 @@ This change is specific to LUSL. Keep the existing `out` and `inout` prefix
 conventions in C, C++ and Slang. Declarations in `extern slang` continue
 to mirror the external interface, including its parameter names.
 
-Consider a sensor footprint calculation. Today the reader must look up which
-pixel corner `extent` represents. The failure path repeats `inout` next to
-the caller's variable name.
+Consider a sensor footprint calculation. With marked arguments the reader had to
+look up which pixel corner `extent` represents, and the failure path repeated
+`inout` next to the caller's variable name.
 
 ```c
-// Marked arguments
+// Marked arguments, no longer accepted
 if (TryComputeSensorFootprint(launch, float32x2(0), extent,
                               out sensorMinWorld, out sensorMaxWorld, out sensorAreaWorld) == false)
 {
@@ -688,7 +683,7 @@ label. Resolve overloads by names and types as today, then check direction.
 For example, `TraceRadiance(scene, ray, radiance => radiance)` still has
 positional inputs. Its repair is
 `TraceRadiance(scene = scene, ray = ray, radiance => radiance)`.
-The target syntax also rejects `radiance = out radiance` and a mismatched
+The rule also rejects `radiance = out radiance` and a mismatched
 operator. Preserve defaults, exactly-once evaluation in written order,
 definite assignment and the checks on overlapping destinations.
 
@@ -717,8 +712,7 @@ in place, so nothing is copied in or out and `<=>` would promise the wrong
 semantics. Its [storage rules](../modules/tooling/shader-language.md#resources-and-bindings)
 are unchanged.
 
-**Rollout.** Keep existing projects buildable while adding support. A parameter
-rename changes the interface. Preview the declaration, its bound uses and
+**Migration.** A parameter rename changes the interface. Preview the declaration, its bound uses and
 named labels together. For example, migrating `outAreaWorld = out sensorAreaWorld`
 to `areaWorld => sensorAreaWorld` leaves the caller's variable intact.
 Preserve expression order and comments. If a new name would collide, a
@@ -738,8 +732,12 @@ unrelated identifiers such as `outgoingWorld`.
    [same-name bindings](../modules/tooling/shader-language.md#same-name-bindings) and the
    [argument migration](../modules/tooling/shader-language.md#argument-migration).
 3. [Migration and enforcement (#4001)](https://github.com/The-Ludus-Project/Ludus/issues/4001)
-   update generators, shipped shaders and author guidance together. Verify
-   fresh and previously copied graphs with the installed SDK before switching.
+   update generators, shipped shaders and author guidance together. Done: the
+   directional rule is the default of `luslc`, graph builds and the Editor. A
+   label that keeps a prefix its parameter dropped names that parameter, so
+   `render-graph migrate-arguments` also upgrades projects copied before the SDK
+   parameters were renamed
+   ([upgrade steps](../development/render-graph-authoring.md#migrate-calls-to-direction-operators)).
 
 #### Const parameters
 
@@ -1162,9 +1160,9 @@ could hit the sensor itself. The second uses the triangle's error bound
 through `SpawnSurfaceRay` and removed the shadow acne.
 
 ```c
-TestVisibility(scene = scene, queries = inout inoutQueries,
+TestVisibility(scene = scene, queries <=> queries,
                originWorld = hit.PositionWorld, light = incidentLightSample);
-TestVisibility(scene = scene, queries = inout inoutQueries,
+TestVisibility(scene = scene, queries <=> queries,
                receiver = hit, light = incidentLightSample);
 ```
 
@@ -1249,9 +1247,9 @@ type, variable name or textual matching.
 Offer **Use surface hit as visibility receiver** only for a stable local
 or parameter read whose replacement uniquely binds the engine surface
 overload with the same light type and unchanged other bindings. For
-`TestVisibility(scene, inout queries, hit.PositionWorld, light)`, delete
-only the member suffix. For a named argument also replace just the label
-`originWorld` with `receiver`. Use one bounded `DiagnosticFix` with
+`originWorld = hit.PositionWorld`, delete the member suffix and replace just
+the label with `receiver`. A positional argument of an older source has no label
+to replace. Use one bounded `DiagnosticFix` with
 nonoverlapping byte edits. Preserve parentheses, whitespace outside the
 edits, comments, order and writable marks. Withhold the fix if it would
 remove a comment, change evaluation, span expansions
@@ -1324,16 +1322,16 @@ The checker separates style rules from language errors. The
   - **Current naming**, from the engine's Slang naming rules:
     - PascalCase types, functions and struct members;
     - lowerCamelCase parameters and locals;
-    - `outName` and `inoutName` for writable parameters, until a project
-      switches to [directional argument bindings](#directional-argument-bindings),
-      which drop those prefixes in LUSL;
+    - writable parameters without an `out` or `inout` prefix, because the
+      declaration and the [binding operator](#directional-argument-bindings)
+      state the direction;
     - UPPER_CASE constants;
     - boolean names that read as questions (`isVisible`, `hasHit`).
   - **[Bare `bool` operands](#conversions-and-literals).**
 - **Language errors** include violations of these rules:
   - no unary `!`;
   - no implicit conversions;
-  - call-site `out`/`inout` marks and the aliasing check;
+  - named arguments with direction operators, and the aliasing check;
   - definite assignment;
   - one declarator per declaration;
   - named array sizes.

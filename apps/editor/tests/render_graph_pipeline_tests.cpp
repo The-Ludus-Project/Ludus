@@ -2430,7 +2430,8 @@ TEST_CASE("new ray shaders expose scene materials without manifest edits",
         if (stage == QStringLiteral("ray_generation"))
         {
             CHECK(program.value(QStringLiteral("output")) == QStringLiteral("Radiance"));
-            CHECK(text.contains("TraceAndShade(scene, inout inoutQueries, launch.CameraRay, inout payload)") == true);
+            CHECK(text.contains("TraceAndShade(scene = scene, queries <=> queries, ray = launch.CameraRay, "
+                                "payload <=> payload)") == true);
         }
     }
     SECTION("other ray stages remain authoring drafts")
@@ -3081,19 +3082,19 @@ TEST_CASE("scene compute shaders use the scene-aware stub, technique and interfa
     CHECK(program.value(QStringLiteral("bindings")).toArray().isEmpty() == true);
     const QString sourceFile = program.value(QStringLiteral("source")).toString();
     const QByteArray source = document.GetDraft(sourceFile);
-    CHECK(source.contains(
-              "float32x3 ShaderMain(SceneContext scene, RayLaunch launch, inout RayQueryContext inoutQueries, "
-              "in ShaderMainResources resources)") == true);
+    CHECK(source.contains("float32x3 ShaderMain(SceneContext scene, RayLaunch launch, inout RayQueryContext queries, "
+                          "in ShaderMainResources resources)") == true);
     CHECK(source.contains("#include \"graph_resources.luslh\"") == true);
     CHECK(program.contains(QStringLiteral("graph_resources")) == false);
-    CHECK(source.contains("TraceClosest(scene, inout inoutQueries, launch.CameraRay, out hit)") == true);
+    CHECK(source.contains("TraceClosest(scene = scene, queries <=> queries, ray = launch.CameraRay, outHit => hit)") ==
+          true);
     CHECK(source.contains("TraceAndShade(") == false);
     const QByteArray manifest = document.GetDraft(QStringLiteral("main.lushader.json"));
     const QString description = DescribeShaderInterface(manifest, sourceFile, {{sourceFile, source}});
     CHECK(description.contains(QStringLiteral("Scene compute pass")) == true);
-    CHECK(description.contains(QStringLiteral(
-              "float32x3 ShaderMain(\n    in SceneContext scene,\n    in RayLaunch launch,\n"
-              "    inout RayQueryContext inoutQueries,\n    in ShaderMainResources resources);")) == true);
+    CHECK(description.contains(
+              QStringLiteral("float32x3 ShaderMain(\n    in SceneContext scene,\n    in RayLaunch launch,\n"
+                             "    inout RayQueryContext queries,\n    in ShaderMainResources resources);")) == true);
     CHECK(description.contains(QStringLiteral("struct RayLaunch")) == true);
     CHECK(description.contains(QStringLiteral("SceneQuery TraceClosest(")) == true);
     CHECK(description.contains(QStringLiteral("declaration unavailable")) == false);

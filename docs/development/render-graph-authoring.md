@@ -2012,7 +2012,7 @@ record at index zero and pass its fixed-size weights array to the scene sampler.
 ```c
 EdgesData edges = resources.Edges[0];
 Edge first = edges.Edges[0];
-uint32 sampledIndex = SampleSceneWeightedIndex(inout inoutQueries, edges.Weights);
+uint32 sampledIndex = SampleSceneWeightedIndex(queries <=> queries, weights = edges.Weights);
 ```
 
 Keep unused weights zero and check the populated edge count before indexing.
@@ -2856,19 +2856,22 @@ ludus --json render-graph update-template graphs/Main/main.lushader.json
 ludus --json render-graph update-template graphs/Main/main.lushader.json --apply
 ```
 
-This operation recognizes shipped initial-RIS callbacks, the shipped alias
-helper and the initial-reservoir helper shipped before the proposal binding by
-exact content hash. It updates standalone and imported/prefixed programs
+This operation recognizes shipped initial-RIS callbacks, emitter selectors,
+initial-reservoir helpers and default providers by exact content hash. It also
+replaces an unedited `emitter_sampling.luslh` and leaves one with your sampling
+mode as it is. It updates standalone and imported/prefixed programs
 and publishes the emitter selector and initial-reservoir helper before replacing
 an older callback. It adds the default provider and, when the package has none,
 the proposal binding. An existing `initial_candidate_proposal.luslh` is never
 replaced, so a project keeps its bound provider. The JSON report lists customized callbacks for manual adaptation.
 A conflicting helper aborts the update. Backups preserve relative paths under
-`out/template-updates/restir-initial-sampling-v6/`. Earlier backups are retained.
+`out/template-updates/restir-initial-sampling-v7/`. Earlier backups are retained.
 Repeated application is harmless; a missing helper beside an already-current
 callback is repaired. Failed publication rolls back this operation's writes if
 those bytes have not changed externally. Keep the graph closed during the update,
-then reopen it and rebuild so the editor captures the updated include closure.
+then reopen it and rebuild so the editor captures the updated include closure. If the package predates
+named arguments, run [`migrate-arguments`](#migrate-calls-to-direction-operators) before rebuilding: the
+new helpers name the parameters of the package's other copied helpers.
 
 The opt-in native editor test `[.restir-benchmark]` compares baseline/candidate
 runtime packages against a supplied project's `assets/staircase2.world.json`.
@@ -6043,14 +6046,23 @@ for the full rules.
 
 #### Migrate calls to direction operators
 
-LUSL can state each argument's direction at the call: `name = input`,
-`name => output` and `name <=> state`
-([argument rules](../modules/tooling/shader-language.md#argument-rules)). Projects
-that copied a graph template can rewrite their own calls. Both spellings build
-today, so migrating is optional.
+A LUSL call with an `out` or `inout` parameter names every argument and states its
+direction: `name = input`, `name => output` and `name <=> state`
+([argument rules](../modules/tooling/shader-language.md#argument-rules)).
+Parameter names no longer carry an `out` or `inout` prefix. A call with inputs
+only may stay positional, and Slang sources keep their syntax.
 
-1. Save and close the package's sources in the Editor.
-2. Preview the changes. Nothing is written:
+Graphs created with this SDK already use this form. A graph copied from an older
+SDK stops building with `unnamed-argument`, `legacy-argument-mark` or
+`legacy-argument-name` errors. Upgrade it once, with the tools of the new SDK:
+
+1. Commit or back up the project, then save and close the package's sources in the
+   Editor.
+2. For a ReSTIR DI graph, first run
+   [`update-template`](#use-the-built-in-restir-di-template) if you want the
+   current initial-sampling helpers. It recognizes only shipped files that you have
+   not edited, and a migrated file counts as edited.
+3. Preview the changes. Nothing is written:
 
     ```bash
     ludus render-graph migrate-arguments graphs/Main/main.lushader.json --project .
@@ -6058,17 +6070,37 @@ today, so migrating is optional.
 
     The command prints a diff for every LUSL program of the manifest and the
     headers they share. It then lists each place it left unchanged with the reason
-    and what to do, such as text a macro writes or a file a generator owns.
+    and what to do, such as text a macro writes, a name that is already taken or a
+    file a generator owns.
 
-3. Run it again with `--write` to replace the sources. If a file changed since it
+4. Run it again with `--write` to replace the sources. If a file changed since it
    was read, or `luslc` could not read the whole package, nothing is written and
    the command says why.
-4. Align the new operators with **Format Document** or `luslc format --write`,
+5. Repair the listed places by hand, then run the command once more. It prints no
+   changes when the package is done.
+6. Align the new operators with **Format Document** or `luslc format --write`,
    then build the graph.
 
-Running the migration again changes nothing. `--rename-parameters` also drops the
-`out` and `inout` prefixes of parameter names. Leave it out for now: the default
-build still requires the prefixes. For one call or one file, use
+For example, a copied sensor-footprint helper and its caller change together:
+
+```c
+// Before
+void ComputeFootprint(in float32 extent, out float32 outAreaWorld)
+// ...
+ComputeFootprint(extent, outAreaWorld = out sensorAreaWorld);
+
+// After
+void ComputeFootprint(in float32 extent, out float32 areaWorld)
+// ...
+ComputeFootprint(extent = extent, areaWorld => sensorAreaWorld);
+```
+
+The caller's `sensorAreaWorld` keeps its name, and the generated shader computes
+the same result. SDK functions that Slang implements keep their labels, for
+example `TraceClosest(scene = scene, queries <=> queries, ray = ray, outHit => hit)`;
+[signature help](code-editor.md#lusl-parameters-and-arguments) lists them.
+`--keep-parameter-names` rewrites only the calls; the strict style then reports
+the prefixes that remain. For one call or one file, use
 [code actions in the editor](code-editor.md#lusl-parameters-and-arguments).
 
 #### Name results and kinds with the scene enumerations
@@ -6523,7 +6555,7 @@ normal, replace the preview return with this code in `GenerateRay`.
 ```cpp
 Ray ray = SpawnSurfaceRay(hit, hit.GeometricNormalWorld, launch.CameraRay.MaxDistanceWorld);
 ScenePayload payload = 0;
-TraceAndShade(scene, inout inoutQueries, ray, inout payload);
+TraceAndShade(scene = scene, queries <=> queries, ray = ray, payload <=> payload);
 return payload.Radiance;
 ```
 

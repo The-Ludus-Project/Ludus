@@ -9,11 +9,11 @@
 bool TryProjectFgPhoton(in RayLaunch launch,
                         in float32x3 positionWorld,
                         in float32x3 normalWorld,
-                        out uint32 outPixel,
-                        out float32 outJacobian)
+                        out uint32 pixel,
+                        out float32 jacobian)
 {
-    outPixel = 0;
-    outJacobian = 0;
+    pixel = 0;
+    jacobian = 0;
     float32x4 centerH = launch.CameraClipToWorld * float32x4(0, 0, 0, 1);
     float32x4 rightH = launch.CameraClipToWorld * float32x4(1, 0, 0, 1);
     float32x4 upH = launch.CameraClipToWorld * float32x4(0, 1, 0, 1);
@@ -53,11 +53,11 @@ bool TryProjectFgPhoton(in RayLaunch launch,
     }
     float32x2 positionUv = float32x2(positionClip.x + 1, 1 - positionClip.y) * 0.5;
     uint32x2 positionPixel = min(uint32x2(positionUv * float32x2(launch.ExtentPixel)), launch.ExtentPixel - 1);
-    outPixel = positionPixel.y * launch.ExtentPixel.x + positionPixel.x;
+    pixel = positionPixel.y * launch.ExtentPixel.x + positionPixel.x;
     float32 cosine = abs(denominator) / distanceWorld;
     float32 pixelAreaWorld = 4 * length(cross(rightWorld, upWorld)) / float32(GetFgPixelCount(launch));
     float32 pixelSolidAngle = pixelAreaWorld * cosine * cosine * cosine / (planeDistanceWorld * planeDistanceWorld);
-    outJacobian =
+    jacobian =
         max(0, dot(normalWorld, -offsetWorld / distanceWorld)) / (distanceWorld * distanceWorld * pixelSolidAngle);
-    return IsFiniteBits(outJacobian) == true && outJacobian > 0;
+    return IsFiniteBits(jacobian) == true && jacobian > 0;
 }

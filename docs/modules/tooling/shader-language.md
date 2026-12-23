@@ -284,6 +284,7 @@ the name.
 | LUSL0561 | `surface-visibility-origin` | **Warning** in every style setting: `TestVisibility` starts at the raw `PositionWorld` of an intact engine surface hit, which can hit the same triangle; pass `receiver = hit` instead, or keep an explicit origin if intended. A [fix](#fixes) makes that change where it is proven safe. Only the SDK's own scene header is recognized; see [the warning's rules](../../architecture/shading-language.md#visibility-origin-warning) |
 | LUSL0562 | `unnamed-argument` | A positional argument of a call with an `out` or `inout` parameter, under the [directional rule](#argument-rules) |
 | LUSL0563 | `legacy-argument-mark` | `name = out value` or `name = inout value` under the [directional rule](#argument-rules) |
+| LUSL0564 | `legacy-argument-name` | A label that keeps the `out` or `inout` prefix its parameter dropped, such as `outRadiance => result` for `radiance`, under the [directional rule](#argument-rules) |
 | LUSL0601 | `naming-style` | A name that breaks the naming rules (style) |
 | LUSL0602 | `bare-bool-operand` | A `bool` used directly as a condition or `&&`/`||` operand (style) |
 | LUSL0701 | `extern-slang-not-found` | The file an `extern slang` block names is not in the snapshot |
@@ -565,11 +566,15 @@ bool hasHit = TraceRadiance(scene = scene, ray = ray, radiance => radiance);
 FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_ARGUMENT);
 ```
 
-| Parameter | Named argument | Marked forms, until projects migrate |
+| Parameter | Named argument | Older forms, rejected by default |
 | --- | --- | --- |
-| `in` | `name = value` | |
+| `in` | `name = value` | A positional value, when another parameter is writable |
 | `out` | `name => destination` | `out destination`, `name = out destination` |
 | `inout` | `name <=> state` | `inout state`, `name = inout state` |
+
+A call whose selected function has an `out` or `inout` parameter names every
+argument it supplies. A call with inputs only may stay positional, as in
+`length(positionWorld.xz)`.
 
 - **Binding:** positional arguments bind first, then named ones. Each parameter
   binds once. Only inputs with constant defaults may be omitted. An output
@@ -647,19 +652,22 @@ initializer for each concrete type.
 writable parameters are written. It is a language rule, so its errors do not
 depend on the style setting.
 
-- **`ArgumentRule::Compatible`** (the default) accepts every form in the table
-  and requires the [`out` and `inout` name prefixes](#style-rules).
-- **`ArgumentRule::Directional`** is the target rule. When the selected function
-  has an `out` or `inout` parameter, every argument the call supplies is named
+- **`ArgumentRule::Directional`** (the default) is the rule every graph build,
+  the Editor and the shader worker use. When the selected function has an `out`
+  or `inout` parameter, every argument the call supplies is named
   (`unnamed-argument`) and the operator alone states its direction
-  (`legacy-argument-mark`). Parameter names drop their prefixes. Calls with
-  inputs only stay positional or named.
+  (`legacy-argument-mark`). [Parameter names](#style-rules) have no direction
+  prefix, and a label is the parameter's current name (`legacy-argument-name`).
+  Calls with inputs only stay positional or named.
+- **`ArgumentRule::Compatible`** also accepts the older forms in the table. Use
+  it to read or compare sources from before the rule. A label and an authored
+  parameter may differ by the `out` or `inout` prefix, so a project that has
+  updated only some of its copied helpers can still be migrated.
 
-Every shipped source and project still uses the default. Try the target rule on
-a source with `luslc check --argument-bindings directional`, and rewrite existing
-calls with the [argument migration](#argument-migration);
-[#4001](https://github.com/The-Ludus-Project/Ludus/issues/4001) switches
-existing projects together.
+Each of the three errors has a [fix](#fixes) and names the
+[argument migration](#argument-migration), which rewrites a file or a whole
+project. To upgrade a render graph copied from an older SDK, follow
+[Migrate calls to direction operators](../../development/render-graph-authoring.md#migrate-calls-to-direction-operators).
 
 Built-in functions take positional arguments, except that the
 [atomic operations](#resources-and-bindings) also have labels. Most lower to the Slang intrinsic of the same name.
@@ -902,16 +910,16 @@ blocks are exempt, because they mirror Slang names.
 | --- | --- |
 | Structs, enums, enumerators, functions, methods, fields | PascalCase |
 | Parameters, locals, `groupshared` variables | lowerCamelCase |
-| `out` and `inout` parameters, `ArgumentRule::Compatible` | `out` or `inout` then PascalCase: `outRadiance`, `inoutSeed` |
-| `out` and `inout` parameters, `ArgumentRule::Directional` | As every parameter: `radiance`, `seed`, `isVisible` |
+| `out` and `inout` parameters | As every parameter, without a direction prefix: `radiance`, `seed`, `isVisible` |
 | `static const` constants | UPPER_CASE |
-| `bool` fields, parameters and locals | A question: `IsVisible`, `isVisible`, `outIsVisible`, also with Has, Should or Can |
+| `bool` fields, parameters and locals | A question: `IsVisible`, `isVisible`, also with Has, Should or Can |
 
-The [argument rule](#argument-rules) decides how writable parameters are named.
-Keep the prefixes until your project switches to the directional rule. A `bool`
-then has to start with its question, so `outIsVisible` becomes `isVisible`; a
-prefix left on another name is still lowerCamelCase and is not reported. C, C++
-and Slang keep their prefixes in either case.
+The declaration's `out` or `inout` and the [operator](#calls) at each call state a
+parameter's direction, so its name does not repeat it: `out float32 outArea` is
+reported with `area` as the suggested name. A word that only starts with those
+letters, such as `outgoingWorld`, is not a prefix. C, C++ and Slang keep their
+prefixes, and so do the labels of `extern slang` functions. Under
+`ArgumentRule::Compatible` the prefixes are required instead.
 
 Naming diagnostics suggest a conforming name; renaming is left to the author
 because it changes every use. A `bool` value used directly as a condition or as
@@ -939,6 +947,7 @@ A `Diagnostic` may carry a `DiagnosticFix`:
 | `invalid-initializer` on an output | Remove the initializer |
 | `unnamed-argument` | Name the call's last positional argument, `name => value`; apply it again for the one before |
 | `legacy-argument-mark` | `name = out value` becomes `name => value`, and `name = inout value` becomes `name <=> value` |
+| `legacy-argument-name` | `outRadiance => value` becomes `radiance => value`, together with an older mark |
 | `use-before-assignment` | Initialize the declaration with ` = 0` |
 | `groupshared-initializer` without an initializer | Append ` = 0` |
 | `bare-bool-operand` | Append ` == true` |
@@ -980,21 +989,23 @@ an input is a default, so the call may omit the argument. On an output it is the
 
 ```c
 // Before
-RejectKnifeSample(inout inoutQueries, SCENE_FAILURE_INVALID_ARGUMENT);
+TryMeasure(extent, outAreaWorld = out sensorAreaWorld);
 // After
-RejectKnifeSample(queries <=> inoutQueries, reason = SCENE_FAILURE_INVALID_ARGUMENT);
+TryMeasure(extent = extent, areaWorld => sensorAreaWorld);
 ```
 
 - **Whole calls.** Each supplied argument gets its name and operator from the
   parameter the checker resolved. Expressions, their order, comments and omitted
   defaults stay as written. Calls with inputs only do not change.
-- **Both argument rules accept the result**, so a project can migrate its calls
-  before it changes the [argument rule](#argument-rules).
 - **Parameter names.** `ShouldRenameParameters` also drops `out` and `inout`
   prefixes, together with the body's references and the callers' labels.
   `outAreaWorld` becomes `areaWorld`; the caller's variable and unrelated names
-  such as `outgoingWorld` keep theirs. Use it only with the directional rule: the
-  compatible rule's strict style still requires the prefixes.
+  such as `outgoingWorld` keep theirs. Parameters of `extern slang` functions keep
+  the names of their Slang module.
+- **Labels from an older SDK.** A copied project may still write
+  `outAreaWorld = out area` for an SDK parameter now named `areaWorld`. The label
+  binds that parameter and is rewritten to its current name. A parameter spelled
+  exactly like the label always wins.
 - **Several programs** are planned together, so text that programs compile with
   different configurations is edited only where they agree.
 - **Checked before it is offered.** The edited programs must resolve every
@@ -1602,7 +1613,7 @@ luslc migrate --root shaders --include-directory _ludus_ray main/shade.lusl
   - `--define NAME=VALUE` passes a configuration value; repeat it for more.
   - `--style strict|warn|off` selects the [style setting](#style-rules).
   - `--argument-bindings compatible|directional` selects the
-    [argument rule](#argument-rules); `compatible` is the default.
+    [argument rule](#argument-rules); `directional` is the default.
   - `--bounds-checks` emits [development bounds checks](#development-bounds-checks).
   - `--byte-address-record STRUCT` makes `lower` spell the structured buffers of
     that struct as [byte-address records](#byte-address-records); repeat it for
@@ -1627,9 +1638,11 @@ luslc migrate --root shaders --include-directory _ludus_ray main/shade.lusl
   modules together:
   - by default it prints the changes as a diff, and what it left unchanged with
     the reason; `--check` fails when there are changes and `--write` applies them;
-  - with `--argument-bindings directional` it also drops the `out` and `inout`
-    prefixes of parameter names. A header's parameters keep theirs unless
-    `--all-callers` says that the listed modules are all that include it;
+  - it reads every older form and also drops the `out` and `inout` prefixes of
+    parameter names. A header's parameters keep theirs unless `--all-callers` says
+    that the listed modules are all that include it;
+  - `--argument-bindings compatible` rewrites the calls and keeps every parameter
+    name;
   - `--group` starts another set of modules with its own `--define` and
     `--include-directory` options, for programs with different configurations.
 
@@ -2049,9 +2062,9 @@ It includes `math.luslh`. A scene-interface program includes
 ```c
 #include "scene_payload.luslh"
 
-void ShadeMiss(in SceneContext scene, in Ray ray, inout RayQueryContext inoutQueries, inout ScenePayload inoutPayload)
+void ShadeMiss(in SceneContext scene, in Ray ray, inout RayQueryContext queries, inout ScenePayload payload)
 {
-    inoutPayload.Radiance = EvaluateEnvironment(scene, ray.DirectionWorld);
+    payload.Radiance = EvaluateEnvironment(scene, ray.DirectionWorld);
 }
 ```
 
@@ -2503,7 +2516,8 @@ skip or inspection of the Metal intermediate leaves that gap open.
   source and checked again;
 - directional argument bindings under both argument rules: each operator and
   repair, naming at every style setting, atomic labels, evaluation order, and
-  the same generated Slang as the marked calls (`directional_argument_tests.cpp`);
+  the same generated Slang as the marked calls, and labels that keep a dropped
+  prefix (`directional_argument_tests.cpp`);
 - the parameter occurrences and resolved arguments published to tools
   (`parameter_binding_tests.cpp`);
 - the argument migration: whole calls, renames, each reason to leave text

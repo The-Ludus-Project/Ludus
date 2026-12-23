@@ -4,34 +4,50 @@
 #include "graph_payload.luslh"
 #include "reservoir.luslh"
 
-void ShadeClosest(in SceneContext scene, in SurfaceHit hit, inout RayQueryContext inoutQueries, inout ScenePayload inoutPayload, in ShadeClosestResources resources)
+void ShadeClosest(in SceneContext scene, in SurfaceHit hit, inout RayQueryContext queries, inout ScenePayload payload, in ShadeClosestResources resources)
 {
-    SpecularChain chain = FollowReceiverGlass(scene, inoutPayload.Launch, inout inoutQueries, hit);
+    SpecularChain chain = FollowReceiverGlass(scene = scene, launch = payload.Launch, queries <=> queries, hit = hit);
     if (chain.IsSurface == false)
     {
         return;
     }
     SurfaceHit receiver = chain.Hit;
-    Reservoir current = LoadReservoir(resources.History.Words, resources.Reservoir.Words, inoutQueries.RandomPixel, false);
-    Reservoir history = LoadReservoir(resources.History.Words, resources.Reservoir.Words, inoutQueries.RandomPixel, true);
-    Reservoir result = MakeReceiverReservoir(scene, inoutPayload.Launch, receiver);
-    if (HasMatchingIdentity(current, scene, inoutPayload.Launch) == false ||
+    Reservoir current = LoadReservoir(resources.History.Words, resources.Reservoir.Words, queries.RandomPixel, false);
+    Reservoir history = LoadReservoir(resources.History.Words, resources.Reservoir.Words, queries.RandomPixel, true);
+    Reservoir result = MakeReceiverReservoir(scene, payload.Launch, receiver);
+    if (HasMatchingIdentity(current, scene, payload.Launch) == false ||
         HasMatchingTemporalReceiver(current, result) == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORED_RECORD);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_STORED_RECORD);
         return;
     }
     float32 weightSum = 0;
-    MergeReservoir(scene, receiver, current, SampleReuseRandom(inoutPayload.Launch, 0), inout result, inout weightSum, inout inoutQueries);
-    if (IS_RESTIR_TEMPORAL_ENABLED == true && HasMatchingIdentity(history, scene, inoutPayload.Launch) == true &&
+    MergeReservoir(scene       = scene,
+                   receiver    = receiver,
+                   source      = current,
+                   randomValue = SampleReuseRandom(payload.Launch, 0),
+                   reservoir  <=> result,
+                   weightSum  <=> weightSum,
+                   queries    <=> queries);
+    if (IS_RESTIR_TEMPORAL_ENABLED == true && HasMatchingIdentity(history, scene, payload.Launch) == true &&
         HasMatchingTemporalReceiver(history, result) == true)
     {
-        MergeReservoir(scene, receiver, history, SampleReuseRandom(inoutPayload.Launch, 1), inout result, inout weightSum, inout inoutQueries);
+        MergeReservoir(scene       = scene,
+                       receiver    = receiver,
+                       source      = history,
+                       randomValue = SampleReuseRandom(payload.Launch, 1),
+                       reservoir  <=> result,
+                       weightSum  <=> weightSum,
+                       queries    <=> queries);
     }
-    FinalizeReservoir(scene, receiver, weightSum, inout result, inout inoutQueries);
-    if (inoutQueries.HasFailed == false)
+    FinalizeReservoir(scene      = scene,
+                      receiver   = receiver,
+                      weightSum  = weightSum,
+                      reservoir <=> result,
+                      queries   <=> queries);
+    if (queries.HasFailed == false)
     {
         // Each invocation updates only its own scratch record. History stays immutable.
-        StoreReservoir(resources.History.Words, resources.Reservoir.Words, inoutQueries.RandomPixel, false, result);
+        StoreReservoir(resources.History.Words, resources.Reservoir.Words, queries.RandomPixel, false, result);
     }
 }

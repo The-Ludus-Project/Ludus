@@ -3,7 +3,7 @@
 #include "graph_settings.luslh"
 #include "production_reservoir.luslh"
 
-ProductionReservoir MakeProductionCandidate(in RWStructuredBuffer<uint32x4> inputWords, in SceneContext scene, in RayLaunch launch, in SurfaceHit receiver, inout RayQueryContext inoutQueries)
+ProductionReservoir MakeProductionCandidate(in RWStructuredBuffer<uint32x4> inputWords, in SceneContext scene, in RayLaunch launch, in SurfaceHit receiver, inout RayQueryContext queries)
 {
     ProductionReservoir result = 0;
     result.Value = MakeReceiverReservoir(scene, launch, receiver);
@@ -12,36 +12,49 @@ ProductionReservoir MakeProductionCandidate(in RWStructuredBuffer<uint32x4> inpu
     uint32 tilesWide = (launch.ExtentPixel.x + PRODUCTION_TILE_WIDTH - 1) / PRODUCTION_TILE_WIDTH;
     uint32 tile = tilePixel.y * tilesWide + tilePixel.x;
     RandomAddress poolAddress = MakeRandomAddress(uint32x2(tile, GetGraphPassIndex()), launch.SampleIndex, 0);
-    uint32 pool = SampleProductionIndex(launch, poolAddress, PRODUCTION_POOL_COUNT, inout inoutQueries);
+    uint32 pool = SampleProductionIndex(launch   = launch,
+                                        address  = poolAddress,
+                                        bound    = PRODUCTION_POOL_COUNT,
+                                        queries <=> queries);
     float32 weightSum = 0;
     for (uint32 candidate = 0; candidate < RESTIR_INITIAL_CANDIDATE_COUNT; ++candidate)
     {
         uint32 dimension = PRODUCTION_CANDIDATE_DIMENSION_FIRST + candidate * PRODUCTION_CANDIDATE_DIMENSION_COUNT;
         uint32 pixel = launch.PositionPixel.y * launch.ExtentPixel.x + launch.PositionPixel.x;
         RandomAddress address = MakeRandomAddress(uint32x2(pixel, GetGraphPassIndex()), launch.SampleIndex, dimension);
-        uint32 offset = SampleProductionIndex(launch, address, PRODUCTION_POOL_SAMPLES, inout inoutQueries);
+        uint32 offset = SampleProductionIndex(launch   = launch,
+                                              address  = address,
+                                              bound    = PRODUCTION_POOL_SAMPLES,
+                                              queries <=> queries);
         const uint32x4 encoded = inputWords[pool * PRODUCTION_POOL_SAMPLES + offset];
         float32 inversePdfArea = asfloat(encoded.w);
         if (IsFiniteBits(inversePdfArea) == false || inversePdfArea < 0)
         {
-            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+            FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_WEIGHT);
             break;
         }
         float32 weight =
             encoded.x == SCENE_INVALID_INDEX
             ? 0
             : EvaluateSampleTarget(scene, receiver, encoded.x, asfloat(encoded.yz)) * inversePdfArea;
-        StreamReservoir(encoded.x,
-                        asfloat(encoded.yz),
-                        weight,
-                        1,
-                        SampleReuseRandom(launch, dimension + 1),
-                        inout result.Value,
-                        inout weightSum,
-                        inout inoutQueries);
+        StreamReservoir(triangleIndex  = encoded.x,
+                        barycentric    = asfloat(encoded.yz),
+                        weight         = weight,
+                        candidateCount = 1,
+                        randomValue    = SampleReuseRandom(launch, dimension + 1),
+                        reservoir     <=> result.Value,
+                        weightSum     <=> weightSum,
+                        queries       <=> queries);
     }
-    FinalizeReservoir(scene, receiver, weightSum, inout result.Value, inout inoutQueries);
-    result.IsVisible = TestProductionVisibility(scene, receiver, result.Value, inout inoutQueries);
+    FinalizeReservoir(scene      = scene,
+                      receiver   = receiver,
+                      weightSum  = weightSum,
+                      reservoir <=> result.Value,
+                      queries   <=> queries);
+    result.IsVisible = TestProductionVisibility(scene     = scene,
+                                                receiver  = receiver,
+                                                reservoir = result.Value,
+                                                queries  <=> queries);
     // Section 7.2: only fresh-candidate visibility enters the reservoir weights. Never multiply the temporal or
     // spatiotemporal reservoir weight by a new visibility result, which would compound darkening bias.
     if (result.IsVisible == false)
@@ -55,9 +68,9 @@ void MergeProductionCandidate(in SceneContext scene,
                               in SurfaceHit receiver,
                               in ProductionReservoir source,
                               in float32 randomValue,
-                              inout ProductionReservoir inoutResult,
-                              inout float32 inoutWeightSum,
-                              inout RayQueryContext inoutQueries)
+                              inout ProductionReservoir result,
+                              inout float32 weightSum,
+                              inout RayQueryContext queries)
 {
     float32 weight = 0;
     if (source.Value.TriangleIndex != SCENE_INVALID_INDEX && source.Value.CandidateCount > 0)
@@ -65,22 +78,22 @@ void MergeProductionCandidate(in SceneContext scene,
         weight = EvaluateSampleTarget(scene, receiver, source.Value.TriangleIndex, source.Value.Barycentric) *
             source.Value.Weight * float32(source.Value.CandidateCount);
     }
-    StreamReservoir(source.Value.TriangleIndex,
-                    source.Value.Barycentric,
-                    weight,
-                    source.Value.CandidateCount,
-                    randomValue,
-                    inout inoutResult.Value,
-                    inout inoutWeightSum,
-                    inout inoutQueries);
-    if (weight > 0 && randomValue < weight / inoutWeightSum)
+    StreamReservoir(triangleIndex  = source.Value.TriangleIndex,
+                    barycentric    = source.Value.Barycentric,
+                    weight         = weight,
+                    candidateCount = source.Value.CandidateCount,
+                    randomValue    = randomValue,
+                    reservoir     <=> result.Value,
+                    weightSum     <=> weightSum,
+                    queries       <=> queries);
+    if (weight > 0 && randomValue < weight / weightSum)
     {
-        inoutResult.IsVisible = source.IsVisible;
-        inoutResult.VisibilityReceiverWorld = source.VisibilityReceiverWorld;
+        result.IsVisible = source.IsVisible;
+        result.VisibilityReceiverWorld = source.VisibilityReceiverWorld;
     }
 }
 
-ProductionReservoir MakeProductionSpatial(in RWStructuredBuffer<uint32x4> outputWords, in SceneContext scene, in RayLaunch launch, in SurfaceHit receiver, inout RayQueryContext inoutQueries)
+ProductionReservoir MakeProductionSpatial(in RWStructuredBuffer<uint32x4> outputWords, in SceneContext scene, in RayLaunch launch, in SurfaceHit receiver, inout RayQueryContext queries)
 {
     ProductionReservoir result = 0;
     result.Value = MakeReceiverReservoir(scene, launch, receiver);
@@ -94,7 +107,10 @@ ProductionReservoir MakeProductionSpatial(in RWStructuredBuffer<uint32x4> output
         RandomAddress address = MakeRandomAddress(uint32x2(pixel, GetGraphPassIndex()),
                                                   launch.SampleIndex,
                                                   PRODUCTION_NEIGHBOR_DIMENSION_FIRST + 2 * i);
-        uint32 direction = SampleProductionIndex(launch, address, axialNeighborCount, inout inoutQueries);
+        uint32 direction = SampleProductionIndex(launch   = launch,
+                                                 address  = address,
+                                                 bound    = axialNeighborCount,
+                                                 queries <=> queries);
         const int32x2 offsetPixel = direction < 2 ? int32x2(direction == 0 ? -1 : 1, 0) : int32x2(0, direction == 2 ? -1 : 1);
         const int32x2 positionPixel = int32x2(launch.PositionPixel) + offsetPixel;
         if (any(positionPixel < int32x2(0)) == true || any(positionPixel >= int32x2(launch.ExtentPixel)) == true)
@@ -111,15 +127,19 @@ ProductionReservoir MakeProductionSpatial(in RWStructuredBuffer<uint32x4> output
         neighbor.VisibilityReceiverWorld =
             GetSurfaceHit(scene, neighbor.Value.ReceiverTriangleIndex, neighbor.Value.ReceiverBarycentric)
             .PositionWorld;
-        MergeProductionCandidate(scene,
-                                 receiver,
-                                 neighbor,
-                                 SampleReuseRandom(launch, address.Dimension + 1),
-                                 inout result,
-                                 inout weightSum,
-                                 inout inoutQueries);
+        MergeProductionCandidate(scene       = scene,
+                                 receiver    = receiver,
+                                 source      = neighbor,
+                                 randomValue = SampleReuseRandom(launch, address.Dimension + 1),
+                                 result     <=> result,
+                                 weightSum  <=> weightSum,
+                                 queries    <=> queries);
     }
-    FinalizeReservoir(scene, receiver, weightSum, inout result.Value, inout inoutQueries);
+    FinalizeReservoir(scene      = scene,
+                      receiver   = receiver,
+                      weightSum  = weightSum,
+                      reservoir <=> result.Value,
+                      queries   <=> queries);
     if (result.Value.TriangleIndex != SCENE_INVALID_INDEX && result.Value.Weight > 0)
     {
         // Section 7.3's quality/cost knob: only shading reuses a nearby source's visibility. A zero threshold
@@ -130,7 +150,10 @@ ProductionReservoir MakeProductionSpatial(in RWStructuredBuffer<uint32x4> output
             RESTIR_PRODUCTION_VISIBILITY_DISTANCE_WORLD * RESTIR_PRODUCTION_VISIBILITY_DISTANCE_WORLD;
         if (canReuseVisibility == false)
         {
-            result.IsVisible = TestProductionVisibility(scene, receiver, result.Value, inout inoutQueries);
+            result.IsVisible = TestProductionVisibility(scene     = scene,
+                                                        receiver  = receiver,
+                                                        reservoir = result.Value,
+                                                        queries  <=> queries);
         }
     }
     return result;
@@ -138,11 +161,11 @@ ProductionReservoir MakeProductionSpatial(in RWStructuredBuffer<uint32x4> output
 
 // Sections 6.2 and 7: one pixel kernel selects new candidates, reads last-frame history, shades all three groups,
 // and writes only its own new reservoir. Presampling is a separate coherent pass, independent of receiver reuse.
-float32x3 ShadeProductionDi(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeProductionDiResources resources)
+float32x3 ShadeProductionDi(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in ShadeProductionDiResources resources)
 {
     if (HasProductionCapacity(resources.LightPools.Words, resources.History.Words, launch) == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_STORAGE_CAPACITY);
         return float32x3(0);
     }
     ProductionReservoir result = 0;
@@ -153,9 +176,12 @@ float32x3 ShadeProductionDi(in SceneContext scene, in RayLaunch launch, inout Ra
     float32x3 radiance = float32x3(0);
     SurfaceHit receiver = 0;
     SpecularChain chain = 0;
-    if (TraceClosest(scene, inout inoutQueries, launch.CameraRay, out receiver) == SceneQuery::Surface)
+    if (TraceClosest(scene    = scene,
+                     queries <=> queries,
+                     ray      = launch.CameraRay,
+                     outHit   => receiver) == SceneQuery::Surface)
     {
-        chain = FollowReceiverGlass(scene, launch, inout inoutQueries, receiver);
+        chain = FollowReceiverGlass(scene = scene, launch = launch, queries <=> queries, hit = receiver);
     }
     if (chain.IsSurface == true)
     {
@@ -164,7 +190,11 @@ float32x3 ShadeProductionDi(in SceneContext scene, in RayLaunch launch, inout Ra
         radiance = EvaluateEmission(scene, receiver, result.Value.ViewDirectionWorld);
         if (any(radiance > float32x3(0.0)) == false)
         {
-            ProductionReservoir candidate = MakeProductionCandidate(resources.LightPools.Words, scene, launch, receiver, inout inoutQueries);
+            ProductionReservoir candidate = MakeProductionCandidate(inputWords = resources.LightPools.Words,
+                                                                    scene      = scene,
+                                                                    launch     = launch,
+                                                                    receiver   = receiver,
+                                                                    queries   <=> queries);
             uint32 pixel = launch.PositionPixel.y * launch.ExtentPixel.x + launch.PositionPixel.x;
             ProductionReservoir temporal = LoadProductionHistory(resources.History.Words, launch, pixel);
             if (IS_RESTIR_TEMPORAL_ENABLED == false || HasProductionHistory(temporal, scene, launch) == false ||
@@ -172,7 +202,11 @@ float32x3 ShadeProductionDi(in SceneContext scene, in RayLaunch launch, inout Ra
             {
                 temporal = 0;
             }
-            ProductionReservoir spatial = MakeProductionSpatial(resources.History.Words, scene, launch, receiver, inout inoutQueries);
+            ProductionReservoir spatial = MakeProductionSpatial(outputWords = resources.History.Words,
+                                                                scene       = scene,
+                                                                launch      = launch,
+                                                                receiver    = receiver,
+                                                                queries    <=> queries);
             // The conditional expectation of shading a resampled sample: its selection probability times the
             // finalized RIS estimate. With Z=sum(M), this simplifies to sum(f_i V_i W_i M_i)/sum(M_i).
             // It shades candidates even when the reservoir coin discards them, without an extra ray per input tap.
@@ -187,35 +221,39 @@ float32x3 ShadeProductionDi(in SceneContext scene, in RayLaunch launch, inout Ra
                     float32(count);
             }
             float32 weightSum = 0;
-            MergeProductionCandidate(scene,
-                                     receiver,
-                                     candidate,
-                                     SampleReuseRandom(launch, PRODUCTION_MERGE_DIMENSION_FIRST),
-                                     inout result,
-                                     inout weightSum,
-                                     inout inoutQueries);
-            MergeProductionCandidate(scene,
-                                     receiver,
-                                     temporal,
-                                     SampleReuseRandom(launch, PRODUCTION_MERGE_DIMENSION_FIRST + 1),
-                                     inout result,
-                                     inout weightSum,
-                                     inout inoutQueries);
-            MergeProductionCandidate(scene,
-                                     receiver,
-                                     spatial,
-                                     SampleReuseRandom(launch, PRODUCTION_MERGE_DIMENSION_FIRST + 2),
-                                     inout result,
-                                     inout weightSum,
-                                     inout inoutQueries);
-            FinalizeReservoir(scene, receiver, weightSum, inout result.Value, inout inoutQueries);
+            MergeProductionCandidate(scene       = scene,
+                                     receiver    = receiver,
+                                     source      = candidate,
+                                     randomValue = SampleReuseRandom(launch, PRODUCTION_MERGE_DIMENSION_FIRST),
+                                     result     <=> result,
+                                     weightSum  <=> weightSum,
+                                     queries    <=> queries);
+            MergeProductionCandidate(scene       = scene,
+                                     receiver    = receiver,
+                                     source      = temporal,
+                                     randomValue = SampleReuseRandom(launch, PRODUCTION_MERGE_DIMENSION_FIRST + 1),
+                                     result     <=> result,
+                                     weightSum  <=> weightSum,
+                                     queries    <=> queries);
+            MergeProductionCandidate(scene       = scene,
+                                     receiver    = receiver,
+                                     source      = spatial,
+                                     randomValue = SampleReuseRandom(launch, PRODUCTION_MERGE_DIMENSION_FIRST + 2),
+                                     result     <=> result,
+                                     weightSum  <=> weightSum,
+                                     queries    <=> queries);
+            FinalizeReservoir(scene      = scene,
+                              receiver   = receiver,
+                              weightSum  = weightSum,
+                              reservoir <=> result.Value,
+                              queries   <=> queries);
         }
         radiance = chain.Radiance + chain.Throughput * radiance;
     }
     if (IsFiniteBits(radiance) == false || any(radiance < float32x3(0.0)) == true)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_INVALID_RADIANCE);
     }
-    StoreProductionHistory(resources.History.Words, launch, result, inoutQueries);
+    StoreProductionHistory(resources.History.Words, launch, result, queries);
     return radiance;
 }

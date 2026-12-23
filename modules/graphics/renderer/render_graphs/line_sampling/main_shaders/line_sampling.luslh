@@ -37,86 +37,90 @@ bool ProposeLineU(in SceneContext scene,
                   in bool isHorizonTested,
                   in uint32 firstDimension,
                   in uint32 positionDimension,
-                  inout RayQueryContext inoutQueries,
-                  out EmitterLineProposal outProposal)
+                  inout RayQueryContext queries,
+                  out EmitterLineProposal proposal)
 {
-    outProposal = 0;
-    SceneLightSample sample = SampleLight(scene,
-                                          receiver,
-                                          launch,
-                                          firstDimension,
-                                          firstDimension + 1,
-                                          LightSelectionPolicy::Uniform,
-                                          inout inoutQueries);
-    outProposal.PointSample = sample.Incident;
-    outProposal.SelectionPmf = sample.Selection.SelectionPmf;
-    if (outProposal.PointSample.HasSample == false)
+    proposal = 0;
+    SceneLightSample sample = SampleLight(scene              = scene,
+                                          shadingHit         = receiver,
+                                          launch             = launch,
+                                          selectionDimension = firstDimension,
+                                          incidentDimension  = firstDimension + 1,
+                                          policy             = LightSelectionPolicy::Uniform,
+                                          inoutQueries      <=> queries);
+    proposal.PointSample = sample.Incident;
+    proposal.SelectionPmf = sample.Selection.SelectionPmf;
+    if (proposal.PointSample.HasSample == false)
     {
         return false;
     }
-    outProposal.HasProposal = true;
-    uint32 triangleIndex = outProposal.PointSample.TriangleIndex;
+    proposal.HasProposal = true;
+    uint32 triangleIndex = proposal.PointSample.TriangleIndex;
     if (triangleIndex == SCENE_INVALID_INDEX)
     {
         return true;
     }
     TriangleData triangle = GetTriangle(scene, triangleIndex);
-    SurfaceHit emitter = GetSurfaceHit(scene, triangleIndex, outProposal.PointSample.Barycentric);
-    float32x3 towardReceiverWorld = receiver.PositionWorld - outProposal.PointSample.PositionWorld;
+    SurfaceHit emitter = GetSurfaceHit(scene, triangleIndex, proposal.PointSample.Barycentric);
+    float32x3 towardReceiverWorld = receiver.PositionWorld - proposal.PointSample.PositionWorld;
     if (abs(dot(triangle.GeometricNormalWorld, towardReceiverWorld)) <=
         LINE_EMITTER_PLANE_COSINE_TOLERANCE * length(towardReceiverWorld))
     {
-        outProposal.HasProposal = false;
+        proposal.HasProposal = false;
         return false;
     }
     if (emitter.IsValid == false || emitter.EmitterIndex >= GetEmitterCount(scene) ||
-        TryMakeSceneEmitterChord(triangle,
-                                 outProposal.PointSample.Barycentric,
-                                 triangle.Position1World - triangle.Position0World,
-                                 out outProposal.Chord) == false)
+        TryMakeSceneEmitterChord(triangle    = triangle,
+                                 barycentric = proposal.PointSample.Barycentric,
+                                 alongWorld  = triangle.Position1World - triangle.Position0World,
+                                 outChord    => proposal.Chord) == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_LIGHT_SAMPLE);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_LIGHT_SAMPLE);
         return false;
     }
-    if (IsSceneEmitterChordQueryable(outProposal.Chord) == false)
+    if (IsSceneEmitterChordQueryable(proposal.Chord) == false)
     {
-        outProposal.HasProposal = false;
+        proposal.HasProposal = false;
         return false;
     }
-    outProposal.IsMeshChord = true;
-    outProposal.EmitterAreaWorld = GetEmitter(scene, emitter.EmitterIndex).z;
+    proposal.IsMeshChord = true;
+    proposal.EmitterAreaWorld = GetEmitter(scene, emitter.EmitterIndex).z;
     // The chord is a segment, so the receiver's upper hemisphere cuts it in one interval: when both
     // endpoints are below the horizon, every point of it is, and the estimate is exactly zero.
     if (isHorizonTested == true &&
-        dot(shadingNormalWorld, outProposal.Chord.Segment.StartWorld - receiver.PositionWorld) <= 0 &&
-        dot(shadingNormalWorld, outProposal.Chord.Segment.EndWorld - receiver.PositionWorld) <= 0)
+        dot(shadingNormalWorld, proposal.Chord.Segment.StartWorld - receiver.PositionWorld) <= 0 &&
+        dot(shadingNormalWorld, proposal.Chord.Segment.EndWorld - receiver.PositionWorld) <= 0)
     {
-        outProposal.HasProposal = false;
+        proposal.HasProposal = false;
         return false;
     }
     LineVisibility visibility = 0;
-    if (FindVisibleLineIntervals(scene, inout inoutQueries, receiver, outProposal.Chord.Segment, out visibility) ==
+    if (FindVisibleLineIntervals(scene         = scene,
+                                 queries      <=> queries,
+                                 receiver      = receiver,
+                                 segment       = proposal.Chord.Segment,
+                                 outVisibility => visibility) ==
         SceneQuery::Failure)
     {
-        outProposal.HasProposal = false;
+        proposal.HasProposal = false;
         return false;
     }
-    outProposal.VisibleLengthWorld = visibility.VisibleLengthWorld;
-    outProposal.HasMaskedOccluders = visibility.HasMaskedOccluders;
+    proposal.VisibleLengthWorld = visibility.VisibleLengthWorld;
+    proposal.HasMaskedOccluders = visibility.HasMaskedOccluders;
     if (visibility.IntervalCount == 0)
     {
         return true;
     }
     // Map one uniform draw linearly across the concatenated visible intervals.
     float32 remaining =
-        SampleUniformFloat01(launch, positionDimension) * visibility.VisibleLengthWorld / outProposal.Chord.LengthWorld;
-    outProposal.DrawnParameter = visibility.Intervals[visibility.IntervalCount - 1].y;
+        SampleUniformFloat01(launch, positionDimension) * visibility.VisibleLengthWorld / proposal.Chord.LengthWorld;
+    proposal.DrawnParameter = visibility.Intervals[visibility.IntervalCount - 1].y;
     for (uint32 i = 0; i < visibility.IntervalCount; ++i)
     {
         float32 width = visibility.Intervals[i].y - visibility.Intervals[i].x;
         if (remaining < width)
         {
-            outProposal.DrawnParameter = visibility.Intervals[i].x + remaining;
+            proposal.DrawnParameter = visibility.Intervals[i].x + remaining;
             break;
         }
         remaining -= width;
@@ -144,7 +148,7 @@ float32x3 EstimateLineProposal(in SceneContext scene,
                                in float32x3 shadingNormalWorld,
                                in float32x3 viewDirectionWorld,
                                in EmitterLineProposal proposal,
-                               inout RayQueryContext inoutQueries)
+                               inout RayQueryContext queries)
 {
     if (proposal.HasProposal == false)
     {
@@ -161,8 +165,15 @@ float32x3 EstimateLineProposal(in SceneContext scene,
         {
             return float32x3(0);
         }
-        EvaluateStandardBsdf(material, viewDirectionWorld, light.DirectionWorld, out bsdfValue, out bsdfDensity);
-        if (any(bsdfValue > float32x3(0.0)) == false || TestVisibility(scene, inout inoutQueries, receiver, light) != SceneQuery::Miss)
+        EvaluateStandardBsdf(material            = material,
+                             viewDirectionWorld  = viewDirectionWorld,
+                             lightDirectionWorld = light.DirectionWorld,
+                             outValue            => bsdfValue,
+                             outPdf              => bsdfDensity);
+        if (any(bsdfValue > float32x3(0.0)) == false || TestVisibility(scene    = scene,
+                                                                       queries <=> queries,
+                                                                       receiver = receiver,
+                                                                       light    = light) != SceneQuery::Miss)
         {
             return float32x3(0);
         }
@@ -177,7 +188,7 @@ float32x3 EstimateLineProposal(in SceneContext scene,
                                         GetSceneEmitterChordBarycentric(proposal.Chord, proposal.DrawnParameter));
     if (endpoint.IsValid == false)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_SCENE_DATA);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_SCENE_DATA);
         return float32x3(0);
     }
     float32x3 offsetWorld = endpoint.PositionWorld - receiver.PositionWorld;
@@ -194,7 +205,11 @@ float32x3 EstimateLineProposal(in SceneContext scene,
     {
         return float32x3(0);
     }
-    EvaluateStandardBsdf(material, viewDirectionWorld, directionWorld, out bsdfValue, out bsdfDensity);
+    EvaluateStandardBsdf(material            = material,
+                         viewDirectionWorld  = viewDirectionWorld,
+                         lightDirectionWorld = directionWorld,
+                         outValue            => bsdfValue,
+                         outPdf              => bsdfDensity);
     if (any(bsdfValue > float32x3(0.0)) == false)
     {
         return float32x3(0);
@@ -209,7 +224,10 @@ float32x3 EstimateLineProposal(in SceneContext scene,
         confirmation.DistanceWorld = distanceWorld;
         confirmation.HasFiniteEndpoint = true;
         confirmation.HasSample = true;
-        if (TestVisibility(scene, inout inoutQueries, receiver, confirmation) != SceneQuery::Miss)
+        if (TestVisibility(scene    = scene,
+                           queries <=> queries,
+                           receiver = receiver,
+                           light    = confirmation) != SceneQuery::Miss)
         {
             return float32x3(0);
         }

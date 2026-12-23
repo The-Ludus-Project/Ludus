@@ -141,19 +141,19 @@ PathVertex GetPathVertex(in CameraPath path, in uint32 index)
     return path.Third;
 }
 
-void SetPathVertex(inout CameraPath inoutPath, in uint32 index, in PathVertex vertex)
+void SetPathVertex(inout CameraPath path, in uint32 index, in PathVertex vertex)
 {
     if (index == 0)
     {
-        inoutPath.First = vertex;
+        path.First = vertex;
     }
     else if (index == 1)
     {
-        inoutPath.Second = vertex;
+        path.Second = vertex;
     }
     else
     {
-        inoutPath.Third = vertex;
+        path.Third = vertex;
     }
 }
 
@@ -408,14 +408,14 @@ float32 GetLobeWeight(in LobeWeights weights, in OpticalLobe lobe)
     return 0;
 }
 
-/// Draw a lobe; outProbability is its selection probability. OpticalLobe::None when no lobe reflects.
+/// Draw a lobe; probability is its selection probability. OpticalLobe::None when no lobe reflects.
 OpticalLobe
-    SelectLobe(OpticalMaterial material, float32 outgoingCosine, bool isWave, float32 randomValue, out float32 outProbability)
+    SelectLobe(OpticalMaterial material, float32 outgoingCosine, bool isWave, float32 randomValue, out float32 probability)
 {
     LobeWeights weights = ComputeLobeWeights(material, outgoingCosine, isWave);
     float32 total = weights.ConductorDirect + weights.ConductorScattered + weights.DielectricDirect +
         weights.DielectricScattered + weights.Diffuse + weights.Grating;
-    outProbability = 0;
+    probability = 0;
     if (total <= 0)
     {
         return OpticalLobe::None;
@@ -436,7 +436,7 @@ OpticalLobe
             break;
         }
     }
-    outProbability = GetLobeWeight(weights, selected) / total;
+    probability = GetLobeWeight(weights, selected) / total;
     return selected;
 }
 
@@ -500,21 +500,21 @@ bool SampleLobeDirection(in ShadingVertex vertex,
                          in float32 wavelengthNanometers,
                          in OpticsSettings settings,
                          in float32x3 randomValues,
-                         out float32x3 outIncidentWorld)
+                         out float32x3 incidentWorld)
 {
-    outIncidentWorld = float32x3(0);
+    incidentWorld = float32x3(0);
     if (IsDeltaLobe(vertex.Lobe) == true)
     {
-        outIncidentWorld =
+        incidentWorld =
             2 * dot(vertex.OutgoingWorld, vertex.Frame.NormalWorld) * vertex.Frame.NormalWorld - vertex.OutgoingWorld;
-        return dot(outIncidentWorld, vertex.Frame.NormalWorld) > 0;
+        return dot(incidentWorld, vertex.Frame.NormalWorld) > 0;
     }
     if (vertex.Lobe == OpticalLobe::Diffuse)
     {
         float32 radius = sqrt(randomValues.x);
         float32 angle = 2 * PI * randomValues.y;
         float32x2 disk = radius * float32x2(cos(angle), sin(angle));
-        outIncidentWorld = disk.x * vertex.Frame.TangentWorld + disk.y * vertex.Frame.BitangentWorld +
+        incidentWorld = disk.x * vertex.Frame.TangentWorld + disk.y * vertex.Frame.BitangentWorld +
             sqrt(max(1 - randomValues.x, 0.0)) * vertex.Frame.NormalWorld;
         return true;
     }
@@ -527,7 +527,10 @@ bool SampleLobeDirection(in ShadingVertex vertex,
         float32 wavelengthOverPeriod = wavelengthNanometers / (vertex.Profile.PeriodWorld * NANOMETERS_PER_WORLD_UNIT);
         halfVector += vertex.Profile.AxisSurface * (float32(order) * wavelengthOverPeriod);
     }
-    return TryMakeDirectionFromHalfVector(vertex.Frame, vertex.OutgoingWorld, halfVector, out outIncidentWorld);
+    return TryMakeDirectionFromHalfVector(frame          = vertex.Frame,
+                                          knownWorld     = vertex.OutgoingWorld,
+                                          halfVector     = halfVector,
+                                          directionWorld => incidentWorld);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -713,9 +716,9 @@ float32 ReadSensorIntensity(in Beam beam, in OpticsSettings settings, in float32
 /// the last vertex to one order (EstimateEndpoint); GRATING_EVERY_ORDER keeps every order.
 /// Rebuild path vertex index from the scene, without a ray: the same surface, material and frame that the camera path
 /// built there. Returns false when the scene no longer gives a valid material.
-[noinline] bool TryRebuildShadingVertex(in SceneContext scene, in CameraPath path, in uint32 index, out ShadingVertex outVertex)
+[noinline] bool TryRebuildShadingVertex(in SceneContext scene, in CameraPath path, in uint32 index, out ShadingVertex vertex)
 {
-    outVertex = 0;
+    vertex = 0;
     PathVertex stored = GetPathVertex(path, index);
     SurfaceHit hit = GetSurfaceHit(scene, stored.TriangleIndex, stored.Barycentric);
     MaterialSample material = EvaluateMaterial(scene, hit);
@@ -727,14 +730,14 @@ float32 ReadSensorIntensity(in Beam beam, in OpticsSettings settings, in float32
     float32x3 outgoingWorld =
         index == 0 ? path.ViewWorld : normalize(GetPathVertex(path, index - 1).PositionWorld - stored.PositionWorld);
     float32x3 normalWorld = material.ShadingNormalWorld * rsqrt(normalLengthSquared);
-    outVertex.PositionWorld = stored.PositionWorld;
-    outVertex.OutgoingWorld = outgoingWorld;
-    outVertex.Frame = MakeSurfaceFrame(normalWorld, ChooseTangentHintWorld(normalWorld, hit.TangentWorld));
-    outVertex.Material = MakeOpticalMaterial(material);
-    outVertex.Profile = MakeGrating();
-    outVertex.Lobe = stored.Lobe;
-    outVertex.LobeProbability = stored.LobeProbability;
-    outVertex.ContinuationWeight = stored.ContinuationWeight;
+    vertex.PositionWorld = stored.PositionWorld;
+    vertex.OutgoingWorld = outgoingWorld;
+    vertex.Frame = MakeSurfaceFrame(normalWorld, ChooseTangentHintWorld(normalWorld, hit.TangentWorld));
+    vertex.Material = MakeOpticalMaterial(material);
+    vertex.Profile = MakeGrating();
+    vertex.Lobe = stored.Lobe;
+    vertex.LobeProbability = stored.LobeProbability;
+    vertex.ContinuationWeight = stored.ContinuationWeight;
     return true;
 }
 
@@ -756,7 +759,7 @@ float32 ReadSensorIntensity(in Beam beam, in OpticsSettings settings, in float32
     for (int32 index = int32(lastVertex); index >= 0; --index)
     {
         ShadingVertex vertex = 0;
-        if (TryRebuildShadingVertex(scene, path, uint32(index), out vertex) == false)
+        if (TryRebuildShadingVertex(scene = scene, path = path, index = uint32(index), vertex => vertex) == false)
         {
             return 0;
         }
@@ -832,10 +835,10 @@ GratingWindows PlanGratingWindows(in ShadingVertex vertex, in LightEndpoint endp
 }
 
 /// The wavelength window of one order, within the sampled range; false when it is empty.
-bool TryGetGratingWindow(in GratingWindows windows, in int32 order, out float32 outMinimum, out float32 outMaximum)
+bool TryGetGratingWindow(in GratingWindows windows, in int32 order, out float32 minimum, out float32 maximum)
 {
-    outMinimum = SPECTRUM_WAVELENGTH_MINIMUM_NANOMETERS;
-    outMaximum = SPECTRUM_WAVELENGTH_MAXIMUM_NANOMETERS;
+    minimum = SPECTRUM_WAVELENGTH_MINIMUM_NANOMETERS;
+    maximum = SPECTRUM_WAVELENGTH_MAXIMUM_NANOMETERS;
     if (windows.IsEmpty == true)
     {
         return false;
@@ -846,9 +849,9 @@ bool TryGetGratingWindow(in GratingWindows windows, in int32 order, out float32 
     }
     float32 firstBound = (windows.Along - windows.Reach) * windows.PeriodNanometers / float32(order);
     float32 secondBound = (windows.Along + windows.Reach) * windows.PeriodNanometers / float32(order);
-    outMinimum = max(min(firstBound, secondBound), outMinimum);
-    outMaximum = min(max(firstBound, secondBound), outMaximum);
-    return outMinimum < outMaximum;
+    minimum = max(min(firstBound, secondBound), minimum);
+    maximum = min(max(firstBound, secondBound), maximum);
+    return minimum < maximum;
 }
 
 /// Linear RGB that light from endpoint sends to the camera through path vertices lastVertex to 0, integrated over the
@@ -888,7 +891,10 @@ bool TryGetGratingWindow(in GratingWindows windows, in int32 order, out float32 
             order = int32(sampleIndex / GRATING_WINDOW_POINTS) - windows.MaximumOrder;
             float32 windowMinimum = 0.0;
             float32 windowMaximum = 0.0;
-            if (TryGetGratingWindow(windows, order, out windowMinimum, out windowMaximum) == false)
+            if (TryGetGratingWindow(windows = windows,
+                                    order   = order,
+                                    minimum => windowMinimum,
+                                    maximum => windowMaximum) == false)
             {
                 continue;
             }
@@ -921,39 +927,43 @@ struct ShadingPoint
 };
 
 /// Rebuild this pixel's recorded surface. Returns false when the pixel needs no estimate: a primary miss
-/// (outRadiance is the environment) or a failure (queries.HasFailed is set, outRadiance is 0).
+/// (radiance is the environment) or a failure (queries.HasFailed is set, radiance is 0).
 bool TryLoadShadingPoint(in RWStructuredBuffer<uint32x4> inputWords, in SceneContext scene,
                          in RayLaunch launch,
-                         inout RayQueryContext inoutQueries,
-                         out ShadingPoint outPoint,
-                         out float32x3 outViewWorld,
-                         out float32x3 outRadiance)
+                         inout RayQueryContext queries,
+                         out ShadingPoint point,
+                         out float32x3 viewWorld,
+                         out float32x3 radiance)
 {
-    outPoint = 0;
-    outRadiance = float32x3(0);
-    outViewWorld = float32x3(0);
-    SceneQuery recordStatus = LoadPrimaryHitSurface(inputWords, scene, launch, inout inoutQueries, out outPoint.Hit);
+    point = 0;
+    radiance = float32x3(0);
+    viewWorld = float32x3(0);
+    SceneQuery recordStatus = LoadPrimaryHitSurface(hits          = inputWords,
+                                                    scene         = scene,
+                                                    launch        = launch,
+                                                    inoutQueries <=> queries,
+                                                    outHit        => point.Hit);
     if (recordStatus == SceneQuery::Failure)
     {
         return false;
     }
     // The primary pass traced this exact ray: same launch, camera and stored jitter.
-    Ray cameraRay = outPoint.Hit.IncomingRay;
-    outViewWorld = -cameraRay.DirectionWorld;
+    Ray cameraRay = point.Hit.IncomingRay;
+    viewWorld = -cameraRay.DirectionWorld;
     if (recordStatus == SceneQuery::Miss)
     {
-        outRadiance = EvaluateEnvironment(scene, cameraRay.DirectionWorld);
+        radiance = EvaluateEnvironment(scene, cameraRay.DirectionWorld);
         return false;
     }
-    outPoint.Material = EvaluateMaterial(scene, outPoint.Hit);
-    float32 normalLengthSquared = dot(outPoint.Material.ShadingNormalWorld, outPoint.Material.ShadingNormalWorld);
-    if (outPoint.Material.IsValid == false || normalLengthSquared <= 0)
+    point.Material = EvaluateMaterial(scene, point.Hit);
+    float32 normalLengthSquared = dot(point.Material.ShadingNormalWorld, point.Material.ShadingNormalWorld);
+    if (point.Material.IsValid == false || normalLengthSquared <= 0)
     {
-        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_SCENE_DATA);
+        FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_SCENE_DATA);
         return false;
     }
-    outPoint.ShadingNormalWorld = outPoint.Material.ShadingNormalWorld * rsqrt(normalLengthSquared);
-    outRadiance = EvaluateEmission(scene, outPoint.Hit, outViewWorld);
+    point.ShadingNormalWorld = point.Material.ShadingNormalWorld * rsqrt(normalLengthSquared);
+    radiance = EvaluateEmission(scene, point.Hit, viewWorld);
     return true;
 }
 
@@ -986,25 +996,25 @@ bool TryMakeShadingVertex(in SurfaceHit hit,
                           in MaterialSample material,
                           in float32x3 shadingNormalWorld,
                           in float32x3 outgoingWorld,
-                          out ShadingVertex outVertex)
+                          out ShadingVertex vertex)
 {
-    outVertex = 0;
+    vertex = 0;
     float32 outgoingCosine = dot(outgoingWorld, shadingNormalWorld);
     if (outgoingCosine <= 0 || dot(outgoingWorld, hit.GeometricNormalWorld) <= 0)
     {
         return false;
     }
-    outVertex.PositionWorld = hit.PositionWorld;
-    outVertex.OutgoingWorld = outgoingWorld;
-    outVertex.Frame =
+    vertex.PositionWorld = hit.PositionWorld;
+    vertex.OutgoingWorld = outgoingWorld;
+    vertex.Frame =
         MakeSurfaceFrame(shadingNormalWorld, ChooseTangentHintWorld(shadingNormalWorld, hit.TangentWorld));
-    outVertex.Material = MakeOpticalMaterial(material);
-    outVertex.Profile = MakeGrating();
+    vertex.Material = MakeOpticalMaterial(material);
+    vertex.Profile = MakeGrating();
     return true;
 }
 
 /// Next-event estimation at path vertex index: one light and its shadow ray. Returns false when the connection cannot
-/// contribute (a delta lobe, no light, no light sample, an occluded or failed query); otherwise outEndpoint is the
+/// contribute (a delta lobe, no light, no light sample, an occluded or failed query); otherwise endpoint is the
 /// light, weighted by the receiving cosine over the light's density and the power heuristic against the lobe's.
 bool TryMakeConnection(in SceneContext scene,
                        in RayLaunch launch,
@@ -1013,10 +1023,10 @@ bool TryMakeConnection(in SceneContext scene,
                        in SurfaceHit receiver,
                        in float32 samplingWavelength,
                        in OpticsSettings settings,
-                       inout RayQueryContext inoutQueries,
-                       out LightEndpoint outEndpoint)
+                       inout RayQueryContext queries,
+                       out LightEndpoint endpoint)
 {
-    outEndpoint = 0;
+    endpoint = 0;
     if (IsDeltaLobe(vertex.Lobe) == true)
     {
         return false;
@@ -1028,25 +1038,30 @@ bool TryMakeConnection(in SceneContext scene,
         return false;
     }
     uint32 shapeFirst = GetShadeVertexDimension(index, SHADE_VERTEX_LIGHT_SHAPE_DIMENSION_FIRST);
-    IncidentLightSample light = SampleIncidentLight(scene, selected.LightIndex, receiver, launch, shapeFirst, inout inoutQueries);
+    IncidentLightSample light = SampleIncidentLight(scene          = scene,
+                                                    lightIndex     = selected.LightIndex,
+                                                    receiver       = receiver,
+                                                    launch         = launch,
+                                                    firstDimension = shapeFirst,
+                                                    inoutQueries  <=> queries);
     float32 lightDensity = selected.SelectionPmf * light.ConditionalProbability;
     float32 cosine = dot(light.DirectionWorld, vertex.Frame.NormalWorld);
     if (light.HasSample == false || lightDensity <= 0 || cosine <= 0 || any(light.IncidentCoefficient > float32x3(0.0)) == false)
     {
         return false;
     }
-    outEndpoint.RadianceRgb = light.IncidentCoefficient;
-    outEndpoint.PropagationWorld = -light.DirectionWorld;
-    outEndpoint.DistanceWorld = light.DistanceWorld;
-    outEndpoint.IsDiscrete = light.Measure == IncidentLightMeasure::Discrete;
-    outEndpoint.Kind = LightEndpointKind::Radiator;
+    endpoint.RadianceRgb = light.IncidentCoefficient;
+    endpoint.PropagationWorld = -light.DirectionWorld;
+    endpoint.DistanceWorld = light.DistanceWorld;
+    endpoint.IsDiscrete = light.Measure == IncidentLightMeasure::Discrete;
+    endpoint.Kind = LightEndpointKind::Radiator;
     if (light.Measure == IncidentLightMeasure::Discrete && light.HasFiniteEndpoint == false)
     {
-        outEndpoint.Kind = LightEndpointKind::Sun;
+        endpoint.Kind = LightEndpointKind::Sun;
     }
     else if (light.Measure == IncidentLightMeasure::SolidAngle && light.TriangleIndex == SCENE_INVALID_INDEX)
     {
-        outEndpoint.Kind = LightEndpointKind::Environment;
+        endpoint.Kind = LightEndpointKind::Environment;
     }
     float32 weight = cosine / (vertex.LobeProbability * lightDensity);
     if (light.Measure == IncidentLightMeasure::SolidAngle)
@@ -1055,9 +1070,12 @@ bool TryMakeConnection(in SceneContext scene,
             lightDensity,
             EvaluateLobeDensity(vertex, light.DirectionWorld, samplingWavelength, settings));
     }
-    outEndpoint.Weight = weight;
+    endpoint.Weight = weight;
     // Skip the shadow ray when the connection cannot contribute; an occluded or failed query adds nothing.
-    return weight > 0 && TestVisibility(scene, inout inoutQueries, receiver, light) == SceneQuery::Miss;
+    return weight > 0 && TestVisibility(scene    = scene,
+                                        queries <=> queries,
+                                        receiver = receiver,
+                                        light    = light) == SceneQuery::Miss;
 }
 
 /// The camera path from the recorded hit: emission seen directly, then for every vertex a connection and a
@@ -1066,12 +1084,18 @@ bool TryMakeConnection(in SceneContext scene,
 // kernel, its out-of-line EstimateEndpoint calls corrupted the tracer's live query context on an Apple M5: pixels
 // latched failures without a reason, in counts that varied between identical runs. Two copies keep the kernel far
 // below the 2 MiB artifact limit, and EstimateEndpoint's beam transport stays shared.
-float32x3 TracePath(in RWStructuredBuffer<uint32x4> inputWords, in SceneContext scene, in RayLaunch launch, in bool isWave, inout RayQueryContext inoutQueries)
+float32x3 TracePath(in RWStructuredBuffer<uint32x4> inputWords, in SceneContext scene, in RayLaunch launch, in bool isWave, inout RayQueryContext queries)
 {
     ShadingPoint shadingPoint = 0;
     float32x3 viewWorld = float32x3(0.0);
     float32x3 radiance = float32x3(0.0);
-    if (TryLoadShadingPoint(inputWords, scene, launch, inout inoutQueries, out shadingPoint, out viewWorld, out radiance) == false)
+    if (TryLoadShadingPoint(inputWords = inputWords,
+                            scene      = scene,
+                            launch     = launch,
+                            queries   <=> queries,
+                            point      => shadingPoint,
+                            viewWorld  => viewWorld,
+                            radiance   => radiance) == false)
     {
         return radiance;
     }
@@ -1094,13 +1118,21 @@ float32x3 TracePath(in RWStructuredBuffer<uint32x4> inputWords, in SceneContext 
     for (uint32 index = 0; index < vertexLimit; ++index)
     {
         ShadingVertex vertex = 0;
-        if (TryMakeShadingVertex(hit, material, normalWorld, outgoingWorld, out vertex) == false)
+        if (TryMakeShadingVertex(hit                = hit,
+                                 material           = material,
+                                 shadingNormalWorld = normalWorld,
+                                 outgoingWorld      = outgoingWorld,
+                                 vertex             => vertex) == false)
         {
             break;
         }
         float32 lobeRandom = SampleUniformFloat01(launch, GetShadeVertexDimension(index, SHADE_VERTEX_LOBE_DIMENSION));
         vertex.Lobe =
-            SelectLobe(vertex.Material, dot(outgoingWorld, normalWorld), isWave, lobeRandom, out vertex.LobeProbability);
+            SelectLobe(material       = vertex.Material,
+                       outgoingCosine = dot(outgoingWorld, normalWorld),
+                       isWave         = isWave,
+                       randomValue    = lobeRandom,
+                       probability    => vertex.LobeProbability);
         if (vertex.Lobe == OpticalLobe::None)
         {
             break;
@@ -1112,10 +1144,18 @@ float32x3 TracePath(in RWStructuredBuffer<uint32x4> inputWords, in SceneContext 
         stored.Lobe = vertex.Lobe;
         stored.LobeProbability = vertex.LobeProbability;
         stored.ContinuationWeight = 0;
-        SetPathVertex(inout path, index, stored);
+        SetPathVertex(path <=> path, index = index, vertex = stored);
         LightEndpoint connection = 0;
         bool hasConnection =
-            TryMakeConnection(scene, launch, index, vertex, hit, samplingWavelength, settings, inout inoutQueries, out connection);
+            TryMakeConnection(scene              = scene,
+                              launch             = launch,
+                              index              = index,
+                              vertex             = vertex,
+                              receiver           = hit,
+                              samplingWavelength = samplingWavelength,
+                              settings           = settings,
+                              queries           <=> queries,
+                              endpoint           => connection);
 
         // The continuation: a direction from the lobe, one surface query, and the light it finds.
         LightEndpoint continuation = 0;
@@ -1130,7 +1170,11 @@ float32x3 TracePath(in RWStructuredBuffer<uint32x4> inputWords, in SceneContext 
                                               lobeRandom);
         bool isDelta = IsDeltaLobe(vertex.Lobe);
         float32 lobeDensity = 0;
-        if (SampleLobeDirection(vertex, samplingWavelength, settings, directionRandom, out incidentWorld) == true &&
+        if (SampleLobeDirection(vertex               = vertex,
+                                wavelengthNanometers = samplingWavelength,
+                                settings             = settings,
+                                randomValues         = directionRandom,
+                                incidentWorld        => incidentWorld) == true &&
             dot(incidentWorld, hit.GeometricNormalWorld) > 0)
         {
             if (isDelta == false)
@@ -1142,12 +1186,12 @@ float32x3 TracePath(in RWStructuredBuffer<uint32x4> inputWords, in SceneContext 
                 stored.ContinuationWeight = isDelta == true ? 1 / vertex.LobeProbability
                     : dot(incidentWorld, vertex.Frame.NormalWorld) /
                     (vertex.LobeProbability * lobeDensity);
-                SetPathVertex(inout path, index, stored);
+                SetPathVertex(path <=> path, index = index, vertex = stored);
                 SceneQuery status =
-                    TraceClosest(scene,
-                                 inout inoutQueries,
-                                 SpawnSurfaceRay(hit, incidentWorld, SHADE_MAXIMUM_TRACE_DISTANCE_WORLD),
-                                 out next);
+                    TraceClosest(scene    = scene,
+                                 queries <=> queries,
+                                 ray      = SpawnSurfaceRay(hit, incidentWorld, SHADE_MAXIMUM_TRACE_DISTANCE_WORLD),
+                                 outHit   => next);
                 if (status != SceneQuery::Failure)
                 {
                     continuation.PropagationWorld = -incidentWorld;
@@ -1205,7 +1249,7 @@ float32x3 TracePath(in RWStructuredBuffer<uint32x4> inputWords, in SceneContext 
         float32 normalLengthSquared = dot(material.ShadingNormalWorld, material.ShadingNormalWorld);
         if (material.IsValid == false || normalLengthSquared <= 0)
         {
-            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_SCENE_DATA);
+            FailSceneQuery(queries <=> queries, reason = SCENE_FAILURE_SCENE_DATA);
             break;
         }
         normalWorld = material.ShadingNormalWorld * rsqrt(normalLengthSquared);
@@ -1216,25 +1260,41 @@ float32x3 TracePath(in RWStructuredBuffer<uint32x4> inputWords, in SceneContext 
 }
 
 /// Wave optics: paths evaluated with beams, coherence and polarization.
-float32x3 ShadeWave(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeWaveResources resources)
+float32x3 ShadeWave(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in ShadeWaveResources resources)
 {
-    return ValidateSceneRadiance(TracePath(resources.Hits.Words, scene, launch, true, inout inoutQueries), inout inoutQueries);
+    return ValidateSceneRadiance(radiance      = TracePath(inputWords = resources.Hits.Words,
+                                                           scene      = scene,
+                                                           launch     = launch,
+                                                           isWave     = true,
+                                                           queries   <=> queries),
+                                 inoutQueries <=> queries);
 }
 
 /// The same paths evaluated radiometrically.
-float32x3 ShadeRadiometric(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in ShadeRadiometricResources resources)
+float32x3 ShadeRadiometric(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in ShadeRadiometricResources resources)
 {
-    return ValidateSceneRadiance(TracePath(resources.Hits.Words, scene, launch, false, inout inoutQueries), inout inoutQueries);
+    return ValidateSceneRadiance(radiance      = TracePath(inputWords = resources.Hits.Words,
+                                                           scene      = scene,
+                                                           launch     = launch,
+                                                           isWave     = false,
+                                                           queries   <=> queries),
+                                 inoutQueries <=> queries);
 }
 
 /// Characteristic transverse coherence length of the light that the first vertex's connection receives, per
 /// PO_COHERENCE_DISPLAY_MICROMETERS.
-float32x3 MeasureCoherence(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in MeasureCoherenceResources resources)
+float32x3 MeasureCoherence(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries, in MeasureCoherenceResources resources)
 {
     ShadingPoint shadingPoint = 0;
     float32x3 viewWorld = float32x3(0.0);
     float32x3 radiance = float32x3(0.0);
-    if (TryLoadShadingPoint(resources.Hits.Words, scene, launch, inout inoutQueries, out shadingPoint, out viewWorld, out radiance) == false)
+    if (TryLoadShadingPoint(inputWords = resources.Hits.Words,
+                            scene      = scene,
+                            launch     = launch,
+                            queries   <=> queries,
+                            point      => shadingPoint,
+                            viewWorld  => viewWorld,
+                            radiance   => radiance) == false)
     {
         return float32x3(0);
     }
@@ -1246,10 +1306,18 @@ float32x3 MeasureCoherence(in SceneContext scene, in RayLaunch launch, inout Ray
     }
     uint32 shapeFirst = GetShadeVertexDimension(0, SHADE_VERTEX_LIGHT_SHAPE_DIMENSION_FIRST);
     IncidentLightSample light =
-        SampleIncidentLight(scene, selected.LightIndex, shadingPoint.Hit, launch, shapeFirst, inout inoutQueries);
+        SampleIncidentLight(scene          = scene,
+                            lightIndex     = selected.LightIndex,
+                            receiver       = shadingPoint.Hit,
+                            launch         = launch,
+                            firstDimension = shapeFirst,
+                            inoutQueries  <=> queries);
     if (light.HasSample == false || any(light.IncidentCoefficient > float32x3(0.0)) == false ||
         dot(shadingPoint.ShadingNormalWorld, light.DirectionWorld) <= 0 ||
-        TestVisibility(scene, inout inoutQueries, shadingPoint.Hit, light) != SceneQuery::Miss)
+        TestVisibility(scene    = scene,
+                       queries <=> queries,
+                       receiver = shadingPoint.Hit,
+                       light    = light) != SceneQuery::Miss)
     {
         return float32x3(0);
     }
@@ -1269,5 +1337,6 @@ float32x3 MeasureCoherence(in SceneContext scene, in RayLaunch launch, inout Ray
     Beam beam = MakeLightBeam(endpoint, PO_COHERENCE_WAVELENGTH_NANOMETERS, GetOpticsSettings());
     float32 lengthMicrometers =
         ComputeCoherenceLengthWorld(beam, PO_COHERENCE_WAVELENGTH_NANOMETERS) * MICROMETERS_PER_WORLD_UNIT;
-    return ValidateSceneRadiance(float32x3(lengthMicrometers / PO_COHERENCE_DISPLAY_MICROMETERS), inout inoutQueries);
+    return ValidateSceneRadiance(radiance      = float32x3(lengthMicrometers / PO_COHERENCE_DISPLAY_MICROMETERS),
+                                 inoutQueries <=> queries);
 }
