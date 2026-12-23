@@ -41,6 +41,8 @@ inline constexpr usize GPU_PREVIEW_COMPUTE_BINDING_CAPACITY =
     LUDUS_GRAPH_LTC_TABLE_BINDING_COUNT + LUDUS_GRAPH_FAILURE_BINDING_COUNT + LUDUS_GRAPH_WORLD_TABLE_BINDING_COUNT + 2;
 /// The presentation quad's four float2 corners and six uint16 indices.
 inline constexpr usize GPU_PREVIEW_QUAD_BYTES = 44;
+/// Component of GpuPreviewUniform::Sampling holding an Accumulate sample limit; zero outputs individual samples.
+inline constexpr usize GPU_PREVIEW_SAMPLE_LIMIT_COMPONENT = 3;
 /// Components of GpuPreviewUniform::Tile: origin x, y, then exclusive end x, y.
 inline constexpr usize GPU_PREVIEW_TILE_COMPONENT_COUNT = 4;
 struct GpuPreviewUniform final

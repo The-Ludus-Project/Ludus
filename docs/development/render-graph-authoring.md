@@ -8279,7 +8279,8 @@ itself: see [Play a World with its bound render graph](../architecture/playable-
 RS1 checks metadata. It never opens the script source, evaluates Luau, loads a
 provider, submits GPU work or changes graph eligibility. See [Run a scalar callback](#run-a-scalar-callback-in-a-source-build) for the opt-in host.
 [Read GPU results](#read-gpu-results-with-a-render-script) covers the source-build readback service.
-Uploads and Editor controls remain [planned work](../architecture/render-graph-authoring.md#project-render-scripts-and-debug-text).
+To do all of this from the canvas instead, follow [Author render scripts in the Rendering workspace](#author-render-scripts-in-the-rendering-workspace).
+Uploads from scripts remain [planned work](../architecture/render-graph-authoring.md#project-render-scripts-and-debug-text).
 An absent `ludus.render-scripts.json` grants nothing. Ordinary `resolve` still
 works independently of this sidecar.
 
@@ -8374,11 +8375,115 @@ The second reads an entire final texture.
 | Metadata | 256 KiB sidecar, up to 64 attachments. Each declaration or request lists 1–64 ports. Use the binding path and identifier rules above, with distinct IDs even across case variants. Both schemas reject unknown fields, duplicate keys and unsupported versions. The existing graph file budget still applies. |
 | Transfers | Up to 64 MiB in total for the selected invocations, counting each requested range, scalar and image. This is an admission bound. No transfer is performed. |
 
+### Author render scripts in the Rendering workspace
+
+RS5 adds, runs and repairs the attachments above without leaving the live
+view. It edits the graph's `script_endpoints`, `ludus.render-scripts.json` and
+the callback together. One action is one Undo step, and one Save writes all
+three. Everything here works with **Properties** hidden.
+
+**Add a script**
+
+1. Open a project graph and a World that [can select it](#bind-a-graph-to-worlds-and-scenes).
+   If the graph is not bound yet, Add explains why and offers **Bind to World
+   or Scene…**.
+2. Right-click a node and choose **Add Render Script…**. The same command is
+   in the canvas menu, in node Details and in the **Scripts** view.
+3. Pick the endpoint. The list holds what the active configuration really
+   offers: a ToneMap exposure or an Accumulate sample limit to drive, and a
+   persistent Buffer or a fixed-size export to read. An entry that cannot be
+   used is disabled and says why.
+4. Pick the implementation: a ready operation (hold, ease, pulse, watch,
+   running average, change), an existing `.luau` file, or another endpoint of
+   an existing script. **New C++ callback** copies a typed stub that binds the
+   endpoint in your own host. The Editor does not run that stub. For C++ that
+   the Editor builds and runs, [compute render variables in **View > Logic**](#write-a-render-callback-in-c).
+   Those callbacks have no graph endpoint, so Scripts leaves them to Logic.
+5. Pick the trigger and the Worlds or scenes it runs for, then **Add Script**.
+
+The node gets a badge below its card. Right-click the node to run, cancel,
+bypass, edit, rebind or remove the script.
+
+**Edit and run**
+
+The **Scripts** view lists every script of the graph beside its code. Typing
+checks the draft with the project tools and applies it to the live view after
+a short pause. The draft is not saved, the graph is not edited and no shader is
+built. **Save** writes the callback with the graph. The code has its own Undo.
+
+Adding, rebinding or removing a script edits the graph's endpoints, so the graph
+builds again. Editing a body does not. On an Apple M5, a debug Editor took 1.1 to
+1.8 seconds from the last keystroke to the live value while other builds loaded
+the host, including the typing pause, the strict check and the compile. The
+[GPU coverage ledger](gpu-coverage-ledger.md#ledger) records the run.
+
+| State | Meaning |
+| --- | --- |
+| Inactive | The open World or the active configuration does not select it |
+| Pending | Accepted, but no result from this version yet |
+| Live | The value or result belongs to the newest request. The next frame draws a new value |
+| Previous | A newer request exists. The last accepted value stays in use |
+| Suspended | The callback failed while running. Edit it or choose **Run** |
+| Problem | The request or source needs a repair. The version before it keeps running |
+| Bypassed | Off for this session. The graph draws its authored values |
+
+**Requested** names the newest render the script was asked about. **From** names
+the render that its value or result came from. They differ while a result is
+late. Switching Worlds starts a new activation: a result of World A never
+reaches World B, nor a later visit to World A. Two viewports of one World show
+the same rendered graph, so a script runs once per render, not once per
+viewport. Hiding overlays or the Scripts view does not stop a script.
+
+**Repair**
+
+| Cause | What happens | Repair |
+| --- | --- | --- |
+| Renamed node or configuration | Endpoints and attachments follow in the same edit | None needed |
+| Removed node, disconnected export, changed layout | The attachment stays and shows the failing endpoint | **Rebind…** lists endpoints of the same kind and layout |
+| Disabled node | The attachment stays and names the node | Enable the node, or **Rebind…** |
+| Missing source file | The attachment stays | **Choose Another Source…** |
+| Compile error | The line is marked and the accepted version keeps running | **Go to Problem** |
+| Callback edited elsewhere while you edit it | Save stops before it overwrites the file | **Keep My Version** or **Reload File** in Scripts |
+| Value outside the input's range | The authored value draws | Write a value in the range that the message names |
+| Failed shader build | The last good graph keeps drawing with its script values | Repair the shader |
+
+**Remove Script** asks first and names the endpoints it takes away. The source
+file stays in the project.
+
+**Set up the provider.** Authoring and endpoint checks need only the project
+tools. Running a callback also needs the Luau tools and a source build of the
+Editor. When they are missing, Scripts shows these commands with a Copy button.
+
+```bash
+./scripts/script-provider bootstrap
+./scripts/configure <preset> -DLUDUS_BUILD_RENDER_SCRIPTS=ON
+./scripts/build <preset>
+```
+
+The Editor runs callbacks in a separate `ludus_render_script_worker` process
+that has no project, file or device access. If it stops, the accepted values
+stay, labelled Previous, and **Run** starts it again.
+
+**Limits.** The live preview drives ToneMap exposure (0.01–64) and Accumulate
+samples (1–4096). It reads RGBA8 exports as one mean per channel and Buffers as
+up to 32 values, or as one sum per field beyond that. Buffer writes, other
+formats and render-variable operations are listed with a reason but do not run
+in the preview. Ray-path, capture-profile and library captures use the authored
+values. The [player](../architecture/render-graph-authoring.md#delivery-and-performance-checks)
+does not run render scripts yet. The browser Editor can edit attachments but
+cannot run them.
+
+**Stable identities.** `GetRenderScriptIdentity` returns the attachment ID, its
+endpoint IDs and its trigger as `<attachment>/<cadence>`. Rebinding, renaming a
+producer or moving the source keeps the attachment and endpoint IDs, so other
+views can refer to them.
+
 ### Run a scalar callback in a source build
 
 The opt-in RS2 host runs on the presentation owner thread. Its headless
-test graph consumes the `gain` input above. The project editor and player
-do not yet run these callbacks. This stage covers scalar commands and
+test graph consumes the `gain` input above. The Editor's
+[Scripts view](#author-render-scripts-in-the-rendering-workspace) runs the same
+host in a worker process. The player does not yet run these callbacks. This stage covers scalar commands and
 CPU-supplied completion events. [Device reads](#read-gpu-results-with-a-render-script)
 supply those events from completed renders. The RV2
 [dependency schedule](#schedule-operations-from-changes-and-render-events)
@@ -8486,8 +8591,10 @@ RS3 copies selected results of a completed render without waiting for the GPU
 and reduces them on the CPU. The renderer-owned `ResultReadback` service in
 `<ludus/graphics/renderer/result_readback.hpp>` orders the copies. The RS2 host
 delivers each result once to the `ResultsReady` callback. No GPU work happens
-until a stream asks for a read. The project editor and player do not yet
-schedule reads; a native host drives the loop below.
+until a stream asks for a read. The Editor's
+[Scripts view](#author-render-scripts-in-the-rendering-workspace) schedules
+reads of the live preview. The player does not yet; a native host drives the
+loop below.
 
 1. Call `ResultReadback::Initialize` once per device. Give each attachment a
    `ReadbackSchedule` per view with the grant's cadence. Use `OnDemand`,
@@ -8953,9 +9060,9 @@ a `StaticExecutor` over `ludus_render::GetRegistry()`. Call `RequestRun`,
 
 **Limits**
 
-- Callbacks compute on the CPU from variables. Graph ports, the live viewport
-  and player scheduling are
-  [RS5](https://github.com/The-Ludus-Project/Ludus/issues/3894) and
+- Callbacks compute on the CPU from variables. Graph ports in the live viewport
+  belong to [Luau render scripts](#author-render-scripts-in-the-rendering-workspace),
+  and player scheduling to
   [RS6](https://github.com/The-Ludus-Project/Ludus/issues/3896). The preview
   uses one private target and view, and a presentation, render or completion
   cadence runs only when you choose **Run**.
@@ -8979,9 +9086,10 @@ involved.
 ### Stage script writes and optional GPU work
 
 RS4 supplies the native pieces that turn committed script values into graph
-work. The project editor and player do not yet call them. RS5 and RS6 connect
-them to callbacks, sidecar declarations and the World viewport. Until then,
-declare branches and feedback edges in C++ as shown here. The sidecar schema
+work. The Editor's live preview changes
+[pass inputs](#author-render-scripts-in-the-rendering-workspace) directly and
+does not call them, and neither does the player. RS6 connects them to packaged
+games. Until then, declare branches and feedback edges in C++ as shown here. The sidecar schema
 for them is not final.
 
 **Stage a render on the owner thread**
@@ -11883,9 +11991,9 @@ actions work on it right away. Use **File → New Render Graph...**, as describe
 
 ![The Render Graph document at 1280×800: source tree and node canvas in the centre, the node inspector in Properties on the right](images/editor-render-graph-document-1280.png)
 
-The document is the package's source tree beside three views, switched by the
-segmented control in the document header: **Canvas**, **Source**, **Plan** (and
-**Textures** on native builds). The header's first row has the **Outline** button,
+The document is the package's source tree beside its views, switched by the
+segmented control in the document header: **Canvas**, **Source**, **Plan**,
+**Textures** on native builds and [**Scripts**](#author-render-scripts-in-the-rendering-workspace). The header's first row has the **Outline** button,
 that control and the open graph's path; its second row has the root **Configuration**
 to validate and cook. The document has
 no command buttons of its own; its commands are in the **File** and **Build** menus

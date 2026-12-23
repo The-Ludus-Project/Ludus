@@ -222,9 +222,16 @@ rhi::RasterStatus RenderGraphRayPass::Poll() noexcept
 
 namespace ludus::graphics::renderer::internal
 {
-rhi::RasterStatus RenderGraphRayPass::PrepareCamera(const ViewDescription& camera, foundation::uint64 revision) noexcept
+rhi::RasterStatus RenderGraphRayPass::PrepareCamera(const ViewDescription& camera,
+                                                    foundation::uint64 revision,
+                                                    foundation::float32 toneMappingExposure,
+                                                    foundation::uint32 accumulationSamples) noexcept
 {
-    return mContextOrNull->prepareGpuPreviewCamera(mJob, camera, revision);
+    return mContextOrNull->prepareGpuPreviewCamera(
+        mJob,
+        camera,
+        revision,
+        { .ToneMappingExposure = toneMappingExposure, .AccumulationSamples = accumulationSamples });
 }
 rhi::RasterStatus RenderGraphRayPass::PollCamera() noexcept
 {

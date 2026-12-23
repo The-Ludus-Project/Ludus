@@ -7662,6 +7662,13 @@ bool WorldWorkspace::ConfirmDiscard()
 }
 void WorldWorkspace::UseProjectGraph(RendererWorkspace& inoutWorkspace)
 {
+    RendererWorkspace* workspace = &inoutWorkspace;
+    const auto enterScripts = [this, workspace](const QString& path) {
+        const QString relative = path.isEmpty() == true ? QString() : QDir(Root_).relativeFilePath(path);
+        workspace->EnterScriptTarget({ .Kind = GraphBindingTarget::World, .Path = relative });
+    };
+    connect(this, &WorldWorkspace::RenderTargetChanged, workspace, enterScripts);
+    enterScripts(Path_);
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     ViewportGraphBinding* binding = inoutWorkspace.GetViewportBindingOrNull();
     LUDUS_REQUIRE(binding != nullptr);

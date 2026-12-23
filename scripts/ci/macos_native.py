@@ -406,6 +406,7 @@ cat out/depth-separation-evidence/report.json
     Check('world-renderer', 'Verify native World renderer and camera authoring', needs=('build',), env={'QT_QPA_PLATFORM': 'cocoa'}, timeout_minutes=15,
           run=r"""out/build/macos-clang-development/apps/editor/ludus_editor_tests '[.render-native],[.level-native]'
 out/build/macos-clang-development/apps/editor/ludus_editor_tests '[.authored-pooling-viewport]'
+out/build/macos-clang-development/apps/editor/ludus_editor_tests '[.render-script-journey]'
 """),
     Check('play-viewport', 'Verify Play in the World viewport', needs=('build',), env={'QT_QPA_PLATFORM': 'cocoa'}, timeout_minutes=15,
           run=r"""out/build/macos-clang-development/apps/editor/ludus_editor_tests '[.play-native]'

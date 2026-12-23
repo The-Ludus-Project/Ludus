@@ -1142,6 +1142,29 @@ TEST_CASE("Rejected extractions name their scene-level cause for the drawing gra
     CHECK(fixture.Activation.GetReport().CandidateRejection == renderer::RenderGraphSceneRejection::None);
 }
 
+TEST_CASE("Live pass inputs are admitted only where the plan has the control they replace",
+          "[render-graph][activation][pass-inputs]")
+{
+    ActivationFixture fixture;
+    fixture.ActivateFirst();
+    renderer::RenderGraph* activeOrNull = fixture.Activation.GetActiveOrNull();
+    REQUIRE(activeOrNull != nullptr);
+    // This raster plan neither tone maps nor accumulates.
+    CHECK(activeOrNull->SetPassInputs(0, {}) == rhi::RasterStatus::Ready);
+    CHECK(activeOrNull->SetPassInputs(0, { .ToneMappingExposure = 2 }) == rhi::RasterStatus::Unsupported);
+    CHECK(activeOrNull->SetPassInputs(0, { .AccumulationSamples = 1 }) == rhi::RasterStatus::Unsupported);
+    CHECK(activeOrNull->SetPassInputs(static_cast<uint32>(format::MAX_PASSES), {}) ==
+          rhi::RasterStatus::InvalidDescription);
+    CHECK(activeOrNull->SetPassInputs(0, { .ToneMappingExposure = 2 * format::MAX_TONE_MAPPING_EXPOSURE }) ==
+          rhi::RasterStatus::InvalidDescription);
+    CHECK(activeOrNull->SetPassInputs(0, { .ToneMappingExposure = -1 }) == rhi::RasterStatus::InvalidDescription);
+    CHECK(activeOrNull->SetPassInputs(0, { .AccumulationSamples = format::MAX_ACCUMULATION_SAMPLES + 1 }) ==
+          rhi::RasterStatus::InvalidDescription);
+    renderer::RenderGraph uninitialized;
+    CHECK(uninitialized.SetPassInputs(0, {}) == rhi::RasterStatus::InvalidState);
+    fixture.Render();
+}
+
 TEST_CASE("Rejected generations name the stage that failed, and a newly staged candidate starts without one",
           "[render-graph][activation]")
 {

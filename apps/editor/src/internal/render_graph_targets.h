@@ -114,6 +114,10 @@ MakeTargetCatalogue(const graphics::renderer::RenderGraphPlan& plan,
 [[nodiscard]] QStringList
 ResolveCanvasTargets(const RenderGraphTargetCatalogue& catalogue, const QString& graphId, const QString& nodeId);
 
+/// Plan index of an operation that draws, dispatches or upscales, by expanded operation ID; -1 when the drawing
+/// generation has no such pass or no names.
+[[nodiscard]] foundation::int32 FindPlanPass(const RenderGraphTargetCatalogue& catalogue, const QString& operation);
+
 /// Info line: resolution, format and uses, for example
 /// "640 × 360 · RGBA8Unorm · colour attachment of Main/raster/draw (Clear → Store) · exported".
 [[nodiscard]] QString DescribeTarget(const RenderGraphTarget& target);

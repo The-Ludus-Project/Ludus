@@ -3,6 +3,7 @@
 #include <ludus/foundation/base/core.h>
 
 #include "internal/render_graph_pipeline_node.h"
+#include "internal/render_graph_scripts.h"
 #include "internal/render_graph_shader_transfer.h"
 #include "internal/render_graph_wire_routes.h"
 
@@ -250,6 +251,7 @@ RenderGraphDocumentStatus RenderGraphDocument::RenameNode(const QString& file,
     graph.insert(QStringLiteral("configurations"), configurations);
     RenderGraphSnapshot candidate = mDraft;
     candidate.Files.insert(file, EncodeCanonicalJson(graph));
+    FollowRenamedRenderScriptNode(candidate, mRootGraph, GetScriptRootPath(), {file, configuration, node}, name);
     const RenderGraphDocumentStatus status =
         commit(candidate, "Rename Node", false, {}, {}, {file, configuration, node}, {file, configuration, name});
     if (status == RenderGraphDocumentStatus::Ok)
@@ -542,6 +544,10 @@ RenderGraphDocumentStatus RenderGraphDocument::RenameConfiguration(const QString
             callerGraph.insert(QStringLiteral("configurations"), callers);
             candidate.Files.insert(source, EncodeCanonicalJson(callerGraph));
         }
+    }
+    if (file == mRootGraph)
+    {
+        FollowRenamedRenderScriptConfiguration(candidate, GetScriptRootPath(), configuration, name);
     }
     const RenderGraphDocumentStatus status =
         commit(candidate, "Rename Configuration", false, {}, {}, {file, configuration, {}}, {file, name, {}});
