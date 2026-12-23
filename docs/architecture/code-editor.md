@@ -244,7 +244,7 @@ First languages:
 | Language | Grammar | Language server | Formatter | Debugger |
 | --- | --- | --- | --- | --- |
 | Slang (`.slang`, `.slangh`) | `tree-sitter-slang` | `slangd` from the project's Slang SDK | clang-format (existing profile) | — (GPU debugging stays in [graphics debugging](graphics-debugging.md)) |
-| LUSL (`.lusl`, `.luslh`) | Ludus-owned `tree-sitter-lusl` with a lexical fallback from the compiler's keyword table ([ADR 0026 amendment](../decisions/0026-tree-sitter-syntax-dependency.md#amendment-the-lusl-grammar)) | `luslc lsp` from the project SDK | In-process `FormatSource` | — |
+| LUSL (`.lusl`, `.luslh`) | Ludus-owned `tree-sitter-lusl` with a lexical fallback from the compiler's keyword table ([ADR 0026 amendment](../decisions/0026-tree-sitter-syntax-dependency.md#amendment-the-lusl-grammar)) | `luslc lsp` from the project SDK; in process in the browser | In-process `FormatSource` | — |
 | Luau (`.luau`) | `tree-sitter-luau` | `luau-lsp` with `contract.d.luau` | StyLua | Luau adapter over GameHost |
 | C and C++ | `tree-sitter-c`, `tree-sitter-cpp` | clangd from the pinned LLVM | clang-format | `lldb-dap` from the pinned LLVM |
 | JSON (`.json`, `.luscene.json`, manifests) | `tree-sitter-json` | In-process checks against Ludus schemas | Built-in, stable key order preserved | — |
@@ -301,8 +301,9 @@ flicker while a server is starting or has stopped.
 
 #### LUSL parameter highlighting
 
-Proposed with [directional argument bindings](shading-language.md#directional-argument-bindings)
-in [#4000](https://github.com/The-Ludus-Project/Ludus/issues/4000).
+Implemented with [directional argument bindings](shading-language.md#directional-argument-bindings)
+in [#4000](https://github.com/The-Ludus-Project/Ludus/issues/4000), over the
+service's [parameter tokens](../modules/tooling/shader-language.md#parameter-tokens).
 Show the direction of a parameter at its declaration and throughout the
 function body, even when the signature has scrolled out of view.
 
@@ -379,7 +380,7 @@ generation). It adds:
   server, snippets, words in open buffers, and Ludus project symbols (see
   [engine context](#engine-context)). They are ranked with the command
   palette's fuzzy matcher, show resolved documentation lazily, and insert
-  snippets with tab stops. The proposed LUSL
+  snippets with tab stops. LUSL's
   [same-name completion](shading-language.md#directional-argument-bindings)
   inserts the full named argument, including its direction operator.
 - **Signature help**, kept as implemented, plus active-parameter highlighting.
@@ -785,7 +786,8 @@ Ctrl+Tab cycles through the most recently used documents.
 Add syntax roles to `config/design-tokens.json`: keyword, control keyword,
 type, function, method, variable, parameter, property, constant, number,
 string, escape, comment, documentation comment, preprocessor, macro, namespace,
-operator, punctuation, and invalid. Give each a dark, light and high-contrast
+operator, punctuation, and invalid. LUSL's resolved parameters have three more:
+input, output and inout. Give each a dark, light and high-contrast
 value, and add contrast pairs against the editor background so the existing
 token tests enforce 4.5:1. Tree-sitter captures and LSP semantic token types map
 onto these roles in one table in the language registry. The viewport-dark rule
@@ -901,8 +903,11 @@ The Qt/Wasm build reuses the views, controller, hosts, registry and tree-sitter
 (compiled to Wasm and run in a worker when threads are available, otherwise in
 slices on the main thread). Native processes are unavailable in the static
 browser host, so language servers, formatters, debug adapters and `git` report
-the capability as unavailable. A Wasm language server or an authorized host
-transport is qualified separately, under the same stale-result rules
+the capability as unavailable. LUSL is the exception: its language service is a
+Ludus library, so the Editor runs it in process behind the same `LanguageClient`.
+Messages are queued and answered one per event-loop turn on the main thread, and
+the stale-result rules are those of a server process. Other Wasm language servers
+or an authorized host transport are qualified separately, under the same rules
 ([responsiveness and host capabilities](editor-gui-systems.md#responsiveness-and-host-capabilities)).
 
 ## Trust and security

@@ -361,6 +361,17 @@ RasterVarying result =
 };
 ```
 
+A call whose named arguments start their own lines aligns the `=` characters of
+their operators, so the names, directions and values read as columns:
+
+```c
+return RejectKnifeSample(
+    queries <=> queries, // updated
+    reason   = SCENE_FAILURE_INVALID_ARGUMENT);
+```
+
+Both sides stay explicit, also when they match.
+
 **Only whitespace changes.**
 - The formatter works on the unpreprocessed tokens and comments, not the syntax
   tree. Macros, conditional groups and comments therefore survive.
@@ -551,7 +562,8 @@ depend on the style setting.
   inputs only stay positional or named.
 
 Every shipped source and project still uses the default. Try the target rule on
-a source with `luslc check --argument-bindings directional`;
+a source with `luslc check --argument-bindings directional`, and rewrite existing
+calls with the [argument migration](#argument-migration);
 [#4001](https://github.com/The-Ludus-Project/Ludus/issues/4001) switches
 existing projects together.
 
@@ -859,6 +871,51 @@ rewrite at one use. A model with errors reports the calls that resolved. The bod
 of a specialized template is reported once, against the template's own parameters.
 `GetBuiltInParameter` gives the labels and directions of the `Interlocked`
 arguments, which have no declaration.
+
+### Argument migration
+
+`PlanArgumentMigration` (in `argument_migration.hpp`) rewrites calls that have an
+`out` or `inout` parameter as directional bindings:
+
+```c
+// Before
+RejectKnifeSample(inout inoutQueries, SCENE_FAILURE_INVALID_ARGUMENT);
+// After
+RejectKnifeSample(queries <=> inoutQueries, reason = SCENE_FAILURE_INVALID_ARGUMENT);
+```
+
+- **Whole calls.** Each supplied argument gets its name and operator from the
+  parameter the checker resolved. Expressions, their order, comments and omitted
+  defaults stay as written. Calls with inputs only do not change.
+- **Both argument rules accept the result**, so a project can migrate its calls
+  before it changes the [argument rule](#argument-rules).
+- **Parameter names.** `ShouldRenameParameters` also drops `out` and `inout`
+  prefixes, together with the body's references and the callers' labels.
+  `outAreaWorld` becomes `areaWorld`; the caller's variable and unrelated names
+  such as `outgoingWorld` keep theirs. Use it only with the directional rule: the
+  compatible rule's strict style still requires the prefixes.
+- **Several programs** are planned together, so text that programs compile with
+  different configurations is edited only where they agree.
+- **Checked before it is offered.** The edited programs must resolve every
+  argument to the same parameter. Migrating again changes nothing.
+
+What cannot be edited safely stays unchanged, with a `MigrationNote` that names
+the place, the reason and the owner or manual fix:
+
+| Issue | Left unchanged |
+| --- | --- |
+| `program-errors` | Everything in a program that does not check. Repair it first |
+| `name-collision`, `name-capture`, `reserved-name` | A parameter whose shorter name is taken, would mean something else in the body, or is a keyword or macro |
+| `macro-text`, `inactive-code` | Text a macro writes, or that no given program compiles |
+| `unavailable-caller` | A header's parameter while other callers may exist |
+| `ambiguous-text` | Text the programs resolve differently |
+| `generated-file`, `external-file` | Files a generator or another package, such as the SDK, owns |
+| `verification-failed` | All edits, when the edited programs would not check the same way |
+
+Three tools use it. [`luslc migrate`](#luslc) takes files, the
+[language server](#language-server) offers it at a call or for the open file, and
+[`ludus render-graph migrate-arguments`](../../development/render-graph-authoring.md#migrate-calls-to-direction-operators)
+migrates a project's render graph, including one copied from a template.
 
 ## Resources and bindings
 
@@ -1427,6 +1484,7 @@ normal build Metal with shader debug off.
 luslc check  --root shaders main/shade.lusl
 luslc lower  --root shaders --define SHADOW_MODE=2 --bounds-checks --output out/shade.lusl.slang main/shade.lusl
 luslc format --root shaders --check main/shade.lusl main/common.luslh
+luslc migrate --root shaders --include-directory _ludus_ray main/shade.lusl
 ```
 
 - **Snapshot.** Paths are `/`-separated and relative to `--root`, which
@@ -1463,6 +1521,17 @@ luslc format --root shaders --check main/shade.lusl main/common.luslh
   - by default it prints the result;
   - `--check` fails for files that would change;
   - `--write` rewrites them in place.
+- **`migrate`** plans the [argument migration](#argument-migration) of the listed
+  modules together:
+  - by default it prints the changes as a diff, and what it left unchanged with
+    the reason; `--check` fails when there are changes and `--write` applies them;
+  - with `--argument-bindings directional` it also drops the `out` and `inout`
+    prefixes of parameter names. A header's parameters keep theirs unless
+    `--all-callers` says that the listed modules are all that include it;
+  - `--group` starts another set of modules with its own `--define` and
+    `--include-directory` options, for programs with different configurations.
+
+  Run `luslc format --write` afterwards to align the new operators.
 - **Diagnostics** go to standard error, one per line:
   `main/shade.lusl:4:16: error LUSL0504 type-mismatch: ...`. Diagnostics from
   a macro also name the macro's use.
@@ -1495,17 +1564,18 @@ luslc lsp --root shaders --include-directory _ludus_ray
   | Request | Result |
   | --- | --- |
   | `textDocument/definition` | The declaration of the name under the cursor, also in included files; on an argument label, the called function's parameter |
-  | `textDocument/hover` | The declaration (`float32 Scale(in float32 value)`, `float32 power`, `const Light light` for a `const` parameter, `out float32 areaWorld` for a writable parameter and its labels) or the expression's type |
+  | `textDocument/hover` | The declaration (`float32 Scale(in float32 value)`, `float32 power`; a parameter and its labels with their direction, such as `in float32 power`, `const in Light light` or `out float32 areaWorld`) or the expression's type |
+  | `textDocument/semanticTokens/full` | One token per parameter declaration, use and label, with its declared direction; see [Parameter tokens](#parameter-tokens) |
   | `textDocument/documentSymbol` | Module-level declarations, with struct, enum and interface members |
   | `textDocument/formatting` | One edit with the [formatter](#formatting)'s layout, or none |
-  | `textDocument/completion` | After `.`, the fields and methods of the struct; otherwise keywords, built-in and resource types, and the module's names |
+  | `textDocument/completion` | After `.`, the fields and methods of the struct; otherwise keywords, built-in and resource types, the module's names and the parameters and locals visible at the caret. At a call argument, first the [bindings](#same-name-bindings) that complete it |
   | `textDocument/signatureHelp` | The overloads of the function call around the caret, with their `///` documentation and the active parameter; see [Signature help](#signature-help) |
-  | `textDocument/codeAction` | One preferred `quickfix` per diagnostic in the range whose [fix](#fixes) the server can offer, titled with the change (``Change `fixed4` to `float4` ``) |
+  | `textDocument/codeAction` | One preferred `quickfix` per diagnostic in the range whose [fix](#fixes) the server can offer, titled with the change (``Change `fixed4` to `float4` ``), then the [argument migrations](#argument-migration) that apply |
 
   Other requests answer `MethodNotFound`. `shutdown` then `exit` ends the
   server with status 0; `exit` alone, or the end of input, with 1.
 - **Code actions.** `initialize` advertises `codeActionProvider` with the
-  `quickfix` kind. Each action carries the diagnostic as published and a
+  `quickfix` and `refactor.rewrite` kinds. Each repair carries the diagnostic as published and a
   `WorkspaceEdit` with the fix's edits in UTF-16 positions. The server checks
   its current text before it answers, so the edits match the latest change it
   received. When the client supports `documentChanges`, the edit names that
@@ -1514,6 +1584,16 @@ luslc lsp --root shaders --include-directory _ludus_ray
   the client sends its full text. A diagnostic without a fix, a fix that a
   macro or configuration value withdrew, a fix in an included file and a
   request whose `context.only` excludes `quickfix` get no action.
+- **Argument migrations.** With the caret in a call that can be migrated, **Write
+  this call's arguments with direction operators** rewrites it. **Write every call
+  in this file with direction operators** is offered when the author asks for
+  actions, not when the client asks on its own. Under the directional rule, a
+  prefixed parameter also offers **Drop the out and inout prefixes of this file's
+  parameters**. The last two change several places, so their edits need
+  confirmation. They are repairs (`quickfix`) under the directional rule and
+  rewrites under the compatible one. A call that cannot be edited, for example
+  because a macro writes an argument, has the action with its reason in
+  `disabled` when the client declares `disabledSupport`.
 - **Edits that need confirmation.** The `surface-visibility-origin` fix, **Use
   surface hit as visibility receiver**, moves the start of a ray. Its edits name
   a `ChangeAnnotation` with `needsConfirmation` and a description of the change.
@@ -1522,6 +1602,10 @@ luslc lsp --root shaders --include-directory _ludus_ray
   `workspaceEdit.changeAnnotationSupport` receives it with no annotation. The server
   reads the headers again for each request while its last published check offers
   this fix, so a header that was briefly incomplete does not withdraw it.
+- **In process.** The server is a library, `LanguageService`
+  (`tools/luslc/language_service.hpp`), that answers one message at a time and
+  writes no files. `luslc lsp` adds the standard input and output framing. The
+  browser Editor calls the same library directly, since it cannot start programs.
 - **Signature help.** `initialize` advertises `signatureHelpProvider`,
   triggered by `(` and `,` and retriggered by `)` and `=`; see
   [Signature help](#signature-help).
@@ -1537,6 +1621,43 @@ luslc lsp --root shaders --include-directory _ludus_ray
   For both light types it applies the surface receiver fix to positional and named
   calls and compares the lowered module with a handwritten surface call.
   Its signature help cases use the SDK scene header (below).
+  `DirectionalServiceTests` covers parameter tokens, same-name bindings and the
+  migration actions, including the cases that offer nothing.
+
+### Parameter tokens
+
+The legend has one token type, `parameter`, with the modifiers `declaration`,
+`in`, `out`, `inout` and `label`. A token exists only where the checker resolved
+the name to a parameter, so its direction is never guessed from the spelling or
+from an assignment:
+
+```c
+void AccumulatePower(in float32 contribution, inout float32 total)
+{
+    total = total + contribution; // both uses of total are `inout`
+}
+```
+
+- A local, field or function with the same name has no token.
+- In `queries <=> queries`, the left name is the callee's parameter and carries
+  `label`. The right name is resolved in the caller and has a token only if it
+  is one of the caller's own parameters.
+- A source that does not check far enough to resolve its names gets no tokens, so
+  an editor falls back to its syntax colors.
+
+### Same-name bindings
+
+At an argument of a call, completion offers whole bindings. Typing `quer` in
+`RejectKnifeSample(quer, ...)` offers `queries <=> queries`, which replaces only
+the typed prefix. The operator comes from the resolved declaration:
+`launch = launch` for an input, `ray => ray` for an output.
+
+A binding is offered when exactly one signature fits, the parameter is not bound
+yet, and a visible variable has the parameter's exact name and a compatible type.
+The checker must also accept it there. It rejects an uninitialized variable for
+`inout` (but not for `out`), read-only storage, and a write that overlaps another
+argument. When a binding is withheld, the ordinary suggestions stay. The item is
+marked `preselect`, and its detail shows the parameter's declaration.
 
 **In the editor.** The code editor registers LUSL (`.lusl`, `.luslh`; a
 generated `.lusl.slang` module stays Slang):
@@ -1546,6 +1667,10 @@ generated `.lusl.slang` module stays Slang):
   for Slang.
 - **Format Document** runs the LUSL formatter in process as one undoable edit;
   a source that does not lex is retained, with the reason in the status bar.
+- **Parameter colors** show the [parameter tokens](#parameter-tokens): input,
+  output and inout parameters have their own theme colors, and a label keeps the
+  plain parameter color. Hover names the direction. Highlighting never changes
+  the text, its save state or undo history.
 - **Completion, [signature help](#signature-help), Go to Definition and quick
   fixes** in a render-graph program's LUSL source use `luslc lsp`. A quick fix applies as one
   undoable edit, and the next check clears its diagnostic
@@ -1562,6 +1687,13 @@ generated `.lusl.slang` module stays Slang):
   running server reads them.
   `luslc` comes from the project SDK's `bin` directory or
   `LUDUS_LUSLC`; a missing executable is reported with that repair.
+- **The browser Editor** builds the context itself (`MakeRenderGraphLuslContext`)
+  and calls the language service in process. The SDK headers are embedded, and
+  `graph_schemas.luslh` and `graph_settings.luslh` are generated from the manifest
+  as the build generates them; a test compares both generators over every shipped
+  package. `graph_resources.luslh` and `graph_payload.luslh` need the shader
+  compilers. A program that includes either gets syntax colors and formatting
+  only, and the status line names the header and the native Editor.
 
 ### Signature help
 
@@ -2257,6 +2389,9 @@ skip or inspection of the Metal intermediate leaves that gap open.
   the same generated Slang as the marked calls (`directional_argument_tests.cpp`);
 - the parameter occurrences and resolved arguments published to tools
   (`parameter_binding_tests.cpp`);
+- the argument migration: whole calls, renames, each reason to leave text
+  unchanged, several programs and a second run without edits
+  (`argument_migration_tests.cpp`);
 - the formatter's golden layout, token preservation and idempotence;
 - every lowering rule as generated Slang text, the source map and bounds-check
   sites, `extern slang` includes, and lowering failures;

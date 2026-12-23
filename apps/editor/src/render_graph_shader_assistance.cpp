@@ -4,6 +4,7 @@
 
 #include "internal/code_text.h"
 #include "internal/render_graph_document.h"
+#include "internal/render_graph_lusl_context.h"
 #include "internal/render_graph_shader_includes.h"
 #include "internal/render_graph_shader_language.h"
 
@@ -83,6 +84,8 @@ constexpr int32 DEPENDENCY_DELAY_MILLISECONDS = 250;
 constexpr int32 TARGET_CODE_TIMEOUT_MILLISECONDS = 60000;
 /// The context chooser's item role holding the status bar's shorter label.
 constexpr int32 SHORT_LABEL_ROLE = Qt::UserRole + 1;
+/// Below mTemporary: the contexts the language server reads.
+const QString CONTEXT_ROOT = QStringLiteral("language");
 /// The authored program IDs a context item lists, for PreferContext.
 constexpr int32 PROGRAMS_ROLE = Qt::UserRole + 2;
 #if !defined(Q_OS_WASM)
@@ -100,7 +103,8 @@ RenderGraphShaderAssistance::RenderGraphShaderAssistance(RenderGraphDocument& in
                                                          QWidget* parentOrNull)
     : QWidget(parentOrNull), mDocument(inoutDocument), mEditor(inoutEditor), mController(inoutController),
       mAssistance(inoutEditor, inoutController, this), mTooling(tooling), mJob(this), mTargetJob(this),
-      mContexts(new QComboBox(this)), mStatus(new QLabel(this))
+      mContexts(new QComboBox(this)), mRetry(new QPushButton(QStringLiteral("Retry assistance"), this)),
+      mStatus(new QLabel(this))
 {
     setObjectName(QStringLiteral("renderGraphShaderAssistance"));
     mAssistance.SetWorkspaceEditHost(this);
@@ -117,10 +121,9 @@ RenderGraphShaderAssistance::RenderGraphShaderAssistance(RenderGraphDocument& in
     mContexts->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     mContexts->setPlaceholderText(QStringLiteral("Ctrl+Space: complete · Ctrl+Shift+Space: signature help"));
     row->addWidget(mContexts, 1);
-    QPushButton* retry = new QPushButton(QStringLiteral("Retry assistance"), this);
-    retry->setToolTip(
+    mRetry->setToolTip(
         QStringLiteral("Recreate the current draft's compiler context and restart failed shader assistance."));
-    row->addWidget(retry);
+    row->addWidget(mRetry);
     // Show Log (CE20): the language server's retained diagnostic output.
     QPushButton* log = new QPushButton(QStringLiteral("Show Log"), this);
     log->setObjectName(QStringLiteral("shaderAssistanceLog"));
@@ -166,7 +169,7 @@ RenderGraphShaderAssistance::RenderGraphShaderAssistance(RenderGraphDocument& in
     });
     // The status bar's picker (code editor M7) chooses through the editor it mirrors.
     connect(&inoutEditor, &CodeEditor::ShaderContextRequested, this, &RenderGraphShaderAssistance::SelectContext);
-    connect(retry, &QPushButton::clicked, this, [this, &inoutEditor]() {
+    connect(mRetry, &QPushButton::clicked, this, [this, &inoutEditor]() {
         mSelectedContext.clear();
         mContexts->clear();
         publishContexts();
@@ -190,10 +193,8 @@ RenderGraphShaderAssistance::RenderGraphShaderAssistance(RenderGraphDocument& in
         Q_EMIT TargetCodeChanged();
     });
 #if defined(Q_OS_WASM)
-    retry->setEnabled(false);
+    // No server process, so no log of one.
     log->setEnabled(false);
-    mContexts->setEnabled(false);
-    setStatus(QStringLiteral("Shader completion and signature help are available in the native editor."));
 #endif
 }
 
@@ -207,10 +208,7 @@ void RenderGraphShaderAssistance::cancelPreparation()
 
 void RenderGraphShaderAssistance::SelectContext(const QString& identity)
 {
-#if defined(Q_OS_WASM)
-    static_cast<void>(identity);
-#else
-    if (mFile.isEmpty() == true)
+    if (mFile.isEmpty() == true || canAssist() == false)
     {
         return;
     }
@@ -234,15 +232,17 @@ void RenderGraphShaderAssistance::SelectContext(const QString& identity)
         Q_EMIT TargetCodeChanged();
     }
     prepare();
-#endif
+}
+
+bool RenderGraphShaderAssistance::canAssist() const
+{
+    return mIsInProcess == true ? IsLuslShaderSource(mFile) : IsRenderGraphShaderSource(mFile);
 }
 
 void RenderGraphShaderAssistance::publishContexts()
 {
     CodeShaderContextState state;
-#if !defined(Q_OS_WASM)
-    state.IsAvailable = IsRenderGraphShaderSource(mFile);
-#endif
+    state.IsAvailable = canAssist();
     state.Selected = mSelectedContext;
     state.Message = mStatus->toolTip();
     for (int32 index = 0; index < mContexts->count(); ++index)
@@ -357,19 +357,18 @@ void RenderGraphShaderAssistance::Update(const QString& project,
         mDependencies.clear();
         mSourceDraft.clear();
         mDirectIncludes.clear();
-#if defined(Q_OS_WASM)
-        setStatus(QStringLiteral("Shader completion and signature help are available in the native editor."));
-#else
-        setStatus({});
-#endif
+        mContexts->setEnabled(canAssist());
+        mRetry->setEnabled(canAssist());
+        setStatus(canAssist() == false && IsRenderGraphShaderSource(mFile) == true
+                      ? QStringLiteral("Slang completion and signature help are available in the native editor. LUSL "
+                                       "sources have them here.")
+                      : QString());
         Q_EMIT TargetCodeChanged();
     }
-#if !defined(Q_OS_WASM)
-    if (IsRenderGraphShaderSource(file) == true)
+    if (canAssist() == true)
     {
         updateDependencies();
     }
-#endif
     setVisible(IsRenderGraphShaderSource(file));
     publishContexts();
 }
@@ -434,15 +433,14 @@ void RenderGraphShaderAssistance::updateDependencies()
 
 void RenderGraphShaderAssistance::RequestResourceApi()
 {
-#if !defined(Q_OS_WASM)
+    // Resource access functions come from the build's reflection, which the in-process context has not.
     const uint64 revision = mDocument.GetRevision();
-    if (mRequestedResourceRevision != revision && mResourceApiRevision != revision &&
+    if (mIsInProcess == false && mRequestedResourceRevision != revision && mResourceApiRevision != revision &&
         mDocument.GetDraft(mFile).contains("Resources") == true)
     {
         mRequestedResourceRevision = revision;
         prepare();
     }
-#endif
 }
 
 QJsonArray RenderGraphShaderAssistance::GetResourceApi() const
@@ -451,10 +449,118 @@ QJsonArray RenderGraphShaderAssistance::GetResourceApi() const
                                                            : QJsonArray();
 }
 
+bool RenderGraphShaderAssistance::stageInProcess(const RenderGraphLuslContext& context)
+{
+    // One directory per set of inputs other than the edited text, so changed inputs restart the service: it reads
+    // headers as they were when it started. The edited text reaches it through the document it opens.
+    QCryptographicHash identity(QCryptographicHash::Sha256);
+    for (QMap<QString, QByteArray>::const_iterator file = context.Files.cbegin(); file != context.Files.cend(); ++file)
+    {
+        identity.addData(file.key().toUtf8());
+        identity.addData(QByteArrayView("\0", 1));
+        if (file.key() != mFile)
+        {
+            identity.addData(QCryptographicHash::hash(file.value(), QCryptographicHash::Sha256));
+        }
+    }
+    const QDir root(mTemporary.filePath(CONTEXT_ROOT));
+    const QString name = QString::fromLatin1(identity.result().toHex());
+    if (root.exists(name) == false && QDir(root).removeRecursively() == false)
+    {
+        return false;
+    }
+    const QDir directory(root.filePath(name));
+    QJsonArray sources;
+    for (QMap<QString, QByteArray>::const_iterator file = context.Files.cbegin(); file != context.Files.cend(); ++file)
+    {
+        const QString path = directory.filePath(file.key());
+        if (QFile::exists(path) == false || file.key() == mFile)
+        {
+            QFile output(path);
+            if (QDir().mkpath(QFileInfo(path).absolutePath()) == false || output.open(QIODevice::WriteOnly) == false ||
+                output.write(file.value()) != file.value().size() || output.flush() == false)
+            {
+                return false;
+            }
+        }
+        sources.append(QJsonObject{
+            {QStringLiteral("uri"), QUrl::fromLocalFile(path).toString()},
+            {QStringLiteral("file"), mDocument.GetFiles().contains(file.key()) == true ? file.key() : QString()},
+            {QStringLiteral("sha256"),
+             QString::fromLatin1(QCryptographicHash::hash(file.value(), QCryptographicHash::Sha256).toHex())},
+        });
+    }
+    QJsonArray arguments{QStringLiteral("lsp"), QStringLiteral("--root"), directory.absolutePath()};
+    for (const QString& argument : context.Arguments)
+    {
+        arguments.append(argument);
+    }
+    mResult = QJsonObject{
+        {QStringLiteral("version"), 1},
+        {QStringLiteral("language"), QStringLiteral("lusl")},
+        {QStringLiteral("contexts"), context.Contexts},
+        {QStringLiteral("context"), context.Selected},
+        {QStringLiteral("uri"), QUrl::fromLocalFile(directory.filePath(mFile)).toString()},
+        {QStringLiteral("server"), QStringLiteral("luslc")},
+        {QStringLiteral("server_arguments"), arguments},
+        {QStringLiteral("navigation_sources"), sources},
+    };
+    return true;
+}
+
+void RenderGraphShaderAssistance::prepareInProcess()
+{
+    mResult = {};
+    QMap<QString, QByteArray> files;
+    for (const QString& file : mDocument.GetFiles())
+    {
+        files.insert(file, mDocument.GetDraft(file));
+    }
+    RenderGraphLuslContext context;
+    QString error;
+    bool isPrepared = MakeRenderGraphLuslContext(files, mManifest, mFile, mSelectedContext, context, error);
+    if (isPrepared == true && mPreferredContext.isEmpty() == false)
+    {
+        const QString preferred = findPreferredContext(QJsonObject{{QStringLiteral("contexts"), context.Contexts}});
+        mPreferredContext.clear();
+        if (preferred.isEmpty() == false && preferred != context.Selected)
+        {
+            isPrepared = MakeRenderGraphLuslContext(files, mManifest, mFile, preferred, context, error);
+        }
+    }
+    if (isPrepared == true && (mTemporary.isValid() == false || stageInProcess(context) == false))
+    {
+        isPrepared = false;
+        error = QStringLiteral("Cannot stage the shader context. Free temporary storage, then Retry assistance.");
+    }
+    if (isPrepared == false)
+    {
+        // Results of the last context may no longer hold; the syntax colors stay.
+        mShouldStartAnalysis = false;
+        mAssistance.ClearContext();
+        setStatus(error);
+        return;
+    }
+    setStatus({});
+    setContexts(mResult);
+    publish();
+    mShouldStartAnalysis = false;
+}
+
 void RenderGraphShaderAssistance::prepare()
 {
-#if !defined(Q_OS_WASM)
     mDependencyDelay.stop();
+    if (canAssist() == false)
+    {
+        mAssistance.Cancel();
+        return;
+    }
+    if (mIsInProcess == true)
+    {
+        prepareInProcess();
+        return;
+    }
+#if !defined(Q_OS_WASM)
     if (mJob.IsActive() == true)
     {
         // Only one captured-package generation runs at once. A later intent is
@@ -475,7 +581,7 @@ void RenderGraphShaderAssistance::prepare()
     QString error;
     if (makeDraftRequest(QStringLiteral("shader-context"),
                          QStringLiteral("input"),
-                         QStringLiteral("language"),
+                         CONTEXT_ROOT,
                          ++mNextRequest,
                          request,
                          error) == false)
@@ -888,7 +994,7 @@ void RenderGraphShaderAssistance::publish()
                                        "then retry."));
         return;
     }
-    if (QFileInfo(server).isExecutable() == false)
+    if (mIsInProcess == false && QFileInfo(server).isExecutable() == false)
     {
         mAssistance.Cancel();
         setStatus(isLusl == true
@@ -998,13 +1104,15 @@ void RenderGraphShaderAssistance::publish()
         completionContexts.Contexts.append(context);
     }
     mAssistance.SetContext(server,
-                           mTemporary.filePath(QStringLiteral("language")),
+                           mTemporary.filePath(CONTEXT_ROOT),
                            uri.toString(),
                            prefix,
                            suffix,
                            serverArguments,
                            navigationSources,
-                           isLusl == true ? GetLuslServerProfile() : GetSlangServerProfile(),
+                           mIsInProcess == true ? GetInProcessLuslServerProfile()
+                           : isLusl == true     ? GetLuslServerProfile()
+                                                : GetSlangServerProfile(),
                            alternateUri,
                            mShouldStartAnalysis,
                            completionContexts);

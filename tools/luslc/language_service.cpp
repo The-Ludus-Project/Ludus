@@ -2632,6 +2632,21 @@ private:
         return &cached.Plan;
     }
 
+    /// The bytes of `call` from its function's name to its closing parenthesis, or false as for getNodeSpan.
+    [[nodiscard]] bool getCallSpan(uint32 call, ByteSpan& outSpan) const noexcept
+    {
+        ByteSpan arguments;
+        ByteSpan callee;
+        const uint32 function = mAnalysis.Tree.Nodes[call].FirstChild;
+        if (function == language::NO_NODE || getNodeSpan(call, arguments) == false ||
+            getNodeSpan(function, callee) == false)
+        {
+            return false;
+        }
+        outSpan = { .First = callee.First < arguments.First ? callee.First : arguments.First, .Last = arguments.Last };
+        return true;
+    }
+
     /// The innermost call around `range` that has a writable parameter and an argument written
     /// positionally or with an `out` or `inout` mark.
     [[nodiscard]] bool findLegacyCall(const ByteSpan& range, ByteSpan& outCall) const noexcept
@@ -2661,7 +2676,7 @@ private:
                            argument.Mark.Bytes != 0;
             }
             ByteSpan span;
-            if (isWriting == true && isLegacy == true && getNodeSpan(call, span) == true && span.First <= range.First &&
+            if (isWriting == true && isLegacy == true && getCallSpan(call, span) == true && span.First <= range.First &&
                 range.Last <= span.Last && (isFound == false || span.Last - span.First < outCall.Last - outCall.First))
             {
                 outCall = span;

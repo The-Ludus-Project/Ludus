@@ -427,6 +427,17 @@ function(ludus_editor_add_shader_api target)
               "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/double_float.slang"
               "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/orthonormal_basis.slang"
               "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/ray_triangle.slang")
+    # The headers LUSL programs include from the SDK (PROVIDED_HEADERS in render_graph_language.py), for
+    # language assistance where no SDK is installed: the browser Editor.
+    set(shader_directory "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/shaders")
+    qt_add_resources(${target} ludus_lusl_sdk
+        PREFIX "/lusl-sdk" BASE "${shader_directory}"
+        FILES "${shader_directory}/ray_shader.luslh" "${shader_directory}/scene_shader.luslh"
+              "${shader_directory}/scene_payload.luslh" "${shader_directory}/scene_triangle_queries.luslh"
+              "${shader_directory}/spatial_antialiasing.luslh")
+    qt_add_resources(${target} ludus_lusl_sdk_math
+        PREFIX "/lusl-sdk" BASE "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
+        FILES "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/math.luslh")
 endfunction()
 
 # Lucide icon files (ISC, see icons/LICENSE) parsed by src/editor_icons.cpp.
@@ -650,6 +661,8 @@ add_library(ludus_editor_code STATIC
     src/internal/code_formatter.h src/code_formatter.cpp
     src/internal/lusl_formatting.h src/lusl_formatting.cpp
     src/internal/language_profiles.h src/language_profiles.cpp
+    src/internal/in_process_language_server.h
+    src/internal/lusl_language_server.h src/lusl_language_server.cpp
     src/internal/language_positions.h src/language_positions.cpp
     src/internal/language_requests.h src/language_requests.cpp
     src/internal/language_client.h src/language_client.cpp
@@ -697,6 +710,8 @@ target_link_libraries(ludus_editor_code PUBLIC Qt6::Widgets Ludus::FoundationCon
     ludus_editor_file_write)
 # LUSL coloring and formatting use the LUSL compiler library in process, natively and in the browser.
 target_link_libraries(ludus_editor_code PRIVATE Ludus::ShaderLanguage)
+# `luslc lsp`'s language service, which the browser Editor runs in process.
+target_link_libraries(ludus_editor_code PRIVATE ludus_lusl_language_service)
 # The syntax service's parsers; tree-sitter types stay inside the editor's syntax worker.
 target_link_libraries(ludus_editor_code PRIVATE ludus_editor_tree_sitter)
 if(NOT EMSCRIPTEN)
@@ -752,6 +767,7 @@ ludus_editor_add_objects(ludus_editor_render_graph_model
     src/internal/render_graph_shader_entries.h src/render_graph_shader_entries.cpp
     src/render_graph_entry_assignment.cpp
     src/internal/render_graph_shader_includes.h src/render_graph_shader_includes.cpp
+    src/internal/render_graph_lusl_context.h src/render_graph_lusl_context.cpp
     src/internal/render_graph_shader_move.h src/render_graph_shader_move.cpp
     src/internal/render_graph_shader_transfer.h src/render_graph_shader_transfer.cpp
     src/internal/render_graph_shader_usages.h src/render_graph_shader_usages.cpp
@@ -1641,7 +1657,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         set_tests_properties(ludus_editor_accessibility_tests PROPERTIES LABELS "unit;editor;native;accessibility"
             TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=cocoa")
     endif()
-    add_executable(ludus_code_editor_tests tests/code_editor_tests.cpp tests/code_document_tests.cpp tests/code_navigation_tests.cpp tests/code_language_registry_tests.cpp tests/code_latency_probe_tests.cpp tests/code_file_document_tests.cpp tests/code_edit_set_tests.cpp tests/code_document_registry_tests.cpp tests/code_recovery_journal_tests.cpp tests/code_editor_area_tests.cpp tests/code_status_bar_tests.cpp tests/script_code_document_tests.cpp tests/code_multi_cursor_tests.cpp tests/code_find_overlay_tests.cpp tests/code_search_tests.cpp tests/code_pairs_tests.cpp tests/code_keymap_tests.cpp tests/code_syntax_runtime_tests.cpp tests/code_syntax_grammar_tests.cpp tests/code_syntax_service_tests.cpp tests/language_client_tests.cpp tests/native_code_workspace_tests.cpp tests/code_semantic_layers_tests.cpp tests/code_references_window_tests.cpp tests/code_snippet_tests.cpp tests/code_workspace_edit_tests.cpp tests/code_completion_sources_tests.cpp tests/code_completion_ranking_tests.cpp tests/code_literal_tests.cpp tests/code_reference_tests.cpp tests/debug_inspection_tests.cpp tests/code_editor_benchmark.cpp)
+    add_executable(ludus_code_editor_tests tests/code_editor_tests.cpp tests/code_document_tests.cpp tests/code_navigation_tests.cpp tests/code_language_registry_tests.cpp tests/code_latency_probe_tests.cpp tests/code_file_document_tests.cpp tests/code_edit_set_tests.cpp tests/code_document_registry_tests.cpp tests/code_recovery_journal_tests.cpp tests/code_editor_area_tests.cpp tests/code_status_bar_tests.cpp tests/script_code_document_tests.cpp tests/code_multi_cursor_tests.cpp tests/code_find_overlay_tests.cpp tests/code_search_tests.cpp tests/code_pairs_tests.cpp tests/code_keymap_tests.cpp tests/code_syntax_runtime_tests.cpp tests/code_syntax_grammar_tests.cpp tests/code_syntax_service_tests.cpp tests/language_client_tests.cpp tests/native_code_workspace_tests.cpp tests/code_semantic_layers_tests.cpp tests/code_references_window_tests.cpp tests/code_snippet_tests.cpp tests/code_workspace_edit_tests.cpp tests/code_completion_sources_tests.cpp tests/code_completion_ranking_tests.cpp tests/code_literal_tests.cpp tests/lusl_argument_binding_tests.cpp tests/code_reference_tests.cpp tests/debug_inspection_tests.cpp tests/code_editor_benchmark.cpp)
     target_include_directories(ludus_code_editor_tests PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/generated")
     target_compile_definitions(ludus_code_editor_tests PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII)
     configure_file(tests/formatter_fixture.py generated/formatter_fixture.py COPYONLY)
@@ -2536,7 +2552,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         # shared render-graph objects below are the same objects the editor links.
         src/internal/renderer_workspace.h src/renderer_workspace.cpp
         src/internal/render_graph_defaults.h src/render_graph_defaults.cpp
-        tests/render_graph_shader_assistance_tests.cpp tests/render_graph_shader_target_tests.cpp
+        tests/render_graph_shader_assistance_tests.cpp tests/render_graph_lusl_context_tests.cpp
+        tests/render_graph_shader_target_tests.cpp
         tests/render_graph_source_view_tests.cpp tests/render_graph_preview_sources_tests.cpp
         tests/render_graph_json_references_tests.cpp
         tests/render_graph_shader_navigation_tests.cpp)

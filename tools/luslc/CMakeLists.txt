@@ -7,6 +7,11 @@ target_include_directories(ludus_lusl_language_service PUBLIC "${CMAKE_CURRENT_S
 target_link_libraries(ludus_lusl_language_service PUBLIC Ludus::ShaderLanguage Ludus::FoundationFilesystem
     Ludus::FoundationStrings Ludus::FoundationParsingJson)
 ludus_apply_project_defaults(ludus_lusl_language_service)
+if(EMSCRIPTEN)
+    # The browser runs no tools; only an Editor build compiles the service.
+    set_target_properties(ludus_lusl_language_service PROPERTIES EXCLUDE_FROM_ALL ON)
+    return()
+endif()
 add_executable(luslc main.cpp language_server.cpp migration.cpp output_file.cpp)
 target_link_libraries(luslc PRIVATE ludus_lusl_language_service)
 ludus_apply_project_defaults(luslc)

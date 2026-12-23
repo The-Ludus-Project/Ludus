@@ -1506,6 +1506,8 @@ class DirectionalServiceTests(unittest.TestCase):
         actions = self.actions("/* why")
         self.assertLessEqual({call, whole}, set(actions))
         self.assertEqual(actions[call]["kind"], "refactor.rewrite")
+        # The caret may rest on the function's name or among its arguments.
+        self.assertIn(call, self.actions("RejectKnifeSample(inout inoutQueries"))
         change = actions[call]["edit"]["documentChanges"][0]
         self.assertEqual(change["textDocument"], {"uri": self.uri, "version": self.version})
         self.assertNotIn("changeAnnotations", actions[call]["edit"])
