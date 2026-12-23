@@ -6,7 +6,9 @@ copy of a built ``.app``, stamps it with a build identity, signs it with a
 local development profile, installs it on the explicitly selected device,
 launches it and waits until the app's diagnostic record shows this launch and
 this build, then its first presented frame. ``reinstall`` installs the last
-verified signed package again. The job never chooses a device by itself, never
+verified signed package again. ``deploy --demo`` puts one verified Play on Device
+package into the device player first, and passes only when the device reports
+that package's identity with its first frame. The job never chooses a device by itself, never
 uninstalls an app and never uploads anything.
 
 Shared output (stdout, ``--json`` events and the report under the state
@@ -42,6 +44,8 @@ import threading
 import time
 
 import mobile_probe
+from ludus_tools import device_package
+from ludus_tools.errors import ToolingError
 from mobile_probe import Result
 
 ROOT = mobile_probe.ROOT
@@ -89,6 +93,15 @@ LAUNCH_NONCE_BYTES = 8
 HASH_CHUNK_BYTES = 1024 * 1024
 
 BUILD_KEY = "LudusDeploymentBuild"
+# The device player (apps/device_player) reads its package from this bundle directory and refuses one whose
+# identity differs from this key.
+DEMO_KEY = "LudusDemoIdentity"
+DEMO_DIRECTORY = "demo"
+PLAYER_EXECUTABLE = "ludus_device_player"
+PLAYER_APP_NAME = "player.app"
+EXPORT_FRAME_ENVIRONMENT = {"LUDUS_DEMO_EXPORT_FRAME": "1"}
+# apps/device_player/device_frame.h; device_frame_compare.py compares two of them.
+FRAME_FILES = ("ludus-demo-frame.rgba", "ludus-demo-frame.json")
 LAUNCH_ENVIRONMENT_VARIABLE = "LUDUS_DEPLOY_LAUNCH"
 SELECTOR_KEY_NAME = "device-selector.key"
 REPORT_NAME = "last-report.json"
@@ -474,6 +487,30 @@ def compute_build_identity(app: Path) -> str:
     return digest.hexdigest()
 
 
+def stage_demo(source: Path, package: Path, staging: Path) -> tuple[Path, str]:
+    """Copy the built player and one verified Play on Device package into staging; neither input changes."""
+    info = read_info(source)
+    if info.get("CFBundleExecutable") != PLAYER_EXECUTABLE:
+        raise Stop(STATUS_USAGE, "demo", "--demo needs the device player app.",
+                   "Build it with the ios-device-player-development preset and pass ludus_device_player.app.")
+    try:
+        if (package / device_package.POINTER).is_file():
+            package = package / device_package.GENERATIONS / device_package.current_package(package)["identity"]
+        identity = device_package.verify_package(package)["identity"]
+        app = staging / PLAYER_APP_NAME
+        shutil.copytree(source, app, symlinks=True)
+        shutil.rmtree(app / DEMO_DIRECTORY, ignore_errors=True)
+        shutil.copytree(package, app / DEMO_DIRECTORY)
+        # The project may change while the copy runs; the app must carry exactly the verified package.
+        device_package.verify_package(app / DEMO_DIRECTORY, expected_identity=identity)
+    except ToolingError as error:
+        raise Stop(STATUS_FAILED, "demo", error.message,
+                   "Prepare the demo again with `ludus device prepare` and pass its output directory.") from error
+    info[DEMO_KEY] = identity
+    (app / "Info.plist").write_bytes(plistlib.dumps(info))
+    return app, identity
+
+
 def stage_and_sign(host: DeployHost, source: Path, staging: Path, profile: Profile, identity: str, bundle: str,
                    build: str) -> Path:
     """Copy, stamp and development-sign the app in staging; the source build is never modified."""
@@ -606,13 +643,14 @@ def install_app(job: Job, device: Device, app: Path, bundle: str, timeout: float
                "Nothing was uninstalled.")
 
 
-def launch_app(job: Job, device: Device, bundle: str, nonce: str, timeout: float) -> int | None:
+def launch_app(job: Job, device: Device, bundle: str, nonce: str, timeout: float,
+               environment: dict | None = None) -> int | None:
     job.check_cancelled("launch")
     started = time.monotonic()
-    environment = json.dumps({LAUNCH_ENVIRONMENT_VARIABLE: nonce})
+    variables = json.dumps({LAUNCH_ENVIRONMENT_VARIABLE: nonce, **(environment or {})})
     result, document = run_json(job.host, ["xcrun", "devicectl", "device", "process", "launch", "--device",
                                            device.identifier, "--terminate-existing", "--environment-variables",
-                                           environment, bundle], timeout, job.cancellation)
+                                           variables, bundle], timeout, job.cancellation)
     if result.returncode == COMMAND_CANCELLED:
         job.check_cancelled("launch")
     if result.returncode != 0:
@@ -644,7 +682,7 @@ def parse_fields(line: str) -> dict:
 
 
 def scan_record(text: str, nonce: str) -> tuple[dict | None, dict | None, dict | None]:
-    """Return this launch's deploy record, its first presented frame and any Metal failure after it."""
+    """Return this launch's deploy record, its first presented frame and any Metal failure or refused demo after it."""
     launch = None
     first = None
     failure = None
@@ -654,10 +692,14 @@ def scan_record(text: str, nonce: str) -> tuple[dict | None, dict | None, dict |
             if fields.get("event") == "launch" and fields.get("launch") == nonce:
                 launch = fields
             continue
-        if launch is None or not line.startswith("LudusM2 "):
+        if launch is None or not line.startswith(("LudusM2 ", "LudusDemo ")):
             continue
         fields = parse_fields(line)
         if fields.get("pid") != launch.get("pid"):
+            continue
+        if line.startswith("LudusDemo "):
+            if fields.get("event") == "stopped" and failure is None:
+                failure = {**fields, "message": line.partition(" detail=")[2]}
             continue
         if fields.get("event") == "first-present" and first is None:
             first = fields
@@ -679,7 +721,7 @@ def read_device_record(job: Job, device: Device, bundle: str, record: str) -> st
 
 
 def await_first_frame(job: Job, device: Device, bundle: str, record: str, nonce: str, build: str, pid: int | None,
-                      timeout: float) -> None:
+                      timeout: float, demo: str | None = None) -> None:
     """Correlate the app's record with this launch and build, then wait for its first presented frame."""
     started = time.monotonic()
     deadline = started + timeout
@@ -708,11 +750,22 @@ def await_first_frame(job: Job, device: Device, bundle: str, record: str, nonce:
                            "Run the same command again.")
             has_started = True
             job.stage("process", STATUS_PASSED, f"launch {nonce} running build {build[:SHORT_IDENTITY_CHARACTERS]}", started)
+        if failure is not None and "message" in failure:
+            job.stage("first-frame", STATUS_FAILED, f"demo stopped: {failure.get('status')}", started)
+            raise Stop(STATUS_FAILED, "first-frame", f"The player did not draw the demo ({failure.get('status')}): "
+                       f"{failure['message']}", "Follow the message, which the device also shows, then deploy again.")
         if failure is not None:
             job.stage("first-frame", STATUS_FAILED, "Metal command buffer error", started)
             raise Stop(STATUS_FAILED, "first-frame", f"The app started but its first frame failed (Metal status {failure.get('status')}).",
                        "Copy the app's record from the device and report the failure with the build identity.")
         if first is not None:
+            if demo is not None and first.get("demo") != demo:
+                job.stage("first-frame", STATUS_FAILED, "different demo", started)
+                raise Stop(STATUS_FAILED, "first-frame", "The device drew a different demo than the one deployed.",
+                           "Run the same command again.")
+            if demo is not None:
+                job.report["demo"] = {"package": demo[:SHORT_IDENTITY_CHARACTERS],
+                                      "graph": first.get("graph", "none")[:SHORT_IDENTITY_CHARACTERS]}
             job.stage("first-frame", STATUS_PASSED, f"presented {first.get('detail', 'frame')}", started)
             return
         if time.monotonic() >= deadline:
@@ -723,6 +776,35 @@ def await_first_frame(job: Job, device: Device, bundle: str, record: str, nonce:
             raise Stop(STATUS_FAILED, stage, reason,
                        "Keep the device unlocked with the app in front, then run the same command again.")
         job.cancellation.wait(POLL_INTERVAL_SECONDS)
+
+
+def save_frame(job: Job, device: Device, bundle: str, destination: Path, demo: str, timeout: float) -> None:
+    """Copy the image the player exported at its captured view."""
+    started = time.monotonic()
+    destination.mkdir(parents=True, exist_ok=True)
+    deadline = started + timeout
+    with tempfile.TemporaryDirectory(prefix="ludus-mobile-deploy-") as work:
+        while True:
+            job.check_cancelled("save-frame")
+            # The description is written last, so copy it first: its image is then complete.
+            for name in reversed(FRAME_FILES):
+                job.host.run(["xcrun", "devicectl", "device", "copy", "from", "--device", device.identifier,
+                              "--domain-type", "appDataContainer", "--domain-identifier", bundle,
+                              "--source", "Documents/" + name, "--destination", str(Path(work) / name)])
+            try:
+                description = json.loads((Path(work) / FRAME_FILES[1]).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                description = {}
+            if description.get("demo") == demo and (Path(work) / FRAME_FILES[0]).is_file():
+                for name in FRAME_FILES:
+                    shutil.copyfile(Path(work) / name, destination / name)
+                job.stage("save-frame", STATUS_PASSED, started=started)
+                return
+            if time.monotonic() >= deadline:
+                job.stage("save-frame", STATUS_FAILED, "timed out", started)
+                raise Stop(STATUS_FAILED, "save-frame", "The player saved no image of this demo.",
+                           "Keep the device unlocked and do not touch the demo while it starts, then retry.")
+            job.cancellation.wait(POLL_INTERVAL_SECONDS)
 
 
 # ------------------------------------------------------------------ verified store
@@ -809,16 +891,24 @@ def deploy(job: Job, options: argparse.Namespace) -> None:
     info = read_info(source)
     bundle = profile.resolve_bundle(options.bundle_id, str(info.get("CFBundleIdentifier", "")))
     job.private.append(bundle)
-    build = compute_build_identity(source)
-    job.report["build"] = build[:SHORT_IDENTITY_CHARACTERS]
+    if options.save_frame is not None and options.demo is None:
+        raise Stop(STATUS_USAGE, "demo", "--save-frame needs --demo.", "Pass the prepared package with --demo.")
     job.check_cancelled("sign")
     staging_root = job.state / STAGING_DIRECTORY
     staging_root.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix="deploy-", dir=staging_root))
     try:
+        demo = None
+        if options.demo is not None:
+            job.private.extend((str(options.demo.resolve()), str(options.demo)))
+            demo_started = time.monotonic()
+            source, demo = stage_demo(source, options.demo, staging)
+            job.stage("demo", STATUS_PASSED, f"demo {demo[:SHORT_IDENTITY_CHARACTERS]}", demo_started)
+        build = compute_build_identity(source)
+        job.report["build"] = build[:SHORT_IDENTITY_CHARACTERS]
         app = stage_and_sign(job.host, source, staging, profile, identity, bundle, build)
         job.stage("sign", STATUS_PASSED, f"build {build[:SHORT_IDENTITY_CHARACTERS]}", started)
-        run_on_device(job, key, device, app, bundle, build, options, keep=True)
+        run_on_device(job, key, device, app, bundle, build, options, keep=True, demo=demo)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
 
@@ -864,7 +954,7 @@ def reinstall(job: Job, options: argparse.Namespace) -> None:
 
 
 def run_on_device(job: Job, key: bytes, device: Device, app: Path, bundle: str, build: str,
-                  options: argparse.Namespace, keep: bool) -> None:
+                  options: argparse.Namespace, keep: bool, demo: str | None = None) -> None:
     job.check_cancelled("install")
     device = recheck_device(job.host, key, device, "install")
     require_unlocked(job.host, device, "install")
@@ -873,8 +963,12 @@ def run_on_device(job: Job, key: bytes, device: Device, app: Path, bundle: str, 
     require_unlocked(job.host, device, "launch")
     nonce = secrets.token_hex(LAUNCH_NONCE_BYTES)
     job.report["launch"] = nonce
-    pid = launch_app(job, device, bundle, nonce, options.launch_timeout)
-    await_first_frame(job, device, bundle, options.record, nonce, build, pid, options.frame_timeout)
+    frame_directory = getattr(options, "save_frame", None)
+    pid = launch_app(job, device, bundle, nonce, options.launch_timeout,
+                     EXPORT_FRAME_ENVIRONMENT if frame_directory is not None else None)
+    await_first_frame(job, device, bundle, options.record, nonce, build, pid, options.frame_timeout, demo)
+    if frame_directory is not None:
+        save_frame(job, device, bundle, frame_directory, demo, options.frame_timeout)
     if keep:
         retain_verified(job, app, bundle, build, device)
         job.report["retained"] = build[:SHORT_IDENTITY_CHARACTERS]
@@ -910,6 +1004,10 @@ def build_parser() -> argparse.ArgumentParser:
         action = actions.add_parser(name, help=text)
         if name == "deploy":
             action.add_argument("app", help="built .app bundle, for example out/build/ios-clang-development/apps/mobile/ludus_mobile.app")
+            action.add_argument("--demo", type=Path, help="output of `ludus device prepare`, or one of its generations, "
+                                "to play in ludus_device_player.app")
+            action.add_argument("--save-frame", type=Path, help="with --demo: copy the captured view's image from the "
+                                "device into this directory")
         action.add_argument("--device", help="device handle from `devices` (or its identifier, kept private)")
         action.add_argument("--profile", help="local iOS development .mobileprovision" + (
             "; default: the kept package's embedded profile" if name == "reinstall" else ""))

@@ -120,7 +120,11 @@ HostedConsumerRefusal ImportHostedGeneration(HostedConsumerBackend& inoutBackend
                                                               height:inoutImages.Height
                                                            mipmapped:NO];
         description.usage = MTLTextureUsageShaderRead;
+#if defined(LUDUS_PLATFORM_MACOS)
         description.storageMode = metal.hasUnifiedMemory == YES ? MTLStorageModeShared : MTLStorageModeManaged;
+#else
+        description.storageMode = MTLStorageModeShared;
+#endif
         for (usize i = 0; i < platform::HOSTED_SURFACE_IMAGE_COUNT && refusal == HostedConsumerRefusal::None; ++i)
         {
             platform::HostedImageHandle handle = foundation::Move(inoutImages.Handles[i]);

@@ -152,10 +152,14 @@ function(ludus_compile_render_graph)
             list(APPEND tools "${LUDUS_SHADER_WORKER_EXECUTABLE}")
         endif()
     endif()
-    # luslc lowers .lusl program sources: the build tree's target, else the installed SDK's.
+    # luslc lowers .lusl program sources: the build tree's target, else LUDUS_LUSLC, else the installed SDK's.
     if(TARGET luslc)
         list(APPEND arguments --luslc "$<TARGET_FILE:luslc>")
         list(APPEND tools luslc)
+    elseif(LUDUS_LUSLC)
+        # A cross build has neither; it names the host luslc (_ludus_resolve_luslc).
+        list(APPEND arguments --luslc "${LUDUS_LUSLC}")
+        list(APPEND tools "${LUDUS_LUSLC}")
     elseif(EXISTS "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../../bin/luslc${CMAKE_EXECUTABLE_SUFFIX}")
         get_filename_component(luslc "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../../bin/luslc${CMAKE_EXECUTABLE_SUFFIX}" ABSOLUTE)
         list(APPEND arguments --luslc "${luslc}")

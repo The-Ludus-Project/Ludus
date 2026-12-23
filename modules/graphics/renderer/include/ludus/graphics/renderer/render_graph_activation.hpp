@@ -4,8 +4,11 @@
 
 #include <ludus/content/render_graph_format/runtime_package.h>
 #include <ludus/foundation/containers/borrowed_view.hpp>
+#include <ludus/foundation/hash/sha256.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
 #include <ludus/graphics/rhi/device.h>
+
+#include <string_view>
 
 /// @file
 /// RG3 runtime generations and atomic activation of cooked render graphs.
@@ -35,6 +38,13 @@ enum class RenderGraphPackageStatus : foundation::uint8
     CapacityExceeded,   ///< Counts or byte sizes exceed the runtime format bounds.
     OutOfMemory,        ///< Owned storage could not be allocated.
     InvalidState,       ///< Decode was called on a package that already holds a generation.
+};
+/// One Metal library a host Mac compiled offline from a cooked stage's MSL.
+struct RenderGraphMetalLibrary final
+{
+    foundation::Sha256Digest SourceSha256;                   ///< Digest of the exact MSL text it was compiled from.
+    std::string_view EntryName;                              ///< Entry function of that stage.
+    foundation::BorrowedView<const foundation::uint8> Bytes; ///< Complete `.metallib` file image.
 };
 /// Immutable decoded runtime generation. Decode copies the input bytes, so the
 /// caller (for example an unloadable game module) may release its buffer as soon
@@ -90,6 +100,15 @@ public:
     /// image than have Initialize reject the graph when IsDenoisingAvailable is false.
     /// Call before staging; graphs already initialized from this package are unaffected.
     void BypassDenoising() noexcept;
+    /// Draw every Metal stage from a library compiled offline instead of compiling its MSL at run time, for a
+    /// target that ships no graph shader source to its driver's compiler (Play on Device).
+    /// Call before GetPrograms; graphs already initialized from this package are unaffected.
+    /// @param libraries Offline libraries, matched to a stage by the SHA-256 of its MSL and its entry name. The
+    /// table is read during the call; each library's Bytes are borrowed until the package is reset and every
+    /// RenderGraph initialized from it has reached Ready.
+    /// @return False, leaving every stage unchanged, when the package is empty, carries no Metal stage, or has a
+    /// Metal stage without a nonempty matching library.
+    [[nodiscard]] bool UseMetalLibraries(foundation::BorrowedView<const RenderGraphMetalLibrary> libraries) noexcept;
     /// Whether this package requires externally supplied trained encoder/decoder setup.
     /// False for an empty package; no allocation or model loading occurs.
     [[nodiscard]] bool HasLightTransformer() const noexcept;

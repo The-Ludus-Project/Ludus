@@ -11,6 +11,9 @@
 #    if LUDUS_TARGET_OS == LUDUS_OS_MACOS
 #        include <sys/random.h>
 #    endif
+#elif LUDUS_TARGET_OS == LUDUS_OS_IOS
+#    define LUDUS_PLATFORM_HAS_ENTROPY 1
+#    include <stdlib.h>
 #elif LUDUS_TARGET_OS == LUDUS_OS_WINDOWS
 #    define LUDUS_PLATFORM_HAS_ENTROPY 1
 // The Windows SDK requires the Win32 types before the CNG declarations.
@@ -67,6 +70,10 @@ bool RequestEntropy(uint8* outBytes, usize size) noexcept
     // Thanks to Microsoft, "BCryptGenRandom function", for the handle-free system RNG.
     // https://learn.microsoft.com/windows/win32/api/bcrypt/nf-bcrypt-bcryptgenrandom
     return BCryptGenRandom(nullptr, outBytes, static_cast<ULONG>(size), BCRYPT_USE_SYSTEM_PREFERRED_RNG) == 0;
+#    elif LUDUS_TARGET_OS == LUDUS_OS_IOS
+    // The iOS SDK does not declare getentropy(2). arc4random_buf(3) is its system generator and cannot fail.
+    arc4random_buf(outBytes, size);
+    return true;
 #    else
     return getentropy(outBytes, size) == 0;
 #    endif

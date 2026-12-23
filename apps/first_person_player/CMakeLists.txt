@@ -156,7 +156,7 @@ if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
     target_link_libraries(ludus_first_person_player PRIVATE Ludus::GameplayTraversal Ludus::GameplayPlayableWorld
         ludus_player_ambience ludus_player_pickups ludus_player_graph_bindings
         ludus_player_cloud_weather ludus_player_fluid_surface ludus_player_sequences ludus_player_switches ludus_player_earth_sky
-        Ludus::GraphicsRenderer Ludus::Platform Ludus::FoundationFilesystem Ludus::FoundationTime
+        ludus_cooked_scene Ludus::GraphicsRenderer Ludus::Platform Ludus::FoundationFilesystem Ludus::FoundationTime
         Ludus::FoundationLogging Ludus::FoundationProfiling Ludus::SceneFormat)
     ludus_apply_project_defaults(ludus_first_person_player)
     if(LUDUS_BUILD_FLAVOR STREQUAL "Release")

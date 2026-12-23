@@ -2290,7 +2290,7 @@ RasterStatus PlanQueues(const GraphRecord& graph, FullGraphReport& inoutReport, 
     inoutReport.Summary.HasCompletionJoin = inoutReport.QueueSummary.AsyncComputePasses != 0;
     return RasterStatus::Ready;
 }
-#if defined(LUDUS_PLATFORM_MACOS)
+#if defined(LUDUS_PLATFORM_MACOS) || defined(LUDUS_PLATFORM_IOS)
 RasterStatus PrepareRecording(GraphRecord& inoutGraph, const GraphCompileOptions& options) noexcept
 {
     inoutGraph.RecordingWorkers = 0;
@@ -2359,7 +2359,7 @@ RasterStatus CompileOrderedGraph(DeviceHandle device,
     {
         return RasterStatus::InvalidDescription;
     }
-#if !defined(LUDUS_PLATFORM_MACOS)
+#if !defined(LUDUS_PLATFORM_MACOS) && !defined(LUDUS_PLATFORM_IOS)
     if (options.RecordingWorkers != 0)
     {
         return RasterStatus::Unsupported;
@@ -2411,7 +2411,7 @@ RasterStatus CompileOrderedGraph(DeviceHandle device,
     {
         PlanRasterGroups(*graph, report, options.MergeRasterPasses);
         planned = PlanQueues(*graph, report, options.Schedule);
-#if defined(LUDUS_PLATFORM_MACOS)
+#if defined(LUDUS_PLATFORM_MACOS) || defined(LUDUS_PLATFORM_IOS)
         if (planned == RasterStatus::Ready)
         {
             planned = PrepareRecording(*graph, options);
@@ -2670,7 +2670,7 @@ RasterStatus BeginGraphRaster(const GraphRecord& graph,
                               bool& outIsRecorded) noexcept
 {
     outIsRecorded = false;
-#if defined(LUDUS_PLATFORM_MACOS)
+#if defined(LUDUS_PLATFORM_MACOS) || defined(LUDUS_PLATFORM_IOS)
     if (graph.RecordingWorkers != 0)
     {
         const GraphPassRecord& last = graph.Passes[first + count - 1];

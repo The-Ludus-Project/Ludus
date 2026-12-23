@@ -116,6 +116,36 @@
       }
     },
     {
+      "name": "ios-device-player-base",
+      "hidden": true,
+      "inherits": "ios-clang-base",
+      "cacheVariables": {
+        "LUDUS_MOBILE_DEVICE_PLAYER": "ON",
+        "LUDUS_SLANG_COMPILER": "${sourceDir}/out/shader-tools/slang/bin/slangc",
+        "LUDUS_SPIRV_CROSS": "${sourceDir}/out/shader-tools/spirv-cross/bin/spirv-cross",
+        "LUDUS_LUSLC": "${sourceDir}/out/build/host-luslc/tools/luslc/luslc"
+      }
+    },
+    {
+      "name": "ios-device-player-development",
+      "displayName": "iPad package player Clang Development",
+      "inherits": "ios-device-player-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "LUDUS_BUILD_FLAVOR": "Development"
+      }
+    },
+    {
+      "name": "ios-simulator-device-player-development",
+      "displayName": "iOS Simulator package player Clang Development",
+      "inherits": "ios-device-player-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "LUDUS_BUILD_FLAVOR": "Development",
+        "LUDUS_IOS_SDK": "iphonesimulator"
+      }
+    },
+    {
       "name": "android-clang-debug",
       "displayName": "Android ARM64 Clang Debug",
       "inherits": "android-clang-base",
@@ -188,6 +218,14 @@
     {
       "name": "ios-simulator-clang-asan-ubsan",
       "configurePreset": "ios-simulator-clang-asan-ubsan"
+    },
+    {
+      "name": "ios-device-player-development",
+      "configurePreset": "ios-device-player-development"
+    },
+    {
+      "name": "ios-simulator-device-player-development",
+      "configurePreset": "ios-simulator-device-player-development"
     },
     {
       "name": "android-clang-debug",

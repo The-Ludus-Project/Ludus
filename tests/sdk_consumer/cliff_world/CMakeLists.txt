@@ -15,7 +15,7 @@ function(ludus_apply_project_defaults target)
 endfunction()
 get_filename_component(sdk_data "${Ludus_SDK_MANIFEST}" DIRECTORY)
 set(player ../../../apps/first_person_player)
-add_executable(cliff_player main.cpp ${player}/player_scene.cpp ${player}/player_renderer.cpp ${player}/raster_trial.cpp)
+add_executable(cliff_player main.cpp ${player}/player_scene.cpp ${player}/../cooked_scene/cooked_scene.cpp ${player}/player_renderer.cpp ${player}/raster_trial.cpp)
 target_include_directories(cliff_player PRIVATE ${player})
 target_link_libraries(cliff_player PRIVATE Ludus::GameplayTraversal Ludus::GameplayPlayableWorld
     Ludus::GraphicsRenderer Ludus::Platform Ludus::FoundationFilesystem Ludus::FoundationTime

@@ -27,20 +27,21 @@ requirement. Include interpreted behavior and cooked content in later gates.
 
 ## Play on Device backlog
 
-**Proposed** in [#3608](https://github.com/The-Ludus-Project/Ludus/issues/3608).
+Designed in [#3608](https://github.com/The-Ludus-Project/Ludus/issues/3608).
 The [Play on Device design](../architecture/playable-world-workflow.md#play-on-device)
 defines how the Editor turns a live viewport into a standalone development
 app. The first target is a physical iPad Pro M4 connected to a Mac.
 The [mobile SDK consumer](#check-the-installed-mobile-sdk) and
 [Mac route preview](#compare-the-route-with-a-native-editor-capture) exercise
-parts of the toolchain. Neither runs an author's selected graph on the tablet.
+parts of the toolchain. The [device player](../architecture/playable-world-workflow.md#run-a-demo-on-an-ipad)
+runs an author's selected raster graph on the tablet.
 Development installation can proceed independently of M6 store distribution.
 
 | Work | First proof |
 | --- | --- |
 | [#3610 Cook the World and graph](https://github.com/The-Ludus-Project/Ludus/issues/3610) | A moved package retains the camera, applied World and target shaders with no source checkout. See [Prepare a device demo package](../architecture/playable-world-workflow.md#prepare-a-device-demo-package). |
 | [#3611 Deploy to a selected iPad](https://github.com/The-Ludus-Project/Ludus/issues/3611) | Sign, install and launch the existing fixture on one chosen device. Test this in parallel with the cook. See [Deploy to a selected device](#deploy-to-a-selected-device). |
-| [#3612 Run the graph on iPad Metal](https://github.com/The-Ludus-Project/Ludus/issues/3612) | Load the cooked package, draw with the authored shader and navigate using touch. |
+| [#3612 Run the graph on iPad Metal](https://github.com/The-Ludus-Project/Ludus/issues/3612) | Load the cooked package, draw with the authored shader and navigate using touch. See [Run a demo on an iPad](../architecture/playable-world-workflow.md#run-a-demo-on-an-ipad). |
 | [#3613 Integrate the Editor action](https://github.com/The-Ludus-Project/Ludus/issues/3613) | Combine the player and deployment job and complete the offline journey below. |
 | [#3614 Qualify iPhone](https://github.com/The-Ludus-Project/Ludus/issues/3614) | Select the phone with both Apple devices attached. Check safe areas and touch at phone size. |
 | [#3615 Add Android Vulkan](https://github.com/The-Ludus-Project/Ludus/issues/3615) | Cook for Vulkan, deploy a development APK to the chosen Galaxy and verify rotation and Activity recreation. |
@@ -71,9 +72,10 @@ per backend and capability. Repeat on each target before claiming support.
 
 `./scripts/mobile-deploy` is the deployment job that the Editor's
 **Play on Device** action and the command line share
-(`scripts/python/mobile_deploy.py`). It currently deploys a built `.app` to one
-physical iPhone or iPad. Until the [graph player](https://github.com/The-Ludus-Project/Ludus/issues/3612)
-exists, deploy the [M1/M2 fixture](#build-and-run-the-m1-smoke-host).
+(`scripts/python/mobile_deploy.py`). It deploys a built `.app` to one physical
+iPhone or iPad. With `--demo` it deploys the
+[device player with a prepared demo](../architecture/playable-world-workflow.md#run-a-demo-on-an-ipad).
+The steps below use the [M1/M2 fixture](#build-and-run-the-m1-smoke-host).
 
 Prepare Xcode with `./init.sh --with-ios`, sign in to your team in Xcode and
 download a development profile that includes the device. Keep the profile
@@ -121,6 +123,10 @@ one is connected. It reports each stage separately.
    The job checks that this launch runs this build, then waits for a
    `first-present` record from the same process. A stale record from an
    earlier launch, a successful install or a running process does not count.
+   With `--demo`, the frame must also name the deployed demo. If the player
+   refuses the demo, the job reports the sentence that the device shows.
+   `--save-frame <directory>` then copies the captured view's image for a
+   [comparison](../architecture/playable-world-workflow.md#compare-a-demos-images).
 
 A deployment whose first frame is verified is kept as the last verified
 signed package in `out/mobile-deploy/verified/<bundle ID>/`. It replaces the
