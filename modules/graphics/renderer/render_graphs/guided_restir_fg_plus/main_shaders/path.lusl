@@ -19,54 +19,62 @@ void GatherFgPhotons(in RWStructuredBuffer<uint32x4> inputWords, in RWStructured
     int32x3 centerWorld = int32x3(floor(gather.Hit.PositionWorld / FG_GATHER_RADIUS_WORLD));
     static const int32 CELL_NEIGHBOR_MINIMUM = -1;
     for (int32 z = CELL_NEIGHBOR_MINIMUM; z <= 1; ++z)
-        for (int32 y = CELL_NEIGHBOR_MINIMUM; y <= 1; ++y)
-        for (int32 x = CELL_NEIGHBOR_MINIMUM; x <= 1; ++x)
     {
-        int32x3 cellWorld = centerWorld + int32x3(x, y, z);
-        uint32 bucket = ComputeFgBucket(cellWorld, GetFgPixelCount(launch));
-        uint32 index = inputWords[FG_HEAD_OFFSET + bucket].x;
-        uint32 visits = 0;
-        while (index != FG_INVALID)
+        for (int32 y = CELL_NEIGHBOR_MINIMUM; y <= 1; ++y)
         {
-            if (index >= FG_PHOTON_CAPACITY || visits >= FG_PHOTON_CAPACITY)
+            for (int32 x = CELL_NEIGHBOR_MINIMUM; x <= 1; ++x)
             {
-                FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORED_RECORD);
-                return;
+                int32x3 cellWorld = centerWorld + int32x3(x, y, z);
+                uint32 bucket = ComputeFgBucket(cellWorld, GetFgPixelCount(launch));
+                uint32 index = inputWords[FG_HEAD_OFFSET + bucket].x;
+                uint32 visits = 0;
+                while (index != FG_INVALID)
+                {
+                    if (index >= FG_PHOTON_CAPACITY || visits >= FG_PHOTON_CAPACITY)
+                    {
+                        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORED_RECORD);
+                        return;
+                    }
+                    visits += 1;
+                    uint32 photonIndex = index;
+                    FgPhoton photon = LoadFgPhoton(inputWords, outputWords, false, FG_PHOTON_OFFSET + index * FG_PHOTON_WORDS);
+                    index = photon.NextGrid;
+                    SurfaceHit hit = GetSurfaceHit(scene, photon.Triangle, photon.Barycentric);
+                    // Distinct queried cells may hash to the same bucket. Test the original
+                    // cell before the radius test, so a collision never counts a photon twice.
+                    if (hit.IsValid == false ||
+                        all(int32x3(floor(hit.PositionWorld / FG_GATHER_RADIUS_WORLD)) == cellWorld) == false ||
+                        (isRadiance == true && (photon.Flags & FG_CAUSTIC_FLAG) == 0))
+                    {
+                        continue;
+                    }
+                    FgPathReservoir candidate = inoutReservoir;
+                    candidate.Photon = photon;
+                    candidate.GatherTriangle = gather.Hit.TriangleIndex;
+                    candidate.GatherBarycentric = gather.Hit.Barycentric;
+                    candidate.Flags = isRadiance == true ? FG_RADIANCE_FLAG : 0;
+                    float32 target =
+                        ComputeSceneLinearLuminance(EvaluateFgPath(scene, candidate, receiver, false, inout inoutQueries));
+                    float32 weight = target * sourceWeight;
+                    if (IsFiniteBits(weight) == false || weight < 0)
+                    {
+                        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+                        return;
+                    }
+                    inoutWeightSum += weight;
+                    // Each photon has an independent scope; long lists cannot overflow the dimension field.
+                    float32 coin = SampleRandomFloat01(
+                        launch.Seed,
+                        MakeRandomAddress(uint32x2(GetFgPixel(launch), photonIndex + 1),
+                                          launch.SampleIndex,
+                                          FG_RESAMPLE_FIRST_DIMENSION + (isRadiance == true ? 1 : 0)));
+                    ++inoutCoin;
+                    if (weight > 0 && coin * inoutWeightSum < weight)
+                    {
+                        inoutReservoir = candidate;
+                    }
+                }
             }
-            visits += 1;
-            uint32 photonIndex = index;
-            FgPhoton photon = LoadFgPhoton(inputWords, outputWords, false, FG_PHOTON_OFFSET + index * FG_PHOTON_WORDS);
-            index = photon.NextGrid;
-            SurfaceHit hit = GetSurfaceHit(scene, photon.Triangle, photon.Barycentric);
-            // Distinct queried cells may hash to the same bucket. Test the original
-            // cell before the radius test, so a collision never counts a photon twice.
-            if (hit.IsValid == false ||
-                all(int32x3(floor(hit.PositionWorld / FG_GATHER_RADIUS_WORLD)) == cellWorld) == false ||
-                (isRadiance == true && (photon.Flags & FG_CAUSTIC_FLAG) == 0))
-                continue;
-            FgPathReservoir candidate = inoutReservoir;
-            candidate.Photon = photon;
-            candidate.GatherTriangle = gather.Hit.TriangleIndex;
-            candidate.GatherBarycentric = gather.Hit.Barycentric;
-            candidate.Flags = isRadiance == true ? FG_RADIANCE_FLAG : 0;
-            float32 target =
-                ComputeSceneLinearLuminance(EvaluateFgPath(scene, candidate, receiver, false, inout inoutQueries));
-            float32 weight = target * sourceWeight;
-            if (IsFiniteBits(weight) == false || weight < 0)
-            {
-                FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
-                return;
-            }
-            inoutWeightSum += weight;
-            // Each photon has an independent scope; long lists cannot overflow the dimension field.
-            float32 coin = SampleRandomFloat01(
-                launch.Seed,
-                MakeRandomAddress(uint32x2(GetFgPixel(launch), photonIndex + 1),
-                                  launch.SampleIndex,
-                                  FG_RESAMPLE_FIRST_DIMENSION + (isRadiance == true ? 1 : 0)));
-            ++inoutCoin;
-            if (weight > 0 && coin * inoutWeightSum < weight)
-                inoutReservoir = candidate;
         }
     }
 }
@@ -120,6 +128,7 @@ float32x3 GeneratePathSamples(in SceneContext scene, in RayLaunch launch, inout 
                 FgPoint gather = 0;
                 if (TryMakeFgPoint(scene, hit, -directionWorld, inout inoutQueries, out gather) == true &&
                     IsFgDiffuse(gather.Material) == true)
+                {
                     GatherFgPhotons(resources.Pool.Words, resources.InitialPaths.Words, scene,
                                     launch,
                                     receiver,
@@ -130,12 +139,15 @@ float32x3 GeneratePathSamples(in SceneContext scene, in RayLaunch launch, inout 
                                     inout result,
                                     inout weightSum,
                                     inout coin);
+                }
             }
         }
         // A caustic behind a glossy camera prefix cannot project directly to the lens.
         // Its density estimate competes with the final gather in the path reservoir.
         if (receiver.Depth > 0)
+        {
             GatherFgPhotons(resources.Pool.Words, resources.InitialPaths.Words, scene, launch, receiver, receiver, true, 1, inout inoutQueries, inout result, inout weightSum, inout coin);
+        }
         float32 target =
             ComputeSceneLinearLuminance(EvaluateFgPath(scene, result, receiver, false, inout inoutQueries));
         result.Weight = target > 0 ? weightSum / target : 0;

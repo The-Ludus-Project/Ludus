@@ -909,8 +909,11 @@ interval is the minimum and `IsVariableRefresh` is true.
   variable refresh or fractional rates.
 - Vulkan requests [EXT timing](https://docs.vulkan.org/refpages/latest/refpages/source/VK_EXT_present_timing.html)
   with present ID 2 and calibrated timestamps. It chooses first pixel visible
-  or, if absent, first pixel out (start of scanout). It accepts monotonic
-  results only. [GOOGLE display timing](https://docs.vulkan.org/refpages/latest/refpages/source/VK_GOOGLE_display_timing.html)
+  or, if absent, first pixel out (start of scanout). It uses a monotonic time
+  domain directly. Otherwise it pairs the
+  [stage-local domain](https://docs.vulkan.org/refpages/latest/refpages/source/VkSwapchainCalibratedTimestampInfoEXT.html),
+  the only one the extension requires, with the monotonic clock and converts each
+  result. A pairing uncertainty above 50 µs leaves the time unavailable. [GOOGLE display timing](https://docs.vulkan.org/refpages/latest/refpages/source/VK_GOOGLE_display_timing.html)
   supplies actual presentation time and refresh duration as a fallback.
   Missing extensions, incompatible clocks and full queues leave an observation
   unavailable. No target time is scheduled.

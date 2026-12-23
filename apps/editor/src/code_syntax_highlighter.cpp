@@ -39,13 +39,14 @@ constexpr int32 BLOCK_COMMENT_STATE = 1;
 constexpr int32 LIGHT_PALETTE_THRESHOLD = 128;
 using design::ThemeColour;
 constexpr foundation::StaticArray<ThemeColour, static_cast<usize>(CodeSyntaxRole::Count)> ROLE_COLOURS{
-    ThemeColour::TextPrimary,        ThemeColour::SyntaxKeyword,     ThemeColour::SyntaxControl,
-    ThemeColour::SyntaxType,         ThemeColour::SyntaxFunction,    ThemeColour::SyntaxMethod,
-    ThemeColour::SyntaxVariable,     ThemeColour::SyntaxParameter,   ThemeColour::SyntaxProperty,
-    ThemeColour::SyntaxConstant,     ThemeColour::SyntaxNumber,      ThemeColour::SyntaxString,
-    ThemeColour::SyntaxEscape,       ThemeColour::SyntaxComment,     ThemeColour::SyntaxDocumentation,
-    ThemeColour::SyntaxPreprocessor, ThemeColour::SyntaxMacro,       ThemeColour::SyntaxNamespace,
-    ThemeColour::SyntaxOperator,     ThemeColour::SyntaxPunctuation, ThemeColour::SyntaxInvalid,
+    ThemeColour::TextPrimary,          ThemeColour::SyntaxKeyword,         ThemeColour::SyntaxControl,
+    ThemeColour::SyntaxType,           ThemeColour::SyntaxFunction,        ThemeColour::SyntaxMethod,
+    ThemeColour::SyntaxVariable,       ThemeColour::SyntaxParameter,       ThemeColour::SyntaxProperty,
+    ThemeColour::SyntaxConstant,       ThemeColour::SyntaxNumber,          ThemeColour::SyntaxString,
+    ThemeColour::SyntaxEscape,         ThemeColour::SyntaxComment,         ThemeColour::SyntaxDocumentation,
+    ThemeColour::SyntaxPreprocessor,   ThemeColour::SyntaxMacro,           ThemeColour::SyntaxNamespace,
+    ThemeColour::SyntaxOperator,       ThemeColour::SyntaxPunctuation,     ThemeColour::SyntaxInvalid,
+    ThemeColour::SyntaxParameterInput, ThemeColour::SyntaxParameterOutput, ThemeColour::SyntaxParameterUpdate,
 };
 constexpr QStringView KEYWORDS =
     u"break case continue default discard do else for if return switch while const static uniform in out inout "

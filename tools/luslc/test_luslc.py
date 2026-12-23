@@ -202,6 +202,35 @@ void ComputeMain()
         self.assertEqual(invalid.returncode, 2)
         self.assertIn("takes compatible or directional", invalid.stderr)
 
+    def test_output_initializers_lower_to_entry_assignments(self):
+        signature = "static const uint32 NO_TRIANGLE = 0xffffffff;\n" \
+                    "bool TryFind(in float32 value, out uint32 outTriangle%s, out float32 outDistance%s)\n{\n"
+        body = "    if (value < 0.0)\n    {\n        return false;\n    }\n" \
+               "    outDistance = value;\n    return true;\n}\n" \
+               "bool Caller()\n{\n    uint32 found;\n    float32 distance;\n    return %s;\n}\n"
+        marked = "TryFind(1.0, out found, out distance)"
+        self.write("find.lusl", signature % (" = NO_TRIANGLE", " = 0") + body % marked)
+        lowered = run("lower", "find.lusl", root=self.root)
+        self.assertEqual((lowered.returncode, lowered.stderr), (0, ""))
+        self.assertIn("outTriangle = NO_TRIANGLE;", lowered.stdout)
+        self.assertLess(lowered.stdout.index("outTriangle = NO_TRIANGLE;"), lowered.stdout.index("return false;"))
+        self.assertEqual(run("format", "find.lusl", "--check", root=self.root).returncode, 0)
+        # The same declaration works under the directional rule.
+        self.write("arrows.lusl", (signature % (" = NO_TRIANGLE", " = 0") + body % (
+            "TryFind(outDistance => distance, value = 1.0, outTriangle => found)")))
+        arrows = run("check", "arrows.lusl", "--argument-bindings", "directional", "--style", "off", root=self.root)
+        self.assertEqual((arrows.returncode, arrows.stderr), (0, ""))
+        # An initialized output is still required, and a run-time value names its repair.
+        self.write("missing.lusl", signature % (" = NO_TRIANGLE", " = 0") + body % "TryFind(1.0, out found)")
+        missing = run("check", "missing.lusl", root=self.root)
+        self.assertEqual(missing.returncode, 1)
+        self.assertNotIn("optional", missing.stderr)
+        self.write("runtime.lusl", signature % (" = NO_TRIANGLE", " = value") + body % marked)
+        runtime = run("check", "runtime.lusl", root=self.root)
+        self.assertEqual(runtime.returncode, 1)
+        self.assertIn("runtime.lusl:2:", runtime.stderr)
+        self.assertIn("assign a run-time value at the start of the body", runtime.stderr)
+
     def test_define_selects_configuration(self):
         self.write("mode.lusl", "#if MODE == 2\nstatic const uint32 SELECTED = 2;\n#endif\n")
         report = self.root / "report.txt"
@@ -315,6 +344,73 @@ void ComputeMain()
         self.assertEqual(run("format", "--write", "format.lusl", root=self.root).returncode, 0)
         self.assertEqual((self.root / "format.lusl").read_text(encoding="utf-8"), "static const uint32 COUNT = 4;\n")
         self.assertEqual(run("format", "--check", "format.lusl", root=self.root).returncode, 0)
+
+    def test_migrate_previews_then_writes_the_same_edits(self):
+        header = ("#pragma once\nvoid Load(in uint32 index, out uint32 outWord)\n{\n    outWord = index;\n}\n")
+        module = ('#include "load.luslh"\nuint32 %s()\n{\n    uint32 word = 0;\n    Load(1, out word); // keep\n'
+                  "    return word;\n}")
+        self.write("load.luslh", header)
+        self.write("a.lusl", module % "First")
+        self.write("b.lusl", module % "Second")
+        directional = ("--argument-bindings", "directional", "--all-callers", "a.lusl", "b.lusl")
+        preview = run("migrate", *directional, root=self.root)
+        self.assertEqual(preview.returncode, 0, preview.stderr)
+        self.assertEqual((self.root / "a.lusl").read_text(encoding="utf-8"), module % "First")
+        self.assertIn("--- a.lusl\n+++ a.lusl\n@@ -2,6 +2,6 @@\n", preview.stdout)
+        self.assertIn("-    Load(1, out word); // keep\n+    Load(index = 1, word => word); // keep\n", preview.stdout)
+        self.assertIn(" }\n\\ No newline at end of file\n", preview.stdout)
+        self.assertIn("2 calls and 1 parameter names in 3 files would change", preview.stderr)
+        self.assertEqual(run("migrate", "--check", *directional, root=self.root).returncode, 1)
+        written = run("migrate", "--write", *directional, root=self.root)
+        self.assertEqual((written.returncode, written.stdout), (0, ""), written.stderr)
+        self.assertIn("out uint32 word)\n{\n    word = index;", (self.root / "load.luslh").read_text(encoding="utf-8"))
+        again = run("migrate", "--check", *directional, root=self.root)
+        self.assertEqual((again.returncode, again.stdout), (0, ""), again.stderr)
+        for name in ("a.lusl", "b.lusl"):
+            checked = run("check", name, "--argument-bindings", "directional", root=self.root)
+            self.assertEqual((checked.returncode, checked.stderr), (0, ""))
+
+    def test_migrate_keeps_names_and_owners_it_must_not_change(self):
+        self.write("_sdk/sdk.luslh", "#pragma once\nvoid Get(out uint32 outWord)\n{\n    outWord = 1;\n}\n"
+                                     "void Twice(out uint32 outWord)\n{\n    Get(out outWord);\n}\n")
+        self.write("made.luslh", "// Generated by a tool; do not edit.\n#pragma once\n#include \"sdk.luslh\"\n"
+                                 "void Make(out uint32 outWord)\n{\n    Get(out outWord);\n}\n")
+        self.write("shared.luslh", "#pragma once\nvoid Share(out uint32 outWord)\n{\n    outWord = 1;\n}\n")
+        self.write("main.lusl", '#include "made.luslh"\n#include "shared.luslh"\nvoid Main()\n{\n    uint32 word = 0;\n'
+                                "    Make(out word);\n    Twice(out word);\n    Share(out word);\n}\n")
+        arguments = ("--include-directory", "_sdk", "main.lusl")
+        result = run("migrate", "--write", "--argument-bindings", "directional", *arguments, root=self.root)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("made.luslh:4:22: note generated-file: ", result.stderr)
+        self.assertIn("_sdk/sdk.luslh:8:5: note external-file: ", result.stderr)
+        self.assertIn("shared.luslh:2:23: note unavailable-caller: ", result.stderr)
+        text = (self.root / "main.lusl").read_text(encoding="utf-8")
+        for name in ("Make", "Twice", "Share"):
+            self.assertIn(f"{name}(outWord => word);", text)
+
+    def test_migrate_groups_cover_every_configuration(self):
+        self.write("wide.lusl", "void Set(out uint32 outWord)\n{\n#if WIDE\n    outWord = 2;\n#else\n    outWord = 1;\n"
+                                "#endif\n}\n")
+        directional = ("--argument-bindings", "directional", "--define", "WIDE=0", "wide.lusl")
+        narrow = run("migrate", *directional, root=self.root)
+        self.assertEqual((narrow.returncode, narrow.stdout), (0, ""), narrow.stderr)
+        self.assertIn("wide.lusl:4:5: note inactive-code: ", narrow.stderr)
+        both = run("migrate", *directional, "--group", "--define", "WIDE=1", "wide.lusl", root=self.root)
+        self.assertEqual(both.returncode, 0, both.stderr)
+        self.assertIn("+    word = 2;", both.stdout)
+        self.assertIn("+    word = 1;", both.stdout)
+        self.assertEqual(run("migrate", "--group", "wide.lusl", root=self.root).returncode, 2)
+        self.assertEqual(run("migrate", "--check", "--write", "wide.lusl", root=self.root).returncode, 2)
+
+    def test_migrate_reports_what_it_cannot_read(self):
+        self.write("broken.lusl", "void F(out uint32 outWord)\n{\n    outWord = missing;\n}\n")
+        broken = run("migrate", "broken.lusl", root=self.root)
+        self.assertEqual(broken.returncode, 1)
+        self.assertIn("broken.lusl:3:15: note program-errors: ", broken.stderr)
+        self.write("only.luslh", "#pragma once\n")
+        header = run("migrate", "only.luslh", root=self.root)
+        self.assertEqual(header.returncode, 1)
+        self.assertIn("needs at least one .lusl module", header.stderr)
 
     def test_repository_sources_are_formatted(self):
         """Every .lusl and .luslh file in the repository keeps the formatter's layout."""
@@ -606,10 +702,10 @@ class LanguageServerTests(unittest.TestCase):
 
         read_only = server.request("textDocument/hover", {"textDocument": {"uri": uri},
                                                            "position": {"line": 3, "character": 18}})
-        self.assertIn("const Light light", read_only["result"]["contents"]["value"])
+        self.assertIn("const in Light light", read_only["result"]["contents"]["value"])
         writable = server.request("textDocument/hover", {"textDocument": {"uri": uri},
                                                           "position": {"line": 3, "character": 33}})
-        self.assertIn("float32 gain", writable["result"]["contents"]["value"])
+        self.assertIn("in float32 gain", writable["result"]["contents"]["value"])
         self.assertNotIn("const", writable["result"]["contents"]["value"])
         self.assertEqual(server.close(), 0)
 
@@ -659,7 +755,8 @@ class LanguageServerTests(unittest.TestCase):
         initialized = server.request("initialize", {
             "processId": None, "rootUri": self.root.as_uri(),
             "capabilities": {"workspace": {"workspaceEdit": {"documentChanges": True}}}})
-        self.assertEqual(initialized["result"]["capabilities"]["codeActionProvider"], {"codeActionKinds": ["quickfix"]})
+        self.assertEqual(initialized["result"]["capabilities"]["codeActionProvider"],
+                         {"codeActionKinds": ["quickfix", "refactor.rewrite"]})
         server.notify("initialized", {})
         uri = (self.root / "fixes.lusl").as_uri()
         # A comment with non-ASCII text precedes the first repair on its line: é is one UTF-16 unit and two
@@ -781,7 +878,8 @@ class LanguageServerTests(unittest.TestCase):
     def request_actions(self, uri, span=None):
         everything = {"start": {"line": 0, "character": 0}, "end": {"line": 1000, "character": 0}}
         return self.server.request("textDocument/codeAction", {
-            "textDocument": {"uri": uri}, "range": span or everything, "context": {"diagnostics": []}})["result"]
+            "textDocument": {"uri": uri}, "range": span or everything, "context": {
+                "diagnostics": [], "only": ["quickfix"]}})["result"]
 
     def test_receiver_fix_matches_a_handwritten_surface_call(self):
         """Both light types, positional and named over CRLF lines, after text whose UTF-16 and UTF-8 widths differ."""
@@ -1139,6 +1237,388 @@ def main():
     LUSLC = arguments.luslc
     REPOSITORY = arguments.repository
     unittest.main(argv=[sys.argv[0], *remaining])
+
+
+KNIFE_SOURCE = """struct SceneQueries
+{
+    uint32 Failures;
+};
+static const uint32 SCENE_FAILURE_INVALID_ARGUMENT = 3;
+
+float32x3 RejectKnifeSample(inout SceneQueries queries, in uint32 reason)
+{
+    queries.Failures = queries.Failures + reason;
+    return float32x3(0);
+}
+"""
+
+ACTION_CAPABILITIES = {
+    "workspace": {"workspaceEdit": {"documentChanges": True, "changeAnnotationSupport": {}}},
+    "textDocument": {"codeAction": {"disabledSupport": True}},
+}
+
+
+class DirectionalServiceTests(unittest.TestCase):
+    """Parameter tokens, same-name completion and migration actions of the language service."""
+
+    MODIFIERS = ("declaration", "in", "out", "inout", "label")
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = pathlib.Path(temporary.name).resolve()
+        self.uri = (self.root / "main.lusl").as_uri()
+        self.version = 0
+
+    def start(self, rule="directional", capabilities=None):
+        server = LanguageServer(self.root, "--argument-bindings", rule)
+        self.server = server
+        self.addCleanup(self.stop)
+        self.initialized = server.request("initialize", {
+            "processId": None, "rootUri": self.root.as_uri(),
+            "capabilities": ACTION_CAPABILITIES if capabilities is None else capabilities})["result"]["capabilities"]
+        server.notify("initialized", {})
+
+    def stop(self):
+        if self.server.process.poll() is None:
+            self.server.process.kill()
+        self.server.process.wait()
+        for stream in (self.server.process.stdin, self.server.process.stdout, self.server.process.stderr):
+            if stream is not None:
+                stream.close()
+
+    def show(self, text):
+        """Open or replace the document and return its diagnostics."""
+        self.text = text
+        self.version += 1
+        document = {"uri": self.uri, "version": self.version}
+        if self.version == 1:
+            self.server.notify("textDocument/didOpen", {"textDocument": {**document, "languageId": "lusl",
+                                                                         "text": text}})
+        else:
+            self.server.notify("textDocument/didChange", {"textDocument": document, "contentChanges": [{"text": text}]})
+        return self.server.diagnostics()["diagnostics"]
+
+    def position(self, offset):
+        before = self.text[:offset]
+        line = before.split("\n")[-1]
+        return {"line": before.count("\n"), "character": len(line.encode("utf-16-le")) // 2}
+
+    def offset(self, position):
+        lines = self.text.split("\n")
+        line = lines[position["line"]].encode("utf-16-le")[:position["character"] * 2].decode("utf-16-le")
+        return sum(len(item) + 1 for item in lines[:position["line"]]) + len(line)
+
+    def tokens(self):
+        """Each token as (line, spelling, modifiers)."""
+        data = self.server.request("textDocument/semanticTokens/full",
+                                   {"textDocument": {"uri": self.uri}})["result"]["data"]
+        line = character = 0
+        found = []
+        for index in range(0, len(data), 5):
+            delta_line, delta_start, length, kind, modifiers = data[index:index + 5]
+            character = delta_start if delta_line else character + delta_start
+            line += delta_line
+            self.assertEqual(kind, 0)
+            start = self.offset({"line": line, "character": character})
+            end = self.offset({"line": line, "character": character + length})
+            names = {name for bit, name in enumerate(self.MODIFIERS) if modifiers & (1 << bit)}
+            found.append((line, self.text[start:end], names))
+        return found
+
+    def complete(self, template):
+        """Complete at `|` and return (every item, the binding items)."""
+        caret = template.index("|")
+        self.show(template.replace("|", "", 1))
+        items = self.server.request("textDocument/completion", {
+            "textDocument": {"uri": self.uri}, "position": self.position(caret)})["result"]
+        return items, [item for item in items if "textEdit" in item]
+
+    def bindings(self, template):
+        items, bindings = self.complete(template)
+        # Ordinary suggestions stay available whether or not a binding is offered.
+        self.assertIn("RejectKnifeSample", {item["label"] for item in items})
+        return [item["label"] for item in bindings]
+
+    def apply(self, edits):
+        text = self.text
+        spans = sorted(((self.offset(edit["range"]["start"]), self.offset(edit["range"]["end"]), edit["newText"])
+                        for edit in edits), key=lambda span: span[0], reverse=True)
+        for start, end, inserted in spans:
+            text = text[:start] + inserted + text[end:]
+        return text
+
+    def actions(self, marker, trigger=1):
+        position = self.position(self.text.index(marker))
+        return {action["title"]: action for action in self.server.request("textDocument/codeAction", {
+            "textDocument": {"uri": self.uri}, "range": {"start": position, "end": position},
+            "context": {"diagnostics": [], "triggerKind": trigger}})["result"]}
+
+    def test_tokens_keep_the_declared_direction_at_every_use(self):
+        self.start()
+        legend = self.initialized["semanticTokensProvider"]["legend"]
+        self.assertEqual(legend, {"tokenTypes": ["parameter"], "tokenModifiers": list(self.MODIFIERS)})
+        self.assertEqual(self.show(
+            "// \U0001F600\n"
+            "void AccumulatePower(in float32 contribution, inout float32 total, out float32 previous)\n{\n"
+            "    previous = total;\n    total += contribution;\n}\n"), [])
+        self.assertEqual(self.tokens(), [
+            (1, "contribution", {"declaration", "in"}),
+            (1, "total", {"declaration", "inout"}),
+            (1, "previous", {"declaration", "out"}),
+            (3, "previous", {"out"}),
+            (3, "total", {"inout"}),
+            (4, "total", {"inout"}),
+            (4, "contribution", {"in"}),
+        ])
+
+    def test_tokens_separate_labels_fields_and_locals_from_parameters(self):
+        self.start()
+        # A field of the same name breaks the naming rule, and still is not a parameter.
+        self.assertEqual([item["code"] for item in self.show(
+            KNIFE_SOURCE +
+            "struct Holder\n{\n    SceneQueries queries;\n};\n"
+            "float32x3 Forward(inout SceneQueries queries)\n{\n"
+            "    return RejectKnifeSample(queries <=> queries, reason = 1);\n}\n"
+            "float32x3 Local()\n{\n    Holder holder = {.queries = {.Failures = 0}};\n"
+            "    SceneQueries queries = holder.queries;\n"
+            "    return RejectKnifeSample(queries <=> queries, reason = 1);\n}\n")], ["LUSL0601"])
+        after = KNIFE_SOURCE.count("\n")
+        self.assertEqual([token for token in self.tokens() if token[0] > after], [
+            (after + 4, "queries", {"declaration", "inout"}),
+            # The callee's label, then the caller's own inout parameter.
+            (after + 6, "queries", {"inout", "label"}),
+            (after + 6, "queries", {"inout"}),
+            (after + 6, "reason", {"in", "label"}),
+            # The caller's variable is a local: no token, so no parameter color.
+            (after + 12, "queries", {"inout", "label"}),
+            (after + 12, "reason", {"in", "label"}),
+        ])
+
+    def test_tokens_follow_edits_and_disappear_without_a_model(self):
+        self.start()
+        source = "void Load(out float32 value)\n{\n    value = 1;\n}\n"
+        self.assertEqual(self.show(source), [])
+        self.assertEqual([token[2] for token in self.tokens()], [{"declaration", "out"}, {"out"}])
+        self.show(source.replace("out float32", "inout float32"))
+        self.assertEqual([token[2] for token in self.tokens()], [{"declaration", "inout"}, {"inout"}])
+        self.show(source.replace("value = 1;", "value = (;"))
+        self.assertEqual(self.tokens(), [])
+        self.show(source)
+        self.assertEqual(len(self.tokens()), 2)
+
+    def test_tokens_resolve_included_declarations_and_configuration(self):
+        (self.root / "load.luslh").write_text(
+            "void Load(out float32 value)\n{\n    value = 1;\n}\n", encoding="utf-8")
+        self.start()
+        self.assertEqual(self.show('#include "load.luslh"\nfloat32 Use()\n{\n    float32 value;\n'
+                                   "    Load(value => value);\n    return value;\n}\n"), [])
+        self.assertEqual(self.tokens(), [(4, "value", {"out", "label"})])
+
+    def test_completes_the_whole_binding_from_a_prefix(self):
+        for rule in ("directional", "compatible"):
+            with self.subTest(rule=rule):
+                self.version = 0
+                self.start(rule)
+                template = (KNIFE_SOURCE + "float32x3 Fail(in SceneQueries scene)\n{\n"
+                            "    SceneQueries queries = scene;\n"
+                            "    return RejectKnifeSample(\n        quer|, // keep\n"
+                            "        reason   = SCENE_FAILURE_INVALID_ARGUMENT);\n}\n")
+                items, bindings = self.complete(template)
+                self.assertEqual([item["label"] for item in bindings], ["queries <=> queries"])
+                binding = bindings[0]
+                self.assertEqual(binding["filterText"], "queries")
+                self.assertEqual(binding["detail"], "inout SceneQueries queries")
+                self.assertEqual(items[0], binding)
+                completed = self.apply([binding["textEdit"]])
+                self.assertEqual(completed, template.replace("quer|", "queries <=> queries"))
+                # Strict style asks for direction prefixes under the compatible rule only.
+                self.assertEqual({item["code"] for item in self.show(completed)},
+                                 set() if rule == "directional" else {"LUSL0601"})
+                self.stop()
+
+    def test_selects_the_operator_from_the_declaration(self):
+        self.start()
+        declarations = KNIFE_SOURCE + (
+            "struct Ray\n{\n    float32x3 OriginWorld;\n};\n"
+            "void Generate(in uint32 launch, out Ray ray)\n{\n    ray.OriginWorld = float32x3(float32(launch));\n}\n")
+        body = "float32x3 Use(in uint32 launch)\n{\n    Ray ray;\n    Generate(@);\n    return ray.OriginWorld;\n}\n"
+        self.assertEqual(self.bindings(declarations + body.replace("@", "la|, ray => ray")), ["launch = launch"])
+        self.assertEqual(self.bindings(declarations + body.replace("@", "launch = launch, r|")), ["ray => ray"])
+        # Arguments that are still missing do not withhold a binding, and nothing typed lists all.
+        self.assertEqual(self.bindings(declarations + body.replace("@", "la|")), ["launch = launch"])
+        self.assertEqual(self.bindings(declarations + body.replace("@", "|")), ["launch = launch", "ray => ray"])
+        # An unfinished statement, and an unrelated error after the call.
+        self.assertEqual(self.bindings(declarations + body.replace("@);", "launch = launch, ra|")), ["ray => ray"])
+        self.assertEqual(self.bindings(declarations + body.replace("@", "la|").replace("return ray.", "return nope.")),
+                         ["launch = launch"])
+
+    def test_withholds_bindings_the_checker_rejects(self):
+        self.start()
+        caller = "float32x3 Use(@)\n{\n    %return RejectKnifeSample(quer|, reason = 1);\n}\n"
+
+        def offered(parameters, statements="", source=KNIFE_SOURCE):
+            return self.bindings(source + caller.replace("@", parameters).replace("%", statements))
+
+        self.assertEqual(offered("inout SceneQueries queries"), ["queries <=> queries"])
+        self.assertEqual(offered(""), [], "no variable")
+        self.assertEqual(offered("in float32 queries"), [], "incompatible type")
+        self.assertEqual(offered("const in SceneQueries queries"), [], "read-only parameter")
+        self.assertEqual(offered("", "const SceneQueries queries = {.Failures = 0};\n    "), [], "constant")
+        self.assertEqual(offered("", "SceneQueries queries;\n    "), [], "uninitialized for inout")
+        output = KNIFE_SOURCE.replace("inout SceneQueries queries", "out SceneQueries queries").replace(
+            "queries.Failures = queries.Failures + reason", "queries.Failures = reason")
+        self.assertEqual(offered("", "SceneQueries queries;\n    ", output), ["queries => queries"])
+        self.assertEqual(offered("in SceneQueries queries, in float32 queriesTotal"), ["queries <=> queries"])
+        # A nested scope that has ended does not declare the variable.
+        self.assertEqual(offered("", "{\n        SceneQueries queries = {.Failures = 0};\n    }\n    "), [])
+
+    def test_withholds_bindings_for_read_only_storage_and_overlapping_writes(self):
+        self.start()
+        source = KNIFE_SOURCE + ("StructuredBuffer<uint32> records;\n"
+                                 "void Swap(inout uint32 left, inout uint32 right)\n{\n"
+                                 "    const uint32 kept = left;\n    left = right;\n    right = kept;\n}\n"
+                                 "void Store(inout StructuredBuffer<uint32> other)\n{\n}\n")
+        use = "void Use(inout uint32 left, inout uint32 right)\n{\n    Swap(@);\n}\n"
+        self.assertEqual(self.bindings(source.replace("void Store(inout StructuredBuffer<uint32> other)\n{\n}\n", "") +
+                                       use.replace("@", "left <=> left, rig|")), ["right <=> right"])
+        plain = source.replace("void Store(inout StructuredBuffer<uint32> other)\n{\n}\n", "")
+        self.assertEqual(self.bindings(plain + use.replace("@", "left <=> right, rig|")), [], "overlap")
+        # The parameter is bound before, or after, the caret.
+        self.assertEqual(self.bindings(plain + use.replace("@", "left <=> left, lef|")), [])
+        self.assertEqual(self.bindings(plain + use.replace("@", "lef|, left <=> left")), [])
+        # Part of an expression, a value beside a label, and a comment are not a new argument.
+        self.assertEqual(self.bindings(plain + use.replace("@", "left <=> lef|")), [])
+        self.assertEqual(self.bindings(plain + use.replace("@", "lef| + 1")), [])
+
+    def test_withholds_bindings_for_ambiguous_signatures(self):
+        self.start()
+        overloads = KNIFE_SOURCE + (
+            "void Mix(in uint32 seed, in uint32 count)\n{\n}\n"
+            "void Mix(out uint32 seed, in float32 weight)\n{\n    seed = 1;\n}\n")
+        use = "void Use()\n{\n    uint32 seed = 0;\n    Mix(@);\n    seed = seed + 1;\n}\n"
+        self.assertEqual(self.bindings(overloads + use.replace("@", "see|")), [])
+        self.assertEqual(self.bindings(overloads + use.replace("@", "see|, weight = 1.0")), ["seed => seed"])
+        self.assertEqual(self.bindings(overloads + use.replace("@", "see|, count = 1")), ["seed = seed"])
+
+    def test_completes_built_in_labels_methods_and_visible_locals(self):
+        self.start()
+        source = KNIFE_SOURCE + (
+            "RWStructuredBuffer<uint32> counters;\n"
+            "struct Meter\n{\n    float32 Total;\n    void Read(out float32 level)\n    {\n        level = Total;\n"
+            "    }\n};\n"
+            "float32 Use(in Meter meter)\n{\n    uint32 original;\n    float32 level;\n"
+            "    InterlockedAdd(destination = counters[0], value = 1, original => original);\n"
+            "    meter.Read(level => level);\n    return level + float32(original);\n}\n")
+        self.assertEqual(self.show(source), [])
+        self.assertEqual(self.bindings(source.replace("original => original", "orig|")), ["original => original"])
+        self.assertEqual(self.bindings(source.replace("level => level", "lev|")), ["level => level"])
+        items, _ = self.complete(source.replace("return level", "|return level"))
+        labels = [item["label"] for item in items]
+        for name in ("meter", "original", "level"):
+            self.assertEqual(labels.count(name), 1, name)
+        items, _ = self.complete(source.replace("    uint32 original;", "    |uint32 original;"))
+        self.assertNotIn("level", {item["label"] for item in items})
+
+    def test_migrates_the_call_at_the_caret_and_the_file(self):
+        self.start("compatible")
+        source = KNIFE_SOURCE + (
+            "// \U0001F600\nfloat32x3 First(inout SceneQueries inoutQueries)\n{\n"
+            "    return RejectKnifeSample(inout inoutQueries, /* why */ 1);\n}\n"
+            "float32x3 Second(inout SceneQueries inoutQueries)\n{\n"
+            "    return RejectKnifeSample(queries = inout inoutQueries, reason = 2);\n}\n")
+        self.show(source)
+        call = "Write this call's arguments with direction operators"
+        whole = "Write every call in this file with direction operators"
+        # Moving the caret offers the call only.
+        self.assertEqual(set(self.actions("/* why", trigger=2)), {call})
+        actions = self.actions("/* why")
+        self.assertLessEqual({call, whole}, set(actions))
+        self.assertEqual(actions[call]["kind"], "refactor.rewrite")
+        # The caret may rest on the function's name or among its arguments.
+        self.assertIn(call, self.actions("RejectKnifeSample(inout inoutQueries"))
+        change = actions[call]["edit"]["documentChanges"][0]
+        self.assertEqual(change["textDocument"], {"uri": self.uri, "version": self.version})
+        self.assertNotIn("changeAnnotations", actions[call]["edit"])
+        self.assertIn("RejectKnifeSample(queries <=> inoutQueries, /* why */ reason = 1)", self.apply(change["edits"]))
+        self.assertIn("queries = inout inoutQueries, reason = 2", self.apply(change["edits"]))
+        edit = actions[whole]["edit"]
+        self.assertTrue(edit["changeAnnotations"]["argument-migration"]["needsConfirmation"])
+        migrated = self.apply(edit["documentChanges"][0]["edits"])
+        self.assertNotIn("= inout", migrated)
+        self.show(migrated)
+        self.assertEqual([title for title in self.actions("/* why") if title.startswith("Write")], [])
+        self.assertEqual(self.actions("return RejectKnifeSample", trigger=2), {})
+
+    def test_repairs_directional_errors_and_explains_blocked_places(self):
+        (self.root / "shared.luslh").write_text(
+            "void Load(out float32 outValue)\n{\n    outValue = 1;\n}\n", encoding="utf-8")
+        self.start()
+        call = "Write this call's arguments with direction operators"
+        rename = "Drop the out and inout prefixes of this file's parameters"
+        source = ('#include "shared.luslh"\n#define DESTINATION out value\n'
+                  "void Measure(out float32 outSize, in float32 outgoingWorld)\n{\n    outSize = outgoingWorld;\n}\n"
+                  "float32 Use()\n{\n    float32 value;\n    float32 size;\n    Load(out value);\n"
+                  "    Measure(out size, 2);\n    Load(DESTINATION);\n    return value + size;\n}\n")
+        self.assertNotEqual(self.show(source), [])
+        actions = self.actions("out size, 2")
+        self.assertEqual(actions[call]["kind"], "quickfix")
+        self.assertIn("Measure(outSize => size, outgoingWorld = 2)",
+                      self.apply(actions[call]["edit"]["documentChanges"][0]["edits"]))
+        blocked = self.actions("DESTINATION);")[call]
+        self.assertNotIn("edit", blocked)
+        self.assertIn("macro", blocked["disabled"]["reason"])
+        renamed = self.actions("out float32 outSize")[rename]["edit"]
+        text = self.apply(renamed["documentChanges"][0]["edits"])
+        self.assertIn("void Measure(out float32 size, in float32 outgoingWorld)", text)
+        self.assertIn("Measure(size => size, outgoingWorld = 2)", text)
+        # The header's parameter keeps its name: its other callers are not in this program.
+        self.assertIn("Load(outValue => value)", text)
+
+    def test_withholds_a_rename_that_an_included_header_names(self):
+        (self.root / "caller.luslh").write_text(
+            "void Call(inout float32 total)\n{\n    Forward(outArea => total);\n}\n", encoding="utf-8")
+        self.start()
+        rename = "Drop the out and inout prefixes of this file's parameters"
+        self.assertEqual(self.show("void Forward(out float32 outArea)\n{\n    outArea = 1;\n}\n"
+                                   '#include "caller.luslh"\n'), [])
+        blocked = self.actions("out float32 outArea")[rename]
+        self.assertNotIn("edit", blocked)
+        self.assertIn("caller.luslh", blocked["disabled"]["reason"])
+
+    def test_explains_a_blocked_call_around_one_that_migrates(self):
+        self.start("compatible")
+        call = "Write this call's arguments with direction operators"
+        self.show("#define TARGETS 1.0, out sink\n"
+                  "float32 Inner(in float32 value, inout float32 inoutTotal)\n{\n    return value;\n}\n"
+                  "void Outer(in float32 first, in float32 second, out float32 outValue)\n"
+                  "{\n    outValue = first + second;\n}\n"
+                  "void Use()\n{\n    float32 total = 0;\n    float32 sink;\n"
+                  "    Outer(Inner(1.0, inout total), TARGETS);\n}\n")
+        blocked = self.actions("Outer(Inner")[call]
+        self.assertNotIn("edit", blocked)
+        self.assertIn("macro", blocked["disabled"]["reason"])
+        nested = self.actions("inout total)")[call]["edit"]["documentChanges"][0]["edits"]
+        self.assertIn("Inner(value = 1.0, inoutTotal <=> total), TARGETS", self.apply(nested))
+
+    def test_an_output_initializer_leaves_its_binding_an_output(self):
+        self.start()
+        found = self.complete("void Find(in float32 value, out uint32 triangleIndex = 0)\n{\n}\n"
+                              "void Use()\n{\n    uint32 triangleIndex;\n    Find(value = 1.0, tri|);\n}\n")[1]
+        self.assertEqual([item["label"] for item in found], ["triangleIndex => triangleIndex"])
+        self.assertEqual(self.show(self.text.replace("tri);", "triangleIndex => triangleIndex);")), [])
+        self.assertEqual([names for _, name, names in self.tokens() if name == "triangleIndex"],
+                         [{"declaration", "out"}, {"out", "label"}])
+
+    def test_completes_a_binding_when_forwarding_to_an_overload(self):
+        self.start()
+        mix = ("void Mix(inout uint32 queries, in uint32 launch)\n{\n    queries = queries + launch;\n}\n"
+               "void Mix(%s)\n{\n    Mix(quer|%s);\n}\n")
+        forwarded = self.complete(mix % ("inout uint32 queries", ", launch = 1"))[1]
+        self.assertEqual([item["label"] for item in forwarded], ["queries <=> queries"])
+        # Alone, the binding would select the enclosing overload, and LUSL has no recursion.
+        self.assertEqual(self.complete(mix % ("inout uint32 queries", ""))[1], [])
+        self.assertEqual(self.complete(mix % ("inout uint32 total", ", launch = 1"))[1], [])
 
 
 if __name__ == "__main__":

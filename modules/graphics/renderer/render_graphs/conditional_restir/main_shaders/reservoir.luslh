@@ -95,7 +95,9 @@ uint32 SamplePassIndex(in RayLaunch launch, in uint32 dimension, in uint32 count
 {
     uint32 index = 0;
     if (TrySampleRandomBounded(launch.Seed, MakePassAddress(launch, dimension), count, out index) == false)
+    {
         FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+    }
     return index;
 }
 
@@ -104,9 +106,13 @@ bool HasCapacity(in RWStructuredBuffer<uint32x4> inputWords, in RWStructuredBuff
     uint32 firstWords = inputWords.GetDimensions();
     uint32 secondWords = firstWords;
     if (hasSecond == true)
+    {
         secondWords = outputWords.GetDimensions();
+    }
     if (launch.ExtentPixel.x == 0 || launch.ExtentPixel.y == 0 || any(launch.ExtentPixel > uint32x2(EXTENT_MASK)) == true)
+    {
         return false;
+    }
     uint32 capacity = (hasSecond == true ? min(firstWords, secondWords) : firstWords) / RESERVOIR_WORDS;
     return launch.ExtentPixel.x <= capacity / launch.ExtentPixel.y;
 }
@@ -133,9 +139,13 @@ void StoreWord(in RWStructuredBuffer<uint32x4> inputWords, in RWStructuredBuffer
 {
     uint32 address = pixel * RESERVOIR_WORDS + word;
     if (isSecond == true)
+    {
         outputWords[address] = value;
+    }
     else
+    {
         inputWords[address] = value;
+    }
 }
 
 Reservoir LoadReservoir(in RWStructuredBuffer<uint32x4> inputWords, in RWStructuredBuffer<uint32x4> outputWords, in uint32 pixel, in bool isSecond)
@@ -204,7 +214,9 @@ bool HasIdentity(in Reservoir source, in SceneContext scene, in RayLaunch launch
 bool IsCurrentRecord(in Reservoir source, in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
 {
     if (source.SampleIndex == launch.SampleIndex && HasIdentity(source, scene, launch) == true)
+    {
         return true;
+    }
     FailSceneQuery(inout inoutQueries,
                    source.SampleIndex == launch.SampleIndex && source.LayoutTag == FAILED_LAYOUT_TAG
                    ? source.FailureReason
@@ -224,13 +236,19 @@ bool IsCurrentRecord(in Reservoir source, in SceneContext scene, in RayLaunch la
 {
     // Glass is a delta interface: no reconnection or terminal connection reaches its lobes.
     if (IsDielectricMaterial(material) == true)
+    {
         return float32x3(0);
+    }
     float32x3 value = float32x3(0.0);
     float32 density = 0.0;
     if (shouldUseLayeredBsdf == true)
+    {
         EvaluateStandardBsdf(material, viewWorld, lightWorld, random, out value, out density);
+    }
     else
+    {
         EvaluateStandardBsdf(material, viewWorld, lightWorld, out value, out density);
+    }
     return value;
 }
 
@@ -250,7 +268,9 @@ Prefix TracePrefix(in SceneContext scene, in RayLaunch launch, in SurfaceHit pri
     result.MaterialRandom = MakeMaterialRandom(launch, GATHER_MATERIAL_EVENT);
     result.IsValid = primary.IsValid;
     if (result.IsValid == false || CRIS_PREFIX_BOUNCES == 0)
+    {
         return result;
+    }
     MaterialSample material = EvaluateMaterial(scene, primary);
     if (material.IsValid == false)
     {
@@ -269,10 +289,14 @@ Prefix TracePrefix(in SceneContext scene, in RayLaunch launch, in SurfaceHit pri
         return result;
     }
     if (step.HasSample == false || any(step.Weight > float32x3(0.0)) == false)
+    {
         return result;
+    }
     float32x3 directionWorld = NormalizeOrZero(step.DirectionWorld);
     if (any(directionWorld != float32x3(0.0)) == false)
+    {
         return result;
+    }
     // Coatings provide a path ratio from their internal walk; never reconstruct f*cos/pdf.
     result.Throughput = step.Weight;
     result.ViewWorld = -directionWorld;
@@ -309,11 +333,15 @@ float32x3 EvaluateAreaContributionBody(in SceneContext scene,
         return float32x3(0);
     }
     if (prefix.IsValid == false || (suffix.SuffixBounces > 0 && any(suffix.TailCoefficient > float32x3(0.0)) == false))
+    {
         return float32x3(0);
+    }
     float32x3 offsetWorld = endpoint.PositionWorld - prefix.Hit.PositionWorld;
     float32 distanceSquaredWorld = dot(offsetWorld, offsetWorld);
     if (distanceSquaredWorld <= 0)
+    {
         return float32x3(0);
+    }
     float32x3 directionWorld = offsetWorld * rsqrt(distanceSquaredWorld);
     MaterialSample material = EvaluateMaterial(scene, prefix.Hit);
     float32x3 bsdfValue =
@@ -439,7 +467,9 @@ void MergeReservoir(in SceneContext scene,
                     inout RayQueryContext inoutQueries)
 {
     if (source.CandidateCount == 0)
+    {
         return;
+    }
     if (source.TriangleIndex == SCENE_INVALID_INDEX)
     {
         inoutResult.CandidateCount += source.CandidateCount;
@@ -467,7 +497,9 @@ void FinalizeReservoir(in SceneContext scene,
     // Capping is a confidence policy; it must never change the finalized contribution weight.
     inoutResult.CandidateCount = min(inoutResult.CandidateCount, CRIS_HISTORY_LIMIT);
     if (IsFiniteBits(inoutResult.Weight) == false || inoutResult.Weight < 0)
+    {
         FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+    }
 }
 
 /// Final gather: integrate the stored suffix with a fresh prefix and its own throughput. Visibility is
@@ -475,11 +507,15 @@ void FinalizeReservoir(in SceneContext scene,
 float32x3 GatherSuffix(in SceneContext scene, in Prefix prefix, in Reservoir reservoir, inout RayQueryContext inoutQueries)
 {
     if (prefix.IsValid == false || reservoir.TriangleIndex == SCENE_INVALID_INDEX || reservoir.Weight <= 0)
+    {
         return float32x3(0);
+    }
     SurfaceHit endpoint = GetSurfaceHit(scene, reservoir.TriangleIndex, reservoir.Barycentric);
     float32x3 contribution = EvaluateAreaContribution(scene, prefix, reservoir, true, inout inoutQueries);
     if (any(contribution > float32x3(0.0)) == false)
+    {
         return float32x3(0);
+    }
     float32x3 offsetWorld = endpoint.PositionWorld - prefix.Hit.PositionWorld;
     IncidentLightSample light = 0;
     light.TriangleIndex = reservoir.TriangleIndex;

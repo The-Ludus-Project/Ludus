@@ -105,7 +105,9 @@ bool TestProductionVisibility(in SceneContext scene,
                               inout RayQueryContext inoutQueries)
 {
     if (reservoir.TriangleIndex == SCENE_INVALID_INDEX || reservoir.Weight <= 0)
+    {
         return false;
+    }
     SurfaceHit endpoint = GetSurfaceHit(scene, reservoir.TriangleIndex, reservoir.Barycentric);
     if (endpoint.IsValid == false)
     {
@@ -115,7 +117,9 @@ bool TestProductionVisibility(in SceneContext scene,
     const float32x3 offsetWorld = endpoint.PositionWorld - receiver.PositionWorld;
     float32 distanceWorld = length(offsetWorld);
     if (distanceWorld <= 0)
+    {
         return false;
+    }
     IncidentLightSample sample = 0;
     sample.TriangleIndex = reservoir.TriangleIndex;
     sample.Barycentric = reservoir.Barycentric;
@@ -131,7 +135,9 @@ float32x3 EvaluateProductionShading(in SceneContext scene, in SurfaceHit receive
 {
     if (reservoir.IsVisible == false || reservoir.Value.TriangleIndex == SCENE_INVALID_INDEX ||
         reservoir.Value.Weight <= 0)
+    {
         return float32x3(0);
+    }
     return EvaluateSampleContributionArea(scene, receiver, reservoir.Value.TriangleIndex, reservoir.Value.Barycentric) *
         reservoir.Value.Weight;
 }
@@ -140,6 +146,8 @@ uint32 SampleProductionIndex(in RayLaunch launch, in RandomAddress address, in u
 {
     uint32 value = 0;
     if (TrySampleRandomBounded(launch.Seed, address, bound, out value) == false)
+    {
         FailSceneQuery(inout inoutQueries, SCENE_FAILURE_RANDOM_EXHAUSTED);
+    }
     return value;
 }

@@ -25,7 +25,9 @@ void SetFgReceiver(in FgPoint point, in RayLaunch launch, inout FgPathReservoir 
 {
     FgPoint result = 0;
     if (reservoir.ReceiverTriangle == FG_INVALID)
+    {
         return result;
+    }
     SurfaceHit hit = GetSurfaceHit(scene, reservoir.ReceiverTriangle, reservoir.ReceiverBarycentric);
     if (TryMakeFgPoint(scene, hit, reservoir.ViewDirectionWorld, inout inoutQueries, out result) == true)
     {
@@ -37,7 +39,9 @@ void SetFgReceiver(in FgPoint point, in RayLaunch launch, inout FgPathReservoir 
 [noinline] bool IsFgPhotonNear(in SceneContext scene, in FgPhoton photon, in FgPoint point)
 {
     if (photon.Triangle == FG_INVALID || point.IsValid == false)
+    {
         return false;
+    }
     SurfaceHit hit = GetSurfaceHit(scene, photon.Triangle, photon.Barycentric);
     float32x3 offsetWorld = hit.PositionWorld - point.Hit.PositionWorld;
     return hit.IsValid == true && dot(offsetWorld, offsetWorld) < FG_GATHER_RADIUS_WORLD * FG_GATHER_RADIUS_WORLD &&
@@ -52,11 +56,15 @@ float32x3 EvaluateFgPathBody(in SceneContext scene,
                              inout RayQueryContext inoutQueries)
 {
     if (receiver.IsValid == false || reservoir.Photon.Triangle == FG_INVALID)
+    {
         return float32x3(0);
+    }
     if ((reservoir.Flags & FG_RADIANCE_FLAG) != 0)
     {
         if (receiver.Depth == 0 || IsFgPhotonNear(scene, reservoir.Photon, receiver) == false)
+        {
             return float32x3(0);
+        }
         return receiver.Throughput *
             EvaluateFgPhotonDensity(EvaluateFgBsdf(receiver, reservoir.Photon.IncomingWorld), reservoir.Photon.Flux);
     }
@@ -64,15 +72,21 @@ float32x3 EvaluateFgPathBody(in SceneContext scene,
     float32x3 offsetWorld = gatherHit.PositionWorld - receiver.Hit.PositionWorld;
     float32 squaredDistance = dot(offsetWorld, offsetWorld);
     if (gatherHit.IsValid == false || squaredDistance <= 0)
+    {
         return float32x3(0);
+    }
     float32x3 directionWorld = offsetWorld * rsqrt(squaredDistance);
     FgPoint gatherPoint = 0;
     if (TryMakeFgPoint(scene, gatherHit, -directionWorld, inout inoutQueries, out gatherPoint) == false ||
         IsFgDiffuse(gatherPoint.Material) == false || IsFgPhotonNear(scene, reservoir.Photon, gatherPoint) == false)
+    {
         return float32x3(0);
+    }
     float32 cosine = dot(receiver.Material.ShadingNormalWorld, directionWorld);
     if (cosine <= 0 || dot(gatherHit.GeometricNormalWorld, -directionWorld) <= 0)
+    {
         return float32x3(0);
+    }
     if (shouldTestVisibility == true)
     {
         IncidentLightSample connection = 0;
@@ -83,7 +97,9 @@ float32x3 EvaluateFgPathBody(in SceneContext scene,
         connection.HasFiniteEndpoint = true;
         connection.HasSample = true;
         if (TestVisibility(scene, inout inoutQueries, receiver.Hit, connection) != SceneQuery::Miss)
+        {
             return float32x3(0);
+        }
     }
     return receiver.Throughput * EvaluateFgBsdf(receiver, directionWorld) * cosine *
         EvaluateFgPhotonDensity(EvaluateFgBsdf(gatherPoint, reservoir.Photon.IncomingWorld), reservoir.Photon.Flux);
@@ -124,7 +140,9 @@ void FinishFgPath(in RWStructuredBuffer<uint32x4> inputWords, in RWStructuredBuf
                   inout RayQueryContext inoutQueries)
 {
     if (IsFiniteBits(reservoir.Weight) == false || reservoir.Weight < 0 || IsFiniteBits(reservoir.Throughput) == false)
+    {
         FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+    }
     if (inoutQueries.HasFailed == true)
     {
         reservoir.Weight = 0;
@@ -150,10 +168,14 @@ bool IsCurrentFgPath(in FgPathReservoir reservoir, in SceneContext scene, in Ray
 void RecordFgGuiding(in RWStructuredBuffer<uint32x4> inputWords, in FgPhoton photon, in float32x3 contribution)
 {
     if (photon.Triangle == FG_INVALID || photon.Light >= FG_MAXIMUM_LIGHTS || photon.Cell >= FG_DIRECTION_CELLS)
+    {
         return;
+    }
     float32 luminance = ComputeSceneLinearLuminance(contribution);
     if (luminance <= 0 || IsFiniteBits(luminance) == false)
+    {
         return;
+    }
     uint32 discrete = uint32(clamp(luminance * FG_GUIDING_DISCRETIZATION, 1, float32(FG_MAXIMUM_GUIDING_CONTRIBUTION)));
     uint32 previous = 0;
     AddGraphWord(inputWords, GetFgLightAddress(photon.Light) + 1 + photon.Cell, 1, discrete, out previous);

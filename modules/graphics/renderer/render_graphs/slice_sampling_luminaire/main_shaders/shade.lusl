@@ -61,7 +61,9 @@ float32x3 SampleLuminaire(in SceneContext scene,
 {
     uint32 luminaireCount = GetLuminaireCount(scene);
     if (luminaireCount == 0)
+    {
         return float32x3(0);
+    }
     uint32 luminaireIndex = 0;
     if (luminaireCount > 1)
     {
@@ -70,7 +72,9 @@ float32x3 SampleLuminaire(in SceneContext scene,
     }
     LuminaireInfo info = GetLuminaireInfo(scene, luminaireIndex);
     if (info.IsValid == false)
+    {
         return float32x3(0);
+    }
     Luminaire luminaire = MakeLuminaire(info);
     LuminaireReceiver receiver = MakeLuminaireReceiver(luminaire, shadingPoint.Hit.PositionWorld);
     float32x2 seedSample = float32x2(SampleUniformFloat01(launch, SLICE_SEED_DIMENSION_FIRST),
@@ -100,7 +104,9 @@ float32x3 SampleLuminaire(in SceneContext scene,
         light = SampleLuminaireArea(luminaire, receiver, areaSample);
     }
     if (light.HasSample == false || any(light.RadianceOverDensity > float32x3(0.0)) == false)
+    {
         return float32x3(0);
+    }
     float32 cosSurface = dot(shadingPoint.ShadingNormalWorld, light.DirectionWorld);
     float32x3 bsdfValue = float32x3(0.0);
     float32 bsdfDensity = 0.0;
@@ -110,7 +116,9 @@ float32x3 SampleLuminaire(in SceneContext scene,
                          out bsdfValue,
                          out bsdfDensity);
     if (cosSurface <= 0 || any(bsdfValue > float32x3(0.0)) == false)
+    {
         return float32x3(0);
+    }
     // The panel is not scene geometry: trace to the exact panel point, which TestVisibility does not offset.
     IncidentLightSample shadowRay = 0;
     shadowRay.TriangleIndex = SCENE_INVALID_INDEX;
@@ -121,7 +129,9 @@ float32x3 SampleLuminaire(in SceneContext scene,
     shadowRay.HasSample = true;
     // An occluded or failed query adds nothing; a failure has latched queries.HasFailed.
     if (TestVisibility(scene, inout inoutQueries, shadingPoint.Hit, shadowRay) != SceneQuery::Miss)
+    {
         return float32x3(0);
+    }
     // Uniform luminaire selection: divide by its probability 1 / luminaireCount.
     return bsdfValue * light.RadianceOverDensity * (cosSurface * float32(luminaireCount));
 }

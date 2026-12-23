@@ -5,6 +5,7 @@
 #include <QByteArray>
 #include <QList>
 #include <QMap>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 
@@ -56,4 +57,11 @@ ReplaceRenderGraphShaderIncludeNames(const QByteArray& source, const QString& fi
 /// include can itself include any source. outIncludes holds the resolvable includes either way.
 [[nodiscard]] bool
 GetRenderGraphShaderIncludes(const QMap<QString, QByteArray>& files, const QString& file, QStringList& outIncludes);
+
+/// The package files the compiler reads for shader `file`, itself included, and the names of the headers from outside
+/// the package that they include (IsProvidedRenderGraphLuslHeader). Both are replaced.
+void FindRenderGraphShaderClosure(const QMap<QString, QByteArray>& files,
+                                  const QString& file,
+                                  QSet<QString>& outFiles,
+                                  QSet<QString>& outProvided);
 } // namespace ludus::editor

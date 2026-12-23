@@ -1,0 +1,69 @@
+// Issue 4015 GPU evidence: output parameters initialized on entry
+// (docs/modules/tooling/shader-language.md#output-initializers). outputs.slang is the Slang
+// equivalent with explicit assignments. Threads take one of three outcomes: an early failure, a
+// success and a failure after a write. Every destination starts with words the call must replace.
+static const uint32 OUTCOME_COUNT = 3;
+static const uint32 EARLY_FAILURE = 0;
+static const uint32 SUCCESS = 1;
+static const uint32 NO_TRIANGLE = 0xffffffff;
+static const uint32 STALE = 77;
+static const uint32 SLOT_COUNT = 4;
+static const uint32 RESULT_WORDS = 8;
+
+struct Ray
+{
+    float32x3 Origin;
+    float32 Range;
+};
+
+RWStructuredBuffer<uint32> results;
+
+bool TrySelect(
+    in uint32 id,
+    out Ray outRay = 0,
+    out float32 outDensity = 0.25,
+    out uint32 outTriangle = NO_TRIANGLE,
+    out uint32 outVisits)
+{
+    // The initialized outputs are readable at once.
+    outVisits = outTriangle == NO_TRIANGLE && outRay.Range == 0.0 ? 1 : 0;
+    if (id % OUTCOME_COUNT == EARLY_FAILURE)
+    {
+        return false;
+    }
+    outTriangle = id;
+    outRay.Origin.y = float32(id);
+    if (id % OUTCOME_COUNT == SUCCESS)
+    {
+        outRay.Range = 2.0;
+        outDensity = outDensity * float32(id);
+        return true;
+    }
+    return false;
+}
+
+uint32 Advance(inout uint32 inoutCursor)
+{
+    inoutCursor++;
+    return inoutCursor % SLOT_COUNT;
+}
+
+[stage(compute), threads(64, 1, 1)]
+void Main(in uint32x3 id : DispatchThreadId)
+{
+    Ray ray = { .Origin = float32x3(float32(STALE), float32(STALE), float32(STALE)), .Range = float32(STALE) };
+    float32 density = float32(STALE);
+    uint32 triangles[SLOT_COUNT] = 0;
+    uint32 cursor = id.x;
+    uint32 visits = STALE;
+    bool isSelected = TrySelect(id.x, out ray, out density, out triangles[Advance(inout cursor)], out visits);
+    uint32 base = id.x * RESULT_WORDS;
+    results[base] = isSelected == true ? 1 : 0;
+    results[base + 1] = asuint(ray.Origin.x);
+    results[base + 2] = asuint(ray.Origin.y);
+    results[base + 3] = asuint(ray.Range);
+    results[base + 4] = asuint(density);
+    results[base + 5] = triangles[(id.x + 1) % SLOT_COUNT];
+    results[base + 6] = visits;
+    results[base + 7] = cursor;
+}

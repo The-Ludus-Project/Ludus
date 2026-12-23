@@ -210,8 +210,14 @@ struct Symbol final
     /// True for a parameter declared `uniform`: every invocation that makes a call passes the same
     /// value, so the body may decide on it before a derivative operation.
     bool IsUniform = false;
-    /// True for a function parameter with a default value.
+    /// True for an input Parameter with a default value, which a call may leave out, and for a Field
+    /// with a default. False for every `out` and `inout` Parameter: a call supplies their arguments.
     bool HasDefault = false;
+    /// True for an `out` Parameter declared with a constant initializer, such as `out Ray outRay = 0`.
+    /// Its function assigns the constant before its first statement, so the body may read the
+    /// parameter at once and need not write it. It is not a default: a call still supplies the
+    /// destination, and overload choice, redeclarations and conformance ignore it.
+    bool HasEntryValue = false;
     /// True when IntegerValue holds the value of an integer or enumerator constant.
     bool HasIntegerValue = false;
     /// True for a function with a body.
@@ -380,6 +386,9 @@ struct SemanticModel final
     foundation::Array<Diagnostic> Diagnostics;
     /// Number of diagnostics found after `Diagnostics` reached MAX_DIAGNOSTICS.
     foundation::usize DroppedDiagnosticCount = 0;
+    /// True when the flow rules ran, such as definite assignment. They read only a model without
+    /// name, type or call errors; when false, their absence from Diagnostics proves nothing.
+    bool HasFlowResults = false;
 };
 
 /// How LUSL style rules (naming and bare `bool` operands) report.
@@ -409,6 +418,9 @@ enum class ArgumentRule : foundation::uint8
     Directional,
 };
 
+/// CheckOptions::UnfinishedCall when every call is complete.
+inline constexpr foundation::uint32 NO_UNFINISHED_CALL = 0xffffffffU;
+
 /// Options of Check.
 struct CheckOptions final
 {
@@ -420,6 +432,11 @@ struct CheckOptions final
     /// MAX_SPECIALIZATIONS mean MAX_SPECIALIZATIONS. A call that needs one more is a
     /// `specialization-budget` error, so a package keeps its compile cost within what it declared.
     foundation::usize SpecializationBudget = MAX_SPECIALIZATIONS;
+    /// For editors: the byte offset in request file 0 of the function name of one call the author is
+    /// still writing. That call may leave out required arguments; every other rule applies to the
+    /// arguments it has. When only its missing arguments could tell several overloads apart, the call
+    /// is ambiguous. NO_UNFINISHED_CALL, the default, checks every call completely.
+    foundation::uint32 UnfinishedCall = NO_UNFINISHED_CALL;
 };
 
 /// @brief Check the types, names and calls of a parsed translation unit.

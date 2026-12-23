@@ -14,6 +14,36 @@ using foundation::Array;
 using foundation::uint32;
 using foundation::usize;
 
+[[nodiscard]] std::string_view
+SpellToken(const PreprocessRequest& request, const PreprocessResult& preprocessed, uint32 token) noexcept
+{
+    return token < preprocessed.Tokens.GetSize()
+               ? internal::SpellToken(
+                     request.Files,
+                     std::string_view(preprocessed.SynthesizedText.GetData(), preprocessed.SynthesizedText.GetSize()),
+                     preprocessed.Tokens[token])
+               : std::string_view{};
+}
+
+/// The text of tokens `first` to `last`.
+// NOLINTBEGIN(bugprone-easily-swappable-parameters): the first token of a range, then the last.
+[[nodiscard]] SourceSpan
+MakeSpan(const PreprocessRequest& request, const PreprocessResult& preprocessed, uint32 first, uint32 last) noexcept
+// NOLINTEND(bugprone-easily-swappable-parameters)
+{
+    SourceSpan span;
+    if (first >= preprocessed.Tokens.GetSize() || last >= preprocessed.Tokens.GetSize())
+    {
+        return span;
+    }
+    const Token& start = preprocessed.Tokens[first];
+    span.Location = start.Location;
+    span.Bytes = internal::GetTokenRangeBytes(preprocessed, first, last);
+    span.IsEditable =
+        span.Bytes != 0 && start.ExpansionIndex == NO_EXPANSION && start.Location.FileIndex < request.Files.GetSize();
+    return span;
+}
+
 class BindingCollector final
 {
 public:
@@ -116,28 +146,13 @@ private:
 
     [[nodiscard]] std::string_view spell(uint32 token) const noexcept
     {
-        return token < mPreprocessed.Tokens.GetSize()
-                   ? internal::SpellToken(mRequest.Files,
-                                          std::string_view(mPreprocessed.SynthesizedText.GetData(),
-                                                           mPreprocessed.SynthesizedText.GetSize()),
-                                          mPreprocessed.Tokens[token])
-                   : std::string_view{};
+        return SpellToken(mRequest, mPreprocessed, token);
     }
 
     // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the first token of a range, then the last.
     [[nodiscard]] SourceSpan makeSpan(uint32 first, uint32 last) const noexcept
     {
-        SourceSpan span;
-        if (first >= mPreprocessed.Tokens.GetSize() || last >= mPreprocessed.Tokens.GetSize())
-        {
-            return span;
-        }
-        const Token& start = mPreprocessed.Tokens[first];
-        span.Location = start.Location;
-        span.Bytes = internal::GetTokenRangeBytes(mPreprocessed, first, last);
-        span.IsEditable = span.Bytes != 0 && start.ExpansionIndex == NO_EXPANSION &&
-                          start.Location.FileIndex < mRequest.Files.GetSize();
-        return span;
+        return MakeSpan(mRequest, mPreprocessed, first, last);
     }
 
     // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the use site, then what it names.
@@ -248,6 +263,38 @@ private:
     bool mIsOutOfMemory = false;
 };
 } // namespace
+
+bool DescribeParameter(const PreprocessRequest& request,
+                       const PreprocessResult& preprocessed,
+                       const SyntaxTree& tree,
+                       const SemanticModel& model,
+                       uint32 parameter,
+                       DeclaredParameter& outParameter) noexcept
+{
+    if (parameter >= model.Symbols.GetSize() || model.Symbols[parameter].Kind != SymbolKind::Parameter ||
+        model.Symbols[parameter].Declaration >= tree.Nodes.GetSize())
+    {
+        return false;
+    }
+    const Symbol& declared = model.Symbols[parameter];
+    DeclaredParameter described;
+    described.Name = SpellToken(request, preprocessed, declared.NameToken);
+    described.Direction = declared.Direction;
+    described.IsRequired = declared.HasDefault == false;
+    if (declared.HasDefault == true || declared.HasEntryValue == true)
+    {
+        // The initializer is the declaration's last child.
+        for (uint32 child = tree.Nodes[declared.Declaration].FirstChild; child != NO_NODE;
+             child = tree.Nodes[child].NextSibling)
+        {
+            described.InitializerNode = child;
+        }
+        const SyntaxNode& initializer = tree.Nodes[described.InitializerNode];
+        described.Initializer = MakeSpan(request, preprocessed, initializer.FirstToken, initializer.LastToken);
+    }
+    outParameter = described;
+    return true;
+}
 
 bool GetBuiltInParameter(std::string_view function, uint32 position, BuiltInParameter& outParameter) noexcept
 {

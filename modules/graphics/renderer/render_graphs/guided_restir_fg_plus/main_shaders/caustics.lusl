@@ -79,7 +79,9 @@ float32x3 ResampleCaustics(in SceneContext scene, in RayLaunch launch, inout Ray
         RecordFgGuiding(resources.Pool.Words, result.Photon, EvaluateFgCaustic(scene, launch, result.Photon, inout inoutQueries) * result.Weight);
     }
     if (IsFiniteBits(result.Weight) == false || result.Weight < 0)
+    {
         FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+    }
     if (inoutQueries.HasFailed == true)
     {
         result.Version = 0;

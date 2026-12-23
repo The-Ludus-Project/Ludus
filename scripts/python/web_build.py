@@ -8,6 +8,7 @@ import runpy
 import shlex
 import shutil
 import subprocess
+import time
 import urllib.request
 
 from formatting import format_source
@@ -15,34 +16,27 @@ import host_luslc
 import init_progress
 import managed_venv
 from analysis_inventory import inventory, request_codemodel, SOURCE_ROOTS
+from pinned_download import fetch
 
 AUDIO_PRESET = "web-emscripten-audio-development"
 PRESETS = ("web-emscripten-development", "web-emscripten-release", AUDIO_PRESET)
 
 
-def prepare_font_archives(root: Path, pins: dict) -> None:
+def prepare_font_archives(root: Path, pins: dict, *, sleep=time.sleep) -> None:
+    """Place each pinned archive under out/host-tools/web-text, using a later source when an earlier one fails."""
     directory = root / "out/host-tools/web-text"
     directory.mkdir(parents=True, exist_ok=True)
     for name, pin in pins.items():
         archive = directory / f"{name}-{pin['version']}.tar.xz"
-        if archive.is_file() and hashlib.sha256(archive.read_bytes()).hexdigest() == pin["sha256"]:
-            continue
         errors = []
         for url in pin["urls"]:
             try:
-                request = urllib.request.Request(url, headers={"Accept": "application/octet-stream"})
-                with urllib.request.urlopen(request, timeout=120) as response:
-                    data = response.read()
-                if hashlib.sha256(data).hexdigest() != pin["sha256"]:
-                    raise ValueError("checksum mismatch")
-                temporary = archive.with_suffix(".part")
-                temporary.write_bytes(data)
-                temporary.replace(archive)
+                fetch(name, {"url": url, "sha256": pin["sha256"]}, archive, sleep=sleep)
                 break
-            except (OSError, ValueError) as error:
-                errors.append(f"{url}: {error}")
+            except RuntimeError as error:
+                errors.append(str(error))
         else:
-            raise RuntimeError(f"Could not obtain the verified {name} archive: " + "; ".join(errors))
+            raise RuntimeError(f"Could not obtain the verified {name} archive:\n" + "\n".join(errors))
 
 
 def analysis_commands(root: Path, entries: list[dict], tidy: str, sysroot: Path,

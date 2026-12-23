@@ -89,7 +89,9 @@ float32x3 SampleLightStrategy(in SceneContext scene,
 {
     uint32 lightCount = GetLightCount(scene);
     if (lightCount == 0)
+    {
         return float32x3(0);
+    }
     SelectedLight selected = 0;
     selected.LightIndex =
         min(uint32(SampleGiRandom(launch, dimensionFirst + VERTEX_LIGHT_SELECTION_DIMENSION) * float32(lightCount)),
@@ -101,7 +103,9 @@ float32x3 SampleLightStrategy(in SceneContext scene,
         SampleIncidentLight(scene, selected.LightIndex, shadingPoint.Hit, launch.Seed, address, inout inoutQueries);
     float32 lightDensity = selected.SelectionPmf * light.ConditionalProbability;
     if (light.HasSample == false || lightDensity <= 0 || any(light.IncidentCoefficient > float32x3(0.0)) == false)
+    {
         return float32x3(0);
+    }
     float32 cosSurface =
         ComputeStandardBsdfCosine(shadingPoint.Material, shadingPoint.ViewDirectionWorld, light.DirectionWorld);
     float32x3 bsdfValue = float32x3(0.0);
@@ -112,13 +116,17 @@ float32x3 SampleLightStrategy(in SceneContext scene,
                          out bsdfValue,
                          out bsdfDensity);
     if (cosSurface <= 0 || any(bsdfValue > float32x3(0.0)) == false)
+    {
         return float32x3(0);
+    }
     float32 weight = isMisWeighted == true && light.Measure == IncidentLightMeasure::SolidAngle
         ? ComputeMultipleImportancePowerWeight(lightDensity, bsdfDensity)
         : 1;
     // Skip the shadow ray when the sample cannot contribute; an occluded or failed query adds nothing.
     if (weight <= 0 || TestVisibility(scene, inout inoutQueries, shadingPoint.Hit, light) != SceneQuery::Miss)
+    {
         return float32x3(0);
+    }
     return bsdfValue * light.IncidentCoefficient * (cosSurface * weight / lightDensity);
 }
 
@@ -143,7 +151,9 @@ BsdfStep SampleBsdfStrategy(in SceneContext scene,
         StandardBsdfTransportSample sampled =
             SampleDielectricTransport(shadingPoint.Material, shadingPoint.ViewDirectionWorld, directionSample);
         if (sampled.HasSample == false)
+        {
             return result;
+        }
         directionWorld = sampled.DirectionWorld;
         bsdfDensity = sampled.Pdf;
         isSpecular = sampled.IsSpecular;
@@ -156,7 +166,9 @@ BsdfStep SampleBsdfStrategy(in SceneContext scene,
         float32 sampledLengthSquared = dot(sampledDirectionWorld, sampledDirectionWorld);
         // A zero direction is the interface's ordinary rejection.
         if (IsFiniteBits(sampledDirectionWorld) == false || sampledLengthSquared <= 0)
+        {
             return result;
+        }
         directionWorld = sampledDirectionWorld * rsqrt(sampledLengthSquared);
         float32 cosSurface = dot(shadingPoint.ShadingNormalWorld, directionWorld);
         float32x3 bsdfValue = float32x3(0.0);
@@ -166,7 +178,9 @@ BsdfStep SampleBsdfStrategy(in SceneContext scene,
                              out bsdfValue,
                              out bsdfDensity);
         if (cosSurface <= 0 || any(bsdfValue > float32x3(0.0)) == false || IsFiniteBits(bsdfDensity) == false || bsdfDensity <= 0)
+        {
             return result;
+        }
         result.Throughput = bsdfValue * (cosSurface / bsdfDensity);
     }
     SurfaceHit endpoint = 0;
@@ -185,8 +199,10 @@ BsdfStep SampleBsdfStrategy(in SceneContext scene,
     float32 lightDensity = light.SelectionPmf * light.ConditionalPdfSolidAngle;
     // A failed query has latched queries.HasFailed; zero radiance adds nothing.
     if (any(incidentRadiance > float32x3(0.0)) == true)
+    {
         result.Radiance = result.Throughput * incidentRadiance *
-        (isSpecular == true ? 1 : ComputeMultipleImportancePowerWeight(bsdfDensity, lightDensity));
+            (isSpecular == true ? 1 : ComputeMultipleImportancePowerWeight(bsdfDensity, lightDensity));
+    }
     return result;
 }
 
@@ -218,17 +234,23 @@ float32x3 EstimateRadianceOut(in SceneContext scene,
     {
         ShadingPoint shadingPoint = 0;
         if (TryMakeShadingPoint(scene, vertex, -vertex.IncomingRay.DirectionWorld, inout inoutQueries, out shadingPoint) == false)
+        {
             break;
+        }
         uint32 vertexDimension = dimensionFirst + depth * VERTEX_DIMENSION_COUNT;
         bool hasContinuation = depth < RESTIR_GI_PATH_BOUNCES;
         radiance +=
             throughput * SampleLightStrategy(scene, launch, shadingPoint, vertexDimension, hasContinuation, inout inoutQueries);
         if (hasContinuation == false)
+        {
             break;
+        }
         BsdfStep step = SampleBsdfStrategy(scene, launch, shadingPoint, vertexDimension, inout inoutQueries);
         radiance += throughput * step.Radiance;
         if (step.HasVertex == false || any(step.Throughput > float32x3(0.0)) == false)
+        {
             break;
+        }
         throughput *= step.Throughput;
         vertex = step.Vertex;
     }

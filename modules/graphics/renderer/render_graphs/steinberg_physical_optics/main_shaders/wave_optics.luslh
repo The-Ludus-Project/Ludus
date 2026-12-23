@@ -113,7 +113,9 @@ float32x4 EnforceRealizableStokes(in float32x4 stokes)
     float32 intensity = max(stokes.x, 0.0);
     float32 polarized = length(stokes.yzw);
     if (polarized <= intensity)
+    {
         return float32x4(intensity, stokes.yzw);
+    }
     return float32x4(intensity, stokes.yzw * (intensity / polarized));
 }
 
@@ -163,7 +165,9 @@ float32 EvaluateBivariateNormal(in float32x2 offset, in float32x3 covariance)
 {
     float32 determinant = ComputeSymmetricDeterminant(covariance);
     if (determinant <= 0 || covariance.x <= 0)
+    {
         return 0;
+    }
     float32x3 inverse = float32x3(covariance.z, -covariance.y, covariance.x) / determinant;
     float32 exponent =
         inverse.x * offset.x * offset.x + 2 * inverse.y * offset.x * offset.y + inverse.z * offset.y * offset.y;
@@ -257,7 +261,9 @@ SurfaceFrame MakeSurfaceFrame(in float32x3 normalWorld, in float32x3 tangentHint
     result.NormalWorld = normalWorld;
     float32x3 tangentWorld = tangentHintWorld - normalWorld * dot(tangentHintWorld, normalWorld);
     if (dot(tangentWorld, tangentWorld) < OPTICS_MINIMUM_AXIS_LENGTH_SQUARED)
+    {
         tangentWorld = MakePerpendicularWorld(normalWorld);
+    }
     result.TangentWorld = normalize(tangentWorld);
     result.BitangentWorld = cross(normalWorld, result.TangentWorld);
     return result;
@@ -358,9 +364,13 @@ float32 EvaluateGaussianSurfaceDiffraction(in float32x2 halfVector, in SurfaceCo
 float32 EvaluateBesselJ(in uint32 order, in float32 x)
 {
     if (x < BESSEL_SMALL_ARGUMENT)
+    {
         return order == 0 ? 1 - 0.25 * x * x : (order == 1 ? 0.5 * x : 0);
+    }
     if (x > BESSEL_ASYMPTOTIC_ARGUMENT)
+    {
         return sqrt(2 / (PI * x)) * cos(x - 0.5 * PI * float32(order) - 0.25 * PI);
+    }
     float32 largest = max(float32(order), x);
     uint32 start = 2 * ((uint32(largest + sqrt(BESSEL_MILLER_ACCURACY * largest)) + 2) / 2);
     float32 twoOverArgument = 2 / x;
@@ -382,9 +392,13 @@ float32 EvaluateBesselJ(in uint32 order, in float32 x)
         }
         uint32 lowerOrder = n - 1;
         if (lowerOrder == order)
+        {
             result = current;
+        }
         if (lowerOrder > 0 && (lowerOrder & 1) == 0)
+        {
             evenSum += current;
+        }
     }
     return result / (current + 2 * evenSum);
 }
@@ -459,7 +473,9 @@ ScatteringFrames MakeScatteringFrames(in Beam incident, in float32x3 outgoingWor
     float32x3 perpendicularWorld = cross(incident.PropagationWorld, outgoingWorld);
     // Forward or backward scattering has no plane of scattering; keep the incident y axis as s.
     if (dot(perpendicularWorld, perpendicularWorld) < OPTICS_MINIMUM_AXIS_LENGTH_SQUARED)
+    {
         perpendicularWorld = GetTransverseYWorld(incident);
+    }
     result.PerpendicularWorld = normalize(perpendicularWorld);
     result.IncidentParallelWorld = cross(result.PerpendicularWorld, incident.PropagationWorld);
     result.OutgoingParallelWorld = cross(result.PerpendicularWorld, outgoingWorld);
@@ -524,11 +540,15 @@ float32x4 ComputeShapeDeformation(in float32x3 hessian, in float32 centerIntensi
     // Eigenvalues below the resolvable curvature are rounding noise: they are raised to it, or to the anisotropy cap.
     float32 resolvable = OPTICS_HESSIAN_RESOLUTION * abs(centerIntensity) / (OPTICS_HESSIAN_STEP * OPTICS_HESSIAN_STEP);
     if (largest <= resolvable)
+    {
         return float32x4(1, 0, 0, 1);
+    }
     float32 smallest = max(largest / OPTICS_MAXIMUM_DEFORMATION_ANISOTROPY, resolvable);
     // Opposite signs that both exceed the anisotropy limit are a genuinely indefinite U~.
     if (first * second < 0 && min(abs(first), abs(second)) > smallest)
+    {
         return float32x4(1, 0, 0, 1);
+    }
     float32 firstMagnitude = max(abs(first), smallest);
     float32 secondMagnitude = max(abs(second), smallest);
     // U~^-1 has eigenvalues 1 / |lambda|; at unit determinant they become sqrt(|lambda_other| / |lambda|).
@@ -551,15 +571,25 @@ static const uint32 OPTICS_HESSIAN_SAMPLE_COUNT = 6;
 float32x2 GetHessianSampleOffset(in uint32 sampleIndex)
 {
     if (sampleIndex == 1)
+    {
         return float32x2(1, 0);
+    }
     if (sampleIndex == 2)
+    {
         return float32x2(-1, 0);
+    }
     if (sampleIndex == 3)
+    {
         return float32x2(0, 1);
+    }
     if (sampleIndex == 4)
+    {
         return float32x2(0, -1);
+    }
     if (sampleIndex == 5)
+    {
         return float32x2(1, 1);
+    }
     return float32x2(0, 0);
 }
 
@@ -568,15 +598,25 @@ float32x2 GetHessianSampleOffset(in uint32 sampleIndex)
 float32x3 GetHessianSampleWeights(in uint32 sampleIndex)
 {
     if (sampleIndex == 1)
+    {
         return float32x3(1, -1, 0);
+    }
     if (sampleIndex == 2)
+    {
         return float32x3(1, 0, 0);
+    }
     if (sampleIndex == 3)
+    {
         return float32x3(0, -1, 1);
+    }
     if (sampleIndex == 4)
+    {
         return float32x3(0, 0, 1);
+    }
     if (sampleIndex == 5)
+    {
         return float32x3(0, 1, 0);
+    }
     return float32x3(-2, 1, -2);
 }
 
@@ -601,7 +641,9 @@ float32x3 GetHessianSampleWeights(in uint32 sampleIndex)
         float32x3 sampleWorld = normalize(outgoingWorld + offset.x * firstAxisWorld + offset.y * secondAxisWorld);
         float32x2 intensities = EvaluateFresnelIntensities(incidentWorld, sampleWorld, eta);
         if (sampleIndex == 0)
+        {
             center = intensities;
+        }
         float32x3 weights = GetHessianSampleWeights(sampleIndex);
         parallelHessian += weights * intensities.x;
         perpendicularHessian += weights * intensities.y;
@@ -637,12 +679,16 @@ struct Interaction
     result.DistanceWorld = incident.DistanceWorld;
     float32x3 halfWorld = normalize(incidentWorld + outgoingWorld);
     if (interaction.HasFresnel == true)
+    {
         result.Stokes = ApplyWaveFresnelMueller(
             ComputeWaveFresnelCoefficients(dot(incidentWorld, halfWorld),
                                            float32x2(interaction.Eta.Real, interaction.Eta.Imaginary)),
             diffracted);
+    }
     else
+    {
         result.Stokes = diffracted;
+    }
     result.Stokes = EnforceRealizableStokes(result.Stokes * interaction.Weight);
     float32x3 shapeX = float32x3(0.0);
     float32x3 shapeY = float32x3(0.0);
@@ -701,7 +747,9 @@ bool TryMakeDirectionFromHalfVector(in SurfaceFrame frame,
     float32 projectedSquared = dot(projected, projected);
     outDirectionWorld = float32x3(0);
     if (projectedSquared >= 1)
+    {
         return false;
+    }
     outDirectionWorld = projected.x * frame.TangentWorld + projected.y * frame.BitangentWorld +
         sqrt(1 - projectedSquared) * frame.NormalWorld;
     return true;

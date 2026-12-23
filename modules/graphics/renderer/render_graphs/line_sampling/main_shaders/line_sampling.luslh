@@ -51,11 +51,15 @@ bool ProposeLineU(in SceneContext scene,
     outProposal.PointSample = sample.Incident;
     outProposal.SelectionPmf = sample.Selection.SelectionPmf;
     if (outProposal.PointSample.HasSample == false)
+    {
         return false;
+    }
     outProposal.HasProposal = true;
     uint32 triangleIndex = outProposal.PointSample.TriangleIndex;
     if (triangleIndex == SCENE_INVALID_INDEX)
+    {
         return true;
+    }
     TriangleData triangle = GetTriangle(scene, triangleIndex);
     SurfaceHit emitter = GetSurfaceHit(scene, triangleIndex, outProposal.PointSample.Barycentric);
     float32x3 towardReceiverWorld = receiver.PositionWorld - outProposal.PointSample.PositionWorld;
@@ -100,7 +104,9 @@ bool ProposeLineU(in SceneContext scene,
     outProposal.VisibleLengthWorld = visibility.VisibleLengthWorld;
     outProposal.HasMaskedOccluders = visibility.HasMaskedOccluders;
     if (visibility.IntervalCount == 0)
+    {
         return true;
+    }
     // Map one uniform draw linearly across the concatenated visible intervals.
     float32 remaining =
         SampleUniformFloat01(launch, positionDimension) * visibility.VisibleLengthWorld / outProposal.Chord.LengthWorld;
@@ -141,7 +147,9 @@ float32x3 EstimateLineProposal(in SceneContext scene,
                                inout RayQueryContext inoutQueries)
 {
     if (proposal.HasProposal == false)
+    {
         return float32x3(0);
+    }
     IncidentLightSample light = proposal.PointSample;
     float32x3 bsdfValue = float32x3(0.0);
     float32 bsdfDensity = 0.0;
@@ -150,14 +158,20 @@ float32x3 EstimateLineProposal(in SceneContext scene,
         float32 lightDensity = proposal.SelectionPmf * light.ConditionalProbability;
         float32 cosSurface = dot(shadingNormalWorld, light.DirectionWorld);
         if (lightDensity <= 0 || any(light.IncidentCoefficient > float32x3(0.0)) == false || cosSurface <= 0)
+        {
             return float32x3(0);
+        }
         EvaluateStandardBsdf(material, viewDirectionWorld, light.DirectionWorld, out bsdfValue, out bsdfDensity);
         if (any(bsdfValue > float32x3(0.0)) == false || TestVisibility(scene, inout inoutQueries, receiver, light) != SceneQuery::Miss)
+        {
             return float32x3(0);
+        }
         return bsdfValue * light.IncidentCoefficient * (cosSurface / lightDensity);
     }
     if (proposal.VisibleLengthWorld <= 0)
+    {
         return float32x3(0);
+    }
     SurfaceHit endpoint = GetSurfaceHit(scene,
                                         proposal.Chord.Segment.TriangleIndex,
                                         GetSceneEmitterChordBarycentric(proposal.Chord, proposal.DrawnParameter));
@@ -169,16 +183,22 @@ float32x3 EstimateLineProposal(in SceneContext scene,
     float32x3 offsetWorld = endpoint.PositionWorld - receiver.PositionWorld;
     float32 distanceWorld = length(offsetWorld);
     if (distanceWorld <= 0)
+    {
         return float32x3(0);
+    }
     float32x3 directionWorld = offsetWorld / distanceWorld;
     float32 cosSurface = dot(shadingNormalWorld, directionWorld);
     float32 cosLight = abs(dot(endpoint.GeometricNormalWorld, directionWorld));
     float32x3 emission = EvaluateEmission(scene, endpoint, -directionWorld);
     if (cosSurface <= 0 || cosLight <= 0 || any(emission > float32x3(0.0)) == false)
+    {
         return float32x3(0);
+    }
     EvaluateStandardBsdf(material, viewDirectionWorld, directionWorld, out bsdfValue, out bsdfDensity);
     if (any(bsdfValue > float32x3(0.0)) == false)
+    {
         return float32x3(0);
+    }
     if (proposal.HasMaskedOccluders == true)
     {
         IncidentLightSample confirmation = 0;
@@ -190,13 +210,17 @@ float32x3 EstimateLineProposal(in SceneContext scene,
         confirmation.HasFiniteEndpoint = true;
         confirmation.HasSample = true;
         if (TestVisibility(scene, inout inoutQueries, receiver, confirmation) != SceneQuery::Miss)
+        {
             return float32x3(0);
+        }
     }
     // Joint area density P(light) * c / (A_light * L_visible), in solid angle d^2 / |cos_light|.
     float32 densitySolidAngle = proposal.SelectionPmf * proposal.Chord.LengthWorld /
         (proposal.EmitterAreaWorld * proposal.VisibleLengthWorld) * distanceWorld *
         distanceWorld / cosLight;
     if (IsFiniteBits(densitySolidAngle) == false || densitySolidAngle <= 0)
+    {
         return float32x3(0);
+    }
     return bsdfValue * emission * (cosSurface / densitySolidAngle);
 }

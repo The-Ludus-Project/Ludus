@@ -3,7 +3,7 @@
 
 // Explicit extended-precision scalar: an unevaluated sum (High + Low) of two
 // IEEE binary32 values maintained in canonical non-overlapping form
-// (|Low| <= 0.5 ulp(High)) via error-free transformations built on fma.
+// (|Low| <= 0.5 ulp(High)) via error-free transformations.
 //
 // Gives ~48 significant bits (relative unit roundoff u^2 = 2^-48) within the
 // binary32 exponent range (full precision for normal operands and results with
@@ -11,9 +11,10 @@
 // an implicit stand-in.
 //
 // Fast-math requirement: error-free transforms require IEEE round-to-nearest
-// without reassociation and fused fma. Metal compute and ray passes run with
-// MTLMathModeSafe (safe math); Metal raster stages compile with fast math and
-// reject DoubleFloat emission.
+// without reassociation. No result relies on a fused fma, except on Metal, which
+// guarantees one. Metal compute and ray passes run with MTLMathModeSafe (safe
+// math); Metal raster stages compile with fast math and reject DoubleFloat
+// emission.
 //
 // References:
 // - T. J. Dekker, "A floating-point technique for extending the available
@@ -58,6 +59,8 @@ static const float DOUBLE_FLOAT_SIN_TERM_11 = -1.0f / 39916800.0f;
 static const float DOUBLE_FLOAT_QUARTER_CYCLES_PER_TURN = 4.0f;
 static const float DOUBLE_FLOAT_QUARTER_CYCLE = 0.25f;
 static const uint DOUBLE_FLOAT_QUADRANT_MASK = 3u;
+// Keeps the leading 12 significant bits of a normal binary32 value; the remainder also has at most 12.
+static const uint DOUBLE_FLOAT_LEADING_HALF_MASK = 0xfffff000u;
 
 // Dekker (1971) QuickTwoSum / FastTwoSum. Requires |first| >= |second| (or first == 0).
 DoubleFloat ComputeDoubleFloatQuickTwoSum(float first, float second)
@@ -80,12 +83,33 @@ DoubleFloat ComputeDoubleFloatTwoSum(float first, float second)
     return result;
 }
 
-// Hida-Li-Bailey (2001) TwoProduct using correctly rounded FMA.
+// Rounding error of product, the rounded first * second. Metal fuses fma. WGSL, HLSL mad and SPIR-V Fma may round the
+// product first, which returns 0 here, so other targets use Dekker's (1971) product. Splitting the bits instead of
+// multiplying by 2^12 + 1 cannot overflow, and every partial product is exact, so fusing one changes nothing.
+static float ComputeDoubleFloatProductError(float first, float second, float product)
+{
+    __target_switch
+    {
+        case metal:
+            return fma(first, second, -product);
+        default:
+            float firstHigh = asfloat(asuint(first) & DOUBLE_FLOAT_LEADING_HALF_MASK);
+            float firstLow = first - firstHigh;
+            float secondHigh = asfloat(asuint(second) & DOUBLE_FLOAT_LEADING_HALF_MASK);
+            float secondLow = second - secondHigh;
+            float error = firstHigh * secondHigh - product;
+            error += firstHigh * secondLow;
+            error += firstLow * secondHigh;
+            error += firstLow * secondLow;
+            return error;
+    }
+}
+
+// TwoProduct (Dekker 1971; Hida-Li-Bailey 2001 for the FMA form).
 DoubleFloat ComputeDoubleFloatTwoProduct(float first, float second)
 {
     float product = first * second;
-    float error = fma(first, second, -product);
-    DoubleFloat result = {product, error};
+    DoubleFloat result = {product, ComputeDoubleFloatProductError(first, second, product)};
     return result;
 }
 

@@ -11,7 +11,9 @@ float32x3 BuildPairwiseGiCells(in SceneContext scene, in RayLaunch launch, inout
         return float32x3(0);
     }
     if (any(launch.PositionPixel % uint32x2(REUSE_CELL_WIDTH) != uint32x2(0)) == true)
+    {
         return float32x3(0);
+    }
     uint32x2 extentPixel = GetReuseCellExtent(launch);
     uint32 count = extentPixel.x * extentPixel.y;
     float32 prefix = 0;
@@ -22,7 +24,9 @@ float32x3 BuildPairwiseGiCells(in SceneContext scene, in RayLaunch launch, inout
         Reservoir source = LoadReservoir(resources.InitialReservoirs.Words, resources.SpatialReservoirs.Words, FIRST_BUFFER, pixel);
         float32 target = 0;
         if (IsWrittenThisFrame(source, scene, launch, 1) == false)
+        {
             FailFromStoredRecord(launch, source.SampleIndex, source.HasFailed, source.FailureReason, inout inoutQueries);
+        }
         else if (source.CandidateCount > 0)
         {
             confidenceSum += source.CandidateCount;
@@ -31,14 +35,18 @@ float32x3 BuildPairwiseGiCells(in SceneContext scene, in RayLaunch launch, inout
                 Receiver receiver = LoadGiPairwiseReceiver(scene, launch, source);
                 TargetContext context = 0;
                 if (TryMakeTargetContext(scene, receiver, inout inoutQueries, out context) == true)
+                {
                     target = EvaluateGiPairwiseTarget(context,
                                                       source.Sample,
                                                       LoadGiPairwiseSamplePoint(scene, source.Sample));
+                }
                 prefix += float32(source.CandidateCount) * target * source.Weight;
             }
         }
         if (IsPairwiseFinite(prefix) == false || prefix < 0)
+        {
             FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+        }
         StoreGiPairwiseCell(resources.SpatialReservoirs.Words, launch, pixel, uint32x4(asuint(prefix), asuint(target), 0, 0));
     }
     for (uint32 slot = 0; slot < count; ++slot)

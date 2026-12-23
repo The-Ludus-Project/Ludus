@@ -30,35 +30,6 @@ constexpr std::string_view PARAMETER_TAG = "@param";
     return inoutText.TryAddRange(BorrowedView<const char>(text.data(), text.size())) == true;
 }
 
-/// The first byte at or after `offset`, before `end`, that is not whitespace or inside a comment.
-[[nodiscard]] usize SkipTrivia(std::string_view text, usize offset, usize end) noexcept
-{
-    while (offset < end)
-    {
-        if (IsSpace(text[offset]) == true)
-        {
-            ++offset;
-        }
-        else if (text[offset] == '/' && offset + 1 < end && text[offset + 1] == '/')
-        {
-            while (offset < end && text[offset] != '\n')
-            {
-                ++offset;
-            }
-        }
-        else if (text[offset] == '/' && offset + 1 < end && text[offset + 1] == '*')
-        {
-            const usize close = text.substr(0, end).find("*/", offset + 2);
-            offset = close == std::string_view::npos ? end : close + 2;
-        }
-        else
-        {
-            break;
-        }
-    }
-    return offset;
-}
-
 /// The identifier that ends at `end` (exclusive) after skipping whitespace backwards, or empty.
 [[nodiscard]] std::string_view GetPrecedingWord(std::string_view text, usize end, usize& outStart) noexcept
 {
@@ -282,10 +253,7 @@ bool FindCallSite(std::string_view text, usize caret, CallSite& outCall) noexcep
             // A grouping parenthesis or a statement's condition belongs to what encloses it.
             continue;
         }
-        if (GetPrecedingCharacter(text, calleeOffset) == '.')
-        {
-            return false;
-        }
+        outCall.IsMethod = GetPrecedingCharacter(text, calleeOffset) == '.';
         outCall.Callee = callee;
         outCall.CalleeOffset = calleeOffset;
         outCall.OpenParenthesis = entry.Delimiter.Offset;
@@ -311,13 +279,75 @@ bool FindCallSite(std::string_view text, usize caret, CallSite& outCall) noexcep
     return false;
 }
 
+usize SkipTrivia(std::string_view text, usize offset, usize end) noexcept
+{
+    while (offset < end)
+    {
+        if (IsSpace(text[offset]) == true)
+        {
+            ++offset;
+        }
+        else if (text[offset] == '/' && offset + 1 < end && text[offset + 1] == '/')
+        {
+            while (offset < end && text[offset] != '\n')
+            {
+                ++offset;
+            }
+        }
+        else if (text[offset] == '/' && offset + 1 < end && text[offset + 1] == '*')
+        {
+            const usize close = text.substr(0, end).find("*/", offset + 2);
+            offset = close == std::string_view::npos ? end : close + 2;
+        }
+        else
+        {
+            break;
+        }
+    }
+    return offset;
+}
+
+bool FindCallEnd(std::string_view text, usize openParenthesis, usize& outEnd) noexcept
+{
+    usize depth = 0;
+    for (usize offset = SkipTrivia(text, openParenthesis, text.size()); offset < text.size();
+         offset = SkipTrivia(text, offset + 1, text.size()))
+    {
+        const char value = text[offset];
+        if (value == '(' || value == '[' || (value == '{' && GetPrecedingCharacter(text, offset) != ')'))
+        {
+            ++depth;
+        }
+        else if (value == ')' || value == ']' || value == '}')
+        {
+            depth -= depth > 0 ? 1 : 0;
+            if (depth == 0 && value != ')')
+            {
+                return false;
+            }
+            if (depth == 0)
+            {
+                outEnd = offset + 1;
+                return true;
+            }
+        }
+        else if (value == '{' || value == ';')
+        {
+            return false;
+        }
+    }
+    return false;
+}
+
 bool MakeClosedCallText(std::string_view text, const CallSite& call, Array<char>& outText) noexcept
 {
     outText.Clear();
-    if (Append(text.substr(0, call.CompletedEnd), outText) == false || Append(")", outText) == false)
-    {
-        return false;
-    }
+    return Append(text.substr(0, call.CompletedEnd), outText) == true && Append(")", outText) == true &&
+           AppendCallClosers(call, outText) == true;
+}
+
+bool AppendCallClosers(const CallSite& call, Array<char>& inoutText) noexcept
+{
     bool isStatementComplete = false;
     for (usize i = call.EnclosingCount; i > 0; --i)
     {
@@ -326,15 +356,16 @@ bool MakeClosedCallText(std::string_view text, const CallSite& call, Array<char>
         switch (delimiter.Role)
         {
             case DelimiterRole::Expression:
-                isOk = Append(delimiter.Kind == '[' ? "]" : ")", outText);
+                isOk = Append(delimiter.Kind == '[' ? "]" : ")", inoutText);
                 isStatementComplete = false;
                 break;
             case DelimiterRole::Condition:
-                isOk = Append(") {}", outText);
+                isOk = Append(") {}", inoutText);
                 isStatementComplete = true;
                 break;
             case DelimiterRole::Block:
-                isOk = (isStatementComplete == true || Append(";", outText) == true) && Append("}", outText) == true;
+                isOk =
+                    (isStatementComplete == true || Append(";", inoutText) == true) && Append("}", inoutText) == true;
                 isStatementComplete = true;
                 break;
             case DelimiterRole::Unclosable:
@@ -345,7 +376,7 @@ bool MakeClosedCallText(std::string_view text, const CallSite& call, Array<char>
             return false;
         }
     }
-    return (isStatementComplete == true || Append(";", outText) == true) && Append("\n", outText) == true;
+    return (isStatementComplete == true || Append(";", inoutText) == true) && Append("\n", inoutText) == true;
 }
 
 bool MakeEmptiedBodyText(std::string_view text, const CallSite& call, Array<char>& outText) noexcept
